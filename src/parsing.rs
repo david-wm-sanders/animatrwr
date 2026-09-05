@@ -102,7 +102,7 @@ pub struct FrameXml {
 
 #[derive(Debug, Deserialize)]
 pub struct PositionXml {
-    pub id: u32,
+    // pub id: u32,
     pub x: f32,
     pub y: f32,
     pub z: f32,

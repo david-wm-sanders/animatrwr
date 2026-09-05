@@ -1,5 +1,6 @@
 use bevy::prelude::*;
 use bevy::asset::embedded_asset;
+// use bevy::log::info;
 
 mod assets;
 mod components;
@@ -22,11 +23,12 @@ fn main() {
         .add_plugins(MaterialPlugin::<SkinnedBillboardMaterial>::default());
 
     // Embed the asset files
-    embedded_asset!(app, "../assets/agent.model");
-    embedded_asset!(app, "../assets/agent_walk.animation");
+    embedded_asset!(app, "assets/agent.model");
+    embedded_asset!(app, "assets/agent_walk.animation");
 
     app.add_systems(Startup, (setup_scene, setup_assets_and_libraries).chain())
         .add_systems(Update, (
+            debug_asset_loading,
             animate_skeletons,
             update_skinned_materials,
             spawn_instances_if_ready,

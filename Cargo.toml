@@ -11,6 +11,7 @@ bevy = { version = "0.19.1", default-features = false, features = [
     "bevy_core_pipeline",  # for camera, render passes
     "bevy_window",         # for window creation
     "bevy_winit",          # for event loop
+    "bevy_log",
 ] }
 
 quick-xml = { version = "0.42", features = ["serialize"] }

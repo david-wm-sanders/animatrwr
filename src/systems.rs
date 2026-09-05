@@ -37,104 +37,12 @@ impl Default for SkinnedUniforms {
     }
 }
 
-// ----------------------------------------------
-// Material with manual AsBindGroup
-// ----------------------------------------------
-
 #[derive(Asset, AsBindGroup, TypePath, Clone)]
 pub struct SkinnedBillboardMaterial {
     pub uniforms: SkinnedUniforms,
     pub point_cloud: Vec<GpuPointVertex>,
 }
 
-// impl AsBindGroup for SkinnedBillboardMaterial {
-//     type Data = ();
-
-//     fn bind_group_layout(&self, layout: &mut RenderLayout) -> Result<(), AsBindGroupError> {
-//         // Add uniform binding at group 2, binding 100
-//         layout.add_binding(
-//             2,
-//             &BindGroupLayoutEntry {
-//                 binding: 100,
-//                 visibility: ShaderVisibility::All,
-//                 ty: BindingType::Buffer {
-//                     ty: BufferBindingType::Uniform,
-//                     has_dynamic_offset: false,
-//                     min_binding_size: None,
-//                 },
-//                 count: None,
-//             },
-//         );
-//         // Add storage binding at group 2, binding 101
-//         layout.add_binding(
-//             2,
-//             &BindGroupLayoutEntry {
-//                 binding: 101,
-//                 visibility: ShaderVisibility::All,
-//                 ty: BindingType::Buffer {
-//                     ty: BufferBindingType::Storage { read_only: true },
-//                     has_dynamic_offset: false,
-//                     min_binding_size: None,
-//                 },
-//                 count: None,
-//             },
-//         );
-//         Ok(())
-//     }
-
-//     fn bind_group(
-//         &self,
-//         layout: &RenderLayout,
-//         render_device: &RenderDevice,
-//         render_queue: &RenderQueue,
-//     ) -> Result<BindGroup, AsBindGroupError> {
-//         // Uniform buffer
-//         let uniform_buffer = render_device.create_buffer(&BufferDescriptor {
-//             label: Some("skinned_uniforms"),
-//             size: std::mem::size_of::<SkinnedUniforms>() as u64,
-//             usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
-//             mapped_at_creation: false,
-//         });
-//         render_queue.write_buffer(&uniform_buffer, 0, bytemuck::cast_slice(&[self.uniforms]));
-
-//         // Storage buffer for point cloud
-//         let storage_buffer = render_device.create_buffer(&BufferDescriptor {
-//             label: Some("point_cloud_storage"),
-//             size: (self.point_cloud.len() * std::mem::size_of::<GpuPointVertex>()) as u64,
-//             usage: BufferUsages::STORAGE | BufferUsages::COPY_DST,
-//             mapped_at_creation: false,
-//         });
-//         render_queue.write_buffer(&storage_buffer, 0, bytemuck::cast_slice(&self.point_cloud));
-
-//         // Bind group entries
-//         let entries = [
-//             BindGroupEntry {
-//                 binding: 100,
-//                 resource: BindingResource::Buffer(BufferBinding {
-//                     buffer: &uniform_buffer,
-//                     offset: 0,
-//                     size: None,
-//                 }),
-//             },
-//             BindGroupEntry {
-//                 binding: 101,
-//                 resource: BindingResource::Buffer(BufferBinding {
-//                     buffer: &storage_buffer,
-//                     offset: 0,
-//                     size: None,
-//                 }),
-//             },
-//         ];
-
-//         let bind_group = render_device.create_bind_group(&BindGroupDescriptor {
-//             label: Some("skinned_billboard_bind_group"),
-//             layout: &layout.bind_group_layouts[2],
-//             entries: &entries,
-//         });
-
-//         Ok(bind_group)
-//     }
-// }
 
 impl Material for SkinnedBillboardMaterial {
     fn vertex_shader() -> ShaderRef {
@@ -388,8 +296,8 @@ pub fn setup_assets_and_libraries(
     mut commands: Commands,
     asset_server: Res<AssetServer>,
 ) {
-    let model_handle: Handle<VoxelModelAsset> = asset_server.load("embedded://agent.model");
-    let anim_handle: Handle<VoxelAnimationAsset> = asset_server.load("embedded://agent_walk.animation");
+    let model_handle: Handle<VoxelModelAsset> = asset_server.load("embedded://animatrwr/assets/agent.model");
+    let anim_handle: Handle<VoxelAnimationAsset> = asset_server.load("embedded://animatrwr/assets/agent_walk.animation");
 
     let mut model_lib = ModelLibrary::default();
     model_lib.models.insert("soldier_female".to_string(), model_handle);
@@ -418,4 +326,20 @@ pub fn setup_scene(mut commands: Commands) {
         },
         Transform::from_rotation(Quat::from_euler(EulerRot::XYZ, -0.5, 0.5, 0.0)),
     ));
+}
+
+pub fn debug_asset_loading(
+    models: Res<ModelLibrary>,
+    model_assets: Res<Assets<VoxelModelAsset>>,
+    anim_assets: Res<Assets<VoxelAnimationAsset>>,
+    anim_handle: Res<GlobalAnimationAsset>,
+) {
+    if let Some(model_handle) = models.models.get("soldier_female") {
+        if let Some(asset) = model_assets.get(model_handle) {
+            info!("Model loaded with {} points", asset.point_cloud.len());
+        }
+    }
+    if let Some(anim) = anim_assets.get(&anim_handle.0) {
+        info!("Animation loaded with {} clips", anim.clips.len());
+    }
 }
