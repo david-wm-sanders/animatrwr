@@ -1,6 +1,11 @@
 use bevy::prelude::*;
+use bevy::asset::{AssetLoader, LoadContext, io::Reader};
+// use bevy::tasks::BoxedFuture;
+use bevy::reflect::TypePath;
 use std::collections::HashMap;
+use std::io::Error;
 use crate::components::*;
+use crate::parsing::{parse_voxel_model, parse_animation_asset};
 
 #[derive(Asset, TypePath, Debug, Clone)]
 pub struct VoxelModelAsset {
@@ -35,12 +40,7 @@ pub struct Keyframe {
 // ----------------------------------------------
 // Asset loaders
 // ----------------------------------------------
-
-use bevy::asset::{AssetLoader, LoadContext, io::Reader};
-use bevy::utils::BoxedFuture;
-use std::io::Error;
-
-#[derive(Default)]
+#[derive(Default, TypePath)]
 pub struct VoxelModelLoader;
 
 impl AssetLoader for VoxelModelLoader {
@@ -48,28 +48,26 @@ impl AssetLoader for VoxelModelLoader {
     type Settings = ();
     type Error = Error;
 
-    fn load<'a>(
+    async fn load<'a>(
         &'a self,
-        reader: &'a mut Reader,
+        reader: &'a mut dyn Reader,
         _settings: &'a (),
-        _load_context: &'a mut LoadContext,
-    ) -> BoxedFuture<'a, Result<Self::Asset, Self::Error>> {
-        Box::pin(async move {
-            let mut bytes = Vec::new();
-            reader.read_to_end(&mut bytes).await?;
-            let xml_str = String::from_utf8(bytes)
-                .map_err(|e| Error::new(std::io::ErrorKind::InvalidData, e))?;
-            let asset = parse_voxel_model(&xml_str);
-            Ok(asset)
-        })
+        _load_context: &'a mut LoadContext<'_>,
+    ) -> Result<Self::Asset, Self::Error> {
+        let mut bytes = Vec::new();
+        reader.read_to_end(&mut bytes).await?;
+        let xml_str = String::from_utf8(bytes)
+            .map_err(|e| Error::new(std::io::ErrorKind::InvalidData, e))?;
+        let asset = parse_voxel_model(&xml_str);
+        Ok(asset)
     }
 
     fn extensions(&self) -> &[&str] {
-        &["voxel"]
+        &["model"]
     }
 }
 
-#[derive(Default)]
+#[derive(Default, TypePath)]
 pub struct VoxelAnimationLoader;
 
 impl AssetLoader for VoxelAnimationLoader {
@@ -77,23 +75,22 @@ impl AssetLoader for VoxelAnimationLoader {
     type Settings = ();
     type Error = Error;
 
-    fn load<'a>(
+    async fn load<'a>(
         &'a self,
-        reader: &'a mut Reader,
+        reader: &'a mut dyn Reader,
         _settings: &'a (),
-        _load_context: &'a mut LoadContext,
-    ) -> BoxedFuture<'a, Result<Self::Asset, Self::Error>> {
-        Box::pin(async move {
-            let mut bytes = Vec::new();
-            reader.read_to_end(&mut bytes).await?;
-            let xml_str = String::from_utf8(bytes)
-                .map_err(|e| Error::new(std::io::ErrorKind::InvalidData, e))?;
-            let asset = parse_animation_asset(&xml_str);
-            Ok(asset)
-        })
+        _load_context: &'a mut LoadContext<'_>,
+    ) -> Result<Self::Asset, Self::Error> {
+        let mut bytes = Vec::new();
+        reader.read_to_end(&mut bytes).await?;
+        let xml_str = String::from_utf8(bytes)
+            .map_err(|e| Error::new(std::io::ErrorKind::InvalidData, e))?;
+        let asset = parse_animation_asset(&xml_str);
+        Ok(asset)
+        
     }
 
     fn extensions(&self) -> &[&str] {
-        &["anim"]
+        &["animation"]
     }
 }

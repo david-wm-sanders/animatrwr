@@ -1,11 +1,16 @@
 use bevy::prelude::*;
+use bevy::render::render_resource::*;
+use bevy::mesh::MeshVertexBufferLayoutRef;
+use bevy::pbr::{Material, MaterialPipeline, MaterialPipelineKey, MeshMaterial3d};
+use bevy::shader::ShaderRef;
+use bevy::render::mesh::PrimitiveTopology;
+use bevy::asset::RenderAssetUsages;
+// use bevy::core_pipeline::layers::RenderLayers;
+use bevy::camera::visibility::RenderLayers;
 use std::collections::HashMap;
 use crate::assets::*;
 use crate::components::*;
 use crate::resources::*;
-
-// Material definitions
-use bevy::render::render_resource::*;
 
 #[derive(Clone, ShaderType)]
 struct SkinnedUniforms {
@@ -46,7 +51,7 @@ impl Material for SkinnedBillboardMaterial {
         "shaders/skinned_billboard.wgsl".into()
     }
     fn specialize(
-        _pipeline: &MaterialPipeline<Self>,
+        _pipeline: &MaterialPipeline,
         descriptor: &mut RenderPipelineDescriptor,
         _layout: &MeshVertexBufferLayoutRef,
         _key: MaterialPipelineKey<Self>,
@@ -167,7 +172,7 @@ pub fn update_skinned_materials(
     model_assets: Res<Assets<VoxelModelAsset>>,
     mut materials: ResMut<Assets<SkinnedBillboardMaterial>>,
     skeleton_query: Query<&SkeletonData>,
-    mesh_query: Query<(&SkeletonRef, &Handle<SkinnedBillboardMaterial>, &ModelInstance)>,
+    mesh_query: Query<(&SkeletonRef, &MeshMaterial3d<SkinnedBillboardMaterial>, &ModelInstance)>,
 ) {
     for (skeleton_ref, mat_handle, instance) in mesh_query.iter() {
         let skeleton_data = skeleton_query.get(skeleton_ref.0)
@@ -178,7 +183,7 @@ pub fn update_skinned_materials(
         let model_asset = model_assets.get(model_handle)
             .expect("Model asset not loaded");
 
-        let material = materials.get_mut(mat_handle)
+        let mut material = materials.get_mut(mat_handle)
             .expect("Material not found");
 
         for i in 0..17 {
@@ -245,13 +250,13 @@ pub fn spawn_instances_if_ready(
         .spawn((
             SkeletonData::default(),
             AnimationPlayer {
-                clip_name: "walk".to_string(),
+                clip_name: "walking".to_string(),
                 time: 0.0,
                 playing: true,
                 speed: 1.0,
             },
             ModelInstance {
-                model_name: "soldier_female".to_string(),
+                model_name: "agent".to_string(),
             },
             Transform::default(),
         ))
@@ -268,7 +273,7 @@ pub fn spawn_instances_if_ready(
             Transform::default(),
             RenderLayers::layer(0),
         ))
-        .set_parent(skeleton_entity)
+        .set_parent_in_place(skeleton_entity)
         .id();
 
     // --- Spawn main entity (child) ---
@@ -280,7 +285,7 @@ pub fn spawn_instances_if_ready(
             Transform::default(),
             RenderLayers::layer(1),
         ))
-        .set_parent(skeleton_entity)
+        .set_parent_in_place(skeleton_entity)
         .id();
 
     *spawned = true;
@@ -294,11 +299,11 @@ pub fn setup_assets_and_libraries(
     mut commands: Commands,
     asset_server: Res<AssetServer>,
 ) {
-    let model_handle: Handle<VoxelModelAsset> = asset_server.load("embedded://soldier_female.voxel");
-    let anim_handle: Handle<VoxelAnimationAsset> = asset_server.load("embedded://soldier_walk.anim");
+    let model_handle: Handle<VoxelModelAsset> = asset_server.load("embedded://agent.model");
+    let anim_handle: Handle<VoxelAnimationAsset> = asset_server.load("embedded://agent_walk.animation");
 
     let mut model_lib = ModelLibrary::default();
-    model_lib.models.insert("soldier_female".to_string(), model_handle);
+    model_lib.models.insert("agent".to_string(), model_handle);
 
     commands.insert_resource(model_lib);
     commands.insert_resource(GlobalAnimationAsset(anim_handle));

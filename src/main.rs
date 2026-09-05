@@ -1,4 +1,5 @@
 use bevy::prelude::*;
+use bevy::asset::embedded_asset;
 
 mod assets;
 mod components;
@@ -22,8 +23,8 @@ fn main() {
         .add_plugins(MaterialPlugin::<SkinnedBillboardMaterial>::default());
 
     // Embed the asset files
-    embedded_asset!(app, "assets/soldier_female.voxel");
-    embedded_asset!(app, "assets/soldier_walk.anim");
+    embedded_asset!(app, "../assets/agent.model");
+    embedded_asset!(app, "../assets/agent_walk.animation");
 
     app.add_systems(Startup, setup_assets_and_libraries)
         .add_systems(Update, (

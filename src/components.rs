@@ -1,9 +1,10 @@
 use bevy::prelude::*;
+use bevy::render::render_resource::ShaderType;
 use bytemuck::{Pod, Zeroable};
 
 // GPU data
 #[repr(C)]
-#[derive(Copy, Clone, Debug, Pod, Zeroable)]
+#[derive(Copy, Clone, Debug, Pod, Zeroable, ShaderType)]
 pub struct GpuPointVertex {
     pub position: [f32; 3],
     pub normal: [f32; 3],
