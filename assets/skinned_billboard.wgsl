@@ -31,12 +31,12 @@ struct VertexOutput {
 
 @vertex
 fn vertex(
-    @builtin(instance_index) instance_index: u32,
     @builtin(vertex_index) vertex_index: u32,
+    @location(4) point_index: u32,
 ) -> VertexOutput {
     var out: VertexOutput;
 
-    let point = point_cloud[instance_index];
+    let point = point_cloud[point_index];
 
     // Rigid skinning
     let bone_matrix = skinned.bones[point.bone_index];

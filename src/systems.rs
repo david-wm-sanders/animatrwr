@@ -261,34 +261,34 @@ pub fn spawn_instances_if_ready(
     info!("Spawning with {} points", num_points);
 
     // --------------------------------------------------------------
-    // Create dummy mesh with instancing
+    // Create expanded mesh: one quad per point
     // --------------------------------------------------------------
-    let mut dummy = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default());
+    let mut positions = Vec::with_capacity(num_points * 4);
+    let mut indices = Vec::with_capacity(num_points * 6);
+    let mut point_indices = Vec::with_capacity(num_points * 4);
 
-    // 4 vertices of a unit quad centered at origin
-    dummy.insert_attribute(
-        Mesh::ATTRIBUTE_POSITION,
-        vec![
+    for i in 0..num_points {
+        let base = (i * 4) as u32;
+        // Quad vertices (unit square centered at origin)
+        positions.extend_from_slice(&[
             [-0.5, -0.5, 0.0],
             [0.5, -0.5, 0.0],
             [-0.5, 0.5, 0.0],
             [0.5, 0.5, 0.0],
-        ],
-    );
-    dummy.insert_indices(Indices::U32(vec![0, 1, 2, 2, 1, 3]));
+        ]);
+        point_indices.extend_from_slice(&[i as u32; 4]);
+        indices.extend_from_slice(&[base, base + 1, base + 2, base + 2, base + 1, base + 3]);
+    }
 
-    // *** KEY: Add a dummy instance attribute with num_points entries ***
-    // This forces Bevy to draw num_points instances.
-    let instance_attr = MeshVertexAttribute::new("InstanceId", 784545, VertexFormat::Uint32);
-    dummy.insert_attribute(instance_attr, vec![0u32; num_points]);
-    // let instance_attr = VertexAttribute {
-    //     name: "InstanceId".to_string(),
-    //     format: VertexFormat::Uint32,
-    //     step_mode: VertexStepMode::Instance,
-    // };
-    // dummy.insert_attribute(instance_attr, vec![0u32; num_points]);
+    let mut mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default());
+    mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, positions);
 
-    let mesh_handle = meshes.add(dummy);
+    // Custom attribute for point index (per-vertex)
+    let point_index_attr = MeshVertexAttribute::new("point_index", 1, VertexFormat::Uint32);
+    mesh.insert_attribute(point_index_attr, point_indices);
+    mesh.insert_indices(Indices::U32(indices));
+
+    let mesh_handle = meshes.add(mesh);
 
     // --------------------------------------------------------------
     // Materials – large point size for visibility
