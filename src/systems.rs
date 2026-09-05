@@ -1,6 +1,6 @@
 use bevy::prelude::*;
 use bevy::render::render_resource::*;
-use bevy::render::mesh::MeshVertexBufferLayoutRef;
+use bevy::render::mesh::{Indices, MeshVertexBufferLayoutRef, MeshVertexAttribute, MeshVertexAttributeId};
 use bevy::camera::visibility::RenderLayers;
 use bevy::pbr::{Material, MaterialPipeline, MaterialPipelineKey, MeshMaterial3d};
 use bevy::asset::RenderAssetUsages;
@@ -226,6 +226,12 @@ pub fn update_skinned_materials(
 // Spawning system
 // ----------------------------------------------
 
+// use bevy::render::mesh::MeshVertexAttributeId;
+// use bevy::render::render_resource::{VertexStepMode, VertexFormat};
+
+// use bevy::render::mesh::{Indices, MeshVertexAttribute};
+use bevy::render::render_resource::{VertexStepMode, VertexFormat};
+
 pub fn spawn_instances_if_ready(
     mut commands: Commands,
     models: Res<ModelLibrary>,
@@ -246,11 +252,50 @@ pub fn spawn_instances_if_ready(
     };
 
     let point_cloud = model_asset.point_cloud.clone();
+    let num_points = point_cloud.len();
 
-    // Main material
+    if num_points == 0 {
+        error!("Point cloud is empty!");
+        return;
+    }
+    info!("Spawning with {} points", num_points);
+
+    // --------------------------------------------------------------
+    // Create dummy mesh with instancing
+    // --------------------------------------------------------------
+    let mut dummy = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default());
+
+    // 4 vertices of a unit quad centered at origin
+    dummy.insert_attribute(
+        Mesh::ATTRIBUTE_POSITION,
+        vec![
+            [-0.5, -0.5, 0.0],
+            [0.5, -0.5, 0.0],
+            [-0.5, 0.5, 0.0],
+            [0.5, 0.5, 0.0],
+        ],
+    );
+    dummy.insert_indices(Indices::U32(vec![0, 1, 2, 2, 1, 3]));
+
+    // *** KEY: Add a dummy instance attribute with num_points entries ***
+    // This forces Bevy to draw num_points instances.
+    let instance_attr = MeshVertexAttribute::new("InstanceId", 784545, VertexFormat::Uint32);
+    dummy.insert_attribute(instance_attr, vec![0u32; num_points]);
+    // let instance_attr = VertexAttribute {
+    //     name: "InstanceId".to_string(),
+    //     format: VertexFormat::Uint32,
+    //     step_mode: VertexStepMode::Instance,
+    // };
+    // dummy.insert_attribute(instance_attr, vec![0u32; num_points]);
+
+    let mesh_handle = meshes.add(dummy);
+
+    // --------------------------------------------------------------
+    // Materials – large point size for visibility
+    // --------------------------------------------------------------
     let main_material = SkinnedBillboardMaterial {
         uniforms: SkinnedUniforms {
-            point_size: 0.05,
+            point_size: 0.5,
             outline_mode: 0,
             ..default()
         },
@@ -258,11 +303,10 @@ pub fn spawn_instances_if_ready(
     };
     let main_mat_handle = materials.add(main_material);
 
-    // Outline material
     let outline_material = SkinnedBillboardMaterial {
         uniforms: SkinnedUniforms {
-            point_size: 0.07,
-            outline_color: Vec4::new(0.0, 0.0, 0.0, 1.0),
+            point_size: 0.6,
+            outline_color: Vec4::new(1.0, 0.0, 0.0, 1.0),
             outline_offset: 0.02,
             outline_mode: 1,
             ..default()
@@ -271,12 +315,9 @@ pub fn spawn_instances_if_ready(
     };
     let outline_mat_handle = materials.add(outline_material);
 
-    // Dummy mesh
-    let mut dummy = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default());
-    dummy.insert_attribute(Mesh::ATTRIBUTE_POSITION, vec![[0.0f32; 3]; 6]);
-    let mesh_handle = meshes.add(dummy);
-
-    // Skeleton parent
+    // --------------------------------------------------------------
+    // Spawn entities
+    // --------------------------------------------------------------
     let skeleton_entity = commands
         .spawn((
             SkeletonData::default(),
@@ -296,7 +337,7 @@ pub fn spawn_instances_if_ready(
     let skeleton_ref = SkeletonRef(skeleton_entity);
 
     // Outline child
-    let _outline_entity = commands
+    commands
         .spawn((
             Mesh3d(mesh_handle.clone()),
             MeshMaterial3d(outline_mat_handle),
@@ -304,11 +345,10 @@ pub fn spawn_instances_if_ready(
             Transform::default(),
             RenderLayers::layer(0),
         ))
-        .set_parent_in_place(skeleton_entity)
-        .id();
+        .set_parent_in_place(skeleton_entity);
 
     // Main child
-    let _main_entity = commands
+    commands
         .spawn((
             Mesh3d(mesh_handle),
             MeshMaterial3d(main_mat_handle),
@@ -316,8 +356,7 @@ pub fn spawn_instances_if_ready(
             Transform::default(),
             RenderLayers::layer(1),
         ))
-        .set_parent_in_place(skeleton_entity)
-        .id();
+        .set_parent_in_place(skeleton_entity);
 
     *spawned = true;
 }
@@ -344,10 +383,6 @@ pub fn setup_scene(mut commands: Commands) {
     // Camera
     commands.spawn((
         Camera3d::default(),
-        Camera {
-            // optional settings
-            ..default()
-        },
         Transform::from_xyz(10.0, 10.0, 10.0).looking_at(Vec3::ZERO, Vec3::Y),
         // maybe add `Frustum` if needed
     ));
@@ -360,6 +395,12 @@ pub fn setup_scene(mut commands: Commands) {
         },
         Transform::from_rotation(Quat::from_euler(EulerRot::XYZ, -0.5, 0.5, 0.0)),
     ));
+
+    commands.spawn(AmbientLight {
+        color: Color::WHITE,
+        brightness: 1.0,
+        ..default()
+    });
 }
 
 pub fn debug_asset_loading(
@@ -377,3 +418,14 @@ pub fn debug_asset_loading(
         info!("Animation loaded with {} clips", anim.clips.len());
     }
 }
+
+// pub fn spawn_cube(mut commands: Commands) {
+//     commands.spawn((
+//         Mesh3d(Mesh::from(bevy::shapes::Cube::default())),
+//         MeshMaterial3d(StandardMaterial {
+//             base_color: Color::RED,
+//             ..default()
+//         }),
+//         Transform::from_xyz(0.0, 0.0, 0.0),
+//     ));
+// }
