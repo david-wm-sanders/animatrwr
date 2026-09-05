@@ -46,10 +46,10 @@ pub struct SkinnedBillboardMaterial {
 
 impl Material for SkinnedBillboardMaterial {
     fn vertex_shader() -> ShaderRef {
-        "shaders/skinned_billboard.wgsl".into()
+        "skinned_billboard.wgsl".into()
     }
     fn fragment_shader() -> ShaderRef {
-        "shaders/skinned_billboard.wgsl".into()
+        "skinned_billboard.wgsl".into()
     }
     fn specialize(
         _pipeline: &MaterialPipeline,
@@ -85,13 +85,19 @@ pub fn animate_skeletons(
             continue;
         }
 
-        let model_handle = models.models.get(&instance.model_name)
-            .expect("Model not found in library");
-        let model_asset = model_assets.get(model_handle)
-            .expect("Model asset not loaded");
+        let model_handle = match models.models.get(&instance.model_name) {
+            Some(h) => h,
+            None => continue,
+        };
+        let model_asset = match model_assets.get(model_handle) {
+            Some(a) => a,
+            None => continue,
+        };
 
-        let clip_idx = anim_asset.name_to_index.get(&anim_player.clip_name)
-            .expect("Clip name not found in animation asset");
+        let clip_idx = match anim_asset.name_to_index.get(&anim_player.clip_name) {
+            Some(idx) => idx,
+            None => continue,
+        };
         let clip = &anim_asset.clips[*clip_idx];
 
         anim_player.time += time.delta_secs() * anim_player.speed;
@@ -109,12 +115,14 @@ pub fn animate_skeletons(
             continue;
         }
 
+        // Find the two keyframes surrounding the current time
         let mut i = 0;
         while i < keyframes.len() - 1 && keyframes[i + 1].time < anim_player.time {
             i += 1;
         }
         let next = i + 1;
         if next >= keyframes.len() {
+            // Use last frame
             update_skeleton_from_frame(&mut skeleton_data, keyframes.last().unwrap(), model_asset);
             continue;
         }
@@ -126,21 +134,30 @@ pub fn animate_skeletons(
         let frame0 = &keyframes[i];
         let frame1 = &keyframes[next];
 
-        let mut current_positions = HashMap::new();
-        for (id, pos0) in frame0.positions.iter() {
-            if let Some(pos1) = frame1.positions.get(id) {
-                let interp = pos0.lerp(*pos1, frac);
-                current_positions.insert(*id, interp);
-            } else {
-                current_positions.insert(*id, *pos0);
-            }
-        }
-        for (id, pos1) in frame1.positions.iter() {
-            if !current_positions.contains_key(id) {
-                current_positions.insert(*id, *pos1);
-            }
+        // Build a map from particle ID to interpolated position
+        let particle_ids = &model_asset.particle_ids_in_order;
+        let pos0 = &frame0.positions;
+        let pos1 = &frame1.positions;
+
+        // Ensure we have the same number of positions as particles
+        if pos0.len() != particle_ids.len() || pos1.len() != particle_ids.len() {
+            // Log a warning if mismatch
+            eprintln!(
+                "Frame position count mismatch: {} vs {} vs {}",
+                pos0.len(),
+                pos1.len(),
+                particle_ids.len()
+            );
+            continue;
         }
 
+        let mut current_positions = HashMap::new();
+        for (idx, &particle_id) in particle_ids.iter().enumerate() {
+            let interp = pos0[idx].lerp(pos1[idx], frac);
+            current_positions.insert(particle_id, interp);
+        }
+
+        // Update bone matrices using the positions
         for (bone_idx, stick) in model_asset.sticks.iter().enumerate() {
             if bone_idx >= 17 { break; }
             if let Some(parent_pos) = current_positions.get(&stick.a) {
@@ -151,9 +168,26 @@ pub fn animate_skeletons(
 }
 
 fn update_skeleton_from_frame(skeleton_data: &mut SkeletonData, frame: &Keyframe, model: &VoxelModelAsset) {
+    let particle_ids = &model.particle_ids_in_order;
+    let positions = &frame.positions;
+
+    if positions.len() != particle_ids.len() {
+        eprintln!(
+            "Frame position count mismatch: {} vs {}",
+            positions.len(),
+            particle_ids.len()
+        );
+        return;
+    }
+
+    let mut current_positions = HashMap::new();
+    for (idx, &particle_id) in particle_ids.iter().enumerate() {
+        current_positions.insert(particle_id, positions[idx]);
+    }
+
     for (bone_idx, stick) in model.sticks.iter().enumerate() {
         if bone_idx >= 17 { break; }
-        if let Some(pos) = frame.positions.get(&stick.a) {
+        if let Some(pos) = current_positions.get(&stick.a) {
             skeleton_data.bone_matrices[bone_idx] = Mat4::from_translation(*pos);
         }
     }

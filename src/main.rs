@@ -28,7 +28,7 @@ fn main() {
 
     app.add_systems(Startup, (setup_scene, setup_assets_and_libraries).chain())
         .add_systems(Update, (
-            debug_asset_loading,
+            // debug_asset_loading,
             animate_skeletons,
             update_skinned_materials,
             spawn_instances_if_ready,

@@ -23,12 +23,19 @@ pub struct VoxelsXml {
 
 #[derive(Debug, Deserialize)]
 pub struct VoxelXml {
+    #[serde(rename = "@x")]
     pub x: i32,
+    #[serde(rename = "@y")]
     pub y: i32,
+    #[serde(rename = "@z")]
     pub z: i32,
+    #[serde(rename = "@r")]
     pub r: f32,
+    #[serde(rename = "@g")]
     pub g: f32,
+    #[serde(rename = "@b")]
     pub b: f32,
+    #[serde(rename = "@a")]
     pub a: f32,
 }
 
@@ -40,7 +47,7 @@ pub struct SkeletonVoxelBindingsXml {
 
 #[derive(Debug, Deserialize)]
 pub struct GroupXml {
-    #[serde(rename = "constraintIndex")]
+    #[serde(rename = "@constraintIndex")]
     pub constraint_index: u32,
     #[serde(rename = "voxel")]
     pub voxel_refs: Vec<VoxelRefXml>,
@@ -48,7 +55,7 @@ pub struct GroupXml {
 
 #[derive(Debug, Deserialize)]
 pub struct VoxelRefXml {
-    #[serde(rename = "index")]
+    #[serde(rename = "@index")]
     pub index: usize,
 }
 
@@ -62,15 +69,21 @@ pub struct SkeletonXml {
 
 #[derive(Debug, Deserialize)]
 pub struct ParticleXml {
+    #[serde(rename = "@id")]
     pub id: u32,
+    #[serde(rename = "@x")]
     pub x: f32,
+    #[serde(rename = "@y")]
     pub y: f32,
+    #[serde(rename = "@z")]
     pub z: f32,
 }
 
 #[derive(Debug, Deserialize)]
 pub struct StickXml {
+    #[serde(rename = "@a")]
     pub a: u32,
+    #[serde(rename = "@b")]
     pub b: u32,
 }
 
@@ -84,10 +97,13 @@ pub struct AnimationsXml {
 
 #[derive(Debug, Deserialize)]
 pub struct AnimationXml {
+    #[serde(rename = "@comment")]
     pub comment: String,
-    #[serde(rename = "loop")]
+    #[serde(rename = "@loop")]
     pub looped: u8,
+    #[serde(rename = "@end")]
     pub end: f32,
+    #[serde(rename = "@speed")]
     pub speed: f32,
     #[serde(rename = "frame")]
     pub frames: Vec<FrameXml>,
@@ -95,6 +111,7 @@ pub struct AnimationXml {
 
 #[derive(Debug, Deserialize)]
 pub struct FrameXml {
+    #[serde(rename = "@time")]
     pub time: f32,
     #[serde(rename = "position")]
     pub positions: Vec<PositionXml>,
@@ -102,9 +119,11 @@ pub struct FrameXml {
 
 #[derive(Debug, Deserialize)]
 pub struct PositionXml {
-    // pub id: u32,
+    #[serde(rename = "@x")]
     pub x: f32,
+    #[serde(rename = "@y")]
     pub y: f32,
+    #[serde(rename = "@z")]
     pub z: f32,
 }
 
@@ -113,10 +132,15 @@ pub fn parse_voxel_model(xml_data: &str) -> VoxelModelAsset {
     let model_xml: ModelXml = from_str(xml_data)
         .expect("Failed to deserialize model XML");
 
+    let particle_ids_in_order: Vec<u32> = model_xml.skeleton.particles
+    .iter()
+    .map(|p| p.id)
+    .collect();
+
     let particles: HashMap<u32, Vec3> = model_xml.skeleton.particles
         .into_iter()
         .map(|p| (p.id, Vec3::new(p.x, p.y, p.z)))
-        .collect();
+        .collect();    
 
     let sticks: Vec<Stick> = model_xml.skeleton.sticks
         .into_iter()
@@ -166,6 +190,7 @@ pub fn parse_voxel_model(xml_data: &str) -> VoxelModelAsset {
         bone_rest_positions: rest_positions,
         sticks,
         particle_rest_positions: particles,
+        particle_ids_in_order
     }
 }
 
@@ -179,16 +204,16 @@ pub fn parse_animation_asset(xml_data: &str) -> VoxelAnimationAsset {
     for (idx, anim) in anim_xml.animations.into_iter().enumerate() {
         let keyframes = anim.frames.into_iter()
             .map(|frame| {
-                let positions: HashMap<u32, Vec3> = frame.positions
+                let positions: Vec<Vec3> = frame.positions
                     .into_iter()
-                    .map(|pos| (pos.id, Vec3::new(pos.x, pos.y, pos.z)))
+                    .map(|pos| Vec3::new(pos.x, pos.y, pos.z))
                     .collect();
                 Keyframe {
                     time: frame.time,
                     positions,
-                }
-            })
-            .collect();
+        }
+    })
+    .collect();
 
         let clip = AnimationClip {
             name: anim.comment.clone(),
