@@ -12,6 +12,8 @@ bevy = { version = "0.19.1", default-features = false, features = [
     "bevy_window",         # for window creation
     "bevy_winit",          # for event loop
     "bevy_log",
+    "tonemapping_luts",
+    "zstd_rust",
 ] }
 
 quick-xml = { version = "0.42", features = ["serialize"] }
