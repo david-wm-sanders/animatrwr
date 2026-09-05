@@ -4,6 +4,7 @@ use bevy::render::mesh::{Indices, MeshVertexBufferLayoutRef, MeshVertexAttribute
 use bevy::camera::visibility::RenderLayers;
 use bevy::pbr::{Material, MaterialPipeline, MaterialPipelineKey, MeshMaterial3d};
 use bevy::asset::RenderAssetUsages;
+use bevy::render::storage::ShaderBuffer;
 use bevy::shader::ShaderRef;
 // use bevy::core_pipeline::core_3d::
 use std::collections::HashMap;
@@ -41,17 +42,22 @@ impl Default for SkinnedUniforms {
 
 #[derive(Asset, AsBindGroup, TypePath, Clone)]
 pub struct SkinnedBillboardMaterial {
+    #[uniform(100)] 
     pub uniforms: SkinnedUniforms,
-    pub point_cloud: Vec<GpuPointVertex>,
+    #[storage(101, read_only)]
+    // pub point_cloud: Vec<GpuPointVertex>,
+    pub point_cloud: Handle<ShaderBuffer>
 }
 
 
 impl Material for SkinnedBillboardMaterial {
     fn vertex_shader() -> ShaderRef {
-        "shaders/skinned_billboard.wgsl".into()
+        // "shaders/skinned_billboard.wgsl".into()
+        "shaders/debug.wgsl".into()
     }
     fn fragment_shader() -> ShaderRef {
-        "shaders/skinned_billboard.wgsl".into()
+        // "shaders/skinned_billboard.wgsl".into()
+        "shaders/debug.wgsl".into()
     }
     fn specialize(
         _pipeline: &MaterialPipeline,
@@ -238,7 +244,8 @@ pub fn spawn_instances_if_ready(
     models: Res<ModelLibrary>,
     model_assets: Res<Assets<VoxelModelAsset>>,
     mut materials: ResMut<Assets<SkinnedBillboardMaterial>>,
-    mut std_materials: ResMut<Assets<StandardMaterial>>,
+    // mut std_materials: ResMut<Assets<StandardMaterial>>,
+    mut shaders: ResMut<Assets<ShaderBuffer>>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut spawned: Local<bool>,
 ) {
@@ -293,10 +300,13 @@ pub fn spawn_instances_if_ready(
 
     let mesh_handle = meshes.add(mesh);
 
-    let test_material = std_materials.add(StandardMaterial {
-        base_color: Color::WHITE,
-        ..default()
-    });
+    // let test_material = std_materials.add(StandardMaterial {
+    //     base_color: Color::WHITE,
+    //     ..default()
+    // });
+
+    let buffer_asset = ShaderBuffer::from(point_cloud);
+    let buffer_handle = shaders.add(buffer_asset);
 
     // --------------------------------------------------------------
     // Materials – large point size for visibility
@@ -307,7 +317,7 @@ pub fn spawn_instances_if_ready(
             outline_mode: 0,
             ..default()
         },
-        point_cloud: point_cloud.clone(),
+        point_cloud: buffer_handle.clone(),
     };
     let main_mat_handle = materials.add(main_material);
 
@@ -319,7 +329,7 @@ pub fn spawn_instances_if_ready(
             outline_mode: 1,
             ..default()
         },
-        point_cloud: point_cloud.clone(),
+        point_cloud: buffer_handle,
     };
     let outline_mat_handle = materials.add(outline_material);
 
@@ -391,7 +401,7 @@ pub fn setup_assets_and_libraries(
 pub fn setup_scene(mut commands: Commands) {
     // Camera
     commands.spawn((
-        Camera::default(),
+        // Camera::default(),
         Camera3d::default(),
         Transform::from_xyz(10.0, 10.0, 10.0).looking_at(Vec3::ZERO, Vec3::Y),
         // maybe add `Frustum` if needed
@@ -447,28 +457,28 @@ pub fn spawn_debug_cube(
     ));
 }
 
-pub fn check_material_pipeline(
-    pipeline_cache: Option<Res<PipelineCache>>,
-    materials: Res<Assets<SkinnedBillboardMaterial>>,
-    query: Query<&MeshMaterial3d<SkinnedBillboardMaterial>>,
-) {
-    let pipeline_cache = match pipeline_cache {
-        Some(p) => p,
-        None => {
-            // info!("No pipeline cache yet...");
-            return;
-        },
-    };
+// pub fn check_material_pipeline(
+//     pipeline_cache: Option<Res<PipelineCache>>,
+//     materials: Res<Assets<SkinnedBillboardMaterial>>,
+//     query: Query<&MeshMaterial3d<SkinnedBillboardMaterial>>,
+// ) {
+//     let pipeline_cache = match pipeline_cache {
+//         Some(p) => p,
+//         None => {
+//             // info!("No pipeline cache yet...");
+//             return;
+//         },
+//     };
 
-    for mat in query.iter() {
-        let handle = &mat.0;
-        if let Some(material) = materials.get(handle) {
-            // We can't directly get pipeline status from material, but we can check the pipeline cache
-            // This is a bit indirect; we'll just print that we're checking.
-            info!("Checking material pipeline for {:?}", handle);
-        }
-    }
-}
+//     for mat in query.iter() {
+//         let handle = &mat.0;
+//         if let Some(material) = materials.get(handle) {
+//             // We can't directly get pipeline status from material, but we can check the pipeline cache
+//             // This is a bit indirect; we'll just print that we're checking.
+//             info!("Checking material pipeline for {:?}", handle);
+//         }
+//     }
+// }
 
 pub fn check_shader_loaded(
     asset_server: Res<AssetServer>,
@@ -479,5 +489,85 @@ pub fn check_shader_loaded(
         info!("Shader loaded successfully");
     } else {
         info!("Shader not loaded yet or failed");
+    }
+}
+
+// pub fn log_pipeline_errors(
+//     pipeline_cache: Res<PipelineCache>,
+//     materials: Res<Assets<SkinnedBillboardMaterial>>,
+//     query: Query<&MeshMaterial3d<SkinnedBillboardMaterial>>,
+// ) {
+//     for mat_handle in query.iter() {
+//         let handle = &mat_handle.0;
+//         if let Some(handle) = materials.get(handle) {
+//             if let Some(pipeline) = pipeline_cache.get_render_pipeline(handle) {
+//                 info!("Pipeline ready for material");
+//             } else {
+//                 if let Some(error) = pipeline_cache.get_render_pipeline_error(handle) {
+//                     error!("Pipeline error: {:?}", error);
+//                 } else {
+//                     info!("⏳ Pipeline still compiling...");
+//                 }
+//             }
+//         }
+//     }
+// }
+
+
+pub fn spawn_debug_quad(
+    mut commands: Commands,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<SkinnedBillboardMaterial>>,
+    mut shaders: ResMut<Assets<ShaderBuffer>>,
+) {
+    let mut mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default());
+    let positions = vec![
+        [-0.5, -0.5, 0.0],
+        [0.5, -0.5, 0.0],
+        [-0.5, 0.5, 0.0],
+        [0.5, 0.5, 0.0],
+    ];
+    let point_indices = vec![0u32; 4];
+    let indices = vec![0, 1, 2, 2, 1, 3];
+    mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, positions);
+    let attr = MeshVertexAttribute::new("point_index", 4, VertexFormat::Uint32);
+    mesh.insert_attribute(attr, point_indices);
+    mesh.insert_indices(Indices::U32(indices));
+    let mesh_handle = meshes.add(mesh);
+
+    // Create a point cloud with a single point at (0,0,0)
+    let point = GpuPointVertex {
+        position: [0.0, 0.0, 0.0],
+        normal: [0.0, 1.0, 0.0],
+        color: [1.0, 0.0, 0.0, 1.0],
+        bone_index: 0,
+        _pad: 0,
+    };
+    let point_cloud = vec![point];
+    let buffer_asset = ShaderBuffer::from(point_cloud);
+    let buffer_handle = shaders.add(buffer_asset);
+    let material = SkinnedBillboardMaterial {
+        uniforms: SkinnedUniforms {
+            point_size: 1.0,
+            outline_mode: 0,
+            ..default()
+        },
+        point_cloud: buffer_handle,
+    };
+    let mat_handle = materials.add(material);
+
+    commands.spawn((
+        Mesh3d(mesh_handle),
+        MeshMaterial3d(mat_handle),
+        Transform::from_xyz(0.0, 2.0, 0.0),
+    ));
+}
+
+
+pub fn debug_mesh_visibility(
+    query: Query<(&Mesh3d, &Transform, &Visibility)>,
+) {
+    for (mesh, transform, vis) in query.iter() {
+        info!("Mesh visible: {:?}, transform: {:?}", vis, transform);
     }
 }

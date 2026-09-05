@@ -143,7 +143,7 @@ pub fn parse_voxel_model(xml_data: &str) -> VoxelModelAsset {
         .into_iter()
         .map(|p| (p.id, Vec3::new(p.x, p.y, p.z)))
         .collect();
-    dbg!(&particles);    
+    // dbg!(&particles);
 
     let sticks: Vec<Stick> = model_xml.skeleton.sticks
         .into_iter()
@@ -190,6 +190,7 @@ pub fn parse_voxel_model(xml_data: &str) -> VoxelModelAsset {
             }
         }
     }
+    // dbg!(&point_cloud);
 
     VoxelModelAsset {
         point_cloud,
