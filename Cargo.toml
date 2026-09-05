@@ -1,0 +1,36 @@
+[package]
+name = "animatrwr"
+version = "0.1.2"
+edition = "2021"
+
+[dependencies]
+bevy = { version = "0.19.1", default-features = false, features = [
+    "bevy_asset",          # for asset loading and embedded_asset!
+    "bevy_render",         # for Buffer, RenderDevice, shader pipeline
+    "bevy_pbr",            # for Material, MaterialPlugin, Mesh3d
+    "bevy_core_pipeline",  # for camera, render passes
+    "bevy_window",         # for window creation
+    "bevy_winit",          # for event loop
+] }
+
+quick-xml = { version = "0.42", features = ["serialize"] }
+serde = { version = "1", features = ["derive"] }
+bytemuck = "1.25.2"
+
+
+# Enable a small amount of optimization in the dev profile.
+[profile.dev]
+opt-level = 1
+
+# Enable a large amount of optimization in the dev profile for dependencies.
+[profile.dev.package."*"]
+opt-level = 3
+
+# Enable more optimization in the release profile at the cost of compile time.
+[profile.release]
+# Compile the entire crate as one unit.
+# Slows compile times, marginal improvements.
+codegen-units = 1
+# Do a second optimization pass over the entire program, including dependencies.
+# Slows compile times, marginal improvements.
+lto = "thin"

@@ -1,0 +1,35 @@
+use bevy::prelude::*;
+
+mod assets;
+mod components;
+mod resources;
+mod systems;
+mod parsing;
+
+use assets::*;
+use components::*;
+use resources::*;
+use systems::*;
+
+fn main() {
+    let mut app = App::new();
+
+    app.add_plugins(DefaultPlugins)
+        .init_asset::<VoxelModelAsset>()
+        .init_asset::<VoxelAnimationAsset>()
+        .init_asset_loader::<VoxelModelLoader>()
+        .init_asset_loader::<VoxelAnimationLoader>()
+        .add_plugins(MaterialPlugin::<SkinnedBillboardMaterial>::default());
+
+    // Embed the asset files
+    embedded_asset!(app, "assets/soldier_female.voxel");
+    embedded_asset!(app, "assets/soldier_walk.anim");
+
+    app.add_systems(Startup, setup_assets_and_libraries)
+        .add_systems(Update, (
+            animate_skeletons,
+            update_skinned_materials,
+            spawn_instances_if_ready,
+        ).chain())
+        .run();
+}
