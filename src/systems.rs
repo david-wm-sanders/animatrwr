@@ -1,11 +1,13 @@
 use bevy::prelude::*;
 use bevy::render::render_resource::*;
-use bevy::render::mesh::{Indices, MeshVertexBufferLayoutRef, MeshVertexAttribute, MeshVertexAttributeId};
+use bevy::render::mesh::{Indices, MeshVertexBufferLayoutRef, MeshVertexAttribute};
 use bevy::camera::visibility::RenderLayers;
 use bevy::pbr::{Material, MaterialPipeline, MaterialPipelineKey, MeshMaterial3d};
 use bevy::asset::RenderAssetUsages;
 use bevy::shader::ShaderRef;
+// use bevy::core_pipeline::core_3d::
 use std::collections::HashMap;
+use std::io::pipe;
 use crate::assets::*;
 use crate::components::*;
 use crate::resources::*;
@@ -46,10 +48,10 @@ pub struct SkinnedBillboardMaterial {
 
 impl Material for SkinnedBillboardMaterial {
     fn vertex_shader() -> ShaderRef {
-        "skinned_billboard.wgsl".into()
+        "shaders/skinned_billboard.wgsl".into()
     }
     fn fragment_shader() -> ShaderRef {
-        "skinned_billboard.wgsl".into()
+        "shaders/skinned_billboard.wgsl".into()
     }
     fn specialize(
         _pipeline: &MaterialPipeline,
@@ -226,17 +228,14 @@ pub fn update_skinned_materials(
 // Spawning system
 // ----------------------------------------------
 
-// use bevy::render::mesh::MeshVertexAttributeId;
-// use bevy::render::render_resource::{VertexStepMode, VertexFormat};
-
-// use bevy::render::mesh::{Indices, MeshVertexAttribute};
-use bevy::render::render_resource::{VertexStepMode, VertexFormat};
+use bevy::render::render_resource::{VertexFormat};
 
 pub fn spawn_instances_if_ready(
     mut commands: Commands,
     models: Res<ModelLibrary>,
     model_assets: Res<Assets<VoxelModelAsset>>,
     mut materials: ResMut<Assets<SkinnedBillboardMaterial>>,
+    mut std_materials: ResMut<Assets<StandardMaterial>>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut spawned: Local<bool>,
 ) {
@@ -280,22 +279,28 @@ pub fn spawn_instances_if_ready(
         indices.extend_from_slice(&[base, base + 1, base + 2, base + 2, base + 1, base + 3]);
     }
 
+    info!("Mesh has {} vertices and {} indices", positions.len(), indices.len());
     let mut mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default());
     mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, positions);
 
     // Custom attribute for point index (per-vertex)
-    let point_index_attr = MeshVertexAttribute::new("point_index", 1, VertexFormat::Uint32);
+    let point_index_attr = MeshVertexAttribute::new("point_index", 4, VertexFormat::Uint32);
     mesh.insert_attribute(point_index_attr, point_indices);
     mesh.insert_indices(Indices::U32(indices));
 
     let mesh_handle = meshes.add(mesh);
+
+    let test_material = std_materials.add(StandardMaterial {
+        base_color: Color::WHITE,
+        ..default()
+    });
 
     // --------------------------------------------------------------
     // Materials – large point size for visibility
     // --------------------------------------------------------------
     let main_material = SkinnedBillboardMaterial {
         uniforms: SkinnedUniforms {
-            point_size: 0.5,
+            point_size: 1.0,
             outline_mode: 0,
             ..default()
         },
@@ -305,9 +310,9 @@ pub fn spawn_instances_if_ready(
 
     let outline_material = SkinnedBillboardMaterial {
         uniforms: SkinnedUniforms {
-            point_size: 0.6,
-            outline_color: Vec4::new(1.0, 0.0, 0.0, 1.0),
-            outline_offset: 0.02,
+            point_size: 1.0,
+            outline_color: Vec4::new(0.0, 1.0, 0.0, 1.0),
+            outline_offset: 0.2,
             outline_mode: 1,
             ..default()
         },
@@ -330,7 +335,7 @@ pub fn spawn_instances_if_ready(
             ModelInstance {
                 model_name: "soldier_female".to_string(),
             },
-            Transform::default(),
+            Transform::from_xyz(0.0, 2.0, 0.0),
         ))
         .id();
 
@@ -341,6 +346,7 @@ pub fn spawn_instances_if_ready(
         .spawn((
             Mesh3d(mesh_handle.clone()),
             MeshMaterial3d(outline_mat_handle),
+            // MeshMaterial3d(test_material),
             skeleton_ref.clone(),
             Transform::default(),
             RenderLayers::layer(0),
@@ -382,6 +388,7 @@ pub fn setup_assets_and_libraries(
 pub fn setup_scene(mut commands: Commands) {
     // Camera
     commands.spawn((
+        Camera::default(),
         Camera3d::default(),
         Transform::from_xyz(10.0, 10.0, 10.0).looking_at(Vec3::ZERO, Vec3::Y),
         // maybe add `Frustum` if needed
@@ -396,11 +403,11 @@ pub fn setup_scene(mut commands: Commands) {
         Transform::from_rotation(Quat::from_euler(EulerRot::XYZ, -0.5, 0.5, 0.0)),
     ));
 
-    commands.spawn(AmbientLight {
-        color: Color::WHITE,
-        brightness: 1.0,
-        ..default()
-    });
+    // commands.spawn(AmbientLight {
+    //     color: Color::WHITE,
+    //     brightness: 1.0,
+    //     ..default()
+    // });
 }
 
 pub fn debug_asset_loading(
@@ -419,13 +426,42 @@ pub fn debug_asset_loading(
     }
 }
 
-// pub fn spawn_cube(mut commands: Commands) {
-//     commands.spawn((
-//         Mesh3d(Mesh::from(bevy::shapes::Cube::default())),
-//         MeshMaterial3d(StandardMaterial {
-//             base_color: Color::RED,
-//             ..default()
-//         }),
-//         Transform::from_xyz(0.0, 0.0, 0.0),
-//     ));
-// }
+// use bevy::shapes::Cube;
+use bevy::color::palettes::css::RED;
+
+pub fn spawn_debug_cube(
+    mut commands: Commands,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+) {
+    let mesh_handle = meshes.add(Cuboid::default());
+    let mat_handle = materials.add(StandardMaterial {
+        base_color: RED.into(),
+        ..default()
+    });
+    commands.spawn((
+        Mesh3d(mesh_handle),
+        MeshMaterial3d(mat_handle),
+        Transform::from_xyz(0.0, 0.0, 0.0),
+    ));
+}
+
+pub fn check_material_pipeline(
+    pipeline_cache: Option<Res<PipelineCache>>,
+    materials: Res<Assets<SkinnedBillboardMaterial>>,
+    query: Query<&MeshMaterial3d<SkinnedBillboardMaterial>>,
+) {
+    let pipeline_cache = match pipeline_cache {
+        Some(p) => p,
+        None => return,
+    };
+
+    for mat in query.iter() {
+        let handle = &mat.0;
+        if let Some(material) = materials.get(handle) {
+            // We can't directly get pipeline status from material, but we can check the pipeline cache
+            // This is a bit indirect; we'll just print that we're checking.
+            info!("Checking material pipeline for {:?}", handle);
+        }
+    }
+}
