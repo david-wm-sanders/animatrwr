@@ -25,7 +25,7 @@ fn main() {
     embedded_asset!(app, "../assets/agent.model");
     embedded_asset!(app, "../assets/agent_walk.animation");
 
-    app.add_systems(Startup, setup_assets_and_libraries)
+    app.add_systems(Startup, (setup_scene, setup_assets_and_libraries).chain())
         .add_systems(Update, (
             animate_skeletons,
             update_skinned_materials,

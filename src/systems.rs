@@ -397,3 +397,25 @@ pub fn setup_assets_and_libraries(
     commands.insert_resource(model_lib);
     commands.insert_resource(GlobalAnimationAsset(anim_handle));
 }
+
+pub fn setup_scene(mut commands: Commands) {
+    // Camera
+    commands.spawn((
+        Camera3d::default(),
+        Camera {
+            // optional settings
+            ..default()
+        },
+        Transform::from_xyz(10.0, 10.0, 10.0).looking_at(Vec3::ZERO, Vec3::Y),
+        // maybe add `Frustum` if needed
+    ));
+
+    // Light
+    commands.spawn((
+        DirectionalLight {
+            illuminance: 5000.0,
+            ..default()
+        },
+        Transform::from_rotation(Quat::from_euler(EulerRot::XYZ, -0.5, 0.5, 0.0)),
+    ));
+}
