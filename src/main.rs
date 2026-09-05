@@ -26,10 +26,15 @@ fn main() {
     embedded_asset!(app, "assets/agent.model");
     embedded_asset!(app, "assets/agent_walk.animation");
 
-    app.add_systems(Startup, (setup_scene, setup_assets_and_libraries, spawn_debug_cube).chain())
+    app.add_systems(Startup, (
+            setup_scene,
+            setup_assets_and_libraries,
+            // spawn_debug_cube,
+        ).chain())
         .add_systems(Update, (
             // debug_asset_loading,
             check_material_pipeline,
+            // check_shader_loaded,
             animate_skeletons,
             update_skinned_materials,
             spawn_instances_if_ready,

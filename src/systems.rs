@@ -7,7 +7,7 @@ use bevy::asset::RenderAssetUsages;
 use bevy::shader::ShaderRef;
 // use bevy::core_pipeline::core_3d::
 use std::collections::HashMap;
-use std::io::pipe;
+// use std::io::pipe;
 use crate::assets::*;
 use crate::components::*;
 use crate::resources::*;
@@ -17,7 +17,7 @@ use crate::resources::*;
 // ----------------------------------------------
 
 #[derive(Clone, ShaderType)]
-struct SkinnedUniforms {
+pub struct SkinnedUniforms {
     bones: [Mat4; 17],
     point_size: f32,
     outline_color: Vec4,
@@ -30,9 +30,9 @@ impl Default for SkinnedUniforms {
     fn default() -> Self {
         Self {
             bones: [Mat4::IDENTITY; 17],
-            point_size: 0.05,
+            point_size: 0.5,
             outline_color: Vec4::new(0.0, 0.0, 0.0, 1.0),
-            outline_offset: 0.01,
+            outline_offset: 0.05,
             outline_mode: 0,
             _pad: Vec3::ZERO,
         }
@@ -79,7 +79,10 @@ pub fn animate_skeletons(
     // Early return if the animation asset hasn't loaded yet
     let anim_asset = match anim_assets.get(&anim_asset_handle.0) {
         Some(a) => a,
-        None => return,
+        None => {
+            dbg!("Animation asset not loaded yet...");
+            return;
+        },
     };
 
     for (mut skeleton_data, mut anim_player, instance) in query.iter_mut() {
@@ -327,7 +330,7 @@ pub fn spawn_instances_if_ready(
         .spawn((
             SkeletonData::default(),
             AnimationPlayer {
-                clip_name: "walk".to_string(),
+                clip_name: "walking".to_string(),
                 time: 0.0,
                 playing: true,
                 speed: 1.0,
@@ -426,17 +429,15 @@ pub fn debug_asset_loading(
     }
 }
 
-// use bevy::shapes::Cube;
-use bevy::color::palettes::css::RED;
-
 pub fn spawn_debug_cube(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
-    let mesh_handle = meshes.add(Cuboid::default());
+    let mesh_handle = meshes.add(Cuboid::new(5.,5.,5.));
     let mat_handle = materials.add(StandardMaterial {
-        base_color: RED.into(),
+        base_color: Color::srgba(0.2, 0.7, 0.1, 0.5),
+        alpha_mode: AlphaMode::Blend,
         ..default()
     });
     commands.spawn((
@@ -453,7 +454,10 @@ pub fn check_material_pipeline(
 ) {
     let pipeline_cache = match pipeline_cache {
         Some(p) => p,
-        None => return,
+        None => {
+            // info!("No pipeline cache yet...");
+            return;
+        },
     };
 
     for mat in query.iter() {
@@ -463,5 +467,17 @@ pub fn check_material_pipeline(
             // This is a bit indirect; we'll just print that we're checking.
             info!("Checking material pipeline for {:?}", handle);
         }
+    }
+}
+
+pub fn check_shader_loaded(
+    asset_server: Res<AssetServer>,
+    shaders: Res<Assets<Shader>>,
+) {
+    let shader_handle: Handle<Shader> = asset_server.load("shaders/skinned_billboard.wgsl");
+    if let Some(shader) = shaders.get(&shader_handle) {
+        info!("Shader loaded successfully");
+    } else {
+        info!("Shader not loaded yet or failed");
     }
 }

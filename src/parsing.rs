@@ -131,21 +131,25 @@ pub struct PositionXml {
 pub fn parse_voxel_model(xml_data: &str) -> VoxelModelAsset {
     let model_xml: ModelXml = from_str(xml_data)
         .expect("Failed to deserialize model XML");
+    // dbg!(&model_xml);
 
     let particle_ids_in_order: Vec<u32> = model_xml.skeleton.particles
-    .iter()
-    .map(|p| p.id)
-    .collect();
+        .iter()
+        .map(|p| p.id)
+        .collect();
+    // dbg!(&particle_ids_in_order);
 
     let particles: HashMap<u32, Vec3> = model_xml.skeleton.particles
         .into_iter()
         .map(|p| (p.id, Vec3::new(p.x, p.y, p.z)))
-        .collect();    
+        .collect();
+    dbg!(&particles);    
 
     let sticks: Vec<Stick> = model_xml.skeleton.sticks
         .into_iter()
         .map(|s| Stick { a: s.a, b: s.b })
         .collect();
+    // dbg!(&sticks);
 
     let mut rest_positions = [Vec3::ZERO; 17];
     let mut inverse_bind = [Mat4::IDENTITY; 17];
@@ -155,12 +159,15 @@ pub fn parse_voxel_model(xml_data: &str) -> VoxelModelAsset {
         rest_positions[i] = parent_pos;
         inverse_bind[i] = Mat4::from_translation(-parent_pos);
     }
+    // dbg!(&rest_positions);
+    // dbg!(&inverse_bind);
 
     let voxels_by_index: HashMap<usize, VoxelXml> = model_xml.voxels.voxels
         .into_iter()
         .enumerate()
         .map(|(idx, v)| (idx, v))
         .collect();
+    // dbg!(&voxels_by_index);
 
     let mut point_cloud = Vec::new();
     for group in model_xml.bindings.groups {
