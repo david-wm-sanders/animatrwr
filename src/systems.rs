@@ -1,16 +1,18 @@
 use bevy::prelude::*;
 use bevy::render::render_resource::*;
-use bevy::mesh::MeshVertexBufferLayoutRef;
-use bevy::pbr::{Material, MaterialPipeline, MaterialPipelineKey, MeshMaterial3d};
-use bevy::shader::{ShaderRef};
-use bevy::render::mesh::PrimitiveTopology;
-use bevy::asset::RenderAssetUsages;
-// use bevy::core_pipeline::layers::RenderLayers;
+use bevy::render::mesh::MeshVertexBufferLayoutRef;
 use bevy::camera::visibility::RenderLayers;
+use bevy::pbr::{Material, MaterialPipeline, MaterialPipelineKey, MeshMaterial3d};
+use bevy::asset::RenderAssetUsages;
+use bevy::shader::ShaderRef;
 use std::collections::HashMap;
 use crate::assets::*;
 use crate::components::*;
 use crate::resources::*;
+
+// ----------------------------------------------
+// Uniforms
+// ----------------------------------------------
 
 #[derive(Clone, ShaderType)]
 struct SkinnedUniforms {
@@ -35,16 +37,104 @@ impl Default for SkinnedUniforms {
     }
 }
 
-#[derive(Asset, TypePath, Debug, Clone)]
-pub struct PointCloudBuffer(pub Vec<GpuPointVertex>);
+// ----------------------------------------------
+// Material with manual AsBindGroup
+// ----------------------------------------------
 
 #[derive(Asset, AsBindGroup, TypePath, Clone)]
 pub struct SkinnedBillboardMaterial {
-    #[uniform(100)]
-    uniforms: SkinnedUniforms,
-    #[storage(101, read_only, buffer)]
-    point_cloud: Handle<PointCloudBuffer>,
+    pub uniforms: SkinnedUniforms,
+    pub point_cloud: Vec<GpuPointVertex>,
 }
+
+// impl AsBindGroup for SkinnedBillboardMaterial {
+//     type Data = ();
+
+//     fn bind_group_layout(&self, layout: &mut RenderLayout) -> Result<(), AsBindGroupError> {
+//         // Add uniform binding at group 2, binding 100
+//         layout.add_binding(
+//             2,
+//             &BindGroupLayoutEntry {
+//                 binding: 100,
+//                 visibility: ShaderVisibility::All,
+//                 ty: BindingType::Buffer {
+//                     ty: BufferBindingType::Uniform,
+//                     has_dynamic_offset: false,
+//                     min_binding_size: None,
+//                 },
+//                 count: None,
+//             },
+//         );
+//         // Add storage binding at group 2, binding 101
+//         layout.add_binding(
+//             2,
+//             &BindGroupLayoutEntry {
+//                 binding: 101,
+//                 visibility: ShaderVisibility::All,
+//                 ty: BindingType::Buffer {
+//                     ty: BufferBindingType::Storage { read_only: true },
+//                     has_dynamic_offset: false,
+//                     min_binding_size: None,
+//                 },
+//                 count: None,
+//             },
+//         );
+//         Ok(())
+//     }
+
+//     fn bind_group(
+//         &self,
+//         layout: &RenderLayout,
+//         render_device: &RenderDevice,
+//         render_queue: &RenderQueue,
+//     ) -> Result<BindGroup, AsBindGroupError> {
+//         // Uniform buffer
+//         let uniform_buffer = render_device.create_buffer(&BufferDescriptor {
+//             label: Some("skinned_uniforms"),
+//             size: std::mem::size_of::<SkinnedUniforms>() as u64,
+//             usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
+//             mapped_at_creation: false,
+//         });
+//         render_queue.write_buffer(&uniform_buffer, 0, bytemuck::cast_slice(&[self.uniforms]));
+
+//         // Storage buffer for point cloud
+//         let storage_buffer = render_device.create_buffer(&BufferDescriptor {
+//             label: Some("point_cloud_storage"),
+//             size: (self.point_cloud.len() * std::mem::size_of::<GpuPointVertex>()) as u64,
+//             usage: BufferUsages::STORAGE | BufferUsages::COPY_DST,
+//             mapped_at_creation: false,
+//         });
+//         render_queue.write_buffer(&storage_buffer, 0, bytemuck::cast_slice(&self.point_cloud));
+
+//         // Bind group entries
+//         let entries = [
+//             BindGroupEntry {
+//                 binding: 100,
+//                 resource: BindingResource::Buffer(BufferBinding {
+//                     buffer: &uniform_buffer,
+//                     offset: 0,
+//                     size: None,
+//                 }),
+//             },
+//             BindGroupEntry {
+//                 binding: 101,
+//                 resource: BindingResource::Buffer(BufferBinding {
+//                     buffer: &storage_buffer,
+//                     offset: 0,
+//                     size: None,
+//                 }),
+//             },
+//         ];
+
+//         let bind_group = render_device.create_bind_group(&BindGroupDescriptor {
+//             label: Some("skinned_billboard_bind_group"),
+//             layout: &layout.bind_group_layouts[2],
+//             entries: &entries,
+//         });
+
+//         Ok(bind_group)
+//     }
+// }
 
 impl Material for SkinnedBillboardMaterial {
     fn vertex_shader() -> ShaderRef {
@@ -65,7 +155,7 @@ impl Material for SkinnedBillboardMaterial {
 }
 
 // ----------------------------------------------
-// Animation system (updates parent skeleton)
+// Animation system
 // ----------------------------------------------
 
 pub fn animate_skeletons(
@@ -74,14 +164,13 @@ pub fn animate_skeletons(
     model_assets: Res<Assets<VoxelModelAsset>>,
     anim_asset_handle: Res<GlobalAnimationAsset>,
     anim_assets: Res<Assets<VoxelAnimationAsset>>,
-    mut query: Query<(
-        &mut SkeletonData,
-        &mut AnimationPlayer,
-        &ModelInstance,
-    )>,
+    mut query: Query<(&mut SkeletonData, &mut AnimationPlayer, &ModelInstance)>,
 ) {
-    let anim_asset = anim_assets.get(&anim_asset_handle.0)
-        .expect("Global animation asset not loaded");
+    // Early return if the animation asset hasn't loaded yet
+    let anim_asset = match anim_assets.get(&anim_asset_handle.0) {
+        Some(a) => a,
+        None => return,
+    };
 
     for (mut skeleton_data, mut anim_player, instance) in query.iter_mut() {
         if !anim_player.playing {
@@ -97,7 +186,6 @@ pub fn animate_skeletons(
             .expect("Clip name not found in animation asset");
         let clip = &anim_asset.clips[*clip_idx];
 
-        // Update time
         anim_player.time += time.delta_secs() * anim_player.speed;
         if anim_player.time >= clip.end_time {
             if clip.looped {
@@ -108,7 +196,6 @@ pub fn animate_skeletons(
             }
         }
 
-        // Interpolate keyframes
         let keyframes = &clip.keyframes;
         if keyframes.len() < 2 {
             continue;
@@ -131,7 +218,6 @@ pub fn animate_skeletons(
         let frame0 = &keyframes[i];
         let frame1 = &keyframes[next];
 
-        // Interpolate positions
         let mut current_positions = HashMap::new();
         for (id, pos0) in frame0.positions.iter() {
             if let Some(pos1) = frame1.positions.get(id) {
@@ -147,7 +233,6 @@ pub fn animate_skeletons(
             }
         }
 
-        // Update bone matrices
         for (bone_idx, stick) in model_asset.sticks.iter().enumerate() {
             if bone_idx >= 17 { break; }
             if let Some(parent_pos) = current_positions.get(&stick.a) {
@@ -167,7 +252,7 @@ fn update_skeleton_from_frame(skeleton_data: &mut SkeletonData, frame: &Keyframe
 }
 
 // ----------------------------------------------
-// Material update system (reads skeleton from parent)
+// Material update system
 // ----------------------------------------------
 
 pub fn update_skinned_materials(
@@ -177,7 +262,7 @@ pub fn update_skinned_materials(
     skeleton_query: Query<&SkeletonData>,
     mesh_query: Query<(&SkeletonRef, &MeshMaterial3d<SkinnedBillboardMaterial>, &ModelInstance)>,
 ) {
-    for (skeleton_ref, mat_handle, instance) in mesh_query.iter() {
+    for (skeleton_ref, mat_material, instance) in mesh_query.iter() {
         let skeleton_data = skeleton_query.get(skeleton_ref.0)
             .expect("Skeleton entity missing SkeletonData");
 
@@ -186,7 +271,7 @@ pub fn update_skinned_materials(
         let model_asset = model_assets.get(model_handle)
             .expect("Model asset not loaded");
 
-        let mut material = materials.get_mut(mat_handle)
+        let mut material = materials.get_mut(&mat_material.0)
             .expect("Material not found");
 
         for i in 0..17 {
@@ -196,7 +281,7 @@ pub fn update_skinned_materials(
 }
 
 // ----------------------------------------------
-// Instance spawning with parent-child relationship
+// Spawning system
 // ----------------------------------------------
 
 pub fn spawn_instances_if_ready(
@@ -220,7 +305,7 @@ pub fn spawn_instances_if_ready(
 
     let point_cloud = model_asset.point_cloud.clone();
 
-    // --- Materials ---
+    // Main material
     let main_material = SkinnedBillboardMaterial {
         uniforms: SkinnedUniforms {
             point_size: 0.05,
@@ -231,6 +316,7 @@ pub fn spawn_instances_if_ready(
     };
     let main_mat_handle = materials.add(main_material);
 
+    // Outline material
     let outline_material = SkinnedBillboardMaterial {
         uniforms: SkinnedUniforms {
             point_size: 0.07,
@@ -248,18 +334,18 @@ pub fn spawn_instances_if_ready(
     dummy.insert_attribute(Mesh::ATTRIBUTE_POSITION, vec![[0.0f32; 3]; 6]);
     let mesh_handle = meshes.add(dummy);
 
-    // --- Spawn skeleton entity (parent) ---
+    // Skeleton parent
     let skeleton_entity = commands
         .spawn((
             SkeletonData::default(),
             AnimationPlayer {
-                clip_name: "walking".to_string(),
+                clip_name: "walk".to_string(),
                 time: 0.0,
                 playing: true,
                 speed: 1.0,
             },
             ModelInstance {
-                model_name: "agent".to_string(),
+                model_name: "soldier_female".to_string(),
             },
             Transform::default(),
         ))
@@ -267,8 +353,8 @@ pub fn spawn_instances_if_ready(
 
     let skeleton_ref = SkeletonRef(skeleton_entity);
 
-    // --- Spawn outline entity (child) ---
-    commands
+    // Outline child
+    let _outline_entity = commands
         .spawn((
             Mesh3d(mesh_handle.clone()),
             MeshMaterial3d(outline_mat_handle),
@@ -276,10 +362,11 @@ pub fn spawn_instances_if_ready(
             Transform::default(),
             RenderLayers::layer(0),
         ))
-        .set_parent_in_place(skeleton_entity);
+        .set_parent_in_place(skeleton_entity)
+        .id();
 
-    // --- Spawn main entity (child) ---
-    commands
+    // Main child
+    let _main_entity = commands
         .spawn((
             Mesh3d(mesh_handle),
             MeshMaterial3d(main_mat_handle),
@@ -287,7 +374,8 @@ pub fn spawn_instances_if_ready(
             Transform::default(),
             RenderLayers::layer(1),
         ))
-        .set_parent_in_place(skeleton_entity);
+        .set_parent_in_place(skeleton_entity)
+        .id();
 
     *spawned = true;
 }
@@ -304,7 +392,7 @@ pub fn setup_assets_and_libraries(
     let anim_handle: Handle<VoxelAnimationAsset> = asset_server.load("embedded://agent_walk.animation");
 
     let mut model_lib = ModelLibrary::default();
-    model_lib.models.insert("agent".to_string(), model_handle);
+    model_lib.models.insert("soldier_female".to_string(), model_handle);
 
     commands.insert_resource(model_lib);
     commands.insert_resource(GlobalAnimationAsset(anim_handle));

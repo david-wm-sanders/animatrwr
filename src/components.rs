@@ -2,7 +2,6 @@ use bevy::prelude::*;
 use bevy::render::render_resource::ShaderType;
 use bytemuck::{Pod, Zeroable};
 
-// GPU data
 #[repr(C)]
 #[derive(Copy, Clone, Debug, Pod, Zeroable, ShaderType)]
 pub struct GpuPointVertex {
@@ -13,7 +12,6 @@ pub struct GpuPointVertex {
     pub _pad: u32,
 }
 
-// Skeleton data component (on parent)
 #[derive(Component, Clone, Debug)]
 pub struct SkeletonData {
     pub bone_matrices: [Mat4; 17],
@@ -25,17 +23,14 @@ impl Default for SkeletonData {
     }
 }
 
-// Reference from mesh to skeleton
 #[derive(Component, Clone)]
 pub struct SkeletonRef(pub Entity);
 
-// Model instance (on skeleton)
 #[derive(Component)]
 pub struct ModelInstance {
     pub model_name: String,
 }
 
-// Animation player (on skeleton)
 #[derive(Component)]
 pub struct AnimationPlayer {
     pub clip_name: String,
@@ -44,7 +39,6 @@ pub struct AnimationPlayer {
     pub speed: f32,
 }
 
-// Stick hierarchy
 #[derive(Debug, Clone)]
 pub struct Stick {
     pub a: u32,

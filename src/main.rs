@@ -14,6 +14,7 @@ fn main() {
     let mut app = App::new();
 
     app.add_plugins(DefaultPlugins)
+        // .init_asset::<PointCloudBuffer>()
         .init_asset::<VoxelModelAsset>()
         .init_asset::<VoxelAnimationAsset>()
         .init_asset_loader::<VoxelModelLoader>()
