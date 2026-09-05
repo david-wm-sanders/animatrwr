@@ -2,7 +2,7 @@ use bevy::prelude::*;
 use bevy::render::render_resource::*;
 use bevy::mesh::MeshVertexBufferLayoutRef;
 use bevy::pbr::{Material, MaterialPipeline, MaterialPipelineKey, MeshMaterial3d};
-use bevy::shader::ShaderRef;
+use bevy::shader::{ShaderRef};
 use bevy::render::mesh::PrimitiveTopology;
 use bevy::asset::RenderAssetUsages;
 // use bevy::core_pipeline::layers::RenderLayers;
@@ -35,12 +35,15 @@ impl Default for SkinnedUniforms {
     }
 }
 
+#[derive(Asset, TypePath, Debug, Clone)]
+pub struct PointCloudBuffer(pub Vec<GpuPointVertex>);
+
 #[derive(Asset, AsBindGroup, TypePath, Clone)]
 pub struct SkinnedBillboardMaterial {
     #[uniform(100)]
     uniforms: SkinnedUniforms,
-    #[storage(101, read_only)]
-    point_cloud: Vec<GpuPointVertex>,
+    #[storage(101, read_only, buffer)]
+    point_cloud: Handle<PointCloudBuffer>,
 }
 
 impl Material for SkinnedBillboardMaterial {
@@ -265,7 +268,7 @@ pub fn spawn_instances_if_ready(
     let skeleton_ref = SkeletonRef(skeleton_entity);
 
     // --- Spawn outline entity (child) ---
-    let outline_entity = commands
+    commands
         .spawn((
             Mesh3d(mesh_handle.clone()),
             MeshMaterial3d(outline_mat_handle),
@@ -273,11 +276,10 @@ pub fn spawn_instances_if_ready(
             Transform::default(),
             RenderLayers::layer(0),
         ))
-        .set_parent_in_place(skeleton_entity)
-        .id();
+        .set_parent_in_place(skeleton_entity);
 
     // --- Spawn main entity (child) ---
-    let main_entity = commands
+    commands
         .spawn((
             Mesh3d(mesh_handle),
             MeshMaterial3d(main_mat_handle),
@@ -285,8 +287,7 @@ pub fn spawn_instances_if_ready(
             Transform::default(),
             RenderLayers::layer(1),
         ))
-        .set_parent_in_place(skeleton_entity)
-        .id();
+        .set_parent_in_place(skeleton_entity);
 
     *spawned = true;
 }

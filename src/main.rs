@@ -8,8 +8,6 @@ mod systems;
 mod parsing;
 
 use assets::*;
-use components::*;
-use resources::*;
 use systems::*;
 
 fn main() {
