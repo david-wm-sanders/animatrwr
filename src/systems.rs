@@ -314,7 +314,7 @@ pub fn spawn_instances_if_ready(
     // --------------------------------------------------------------
     let main_material = SkinnedBillboardMaterial {
         uniforms: SkinnedUniforms {
-            point_size: 10.0,
+            point_size: 2.0,
             outline_mode: 0,
             ..default()
         },
@@ -324,7 +324,7 @@ pub fn spawn_instances_if_ready(
 
     let outline_material = SkinnedBillboardMaterial {
         uniforms: SkinnedUniforms {
-            point_size: 10.0,
+            point_size: 2.0,
             outline_color: Vec4::new(0.0, 1.0, 0.0, 1.0),
             outline_offset: 0.2,
             outline_mode: 1,
