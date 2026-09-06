@@ -14,10 +14,10 @@ struct SkinnedUniforms {
 @group(2) @binding(100) var<uniform> skinned: SkinnedUniforms;
 
 struct PointVertex {
-    position: vec3<f32>,
-    normal: vec3<f32>,
-    color: vec4<f32>,
-    bone_index: u32,
+    position: @align(4) vec4<f32>,
+    normal: @align(4) vec4<f32>,
+    color: @align(4) vec4<f32>,
+    bone_index: @align(4) u32,
 }
 
 @group(2) @binding(101) var<storage, read> point_cloud: array<PointVertex>;
@@ -37,14 +37,15 @@ fn vertex(
 ) -> VertexOutput {
     var out: VertexOutput;
 
+    // Fetch the point data
     let point = point_cloud[point_index];
 
-    // Rigid skinning
+    // Simple skinning: translate by bone matrix (no rotation for now)
     let bone_matrix = skinned.bones[point.bone_index];
-    let skinned_pos = (bone_matrix * vec4<f32>(point.position, 1.0)).xyz;
-    let skinned_normal = (bone_matrix * vec4<f32>(point.normal, 0.0)).xyz;
+    let skinned_pos = (bone_matrix * vec4<f32>(point.position.xyz, 1.0)).xyz;
+    let skinned_normal = (bone_matrix * vec4<f32>(point.normal.xyz, 0.0)).xyz;
 
-    // World transform using the mesh uniform (entity's transform)
+    // Apply entity transform (mesh.transform)
     let world_from_local = mesh.transform;
     let world_position = mesh_position_local_to_world(world_from_local, vec4<f32>(skinned_pos, 1.0)).xyz;
     let world_normal = mesh_normal_local_to_world(world_from_local, skinned_normal);
@@ -66,7 +67,7 @@ fn vertex(
     let offset = corners[idx] * skinned.point_size;
     let uv = uvs[idx];
 
-    // Billboard
+    // Billboard facing camera
     let camera_right = normalize(view.world_from_view[0].xyz);
     let camera_up = normalize(view.world_from_view[1].xyz);
     var billboard_world = world_position + camera_right * offset.x + camera_up * offset.y;
@@ -85,15 +86,18 @@ fn vertex(
 
 @fragment
 fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
-    // let d = length(in.uv - vec2<f32>(0.5));
-    // if (d > 0.5) { discard; }
-    // let alpha = 1.0 - smoothstep(0.4, 0.5, d);
-    var color = in.color;
-    if (skinned.outline_mode == 1u) {
-        color = skinned.outline_color;
-        return vec4<f32>(color.rgb, color.a * alpha);
-    }
-    let n = normalize(in.normal);
-    let lit = color.rgb * (max(dot(n, normalize(vec3<f32>(1.0, 1.0, 0.5))), 0.0) + 0.25);
-    return vec4<f32>(lit, color.a * alpha);
+    //let d = length(in.uv - vec2<f32>(0.5));
+    //if (d > 0.5) { discard; }
+    //let alpha = 1.0 - smoothstep(0.4, 0.5, d);
+
+    //var color = in.color;
+    //if (skinned.outline_mode == 1u) {
+    //    color = skinned.outline_color;
+    //    return vec4<f32>(color.rgb, color.a * alpha);
+    //}
+
+    //let n = normalize(in.normal);
+    //let lit = color.rgb * (max(dot(n, normalize(vec3<f32>(1.0, 1.0, 0.5))), 0.0) + 0.25);
+    //return vec4<f32>(lit, color.a * alpha);
+    return in.color;
 }

@@ -5,8 +5,8 @@ use bytemuck::{Pod, Zeroable};
 #[repr(C)]
 #[derive(Copy, Clone, Debug, Pod, Zeroable, ShaderType)]
 pub struct GpuPointVertex {
-    pub position: [f32; 3],
-    pub normal: [f32; 3],
+    pub position: [f32; 4],
+    pub normal: [f32; 4],
     pub color: [f32; 4],
     pub bone_index: u32,
     pub _pad: u32,

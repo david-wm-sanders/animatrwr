@@ -6,6 +6,7 @@ use bevy::pbr::{Material, MaterialPipeline, MaterialPipelineKey, MeshMaterial3d}
 use bevy::asset::RenderAssetUsages;
 use bevy::render::storage::ShaderBuffer;
 use bevy::shader::ShaderRef;
+use bevy::camera_controller::free_camera::FreeCamera;
 // use bevy::core_pipeline::core_3d::
 use std::collections::HashMap;
 // use std::io::pipe;
@@ -52,12 +53,12 @@ pub struct SkinnedBillboardMaterial {
 
 impl Material for SkinnedBillboardMaterial {
     fn vertex_shader() -> ShaderRef {
-        // "shaders/skinned_billboard.wgsl".into()
-        "shaders/debug.wgsl".into()
+        "shaders/skinned_billboard.wgsl".into()
+        // "shaders/debug.wgsl".into()
     }
     fn fragment_shader() -> ShaderRef {
-        // "shaders/skinned_billboard.wgsl".into()
-        "shaders/debug.wgsl".into()
+        "shaders/skinned_billboard.wgsl".into()
+        // "shaders/debug.wgsl".into()
     }
     fn specialize(
         _pipeline: &MaterialPipeline,
@@ -403,7 +404,14 @@ pub fn setup_scene(mut commands: Commands) {
     commands.spawn((
         // Camera::default(),
         Camera3d::default(),
-        Transform::from_xyz(10.0, 10.0, 10.0).looking_at(Vec3::ZERO, Vec3::Y),
+        Transform::from_xyz(75., 0., 75.).looking_at(Vec3::ZERO, Vec3::Y),
+        FreeCamera {
+            sensitivity: 0.2,
+            friction: 25.0,
+            walk_speed: 3.0,
+            run_speed: 9.0,
+            ..default()
+        },
         // maybe add `Frustum` if needed
     ));
 
@@ -416,11 +424,11 @@ pub fn setup_scene(mut commands: Commands) {
         Transform::from_rotation(Quat::from_euler(EulerRot::XYZ, -0.5, 0.5, 0.0)),
     ));
 
-    // commands.spawn(AmbientLight {
-    //     color: Color::WHITE,
-    //     brightness: 1.0,
-    //     ..default()
-    // });
+    commands.spawn(AmbientLight {
+        color: Color::WHITE,
+        brightness: 1.0,
+        ..default()
+    });
 }
 
 pub fn debug_asset_loading(
@@ -444,7 +452,7 @@ pub fn spawn_debug_cube(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
-    let mesh_handle = meshes.add(Cuboid::new(5.,5.,5.));
+    let mesh_handle = meshes.add(Cuboid::new(10.,10.,10.));
     let mat_handle = materials.add(StandardMaterial {
         base_color: Color::srgba(0.2, 0.7, 0.1, 0.5),
         alpha_mode: AlphaMode::Blend,
@@ -457,29 +465,6 @@ pub fn spawn_debug_cube(
     ));
 }
 
-// pub fn check_material_pipeline(
-//     pipeline_cache: Option<Res<PipelineCache>>,
-//     materials: Res<Assets<SkinnedBillboardMaterial>>,
-//     query: Query<&MeshMaterial3d<SkinnedBillboardMaterial>>,
-// ) {
-//     let pipeline_cache = match pipeline_cache {
-//         Some(p) => p,
-//         None => {
-//             // info!("No pipeline cache yet...");
-//             return;
-//         },
-//     };
-
-//     for mat in query.iter() {
-//         let handle = &mat.0;
-//         if let Some(material) = materials.get(handle) {
-//             // We can't directly get pipeline status from material, but we can check the pipeline cache
-//             // This is a bit indirect; we'll just print that we're checking.
-//             info!("Checking material pipeline for {:?}", handle);
-//         }
-//     }
-// }
-
 pub fn check_shader_loaded(
     asset_server: Res<AssetServer>,
     shaders: Res<Assets<Shader>>,
@@ -491,28 +476,6 @@ pub fn check_shader_loaded(
         info!("Shader not loaded yet or failed");
     }
 }
-
-// pub fn log_pipeline_errors(
-//     pipeline_cache: Res<PipelineCache>,
-//     materials: Res<Assets<SkinnedBillboardMaterial>>,
-//     query: Query<&MeshMaterial3d<SkinnedBillboardMaterial>>,
-// ) {
-//     for mat_handle in query.iter() {
-//         let handle = &mat_handle.0;
-//         if let Some(handle) = materials.get(handle) {
-//             if let Some(pipeline) = pipeline_cache.get_render_pipeline(handle) {
-//                 info!("Pipeline ready for material");
-//             } else {
-//                 if let Some(error) = pipeline_cache.get_render_pipeline_error(handle) {
-//                     error!("Pipeline error: {:?}", error);
-//                 } else {
-//                     info!("⏳ Pipeline still compiling...");
-//                 }
-//             }
-//         }
-//     }
-// }
-
 
 pub fn spawn_debug_quad(
     mut commands: Commands,
@@ -537,8 +500,8 @@ pub fn spawn_debug_quad(
 
     // Create a point cloud with a single point at (0,0,0)
     let point = GpuPointVertex {
-        position: [0.0, 0.0, 0.0],
-        normal: [0.0, 1.0, 0.0],
+        position: [0.0, 0.0, 0.0, 0.0],
+        normal: [0.0, 1.0, 0.0, 0.0],
         color: [1.0, 0.0, 0.0, 1.0],
         bone_index: 0,
         _pad: 0,
@@ -570,4 +533,45 @@ pub fn debug_mesh_visibility(
     for (mesh, transform, vis) in query.iter() {
         info!("Mesh visible: {:?}, transform: {:?}", vis, transform);
     }
+}
+
+use bevy::color::palettes::css::RED;
+
+pub fn debug_point_cloud_with_gizmos(
+    mut gizmos: Gizmos,
+    models: Option<Res<ModelLibrary>>,
+    model_assets: Res<Assets<VoxelModelAsset>>,
+) {
+    let models = match models {
+        Some(m) => m,
+        None => return,
+    };
+    let model_handle = match models.models.get("soldier_female") {
+        Some(h) => h,
+        None => return,
+    };
+    let model_asset = match model_assets.get(model_handle) {
+        Some(a) => a,
+        None => return,
+    };
+
+    // info!("Rendering gizmos");
+    let point_cloud = model_asset.point_cloud.clone();
+    let num_points = point_cloud.len();
+
+    if num_points == 0 {
+        error!("Point cloud is empty!");
+        return;
+    }
+
+    // Draw a sphere at each point position
+    for point in &model_asset.point_cloud {
+        let pos = Vec3::new(point.position[0], point.position[1], point.position[2]);
+        gizmos.sphere(Isometry3d::from_translation(pos), 0.3, RED);
+    }
+}
+
+pub fn test_gizmo(mut gizmos: Gizmos) {
+    // Draw a red sphere at (0, 0, 0)
+    gizmos.sphere(Isometry3d::from_translation(Vec3::ZERO), 2., RED);
 }

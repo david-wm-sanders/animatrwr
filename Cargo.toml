@@ -12,6 +12,9 @@ bevy = { version = "0.19.1", default-features = false, features = [
     "bevy_window",         # for window creation
     "bevy_winit",          # for event loop
     "bevy_log",
+    "bevy_gizmos",
+    "bevy_gizmos_render",
+    "free_camera",
     "tonemapping_luts",
     "zstd_rust",
 ] }

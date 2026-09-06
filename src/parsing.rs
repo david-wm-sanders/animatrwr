@@ -180,8 +180,8 @@ pub fn parse_voxel_model(xml_data: &str) -> VoxelModelAsset {
                 let local_pos = world_pos - rest;
                 let color = Vec4::new(vox.r, vox.g, vox.b, vox.a);
                 let vertex = GpuPointVertex {
-                    position: local_pos.to_array(),
-                    normal: [0.0, 1.0, 0.0],
+                    position: [local_pos.x, local_pos.y, local_pos.z, 0.0],
+                    normal: [0.0, 1.0, 0.0, 0.0],
                     color: color.to_array(),
                     bone_index: bone_idx as u32,
                     _pad: 0,
