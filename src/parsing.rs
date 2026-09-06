@@ -177,7 +177,9 @@ pub fn parse_voxel_model(xml_data: &str) -> VoxelModelAsset {
         for voxel_ref in group.voxel_refs {
             if let Some(vox) = voxels_by_index.get(&voxel_ref.index) {
                 let world_pos = Vec3::new(vox.x as f32, vox.y as f32, vox.z as f32);
-                let local_pos = world_pos - rest;
+                // let local_pos = world_pos - rest;
+                todo!("fix this back to -rest");
+                let local_pos = world_pos;
                 let color = Vec4::new(vox.r, vox.g, vox.b, vox.a);
                 let vertex = GpuPointVertex {
                     position: [local_pos.x, local_pos.y, local_pos.z, 0.0],
