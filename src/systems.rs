@@ -308,7 +308,7 @@ pub fn spawn_instances_if_ready(
         .spawn((
             SkeletonData::default(),
             AnimationPlayer {
-                clip_name: "walking".to_string(),
+                clip_name: "dancing, phut hon".to_string(),
                 time: 0.0,
                 playing: true,
                 speed: 1.0,
@@ -359,12 +359,18 @@ pub fn setup_assets_and_libraries(mut commands: Commands, asset_server: Res<Asse
         asset_server.load("embedded://animatrwr/assets/agent.model");
     let walk_anim_handle: Handle<VoxelAnimationAsset> =
         asset_server.load("embedded://animatrwr/assets/walk.animation");
+    let dance2_anim_handle: Handle<VoxelAnimationAsset> =
+        asset_server.load("embedded://animatrwr/assets/dance2.animation");
+    let dance3_anim_handle: Handle<VoxelAnimationAsset> =
+        asset_server.load("embedded://animatrwr/assets/dance3.animation");
 
     let mut model_lib = ModelLibrary::default();
     model_lib.models.insert("agent".to_string(), model_handle);
 
     commands.insert_resource(model_lib);
-    commands.insert_resource(GlobalAnimationAsset(walk_anim_handle));
+    // commands.insert_resource(GlobalAnimationAsset(walk_anim_handle));
+    commands.insert_resource(GlobalAnimationAsset(dance2_anim_handle));
+    // commands.insert_resource(GlobalAnimationAsset(dance3_anim_handle));
 }
 
 pub fn setup_scene(mut commands: Commands) {

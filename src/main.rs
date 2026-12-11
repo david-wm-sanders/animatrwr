@@ -35,6 +35,8 @@ fn main() {
 
     embedded_asset!(app, "assets/agent.model");
     embedded_asset!(app, "assets/walk.animation");
+    embedded_asset!(app, "assets/dance2.animation");
+    embedded_asset!(app, "assets/dance3.animation");
 
     app.add_systems(Startup, (setup_scene, setup_assets_and_libraries))
         .add_systems(
