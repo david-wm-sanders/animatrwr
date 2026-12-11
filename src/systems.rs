@@ -1,5 +1,5 @@
 use bevy::asset::RenderAssetUsages;
-use bevy::camera::visibility::NoFrustumCulling;
+use bevy::camera::visibility::{NoFrustumCulling, RenderLayers};
 use bevy::camera_controller::free_camera::FreeCamera;
 use bevy::mesh::Indices;
 use bevy::pbr::{Material, MaterialPipeline, MaterialPipelineKey, MeshMaterial3d};
@@ -323,7 +323,7 @@ pub fn spawn_instances_if_ready(
 
     let skeleton_ref = SkeletonRef(skeleton_entity);
 
-    // Outline pass
+    // Outline pass (rendered first on layer 1 so it stays behind the main pass)
     commands.spawn((
         Mesh3d(mesh_handle.clone()),
         MeshMaterial3d(outline_mat_handle),
@@ -333,10 +333,11 @@ pub fn spawn_instances_if_ready(
         },
         Transform::default(),
         NoFrustumCulling,
+        RenderLayers::layer(1),
         ChildOf(skeleton_entity),
     ));
 
-    // Main voxel pass
+    // Main voxel pass (rendered second on layer 0 with a fresh depth buffer)
     commands.spawn((
         Mesh3d(mesh_handle),
         MeshMaterial3d(main_mat_handle),
@@ -346,6 +347,7 @@ pub fn spawn_instances_if_ready(
         },
         Transform::default(),
         NoFrustumCulling,
+        RenderLayers::layer(0),
         ChildOf(skeleton_entity),
     ));
 
@@ -370,15 +372,37 @@ pub fn setup_assets_and_libraries(mut commands: Commands, asset_server: Res<Asse
 pub fn setup_scene(mut commands: Commands) {
     commands.insert_resource(ClearColor(Color::srgb(0.22, 0.25, 0.30)));
 
+    // Main camera (layer 0): renders after the outline pass without clearing color,
+    // using a cleared depth buffer so outline depth never occludes main pass voxels.
+    let main_camera = commands
+        .spawn((
+            Camera3d::default(),
+            Camera {
+                order: 0,
+                clear_color: ClearColorConfig::None,
+                ..default()
+            },
+            RenderLayers::layer(0),
+            Transform::from_xyz(55.0, 38.0, 85.0).looking_at(Vec3::new(0.0, 28.0, 0.0), Vec3::Y),
+            FreeCamera {
+                sensitivity: 0.2,
+                friction: 25.0,
+                walk_speed: 30.0,
+                run_speed: 90.0,
+                ..default()
+            },
+        ))
+        .id();
+
+    // Outline camera (layer 1): renders first and clears the color buffer.
     commands.spawn((
         Camera3d::default(),
-        Transform::from_xyz(55.0, 38.0, 85.0).looking_at(Vec3::new(0.0, 28.0, 0.0), Vec3::Y),
-        FreeCamera {
-            sensitivity: 0.2,
-            friction: 25.0,
-            walk_speed: 30.0,
-            run_speed: 90.0,
+        Camera {
+            order: -1,
             ..default()
         },
+        RenderLayers::layer(1),
+        Transform::IDENTITY,
+        ChildOf(main_camera),
     ));
 }
