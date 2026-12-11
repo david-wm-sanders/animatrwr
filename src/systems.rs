@@ -276,7 +276,7 @@ pub fn spawn_instances_if_ready(
         return;
     }
 
-    let Some(model_handle) = models.models.get("soldier_female") else {
+    let Some(model_handle) = models.models.get("agent") else {
         return;
     };
     let Some(model_asset) = model_assets.get(model_handle) else {
@@ -314,7 +314,7 @@ pub fn spawn_instances_if_ready(
                 speed: 1.0,
             },
             ModelInstance {
-                model_name: "soldier_female".to_string(),
+                model_name: "agent".to_string(),
             },
             Transform::IDENTITY,
             Visibility::default(),
@@ -329,7 +329,7 @@ pub fn spawn_instances_if_ready(
         MeshMaterial3d(outline_mat_handle),
         skeleton_ref.clone(),
         ModelInstance {
-            model_name: "soldier_female".to_string(),
+            model_name: "agent".to_string(),
         },
         Transform::default(),
         NoFrustumCulling,
@@ -343,7 +343,7 @@ pub fn spawn_instances_if_ready(
         MeshMaterial3d(main_mat_handle),
         skeleton_ref,
         ModelInstance {
-            model_name: "soldier_female".to_string(),
+            model_name: "agent".to_string(),
         },
         Transform::default(),
         NoFrustumCulling,
@@ -357,16 +357,14 @@ pub fn spawn_instances_if_ready(
 pub fn setup_assets_and_libraries(mut commands: Commands, asset_server: Res<AssetServer>) {
     let model_handle: Handle<VoxelModelAsset> =
         asset_server.load("embedded://animatrwr/assets/agent.model");
-    let anim_handle: Handle<VoxelAnimationAsset> =
-        asset_server.load("embedded://animatrwr/assets/agent_walk.animation");
+    let walk_anim_handle: Handle<VoxelAnimationAsset> =
+        asset_server.load("embedded://animatrwr/assets/walk.animation");
 
     let mut model_lib = ModelLibrary::default();
-    model_lib
-        .models
-        .insert("soldier_female".to_string(), model_handle);
+    model_lib.models.insert("agent".to_string(), model_handle);
 
     commands.insert_resource(model_lib);
-    commands.insert_resource(GlobalAnimationAsset(anim_handle));
+    commands.insert_resource(GlobalAnimationAsset(walk_anim_handle));
 }
 
 pub fn setup_scene(mut commands: Commands) {

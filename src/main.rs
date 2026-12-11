@@ -19,7 +19,8 @@ fn main() {
         DefaultPlugins.set(WindowPlugin {
             primary_window: Some(Window {
                 title: "animatrwr".into(),
-                resolution: WindowResolution::new(100, 100),
+                // decorations: false,
+                resolution: WindowResolution::new(800, 600),
                 ..default()
             }),
             ..default()
@@ -33,7 +34,7 @@ fn main() {
     .add_plugins(MaterialPlugin::<SkinnedBillboardMaterial>::default());
 
     embedded_asset!(app, "assets/agent.model");
-    embedded_asset!(app, "assets/agent_walk.animation");
+    embedded_asset!(app, "assets/walk.animation");
 
     app.add_systems(Startup, (setup_scene, setup_assets_and_libraries))
         .add_systems(
