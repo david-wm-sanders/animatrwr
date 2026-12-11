@@ -1,7 +1,8 @@
+use bevy::prelude::*;
 use quick_xml::de::from_str;
 use serde::Deserialize;
-use bevy::prelude::*;
 use std::collections::HashMap;
+
 use crate::assets::*;
 use crate::components::*;
 
@@ -103,8 +104,6 @@ pub struct AnimationXml {
     pub looped: u8,
     #[serde(rename = "@end")]
     pub end: f32,
-    #[serde(rename = "@speed")]
-    pub speed: f32,
     #[serde(rename = "frame")]
     pub frames: Vec<FrameXml>,
 }
@@ -127,116 +126,105 @@ pub struct PositionXml {
     pub z: f32,
 }
 
-// Parsing functions
 pub fn parse_voxel_model(xml_data: &str) -> VoxelModelAsset {
-    let model_xml: ModelXml = from_str(xml_data)
-        .expect("Failed to deserialize model XML");
-    // dbg!(&model_xml);
+    let model_xml: ModelXml = from_str(xml_data).expect("Failed to deserialize model XML");
 
-    let particle_ids_in_order: Vec<u32> = model_xml.skeleton.particles
+    let particle_count = model_xml.skeleton.particles.len();
+    let particle_index_by_id: HashMap<u32, usize> = model_xml
+        .skeleton
+        .particles
         .iter()
-        .map(|p| p.id)
-        .collect();
-    // dbg!(&particle_ids_in_order);
-
-    let particles: HashMap<u32, Vec3> = model_xml.skeleton.particles
-        .into_iter()
-        .map(|p| (p.id, Vec3::new(p.x, p.y, p.z)))
-        .collect();
-    // dbg!(&particles);
-
-    let sticks: Vec<Stick> = model_xml.skeleton.sticks
-        .into_iter()
-        .map(|s| Stick { a: s.a, b: s.b })
-        .collect();
-    // dbg!(&sticks);
-
-    let mut rest_positions = [Vec3::ZERO; 17];
-    let mut inverse_bind = [Mat4::IDENTITY; 17];
-    for (i, stick) in sticks.iter().enumerate() {
-        if i >= 17 { break; }
-        let parent_pos = particles.get(&stick.a).copied().unwrap_or(Vec3::ZERO);
-        rest_positions[i] = parent_pos;
-        inverse_bind[i] = Mat4::from_translation(-parent_pos);
-    }
-    // dbg!(&rest_positions);
-    // dbg!(&inverse_bind);
-
-    let voxels_by_index: HashMap<usize, VoxelXml> = model_xml.voxels.voxels
-        .into_iter()
         .enumerate()
-        .map(|(idx, v)| (idx, v))
+        .map(|(idx, p)| (p.id, idx))
         .collect();
-    // dbg!(&voxels_by_index);
 
-    let mut point_cloud = Vec::new();
+    let particle_positions: Vec<Vec3> = model_xml
+        .skeleton
+        .particles
+        .iter()
+        .map(|p| Vec3::new(p.x, p.y, p.z))
+        .collect();
+
+    let mut stick_particle_indices = Vec::with_capacity(model_xml.skeleton.sticks.len().min(17));
+    let mut bone_rest_dirs = [Vec3::Y; 17];
+    let mut inverse_bind_poses = [Mat4::IDENTITY; 17];
+
+    for (i, stick) in model_xml.skeleton.sticks.iter().take(17).enumerate() {
+        let idx_a = *particle_index_by_id
+            .get(&stick.a)
+            .expect("Stick references unknown particle a");
+        let idx_b = *particle_index_by_id
+            .get(&stick.b)
+            .expect("Stick references unknown particle b");
+
+        let pos_a = particle_positions[idx_a];
+        let pos_b = particle_positions[idx_b];
+
+        stick_particle_indices.push((idx_a, idx_b));
+        bone_rest_dirs[i] = (pos_b - pos_a).try_normalize().unwrap_or(Vec3::Y);
+        inverse_bind_poses[i] = Mat4::from_translation(-pos_a);
+    }
+
+    let voxels = &model_xml.voxels.voxels;
+    let mut points = Vec::new();
     for group in model_xml.bindings.groups {
         let bone_idx = group.constraint_index as usize;
-        if bone_idx >= 17 { continue; }
-        let rest = rest_positions[bone_idx];
+        if bone_idx >= 17 {
+            continue;
+        }
         for voxel_ref in group.voxel_refs {
-            if let Some(vox) = voxels_by_index.get(&voxel_ref.index) {
-                let world_pos = Vec3::new(vox.x as f32, vox.y as f32, vox.z as f32);
-                // let local_pos = world_pos - rest;
-                // todo!("fix this back to -rest");
-                let local_pos = world_pos;
-                let color = Vec4::new(vox.r, vox.g, vox.b, vox.a);
-                let vertex = GpuPointVertex {
-                    position: [local_pos.x, local_pos.y, local_pos.z, 0.0],
-                    normal: [0.0, 1.0, 0.0, 0.0],
-                    color: color.to_array(),
+            if let Some(vox) = voxels.get(voxel_ref.index) {
+                points.push(VoxelPoint {
+                    position: Vec3::new(vox.x as f32, vox.y as f32, vox.z as f32),
+                    color: LinearRgba::from(Color::srgba(vox.r, vox.g, vox.b, vox.a)),
                     bone_index: bone_idx as u32,
-                    _pad: 0,
-                };
-                point_cloud.push(vertex);
+                });
             }
         }
     }
-    // dbg!(&point_cloud);
 
     VoxelModelAsset {
-        point_cloud,
-        inverse_bind_poses: inverse_bind,
-        bone_rest_positions: rest_positions,
-        sticks,
-        particle_rest_positions: particles,
-        particle_ids_in_order
+        points,
+        inverse_bind_poses,
+        bone_rest_dirs,
+        stick_particle_indices,
+        particle_count,
     }
 }
 
 pub fn parse_animation_asset(xml_data: &str) -> VoxelAnimationAsset {
-    let anim_xml: AnimationsXml = from_str(xml_data)
-        .expect("Failed to deserialize animation XML");
+    let anim_xml: AnimationsXml = from_str(xml_data).expect("Failed to deserialize animation XML");
 
     let mut clips = Vec::new();
     let mut name_to_index = HashMap::new();
 
     for (idx, anim) in anim_xml.animations.into_iter().enumerate() {
-        let keyframes = anim.frames.into_iter()
-            .map(|frame| {
-                let positions: Vec<Vec3> = frame.positions
+        let keyframes = anim
+            .frames
+            .into_iter()
+            .map(|frame| Keyframe {
+                time: frame.time,
+                positions: frame
+                    .positions
                     .into_iter()
                     .map(|pos| Vec3::new(pos.x, pos.y, pos.z))
-                    .collect();
-                Keyframe {
-                    time: frame.time,
-                    positions,
-        }
-    })
-    .collect();
+                    .collect(),
+            })
+            .collect();
 
         let clip = AnimationClip {
-            name: anim.comment.clone(),
             looped: anim.looped == 1,
             end_time: anim.end,
-            speed: anim.speed,
             keyframes,
         };
 
-        name_to_index.insert(anim.comment.clone(), idx);
+        name_to_index.insert(anim.comment, idx);
         name_to_index.insert(idx.to_string(), idx);
         clips.push(clip);
     }
 
-    VoxelAnimationAsset { clips, name_to_index }
+    VoxelAnimationAsset {
+        clips,
+        name_to_index,
+    }
 }

@@ -1,15 +1,10 @@
 use bevy::prelude::*;
-use bevy::render::render_resource::ShaderType;
-use bytemuck::{Pod, Zeroable};
 
-#[repr(C)]
-#[derive(Copy, Clone, Debug, Pod, Zeroable, ShaderType)]
-pub struct GpuPointVertex {
-    pub position: [f32; 4],
-    pub normal: [f32; 4],
-    pub color: [f32; 4],
+#[derive(Copy, Clone, Debug)]
+pub struct VoxelPoint {
+    pub position: Vec3,
+    pub color: LinearRgba,
     pub bone_index: u32,
-    pub _pad: u32,
 }
 
 #[derive(Component, Clone, Debug)]
@@ -19,7 +14,9 @@ pub struct SkeletonData {
 
 impl Default for SkeletonData {
     fn default() -> Self {
-        Self { bone_matrices: [Mat4::IDENTITY; 17] }
+        Self {
+            bone_matrices: [Mat4::IDENTITY; 17],
+        }
     }
 }
 
@@ -37,10 +34,4 @@ pub struct AnimationPlayer {
     pub time: f32,
     pub playing: bool,
     pub speed: f32,
-}
-
-#[derive(Debug, Clone)]
-pub struct Stick {
-    pub a: u32,
-    pub b: u32,
 }
