@@ -83,6 +83,6 @@ impl AssetLoader for VoxelAnimationLoader {
     }
 
     fn extensions(&self) -> &[&str] {
-        &["animation"]
+        &["animations"]
     }
 }
