@@ -9,17 +9,28 @@ mod resources;
 mod systems;
 
 use assets::*;
+use bevy::window::WindowResolution;
 use systems::*;
 
 fn main() {
     let mut app = App::new();
 
-    app.add_plugins((DefaultPlugins, FreeCameraPlugin))
-        .init_asset::<VoxelModelAsset>()
-        .init_asset::<VoxelAnimationAsset>()
-        .init_asset_loader::<VoxelModelLoader>()
-        .init_asset_loader::<VoxelAnimationLoader>()
-        .add_plugins(MaterialPlugin::<SkinnedBillboardMaterial>::default());
+    app.add_plugins((
+        DefaultPlugins.set(WindowPlugin {
+            primary_window: Some(Window {
+                title: "animatrwr".into(),
+                resolution: WindowResolution::new(100, 100),
+                ..default()
+            }),
+            ..default()
+        }),
+        FreeCameraPlugin,
+    ))
+    .init_asset::<VoxelModelAsset>()
+    .init_asset::<VoxelAnimationAsset>()
+    .init_asset_loader::<VoxelModelLoader>()
+    .init_asset_loader::<VoxelAnimationLoader>()
+    .add_plugins(MaterialPlugin::<SkinnedBillboardMaterial>::default());
 
     embedded_asset!(app, "assets/agent.model");
     embedded_asset!(app, "assets/agent_walk.animation");

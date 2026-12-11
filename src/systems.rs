@@ -370,7 +370,7 @@ pub fn setup_assets_and_libraries(mut commands: Commands, asset_server: Res<Asse
 }
 
 pub fn setup_scene(mut commands: Commands) {
-    commands.insert_resource(ClearColor(Color::srgb(0.22, 0.25, 0.30)));
+    commands.insert_resource(ClearColor(Color::srgb(0.10, 0.10, 0.12)));
 
     // Main camera (layer 0): renders after the outline pass without clearing color,
     // using a cleared depth buffer so outline depth never occludes main pass voxels.
