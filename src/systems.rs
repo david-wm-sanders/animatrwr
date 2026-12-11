@@ -43,9 +43,9 @@ impl Default for SkinnedUniforms {
 
 #[derive(Asset, AsBindGroup, TypePath, Clone)]
 pub struct SkinnedBillboardMaterial {
-    #[uniform(100)] 
+    #[uniform(10)] 
     pub uniforms: SkinnedUniforms,
-    #[storage(101, read_only)]
+    #[storage(11, read_only)]
     // pub point_cloud: Vec<GpuPointVertex>,
     pub point_cloud: Handle<ShaderBuffer>
 }
@@ -67,6 +67,7 @@ impl Material for SkinnedBillboardMaterial {
         _key: MaterialPipelineKey<Self>,
     ) -> Result<(), SpecializedMeshPipelineError> {
         descriptor.primitive.topology = PrimitiveTopology::TriangleList;
+        dbg!(_layout);
         Ok(())
     }
 }
@@ -364,6 +365,7 @@ pub fn spawn_instances_if_ready(
             skeleton_ref.clone(),
             Transform::default(),
             RenderLayers::layer(0),
+            bevy::camera::visibility::NoFrustumCulling,
         ))
         .set_parent_in_place(skeleton_entity);
 
@@ -375,6 +377,7 @@ pub fn spawn_instances_if_ready(
             skeleton_ref,
             Transform::default(),
             RenderLayers::layer(1),
+            bevy::camera::visibility::NoFrustumCulling,
         ))
         .set_parent_in_place(skeleton_entity);
 
@@ -409,9 +412,10 @@ pub fn setup_scene(mut commands: Commands) {
             sensitivity: 0.2,
             friction: 25.0,
             walk_speed: 3.0,
-            run_speed: 9.0,
+            run_speed: 12.0,
             ..default()
         },
+        // bevy::render::view::NoIndirectDrawing,
         // maybe add `Frustum` if needed
     ));
 
@@ -485,10 +489,10 @@ pub fn spawn_debug_quad(
 ) {
     let mut mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default());
     let positions = vec![
-        [-0.5, -0.5, 0.0],
-        [0.5, -0.5, 0.0],
-        [-0.5, 0.5, 0.0],
-        [0.5, 0.5, 0.0],
+        [-10., -10., 0.0],
+        [10., -10., 0.0],
+        [-10., 10., 0.0],
+        [10., 10., 0.0],
     ];
     let point_indices = vec![0u32; 4];
     let indices = vec![0, 1, 2, 2, 1, 3];
@@ -511,7 +515,7 @@ pub fn spawn_debug_quad(
     let buffer_handle = shaders.add(buffer_asset);
     let material = SkinnedBillboardMaterial {
         uniforms: SkinnedUniforms {
-            point_size: 1.0,
+            point_size: 10.0,
             outline_mode: 0,
             ..default()
         },
