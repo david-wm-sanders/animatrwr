@@ -10,10 +10,79 @@ use bevy::shader::ShaderRef;
 
 use crate::assets::*;
 use crate::components::*;
-use crate::resources::*;
 
 // ----------------------------------------------
-// Material & Uniforms
+// Plugin and scheduling
+// ----------------------------------------------
+
+#[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
+pub enum VoxelAnimSet {
+    Controls,
+    Spawn,
+    Animate,
+    UploadMaterials,
+    DebugDraw,
+}
+
+pub struct VoxelAnimPlugin;
+
+impl Plugin for VoxelAnimPlugin {
+    fn build(&self, app: &mut App) {
+        app.init_asset::<VoxelModelAsset>()
+            .init_asset::<VoxelAnimationAsset>()
+            .init_asset_loader::<VoxelModelLoader>()
+            .init_asset_loader::<VoxelAnimationLoader>()
+            .add_plugins(MaterialPlugin::<SkinnedBillboardMaterial>::default())
+            .init_resource::<AnimationViewer>()
+            .add_message::<AnimationFinished>()
+            .configure_sets(
+                Update,
+                (
+                    VoxelAnimSet::Controls,
+                    VoxelAnimSet::Spawn,
+                    VoxelAnimSet::Animate,
+                    VoxelAnimSet::UploadMaterials,
+                    VoxelAnimSet::DebugDraw,
+                )
+                    .chain(),
+            )
+            .add_systems(Update, viewer_controls.in_set(VoxelAnimSet::Controls))
+            .add_systems(Update, animate_skeletons.in_set(VoxelAnimSet::Animate))
+            .add_systems(
+                Update,
+                update_skinned_materials.in_set(VoxelAnimSet::UploadMaterials),
+            )
+            .add_systems(Update, draw_stick_skeletons.in_set(VoxelAnimSet::DebugDraw));
+        app.add_systems(
+            Update,
+            prepare_pending_characters.in_set(VoxelAnimSet::Spawn),
+        );
+    }
+}
+
+/// Queue a character for spawning. The plugin waits for both assets, then creates its
+/// skeleton and render passes. Call this for any number of characters and asset pairs.
+pub fn spawn_voxel_character(
+    commands: &mut Commands,
+    model: Handle<VoxelModelAsset>,
+    animations: Handle<VoxelAnimationAsset>,
+    clip_name: impl Into<String>,
+    transform: Transform,
+) -> Entity {
+    commands
+        .spawn(PendingVoxelCharacter {
+            model,
+            animations,
+            clip_name: clip_name.into(),
+            transform,
+            speed: 1.0,
+            playing: true,
+        })
+        .id()
+}
+
+// ----------------------------------------------
+// Material & uniforms
 // ----------------------------------------------
 
 #[derive(Clone, ShaderType)]
@@ -65,10 +134,6 @@ impl Material for SkinnedBillboardMaterial {
     }
 }
 
-// ----------------------------------------------
-// Mesh construction
-// ----------------------------------------------
-
 pub fn build_voxel_billboard_mesh(points: &[VoxelPoint]) -> Mesh {
     let n = points.len();
     let mut positions = Vec::with_capacity(n * 4);
@@ -108,291 +173,411 @@ pub fn build_voxel_billboard_mesh(points: &[VoxelPoint]) -> Mesh {
 }
 
 // ----------------------------------------------
-// Animation system
+// Character creation and animation
 // ----------------------------------------------
 
-pub fn animate_skeletons(
-    time: Res<Time>,
-    models: Res<ModelLibrary>,
-    model_assets: Res<Assets<VoxelModelAsset>>,
-    anim_asset_handle: Res<GlobalAnimationAsset>,
-    anim_assets: Res<Assets<VoxelAnimationAsset>>,
-    mut query: Query<(&mut SkeletonData, &mut AnimationPlayer, &ModelInstance)>,
-) {
-    let Some(anim_asset) = anim_assets.get(&anim_asset_handle.0) else {
-        return;
-    };
-
-    for (mut skeleton_data, mut anim_player, instance) in query.iter_mut() {
-        let Some(model_handle) = models.models.get(&instance.model_name) else {
-            continue;
-        };
-        let Some(model_asset) = model_assets.get(model_handle) else {
-            continue;
-        };
-        let Some(&clip_idx) = anim_asset.name_to_index.get(&anim_player.clip_name) else {
-            continue;
-        };
-        let clip = &anim_asset.clips[clip_idx];
-
-        let keyframes = &clip.keyframes;
-        if keyframes.is_empty() {
-            continue;
-        }
-
-        if anim_player.playing {
-            let delta = time.delta_secs() * anim_player.speed * clip.speed;
-            if clip.looped && clip.end_time > 0.0 {
-                anim_player.time = (anim_player.time + delta).rem_euclid(clip.end_time);
-            } else if clip.end_time > 0.0 {
-                let next_time = anim_player.time + delta;
-                if delta >= 0.0 && next_time >= clip.end_time {
-                    anim_player.time = clip.end_time;
-                    anim_player.playing = false;
-                } else if delta < 0.0 && next_time <= 0.0 {
-                    anim_player.time = 0.0;
-                    anim_player.playing = false;
-                } else {
-                    anim_player.time = next_time.clamp(0.0, clip.end_time);
-                }
-            } else {
-                anim_player.time = (anim_player.time + delta).max(0.0);
-            }
-        }
-
-        let after = keyframes.partition_point(|frame| frame.time <= anim_player.time);
-        let (frame0, frame1, frac) = if keyframes.len() == 1 {
-            (&keyframes[0], &keyframes[0], 0.0)
-        } else if after == 0 {
-            if clip.looped && clip.end_time > 0.0 {
-                let last = keyframes.last().unwrap();
-                let first = &keyframes[0];
-                let span = (clip.end_time - last.time + first.time).max(1e-6);
-                let elapsed = clip.end_time - last.time + anim_player.time;
-                (last, first, (elapsed / span).clamp(0.0, 1.0))
-            } else {
-                (&keyframes[0], &keyframes[0], 0.0)
-            }
-        } else if after < keyframes.len() {
-            let frame0 = &keyframes[after - 1];
-            let frame1 = &keyframes[after];
-            let span = (frame1.time - frame0.time).max(1e-6);
-            (
-                frame0,
-                frame1,
-                ((anim_player.time - frame0.time) / span).clamp(0.0, 1.0),
-            )
-        } else if clip.looped && clip.end_time > keyframes.last().unwrap().time {
-            let last = keyframes.last().unwrap();
-            let first = &keyframes[0];
-            let span = (clip.end_time - last.time + first.time).max(1e-6);
-            (
-                last,
-                first,
-                ((anim_player.time - last.time) / span).clamp(0.0, 1.0),
-            )
-        } else {
-            let last = keyframes.last().unwrap();
-            (last, last, 0.0)
-        };
-
-        update_bones_from_interpolated_positions(
-            &mut skeleton_data,
-            &frame0.positions,
-            &frame1.positions,
-            frac,
-            model_asset,
-        );
-    }
-}
-
-fn update_bones_from_interpolated_positions(
-    skeleton_data: &mut SkeletonData,
-    positions0: &[Vec3],
-    positions1: &[Vec3],
-    fraction: f32,
-    model_asset: &VoxelModelAsset,
-) {
-    if positions0.len() != model_asset.particle_count
-        || positions1.len() != model_asset.particle_count
-    {
-        error_once!(
-            "Animation frame position counts {} and {} do not match model particle count {}",
-            positions0.len(),
-            positions1.len(),
-            model_asset.particle_count
-        );
-        return;
-    }
-
-    for (bone_idx, &(idx_a, idx_b)) in model_asset.stick_particle_indices.iter().enumerate() {
-        let pos_a = positions0[idx_a].lerp(positions1[idx_a], fraction);
-        let pos_b = positions0[idx_b].lerp(positions1[idx_b], fraction);
-        let rest_dir = model_asset.bone_rest_dirs[bone_idx];
-        let anim_dir = (pos_b - pos_a).try_normalize().unwrap_or(rest_dir);
-        let rot = Quat::from_rotation_arc(rest_dir, anim_dir);
-        skeleton_data.bone_matrices[bone_idx] =
-            Mat4::from_translation(pos_a) * Mat4::from_quat(rot);
-    }
-}
-
-// ----------------------------------------------
-// Material update system
-// ----------------------------------------------
-
-pub fn update_skinned_materials(
-    models: Res<ModelLibrary>,
-    model_assets: Res<Assets<VoxelModelAsset>>,
-    mut materials: ResMut<Assets<SkinnedBillboardMaterial>>,
-    skeleton_query: Query<&SkeletonData>,
-    mesh_query: Query<(
-        &SkeletonRef,
-        &MeshMaterial3d<SkinnedBillboardMaterial>,
-        &ModelInstance,
-    )>,
-) {
-    for (skeleton_ref, mat_handle, instance) in mesh_query.iter() {
-        let Ok(skeleton_data) = skeleton_query.get(skeleton_ref.0) else {
-            continue;
-        };
-        let Some(model_handle) = models.models.get(&instance.model_name) else {
-            continue;
-        };
-        let Some(model_asset) = model_assets.get(model_handle) else {
-            continue;
-        };
-        let Some(mut material) = materials.get_mut(&mat_handle.0) else {
-            continue;
-        };
-
-        for i in 0..MAX_BONES {
-            material.uniforms.bones[i] =
-                skeleton_data.bone_matrices[i] * model_asset.inverse_bind_poses[i];
-        }
-    }
-}
-
-// ----------------------------------------------
-// Spawning & setup
-// ----------------------------------------------
-
-pub fn spawn_instances_if_ready(
+fn prepare_pending_characters(
     mut commands: Commands,
-    models: Res<ModelLibrary>,
-    model_assets: Res<Assets<VoxelModelAsset>>,
+    pending: Query<(Entity, &PendingVoxelCharacter)>,
+    models: Res<Assets<VoxelModelAsset>>,
+    animations: Res<Assets<VoxelAnimationAsset>>,
     mut materials: ResMut<Assets<SkinnedBillboardMaterial>>,
     mut meshes: ResMut<Assets<Mesh>>,
-    mut spawned: Local<bool>,
 ) {
-    if *spawned {
-        return;
-    }
+    for (entity, pending) in &pending {
+        let Some(model) = models.get(&pending.model) else {
+            continue;
+        };
+        let Some(animation) = animations.get(&pending.animations) else {
+            continue;
+        };
+        if !animation.name_to_index.contains_key(&pending.clip_name) {
+            warn_once!("Animation clip '{}' was not found", pending.clip_name);
+            continue;
+        }
+        if model.points.is_empty() {
+            warn_once!("Cannot spawn a voxel character with an empty model");
+            continue;
+        }
 
-    let Some(model_handle) = models.models.get("soldier_agent_female_xmas") else {
-        return;
-    };
-    let Some(model_asset) = model_assets.get(model_handle) else {
-        return;
-    };
-    if model_asset.points.is_empty() {
-        error!("Point cloud is empty!");
-        return;
-    }
+        let mesh_handle = meshes.add(build_voxel_billboard_mesh(&model.points));
+        let main_material = materials.add(SkinnedBillboardMaterial {
+            uniforms: SkinnedUniforms::default(),
+        });
+        let outline_material = materials.add(SkinnedBillboardMaterial {
+            uniforms: SkinnedUniforms {
+                outline_mode: 1,
+                ..default()
+            },
+        });
 
-    info!("Spawning soldier with {} voxels", model_asset.points.len());
-    let mesh_handle = meshes.add(build_voxel_billboard_mesh(&model_asset.points));
-
-    let main_mat_handle = materials.add(SkinnedBillboardMaterial {
-        uniforms: SkinnedUniforms {
-            outline_mode: 0,
-            ..default()
-        },
-    });
-
-    let outline_mat_handle = materials.add(SkinnedBillboardMaterial {
-        uniforms: SkinnedUniforms {
-            outline_mode: 1,
-            ..default()
-        },
-    });
-
-    let skeleton_entity = commands
-        .spawn((
+        commands.entity(entity).insert((
             SkeletonData::default(),
+            VoxelModelRef(pending.model.clone()),
+            AnimationSet(pending.animations.clone()),
             AnimationPlayer {
-                clip_name: "walking".to_string(),
+                clip_name: pending.clip_name.clone(),
                 time: 0.0,
-                playing: true,
-                speed: 1.0,
+                playing: pending.playing,
+                speed: pending.speed,
             },
-            ModelInstance {
-                model_name: "soldier_agent_female_xmas".to_string(),
-            },
-            Transform::IDENTITY,
+            ClipTransition::default(),
+            pending.transform,
             Visibility::default(),
-        ))
-        .id();
+        ));
+        commands.entity(entity).remove::<PendingVoxelCharacter>();
 
-    let skeleton_ref = SkeletonRef(skeleton_entity);
-
-    // Outline pass (rendered first on layer 1 so it stays behind the main pass)
-    commands.spawn((
-        Mesh3d(mesh_handle.clone()),
-        MeshMaterial3d(outline_mat_handle),
-        skeleton_ref.clone(),
-        ModelInstance {
-            model_name: "soldier_agent_female_xmas".to_string(),
-        },
-        Transform::default(),
-        NoFrustumCulling,
-        RenderLayers::layer(1),
-        ChildOf(skeleton_entity),
-    ));
-
-    // Main voxel pass (rendered second on layer 0 with a fresh depth buffer)
-    commands.spawn((
-        Mesh3d(mesh_handle),
-        MeshMaterial3d(main_mat_handle),
-        skeleton_ref,
-        ModelInstance {
-            model_name: "soldier_agent_female_xmas".to_string(),
-        },
-        Transform::default(),
-        NoFrustumCulling,
-        RenderLayers::layer(0),
-        ChildOf(skeleton_entity),
-    ));
-
-    *spawned = true;
+        commands.spawn((
+            Mesh3d(mesh_handle.clone()),
+            MeshMaterial3d(outline_material),
+            SkinnedMeshInstance {
+                skeleton: entity,
+                model: pending.model.clone(),
+            },
+            Transform::default(),
+            NoFrustumCulling,
+            RenderLayers::layer(1),
+            ChildOf(entity),
+        ));
+        commands.spawn((
+            Mesh3d(mesh_handle),
+            MeshMaterial3d(main_material),
+            SkinnedMeshInstance {
+                skeleton: entity,
+                model: pending.model.clone(),
+            },
+            Transform::default(),
+            NoFrustumCulling,
+            RenderLayers::layer(0),
+            ChildOf(entity),
+        ));
+    }
 }
 
-pub fn setup_assets_and_libraries(mut commands: Commands, asset_server: Res<AssetServer>) {
-    let agent_model_handle: Handle<VoxelModelAsset> =
-        asset_server.load("embedded://animatrwr/assets/agent.model");
-    let agent_xmas_model_handle: Handle<VoxelModelAsset> =
-        asset_server.load("embedded://animatrwr/assets/soldier_agent_female_xmas.model");
-    let soldier_anim_handle: Handle<VoxelAnimationAsset> =
-        asset_server.load("embedded://animatrwr/assets/soldier.animations");
+fn animate_skeletons(
+    time: Res<Time>,
+    models: Res<Assets<VoxelModelAsset>>,
+    animations: Res<Assets<VoxelAnimationAsset>>,
+    mut finished: MessageWriter<AnimationFinished>,
+    mut query: Query<(
+        Entity,
+        &mut SkeletonData,
+        &mut AnimationPlayer,
+        &AnimationSet,
+        &VoxelModelRef,
+        &mut ClipTransition,
+    )>,
+) {
+    for (entity, mut skeleton, mut player, animation_set, model_ref, mut transition) in &mut query {
+        let Some(animation) = animations.get(&animation_set.0) else {
+            continue;
+        };
+        let Some(model) = models.get(&model_ref.0) else {
+            continue;
+        };
+        let Some(&clip_idx) = animation.name_to_index.get(&player.clip_name) else {
+            continue;
+        };
+        let clip = &animation.clips[clip_idx];
+        if clip.keyframes.is_empty() {
+            continue;
+        }
 
-    let mut model_lib = ModelLibrary::default();
-    model_lib
-        .models
-        .insert("agent".to_string(), agent_model_handle);
-    model_lib.models.insert(
-        "soldier_agent_female_xmas".to_string(),
-        agent_xmas_model_handle,
-    );
+        let completed = {
+            let player = &mut *player;
+            advance_clip(
+                &mut player.time,
+                &mut player.playing,
+                player.speed,
+                clip,
+                time.delta_secs(),
+            )
+        };
+        if completed {
+            finished.write(AnimationFinished {
+                entity,
+                clip_name: player.clip_name.clone(),
+            });
+        }
 
-    info!("Loaded {} models", &model_lib.models.len());
-    commands.insert_resource(model_lib);
-    commands.insert_resource(GlobalAnimationAsset(soldier_anim_handle));
+        let Some((frame0, frame1, fraction)) = sample_clip(clip, player.time) else {
+            continue;
+        };
+        let blend = if let Some(outgoing) = transition.outgoing.as_mut() {
+            outgoing.elapsed += time.delta_secs();
+            if let Some(&old_idx) = animation.name_to_index.get(&outgoing.clip_name) {
+                let old_clip = &animation.clips[old_idx];
+                advance_clip(
+                    &mut outgoing.time,
+                    &mut outgoing.playing,
+                    outgoing.speed,
+                    old_clip,
+                    time.delta_secs(),
+                );
+                if let Some((old0, old1, old_fraction)) = sample_clip(old_clip, outgoing.time) {
+                    let amount = (outgoing.elapsed / outgoing.duration).clamp(0.0, 1.0);
+                    update_bones_blended(
+                        &mut skeleton,
+                        (old0, old1, old_fraction),
+                        (frame0, frame1, fraction),
+                        amount,
+                        model,
+                    );
+                    if amount >= 1.0 {
+                        transition.outgoing = None;
+                    }
+                    continue;
+                }
+            }
+            transition.outgoing = None;
+            1.0
+        } else {
+            1.0
+        };
+        if blend >= 1.0 {
+            update_bones_blended(
+                &mut skeleton,
+                (frame0, frame1, fraction),
+                (frame0, frame1, fraction),
+                1.0,
+                model,
+            );
+        }
+    }
+}
+
+fn advance_clip(
+    time: &mut f32,
+    playing: &mut bool,
+    speed: f32,
+    clip: &AnimationClip,
+    delta: f32,
+) -> bool {
+    if !*playing {
+        *time = time.clamp(0.0, clip.end_time.max(0.0));
+        return false;
+    }
+    let step = delta * speed * clip.speed;
+    if clip.looped && clip.end_time > 0.0 {
+        *time = (*time + step).rem_euclid(clip.end_time);
+        false
+    } else if clip.end_time > 0.0 {
+        let next = *time + step;
+        let done = if step >= 0.0 {
+            next >= clip.end_time
+        } else {
+            next <= 0.0
+        };
+        *time = next.clamp(0.0, clip.end_time);
+        if done {
+            *playing = false;
+        }
+        done
+    } else {
+        *time = (*time + step).max(0.0);
+        false
+    }
+}
+
+fn sample_clip(clip: &AnimationClip, time: f32) -> Option<(&Keyframe, &Keyframe, f32)> {
+    let frames = &clip.keyframes;
+    if frames.is_empty() {
+        return None;
+    }
+    let after = frames.partition_point(|frame| frame.time <= time);
+    Some(if frames.len() == 1 {
+        (&frames[0], &frames[0], 0.0)
+    } else if after == 0 {
+        if clip.looped && clip.end_time > 0.0 {
+            let last = frames.last()?;
+            let first = &frames[0];
+            let span = (clip.end_time - last.time + first.time).max(1e-6);
+            let elapsed = clip.end_time - last.time + time;
+            (last, first, (elapsed / span).clamp(0.0, 1.0))
+        } else {
+            (&frames[0], &frames[0], 0.0)
+        }
+    } else if after < frames.len() {
+        let a = &frames[after - 1];
+        let b = &frames[after];
+        let span = (b.time - a.time).max(1e-6);
+        (a, b, ((time - a.time) / span).clamp(0.0, 1.0))
+    } else if clip.looped && clip.end_time > frames.last()?.time {
+        let last = frames.last()?;
+        let first = &frames[0];
+        let span = (clip.end_time - last.time + first.time).max(1e-6);
+        (last, first, ((time - last.time) / span).clamp(0.0, 1.0))
+    } else {
+        let last = frames.last()?;
+        (last, last, 0.0)
+    })
+}
+
+fn update_bones_blended(
+    skeleton: &mut SkeletonData,
+    outgoing: (&Keyframe, &Keyframe, f32),
+    incoming: (&Keyframe, &Keyframe, f32),
+    amount: f32,
+    model: &VoxelModelAsset,
+) {
+    let (old0, old1, old_fraction) = outgoing;
+    let (new0, new1, new_fraction) = incoming;
+    if old0.positions.len() != model.particle_count
+        || old1.positions.len() != model.particle_count
+        || new0.positions.len() != model.particle_count
+        || new1.positions.len() != model.particle_count
+    {
+        error_once!("Animation frame positions do not match the model particle count");
+        return;
+    }
+    for (bone, &(a, b)) in model.stick_particle_indices.iter().enumerate() {
+        let old_a = old0.positions[a].lerp(old1.positions[a], old_fraction);
+        let old_b = old0.positions[b].lerp(old1.positions[b], old_fraction);
+        let new_a = new0.positions[a].lerp(new1.positions[a], new_fraction);
+        let new_b = new0.positions[b].lerp(new1.positions[b], new_fraction);
+        let pos_a = old_a.lerp(new_a, amount);
+        let pos_b = old_b.lerp(new_b, amount);
+        let rest = model.bone_rest_dirs[bone];
+        let direction = (pos_b - pos_a).try_normalize().unwrap_or(rest);
+        let rotation = Quat::from_rotation_arc(rest, direction);
+        skeleton.bone_matrices[bone] = Mat4::from_translation(pos_a) * Mat4::from_quat(rotation);
+    }
+}
+
+fn update_skinned_materials(
+    models: Res<Assets<VoxelModelAsset>>,
+    mut materials: ResMut<Assets<SkinnedBillboardMaterial>>,
+    skeletons: Query<&SkeletonData>,
+    meshes: Query<(
+        &SkinnedMeshInstance,
+        &MeshMaterial3d<SkinnedBillboardMaterial>,
+    )>,
+) {
+    for (instance, material_handle) in &meshes {
+        let Ok(skeleton) = skeletons.get(instance.skeleton) else {
+            continue;
+        };
+        let Some(model) = models.get(&instance.model) else {
+            continue;
+        };
+        let Some(mut material) = materials.get_mut(&material_handle.0) else {
+            continue;
+        };
+        for i in 0..MAX_BONES {
+            material.uniforms.bones[i] = skeleton.bone_matrices[i] * model.inverse_bind_poses[i];
+        }
+    }
+}
+
+// ----------------------------------------------
+// Viewer controls and skeleton gizmos
+// ----------------------------------------------
+
+fn viewer_controls(
+    keys: Res<ButtonInput<KeyCode>>,
+    mut viewer: ResMut<AnimationViewer>,
+    animations: Res<Assets<VoxelAnimationAsset>>,
+    mut characters: Query<(&AnimationSet, &mut AnimationPlayer, &mut ClipTransition)>,
+) {
+    if keys.just_pressed(KeyCode::KeyG) {
+        viewer.show_sticks = !viewer.show_sticks;
+        info!("Stick visualization: {}", viewer.show_sticks);
+    }
+    for (set, mut player, mut transition) in &mut characters {
+        let Some(animation) = animations.get(&set.0) else {
+            continue;
+        };
+        if keys.just_pressed(KeyCode::Space) {
+            player.playing = !player.playing;
+        }
+        if keys.just_pressed(KeyCode::Comma) {
+            player.time = (player.time - 1.0 / 30.0).max(0.0);
+            player.playing = false;
+        }
+        if keys.just_pressed(KeyCode::Period) {
+            let end = animation
+                .name_to_index
+                .get(&player.clip_name)
+                .map(|&i| animation.clips[i].end_time)
+                .unwrap_or(f32::MAX);
+            player.time = (player.time + 1.0 / 30.0).min(end);
+            player.playing = false;
+        }
+        let direction =
+            if keys.just_pressed(KeyCode::KeyN) || keys.just_pressed(KeyCode::ArrowRight) {
+                1
+            } else if keys.just_pressed(KeyCode::KeyP) || keys.just_pressed(KeyCode::ArrowLeft) {
+                -1
+            } else {
+                0
+            };
+        if direction != 0 {
+            let current = animation
+                .name_to_index
+                .get(&player.clip_name)
+                .copied()
+                .unwrap_or(0);
+            let count = animation.clips.len();
+            if count > 0 {
+                let next =
+                    (current as isize + direction as isize).rem_euclid(count as isize) as usize;
+                let name = animation
+                    .name_to_index
+                    .iter()
+                    .find_map(|(name, &idx)| {
+                        (idx == next && name.parse::<usize>().is_err()).then(|| name.clone())
+                    })
+                    .unwrap_or_else(|| next.to_string());
+                player.play_clip(&mut transition, name, 0.2);
+            }
+        }
+    }
+}
+
+fn draw_stick_skeletons(
+    viewer: Res<AnimationViewer>,
+    animations: Res<Assets<VoxelAnimationAsset>>,
+    models: Res<Assets<VoxelModelAsset>>,
+    characters: Query<(
+        &AnimationSet,
+        &VoxelModelRef,
+        &AnimationPlayer,
+        &GlobalTransform,
+    )>,
+    mut gizmos: Gizmos,
+) {
+    if !viewer.show_sticks {
+        return;
+    }
+    for (set, model_ref, player, transform) in &characters {
+        let (Some(animation), Some(model)) = (animations.get(&set.0), models.get(&model_ref.0))
+        else {
+            continue;
+        };
+        let Some(&idx) = animation.name_to_index.get(&player.clip_name) else {
+            continue;
+        };
+        let Some((a, b, amount)) = sample_clip(&animation.clips[idx], player.time) else {
+            continue;
+        };
+        for &(start, end) in &model.stick_particle_indices {
+            let (Some(a0), Some(a1), Some(b0), Some(b1)) = (
+                a.positions.get(start),
+                b.positions.get(start),
+                a.positions.get(end),
+                b.positions.get(end),
+            ) else {
+                continue;
+            };
+            let from = transform.transform_point(a0.lerp(*a1, amount));
+            let to = transform.transform_point(b0.lerp(*b1, amount));
+            gizmos.line(from, to, Color::srgb(0.2, 0.9, 0.35));
+        }
+    }
 }
 
 pub fn setup_scene(mut commands: Commands) {
     commands.insert_resource(ClearColor(Color::srgb(0.10, 0.10, 0.12)));
-
-    // Main camera (layer 0): renders after the outline pass without clearing color,
-    // using a cleared depth buffer so outline depth never occludes main pass voxels.
     let main_camera = commands
         .spawn((
             Camera3d::default(),
@@ -412,8 +597,6 @@ pub fn setup_scene(mut commands: Commands) {
             },
         ))
         .id();
-
-    // Outline camera (layer 1): renders first and clears the color buffer.
     commands.spawn((
         Camera3d::default(),
         Camera {

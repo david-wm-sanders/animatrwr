@@ -1,6 +1,6 @@
 [package]
 name = "animatrwr"
-version = "0.1.4"
+version = "0.1.5"
 edition = "2021"
 
 [dependencies]
@@ -12,6 +12,7 @@ bevy = { version = "0.20.1", default-features = false, features = [
     "bevy_window",         # for window creation
     "bevy_winit",          # for event loop
     "bevy_log",
+    "bevy_gizmos",
     "free_camera",
     "tonemapping_luts",
     "zstd_rust",

@@ -1,5 +1,7 @@
 use bevy::prelude::*;
 
+use crate::assets::{VoxelAnimationAsset, VoxelModelAsset};
+
 pub const MAX_BONES: usize = 17;
 
 #[derive(Copy, Clone, Debug)]
@@ -22,18 +24,88 @@ impl Default for SkeletonData {
     }
 }
 
+/// Asset handles are stored on each character, allowing characters to use different models.
 #[derive(Component, Clone)]
-pub struct SkeletonRef(pub Entity);
+pub struct VoxelModelRef(pub Handle<VoxelModelAsset>);
 
-#[derive(Component)]
-pub struct ModelInstance {
-    pub model_name: String,
-}
+/// Animation asset selection belongs to each character rather than a global resource.
+#[derive(Component, Clone)]
+pub struct AnimationSet(pub Handle<VoxelAnimationAsset>);
 
-#[derive(Component)]
+#[derive(Component, Clone)]
 pub struct AnimationPlayer {
     pub clip_name: String,
     pub time: f32,
     pub playing: bool,
     pub speed: f32,
+}
+
+impl AnimationPlayer {
+    /// Switch clips while retaining the old pose for an optional cross-fade.
+    pub fn play_clip(
+        &mut self,
+        transition: &mut ClipTransition,
+        clip_name: impl Into<String>,
+        blend_seconds: f32,
+    ) {
+        let clip_name = clip_name.into();
+        if self.clip_name == clip_name {
+            return;
+        }
+
+        transition.outgoing = (blend_seconds > 0.0).then(|| OutgoingClip {
+            clip_name: self.clip_name.clone(),
+            time: self.time,
+            playing: self.playing,
+            speed: self.speed,
+            elapsed: 0.0,
+            duration: blend_seconds,
+        });
+        self.clip_name = clip_name;
+        self.time = 0.0;
+        self.playing = true;
+    }
+}
+
+#[derive(Component, Default, Clone)]
+pub struct ClipTransition {
+    pub outgoing: Option<OutgoingClip>,
+}
+
+#[derive(Clone)]
+pub struct OutgoingClip {
+    pub clip_name: String,
+    pub time: f32,
+    pub playing: bool,
+    pub speed: f32,
+    pub elapsed: f32,
+    pub duration: f32,
+}
+
+/// Added with `spawn_voxel_character`; the plugin resolves assets and builds render entities.
+#[derive(Component)]
+pub struct PendingVoxelCharacter {
+    pub model: Handle<VoxelModelAsset>,
+    pub animations: Handle<VoxelAnimationAsset>,
+    pub clip_name: String,
+    pub transform: Transform,
+    pub speed: f32,
+    pub playing: bool,
+}
+
+#[derive(Component)]
+pub struct SkinnedMeshInstance {
+    pub skeleton: Entity,
+    pub model: Handle<VoxelModelAsset>,
+}
+
+#[derive(Resource, Default)]
+pub struct AnimationViewer {
+    pub show_sticks: bool,
+}
+
+#[derive(Message, Clone, Debug)]
+pub struct AnimationFinished {
+    pub entity: Entity,
+    pub clip_name: String,
 }
