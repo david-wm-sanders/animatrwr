@@ -5,8 +5,7 @@ The crate targets Bevy 0.20.1 and uses WESL for its custom billboard shader. Pha
 ### Remaining Findings
 
 1. **Rendering and GPU/CPU overhead** ([systems.rs](../src/systems.rs), [skinned_billboard.wesl](../assets/shaders/skinned_billboard.wesl))
-   - Skin matrices are recalculated and written to separate main and outline materials.
-   - Each voxel expands to four vertices and six indices, duplicating position, color, and bone index.
+   - Each voxel now has one packed storage-buffer point record; the mesh keeps four dummy corner positions and six indices to drive Bevy's standard mesh draw.
    - `NoFrustumCulling` is applied unconditionally; a conservative model bound could allow culling.
 
 2. **Tooling**
@@ -42,8 +41,9 @@ The initial review mentioned malformed `--` sequences in XML comments. Inspectio
    - Use a deterministic fallback for isolated sticks and degenerate or antiparallel poses.
 
 2. **Reduce skinning and mesh overhead**
-   - Compute skin matrices once per skeleton, or use compact vertex data / storage buffers to reduce duplicated per-voxel data.
-   - Replace `NoFrustumCulling` with a conservative bound derived from model bounds and skeleton extent.
+   - [x] Compute skin matrices once per skeleton and upload them to the main and outline materials.
+   - [x] Store each voxel once in a packed storage buffer and use vertex pulling to build billboard corners in the shader.
+   - [ ] Replace `NoFrustumCulling` with a conservative bound derived from model bounds and skeleton extent.
 
 3. **Add automated tests**
    - Parsing: valid and malformed XML, stick mapping, index validation, clip speed, and keyframe sorting.

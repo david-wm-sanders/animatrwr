@@ -14,15 +14,23 @@ struct SkinnedUniforms {
     _pad: f32,
 }
 
+struct VoxelPoint {
+    position: vec3<f32>,
+    packed_color: u32,
+    bone_index: u32,
+    _padding: array<u32, 3>,
+}
+
 @group(constants::MATERIAL_BIND_GROUP) @binding(0)
 var<uniform> uniforms: SkinnedUniforms;
 
+@group(constants::MATERIAL_BIND_GROUP) @binding(1)
+var<storage, read> voxel_points: array<VoxelPoint>;
+
 struct VertexInput {
     @builtin(instance_index) instance_index: u32,
+    @builtin(vertex_index) vertex_index: u32,
     @location(0) position: vec3<f32>,
-    @location(2) uv: vec2<f32>,
-    @location(3) uv_b: vec2<f32>,
-    @location(5) color: vec4<f32>,
 }
 
 struct VertexOutput {
@@ -34,10 +42,19 @@ struct VertexOutput {
 fn vertex(in: VertexInput) -> VertexOutput {
     var out: VertexOutput;
 
-    let bone_idx = min(u32(in.uv_b.x + 0.5), MAX_BONES - 1u);
-    let skinned_local = uniforms.bones[bone_idx] * vec4<f32>(in.position, 1.0);
+    let point = voxel_points[in.vertex_index / 4u];
+    let bone_idx = min(point.bone_index, MAX_BONES - 1u);
+    let skinned_local = uniforms.bones[bone_idx] * vec4<f32>(point.position, 1.0);
     let world_from_local = get_world_from_local(in.instance_index);
     let center_world = (world_from_local * skinned_local).xyz;
+
+    let corners = array<vec2<f32>, 4>(
+        vec2<f32>(-0.5, -0.5),
+        vec2<f32>(0.5, -0.5),
+        vec2<f32>(-0.5, 0.5),
+        vec2<f32>(0.5, 0.5),
+    );
+    let corner = corners[in.vertex_index % 4u];
 
     let cam_right = view.world_from_view[0].xyz;
     let cam_up = view.world_from_view[1].xyz;
@@ -48,10 +65,17 @@ fn vertex(in: VertexInput) -> VertexOutput {
         is_outline,
     );
     let world_pos = center_world
-        + (cam_right * in.uv.x + cam_up * in.uv.y) * size;
+        + (cam_right * corner.x + cam_up * corner.y) * size;
 
     out.clip_position = position_world_to_clip(world_pos);
-    out.color = select(in.color, uniforms.outline_color, is_outline);
+    let packed = point.packed_color;
+    let color = vec4<f32>(
+        f32(packed & 0xffu),
+        f32((packed >> 8u) & 0xffu),
+        f32((packed >> 16u) & 0xffu),
+        f32((packed >> 24u) & 0xffu),
+    ) / 255.0;
+    out.color = select(color, uniforms.outline_color, is_outline);
     return out;
 }
 

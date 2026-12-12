@@ -6,6 +6,7 @@ use bevy::pbr::{Material, MaterialPipeline, MaterialPipelineKey, MeshMaterial3d}
 use bevy::prelude::*;
 use bevy::render::mesh::MeshVertexBufferLayoutRef;
 use bevy::render::render_resource::*;
+use bevy::render::storage::ShaderBuffer;
 use bevy::shader::ShaderRef;
 
 use crate::assets::*;
@@ -112,6 +113,39 @@ impl Default for SkinnedUniforms {
 pub struct SkinnedBillboardMaterial {
     #[uniform(0)]
     pub uniforms: SkinnedUniforms,
+    #[storage(1, read_only)]
+    pub points: Handle<ShaderBuffer>,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+struct VoxelGpuPoint {
+    position: [f32; 3],
+    packed_color: u32,
+    bone_index: u32,
+    _padding: [u32; 3],
+}
+
+fn build_voxel_point_buffer(points: &[VoxelPoint]) -> ShaderBuffer {
+    let gpu_points: Vec<VoxelGpuPoint> = points
+        .iter()
+        .map(|point| {
+            let color = [
+                point.color.red,
+                point.color.green,
+                point.color.blue,
+                point.color.alpha,
+            ]
+            .map(|channel| (channel.clamp(0.0, 1.0) * 255.0).round() as u32);
+            VoxelGpuPoint {
+                position: point.position.to_array(),
+                packed_color: color[0] | color[1] << 8 | color[2] << 16 | color[3] << 24,
+                bone_index: point.bone_index,
+                _padding: [0; 3],
+            }
+        })
+        .collect();
+    ShaderBuffer::from(gpu_points)
 }
 
 impl Material for SkinnedBillboardMaterial {
@@ -136,27 +170,14 @@ impl Material for SkinnedBillboardMaterial {
 
 pub fn build_voxel_billboard_mesh(points: &[VoxelPoint]) -> Mesh {
     let n = points.len();
-    let mut positions = Vec::with_capacity(n * 4);
-    let mut uv0s = Vec::with_capacity(n * 4);
-    let mut uv1s = Vec::with_capacity(n * 4);
-    let mut colors = Vec::with_capacity(n * 4);
+    // Keep only a dummy position per billboard corner to drive Bevy's mesh draw
+    // count. The shader uses vertex_index to pull one compact point record per 4
+    // vertices, then derives the quad corner itself.
+    let positions = vec![[0.0_f32; 3]; n * 4];
     let mut indices = Vec::with_capacity(n * 6);
 
-    for (i, point) in points.iter().enumerate() {
+    for i in 0..n {
         let base = (i * 4) as u32;
-        let pos = [point.position.x, point.position.y, point.position.z];
-        let col = [
-            point.color.red,
-            point.color.green,
-            point.color.blue,
-            point.color.alpha,
-        ];
-        let bone = [point.bone_index as f32, 0.0];
-
-        positions.extend_from_slice(&[pos; 4]);
-        uv0s.extend_from_slice(&[[-0.5, -0.5], [0.5, -0.5], [-0.5, 0.5], [0.5, 0.5]]);
-        uv1s.extend_from_slice(&[bone; 4]);
-        colors.extend_from_slice(&[col; 4]);
         indices.extend_from_slice(&[base, base + 1, base + 2, base + 2, base + 1, base + 3]);
     }
 
@@ -165,9 +186,6 @@ pub fn build_voxel_billboard_mesh(points: &[VoxelPoint]) -> Mesh {
         RenderAssetUsages::default(),
     );
     mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, positions);
-    mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, uv0s);
-    mesh.insert_attribute(Mesh::ATTRIBUTE_UV_1, uv1s);
-    mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, colors);
     mesh.insert_indices(Indices::U32(indices));
     mesh
 }
@@ -183,6 +201,7 @@ fn prepare_pending_characters(
     animations: Res<Assets<VoxelAnimationAsset>>,
     mut materials: ResMut<Assets<SkinnedBillboardMaterial>>,
     mut meshes: ResMut<Assets<Mesh>>,
+    mut point_buffers: ResMut<Assets<ShaderBuffer>>,
 ) {
     for (entity, pending) in &pending {
         let Some(model) = models.get(&pending.model) else {
@@ -201,14 +220,17 @@ fn prepare_pending_characters(
         }
 
         let mesh_handle = meshes.add(build_voxel_billboard_mesh(&model.points));
+        let point_buffer = point_buffers.add(build_voxel_point_buffer(&model.points));
         let main_material = materials.add(SkinnedBillboardMaterial {
             uniforms: SkinnedUniforms::default(),
+            points: point_buffer.clone(),
         });
         let outline_material = materials.add(SkinnedBillboardMaterial {
             uniforms: SkinnedUniforms {
                 outline_mode: 1,
                 ..default()
             },
+            points: point_buffer,
         });
 
         commands.entity(entity).insert((
