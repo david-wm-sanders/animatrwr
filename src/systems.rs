@@ -1,6 +1,7 @@
 use bevy::asset::RenderAssetUsages;
 use bevy::camera::visibility::{NoFrustumCulling, RenderLayers};
-use bevy::camera_controller::free_camera::FreeCamera;
+use bevy::camera_controller::pan_orbit_camera::prelude::PanOrbitCamera;
+use bevy::input::mouse::AccumulatedMouseMotion;
 use bevy::mesh::Indices;
 use bevy::pbr::{Material, MaterialPipeline, MaterialPipelineKey, MeshMaterial3d};
 use bevy::prelude::*;
@@ -24,6 +25,9 @@ pub enum VoxelAnimSet {
     UploadMaterials,
     DebugDraw,
 }
+
+#[derive(Component)]
+struct FixedOrbitTarget(Option<Vec3>);
 
 pub struct VoxelAnimPlugin;
 
@@ -54,6 +58,11 @@ impl Plugin for VoxelAnimPlugin {
                 update_skinned_materials.in_set(VoxelAnimSet::UploadMaterials),
             )
             .add_systems(Update, draw_stick_skeletons.in_set(VoxelAnimSet::DebugDraw));
+        app.add_systems(Update, initialize_orbit_target);
+        app.add_systems(
+            PreUpdate,
+            pan_orbit_input.before(PanOrbitCamera::update_camera_positions),
+        );
         app.add_systems(
             Update,
             prepare_pending_characters.in_set(VoxelAnimSet::Spawn),
@@ -663,12 +672,87 @@ fn draw_stick_skeletons(
     }
 }
 
+fn initialize_orbit_target(
+    models: Res<Assets<VoxelModelAsset>>,
+    characters: Query<&VoxelModelRef>,
+    mut cameras: Query<&mut FixedOrbitTarget, With<PanOrbitCamera>>,
+) {
+    for mut target in &mut cameras {
+        if target.0.is_some() {
+            continue;
+        }
+        if let Some(center) = characters
+            .iter()
+            .filter_map(|model_ref| models.get(&model_ref.0))
+            .map(|model| model.rest_pose_center)
+            .next()
+        {
+            target.0 = Some(center);
+        }
+    }
+}
+
+/// Orbit around the fixed model center without picking. Right-drag orbits; W/S
+/// zoom toward or away from the same center.
+fn pan_orbit_input(
+    buttons: Res<ButtonInput<MouseButton>>,
+    keys: Res<ButtonInput<KeyCode>>,
+    mouse_motion: Res<AccumulatedMouseMotion>,
+    mut cameras: Query<(&mut PanOrbitCamera, &GlobalTransform, &FixedOrbitTarget)>,
+) {
+    let zoom_in = keys.pressed(KeyCode::KeyW);
+    let zoom_out = keys.pressed(KeyCode::KeyS);
+    let zoom_input = (zoom_in as i8 - zoom_out as i8) as f32 * 2.0;
+
+    for (mut controller, transform, target) in &mut cameras {
+        let Some(target_world) = target.0 else {
+            continue;
+        };
+        let anchor_view = transform
+            .to_matrix()
+            .inverse()
+            .transform_point3(target_world)
+            .as_dvec3();
+
+        if buttons.just_pressed(MouseButton::Right) {
+            controller.start_orbit(Some(anchor_view));
+        }
+        if !buttons.pressed(MouseButton::Right)
+            && (keys.just_pressed(KeyCode::KeyW) || keys.just_pressed(KeyCode::KeyS))
+        {
+            controller.start_zoom(Some(anchor_view));
+        }
+        if buttons.pressed(MouseButton::Right) {
+            controller.send_screenspace_input(mouse_motion.delta);
+        }
+        if zoom_input != 0.0 {
+            controller.send_zoom_input(zoom_input);
+        }
+        if buttons.just_released(MouseButton::Right) {
+            if zoom_input != 0.0 {
+                controller.start_zoom(Some(anchor_view));
+                controller.send_zoom_input(zoom_input);
+            } else {
+                controller.end_move();
+            }
+        }
+        if zoom_input == 0.0
+            && !buttons.pressed(MouseButton::Right)
+            && (keys.just_released(KeyCode::KeyW) || keys.just_released(KeyCode::KeyS))
+        {
+            controller.end_move();
+        }
+    }
+}
+
 pub fn setup_scene(mut commands: Commands, mut gizmo_configs: ResMut<GizmoConfigStore>) {
     // Draw skeleton lines over the opaque voxel model so the full structure stays visible.
     let (gizmo_config, _) = gizmo_configs.config_mut::<DefaultGizmoConfigGroup>();
     gizmo_config.render_layers = RenderLayers::layer(0);
     gizmo_config.depth_bias = -1.0;
     commands.insert_resource(ClearColor(Color::srgb(0.10, 0.10, 0.12)));
+    let mut pan_orbit = PanOrbitCamera::default();
+    pan_orbit.enabled_motion.pan = false;
     let main_camera = commands
         .spawn((
             Camera3d::default(),
@@ -678,14 +762,9 @@ pub fn setup_scene(mut commands: Commands, mut gizmo_configs: ResMut<GizmoConfig
                 ..default()
             },
             RenderLayers::layer(0),
+            FixedOrbitTarget(None),
             Transform::from_xyz(55.0, 38.0, 85.0).looking_at(Vec3::new(0.0, 28.0, 0.0), Vec3::Y),
-            FreeCamera {
-                sensitivity: 0.2,
-                friction: 25.0,
-                walk_speed: 30.0,
-                run_speed: 90.0,
-                ..default()
-            },
+            pan_orbit,
         ))
         .id();
     commands.spawn((

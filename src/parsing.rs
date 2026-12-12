@@ -284,8 +284,25 @@ pub fn parse_voxel_model(xml_data: &str) -> Result<VoxelModelAsset, Error> {
         warn!("Model contains {unbound_voxels} unbound voxels; they will not be rendered");
     }
 
+    let mut bounds_min = Vec3::splat(f32::INFINITY);
+    let mut bounds_max = Vec3::splat(f32::NEG_INFINITY);
+    for position in particle_positions
+        .iter()
+        .copied()
+        .chain(points.iter().map(|p| p.position))
+    {
+        bounds_min = bounds_min.min(position);
+        bounds_max = bounds_max.max(position);
+    }
+    let rest_pose_center = if bounds_min.is_finite() && bounds_max.is_finite() {
+        (bounds_min + bounds_max) * 0.5
+    } else {
+        Vec3::ZERO
+    };
+
     Ok(VoxelModelAsset {
         points,
+        rest_pose_center,
         inverse_bind_poses,
         bone_rest_dirs,
         bone_rest_axes,

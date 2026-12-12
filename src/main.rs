@@ -1,5 +1,5 @@
 use bevy::asset::embedded_asset;
-use bevy::camera_controller::free_camera::FreeCameraPlugin;
+use bevy::camera_controller::pan_orbit_camera::controller::MinimalPanOrbitCameraPlugin;
 use bevy::prelude::*;
 use bevy::window::WindowResolution;
 
@@ -18,7 +18,7 @@ fn main() {
             }),
             ..default()
         }),
-        FreeCameraPlugin,
+        MinimalPanOrbitCameraPlugin,
         VoxelAnimPlugin,
     ));
 

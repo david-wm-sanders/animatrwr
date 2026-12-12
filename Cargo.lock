@@ -134,7 +134,7 @@ dependencies = [
 
 [[package]]
 name = "animatrwr"
-version = "0.1.6"
+version = "0.1.7"
 dependencies = [
  "bevy",
  "bytemuck",
@@ -492,8 +492,10 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2d7e5d5c0b4f65ff3c8be38fde3d371747d30ef9fa571d382acde9fb8ccacf0a"
 dependencies = [
  "bevy_app",
+ "bevy_asset",
  "bevy_camera",
  "bevy_color",
+ "bevy_core_pipeline",
  "bevy_curve",
  "bevy_derive",
  "bevy_ecs",
