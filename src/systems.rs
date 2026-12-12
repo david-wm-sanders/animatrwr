@@ -680,7 +680,7 @@ fn update_viewer_hud(
                 })
                 .unwrap_or_else(|| "Unknown model".to_owned());
             format!(
-                "Model: {model_name}\nAnimation: {}{}\n\nCAMERA:\nRight-drag:  Orbit\nW / S:  Zoom in / out\n\nANIMATION:\nN / P:  Previous / next clip\nSpace:  Pause / resume\n, / .:  Step one frame\nG:  Toggle skeleton sticks\nH:  Hide this panel",
+                "Model: {model_name}\nAnimation: {}{}\n\nCAMERA:\nRMB: Orbit\nW/S: Zoom in/out\n\nANIMATION:\nN/P: Previous/next clip\nSpace: Pause/resume\n,/.: Step one frame\n\nOTHER:\nG: Toggle skeleton\nH: Hide UI",
                 player.clip_name,
                 if player.playing { "" } else { " (paused)" },
             )
