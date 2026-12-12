@@ -576,7 +576,10 @@ fn draw_stick_skeletons(
     }
 }
 
-pub fn setup_scene(mut commands: Commands) {
+pub fn setup_scene(mut commands: Commands, mut gizmo_configs: ResMut<GizmoConfigStore>) {
+    // Draw skeleton lines over the opaque voxel model so the full structure stays visible.
+    let (gizmo_config, _) = gizmo_configs.config_mut::<DefaultGizmoConfigGroup>();
+    gizmo_config.render_layers = RenderLayers::layer(2);
     commands.insert_resource(ClearColor(Color::srgb(0.10, 0.10, 0.12)));
     let main_camera = commands
         .spawn((
@@ -604,6 +607,18 @@ pub fn setup_scene(mut commands: Commands) {
             ..default()
         },
         RenderLayers::layer(1),
+        Transform::IDENTITY,
+        ChildOf(main_camera),
+    ));
+    // Draw gizmos last with a cleared depth buffer so the voxel mesh cannot hide them.
+    commands.spawn((
+        Camera3d::default(),
+        Camera {
+            order: 1,
+            clear_color: ClearColorConfig::None,
+            ..default()
+        },
+        RenderLayers::layer(2),
         Transform::IDENTITY,
         ChildOf(main_camera),
     ));
