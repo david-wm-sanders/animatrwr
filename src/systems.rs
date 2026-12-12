@@ -640,14 +640,6 @@ struct ViewerHud;
 
 fn setup_viewer_hud(mut commands: Commands) {
     commands.spawn((
-        Camera2d,
-        Camera {
-            order: 1,
-            clear_color: ClearColorConfig::None,
-            ..default()
-        },
-    ));
-    commands.spawn((
         Node {
             position_type: PositionType::Absolute,
             left: px(12),
