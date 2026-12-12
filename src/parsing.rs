@@ -2,6 +2,7 @@ use bevy::prelude::*;
 use quick_xml::de::from_str;
 use serde::Deserialize;
 use std::collections::HashMap;
+use std::io::{Error, ErrorKind};
 
 use crate::assets::*;
 use crate::components::*;
@@ -104,8 +105,14 @@ pub struct AnimationXml {
     pub looped: u8,
     #[serde(rename = "@end")]
     pub end: f32,
+    #[serde(rename = "@speed", default = "default_animation_speed")]
+    pub speed: f32,
     #[serde(rename = "frame")]
     pub frames: Vec<FrameXml>,
+}
+
+fn default_animation_speed() -> f32 {
+    1.0
 }
 
 #[derive(Debug, Deserialize)]
@@ -126,17 +133,20 @@ pub struct PositionXml {
     pub z: f32,
 }
 
-pub fn parse_voxel_model(xml_data: &str) -> VoxelModelAsset {
-    let model_xml: ModelXml = from_str(xml_data).expect("Failed to deserialize model XML");
+pub fn parse_voxel_model(xml_data: &str) -> Result<VoxelModelAsset, Error> {
+    let model_xml: ModelXml =
+        from_str(xml_data).map_err(|error| Error::new(ErrorKind::InvalidData, error))?;
 
     let particle_count = model_xml.skeleton.particles.len();
-    let particle_index_by_id: HashMap<u32, usize> = model_xml
-        .skeleton
-        .particles
-        .iter()
-        .enumerate()
-        .map(|(idx, p)| (p.id, idx))
-        .collect();
+    let mut particle_index_by_id = HashMap::with_capacity(particle_count);
+    for (idx, particle) in model_xml.skeleton.particles.iter().enumerate() {
+        if particle_index_by_id.insert(particle.id, idx).is_some() {
+            return Err(Error::new(
+                ErrorKind::InvalidData,
+                format!("Duplicate skeleton particle id {}", particle.id),
+            ));
+        }
+    }
 
     let particle_positions: Vec<Vec3> = model_xml
         .skeleton
@@ -145,17 +155,36 @@ pub fn parse_voxel_model(xml_data: &str) -> VoxelModelAsset {
         .map(|p| Vec3::new(p.x, p.y, p.z))
         .collect();
 
-    let mut stick_particle_indices = Vec::with_capacity(model_xml.skeleton.sticks.len().min(17));
-    let mut bone_rest_dirs = [Vec3::Y; 17];
-    let mut inverse_bind_poses = [Mat4::IDENTITY; 17];
+    if model_xml.skeleton.sticks.len() > MAX_BONES {
+        warn!(
+            "Model has {} sticks; only the first {} can be skinned",
+            model_xml.skeleton.sticks.len(),
+            MAX_BONES
+        );
+    }
 
-    for (i, stick) in model_xml.skeleton.sticks.iter().take(17).enumerate() {
-        let idx_a = *particle_index_by_id
-            .get(&stick.a)
-            .expect("Stick references unknown particle a");
-        let idx_b = *particle_index_by_id
-            .get(&stick.b)
-            .expect("Stick references unknown particle b");
+    let mut stick_particle_indices =
+        Vec::with_capacity(model_xml.skeleton.sticks.len().min(MAX_BONES));
+    let mut bone_rest_dirs = [Vec3::Y; MAX_BONES];
+    let mut inverse_bind_poses = [Mat4::IDENTITY; MAX_BONES];
+
+    for (i, stick) in model_xml.skeleton.sticks.iter().enumerate() {
+        let idx_a = *particle_index_by_id.get(&stick.a).ok_or_else(|| {
+            Error::new(
+                ErrorKind::InvalidData,
+                format!("Stick {i} references unknown particle {}", stick.a),
+            )
+        })?;
+        let idx_b = *particle_index_by_id.get(&stick.b).ok_or_else(|| {
+            Error::new(
+                ErrorKind::InvalidData,
+                format!("Stick {i} references unknown particle {}", stick.b),
+            )
+        })?;
+
+        if i >= MAX_BONES {
+            continue;
+        }
 
         let pos_a = particle_positions[idx_a];
         let pos_b = particle_positions[idx_b];
@@ -167,39 +196,76 @@ pub fn parse_voxel_model(xml_data: &str) -> VoxelModelAsset {
 
     let voxels = &model_xml.voxels.voxels;
     let mut points = Vec::new();
+    let mut bound_voxels = vec![false; voxels.len()];
     for group in model_xml.bindings.groups {
         let bone_idx = group.constraint_index as usize;
-        if bone_idx >= 17 {
-            continue;
+        if bone_idx < MAX_BONES && bone_idx >= stick_particle_indices.len() {
+            return Err(Error::new(
+                ErrorKind::InvalidData,
+                format!("Voxel binding references missing bone/stick {bone_idx}"),
+            ));
+        }
+        if bone_idx >= MAX_BONES {
+            warn!(
+                "Skipping voxel binding for bone index {bone_idx}; maximum supported index is {}",
+                MAX_BONES - 1
+            );
         }
         for voxel_ref in group.voxel_refs {
-            if let Some(vox) = voxels.get(voxel_ref.index) {
-                points.push(VoxelPoint {
-                    position: Vec3::new(vox.x as f32, vox.y as f32, vox.z as f32),
-                    color: LinearRgba::from(Color::srgba(vox.r, vox.g, vox.b, vox.a)),
-                    bone_index: bone_idx as u32,
-                });
+            let Some(vox) = voxels.get(voxel_ref.index) else {
+                return Err(Error::new(
+                    ErrorKind::InvalidData,
+                    format!(
+                        "Bone {bone_idx} references missing voxel {}",
+                        voxel_ref.index
+                    ),
+                ));
+            };
+            bound_voxels[voxel_ref.index] = true;
+            if bone_idx >= MAX_BONES {
+                continue;
             }
+            points.push(VoxelPoint {
+                position: Vec3::new(vox.x as f32, vox.y as f32, vox.z as f32),
+                color: LinearRgba::from(Color::srgba(vox.r, vox.g, vox.b, vox.a)),
+                bone_index: bone_idx as u32,
+            });
         }
     }
 
-    VoxelModelAsset {
+    let unbound_voxels = bound_voxels.iter().filter(|bound| !**bound).count();
+    if unbound_voxels > 0 {
+        warn!("Model contains {unbound_voxels} unbound voxels; they will not be rendered");
+    }
+
+    Ok(VoxelModelAsset {
         points,
         inverse_bind_poses,
         bone_rest_dirs,
         stick_particle_indices,
         particle_count,
-    }
+    })
 }
 
-pub fn parse_animation_asset(xml_data: &str) -> VoxelAnimationAsset {
-    let anim_xml: AnimationsXml = from_str(xml_data).expect("Failed to deserialize animation XML");
+pub fn parse_animation_asset(xml_data: &str) -> Result<VoxelAnimationAsset, Error> {
+    let anim_xml: AnimationsXml =
+        from_str(xml_data).map_err(|error| Error::new(ErrorKind::InvalidData, error))?;
 
     let mut clips = Vec::new();
     let mut name_to_index = HashMap::new();
 
     for (idx, anim) in anim_xml.animations.into_iter().enumerate() {
-        let keyframes = anim
+        if !anim.speed.is_finite() || !anim.end.is_finite() {
+            return Err(Error::new(
+                ErrorKind::InvalidData,
+                format!(
+                    "Animation '{}' has a non-finite speed or end time",
+                    anim.comment
+                ),
+            ));
+        }
+
+        let mut keyframes: Vec<Keyframe> = anim
             .frames
             .into_iter()
             .map(|frame| Keyframe {
@@ -211,10 +277,21 @@ pub fn parse_animation_asset(xml_data: &str) -> VoxelAnimationAsset {
                     .collect(),
             })
             .collect();
+        if keyframes.iter().any(|frame| !frame.time.is_finite()) {
+            return Err(Error::new(
+                ErrorKind::InvalidData,
+                format!(
+                    "Animation '{}' contains a non-finite keyframe time",
+                    anim.comment
+                ),
+            ));
+        }
+        keyframes.sort_by(|a, b| a.time.total_cmp(&b.time));
 
         let clip = AnimationClip {
             looped: anim.looped == 1,
             end_time: anim.end,
+            speed: anim.speed,
             keyframes,
         };
 
@@ -225,8 +302,8 @@ pub fn parse_animation_asset(xml_data: &str) -> VoxelAnimationAsset {
 
     info!("Loaded {} animations", &clips.len());
 
-    VoxelAnimationAsset {
+    Ok(VoxelAnimationAsset {
         clips,
         name_to_index,
-    }
+    })
 }

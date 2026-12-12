@@ -10,8 +10,8 @@ use crate::parsing::{parse_animation_asset, parse_voxel_model};
 #[derive(Asset, TypePath, Debug, Clone)]
 pub struct VoxelModelAsset {
     pub points: Vec<VoxelPoint>,
-    pub inverse_bind_poses: [Mat4; 17],
-    pub bone_rest_dirs: [Vec3; 17],
+    pub inverse_bind_poses: [Mat4; MAX_BONES],
+    pub bone_rest_dirs: [Vec3; MAX_BONES],
     pub stick_particle_indices: Vec<(usize, usize)>,
     pub particle_count: usize,
 }
@@ -26,6 +26,7 @@ pub struct VoxelAnimationAsset {
 pub struct AnimationClip {
     pub looped: bool,
     pub end_time: f32,
+    pub speed: f32,
     pub keyframes: Vec<Keyframe>,
 }
 
@@ -53,7 +54,7 @@ impl AssetLoader for VoxelModelLoader {
         reader.read_to_end(&mut bytes).await?;
         let xml_str =
             String::from_utf8(bytes).map_err(|e| Error::new(std::io::ErrorKind::InvalidData, e))?;
-        Ok(parse_voxel_model(&xml_str))
+        parse_voxel_model(&xml_str)
     }
 
     fn extensions(&self) -> &[&str] {
@@ -79,7 +80,7 @@ impl AssetLoader for VoxelAnimationLoader {
         reader.read_to_end(&mut bytes).await?;
         let xml_str =
             String::from_utf8(bytes).map_err(|e| Error::new(std::io::ErrorKind::InvalidData, e))?;
-        Ok(parse_animation_asset(&xml_str))
+        parse_animation_asset(&xml_str)
     }
 
     fn extensions(&self) -> &[&str] {

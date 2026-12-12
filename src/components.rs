@@ -1,5 +1,7 @@
 use bevy::prelude::*;
 
+pub const MAX_BONES: usize = 17;
+
 #[derive(Copy, Clone, Debug)]
 pub struct VoxelPoint {
     pub position: Vec3,
@@ -9,13 +11,13 @@ pub struct VoxelPoint {
 
 #[derive(Component, Clone, Debug)]
 pub struct SkeletonData {
-    pub bone_matrices: [Mat4; 17],
+    pub bone_matrices: [Mat4; MAX_BONES],
 }
 
 impl Default for SkeletonData {
     fn default() -> Self {
         Self {
-            bone_matrices: [Mat4::IDENTITY; 17],
+            bone_matrices: [Mat4::IDENTITY; MAX_BONES],
         }
     }
 }

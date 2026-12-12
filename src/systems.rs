@@ -18,7 +18,7 @@ use crate::resources::*;
 
 #[derive(Clone, ShaderType)]
 pub struct SkinnedUniforms {
-    pub bones: [Mat4; 17],
+    pub bones: [Mat4; MAX_BONES],
     pub outline_color: Vec4,
     pub point_size: f32,
     pub outline_offset: f32,
@@ -29,7 +29,7 @@ pub struct SkinnedUniforms {
 impl Default for SkinnedUniforms {
     fn default() -> Self {
         Self {
-            bones: [Mat4::IDENTITY; 17],
+            bones: [Mat4::IDENTITY; MAX_BONES],
             outline_color: Vec4::new(0.05, 0.05, 0.05, 1.0),
             point_size: 1.4,
             outline_offset: 0.25,
@@ -124,10 +124,6 @@ pub fn animate_skeletons(
     };
 
     for (mut skeleton_data, mut anim_player, instance) in query.iter_mut() {
-        if !anim_player.playing {
-            continue;
-        }
-
         let Some(model_handle) = models.models.get(&instance.model_name) else {
             continue;
         };
@@ -144,78 +140,94 @@ pub fn animate_skeletons(
             continue;
         }
 
-        anim_player.time += time.delta_secs() * anim_player.speed;
-        if clip.end_time > 0.0 && anim_player.time >= clip.end_time {
-            if clip.looped {
-                anim_player.time %= clip.end_time;
+        if anim_player.playing {
+            let delta = time.delta_secs() * anim_player.speed * clip.speed;
+            if clip.looped && clip.end_time > 0.0 {
+                anim_player.time = (anim_player.time + delta).rem_euclid(clip.end_time);
+            } else if clip.end_time > 0.0 {
+                let next_time = anim_player.time + delta;
+                if delta >= 0.0 && next_time >= clip.end_time {
+                    anim_player.time = clip.end_time;
+                    anim_player.playing = false;
+                } else if delta < 0.0 && next_time <= 0.0 {
+                    anim_player.time = 0.0;
+                    anim_player.playing = false;
+                } else {
+                    anim_player.time = next_time.clamp(0.0, clip.end_time);
+                }
             } else {
-                anim_player.time = clip.end_time;
-                anim_player.playing = false;
+                anim_player.time = (anim_player.time + delta).max(0.0);
             }
         }
 
-        if keyframes.len() == 1 {
-            update_bones_from_positions(&mut skeleton_data, &keyframes[0].positions, model_asset);
-            continue;
-        }
-
-        let mut i = 0;
-        while i + 1 < keyframes.len() && keyframes[i + 1].time <= anim_player.time {
-            i += 1;
-        }
-
-        let (frame0, frame1, frac) = if i + 1 < keyframes.len() {
-            let f0 = &keyframes[i];
-            let f1 = &keyframes[i + 1];
-            let dt = (f1.time - f0.time).max(1e-6);
-            (f0, f1, ((anim_player.time - f0.time) / dt).clamp(0.0, 1.0))
-        } else if clip.looped {
-            let f0 = &keyframes[i];
-            let f1 = &keyframes[0];
-            let dt = (clip.end_time - f0.time).max(1e-6);
-            (f0, f1, ((anim_player.time - f0.time) / dt).clamp(0.0, 1.0))
+        let after = keyframes.partition_point(|frame| frame.time <= anim_player.time);
+        let (frame0, frame1, frac) = if keyframes.len() == 1 {
+            (&keyframes[0], &keyframes[0], 0.0)
+        } else if after == 0 {
+            if clip.looped && clip.end_time > 0.0 {
+                let last = keyframes.last().unwrap();
+                let first = &keyframes[0];
+                let span = (clip.end_time - last.time + first.time).max(1e-6);
+                let elapsed = clip.end_time - last.time + anim_player.time;
+                (last, first, (elapsed / span).clamp(0.0, 1.0))
+            } else {
+                (&keyframes[0], &keyframes[0], 0.0)
+            }
+        } else if after < keyframes.len() {
+            let frame0 = &keyframes[after - 1];
+            let frame1 = &keyframes[after];
+            let span = (frame1.time - frame0.time).max(1e-6);
+            (
+                frame0,
+                frame1,
+                ((anim_player.time - frame0.time) / span).clamp(0.0, 1.0),
+            )
+        } else if clip.looped && clip.end_time > keyframes.last().unwrap().time {
+            let last = keyframes.last().unwrap();
+            let first = &keyframes[0];
+            let span = (clip.end_time - last.time + first.time).max(1e-6);
+            (
+                last,
+                first,
+                ((anim_player.time - last.time) / span).clamp(0.0, 1.0),
+            )
         } else {
             let last = keyframes.last().unwrap();
-            update_bones_from_positions(&mut skeleton_data, &last.positions, model_asset);
-            continue;
+            (last, last, 0.0)
         };
 
-        if frame0.positions.len() != model_asset.particle_count
-            || frame1.positions.len() != model_asset.particle_count
-        {
-            error_once!(
-                "Frame position count mismatch: {} vs {} vs {}",
-                frame0.positions.len(),
-                frame1.positions.len(),
-                model_asset.particle_count
-            );
-            continue;
-        }
-
-        for (bone_idx, &(idx_a, idx_b)) in model_asset.stick_particle_indices.iter().enumerate() {
-            let pos_a = frame0.positions[idx_a].lerp(frame1.positions[idx_a], frac);
-            let pos_b = frame0.positions[idx_b].lerp(frame1.positions[idx_b], frac);
-            let rest_dir = model_asset.bone_rest_dirs[bone_idx];
-            let anim_dir = (pos_b - pos_a).try_normalize().unwrap_or(rest_dir);
-            let rot = Quat::from_rotation_arc(rest_dir, anim_dir);
-            skeleton_data.bone_matrices[bone_idx] =
-                Mat4::from_translation(pos_a) * Mat4::from_quat(rot);
-        }
+        update_bones_from_interpolated_positions(
+            &mut skeleton_data,
+            &frame0.positions,
+            &frame1.positions,
+            frac,
+            model_asset,
+        );
     }
 }
 
-fn update_bones_from_positions(
+fn update_bones_from_interpolated_positions(
     skeleton_data: &mut SkeletonData,
-    positions: &[Vec3],
+    positions0: &[Vec3],
+    positions1: &[Vec3],
+    fraction: f32,
     model_asset: &VoxelModelAsset,
 ) {
-    if positions.len() != model_asset.particle_count {
+    if positions0.len() != model_asset.particle_count
+        || positions1.len() != model_asset.particle_count
+    {
+        error_once!(
+            "Animation frame position counts {} and {} do not match model particle count {}",
+            positions0.len(),
+            positions1.len(),
+            model_asset.particle_count
+        );
         return;
     }
 
     for (bone_idx, &(idx_a, idx_b)) in model_asset.stick_particle_indices.iter().enumerate() {
-        let pos_a = positions[idx_a];
-        let pos_b = positions[idx_b];
+        let pos_a = positions0[idx_a].lerp(positions1[idx_a], fraction);
+        let pos_b = positions0[idx_b].lerp(positions1[idx_b], fraction);
         let rest_dir = model_asset.bone_rest_dirs[bone_idx];
         let anim_dir = (pos_b - pos_a).try_normalize().unwrap_or(rest_dir);
         let rot = Quat::from_rotation_arc(rest_dir, anim_dir);
@@ -253,7 +265,7 @@ pub fn update_skinned_materials(
             continue;
         };
 
-        for i in 0..17 {
+        for i in 0..MAX_BONES {
             material.uniforms.bones[i] =
                 skeleton_data.bone_matrices[i] * model_asset.inverse_bind_poses[i];
         }
