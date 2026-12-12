@@ -34,6 +34,7 @@ fn main() {
     .add_plugins(MaterialPlugin::<SkinnedBillboardMaterial>::default());
 
     embedded_asset!(app, "assets/agent.model");
+    embedded_asset!(app, "assets/soldier_agent_female_xmas.model");
     embedded_asset!(app, "assets/soldier.animations");
 
     app.add_systems(Startup, (setup_scene, setup_assets_and_libraries))

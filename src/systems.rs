@@ -276,7 +276,7 @@ pub fn spawn_instances_if_ready(
         return;
     }
 
-    let Some(model_handle) = models.models.get("agent") else {
+    let Some(model_handle) = models.models.get("soldier_agent_female_xmas") else {
         return;
     };
     let Some(model_asset) = model_assets.get(model_handle) else {
@@ -308,13 +308,13 @@ pub fn spawn_instances_if_ready(
         .spawn((
             SkeletonData::default(),
             AnimationPlayer {
-                clip_name: "fast zombie running".to_string(),
+                clip_name: "walking".to_string(),
                 time: 0.0,
                 playing: true,
                 speed: 1.0,
             },
             ModelInstance {
-                model_name: "agent".to_string(),
+                model_name: "soldier_agent_female_xmas".to_string(),
             },
             Transform::IDENTITY,
             Visibility::default(),
@@ -329,7 +329,7 @@ pub fn spawn_instances_if_ready(
         MeshMaterial3d(outline_mat_handle),
         skeleton_ref.clone(),
         ModelInstance {
-            model_name: "agent".to_string(),
+            model_name: "soldier_agent_female_xmas".to_string(),
         },
         Transform::default(),
         NoFrustumCulling,
@@ -343,7 +343,7 @@ pub fn spawn_instances_if_ready(
         MeshMaterial3d(main_mat_handle),
         skeleton_ref,
         ModelInstance {
-            model_name: "agent".to_string(),
+            model_name: "soldier_agent_female_xmas".to_string(),
         },
         Transform::default(),
         NoFrustumCulling,
@@ -357,6 +357,8 @@ pub fn spawn_instances_if_ready(
 pub fn setup_assets_and_libraries(mut commands: Commands, asset_server: Res<AssetServer>) {
     let agent_model_handle: Handle<VoxelModelAsset> =
         asset_server.load("embedded://animatrwr/assets/agent.model");
+    let agent_xmas_model_handle: Handle<VoxelModelAsset> =
+        asset_server.load("embedded://animatrwr/assets/soldier_agent_female_xmas.model");
     let soldier_anim_handle: Handle<VoxelAnimationAsset> =
         asset_server.load("embedded://animatrwr/assets/soldier.animations");
 
@@ -364,6 +366,10 @@ pub fn setup_assets_and_libraries(mut commands: Commands, asset_server: Res<Asse
     model_lib
         .models
         .insert("agent".to_string(), agent_model_handle);
+    model_lib.models.insert(
+        "soldier_agent_female_xmas".to_string(),
+        agent_xmas_model_handle,
+    );
 
     info!("Loaded {} models", &model_lib.models.len());
     commands.insert_resource(model_lib);
