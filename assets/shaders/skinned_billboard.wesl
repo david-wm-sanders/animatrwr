@@ -1,6 +1,6 @@
-#import bevy_pbr::mesh_view_bindings::view
-#import bevy_pbr::mesh_functions::get_world_from_local
-#import bevy_pbr::view_transformations::position_world_to_clip
+import bevy_pbr::render::mesh_view_bindings::view;
+import bevy_pbr::render::mesh_functions::get_world_from_local;
+import bevy_pbr::render::view_transformations::position_world_to_clip;
 
 struct SkinnedUniforms {
     bones: array<mat4x4<f32>, 17>,
@@ -11,7 +11,7 @@ struct SkinnedUniforms {
     _pad: f32,
 }
 
-@group(#{MATERIAL_BIND_GROUP}) @binding(0)
+@group(constants::MATERIAL_BIND_GROUP) @binding(0)
 var<uniform> uniforms: SkinnedUniforms;
 
 struct VertexInput {

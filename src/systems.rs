@@ -47,11 +47,11 @@ pub struct SkinnedBillboardMaterial {
 
 impl Material for SkinnedBillboardMaterial {
     fn vertex_shader() -> ShaderRef {
-        "shaders/skinned_billboard.wgsl".into()
+        "shaders/skinned_billboard.wesl".into()
     }
 
     fn fragment_shader() -> ShaderRef {
-        "shaders/skinned_billboard.wgsl".into()
+        "shaders/skinned_billboard.wesl".into()
     }
 
     fn specialize(
