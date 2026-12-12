@@ -308,7 +308,7 @@ pub fn spawn_instances_if_ready(
         .spawn((
             SkeletonData::default(),
             AnimationPlayer {
-                clip_name: "running".to_string(),
+                clip_name: "fast zombie running".to_string(),
                 time: 0.0,
                 playing: true,
                 speed: 1.0,

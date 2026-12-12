@@ -35208,7 +35208,7 @@
             <position x="-8.206204" y="2.738056" z="-30.369579" />
             <position x="1.293325" y="3.767021" z="-42.021435" />
         </frame>
-    </animation>	
+    </animation>
     <animation loop="0" end="0.100000" speed="1.000000" comment="dog pose">
         <frame time="0.000000">
             <position x="-0.380888" y="15.383334" z="20.826445" />
@@ -37192,7 +37192,7 @@
             <position x="-3.491787" y="1.673960" z="-15.450967" />
             <position x="2.272505" y="0.848730" z="-15.563409" />
         </frame>
-    </animation>	
+    </animation>
     <animation loop="1" end="2.000000" speed="0.500000" comment="dog heal">
         <frame time="0.000000">
             <position x="-0.142190" y="4.550780" z="18.665808" />
@@ -45107,9 +45107,9 @@
             <position x="-5.341043" y="1.379136" z="-7.257515" />
             <position x="5.154892" y="0.392032" z="4.682786" />
         </frame>
-    </animation>	
-	
-<!-- supporter DLC animations -->	
+    </animation>
+
+<!-- supporter DLC animations -->
 
     <animation loop="1" end="0.800000" speed="1.000000" comment="dancing, helltaker">
         <frame time="0.000000">
@@ -46568,7 +46568,7 @@
             <position x="9.278076" y="9.446372" z="4.526454" />
             <position x="-4.369465" y="0.062420" z="-4.070372" />
             <position x="6.287444" y="0.351276" z="-4.267597" />
-        </frame>	
+        </frame>
         <frame time="5.9">
             <position x="1.682080" y="11.304474" z="17.249050" />
             <position x="-0.681905" y="15.496737" z="12.166088" />
@@ -46585,7 +46585,7 @@
             <position x="10.702491" y="2.197618" z="7.977742" />
             <position x="-4.393468" y="1.738230" z="-3.795326" />
             <position x="7.073326" y="1.937495" z="-4.502702" />
-        </frame>	
+        </frame>
         <frame time="6.1">
             <position x="1.297963" y="44.751976" z="1.722847" />
             <position x="0.790523" y="38.415905" z="-1.209166" />
@@ -46637,7 +46637,7 @@
             <position x="-4.480640" y="0.500000" z="0.651000" />
             <position x="5.513692" y="0.500000" z="0.314815" />
         </frame>
-		
+
     </animation>
     <animation loop="0" end="4.5000000" speed="1.000000" comment="salute">
         <frame time="0.000000">
@@ -46741,7 +46741,7 @@
             <position x="5.500000" y="13.500000" z="0.500000" />
             <position x="-4.500000" y="0.500000" z="0.500000" />
             <position x="5.500000" y="0.500000" z="0.500000" />
-        </frame>		
+        </frame>
     </animation>
     <animation loop="0" end="2.000000" speed="1.00000" comment="stunned short">
         <frame time="0.000000">
@@ -47358,7 +47358,7 @@
             <position x="-7.164341" y="1.410945" z="-3.451452" />
             <position x="3.417533" y="0.000000" z="10.050637" />
         </frame>
-    </animation>			
+    </animation>
     <animation loop="0" end="1.140000" speed="0.620000" comment="ammo switch, mpx">
         <frame time="0.000000">
             <position x="1.553612" y="55.665001" z="1.570316" />
@@ -48016,7 +48016,7 @@
             <position x="-4.299095" y="3.541464" z="-12.065640" />
             <position x="4.599201" y="-0.159432" z="13.712048" />
         </frame>
-    </animation>	
+    </animation>
   <animation loop="0" end="0.000000" speed="1.000000" comment="driving f1">
       <frame time="0.000000">
           <position x="0.694571" y="45.164566" z="1.160555" />
@@ -48597,7 +48597,7 @@
             <position x="-8.206204" y="2.738056" z="-30.369579" />
             <position x="1.293325" y="3.767021" z="-42.021435" />
         </frame>
-    </animation> 
+    </animation>
    <animation loop="0" end="1.800000" speed="1.00000" comment="change weapon in, tracer">
         <frame time="0.000000">
             <position x="0.756332" y="53.705593" z="3.827153" />
@@ -48945,7 +48945,7 @@
             <position x="-4.965234" y="2.853167" z="11.444218" />
             <position x="5.723689" y="18.933851" z="-25.097122" />
         </frame>
-    </animation>    
+    </animation>
     <animation loop="0" end="0.150000" speed="3.0000" comment="claymore shield trigger">
         <frame time="0.000000">
             <position x="2.458455" y="53.377705" z="12.211919" />
@@ -48980,9 +48980,9 @@
             <position x="-5.836494" y="12.836013" z="3.785383" />
             <position x="5.772470" y="14.395950" z="7.335631" />
             <position x="-3.101880" y="4.240480" z="-5.576171" />
-            <position x="6.096502" y="16.587379" z="-5.474234" />       
+            <position x="6.096502" y="16.587379" z="-5.474234" />
         </frame>
-    </animation>    	
+    </animation>
     <animation loop="0" end="1.300000" speed="0.350000" comment="changing barrel">
         <frame time="0.000000">
             <position x="1.553019" y="55.614243" z="1.564475" />
@@ -53463,7 +53463,7 @@
             <position x="4.883023" y="13.342298" z="3.579739" />
             <position x="-5.341043" y="1.379136" z="-7.257515" />
             <position x="5.154892" y="0.392032" z="4.682786" />
-            
+
         </frame>
         <frame time="0.31">
             <position x="7.088375" y="54.133503" z="3.277571" />
@@ -58881,9 +58881,9 @@
         </frame>
     </animation>
 
-<!-- --------------- -->
+<!-- +++ -->
 <!-- Easter event 2 -->
-<!-- --------------- -->
+<!-- +++ -->
 
     <animation loop="0" end="1.000000" speed="0.340000" comment="reloading, flintlock">
         <frame time="0.000000">
@@ -59096,9 +59096,9 @@
     </animation>
 
 
-<!-- --------------- -->
+<!-- +++ -->
 <!-- 2026 summer -->
-<!-- --------------- -->
+<!-- +++ -->
 
     <animation loop="0" end="2.000000" speed="0.450000" comment="reloading, eryx">
         <frame time="0.000000">

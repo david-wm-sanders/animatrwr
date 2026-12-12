@@ -223,7 +223,7 @@ pub fn parse_animation_asset(xml_data: &str) -> VoxelAnimationAsset {
         clips.push(clip);
     }
 
-    dbg!("Loaded {} animations", &clips.len());
+    info!("Loaded {} animations", &clips.len());
 
     VoxelAnimationAsset {
         clips,
