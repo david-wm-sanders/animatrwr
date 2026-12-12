@@ -101,9 +101,19 @@ pub struct SkinnedMeshInstance {
     pub model: Handle<VoxelModelAsset>,
 }
 
-#[derive(Resource, Default)]
+#[derive(Resource)]
 pub struct AnimationViewer {
     pub show_sticks: bool,
+    pub show_ui: bool,
+}
+
+impl Default for AnimationViewer {
+    fn default() -> Self {
+        Self {
+            show_sticks: false,
+            show_ui: true,
+        }
+    }
 }
 
 #[derive(Message, Clone, Debug)]

@@ -58,6 +58,8 @@ impl Plugin for VoxelAnimPlugin {
                 update_skinned_materials.in_set(VoxelAnimSet::UploadMaterials),
             )
             .add_systems(Update, draw_stick_skeletons.in_set(VoxelAnimSet::DebugDraw));
+        app.add_systems(Startup, setup_viewer_hud)
+            .add_systems(Update, update_viewer_hud);
         app.add_systems(Update, initialize_orbit_target);
         app.add_systems(
             PreUpdate,
@@ -575,6 +577,9 @@ fn viewer_controls(
     animations: Res<Assets<VoxelAnimationAsset>>,
     mut characters: Query<(&AnimationSet, &mut AnimationPlayer, &mut ClipTransition)>,
 ) {
+    if keys.just_pressed(KeyCode::KeyH) {
+        viewer.show_ui = !viewer.show_ui;
+    }
     if keys.just_pressed(KeyCode::KeyG) {
         viewer.show_sticks = !viewer.show_sticks;
         info!("Stick visualization: {}", viewer.show_sticks);
@@ -627,6 +632,79 @@ fn viewer_controls(
                 player.play_clip(&mut transition, name, 0.2);
             }
         }
+    }
+}
+
+#[derive(Component)]
+struct ViewerHud;
+
+fn setup_viewer_hud(mut commands: Commands) {
+    commands.spawn((
+        Camera2d,
+        Camera {
+            order: 1,
+            clear_color: ClearColorConfig::None,
+            ..default()
+        },
+    ));
+    commands.spawn((
+        Node {
+            position_type: PositionType::Absolute,
+            left: px(12),
+            top: px(12),
+            width: px(360),
+            padding: UiRect::all(px(12)),
+            ..default()
+        },
+        BackgroundColor(Color::srgba(0.035, 0.045, 0.06, 0.88)),
+        Text::new("Loading model and animation…"),
+        TextFont {
+            font_size: FontSize::Px(15.0),
+            ..default()
+        },
+        TextColor(Color::srgb(0.9, 0.93, 0.97)),
+        ViewerHud,
+    ));
+}
+
+fn update_viewer_hud(
+    viewer: Res<AnimationViewer>,
+    asset_server: Res<AssetServer>,
+    characters: Query<(&VoxelModelRef, &AnimationPlayer)>,
+    mut hud: Query<(&mut Text, &mut Visibility), With<ViewerHud>>,
+) {
+    let content = characters
+        .iter()
+        .next()
+        .map(|(model_ref, player)| {
+            let model_name = asset_server
+                .get_path(model_ref.0.id())
+                .and_then(|path| {
+                    path.path()
+                        .file_stem()
+                        .and_then(|name| name.to_str())
+                        .map(str::to_owned)
+                })
+                .unwrap_or_else(|| "Unknown model".to_owned());
+            format!(
+                "VOXEL ANIMATOR\nModel: {model_name}\nAnimation: {}{}\n\nCAMERA\nRight-drag:  Orbit\nW / S:  Zoom in / out\n\nANIMATION\nN / P:  Previous / next clip\nSpace:  Pause / resume\n, / .:  Step one frame (forwards/backwards)\nG:  Toggle skeleton sticks\nH:  Hide this panel",
+                player.clip_name,
+                if player.playing { "" } else { " (paused)" },
+            )
+        })
+        .unwrap_or_else(|| {
+            "VOXEL ANIMATOR\nLoading character…\n\nH  Hide this panel".to_owned()
+        });
+
+    for (mut text, mut visibility) in &mut hud {
+        if **text != content {
+            **text = content.clone();
+        }
+        *visibility = if viewer.show_ui {
+            Visibility::Visible
+        } else {
+            Visibility::Hidden
+        };
     }
 }
 
