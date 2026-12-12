@@ -32,7 +32,7 @@ fn main() {
 
 fn setup_demo_character(mut commands: Commands, asset_server: Res<AssetServer>) {
     let model: Handle<VoxelModelAsset> =
-        asset_server.load("embedded://animatrwr/assets/soldier_agent_female_xmas.model");
+        asset_server.load("embedded://animatrwr/assets/agent.model");
     let animations: Handle<VoxelAnimationAsset> =
         asset_server.load("embedded://animatrwr/assets/soldier.animations");
     spawn_voxel_character(
