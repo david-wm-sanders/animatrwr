@@ -441,11 +441,12 @@ fn update_bones_blended(
         let direction = (pos_b - pos_a).try_normalize().unwrap_or(rest);
         let rotation = Quat::from_rotation_arc(rest, direction);
         skeleton.bone_matrices[bone] = Mat4::from_translation(pos_a) * Mat4::from_quat(rotation);
+        skeleton.skin_matrices[bone] =
+            skeleton.bone_matrices[bone] * model.inverse_bind_poses[bone];
     }
 }
 
 fn update_skinned_materials(
-    models: Res<Assets<VoxelModelAsset>>,
     mut materials: ResMut<Assets<SkinnedBillboardMaterial>>,
     skeletons: Query<&SkeletonData>,
     meshes: Query<(
@@ -457,14 +458,11 @@ fn update_skinned_materials(
         let Ok(skeleton) = skeletons.get(instance.skeleton) else {
             continue;
         };
-        let Some(model) = models.get(&instance.model) else {
-            continue;
-        };
         let Some(mut material) = materials.get_mut(&material_handle.0) else {
             continue;
         };
         for i in 0..MAX_BONES {
-            material.uniforms.bones[i] = skeleton.bone_matrices[i] * model.inverse_bind_poses[i];
+            material.uniforms.bones[i] = skeleton.skin_matrices[i];
         }
     }
 }

@@ -14,12 +14,14 @@ pub struct VoxelPoint {
 #[derive(Component, Clone, Debug)]
 pub struct SkeletonData {
     pub bone_matrices: [Mat4; MAX_BONES],
+    pub skin_matrices: [Mat4; MAX_BONES],
 }
 
 impl Default for SkeletonData {
     fn default() -> Self {
         Self {
             bone_matrices: [Mat4::IDENTITY; MAX_BONES],
+            skin_matrices: [Mat4::IDENTITY; MAX_BONES],
         }
     }
 }
