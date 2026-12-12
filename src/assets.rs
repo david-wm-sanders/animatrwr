@@ -12,6 +12,9 @@ pub struct VoxelModelAsset {
     pub points: Vec<VoxelPoint>,
     pub inverse_bind_poses: [Mat4; MAX_BONES],
     pub bone_rest_dirs: [Vec3; MAX_BONES],
+    /// Rest-space secondary axes and neighboring bones used to stabilize twist.
+    pub bone_rest_axes: [Vec3; MAX_BONES],
+    pub bone_reference_indices: [Option<usize>; MAX_BONES],
     pub stick_particle_indices: Vec<(usize, usize)>,
     pub particle_count: usize,
 }

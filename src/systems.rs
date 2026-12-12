@@ -439,11 +439,78 @@ fn update_bones_blended(
         let pos_b = old_b.lerp(new_b, amount);
         let rest = model.bone_rest_dirs[bone];
         let direction = (pos_b - pos_a).try_normalize().unwrap_or(rest);
-        let rotation = Quat::from_rotation_arc(rest, direction);
+        let rest_axis = model.bone_rest_axes[bone];
+        let animated_reference = model.bone_reference_indices[bone]
+            .and_then(|reference| model.stick_particle_indices.get(reference))
+            .map(|&(reference_a, reference_b)| {
+                let old_reference_a =
+                    old0.positions[reference_a].lerp(old1.positions[reference_a], old_fraction);
+                let old_reference_b =
+                    old0.positions[reference_b].lerp(old1.positions[reference_b], old_fraction);
+                let new_reference_a =
+                    new0.positions[reference_a].lerp(new1.positions[reference_a], new_fraction);
+                let new_reference_b =
+                    new0.positions[reference_b].lerp(new1.positions[reference_b], new_fraction);
+                let old_reference = old_reference_b - old_reference_a;
+                let new_reference = new_reference_b - new_reference_a;
+                old_reference.lerp(new_reference, amount)
+            });
+        let animated_axis = animated_reference
+            .map(|axis| project_axis(axis, direction))
+            .filter(|axis| axis.length_squared() > 1e-6)
+            .unwrap_or_else(|| {
+                // Isolated/degenerate sticks keep a deterministic frame, including
+                // when the animated direction is exactly opposite the rest axis.
+                let fallback = if rest.dot(direction) < -0.9999 {
+                    rest_axis
+                } else {
+                    Quat::from_rotation_arc(rest, direction) * rest_axis
+                };
+                let projected = project_axis(fallback, direction);
+                if projected.length_squared() > 1e-6 {
+                    projected
+                } else {
+                    stable_perpendicular(direction)
+                }
+            });
+        let rotation = rotation_between_frames(rest, rest_axis, direction, animated_axis);
         skeleton.bone_matrices[bone] = Mat4::from_translation(pos_a) * Mat4::from_quat(rotation);
         skeleton.skin_matrices[bone] =
             skeleton.bone_matrices[bone] * model.inverse_bind_poses[bone];
     }
+}
+
+fn project_axis(axis: Vec3, direction: Vec3) -> Vec3 {
+    (axis - direction * axis.dot(direction))
+        .try_normalize()
+        .unwrap_or(Vec3::ZERO)
+}
+
+fn stable_perpendicular(direction: Vec3) -> Vec3 {
+    let reference =
+        if direction.x.abs() <= direction.y.abs() && direction.x.abs() <= direction.z.abs() {
+            Vec3::X
+        } else if direction.y.abs() <= direction.z.abs() {
+            Vec3::Y
+        } else {
+            Vec3::Z
+        };
+    project_axis(reference, direction)
+}
+
+fn rotation_between_frames(
+    rest_direction: Vec3,
+    rest_axis: Vec3,
+    animated_direction: Vec3,
+    animated_axis: Vec3,
+) -> Quat {
+    let rest_y = project_axis(rest_axis, rest_direction);
+    let rest_z = rest_direction.cross(rest_y).normalize();
+    let animated_y = project_axis(animated_axis, animated_direction);
+    let animated_z = animated_direction.cross(animated_y).normalize();
+    let rest_frame = Mat3::from_cols(rest_direction, rest_y, rest_z);
+    let animated_frame = Mat3::from_cols(animated_direction, animated_y, animated_z);
+    Quat::from_mat3(&(animated_frame * rest_frame.transpose()))
 }
 
 fn update_skinned_materials(

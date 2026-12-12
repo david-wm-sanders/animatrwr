@@ -166,6 +166,8 @@ pub fn parse_voxel_model(xml_data: &str) -> Result<VoxelModelAsset, Error> {
     let mut stick_particle_indices =
         Vec::with_capacity(model_xml.skeleton.sticks.len().min(MAX_BONES));
     let mut bone_rest_dirs = [Vec3::Y; MAX_BONES];
+    let mut bone_rest_axes = [Vec3::X; MAX_BONES];
+    let mut bone_reference_indices = [None; MAX_BONES];
     let mut inverse_bind_poses = [Mat4::IDENTITY; MAX_BONES];
 
     for (i, stick) in model_xml.skeleton.sticks.iter().enumerate() {
@@ -192,6 +194,50 @@ pub fn parse_voxel_model(xml_data: &str) -> Result<VoxelModelAsset, Error> {
         stick_particle_indices.push((idx_a, idx_b));
         bone_rest_dirs[i] = (pos_b - pos_a).try_normalize().unwrap_or(Vec3::Y);
         inverse_bind_poses[i] = Mat4::from_translation(-pos_a);
+    }
+
+    // Prefer a nearby, non-collinear stick as the second axis. Directly connected
+    // limb sticks can be almost straight, so include the next graph ring to avoid
+    // a poorly conditioned twist axis at the elbow or knee.
+    for bone in 0..stick_particle_indices.len() {
+        let (a, b) = stick_particle_indices[bone];
+        let rest_dir = bone_rest_dirs[bone];
+        let mut best: Option<(usize, f32, Vec3)> = None;
+        for (other, &(other_a, other_b)) in stick_particle_indices.iter().enumerate() {
+            if bone == other {
+                continue;
+            }
+            let directly_connected = shares_particle((a, b), (other_a, other_b));
+            let distance = if directly_connected {
+                1.0
+            } else if stick_particle_indices.iter().enumerate().any(
+                |(middle, &(middle_a, middle_b))| {
+                    middle != bone
+                        && middle != other
+                        && shares_particle((a, b), (middle_a, middle_b))
+                        && shares_particle((middle_a, middle_b), (other_a, other_b))
+                },
+            ) {
+                2.0
+            } else {
+                continue;
+            };
+            let other_dir = (particle_positions[other_b] - particle_positions[other_a])
+                .try_normalize()
+                .unwrap_or(Vec3::ZERO);
+            let projected = other_dir - rest_dir * other_dir.dot(rest_dir);
+            // Divide by graph distance so a similarly useful direct neighbor wins.
+            let strength = projected.length_squared() / distance;
+            if strength > best.map_or(0.0, |(_, score, _)| score) {
+                best = Some((other, strength, projected));
+            }
+        }
+        if let Some((reference, _, axis)) = best.filter(|(_, score, _)| *score > 1e-6) {
+            bone_reference_indices[bone] = Some(reference);
+            bone_rest_axes[bone] = axis.normalize();
+        } else {
+            bone_rest_axes[bone] = stable_perpendicular(rest_dir);
+        }
     }
 
     let voxels = &model_xml.voxels.voxels;
@@ -242,9 +288,29 @@ pub fn parse_voxel_model(xml_data: &str) -> Result<VoxelModelAsset, Error> {
         points,
         inverse_bind_poses,
         bone_rest_dirs,
+        bone_rest_axes,
+        bone_reference_indices,
         stick_particle_indices,
         particle_count,
     })
+}
+
+fn shares_particle(first: (usize, usize), second: (usize, usize)) -> bool {
+    first.0 == second.0 || first.0 == second.1 || first.1 == second.0 || first.1 == second.1
+}
+
+fn stable_perpendicular(direction: Vec3) -> Vec3 {
+    let reference =
+        if direction.x.abs() <= direction.y.abs() && direction.x.abs() <= direction.z.abs() {
+            Vec3::X
+        } else if direction.y.abs() <= direction.z.abs() {
+            Vec3::Y
+        } else {
+            Vec3::Z
+        };
+    (reference - direction * reference.dot(direction))
+        .try_normalize()
+        .unwrap_or(Vec3::X)
 }
 
 pub fn parse_animation_asset(xml_data: &str) -> Result<VoxelAnimationAsset, Error> {
