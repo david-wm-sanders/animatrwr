@@ -1,5 +1,6 @@
 use bevy::asset::RenderAssetUsages;
 use bevy::camera::visibility::{NoFrustumCulling, RenderLayers};
+use bevy::camera_controller::pan_orbit_camera::controller::component::Sensitivity;
 use bevy::camera_controller::pan_orbit_camera::prelude::PanOrbitCamera;
 use bevy::input::mouse::AccumulatedMouseMotion;
 use bevy::mesh::Indices;
@@ -823,6 +824,11 @@ pub fn setup_scene(mut commands: Commands, mut gizmo_configs: ResMut<GizmoConfig
     commands.insert_resource(ClearColor(Color::srgb(0.10, 0.10, 0.12)));
     let mut pan_orbit = PanOrbitCamera::default();
     pan_orbit.enabled_motion.pan = false;
+    pan_orbit.sensitivity = Sensitivity {
+        orbit: Vec2 { x: 1., y: 1. },
+        zoom: 3.,
+    };
+
     let main_camera = commands
         .spawn((
             Camera3d::default(),
