@@ -71,3 +71,24 @@ pub fn parse_animation_asset(xml_data: &str) -> Result<VoxelAnimationAsset, Erro
         name_to_index,
     })
 }
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn sorts_frames_and_preserves_speed_and_aliases() {
+        let xml = r#"<animations><animation comment="walk" end="1" loop="1" speed="1.5">
+            <frame time="0.5"><position x="1" y="0" z="0"/></frame>
+            <frame time="0"><position x="0" y="0" z="0"/></frame>
+        </animation></animations>"#;
+        let asset = parse_animation_asset(xml).unwrap();
+        assert_eq!(asset.name_to_index["walk"], asset.name_to_index["0"]);
+        assert_eq!(asset.clips[0].speed, 1.5);
+        assert_eq!(asset.clips[0].keyframes[0].positions, [Vec3::ZERO]);
+        let default_speed = parse_animation_asset(&xml.replace("speed=\"1.5\"", "")).unwrap();
+        assert_eq!(default_speed.clips[0].speed, 1.);
+        assert!(parse_animation_asset(&xml.replace("1.5", "NaN")).is_err());
+        assert!(parse_animation_asset("<animations>").is_err());
+    }
+}

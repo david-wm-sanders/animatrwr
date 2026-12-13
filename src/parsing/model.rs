@@ -221,4 +221,25 @@ mod tests {
         assert_eq!(model.points.len(), 1);
         assert_eq!(model.points[0].bone_index, 0);
     }
+
+    #[test]
+    fn rejects_bad_xml_and_dangling_particle_and_voxel_references() {
+        let xml = MODEL_WITH_DUPLICATE_AND_UNBOUND_VOXELS;
+        for bad in [
+            "<model>".to_owned(),
+            xml.replace("id=\"2\"", "id=\"1\""),
+            xml.replace("b=\"2\"", "b=\"9\""),
+            xml.replace("index=\"0\"", "index=\"42\""),
+            xml.replace("constraintIndex=\"1\"", "constraintIndex=\"5\""),
+        ] {
+            assert_eq!(parse_voxel_model(&bad).unwrap_err().kind(), std::io::ErrorKind::InvalidData);
+        }
+    }
+
+    #[test]
+    fn maps_sparse_particle_ids_to_frame_order() {
+        let xml = MODEL_WITH_DUPLICATE_AND_UNBOUND_VOXELS.replace("id=\"2\"", "id=\"42\"").replace("b=\"2\"", "b=\"42\"");
+        let model = parse_voxel_model(&xml).unwrap();
+        assert_eq!(model.stick_particle_indices, [(0,1), (1,2)]);
+    }
 }

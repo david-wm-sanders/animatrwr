@@ -63,3 +63,6 @@ impl Plugin for ViewerPlugin {
         ui::register(app);
     }
 }
+
+#[cfg(test)]
+mod tests;

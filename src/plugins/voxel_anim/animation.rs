@@ -210,3 +210,61 @@ fn update_bones_blended(
             skeleton.bone_matrices[bone] * model.inverse_bind_poses[bone];
     }
 }
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn loops_in_both_directions_and_clamps_at_completion() {
+        let mut clip = AnimationClip {looped: true, end_time: 1., speed: 2., keyframes: vec![]};
+        let (mut time, mut playing) = (0.75, true);
+        assert!(!advance_clip(&mut time, &mut playing, 0.5, &clip, 0.5));
+        assert_eq!(time, 0.25);
+        assert!(!advance_clip(&mut time, &mut playing, -1., &clip, 0.25));
+        assert_eq!(time, 0.75);
+        clip.looped = false;
+        assert!(advance_clip(&mut time, &mut playing, -1., &clip, 0.5));
+        assert_eq!((time,playing), (0.,false));
+        assert!(!advance_clip(&mut time, &mut playing, 1., &clip, 0.5));
+        assert_eq!(time, 0.);
+    }
+
+    #[test]
+    fn samples_loop_seam_and_single_frame() {
+        let mut clip = AnimationClip { looped: true, end_time: 1., speed: 1., keyframes:
+            [0.25,0.75].map(|time| Keyframe{time, positions: vec![]}).into() };
+        let (a,b,t) = sample_clip(&clip,0.).unwrap();
+        assert_eq!((a.time, b.time, t), (0.75,0.25,0.5));
+        clip.keyframes.pop();
+        let (a,b,t) = sample_clip(&clip,0.9).unwrap();
+        assert_eq!((a.time, b.time, t), (0.25,0.25,0.));
+    }
+
+    #[test]
+    fn clip_change_retains_outgoing_playback_until_blended() {
+        let mut player = AnimationPlayer {clip_name:"a".into(), time:0.75, playing:false, speed:0.5};
+        let mut transition = ClipTransition::default();
+        player.play_clip(&mut transition, "b", 0.2);
+        let old = transition.outgoing.as_ref().unwrap();
+        assert_eq!((old.clip_name.as_str(),old.time,old.playing,old.duration), ("a",0.75,false,0.2));
+        assert_eq!((player.clip_name.as_str(),player.time,player.playing), ("b",0.,true));
+        player.play_clip(&mut transition, "c", 0.);
+        assert!(transition.outgoing.is_none());
+    }
+
+    #[test]
+    fn bind_pose_and_blend_preserve_local_offsets() {
+        let model = crate::parsing::parse_voxel_model(include_str!("../../assets/soldier_agent_female_xmas.model")).unwrap();
+        let rest = Keyframe {time:0., positions:model.rest_particle_positions.clone()};
+        let shifted = Keyframe {time:1., positions:rest.positions.iter().map(|p| *p + 2.*Vec3::Y).collect()};
+        let mut skeleton = SkeletonData::default();
+        for amount in [0.,0.5,1.] {
+            update_bones_blended(&mut skeleton, (&rest,&rest,0.), (&shifted,&shifted,0.), amount, &model);
+            for matrix in &skeleton.skin_matrices[..model.stick_particle_indices.len()] {
+                assert!(matrix.abs_diff_eq(Mat4::from_translation(2.*amount*Vec3::Y), 1e-4));
+            }
+        }
+    }
+}

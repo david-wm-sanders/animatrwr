@@ -110,3 +110,27 @@ fn rotation_between_frames(
     let animated_frame = Mat3::from_cols(animated_direction, animated_y, animated_z);
     Quat::from_mat3(&(animated_frame * rest_frame.transpose()))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn finds_a_secondary_axis_beyond_a_collinear_neighbor() {
+        let positions = [Vec3::ZERO, Vec3::X, Vec3::X*2., Vec3::X*2. + Vec3::Y];
+        let (neighbor, axis) = rest_frame(0, &[(0,1),(1,2),(2,3)], &positions, Vec3::X);
+        assert_eq!(neighbor, Some(2));
+        assert_eq!(axis, Vec3::Y);
+        let q = bone_rotation(Vec3::X, axis, Vec3::X, Some(Vec3::Z));
+        assert!((q * axis).abs_diff_eq(Vec3::Z, 1e-5));
+    }
+
+    #[test]
+    fn isolated_stick_preserves_roll_on_reversal() {
+        let (neighbor, axis) = rest_frame(0, &[(0,1)], &[Vec3::ZERO,Vec3::X], Vec3::X);
+        assert_eq!(neighbor, None);
+        let rotation = bone_rotation(Vec3::X, axis, Vec3::NEG_X, None);
+        assert!((rotation * Vec3::X).abs_diff_eq(Vec3::NEG_X, 1e-5));
+        assert!((rotation * axis).abs_diff_eq(axis, 1e-5));
+    }
+}

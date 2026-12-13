@@ -77,3 +77,39 @@ pub fn build_voxel_billboard_mesh(points: &[VoxelPoint]) -> Mesh {
     mesh.insert_indices(Indices::U32(indices));
     mesh
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bevy::{mesh::VertexAttributeValues, render::storage::ShaderBufferData};
+
+    fn point() -> VoxelPoint {
+        VoxelPoint { position: Vec3::new(2., 3., 4.), color: LinearRgba::new(1., 0., 0.5, 1.), bone_index: 16 }
+    }
+
+    #[test]
+    fn storage_records_match_shader_stride_and_color_order() {
+        let buffer = build_voxel_point_buffer(&[point(), point()]);
+        let ShaderBufferData::Initialized { data, buffer_size } = buffer.data else { panic!("no points") };
+        assert_eq!(size_of::<VoxelGpuPoint>(), 32);
+        assert_eq!(buffer_size, 64);
+        let bytes = data.as_slice();
+        assert_eq!(&bytes[16..20], &[255, 0, 128, 255]);
+        assert_eq!(&bytes[20..24], &16u32.to_le_bytes());
+        assert_eq!(&bytes[32..36], &2f32.to_le_bytes());
+        let shader = include_str!("../../../assets/shaders/skinned_billboard.wesl");
+        assert!(shader.contains(&format!("const MAX_BONES: u32 = {}u;", crate::components::MAX_BONES)));
+    }
+
+    #[test]
+    fn point_lookup_is_local_to_each_quad() {
+        let mesh = build_voxel_billboard_mesh(&[point(), point()]);
+        assert_eq!(mesh.count_vertices(), 8);
+        assert_eq!(mesh.indices().unwrap().len(), 12);
+        let Some(VertexAttributeValues::Uint32(ids)) = mesh.attribute(ATTRIBUTE_VOXEL_POINT_INDEX) else { panic!("missing point index") };
+        assert_eq!(ids, &[0,0,0,0,1,1,1,1]);
+        let Some(VertexAttributeValues::Float32x2(corners)) = mesh.attribute(ATTRIBUTE_VOXEL_QUAD_CORNER) else { panic!("missing corners") };
+        assert_eq!(corners[..4], [[-0.5,-0.5],[0.5,-0.5],[-0.5,0.5],[0.5,0.5]]);
+        assert_eq!(corners[..4], corners[4..]);
+    }
+}
