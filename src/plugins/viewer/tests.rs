@@ -412,30 +412,97 @@ fn broad_search_selects_late_rows_and_updates_the_orbit_after_model_changes() {
     check_center(app.world_mut(), tiny_center);
 }
 
-#[test]
-fn typing_xmas_keeps_the_picker_open_until_escape() {
+fn type_key(app: &mut App, code: KeyCode, text: &str) {
     use bevy::input::{
         ButtonState,
         keyboard::{Key, KeyboardInput},
     };
+    for state in [ButtonState::Pressed, ButtonState::Released] {
+        app.world_mut().write_message(KeyboardInput {
+            key_code: code,
+            logical_key: if code == KeyCode::Escape {
+                Key::Escape
+            } else {
+                Key::Character(text.into())
+            },
+            text: (!text.is_empty()).then(|| text.into()),
+            state,
+            repeat: false,
+            window: Entity::PLACEHOLDER,
+        });
+    }
+    app.update();
+}
+
+#[test]
+fn grid_search_switches_every_player_and_keeps_the_clip_on_exit() {
+    use bevy::camera_controller::free_camera::FreeCameraState;
+    use bevy::picking::hover::PickingInteraction;
     let mut app = viewer_with_catalog();
-    let type_key = |app: &mut App, code, text: &str| {
-        for state in [ButtonState::Pressed, ButtonState::Released] {
-            app.world_mut().write_message(KeyboardInput {
-                key_code: code,
-                logical_key: if code == KeyCode::Escape {
-                    Key::Escape
-                } else {
-                    Key::Character(text.into())
-                },
-                text: (!text.is_empty()).then(|| text.into()),
-                state,
-                repeat: false,
-                window: Entity::PLACEHOLDER,
-            });
-        }
-        app.update();
-    };
+    let world = app.world_mut();
+    let handle = world.resource::<ModelCatalog>().animations.clone().unwrap();
+    {
+        let mut assets = world.resource_mut::<Assets<VoxelAnimationAsset>>();
+        let mut animation = assets.get_mut(&handle).unwrap();
+        let clip = animation.clips[0].clone();
+        animation.clips.push(clip);
+        animation.name_to_index.insert("wave".into(), 1);
+    }
+    type_key(&mut app, KeyCode::KeyX, "x");
+    type_key(&mut app, KeyCode::KeyF, "f");
+    let world = app.world_mut();
+    assert!(
+        !world
+            .query::<&FreeCameraState>()
+            .single(world)
+            .unwrap()
+            .enabled
+    );
+    assert!(
+        !world
+            .query::<&Text>()
+            .iter(world)
+            .any(|text| text.starts_with("MODEL  -"))
+    );
+    type_key(&mut app, KeyCode::KeyW, "w");
+    let world = app.world_mut();
+    let row = world
+        .query::<(&Text, &ChildOf)>()
+        .iter(world)
+        .find(|(text, _)| text.as_str() == "ANIMATION  -  wave")
+        .unwrap()
+        .1
+        .parent();
+    world.entity_mut(row).insert(PickingInteraction::Pressed);
+    world.run_schedule(Update);
+    assert!(!world.resource::<super::ui::SearchState>().open);
+    assert!(
+        world
+            .query::<&FreeCameraState>()
+            .single(world)
+            .unwrap()
+            .enabled
+    );
+    assert_eq!(count::<AnimationPlayer>(world), 2);
+    for player in world.query::<&AnimationPlayer>().iter(world) {
+        assert_eq!(player.clip_name, "wave");
+        assert!(player.playing);
+    }
+    type_key(&mut app, KeyCode::KeyX, "x");
+    let world = app.world_mut();
+    assert_eq!(
+        world
+            .query::<&AnimationPlayer>()
+            .single(world)
+            .unwrap()
+            .clip_name,
+        "wave"
+    );
+}
+
+#[test]
+fn typing_xmas_keeps_the_picker_open_until_escape() {
+    let mut app = viewer_with_catalog();
     for (code, text) in [
         (KeyCode::KeyF, "f"),
         (KeyCode::KeyX, "x"),

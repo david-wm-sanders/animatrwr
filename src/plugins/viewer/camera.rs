@@ -35,6 +35,9 @@ impl Plugin for ViewerCameraPlugin {
                         .after(super::ViewerSet::Mode)
                         .in_set(VoxelAnimSet::Controls),
                     sync_outline_projection.after(switch_controller),
+                    sync_free_camera_input
+                        .after(switch_controller)
+                        .after(super::ViewerSet::Search),
                     refresh_orbit_target.after(VoxelAnimSet::Spawn),
                 ),
             );
@@ -49,6 +52,19 @@ struct ViewerCamera;
 
 #[derive(Component)]
 struct OutlineCamera;
+
+// Disabling Bevy's controller also releases a captured pointer for row clicks.
+fn sync_free_camera_input(
+    search: Res<super::ui::SearchState>,
+    mut cameras: Query<&mut FreeCameraState, With<ViewerCamera>>,
+) {
+    for mut state in &mut cameras {
+        if state.enabled == search.open {
+            state.enabled = !search.open;
+            state.velocity = Vec3::ZERO;
+        }
+    }
+}
 
 // ChildOf propagates transforms only. Orbit input adjusts the near plane in
 // PreUpdate, and switching to the grid changes the far plane in Update.

@@ -25,7 +25,7 @@ struct StressTestState {
 }
 
 #[derive(Component)]
-struct StressTestCharacter;
+pub(super) struct StressTestCharacter;
 
 /// A square footprint with a possibly incomplete last row.
 pub(super) struct Grid {

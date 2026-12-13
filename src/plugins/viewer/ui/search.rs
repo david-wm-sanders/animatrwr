@@ -11,6 +11,7 @@ use super::super::{
     ViewerMode, ViewerSet,
     catalog::{CatalogSelection, ModelCatalog, activate_external_model},
     controls::select_clip,
+    stress_test::StressTestCharacter,
 };
 use super::SearchState;
 use crate::{AnimationPlayer, AnimationSet, ClipTransition, assets::VoxelAnimationAsset};
@@ -36,6 +37,9 @@ pub(super) fn register(app: &mut App) {
 
 #[derive(Component)]
 struct SearchPanel;
+
+#[derive(Component)]
+struct SearchTitle;
 
 #[derive(Component)]
 struct SearchQueryLabel;
@@ -79,6 +83,7 @@ fn setup_search_picker(mut commands: Commands) {
     commands.entity(panel).with_children(|parent| {
         parent.spawn((
             Text::new("Find a model or animation"),
+            SearchTitle,
             TextFont {
                 font_size: FontSize::Px(18.0),
                 ..default()
@@ -125,14 +130,9 @@ fn setup_search_picker(mut commands: Commands) {
     });
 }
 
-fn read_search_input(
-    mut keyboard: MessageReader<KeyboardInput>,
-    mut search: ResMut<SearchState>,
-    mode: Res<ViewerMode>,
-) {
+fn read_search_input(mut keyboard: MessageReader<KeyboardInput>, mut search: ResMut<SearchState>) {
     let keyboard_events = keyboard.read().cloned().collect::<Vec<_>>();
     if !search.open
-        && *mode == ViewerMode::SingleModel
         && keyboard_events
             .iter()
             .any(|event| event.state == ButtonState::Pressed && event.key_code == KeyCode::KeyF)
@@ -181,12 +181,15 @@ fn apply_selection(
     mut search: ResMut<SearchState>,
     data: CatalogSelection,
     mode: Res<ViewerMode>,
-    mut characters: Query<(
-        Entity,
-        &AnimationSet,
-        &mut AnimationPlayer,
-        &mut ClipTransition,
-    )>,
+    mut characters: Query<
+        (
+            Entity,
+            Has<StressTestCharacter>,
+            &mut AnimationPlayer,
+            &mut ClipTransition,
+        ),
+        With<AnimationSet>,
+    >,
     clicked_rows: Query<(&PickingInteraction, &SearchResultEntry), Changed<PickingInteraction>>,
 ) {
     let CatalogSelection {
@@ -203,9 +206,19 @@ fn apply_selection(
     }
 
     if search.open
-        && *mode == ViewerMode::SingleModel
         && let Some(choice) = selected
     {
+        if *mode == ViewerMode::StressTest {
+            if let SearchChoice::Animation(name) = choice {
+                for (_, in_grid, mut player, mut transition) in &mut characters {
+                    if in_grid {
+                        select_clip(&mut player, &mut transition, name.clone());
+                    }
+                }
+                search.open = false;
+            }
+            return;
+        }
         let character = selection
             .character
             .filter(|entity| characters.get(*entity).is_ok())
@@ -241,9 +254,22 @@ fn apply_selection(
 
 fn update_panel(
     search: Res<SearchState>,
+    mode: Res<ViewerMode>,
     mut panels: Query<&mut Visibility, With<SearchPanel>>,
+    mut titles: Query<&mut Text, (With<SearchTitle>, Without<SearchQueryLabel>)>,
     mut query_text: Query<&mut Text, With<SearchQueryLabel>>,
 ) {
+    let grid = *mode == ViewerMode::StressTest;
+    if mode.is_changed() {
+        for mut title in &mut titles {
+            **title = if grid {
+                "Find an animation"
+            } else {
+                "Find a model or animation"
+            }
+            .into();
+        }
+    }
     for mut visibility in &mut panels {
         *visibility = if search.open {
             Visibility::Visible
@@ -252,7 +278,9 @@ fn update_panel(
         };
     }
     for mut text in &mut query_text {
-        let content = if search.query.is_empty() {
+        let content = if search.query.is_empty() && grid {
+            "Type to search animations".to_owned()
+        } else if search.query.is_empty() {
             "Type to search models and animations".to_owned()
         } else {
             format!("> {}", search.query)
@@ -264,14 +292,14 @@ fn update_panel(
 }
 
 fn filtered_results(
-    catalog: &ModelCatalog,
+    catalog: Option<&ModelCatalog>,
     animation: &VoxelAnimationAsset,
     query: &str,
 ) -> Vec<(String, SearchChoice)> {
     let query = query.to_lowercase();
     let mut matches = catalog
-        .models
-        .iter()
+        .into_iter()
+        .flat_map(|catalog| &catalog.models)
         .enumerate()
         .filter(|(_, (name, _))| name.to_lowercase().contains(&query))
         .map(|(index, (name, _))| (format!("MODEL  -  {name}"), SearchChoice::Model(index)))
@@ -299,6 +327,7 @@ fn filtered_results(
 
 #[derive(bevy::ecs::system::SystemParam)]
 struct ResultRows<'w, 's> {
+    displayed: Local<'s, Option<AssetId<VoxelAnimationAsset>>>,
     container: Query<'w, 's, Entity, With<SearchResultsContainer>>,
     rows: Query<'w, 's, Entity, With<SearchResultContent>>,
 }
@@ -306,11 +335,11 @@ struct ResultRows<'w, 's> {
 fn update_results(
     mut commands: Commands,
     search: Res<SearchState>,
+    mode: Res<ViewerMode>,
     catalog: Res<ModelCatalog>,
     animations: Res<Assets<VoxelAnimationAsset>>,
     characters: Query<&AnimationSet>,
-    results: ResultRows,
-    mut displayed: Local<Option<AssetId<VoxelAnimationAsset>>>,
+    mut results: ResultRows,
 ) {
     if !search.open {
         return;
@@ -323,14 +352,19 @@ fn update_results(
     else {
         return;
     };
-    if !search.is_changed() && !catalog.is_changed() && *displayed == Some(handle.id()) {
+    if !search.is_changed()
+        && !catalog.is_changed()
+        && !mode.is_changed()
+        && *results.displayed == Some(handle.id())
+    {
         return;
     }
     let Some(animation) = animations.get(handle) else {
         return;
     };
-    *displayed = Some(handle.id());
-    let matches = filtered_results(&catalog, animation, &search.query);
+    *results.displayed = Some(handle.id());
+    let models = (*mode == ViewerMode::SingleModel).then_some(&*catalog);
+    let matches = filtered_results(models, animation, &search.query);
     replace_rows(&mut commands, &results, matches);
 }
 
@@ -388,7 +422,7 @@ fn replace_rows(
     commands.entity(container).with_children(|parent| {
         if matches.is_empty() {
             parent.spawn((
-                Text::new("No matching models or animations"),
+                Text::new("No matches"),
                 TextFont {
                     font_size: FontSize::Px(14.0),
                     ..default()
@@ -488,12 +522,12 @@ mod tests {
                 .into(),
             ..default()
         };
-        let results = filtered_results(&catalog, &animation, "DaNc");
+        let results = filtered_results(Some(&catalog), &animation, "DaNc");
         assert_eq!(results.len(), 3);
         assert!(matches!(results[0].1, SearchChoice::Animation(_)));
         assert!(matches!(results[1].1, SearchChoice::Model(1)));
         assert!(matches!(results[2].1, SearchChoice::Model(0)));
-        assert_eq!(filtered_results(&catalog, &animation, "").len(), 3);
-        assert!(filtered_results(&catalog, &animation, "unknown").is_empty());
+        assert_eq!(filtered_results(Some(&catalog), &animation, "").len(), 3);
+        assert!(filtered_results(Some(&catalog), &animation, "unknown").is_empty());
     }
 }
