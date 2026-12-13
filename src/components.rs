@@ -106,6 +106,9 @@ pub struct AnimationViewer {
     pub show_sticks: bool,
     pub show_ui: bool,
     pub bypass_skinning: bool,
+    /// 0 = model colors, 1 = solid white, 2 = per-constraint palette,
+    /// 3 = point-index diagnostic colors, 4 = mesh-position diagnostic.
+    pub debug_colors: u32,
 }
 
 impl Default for AnimationViewer {
@@ -114,6 +117,7 @@ impl Default for AnimationViewer {
             show_sticks: false,
             show_ui: true,
             bypass_skinning: false,
+            debug_colors: 0,
         }
     }
 }

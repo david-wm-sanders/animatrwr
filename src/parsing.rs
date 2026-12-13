@@ -322,6 +322,7 @@ pub fn parse_voxel_model(xml_data: &str) -> Result<VoxelModelAsset, Error> {
     Ok(VoxelModelAsset {
         points,
         rest_pose_center,
+        rest_particle_positions: particle_positions,
         inverse_bind_poses,
         bone_rest_dirs,
         bone_rest_axes,

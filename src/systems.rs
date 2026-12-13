@@ -3,7 +3,7 @@ use bevy::camera::visibility::{NoFrustumCulling, RenderLayers};
 use bevy::camera_controller::pan_orbit_camera::controller::component::Sensitivity;
 use bevy::camera_controller::pan_orbit_camera::prelude::PanOrbitCamera;
 use bevy::input::mouse::AccumulatedMouseMotion;
-use bevy::mesh::Indices;
+use bevy::mesh::{Indices, MeshVertexAttribute};
 use bevy::pbr::{Material, MaterialPipeline, MaterialPipelineKey, MeshMaterial3d};
 use bevy::prelude::*;
 use bevy::render::mesh::MeshVertexBufferLayoutRef;
@@ -14,6 +14,11 @@ use bevy::shader::ShaderRef;
 use crate::assets::*;
 use crate::components::*;
 use std::path::PathBuf;
+
+const ATTRIBUTE_VOXEL_POINT_INDEX: MeshVertexAttribute =
+    MeshVertexAttribute::new("Voxel_Point_Index", 8, VertexFormat::Uint32);
+const ATTRIBUTE_VOXEL_QUAD_CORNER: MeshVertexAttribute =
+    MeshVertexAttribute::new("Voxel_Quad_Corner", 9, VertexFormat::Float32x2);
 
 // ----------------------------------------------
 // Plugin and scheduling
@@ -135,7 +140,8 @@ pub struct SkinnedUniforms {
     pub point_size: f32,
     pub outline_offset: f32,
     pub outline_mode: u32,
-    pub _pad: f32,
+    pub debug_color_mode: u32,
+    pub _pad: u32,
 }
 
 impl Default for SkinnedUniforms {
@@ -146,7 +152,8 @@ impl Default for SkinnedUniforms {
             point_size: 1.4,
             outline_offset: 0.25,
             outline_mode: 0,
-            _pad: 0.0,
+            debug_color_mode: 0,
+            _pad: 0,
         }
     }
 }
@@ -162,10 +169,10 @@ pub struct SkinnedBillboardMaterial {
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 struct VoxelGpuPoint {
-    position: [f32; 3],
+    position: [f32; 4],
     packed_color: u32,
     bone_index: u32,
-    _padding: [u32; 3],
+    _padding: [u32; 2],
 }
 
 fn build_voxel_point_buffer(points: &[VoxelPoint]) -> ShaderBuffer {
@@ -179,15 +186,35 @@ fn build_voxel_point_buffer(points: &[VoxelPoint]) -> ShaderBuffer {
                 point.color.alpha,
             ]
             .map(|channel| (channel.clamp(0.0, 1.0) * 255.0).round() as u32);
+            let position = point.position.to_array();
             VoxelGpuPoint {
-                position: point.position.to_array(),
+                position: [position[0], position[1], position[2], 1.0],
                 packed_color: color[0] | color[1] << 8 | color[2] << 16 | color[3] << 24,
                 bone_index: point.bone_index,
-                _padding: [0; 3],
+                _padding: [0; 2],
             }
         })
         .collect();
     ShaderBuffer::from(gpu_points)
+}
+
+fn log_model_render_data(name: &str, model: &VoxelModelAsset) {
+    let mut min = Vec3::splat(f32::INFINITY);
+    let mut max = Vec3::splat(f32::NEG_INFINITY);
+    let mut points_per_bone = [0usize; MAX_BONES];
+    for point in &model.points {
+        min = min.min(point.position);
+        max = max.max(point.position);
+        if let Some(count) = points_per_bone.get_mut(point.bone_index as usize) {
+            *count += 1;
+        }
+    }
+    info!(
+        "Voxel render data for {name}: {} points ({} storage bytes), {} particles, bounds {min:?}..{max:?}, points per bone {points_per_bone:?}",
+        model.points.len(),
+        model.points.len() * std::mem::size_of::<VoxelGpuPoint>(),
+        model.particle_count,
+    );
 }
 
 impl Material for SkinnedBillboardMaterial {
@@ -202,9 +229,15 @@ impl Material for SkinnedBillboardMaterial {
     fn specialize(
         _pipeline: &MaterialPipeline,
         descriptor: &mut RenderPipelineDescriptor,
-        _layout: &MeshVertexBufferLayoutRef,
+        layout: &MeshVertexBufferLayoutRef,
         _key: MaterialPipelineKey<Self>,
     ) -> Result<(), SpecializedMeshPipelineError> {
+        let vertex_layout = layout.0.get_layout(&[
+            Mesh::ATTRIBUTE_POSITION.at_shader_location(0),
+            ATTRIBUTE_VOXEL_POINT_INDEX.at_shader_location(1),
+            ATTRIBUTE_VOXEL_QUAD_CORNER.at_shader_location(2),
+        ])?;
+        descriptor.vertex.buffers = vec![vertex_layout];
         descriptor.primitive.cull_mode = None;
         Ok(())
     }
@@ -212,14 +245,22 @@ impl Material for SkinnedBillboardMaterial {
 
 pub fn build_voxel_billboard_mesh(points: &[VoxelPoint]) -> Mesh {
     let n = points.len();
-    // Keep only a dummy position per billboard corner to drive Bevy's mesh draw
-    // count. The shader uses vertex_index to pull one compact point record per 4
-    // vertices, then derives the quad corner itself.
-    let positions = vec![[0.0_f32; 3]; n * 4];
+    // Position data is duplicated in the mesh vertex buffer only to support a
+    // shader diagnostic that bypasses point.position storage-buffer reads.
+    // Normal rendering continues to pull positions from the compact point list.
+    let positions = points
+        .iter()
+        .flat_map(|point| [point.position.to_array(); 4])
+        .collect::<Vec<_>>();
+    let mut point_indices = Vec::with_capacity(n * 4);
+    let mut quad_corners = Vec::with_capacity(n * 4);
     let mut indices = Vec::with_capacity(n * 6);
+    let corners = [[-0.5, -0.5], [0.5, -0.5], [-0.5, 0.5], [0.5, 0.5]];
 
     for i in 0..n {
         let base = (i * 4) as u32;
+        point_indices.extend_from_slice(&[i as u32; 4]);
+        quad_corners.extend_from_slice(&corners);
         indices.extend_from_slice(&[base, base + 1, base + 2, base + 2, base + 1, base + 3]);
     }
 
@@ -228,6 +269,8 @@ pub fn build_voxel_billboard_mesh(points: &[VoxelPoint]) -> Mesh {
         RenderAssetUsages::default(),
     );
     mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, positions);
+    mesh.insert_attribute(ATTRIBUTE_VOXEL_POINT_INDEX, point_indices);
+    mesh.insert_attribute(ATTRIBUTE_VOXEL_QUAD_CORNER, quad_corners);
     mesh.insert_indices(Indices::U32(indices));
     mesh
 }
@@ -460,6 +503,9 @@ fn finish_external_catalog(
         warn!("No RWR models are compatible with soldier_animations.xml; using embedded fallback");
         return;
     };
+    if let Some(model_data) = models.get(model) {
+        log_model_render_data(&catalog.models[0].0, model_data);
+    }
     for entity in &fallback {
         commands.entity(entity).despawn();
     }
@@ -773,6 +819,7 @@ fn update_skinned_materials(
                 skeleton.skin_matrices[i]
             };
         }
+        material.uniforms.debug_color_mode = viewer.debug_colors;
     }
 }
 
@@ -783,6 +830,7 @@ fn update_skinned_materials(
 fn viewer_controls(
     keys: Res<ButtonInput<KeyCode>>,
     mut viewer: ResMut<AnimationViewer>,
+    models: Res<Assets<VoxelModelAsset>>,
     animations: Res<Assets<VoxelAnimationAsset>>,
     mut characters: Query<(&AnimationSet, &mut AnimationPlayer, &mut ClipTransition)>,
     mut external: ResMut<ExternalModelCatalog>,
@@ -799,13 +847,21 @@ fn viewer_controls(
         viewer.bypass_skinning = !viewer.bypass_skinning;
         info!("Bind-pose render: {}", viewer.bypass_skinning);
     }
+    if keys.just_pressed(KeyCode::KeyC) {
+        viewer.debug_colors = (viewer.debug_colors + 1) % 5;
+        info!("Voxel debug color mode: {}", viewer.debug_colors);
+    }
     if keys.just_pressed(KeyCode::KeyM) && external.models.len() > 1 {
         if let Some(entity) = external.character.take() {
             commands.entity(entity).despawn();
         }
         external.active = (external.active + 1) % external.models.len();
+        let (name, model_handle) = &external.models[external.active];
+        if let Some(model) = models.get(model_handle) {
+            log_model_render_data(name, model);
+        }
         if let Some(animation) = &external.animations {
-            let model = external.models[external.active].1.clone();
+            let model = model_handle.clone();
             if let Some(asset) = animations.get(animation) {
                 external.character = Some(spawn_voxel_character(
                     &mut commands,
@@ -917,9 +973,17 @@ fn update_viewer_hud(
                 }))
                 .unwrap_or_else(|| "Unknown model".to_owned());
             format!(
-                "Model: {model_name}\nAnimation: {}{}\n\nCAMERA:\nRMB: Orbit\nW/S: Zoom in/out\n\nANIMATION:\nN/P: Previous/next clip\nSpace: Pause/resume\n,/.: Step one frame\n\nOTHER:\nM: Next model\nG: Toggle skeleton\nB: Bypass skinning\nH: Hide UI",
+                "Model: {model_name}\nAnimation: {}{}\n\nCAMERA:\nRMB: Orbit\nW/S: Zoom in/out\n\nANIMATION:\nN/P: Previous/next clip\nSpace: Pause/resume\n,/.: Step one frame\n\nOTHER:\nM: Next model\nG: Toggle skeleton\nB: Bypass skinning ({})\nC: Cycle voxel colors ({})\nH: Hide UI",
                 player.clip_name,
                 if player.playing { "" } else { " (paused)" },
+                if viewer.bypass_skinning { "ON" } else { "OFF" },
+                [
+                    "model",
+                    "white",
+                    "bone",
+                    "point index",
+                    "mesh position",
+                ][viewer.debug_colors as usize],
             )
         })
         .unwrap_or_else(|| {
@@ -954,8 +1018,26 @@ fn draw_stick_skeletons(
         return;
     }
     for (set, model_ref, player, transform) in &characters {
-        let (Some(animation), Some(model)) = (animations.get(&set.0), models.get(&model_ref.0))
-        else {
+        let Some(model) = models.get(&model_ref.0) else {
+            continue;
+        };
+        if viewer.bypass_skinning {
+            for &(start, end) in &model.stick_particle_indices {
+                let (Some(&from), Some(&to)) = (
+                    model.rest_particle_positions.get(start),
+                    model.rest_particle_positions.get(end),
+                ) else {
+                    continue;
+                };
+                gizmos.line(
+                    transform.transform_point(from),
+                    transform.transform_point(to),
+                    Color::srgb(0.2, 0.9, 0.35),
+                );
+            }
+            continue;
+        }
+        let Some(animation) = animations.get(&set.0) else {
             continue;
         };
         let Some(&idx) = animation.name_to_index.get(&player.clip_name) else {

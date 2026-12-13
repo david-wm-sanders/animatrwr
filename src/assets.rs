@@ -12,6 +12,7 @@ pub struct VoxelModelAsset {
     pub points: Vec<VoxelPoint>,
     /// Midpoint of the combined voxel and skeleton rest-pose bounds.
     pub rest_pose_center: Vec3,
+    pub rest_particle_positions: Vec<Vec3>,
     pub inverse_bind_poses: [Mat4; MAX_BONES],
     pub bone_rest_dirs: [Vec3; MAX_BONES],
     /// Rest-space secondary axes and neighboring bones used to stabilize twist.
