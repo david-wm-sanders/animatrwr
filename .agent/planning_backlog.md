@@ -20,7 +20,7 @@ The plugin refactor and high-priority behavioural fixes are complete. Check off 
 
 ### Low priority
 
-- [ ] **Correct the [HUD shortcut labels](../src/plugins/viewer/ui/hud.rs).** Show `P/N: Previous/next clip` in both modes to match the [controls](../src/plugins/viewer/controls.rs). Check that `P` and Left go back, while `N` and Right go forward.
+- [x] **Correct the [HUD shortcut labels](../src/plugins/viewer/ui/hud.rs).** Show `P/N: Previous/next clip` in both modes to match the [controls](../src/plugins/viewer/controls.rs). Check that `P` and Left go back, while `N` and Right go forward.
 
 ## Performance improvements
 
