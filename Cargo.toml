@@ -1,7 +1,7 @@
 [package]
 name = "animatrwr"
-version = "0.1.7"
-edition = "2021"
+version = "0.2.0"
+edition = "2024"
 
 [dependencies]
 bevy = { version = "0.20.1", default-features = false, features = [

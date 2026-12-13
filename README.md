@@ -4,6 +4,8 @@ A Bevy viewer for voxel character models and skeletal animations. `VoxelAnimPlug
 
 ## Run
 
+If Rust is not installed, install the Rust toolchain from [rustup.rs](https://rustup.rs/) and follow its instructions. Then open a terminal in this project folder and run:
+
 ```sh
 cargo run
 ```
