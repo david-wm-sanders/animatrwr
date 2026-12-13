@@ -973,6 +973,7 @@ fn setup_search_picker(mut commands: Commands) {
                 row_gap: px(8),
                 ..default()
             },
+            GlobalZIndex(100),
             BackgroundColor(Color::srgba(0.055, 0.065, 0.085, 0.98)),
             Visibility::Hidden,
             SearchPanel,
