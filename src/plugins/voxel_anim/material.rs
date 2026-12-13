@@ -41,9 +41,9 @@ impl Default for SkinnedUniforms {
     fn default() -> Self {
         Self {
             bones: [Mat4::IDENTITY; MAX_BONES],
-            outline_color: Vec4::new(0.05, 0.05, 0.05, 1.0),
-            point_size: 1.4,
-            outline_offset: 0.25,
+            outline_color: Vec4::new(0., 0., 0., 1.0),
+            point_size: 1.5,
+            outline_offset: 0.2,
             outline_mode: 0,
             bone_color_mode: 0,
             _pad: 0,
