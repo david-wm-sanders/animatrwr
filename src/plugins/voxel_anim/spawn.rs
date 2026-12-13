@@ -4,7 +4,7 @@ use super::{SkinnedBillboardMaterial, SkinnedUniforms, VoxelGeometryCache};
 use crate::assets::{VoxelAnimationAsset, VoxelModelAsset};
 use crate::components::*;
 use bevy::asset::LoadState;
-use bevy::camera::visibility::{NoFrustumCulling, RenderLayers};
+use bevy::camera::visibility::{NoAutoAabb, RenderLayers};
 use bevy::prelude::*;
 use bevy::render::storage::ShaderBuffer;
 
@@ -175,6 +175,7 @@ pub(crate) fn prepare_pending_characters(
 
         commands.entity(entity).insert((
             SkeletonData::default(),
+            geometry.bounds,
             VoxelModelRef(pending.model.clone()),
             AnimationSet(pending.animations.clone()),
             AnimationPlayer {
@@ -199,7 +200,7 @@ pub(crate) fn prepare_pending_characters(
                 model: pending.model.clone(),
             },
             Transform::default(),
-            NoFrustumCulling,
+            NoAutoAabb,
             RenderLayers::layer(1),
             ChildOf(entity),
         ));
@@ -211,7 +212,7 @@ pub(crate) fn prepare_pending_characters(
                 model: pending.model.clone(),
             },
             Transform::default(),
-            NoFrustumCulling,
+            NoAutoAabb,
             RenderLayers::layer(0),
             ChildOf(entity),
         ));

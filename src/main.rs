@@ -40,6 +40,9 @@ fn main() -> AppExit {
         ViewerPlugin,
     ));
     if benchmark {
+        if args.iter().any(|arg| arg == "--partial-grid") {
+            app.insert_resource(animatrwr::plugins::viewer::PartialGrid);
+        }
         app.world_mut()
             .resource_mut::<AnimationViewer>()
             .show_sticks = args.iter().any(|arg| arg == "--sticks");

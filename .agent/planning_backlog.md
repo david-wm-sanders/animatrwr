@@ -123,8 +123,21 @@ One release run per build, starting at `734965b`, used the shortened benchmark w
 ### Investigate after profiling
 
 - [ ] **Share [animation sampling](../src/plugins/voxel_anim/animation.rs) across synchronised characters.** Measure how much time is spent finding and interpolating identical frames. Keep model-specific bind poses and independent players correct.
-- [ ] **Replace unconditional `NoFrustumCulling` with conservative [animation bounds](../src/plugins/voxel_anim/spawn.rs).** Include animated poses, blends, billboard corners and outline expansion. Compare full-grid and partial-grid views and check for popping at screen edges.
+- [x] **Replace unconditional `NoFrustumCulling` with conservative [animation bounds](../src/plugins/voxel_anim/bounds.rs).** Include animated poses, blends, billboard corners and outline expansion. Compare full-grid and partial-grid views and check for popping at screen edges.
 - [ ] **Evaluate instancing or GPU-driven animation only if profiling justifies it.** Identify the limiting CPU or GPU work first. Compare any prototype against the existing [storage-buffer renderer](../assets/shaders/skinned_billboard.wesl), retaining explicit model-local point indices and both render passes.
+
+### Frustum culling comparison
+
+One release run per view before and after enabling bounds, using 267 models, `running`, 15 settling frames and sticks off. The `--partial-grid` camera uses 30% of the default distance. Animation and material updates still run for all characters.
+
+| View / state | Before median (ms) | After median (ms) | Before P95 (ms) | After P95 (ms) |
+| --- | ---: | ---: | ---: | ---: |
+| Full, playing | 15.850 | 15.978 | 17.200 | 16.898 |
+| Full, paused | 8.977 | 8.920 | 10.131 | 9.647 |
+| Partial, playing | 15.795 | 12.643 | 16.851 | 17.314 |
+| Partial, paused | 9.477 | 6.497 | 11.291 | 7.328 |
+
+At four partial-grid camera positions, 354–362 of 534 pass bounds intersected the frustum. Paired GPU captures with culling enabled and disabled were pixel-identical at each position, including two with bind pose and bone colours enabled.
 
 ## Regression checks
 

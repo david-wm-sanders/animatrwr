@@ -1,4 +1,5 @@
 //! Immutable render assets shared by characters using the same source model.
+use super::bounds::BoneBounds;
 use super::mesh::{build_voxel_billboard_mesh, build_voxel_point_buffer, geometry_bytes};
 use crate::assets::VoxelModelAsset;
 use bevy::{prelude::*, render::storage::ShaderBuffer};
@@ -8,6 +9,7 @@ use std::collections::HashMap;
 pub(super) struct CachedVoxelGeometry {
     pub mesh: Handle<Mesh>,
     pub points: Handle<ShaderBuffer>,
+    pub bounds: BoneBounds,
     bytes: usize,
 }
 
@@ -40,6 +42,7 @@ impl VoxelGeometryCache {
                     .insert(CachedVoxelGeometry {
                         mesh: meshes.add(build_voxel_billboard_mesh(&model.points)),
                         points: buffers.add(build_voxel_point_buffer(&model.points)),
+                        bounds: BoneBounds::new(&model.points),
                         bytes: geometry_bytes(model.points.len()),
                     })
                     .clone()

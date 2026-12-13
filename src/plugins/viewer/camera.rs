@@ -82,6 +82,7 @@ fn sync_outline_projection(
 fn switch_controller(
     mode: Res<ViewerMode>,
     catalog: Res<ModelCatalog>,
+    partial: Option<Res<super::PartialGrid>>,
     mut commands: Commands,
     mut cameras: Query<(Entity, &mut Transform, &mut Projection), With<ViewerCamera>>,
 ) {
@@ -91,7 +92,12 @@ fn switch_controller(
     if *mode == ViewerMode::StressTest {
         let distance = stress_test::Grid::new(catalog.models.len()).camera_distance();
         let center = Vec3::new(0.0, 27.5, 0.0);
-        let offset = Vec3::new(distance * 0.65, distance * 0.8, distance * 0.65);
+        let view_distance = if partial.is_some() {
+            distance * 0.3
+        } else {
+            distance
+        };
+        let offset = Vec3::new(0.65, 0.8, 0.65) * view_distance;
         for (entity, mut transform, mut projection) in &mut cameras {
             transform.translation = center + offset;
             transform.look_at(center, Vec3::Y);

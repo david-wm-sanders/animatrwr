@@ -49,6 +49,7 @@ fn material_updates_follow_pose_and_debug_changes_on_both_passes() {
     use crate::{ClipTransition, VoxelRenderSettings};
     type Event = AssetEvent<SkinnedBillboardMaterial>;
     let mut app = core_app(App::new());
+    app.add_plugins(TransformPlugin);
     app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
         std::time::Duration::from_millis(50),
     ));
@@ -65,7 +66,9 @@ fn material_updates_follow_pose_and_debug_changes_on_both_passes() {
         model,
         animation,
         "dancing, flossing",
-        Transform::IDENTITY,
+        Transform::from_xyz(65., 0., -65.)
+            .with_rotation(Quat::from_rotation_y(0.75))
+            .with_scale(Vec3::new(0.25, 1.5, -0.5)),
     );
     world.flush();
     world.get_mut::<PendingVoxelCharacter>(id).unwrap().playing = false;
@@ -76,6 +79,7 @@ fn material_updates_follow_pose_and_debug_changes_on_both_passes() {
         .get_cursor_current();
     let mut check = |app: &mut App, changed: bool| {
         app.update();
+        assert_billboards_in_bounds(app.world_mut());
         let world = app.world();
         let writes = reader
             .read(world.resource::<Messages<Event>>())
@@ -125,6 +129,34 @@ fn material_updates_follow_pose_and_debug_changes_on_both_passes() {
         check(&mut app, true);
     }
     check(&mut app, false);
+}
+
+// Check actual shader inputs, including the half-diagonal of each world-space
+// square, on the initial pose, frame steps, bind pose and each cross-fade frame.
+fn assert_billboards_in_bounds(world: &mut World) {
+    use bevy::camera::{primitives::Aabb, visibility::NoFrustumCulling};
+    let mut passes = world.query::<(
+        &SkinnedMeshInstance,
+        &MeshMaterial3d<SkinnedBillboardMaterial>,
+        &GlobalTransform,
+        &Aabb,
+        Has<NoFrustumCulling>,
+    )>();
+    let models = world.resource::<Assets<VoxelModelAsset>>();
+    let materials = world.resource::<Assets<SkinnedBillboardMaterial>>();
+    assert_eq!(passes.iter(world).count(), 2);
+    for (instance, handle, transform, bounds, disabled) in passes.iter(world) {
+        assert!(!disabled);
+        let u = &materials.get(&handle.0).unwrap().uniforms;
+        let size = u.point_size + 2. * u.outline_offset * u.outline_mode as f32;
+        let scale = transform.compute_transform().scale.abs();
+        let margin = Vec3::splat(size * std::f32::consts::FRAC_1_SQRT_2) / scale;
+        for point in &models.get(&instance.model).unwrap().points {
+            let p = u.bones[point.bone_index as usize].transform_point3(point.position);
+            let offset = (p - Vec3::from(bounds.center)).abs();
+            assert!((offset + margin).cmple(bounds.half_extents.into()).all());
+        }
+    }
 }
 
 #[test]

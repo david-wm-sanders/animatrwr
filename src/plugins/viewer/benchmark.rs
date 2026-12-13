@@ -23,8 +23,16 @@ const SETTLE: usize = 15;
 /// Add after [`super::ViewerPlugin`] with an external RWR catalogue.
 pub struct LabBenchPlugin;
 
+/// Select a closer view of the centre of the grid for culling benchmarks.
+#[derive(Resource)]
+pub struct PartialGrid;
+
 impl Plugin for LabBenchPlugin {
     fn build(&self, app: &mut App) {
+        println!(
+            "LAB BENCH partial_grid={}",
+            app.world().contains_resource::<PartialGrid>()
+        );
         app.insert_resource(WinitSettings::continuous())
             .init_resource::<Run>()
             .add_systems(Update, drive.before(ViewerSet::Mode))

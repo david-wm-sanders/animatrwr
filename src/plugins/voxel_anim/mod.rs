@@ -1,6 +1,7 @@
 //! Asset registration, deferred character spawning, pose evaluation and billboard rendering.
 //! Viewer-specific input and presentation are registered by [`super::viewer::ViewerPlugin`].
 mod animation;
+mod bounds;
 mod cache;
 mod material;
 mod mesh;
@@ -73,6 +74,12 @@ impl Plugin for VoxelAnimPlugin {
             .add_systems(
                 Update,
                 material::update_skinned_materials.in_set(VoxelAnimSet::UploadMaterials),
+            )
+            .add_systems(
+                PostUpdate,
+                bounds::update_bounds
+                    .after(TransformSystems::Propagate)
+                    .before(bevy::camera::visibility::VisibilitySystems::CheckVisibility),
             );
     }
 }

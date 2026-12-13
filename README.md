@@ -56,6 +56,8 @@ The benchmark uses the normal grid camera, all compatible models, the `running` 
 
 To measure the cost of the G overlay, repeat the run with `cargo run --release -- --benchmark --sticks`. The summary includes `sticks=true` when enabled. Sticks use the evaluated pose, including cross-fades, and share transformed joints between connected lines.
 
+Use `cargo run --release -- --benchmark --partial-grid` to test frustum culling. The camera moves to 30% of its normal distance from the grid centre while the full catalogue continues animating. Omit the flag for the standard full-grid measurement.
+
 - Playing and paused results measure wall time between successive application updates, including any wait for rendering. Each uses 750 frames after 120 warm-up frames. The paused pose is at time zero.
 - Entry and exit results measure the **total time over five frames** starting with the X toggle. Each direction has 10 samples with 15 settling frames between toggles. The first cold grid load is excluded. With 10 samples, the nearest-rank P95 is the slowest observed transition in each direction.
 - Compare the median and 95th percentile in milliseconds for each scenario. Lower is faster. Repeat runs to check whether a difference exceeds normal variation.
@@ -82,6 +84,8 @@ Call `configure_rwr_source` before `DefaultPlugins` for Steam discovery. Omit th
 ### Animation without the viewer
 
 `VoxelAnimPlugin` embeds its own billboard shader. Supply a camera for layer 0. For outlines, also render layer 1 first and preserve its color when rendering layer 0.
+
+The renderer caches a rest-pose bounding box for each occupied bone. Each frame it transforms those boxes with the evaluated skin matrices and combines them once per character. Each render pass gets extra room for its camera-facing billboard corners in world units. Characters with singular or sheared transforms stay visible without frustum culling.
 
 Characters using the same model handle share an immutable mesh and point buffer. Each keeps its own materials and playback state. Geometry is built on first use and retained while the source model stays loaded. This means visiting LAB BENCH keeps the catalogue's geometry available after returning to the single viewer. Once Bevy delivers a model change or removal event, future spawns rebuild the geometry. Existing characters keep their original render handles.
 
