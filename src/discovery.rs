@@ -206,8 +206,8 @@ pub fn discover_vanilla_models(install_dir: &Path) -> std::io::Result<Vec<PathBu
             {
                 xml_count += 1;
                 if let Ok(xml) = std::fs::read_to_string(&path) {
-                    let root = xml_root_tag(&xml);
-                    if root != Some("model") {
+                    let root = crate::parsing::xml_root_tag(&xml);
+                    if root.as_deref() != Some("model") {
                         other_root += 1;
                     } else if !xml.contains("<skeleton") || !xml.contains("<stick") {
                         no_skeleton += 1;
@@ -225,20 +225,6 @@ pub fn discover_vanilla_models(install_dir: &Path) -> std::io::Result<Vec<PathBu
     files.sort();
     eprintln!("[discovery] Model scan: {} candidates; skipped: {other_root} XML with non-model roots, {no_skeleton} models without skeleton sticks, {unreadable} unreadable XML, {mesh_count} .mesh files, {other_count} other files (scanned {xml_count} XML total)", files.len());
     Ok(files)
-}
-
-fn xml_root_tag(xml: &str) -> Option<&str> {
-    xml.trim_start_matches('\u{feff}')
-        .split('<')
-        .skip(1)
-        .find_map(|part| {
-            let part = part.trim_start();
-            if part.is_empty() || part.starts_with(['?', '!', '/']) {
-                return None;
-            }
-            let name = part.split([' ', '\t', '\r', '\n', '>']).next()?;
-            (!name.is_empty()).then_some(name)
-        })
 }
 
 pub fn find_soldier_animations(install_dir: &Path) -> Option<PathBuf> {

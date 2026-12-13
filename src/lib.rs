@@ -4,6 +4,7 @@ pub mod discovery;
 pub mod parsing;
 pub mod plugins;
 pub mod systems;
+mod skeleton;
 
 pub use components::{AnimationFinished, AnimationPlayer, AnimationSet, ClipTransition};
 pub use plugins::voxel_anim::{spawn_voxel_character, VoxelAnimPlugin, VoxelAnimSet, VoxelRenderSettings};
