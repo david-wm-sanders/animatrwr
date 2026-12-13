@@ -1,9 +1,7 @@
 //! Optional interactive viewer, including catalog selection, controls and diagnostics.
-use bevy::camera::visibility::RenderLayers;
-use bevy::camera_controller::free_camera::{FreeCamera, FreeCameraState};
-use bevy::camera_controller::pan_orbit_camera::controller::component::Sensitivity;
-use bevy::camera_controller::pan_orbit_camera::prelude::PanOrbitCamera;
-use bevy::input::mouse::AccumulatedMouseMotion;
+mod camera;
+mod stress_test;
+pub use camera::setup_scene;
 use bevy::input::ButtonState;
 use bevy::input::keyboard::{Key, KeyboardInput};
 use bevy::picking::{Pickable, hover::PickingInteraction};
@@ -13,17 +11,9 @@ use crate::assets::*;
 use crate::components::*;
 mod catalog;
 pub use catalog::{configure_rwr_source, DemoCharacter, DiscoveredRwrFiles};
-use catalog::{ModelCatalog, ViewerSelection, preferred_clip, activate_external_model};
+use catalog::{ModelCatalog, ViewerSelection, activate_external_model};
 
 use crate::plugins::voxel_anim::*;
-use bevy::camera_controller::pan_orbit_camera::controller::MinimalPanOrbitCameraPlugin;
-
-#[derive(Component)]
-struct FixedOrbitTarget(Option<Vec3>);
-
-#[derive(Component)]
-struct ViewerCamera;
-
 #[derive(Resource)]
 struct FrameStats {
     average_delta: f32,
@@ -37,11 +27,19 @@ impl Default for FrameStats {
     }
 }
 
-#[derive(Resource, Default)]
-struct StressTestState {
-    characters: Vec<Entity>,
-    enabled: bool,
-    clip_name: String,
+#[derive(Resource, Default, Eq, PartialEq)]
+enum ViewerMode {
+    #[default]
+    SingleModel,
+    StressTest,
+}
+
+// Preserve input priority across independently registered viewer systems.
+#[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
+enum ViewerSet {
+    Mode,
+    Search,
+    Shortcuts,
 }
 
 /// Installs the interactive viewer after [`VoxelAnimPlugin`].
@@ -49,27 +47,20 @@ pub struct ViewerPlugin;
 
 impl Plugin for ViewerPlugin {
     fn build(&self, app: &mut App) {
-        app.add_plugins(MinimalPanOrbitCameraPlugin)
-            .add_plugins(bevy::camera_controller::free_camera::FreeCameraPlugin)
+        app.init_resource::<ViewerMode>()
+            .configure_sets(Update, (ViewerSet::Mode, ViewerSet::Search, ViewerSet::Shortcuts).chain().in_set(VoxelAnimSet::Controls))
+            .add_plugins((stress_test::StressTestPlugin, camera::ViewerCameraPlugin))
             .init_resource::<AnimationViewer>()
             .init_resource::<FrameStats>()
             .add_systems(
                 Update,
-                (stress_test_controls, search_picker, viewer_controls)
-                    .chain()
-                    .in_set(VoxelAnimSet::Controls),
+                (search_picker.in_set(ViewerSet::Search), viewer_controls.in_set(ViewerSet::Shortcuts)),
             )
             .add_systems(Update, draw_stick_skeletons.in_set(VoxelAnimSet::DebugDraw));
         app.add_systems(Startup, (setup_viewer_hud, setup_search_picker))
             .add_systems(Update, update_frame_stats)
             .add_systems(Update, update_viewer_hud.after(update_frame_stats));
         catalog::register(app);
-        app.init_resource::<StressTestState>().add_systems(Startup, setup_scene);
-        app.add_systems(Update, initialize_orbit_target);
-        app.add_systems(
-            PreUpdate,
-            pan_orbit_input.before(PanOrbitCamera::update_camera_positions),
-        );
     }
 }
 // ----------------------------------------------
@@ -84,7 +75,7 @@ fn viewer_controls(
     mut characters: Query<(&AnimationSet, &mut AnimationPlayer, &mut ClipTransition)>,
     catalog: Res<ModelCatalog>,
     mut selection: ResMut<ViewerSelection>,
-    stress: Res<StressTestState>,
+    mode: Res<ViewerMode>,
     mut commands: Commands,
 ) {
     if viewer.search_open {
@@ -104,7 +95,7 @@ fn viewer_controls(
     if keys.just_pressed(KeyCode::KeyC) {
         settings.bone_colors = !settings.bone_colors;
     }
-    if !stress.enabled && catalog.models.len() > 1 {
+    if *mode == ViewerMode::SingleModel && catalog.models.len() > 1 {
         let next_model = keys.just_pressed(KeyCode::KeyM);
         let previous_model = keys.just_pressed(KeyCode::KeyK);
         if next_model || previous_model {
@@ -203,178 +194,6 @@ enum SearchChoice {
     Animation(String),
 }
 
-#[derive(Component)]
-struct StressTestCharacter;
-
-fn stress_test_controls(
-    keys: Res<ButtonInput<KeyCode>>,
-    mut viewer: ResMut<AnimationViewer>,
-    catalog: Res<ModelCatalog>,
-    mut selection: ResMut<ViewerSelection>,
-    mut stress: ResMut<StressTestState>,
-    animations: Res<Assets<VoxelAnimationAsset>>,
-    mut commands: Commands,
-    characters: Query<(Entity, &AnimationPlayer)>,
-    mut cameras: Query<(Entity, &mut Transform, &mut Projection), With<ViewerCamera>>,
-) {
-    if !keys.just_pressed(KeyCode::KeyX) {
-        return;
-    }
-    viewer.search_open = false;
-
-    if !stress.enabled {
-        let Some(animation_handle) = catalog.animations.clone() else {
-            warn!("Stress test requires the external RWR model catalog");
-            return;
-        };
-        let Some(animation) = animations.get(&animation_handle) else {
-            warn!("Stress test animations are not ready");
-            return;
-        };
-        if catalog.models.is_empty() {
-            warn!("Stress test has no loaded RWR models");
-            return;
-        }
-
-        let saved_player = selection
-            .character
-            .and_then(|entity| characters.get(entity).ok())
-            .map(|(_, player)| player.clone());
-        let clip_name = saved_player
-            .as_ref()
-            .map(|player| player.clip_name.clone())
-            .filter(|name| animation.name_to_index.contains_key(name))
-            .unwrap_or_else(|| preferred_clip(animation));
-        let time = saved_player.as_ref().map_or(0.0, |player| player.time);
-        let playing = saved_player.as_ref().is_none_or(|player| player.playing);
-        let speed = saved_player.as_ref().map_or(1.0, |player| player.speed);
-
-        if let Some(entity) = selection.character.take() {
-            commands.entity(entity).despawn();
-        }
-        let columns = (catalog.models.len() as f32).sqrt().ceil() as usize;
-        let rows = catalog.models.len().div_ceil(columns);
-        let spacing = 65.0;
-        let model_handles = catalog
-            .models
-            .iter()
-            .map(|(_, handle)| handle.clone())
-            .collect::<Vec<_>>();
-        for (index, model) in model_handles.into_iter().enumerate() {
-            let column = index % columns;
-            let row = index / columns;
-            let x = (column as f32 - (columns - 1) as f32 * 0.5) * spacing;
-            let z = (row as f32 - (rows - 1) as f32 * 0.5) * spacing;
-            let entity = spawn_voxel_character_with_playback(
-                &mut commands,
-                model,
-                animation_handle.clone(),
-                clip_name.clone(),
-                Transform::from_xyz(x, 0.0, z),
-                time,
-                playing,
-                speed,
-            );
-            commands.entity(entity).insert(StressTestCharacter);
-            stress.characters.push(entity);
-        }
-        stress.clip_name = clip_name;
-        stress.enabled = true;
-
-        let columns_span = columns as f32 * spacing;
-        let rows_span = rows as f32 * spacing;
-        let half_span = columns_span.max(rows_span) * 0.5;
-        let distance = (half_span * 3.5).max(180.0);
-        let center = Vec3::new(0.0, 27.5, 0.0);
-        let offset = Vec3::new(distance * 0.65, distance * 0.8, distance * 0.65);
-        for (entity, mut transform, mut projection) in &mut cameras {
-            transform.translation = center + offset;
-            transform.look_at(center, Vec3::Y);
-            if let Projection::Perspective(perspective) = &mut *projection {
-                perspective.far = distance * 4.0;
-            }
-            commands
-                .entity(entity)
-                .remove::<PanOrbitCamera>()
-                .remove::<FixedOrbitTarget>()
-                .insert(FreeCamera {
-                    walk_speed: 80.0,
-                    run_speed: 240.0,
-                    ..default()
-                });
-        }
-        info!("Stress test enabled with {} models", catalog.models.len());
-    } else {
-        let player_state = stress
-            .characters
-            .iter()
-            .find_map(|&entity| characters.get(entity).ok().map(|(_, player)| player.clone()));
-        if let Some(player) = &player_state {
-            stress.clip_name = player.clip_name.clone();
-        }
-        for entity in stress.characters.drain(..) {
-            commands.entity(entity).despawn();
-        }
-        stress.enabled = false;
-
-        if let (Some(animation_handle), Some((_, model_handle))) = (
-            catalog.animations.clone(),
-            catalog.models.get(selection.active),
-        ) {
-            if let Some(animation) = animations.get(&animation_handle) {
-                let player = player_state.unwrap_or(AnimationPlayer {
-                    clip_name: stress.clip_name.clone(),
-                    time: 0.0,
-                    playing: true,
-                    speed: 1.0,
-                });
-                let clip_name = if animation.name_to_index.contains_key(&player.clip_name) {
-                    player.clip_name
-                } else {
-                    preferred_clip(animation)
-                };
-                selection.character = Some(spawn_voxel_character_with_playback(
-                    &mut commands,
-                    model_handle.clone(),
-                    animation_handle,
-                    clip_name,
-                    Transform::IDENTITY,
-                    player.time,
-                    player.playing,
-                    player.speed,
-                ));
-            }
-        }
-
-        for (entity, mut transform, mut projection) in &mut cameras {
-            transform.translation = Vec3::new(55.0, 38.0, 85.0);
-            transform.look_at(Vec3::new(0.0, 28.0, 0.0), Vec3::Y);
-            if let Projection::Perspective(perspective) = &mut *projection {
-                perspective.far = 1000.0;
-            }
-            commands
-                .entity(entity)
-                .remove::<FreeCamera>()
-                .remove::<FreeCameraState>()
-                .insert((
-                    pan_orbit_camera(),
-                    FixedOrbitTarget(Some(Vec3::new(0.0, 28.0, 0.0))),
-                ));
-        }
-        info!("Stress test disabled");
-    }
-}
-
-fn pan_orbit_camera() -> PanOrbitCamera {
-    let mut camera = PanOrbitCamera::default();
-    camera.enabled_motion.pan = false;
-    camera.sensitivity = Sensitivity {
-        orbit: Vec2 { x: 1.0, y: 1.0 },
-        zoom: 3.0,
-    };
-    camera
-}
-
 fn setup_search_picker(mut commands: Commands) {
     let panel = commands
         .spawn((
@@ -450,7 +269,7 @@ fn search_picker(
     mut viewer: ResMut<AnimationViewer>,
     catalog: Res<ModelCatalog>,
     mut selection: ResMut<ViewerSelection>,
-    stress: Res<StressTestState>,
+    mode: Res<ViewerMode>,
     animations: Res<Assets<VoxelAnimationAsset>>,
     mut characters: Query<(Entity, &AnimationSet, &mut AnimationPlayer, &mut ClipTransition)>,
     mut panels: Query<&mut Visibility, With<SearchPanel>>,
@@ -479,7 +298,7 @@ fn search_picker(
     }
 
     if !viewer.search_open
-        && !stress.enabled
+        && *mode == ViewerMode::SingleModel
         && keyboard_events
             .iter()
             .any(|event| event.state == ButtonState::Pressed && event.key_code == KeyCode::KeyF)
@@ -510,7 +329,7 @@ fn search_picker(
         }
     }
 
-    if viewer.search_open && !stress.enabled && let Some(choice) = selected {
+    if viewer.search_open && *mode == ViewerMode::SingleModel && let Some(choice) = selected {
         let character = selection
             .character
             .filter(|entity| characters.get(*entity).is_ok())
@@ -692,7 +511,7 @@ fn update_viewer_hud(
     viewer: Res<AnimationViewer>,
     catalog: Res<ModelCatalog>,
     selection: Res<ViewerSelection>,
-    stress: Res<StressTestState>,
+    mode: Res<ViewerMode>,
     frame_stats: Res<FrameStats>,
     asset_server: Res<AssetServer>,
     animations: Res<Assets<VoxelAnimationAsset>>,
@@ -709,7 +528,7 @@ fn update_viewer_hud(
                 .character
                 .and_then(|entity| characters.get(entity).ok())
                 .and_then(|_| catalog.models.get(selection.active));
-            let model_line = if stress.enabled {
+            let model_line = if *mode == ViewerMode::StressTest {
                 format!("Model: LAB BENCH ({} models)", catalog.models.len())
             } else if let Some((name, _)) = external_model {
                 format!(
@@ -736,17 +555,17 @@ fn update_viewer_hud(
                 .map(|&index| index + 1)
                 .unwrap_or(0);
             let animation_total = animation.map_or(0, |asset| asset.clips.len());
-            let camera_controls = if stress.enabled {
+            let camera_controls = if *mode == ViewerMode::StressTest {
                 "CAMERA:\nRMB: Look around\nM: Toggle mouse capture\nW/A/S/D: Move\nQ/E: Down/up\nShift: Move faster\nScroll: Change speed"
             } else {
                 "CAMERA:\nRMB: Orbit\nA/D: Orbit left/right\nQ/E: Orbit up/down\nW/S: Zoom in/out"
             };
-            let model_controls = if stress.enabled {
+            let model_controls = if *mode == ViewerMode::StressTest {
                 "N/P: Previous/next clip\nSpace: Pause/resume\n,/.: Step one frame"
             } else {
                 "F: Find model/animation\nK/M: Previous/next model\nN/P: Previous/next clip\nSpace: Pause/resume\n,/.: Step one frame"
             };
-            let stress_controls = if stress.enabled {
+            let stress_controls = if *mode == ViewerMode::StressTest {
                 "X: Exit stress test\n"
             } else {
                 "X: Stress test\n"
@@ -841,140 +660,4 @@ fn draw_stick_skeletons(
             gizmos.line(from, to, Color::srgb(0.2, 0.9, 0.35));
         }
     }
-}
-
-fn initialize_orbit_target(
-    models: Res<Assets<VoxelModelAsset>>,
-    characters: Query<&VoxelModelRef>,
-    mut cameras: Query<&mut FixedOrbitTarget, With<PanOrbitCamera>>,
-) {
-    for mut target in &mut cameras {
-        if target.0.is_some() {
-            continue;
-        }
-        if let Some(center) = characters
-            .iter()
-            .filter_map(|model_ref| models.get(&model_ref.0))
-            .map(|model| model.rest_pose_center)
-            .next()
-        {
-            target.0 = Some(center);
-        }
-    }
-}
-
-/// Orbit around the fixed model center without picking. Right-drag and A/D/Q/E
-/// orbit; W/S zoom toward or away from the same center.
-fn pan_orbit_input(
-    time: Res<Time>,
-    viewer: Res<AnimationViewer>,
-    buttons: Res<ButtonInput<MouseButton>>,
-    keys: Res<ButtonInput<KeyCode>>,
-    mouse_motion: Res<AccumulatedMouseMotion>,
-    mut cameras: Query<(&mut PanOrbitCamera, &GlobalTransform, &FixedOrbitTarget)>,
-) {
-    if viewer.search_open {
-        for (mut controller, _, _) in &mut cameras {
-            controller.end_move();
-        }
-        return;
-    }
-    let zoom_in = keys.pressed(KeyCode::KeyW);
-    let zoom_out = keys.pressed(KeyCode::KeyS);
-    let zoom_input = (zoom_in as i8 - zoom_out as i8) as f32 * 2.0;
-    let orbit_left = keys.pressed(KeyCode::KeyA);
-    let orbit_right = keys.pressed(KeyCode::KeyD);
-    let orbit_up = keys.pressed(KeyCode::KeyQ);
-    let orbit_down = keys.pressed(KeyCode::KeyE);
-    let keyboard_orbit_active = orbit_left || orbit_right || orbit_up || orbit_down;
-    let keyboard_orbit_input = Vec2::new(
-        (orbit_right as i8 - orbit_left as i8) as f32,
-        (orbit_up as i8 - orbit_down as i8) as f32,
-    ) * (360.0 * time.delta_secs());
-
-    for (mut controller, transform, target) in &mut cameras {
-        let Some(target_world) = target.0 else {
-            continue;
-        };
-        let anchor_view = transform
-            .to_matrix()
-            .inverse()
-            .transform_point3(target_world)
-            .as_dvec3();
-
-        let orbit_active = buttons.pressed(MouseButton::Right) || keyboard_orbit_active;
-        if buttons.just_pressed(MouseButton::Right)
-            || (keyboard_orbit_active && !controller.current_motion.is_orbiting())
-        {
-            controller.start_orbit(Some(anchor_view));
-        }
-        if !buttons.pressed(MouseButton::Right)
-            && !keyboard_orbit_active
-            && (keys.just_pressed(KeyCode::KeyW) || keys.just_pressed(KeyCode::KeyS))
-        {
-            controller.start_zoom(Some(anchor_view));
-        }
-        if orbit_active {
-            let mouse_input = if buttons.pressed(MouseButton::Right) {
-                mouse_motion.delta
-            } else {
-                Vec2::ZERO
-            };
-            controller.send_screenspace_input(mouse_input + keyboard_orbit_input);
-        }
-        if zoom_input != 0.0 {
-            controller.send_zoom_input(zoom_input);
-        }
-        let orbit_key_released = keys.just_released(KeyCode::KeyA)
-            || keys.just_released(KeyCode::KeyD)
-            || keys.just_released(KeyCode::KeyQ)
-            || keys.just_released(KeyCode::KeyE);
-        if !orbit_active && (buttons.just_released(MouseButton::Right) || orbit_key_released) {
-            if zoom_input != 0.0 {
-                controller.start_zoom(Some(anchor_view));
-                controller.send_zoom_input(zoom_input);
-            } else {
-                controller.end_move();
-            }
-        }
-        if zoom_input == 0.0
-            && !orbit_active
-            && (keys.just_released(KeyCode::KeyW) || keys.just_released(KeyCode::KeyS))
-        {
-            controller.end_move();
-        }
-    }
-}
-
-pub fn setup_scene(mut commands: Commands, mut gizmo_configs: ResMut<GizmoConfigStore>) {
-    // Draw skeleton lines over the opaque voxel model so the full structure stays visible.
-    let (gizmo_config, _) = gizmo_configs.config_mut::<DefaultGizmoConfigGroup>();
-    gizmo_config.render_layers = RenderLayers::layer(0);
-    gizmo_config.depth_bias = -1.0;
-    commands.insert_resource(ClearColor(Color::srgb(0.10, 0.10, 0.12)));
-    let main_camera = commands
-        .spawn((
-            Camera3d::default(),
-            Camera {
-                order: 0,
-                clear_color: ClearColorConfig::None,
-                ..default()
-            },
-            RenderLayers::layer(0),
-            FixedOrbitTarget(None),
-            ViewerCamera,
-            Transform::from_xyz(55.0, 38.0, 85.0).looking_at(Vec3::new(0.0, 28.0, 0.0), Vec3::Y),
-            pan_orbit_camera(),
-        ))
-        .id();
-    commands.spawn((
-        Camera3d::default(),
-        Camera {
-            order: -1,
-            ..default()
-        },
-        RenderLayers::layer(1),
-        Transform::IDENTITY,
-        ChildOf(main_camera),
-    ));
 }

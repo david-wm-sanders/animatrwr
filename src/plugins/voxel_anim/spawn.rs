@@ -17,7 +17,8 @@ pub fn spawn_voxel_character(
     transform: Transform,
 ) -> Entity {
     spawn_voxel_character_with_playback(
-        commands, model, animations, clip_name, transform, 0.0, true, 1.0,
+        commands, model, animations, transform,
+        AnimationPlayer { clip_name: clip_name.into(), time: 0.0, playing: true, speed: 1.0 },
     )
 }
 
@@ -25,21 +26,18 @@ pub(crate) fn spawn_voxel_character_with_playback(
     commands: &mut Commands,
     model: Handle<VoxelModelAsset>,
     animations: Handle<VoxelAnimationAsset>,
-    clip_name: impl Into<String>,
     transform: Transform,
-    time: f32,
-    playing: bool,
-    speed: f32,
+    playback: AnimationPlayer,
 ) -> Entity {
     commands
         .spawn(PendingVoxelCharacter {
             model,
             animations,
-            clip_name: clip_name.into(),
+            clip_name: playback.clip_name,
             transform,
-            time,
-            speed,
-            playing,
+            time: playback.time,
+            speed: playback.speed,
+            playing: playback.playing,
         })
         .id()
 }

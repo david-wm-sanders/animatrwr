@@ -1,0 +1,225 @@
+//! The main camera owns the outline camera as a child. Only its controller changes with the mode.
+use bevy::prelude::*;
+use bevy::camera::visibility::RenderLayers;
+use bevy::camera_controller::{free_camera::FreeCameraPlugin, pan_orbit_camera::controller::MinimalPanOrbitCameraPlugin};
+use bevy::camera_controller::free_camera::{FreeCamera, FreeCameraState};
+use bevy::camera_controller::pan_orbit_camera::controller::component::Sensitivity;
+use bevy::camera_controller::pan_orbit_camera::prelude::PanOrbitCamera;
+use bevy::input::mouse::AccumulatedMouseMotion;
+
+use crate::{assets::VoxelModelAsset, components::{AnimationViewer, VoxelModelRef}, VoxelAnimSet};
+use super::{ViewerMode, catalog::ModelCatalog, stress_test};
+
+pub(super) struct ViewerCameraPlugin;
+
+impl Plugin for ViewerCameraPlugin {
+    fn build(&self, app: &mut App) {
+        app.add_plugins((MinimalPanOrbitCameraPlugin, FreeCameraPlugin))
+            .add_systems(Startup, setup_scene)
+            .add_systems(PreUpdate, pan_orbit_input.before(PanOrbitCamera::update_camera_positions))
+            .add_systems(Update, (switch_controller.after(super::ViewerSet::Mode).in_set(VoxelAnimSet::Controls), initialize_orbit_target));
+    }
+}
+
+#[derive(Component)]
+struct FixedOrbitTarget(Option<Vec3>);
+
+#[derive(Component)]
+struct ViewerCamera;
+
+
+fn switch_controller(
+    mode: Res<ViewerMode>,
+    catalog: Res<ModelCatalog>,
+    mut commands: Commands,
+    mut cameras: Query<(Entity, &mut Transform, &mut Projection), With<ViewerCamera>>,
+) {
+    if !mode.is_changed() || mode.is_added() && *mode == ViewerMode::SingleModel {
+        return;
+    }
+    if *mode == ViewerMode::StressTest {
+        let distance = stress_test::Grid::new(catalog.models.len()).camera_distance();
+        let center = Vec3::new(0.0, 27.5, 0.0);
+        let offset = Vec3::new(distance * 0.65, distance * 0.8, distance * 0.65);
+        for (entity, mut transform, mut projection) in &mut cameras {
+            transform.translation = center + offset;
+            transform.look_at(center, Vec3::Y);
+            if let Projection::Perspective(perspective) = &mut *projection {
+                perspective.far = distance * 4.0;
+            }
+            commands
+                .entity(entity)
+                .remove::<PanOrbitCamera>()
+                .remove::<FixedOrbitTarget>()
+                .insert(FreeCamera {
+                    walk_speed: 80.0,
+                    run_speed: 240.0,
+                    ..default()
+                });
+        }
+    } else {
+        for (entity, mut transform, mut projection) in &mut cameras {
+            transform.translation = Vec3::new(55.0, 38.0, 85.0);
+            transform.look_at(Vec3::new(0.0, 28.0, 0.0), Vec3::Y);
+            if let Projection::Perspective(perspective) = &mut *projection {
+                perspective.far = 1000.0;
+            }
+            commands
+                .entity(entity)
+                .remove::<FreeCamera>()
+                .remove::<FreeCameraState>()
+                .insert((
+                    pan_orbit_camera(),
+                    FixedOrbitTarget(Some(Vec3::new(0.0, 28.0, 0.0))),
+                ));
+        }
+    }
+}
+fn pan_orbit_camera() -> PanOrbitCamera {
+    let mut camera = PanOrbitCamera::default();
+    camera.enabled_motion.pan = false;
+    camera.sensitivity = Sensitivity {
+        orbit: Vec2 { x: 1.0, y: 1.0 },
+        zoom: 3.0,
+    };
+    camera
+}
+
+fn initialize_orbit_target(
+    models: Res<Assets<VoxelModelAsset>>,
+    characters: Query<&VoxelModelRef>,
+    mut cameras: Query<&mut FixedOrbitTarget, With<PanOrbitCamera>>,
+) {
+    for mut target in &mut cameras {
+        if target.0.is_some() {
+            continue;
+        }
+        if let Some(center) = characters
+            .iter()
+            .filter_map(|model_ref| models.get(&model_ref.0))
+            .map(|model| model.rest_pose_center)
+            .next()
+        {
+            target.0 = Some(center);
+        }
+    }
+}
+
+/// Orbit around the fixed model center without picking. Right-drag and A/D/Q/E
+/// orbit; W/S zoom toward or away from the same center.
+fn pan_orbit_input(
+    time: Res<Time>,
+    viewer: Res<AnimationViewer>,
+    buttons: Res<ButtonInput<MouseButton>>,
+    keys: Res<ButtonInput<KeyCode>>,
+    mouse_motion: Res<AccumulatedMouseMotion>,
+    mut cameras: Query<(&mut PanOrbitCamera, &GlobalTransform, &FixedOrbitTarget)>,
+) {
+    if viewer.search_open {
+        for (mut controller, _, _) in &mut cameras {
+            controller.end_move();
+        }
+        return;
+    }
+    let zoom_in = keys.pressed(KeyCode::KeyW);
+    let zoom_out = keys.pressed(KeyCode::KeyS);
+    let zoom_input = (zoom_in as i8 - zoom_out as i8) as f32 * 2.0;
+    let orbit_left = keys.pressed(KeyCode::KeyA);
+    let orbit_right = keys.pressed(KeyCode::KeyD);
+    let orbit_up = keys.pressed(KeyCode::KeyQ);
+    let orbit_down = keys.pressed(KeyCode::KeyE);
+    let keyboard_orbit_active = orbit_left || orbit_right || orbit_up || orbit_down;
+    let keyboard_orbit_input = Vec2::new(
+        (orbit_right as i8 - orbit_left as i8) as f32,
+        (orbit_up as i8 - orbit_down as i8) as f32,
+    ) * (360.0 * time.delta_secs());
+
+    for (mut controller, transform, target) in &mut cameras {
+        let Some(target_world) = target.0 else {
+            continue;
+        };
+        let anchor_view = transform
+            .to_matrix()
+            .inverse()
+            .transform_point3(target_world)
+            .as_dvec3();
+
+        let orbit_active = buttons.pressed(MouseButton::Right) || keyboard_orbit_active;
+        if buttons.just_pressed(MouseButton::Right)
+            || (keyboard_orbit_active && !controller.current_motion.is_orbiting())
+        {
+            controller.start_orbit(Some(anchor_view));
+        }
+        if !buttons.pressed(MouseButton::Right)
+            && !keyboard_orbit_active
+            && (keys.just_pressed(KeyCode::KeyW) || keys.just_pressed(KeyCode::KeyS))
+        {
+            controller.start_zoom(Some(anchor_view));
+        }
+        if orbit_active {
+            let mouse_input = if buttons.pressed(MouseButton::Right) {
+                mouse_motion.delta
+            } else {
+                Vec2::ZERO
+            };
+            controller.send_screenspace_input(mouse_input + keyboard_orbit_input);
+        }
+        if zoom_input != 0.0 {
+            controller.send_zoom_input(zoom_input);
+        }
+        let orbit_key_released = keys.just_released(KeyCode::KeyA)
+            || keys.just_released(KeyCode::KeyD)
+            || keys.just_released(KeyCode::KeyQ)
+            || keys.just_released(KeyCode::KeyE);
+        if !orbit_active && (buttons.just_released(MouseButton::Right) || orbit_key_released) {
+            if zoom_input != 0.0 {
+                controller.start_zoom(Some(anchor_view));
+                controller.send_zoom_input(zoom_input);
+            } else {
+                controller.end_move();
+            }
+        }
+        if zoom_input == 0.0
+            && !orbit_active
+            && (keys.just_released(KeyCode::KeyW) || keys.just_released(KeyCode::KeyS))
+        {
+            controller.end_move();
+        }
+    }
+}
+
+
+/// Creates the orbit camera on layer 0 and its outline child on layer 1.
+/// Installed automatically by [`super::ViewerPlugin`].
+pub fn setup_scene(mut commands: Commands, mut gizmo_configs: ResMut<GizmoConfigStore>) {
+    // Draw skeleton lines over the opaque voxel model so the full structure stays visible.
+    let (gizmo_config, _) = gizmo_configs.config_mut::<DefaultGizmoConfigGroup>();
+    gizmo_config.render_layers = RenderLayers::layer(0);
+    gizmo_config.depth_bias = -1.0;
+    commands.insert_resource(ClearColor(Color::srgb(0.10, 0.10, 0.12)));
+    let main_camera = commands
+        .spawn((
+            Camera3d::default(),
+            Camera {
+                order: 0,
+                clear_color: ClearColorConfig::None,
+                ..default()
+            },
+            RenderLayers::layer(0),
+            FixedOrbitTarget(None),
+            ViewerCamera,
+            Transform::from_xyz(55.0, 38.0, 85.0).looking_at(Vec3::new(0.0, 28.0, 0.0), Vec3::Y),
+            pan_orbit_camera(),
+        ))
+        .id();
+    commands.spawn((
+        Camera3d::default(),
+        Camera {
+            order: -1,
+            ..default()
+        },
+        RenderLayers::layer(1),
+        Transform::IDENTITY,
+        ChildOf(main_camera),
+    ));
+}
