@@ -11,7 +11,9 @@ use bevy::picking::{Pickable, hover::PickingInteraction};
 use bevy::prelude::*;
 use crate::assets::*;
 use crate::components::*;
-use std::path::PathBuf;
+mod catalog;
+pub use catalog::{configure_rwr_source, DemoCharacter, DiscoveredRwrFiles};
+use catalog::{ModelCatalog, ViewerSelection, preferred_clip, activate_external_model};
 
 use crate::plugins::voxel_anim::*;
 use bevy::camera_controller::pan_orbit_camera::controller::MinimalPanOrbitCameraPlugin;
@@ -36,31 +38,11 @@ impl Default for FrameStats {
 }
 
 #[derive(Resource, Default)]
-pub struct DiscoveredRwrFiles {
-    pub models: Vec<PathBuf>,
-    pub animations: Option<PathBuf>,
+struct StressTestState {
+    characters: Vec<Entity>,
+    enabled: bool,
+    clip_name: String,
 }
-
-#[derive(Resource, Default)]
-struct ExternalModelCatalog {
-    models: Vec<(String, Handle<VoxelModelAsset>)>,
-    animations: Option<Handle<VoxelAnimationAsset>>,
-    pending_models: Vec<(String, Handle<RwrXmlAsset>)>,
-    pending_animations: Option<Handle<RwrXmlAsset>>,
-    active: usize,
-    character: Option<Entity>,
-    stress_characters: Vec<Entity>,
-    stress_test: bool,
-    stress_clip_name: String,
-    started: bool,
-    candidate_count: usize,
-    failed_model_count: usize,
-    wrong_type_model_count: usize,
-}
-
-#[derive(Component)]
-pub struct DemoCharacter;
-
 
 /// Installs the interactive viewer after [`VoxelAnimPlugin`].
 pub struct ViewerPlugin;
@@ -81,15 +63,8 @@ impl Plugin for ViewerPlugin {
         app.add_systems(Startup, (setup_viewer_hud, setup_search_picker))
             .add_systems(Update, update_frame_stats)
             .add_systems(Update, update_viewer_hud.after(update_frame_stats));
-        app.init_resource::<ExternalModelCatalog>()
-            .init_resource::<DiscoveredRwrFiles>()
-            .add_systems(Startup, load_external_catalog)
-            .add_systems(
-                Update,
-                finish_external_catalog
-                    .in_set(VoxelAnimSet::Spawn)
-                    .before(prepare_pending_characters),
-            );
+        catalog::register(app);
+        app.init_resource::<StressTestState>().add_systems(Startup, setup_scene);
         app.add_systems(Update, initialize_orbit_target);
         app.add_systems(
             PreUpdate,
@@ -97,201 +72,6 @@ impl Plugin for ViewerPlugin {
         );
     }
 }
-fn load_external_catalog(
-    files: Res<DiscoveredRwrFiles>,
-    asset_server: Res<AssetServer>,
-    mut catalog: ResMut<ExternalModelCatalog>,
-) {
-    catalog.candidate_count = files.models.len();
-    for path in &files.models {
-        if let Some(path) = path.to_str() {
-            debug!("Requesting external RWR model XML: {path}");
-            catalog.pending_models.push((
-                PathBuf::from(path)
-                    .file_stem()
-                    .unwrap_or_default()
-                    .to_string_lossy()
-                    .into_owned(),
-                asset_server.load(format!("rwr://{path}")),
-            ));
-        }
-    }
-    catalog.pending_animations = files.animations.as_ref().and_then(|path| {
-        path.to_str().map(|path| {
-            info!("Requesting external RWR animation XML: {path}");
-            asset_server.load(format!("rwr://{path}"))
-        })
-    });
-    info!(
-        "Queued {} external model XML files",
-        catalog.pending_models.len()
-    );
-}
-
-fn finish_external_catalog(
-    mut commands: Commands,
-    mut catalog: ResMut<ExternalModelCatalog>,
-    mut external_assets: ResMut<Assets<RwrXmlAsset>>,
-    mut models: ResMut<Assets<VoxelModelAsset>>,
-    mut animations: ResMut<Assets<VoxelAnimationAsset>>,
-    fallback: Query<Entity, With<DemoCharacter>>,
-    asset_server: Res<AssetServer>,
-) {
-    if catalog.started {
-        return;
-    }
-    let mut waiting = false;
-    let mut remaining_models = Vec::new();
-    let pending_models = std::mem::take(&mut catalog.pending_models);
-    for (name, handle) in pending_models {
-        match external_assets.remove(handle.id()) {
-            Some(RwrXmlAsset::Model(model)) => catalog.models.push((name, models.add(model))),
-            Some(RwrXmlAsset::Animations(_)) => catalog.wrong_type_model_count += 1,
-            None => {
-                if matches!(
-                    asset_server.get_load_state(handle.id()),
-                    Some(bevy::asset::LoadState::Failed(_))
-                ) {
-                    let _ = name;
-                    catalog.failed_model_count += 1;
-                } else {
-                    waiting = true;
-                    remaining_models.push((name, handle));
-                }
-            }
-        }
-    }
-    catalog.pending_models = remaining_models;
-    if let Some(handle) = catalog.pending_animations.take() {
-        match external_assets.remove(handle.id()) {
-            Some(RwrXmlAsset::Animations(animation)) => {
-                let clip_count = animation.clips.len();
-                let frame_count = animation
-                    .clips
-                    .iter()
-                    .map(|clip| clip.keyframes.len())
-                    .sum::<usize>();
-                let particle_counts = animation
-                    .clips
-                    .iter()
-                    .flat_map(|clip| clip.keyframes.iter().map(|frame| frame.positions.len()))
-                    .collect::<std::collections::BTreeSet<_>>();
-                info!(
-                    "Parsed external soldier animations ({clip_count} clips, {frame_count} frames, per-frame particle counts {particle_counts:?})"
-                );
-                catalog.animations = Some(animations.add(animation))
-            }
-            Some(RwrXmlAsset::Model(_)) => {
-                warn!("RWR soldier_animations.xml contains a model root")
-            }
-            None => {
-                if matches!(
-                    asset_server.get_load_state(handle.id()),
-                    Some(bevy::asset::LoadState::Failed(_))
-                ) {
-                    warn!("RWR soldier animation asset failed to load; keeping embedded fallback");
-                    catalog.pending_animations = None;
-                    catalog.started = true;
-                    return;
-                }
-                waiting = true;
-                catalog.pending_animations = Some(handle);
-            }
-        }
-    } else if catalog.animations.is_none() {
-        if catalog.pending_models.is_empty() {
-            catalog.started = true;
-            warn!("No RWR soldier animation file found; using embedded fallback");
-            return;
-        }
-        waiting = true;
-    }
-    if waiting {
-        return;
-    }
-    catalog.started = true;
-    let Some(animation) = catalog.animations.clone() else {
-        warn!("No usable RWR character model and animation pair found; keeping embedded fallback");
-        return;
-    };
-    if catalog.models.is_empty() {
-        info!(
-            "RWR asset load summary: 0 models loaded, {} failed to parse/load, {} contained non-model XML",
-            catalog.failed_model_count, catalog.wrong_type_model_count
-        );
-        if catalog.candidate_count == 0 {
-            warn!(
-                "RWR model scan returned no XML character models; see [discovery] scan output for paths and skip reasons"
-            );
-        } else {
-            warn!(
-                "All {} discovered RWR model candidates failed to load or parse; see preceding asset errors",
-                catalog.candidate_count
-            );
-        }
-        return;
-    }
-    let Some(animation_data) = animations.get(&animation) else {
-        return;
-    };
-    let animation_particle_counts = animation_data
-        .clips
-        .iter()
-        .flat_map(|clip| clip.keyframes.iter().map(|frame| frame.positions.len()))
-        .collect::<std::collections::BTreeSet<_>>();
-    let loaded_model_count = catalog.models.len();
-    catalog.models.retain(|(_, handle)| {
-        let model_particle_count = models.get(handle).map(|model| model.particle_count);
-        model_particle_count.is_some_and(|count| animation_particle_counts.contains(&count))
-    });
-    info!(
-        "RWR asset summary: {} models loaded, {} incompatible with animation particle counts {animation_particle_counts:?}, {} failed to parse/load, {} contained non-model XML",
-        catalog.models.len(),
-        loaded_model_count - catalog.models.len(),
-        catalog.failed_model_count,
-        catalog.wrong_type_model_count
-    );
-    let active_model = catalog
-        .models
-        .iter()
-        .position(|(name, _)| name.eq_ignore_ascii_case("soldier_agent_female"))
-        .unwrap_or(0);
-    let Some((_, model)) = catalog.models.get(active_model) else {
-        warn!("No RWR models are compatible with soldier_animations.xml; using embedded fallback");
-        return;
-    };
-    for entity in &fallback {
-        commands.entity(entity).despawn();
-    }
-    let entity = spawn_voxel_character(
-        &mut commands,
-        model.clone(),
-        animation,
-        preferred_clip(animation_data),
-        Transform::IDENTITY,
-    );
-    catalog.character = Some(entity);
-    catalog.active = active_model;
-    info!(
-        "Loaded {} usable RWR character models; selected {}",
-        catalog.models.len(),
-        catalog.models[active_model].0,
-    );
-}
-
-fn preferred_clip(animation: &VoxelAnimationAsset) -> String {
-    if animation.name_to_index.contains_key("still") {
-        return "still".to_owned();
-    }
-    animation
-        .name_to_index
-        .iter()
-        .find_map(|(name, index)| {
-            (name.parse::<usize>().is_err() && *index < animation.clips.len()).then(|| name.clone())
-        })
-        .unwrap_or_else(|| "0".to_owned())
-}
-
 // ----------------------------------------------
 // Viewer controls and skeleton gizmos
 // ----------------------------------------------
@@ -302,7 +82,9 @@ fn viewer_controls(
     mut viewer: ResMut<AnimationViewer>,
     animations: Res<Assets<VoxelAnimationAsset>>,
     mut characters: Query<(&AnimationSet, &mut AnimationPlayer, &mut ClipTransition)>,
-    mut external: ResMut<ExternalModelCatalog>,
+    catalog: Res<ModelCatalog>,
+    mut selection: ResMut<ViewerSelection>,
+    stress: Res<StressTestState>,
     mut commands: Commands,
 ) {
     if viewer.search_open {
@@ -322,23 +104,24 @@ fn viewer_controls(
     if keys.just_pressed(KeyCode::KeyC) {
         settings.bone_colors = !settings.bone_colors;
     }
-    if !external.stress_test && external.models.len() > 1 {
+    if !stress.enabled && catalog.models.len() > 1 {
         let next_model = keys.just_pressed(KeyCode::KeyM);
         let previous_model = keys.just_pressed(KeyCode::KeyK);
         if next_model || previous_model {
-            let model_count = external.models.len();
+            let model_count = catalog.models.len();
             let index = if previous_model {
-                (external.active + model_count - 1) % model_count
+                (selection.active + model_count - 1) % model_count
             } else {
-                (external.active + 1) % model_count
+                (selection.active + 1) % model_count
             };
-            let selected_clip = external
+            let selected_clip = selection
                 .character
                 .and_then(|entity| characters.get(entity).ok())
                 .map(|(_, player, _)| player.clip_name.clone());
             activate_external_model(
                 &mut commands,
-                &mut external,
+                &catalog,
+                &mut selection,
                 &animations,
                 index,
                 selected_clip.as_deref(),
@@ -426,7 +209,9 @@ struct StressTestCharacter;
 fn stress_test_controls(
     keys: Res<ButtonInput<KeyCode>>,
     mut viewer: ResMut<AnimationViewer>,
-    mut external: ResMut<ExternalModelCatalog>,
+    catalog: Res<ModelCatalog>,
+    mut selection: ResMut<ViewerSelection>,
+    mut stress: ResMut<StressTestState>,
     animations: Res<Assets<VoxelAnimationAsset>>,
     mut commands: Commands,
     characters: Query<(Entity, &AnimationPlayer)>,
@@ -437,8 +222,8 @@ fn stress_test_controls(
     }
     viewer.search_open = false;
 
-    if !external.stress_test {
-        let Some(animation_handle) = external.animations.clone() else {
+    if !stress.enabled {
+        let Some(animation_handle) = catalog.animations.clone() else {
             warn!("Stress test requires the external RWR model catalog");
             return;
         };
@@ -446,12 +231,12 @@ fn stress_test_controls(
             warn!("Stress test animations are not ready");
             return;
         };
-        if external.models.is_empty() {
+        if catalog.models.is_empty() {
             warn!("Stress test has no loaded RWR models");
             return;
         }
 
-        let saved_player = external
+        let saved_player = selection
             .character
             .and_then(|entity| characters.get(entity).ok())
             .map(|(_, player)| player.clone());
@@ -464,13 +249,13 @@ fn stress_test_controls(
         let playing = saved_player.as_ref().is_none_or(|player| player.playing);
         let speed = saved_player.as_ref().map_or(1.0, |player| player.speed);
 
-        if let Some(entity) = external.character.take() {
+        if let Some(entity) = selection.character.take() {
             commands.entity(entity).despawn();
         }
-        let columns = (external.models.len() as f32).sqrt().ceil() as usize;
-        let rows = external.models.len().div_ceil(columns);
+        let columns = (catalog.models.len() as f32).sqrt().ceil() as usize;
+        let rows = catalog.models.len().div_ceil(columns);
         let spacing = 65.0;
-        let model_handles = external
+        let model_handles = catalog
             .models
             .iter()
             .map(|(_, handle)| handle.clone())
@@ -491,10 +276,10 @@ fn stress_test_controls(
                 speed,
             );
             commands.entity(entity).insert(StressTestCharacter);
-            external.stress_characters.push(entity);
+            stress.characters.push(entity);
         }
-        external.stress_clip_name = clip_name;
-        external.stress_test = true;
+        stress.clip_name = clip_name;
+        stress.enabled = true;
 
         let columns_span = columns as f32 * spacing;
         let rows_span = rows as f32 * spacing;
@@ -518,27 +303,27 @@ fn stress_test_controls(
                     ..default()
                 });
         }
-        info!("Stress test enabled with {} models", external.models.len());
+        info!("Stress test enabled with {} models", catalog.models.len());
     } else {
-        let player_state = external
-            .stress_characters
+        let player_state = stress
+            .characters
             .iter()
             .find_map(|&entity| characters.get(entity).ok().map(|(_, player)| player.clone()));
         if let Some(player) = &player_state {
-            external.stress_clip_name = player.clip_name.clone();
+            stress.clip_name = player.clip_name.clone();
         }
-        for entity in external.stress_characters.drain(..) {
+        for entity in stress.characters.drain(..) {
             commands.entity(entity).despawn();
         }
-        external.stress_test = false;
+        stress.enabled = false;
 
         if let (Some(animation_handle), Some((_, model_handle))) = (
-            external.animations.clone(),
-            external.models.get(external.active),
+            catalog.animations.clone(),
+            catalog.models.get(selection.active),
         ) {
             if let Some(animation) = animations.get(&animation_handle) {
                 let player = player_state.unwrap_or(AnimationPlayer {
-                    clip_name: external.stress_clip_name.clone(),
+                    clip_name: stress.clip_name.clone(),
                     time: 0.0,
                     playing: true,
                     speed: 1.0,
@@ -548,7 +333,7 @@ fn stress_test_controls(
                 } else {
                     preferred_clip(animation)
                 };
-                external.character = Some(spawn_voxel_character_with_playback(
+                selection.character = Some(spawn_voxel_character_with_playback(
                     &mut commands,
                     model_handle.clone(),
                     animation_handle,
@@ -663,7 +448,9 @@ fn search_picker(
     mut commands: Commands,
     mut keyboard: MessageReader<KeyboardInput>,
     mut viewer: ResMut<AnimationViewer>,
-    mut external: ResMut<ExternalModelCatalog>,
+    catalog: Res<ModelCatalog>,
+    mut selection: ResMut<ViewerSelection>,
+    stress: Res<StressTestState>,
     animations: Res<Assets<VoxelAnimationAsset>>,
     mut characters: Query<(Entity, &AnimationSet, &mut AnimationPlayer, &mut ClipTransition)>,
     mut panels: Query<&mut Visibility, With<SearchPanel>>,
@@ -692,7 +479,7 @@ fn search_picker(
     }
 
     if !viewer.search_open
-        && !external.stress_test
+        && !stress.enabled
         && keyboard_events
             .iter()
             .any(|event| event.state == ButtonState::Pressed && event.key_code == KeyCode::KeyF)
@@ -723,8 +510,8 @@ fn search_picker(
         }
     }
 
-    if viewer.search_open && !external.stress_test && let Some(choice) = selected {
-        let character = external
+    if viewer.search_open && !stress.enabled && let Some(choice) = selected {
+        let character = selection
             .character
             .filter(|entity| characters.get(*entity).is_ok())
             .or_else(|| characters.iter().next().map(|(entity, ..)| entity));
@@ -738,7 +525,8 @@ fn search_picker(
                 });
                 activate_external_model(
                     &mut commands,
-                    &mut external,
+                    &catalog,
+                &mut selection,
                     &animations,
                     index,
                     selected_clip.as_deref(),
@@ -776,7 +564,7 @@ fn search_picker(
         return;
     }
 
-    let animation_handle = external
+    let animation_handle = catalog
         .animations
         .clone()
         .or_else(|| characters.iter().next().map(|(_, set, ..)| set.0.clone()));
@@ -784,7 +572,7 @@ fn search_picker(
         return;
     };
     let query = viewer.search_query.to_lowercase();
-    let mut matches = external
+    let mut matches = catalog
         .models
         .iter()
         .enumerate()
@@ -899,43 +687,12 @@ fn setup_viewer_hud(mut commands: Commands) {
     ));
 }
 
-fn activate_external_model(
-    commands: &mut Commands,
-    external: &mut ExternalModelCatalog,
-    animations: &Assets<VoxelAnimationAsset>,
-    index: usize,
-    selected_clip: Option<&str>,
-) {
-    if let Some(entity) = external.character.take() {
-        commands.entity(entity).despawn();
-    }
-    external.active = index;
-    let Some((_, model_handle)) = external.models.get(index) else {
-        return;
-    };
-    let Some(animation_handle) = external.animations.clone() else {
-        return;
-    };
-    let Some(animation) = animations.get(&animation_handle) else {
-        return;
-    };
-    let clip_name = selected_clip
-        .filter(|name| animation.name_to_index.contains_key(*name))
-        .map(str::to_owned)
-        .unwrap_or_else(|| preferred_clip(animation));
-    external.character = Some(spawn_voxel_character(
-        commands,
-        model_handle.clone(),
-        animation_handle,
-        clip_name,
-        Transform::IDENTITY,
-    ));
-}
-
 fn update_viewer_hud(
     settings: Res<VoxelRenderSettings>,
     viewer: Res<AnimationViewer>,
-    external: Res<ExternalModelCatalog>,
+    catalog: Res<ModelCatalog>,
+    selection: Res<ViewerSelection>,
+    stress: Res<StressTestState>,
     frame_stats: Res<FrameStats>,
     asset_server: Res<AssetServer>,
     animations: Res<Assets<VoxelAnimationAsset>>,
@@ -948,17 +705,17 @@ fn update_viewer_hud(
         .map(|(model_ref, animation_set, player)| {
             let fps = 1.0 / frame_stats.average_delta.max(0.000_001);
             let frame_ms = frame_stats.average_delta * 1000.0;
-            let external_model = external
+            let external_model = selection
                 .character
                 .and_then(|entity| characters.get(entity).ok())
-                .and_then(|_| external.models.get(external.active));
-            let model_line = if external.stress_test {
-                format!("Model: LAB BENCH ({} models)", external.models.len())
+                .and_then(|_| catalog.models.get(selection.active));
+            let model_line = if stress.enabled {
+                format!("Model: LAB BENCH ({} models)", catalog.models.len())
             } else if let Some((name, _)) = external_model {
                 format!(
                     "Model: [{}/{}] {}",
-                    external.active + 1,
-                    external.models.len(),
+                    selection.active + 1,
+                    catalog.models.len(),
                     name
                 )
             } else {
@@ -979,17 +736,17 @@ fn update_viewer_hud(
                 .map(|&index| index + 1)
                 .unwrap_or(0);
             let animation_total = animation.map_or(0, |asset| asset.clips.len());
-            let camera_controls = if external.stress_test {
+            let camera_controls = if stress.enabled {
                 "CAMERA:\nRMB: Look around\nM: Toggle mouse capture\nW/A/S/D: Move\nQ/E: Down/up\nShift: Move faster\nScroll: Change speed"
             } else {
                 "CAMERA:\nRMB: Orbit\nA/D: Orbit left/right\nQ/E: Orbit up/down\nW/S: Zoom in/out"
             };
-            let model_controls = if external.stress_test {
+            let model_controls = if stress.enabled {
                 "N/P: Previous/next clip\nSpace: Pause/resume\n,/.: Step one frame"
             } else {
                 "F: Find model/animation\nK/M: Previous/next model\nN/P: Previous/next clip\nSpace: Pause/resume\n,/.: Step one frame"
             };
-            let stress_controls = if external.stress_test {
+            let stress_controls = if stress.enabled {
                 "X: Exit stress test\n"
             } else {
                 "X: Stress test\n"
