@@ -91,12 +91,34 @@ On 2026-12-13 the release viewer completed `--benchmark` in 25.54 seconds includ
 
 Material modifications totalled 400,500 playing and zero paused. Geometry cache misses stayed at 267 from first to last grid.
 
+### HUD and search allocations
+
+A temporary counting allocator measured allocations and reallocations across the headless viewer with 267 models and 556 clips. Idle samples covered 120 updates after 50 warm-up updates. Opening and editing each covered one update. These counts exclude GPU rendering and text layout.
+
+| Scenario | Before | After |
+| --- | ---: | ---: |
+| Idle viewer | 840 | 120 |
+| Open picker with empty query | 18,080 | 5,512 |
+| Idle open picker | 840 | 120 |
+| Type `a` into the open picker | 11,554 | 4 |
+
+The picker keeps all result rows and lowercase names while filtering, trading retained memory for fewer allocations. It rebuilds the rows when the catalogue, animation source or viewer mode changes.
+
+One release run per build, starting at `734965b`, used the shortened benchmark with **15 settling frames** and sticks off. This comparison is a regression check. The picker stays closed during LAB BENCH.
+
+| Scenario | Before median (ms) | After median (ms) | Before P95 (ms) | After P95 (ms) |
+| --- | ---: | ---: | ---: | ---: |
+| Playing | 16.188 | 15.337 | 17.319 | 16.872 |
+| Paused | 8.934 | 8.497 | 9.803 | 9.125 |
+| Grid entry, five frames | 49.679 | 49.039 | 51.974 | 50.894 |
+| Grid exit, five frames | 14.058 | 13.810 | 15.342 | 16.553 |
+
 ### Reduce repeated work
 
 - [x] **Cache [meshes and point buffers](../src/plugins/voxel_anim/cache.rs) by model handle.** Share immutable geometry while keeping per-character materials independent. Check allocation counts and memory use across repeated grid toggles and model changes.
 - [x] **Skip unchanged [material uploads](../src/plugins/voxel_anim/material.rs).** Measure writes while paused. Frame stepping, cross-fades and `B` / `C` toggles must still update both passes.
 - [x] **Reuse the evaluated pose for [stick drawing](../src/plugins/viewer/debug.rs).** Transform each joint once and reuse it across connected lines. The regression test verifies evaluated and rest-pose endpoints without registering any animation assets.
-- [ ] **Reduce [HUD](../src/plugins/viewer/ui/hud.rs) and [search](../src/plugins/viewer/ui/search.rs) allocations.** Avoid rebuilding unchanged labels and result lists. Profile an idle viewer and an open picker, then verify that edits, selection changes and frame statistics still refresh.
+- [x] **Reduce [HUD](../src/plugins/viewer/ui/hud.rs) and [search](../src/plugins/viewer/ui/search.rs) allocations.** Avoid rebuilding unchanged labels and result lists. Profile an idle viewer and an open picker, then verify that edits, selection changes and frame statistics still refresh.
 
 ### Investigate after profiling
 

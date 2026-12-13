@@ -8,6 +8,7 @@ use crate::{
     assets::VoxelAnimationAsset, components::VoxelModelRef,
 };
 use bevy::prelude::*;
+use std::fmt::Write;
 
 pub(super) fn register(app: &mut App) {
     app.init_resource::<FrameStats>()
@@ -38,6 +39,15 @@ impl Default for FrameStats {
 
 #[derive(Component)]
 struct ViewerHud;
+
+#[derive(Default)]
+struct HudCache {
+    character: Option<Entity>,
+    clip: String,
+    playing: bool,
+    body: String,
+    content: String,
+}
 
 fn setup_viewer_hud(mut commands: Commands) {
     commands.spawn((
@@ -73,9 +83,15 @@ struct HudData<'w> {
 
 fn update_viewer_hud(
     data: HudData,
-    characters: Query<(&VoxelModelRef, &AnimationSet, &AnimationPlayer)>,
+    characters: Query<(
+        Entity,
+        Ref<VoxelModelRef>,
+        Ref<AnimationSet>,
+        &AnimationPlayer,
+    )>,
     failures: Query<(Entity, &VoxelSpawnFailed, Has<DemoCharacter>)>,
     mut hud: Query<(&mut Text, &mut Visibility), With<ViewerHud>>,
+    mut cache: Local<HudCache>,
 ) {
     let HudData {
         settings,
@@ -87,12 +103,39 @@ fn update_viewer_hud(
         asset_server,
         animations,
     } = data;
-    let content = characters
-        .iter()
-        .next()
-        .map(|(model_ref, animation_set, player)| {
-            let fps = 1.0 / frame_stats.average_delta.max(0.000_001);
-            let frame_ms = frame_stats.average_delta * 1000.0;
+    let cache = &mut *cache;
+    let Ok((mut text, mut visibility)) = hud.single_mut() else {
+        return;
+    };
+    visibility.set_if_neq(if viewer.show_ui {
+        Visibility::Visible
+    } else {
+        Visibility::Hidden
+    });
+    if !viewer.show_ui {
+        cache.character = None;
+        return;
+    }
+    cache.content.clear();
+    if let Some((entity, model_ref, animation_set, player)) = characters.iter().next() {
+        let fps = 1.0 / frame_stats.average_delta.max(0.000_001);
+        let frame_ms = frame_stats.average_delta * 1000.0;
+        writeln!(cache.content, "FPS: {fps:.1} ({frame_ms:.2} ms)").unwrap();
+        // Playback time changes every frame but does not appear on the HUD.
+        if cache.character != Some(entity)
+            || cache.clip != player.clip_name
+            || cache.playing != player.playing
+            || model_ref.is_changed()
+            || animation_set.is_changed()
+            || settings.is_changed()
+            || mode.is_changed()
+            || catalog.is_changed()
+            || selection.is_changed()
+            || animations.is_changed()
+        {
+            cache.character = Some(entity);
+            cache.clip.clone_from(&player.clip_name);
+            cache.playing = player.playing;
             let external_model = selection
                 .character
                 .and_then(|entity| characters.get(entity).ok())
@@ -139,34 +182,46 @@ fn update_viewer_hud(
             } else {
                 "X: Stress test\n"
             };
-            format!(
-                "FPS: {fps:.1} ({frame_ms:.2} ms)\n{model_line}\nAnimation: [{animation_position}/{animation_total}] {}{}\n\n{camera_controls}\n\nANIMATION:\n{model_controls}\n\nOTHER:\n{stress_controls}G: Toggle skeleton\nB: Bypass skinning ({})\nC: Toggle model/bone colors ({})\nH: Hide UI",
+            cache.body = format!(
+                "{model_line}\nAnimation: [{animation_position}/{animation_total}] {}{}\n\n{camera_controls}\n\nANIMATION:\n{model_controls}\n\nOTHER:\n{stress_controls}G: Toggle skeleton\nB: Bypass skinning ({})\nC: Toggle model/bone colors ({})\nH: Hide UI",
                 player.clip_name,
                 if player.playing { "" } else { " (paused)" },
-                if settings.bypass_skinning { "ON" } else { "OFF" },
-                if settings.bone_colors { "bone" } else { "model" },
-            )
-        })
-        .unwrap_or_else(|| {
-            if let Some((_, failure, _)) = failures.iter().find(|(entity, _, demo)| {
-                selection.character == Some(*entity) || (selection.character.is_none() && *demo)
-            }) {
-                let name = catalog.models.get(selection.active)
-                    .map_or("Embedded character", |(name, _)| name.as_str());
-                return format!("Model: {name}\nSpawn failed: {}\n\nH: Hide UI", failure.reason);
-            }
-            "VOXEL ANIMATOR\nLoading character…\n\nH  Hide this panel".to_owned()
-        });
-
-    for (mut text, mut visibility) in &mut hud {
-        if **text != content {
-            **text = content.clone();
+                if settings.bypass_skinning {
+                    "ON"
+                } else {
+                    "OFF"
+                },
+                if settings.bone_colors {
+                    "bone"
+                } else {
+                    "model"
+                },
+            );
         }
-        *visibility = if viewer.show_ui {
-            Visibility::Visible
+        cache.content.push_str(&cache.body);
+    } else {
+        cache.character = None;
+        if let Some((_, failure, _)) = failures.iter().find(|(entity, _, demo)| {
+            selection.character == Some(*entity) || (selection.character.is_none() && *demo)
+        }) {
+            let name = catalog
+                .models
+                .get(selection.active)
+                .map_or("Embedded character", |(name, _)| name.as_str());
+            write!(
+                cache.content,
+                "Model: {name}\nSpawn failed: {}\n\nH: Hide UI",
+                failure.reason
+            )
+            .unwrap();
         } else {
-            Visibility::Hidden
-        };
+            cache
+                .content
+                .push_str("VOXEL ANIMATOR\nLoading character…\n\nH  Hide this panel");
+        }
+    }
+    if **text != cache.content {
+        (**text).clone_from(&cache.content);
     }
 }
 

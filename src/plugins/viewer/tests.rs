@@ -640,6 +640,79 @@ fn type_key(app: &mut App, code: KeyCode, text: &str) {
 }
 
 #[test]
+fn picker_reuses_rows_and_ignores_hidden_choices() {
+    use bevy::picking::hover::PickingInteraction;
+    let mut app = viewer_with_catalog();
+    type_key(&mut app, KeyCode::KeyF, "f");
+    let world = app.world_mut();
+    let row = |world: &mut World, name: &str| {
+        world
+            .query::<(&Text, &ChildOf)>()
+            .iter(world)
+            .find(|(text, _)| text.as_str() == name)
+            .unwrap()
+            .1
+            .parent()
+    };
+    let first = row(world, "MODEL  -  first");
+    let second = row(world, "MODEL  -  second");
+    type_key(&mut app, KeyCode::KeyF, "FiR");
+    let world = app.world_mut();
+    assert_eq!(world.get::<Node>(first).unwrap().display, Display::Flex);
+    assert_eq!(world.get::<Node>(second).unwrap().display, Display::None);
+    world.entity_mut(second).insert(PickingInteraction::Pressed);
+    world.run_schedule(Update);
+    assert!(world.resource::<super::ui::SearchState>().open);
+    type_key(&mut app, KeyCode::KeyZ, "z");
+    let world = app.world_mut();
+    assert_eq!(world.get::<Node>(first).unwrap().display, Display::None);
+    assert!(
+        world
+            .query::<(&Text, &Node)>()
+            .iter(world)
+            .any(|(text, node)| text.as_str() == "No matches" && node.display == Display::Flex)
+    );
+    type_key(&mut app, KeyCode::Escape, "");
+    type_key(&mut app, KeyCode::KeyF, "f");
+    let world = app.world_mut();
+    assert_eq!(row(world, "MODEL  -  first"), first);
+    assert_eq!(world.get::<Node>(second).unwrap().display, Display::Flex);
+}
+
+#[test]
+fn hud_refreshes_stats_and_restores_changed_labels_after_hiding() {
+    let mut app = viewer_with_catalog();
+    let hud = |world: &mut World| {
+        world
+            .query::<(&Text, &Visibility)>()
+            .iter(world)
+            .find(|(text, _)| text.starts_with("FPS:"))
+            .map(|(text, v)| (text.to_string(), *v))
+            .unwrap()
+    };
+    app.update();
+    let (before, _) = hud(app.world_mut());
+    app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
+        std::time::Duration::from_millis(100),
+    ));
+    app.update();
+    let (after, _) = hud(app.world_mut());
+    assert_ne!(before.lines().next(), after.lines().next());
+    assert!(after.contains("Model: [2/2] second"));
+    type_key(&mut app, KeyCode::KeyH, "h");
+    assert_eq!(hud(app.world_mut()).1, Visibility::Hidden);
+    type_key(&mut app, KeyCode::KeyM, "m");
+    type_key(&mut app, KeyCode::KeyC, "c");
+    type_key(&mut app, KeyCode::Space, " ");
+    type_key(&mut app, KeyCode::KeyH, "h");
+    let (restored, visibility) = hud(app.world_mut());
+    assert_eq!(visibility, Visibility::Visible);
+    assert!(restored.contains("Model: [1/2] first"));
+    assert!(restored.contains("(paused)"));
+    assert!(restored.contains("colors (bone)"));
+}
+
+#[test]
 fn grid_search_switches_every_player_and_keeps_the_clip_on_exit() {
     use bevy::camera_controller::free_camera::FreeCameraState;
     use bevy::picking::hover::PickingInteraction;
