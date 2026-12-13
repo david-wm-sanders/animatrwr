@@ -76,6 +76,21 @@ One release run per setting with the same 267 models and 1,500 frames per state.
 | Playing | 15.710 | 15.661 | 17.500 | 16.554 |
 | Paused | 8.541 | 8.726 | 9.133 | 9.556 |
 
+### Short benchmark baseline
+
+Use this baseline for future comparisons. The earlier runs above used 240 warm-up frames, 1,500 frames per playback state, 20 cycles and 30 settling frames.
+
+On 2026-12-13 the release viewer completed `--benchmark` in 25.54 seconds including startup and shutdown, excluding compilation. Same hardware and display settings as above, 267 models, `running`, sticks off. The new defaults use 120 warm-up frames, 750 frames per playback state, 10 cycles and 20 settling frames. With 10 transition samples, nearest-rank P95 equals the maximum.
+
+| Scenario | Samples | Median (ms) | P95 (ms) |
+| --- | ---: | ---: | ---: |
+| Playing | 750 | 15.262 | 16.181 |
+| Paused | 750 | 8.510 | 9.376 |
+| Grid entry, five frames | 10 | 49.847 | 51.632 |
+| Grid exit, five frames | 10 | 13.824 | 17.218 |
+
+Material modifications totalled 400,500 playing and zero paused. Geometry cache misses stayed at 267 from first to last grid.
+
 ### Reduce repeated work
 
 - [x] **Cache [meshes and point buffers](../src/plugins/voxel_anim/cache.rs) by model handle.** Share immutable geometry while keeping per-character materials independent. Check allocation counts and memory use across repeated grid toggles and model changes.

@@ -12,12 +12,12 @@ use bevy::{prelude::*, winit::WinitSettings};
 use std::time::{Duration, Instant};
 
 const CLIP: &str = "running";
-const WARMUP: usize = 240;
-const FRAMES: usize = 1500;
-const CYCLES: usize = 20;
+const WARMUP: usize = 120;
+const FRAMES: usize = 750;
+const CYCLES: usize = 10;
 // Include deferred render work without claiming to measure presentation latency.
 const TRANSITION: usize = 5;
-const SETTLE: usize = 30;
+const SETTLE: usize = 15;
 
 /// Drives the viewer through a fixed workload, prints timings and exits.
 /// Add after [`super::ViewerPlugin`] with an external RWR catalogue.
@@ -105,7 +105,8 @@ impl Run {
 
     fn report(&mut self, models: usize, sticks: bool) {
         println!(
-            "LAB BENCH | {models} models | {CLIP} | 800x600 | AutoNoVsync | warmup={WARMUP} | sticks={sticks}"
+            "LAB BENCH | {models} models | {CLIP} | 800x600 | AutoNoVsync | warmup={WARMUP} | \
+             frames={FRAMES} | cycles={CYCLES} | transition={TRANSITION} | settle={SETTLE} | sticks={sticks}"
         );
         println!(
             "material_writes frames={FRAMES} playing={} paused={}",
@@ -264,5 +265,10 @@ mod tests {
         let (median, p95) = stats(&mut samples);
         assert!((median - 10.5).abs() < 1e-6);
         assert!((p95 - 19.).abs() < 1e-6);
+
+        // With ten transition samples the nearest-rank P95 is the maximum.
+        let (median, p95) = stats(&mut samples[..10]);
+        assert!((median - 5.5).abs() < 1e-6);
+        assert!((p95 - 10.).abs() < 1e-6);
     }
 }
