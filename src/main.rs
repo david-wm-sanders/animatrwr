@@ -15,7 +15,12 @@ fn main() {
     app.add_plugins((
         DefaultPlugins.set(WindowPlugin {
             primary_window: Some(Window {
-                title: "animatrwr".into(),
+                title: if cfg!(debug_assertions) {
+                    "animatrwr (debug)"
+                } else {
+                    "animatrwr"
+                }
+                .into(),
                 resolution: WindowResolution::new(800, 600),
                 ..default()
             }),
