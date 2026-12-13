@@ -1,6 +1,6 @@
 //! Stress-test transitions own the grid entities, leaving the single-model selection intact.
 use bevy::prelude::*;
-use crate::{AnimationPlayer, assets::VoxelAnimationAsset, components::AnimationViewer, plugins::voxel_anim::spawn_voxel_character_with_playback};
+use crate::{AnimationPlayer, assets::VoxelAnimationAsset,  plugins::voxel_anim::spawn_voxel_character_with_playback};
 use super::{ViewerMode, catalog::{ModelCatalog, ViewerSelection, preferred_clip}};
 
 pub(super) struct StressTestPlugin;
@@ -54,7 +54,7 @@ struct StressCatalog<'w> {
 
 fn toggle(
     keys: Res<ButtonInput<KeyCode>>,
-    mut viewer: ResMut<AnimationViewer>,
+    mut search: ResMut<super::ui::SearchState>,
     mut mode: ResMut<ViewerMode>,
     mut state: ResMut<StressTestState>,
     data: StressCatalog,
@@ -65,7 +65,7 @@ fn toggle(
         return;
     }
     let StressCatalog {catalog, mut selection, animations} = data;
-    viewer.search_open = false;
+    search.open = false;
     let Some(handle) = &catalog.animations else {
         warn!("Stress test requires the external RWR model catalog");
         return;

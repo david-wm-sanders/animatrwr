@@ -7,7 +7,7 @@ use bevy::camera_controller::pan_orbit_camera::controller::component::Sensitivit
 use bevy::camera_controller::pan_orbit_camera::prelude::PanOrbitCamera;
 use bevy::input::mouse::AccumulatedMouseMotion;
 
-use crate::{assets::VoxelModelAsset, components::{AnimationViewer, VoxelModelRef}, VoxelAnimSet};
+use crate::{assets::VoxelModelAsset, components::VoxelModelRef, VoxelAnimSet};
 use super::{ViewerMode, catalog::ModelCatalog, stress_test};
 
 pub(super) struct ViewerCameraPlugin;
@@ -109,13 +109,13 @@ fn initialize_orbit_target(
 /// orbit; W/S zoom toward or away from the same center.
 fn pan_orbit_input(
     time: Res<Time>,
-    viewer: Res<AnimationViewer>,
+    search: Res<super::ui::SearchState>,
     buttons: Res<ButtonInput<MouseButton>>,
     keys: Res<ButtonInput<KeyCode>>,
     mouse_motion: Res<AccumulatedMouseMotion>,
     mut cameras: Query<(&mut PanOrbitCamera, &GlobalTransform, &FixedOrbitTarget)>,
 ) {
-    if viewer.search_open {
+    if search.open {
         for (mut controller, _, _) in &mut cameras {
             controller.end_move();
         }

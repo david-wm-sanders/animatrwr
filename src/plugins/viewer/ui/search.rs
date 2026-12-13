@@ -1,0 +1,383 @@
+//! Combined catalog and clip search. Labels ignore picking so the entire row is clickable.
+use bevy::prelude::*;
+use bevy::input::ButtonState;
+use bevy::input::keyboard::{Key, KeyboardInput};
+use bevy::picking::{Pickable, hover::PickingInteraction};
+
+use crate::{AnimationPlayer, AnimationSet, ClipTransition, assets::VoxelAnimationAsset};
+use super::SearchState;
+use super::super::{ViewerMode, ViewerSet, controls::select_clip, catalog::{ModelCatalog, ViewerSelection, activate_external_model}};
+
+pub(super) fn register(app: &mut App) {
+    app.add_systems(Startup, setup_search_picker)
+        .add_systems(Update, (read_search_input, update_row_colors, apply_selection, update_panel, update_results)
+            .chain().in_set(ViewerSet::Search));
+}
+
+#[derive(Component)]
+struct SearchPanel;
+
+#[derive(Component)]
+struct SearchQueryLabel;
+
+#[derive(Component)]
+struct SearchResultsContainer;
+
+#[derive(Component)]
+struct SearchResultEntry(SearchChoice);
+
+#[derive(Component)]
+struct SearchResultContent;
+
+#[derive(Clone)]
+enum SearchChoice {
+    Model(usize),
+    Animation(String),
+}
+
+
+fn setup_search_picker(mut commands: Commands) {
+    let panel = commands
+        .spawn((
+            Node {
+                position_type: PositionType::Absolute,
+                left: percent(25),
+                top: percent(8),
+                width: percent(50),
+                height: percent(84),
+                padding: UiRect::all(px(12)),
+                flex_direction: FlexDirection::Column,
+                row_gap: px(8),
+                ..default()
+            },
+            GlobalZIndex(100),
+            BackgroundColor(Color::srgba(0.055, 0.065, 0.085, 0.98)),
+            Visibility::Hidden,
+            SearchPanel,
+        ))
+        .id();
+
+    commands.entity(panel).with_children(|parent| {
+        parent.spawn((
+            Text::new("Find a model or animation"),
+            TextFont {
+                font_size: FontSize::Px(18.0),
+                ..default()
+            },
+            TextColor(Color::srgb(0.95, 0.96, 1.0)),
+        ));
+        parent.spawn((
+            Node {
+                width: percent(100),
+                min_height: px(36),
+                padding: UiRect::axes(px(10), px(7)),
+                ..default()
+            },
+            BackgroundColor(Color::srgb(0.12, 0.14, 0.18)),
+            Text::new("Type to search models and animations"),
+            TextFont {
+                font_size: FontSize::Px(15.0),
+                ..default()
+            },
+            TextColor(Color::srgb(0.86, 0.89, 0.94)),
+            SearchQueryLabel,
+        ));
+        parent.spawn((
+            Text::new("Click a result to select it | Esc to close"),
+            TextFont {
+                font_size: FontSize::Px(12.0),
+                ..default()
+            },
+            TextColor(Color::srgb(0.62, 0.67, 0.75)),
+        ));
+        parent.spawn((
+            Node {
+                width: percent(100),
+                flex_grow: 1.0,
+                min_height: px(0),
+                flex_direction: FlexDirection::Column,
+                row_gap: px(3),
+                overflow: Overflow::scroll_y(),
+                ..default()
+            },
+            SearchResultsContainer,
+        ));
+    });
+}
+
+
+fn read_search_input(mut keyboard: MessageReader<KeyboardInput>, mut search: ResMut<SearchState>, mode: Res<ViewerMode>) {
+    let keyboard_events = keyboard.read().cloned().collect::<Vec<_>>();
+    if !search.open
+        && *mode == ViewerMode::SingleModel
+        && keyboard_events
+            .iter()
+            .any(|event| event.state == ButtonState::Pressed && event.key_code == KeyCode::KeyF)
+    {
+        search.open = true;
+        search.query.clear();
+    } else if search.open {
+        for event in &keyboard_events {
+            if event.state != ButtonState::Pressed {
+                continue;
+            }
+            match &event.logical_key {
+                Key::Escape => search.open = false,
+                Key::Backspace => {
+                    search.query.pop();
+                }
+                _ => {
+                    if let Some(text) = &event.text
+                        && !text.chars().any(char::is_control)
+                    {
+                        search.query.push_str(text);
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn update_row_colors(
+    mut row_backgrounds: Query<(&PickingInteraction, &mut BackgroundColor), With<SearchResultEntry>>,
+) {
+    for (interaction, mut color) in &mut row_backgrounds {
+        color.0 = match interaction {
+            PickingInteraction::Pressed => Color::srgb(0.22, 0.34, 0.48),
+            PickingInteraction::Hovered => Color::srgb(0.16, 0.21, 0.29),
+            PickingInteraction::None => Color::srgb(0.09, 0.11, 0.15),
+        };
+    }
+}
+
+#[derive(bevy::ecs::system::SystemParam)]
+struct PickerCatalog<'w> {
+    catalog: Res<'w, ModelCatalog>,
+    selection: ResMut<'w, ViewerSelection>,
+    animations: Res<'w, Assets<VoxelAnimationAsset>>,
+}
+
+fn apply_selection(
+    mut commands: Commands,
+    mut search: ResMut<SearchState>,
+    data: PickerCatalog,
+    mode: Res<ViewerMode>,
+    mut characters: Query<(Entity, &AnimationSet, &mut AnimationPlayer, &mut ClipTransition)>,
+    clicked_rows: Query<(&PickingInteraction, &SearchResultEntry), Changed<PickingInteraction>>,
+) {
+    let PickerCatalog {catalog, mut selection, animations} = data;
+    let mut selected = None;
+    for (interaction, entry) in &clicked_rows {
+        if *interaction == PickingInteraction::Pressed {
+            selected = Some(entry.0.clone());
+            break;
+        }
+    }
+
+    if search.open && *mode == ViewerMode::SingleModel && let Some(choice) = selected {
+        let character = selection
+            .character
+            .filter(|entity| characters.get(*entity).is_ok())
+            .or_else(|| characters.iter().next().map(|(entity, ..)| entity));
+        match choice {
+            SearchChoice::Model(index) => {
+                let selected_clip = character.and_then(|entity| {
+                    characters
+                        .get(entity)
+                        .ok()
+                        .map(|(_, _, player, _)| player.clip_name.clone())
+                });
+                activate_external_model(
+                    &mut commands,
+                    &catalog,
+                &mut selection,
+                    &animations,
+                    index,
+                    selected_clip.as_deref(),
+                );
+            }
+            SearchChoice::Animation(name) => {
+                if let Some(entity) = character
+                    && let Ok((_, _, mut player, mut transition)) = characters.get_mut(entity)
+                {
+                    select_clip(&mut player, &mut transition, name);
+                }
+            }
+        }
+        search.open = false;
+    }
+
+}
+
+fn update_panel(
+    search: Res<SearchState>,
+    mut panels: Query<&mut Visibility, With<SearchPanel>>,
+    mut query_text: Query<&mut Text, With<SearchQueryLabel>>,
+) {
+    for mut visibility in &mut panels {
+        *visibility = if search.open {
+            Visibility::Visible
+        } else {
+            Visibility::Hidden
+        };
+    }
+    for mut text in &mut query_text {
+        let content = if search.query.is_empty() {
+            "Type to search models and animations".to_owned()
+        } else {
+            format!("> {}", search.query)
+        };
+        if **text != content {
+            **text = content;
+        }
+    }
+}
+
+fn filtered_results(catalog: &ModelCatalog, animation: &VoxelAnimationAsset, query: &str) -> Vec<(String, SearchChoice)> {
+    let query = query.to_lowercase();
+    let mut matches = catalog
+        .models
+        .iter()
+        .enumerate()
+        .filter(|(_, (name, _))| name.to_lowercase().contains(&query))
+        .map(|(index, (name, _))| {
+            (
+                format!("MODEL  -  {name}"),
+                SearchChoice::Model(index),
+            )
+        })
+        .chain(
+            animation
+                .name_to_index
+                .iter()
+                .filter(|(name, index)| {
+                    **index < animation.clips.len()
+                        && name.parse::<usize>().is_err()
+                        && name.to_lowercase().contains(&query)
+                })
+                .map(|(name, _)| {
+                    (
+                        format!("ANIMATION  -  {name}"),
+                        SearchChoice::Animation(name.clone()),
+                    )
+                }),
+        )
+        .collect::<Vec<_>>();
+    matches.sort_by_key(|item| item.0.to_lowercase());
+    matches.truncate(24);
+
+    matches
+}
+
+#[derive(bevy::ecs::system::SystemParam)]
+struct ResultRows<'w, 's> {
+    container: Query<'w, 's, Entity, With<SearchResultsContainer>>,
+    rows: Query<'w, 's, Entity, With<SearchResultContent>>,
+}
+
+fn update_results(
+    mut commands: Commands,
+    search: Res<SearchState>,
+    catalog: Res<ModelCatalog>,
+    animations: Res<Assets<VoxelAnimationAsset>>,
+    characters: Query<&AnimationSet>,
+    results: ResultRows,
+    mut previous_results: Local<String>,
+) {
+    if !search.open {
+        return;
+    }
+
+    let animation_handle = catalog
+        .animations
+        .clone()
+        .or_else(|| characters.iter().next().map(|set| set.0.clone()));
+    let Some(animation) = animation_handle.as_ref().and_then(|handle| animations.get(handle)) else {
+        return;
+    };
+
+    let matches = filtered_results(&catalog, animation, &search.query);
+    let signature = if matches.is_empty() {
+        "<no-results>".to_owned()
+    } else {
+        matches
+            .iter()
+            .map(|(label, _)| label.as_str())
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    if !search.is_changed() && signature == *previous_results {
+        return;
+    }
+    *previous_results = signature;
+
+    replace_rows(&mut commands, &results, matches);
+}
+
+fn replace_rows(commands: &mut Commands, results: &ResultRows, matches: Vec<(String, SearchChoice)>) {
+    for row in &results.rows {
+        commands.entity(row).despawn();
+    }
+    let Some(container) = results.container.iter().next() else {
+        return;
+    };
+    commands.entity(container).with_children(|parent| {
+        if matches.is_empty() {
+            parent.spawn((
+                Text::new("No matching models or animations"),
+                TextFont {
+                    font_size: FontSize::Px(14.0),
+                    ..default()
+                },
+                TextColor(Color::srgb(0.7, 0.73, 0.8)),
+                SearchResultContent,
+            ));
+        }
+        for (label, choice) in matches {
+            parent
+                .spawn((
+                    Node {
+                        width: percent(100),
+                        min_width: percent(100),
+                        height: px(30),
+                        align_items: AlignItems::Center,
+                        padding: UiRect::horizontal(px(8)),
+                        flex_shrink: 0.0,
+                        ..default()
+                    },
+                    BackgroundColor(Color::srgb(0.09, 0.11, 0.15)),
+                    Pickable::default(),
+                    SearchResultContent,
+                    SearchResultEntry(choice),
+                ))
+                .with_children(|row| {
+                    row.spawn((
+                        Text::new(label),
+                        TextFont {
+                            font_size: FontSize::Px(14.0),
+                            ..default()
+                        },
+                        TextColor(Color::srgb(0.9, 0.92, 0.97)),
+                        Pickable::IGNORE,
+                    ));
+                });
+        }
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn search_sorts_case_insensitively_and_keeps_catalog_indices() {
+        let animation = crate::parsing::parse_animation_asset(include_str!("../../../assets/soldier.animations")).unwrap();
+        let catalog = ModelCatalog { models: ["Z_Dance", "a_dance"].map(|name| (name.to_owned(), Handle::default())).into(), ..default() };
+        let results = filtered_results(&catalog, &animation, "DaNc");
+        assert_eq!(results.len(), 3);
+        assert!(matches!(results[0].1, SearchChoice::Animation(_)));
+        assert!(matches!(results[1].1, SearchChoice::Model(1)));
+        assert!(matches!(results[2].1, SearchChoice::Model(0)));
+        assert_eq!(filtered_results(&catalog, &animation, "").len(), 3);
+        assert!(filtered_results(&catalog, &animation, "unknown").is_empty());
+    }
+}

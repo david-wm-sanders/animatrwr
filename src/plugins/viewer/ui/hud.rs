@@ -1,0 +1,149 @@
+//! Frame timing and the controls panel for both camera modes.
+use bevy::prelude::*;
+use crate::{AnimationPlayer, AnimationSet, VoxelAnimSet, VoxelRenderSettings, assets::VoxelAnimationAsset, components::VoxelModelRef};
+use super::super::{AnimationViewer, ViewerMode, catalog::{ModelCatalog, ViewerSelection}};
+
+pub(super) fn register(app: &mut App) {
+    app.init_resource::<FrameStats>()
+        .add_systems(Startup, setup_viewer_hud)
+        .add_systems(Update, (update_frame_stats, update_viewer_hud.after(update_frame_stats).after(VoxelAnimSet::Animate)));
+}
+
+#[derive(Resource)]
+struct FrameStats {
+    average_delta: f32,
+}
+
+impl Default for FrameStats {
+    fn default() -> Self {
+        Self {
+            average_delta: 1.0 / 60.0,
+        }
+    }
+}
+
+
+#[derive(Component)]
+struct ViewerHud;
+
+
+fn setup_viewer_hud(mut commands: Commands) {
+    commands.spawn((
+        Node {
+            position_type: PositionType::Absolute,
+            left: px(12),
+            top: px(12),
+            width: px(360),
+            padding: UiRect::all(px(8)),
+            ..default()
+        },
+        Text::new("Loading model and animation…"),
+        TextFont {
+            font_size: FontSize::Px(12.0),
+            ..default()
+        },
+        TextColor(Color::srgb(0.9, 0.93, 0.97)),
+        ViewerHud,
+    ));
+}
+
+#[derive(bevy::ecs::system::SystemParam)]
+struct HudData<'w> {
+    settings: Res<'w, VoxelRenderSettings>,
+    viewer: Res<'w, AnimationViewer>,
+    catalog: Res<'w, ModelCatalog>,
+    selection: Res<'w, ViewerSelection>,
+    mode: Res<'w, ViewerMode>,
+    frame_stats: Res<'w, FrameStats>,
+    asset_server: Res<'w, AssetServer>,
+    animations: Res<'w, Assets<VoxelAnimationAsset>>,
+}
+
+fn update_viewer_hud(
+    data: HudData,
+    characters: Query<(&VoxelModelRef, &AnimationSet, &AnimationPlayer)>,
+    mut hud: Query<(&mut Text, &mut Visibility), With<ViewerHud>>,
+) {
+    let HudData {settings, viewer, catalog, selection, mode, frame_stats, asset_server, animations} = data;
+    let content = characters
+        .iter()
+        .next()
+        .map(|(model_ref, animation_set, player)| {
+            let fps = 1.0 / frame_stats.average_delta.max(0.000_001);
+            let frame_ms = frame_stats.average_delta * 1000.0;
+            let external_model = selection
+                .character
+                .and_then(|entity| characters.get(entity).ok())
+                .and_then(|_| catalog.models.get(selection.active));
+            let model_line = if *mode == ViewerMode::StressTest {
+                format!("Model: LAB BENCH ({} models)", catalog.models.len())
+            } else if let Some((name, _)) = external_model {
+                format!(
+                    "Model: [{}/{}] {}",
+                    selection.active + 1,
+                    catalog.models.len(),
+                    name
+                )
+            } else {
+                let name = asset_server
+                    .get_path(model_ref.0.id())
+                    .and_then(|path| {
+                        path.path()
+                            .file_stem()
+                            .and_then(|name| name.to_str())
+                            .map(str::to_owned)
+                    })
+                    .unwrap_or_else(|| "Unknown model".to_owned());
+                format!("Model: [1/1] {name}")
+            };
+            let animation = animations.get(&animation_set.0);
+            let animation_position = animation
+                .and_then(|asset| asset.name_to_index.get(&player.clip_name))
+                .map(|&index| index + 1)
+                .unwrap_or(0);
+            let animation_total = animation.map_or(0, |asset| asset.clips.len());
+            let camera_controls = if *mode == ViewerMode::StressTest {
+                "CAMERA:\nRMB: Look around\nM: Toggle mouse capture\nW/A/S/D: Move\nQ/E: Down/up\nShift: Move faster\nScroll: Change speed"
+            } else {
+                "CAMERA:\nRMB: Orbit\nA/D: Orbit left/right\nQ/E: Orbit up/down\nW/S: Zoom in/out"
+            };
+            let model_controls = if *mode == ViewerMode::StressTest {
+                "N/P: Previous/next clip\nSpace: Pause/resume\n,/.: Step one frame"
+            } else {
+                "F: Find model/animation\nK/M: Previous/next model\nN/P: Previous/next clip\nSpace: Pause/resume\n,/.: Step one frame"
+            };
+            let stress_controls = if *mode == ViewerMode::StressTest {
+                "X: Exit stress test\n"
+            } else {
+                "X: Stress test\n"
+            };
+            format!(
+                "FPS: {fps:.1} ({frame_ms:.2} ms)\n{model_line}\nAnimation: [{animation_position}/{animation_total}] {}{}\n\n{camera_controls}\n\nANIMATION:\n{model_controls}\n\nOTHER:\n{stress_controls}G: Toggle skeleton\nB: Bypass skinning ({})\nC: Toggle model/bone colors ({})\nH: Hide UI",
+                player.clip_name,
+                if player.playing { "" } else { " (paused)" },
+                if settings.bypass_skinning { "ON" } else { "OFF" },
+                if settings.bone_colors { "bone" } else { "model" },
+            )
+        })
+        .unwrap_or_else(|| {
+            "VOXEL ANIMATOR\nLoading character…\n\nH  Hide this panel".to_owned()
+        });
+
+    for (mut text, mut visibility) in &mut hud {
+        if **text != content {
+            **text = content.clone();
+        }
+        *visibility = if viewer.show_ui {
+            Visibility::Visible
+        } else {
+            Visibility::Hidden
+        };
+    }
+}
+
+fn update_frame_stats(time: Res<Time>, mut frame_stats: ResMut<FrameStats>) {
+    let delta = time.delta_secs();
+    if delta.is_finite() && delta > 0.0 {
+        frame_stats.average_delta += (delta - frame_stats.average_delta) * 0.08;
+    }
+}

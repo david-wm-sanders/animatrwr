@@ -145,17 +145,23 @@ fn load_external_catalog(
 }
 
 
+#[derive(bevy::ecs::system::SystemParam)]
+struct CatalogAssets<'w> {
+    external_assets: ResMut<'w, Assets<RwrXmlAsset>>,
+    models: ResMut<'w, Assets<VoxelModelAsset>>,
+    animations: ResMut<'w, Assets<VoxelAnimationAsset>>,
+}
+
 fn finish_external_catalog(
     mut commands: Commands,
     mut catalog: ResMut<ModelCatalog>,
     mut loading: ResMut<CatalogLoading>,
     mut selection: ResMut<ViewerSelection>,
-    mut external_assets: ResMut<Assets<RwrXmlAsset>>,
-    mut models: ResMut<Assets<VoxelModelAsset>>,
-    mut animations: ResMut<Assets<VoxelAnimationAsset>>,
+    assets: CatalogAssets,
     fallback: Query<Entity, With<DemoCharacter>>,
     asset_server: Res<AssetServer>,
 ) {
+    let CatalogAssets {mut external_assets, mut models, mut animations} = assets;
     if loading.started {
         return;
     }

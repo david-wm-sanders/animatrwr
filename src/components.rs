@@ -102,24 +102,7 @@ pub struct SkinnedMeshInstance {
     pub model: Handle<VoxelModelAsset>,
 }
 
-#[derive(Resource)]
-pub struct AnimationViewer {
-    pub show_sticks: bool,
-    pub show_ui: bool,
-    pub search_open: bool,
-    pub search_query: String,
-}
-
-impl Default for AnimationViewer {
-    fn default() -> Self {
-        Self {
-            show_sticks: false,
-            show_ui: true,
-            search_open: false,
-            search_query: String::new(),
-        }
-    }
-}
+pub use crate::plugins::viewer::AnimationViewer;
 
 #[derive(Message, Clone, Debug)]
 pub struct AnimationFinished {
