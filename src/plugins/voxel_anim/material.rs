@@ -1,0 +1,118 @@
+//! CPU representation of the billboard shader's bind group and vertex inputs.
+use bevy::prelude::*;
+use bevy::pbr::{MaterialPipeline, MaterialPipelineKey};
+use bevy::render::mesh::MeshVertexBufferLayoutRef;
+use bevy::render::render_resource::*;
+use bevy::render::storage::ShaderBuffer;
+use bevy::shader::ShaderRef;
+
+use crate::components::{MAX_BONES, SkeletonData, SkinnedMeshInstance};
+use super::mesh::{ATTRIBUTE_VOXEL_POINT_INDEX, ATTRIBUTE_VOXEL_QUAD_CORNER};
+
+/// Global diagnostic overrides shared by the main and outline passes.
+#[derive(Resource, Default)]
+pub struct VoxelRenderSettings {
+    /// Use identity skin matrices to display the rest pose.
+    pub bypass_skinning: bool,
+    /// Replace model colors with the constraint palette.
+    pub bone_colors: bool,
+}
+
+/// Binding 0 of `skinned_billboard.wesl`. Keep field order and types in sync.
+#[derive(Clone, ShaderType)]
+pub struct SkinnedUniforms {
+    /// Transforms from model rest space into the current pose.
+    pub bones: [Mat4; MAX_BONES],
+    /// Linear RGBA used for the silhouette.
+    pub outline_color: Vec4,
+    /// Billboard width and height in world units.
+    pub point_size: f32,
+    /// Extra width on each side of an outline billboard.
+    pub outline_offset: f32,
+    /// One for the outline pass, zero for the main pass.
+    pub outline_mode: u32,
+    /// One to color by bone index, zero to use packed model colors.
+    pub bone_color_mode: u32,
+    /// Reserved uniform padding.
+    pub _pad: u32,
+}
+
+impl Default for SkinnedUniforms {
+    fn default() -> Self {
+        Self {
+            bones: [Mat4::IDENTITY; MAX_BONES],
+            outline_color: Vec4::new(0.05, 0.05, 0.05, 1.0),
+            point_size: 1.4,
+            outline_offset: 0.25,
+            outline_mode: 0,
+            bone_color_mode: 0,
+            _pad: 0,
+        }
+    }
+}
+
+
+/// Material for one pass of a character. Both passes share the same point buffer.
+#[derive(Asset, AsBindGroup, TypePath, Clone)]
+pub struct SkinnedBillboardMaterial {
+    /// Per-character pose and per-pass settings.
+    #[uniform(0)]
+    pub uniforms: SkinnedUniforms,
+    /// Read-only storage containing one record per voxel.
+    #[storage(1, read_only)]
+    pub points: Handle<ShaderBuffer>,
+}
+
+impl Material for SkinnedBillboardMaterial {
+    fn vertex_shader() -> ShaderRef {
+        "shaders/skinned_billboard.wesl".into()
+    }
+
+    fn fragment_shader() -> ShaderRef {
+        "shaders/skinned_billboard.wesl".into()
+    }
+
+    fn specialize(
+        _pipeline: &MaterialPipeline,
+        descriptor: &mut RenderPipelineDescriptor,
+        layout: &MeshVertexBufferLayoutRef,
+        _key: MaterialPipelineKey<Self>,
+    ) -> Result<(), SpecializedMeshPipelineError> {
+        let vertex_layout = layout.0.get_layout(&[
+            Mesh::ATTRIBUTE_POSITION.at_shader_location(0),
+            ATTRIBUTE_VOXEL_POINT_INDEX.at_shader_location(1),
+            ATTRIBUTE_VOXEL_QUAD_CORNER.at_shader_location(2),
+        ])?;
+        descriptor.vertex.buffers = vec![vertex_layout];
+        descriptor.primitive.cull_mode = None;
+        Ok(())
+    }
+}
+
+
+pub(super) fn update_skinned_materials(
+    settings: Res<VoxelRenderSettings>,
+    mut materials: ResMut<Assets<SkinnedBillboardMaterial>>,
+    skeletons: Query<&SkeletonData>,
+    meshes: Query<(
+        &SkinnedMeshInstance,
+        &MeshMaterial3d<SkinnedBillboardMaterial>,
+    )>,
+) {
+    for (instance, material_handle) in &meshes {
+        let Ok(skeleton) = skeletons.get(instance.skeleton) else {
+            continue;
+        };
+        let Some(mut material) = materials.get_mut(&material_handle.0) else {
+            continue;
+        };
+        for i in 0..MAX_BONES {
+            material.uniforms.bones[i] = if settings.bypass_skinning {
+                Mat4::IDENTITY
+            } else {
+                skeleton.skin_matrices[i]
+            };
+        }
+        material.uniforms.bone_color_mode = settings.bone_colors as u32;
+    }
+}

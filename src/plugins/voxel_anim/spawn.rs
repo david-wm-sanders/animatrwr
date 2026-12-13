@@ -1,0 +1,127 @@
+//! Deferred spawning keeps the entity ID stable while assets load.
+//! The two render children share geometry and have distinct material uniforms.
+use bevy::camera::visibility::{NoFrustumCulling, RenderLayers};
+use bevy::prelude::*;
+use bevy::render::storage::ShaderBuffer;
+use crate::assets::{VoxelModelAsset, VoxelAnimationAsset};
+use crate::components::*;
+use super::{SkinnedBillboardMaterial, SkinnedUniforms, build_voxel_billboard_mesh, mesh::build_voxel_point_buffer};
+
+/// Queue a character for spawning. The plugin waits for both assets, then creates its
+/// skeleton and render passes. Call this for any number of characters and asset pairs.
+pub fn spawn_voxel_character(
+    commands: &mut Commands,
+    model: Handle<VoxelModelAsset>,
+    animations: Handle<VoxelAnimationAsset>,
+    clip_name: impl Into<String>,
+    transform: Transform,
+) -> Entity {
+    spawn_voxel_character_with_playback(
+        commands, model, animations, clip_name, transform, 0.0, true, 1.0,
+    )
+}
+
+pub(crate) fn spawn_voxel_character_with_playback(
+    commands: &mut Commands,
+    model: Handle<VoxelModelAsset>,
+    animations: Handle<VoxelAnimationAsset>,
+    clip_name: impl Into<String>,
+    transform: Transform,
+    time: f32,
+    playing: bool,
+    speed: f32,
+) -> Entity {
+    commands
+        .spawn(PendingVoxelCharacter {
+            model,
+            animations,
+            clip_name: clip_name.into(),
+            transform,
+            time,
+            speed,
+            playing,
+        })
+        .id()
+}
+
+pub(crate) fn prepare_pending_characters(
+    mut commands: Commands,
+    pending: Query<(Entity, &PendingVoxelCharacter)>,
+    models: Res<Assets<VoxelModelAsset>>,
+    animations: Res<Assets<VoxelAnimationAsset>>,
+    mut materials: ResMut<Assets<SkinnedBillboardMaterial>>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut point_buffers: ResMut<Assets<ShaderBuffer>>,
+) {
+    for (entity, pending) in &pending {
+        let Some(model) = models.get(&pending.model) else {
+            continue;
+        };
+        let Some(animation) = animations.get(&pending.animations) else {
+            continue;
+        };
+        if !animation.name_to_index.contains_key(&pending.clip_name) {
+            warn_once!("Animation clip '{}' was not found", pending.clip_name);
+            continue;
+        }
+        if model.points.is_empty() {
+            warn_once!("Cannot spawn a voxel character with an empty model");
+            continue;
+        }
+
+        let mesh_handle = meshes.add(build_voxel_billboard_mesh(&model.points));
+        let point_buffer = point_buffers.add(build_voxel_point_buffer(&model.points));
+        let main_material = materials.add(SkinnedBillboardMaterial {
+            uniforms: SkinnedUniforms::default(),
+            points: point_buffer.clone(),
+        });
+        let outline_material = materials.add(SkinnedBillboardMaterial {
+            uniforms: SkinnedUniforms {
+                outline_mode: 1,
+                ..default()
+            },
+            points: point_buffer,
+        });
+
+        commands.entity(entity).insert((
+            SkeletonData::default(),
+            VoxelModelRef(pending.model.clone()),
+            AnimationSet(pending.animations.clone()),
+            AnimationPlayer {
+                clip_name: pending.clip_name.clone(),
+                time: pending.time,
+                playing: pending.playing,
+                speed: pending.speed,
+            },
+            ClipTransition::default(),
+            pending.transform,
+            Visibility::default(),
+        ));
+        commands.entity(entity).remove::<PendingVoxelCharacter>();
+
+        commands.spawn((
+            Mesh3d(mesh_handle.clone()),
+            MeshMaterial3d(outline_material),
+            SkinnedMeshInstance {
+                skeleton: entity,
+                model: pending.model.clone(),
+            },
+            Transform::default(),
+            NoFrustumCulling,
+            RenderLayers::layer(1),
+            ChildOf(entity),
+        ));
+        commands.spawn((
+            Mesh3d(mesh_handle),
+            MeshMaterial3d(main_material),
+            SkinnedMeshInstance {
+                skeleton: entity,
+                model: pending.model.clone(),
+            },
+            Transform::default(),
+            NoFrustumCulling,
+            RenderLayers::layer(0),
+            ChildOf(entity),
+        ));
+    }
+}

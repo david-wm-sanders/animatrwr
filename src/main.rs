@@ -2,7 +2,6 @@ use bevy::asset::{
     embedded_asset,
     io::{file::FileAssetReader, AssetSourceBuilder},
 };
-use bevy::camera_controller::pan_orbit_camera::controller::MinimalPanOrbitCameraPlugin;
 use bevy::prelude::*;
 use bevy::window::WindowResolution;
 
@@ -67,8 +66,8 @@ fn main() {
             }),
             ..default()
         }),
-        MinimalPanOrbitCameraPlugin,
         VoxelAnimPlugin,
+        animatrwr::ViewerPlugin,
     ));
 
     embedded_asset!(app, "assets/soldier_agent_female_xmas.model");
