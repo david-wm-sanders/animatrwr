@@ -1,120 +1,121 @@
 # Depth-aware character outlines
 
-**Status** — Planned for Bevy 0.20.1
+**Status** — Planned · Bevy 0.20.1 · Option A, depth-biased billboards
 
-The outline camera draws first. The main camera preserves its colour but clears depth, so a distant character can paint over a nearer character's outline. Use a character-ID texture and scene depth to preserve each silhouette without outlining limbs against their own torso.
+The current outline camera draws first. The main camera preserves its colour but clears depth, so a distant character can paint over a nearer outline. Draw both sets of billboards through one camera with shared depth. Push only the outline depth slightly away from the camera.
+
+The goal is a clean outer silhouette **and visible internal contours where limbs cross the body**. Depth separation determines whether an edge appears. A shallow overlap may deliberately lose its outline, even between different characters. The tuning phase will establish whether that trade-off works.
 
 ## Progress
 
-Complete and commit each phase independently. Check off tasks as they pass and update the phase status after verifying its acceptance criteria.
+Complete each phase independently. Record the evidence and update the status before committing each step.
 
 | Phase | Deliverable | Status |
 | --- | --- | --- |
-| 1 | Regression scenes and baseline | Pending |
-| 2 | Character identification and ID buffer | Pending |
-| 3 | Depth-aware outlines | Pending |
-| 4 | Single-camera integration | Pending |
-| 5 | Correctness and performance verification | Pending |
+| 1 | Reproducible scenes and baseline | Pending |
+| 2 | Shared-depth rendering prototype | Pending |
+| 3 | Bias tuning and visual acceptance | Pending |
+| 4 | Single-camera cleanup and documentation | Pending |
+| 5 | Regression and performance checks | Pending |
 
-## Phase 1 — Establish a rendering regression test
+## Phase 1 — Capture the current renderer
 
-- [ ] Create a reproducible scene with two characters at different depths. Record models, transforms, camera, viewport, clip and paused sample time.
-- [ ] Capture the original renderer with partial occlusion, intersecting silhouettes and an arm crossing its own torso.
-- [ ] Capture a single-character reference using the same pose and camera.
-- [ ] Run both release benchmarks from Phase 5 and fill in the baseline columns. Record the revision and reproduction instructions.
+- [ ] Fix the models, transforms, clip, paused time, camera, window size and MSAA for each scene. Record reproduction instructions and capture reference images.
+- [ ] Reproduce the missing foreground outline in LAB BENCH. Include a controlled pair of overlapping characters and swap which one is nearer.
+- [ ] Capture a single character with an arm crossing the torso, crossed legs, a flat surface and a sloped surface. Include close, distant and oblique views.
+- [ ] Run both Phase 5 benchmarks before changing the renderer. Record the revision and baseline timings.
 
-**Acceptance** — The references reproduce the missing foreground edge and show the intended single-character silhouette. The existing renderer remains unchanged.
+**Acceptance** — Each scene can be recreated at the same pose and viewpoint. The references show the existing occlusion bug and establish the outer silhouette and colour to preserve.
 
-Suggested commit — `Establish visual regression scenes and baseline for character outlines`
+Suggested commit — `Establish visual and performance baselines for depth-biased outlines`
 
-## Phase 2 — Implement character identification
+## Phase 2 — Prototype shared-depth billboards
 
-### 2.1 — Character IDs
+### Camera and materials
 
-- [ ] Introduce a dedicated rendering module under [voxel_anim](../src/plugins/voxel_anim/).
-- [ ] Assign each live character a unique nonzero `u32` ID shared by both materials. Reserve zero for the background.
-- [ ] Replace the uniform padding field in Rust and WESL with the ID. Test spawning, despawning and safe ID reuse, including multiple characters sharing one model.
+- [ ] Add a temporary development switch between the original setup and the prototype. Activate only one path at a time.
+- [ ] In the prototype, use one camera with normal colour and depth clearing. Include the main and outline children in that view. Disable the old outline camera and its projection synchronisation.
+- [ ] Keep both draws opaque, with depth testing and depth writes enabled against the same attachment. Retain Bevy's reverse-Z convention. Check both submission orders so the result does not depend on opaque sorting.
+- [ ] Replace the trailing `_pad: u32` in [SkinnedUniforms](../src/plugins/voxel_anim/material.rs) and the [embedded shader](../src/plugins/voxel_anim/skinned_billboard.wesl) with `outline_depth_offset: f32`. Start at 1.0 world unit. Verify the Rust and WESL layouts still agree.
 
-### 2.2 — Per-camera resources
+### Shader
 
-- [ ] Allocate an `R32Uint` texture and matching private depth attachment per view.
-- [ ] Match the camera's target dimensions, viewport and sample count. Verify format support on the adapter before enabling multisampling.
-- [ ] Recreate attachments when settings change. Clear IDs to zero and depth to the reverse-Z far value each frame.
+- [ ] Keep the existing skinning, model transform and billboard expansion. Preserve `point_size = 1.5` and `outline_offset = 0.2` while tuning depth.
+- [ ] Compute the original clip position for each corner. For outline vertices only, project a second position displaced along camera forward (negative camera-local Z) by the nonnegative world-space offset.
+- [ ] Apply only the displaced depth. Set the output clip Z to `(biased_clip.z / biased_clip.w) * original_clip.w` while preserving the original X, Y and W. Guard invalid projection denominators and preserve clipping behind the camera.
+- [ ] Check near and far plane behaviour. Keeping the original projected footprint avoids shrinking or shifting outlines near screen edges. Verify the existing animated bounds still cover all visible corners.
 
-### 2.3 — Character-ID pass
+**Acceptance** — A single camera renders both draws. A nearer body covers a distant outline and a sufficiently separated foreground outline survives over a distant body. The main voxel positions and colours are unchanged.
 
-- [ ] Register a render stage that draws normal-sized skinned billboards and records the nearest character ID per sample.
-- [ ] Reuse existing storage buffers, explicit model-local point indices, skinning, cached geometry and visibility results.
-- [ ] Add a temporary false-colour view to inspect the ID buffer alongside the working renderer.
+Suggested commit — `Prototype shared-depth voxel outlines with a world-space depth offset`
 
-**Acceptance** — All 267 LAB BENCH characters have distinct IDs. Visible silhouettes track animated geometry during camera movement and resizing without GPU validation errors. The original outline path remains available.
+## Phase 3 — Tune internal contours
 
-Suggested commit — `Add a depth-tested character identification render pass`
+- [ ] Compare offsets of 0.5, 1.0 and 1.5 world units in the Phase 1 scenes. Use zero only as a diagnostic for depth ties. Keep outline width fixed.
+- [ ] Inspect paused frames and moving clips while orbiting and zooming. Check running, crouching, cross-fades and close contact between characters.
+- [ ] Record captures and observations below. Choose the smallest positive offset that suppresses distracting voxel seams and flicker while retaining clear limb contours.
+- [ ] If no setting passes, keep the original path available and record the failing views before revisiting the approach. Do not proceed to cleanup until the visual checks pass.
 
-## Phase 3 — Implement depth-aware outlines
-
-| Stage | Output | Purpose |
-| --- | --- | --- |
-| Character ID | Integer texture and private depth | Identify the nearest character at each sample |
-| Main | Scene colour and depth | Draw normal coloured voxels |
-| Outline | Scene colour and shared scene depth | Draw expanded billboards around visible silhouettes |
-
-### 3.1 — Outline shader
-
-- [ ] Bind the ID texture and load the ID at the fragment's pixel and sample, accounting for the viewport origin.
-- [ ] Discard fragments where the visible character ID matches the outline's owner. Preserve sample coverage at multisampled edges.
-- [ ] Preserve outline colour, world-space thickness and embedded WESL distribution.
-
-### 3.2 — Depth integration
-
-- [ ] Draw outlines after opaque geometry and before transparent overlays using the main scene depth attachment.
-- [ ] Apply Bevy's reverse-Z depth test and write accepted outline depths without artificial offsets.
-- [ ] Keep the original path selectable for side-by-side regression captures until the replacement passes the following checks.
-
-| Situation | Expected result |
+| Scene | Expected result |
 | --- | --- |
-| Outline against empty background | Visible |
-| Foreground outline against background character | Visible |
-| Background outline against foreground character | Hidden |
-| Arm crossing its own torso | No internal outline |
-| Two overlapping outlines | Nearest outline wins |
+| Character against empty background | Continuous silhouette with the original width |
+| Arm in front of torso or one leg crossing another | A clear contour where depth separation exceeds the bias |
+| Flat or gently sloped body surface | No distracting grid of individual voxel borders |
+| Near character against a distant character | Foreground outline remains visible over the background |
+| Distant outline behind a nearer body | No bleed-through |
+| Two overlapping outline bands | Nearer band wins for equal bias |
+| Orbit, zoom and motion | No obvious shimmering or sideways drift |
 
-**Acceptance** — Reproduce every Phase 1 scene with the new renderer. Verify all five cases and confirm no internal voxel edges appear before proceeding.
+| Offset | Internal edges | Surface noise | Overlap and motion | Capture |
+| ---: | --- | --- | --- | --- |
+| 0.5 | | | | |
+| 1.0 | | | | |
+| 1.5 | | | | |
 
-Suggested commit — `Render depth-aware character silhouettes using the character ID buffer`
+**Acceptance** — Record the chosen default, visual evidence and any limits for shallow overlaps. Confirm the result in single-model and LAB BENCH modes.
 
-## Phase 4 — Simplify the camera architecture
+Suggested commit — `Tune outline depth bias for clean silhouettes and internal contours`
 
-- [ ] Remove `OutlineCamera`, projection synchronisation, obsolete camera ordering and outline layer routing.
-- [ ] Use one scene camera for orbit and free-camera operation. Restore normal colour clearing.
-- [ ] Keep skeleton gizmos, HUD and search above the scene. Preserve bone colouring, skinning bypass and independent outline settings.
-- [ ] Remove the legacy rendering path and temporary ID visualisation after Phase 3 passes.
-- [ ] Update camera tests, plugin Rustdoc and [README examples](../README.md) for a single camera.
+## Phase 4 — Retire the outline camera
 
-**Acceptance** — The public character spawning API remains unchanged. Applications using `VoxelAnimPlugin` need only one scene camera for outlines. Repeated LAB BENCH toggles preserve rendering, controls and UI.
+- [ ] Remove the original rendering path, temporary switch, `OutlineCamera`, projection synchronisation and obsolete camera ordering.
+- [ ] Put both render children on the normal scene layer. Remove outline-only layer routing. Keep separate materials and per-pass bounds.
+- [ ] Retain one scene camera across orbit and free-camera modes. Check that skeleton gizmos render once, and the HUD and search remain above the scene.
+- [ ] Update camera and spawn tests, plugin Rustdoc and [README examples](../README.md). Document the single-camera setup, migration from layer 1, and the distinction between outline width and depth offset.
+- [ ] Keep the public character spawning API unchanged. Document the renamed public uniform field for callers using struct literals.
 
-Suggested commit — `Simplify voxel rendering to a single scene camera`
+**Acceptance** — Repeated LAB BENCH toggles preserve controls, projection, outlines and UI. A minimal application using `VoxelAnimPlugin` displays outlined characters with one standard scene camera.
 
-## Phase 5 — Verify correctness and performance
+Suggested commit — `Remove the dedicated outline camera and simplify viewer setup`
 
-### 5.1 — Visual regression checks
+## Phase 5 — Verify the final renderer
 
-- [ ] Compare Phase 1 captures. Verify continuous foreground outlines and unchanged single-character silhouettes.
-- [ ] Test all 267 characters together for ID collisions.
-- [ ] Check animation, cross-fades, bind poses, bone colours and skeleton gizmos.
-- [ ] Resize the window, switch camera modes and toggle LAB BENCH repeatedly.
-- [ ] Move characters across every frustum edge and check for premature culling.
+### Visual and automated checks
 
-### 5.2 — Performance benchmarks
+- [ ] Repeat the Phase 3 visual checks after cleanup. Compare with Phase 1 captures, allowing the intended internal contours and corrected overlaps.
+- [ ] Check the full 267-model grid, bind poses, animated poses, bone colours, skinning bypass and skeleton gizmos.
+- [ ] Resize the window and move characters across every frustum edge. Inspect near and far clipping and test MSAA on and off.
+- [ ] Test that the main draw has unchanged depth, positive bias moves outline depth farther under reverse-Z, and projected X/Y stay fixed for off-centre corners.
+- [ ] Run the headless suite, Rustdoc examples, installed catalogue test, Clippy and formatting checks.
+- [ ] Verify the standalone release executable without an external assets directory and with the embedded fallback active.
 
-Run these commands in Phases 1 and 5 with identical hardware, release settings, window size, VSync, model count, clip and camera positions.
+```powershell
+cargo test
+cargo test --lib installed_catalog_and_grid -- --ignored --nocapture
+cargo clippy --all-targets -- -D warnings
+cargo fmt --check
+```
+
+### Release benchmarks
+
+Use identical hardware, release settings, window size, VSync, MSAA, model count, clip and camera positions in Phases 1 and 5.
 
 ```powershell
 cargo run --release -- --benchmark
 cargo run --release -- --benchmark --partial-grid
 ```
 
-Record timings in milliseconds. For entry and exit use the benchmark's five-frame totals. Calculate percentage changes against the corresponding baseline.
+Record milliseconds and percentage changes against baseline. Entry and exit use the benchmark's five-frame totals.
 
 | View | Scenario | Baseline median | New median | Median change | Baseline p95 | New p95 | p95 change |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -127,38 +128,21 @@ Record timings in milliseconds. For entry and exit use the benchmark's five-fram
 | Partial | Entry | | | | | | |
 | Partial | Exit | | | | | | |
 
-- [ ] Record revisions, conditions and results in the [performance backlog](planning_backlog.md).
-- [ ] Investigate regressions exceeding 10% before accepting the additional pass.
-- [ ] Inspect GPU resource allocations across repeated grid toggles and confirm unchanged materials still receive zero writes while paused.
+- [ ] Record revisions, conditions and results in the [performance backlog](planning_backlog.md). Investigate regressions exceeding 10%.
+- [ ] Check resource use across repeated grid toggles and confirm zero unchanged material writes while paused.
 
-### 5.3 — Automated checks and packaging
+**Acceptance** — All regression checks pass without GPU validation errors. Performance changes and visual trade-offs are documented.
 
-```powershell
-cargo test
-cargo test --lib installed_catalog_and_grid -- --ignored --nocapture
-cargo clippy --all-targets -- -D warnings
-cargo fmt --check
-```
+Suggested commit — `Validate shared-depth outlines and record benchmark results`
 
-- [ ] Run tests, installed catalogue checks, Clippy and formatting checks.
-- [ ] Verify the standalone release executable with no external assets directory and the embedded fallback active.
+## Constraints across all phases
 
-**Acceptance** — All regression checks pass without rendering validation errors. Performance changes are documented and the standalone executable remains portable.
-
-Suggested commit — `Validate depth-aware outlines and document rendering performance`
-
-## Design constraints
-
-- Preserve billboard appearance, world-space outline thickness and independent character animations and transforms.
-- Retain animated frustum culling, cached geometry, explicit model-local voxel indices and unchanged material upload optimisations.
-- Embed all shaders for standalone distribution.
-- Avoid CPU readback during normal rendering, per-character render textures and arbitrary character-count limits.
-- Keep the original renderer available until the replacement passes visual regression checks.
+- Keep the existing two billboard draws. No character-ID texture, stencil attachment, custom render schedule or full-screen post-processing pass is required.
+- Preserve animated frustum culling, cached geometry, explicit model-local point indices and unchanged material upload optimisations.
+- Keep shaders embedded and preserve independent character transforms, playback and outline settings.
 
 ## Implementation notes
 
-Record discoveries, Bevy limitations and deviations from the plan as work progresses.
-
-| Phase | Finding or decision | Resolution |
+| Phase | Finding or decision | Evidence or resolution |
 | --- | --- | --- |
 | | | |
