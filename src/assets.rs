@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::io::Error;
 
 use crate::components::*;
-use crate::parsing::{parse_animation_asset, parse_voxel_model};
+use crate::parsing::{parse_animation_asset, parse_voxel_model_with_source};
 
 #[derive(Asset, TypePath, Debug, Clone)]
 pub struct VoxelModelAsset {
@@ -61,13 +61,13 @@ impl AssetLoader for VoxelModelLoader {
         &self,
         reader: &mut dyn Reader,
         _settings: &(),
-        _load_context: &mut LoadContext<'_>,
+        load_context: &mut LoadContext<'_>,
     ) -> Result<Self::Asset, Self::Error> {
         let mut bytes = Vec::new();
         reader.read_to_end(&mut bytes).await?;
         let xml_str =
             String::from_utf8(bytes).map_err(|e| Error::new(std::io::ErrorKind::InvalidData, e))?;
-        parse_voxel_model(&xml_str)
+        parse_voxel_model_with_source(&xml_str, &load_context.path().to_string())
     }
 
     fn extensions(&self) -> &[&str] {
@@ -113,7 +113,7 @@ impl AssetLoader for RwrXmlLoader {
         &self,
         reader: &mut dyn Reader,
         _settings: &(),
-        _load_context: &mut LoadContext<'_>,
+        load_context: &mut LoadContext<'_>,
     ) -> Result<Self::Asset, Self::Error> {
         let mut bytes = Vec::new();
         reader.read_to_end(&mut bytes).await?;
@@ -127,7 +127,11 @@ impl AssetLoader for RwrXmlLoader {
             (!name.is_empty()).then_some(name)
         });
         match root {
-            Some("model") => crate::parsing::parse_voxel_model(&xml).map(RwrXmlAsset::Model),
+            Some("model") => crate::parsing::parse_voxel_model_with_source(
+                &xml,
+                &load_context.path().to_string(),
+            )
+            .map(RwrXmlAsset::Model),
             Some("animations") => {
                 crate::parsing::parse_animation_asset(&xml).map(RwrXmlAsset::Animations)
             }

@@ -138,6 +138,13 @@ pub struct PositionXml {
 }
 
 pub fn parse_voxel_model(xml_data: &str) -> Result<VoxelModelAsset, Error> {
+    parse_voxel_model_with_source(xml_data, "<input>")
+}
+
+pub(crate) fn parse_voxel_model_with_source(
+    xml_data: &str,
+    source: &str,
+) -> Result<VoxelModelAsset, Error> {
     let model_xml: ModelXml =
         from_str(xml_data).map_err(|error| Error::new(ErrorKind::InvalidData, error))?;
 
@@ -161,7 +168,7 @@ pub fn parse_voxel_model(xml_data: &str) -> Result<VoxelModelAsset, Error> {
 
     if model_xml.skeleton.sticks.len() > MAX_BONES {
         warn!(
-            "Model has {} sticks; only the first {} can be skinned",
+            "Model '{source}' has {} sticks; only the first {} can be skinned",
             model_xml.skeleton.sticks.len(),
             MAX_BONES
         );
@@ -297,10 +304,12 @@ pub fn parse_voxel_model(xml_data: &str) -> Result<VoxelModelAsset, Error> {
 
     let unbound_voxels = bone_by_voxel.iter().filter(|bone| bone.is_none()).count();
     if unbound_voxels > 0 {
-        warn!("Model contains {unbound_voxels} unbound voxels; they will not be rendered");
+        warn!(
+            "Model '{source}' contains {unbound_voxels} unbound voxels; they will not be rendered"
+        );
     }
     if duplicate_bindings > 0 {
-        warn!("Model contains {duplicate_bindings} duplicate voxel bindings; first constraint assignment was kept");
+        warn!("Model '{source}' contains {duplicate_bindings} duplicate voxel bindings; first constraint assignment was kept");
     }
 
     let mut bounds_min = Vec3::splat(f32::INFINITY);
