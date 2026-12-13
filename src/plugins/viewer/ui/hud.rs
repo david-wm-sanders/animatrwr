@@ -130,9 +130,9 @@ fn update_viewer_hud(
                 "CAMERA:\nRMB: Orbit\nA/D: Orbit left/right\nQ/E: Orbit up/down\nW/S: Zoom in/out"
             };
             let model_controls = if *mode == ViewerMode::StressTest {
-                "P/N: Previous/next clip\nSpace: Pause/resume\n,/.: Step one frame"
+                "P/N: Previous/next clip\nSpace: Pause/resume/replay\n,/.: Step one frame"
             } else {
-                "F: Find model/animation\nK/M: Previous/next model\nP/N: Previous/next clip\nSpace: Pause/resume\n,/.: Step one frame"
+                "F: Find model/animation\nK/M: Previous/next model\nP/N: Previous/next clip\nSpace: Pause/resume/replay\n,/.: Step one frame"
             };
             let stress_controls = if *mode == ViewerMode::StressTest {
                 "X: Exit stress test\n"

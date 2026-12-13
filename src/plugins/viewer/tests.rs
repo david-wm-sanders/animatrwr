@@ -259,6 +259,49 @@ fn viewer_with_catalog() -> App {
 }
 
 #[test]
+fn space_replays_finished_clips_and_resumes_mid_clip() {
+    let mut app = viewer_with_catalog();
+    let world = app.world_mut();
+    let id = world.resource::<ViewerSelection>().character.unwrap();
+    let handle = world.get::<crate::AnimationSet>(id).unwrap().0.clone();
+    let end = {
+        let mut animations = world.resource_mut::<Assets<VoxelAnimationAsset>>();
+        let clip = &mut animations.get_mut(&handle).unwrap().clips[0];
+        clip.looped = false;
+        clip.end_time
+    };
+    world
+        .resource_mut::<Time>()
+        .advance_by(std::time::Duration::from_millis(100));
+    let space = |world: &mut World| {
+        world
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(KeyCode::Space);
+        world.run_schedule(Update);
+        world
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .reset(KeyCode::Space);
+    };
+    for (speed, finish, first_step) in [(1.0, end, 0.1), (-1.0, 0.0, end - 0.1)] {
+        let mut player = world.get_mut::<AnimationPlayer>(id).unwrap();
+        player.speed = speed;
+        player.time = finish - speed * 0.05;
+        player.playing = true;
+        world.run_schedule(Update);
+        assert!(!world.get::<AnimationPlayer>(id).unwrap().playing);
+        space(world);
+        let player = world.get::<AnimationPlayer>(id).unwrap();
+        assert!(player.playing);
+        assert!((player.time - first_step).abs() < 1e-5);
+        space(world);
+        assert!(!world.get::<AnimationPlayer>(id).unwrap().playing);
+        space(world);
+        let player = world.get::<AnimationPlayer>(id).unwrap();
+        assert!((player.time - (first_step + speed * 0.1)).abs() < 1e-5);
+    }
+}
+
+#[test]
 fn hud_reports_a_failed_selection_and_model_switching_recovers() {
     let mut app = viewer_with_catalog();
     let world = app.world_mut();

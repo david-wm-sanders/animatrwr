@@ -95,6 +95,19 @@ fn playback_shortcuts(
             continue;
         };
         if keys.just_pressed(KeyCode::Space) {
+            if !player.playing
+                && let Some(&index) = animation.name_to_index.get(&player.clip_name)
+            {
+                let clip = &animation.clips[index];
+                if !clip.looped && clip.end_time > 0.0 {
+                    let reverse = player.speed * clip.speed < 0.0;
+                    if reverse && player.time <= 0.0 {
+                        player.time = clip.end_time;
+                    } else if !reverse && player.time >= clip.end_time {
+                        player.time = 0.0;
+                    }
+                }
+            }
             player.playing = !player.playing;
         }
         if keys.just_pressed(KeyCode::Comma) {

@@ -30,7 +30,7 @@ cargo run -- --rwr-dir "C:/path/to/Running With Rifles"
 | `P` or `Left Arrow` | Switch to the previous animation clip |
 | `F` | Search models and animations. Scroll with the wheel or Page Up/Down, jump with Home/End, click to select, or press Esc to close. |
 | `X` | Toggle the all-model stress test |
-| `Space` | Pause or resume playback |
+| `Space` | Pause or resume playback, or replay a finished clip |
 | `,` | Step backward by 1/30 second and pause |
 | `.` | Step forward by 1/30 second and pause |
 | `G` | Toggle stick skeleton visualization |
