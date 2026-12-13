@@ -95,6 +95,8 @@ pub(super) fn animate_skeletons(
     }
 }
 
+/// Advance in clip seconds, wrapping in either direction. Return true on
+/// completion so the caller emits one message and leaves the player paused.
 fn advance_clip(
     time: &mut f32,
     playing: &mut bool,
@@ -128,6 +130,8 @@ fn advance_clip(
     }
 }
 
+/// Return the surrounding frames and interpolation fraction. Looping clips
+/// can interpolate across the seam when the first or last key leaves a gap.
 pub(crate) fn sample_clip(clip: &AnimationClip, time: f32) -> Option<(&Keyframe, &Keyframe, f32)> {
     let frames = &clip.keyframes;
     if frames.is_empty() {
@@ -162,6 +166,8 @@ pub(crate) fn sample_clip(clip: &AnimationClip, time: f32) -> Option<(&Keyframe,
     })
 }
 
+/// Interpolate particle positions before deriving rotations. Each bone
+/// translates its rest origin to zero before rotating and moving into pose.
 fn update_bones_blended(
     skeleton: &mut SkeletonData,
     outgoing: (&Keyframe, &Keyframe, f32),

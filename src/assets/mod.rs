@@ -6,24 +6,35 @@ use bevy::reflect::TypePath;
 use std::collections::HashMap;
 use crate::components::*;
 
+/// Rest geometry and precomputed binding data shared by instances of one model.
 #[derive(Asset, TypePath, Debug, Clone)]
 pub struct VoxelModelAsset {
+    /// Bound voxels in their original file order.
     pub points: Vec<VoxelPoint>,
     /// Midpoint of the combined voxel and skeleton rest-pose bounds.
     pub rest_pose_center: Vec3,
+    /// Joint positions in model space, ordered as in the source skeleton.
     pub rest_particle_positions: Vec<Vec3>,
+    /// Translations from rest space to each stick’s origin.
     pub inverse_bind_poses: [Mat4; MAX_BONES],
+    /// Unit directions from the first particle of each stick to the second.
     pub bone_rest_dirs: [Vec3; MAX_BONES],
-    /// Rest-space secondary axes and neighboring bones used to stabilize twist.
+    /// Rest-space secondary axes used to stabilize twist.
     pub bone_rest_axes: [Vec3; MAX_BONES],
+    /// Optional neighboring stick used to stabilize each bone’s twist.
     pub bone_reference_indices: [Option<usize>; MAX_BONES],
+    /// Pairs of dense particle indices in constraint order.
     pub stick_particle_indices: Vec<(usize, usize)>,
+    /// Number of positions required in each compatible animation frame.
     pub particle_count: usize,
 }
 
+/// Clips loaded from one animation file.
 #[derive(Asset, TypePath, Debug, Clone)]
 pub struct VoxelAnimationAsset {
+    /// Clips in XML order.
     pub clips: Vec<AnimationClip>,
+    /// Clip comment and zero-based decimal aliases mapped to clip indices.
     pub name_to_index: HashMap<String, usize>,
 }
 
@@ -31,20 +42,30 @@ pub struct VoxelAnimationAsset {
 #[expect(clippy::large_enum_variant, reason = "Preserve the public variant types of this temporary loading asset")]
 #[derive(Asset, TypePath, Debug, Clone)]
 pub enum RwrXmlAsset {
+    /// Geometry and skeleton from a `<model>` document.
     Model(VoxelModelAsset),
+    /// Clip collection from an `<animations>` document.
     Animations(VoxelAnimationAsset),
 }
 
+/// A timed sequence of poses for a single action.
 #[derive(Debug, Clone)]
 pub struct AnimationClip {
+    /// Whether the clock wraps at the end of the clip.
     pub looped: bool,
+    /// Clip duration in seconds, including any gap after the last frame.
     pub end_time: f32,
+    /// Source playback multiplier. Defaults to one when omitted.
     pub speed: f32,
+    /// Poses sorted by ascending timestamp.
     pub keyframes: Vec<Keyframe>,
 }
 
+/// Particle positions at a single point in clip time.
 #[derive(Debug, Clone)]
 pub struct Keyframe {
+    /// Time from the start of the clip in seconds.
     pub time: f32,
+    /// Model-space positions in skeleton particle order.
     pub positions: Vec<Vec3>,
 }

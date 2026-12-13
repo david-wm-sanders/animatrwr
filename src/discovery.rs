@@ -1,8 +1,13 @@
+//! Resolve the game installation and find vanilla model and animation XML.
+//! Discovery runs before the Bevy logger starts, so diagnostics go to stderr.
 use bevy::prelude::*;
 use std::path::{Path, PathBuf};
 
 const RWR_APP_ID: &str = "270150";
 
+/// Uses an explicit installation directory or, on Windows, searches Steam libraries.
+///
+/// Returns `None` for an invalid override or when detection fails.
 pub fn find_rwr_install_path(override_path: Option<&Path>) -> Option<PathBuf> {
     if let Some(path) = override_path {
         if path.is_dir() {
@@ -162,6 +167,14 @@ fn tokenize_vdf(text: &str) -> Vec<String> {
     tokens
 }
 
+/// Lists sorted vanilla model XML candidates containing skeleton and stick tags.
+///
+/// Full binding and particle validation happens during asset loading.
+///
+/// # Errors
+///
+/// Returns an I/O error if a directory or directory entry cannot be read.
+/// Unreadable individual XML files are counted and skipped.
 pub fn discover_vanilla_models(install_dir: &Path) -> std::io::Result<Vec<PathBuf>> {
     let models_dir = install_dir
         .join("media")
@@ -227,6 +240,9 @@ pub fn discover_vanilla_models(install_dir: &Path) -> std::io::Result<Vec<PathBu
     Ok(files)
 }
 
+/// Searches the vanilla package for `soldier_animations.xml`.
+///
+/// Returns `None` if traversal fails or the file is missing.
 pub fn find_soldier_animations(install_dir: &Path) -> Option<PathBuf> {
     let root = install_dir.join("media").join("packages").join("vanilla");
     eprintln!(

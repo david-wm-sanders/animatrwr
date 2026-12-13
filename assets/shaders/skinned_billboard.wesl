@@ -5,6 +5,8 @@ import bevy_pbr::render::view_transformations::position_world_to_clip;
 // Keep in sync with MAX_BONES in src/components.rs.
 const MAX_BONES: u32 = 17u;
 
+// Binding 0 mirrors SkinnedUniforms in plugins/voxel_anim/material.rs.
+// The two materials have distinct outline settings and the same skin matrices.
 struct SkinnedUniforms {
     bones: array<mat4x4<f32>, MAX_BONES>,
     outline_color: vec4<f32>,
@@ -15,6 +17,9 @@ struct SkinnedUniforms {
     _pad: u32,
 }
 
+// Binding 1 mirrors VoxelGpuPoint in plugins/voxel_anim/mesh.rs.
+// Each 32-byte record holds a rest center, packed RGBA (red in the low
+// byte), a zero-based bone index and eight bytes of trailing padding.
 struct VoxelPoint {
     position: vec4<f32>,
     packed_color: u32,
@@ -28,6 +33,10 @@ var<uniform> uniforms: SkinnedUniforms;
 @group(constants::MATERIAL_BIND_GROUP) @binding(1)
 var<storage, read> voxel_points: array<VoxelPoint>;
 
+// Match the specialized mesh layout. Location 0 is a placeholder. Bevy can
+// batch meshes with a base-vertex offset, so dividing vertex_index by four
+// previously addressed the wrong points. Location 1 is local to this buffer.
+// Location 2 expands each center into a camera-facing quad.
 struct VertexInput {
     @builtin(instance_index) instance_index: u32,
     @location(0) position: vec3<f32>,
@@ -69,6 +78,7 @@ fn vertex(in: VertexInput) -> VertexOutput {
     let point = voxel_points[in.point_index];
     let bone_idx = min(point.bone_index, MAX_BONES - 1u);
     let skinned_local = uniforms.bones[bone_idx] * vec4<f32>(point.position.xyz, 1.0);
+    // Apply the character transform after skinning so grid instances stay separate.
     let world_from_local = get_world_from_local(in.instance_index);
     let center_world = (world_from_local * skinned_local).xyz;
 

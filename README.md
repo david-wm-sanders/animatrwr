@@ -38,12 +38,32 @@ cargo run -- --rwr-dir "C:/path/to/Running With Rifles"
 | `M` | Select the next compatible vanilla model |
 | `B` | Toggle bind-pose rendering to diagnose skinning |
 | `C` | Toggle between model colors and bone colors |
+| `H` | Toggle the HUD |
 
 Changing clips cross-fades from the current pose over 0.2 seconds. The same key controls apply to every spawned character, with each character cycling through its own animation asset.
 
 In stress-test mode, all discovered models are arranged on a grid and animated together. The free camera uses right mouse to look, WASD to move, Q/E to move vertically, Shift to move faster, and the mouse wheel to change movement speed. Press `X` again to return to the selected model.
 
-## Use the plugin
+## Plugin setup
+
+`VoxelAnimPlugin` now installs only the loaders, character spawning, playback and rendering. If you previously relied on its viewer controls, add `ViewerPlugin` too. It provides the cameras, keyboard controls, picker, HUD, demo character and stress test. Remove any separate registration of `setup_scene` and the orbit and free camera plugins when using it.
+
+```rust
+use animatrwr::{ViewerPlugin, VoxelAnimPlugin, plugins::viewer::configure_rwr_source};
+use bevy::prelude::*;
+
+fn main() {
+    let mut app = App::new();
+    configure_rwr_source(&mut app, None);
+    app.add_plugins((DefaultPlugins, VoxelAnimPlugin, ViewerPlugin)).run();
+}
+```
+
+Call `configure_rwr_source` before `DefaultPlugins` for Steam discovery. Omit the call to use the embedded character only. Bind-pose and bone-color overrides now live in `VoxelRenderSettings`. The viewer manages search state internally.
+
+### Animation without the viewer
+
+Keep `assets/shaders/skinned_billboard.wesl` available under your application's asset root. Supply a camera for layer 0. For outlines, also render layer 1 first and preserve its color when rendering layer 0.
 
 Add `VoxelAnimPlugin` to the app alongside Bevy's `DefaultPlugins`. Load model and animation handles, then call `spawn_voxel_character` from a system that has `Commands`:
 
@@ -52,9 +72,18 @@ use animatrwr::{spawn_voxel_character, VoxelAnimPlugin};
 use animatrwr::assets::{VoxelAnimationAsset, VoxelModelAsset};
 use bevy::prelude::*;
 
-app.add_plugins((DefaultPlugins, VoxelAnimPlugin));
+fn main() {
+    App::new()
+        .add_plugins((DefaultPlugins, VoxelAnimPlugin))
+        .add_systems(Startup, spawn_character)
+        .run();
+}
 
 fn spawn_character(mut commands: Commands, asset_server: Res<AssetServer>) {
+    commands.spawn((
+        Camera3d::default(),
+        Transform::from_xyz(0., 28., 100.).looking_at(Vec3::Y * 28., Vec3::Y),
+    ));
     let model: Handle<VoxelModelAsset> = asset_server.load("models/agent.model");
     let animations: Handle<VoxelAnimationAsset> = asset_server.load("animations/agent.animations");
 
@@ -71,3 +100,23 @@ fn spawn_character(mut commands: Commands, asset_server: Res<AssetServer>) {
 The helper queues the character while its assets load. Once both are ready, the plugin creates the skeleton and render passes. It is safe to call the helper for multiple characters with different model handles, animation handles, clips, and transforms.
 
 `AnimationPlayer::play_clip` switches clips at runtime and accepts a blend duration in seconds. The plugin writes an `AnimationFinished` message when a non-looping clip reaches its end.
+
+## Code guide
+
+- `src/plugins/voxel_anim/` handles spawning, clip evaluation, billboard meshes and materials. The update order is Controls → Spawn → Animate → UploadMaterials → DebugDraw.
+- `src/plugins/viewer/` owns the catalog, selection, camera controllers, stress test, gizmos and UI. Input runs in mode, search and shortcut order.
+- `src/assets/` defines runtime assets and loaders. `src/parsing/` reads XML and validates references. `src/skeleton.rs` builds rest and animated bone frames.
+
+Run `cargo doc --no-deps --document-private-items --open` to browse the source documentation and `cargo test` to run the headless tests and Rustdoc examples.
+
+### Rendering checklist
+
+With RWR installed, run `cargo test --lib installed_catalog_and_grid -- --ignored --nocapture` to test the installed catalog without opening a window. Set `RWR_DIR` to the installation directory for this test if Steam detection is unavailable.
+
+For visual checks, start the viewer with `cargo run`.
+
+- Check `soldier_agent_female`, `costume_bat` and `costume_panda` for complete limbs, correct colors and outlines, and no stray point at the origin.
+- Check orbit, zoom, clip transitions, pause, frame stepping, and the G/B/C overlays. Confirm model changes retain the selected clip.
+- Press F and click both the text and the empty area of a result. Check that the HUD stays behind the picker.
+- Toggle X repeatedly. Check the grid, free camera, FPS, playback continuity and return to the selected character.
+- Launch with `cargo run -- --rwr-dir missing-directory` to check the embedded Xmas model and flossing clip.

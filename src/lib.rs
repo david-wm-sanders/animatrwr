@@ -1,3 +1,32 @@
+//! Load and animate voxel characters in Bevy.
+//!
+//! [`VoxelAnimPlugin`] provides the asset loaders, playback and two-pass billboard
+//! renderer. [`ViewerPlugin`] adds the interactive demo and its cameras, controls,
+//! search picker and stress test.
+//!
+//! # Interactive viewer
+//!
+//! Register the external game directory before Bevy creates the asset server.
+//! The viewer falls back to its embedded character if discovery fails.
+//!
+//! ```no_run
+//! use animatrwr::{ViewerPlugin, VoxelAnimPlugin, plugins::viewer::configure_rwr_source};
+//! use bevy::prelude::*;
+//!
+//! let mut app = App::new();
+//! configure_rwr_source(&mut app, None);
+//! app.add_plugins((DefaultPlugins, VoxelAnimPlugin, ViewerPlugin)).run();
+//! ```
+//!
+//! # Custom applications
+//!
+//! See [`spawn_voxel_character`] for independent playback without viewer input.
+//! Schedule custom input in [`VoxelAnimSet::Controls`] and read [`AnimationFinished`]
+//! after [`VoxelAnimSet::Animate`]. Use [`VoxelRenderSettings`] for bind-pose and
+//! bone-color diagnostics. Both configurations need `assets/shaders/skinned_billboard.wesl`.
+#![warn(missing_docs)]
+#![deny(rustdoc::broken_intra_doc_links)]
+
 pub mod assets;
 pub mod components;
 pub mod discovery;

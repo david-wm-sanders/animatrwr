@@ -7,8 +7,41 @@ use crate::assets::{VoxelModelAsset, VoxelAnimationAsset};
 use crate::components::*;
 use super::{SkinnedBillboardMaterial, SkinnedUniforms, build_voxel_billboard_mesh, mesh::build_voxel_point_buffer};
 
-/// Queue a character for spawning. The plugin waits for both assets, then creates its
-/// skeleton and render passes. Call this for any number of characters and asset pairs.
+/// Queues a character and returns its entity immediately.
+///
+/// The entity carries [`PendingVoxelCharacter`] until both assets, a nonempty
+/// model and the requested clip are available. It then receives an [`AnimationPlayer`]
+/// and two render children. Playback starts at time zero with speed one.
+///
+/// # Examples
+///
+/// This minimal camera shows the main pass on layer 0. To include outlines,
+/// add an earlier camera for layer 1 and disable clearing on the main camera,
+/// as in [`crate::plugins::viewer::setup_scene`].
+///
+/// ```no_run
+/// use animatrwr::{VoxelAnimPlugin, spawn_voxel_character};
+/// use bevy::prelude::*;
+///
+/// fn setup(mut commands: Commands, assets: Res<AssetServer>) {
+///     commands.spawn((
+///         Camera3d::default(),
+///         Transform::from_xyz(0., 28., 100.).looking_at(Vec3::Y * 28., Vec3::Y),
+///     ));
+///     spawn_voxel_character(
+///         &mut commands,
+///         assets.load("models/agent.model"),
+///         assets.load("animations/soldier.animations"),
+///         "walking",
+///         Transform::IDENTITY,
+///     );
+/// }
+///
+/// App::new()
+///     .add_plugins((DefaultPlugins, VoxelAnimPlugin))
+///     .add_systems(Startup, setup)
+///     .run();
+/// ```
 pub fn spawn_voxel_character(
     commands: &mut Commands,
     model: Handle<VoxelModelAsset>,

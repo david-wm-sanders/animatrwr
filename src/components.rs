@@ -1,19 +1,30 @@
+//! Character components, pose data and playback messages.
+//! Each character owns its player and asset handles. Its two mesh children
+//! refer back to the same [`SkeletonData`] through [`SkinnedMeshInstance`].
 use bevy::prelude::*;
 
 use crate::assets::{VoxelAnimationAsset, VoxelModelAsset};
 
+/// Maximum supported sticks per character, mirrored in `skinned_billboard.wesl`.
 pub const MAX_BONES: usize = 17;
 
+/// A voxel in model rest space, rigidly attached to one stick.
 #[derive(Copy, Clone, Debug)]
 pub struct VoxelPoint {
+    /// Billboard center in model coordinates.
     pub position: Vec3,
+    /// Linear RGBA before packing for the GPU.
     pub color: LinearRgba,
+    /// Zero-based index into the supported sticks.
     pub bone_index: u32,
 }
 
+/// The most recently evaluated pose in model space.
 #[derive(Component, Clone, Debug)]
 pub struct SkeletonData {
+    /// Animated bone orientations and origins before inverse binding.
     pub bone_matrices: [Mat4; MAX_BONES],
+    /// Bone matrices multiplied by inverse bind poses, ready for the shader.
     pub skin_matrices: [Mat4; MAX_BONES],
 }
 
@@ -34,16 +45,38 @@ pub struct VoxelModelRef(pub Handle<VoxelModelAsset>);
 #[derive(Component, Clone)]
 pub struct AnimationSet(pub Handle<VoxelAnimationAsset>);
 
+/// Playback state for the character’s current [`AnimationSet`].
 #[derive(Component, Clone)]
 pub struct AnimationPlayer {
+    /// Clip comment or decimal clip index.
     pub clip_name: String,
+    /// Position in the clip in seconds.
     pub time: f32,
+    /// Whether to advance the clock during updates.
     pub playing: bool,
+    /// Playback multiplier applied to the clip speed. Negative values play in reverse.
     pub speed: f32,
 }
 
 impl AnimationPlayer {
-    /// Switch clips while retaining the old pose for an optional cross-fade.
+    /// Starts a different clip at time zero, preserving playback speed.
+    ///
+    /// A positive `blend_seconds` blends particle positions from the outgoing clip.
+    /// Selecting the current clip leaves playback unchanged.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use animatrwr::{AnimationPlayer, ClipTransition};
+    /// let mut player = AnimationPlayer {
+    ///     clip_name: "idle".into(), time: 0.5, playing: false, speed: 1.0,
+    /// };
+    /// let mut transition = ClipTransition::default();
+    /// player.play_clip(&mut transition, "walk", 0.2);
+    /// assert!(player.playing);
+    /// assert_eq!(player.time, 0.0);
+    /// assert!(transition.outgoing.is_some());
+    /// ```
     pub fn play_clip(
         &mut self,
         transition: &mut ClipTransition,
@@ -69,43 +102,65 @@ impl AnimationPlayer {
     }
 }
 
+/// Blend state paired with an [`AnimationPlayer`].
 #[derive(Component, Default, Clone)]
 pub struct ClipTransition {
+    /// Previous clip, retained until its blend duration elapses.
     pub outgoing: Option<OutgoingClip>,
 }
 
+/// Snapshot of the previous player, advanced independently during a cross-fade.
 #[derive(Clone)]
 pub struct OutgoingClip {
+    /// Clip comment or decimal clip index.
     pub clip_name: String,
+    /// Position in the clip in seconds.
     pub time: f32,
+    /// Whether to advance the clock during updates.
     pub playing: bool,
+    /// Playback multiplier applied to the clip speed. Negative values play in reverse.
     pub speed: f32,
+    /// Seconds since the transition started.
     pub elapsed: f32,
+    /// Total cross-fade duration in seconds.
     pub duration: f32,
 }
 
-/// Added with `spawn_voxel_character`; the plugin resolves assets and builds render entities.
+/// Queued by [`crate::spawn_voxel_character`] until both assets and the clip are available.
 #[derive(Component)]
 pub struct PendingVoxelCharacter {
+    /// Model to resolve before creating render children.
     pub model: Handle<VoxelModelAsset>,
+    /// Animation asset containing the initial clip.
     pub animations: Handle<VoxelAnimationAsset>,
+    /// Clip comment or decimal clip index.
     pub clip_name: String,
+    /// Initial transform of the skeleton entity.
     pub transform: Transform,
+    /// Position in the clip in seconds.
     pub time: f32,
+    /// Playback multiplier applied to the clip speed. Negative values play in reverse.
     pub speed: f32,
+    /// Whether to advance the clock during updates.
     pub playing: bool,
 }
 
+/// Connects a render child to the character driving its material.
 #[derive(Component)]
 pub struct SkinnedMeshInstance {
+    /// Parent entity with [`SkeletonData`].
     pub skeleton: Entity,
+    /// Source model used to construct this mesh.
     pub model: Handle<VoxelModelAsset>,
 }
 
 pub use crate::plugins::viewer::AnimationViewer;
 
+/// Emitted when a playing, non-looping clip reaches its forward or reverse boundary.
 #[derive(Message, Clone, Debug)]
 pub struct AnimationFinished {
+    /// Character that reached the boundary.
     pub entity: Entity,
+    /// Name or numeric alias used by its player.
     pub clip_name: String,
 }
