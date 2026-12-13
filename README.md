@@ -27,6 +27,7 @@ cargo run -- --rwr-dir "C:/path/to/Running With Rifles"
 | `.` | Step forward by 1/30 second and pause |
 | `G` | Toggle stick skeleton visualization |
 | `M` | Select the next compatible vanilla model |
+| `B` | Toggle bind-pose rendering to diagnose skinning |
 
 Changing clips cross-fades from the current pose over 0.2 seconds. The same key controls apply to every spawned character, with each character cycling through its own animation asset.
 

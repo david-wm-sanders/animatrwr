@@ -37,8 +37,12 @@ pub struct VoxelXml {
     pub g: f32,
     #[serde(rename = "@b")]
     pub b: f32,
-    #[serde(rename = "@a")]
+    #[serde(rename = "@a", default = "default_voxel_alpha")]
     pub a: f32,
+}
+
+fn default_voxel_alpha() -> f32 {
+    1.0
 }
 
 #[derive(Debug, Deserialize)]
@@ -241,8 +245,8 @@ pub fn parse_voxel_model(xml_data: &str) -> Result<VoxelModelAsset, Error> {
     }
 
     let voxels = &model_xml.voxels.voxels;
-    let mut points = Vec::new();
-    let mut bound_voxels = vec![false; voxels.len()];
+    let mut bone_by_voxel = vec![None; voxels.len()];
+    let mut duplicate_bindings = 0usize;
     for group in model_xml.bindings.groups {
         let bone_idx = group.constraint_index as usize;
         if bone_idx < MAX_BONES && bone_idx >= stick_particle_indices.len() {
@@ -258,7 +262,7 @@ pub fn parse_voxel_model(xml_data: &str) -> Result<VoxelModelAsset, Error> {
             );
         }
         for voxel_ref in group.voxel_refs {
-            let Some(vox) = voxels.get(voxel_ref.index) else {
+            if voxels.get(voxel_ref.index).is_none() {
                 return Err(Error::new(
                     ErrorKind::InvalidData,
                     format!(
@@ -266,22 +270,37 @@ pub fn parse_voxel_model(xml_data: &str) -> Result<VoxelModelAsset, Error> {
                         voxel_ref.index
                     ),
                 ));
-            };
-            bound_voxels[voxel_ref.index] = true;
-            if bone_idx >= MAX_BONES {
-                continue;
             }
-            points.push(VoxelPoint {
-                position: Vec3::new(vox.x as f32, vox.y as f32, vox.z as f32),
-                color: LinearRgba::from(Color::srgba(vox.r, vox.g, vox.b, vox.a)),
-                bone_index: bone_idx as u32,
-            });
+            if bone_by_voxel[voxel_ref.index].is_some() {
+                duplicate_bindings += 1;
+            } else {
+                bone_by_voxel[voxel_ref.index] = Some(bone_idx);
+            }
         }
     }
 
-    let unbound_voxels = bound_voxels.iter().filter(|bound| !**bound).count();
+    // RWR occasionally repeats a voxel in multiple groups. The renderer supports
+    // one bone per point, so keep the first constraint's assignment deterministically.
+    let mut points = Vec::new();
+    for (voxel_index, bone_idx) in bone_by_voxel.iter().copied().enumerate() {
+        let Some(bone_idx) = bone_idx else { continue };
+        if bone_idx >= MAX_BONES {
+            continue;
+        }
+        let vox = &voxels[voxel_index];
+        points.push(VoxelPoint {
+            position: Vec3::new(vox.x as f32, vox.y as f32, vox.z as f32),
+            color: LinearRgba::from(Color::srgba(vox.r, vox.g, vox.b, vox.a)),
+            bone_index: bone_idx as u32,
+        });
+    }
+
+    let unbound_voxels = bone_by_voxel.iter().filter(|bone| bone.is_none()).count();
     if unbound_voxels > 0 {
         warn!("Model contains {unbound_voxels} unbound voxels; they will not be rendered");
+    }
+    if duplicate_bindings > 0 {
+        warn!("Model contains {duplicate_bindings} duplicate voxel bindings; first constraint assignment was kept");
     }
 
     let mut bounds_min = Vec3::splat(f32::INFINITY);
@@ -389,4 +408,43 @@ pub fn parse_animation_asset(xml_data: &str) -> Result<VoxelAnimationAsset, Erro
         clips,
         name_to_index,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_voxel_model;
+
+    const MODEL_WITH_DUPLICATE_AND_UNBOUND_VOXELS: &str = r#"
+        <model>
+          <voxels>
+            <voxel x="0" y="0" z="0" r="0.2" g="0.4" b="0.6" />
+            <voxel x="1" y="0" z="0" r="1" g="1" b="1" a="1" />
+          </voxels>
+          <skeletonVoxelBindings>
+            <group constraintIndex="0"><voxel index="0" /></group>
+            <group constraintIndex="1"><voxel index="0" /></group>
+          </skeletonVoxelBindings>
+          <skeleton>
+            <particle id="0" x="0" y="0" z="0" />
+            <particle id="1" x="0" y="1" z="0" />
+            <particle id="2" x="1" y="1" z="0" />
+            <stick a="0" b="1" />
+            <stick a="1" b="2" />
+          </skeleton>
+        </model>
+    "#;
+
+    #[test]
+    fn missing_voxel_alpha_defaults_to_opaque() {
+        let model = parse_voxel_model(MODEL_WITH_DUPLICATE_AND_UNBOUND_VOXELS).unwrap();
+        assert_eq!(model.points.len(), 1);
+        assert_eq!(model.points[0].color.alpha, 1.0);
+    }
+
+    #[test]
+    fn duplicate_binding_keeps_first_constraint_and_unbound_voxel_is_omitted() {
+        let model = parse_voxel_model(MODEL_WITH_DUPLICATE_AND_UNBOUND_VOXELS).unwrap();
+        assert_eq!(model.points.len(), 1);
+        assert_eq!(model.points[0].bone_index, 0);
+    }
 }

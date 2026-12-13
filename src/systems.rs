@@ -751,6 +751,7 @@ fn rotation_between_frames(
 }
 
 fn update_skinned_materials(
+    viewer: Res<AnimationViewer>,
     mut materials: ResMut<Assets<SkinnedBillboardMaterial>>,
     skeletons: Query<&SkeletonData>,
     meshes: Query<(
@@ -766,7 +767,11 @@ fn update_skinned_materials(
             continue;
         };
         for i in 0..MAX_BONES {
-            material.uniforms.bones[i] = skeleton.skin_matrices[i];
+            material.uniforms.bones[i] = if viewer.bypass_skinning {
+                Mat4::IDENTITY
+            } else {
+                skeleton.skin_matrices[i]
+            };
         }
     }
 }
@@ -789,6 +794,10 @@ fn viewer_controls(
     if keys.just_pressed(KeyCode::KeyG) {
         viewer.show_sticks = !viewer.show_sticks;
         info!("Stick visualization: {}", viewer.show_sticks);
+    }
+    if keys.just_pressed(KeyCode::KeyB) {
+        viewer.bypass_skinning = !viewer.bypass_skinning;
+        info!("Bind-pose render: {}", viewer.bypass_skinning);
     }
     if keys.just_pressed(KeyCode::KeyM) && external.models.len() > 1 {
         if let Some(entity) = external.character.take() {
@@ -908,7 +917,7 @@ fn update_viewer_hud(
                 }))
                 .unwrap_or_else(|| "Unknown model".to_owned());
             format!(
-                "Model: {model_name}\nAnimation: {}{}\n\nCAMERA:\nRMB: Orbit\nW/S: Zoom in/out\n\nANIMATION:\nN/P: Previous/next clip\nSpace: Pause/resume\n,/.: Step one frame\n\nOTHER:\nM: Next model\nG: Toggle skeleton\nH: Hide UI",
+                "Model: {model_name}\nAnimation: {}{}\n\nCAMERA:\nRMB: Orbit\nW/S: Zoom in/out\n\nANIMATION:\nN/P: Previous/next clip\nSpace: Pause/resume\n,/.: Step one frame\n\nOTHER:\nM: Next model\nG: Toggle skeleton\nB: Bypass skinning\nH: Hide UI",
                 player.clip_name,
                 if player.playing { "" } else { " (paused)" },
             )

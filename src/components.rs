@@ -105,6 +105,7 @@ pub struct SkinnedMeshInstance {
 pub struct AnimationViewer {
     pub show_sticks: bool,
     pub show_ui: bool,
+    pub bypass_skinning: bool,
 }
 
 impl Default for AnimationViewer {
@@ -112,6 +113,7 @@ impl Default for AnimationViewer {
         Self {
             show_sticks: false,
             show_ui: true,
+            bypass_skinning: false,
         }
     }
 }
