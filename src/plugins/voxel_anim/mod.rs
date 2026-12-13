@@ -36,6 +36,7 @@ pub struct VoxelAnimPlugin;
 
 impl Plugin for VoxelAnimPlugin {
     fn build(&self, app: &mut App) {
+        bevy::asset::embedded_asset!(app, "skinned_billboard.wesl");
         app.init_asset::<VoxelModelAsset>()
             .init_asset::<VoxelAnimationAsset>()
             .init_asset::<RwrXmlAsset>()

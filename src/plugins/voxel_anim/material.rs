@@ -64,11 +64,12 @@ pub struct SkinnedBillboardMaterial {
 
 impl Material for SkinnedBillboardMaterial {
     fn vertex_shader() -> ShaderRef {
-        "shaders/skinned_billboard.wesl".into()
+        let path = bevy::asset::embedded_path!("skinned_billboard.wesl");
+        ShaderRef::Path(bevy::asset::AssetPath::from(path).with_source("embedded"))
     }
 
     fn fragment_shader() -> ShaderRef {
-        "shaders/skinned_billboard.wesl".into()
+        Self::vertex_shader()
     }
 
     fn specialize(

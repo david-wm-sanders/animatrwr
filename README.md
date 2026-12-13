@@ -18,6 +18,10 @@ To specify the game directory manually (also useful on non-Windows platforms):
 cargo run -- --rwr-dir "C:/path/to/Running With Rifles"
 ```
 
+## Portable Windows build
+
+Run `cargo build --release` and distribute just `target/release/animatrwr.exe`. The executable embeds the billboard shader, fallback model and animation. It needs no `assets/` directory and still discovers installed RWR content at launch. Rebuild after editing the shader.
+
 ## Viewer controls
 
 | Key | Action |
@@ -63,7 +67,7 @@ Call `configure_rwr_source` before `DefaultPlugins` for Steam discovery. Omit th
 
 ### Animation without the viewer
 
-Keep `assets/shaders/skinned_billboard.wesl` available under your application's asset root. Supply a camera for layer 0. For outlines, also render layer 1 first and preserve its color when rendering layer 0.
+`VoxelAnimPlugin` embeds its own billboard shader. Supply a camera for layer 0. For outlines, also render layer 1 first and preserve its color when rendering layer 0.
 
 Add `VoxelAnimPlugin` to the app alongside Bevy's `DefaultPlugins`. Load model and animation handles, then call `spawn_voxel_character` from a system that has `Commands`:
 

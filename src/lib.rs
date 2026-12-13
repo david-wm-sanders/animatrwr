@@ -23,7 +23,7 @@
 //! See [`spawn_voxel_character`] for independent playback without viewer input.
 //! Schedule custom input in [`VoxelAnimSet::Controls`] and read [`AnimationFinished`]
 //! after [`VoxelAnimSet::Animate`]. Use [`VoxelRenderSettings`] for bind-pose and
-//! bone-color diagnostics. Both configurations need `assets/shaders/skinned_billboard.wesl`.
+//! bone-color diagnostics. [`VoxelAnimPlugin`] embeds the billboard shader.
 #![warn(missing_docs)]
 #![deny(rustdoc::broken_intra_doc_links)]
 

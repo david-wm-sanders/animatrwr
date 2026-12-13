@@ -102,7 +102,7 @@ mod tests {
         assert_eq!(&bytes[16..20], &[255, 0, 128, 255]);
         assert_eq!(&bytes[20..24], &16u32.to_le_bytes());
         assert_eq!(&bytes[32..36], &2f32.to_le_bytes());
-        let shader = include_str!("../../../assets/shaders/skinned_billboard.wesl");
+        let shader = include_str!("skinned_billboard.wesl");
         assert!(shader.contains(&format!(
             "const MAX_BONES: u32 = {}u;",
             crate::components::MAX_BONES
