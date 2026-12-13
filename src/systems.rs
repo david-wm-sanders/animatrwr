@@ -839,7 +839,17 @@ fn viewer_controls(
             } else {
                 (external.active + 1) % model_count
             };
-            activate_external_model(&mut commands, &mut external, &animations, index);
+            let selected_clip = external
+                .character
+                .and_then(|entity| characters.get(entity).ok())
+                .map(|(_, player, _)| player.clip_name.clone());
+            activate_external_model(
+                &mut commands,
+                &mut external,
+                &animations,
+                index,
+                selected_clip.as_deref(),
+            );
         }
     }
     for (set, mut player, mut transition) in &mut characters {
@@ -922,6 +932,7 @@ fn activate_external_model(
     external: &mut ExternalModelCatalog,
     animations: &Assets<VoxelAnimationAsset>,
     index: usize,
+    selected_clip: Option<&str>,
 ) {
     if let Some(entity) = external.character.take() {
         commands.entity(entity).despawn();
@@ -936,11 +947,15 @@ fn activate_external_model(
     let Some(animation) = animations.get(&animation_handle) else {
         return;
     };
+    let clip_name = selected_clip
+        .filter(|name| animation.name_to_index.contains_key(*name))
+        .map(str::to_owned)
+        .unwrap_or_else(|| preferred_clip(animation));
     external.character = Some(spawn_voxel_character(
         commands,
         model_handle.clone(),
         animation_handle,
-        preferred_clip(animation),
+        clip_name,
         Transform::IDENTITY,
     ));
 }
