@@ -499,12 +499,17 @@ fn finish_external_catalog(
         model_particle_count.is_some_and(|count| animation_particle_counts.contains(&count))
     });
     info!("RWR asset summary: {} models loaded, {} incompatible with animation particle counts {animation_particle_counts:?}, {} failed to parse/load, {} contained non-model XML", catalog.models.len(), loaded_model_count - catalog.models.len(), catalog.failed_model_count, catalog.wrong_type_model_count);
-    let Some((_, model)) = catalog.models.first() else {
+    let active_model = catalog
+        .models
+        .iter()
+        .position(|(name, _)| name.eq_ignore_ascii_case("soldier_agent_female"))
+        .unwrap_or(0);
+    let Some((_, model)) = catalog.models.get(active_model) else {
         warn!("No RWR models are compatible with soldier_animations.xml; using embedded fallback");
         return;
     };
     if let Some(model_data) = models.get(model) {
-        log_model_render_data(&catalog.models[0].0, model_data);
+        log_model_render_data(&catalog.models[active_model].0, model_data);
     }
     for entity in &fallback {
         commands.entity(entity).despawn();
@@ -517,10 +522,11 @@ fn finish_external_catalog(
         Transform::IDENTITY,
     );
     catalog.character = Some(entity);
-    catalog.active = 0;
+    catalog.active = active_model;
     info!(
-        "Loaded {} usable RWR character models",
-        catalog.models.len()
+        "Loaded {} usable RWR character models; selected {}",
+        catalog.models.len(),
+        catalog.models[active_model].0,
     );
 }
 
@@ -851,26 +857,17 @@ fn viewer_controls(
         viewer.debug_colors = (viewer.debug_colors + 1) % 5;
         info!("Voxel debug color mode: {}", viewer.debug_colors);
     }
-    if keys.just_pressed(KeyCode::KeyM) && external.models.len() > 1 {
-        if let Some(entity) = external.character.take() {
-            commands.entity(entity).despawn();
-        }
-        external.active = (external.active + 1) % external.models.len();
-        let (name, model_handle) = &external.models[external.active];
-        if let Some(model) = models.get(model_handle) {
-            log_model_render_data(name, model);
-        }
-        if let Some(animation) = &external.animations {
-            let model = model_handle.clone();
-            if let Some(asset) = animations.get(animation) {
-                external.character = Some(spawn_voxel_character(
-                    &mut commands,
-                    model,
-                    animation.clone(),
-                    preferred_clip(asset),
-                    Transform::IDENTITY,
-                ));
-            }
+    if external.models.len() > 1 {
+        let next_model = keys.just_pressed(KeyCode::KeyM);
+        let previous_model = keys.just_pressed(KeyCode::KeyK);
+        if next_model || previous_model {
+            let model_count = external.models.len();
+            let index = if previous_model {
+                (external.active + model_count - 1) % model_count
+            } else {
+                (external.active + 1) % model_count
+            };
+            activate_external_model(&mut commands, &mut external, &models, &animations, index);
         }
     }
     for (set, mut player, mut transition) in &mut characters {
@@ -948,6 +945,38 @@ fn setup_viewer_hud(mut commands: Commands) {
     ));
 }
 
+fn activate_external_model(
+    commands: &mut Commands,
+    external: &mut ExternalModelCatalog,
+    models: &Assets<VoxelModelAsset>,
+    animations: &Assets<VoxelAnimationAsset>,
+    index: usize,
+) {
+    if let Some(entity) = external.character.take() {
+        commands.entity(entity).despawn();
+    }
+    external.active = index;
+    let Some((name, model_handle)) = external.models.get(index) else {
+        return;
+    };
+    if let Some(model) = models.get(model_handle) {
+        log_model_render_data(name, model);
+    }
+    let Some(animation_handle) = external.animations.clone() else {
+        return;
+    };
+    let Some(animation) = animations.get(&animation_handle) else {
+        return;
+    };
+    external.character = Some(spawn_voxel_character(
+        commands,
+        model_handle.clone(),
+        animation_handle,
+        preferred_clip(animation),
+        Transform::IDENTITY,
+    ));
+}
+
 fn update_viewer_hud(
     viewer: Res<AnimationViewer>,
     external: Res<ExternalModelCatalog>,
@@ -973,7 +1002,7 @@ fn update_viewer_hud(
                 }))
                 .unwrap_or_else(|| "Unknown model".to_owned());
             format!(
-                "Model: {model_name}\nAnimation: {}{}\n\nCAMERA:\nRMB: Orbit\nW/S: Zoom in/out\n\nANIMATION:\nN/P: Previous/next clip\nSpace: Pause/resume\n,/.: Step one frame\n\nOTHER:\nM: Next model\nG: Toggle skeleton\nB: Bypass skinning ({})\nC: Cycle voxel colors ({})\nH: Hide UI",
+                "Model: {model_name}\nAnimation: {}{}\n\nCAMERA:\nRMB: Orbit\nW/S: Zoom in/out\n\nANIMATION:\nN/P: Previous/next clip\nSpace: Pause/resume\n,/.: Step one frame\n\nOTHER:\nK/M: Previous/next model\nG: Toggle skeleton\nB: Bypass skinning ({})\nC: Cycle voxel colors ({})\nH: Hide UI",
                 player.clip_name,
                 if player.playing { "" } else { " (paused)" },
                 if viewer.bypass_skinning { "ON" } else { "OFF" },

@@ -26,6 +26,7 @@ cargo run -- --rwr-dir "C:/path/to/Running With Rifles"
 | `,` | Step backward by 1/30 second and pause |
 | `.` | Step forward by 1/30 second and pause |
 | `G` | Toggle stick skeleton visualization |
+| `K` | Select the previous compatible vanilla model |
 | `M` | Select the next compatible vanilla model |
 | `B` | Toggle bind-pose rendering to diagnose skinning |
 | `C` | Cycle model, white, per-constraint, point-index, and mesh-position diagnostics |
