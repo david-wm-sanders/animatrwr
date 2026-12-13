@@ -222,7 +222,7 @@ pub fn discover_vanilla_models(install_dir: &Path) -> std::io::Result<Vec<PathBu
         }
     }
     files.sort();
-    eprintln!("[discovery] Model scan summary: {xml_count} XML files, {mesh_count} .mesh files ignored, {other_count} other files ignored, {} character model candidates, {other_root} other XML roots, {no_skeleton} models without skeleton sticks, {unreadable} unreadable files", files.len());
+    eprintln!("[discovery] Model scan summary: {xml_count} XML files, {mesh_count} .mesh files ignored, {other_count} other files ignored, {} model candidates with skeleton sticks, {other_root} other XML roots, {no_skeleton} models without skeleton sticks, {unreadable} unreadable files", files.len());
     Ok(files)
 }
 
