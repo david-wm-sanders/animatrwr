@@ -22,6 +22,12 @@ struct VoxelGpuPoint {
     _padding: [u32; 2],
 }
 
+/// Raw payload for one copy of the vertices, indices and storage records.
+pub(super) fn geometry_bytes(points: usize) -> usize {
+    let vertex = size_of::<[f32; 3]>() + size_of::<u32>() + size_of::<[f32; 2]>();
+    points * (4 * vertex + 6 * size_of::<u32>() + size_of::<VoxelGpuPoint>())
+}
+
 pub(super) fn build_voxel_point_buffer(points: &[VoxelPoint]) -> ShaderBuffer {
     let gpu_points: Vec<VoxelGpuPoint> = points
         .iter()

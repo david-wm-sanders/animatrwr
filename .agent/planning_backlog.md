@@ -26,16 +26,39 @@ The plugin refactor and all nine behavioural improvements are complete. Check of
 
 ### Establish a baseline
 
-- [ ] **Benchmark LAB BENCH before and after each change.** Use the same release build settings, hardware, window size, model count, clip, camera position and VSync setting. Warm up first, then record frame times for playing and paused scenes. Measure grid entry and exit separately from steady playback.
+- [x] **Establish a release baseline for LAB BENCH.** Repeat [the benchmark](../README.md#benchmark-lab-bench) before and after each optimisation using the same settings.
 
-| Revision | Models / clip | Scenario | Median frame time (ms) | 95th percentile (ms) | Notes |
-| --- | --- | --- | ---: | ---: | --- |
-| Baseline | | Playing | | | |
-| Baseline | | Paused | | | |
+Baseline recorded on 2026-12-13 with `cargo build --release` followed by `target/release/animatrwr.exe --benchmark`. One run on an Intel Core Ultra 7 265KF and NVIDIA GeForce RTX 5070 Ti (Vulkan, driver 617.42), 800×600, `AutoNoVsync`, default grid camera, 267 models using `running`.
+
+| Revision | Scenario | Samples | Median (ms) | 95th percentile (ms) | Unit |
+| --- | --- | ---: | ---: | ---: | --- |
+| `4ea1e3e` | Playing | 1,500 | 15.618 | 17.601 | One frame |
+| `4ea1e3e` | Paused at time zero | 1,500 | 15.671 | 17.771 | One frame |
+| `4ea1e3e` | Grid entry | 20 | 179.896 | 185.018 | Five frames total |
+| `4ea1e3e` | Grid exit | 20 | 24.767 | 26.901 | Five frames total |
+
+Frame times measure wall time between application updates after 240 warm-up frames per playback state. Transition samples start with the X toggle while paused, exclude the first cold entry and allow 30 settling frames between samples.
+
+### Geometry cache comparison
+
+Three fresh release runs per build on 2026-12-13 with the baseline settings above. Each column reports the median of the three corresponding run statistics. The earlier single baseline run is excluded.
+
+| Scenario | Uncached median (ms) | Cached median (ms) | Uncached P95 (ms) | Cached P95 (ms) |
+| --- | ---: | ---: | ---: | ---: |
+| Playing | 15.626 | 15.381 | 18.168 | 16.623 |
+| Paused | 15.870 | 15.653 | 17.626 | 16.383 |
+| Grid entry, five frames | 182.464 | 75.029 | 191.968 | 77.299 |
+| Grid exit, five frames | 25.356 | 14.439 | 27.406 | 15.209 |
+
+Warm grid entry took 59% less time and exit took 43% less. Steady frame times varied between runs, so the small median differences are inconclusive.
+
+Each cached run built 267 meshes and 267 point buffers by the first grid. All 5,360 subsequent character spawns across 20 exit and re-entry cycles reused those assets. The cache retained 85,491,336 bytes (81.5 MiB) of raw geometry for one copy, excluding allocation overhead and additional copies.
+
+Median Windows process private memory sampled at toggle log lines (MiB, uncached → cached) was 553.9 → 552.8 at initial entry, 1,001.3 → 1,005.7 at first exit and 984.9 → 1,025.2 at final re-entry. These are approximate process snapshots, including allocator and renderer effects. They do not measure VRAM.
 
 ### Reduce repeated work
 
-- [ ] **Cache [meshes and point buffers](../src/plugins/voxel_anim/spawn.rs) by model handle.** Share immutable geometry while keeping per-character materials independent. Check allocation counts and memory use across repeated grid toggles and model changes.
+- [x] **Cache [meshes and point buffers](../src/plugins/voxel_anim/cache.rs) by model handle.** Share immutable geometry while keeping per-character materials independent. Check allocation counts and memory use across repeated grid toggles and model changes.
 - [ ] **Skip unchanged [material uploads](../src/plugins/voxel_anim/material.rs).** Measure writes while paused. Frame stepping, cross-fades and `B` / `C` toggles must still update both passes.
 - [ ] **Reuse the evaluated pose for [stick drawing](../src/plugins/viewer/debug.rs).** Coordinate with the cross-fade fix above. Compare frame times with `G` on and off and verify that drawing sticks adds no second clip sample.
 - [ ] **Reduce [HUD](../src/plugins/viewer/ui/hud.rs) and [search](../src/plugins/viewer/ui/search.rs) allocations.** Avoid rebuilding unchanged labels and result lists. Profile an idle viewer and an open picker, then verify that edits, selection changes and frame statistics still refresh.

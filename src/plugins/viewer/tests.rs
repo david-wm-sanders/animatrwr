@@ -8,6 +8,7 @@ use crate::{
     assets::{VoxelAnimationAsset, VoxelModelAsset},
     components::{PendingVoxelCharacter, SkeletonData, SkinnedMeshInstance},
     parsing::{parse_animation_asset, parse_voxel_model},
+    plugins::voxel_anim::{SkinnedBillboardMaterial, VoxelGeometryCache},
     spawn_voxel_character,
 };
 use bevy::{prelude::*, render::storage::ShaderBuffer};
@@ -41,6 +42,125 @@ fn assets(world: &mut World) -> (Handle<VoxelModelAsset>, Handle<VoxelAnimationA
 
 fn count<T: Component>(world: &mut World) -> usize {
     world.query::<&T>().iter(world).count()
+}
+
+#[test]
+fn geometry_is_shared_across_characters_and_respawns_but_materials_are_independent() {
+    let mut app = core_app(App::new());
+    let (model, animation) = assets(app.world_mut());
+    let spawn = |world: &mut World| {
+        spawn_voxel_character(
+            &mut world.commands(),
+            model.clone(),
+            animation.clone(),
+            "dancing, flossing",
+            Transform::IDENTITY,
+        )
+    };
+    let first = spawn(app.world_mut());
+    let second = spawn(app.world_mut());
+    app.world_mut().flush();
+    app.update();
+    let world = app.world_mut();
+    world.get_mut::<AnimationPlayer>(first).unwrap().playing = false;
+    assert!(world.get::<AnimationPlayer>(second).unwrap().playing);
+    let handles = |world: &mut World| {
+        let mut query = world.query::<(&Mesh3d, &MeshMaterial3d<SkinnedBillboardMaterial>)>();
+        let materials = world.resource::<Assets<SkinnedBillboardMaterial>>();
+        query
+            .iter(world)
+            .map(|(mesh, material)| {
+                (
+                    mesh.0.id(),
+                    materials.get(&material.0).unwrap().points.id(),
+                    material.0.id(),
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    let passes = handles(world);
+    assert_eq!(passes.len(), 4);
+    let (mesh, buffer, _) = passes[0];
+    assert!(passes.iter().all(|&(m, b, _)| (m, b) == (mesh, buffer)));
+    assert_eq!(
+        passes
+            .iter()
+            .map(|p| p.2)
+            .collect::<std::collections::HashSet<_>>()
+            .len(),
+        4
+    );
+    world.despawn(first);
+    world.despawn(second);
+    app.update();
+    app.update();
+    spawn(app.world_mut());
+    app.world_mut().flush();
+    app.update();
+    let passes = handles(app.world_mut());
+    assert_eq!(passes.len(), 2);
+    assert!(passes.iter().all(|&(m, b, _)| (m, b) == (mesh, buffer)));
+    let cache = app.world().resource::<VoxelGeometryCache>();
+    assert_eq!((cache.misses, cache.hits), (1, 2));
+}
+
+#[test]
+fn model_events_evict_only_the_affected_geometry() {
+    let mut app = core_app(App::new());
+    let (model, animation) = assets(app.world_mut());
+    let other = app
+        .world_mut()
+        .resource_mut::<Assets<VoxelModelAsset>>()
+        .add(demo_model());
+    let spawn = |app: &mut App, handle: &Handle<VoxelModelAsset>| {
+        let id = spawn_voxel_character(
+            &mut app.world_mut().commands(),
+            handle.clone(),
+            animation.clone(),
+            "dancing, flossing",
+            Transform::IDENTITY,
+        );
+        app.world_mut().flush();
+        app.update();
+        id
+    };
+    let first = spawn(&mut app, &model);
+    let second = spawn(&mut app, &other);
+    assert_eq!(app.world().resource::<VoxelGeometryCache>().len(), 2);
+    assert_eq!(app.world().resource::<Assets<Mesh>>().len(), 2);
+    assert_eq!(app.world().resource::<Assets<ShaderBuffer>>().len(), 2);
+    app.world_mut()
+        .resource_mut::<Assets<VoxelModelAsset>>()
+        .get_mut(&model)
+        .unwrap()
+        .points
+        .pop();
+    // Bevy publishes asset events in PostUpdate.
+    app.update();
+    app.update();
+    assert_eq!(app.world().resource::<VoxelGeometryCache>().len(), 1);
+    let replacement = spawn(&mut app, &model);
+    let cache = app.world().resource::<VoxelGeometryCache>();
+    assert_eq!((cache.len(), cache.misses), (2, 3));
+    // The original character's mesh and buffer are still in use.
+    assert_eq!(app.world().resource::<Assets<Mesh>>().len(), 3);
+    assert_eq!(app.world().resource::<Assets<ShaderBuffer>>().len(), 3);
+    app.world_mut()
+        .resource_mut::<Assets<VoxelModelAsset>>()
+        .remove(model.id());
+    app.update();
+    app.update();
+    assert_eq!(app.world().resource::<VoxelGeometryCache>().len(), 1);
+    for id in [first, replacement, second] {
+        app.world_mut().despawn(id);
+    }
+    drop(other);
+    for _ in 0..5 {
+        app.update();
+    }
+    assert_eq!(app.world().resource::<VoxelGeometryCache>().len(), 0);
+    assert!(app.world().resource::<Assets<Mesh>>().is_empty());
+    assert!(app.world().resource::<Assets<ShaderBuffer>>().is_empty());
 }
 
 #[test]
@@ -110,6 +230,7 @@ fn reserved_assets_can_arrive_in_different_frames() {
     app.update();
     assert!(app.world().get::<PendingVoxelCharacter>(id).is_some());
     assert_eq!(count::<SkinnedMeshInstance>(app.world_mut()), 0);
+    assert_eq!(app.world().resource::<VoxelGeometryCache>().misses, 0);
     app.world_mut()
         .resource_mut::<Assets<VoxelModelAsset>>()
         .insert(model.id(), demo_model())
@@ -162,6 +283,7 @@ fn invalid_character_data_fails_once_per_entity() {
             .contains("missing clip")
     );
     assert_eq!(count::<PendingVoxelCharacter>(world), 0);
+    assert_eq!(world.resource::<VoxelGeometryCache>().misses, 0);
     assert_eq!(count::<SkinnedMeshInstance>(world), 0);
     world.entity_mut(invalid).remove::<VoxelSpawnFailed>();
     app.update();
@@ -634,7 +756,8 @@ fn installed_catalog_and_grid() {
     );
     assert!(!animations.clips.is_empty());
     assert!(count_models > 0);
-    for expected in [count_models, 1] {
+    let mut warmed = None;
+    for expected in [count_models, 1, count_models, 1] {
         let mut input = world.resource_mut::<ButtonInput<KeyCode>>();
         input.reset(KeyCode::KeyX);
         input.press(KeyCode::KeyX);
@@ -642,5 +765,18 @@ fn installed_catalog_and_grid() {
         assert_viewer_projections(world, (expected == count_models).then_some(count_models));
         assert_eq!(count::<SkeletonData>(world), expected);
         assert_eq!(count::<SkinnedMeshInstance>(world), expected * 2);
+        let cache = world.resource::<VoxelGeometryCache>();
+        assert_eq!(cache.misses, *warmed.get_or_insert(cache.misses));
     }
+    let payload = world.resource::<VoxelGeometryCache>().payload_bytes();
+    for key in [KeyCode::KeyM, KeyCode::KeyK, KeyCode::KeyM, KeyCode::KeyK] {
+        let mut input = world.resource_mut::<ButtonInput<KeyCode>>();
+        input.reset_all();
+        input.press(key);
+        world.run_schedule(Update);
+        let cache = world.resource::<VoxelGeometryCache>();
+        assert_eq!(Some(cache.misses), warmed);
+        assert_eq!(cache.payload_bytes(), payload);
+    }
+    assert_eq!(world.resource::<ViewerSelection>().active, index);
 }

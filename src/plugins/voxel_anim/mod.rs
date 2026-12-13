@@ -1,6 +1,7 @@
 //! Asset registration, deferred character spawning, pose evaluation and billboard rendering.
 //! Viewer-specific input and presentation are registered by [`super::viewer::ViewerPlugin`].
 mod animation;
+mod cache;
 mod material;
 mod mesh;
 mod spawn;
@@ -8,6 +9,7 @@ mod spawn;
 use crate::assets::*;
 use crate::components::AnimationFinished;
 use bevy::prelude::*;
+pub(crate) use cache::VoxelGeometryCache;
 pub use material::{SkinnedBillboardMaterial, SkinnedUniforms, VoxelRenderSettings};
 pub use mesh::build_voxel_billboard_mesh;
 pub use spawn::spawn_voxel_character;
@@ -45,6 +47,7 @@ impl Plugin for VoxelAnimPlugin {
             .init_asset_loader::<RwrXmlLoader>()
             .add_plugins(MaterialPlugin::<SkinnedBillboardMaterial>::default())
             .init_resource::<VoxelRenderSettings>()
+            .init_resource::<VoxelGeometryCache>()
             .add_message::<AnimationFinished>()
             .configure_sets(
                 Update,
@@ -59,7 +62,9 @@ impl Plugin for VoxelAnimPlugin {
             )
             .add_systems(
                 Update,
-                prepare_pending_characters.in_set(VoxelAnimSet::Spawn),
+                (cache::invalidate_geometry, prepare_pending_characters)
+                    .chain()
+                    .in_set(VoxelAnimSet::Spawn),
             )
             .add_systems(
                 Update,

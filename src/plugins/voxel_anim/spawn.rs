@@ -1,9 +1,6 @@
 //! Deferred spawning keeps the entity ID stable while assets load.
 //! The two render children share geometry and have distinct material uniforms.
-use super::{
-    SkinnedBillboardMaterial, SkinnedUniforms, build_voxel_billboard_mesh,
-    mesh::build_voxel_point_buffer,
-};
+use super::{SkinnedBillboardMaterial, SkinnedUniforms, VoxelGeometryCache};
 use crate::assets::{VoxelAnimationAsset, VoxelModelAsset};
 use crate::components::*;
 use bevy::asset::LoadState;
@@ -140,6 +137,7 @@ pub(crate) fn prepare_pending_characters(
     mut commands: Commands,
     pending: Query<(Entity, &PendingVoxelCharacter)>,
     assets: SpawnAssets,
+    mut cache: ResMut<VoxelGeometryCache>,
     mut materials: ResMut<Assets<SkinnedBillboardMaterial>>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut point_buffers: ResMut<Assets<ShaderBuffer>>,
@@ -161,18 +159,18 @@ pub(crate) fn prepare_pending_characters(
             }
         };
 
-        let mesh_handle = meshes.add(build_voxel_billboard_mesh(&model.points));
-        let point_buffer = point_buffers.add(build_voxel_point_buffer(&model.points));
+        let geometry =
+            cache.get_or_create(pending.model.id(), model, &mut meshes, &mut point_buffers);
         let main_material = materials.add(SkinnedBillboardMaterial {
             uniforms: SkinnedUniforms::default(),
-            points: point_buffer.clone(),
+            points: geometry.points.clone(),
         });
         let outline_material = materials.add(SkinnedBillboardMaterial {
             uniforms: SkinnedUniforms {
                 outline_mode: 1,
                 ..default()
             },
-            points: point_buffer,
+            points: geometry.points,
         });
 
         commands.entity(entity).insert((
@@ -194,7 +192,7 @@ pub(crate) fn prepare_pending_characters(
             .remove::<(PendingVoxelCharacter, VoxelSpawnFailed)>();
 
         commands.spawn((
-            Mesh3d(mesh_handle.clone()),
+            Mesh3d(geometry.mesh.clone()),
             MeshMaterial3d(outline_material),
             SkinnedMeshInstance {
                 skeleton: entity,
@@ -206,7 +204,7 @@ pub(crate) fn prepare_pending_characters(
             ChildOf(entity),
         ));
         commands.spawn((
-            Mesh3d(mesh_handle),
+            Mesh3d(geometry.mesh),
             MeshMaterial3d(main_material),
             SkinnedMeshInstance {
                 skeleton: entity,

@@ -4,7 +4,7 @@ use super::{
     ViewerMode, ViewerSet,
     catalog::{CatalogLoading, CatalogSelection},
 };
-use crate::AnimationPlayer;
+use crate::{AnimationPlayer, plugins::voxel_anim::VoxelGeometryCache};
 use bevy::{prelude::*, winit::WinitSettings};
 use std::time::{Duration, Instant};
 
@@ -24,8 +24,29 @@ impl Plugin for LabBenchPlugin {
     fn build(&self, app: &mut App) {
         app.insert_resource(WinitSettings::continuous())
             .init_resource::<Run>()
-            .add_systems(Update, drive.before(ViewerSet::Mode));
+            .add_systems(Update, drive.before(ViewerSet::Mode))
+            .add_systems(Last, report_geometry);
     }
+}
+
+// Snapshot during settling frames so logging stays outside the timing windows.
+fn report_geometry(run: Res<Run>, cache: Res<VoxelGeometryCache>) {
+    let phase = match run.stage {
+        Stage::Single if run.frame == WARMUP / 2 => "single",
+        Stage::Playing if run.frame == WARMUP / 2 => "first_grid",
+        Stage::Exit if run.exit.len() == CYCLES && run.frame == TRANSITION + 2 => "last_single",
+        Stage::Enter if run.entry.len() == CYCLES && run.frame == TRANSITION + 2 => "last_grid",
+        _ => return,
+    };
+    println!(
+        "geometry_cache {phase} hits={} misses={} meshes_built={} buffers_built={} entries={} payload_bytes={}",
+        cache.hits,
+        cache.misses,
+        cache.misses,
+        cache.misses,
+        cache.len(),
+        cache.payload_bytes()
+    );
 }
 
 #[derive(Default, Clone, Copy)]

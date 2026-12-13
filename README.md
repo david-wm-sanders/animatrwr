@@ -57,6 +57,7 @@ The benchmark uses the normal grid camera, all compatible models, the `running` 
 - Playing and paused results measure wall time between successive application updates, including any wait for rendering. Each uses 1,500 frames after 240 warm-up frames. The paused pose is at time zero.
 - Entry and exit results measure the **total time over five frames** starting with the X toggle. Each direction has 20 samples with 30 settling frames between toggles. The first cold grid load is excluded. These timings include ordinary frame work and are not GPU presentation timestamps.
 - Compare the median and 95th percentile in milliseconds for each scenario. Lower is faster. Repeat runs to check whether a difference exceeds normal variation.
+- The `geometry_cache` lines report cumulative hits and misses, generated meshes and buffers, and the number of retained model entries. Compare `first_grid` and `last_grid` to check for new allocations. Payload bytes estimate a single copy of the vertex, index and point data. CPU and GPU copies, allocator overhead and materials affect actual memory usage.
 
 ## Plugin setup
 
@@ -78,6 +79,8 @@ Call `configure_rwr_source` before `DefaultPlugins` for Steam discovery. Omit th
 ### Animation without the viewer
 
 `VoxelAnimPlugin` embeds its own billboard shader. Supply a camera for layer 0. For outlines, also render layer 1 first and preserve its color when rendering layer 0.
+
+Characters using the same model handle share an immutable mesh and point buffer. Each keeps its own materials and playback state. Geometry is built on first use and retained while the source model stays loaded. This means visiting LAB BENCH keeps the catalogue's geometry available after returning to the single viewer. Once Bevy delivers a model change or removal event, future spawns rebuild the geometry. Existing characters keep their original render handles.
 
 Add `VoxelAnimPlugin` to the app alongside Bevy's `DefaultPlugins`. Load model and animation handles, then call `spawn_voxel_character` from a system that has `Commands`:
 
