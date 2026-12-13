@@ -31,6 +31,8 @@ bytemuck = "1.25.2"
 [target.'cfg(windows)'.dependencies]
 winreg = "0.55"
 
+[dev-dependencies]
+png = "0.18"
 
 # Enable a small amount of optimization in the dev profile.
 [profile.dev]

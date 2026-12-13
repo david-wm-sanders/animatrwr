@@ -1,6 +1,6 @@
 # Depth-aware character outlines
 
-**Status** — Planned · Bevy 0.20.1 · Option A, depth-biased billboards
+**Status** — Phase 1 complete · Bevy 0.20.1 · Option A, depth-biased billboards
 
 The current outline camera draws first. The main camera preserves its colour but clears depth, so a distant character can paint over a nearer outline. Draw both sets of billboards through one camera with shared depth. Push only the outline depth slightly away from the camera.
 
@@ -12,7 +12,7 @@ Complete each phase independently. Record the evidence and update the status bef
 
 | Phase | Deliverable | Status |
 | --- | --- | --- |
-| 1 | Reproducible scenes and baseline | Pending |
+| 1 | Reproducible scenes and baseline | Complete |
 | 2 | Shared-depth rendering prototype | Pending |
 | 3 | Bias tuning and visual acceptance | Pending |
 | 4 | Single-camera cleanup and documentation | Pending |
@@ -20,14 +20,20 @@ Complete each phase independently. Record the evidence and update the status bef
 
 ## Phase 1 — Capture the current renderer
 
-- [ ] Fix the models, transforms, clip, paused time, camera, window size and MSAA for each scene. Record reproduction instructions and capture reference images.
-- [ ] Reproduce the missing foreground outline in LAB BENCH. Include a controlled pair of overlapping characters and swap which one is nearer.
-- [ ] Capture a single character with an arm crossing the torso, crossed legs, a flat surface and a sloped surface. Include close, distant and oblique views.
-- [ ] Run both Phase 5 benchmarks before changing the renderer. Record the revision and baseline timings.
+- [x] Fix the models, transforms, clip, paused time, camera, window size and MSAA for each scene. Record reproduction instructions and capture reference images.
+- [x] Reproduce the missing foreground outline in LAB BENCH. Include a controlled pair of overlapping characters and swap which one is nearer.
+- [x] Capture a single character with an arm crossing the torso, crossed legs, a flat surface and a sloped surface. Include close, distant and oblique views.
+- [x] Run both Phase 5 benchmarks before changing the renderer. Record the revision and baseline timings.
 
 **Acceptance** — Each scene can be recreated at the same pose and viewpoint. The references show the existing occlusion bug and establish the outer silhouette and colour to preserve.
 
 Suggested commit — `Establish visual and performance baselines for depth-biased outlines`
+
+### Reference evidence
+
+The [eight baseline images and reproduction instructions](../docs/outline-baseline/README.md) cover the full catalogue, the depth swap and five single-character views. Two consecutive capture runs produced byte-identical PNGs. The [grid](../docs/outline-baseline/grid.png) and [agent in front](../docs/outline-baseline/agent-front.png) show the missing foreground contour.
+
+Release baseline at `4b3b029` on an RTX 5070 Ti, Vulkan driver 617.42. Both runs used 267 models, `running`, 800 × 600, AutoNoVsync, default MSAA and sticks off. The benchmark warmed up for 120 frames, sampled 750 frames per playback state and measured 10 transition cycles with 15 settle frames. Both runs reported 400,500 playing material writes and zero paused writes. See Phase 5 for the timings.
 
 ## Phase 2 — Prototype shared-depth billboards
 
@@ -119,14 +125,14 @@ Record milliseconds and percentage changes against baseline. Entry and exit use 
 
 | View | Scenario | Baseline median | New median | Median change | Baseline p95 | New p95 | p95 change |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Full | Playing | | | | | | |
-| Full | Paused | | | | | | |
-| Full | Entry | | | | | | |
-| Full | Exit | | | | | | |
-| Partial | Playing | | | | | | |
-| Partial | Paused | | | | | | |
-| Partial | Entry | | | | | | |
-| Partial | Exit | | | | | | |
+| Full | Playing | 15.455 | | | 17.445 | | |
+| Full | Paused | 8.519 | | | 9.167 | | |
+| Full | Entry | 51.164 | | | 56.724 | | |
+| Full | Exit | 14.001 | | | 17.351 | | |
+| Partial | Playing | 11.827 | | | 14.646 | | |
+| Partial | Paused | 6.309 | | | 6.965 | | |
+| Partial | Entry | 37.400 | | | 38.741 | | |
+| Partial | Exit | 12.152 | | | 13.415 | | |
 
 - [ ] Record revisions, conditions and results in the [performance backlog](planning_backlog.md). Investigate regressions exceeding 10%.
 - [ ] Check resource use across repeated grid toggles and confirm zero unchanged material writes while paused.
