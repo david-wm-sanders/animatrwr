@@ -11,7 +11,7 @@ struct SkinnedUniforms {
     point_size: f32,
     outline_offset: f32,
     outline_mode: u32,
-    debug_color_mode: u32,
+    bone_color_mode: u32,
     _pad: u32,
 }
 
@@ -62,30 +62,13 @@ fn constraint_color(index: u32) -> vec4<f32> {
     }
 }
 
-fn point_index_color(index: u32) -> vec4<f32> {
-    // Diagnostic mode: derive color from the point index independently of the
-    // storage record's color and bone index.
-    let hash = index * 1664525u + 1013904223u;
-    return vec4<f32>(
-        f32(hash & 0xffu),
-        f32((hash >> 8u) & 0xffu),
-        f32((hash >> 16u) & 0xffu),
-        255.0,
-    ) / 255.0;
-}
-
 @vertex
 fn vertex(in: VertexInput) -> VertexOutput {
     var out: VertexOutput;
 
     let point = voxel_points[in.point_index];
     let bone_idx = min(point.bone_index, MAX_BONES - 1u);
-    let point_position = select(
-        point.position.xyz,
-        in.position,
-        uniforms.debug_color_mode == 4u,
-    );
-    let skinned_local = uniforms.bones[bone_idx] * vec4<f32>(point_position, 1.0);
+    let skinned_local = uniforms.bones[bone_idx] * vec4<f32>(point.position.xyz, 1.0);
     let world_from_local = get_world_from_local(in.instance_index);
     let center_world = (world_from_local * skinned_local).xyz;
 
@@ -109,12 +92,8 @@ fn vertex(in: VertexInput) -> VertexOutput {
         f32((packed >> 24u) & 0xffu),
     ) / 255.0;
     var debug_color = color;
-    if uniforms.debug_color_mode == 1u {
-        debug_color = vec4<f32>(1.0);
-    } else if uniforms.debug_color_mode == 2u {
+    if uniforms.bone_color_mode != 0u {
         debug_color = constraint_color(point.bone_index);
-    } else if uniforms.debug_color_mode == 3u || uniforms.debug_color_mode == 4u {
-        debug_color = point_index_color(in.point_index);
     }
     out.color = select(debug_color, uniforms.outline_color, is_outline);
     return out;

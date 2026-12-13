@@ -33,7 +33,7 @@ cargo run -- --rwr-dir "C:/path/to/Running With Rifles"
 | `K` | Select the previous compatible vanilla model |
 | `M` | Select the next compatible vanilla model |
 | `B` | Toggle bind-pose rendering to diagnose skinning |
-| `C` | Cycle model, white, per-constraint, point-index, and mesh-position diagnostics |
+| `C` | Toggle between model colors and bone colors |
 
 Changing clips cross-fades from the current pose over 0.2 seconds. The same key controls apply to every spawned character, with each character cycling through its own animation asset.
 

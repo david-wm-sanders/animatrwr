@@ -140,7 +140,7 @@ pub struct SkinnedUniforms {
     pub point_size: f32,
     pub outline_offset: f32,
     pub outline_mode: u32,
-    pub debug_color_mode: u32,
+    pub bone_color_mode: u32,
     pub _pad: u32,
 }
 
@@ -152,7 +152,7 @@ impl Default for SkinnedUniforms {
             point_size: 1.4,
             outline_offset: 0.25,
             outline_mode: 0,
-            debug_color_mode: 0,
+            bone_color_mode: 0,
             _pad: 0,
         }
     }
@@ -198,25 +198,6 @@ fn build_voxel_point_buffer(points: &[VoxelPoint]) -> ShaderBuffer {
     ShaderBuffer::from(gpu_points)
 }
 
-fn log_model_render_data(name: &str, model: &VoxelModelAsset) {
-    let mut min = Vec3::splat(f32::INFINITY);
-    let mut max = Vec3::splat(f32::NEG_INFINITY);
-    let mut points_per_bone = [0usize; MAX_BONES];
-    for point in &model.points {
-        min = min.min(point.position);
-        max = max.max(point.position);
-        if let Some(count) = points_per_bone.get_mut(point.bone_index as usize) {
-            *count += 1;
-        }
-    }
-    info!(
-        "Voxel render data for {name}: {} points ({} storage bytes), {} particles, bounds {min:?}..{max:?}, points per bone {points_per_bone:?}",
-        model.points.len(),
-        model.points.len() * std::mem::size_of::<VoxelGpuPoint>(),
-        model.particle_count,
-    );
-}
-
 impl Material for SkinnedBillboardMaterial {
     fn vertex_shader() -> ShaderRef {
         "shaders/skinned_billboard.wesl".into()
@@ -245,13 +226,9 @@ impl Material for SkinnedBillboardMaterial {
 
 pub fn build_voxel_billboard_mesh(points: &[VoxelPoint]) -> Mesh {
     let n = points.len();
-    // Position data is duplicated in the mesh vertex buffer only to support a
-    // shader diagnostic that bypasses point.position storage-buffer reads.
-    // Normal rendering continues to pull positions from the compact point list.
-    let positions = points
-        .iter()
-        .flat_map(|point| [point.position.to_array(); 4])
-        .collect::<Vec<_>>();
+    // Point indices and quad corners are explicit because vertex_index can
+    // include a base-vertex offset when Bevy batches meshes into shared buffers.
+    let positions = vec![[0.0_f32; 3]; n * 4];
     let mut point_indices = Vec::with_capacity(n * 4);
     let mut quad_corners = Vec::with_capacity(n * 4);
     let mut indices = Vec::with_capacity(n * 6);
@@ -508,9 +485,6 @@ fn finish_external_catalog(
         warn!("No RWR models are compatible with soldier_animations.xml; using embedded fallback");
         return;
     };
-    if let Some(model_data) = models.get(model) {
-        log_model_render_data(&catalog.models[active_model].0, model_data);
-    }
     for entity in &fallback {
         commands.entity(entity).despawn();
     }
@@ -825,7 +799,7 @@ fn update_skinned_materials(
                 skeleton.skin_matrices[i]
             };
         }
-        material.uniforms.debug_color_mode = viewer.debug_colors;
+        material.uniforms.bone_color_mode = viewer.bone_colors as u32;
     }
 }
 
@@ -836,7 +810,6 @@ fn update_skinned_materials(
 fn viewer_controls(
     keys: Res<ButtonInput<KeyCode>>,
     mut viewer: ResMut<AnimationViewer>,
-    models: Res<Assets<VoxelModelAsset>>,
     animations: Res<Assets<VoxelAnimationAsset>>,
     mut characters: Query<(&AnimationSet, &mut AnimationPlayer, &mut ClipTransition)>,
     mut external: ResMut<ExternalModelCatalog>,
@@ -854,8 +827,7 @@ fn viewer_controls(
         info!("Bind-pose render: {}", viewer.bypass_skinning);
     }
     if keys.just_pressed(KeyCode::KeyC) {
-        viewer.debug_colors = (viewer.debug_colors + 1) % 5;
-        info!("Voxel debug color mode: {}", viewer.debug_colors);
+        viewer.bone_colors = !viewer.bone_colors;
     }
     if external.models.len() > 1 {
         let next_model = keys.just_pressed(KeyCode::KeyM);
@@ -867,7 +839,7 @@ fn viewer_controls(
             } else {
                 (external.active + 1) % model_count
             };
-            activate_external_model(&mut commands, &mut external, &models, &animations, index);
+            activate_external_model(&mut commands, &mut external, &animations, index);
         }
     }
     for (set, mut player, mut transition) in &mut characters {
@@ -948,7 +920,6 @@ fn setup_viewer_hud(mut commands: Commands) {
 fn activate_external_model(
     commands: &mut Commands,
     external: &mut ExternalModelCatalog,
-    models: &Assets<VoxelModelAsset>,
     animations: &Assets<VoxelAnimationAsset>,
     index: usize,
 ) {
@@ -956,12 +927,9 @@ fn activate_external_model(
         commands.entity(entity).despawn();
     }
     external.active = index;
-    let Some((name, model_handle)) = external.models.get(index) else {
+    let Some((_, model_handle)) = external.models.get(index) else {
         return;
     };
-    if let Some(model) = models.get(model_handle) {
-        log_model_render_data(name, model);
-    }
     let Some(animation_handle) = external.animations.clone() else {
         return;
     };
@@ -1002,17 +970,11 @@ fn update_viewer_hud(
                 }))
                 .unwrap_or_else(|| "Unknown model".to_owned());
             format!(
-                "Model: {model_name}\nAnimation: {}{}\n\nCAMERA:\nRMB: Orbit\nA/D: Orbit left/right\nQ/E: Orbit up/down\nW/S: Zoom in/out\n\nANIMATION:\nN/P: Previous/next clip\nSpace: Pause/resume\n,/.: Step one frame\n\nOTHER:\nK/M: Previous/next model\nG: Toggle skeleton\nB: Bypass skinning ({})\nC: Cycle voxel colors ({})\nH: Hide UI",
+                "Model: {model_name}\nAnimation: {}{}\n\nCAMERA:\nRMB: Orbit\nA/D: Orbit left/right\nQ/E: Orbit up/down\nW/S: Zoom in/out\n\nANIMATION:\nN/P: Previous/next clip\nSpace: Pause/resume\n,/.: Step one frame\n\nOTHER:\nK/M: Previous/next model\nG: Toggle skeleton\nB: Bypass skinning ({})\nC: Toggle model/bone colors ({})\nH: Hide UI",
                 player.clip_name,
                 if player.playing { "" } else { " (paused)" },
                 if viewer.bypass_skinning { "ON" } else { "OFF" },
-                [
-                    "model",
-                    "white",
-                    "bone",
-                    "point index",
-                    "mesh position",
-                ][viewer.debug_colors as usize],
+                if viewer.bone_colors { "bone" } else { "model" },
             )
         })
         .unwrap_or_else(|| {
