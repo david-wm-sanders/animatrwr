@@ -1,13 +1,13 @@
 //! CPU representation of the billboard shader's bind group and vertex inputs.
-use bevy::prelude::*;
 use bevy::pbr::{MaterialPipeline, MaterialPipelineKey};
+use bevy::prelude::*;
 use bevy::render::mesh::MeshVertexBufferLayoutRef;
 use bevy::render::render_resource::*;
 use bevy::render::storage::ShaderBuffer;
 use bevy::shader::ShaderRef;
 
-use crate::components::{MAX_BONES, SkeletonData, SkinnedMeshInstance};
 use super::mesh::{ATTRIBUTE_VOXEL_POINT_INDEX, ATTRIBUTE_VOXEL_QUAD_CORNER};
+use crate::components::{MAX_BONES, SkeletonData, SkinnedMeshInstance};
 
 /// Global diagnostic overrides shared by the main and outline passes.
 #[derive(Resource, Default)]
@@ -51,7 +51,6 @@ impl Default for SkinnedUniforms {
     }
 }
 
-
 /// Material for one pass of a character. Both passes share the same point buffer.
 #[derive(Asset, AsBindGroup, TypePath, Clone)]
 pub struct SkinnedBillboardMaterial {
@@ -88,7 +87,6 @@ impl Material for SkinnedBillboardMaterial {
         Ok(())
     }
 }
-
 
 pub(super) fn update_skinned_materials(
     settings: Res<VoxelRenderSettings>,

@@ -29,7 +29,13 @@ mod tests {
     use super::xml_root_tag;
     #[test]
     fn identifies_roots_after_xml_preambles() {
-        assert_eq!(xml_root_tag("\u{feff}<?xml version=\"1.0\"?>\n<!-- <ignored> -->\n<model name=\"test\">").as_deref(), Some("model"));
+        assert_eq!(
+            xml_root_tag(
+                "\u{feff}<?xml version=\"1.0\"?>\n<!-- <ignored> -->\n<model name=\"test\">"
+            )
+            .as_deref(),
+            Some("model")
+        );
         assert_eq!(xml_root_tag("<animations>").as_deref(), Some("animations"));
         assert_eq!(xml_root_tag(""), None);
     }

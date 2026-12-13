@@ -29,7 +29,7 @@ pub fn find_rwr_install_path(override_path: Option<&Path>) -> Option<PathBuf> {
     }
     #[cfg(windows)]
     {
-        return find_windows_steam_game();
+        find_windows_steam_game()
     }
     #[cfg(not(windows))]
     {
@@ -39,7 +39,7 @@ pub fn find_rwr_install_path(override_path: Option<&Path>) -> Option<PathBuf> {
 
 #[cfg(windows)]
 fn find_windows_steam_game() -> Option<PathBuf> {
-    use winreg::{enums::HKEY_CURRENT_USER, RegKey};
+    use winreg::{RegKey, enums::HKEY_CURRENT_USER};
 
     eprintln!(
         "[discovery] Looking up Steam install path in HKCU\\Software\\Valve\\Steam\\SteamPath"
@@ -120,7 +120,8 @@ fn vdf_values_for_key(text: &str, key: &str) -> Vec<String> {
     let tokens = tokenize_vdf(text);
     tokens
         .windows(2)
-        .filter_map(|pair| (pair[0] == key).then(|| pair[1].clone()))
+        .filter(|pair| pair[0] == key)
+        .map(|pair| pair[1].clone())
         .collect()
 }
 
@@ -128,9 +129,8 @@ fn vdf_values_for_key(text: &str, key: &str) -> Vec<String> {
 fn library_paths(text: &str) -> Vec<String> {
     tokenize_vdf(text)
         .windows(2)
-        .filter_map(|pair| {
-            (pair[0] == "path" || pair[0].parse::<u32>().is_ok()).then(|| pair[1].clone())
-        })
+        .filter(|pair| pair[0] == "path" || pair[0].parse::<u32>().is_ok())
+        .map(|pair| pair[1].clone())
         .collect()
 }
 
@@ -236,7 +236,10 @@ pub fn discover_vanilla_models(install_dir: &Path) -> std::io::Result<Vec<PathBu
         }
     }
     files.sort();
-    eprintln!("[discovery] Model scan: {} candidates; skipped: {other_root} XML with non-model roots, {no_skeleton} models without skeleton sticks, {unreadable} unreadable XML, {mesh_count} .mesh files, {other_count} other files (scanned {xml_count} XML total)", files.len());
+    eprintln!(
+        "[discovery] Model scan: {} candidates; skipped: {other_root} XML with non-model roots, {no_skeleton} models without skeleton sticks, {unreadable} unreadable XML, {mesh_count} .mesh files, {other_count} other files (scanned {xml_count} XML total)",
+        files.len()
+    );
     Ok(files)
 }
 

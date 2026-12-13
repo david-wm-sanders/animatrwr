@@ -1,10 +1,10 @@
 //! Deserialize animation clips and index both named and numeric aliases.
+use super::AnimationsXml;
+use crate::assets::{AnimationClip, Keyframe, VoxelAnimationAsset};
 use bevy::prelude::*;
 use quick_xml::de::from_str;
 use std::collections::HashMap;
 use std::io::{Error, ErrorKind};
-use crate::assets::{AnimationClip, Keyframe, VoxelAnimationAsset};
-use super::AnimationsXml;
 
 /// Parses clips in file order and sorts each clip's keyframes by time.
 ///
@@ -71,7 +71,6 @@ pub fn parse_animation_asset(xml_data: &str) -> Result<VoxelAnimationAsset, Erro
         name_to_index,
     })
 }
-
 
 #[cfg(test)]
 mod tests {

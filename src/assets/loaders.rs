@@ -1,10 +1,10 @@
 //! Asset loaders share UTF-8 decoding and delegate validation to the parsers.
-use bevy::asset::{io::Reader, AssetLoader, LoadContext};
+use crate::parsing::{parse_animation_asset, parse_voxel_model_with_source};
+use bevy::asset::{AssetLoader, LoadContext, io::Reader};
 use bevy::reflect::TypePath;
 use std::io::Error;
-use crate::parsing::{parse_animation_asset, parse_voxel_model_with_source};
 
-use super::{VoxelModelAsset, VoxelAnimationAsset, RwrXmlAsset};
+use super::{RwrXmlAsset, VoxelAnimationAsset, VoxelModelAsset};
 
 async fn read_xml(reader: &mut dyn Reader) -> Result<String, Error> {
     let mut bytes = Vec::new();
@@ -36,7 +36,6 @@ impl AssetLoader for VoxelModelLoader {
     }
 }
 
-
 /// Loads standalone `.animations` files.
 #[derive(Default, TypePath)]
 pub struct VoxelAnimationLoader;
@@ -61,7 +60,6 @@ impl AssetLoader for VoxelAnimationLoader {
     }
 }
 
-
 /// Dispatches `.xml` files by their root element.
 #[derive(Default, TypePath)]
 pub struct RwrXmlLoader;
@@ -79,14 +77,9 @@ impl AssetLoader for RwrXmlLoader {
     ) -> Result<Self::Asset, Self::Error> {
         let xml = read_xml(reader).await?;
         match crate::parsing::xml_root_tag(&xml).as_deref() {
-            Some("model") => parse_voxel_model_with_source(
-                &xml,
-                &load_context.path().to_string(),
-            )
-            .map(RwrXmlAsset::Model),
-            Some("animations") => {
-                parse_animation_asset(&xml).map(RwrXmlAsset::Animations)
-            }
+            Some("model") => parse_voxel_model_with_source(&xml, &load_context.path().to_string())
+                .map(RwrXmlAsset::Model),
+            Some("animations") => parse_animation_asset(&xml).map(RwrXmlAsset::Animations),
             _ => Err(Error::new(
                 std::io::ErrorKind::InvalidData,
                 "Unsupported RWR XML root; expected model or animations",

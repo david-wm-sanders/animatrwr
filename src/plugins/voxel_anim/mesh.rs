@@ -1,10 +1,10 @@
 //! Indexed billboard geometry and the point records addressed by the vertex shader.
+use crate::components::VoxelPoint;
 use bevy::asset::RenderAssetUsages;
 use bevy::mesh::{Indices, MeshVertexAttribute};
 use bevy::prelude::*;
 use bevy::render::render_resource::{PrimitiveTopology, VertexFormat};
 use bevy::render::storage::ShaderBuffer;
-use crate::components::VoxelPoint;
 
 pub(super) const ATTRIBUTE_VOXEL_POINT_INDEX: MeshVertexAttribute =
     MeshVertexAttribute::new("Voxel_Point_Index", 8, VertexFormat::Uint32);
@@ -45,7 +45,6 @@ pub(super) fn build_voxel_point_buffer(points: &[VoxelPoint]) -> ShaderBuffer {
     ShaderBuffer::from(gpu_points)
 }
 
-
 /// Creates an indexed quad per point with explicit model-local point indices.
 ///
 /// Positions are placeholders. The shader reads the actual centers from storage,
@@ -84,13 +83,19 @@ mod tests {
     use bevy::{mesh::VertexAttributeValues, render::storage::ShaderBufferData};
 
     fn point() -> VoxelPoint {
-        VoxelPoint { position: Vec3::new(2., 3., 4.), color: LinearRgba::new(1., 0., 0.5, 1.), bone_index: 16 }
+        VoxelPoint {
+            position: Vec3::new(2., 3., 4.),
+            color: LinearRgba::new(1., 0., 0.5, 1.),
+            bone_index: 16,
+        }
     }
 
     #[test]
     fn storage_records_match_shader_stride_and_color_order() {
         let buffer = build_voxel_point_buffer(&[point(), point()]);
-        let ShaderBufferData::Initialized { data, buffer_size } = buffer.data else { panic!("no points") };
+        let ShaderBufferData::Initialized { data, buffer_size } = buffer.data else {
+            panic!("no points")
+        };
         assert_eq!(size_of::<VoxelGpuPoint>(), 32);
         assert_eq!(buffer_size, 64);
         let bytes = data.as_slice();
@@ -98,7 +103,10 @@ mod tests {
         assert_eq!(&bytes[20..24], &16u32.to_le_bytes());
         assert_eq!(&bytes[32..36], &2f32.to_le_bytes());
         let shader = include_str!("../../../assets/shaders/skinned_billboard.wesl");
-        assert!(shader.contains(&format!("const MAX_BONES: u32 = {}u;", crate::components::MAX_BONES)));
+        assert!(shader.contains(&format!(
+            "const MAX_BONES: u32 = {}u;",
+            crate::components::MAX_BONES
+        )));
     }
 
     #[test]
@@ -106,10 +114,20 @@ mod tests {
         let mesh = build_voxel_billboard_mesh(&[point(), point()]);
         assert_eq!(mesh.count_vertices(), 8);
         assert_eq!(mesh.indices().unwrap().len(), 12);
-        let Some(VertexAttributeValues::Uint32(ids)) = mesh.attribute(ATTRIBUTE_VOXEL_POINT_INDEX) else { panic!("missing point index") };
-        assert_eq!(ids, &[0,0,0,0,1,1,1,1]);
-        let Some(VertexAttributeValues::Float32x2(corners)) = mesh.attribute(ATTRIBUTE_VOXEL_QUAD_CORNER) else { panic!("missing corners") };
-        assert_eq!(corners[..4], [[-0.5,-0.5],[0.5,-0.5],[-0.5,0.5],[0.5,0.5]]);
+        let Some(VertexAttributeValues::Uint32(ids)) = mesh.attribute(ATTRIBUTE_VOXEL_POINT_INDEX)
+        else {
+            panic!("missing point index")
+        };
+        assert_eq!(ids, &[0, 0, 0, 0, 1, 1, 1, 1]);
+        let Some(VertexAttributeValues::Float32x2(corners)) =
+            mesh.attribute(ATTRIBUTE_VOXEL_QUAD_CORNER)
+        else {
+            panic!("missing corners")
+        };
+        assert_eq!(
+            corners[..4],
+            [[-0.5, -0.5], [0.5, -0.5], [-0.5, 0.5], [0.5, 0.5]]
+        );
         assert_eq!(corners[..4], corners[4..]);
     }
 }

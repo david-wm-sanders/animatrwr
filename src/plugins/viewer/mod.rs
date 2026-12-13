@@ -7,10 +7,10 @@ mod debug;
 mod stress_test;
 mod ui;
 
-use bevy::prelude::*;
 use crate::VoxelAnimSet;
+use bevy::prelude::*;
 pub use camera::setup_scene;
-pub use catalog::{configure_rwr_source, DemoCharacter, DiscoveredRwrFiles};
+pub use catalog::{DemoCharacter, DiscoveredRwrFiles, configure_rwr_source};
 
 /// Viewer preferences for the controls panel and skeleton overlay.
 #[derive(Resource)]
@@ -23,7 +23,10 @@ pub struct AnimationViewer {
 
 impl Default for AnimationViewer {
     fn default() -> Self {
-        Self { show_sticks: false, show_ui: true }
+        Self {
+            show_sticks: false,
+            show_ui: true,
+        }
     }
 }
 
@@ -42,7 +45,6 @@ enum ViewerSet {
     Shortcuts,
 }
 
-
 /// Installs the interactive viewer after [`crate::VoxelAnimPlugin`].
 ///
 /// Includes the fallback character, camera controllers, model catalog, controls,
@@ -54,8 +56,12 @@ impl Plugin for ViewerPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<ViewerMode>()
             .init_resource::<AnimationViewer>()
-            .configure_sets(Update, (ViewerSet::Mode, ViewerSet::Search, ViewerSet::Shortcuts)
-                .chain().in_set(VoxelAnimSet::Controls))
+            .configure_sets(
+                Update,
+                (ViewerSet::Mode, ViewerSet::Search, ViewerSet::Shortcuts)
+                    .chain()
+                    .in_set(VoxelAnimSet::Controls),
+            )
             .add_plugins((stress_test::StressTestPlugin, camera::ViewerCameraPlugin));
         catalog::register(app);
         controls::register(app);

@@ -1,5 +1,5 @@
 //! Standalone viewer entry point. Register external sources before the asset server.
-use animatrwr::{VoxelAnimPlugin, ViewerPlugin, plugins::viewer::configure_rwr_source};
+use animatrwr::{ViewerPlugin, VoxelAnimPlugin, plugins::viewer::configure_rwr_source};
 use bevy::prelude::*;
 use bevy::window::WindowResolution;
 use std::path::PathBuf;

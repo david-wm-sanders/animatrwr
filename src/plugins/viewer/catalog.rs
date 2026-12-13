@@ -1,11 +1,11 @@
 //! External XML requests resolve asynchronously while the embedded demo is visible.
 //! Replace the demo only after the entire catalog has been checked for compatibility.
-use std::path::{Path, PathBuf};
-use bevy::asset::io::{file::FileAssetReader, AssetSourceBuilder};
-use bevy::prelude::*;
 use crate::assets::{RwrXmlAsset, VoxelAnimationAsset, VoxelModelAsset};
 use crate::discovery::{discover_vanilla_models, find_rwr_install_path, find_soldier_animations};
-use crate::plugins::voxel_anim::{prepare_pending_characters, spawn_voxel_character, VoxelAnimSet};
+use crate::plugins::voxel_anim::{VoxelAnimSet, prepare_pending_characters, spawn_voxel_character};
+use bevy::asset::io::{AssetSourceBuilder, file::FileAssetReader};
+use bevy::prelude::*;
+use std::path::{Path, PathBuf};
 
 /// Paths relative to the registered `rwr` asset source.
 #[derive(Resource, Default)]
@@ -41,6 +41,14 @@ pub(super) struct ModelCatalog {
 pub(super) struct ViewerSelection {
     pub active: usize,
     pub character: Option<Entity>,
+}
+
+/// Shared system parameters for actions that change the selected character.
+#[derive(bevy::ecs::system::SystemParam)]
+pub(super) struct CatalogSelection<'w> {
+    pub catalog: Res<'w, ModelCatalog>,
+    pub selection: ResMut<'w, ViewerSelection>,
+    pub animations: Res<'w, Assets<VoxelAnimationAsset>>,
 }
 
 /// Discovers vanilla data and registers its asset source before `DefaultPlugins`.
@@ -82,7 +90,9 @@ pub fn configure_rwr_source(app: &mut App, override_path: Option<&Path>) {
             animations: relative_animations,
         });
     } else {
-        warn!("RWR installation path could not be resolved; using bundled fallback assets (pass --rwr-dir <path> to set it manually)");
+        warn!(
+            "RWR installation path could not be resolved; using bundled fallback assets (pass --rwr-dir <path> to set it manually)"
+        );
     }
 }
 
@@ -93,7 +103,12 @@ pub(super) fn register(app: &mut App) {
         .init_resource::<ViewerSelection>()
         .init_resource::<DiscoveredRwrFiles>()
         .add_systems(Startup, (load_external_catalog, setup_demo_character))
-        .add_systems(Update, finish_external_catalog.in_set(VoxelAnimSet::Spawn).before(prepare_pending_characters));
+        .add_systems(
+            Update,
+            finish_external_catalog
+                .in_set(VoxelAnimSet::Spawn)
+                .before(prepare_pending_characters),
+        );
 }
 
 fn setup_demo_character(mut commands: Commands, asset_server: Res<AssetServer>) {
@@ -108,9 +123,7 @@ fn setup_demo_character(mut commands: Commands, asset_server: Res<AssetServer>) 
         "dancing, flossing",
         Transform::IDENTITY,
     );
-    commands
-        .entity(entity)
-        .insert(DemoCharacter);
+    commands.entity(entity).insert(DemoCharacter);
 }
 
 fn load_external_catalog(
@@ -144,7 +157,6 @@ fn load_external_catalog(
     );
 }
 
-
 #[derive(bevy::ecs::system::SystemParam)]
 struct CatalogAssets<'w> {
     external_assets: ResMut<'w, Assets<RwrXmlAsset>>,
@@ -161,7 +173,11 @@ fn finish_external_catalog(
     fallback: Query<Entity, With<DemoCharacter>>,
     asset_server: Res<AssetServer>,
 ) {
-    let CatalogAssets {mut external_assets, mut models, mut animations} = assets;
+    let CatalogAssets {
+        mut external_assets,
+        mut models,
+        mut animations,
+    } = assets;
     if loading.started {
         return;
     }
@@ -300,7 +316,10 @@ fn finish_external_catalog(
 }
 
 fn preferred_model(models: &[(String, Handle<VoxelModelAsset>)]) -> usize {
-    models.iter().position(|(name, _)| name.eq_ignore_ascii_case("soldier_agent_female")).unwrap_or(0)
+    models
+        .iter()
+        .position(|(name, _)| name.eq_ignore_ascii_case("soldier_agent_female"))
+        .unwrap_or(0)
 }
 
 pub(super) fn preferred_clip(animation: &VoxelAnimationAsset) -> String {
@@ -315,7 +334,6 @@ pub(super) fn preferred_clip(animation: &VoxelAnimationAsset) -> String {
         })
         .unwrap_or_else(|| "0".to_owned())
 }
-
 
 pub(super) fn activate_external_model(
     commands: &mut Commands,
@@ -350,7 +368,6 @@ pub(super) fn activate_external_model(
         Transform::IDENTITY,
     ));
 }
-
 
 #[cfg(test)]
 mod tests {

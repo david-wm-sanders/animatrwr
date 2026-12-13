@@ -42,9 +42,7 @@ opt-level = 3
 
 # Enable more optimization in the release profile at the cost of compile time.
 [profile.release]
-# Compile the entire crate as one unit.
-# Slows compile times, marginal improvements.
+# Split optimized code generation across four units for parallel compilation.
 codegen-units = 4
-# Do a second optimization pass over the entire program, including dependencies.
-# Slows compile times, marginal improvements.
+# Enable cross-crate optimization with ThinLTO.
 lto = "thin"

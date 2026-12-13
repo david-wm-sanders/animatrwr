@@ -1,17 +1,30 @@
 //! Combined catalog and clip search. Labels ignore picking so the entire row is clickable.
-use bevy::prelude::*;
 use bevy::input::ButtonState;
 use bevy::input::keyboard::{Key, KeyboardInput};
 use bevy::picking::{Pickable, hover::PickingInteraction};
+use bevy::prelude::*;
 
-use crate::{AnimationPlayer, AnimationSet, ClipTransition, assets::VoxelAnimationAsset};
+use super::super::{
+    ViewerMode, ViewerSet,
+    catalog::{CatalogSelection, ModelCatalog, activate_external_model},
+    controls::select_clip,
+};
 use super::SearchState;
-use super::super::{ViewerMode, ViewerSet, controls::select_clip, catalog::{ModelCatalog, ViewerSelection, activate_external_model}};
+use crate::{AnimationPlayer, AnimationSet, ClipTransition, assets::VoxelAnimationAsset};
 
 pub(super) fn register(app: &mut App) {
-    app.add_systems(Startup, setup_search_picker)
-        .add_systems(Update, (read_search_input, update_row_colors, apply_selection, update_panel, update_results)
-            .chain().in_set(ViewerSet::Search));
+    app.add_systems(Startup, setup_search_picker).add_systems(
+        Update,
+        (
+            read_search_input,
+            update_row_colors,
+            apply_selection,
+            update_panel,
+            update_results,
+        )
+            .chain()
+            .in_set(ViewerSet::Search),
+    );
 }
 
 #[derive(Component)]
@@ -34,7 +47,6 @@ enum SearchChoice {
     Model(usize),
     Animation(String),
 }
-
 
 fn setup_search_picker(mut commands: Commands) {
     let panel = commands
@@ -105,8 +117,11 @@ fn setup_search_picker(mut commands: Commands) {
     });
 }
 
-
-fn read_search_input(mut keyboard: MessageReader<KeyboardInput>, mut search: ResMut<SearchState>, mode: Res<ViewerMode>) {
+fn read_search_input(
+    mut keyboard: MessageReader<KeyboardInput>,
+    mut search: ResMut<SearchState>,
+    mode: Res<ViewerMode>,
+) {
     let keyboard_events = keyboard.read().cloned().collect::<Vec<_>>();
     if !search.open
         && *mode == ViewerMode::SingleModel
@@ -139,7 +154,10 @@ fn read_search_input(mut keyboard: MessageReader<KeyboardInput>, mut search: Res
 }
 
 fn update_row_colors(
-    mut row_backgrounds: Query<(&PickingInteraction, &mut BackgroundColor), With<SearchResultEntry>>,
+    mut row_backgrounds: Query<
+        (&PickingInteraction, &mut BackgroundColor),
+        With<SearchResultEntry>,
+    >,
 ) {
     for (interaction, mut color) in &mut row_backgrounds {
         color.0 = match interaction {
@@ -150,22 +168,24 @@ fn update_row_colors(
     }
 }
 
-#[derive(bevy::ecs::system::SystemParam)]
-struct PickerCatalog<'w> {
-    catalog: Res<'w, ModelCatalog>,
-    selection: ResMut<'w, ViewerSelection>,
-    animations: Res<'w, Assets<VoxelAnimationAsset>>,
-}
-
 fn apply_selection(
     mut commands: Commands,
     mut search: ResMut<SearchState>,
-    data: PickerCatalog,
+    data: CatalogSelection,
     mode: Res<ViewerMode>,
-    mut characters: Query<(Entity, &AnimationSet, &mut AnimationPlayer, &mut ClipTransition)>,
+    mut characters: Query<(
+        Entity,
+        &AnimationSet,
+        &mut AnimationPlayer,
+        &mut ClipTransition,
+    )>,
     clicked_rows: Query<(&PickingInteraction, &SearchResultEntry), Changed<PickingInteraction>>,
 ) {
-    let PickerCatalog {catalog, mut selection, animations} = data;
+    let CatalogSelection {
+        catalog,
+        mut selection,
+        animations,
+    } = data;
     let mut selected = None;
     for (interaction, entry) in &clicked_rows {
         if *interaction == PickingInteraction::Pressed {
@@ -174,7 +194,10 @@ fn apply_selection(
         }
     }
 
-    if search.open && *mode == ViewerMode::SingleModel && let Some(choice) = selected {
+    if search.open
+        && *mode == ViewerMode::SingleModel
+        && let Some(choice) = selected
+    {
         let character = selection
             .character
             .filter(|entity| characters.get(*entity).is_ok())
@@ -190,7 +213,7 @@ fn apply_selection(
                 activate_external_model(
                     &mut commands,
                     &catalog,
-                &mut selection,
+                    &mut selection,
                     &animations,
                     index,
                     selected_clip.as_deref(),
@@ -206,7 +229,6 @@ fn apply_selection(
         }
         search.open = false;
     }
-
 }
 
 fn update_panel(
@@ -233,19 +255,18 @@ fn update_panel(
     }
 }
 
-fn filtered_results(catalog: &ModelCatalog, animation: &VoxelAnimationAsset, query: &str) -> Vec<(String, SearchChoice)> {
+fn filtered_results(
+    catalog: &ModelCatalog,
+    animation: &VoxelAnimationAsset,
+    query: &str,
+) -> Vec<(String, SearchChoice)> {
     let query = query.to_lowercase();
     let mut matches = catalog
         .models
         .iter()
         .enumerate()
         .filter(|(_, (name, _))| name.to_lowercase().contains(&query))
-        .map(|(index, (name, _))| {
-            (
-                format!("MODEL  -  {name}"),
-                SearchChoice::Model(index),
-            )
-        })
+        .map(|(index, (name, _))| (format!("MODEL  -  {name}"), SearchChoice::Model(index)))
         .chain(
             animation
                 .name_to_index
@@ -292,7 +313,10 @@ fn update_results(
         .animations
         .clone()
         .or_else(|| characters.iter().next().map(|set| set.0.clone()));
-    let Some(animation) = animation_handle.as_ref().and_then(|handle| animations.get(handle)) else {
+    let Some(animation) = animation_handle
+        .as_ref()
+        .and_then(|handle| animations.get(handle))
+    else {
         return;
     };
 
@@ -314,7 +338,11 @@ fn update_results(
     replace_rows(&mut commands, &results, matches);
 }
 
-fn replace_rows(commands: &mut Commands, results: &ResultRows, matches: Vec<(String, SearchChoice)>) {
+fn replace_rows(
+    commands: &mut Commands,
+    results: &ResultRows,
+    matches: Vec<(String, SearchChoice)>,
+) {
     for row in &results.rows {
         commands.entity(row).despawn();
     }
@@ -368,10 +396,62 @@ fn replace_rows(commands: &mut Commands, results: &ResultRows, matches: Vec<(Str
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pressing_an_animation_row_starts_a_cross_fade_and_closes_search() {
+        let mut app = App::new();
+        app.init_resource::<ViewerMode>()
+            .init_resource::<ModelCatalog>()
+            .init_resource::<crate::plugins::viewer::catalog::ViewerSelection>()
+            .init_resource::<Assets<VoxelAnimationAsset>>()
+            .insert_resource(SearchState {
+                open: true,
+                query: "walk".into(),
+            })
+            .add_systems(Update, apply_selection);
+        let character = app
+            .world_mut()
+            .spawn((
+                AnimationSet(Handle::default()),
+                AnimationPlayer {
+                    clip_name: "still".into(),
+                    time: 0.,
+                    speed: 1.,
+                    playing: false,
+                },
+                ClipTransition::default(),
+            ))
+            .id();
+        app.world_mut().spawn((
+            SearchResultEntry(SearchChoice::Animation("walking".into())),
+            PickingInteraction::Pressed,
+        ));
+        app.update();
+        let world = app.world();
+        assert!(!world.resource::<SearchState>().open);
+        let player = world.get::<AnimationPlayer>(character).unwrap();
+        assert_eq!(player.clip_name, "walking");
+        assert!(player.playing);
+        let transition = world.get::<ClipTransition>(character).unwrap();
+        let outgoing = transition.outgoing.as_ref().unwrap();
+        assert_eq!(
+            (outgoing.clip_name.as_str(), outgoing.duration),
+            ("still", 0.2)
+        );
+    }
+
     #[test]
     fn search_sorts_case_insensitively_and_keeps_catalog_indices() {
-        let animation = crate::parsing::parse_animation_asset(include_str!("../../../assets/soldier.animations")).unwrap();
-        let catalog = ModelCatalog { models: ["Z_Dance", "a_dance"].map(|name| (name.to_owned(), Handle::default())).into(), ..default() };
+        let animation = crate::parsing::parse_animation_asset(include_str!(
+            "../../../assets/soldier.animations"
+        ))
+        .unwrap();
+        let catalog = ModelCatalog {
+            models: ["Z_Dance", "a_dance"]
+                .map(|name| (name.to_owned(), Handle::default()))
+                .into(),
+            ..default()
+        };
         let results = filtered_results(&catalog, &animation, "DaNc");
         assert_eq!(results.len(), 3);
         assert!(matches!(results[0].1, SearchChoice::Animation(_)));

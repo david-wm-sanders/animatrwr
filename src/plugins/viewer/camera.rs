@@ -1,14 +1,16 @@
 //! The main camera owns the outline camera as a child. Only its controller changes with the mode.
-use bevy::prelude::*;
 use bevy::camera::visibility::RenderLayers;
-use bevy::camera_controller::{free_camera::FreeCameraPlugin, pan_orbit_camera::controller::MinimalPanOrbitCameraPlugin};
 use bevy::camera_controller::free_camera::{FreeCamera, FreeCameraState};
 use bevy::camera_controller::pan_orbit_camera::controller::component::Sensitivity;
 use bevy::camera_controller::pan_orbit_camera::prelude::PanOrbitCamera;
+use bevy::camera_controller::{
+    free_camera::FreeCameraPlugin, pan_orbit_camera::controller::MinimalPanOrbitCameraPlugin,
+};
 use bevy::input::mouse::AccumulatedMouseMotion;
+use bevy::prelude::*;
 
-use crate::{assets::VoxelModelAsset, components::VoxelModelRef, VoxelAnimSet};
 use super::{ViewerMode, catalog::ModelCatalog, stress_test};
+use crate::{VoxelAnimSet, assets::VoxelModelAsset, components::VoxelModelRef};
 
 pub(super) struct ViewerCameraPlugin;
 
@@ -16,8 +18,19 @@ impl Plugin for ViewerCameraPlugin {
     fn build(&self, app: &mut App) {
         app.add_plugins((MinimalPanOrbitCameraPlugin, FreeCameraPlugin))
             .add_systems(Startup, setup_scene)
-            .add_systems(PreUpdate, pan_orbit_input.before(PanOrbitCamera::update_camera_positions))
-            .add_systems(Update, (switch_controller.after(super::ViewerSet::Mode).in_set(VoxelAnimSet::Controls), initialize_orbit_target));
+            .add_systems(
+                PreUpdate,
+                pan_orbit_input.before(PanOrbitCamera::update_camera_positions),
+            )
+            .add_systems(
+                Update,
+                (
+                    switch_controller
+                        .after(super::ViewerSet::Mode)
+                        .in_set(VoxelAnimSet::Controls),
+                    initialize_orbit_target,
+                ),
+            );
     }
 }
 
@@ -26,7 +39,6 @@ struct FixedOrbitTarget(Option<Vec3>);
 
 #[derive(Component)]
 struct ViewerCamera;
-
 
 fn switch_controller(
     mode: Res<ViewerMode>,
@@ -187,7 +199,6 @@ fn pan_orbit_input(
         }
     }
 }
-
 
 /// Creates the orbit camera on layer 0 and its outline child on layer 1.
 /// Installed automatically by [`super::ViewerPlugin`].

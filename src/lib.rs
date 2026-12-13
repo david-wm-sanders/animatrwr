@@ -32,12 +32,14 @@ pub mod components;
 pub mod discovery;
 pub mod parsing;
 pub mod plugins;
-pub mod systems;
 mod skeleton;
+pub mod systems;
 
 pub use components::{AnimationFinished, AnimationPlayer, AnimationSet, ClipTransition};
-pub use plugins::voxel_anim::{spawn_voxel_character, VoxelAnimPlugin, VoxelAnimSet, VoxelRenderSettings};
 pub use plugins::viewer::ViewerPlugin;
+pub use plugins::voxel_anim::{
+    VoxelAnimPlugin, VoxelAnimSet, VoxelRenderSettings, spawn_voxel_character,
+};
 
 // Keep these macros at the source root so their embedded:// paths are stable.
 fn register_viewer_assets(app: &mut bevy::prelude::App) {

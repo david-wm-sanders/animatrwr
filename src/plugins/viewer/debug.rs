@@ -1,7 +1,12 @@
 //! Draw evaluated stick constraints or their rest-pose counterparts in world space.
-use bevy::prelude::*;
-use crate::{assets::{VoxelAnimationAsset, VoxelModelAsset}, components::{AnimationSet, AnimationPlayer, VoxelModelRef}, plugins::voxel_anim::sample_clip, VoxelAnimSet, VoxelRenderSettings};
 use super::AnimationViewer;
+use crate::{
+    VoxelAnimSet, VoxelRenderSettings,
+    assets::{VoxelAnimationAsset, VoxelModelAsset},
+    components::{AnimationPlayer, AnimationSet, VoxelModelRef},
+    plugins::voxel_anim::sample_clip,
+};
+use bevy::prelude::*;
 
 pub(super) fn register(app: &mut App) {
     app.add_systems(Update, draw_stick_skeletons.in_set(VoxelAnimSet::DebugDraw));

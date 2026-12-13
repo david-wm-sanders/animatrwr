@@ -1,10 +1,10 @@
 //! Typed game assets shared by embedded files and the external XML loader.
 mod loaders;
-pub use loaders::{RwrXmlLoader, VoxelAnimationLoader, VoxelModelLoader};
+use crate::components::*;
 use bevy::prelude::*;
 use bevy::reflect::TypePath;
+pub use loaders::{RwrXmlLoader, VoxelAnimationLoader, VoxelModelLoader};
 use std::collections::HashMap;
-use crate::components::*;
 
 /// Rest geometry and precomputed binding data shared by instances of one model.
 #[derive(Asset, TypePath, Debug, Clone)]
@@ -39,7 +39,10 @@ pub struct VoxelAnimationAsset {
 }
 
 /// Parsed RWR XML. The root tag determines which runtime asset it contains.
-#[expect(clippy::large_enum_variant, reason = "Preserve the public variant types of this temporary loading asset")]
+#[expect(
+    clippy::large_enum_variant,
+    reason = "Preserve the public variant types of this temporary loading asset"
+)]
 #[derive(Asset, TypePath, Debug, Clone)]
 pub enum RwrXmlAsset {
     /// Geometry and skeleton from a `<model>` document.

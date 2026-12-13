@@ -5,14 +5,14 @@ mod material;
 mod mesh;
 mod spawn;
 
-use bevy::prelude::*;
 use crate::assets::*;
 use crate::components::AnimationFinished;
+pub(crate) use animation::sample_clip;
+use bevy::prelude::*;
 pub use material::{SkinnedBillboardMaterial, SkinnedUniforms, VoxelRenderSettings};
 pub use mesh::build_voxel_billboard_mesh;
 pub use spawn::spawn_voxel_character;
 pub(crate) use spawn::{prepare_pending_characters, spawn_voxel_character_with_playback};
-pub(crate) use animation::sample_clip;
 
 /// Ordered phases in Bevy's `Update` schedule. Controls and debug drawing are extension points.
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
@@ -57,8 +57,17 @@ impl Plugin for VoxelAnimPlugin {
                 )
                     .chain(),
             )
-            .add_systems(Update, prepare_pending_characters.in_set(VoxelAnimSet::Spawn))
-            .add_systems(Update, animation::animate_skeletons.in_set(VoxelAnimSet::Animate))
-            .add_systems(Update, material::update_skinned_materials.in_set(VoxelAnimSet::UploadMaterials));
+            .add_systems(
+                Update,
+                prepare_pending_characters.in_set(VoxelAnimSet::Spawn),
+            )
+            .add_systems(
+                Update,
+                animation::animate_skeletons.in_set(VoxelAnimSet::Animate),
+            )
+            .add_systems(
+                Update,
+                material::update_skinned_materials.in_set(VoxelAnimSet::UploadMaterials),
+            );
     }
 }

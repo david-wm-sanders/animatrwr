@@ -1,11 +1,14 @@
 //! Deferred spawning keeps the entity ID stable while assets load.
 //! The two render children share geometry and have distinct material uniforms.
+use super::{
+    SkinnedBillboardMaterial, SkinnedUniforms, build_voxel_billboard_mesh,
+    mesh::build_voxel_point_buffer,
+};
+use crate::assets::{VoxelAnimationAsset, VoxelModelAsset};
+use crate::components::*;
 use bevy::camera::visibility::{NoFrustumCulling, RenderLayers};
 use bevy::prelude::*;
 use bevy::render::storage::ShaderBuffer;
-use crate::assets::{VoxelModelAsset, VoxelAnimationAsset};
-use crate::components::*;
-use super::{SkinnedBillboardMaterial, SkinnedUniforms, build_voxel_billboard_mesh, mesh::build_voxel_point_buffer};
 
 /// Queues a character and returns its entity immediately.
 ///
@@ -50,8 +53,16 @@ pub fn spawn_voxel_character(
     transform: Transform,
 ) -> Entity {
     spawn_voxel_character_with_playback(
-        commands, model, animations, transform,
-        AnimationPlayer { clip_name: clip_name.into(), time: 0.0, playing: true, speed: 1.0 },
+        commands,
+        model,
+        animations,
+        transform,
+        AnimationPlayer {
+            clip_name: clip_name.into(),
+            time: 0.0,
+            playing: true,
+            speed: 1.0,
+        },
     )
 }
 

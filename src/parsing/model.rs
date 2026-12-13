@@ -4,9 +4,9 @@ use quick_xml::de::from_str;
 use std::collections::HashMap;
 use std::io::{Error, ErrorKind};
 
-use crate::assets::VoxelModelAsset;
-use crate::components::{VoxelPoint, MAX_BONES};
 use super::ModelXml;
+use crate::assets::VoxelModelAsset;
+use crate::components::{MAX_BONES, VoxelPoint};
 
 /// Parses a voxel model, keeping the first constraint for each bound voxel.
 ///
@@ -86,10 +86,12 @@ pub(crate) fn parse_voxel_model_with_source(
         inverse_bind_poses[i] = Mat4::from_translation(-pos_a);
     }
 
-
     for bone in 0..stick_particle_indices.len() {
         (bone_reference_indices[bone], bone_rest_axes[bone]) = crate::skeleton::rest_frame(
-            bone, &stick_particle_indices, &particle_positions, bone_rest_dirs[bone],
+            bone,
+            &stick_particle_indices,
+            &particle_positions,
+            bone_rest_dirs[bone],
         );
     }
 
@@ -151,7 +153,9 @@ pub(crate) fn parse_voxel_model_with_source(
         );
     }
     if duplicate_bindings > 0 {
-        warn!("Model '{source}' contains {duplicate_bindings} duplicate voxel bindings; first constraint assignment was kept");
+        warn!(
+            "Model '{source}' contains {duplicate_bindings} duplicate voxel bindings; first constraint assignment was kept"
+        );
     }
 
     let mut bounds_min = Vec3::splat(f32::INFINITY);
@@ -182,7 +186,6 @@ pub(crate) fn parse_voxel_model_with_source(
         particle_count,
     })
 }
-
 
 #[cfg(test)]
 mod tests {
@@ -232,14 +235,19 @@ mod tests {
             xml.replace("index=\"0\"", "index=\"42\""),
             xml.replace("constraintIndex=\"1\"", "constraintIndex=\"5\""),
         ] {
-            assert_eq!(parse_voxel_model(&bad).unwrap_err().kind(), std::io::ErrorKind::InvalidData);
+            assert_eq!(
+                parse_voxel_model(&bad).unwrap_err().kind(),
+                std::io::ErrorKind::InvalidData
+            );
         }
     }
 
     #[test]
     fn maps_sparse_particle_ids_to_frame_order() {
-        let xml = MODEL_WITH_DUPLICATE_AND_UNBOUND_VOXELS.replace("id=\"2\"", "id=\"42\"").replace("b=\"2\"", "b=\"42\"");
+        let xml = MODEL_WITH_DUPLICATE_AND_UNBOUND_VOXELS
+            .replace("id=\"2\"", "id=\"42\"")
+            .replace("b=\"2\"", "b=\"42\"");
         let model = parse_voxel_model(&xml).unwrap();
-        assert_eq!(model.stick_particle_indices, [(0,1), (1,2)]);
+        assert_eq!(model.stick_particle_indices, [(0, 1), (1, 2)]);
     }
 }

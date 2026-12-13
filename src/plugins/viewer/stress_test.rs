@@ -1,7 +1,13 @@
 //! Stress-test transitions own the grid entities, leaving the single-model selection intact.
+use super::{
+    ViewerMode,
+    catalog::{CatalogSelection, ModelCatalog, ViewerSelection, preferred_clip},
+};
+use crate::{
+    AnimationPlayer, assets::VoxelAnimationAsset,
+    plugins::voxel_anim::spawn_voxel_character_with_playback,
+};
 use bevy::prelude::*;
-use crate::{AnimationPlayer, assets::VoxelAnimationAsset,  plugins::voxel_anim::spawn_voxel_character_with_playback};
-use super::{ViewerMode, catalog::{ModelCatalog, ViewerSelection, preferred_clip}};
 
 pub(super) struct StressTestPlugin;
 
@@ -32,12 +38,19 @@ impl Grid {
 
     pub(super) fn new(count: usize) -> Self {
         let columns = (count as f32).sqrt().ceil().max(1.0) as usize;
-        Self { columns, rows: count.div_ceil(columns) }
+        Self {
+            columns,
+            rows: count.div_ceil(columns),
+        }
     }
 
     fn position(&self, index: usize) -> Vec3 {
         let centered = |i: usize, n: usize| (i as f32 - (n as f32 - 1.0) * 0.5) * Self::SPACING;
-        Vec3::new(centered(index % self.columns, self.columns), 0.0, centered(index / self.columns, self.rows))
+        Vec3::new(
+            centered(index % self.columns, self.columns),
+            0.0,
+            centered(index / self.columns, self.rows),
+        )
     }
 
     pub(super) fn camera_distance(&self) -> f32 {
@@ -45,26 +58,23 @@ impl Grid {
     }
 }
 
-#[derive(bevy::ecs::system::SystemParam)]
-struct StressCatalog<'w> {
-    catalog: Res<'w, ModelCatalog>,
-    selection: ResMut<'w, ViewerSelection>,
-    animations: Res<'w, Assets<VoxelAnimationAsset>>,
-}
-
 fn toggle(
     keys: Res<ButtonInput<KeyCode>>,
     mut search: ResMut<super::ui::SearchState>,
     mut mode: ResMut<ViewerMode>,
     mut state: ResMut<StressTestState>,
-    data: StressCatalog,
+    data: CatalogSelection,
     mut commands: Commands,
     players: Query<&AnimationPlayer>,
 ) {
     if !keys.just_pressed(KeyCode::KeyX) {
         return;
     }
-    let StressCatalog {catalog, mut selection, animations} = data;
+    let CatalogSelection {
+        catalog,
+        mut selection,
+        animations,
+    } = data;
     search.open = false;
     let Some(handle) = &catalog.animations else {
         warn!("Stress test requires the external RWR model catalog");
@@ -81,21 +91,49 @@ fn toggle(
 
     match *mode {
         ViewerMode::SingleModel => {
-            let playback = selection.character.and_then(|id| players.get(id).ok()).cloned();
-            state.enter(&mut commands, &mut selection, &catalog, handle, animation, playback);
+            let playback = selection
+                .character
+                .and_then(|id| players.get(id).ok())
+                .cloned();
+            state.enter(
+                &mut commands,
+                &mut selection,
+                &catalog,
+                handle,
+                animation,
+                playback,
+            );
             *mode = ViewerMode::StressTest;
         }
         ViewerMode::StressTest => {
-            let playback = state.characters.iter().find_map(|&id| players.get(id).ok()).cloned();
-            state.exit(&mut commands, &mut selection, &catalog, handle, animation, playback);
+            let playback = state
+                .characters
+                .iter()
+                .find_map(|&id| players.get(id).ok())
+                .cloned();
+            state.exit(
+                &mut commands,
+                &mut selection,
+                &catalog,
+                handle,
+                animation,
+                playback,
+            );
             *mode = ViewerMode::SingleModel;
         }
     }
 }
 
-fn compatible_playback(player: Option<AnimationPlayer>, animation: &VoxelAnimationAsset, fallback: &str) -> AnimationPlayer {
+fn compatible_playback(
+    player: Option<AnimationPlayer>,
+    animation: &VoxelAnimationAsset,
+    fallback: &str,
+) -> AnimationPlayer {
     let mut player = player.unwrap_or_else(|| AnimationPlayer {
-        clip_name: fallback.to_owned(), time: 0.0, playing: true, speed: 1.0,
+        clip_name: fallback.to_owned(),
+        time: 0.0,
+        playing: true,
+        speed: 1.0,
     });
     if !animation.name_to_index.contains_key(&player.clip_name) {
         player.clip_name = preferred_clip(animation);
@@ -104,16 +142,28 @@ fn compatible_playback(player: Option<AnimationPlayer>, animation: &VoxelAnimati
 }
 
 impl StressTestState {
-    fn enter(&mut self, commands: &mut Commands, selection: &mut ViewerSelection, catalog: &ModelCatalog,
-        handle: &Handle<VoxelAnimationAsset>, animation: &VoxelAnimationAsset, player: Option<AnimationPlayer>) {
+    fn enter(
+        &mut self,
+        commands: &mut Commands,
+        selection: &mut ViewerSelection,
+        catalog: &ModelCatalog,
+        handle: &Handle<VoxelAnimationAsset>,
+        animation: &VoxelAnimationAsset,
+        player: Option<AnimationPlayer>,
+    ) {
         let playback = compatible_playback(player, animation, "still");
         if let Some(entity) = selection.character.take() {
             commands.entity(entity).despawn();
         }
         let grid = Grid::new(catalog.models.len());
         for (index, (_, model)) in catalog.models.iter().enumerate() {
-            let entity = spawn_voxel_character_with_playback(commands, model.clone(), handle.clone(),
-                Transform::from_translation(grid.position(index)), playback.clone());
+            let entity = spawn_voxel_character_with_playback(
+                commands,
+                model.clone(),
+                handle.clone(),
+                Transform::from_translation(grid.position(index)),
+                playback.clone(),
+            );
             commands.entity(entity).insert(StressTestCharacter);
             self.characters.push(entity);
         }
@@ -121,15 +171,27 @@ impl StressTestState {
         info!("Stress test enabled with {} models", catalog.models.len());
     }
 
-    fn exit(&mut self, commands: &mut Commands, selection: &mut ViewerSelection, catalog: &ModelCatalog,
-        handle: &Handle<VoxelAnimationAsset>, animation: &VoxelAnimationAsset, player: Option<AnimationPlayer>) {
+    fn exit(
+        &mut self,
+        commands: &mut Commands,
+        selection: &mut ViewerSelection,
+        catalog: &ModelCatalog,
+        handle: &Handle<VoxelAnimationAsset>,
+        animation: &VoxelAnimationAsset,
+        player: Option<AnimationPlayer>,
+    ) {
         let playback = compatible_playback(player, animation, &self.clip_name);
         for entity in self.characters.drain(..) {
             commands.entity(entity).despawn();
         }
         if let Some((_, model)) = catalog.models.get(selection.active) {
-            selection.character = Some(spawn_voxel_character_with_playback(commands, model.clone(),
-                handle.clone(), Transform::IDENTITY, playback));
+            selection.character = Some(spawn_voxel_character_with_playback(
+                commands,
+                model.clone(),
+                handle.clone(),
+                Transform::IDENTITY,
+                playback,
+            ));
         }
         info!("Stress test disabled");
     }

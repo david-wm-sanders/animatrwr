@@ -1,12 +1,26 @@
 //! Frame timing and the controls panel for both camera modes.
+use super::super::{
+    AnimationViewer, ViewerMode,
+    catalog::{ModelCatalog, ViewerSelection},
+};
+use crate::{
+    AnimationPlayer, AnimationSet, VoxelAnimSet, VoxelRenderSettings, assets::VoxelAnimationAsset,
+    components::VoxelModelRef,
+};
 use bevy::prelude::*;
-use crate::{AnimationPlayer, AnimationSet, VoxelAnimSet, VoxelRenderSettings, assets::VoxelAnimationAsset, components::VoxelModelRef};
-use super::super::{AnimationViewer, ViewerMode, catalog::{ModelCatalog, ViewerSelection}};
 
 pub(super) fn register(app: &mut App) {
     app.init_resource::<FrameStats>()
         .add_systems(Startup, setup_viewer_hud)
-        .add_systems(Update, (update_frame_stats, update_viewer_hud.after(update_frame_stats).after(VoxelAnimSet::Animate)));
+        .add_systems(
+            Update,
+            (
+                update_frame_stats,
+                update_viewer_hud
+                    .after(update_frame_stats)
+                    .after(VoxelAnimSet::Animate),
+            ),
+        );
 }
 
 #[derive(Resource)]
@@ -22,10 +36,8 @@ impl Default for FrameStats {
     }
 }
 
-
 #[derive(Component)]
 struct ViewerHud;
-
 
 fn setup_viewer_hud(mut commands: Commands) {
     commands.spawn((
@@ -64,7 +76,16 @@ fn update_viewer_hud(
     characters: Query<(&VoxelModelRef, &AnimationSet, &AnimationPlayer)>,
     mut hud: Query<(&mut Text, &mut Visibility), With<ViewerHud>>,
 ) {
-    let HudData {settings, viewer, catalog, selection, mode, frame_stats, asset_server, animations} = data;
+    let HudData {
+        settings,
+        viewer,
+        catalog,
+        selection,
+        mode,
+        frame_stats,
+        asset_server,
+        animations,
+    } = data;
     let content = characters
         .iter()
         .next()

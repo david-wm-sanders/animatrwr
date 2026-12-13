@@ -1,18 +1,36 @@
 //! Playback and selection actions shared by keyboard shortcuts and picker rows.
+use super::{
+    AnimationViewer, ViewerMode, ViewerSet,
+    catalog::{CatalogSelection, activate_external_model},
+    ui::SearchState,
+};
+use crate::{
+    AnimationPlayer, AnimationSet, ClipTransition, VoxelRenderSettings, assets::VoxelAnimationAsset,
+};
 use bevy::prelude::*;
-use crate::{AnimationPlayer, AnimationSet, ClipTransition, VoxelRenderSettings, assets::VoxelAnimationAsset};
-use super::{AnimationViewer, ViewerMode, ViewerSet, catalog::{ModelCatalog, ViewerSelection, activate_external_model}, ui::SearchState};
 
 pub(super) fn register(app: &mut App) {
-    app.add_systems(Update, (display_shortcuts, model_shortcuts, playback_shortcuts)
-        .in_set(ViewerSet::Shortcuts).run_if(|search: Res<SearchState>| !search.open));
+    app.add_systems(
+        Update,
+        (display_shortcuts, model_shortcuts, playback_shortcuts)
+            .in_set(ViewerSet::Shortcuts)
+            .run_if(|search: Res<SearchState>| !search.open),
+    );
 }
 
-pub(super) fn select_clip(player: &mut AnimationPlayer, transition: &mut ClipTransition, name: String) {
+pub(super) fn select_clip(
+    player: &mut AnimationPlayer,
+    transition: &mut ClipTransition,
+    name: String,
+) {
     player.play_clip(transition, name, 0.2);
 }
 
-fn display_shortcuts(keys: Res<ButtonInput<KeyCode>>, mut viewer: ResMut<AnimationViewer>, mut settings: ResMut<VoxelRenderSettings>) {
+fn display_shortcuts(
+    keys: Res<ButtonInput<KeyCode>>,
+    mut viewer: ResMut<AnimationViewer>,
+    mut settings: ResMut<VoxelRenderSettings>,
+) {
     if keys.just_pressed(KeyCode::KeyH) {
         viewer.show_ui = !viewer.show_ui;
     }
@@ -31,13 +49,16 @@ fn display_shortcuts(keys: Res<ButtonInput<KeyCode>>, mut viewer: ResMut<Animati
 
 fn model_shortcuts(
     keys: Res<ButtonInput<KeyCode>>,
-    animations: Res<Assets<VoxelAnimationAsset>>,
+    data: CatalogSelection,
     characters: Query<&AnimationPlayer>,
-    catalog: Res<ModelCatalog>,
-    mut selection: ResMut<ViewerSelection>,
     mode: Res<ViewerMode>,
     mut commands: Commands,
 ) {
+    let CatalogSelection {
+        catalog,
+        mut selection,
+        animations,
+    } = data;
     if *mode == ViewerMode::SingleModel && catalog.models.len() > 1 {
         let next_model = keys.just_pressed(KeyCode::KeyM);
         let previous_model = keys.just_pressed(KeyCode::KeyK);
@@ -64,8 +85,11 @@ fn model_shortcuts(
     }
 }
 
-fn playback_shortcuts(keys: Res<ButtonInput<KeyCode>>, animations: Res<Assets<VoxelAnimationAsset>>,
-    mut characters: Query<(&AnimationSet, &mut AnimationPlayer, &mut ClipTransition)>) {
+fn playback_shortcuts(
+    keys: Res<ButtonInput<KeyCode>>,
+    animations: Res<Assets<VoxelAnimationAsset>>,
+    mut characters: Query<(&AnimationSet, &mut AnimationPlayer, &mut ClipTransition)>,
+) {
     for (set, mut player, mut transition) in &mut characters {
         let Some(animation) = animations.get(&set.0) else {
             continue;
