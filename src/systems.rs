@@ -417,7 +417,9 @@ fn finish_external_catalog(
                     .iter()
                     .flat_map(|clip| clip.keyframes.iter().map(|frame| frame.positions.len()))
                     .collect::<std::collections::BTreeSet<_>>();
-                info!("Parsed external soldier animations ({clip_count} clips, {frame_count} frames, per-frame particle counts {particle_counts:?})");
+                info!(
+                    "Parsed external soldier animations ({clip_count} clips, {frame_count} frames, per-frame particle counts {particle_counts:?})"
+                );
                 catalog.animations = Some(animations.add(animation))
             }
             Some(RwrXmlAsset::Model(_)) => {
@@ -454,11 +456,19 @@ fn finish_external_catalog(
         return;
     };
     if catalog.models.is_empty() {
-        info!("RWR asset load summary: 0 models loaded, {} failed to parse/load, {} contained non-model XML", catalog.failed_model_count, catalog.wrong_type_model_count);
+        info!(
+            "RWR asset load summary: 0 models loaded, {} failed to parse/load, {} contained non-model XML",
+            catalog.failed_model_count, catalog.wrong_type_model_count
+        );
         if catalog.candidate_count == 0 {
-            warn!("RWR model scan returned no XML character models; see [discovery] scan output for paths and skip reasons");
+            warn!(
+                "RWR model scan returned no XML character models; see [discovery] scan output for paths and skip reasons"
+            );
         } else {
-            warn!("All {} discovered RWR model candidates failed to load or parse; see preceding asset errors", catalog.candidate_count);
+            warn!(
+                "All {} discovered RWR model candidates failed to load or parse; see preceding asset errors",
+                catalog.candidate_count
+            );
         }
         return;
     }
@@ -475,7 +485,13 @@ fn finish_external_catalog(
         let model_particle_count = models.get(handle).map(|model| model.particle_count);
         model_particle_count.is_some_and(|count| animation_particle_counts.contains(&count))
     });
-    info!("RWR asset summary: {} models loaded, {} incompatible with animation particle counts {animation_particle_counts:?}, {} failed to parse/load, {} contained non-model XML", catalog.models.len(), loaded_model_count - catalog.models.len(), catalog.failed_model_count, catalog.wrong_type_model_count);
+    info!(
+        "RWR asset summary: {} models loaded, {} incompatible with animation particle counts {animation_particle_counts:?}, {} failed to parse/load, {} contained non-model XML",
+        catalog.models.len(),
+        loaded_model_count - catalog.models.len(),
+        catalog.failed_model_count,
+        catalog.wrong_type_model_count
+    );
     let active_model = catalog
         .models
         .iter()
@@ -919,7 +935,7 @@ fn setup_viewer_hud(mut commands: Commands) {
         // BackgroundColor(Color::srgba(0.035, 0.045, 0.06, 0.88)),
         Text::new("Loading model and animation…"),
         TextFont {
-            font_size: FontSize::Px(14.0),
+            font_size: FontSize::Px(12.0),
             ..default()
         },
         TextColor(Color::srgb(0.9, 0.93, 0.97)),
@@ -964,28 +980,41 @@ fn update_viewer_hud(
     viewer: Res<AnimationViewer>,
     external: Res<ExternalModelCatalog>,
     asset_server: Res<AssetServer>,
-    characters: Query<(&VoxelModelRef, &AnimationPlayer)>,
+    animations: Res<Assets<VoxelAnimationAsset>>,
+    characters: Query<(&VoxelModelRef, &AnimationSet, &AnimationPlayer)>,
     mut hud: Query<(&mut Text, &mut Visibility), With<ViewerHud>>,
 ) {
     let content = characters
         .iter()
         .next()
-        .map(|(model_ref, player)| {
-            let model_name = external
+        .map(|(model_ref, animation_set, player)| {
+            let external_model = external
                 .character
-                .filter(|entity| characters.get(*entity).is_ok())
-                .and_then(|_| external.models.get(external.active).map(|(name, _)| name.clone()))
-                .or_else(|| asset_server
-                .get_path(model_ref.0.id())
-                .and_then(|path| {
-                    path.path()
-                        .file_stem()
-                        .and_then(|name| name.to_str())
-                        .map(str::to_owned)
-                }))
-                .unwrap_or_else(|| "Unknown model".to_owned());
+                .and_then(|entity| characters.get(entity).ok())
+                .and_then(|_| external.models.get(external.active));
+            let (model_position, model_total, model_name) = if let Some((name, _)) = external_model
+            {
+                (external.active + 1, external.models.len(), name.clone())
+            } else {
+                let name = asset_server
+                    .get_path(model_ref.0.id())
+                    .and_then(|path| {
+                        path.path()
+                            .file_stem()
+                            .and_then(|name| name.to_str())
+                            .map(str::to_owned)
+                    })
+                    .unwrap_or_else(|| "Unknown model".to_owned());
+                (1, 1, name)
+            };
+            let animation = animations.get(&animation_set.0);
+            let animation_position = animation
+                .and_then(|asset| asset.name_to_index.get(&player.clip_name))
+                .map(|&index| index + 1)
+                .unwrap_or(0);
+            let animation_total = animation.map_or(0, |asset| asset.clips.len());
             format!(
-                "Model: {model_name}\nAnimation: {}{}\n\nCAMERA:\nRMB: Orbit\nA/D: Orbit left/right\nQ/E: Orbit up/down\nW/S: Zoom in/out\n\nANIMATION:\nN/P: Previous/next clip\nSpace: Pause/resume\n,/.: Step one frame\n\nOTHER:\nK/M: Previous/next model\nG: Toggle skeleton\nB: Bypass skinning ({})\nC: Toggle model/bone colors ({})\nH: Hide UI",
+                "Model: [{model_position}/{model_total}] {model_name}\nAnimation: [{animation_position}/{animation_total}] {}{}\n\nCAMERA:\nRMB: Orbit\nA/D: Orbit left/right\nQ/E: Orbit up/down\nW/S: Zoom in/out\n\nANIMATION:\nK/M: Previous/next model\nN/P: Previous/next clip\nSpace: Pause/resume\n,/.: Step one frame\n\nOTHER:\nG: Toggle skeleton\nB: Bypass skinning ({})\nC: Toggle model/bone colors ({})\nH: Hide UI",
                 player.clip_name,
                 if player.playing { "" } else { " (paused)" },
                 if viewer.bypass_skinning { "ON" } else { "OFF" },
