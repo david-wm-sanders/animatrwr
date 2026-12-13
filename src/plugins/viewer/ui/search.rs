@@ -64,9 +64,9 @@ fn setup_search_picker(mut commands: Commands) {
         .spawn((
             Node {
                 position_type: PositionType::Absolute,
-                left: percent(25),
+                left: percent(10),
                 top: percent(8),
-                width: percent(50),
+                width: percent(80),
                 height: percent(84),
                 padding: UiRect::all(px(12)),
                 flex_direction: FlexDirection::Column,
@@ -437,7 +437,7 @@ fn replace_rows(
                     Node {
                         width: percent(100),
                         min_width: percent(100),
-                        height: px(ROW_HEIGHT),
+                        min_height: px(ROW_HEIGHT),
                         align_items: AlignItems::Center,
                         padding: UiRect::horizontal(px(8)),
                         flex_shrink: 0.0,
