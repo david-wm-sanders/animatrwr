@@ -1,6 +1,6 @@
 # animatrwr improvement backlog
 
-The plugin refactor and high-priority behavioural fixes are complete. Check off each remaining item once its verification steps pass.
+The plugin refactor and all nine behavioural improvements are complete. Check off each remaining item once its verification steps pass.
 
 ## Behavioural improvements
 
@@ -12,11 +12,11 @@ The plugin refactor and high-priority behavioural fixes are complete. Check off 
 
 ### Medium priority
 
-- [ ] **Keep [skeleton gizmos](../src/plugins/viewer/debug.rs) aligned during cross-fades.** Draw the blended particle positions used by [pose evaluation](../src/plugins/voxel_anim/animation.rs). Check the start, midpoint and end of a transition with `G` enabled. With `B` enabled, sticks should follow the rest pose.
-- [ ] **Refresh the [orbit target](../src/plugins/viewer/camera.rs) when selection changes.** Use the selected model's rest-pose midpoint after keyboard selection, picker selection and LAB BENCH exit. Switch between a chick and a soldier and verify the pivot stays fixed during playback.
-- [ ] **Make [catalogue ordering](../src/plugins/viewer/catalog.rs) deterministic.** Preserve discovery order regardless of asset completion order. Load the same files in different completion orders and compare HUD indices, `K` / `M` navigation and grid placement. Keep `soldier_agent_female` as the preferred selection.
-- [ ] **Validate [animation compatibility](../src/plugins/viewer/catalog.rs) across all frames.** A single matching particle count currently qualifies a model. Test mixed frame counts, empty animations and valid assets. Report mismatches and retain the embedded fallback when no compatible pair exists.
-- [ ] **Make every [search result](../src/plugins/viewer/ui/search.rs) reachable.** Replace the 24-result limit with scrolling or pagination. Verify that a broad query lets users select matches beyond the first 24, including both models and animations.
+- [x] **Keep [skeleton gizmos](../src/plugins/viewer/debug.rs) aligned during cross-fades.** Draw the blended particle positions used by [pose evaluation](../src/plugins/voxel_anim/animation.rs). Check the start, midpoint and end of a transition with `G` enabled. With `B` enabled, sticks should follow the rest pose.
+- [x] **Refresh the [orbit target](../src/plugins/viewer/camera.rs) when selection changes.** Use the selected model's rest-pose midpoint after keyboard selection, picker selection and LAB BENCH exit. Switch between a chick and a soldier and verify the pivot stays fixed during playback.
+- [x] **Make [catalogue ordering](../src/plugins/viewer/catalog.rs) deterministic.** Preserve discovery order regardless of asset completion order. Load the same files in different completion orders and compare HUD indices, `K` / `M` navigation and grid placement. Keep `soldier_agent_female` as the preferred selection.
+- [x] **Validate [animation compatibility](../src/plugins/viewer/catalog.rs) across all frames.** Every frame in every clip must have the same nonzero particle count as the model. Test mixed frame counts, empty animations and valid assets. Report mismatches and retain the embedded fallback when no compatible pair exists.
+- [x] **Make every [search result](../src/plugins/viewer/ui/search.rs) reachable.** Use the wheel, Page Up/Down or Home/End to browse all matches. Verify that a broad query lets users select matches beyond the first 24, including both models and animations.
 
 ### Low priority
 

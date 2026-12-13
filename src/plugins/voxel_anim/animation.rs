@@ -122,7 +122,7 @@ fn advance_clip(
 
 /// Return the surrounding frames and interpolation fraction. Looping clips
 /// can interpolate across the seam when the first or last key leaves a gap.
-pub(crate) fn sample_clip(clip: &AnimationClip, time: f32) -> Option<(&Keyframe, &Keyframe, f32)> {
+fn sample_clip(clip: &AnimationClip, time: f32) -> Option<(&Keyframe, &Keyframe, f32)> {
     let frames = &clip.keyframes;
     if frames.is_empty() {
         return None;
@@ -175,31 +175,22 @@ fn update_bones_blended(
         error_once!("Animation frame positions do not match the model particle count");
         return;
     }
+    let positions = &mut skeleton.particle_positions;
+    positions.clear();
+    positions.extend((0..model.particle_count).map(|i| {
+        let old = old0.positions[i].lerp(old1.positions[i], old_fraction);
+        let new = new0.positions[i].lerp(new1.positions[i], new_fraction);
+        old.lerp(new, amount)
+    }));
     for (bone, &(a, b)) in model.stick_particle_indices.iter().enumerate() {
-        let old_a = old0.positions[a].lerp(old1.positions[a], old_fraction);
-        let old_b = old0.positions[b].lerp(old1.positions[b], old_fraction);
-        let new_a = new0.positions[a].lerp(new1.positions[a], new_fraction);
-        let new_b = new0.positions[b].lerp(new1.positions[b], new_fraction);
-        let pos_a = old_a.lerp(new_a, amount);
-        let pos_b = old_b.lerp(new_b, amount);
+        let pos_a = positions[a];
+        let pos_b = positions[b];
         let rest = model.bone_rest_dirs[bone];
         let direction = (pos_b - pos_a).try_normalize().unwrap_or(rest);
         let rest_axis = model.bone_rest_axes[bone];
         let animated_reference = model.bone_reference_indices[bone]
             .and_then(|reference| model.stick_particle_indices.get(reference))
-            .map(|&(reference_a, reference_b)| {
-                let old_reference_a =
-                    old0.positions[reference_a].lerp(old1.positions[reference_a], old_fraction);
-                let old_reference_b =
-                    old0.positions[reference_b].lerp(old1.positions[reference_b], old_fraction);
-                let new_reference_a =
-                    new0.positions[reference_a].lerp(new1.positions[reference_a], new_fraction);
-                let new_reference_b =
-                    new0.positions[reference_b].lerp(new1.positions[reference_b], new_fraction);
-                let old_reference = old_reference_b - old_reference_a;
-                let new_reference = new_reference_b - new_reference_a;
-                old_reference.lerp(new_reference, amount)
-            });
+            .map(|&(start, end)| positions[end] - positions[start]);
         let rotation =
             crate::skeleton::bone_rotation(rest, rest_axis, direction, animated_reference);
         skeleton.bone_matrices[bone] = Mat4::from_translation(pos_a) * Mat4::from_quat(rotation);
@@ -298,6 +289,10 @@ mod tests {
                 amount,
                 &model,
             );
+            assert_eq!(skeleton.particle_positions.len(), rest.positions.len());
+            for (&position, &origin) in skeleton.particle_positions.iter().zip(&rest.positions) {
+                assert!(position.abs_diff_eq(origin + 2. * amount * Vec3::Y, 1e-5));
+            }
             for matrix in &skeleton.skin_matrices[..model.stick_particle_indices.len()] {
                 assert!(matrix.abs_diff_eq(Mat4::from_translation(2. * amount * Vec3::Y), 1e-4));
             }

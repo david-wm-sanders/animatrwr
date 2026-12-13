@@ -286,6 +286,90 @@ fn hud_reports_a_failed_selection_and_model_switching_recovers() {
 }
 
 #[test]
+fn broad_search_selects_late_rows_and_updates_the_orbit_after_model_changes() {
+    use bevy::picking::hover::PickingInteraction;
+    let mut app = viewer_with_catalog();
+    let world = app.world_mut();
+    let mut small = demo_model();
+    small.rest_pose_center = Vec3::new(0., 8., 0.);
+    let small = world.resource_mut::<Assets<VoxelModelAsset>>().add(small);
+    let catalog = world.resource::<ModelCatalog>();
+    let animation = catalog.animations.clone().unwrap();
+    let original = world.resource::<ViewerSelection>().character.unwrap();
+    world.get_mut::<crate::AnimationSet>(original).unwrap().0 = animation.clone();
+    {
+        let mut animations = world.resource_mut::<Assets<VoxelAnimationAsset>>();
+        let clips = &mut *animations.get_mut(&animation).unwrap();
+        let first = clips.clips[0].clone();
+        for i in 0..30 {
+            clips
+                .name_to_index
+                .insert(format!("action{i:02}"), clips.clips.len());
+            clips.clips.push(first.clone());
+        }
+    }
+    world
+        .resource_mut::<ModelCatalog>()
+        .models
+        .push(("tiny".into(), small));
+    let select = |world: &mut World, label: &str| {
+        world.resource_mut::<super::ui::SearchState>().open = true;
+        world.run_schedule(Update);
+        let row = world
+            .query::<(&Text, &ChildOf)>()
+            .iter(world)
+            .find(|(text, _)| text.as_str() == label)
+            .unwrap()
+            .1
+            .parent();
+        world.entity_mut(row).insert(PickingInteraction::Pressed);
+        world.run_schedule(Update);
+        assert!(!world.resource::<super::ui::SearchState>().open);
+    };
+    let check_center = |world: &mut World, center: Vec3| {
+        let camera = world.query_filtered::<&Transform, With<bevy::camera_controller::pan_orbit_camera::prelude::PanOrbitCamera>>()
+            .single(world).unwrap();
+        assert!(
+            camera
+                .forward()
+                .as_vec3()
+                .abs_diff_eq((center - camera.translation).normalize(), 1e-5)
+        );
+    };
+    select(world, "ANIMATION  -  action29");
+    assert_eq!(
+        world.get::<AnimationPlayer>(original).unwrap().clip_name,
+        "action29"
+    );
+    select(world, "MODEL  -  tiny");
+    assert_eq!(world.resource::<ViewerSelection>().active, 2);
+    let tiny_center = Vec3::Y * 8.;
+    check_center(world, tiny_center);
+    let soldier_center = demo_model().rest_pose_center;
+    for (key, center) in [
+        (KeyCode::KeyK, soldier_center),
+        (KeyCode::KeyM, tiny_center),
+    ] {
+        world.resource_mut::<ButtonInput<KeyCode>>().press(key);
+        world.run_schedule(Update);
+        world.resource_mut::<ButtonInput<KeyCode>>().reset(key);
+        check_center(world, center);
+    }
+    for _ in 0..2 {
+        world
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(KeyCode::KeyX);
+        world.run_schedule(Update);
+        world
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .reset(KeyCode::KeyX);
+    }
+    check_center(world, tiny_center);
+    app.update();
+    check_center(app.world_mut(), tiny_center);
+}
+
+#[test]
 fn typing_xmas_keeps_the_picker_open_until_escape() {
     use bevy::input::{
         ButtonState,

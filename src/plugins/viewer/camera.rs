@@ -9,10 +9,16 @@ use bevy::camera_controller::{
 use bevy::input::mouse::AccumulatedMouseMotion;
 use bevy::prelude::*;
 
-use super::{ViewerMode, catalog::ModelCatalog, stress_test};
+use super::{
+    ViewerMode,
+    catalog::{DemoCharacter, ModelCatalog, ViewerSelection},
+    stress_test,
+};
 use crate::{VoxelAnimSet, assets::VoxelModelAsset, components::VoxelModelRef};
 
 pub(super) struct ViewerCameraPlugin;
+
+const INITIAL_TARGET: Vec3 = Vec3::new(0.0, 28.0, 0.0);
 
 impl Plugin for ViewerCameraPlugin {
     fn build(&self, app: &mut App) {
@@ -29,7 +35,7 @@ impl Plugin for ViewerCameraPlugin {
                         .after(super::ViewerSet::Mode)
                         .in_set(VoxelAnimSet::Controls),
                     sync_outline_projection.after(switch_controller),
-                    initialize_orbit_target,
+                    refresh_orbit_target.after(VoxelAnimSet::Spawn),
                 ),
             );
     }
@@ -89,7 +95,7 @@ fn switch_controller(
     } else {
         for (entity, mut transform, mut projection) in &mut cameras {
             transform.translation = Vec3::new(55.0, 38.0, 85.0);
-            transform.look_at(Vec3::new(0.0, 28.0, 0.0), Vec3::Y);
+            transform.look_at(INITIAL_TARGET, Vec3::Y);
             if let Projection::Perspective(perspective) = &mut *projection {
                 perspective.far = 1000.0;
             }
@@ -97,10 +103,7 @@ fn switch_controller(
                 .entity(entity)
                 .remove::<FreeCamera>()
                 .remove::<FreeCameraState>()
-                .insert((
-                    pan_orbit_camera(),
-                    FixedOrbitTarget(Some(Vec3::new(0.0, 28.0, 0.0))),
-                ));
+                .insert((pan_orbit_camera(), FixedOrbitTarget(None)));
         }
     }
 }
@@ -115,21 +118,26 @@ fn pan_orbit_camera() -> PanOrbitCamera {
     camera
 }
 
-fn initialize_orbit_target(
+fn refresh_orbit_target(
+    selection: Res<ViewerSelection>,
     models: Res<Assets<VoxelModelAsset>>,
     characters: Query<&VoxelModelRef>,
-    mut cameras: Query<&mut FixedOrbitTarget, With<PanOrbitCamera>>,
+    demo: Query<Entity, With<DemoCharacter>>,
+    mut cameras: Query<(&mut FixedOrbitTarget, &mut Transform), With<PanOrbitCamera>>,
 ) {
-    for mut target in &mut cameras {
-        if target.0.is_some() {
-            continue;
-        }
-        if let Some(center) = characters
-            .iter()
-            .filter_map(|model_ref| models.get(&model_ref.0))
-            .map(|model| model.rest_pose_center)
-            .next()
-        {
+    let Some(center) = selection
+        .character
+        .or_else(|| demo.single().ok())
+        .and_then(|entity| characters.get(entity).ok())
+        .and_then(|model| models.get(&model.0))
+        .map(|model| model.rest_pose_center)
+    else {
+        return;
+    };
+    for (mut target, mut transform) in &mut cameras {
+        if target.0 != Some(center) {
+            // Translate the whole orbit to preserve the user's angle and zoom.
+            transform.translation += center - target.0.unwrap_or(INITIAL_TARGET);
             target.0 = Some(center);
         }
     }
@@ -237,7 +245,7 @@ pub fn setup_scene(mut commands: Commands, mut gizmo_configs: ResMut<GizmoConfig
             RenderLayers::layer(0),
             FixedOrbitTarget(None),
             ViewerCamera,
-            Transform::from_xyz(55.0, 38.0, 85.0).looking_at(Vec3::new(0.0, 28.0, 0.0), Vec3::Y),
+            Transform::from_xyz(55.0, 38.0, 85.0).looking_at(INITIAL_TARGET, Vec3::Y),
             pan_orbit_camera(),
         ))
         .id();

@@ -1,6 +1,9 @@
 //! Combined catalog and clip search. Labels ignore picking so the entire row is clickable.
-use bevy::input::ButtonState;
 use bevy::input::keyboard::{Key, KeyboardInput};
+use bevy::input::{
+    ButtonState,
+    mouse::{AccumulatedMouseScroll, MouseScrollUnit},
+};
 use bevy::picking::{Pickable, hover::PickingInteraction};
 use bevy::prelude::*;
 
@@ -12,6 +15,9 @@ use super::super::{
 use super::SearchState;
 use crate::{AnimationPlayer, AnimationSet, ClipTransition, assets::VoxelAnimationAsset};
 
+const ROW_HEIGHT: f32 = 30.;
+const ROW_GAP: f32 = 3.;
+
 pub(super) fn register(app: &mut App) {
     app.add_systems(Startup, setup_search_picker).add_systems(
         Update,
@@ -21,6 +27,7 @@ pub(super) fn register(app: &mut App) {
             apply_selection,
             update_panel,
             update_results,
+            scroll_results,
         )
             .chain()
             .in_set(ViewerSet::Search),
@@ -95,7 +102,7 @@ fn setup_search_picker(mut commands: Commands) {
             SearchQueryLabel,
         ));
         parent.spawn((
-            Text::new("Click a result to select it | Esc to close"),
+            Text::new("Wheel or PgUp/PgDn to scroll | Click to select | Esc to close"),
             TextFont {
                 font_size: FontSize::Px(12.0),
                 ..default()
@@ -108,10 +115,11 @@ fn setup_search_picker(mut commands: Commands) {
                 flex_grow: 1.0,
                 min_height: px(0),
                 flex_direction: FlexDirection::Column,
-                row_gap: px(3),
+                row_gap: px(ROW_GAP),
                 overflow: Overflow::scroll_y(),
                 ..default()
             },
+            ScrollPosition::default(),
             SearchResultsContainer,
         ));
     });
@@ -285,7 +293,6 @@ fn filtered_results(
         )
         .collect::<Vec<_>>();
     matches.sort_by_key(|item| item.0.to_lowercase());
-    matches.truncate(24);
 
     matches
 }
@@ -303,39 +310,68 @@ fn update_results(
     animations: Res<Assets<VoxelAnimationAsset>>,
     characters: Query<&AnimationSet>,
     results: ResultRows,
-    mut previous_results: Local<String>,
+    mut displayed: Local<Option<AssetId<VoxelAnimationAsset>>>,
 ) {
     if !search.open {
         return;
     }
 
-    let animation_handle = catalog
+    let Some(handle) = catalog
         .animations
-        .clone()
-        .or_else(|| characters.iter().next().map(|set| set.0.clone()));
-    let Some(animation) = animation_handle
         .as_ref()
-        .and_then(|handle| animations.get(handle))
+        .or_else(|| characters.iter().next().map(|set| &set.0))
     else {
         return;
     };
-
-    let matches = filtered_results(&catalog, animation, &search.query);
-    let signature = if matches.is_empty() {
-        "<no-results>".to_owned()
-    } else {
-        matches
-            .iter()
-            .map(|(label, _)| label.as_str())
-            .collect::<Vec<_>>()
-            .join("\n")
-    };
-    if !search.is_changed() && signature == *previous_results {
+    if !search.is_changed() && !catalog.is_changed() && *displayed == Some(handle.id()) {
         return;
     }
-    *previous_results = signature;
-
+    let Some(animation) = animations.get(handle) else {
+        return;
+    };
+    *displayed = Some(handle.id());
+    let matches = filtered_results(&catalog, animation, &search.query);
     replace_rows(&mut commands, &results, matches);
+}
+
+fn scroll_results(
+    search: Res<SearchState>,
+    wheel: Res<AccumulatedMouseScroll>,
+    keys: Res<ButtonInput<KeyCode>>,
+    mut results: Query<(&ComputedNode, &mut ScrollPosition), With<SearchResultsContainer>>,
+) {
+    if !search.open {
+        return;
+    }
+    let Ok((node, mut scroll)) = results.single_mut() else {
+        return;
+    };
+    if search.is_changed() || keys.just_pressed(KeyCode::Home) {
+        scroll.y = 0.;
+        return;
+    }
+    let scale = node.inverse_scale_factor();
+    let max = ((node.content_size().y - node.size().y) * scale).max(0.);
+    let row = ROW_HEIGHT + ROW_GAP;
+    let page = (node.size().y * scale - row).max(row);
+    let delta = match wheel.unit {
+        MouseScrollUnit::Line => wheel.delta.y * row,
+        MouseScrollUnit::Pixel => wheel.delta.y,
+    };
+    let mut y = scroll.y - delta;
+    if keys.just_pressed(KeyCode::PageDown) {
+        y += page;
+    }
+    if keys.just_pressed(KeyCode::PageUp) {
+        y -= page;
+    }
+    if keys.just_pressed(KeyCode::End) {
+        y = max;
+    }
+    let y = y.clamp(0., max);
+    if scroll.y != y {
+        scroll.y = y;
+    }
 }
 
 fn replace_rows(
@@ -367,7 +403,7 @@ fn replace_rows(
                     Node {
                         width: percent(100),
                         min_width: percent(100),
-                        height: px(30),
+                        height: px(ROW_HEIGHT),
                         align_items: AlignItems::Center,
                         padding: UiRect::horizontal(px(8)),
                         flex_shrink: 0.0,

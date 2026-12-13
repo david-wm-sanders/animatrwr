@@ -7,7 +7,6 @@ mod spawn;
 
 use crate::assets::*;
 use crate::components::AnimationFinished;
-pub(crate) use animation::sample_clip;
 use bevy::prelude::*;
 pub use material::{SkinnedBillboardMaterial, SkinnedUniforms, VoxelRenderSettings};
 pub use mesh::build_voxel_billboard_mesh;

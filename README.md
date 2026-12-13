@@ -28,7 +28,7 @@ cargo run -- --rwr-dir "C:/path/to/Running With Rifles"
 | `W` / `S` | Zoom in / out |
 | `N` or `Right Arrow` | Switch to the next animation clip |
 | `P` or `Left Arrow` | Switch to the previous animation clip |
-| `F` | Search and select a model or animation |
+| `F` | Search models and animations. Scroll with the wheel or Page Up/Down, jump with Home/End, click to select, or press Esc to close. |
 | `X` | Toggle the all-model stress test |
 | `Space` | Pause or resume playback |
 | `,` | Step backward by 1/30 second and pause |

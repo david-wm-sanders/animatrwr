@@ -22,6 +22,8 @@ pub struct VoxelPoint {
 /// The most recently evaluated pose in model space.
 #[derive(Component, Clone, Debug)]
 pub struct SkeletonData {
+    /// Interpolated joint positions shared by bone evaluation and stick overlays.
+    pub particle_positions: Vec<Vec3>,
     /// Animated bone orientations and origins before inverse binding.
     pub bone_matrices: [Mat4; MAX_BONES],
     /// Bone matrices multiplied by inverse bind poses, ready for the shader.
@@ -31,6 +33,7 @@ pub struct SkeletonData {
 impl Default for SkeletonData {
     fn default() -> Self {
         Self {
+            particle_positions: Vec::new(),
             bone_matrices: [Mat4::IDENTITY; MAX_BONES],
             skin_matrices: [Mat4::IDENTITY; MAX_BONES],
         }

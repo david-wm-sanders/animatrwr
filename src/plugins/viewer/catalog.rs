@@ -25,9 +25,6 @@ struct CatalogLoading {
     pending_models: Vec<(String, Handle<RwrXmlAsset>)>,
     pending_animations: Option<Handle<RwrXmlAsset>>,
     started: bool,
-    candidate_count: usize,
-    failed_model_count: usize,
-    wrong_type_model_count: usize,
 }
 
 /// Typed handles retained for the lifetime of the viewer.
@@ -131,7 +128,6 @@ fn load_external_catalog(
     asset_server: Res<AssetServer>,
     mut loading: ResMut<CatalogLoading>,
 ) {
-    loading.candidate_count = files.models.len();
     for path in &files.models {
         if let Some(path) = path.to_str() {
             debug!("Requesting external RWR model XML: {path}");
@@ -181,131 +177,90 @@ fn finish_external_catalog(
     if loading.started {
         return;
     }
-    let mut waiting = false;
-    let mut remaining_models = Vec::new();
-    let pending_models = std::mem::take(&mut loading.pending_models);
-    for (name, handle) in pending_models {
-        match external_assets.remove(handle.id()) {
-            Some(RwrXmlAsset::Model(model)) => catalog.models.push((name, models.add(model))),
-            Some(RwrXmlAsset::Animations(_)) => loading.wrong_type_model_count += 1,
-            None => {
-                if matches!(
-                    asset_server.get_load_state(handle.id()),
-                    Some(bevy::asset::LoadState::Failed(_))
-                ) {
-                    loading.failed_model_count += 1;
-                } else {
-                    waiting = true;
-                    remaining_models.push((name, handle));
-                }
-            }
-        }
-    }
-    loading.pending_models = remaining_models;
-    if let Some(handle) = loading.pending_animations.take() {
-        match external_assets.remove(handle.id()) {
-            Some(RwrXmlAsset::Animations(animation)) => {
-                let clip_count = animation.clips.len();
-                let frame_count = animation
-                    .clips
-                    .iter()
-                    .map(|clip| clip.keyframes.len())
-                    .sum::<usize>();
-                let particle_counts = animation
-                    .clips
-                    .iter()
-                    .flat_map(|clip| clip.keyframes.iter().map(|frame| frame.positions.len()))
-                    .collect::<std::collections::BTreeSet<_>>();
-                info!(
-                    "Parsed external soldier animations ({clip_count} clips, {frame_count} frames, per-frame particle counts {particle_counts:?})"
-                );
-                catalog.animations = Some(animations.add(animation))
-            }
-            Some(RwrXmlAsset::Model(_)) => {
-                warn!("RWR soldier_animations.xml contains a model root")
-            }
-            None => {
-                if matches!(
-                    asset_server.get_load_state(handle.id()),
-                    Some(bevy::asset::LoadState::Failed(_))
-                ) {
-                    warn!("RWR soldier animation asset failed to load; keeping embedded fallback");
-                    loading.pending_animations = None;
-                    loading.started = true;
-                    return;
-                }
-                waiting = true;
-                loading.pending_animations = Some(handle);
-            }
-        }
-    } else if catalog.animations.is_none() {
-        if loading.pending_models.is_empty() {
-            loading.started = true;
-            warn!("No RWR soldier animation file found; using embedded fallback");
-            return;
-        }
-        waiting = true;
-    }
-    if waiting {
+    // Publish the catalogue atomically in discovery order. Keep the handles
+    // alive while the asset server finishes the remaining requests.
+    let ready = |handle: &Handle<RwrXmlAsset>| {
+        external_assets.contains(handle.id())
+            || matches!(
+                asset_server.get_load_state(handle.id()),
+                Some(bevy::asset::LoadState::Failed(_))
+            )
+    };
+    if loading
+        .pending_animations
+        .as_ref()
+        .is_some_and(|handle| !ready(handle))
+        || loading
+            .pending_models
+            .iter()
+            .any(|(_, handle)| !ready(handle))
+    {
         return;
     }
     loading.started = true;
-    let Some(animation) = catalog.animations.clone() else {
-        warn!("No usable RWR character model and animation pair found; keeping embedded fallback");
+    let pending = std::mem::take(&mut loading.pending_models);
+    let Some(handle) = loading.pending_animations.take() else {
+        warn!("No RWR soldier animation file found; using embedded fallback");
         return;
     };
-    if catalog.models.is_empty() {
-        info!(
-            "RWR asset load summary: 0 models loaded, {} failed to parse/load, {} contained non-model XML",
-            loading.failed_model_count, loading.wrong_type_model_count
-        );
-        if loading.candidate_count == 0 {
-            warn!(
-                "RWR model scan returned no XML character models; see [discovery] scan output for paths and skip reasons"
-            );
-        } else {
-            warn!(
-                "All {} discovered RWR model candidates failed to load or parse; see preceding asset errors",
-                loading.candidate_count
-            );
+    let animation_data = match external_assets.remove(handle.id()) {
+        Some(RwrXmlAsset::Animations(asset)) => asset,
+        Some(RwrXmlAsset::Model(_)) => {
+            warn!("RWR soldier_animations.xml contains a model root; keeping embedded fallback");
+            return;
         }
-        return;
-    }
-    let Some(animation_data) = animations.get(&animation) else {
-        return;
+        None => {
+            warn!("RWR soldier animation asset failed to load; keeping embedded fallback");
+            return;
+        }
     };
-    let animation_particle_counts = animation_data
-        .clips
-        .iter()
-        .flat_map(|clip| clip.keyframes.iter().map(|frame| frame.positions.len()))
-        .collect::<std::collections::BTreeSet<_>>();
-    let loaded_model_count = catalog.models.len();
-    catalog.models.retain(|(_, handle)| {
-        let model_particle_count = models.get(handle).map(|model| model.particle_count);
-        model_particle_count.is_some_and(|count| animation_particle_counts.contains(&count))
-    });
+    let particle_count = match required_particles(&animation_data) {
+        Ok(count) => count,
+        Err(reason) => {
+            warn!("Invalid soldier_animations.xml: {reason}; keeping embedded fallback");
+            return;
+        }
+    };
+    let frame_count: usize = animation_data.clips.iter().map(|c| c.keyframes.len()).sum();
     info!(
-        "RWR asset summary: {} models loaded, {} incompatible with animation particle counts {animation_particle_counts:?}, {} failed to parse/load, {} contained non-model XML",
-        catalog.models.len(),
-        loaded_model_count - catalog.models.len(),
-        loading.failed_model_count,
-        loading.wrong_type_model_count
+        "Parsed external soldier animations ({} clips, {frame_count} frames, {particle_count} particles per frame)",
+        animation_data.clips.len()
+    );
+
+    let (mut incompatible, mut failed, mut wrong_type) = (0, 0, 0);
+    for (name, handle) in pending {
+        match external_assets.remove(handle.id()) {
+            Some(RwrXmlAsset::Model(model)) if model.particle_count == particle_count => {
+                catalog.models.push((name, models.add(model)));
+            }
+            Some(RwrXmlAsset::Model(model)) => {
+                incompatible += 1;
+                warn!(
+                    "Skipping {name}: model has {} particles, soldier animations require {particle_count}",
+                    model.particle_count
+                );
+            }
+            Some(RwrXmlAsset::Animations(_)) => wrong_type += 1,
+            None => failed += 1,
+        }
+    }
+    info!(
+        "RWR asset summary: {} models loaded, {incompatible} incompatible, {failed} failed to parse/load, {wrong_type} contained non-model XML",
+        catalog.models.len()
     );
     let active_model = preferred_model(&catalog.models);
     let Some((_, model)) = catalog.models.get(active_model) else {
         warn!("No RWR models are compatible with soldier_animations.xml; using embedded fallback");
         return;
     };
+    let model = model.clone();
+    let clip = preferred_clip(&animation_data);
+    let animation = animations.add(animation_data);
+    catalog.animations = Some(animation.clone());
     for entity in &fallback {
         commands.entity(entity).despawn();
     }
-    let entity = spawn_voxel_character(
-        &mut commands,
-        model.clone(),
-        animation,
-        preferred_clip(animation_data),
-        Transform::IDENTITY,
-    );
+    let entity = spawn_voxel_character(&mut commands, model, animation, clip, Transform::IDENTITY);
     selection.character = Some(entity);
     selection.active = active_model;
     info!(
@@ -313,6 +268,31 @@ fn finish_external_catalog(
         catalog.models.len(),
         catalog.models[active_model].0,
     );
+}
+
+/// A single shared animation asset must be playable on every catalogue model.
+fn required_particles(animation: &VoxelAnimationAsset) -> Result<usize, String> {
+    let mut expected = None;
+    for (clip_index, clip) in animation.clips.iter().enumerate() {
+        if clip.keyframes.is_empty() {
+            return Err(format!("clip {clip_index} has no keyframes"));
+        }
+        for (frame_index, frame) in clip.keyframes.iter().enumerate() {
+            let count = frame.positions.len();
+            if count == 0 {
+                return Err(format!(
+                    "clip {clip_index}, frame {frame_index} has no particles"
+                ));
+            }
+            let required = *expected.get_or_insert(count);
+            if count != required {
+                return Err(format!(
+                    "clip {clip_index}, frame {frame_index} has {count} particles, expected {required}"
+                ));
+            }
+        }
+    }
+    expected.ok_or_else(|| "no clips".to_owned())
 }
 
 fn preferred_model(models: &[(String, Handle<VoxelModelAsset>)]) -> usize {
@@ -372,6 +352,84 @@ pub(super) fn activate_external_model(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn animations() -> VoxelAnimationAsset {
+        crate::parsing::parse_animation_asset(include_str!("../../assets/soldier.animations"))
+            .unwrap()
+    }
+
+    fn load_in_order(animation: VoxelAnimationAsset, order: [usize; 3]) -> App {
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, AssetPlugin::default()))
+            .init_asset::<RwrXmlAsset>()
+            .init_asset::<VoxelModelAsset>()
+            .init_asset::<VoxelAnimationAsset>()
+            .init_resource::<ModelCatalog>()
+            .init_resource::<ViewerSelection>()
+            .add_systems(Update, finish_external_catalog);
+        let mut xml = app.world_mut().resource_mut::<Assets<RwrXmlAsset>>();
+        let handles = ["zebra", "soldier_agent_female", "alpha"]
+            .map(|name| (name.to_owned(), xml.reserve_handle()));
+        let animations = xml.add(RwrXmlAsset::Animations(animation));
+        app.insert_resource(CatalogLoading {
+            pending_models: handles.to_vec(),
+            pending_animations: Some(animations),
+            ..default()
+        });
+        app.world_mut().spawn(DemoCharacter);
+        let model = crate::parsing::parse_voxel_model(include_str!(
+            "../../assets/soldier_agent_female_xmas.model"
+        ))
+        .unwrap();
+        for index in order {
+            assert!(app.world().resource::<ModelCatalog>().models.is_empty());
+            app.world_mut()
+                .resource_mut::<Assets<RwrXmlAsset>>()
+                .insert(handles[index].1.id(), RwrXmlAsset::Model(model.clone()))
+                .unwrap();
+            app.update();
+        }
+        app
+    }
+
+    #[test]
+    fn discovery_order_survives_out_of_order_loads() {
+        for order in [[0, 1, 2], [2, 0, 1]] {
+            let app = load_in_order(animations(), order);
+            let catalog = app.world().resource::<ModelCatalog>();
+            let names: Vec<_> = catalog.models.iter().map(|m| m.0.as_str()).collect();
+            assert_eq!(names, ["zebra", "soldier_agent_female", "alpha"]);
+            assert_eq!(app.world().resource::<ViewerSelection>().active, 1);
+        }
+    }
+
+    #[test]
+    fn incompatible_animations_leave_the_demo_and_no_partial_catalog() {
+        let mut mixed = animations();
+        let mut bad_clip = mixed.clips[0].clone();
+        bad_clip.keyframes.last_mut().unwrap().positions.pop();
+        mixed.clips.push(bad_clip);
+        let mut empty = animations();
+        empty.clips.clear();
+        let mut no_frames = animations();
+        no_frames.clips[0].keyframes.clear();
+        let mut wrong_size = animations();
+        for frame in &mut wrong_size.clips[0].keyframes {
+            frame.positions.pop();
+        }
+        for asset in [mixed, empty, no_frames, wrong_size] {
+            let mut app = load_in_order(asset, [0, 2, 1]);
+            let world = app.world_mut();
+            let catalog = world.resource::<ModelCatalog>();
+            assert!(catalog.models.is_empty() && catalog.animations.is_none());
+            assert!(
+                world
+                    .query_filtered::<Entity, With<DemoCharacter>>()
+                    .single(world)
+                    .is_ok()
+            );
+        }
+    }
 
     #[test]
     fn selects_agent_when_available_and_otherwise_the_first_model() {
