@@ -67,11 +67,20 @@ One release run before (`f7573fe`) and one after, with the same 267-model worklo
 | Grid entry, five frames | 74.506 | 48.859 | 76.310 | 50.678 |
 | Grid exit, five frames | 14.559 | 13.635 | 15.341 | 15.226 |
 
+### Stick overlay comparison
+
+One release run per setting with the same 267 models and 1,500 frames per state. Append `--sticks` to `--benchmark` for the G overlay. These figures compare overlay visibility on the same build and cannot isolate the gain from reusing joint transforms.
+
+| Scenario | G off median (ms) | G on median (ms) | G off P95 (ms) | G on P95 (ms) |
+| --- | ---: | ---: | ---: | ---: |
+| Playing | 15.710 | 15.661 | 17.500 | 16.554 |
+| Paused | 8.541 | 8.726 | 9.133 | 9.556 |
+
 ### Reduce repeated work
 
 - [x] **Cache [meshes and point buffers](../src/plugins/voxel_anim/cache.rs) by model handle.** Share immutable geometry while keeping per-character materials independent. Check allocation counts and memory use across repeated grid toggles and model changes.
 - [x] **Skip unchanged [material uploads](../src/plugins/voxel_anim/material.rs).** Measure writes while paused. Frame stepping, cross-fades and `B` / `C` toggles must still update both passes.
-- [ ] **Reuse the evaluated pose for [stick drawing](../src/plugins/viewer/debug.rs).** Coordinate with the cross-fade fix above. Compare frame times with `G` on and off and verify that drawing sticks adds no second clip sample.
+- [x] **Reuse the evaluated pose for [stick drawing](../src/plugins/viewer/debug.rs).** Transform each joint once and reuse it across connected lines. The regression test verifies evaluated and rest-pose endpoints without registering any animation assets.
 - [ ] **Reduce [HUD](../src/plugins/viewer/ui/hud.rs) and [search](../src/plugins/viewer/ui/search.rs) allocations.** Avoid rebuilding unchanged labels and result lists. Profile an idle viewer and an open picker, then verify that edits, selection changes and frame statistics still refresh.
 
 ### Investigate after profiling

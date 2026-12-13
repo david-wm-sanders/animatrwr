@@ -54,6 +54,8 @@ With RWR installed, run `cargo run --release -- --benchmark`. Append `--rwr-dir 
 
 The benchmark uses the normal grid camera, all compatible models, the `running` clip, an 800×600 window and `AutoNoVsync`. Keep the machine, driver, display settings and model count the same between runs. The renderer log identifies the GPU.
 
+To measure the cost of the G overlay, repeat the run with `cargo run --release -- --benchmark --sticks`. The summary includes `sticks=true` when enabled. Sticks use the evaluated pose, including cross-fades, and share transformed joints between connected lines.
+
 - Playing and paused results measure wall time between successive application updates, including any wait for rendering. Each uses 1,500 frames after 240 warm-up frames. The paused pose is at time zero.
 - Entry and exit results measure the **total time over five frames** starting with the X toggle. Each direction has 20 samples with 30 settling frames between toggles. The first cold grid load is excluded. These timings include ordinary frame work and are not GPU presentation timestamps.
 - Compare the median and 95th percentile in milliseconds for each scenario. Lower is faster. Repeat runs to check whether a difference exceeds normal variation.

@@ -1,7 +1,7 @@
 //! Standalone viewer entry point. Register external sources before the asset server.
 use animatrwr::{
     ViewerPlugin, VoxelAnimPlugin,
-    plugins::viewer::{LabBenchPlugin, configure_rwr_source},
+    plugins::viewer::{AnimationViewer, LabBenchPlugin, configure_rwr_source},
 };
 use bevy::prelude::*;
 use bevy::window::WindowResolution;
@@ -40,6 +40,9 @@ fn main() -> AppExit {
         ViewerPlugin,
     ));
     if benchmark {
+        app.world_mut()
+            .resource_mut::<AnimationViewer>()
+            .show_sticks = args.iter().any(|arg| arg == "--sticks");
         app.add_plugins(LabBenchPlugin);
     }
     app.run()

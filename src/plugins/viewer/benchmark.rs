@@ -103,8 +103,10 @@ impl Run {
         self.elapsed = Duration::ZERO;
     }
 
-    fn report(&mut self, models: usize) {
-        println!("LAB BENCH | {models} models | {CLIP} | 800x600 | AutoNoVsync | warmup={WARMUP}");
+    fn report(&mut self, models: usize, sticks: bool) {
+        println!(
+            "LAB BENCH | {models} models | {CLIP} | 800x600 | AutoNoVsync | warmup={WARMUP} | sticks={sticks}"
+        );
         println!(
             "material_writes frames={FRAMES} playing={} paused={}",
             self.playing_writes, self.paused_writes
@@ -136,7 +138,7 @@ fn drive(
     mut run: ResMut<Run>,
     loading: Res<CatalogLoading>,
     data: CatalogSelection,
-    mode: Res<ViewerMode>,
+    (mode, viewer): (Res<ViewerMode>, Res<super::AnimationViewer>),
     mut players: Query<&mut AnimationPlayer>,
     mut keys: ResMut<ButtonInput<KeyCode>>,
     mut exit: MessageWriter<AppExit>,
@@ -241,7 +243,7 @@ fn drive(
             }
             if run.frame == TRANSITION + SETTLE {
                 if run.entry.len() == CYCLES {
-                    run.report(count);
+                    run.report(count, viewer.show_sticks);
                     exit.write(AppExit::Success);
                 } else {
                     keys.press(KeyCode::KeyX);
