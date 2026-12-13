@@ -13,6 +13,7 @@ use bevy::shader::ShaderRef;
 
 use crate::assets::*;
 use crate::components::*;
+use std::path::PathBuf;
 
 // ----------------------------------------------
 // Plugin and scheduling
@@ -32,12 +33,35 @@ struct FixedOrbitTarget(Option<Vec3>);
 
 pub struct VoxelAnimPlugin;
 
+#[derive(Resource, Default)]
+pub struct DiscoveredRwrFiles {
+    pub models: Vec<PathBuf>,
+    pub animations: Option<PathBuf>,
+}
+
+#[derive(Resource, Default)]
+struct ExternalModelCatalog {
+    models: Vec<(String, Handle<VoxelModelAsset>)>,
+    animations: Option<Handle<VoxelAnimationAsset>>,
+    pending_models: Vec<(String, Handle<RwrXmlAsset>)>,
+    pending_animations: Option<Handle<RwrXmlAsset>>,
+    active: usize,
+    character: Option<Entity>,
+    started: bool,
+    candidate_count: usize,
+}
+
+#[derive(Component)]
+pub struct DemoCharacter;
+
 impl Plugin for VoxelAnimPlugin {
     fn build(&self, app: &mut App) {
         app.init_asset::<VoxelModelAsset>()
             .init_asset::<VoxelAnimationAsset>()
+            .init_asset::<RwrXmlAsset>()
             .init_asset_loader::<VoxelModelLoader>()
             .init_asset_loader::<VoxelAnimationLoader>()
+            .init_asset_loader::<RwrXmlLoader>()
             .add_plugins(MaterialPlugin::<SkinnedBillboardMaterial>::default())
             .init_resource::<AnimationViewer>()
             .add_message::<AnimationFinished>()
@@ -61,6 +85,10 @@ impl Plugin for VoxelAnimPlugin {
             .add_systems(Update, draw_stick_skeletons.in_set(VoxelAnimSet::DebugDraw));
         app.add_systems(Startup, setup_viewer_hud)
             .add_systems(Update, update_viewer_hud);
+        app.init_resource::<ExternalModelCatalog>()
+            .init_resource::<DiscoveredRwrFiles>()
+            .add_systems(Startup, load_external_catalog)
+            .add_systems(Update, finish_external_catalog);
         app.add_systems(Update, initialize_orbit_target);
         app.add_systems(
             PreUpdate,
@@ -286,6 +314,189 @@ fn prepare_pending_characters(
             ChildOf(entity),
         ));
     }
+}
+
+fn load_external_catalog(
+    files: Res<DiscoveredRwrFiles>,
+    asset_server: Res<AssetServer>,
+    mut catalog: ResMut<ExternalModelCatalog>,
+) {
+    catalog.candidate_count = files.models.len();
+    for path in &files.models {
+        if let Some(path) = path.to_str() {
+            debug!("Requesting external RWR model XML: {path}");
+            catalog.pending_models.push((
+                PathBuf::from(path)
+                    .file_stem()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .into_owned(),
+                asset_server.load(format!("rwr://{path}")),
+            ));
+        }
+    }
+    catalog.pending_animations = files.animations.as_ref().and_then(|path| {
+        path.to_str().map(|path| {
+            info!("Requesting external RWR animation XML: {path}");
+            asset_server.load(format!("rwr://{path}"))
+        })
+    });
+    info!(
+        "Queued {} external model XML files",
+        catalog.pending_models.len()
+    );
+}
+
+fn finish_external_catalog(
+    mut commands: Commands,
+    mut catalog: ResMut<ExternalModelCatalog>,
+    mut external_assets: ResMut<Assets<RwrXmlAsset>>,
+    mut models: ResMut<Assets<VoxelModelAsset>>,
+    mut animations: ResMut<Assets<VoxelAnimationAsset>>,
+    fallback: Query<Entity, With<DemoCharacter>>,
+    asset_server: Res<AssetServer>,
+) {
+    if catalog.started {
+        return;
+    }
+    let mut waiting = false;
+    let mut remaining_models = Vec::new();
+    let pending_models = std::mem::take(&mut catalog.pending_models);
+    for (name, handle) in pending_models {
+        match external_assets.remove(handle.id()) {
+            Some(RwrXmlAsset::Model(model)) => {
+                info!(
+                    "Parsed external model '{name}' ({} skeleton particles, {} voxel points)",
+                    model.particle_count,
+                    model.points.len()
+                );
+                catalog.models.push((name, models.add(model)));
+            }
+            Some(RwrXmlAsset::Animations(_)) => {
+                warn!("Skipping XML model candidate {name}: it contains animations")
+            }
+            None => {
+                if matches!(
+                    asset_server.get_load_state(handle.id()),
+                    Some(bevy::asset::LoadState::Failed(_))
+                ) {
+                    let load_state = asset_server.get_load_state(handle.id());
+                    warn!("Skipping RWR model {name}: asset loader failed ({load_state:?}); see preceding Bevy asset error for details");
+                } else {
+                    waiting = true;
+                    remaining_models.push((name, handle));
+                }
+            }
+        }
+    }
+    catalog.pending_models = remaining_models;
+    if let Some(handle) = catalog.pending_animations.take() {
+        match external_assets.remove(handle.id()) {
+            Some(RwrXmlAsset::Animations(animation)) => {
+                let clip_count = animation.clips.len();
+                let frame_count = animation
+                    .clips
+                    .iter()
+                    .map(|clip| clip.keyframes.len())
+                    .sum::<usize>();
+                let particle_counts = animation
+                    .clips
+                    .iter()
+                    .flat_map(|clip| clip.keyframes.iter().map(|frame| frame.positions.len()))
+                    .collect::<std::collections::BTreeSet<_>>();
+                info!("Parsed external soldier animations ({clip_count} clips, {frame_count} frames, per-frame particle counts {particle_counts:?})");
+                catalog.animations = Some(animations.add(animation))
+            }
+            Some(RwrXmlAsset::Model(_)) => {
+                warn!("RWR soldier_animations.xml contains a model root")
+            }
+            None => {
+                if matches!(
+                    asset_server.get_load_state(handle.id()),
+                    Some(bevy::asset::LoadState::Failed(_))
+                ) {
+                    warn!("RWR soldier animation asset failed to load; keeping embedded fallback");
+                    catalog.pending_animations = None;
+                    catalog.started = true;
+                    return;
+                }
+                waiting = true;
+                catalog.pending_animations = Some(handle);
+            }
+        }
+    } else if catalog.animations.is_none() {
+        if catalog.pending_models.is_empty() {
+            catalog.started = true;
+            warn!("No RWR soldier animation file found; using embedded fallback");
+            return;
+        }
+        waiting = true;
+    }
+    if waiting {
+        return;
+    }
+    catalog.started = true;
+    let Some(animation) = catalog.animations.clone() else {
+        warn!("No usable RWR character model and animation pair found; keeping embedded fallback");
+        return;
+    };
+    if catalog.models.is_empty() {
+        if catalog.candidate_count == 0 {
+            warn!("RWR model scan returned no XML character models; see [discovery] scan output for paths and skip reasons");
+        } else {
+            warn!("All {} discovered RWR model candidates failed to load or parse; see preceding asset errors", catalog.candidate_count);
+        }
+        return;
+    }
+    let Some(animation_data) = animations.get(&animation) else {
+        return;
+    };
+    let animation_particle_counts = animation_data
+        .clips
+        .iter()
+        .flat_map(|clip| clip.keyframes.iter().map(|frame| frame.positions.len()))
+        .collect::<std::collections::BTreeSet<_>>();
+    catalog.models.retain(|(name, handle)| {
+        let model_particle_count = models.get(handle).map(|model| model.particle_count);
+        let compatible = model_particle_count.is_some_and(|count| animation_particle_counts.contains(&count));
+        if !compatible {
+            warn!("Skipping RWR model '{name}': model skeleton has {} particles; animation frames have counts {animation_particle_counts:?}", model_particle_count.unwrap_or_default());
+        }
+        compatible
+    });
+    let Some((_, model)) = catalog.models.first() else {
+        warn!("No RWR models are compatible with soldier_animations.xml; using embedded fallback");
+        return;
+    };
+    for entity in &fallback {
+        commands.entity(entity).despawn();
+    }
+    let entity = spawn_voxel_character(
+        &mut commands,
+        model.clone(),
+        animation,
+        preferred_clip(animation_data),
+        Transform::IDENTITY,
+    );
+    catalog.character = Some(entity);
+    catalog.active = 0;
+    info!(
+        "Loaded {} usable RWR character models",
+        catalog.models.len()
+    );
+}
+
+fn preferred_clip(animation: &VoxelAnimationAsset) -> String {
+    if animation.name_to_index.contains_key("still") {
+        return "still".to_owned();
+    }
+    animation
+        .name_to_index
+        .iter()
+        .find_map(|(name, index)| {
+            (name.parse::<usize>().is_err() && *index < animation.clips.len()).then(|| name.clone())
+        })
+        .unwrap_or_else(|| "0".to_owned())
 }
 
 fn animate_skeletons(
@@ -577,6 +788,8 @@ fn viewer_controls(
     mut viewer: ResMut<AnimationViewer>,
     animations: Res<Assets<VoxelAnimationAsset>>,
     mut characters: Query<(&AnimationSet, &mut AnimationPlayer, &mut ClipTransition)>,
+    mut external: ResMut<ExternalModelCatalog>,
+    mut commands: Commands,
 ) {
     if keys.just_pressed(KeyCode::KeyH) {
         viewer.show_ui = !viewer.show_ui;
@@ -584,6 +797,24 @@ fn viewer_controls(
     if keys.just_pressed(KeyCode::KeyG) {
         viewer.show_sticks = !viewer.show_sticks;
         info!("Stick visualization: {}", viewer.show_sticks);
+    }
+    if keys.just_pressed(KeyCode::KeyM) && external.models.len() > 1 {
+        if let Some(entity) = external.character.take() {
+            commands.entity(entity).despawn();
+        }
+        external.active = (external.active + 1) % external.models.len();
+        if let Some(animation) = &external.animations {
+            let model = external.models[external.active].1.clone();
+            if let Some(asset) = animations.get(animation) {
+                external.character = Some(spawn_voxel_character(
+                    &mut commands,
+                    model,
+                    animation.clone(),
+                    preferred_clip(asset),
+                    Transform::IDENTITY,
+                ));
+            }
+        }
     }
     for (set, mut player, mut transition) in &mut characters {
         let Some(animation) = animations.get(&set.0) else {
@@ -662,6 +893,7 @@ fn setup_viewer_hud(mut commands: Commands) {
 
 fn update_viewer_hud(
     viewer: Res<AnimationViewer>,
+    external: Res<ExternalModelCatalog>,
     asset_server: Res<AssetServer>,
     characters: Query<(&VoxelModelRef, &AnimationPlayer)>,
     mut hud: Query<(&mut Text, &mut Visibility), With<ViewerHud>>,
@@ -670,17 +902,21 @@ fn update_viewer_hud(
         .iter()
         .next()
         .map(|(model_ref, player)| {
-            let model_name = asset_server
+            let model_name = external
+                .character
+                .filter(|entity| characters.get(*entity).is_ok())
+                .and_then(|_| external.models.get(external.active).map(|(name, _)| name.clone()))
+                .or_else(|| asset_server
                 .get_path(model_ref.0.id())
                 .and_then(|path| {
                     path.path()
                         .file_stem()
                         .and_then(|name| name.to_str())
                         .map(str::to_owned)
-                })
+                }))
                 .unwrap_or_else(|| "Unknown model".to_owned());
             format!(
-                "Model: {model_name}\nAnimation: {}{}\n\nCAMERA:\nRMB: Orbit\nW/S: Zoom in/out\n\nANIMATION:\nN/P: Previous/next clip\nSpace: Pause/resume\n,/.: Step one frame\n\nOTHER:\nG: Toggle skeleton\nH: Hide UI",
+                "Model: {model_name}\nAnimation: {}{}\n\nCAMERA:\nRMB: Orbit\nW/S: Zoom in/out\n\nANIMATION:\nN/P: Previous/next clip\nSpace: Pause/resume\n,/.: Step one frame\n\nOTHER:\nM: Next model\nG: Toggle skeleton\nH: Hide UI",
                 player.clip_name,
                 if player.playing { "" } else { " (paused)" },
             )

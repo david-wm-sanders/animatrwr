@@ -27,6 +27,13 @@ pub struct VoxelAnimationAsset {
     pub name_to_index: HashMap<String, usize>,
 }
 
+/// Parsed RWR XML. The root tag determines which runtime asset it contains.
+#[derive(Asset, TypePath, Debug, Clone)]
+pub enum RwrXmlAsset {
+    Model(VoxelModelAsset),
+    Animations(VoxelAnimationAsset),
+}
+
 #[derive(Debug, Clone)]
 pub struct AnimationClip {
     pub looped: bool,
@@ -90,5 +97,47 @@ impl AssetLoader for VoxelAnimationLoader {
 
     fn extensions(&self) -> &[&str] {
         &["animations"]
+    }
+}
+
+#[derive(Default, TypePath)]
+pub struct RwrXmlLoader;
+
+impl AssetLoader for RwrXmlLoader {
+    type Asset = RwrXmlAsset;
+    type Settings = ();
+    type Error = Error;
+
+    async fn load(
+        &self,
+        reader: &mut dyn Reader,
+        _settings: &(),
+        _load_context: &mut LoadContext<'_>,
+    ) -> Result<Self::Asset, Self::Error> {
+        let mut bytes = Vec::new();
+        reader.read_to_end(&mut bytes).await?;
+        let xml =
+            String::from_utf8(bytes).map_err(|e| Error::new(std::io::ErrorKind::InvalidData, e))?;
+        let root = xml.split('<').find_map(|part| {
+            if part.starts_with(['?', '!']) || part.starts_with('/') {
+                return None;
+            }
+            let name = part.split([' ', '\t', '\r', '\n', '>']).next()?;
+            (!name.is_empty()).then_some(name)
+        });
+        match root {
+            Some("model") => crate::parsing::parse_voxel_model(&xml).map(RwrXmlAsset::Model),
+            Some("animations") => {
+                crate::parsing::parse_animation_asset(&xml).map(RwrXmlAsset::Animations)
+            }
+            _ => Err(Error::new(
+                std::io::ErrorKind::InvalidData,
+                "Unsupported RWR XML root; expected model or animations",
+            )),
+        }
+    }
+
+    fn extensions(&self) -> &[&str] {
+        &["xml"]
     }
 }

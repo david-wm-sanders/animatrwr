@@ -1,5 +1,6 @@
 pub mod assets;
 pub mod components;
+pub mod discovery;
 pub mod parsing;
 pub mod systems;
 

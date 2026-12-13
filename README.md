@@ -8,7 +8,13 @@ A Bevy viewer for voxel character models and skeletal animations. `VoxelAnimPlug
 cargo run
 ```
 
-The viewer starts with the bundled soldier playing the `walking` clip.
+The viewer searches for the Steam installation of Running With Rifles and loads compatible vanilla character models with `soldier_animations.xml`. On Windows it checks the Steam registry entry and library manifests. If the game is not found or no compatible model/animation pair can be loaded, it starts with the bundled soldier assets.
+
+To specify the game directory manually (also useful on non-Windows platforms):
+
+```sh
+cargo run -- --rwr-dir "C:/path/to/Running With Rifles"
+```
 
 ## Viewer controls
 
@@ -20,6 +26,7 @@ The viewer starts with the bundled soldier playing the `walking` clip.
 | `,` | Step backward by 1/30 second and pause |
 | `.` | Step forward by 1/30 second and pause |
 | `G` | Toggle stick skeleton visualization |
+| `M` | Select the next compatible vanilla model |
 
 Changing clips cross-fades from the current pose over 0.2 seconds. The same key controls apply to every spawned character, with each character cycling through its own animation asset.
 
