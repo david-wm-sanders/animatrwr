@@ -6,11 +6,15 @@ const RWR_APP_ID: &str = "270150";
 pub fn find_rwr_install_path(override_path: Option<&Path>) -> Option<PathBuf> {
     if let Some(path) = override_path {
         if path.is_dir() {
+            #[cfg(windows)]
+            let path = PathBuf::from(path.to_string_lossy().replace('/', "\\"));
+            #[cfg(not(windows))]
+            let path = path.to_path_buf();
             eprintln!(
                 "[discovery] Using manually configured RWR install directory: {}",
                 path.display()
             );
-            return Some(path.to_path_buf());
+            return Some(path);
         }
         eprintln!(
             "[discovery] ERROR: --rwr-dir path does not exist or is not a directory: {}",
@@ -45,12 +49,12 @@ fn find_windows_steam_game() -> Option<PathBuf> {
             eprintln!("[discovery] ERROR: SteamPath registry value not available: {error}")
         })
         .ok()?;
-    let steam_path = PathBuf::from(steam_path);
+    let steam_path = PathBuf::from(steam_path.replace('/', "\\"));
     eprintln!(
         "[discovery] Steam installation found at {}",
         steam_path.display()
     );
-    let library_file = steam_path.join("steamapps/libraryfolders.vdf");
+    let library_file = steam_path.join("steamapps").join("libraryfolders.vdf");
     let library_text = std::fs::read_to_string(&library_file)
         .map_err(|error| {
             eprintln!(
@@ -60,7 +64,11 @@ fn find_windows_steam_game() -> Option<PathBuf> {
         })
         .ok()?;
     let mut libraries = vec![steam_path];
-    libraries.extend(library_paths(&library_text).into_iter().map(PathBuf::from));
+    libraries.extend(
+        library_paths(&library_text)
+            .into_iter()
+            .map(|path| PathBuf::from(path.replace('/', "\\"))),
+    );
     libraries.sort();
     libraries.dedup();
     eprintln!(
@@ -77,7 +85,7 @@ fn find_windows_steam_game() -> Option<PathBuf> {
             continue;
         };
         if let Some(install_dir) = vdf_values_for_key(&text, "installdir").first() {
-            let path = library.join("steamapps/common").join(install_dir);
+            let path = library.join("steamapps").join("common").join(install_dir);
             if path.is_dir() {
                 eprintln!(
                     "[discovery] Found RWR app manifest; game install directory is {}",
@@ -155,7 +163,11 @@ fn tokenize_vdf(text: &str) -> Vec<String> {
 }
 
 pub fn discover_vanilla_models(install_dir: &Path) -> std::io::Result<Vec<PathBuf>> {
-    let models_dir = install_dir.join("media/packages/vanilla/models");
+    let models_dir = install_dir
+        .join("media")
+        .join("packages")
+        .join("vanilla")
+        .join("models");
     eprintln!(
         "[discovery] Scanning RWR model directory {}",
         models_dir.display()
@@ -230,7 +242,7 @@ fn xml_root_tag(xml: &str) -> Option<&str> {
 }
 
 pub fn find_soldier_animations(install_dir: &Path) -> Option<PathBuf> {
-    let root = install_dir.join("media/packages/vanilla");
+    let root = install_dir.join("media").join("packages").join("vanilla");
     eprintln!(
         "[discovery] Searching {} for soldier_animations.xml",
         root.display()
