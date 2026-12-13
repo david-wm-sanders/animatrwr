@@ -28,6 +28,7 @@ cargo run -- --rwr-dir "C:/path/to/Running With Rifles"
 | `W` / `S` | Zoom in / out |
 | `N` or `Right Arrow` | Switch to the next animation clip |
 | `P` or `Left Arrow` | Switch to the previous animation clip |
+| `F` | Search and select a model or animation |
 | `Space` | Pause or resume playback |
 | `,` | Step backward by 1/30 second and pause |
 | `.` | Step forward by 1/30 second and pause |

@@ -108,6 +108,8 @@ pub struct AnimationViewer {
     pub bypass_skinning: bool,
     /// 0 = model colors, 1 = per-constraint palette.
     pub bone_colors: bool,
+    pub search_open: bool,
+    pub search_query: String,
 }
 
 impl Default for AnimationViewer {
@@ -117,6 +119,8 @@ impl Default for AnimationViewer {
             show_ui: true,
             bypass_skinning: false,
             bone_colors: false,
+            search_open: false,
+            search_query: String::new(),
         }
     }
 }

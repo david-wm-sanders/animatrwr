@@ -3,6 +3,9 @@ use bevy::camera::visibility::{NoFrustumCulling, RenderLayers};
 use bevy::camera_controller::pan_orbit_camera::controller::component::Sensitivity;
 use bevy::camera_controller::pan_orbit_camera::prelude::PanOrbitCamera;
 use bevy::input::mouse::AccumulatedMouseMotion;
+use bevy::input::ButtonState;
+use bevy::input::keyboard::{Key, KeyboardInput};
+use bevy::picking::{Pickable, hover::PickingInteraction};
 use bevy::mesh::{Indices, MeshVertexAttribute};
 use bevy::pbr::{Material, MaterialPipeline, MaterialPipelineKey, MeshMaterial3d};
 use bevy::prelude::*;
@@ -83,19 +86,29 @@ impl Plugin for VoxelAnimPlugin {
                 )
                     .chain(),
             )
-            .add_systems(Update, viewer_controls.in_set(VoxelAnimSet::Controls))
+            .add_systems(
+                Update,
+                (search_picker, viewer_controls)
+                    .chain()
+                    .in_set(VoxelAnimSet::Controls),
+            )
             .add_systems(Update, animate_skeletons.in_set(VoxelAnimSet::Animate))
             .add_systems(
                 Update,
                 update_skinned_materials.in_set(VoxelAnimSet::UploadMaterials),
             )
             .add_systems(Update, draw_stick_skeletons.in_set(VoxelAnimSet::DebugDraw));
-        app.add_systems(Startup, setup_viewer_hud)
+        app.add_systems(Startup, (setup_viewer_hud, setup_search_picker))
             .add_systems(Update, update_viewer_hud);
         app.init_resource::<ExternalModelCatalog>()
             .init_resource::<DiscoveredRwrFiles>()
             .add_systems(Startup, load_external_catalog)
-            .add_systems(Update, finish_external_catalog);
+            .add_systems(
+                Update,
+                finish_external_catalog
+                    .in_set(VoxelAnimSet::Spawn)
+                    .before(prepare_pending_characters),
+            );
         app.add_systems(Update, initialize_orbit_target);
         app.add_systems(
             PreUpdate,
@@ -831,6 +844,9 @@ fn viewer_controls(
     mut external: ResMut<ExternalModelCatalog>,
     mut commands: Commands,
 ) {
+    if viewer.search_open {
+        return;
+    }
     if keys.just_pressed(KeyCode::KeyH) {
         viewer.show_ui = !viewer.show_ui;
     }
@@ -921,6 +937,312 @@ fn viewer_controls(
 
 #[derive(Component)]
 struct ViewerHud;
+
+#[derive(Component)]
+struct SearchPanel;
+
+#[derive(Component)]
+struct SearchQueryLabel;
+
+#[derive(Component)]
+struct SearchResultsContainer;
+
+#[derive(Component)]
+struct SearchResultEntry(SearchChoice);
+
+#[derive(Component)]
+struct SearchResultContent;
+
+#[derive(Clone)]
+enum SearchChoice {
+    Model(usize),
+    Animation(String),
+}
+
+fn setup_search_picker(mut commands: Commands) {
+    let panel = commands
+        .spawn((
+            Node {
+                position_type: PositionType::Absolute,
+                left: percent(25),
+                top: percent(8),
+                width: percent(50),
+                height: percent(84),
+                padding: UiRect::all(px(12)),
+                flex_direction: FlexDirection::Column,
+                row_gap: px(8),
+                ..default()
+            },
+            BackgroundColor(Color::srgba(0.055, 0.065, 0.085, 0.98)),
+            Visibility::Hidden,
+            SearchPanel,
+        ))
+        .id();
+
+    commands.entity(panel).with_children(|parent| {
+        parent.spawn((
+            Text::new("Find a model or animation"),
+            TextFont {
+                font_size: FontSize::Px(18.0),
+                ..default()
+            },
+            TextColor(Color::srgb(0.95, 0.96, 1.0)),
+        ));
+        parent.spawn((
+            Node {
+                width: percent(100),
+                min_height: px(36),
+                padding: UiRect::axes(px(10), px(7)),
+                ..default()
+            },
+            BackgroundColor(Color::srgb(0.12, 0.14, 0.18)),
+            Text::new("Type to search models and animations"),
+            TextFont {
+                font_size: FontSize::Px(15.0),
+                ..default()
+            },
+            TextColor(Color::srgb(0.86, 0.89, 0.94)),
+            SearchQueryLabel,
+        ));
+        parent.spawn((
+            Text::new("Click a result to select it | Esc to close"),
+            TextFont {
+                font_size: FontSize::Px(12.0),
+                ..default()
+            },
+            TextColor(Color::srgb(0.62, 0.67, 0.75)),
+        ));
+        parent.spawn((
+            Node {
+                width: percent(100),
+                flex_grow: 1.0,
+                min_height: px(0),
+                flex_direction: FlexDirection::Column,
+                row_gap: px(3),
+                overflow: Overflow::scroll_y(),
+                ..default()
+            },
+            SearchResultsContainer,
+        ));
+    });
+}
+
+fn search_picker(
+    mut commands: Commands,
+    mut keyboard: MessageReader<KeyboardInput>,
+    mut viewer: ResMut<AnimationViewer>,
+    mut external: ResMut<ExternalModelCatalog>,
+    animations: Res<Assets<VoxelAnimationAsset>>,
+    mut characters: Query<(Entity, &AnimationSet, &mut AnimationPlayer, &mut ClipTransition)>,
+    mut panels: Query<&mut Visibility, With<SearchPanel>>,
+    mut query_text: Query<&mut Text, With<SearchQueryLabel>>,
+    results_container: Query<Entity, With<SearchResultsContainer>>,
+    result_rows: Query<Entity, With<SearchResultContent>>,
+    clicked_rows: Query<(&PickingInteraction, &SearchResultEntry), Changed<PickingInteraction>>,
+    mut row_backgrounds: Query<(&PickingInteraction, &mut BackgroundColor), With<SearchResultEntry>>,
+    mut previous_results: Local<String>,
+) {
+    for (interaction, mut color) in &mut row_backgrounds {
+        color.0 = match interaction {
+            PickingInteraction::Pressed => Color::srgb(0.22, 0.34, 0.48),
+            PickingInteraction::Hovered => Color::srgb(0.16, 0.21, 0.29),
+            PickingInteraction::None => Color::srgb(0.09, 0.11, 0.15),
+        };
+    }
+
+    let mut selected = None;
+    for (interaction, entry) in &clicked_rows {
+        if *interaction == PickingInteraction::Pressed {
+            selected = Some(entry.0.clone());
+            break;
+        }
+    }
+
+    if !viewer.search_open
+        && keyboard
+            .read()
+            .any(|event| event.state == ButtonState::Pressed && event.key_code == KeyCode::KeyF)
+    {
+        viewer.search_open = true;
+        viewer.search_query.clear();
+        previous_results.clear();
+    } else if viewer.search_open {
+        for event in keyboard.read() {
+            if event.state != ButtonState::Pressed {
+                continue;
+            }
+            match &event.logical_key {
+                Key::Escape => viewer.search_open = false,
+                Key::Backspace => {
+                    viewer.search_query.pop();
+                    previous_results.clear();
+                }
+                _ => {
+                    if let Some(text) = &event.text
+                        && !text.chars().any(char::is_control)
+                    {
+                        viewer.search_query.push_str(text);
+                        previous_results.clear();
+                    }
+                }
+            }
+        }
+    }
+
+    if let Some(choice) = selected {
+        let character = external
+            .character
+            .filter(|entity| characters.get(*entity).is_ok())
+            .or_else(|| characters.iter().next().map(|(entity, ..)| entity));
+        match choice {
+            SearchChoice::Model(index) => {
+                let selected_clip = character.and_then(|entity| {
+                    characters
+                        .get(entity)
+                        .ok()
+                        .map(|(_, _, player, _)| player.clip_name.clone())
+                });
+                activate_external_model(
+                    &mut commands,
+                    &mut external,
+                    &animations,
+                    index,
+                    selected_clip.as_deref(),
+                );
+            }
+            SearchChoice::Animation(name) => {
+                if let Some(entity) = character
+                    && let Ok((_, _, mut player, mut transition)) = characters.get_mut(entity)
+                {
+                    player.play_clip(&mut transition, name, 0.2);
+                }
+            }
+        }
+        viewer.search_open = false;
+    }
+
+    for mut visibility in &mut panels {
+        *visibility = if viewer.search_open {
+            Visibility::Visible
+        } else {
+            Visibility::Hidden
+        };
+    }
+    for mut text in &mut query_text {
+        let content = if viewer.search_query.is_empty() {
+            "Type to search models and animations".to_owned()
+        } else {
+            format!("> {}", viewer.search_query)
+        };
+        if **text != content {
+            **text = content;
+        }
+    }
+    if !viewer.search_open {
+        return;
+    }
+
+    let animation_handle = external
+        .animations
+        .clone()
+        .or_else(|| characters.iter().next().map(|(_, set, ..)| set.0.clone()));
+    let Some(animation) = animation_handle.as_ref().and_then(|handle| animations.get(handle)) else {
+        return;
+    };
+    let query = viewer.search_query.to_lowercase();
+    let mut matches = external
+        .models
+        .iter()
+        .enumerate()
+        .filter(|(_, (name, _))| name.to_lowercase().contains(&query))
+        .map(|(index, (name, _))| {
+            (
+                format!("MODEL  -  {name}"),
+                SearchChoice::Model(index),
+            )
+        })
+        .chain(
+            animation
+                .name_to_index
+                .iter()
+                .filter(|(name, index)| {
+                    **index < animation.clips.len()
+                        && name.parse::<usize>().is_err()
+                        && name.to_lowercase().contains(&query)
+                })
+                .map(|(name, _)| {
+                    (
+                        format!("ANIMATION  -  {name}"),
+                        SearchChoice::Animation(name.clone()),
+                    )
+                }),
+        )
+        .collect::<Vec<_>>();
+    matches.sort_by(|a, b| a.0.to_lowercase().cmp(&b.0.to_lowercase()));
+    matches.truncate(24);
+    let signature = if matches.is_empty() {
+        "<no-results>".to_owned()
+    } else {
+        matches
+            .iter()
+            .map(|(label, _)| label.as_str())
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    if signature == *previous_results {
+        return;
+    }
+    *previous_results = signature;
+
+    for row in &result_rows {
+        commands.entity(row).despawn();
+    }
+    let Some(container) = results_container.iter().next() else {
+        return;
+    };
+    commands.entity(container).with_children(|parent| {
+        if matches.is_empty() {
+            parent.spawn((
+                Text::new("No matching models or animations"),
+                TextFont {
+                    font_size: FontSize::Px(14.0),
+                    ..default()
+                },
+                TextColor(Color::srgb(0.7, 0.73, 0.8)),
+                SearchResultContent,
+            ));
+        }
+        for (label, choice) in matches {
+            parent
+                .spawn((
+                    Node {
+                        width: percent(100),
+                        min_width: percent(100),
+                        height: px(30),
+                        align_items: AlignItems::Center,
+                        padding: UiRect::horizontal(px(8)),
+                        flex_shrink: 0.0,
+                        ..default()
+                    },
+                    BackgroundColor(Color::srgb(0.09, 0.11, 0.15)),
+                    Pickable::default(),
+                    SearchResultContent,
+                    SearchResultEntry(choice),
+                ))
+                .with_children(|row| {
+                    row.spawn((
+                        Text::new(label),
+                        TextFont {
+                            font_size: FontSize::Px(14.0),
+                            ..default()
+                        },
+                        TextColor(Color::srgb(0.9, 0.92, 0.97)),
+                        Pickable::IGNORE,
+                    ));
+                });
+        }
+    });
+}
 
 fn setup_viewer_hud(mut commands: Commands) {
     commands.spawn((
@@ -1014,7 +1336,7 @@ fn update_viewer_hud(
                 .unwrap_or(0);
             let animation_total = animation.map_or(0, |asset| asset.clips.len());
             format!(
-                "Model: [{model_position}/{model_total}] {model_name}\nAnimation: [{animation_position}/{animation_total}] {}{}\n\nCAMERA:\nRMB: Orbit\nA/D: Orbit left/right\nQ/E: Orbit up/down\nW/S: Zoom in/out\n\nANIMATION:\nK/M: Previous/next model\nN/P: Previous/next clip\nSpace: Pause/resume\n,/.: Step one frame\n\nOTHER:\nG: Toggle skeleton\nB: Bypass skinning ({})\nC: Toggle model/bone colors ({})\nH: Hide UI",
+                "Model: [{model_position}/{model_total}] {model_name}\nAnimation: [{animation_position}/{animation_total}] {}{}\n\nCAMERA:\nRMB: Orbit\nA/D: Orbit left/right\nQ/E: Orbit up/down\nW/S: Zoom in/out\n\nANIMATION:\nF: Find model/animation\nK/M: Previous/next model\nN/P: Previous/next clip\nSpace: Pause/resume\n,/.: Step one frame\n\nOTHER:\nG: Toggle skeleton\nB: Bypass skinning ({})\nC: Toggle model/bone colors ({})\nH: Hide UI",
                 player.clip_name,
                 if player.playing { "" } else { " (paused)" },
                 if viewer.bypass_skinning { "ON" } else { "OFF" },
@@ -1121,11 +1443,18 @@ fn initialize_orbit_target(
 /// orbit; W/S zoom toward or away from the same center.
 fn pan_orbit_input(
     time: Res<Time>,
+    viewer: Res<AnimationViewer>,
     buttons: Res<ButtonInput<MouseButton>>,
     keys: Res<ButtonInput<KeyCode>>,
     mouse_motion: Res<AccumulatedMouseMotion>,
     mut cameras: Query<(&mut PanOrbitCamera, &GlobalTransform, &FixedOrbitTarget)>,
 ) {
+    if viewer.search_open {
+        for (mut controller, _, _) in &mut cameras {
+            controller.end_move();
+        }
+        return;
+    }
     let zoom_in = keys.pressed(KeyCode::KeyW);
     let zoom_out = keys.pressed(KeyCode::KeyS);
     let zoom_input = (zoom_in as i8 - zoom_out as i8) as f32 * 2.0;
