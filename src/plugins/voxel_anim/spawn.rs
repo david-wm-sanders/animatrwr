@@ -6,6 +6,7 @@ use super::{
 };
 use crate::assets::{VoxelAnimationAsset, VoxelModelAsset};
 use crate::components::*;
+use bevy::asset::LoadState;
 use bevy::camera::visibility::{NoFrustumCulling, RenderLayers};
 use bevy::prelude::*;
 use bevy::render::storage::ShaderBuffer;
@@ -15,6 +16,9 @@ use bevy::render::storage::ShaderBuffer;
 /// The entity carries [`PendingVoxelCharacter`] until both assets, a nonempty
 /// model and the requested clip are available. It then receives an [`AnimationPlayer`]
 /// and two render children. Playback starts at time zero with speed one.
+///
+/// Failed loads, empty models and missing clips replace the pending component
+/// with [`VoxelSpawnFailed`] on the same entity, without creating render children.
 ///
 /// # Examples
 ///
@@ -86,30 +90,76 @@ pub(crate) fn spawn_voxel_character_with_playback(
         .id()
 }
 
+#[derive(bevy::ecs::system::SystemParam)]
+pub(crate) struct SpawnAssets<'w> {
+    server: Res<'w, AssetServer>,
+    models: Res<'w, Assets<VoxelModelAsset>>,
+    animations: Res<'w, Assets<VoxelAnimationAsset>>,
+}
+
+impl SpawnAssets<'_> {
+    /// Check both handles even if one is still loading. A reserved handle can
+    /// have no server state until its owner inserts the asset directly.
+    fn resolve(&self, pending: &PendingVoxelCharacter) -> Result<Option<&VoxelModelAsset>, String> {
+        let model = self.models.get(&pending.model);
+        let animation = self.animations.get(&pending.animations);
+
+        if let Some(model) = model {
+            if model.points.is_empty() {
+                return Err("Model contains no renderable voxels".into());
+            }
+        } else if let Some(LoadState::Failed(error)) =
+            self.server.get_load_state(pending.model.id())
+        {
+            return Err(format!("Model load failed: {error}"));
+        }
+
+        if let Some(animation) = animation {
+            if animation
+                .name_to_index
+                .get(&pending.clip_name)
+                .and_then(|&index| animation.clips.get(index))
+                .is_none()
+            {
+                return Err(format!(
+                    "Animation clip '{}' was not found",
+                    pending.clip_name
+                ));
+            }
+        } else if let Some(LoadState::Failed(error)) =
+            self.server.get_load_state(pending.animations.id())
+        {
+            return Err(format!("Animation load failed: {error}"));
+        }
+
+        Ok(animation.and(model))
+    }
+}
+
 pub(crate) fn prepare_pending_characters(
     mut commands: Commands,
     pending: Query<(Entity, &PendingVoxelCharacter)>,
-    models: Res<Assets<VoxelModelAsset>>,
-    animations: Res<Assets<VoxelAnimationAsset>>,
+    assets: SpawnAssets,
     mut materials: ResMut<Assets<SkinnedBillboardMaterial>>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut point_buffers: ResMut<Assets<ShaderBuffer>>,
 ) {
     for (entity, pending) in &pending {
-        let Some(model) = models.get(&pending.model) else {
-            continue;
+        let model = match assets.resolve(pending) {
+            Ok(Some(model)) => model,
+            Ok(None) => continue,
+            Err(reason) => {
+                warn!(
+                    "Failed to spawn character {entity} (model {:?}, animations {:?}): {reason}",
+                    pending.model, pending.animations
+                );
+                commands
+                    .entity(entity)
+                    .remove::<PendingVoxelCharacter>()
+                    .insert(VoxelSpawnFailed { reason });
+                continue;
+            }
         };
-        let Some(animation) = animations.get(&pending.animations) else {
-            continue;
-        };
-        if !animation.name_to_index.contains_key(&pending.clip_name) {
-            warn_once!("Animation clip '{}' was not found", pending.clip_name);
-            continue;
-        }
-        if model.points.is_empty() {
-            warn_once!("Cannot spawn a voxel character with an empty model");
-            continue;
-        }
 
         let mesh_handle = meshes.add(build_voxel_billboard_mesh(&model.points));
         let point_buffer = point_buffers.add(build_voxel_point_buffer(&model.points));
@@ -139,7 +189,9 @@ pub(crate) fn prepare_pending_characters(
             pending.transform,
             Visibility::default(),
         ));
-        commands.entity(entity).remove::<PendingVoxelCharacter>();
+        commands
+            .entity(entity)
+            .remove::<(PendingVoxelCharacter, VoxelSpawnFailed)>();
 
         commands.spawn((
             Mesh3d(mesh_handle.clone()),

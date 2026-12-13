@@ -1,11 +1,11 @@
 //! Frame timing and the controls panel for both camera modes.
 use super::super::{
     AnimationViewer, ViewerMode,
-    catalog::{ModelCatalog, ViewerSelection},
+    catalog::{DemoCharacter, ModelCatalog, ViewerSelection},
 };
 use crate::{
-    AnimationPlayer, AnimationSet, VoxelAnimSet, VoxelRenderSettings, assets::VoxelAnimationAsset,
-    components::VoxelModelRef,
+    AnimationPlayer, AnimationSet, VoxelAnimSet, VoxelRenderSettings, VoxelSpawnFailed,
+    assets::VoxelAnimationAsset, components::VoxelModelRef,
 };
 use bevy::prelude::*;
 
@@ -74,6 +74,7 @@ struct HudData<'w> {
 fn update_viewer_hud(
     data: HudData,
     characters: Query<(&VoxelModelRef, &AnimationSet, &AnimationPlayer)>,
+    failures: Query<(Entity, &VoxelSpawnFailed, Has<DemoCharacter>)>,
     mut hud: Query<(&mut Text, &mut Visibility), With<ViewerHud>>,
 ) {
     let HudData {
@@ -147,6 +148,13 @@ fn update_viewer_hud(
             )
         })
         .unwrap_or_else(|| {
+            if let Some((_, failure, _)) = failures.iter().find(|(entity, _, demo)| {
+                selection.character == Some(*entity) || (selection.character.is_none() && *demo)
+            }) {
+                let name = catalog.models.get(selection.active)
+                    .map_or("Embedded character", |(name, _)| name.as_str());
+                return format!("Model: {name}\nSpawn failed: {}\n\nH: Hide UI", failure.reason);
+            }
             "VOXEL ANIMATOR\nLoading character…\n\nH  Hide this panel".to_owned()
         });
 

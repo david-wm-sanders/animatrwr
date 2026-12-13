@@ -1,14 +1,14 @@
 # animatrwr improvement backlog
 
-The plugin refactor is complete. The items below are open. Check off each item once its verification steps pass.
+The plugin refactor and high-priority behavioural fixes are complete. Check off each remaining item once its verification steps pass.
 
 ## Behavioural improvements
 
 ### High priority
 
-- [ ] **Keep keyboard input in the [search picker](../src/plugins/viewer/ui/search.rs).** Guard the [stress-test shortcut](../src/plugins/viewer/stress_test.rs) while search is open. Type `xmas` and confirm the query includes `x` and the viewer stays in single-model mode. Close search and confirm `X` still toggles LAB BENCH.
-- [ ] **Synchronise the [main and outline cameras](../src/plugins/viewer/camera.rs).** Apply projection changes to both cameras when entering and leaving LAB BENCH. Verify matching projection settings after repeated toggles and check outlines at the far corners of the grid.
-- [ ] **Handle failed [character spawns](../src/plugins/voxel_anim/spawn.rs).** Distinguish assets still loading from failed loads, missing clips and empty models. Report the character and cause once, then stop polling terminal failures. Test that valid delayed loads still spawn both render passes.
+- [x] **Keep keyboard input in the [search picker](../src/plugins/viewer/ui/search.rs).** Guard the [stress-test shortcut](../src/plugins/viewer/stress_test.rs) while search is open. Type `xmas` and confirm the query includes `x` and the viewer stays in single-model mode. Close search and confirm `X` still toggles LAB BENCH.
+- [x] **Synchronise the [main and outline cameras](../src/plugins/viewer/camera.rs).** Apply projection changes to both cameras when entering and leaving LAB BENCH. Verify matching projection settings after repeated toggles and check outlines at the far corners of the grid.
+- [x] **Handle failed [character spawns](../src/plugins/voxel_anim/spawn.rs).** Distinguish assets still loading from failed loads, missing clips and empty models. Report the character and cause once, then stop polling terminal failures. Test that valid delayed loads still spawn both render passes.
 
 ### Medium priority
 

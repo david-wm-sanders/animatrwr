@@ -4,7 +4,7 @@ use super::{
     catalog::{ModelCatalog, ViewerSelection},
 };
 use crate::{
-    AnimationFinished, AnimationPlayer, ViewerPlugin, VoxelAnimPlugin,
+    AnimationFinished, AnimationPlayer, ViewerPlugin, VoxelAnimPlugin, VoxelSpawnFailed,
     assets::{VoxelAnimationAsset, VoxelModelAsset},
     components::{PendingVoxelCharacter, SkeletonData, SkinnedMeshInstance},
     parsing::{parse_animation_asset, parse_voxel_model},
@@ -20,15 +20,22 @@ fn core_app(mut app: App) -> App {
     app
 }
 
+fn demo_model() -> VoxelModelAsset {
+    parse_voxel_model(include_str!("../../assets/soldier_agent_female_xmas.model")).unwrap()
+}
+
+fn demo_animations() -> VoxelAnimationAsset {
+    parse_animation_asset(include_str!("../../assets/soldier.animations")).unwrap()
+}
+
 fn assets(world: &mut World) -> (Handle<VoxelModelAsset>, Handle<VoxelAnimationAsset>) {
-    let model =
-        parse_voxel_model(include_str!("../../assets/soldier_agent_female_xmas.model")).unwrap();
-    let animation = parse_animation_asset(include_str!("../../assets/soldier.animations")).unwrap();
     (
-        world.resource_mut::<Assets<VoxelModelAsset>>().add(model),
+        world
+            .resource_mut::<Assets<VoxelModelAsset>>()
+            .add(demo_model()),
         world
             .resource_mut::<Assets<VoxelAnimationAsset>>()
-            .add(animation),
+            .add(demo_animations()),
     )
 }
 
@@ -79,7 +86,142 @@ fn core_spawns_two_passes_and_reports_completion_once_without_viewer() {
 }
 
 #[test]
-fn viewer_loads_fallback_and_round_trips_the_grid() {
+fn reserved_assets_can_arrive_in_different_frames() {
+    let mut app = core_app(App::new());
+    let world = app.world_mut();
+    let model = world.resource::<Assets<VoxelModelAsset>>().reserve_handle();
+    let animation = world
+        .resource::<Assets<VoxelAnimationAsset>>()
+        .reserve_handle();
+    let id = spawn_voxel_character(
+        &mut world.commands(),
+        model.clone(),
+        animation.clone(),
+        "dancing, flossing",
+        Transform::IDENTITY,
+    );
+    world.flush();
+    app.update();
+    assert!(app.world().get::<PendingVoxelCharacter>(id).is_some());
+    app.world_mut()
+        .resource_mut::<Assets<VoxelAnimationAsset>>()
+        .insert(animation.id(), demo_animations())
+        .unwrap();
+    app.update();
+    assert!(app.world().get::<PendingVoxelCharacter>(id).is_some());
+    assert_eq!(count::<SkinnedMeshInstance>(app.world_mut()), 0);
+    app.world_mut()
+        .resource_mut::<Assets<VoxelModelAsset>>()
+        .insert(model.id(), demo_model())
+        .unwrap();
+    app.update();
+    let world = app.world_mut();
+    assert!(world.get::<PendingVoxelCharacter>(id).is_none());
+    assert!(world.get::<VoxelSpawnFailed>(id).is_none());
+    assert!(world.get::<SkeletonData>(id).is_some());
+    assert_eq!(count::<SkinnedMeshInstance>(world), 2);
+}
+
+#[test]
+fn invalid_character_data_fails_once_per_entity() {
+    let mut app = core_app(App::new());
+    let world = app.world_mut();
+    let (model, animation) = assets(world);
+    let mut empty = demo_model();
+    empty.points.clear();
+    let empty = world.resource_mut::<Assets<VoxelModelAsset>>().add(empty);
+    let invalid = spawn_voxel_character(
+        &mut world.commands(),
+        empty,
+        animation.clone(),
+        "dancing, flossing",
+        Transform::IDENTITY,
+    );
+    let missing = spawn_voxel_character(
+        &mut world.commands(),
+        model,
+        animation,
+        "missing clip",
+        Transform::IDENTITY,
+    );
+    world.flush();
+    app.update();
+    let world = app.world_mut();
+    assert!(
+        world
+            .get::<VoxelSpawnFailed>(invalid)
+            .unwrap()
+            .reason
+            .contains("no renderable voxels")
+    );
+    assert!(
+        world
+            .get::<VoxelSpawnFailed>(missing)
+            .unwrap()
+            .reason
+            .contains("missing clip")
+    );
+    assert_eq!(count::<PendingVoxelCharacter>(world), 0);
+    assert_eq!(count::<SkinnedMeshInstance>(world), 0);
+    world.entity_mut(invalid).remove::<VoxelSpawnFailed>();
+    app.update();
+    assert!(app.world().get::<VoxelSpawnFailed>(invalid).is_none());
+}
+
+#[test]
+fn failed_load_stops_polling_even_when_the_other_asset_is_pending() {
+    let mut app = core_app(App::new());
+    let world = app.world_mut();
+    let model = world.resource::<Assets<VoxelModelAsset>>().reserve_handle();
+    let animation = world
+        .resource::<Assets<VoxelAnimationAsset>>()
+        .reserve_handle();
+    let server = world.resource::<AssetServer>();
+    let bad_model = server.load("missing/test.model");
+    let bad_animation = server.load("missing/test.animations");
+    let first = spawn_voxel_character(
+        &mut world.commands(),
+        bad_model,
+        animation,
+        "walking",
+        Transform::IDENTITY,
+    );
+    let second = spawn_voxel_character(
+        &mut world.commands(),
+        model,
+        bad_animation,
+        "walking",
+        Transform::IDENTITY,
+    );
+    world.flush();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while count::<PendingVoxelCharacter>(app.world_mut()) > 0 {
+        app.update();
+        assert!(
+            std::time::Instant::now() < deadline,
+            "failed loads still pending"
+        );
+        std::thread::yield_now();
+    }
+    let world = app.world_mut();
+    assert!(
+        world
+            .get::<VoxelSpawnFailed>(first)
+            .unwrap()
+            .reason
+            .contains("Model load failed")
+    );
+    assert!(
+        world
+            .get::<VoxelSpawnFailed>(second)
+            .unwrap()
+            .reason
+            .contains("Animation load failed")
+    );
+    assert_eq!(count::<SkinnedMeshInstance>(world), 0);
+}
+
+fn viewer_with_catalog() -> App {
     let mut app = core_app(App::new());
     app.add_message::<bevy::window::RequestRedraw>()
         .add_plugins((
@@ -113,6 +255,109 @@ fn viewer_loads_fallback_and_round_trips_the_grid() {
         active: 1,
         character: Some(id),
     };
+    app
+}
+
+#[test]
+fn hud_reports_a_failed_selection_and_model_switching_recovers() {
+    let mut app = viewer_with_catalog();
+    let world = app.world_mut();
+    let mut empty = demo_model();
+    empty.points.clear();
+    let empty = world.resource_mut::<Assets<VoxelModelAsset>>().add(empty);
+    world.resource_mut::<ModelCatalog>().models[0].1 = empty;
+    let next = |world: &mut World| {
+        let mut input = world.resource_mut::<ButtonInput<KeyCode>>();
+        input.reset(KeyCode::KeyM);
+        input.press(KeyCode::KeyM);
+        world.run_schedule(Update);
+    };
+    next(world);
+    assert_eq!(count::<VoxelSpawnFailed>(world), 1);
+    assert!(
+        world
+            .query::<&Text>()
+            .iter(world)
+            .any(|text| text.contains("no renderable voxels"))
+    );
+    next(world);
+    assert_eq!(count::<VoxelSpawnFailed>(world), 0);
+    assert_eq!(count::<SkinnedMeshInstance>(world), 2);
+}
+
+#[test]
+fn typing_xmas_keeps_the_picker_open_until_escape() {
+    use bevy::input::{
+        ButtonState,
+        keyboard::{Key, KeyboardInput},
+    };
+    let mut app = viewer_with_catalog();
+    let type_key = |app: &mut App, code, text: &str| {
+        for state in [ButtonState::Pressed, ButtonState::Released] {
+            app.world_mut().write_message(KeyboardInput {
+                key_code: code,
+                logical_key: if code == KeyCode::Escape {
+                    Key::Escape
+                } else {
+                    Key::Character(text.into())
+                },
+                text: (!text.is_empty()).then(|| text.into()),
+                state,
+                repeat: false,
+                window: Entity::PLACEHOLDER,
+            });
+        }
+        app.update();
+    };
+    for (code, text) in [
+        (KeyCode::KeyF, "f"),
+        (KeyCode::KeyX, "x"),
+        (KeyCode::KeyM, "m"),
+        (KeyCode::KeyA, "a"),
+        (KeyCode::KeyS, "s"),
+    ] {
+        type_key(&mut app, code, text);
+    }
+    let world = app.world_mut();
+    assert!(world.resource::<super::ui::SearchState>().open);
+    assert!(
+        world
+            .query::<&Text>()
+            .iter(world)
+            .any(|text| **text == "> xmas")
+    );
+    assert!(*world.resource::<super::ViewerMode>() == super::ViewerMode::SingleModel);
+    assert_eq!(world.resource::<ViewerSelection>().active, 1);
+    type_key(&mut app, KeyCode::Escape, "");
+    assert!(!app.world().resource::<super::ui::SearchState>().open);
+    type_key(&mut app, KeyCode::KeyX, "x");
+    assert!(*app.world().resource::<super::ViewerMode>() == super::ViewerMode::StressTest);
+}
+
+fn assert_viewer_projections(world: &mut World, grid_size: Option<usize>) {
+    let far = grid_size.map_or(1000.0, |n| {
+        super::stress_test::Grid::new(n).camera_distance() * 4.0
+    });
+    let mut cameras = world.query_filtered::<&Projection, With<Camera3d>>();
+    let mut projections = cameras.iter(world).map(|projection| {
+        let Projection::Perspective(p) = projection else {
+            panic!("expected perspective")
+        };
+        assert_eq!(p.far, far);
+        (p.near, p.far, p.fov, p.aspect_ratio)
+    });
+    let main = projections.next().unwrap();
+    assert_eq!(projections.next(), Some(main));
+    assert!(projections.next().is_none());
+}
+
+#[test]
+fn viewer_loads_fallback_and_round_trips_the_grid() {
+    let mut app = viewer_with_catalog();
+    app.update();
+    let world = app.world_mut();
+    assert_viewer_projections(world, None);
+    let id = world.resource::<ViewerSelection>().character.unwrap();
     let mut player = world.get_mut::<AnimationPlayer>(id).unwrap();
     player.playing = false;
     player.time = 0.75;
@@ -124,6 +369,7 @@ fn viewer_loads_fallback_and_round_trips_the_grid() {
         input.reset(KeyCode::KeyX);
         input.press(KeyCode::KeyX);
         world.run_schedule(Update);
+        assert_viewer_projections(world, (expected == 2).then_some(expected));
         assert_eq!(count::<SkeletonData>(world), expected);
         assert_eq!(count::<SkinnedMeshInstance>(world), expected * 2);
         assert_eq!(world.resource::<ViewerSelection>().active, 1);
@@ -199,6 +445,7 @@ fn installed_catalog_and_grid() {
         input.reset(KeyCode::KeyX);
         input.press(KeyCode::KeyX);
         world.run_schedule(Update);
+        assert_viewer_projections(world, (expected == count_models).then_some(count_models));
         assert_eq!(count::<SkeletonData>(world), expected);
         assert_eq!(count::<SkinnedMeshInstance>(world), expected * 2);
     }

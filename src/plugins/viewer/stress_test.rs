@@ -60,14 +60,14 @@ impl Grid {
 
 fn toggle(
     keys: Res<ButtonInput<KeyCode>>,
-    mut search: ResMut<super::ui::SearchState>,
+    search: Res<super::ui::SearchState>,
     mut mode: ResMut<ViewerMode>,
     mut state: ResMut<StressTestState>,
     data: CatalogSelection,
     mut commands: Commands,
     players: Query<&AnimationPlayer>,
 ) {
-    if !keys.just_pressed(KeyCode::KeyX) {
+    if search.open || !keys.just_pressed(KeyCode::KeyX) {
         return;
     }
     let CatalogSelection {
@@ -75,7 +75,6 @@ fn toggle(
         mut selection,
         animations,
     } = data;
-    search.open = false;
     let Some(handle) = &catalog.animations else {
         warn!("Stress test requires the external RWR model catalog");
         return;

@@ -126,7 +126,8 @@ pub struct OutgoingClip {
     pub duration: f32,
 }
 
-/// Queued by [`crate::spawn_voxel_character`] until both assets and the clip are available.
+/// Queued by [`crate::spawn_voxel_character`] until the character is ready or
+/// a terminal error replaces this component with [`VoxelSpawnFailed`].
 #[derive(Component)]
 pub struct PendingVoxelCharacter {
     /// Model to resolve before creating render children.
@@ -143,6 +144,16 @@ pub struct PendingVoxelCharacter {
     pub speed: f32,
     /// Whether to advance the clock during updates.
     pub playing: bool,
+}
+
+/// A terminal spawn failure. The caller keeps its entity and any custom components.
+///
+/// Query `Added<VoxelSpawnFailed>` to handle each failure once. The plugin stops
+/// polling the assets and leaves disposal of the entity to its owner.
+#[derive(Component, Debug)]
+pub struct VoxelSpawnFailed {
+    /// The failed asset or validation error that prevented spawning.
+    pub reason: String,
 }
 
 /// Connects a render child to the character driving its material.

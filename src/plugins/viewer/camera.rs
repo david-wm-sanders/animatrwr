@@ -1,4 +1,4 @@
-//! The main camera owns the outline camera as a child. Only its controller changes with the mode.
+//! The outline camera inherits the main camera's transform and mirrors its projection.
 use bevy::camera::visibility::RenderLayers;
 use bevy::camera_controller::free_camera::{FreeCamera, FreeCameraState};
 use bevy::camera_controller::pan_orbit_camera::controller::component::Sensitivity;
@@ -28,6 +28,7 @@ impl Plugin for ViewerCameraPlugin {
                     switch_controller
                         .after(super::ViewerSet::Mode)
                         .in_set(VoxelAnimSet::Controls),
+                    sync_outline_projection.after(switch_controller),
                     initialize_orbit_target,
                 ),
             );
@@ -39,6 +40,22 @@ struct FixedOrbitTarget(Option<Vec3>);
 
 #[derive(Component)]
 struct ViewerCamera;
+
+#[derive(Component)]
+struct OutlineCamera;
+
+// ChildOf propagates transforms only. Orbit input adjusts the near plane in
+// PreUpdate, and switching to the grid changes the far plane in Update.
+fn sync_outline_projection(
+    main: Query<&Projection, (Without<OutlineCamera>, Changed<Projection>)>,
+    mut outlines: Query<(&ChildOf, &mut Projection), With<OutlineCamera>>,
+) {
+    for (parent, mut outline) in &mut outlines {
+        if let Ok(projection) = main.get(parent.parent()) {
+            *outline = projection.clone();
+        }
+    }
+}
 
 fn switch_controller(
     mode: Res<ViewerMode>,
@@ -87,6 +104,7 @@ fn switch_controller(
         }
     }
 }
+
 fn pan_orbit_camera() -> PanOrbitCamera {
     let mut camera = PanOrbitCamera::default();
     camera.enabled_motion.pan = false;
@@ -230,6 +248,7 @@ pub fn setup_scene(mut commands: Commands, mut gizmo_configs: ResMut<GizmoConfig
             ..default()
         },
         RenderLayers::layer(1),
+        OutlineCamera,
         Transform::IDENTITY,
         ChildOf(main_camera),
     ));

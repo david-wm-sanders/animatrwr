@@ -35,7 +35,9 @@ pub mod plugins;
 mod skeleton;
 pub mod systems;
 
-pub use components::{AnimationFinished, AnimationPlayer, AnimationSet, ClipTransition};
+pub use components::{
+    AnimationFinished, AnimationPlayer, AnimationSet, ClipTransition, VoxelSpawnFailed,
+};
 pub use plugins::viewer::ViewerPlugin;
 pub use plugins::voxel_anim::{
     VoxelAnimPlugin, VoxelAnimSet, VoxelRenderSettings, spawn_voxel_character,

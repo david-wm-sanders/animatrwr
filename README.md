@@ -97,7 +97,9 @@ fn spawn_character(mut commands: Commands, asset_server: Res<AssetServer>) {
 }
 ```
 
-The helper queues the character while its assets load. Once both are ready, the plugin creates the skeleton and render passes. It is safe to call the helper for multiple characters with different model handles, animation handles, clips, and transforms.
+The helper returns an entity immediately and queues the character while its assets load. Once both are ready, the plugin creates the skeleton and render passes. It is safe to call the helper for multiple characters with different model handles, animation handles, clips, and transforms.
+
+If an asset fails to load, a clip is missing or a model has no renderable voxels, the plugin stops polling and records the reason on that entity. Use `Query<(Entity, &VoxelSpawnFailed), Added<VoxelSpawnFailed>>` to handle each failure once and despawn the entity when you no longer need it.
 
 `AnimationPlayer::play_clip` switches clips at runtime and accepts a blend duration in seconds. The plugin writes an `AnimationFinished` message when a non-looping clip reaches its end.
 
