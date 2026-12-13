@@ -197,24 +197,13 @@ pub fn discover_vanilla_models(install_dir: &Path) -> std::io::Result<Vec<PathBu
                     let root = xml_root_tag(&xml);
                     if root != Some("model") {
                         other_root += 1;
-                        eprintln!(
-                            "[discovery] Skipping {}: XML root is {:?}, expected <model>",
-                            path.display(),
-                            root
-                        );
                     } else if !xml.contains("<skeleton") || !xml.contains("<stick") {
                         no_skeleton += 1;
-                        eprintln!("[discovery] Skipping {}: model has no non-empty <skeleton> with <stick> entries", path.display());
                     } else {
-                        eprintln!("[discovery] Candidate character model: {}", path.display());
                         files.push(path);
                     }
                 } else {
                     unreadable += 1;
-                    eprintln!(
-                        "[discovery] ERROR: Could not read XML candidate {}",
-                        path.display()
-                    );
                 }
             } else {
                 other_count += 1;
@@ -222,7 +211,7 @@ pub fn discover_vanilla_models(install_dir: &Path) -> std::io::Result<Vec<PathBu
         }
     }
     files.sort();
-    eprintln!("[discovery] Model scan summary: {xml_count} XML files, {mesh_count} .mesh files ignored, {other_count} other files ignored, {} model candidates with skeleton sticks, {other_root} other XML roots, {no_skeleton} models without skeleton sticks, {unreadable} unreadable files", files.len());
+    eprintln!("[discovery] Model scan: {} candidates; skipped: {other_root} XML with non-model roots, {no_skeleton} models without skeleton sticks, {unreadable} unreadable XML, {mesh_count} .mesh files, {other_count} other files (scanned {xml_count} XML total)", files.len());
     Ok(files)
 }
 

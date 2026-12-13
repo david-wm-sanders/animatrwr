@@ -49,6 +49,8 @@ struct ExternalModelCatalog {
     character: Option<Entity>,
     started: bool,
     candidate_count: usize,
+    failed_model_count: usize,
+    wrong_type_model_count: usize,
 }
 
 #[derive(Component)]
@@ -364,24 +366,15 @@ fn finish_external_catalog(
     let pending_models = std::mem::take(&mut catalog.pending_models);
     for (name, handle) in pending_models {
         match external_assets.remove(handle.id()) {
-            Some(RwrXmlAsset::Model(model)) => {
-                info!(
-                    "Parsed external model '{name}' ({} skeleton particles, {} voxel points)",
-                    model.particle_count,
-                    model.points.len()
-                );
-                catalog.models.push((name, models.add(model)));
-            }
-            Some(RwrXmlAsset::Animations(_)) => {
-                warn!("Skipping XML model candidate {name}: it contains animations")
-            }
+            Some(RwrXmlAsset::Model(model)) => catalog.models.push((name, models.add(model))),
+            Some(RwrXmlAsset::Animations(_)) => catalog.wrong_type_model_count += 1,
             None => {
                 if matches!(
                     asset_server.get_load_state(handle.id()),
                     Some(bevy::asset::LoadState::Failed(_))
                 ) {
-                    let load_state = asset_server.get_load_state(handle.id());
-                    warn!("Skipping RWR model {name}: asset loader failed ({load_state:?}); see preceding Bevy asset error for details");
+                    let _ = name;
+                    catalog.failed_model_count += 1;
                 } else {
                     waiting = true;
                     remaining_models.push((name, handle));
@@ -441,6 +434,7 @@ fn finish_external_catalog(
         return;
     };
     if catalog.models.is_empty() {
+        info!("RWR asset load summary: 0 models loaded, {} failed to parse/load, {} contained non-model XML", catalog.failed_model_count, catalog.wrong_type_model_count);
         if catalog.candidate_count == 0 {
             warn!("RWR model scan returned no XML character models; see [discovery] scan output for paths and skip reasons");
         } else {
@@ -456,14 +450,12 @@ fn finish_external_catalog(
         .iter()
         .flat_map(|clip| clip.keyframes.iter().map(|frame| frame.positions.len()))
         .collect::<std::collections::BTreeSet<_>>();
-    catalog.models.retain(|(name, handle)| {
+    let loaded_model_count = catalog.models.len();
+    catalog.models.retain(|(_, handle)| {
         let model_particle_count = models.get(handle).map(|model| model.particle_count);
-        let compatible = model_particle_count.is_some_and(|count| animation_particle_counts.contains(&count));
-        if !compatible {
-            warn!("Skipping RWR model '{name}': model skeleton has {} particles; animation frames have counts {animation_particle_counts:?}", model_particle_count.unwrap_or_default());
-        }
-        compatible
+        model_particle_count.is_some_and(|count| animation_particle_counts.contains(&count))
     });
+    info!("RWR asset summary: {} models loaded, {} incompatible with animation particle counts {animation_particle_counts:?}, {} failed to parse/load, {} contained non-model XML", catalog.models.len(), loaded_model_count - catalog.models.len(), catalog.failed_model_count, catalog.wrong_type_model_count);
     let Some((_, model)) = catalog.models.first() else {
         warn!("No RWR models are compatible with soldier_animations.xml; using embedded fallback");
         return;
