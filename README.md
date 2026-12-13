@@ -20,6 +20,10 @@ cargo run -- --rwr-dir "C:/path/to/Running With Rifles"
 
 | Key | Action |
 | --- | --- |
+| `A` / `D` | Orbit left / right |
+| `Q` / `E` | Orbit up / down |
+| Right mouse button | Orbit with pointer movement |
+| `W` / `S` | Zoom in / out |
 | `N` or `Right Arrow` | Switch to the next animation clip |
 | `P` or `Left Arrow` | Switch to the previous animation clip |
 | `Space` | Pause or resume playback |

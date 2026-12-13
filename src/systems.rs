@@ -1002,7 +1002,7 @@ fn update_viewer_hud(
                 }))
                 .unwrap_or_else(|| "Unknown model".to_owned());
             format!(
-                "Model: {model_name}\nAnimation: {}{}\n\nCAMERA:\nRMB: Orbit\nW/S: Zoom in/out\n\nANIMATION:\nN/P: Previous/next clip\nSpace: Pause/resume\n,/.: Step one frame\n\nOTHER:\nK/M: Previous/next model\nG: Toggle skeleton\nB: Bypass skinning ({})\nC: Cycle voxel colors ({})\nH: Hide UI",
+                "Model: {model_name}\nAnimation: {}{}\n\nCAMERA:\nRMB: Orbit\nA/D: Orbit left/right\nQ/E: Orbit up/down\nW/S: Zoom in/out\n\nANIMATION:\nN/P: Previous/next clip\nSpace: Pause/resume\n,/.: Step one frame\n\nOTHER:\nK/M: Previous/next model\nG: Toggle skeleton\nB: Bypass skinning ({})\nC: Cycle voxel colors ({})\nH: Hide UI",
                 player.clip_name,
                 if player.playing { "" } else { " (paused)" },
                 if viewer.bypass_skinning { "ON" } else { "OFF" },
@@ -1111,9 +1111,10 @@ fn initialize_orbit_target(
     }
 }
 
-/// Orbit around the fixed model center without picking. Right-drag orbits; W/S
-/// zoom toward or away from the same center.
+/// Orbit around the fixed model center without picking. Right-drag and A/D/Q/E
+/// orbit; W/S zoom toward or away from the same center.
 fn pan_orbit_input(
+    time: Res<Time>,
     buttons: Res<ButtonInput<MouseButton>>,
     keys: Res<ButtonInput<KeyCode>>,
     mouse_motion: Res<AccumulatedMouseMotion>,
@@ -1122,6 +1123,15 @@ fn pan_orbit_input(
     let zoom_in = keys.pressed(KeyCode::KeyW);
     let zoom_out = keys.pressed(KeyCode::KeyS);
     let zoom_input = (zoom_in as i8 - zoom_out as i8) as f32 * 2.0;
+    let orbit_left = keys.pressed(KeyCode::KeyA);
+    let orbit_right = keys.pressed(KeyCode::KeyD);
+    let orbit_up = keys.pressed(KeyCode::KeyQ);
+    let orbit_down = keys.pressed(KeyCode::KeyE);
+    let keyboard_orbit_active = orbit_left || orbit_right || orbit_up || orbit_down;
+    let keyboard_orbit_input = Vec2::new(
+        (orbit_right as i8 - orbit_left as i8) as f32,
+        (orbit_up as i8 - orbit_down as i8) as f32,
+    ) * (360.0 * time.delta_secs());
 
     for (mut controller, transform, target) in &mut cameras {
         let Some(target_world) = target.0 else {
@@ -1133,21 +1143,34 @@ fn pan_orbit_input(
             .transform_point3(target_world)
             .as_dvec3();
 
-        if buttons.just_pressed(MouseButton::Right) {
+        let orbit_active = buttons.pressed(MouseButton::Right) || keyboard_orbit_active;
+        if buttons.just_pressed(MouseButton::Right)
+            || (keyboard_orbit_active && !controller.current_motion.is_orbiting())
+        {
             controller.start_orbit(Some(anchor_view));
         }
         if !buttons.pressed(MouseButton::Right)
+            && !keyboard_orbit_active
             && (keys.just_pressed(KeyCode::KeyW) || keys.just_pressed(KeyCode::KeyS))
         {
             controller.start_zoom(Some(anchor_view));
         }
-        if buttons.pressed(MouseButton::Right) {
-            controller.send_screenspace_input(mouse_motion.delta);
+        if orbit_active {
+            let mouse_input = if buttons.pressed(MouseButton::Right) {
+                mouse_motion.delta
+            } else {
+                Vec2::ZERO
+            };
+            controller.send_screenspace_input(mouse_input + keyboard_orbit_input);
         }
         if zoom_input != 0.0 {
             controller.send_zoom_input(zoom_input);
         }
-        if buttons.just_released(MouseButton::Right) {
+        let orbit_key_released = keys.just_released(KeyCode::KeyA)
+            || keys.just_released(KeyCode::KeyD)
+            || keys.just_released(KeyCode::KeyQ)
+            || keys.just_released(KeyCode::KeyE);
+        if !orbit_active && (buttons.just_released(MouseButton::Right) || orbit_key_released) {
             if zoom_input != 0.0 {
                 controller.start_zoom(Some(anchor_view));
                 controller.send_zoom_input(zoom_input);
@@ -1156,7 +1179,7 @@ fn pan_orbit_input(
             }
         }
         if zoom_input == 0.0
-            && !buttons.pressed(MouseButton::Right)
+            && !orbit_active
             && (keys.just_released(KeyCode::KeyW) || keys.just_released(KeyCode::KeyS))
         {
             controller.end_move();
