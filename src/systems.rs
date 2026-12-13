@@ -1,5 +1,6 @@
 use bevy::asset::RenderAssetUsages;
 use bevy::camera::visibility::{NoFrustumCulling, RenderLayers};
+use bevy::camera_controller::free_camera::{FreeCamera, FreeCameraState};
 use bevy::camera_controller::pan_orbit_camera::controller::component::Sensitivity;
 use bevy::camera_controller::pan_orbit_camera::prelude::PanOrbitCamera;
 use bevy::input::mouse::AccumulatedMouseMotion;
@@ -39,7 +40,23 @@ pub enum VoxelAnimSet {
 #[derive(Component)]
 struct FixedOrbitTarget(Option<Vec3>);
 
+#[derive(Component)]
+struct ViewerCamera;
+
 pub struct VoxelAnimPlugin;
+
+#[derive(Resource)]
+struct FrameStats {
+    average_delta: f32,
+}
+
+impl Default for FrameStats {
+    fn default() -> Self {
+        Self {
+            average_delta: 1.0 / 60.0,
+        }
+    }
+}
 
 #[derive(Resource, Default)]
 pub struct DiscoveredRwrFiles {
@@ -55,6 +72,9 @@ struct ExternalModelCatalog {
     pending_animations: Option<Handle<RwrXmlAsset>>,
     active: usize,
     character: Option<Entity>,
+    stress_characters: Vec<Entity>,
+    stress_test: bool,
+    stress_clip_name: String,
     started: bool,
     candidate_count: usize,
     failed_model_count: usize,
@@ -73,7 +93,9 @@ impl Plugin for VoxelAnimPlugin {
             .init_asset_loader::<VoxelAnimationLoader>()
             .init_asset_loader::<RwrXmlLoader>()
             .add_plugins(MaterialPlugin::<SkinnedBillboardMaterial>::default())
+            .add_plugins(bevy::camera_controller::free_camera::FreeCameraPlugin)
             .init_resource::<AnimationViewer>()
+            .init_resource::<FrameStats>()
             .add_message::<AnimationFinished>()
             .configure_sets(
                 Update,
@@ -88,7 +110,7 @@ impl Plugin for VoxelAnimPlugin {
             )
             .add_systems(
                 Update,
-                (search_picker, viewer_controls)
+                (stress_test_controls, search_picker, viewer_controls)
                     .chain()
                     .in_set(VoxelAnimSet::Controls),
             )
@@ -99,7 +121,8 @@ impl Plugin for VoxelAnimPlugin {
             )
             .add_systems(Update, draw_stick_skeletons.in_set(VoxelAnimSet::DebugDraw));
         app.add_systems(Startup, (setup_viewer_hud, setup_search_picker))
-            .add_systems(Update, update_viewer_hud);
+            .add_systems(Update, update_frame_stats)
+            .add_systems(Update, update_viewer_hud.after(update_frame_stats));
         app.init_resource::<ExternalModelCatalog>()
             .init_resource::<DiscoveredRwrFiles>()
             .add_systems(Startup, load_external_catalog)
@@ -130,14 +153,30 @@ pub fn spawn_voxel_character(
     clip_name: impl Into<String>,
     transform: Transform,
 ) -> Entity {
+    spawn_voxel_character_with_playback(
+        commands, model, animations, clip_name, transform, 0.0, true, 1.0,
+    )
+}
+
+fn spawn_voxel_character_with_playback(
+    commands: &mut Commands,
+    model: Handle<VoxelModelAsset>,
+    animations: Handle<VoxelAnimationAsset>,
+    clip_name: impl Into<String>,
+    transform: Transform,
+    time: f32,
+    playing: bool,
+    speed: f32,
+) -> Entity {
     commands
         .spawn(PendingVoxelCharacter {
             model,
             animations,
             clip_name: clip_name.into(),
             transform,
-            speed: 1.0,
-            playing: true,
+            time,
+            speed,
+            playing,
         })
         .id()
 }
@@ -314,7 +353,7 @@ fn prepare_pending_characters(
             AnimationSet(pending.animations.clone()),
             AnimationPlayer {
                 clip_name: pending.clip_name.clone(),
-                time: 0.0,
+                time: pending.time,
                 playing: pending.playing,
                 speed: pending.speed,
             },
@@ -861,7 +900,7 @@ fn viewer_controls(
     if keys.just_pressed(KeyCode::KeyC) {
         viewer.bone_colors = !viewer.bone_colors;
     }
-    if external.models.len() > 1 {
+    if !external.stress_test && external.models.len() > 1 {
         let next_model = keys.just_pressed(KeyCode::KeyM);
         let previous_model = keys.just_pressed(KeyCode::KeyK);
         if next_model || previous_model {
@@ -959,6 +998,176 @@ enum SearchChoice {
     Animation(String),
 }
 
+#[derive(Component)]
+struct StressTestCharacter;
+
+fn stress_test_controls(
+    keys: Res<ButtonInput<KeyCode>>,
+    mut viewer: ResMut<AnimationViewer>,
+    mut external: ResMut<ExternalModelCatalog>,
+    animations: Res<Assets<VoxelAnimationAsset>>,
+    mut commands: Commands,
+    characters: Query<(Entity, &AnimationPlayer)>,
+    mut cameras: Query<(Entity, &mut Transform, &mut Projection), With<ViewerCamera>>,
+) {
+    if !keys.just_pressed(KeyCode::KeyX) {
+        return;
+    }
+    viewer.search_open = false;
+
+    if !external.stress_test {
+        let Some(animation_handle) = external.animations.clone() else {
+            warn!("Stress test requires the external RWR model catalog");
+            return;
+        };
+        let Some(animation) = animations.get(&animation_handle) else {
+            warn!("Stress test animations are not ready");
+            return;
+        };
+        if external.models.is_empty() {
+            warn!("Stress test has no loaded RWR models");
+            return;
+        }
+
+        let saved_player = external
+            .character
+            .and_then(|entity| characters.get(entity).ok())
+            .map(|(_, player)| player.clone());
+        let clip_name = saved_player
+            .as_ref()
+            .map(|player| player.clip_name.clone())
+            .filter(|name| animation.name_to_index.contains_key(name))
+            .unwrap_or_else(|| preferred_clip(animation));
+        let time = saved_player.as_ref().map_or(0.0, |player| player.time);
+        let playing = saved_player.as_ref().is_none_or(|player| player.playing);
+        let speed = saved_player.as_ref().map_or(1.0, |player| player.speed);
+
+        if let Some(entity) = external.character.take() {
+            commands.entity(entity).despawn();
+        }
+        let columns = (external.models.len() as f32).sqrt().ceil() as usize;
+        let rows = external.models.len().div_ceil(columns);
+        let spacing = 65.0;
+        let model_handles = external
+            .models
+            .iter()
+            .map(|(_, handle)| handle.clone())
+            .collect::<Vec<_>>();
+        for (index, model) in model_handles.into_iter().enumerate() {
+            let column = index % columns;
+            let row = index / columns;
+            let x = (column as f32 - (columns - 1) as f32 * 0.5) * spacing;
+            let z = (row as f32 - (rows - 1) as f32 * 0.5) * spacing;
+            let entity = spawn_voxel_character_with_playback(
+                &mut commands,
+                model,
+                animation_handle.clone(),
+                clip_name.clone(),
+                Transform::from_xyz(x, 0.0, z),
+                time,
+                playing,
+                speed,
+            );
+            commands.entity(entity).insert(StressTestCharacter);
+            external.stress_characters.push(entity);
+        }
+        external.stress_clip_name = clip_name;
+        external.stress_test = true;
+
+        let columns_span = columns as f32 * spacing;
+        let rows_span = rows as f32 * spacing;
+        let half_span = columns_span.max(rows_span) * 0.5;
+        let distance = (half_span * 3.5).max(180.0);
+        let center = Vec3::new(0.0, 27.5, 0.0);
+        let offset = Vec3::new(distance * 0.65, distance * 0.8, distance * 0.65);
+        for (entity, mut transform, mut projection) in &mut cameras {
+            transform.translation = center + offset;
+            transform.look_at(center, Vec3::Y);
+            if let Projection::Perspective(perspective) = &mut *projection {
+                perspective.far = distance * 4.0;
+            }
+            commands
+                .entity(entity)
+                .remove::<PanOrbitCamera>()
+                .remove::<FixedOrbitTarget>()
+                .insert(FreeCamera {
+                    walk_speed: 80.0,
+                    run_speed: 240.0,
+                    ..default()
+                });
+        }
+        info!("Stress test enabled with {} models", external.models.len());
+    } else {
+        let player_state = external
+            .stress_characters
+            .iter()
+            .find_map(|&entity| characters.get(entity).ok().map(|(_, player)| player.clone()));
+        if let Some(player) = &player_state {
+            external.stress_clip_name = player.clip_name.clone();
+        }
+        for entity in external.stress_characters.drain(..) {
+            commands.entity(entity).despawn();
+        }
+        external.stress_test = false;
+
+        if let (Some(animation_handle), Some((_, model_handle))) = (
+            external.animations.clone(),
+            external.models.get(external.active),
+        ) {
+            if let Some(animation) = animations.get(&animation_handle) {
+                let player = player_state.unwrap_or(AnimationPlayer {
+                    clip_name: external.stress_clip_name.clone(),
+                    time: 0.0,
+                    playing: true,
+                    speed: 1.0,
+                });
+                let clip_name = if animation.name_to_index.contains_key(&player.clip_name) {
+                    player.clip_name
+                } else {
+                    preferred_clip(animation)
+                };
+                external.character = Some(spawn_voxel_character_with_playback(
+                    &mut commands,
+                    model_handle.clone(),
+                    animation_handle,
+                    clip_name,
+                    Transform::IDENTITY,
+                    player.time,
+                    player.playing,
+                    player.speed,
+                ));
+            }
+        }
+
+        for (entity, mut transform, mut projection) in &mut cameras {
+            transform.translation = Vec3::new(55.0, 38.0, 85.0);
+            transform.look_at(Vec3::new(0.0, 28.0, 0.0), Vec3::Y);
+            if let Projection::Perspective(perspective) = &mut *projection {
+                perspective.far = 1000.0;
+            }
+            commands
+                .entity(entity)
+                .remove::<FreeCamera>()
+                .remove::<FreeCameraState>()
+                .insert((
+                    pan_orbit_camera(),
+                    FixedOrbitTarget(Some(Vec3::new(0.0, 28.0, 0.0))),
+                ));
+        }
+        info!("Stress test disabled");
+    }
+}
+
+fn pan_orbit_camera() -> PanOrbitCamera {
+    let mut camera = PanOrbitCamera::default();
+    camera.enabled_motion.pan = false;
+    camera.sensitivity = Sensitivity {
+        orbit: Vec2 { x: 1.0, y: 1.0 },
+        zoom: 3.0,
+    };
+    camera
+}
+
 fn setup_search_picker(mut commands: Commands) {
     let panel = commands
         .spawn((
@@ -1043,6 +1252,7 @@ fn search_picker(
     mut row_backgrounds: Query<(&PickingInteraction, &mut BackgroundColor), With<SearchResultEntry>>,
     mut previous_results: Local<String>,
 ) {
+    let keyboard_events = keyboard.read().cloned().collect::<Vec<_>>();
     for (interaction, mut color) in &mut row_backgrounds {
         color.0 = match interaction {
             PickingInteraction::Pressed => Color::srgb(0.22, 0.34, 0.48),
@@ -1060,15 +1270,16 @@ fn search_picker(
     }
 
     if !viewer.search_open
-        && keyboard
-            .read()
+        && !external.stress_test
+        && keyboard_events
+            .iter()
             .any(|event| event.state == ButtonState::Pressed && event.key_code == KeyCode::KeyF)
     {
         viewer.search_open = true;
         viewer.search_query.clear();
         previous_results.clear();
     } else if viewer.search_open {
-        for event in keyboard.read() {
+        for event in &keyboard_events {
             if event.state != ButtonState::Pressed {
                 continue;
             }
@@ -1090,7 +1301,7 @@ fn search_picker(
         }
     }
 
-    if let Some(choice) = selected {
+    if viewer.search_open && !external.stress_test && let Some(choice) = selected {
         let character = external
             .character
             .filter(|entity| characters.get(*entity).is_ok())
@@ -1302,6 +1513,7 @@ fn activate_external_model(
 fn update_viewer_hud(
     viewer: Res<AnimationViewer>,
     external: Res<ExternalModelCatalog>,
+    frame_stats: Res<FrameStats>,
     asset_server: Res<AssetServer>,
     animations: Res<Assets<VoxelAnimationAsset>>,
     characters: Query<(&VoxelModelRef, &AnimationSet, &AnimationPlayer)>,
@@ -1311,13 +1523,21 @@ fn update_viewer_hud(
         .iter()
         .next()
         .map(|(model_ref, animation_set, player)| {
+            let fps = 1.0 / frame_stats.average_delta.max(0.000_001);
+            let frame_ms = frame_stats.average_delta * 1000.0;
             let external_model = external
                 .character
                 .and_then(|entity| characters.get(entity).ok())
                 .and_then(|_| external.models.get(external.active));
-            let (model_position, model_total, model_name) = if let Some((name, _)) = external_model
-            {
-                (external.active + 1, external.models.len(), name.clone())
+            let model_line = if external.stress_test {
+                format!("Model: LAB BENCH ({} models)", external.models.len())
+            } else if let Some((name, _)) = external_model {
+                format!(
+                    "Model: [{}/{}] {}",
+                    external.active + 1,
+                    external.models.len(),
+                    name
+                )
             } else {
                 let name = asset_server
                     .get_path(model_ref.0.id())
@@ -1328,7 +1548,7 @@ fn update_viewer_hud(
                             .map(str::to_owned)
                     })
                     .unwrap_or_else(|| "Unknown model".to_owned());
-                (1, 1, name)
+                format!("Model: [1/1] {name}")
             };
             let animation = animations.get(&animation_set.0);
             let animation_position = animation
@@ -1336,8 +1556,23 @@ fn update_viewer_hud(
                 .map(|&index| index + 1)
                 .unwrap_or(0);
             let animation_total = animation.map_or(0, |asset| asset.clips.len());
+            let camera_controls = if external.stress_test {
+                "CAMERA:\nRMB: Look around\nM: Toggle mouse capture\nW/A/S/D: Move\nQ/E: Down/up\nShift: Move faster\nScroll: Change speed"
+            } else {
+                "CAMERA:\nRMB: Orbit\nA/D: Orbit left/right\nQ/E: Orbit up/down\nW/S: Zoom in/out"
+            };
+            let model_controls = if external.stress_test {
+                "N/P: Previous/next clip\nSpace: Pause/resume\n,/.: Step one frame"
+            } else {
+                "F: Find model/animation\nK/M: Previous/next model\nN/P: Previous/next clip\nSpace: Pause/resume\n,/.: Step one frame"
+            };
+            let stress_controls = if external.stress_test {
+                "X: Exit stress test\n"
+            } else {
+                "X: Stress test\n"
+            };
             format!(
-                "Model: [{model_position}/{model_total}] {model_name}\nAnimation: [{animation_position}/{animation_total}] {}{}\n\nCAMERA:\nRMB: Orbit\nA/D: Orbit left/right\nQ/E: Orbit up/down\nW/S: Zoom in/out\n\nANIMATION:\nF: Find model/animation\nK/M: Previous/next model\nN/P: Previous/next clip\nSpace: Pause/resume\n,/.: Step one frame\n\nOTHER:\nG: Toggle skeleton\nB: Bypass skinning ({})\nC: Toggle model/bone colors ({})\nH: Hide UI",
+                "FPS: {fps:.1} ({frame_ms:.2} ms)\n{model_line}\nAnimation: [{animation_position}/{animation_total}] {}{}\n\n{camera_controls}\n\nANIMATION:\n{model_controls}\n\nOTHER:\n{stress_controls}G: Toggle skeleton\nB: Bypass skinning ({})\nC: Toggle model/bone colors ({})\nH: Hide UI",
                 player.clip_name,
                 if player.playing { "" } else { " (paused)" },
                 if viewer.bypass_skinning { "ON" } else { "OFF" },
@@ -1357,6 +1592,13 @@ fn update_viewer_hud(
         } else {
             Visibility::Hidden
         };
+    }
+}
+
+fn update_frame_stats(time: Res<Time>, mut frame_stats: ResMut<FrameStats>) {
+    let delta = time.delta_secs();
+    if delta.is_finite() && delta > 0.0 {
+        frame_stats.average_delta += (delta - frame_stats.average_delta) * 0.08;
     }
 }
 
@@ -1529,13 +1771,6 @@ pub fn setup_scene(mut commands: Commands, mut gizmo_configs: ResMut<GizmoConfig
     gizmo_config.render_layers = RenderLayers::layer(0);
     gizmo_config.depth_bias = -1.0;
     commands.insert_resource(ClearColor(Color::srgb(0.10, 0.10, 0.12)));
-    let mut pan_orbit = PanOrbitCamera::default();
-    pan_orbit.enabled_motion.pan = false;
-    pan_orbit.sensitivity = Sensitivity {
-        orbit: Vec2 { x: 1., y: 1. },
-        zoom: 3.,
-    };
-
     let main_camera = commands
         .spawn((
             Camera3d::default(),
@@ -1546,8 +1781,9 @@ pub fn setup_scene(mut commands: Commands, mut gizmo_configs: ResMut<GizmoConfig
             },
             RenderLayers::layer(0),
             FixedOrbitTarget(None),
+            ViewerCamera,
             Transform::from_xyz(55.0, 38.0, 85.0).looking_at(Vec3::new(0.0, 28.0, 0.0), Vec3::Y),
-            pan_orbit,
+            pan_orbit_camera(),
         ))
         .id();
     commands.spawn((

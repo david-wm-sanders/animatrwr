@@ -91,6 +91,7 @@ pub struct PendingVoxelCharacter {
     pub animations: Handle<VoxelAnimationAsset>,
     pub clip_name: String,
     pub transform: Transform,
+    pub time: f32,
     pub speed: f32,
     pub playing: bool,
 }

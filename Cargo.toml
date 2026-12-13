@@ -1,6 +1,6 @@
 [package]
 name = "animatrwr"
-version = "0.2.1"
+version = "0.2.2"
 edition = "2024"
 
 [dependencies]
@@ -19,6 +19,7 @@ bevy = { version = "0.20.1", default-features = false, features = [
     "ui_picking",
     "default_font",
     "pan_orbit_camera",
+    "free_camera",
     "tonemapping_luts",
     "zstd_rust",
 ] }

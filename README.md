@@ -29,6 +29,7 @@ cargo run -- --rwr-dir "C:/path/to/Running With Rifles"
 | `N` or `Right Arrow` | Switch to the next animation clip |
 | `P` or `Left Arrow` | Switch to the previous animation clip |
 | `F` | Search and select a model or animation |
+| `X` | Toggle the all-model stress test |
 | `Space` | Pause or resume playback |
 | `,` | Step backward by 1/30 second and pause |
 | `.` | Step forward by 1/30 second and pause |
@@ -39,6 +40,8 @@ cargo run -- --rwr-dir "C:/path/to/Running With Rifles"
 | `C` | Toggle between model colors and bone colors |
 
 Changing clips cross-fades from the current pose over 0.2 seconds. The same key controls apply to every spawned character, with each character cycling through its own animation asset.
+
+In stress-test mode, all discovered models are arranged on a grid and animated together. The free camera uses right mouse to look, WASD to move, Q/E to move vertically, Shift to move faster, and the mouse wheel to change movement speed. Press `X` again to return to the selected model.
 
 ## Use the plugin
 
