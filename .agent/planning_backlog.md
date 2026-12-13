@@ -56,10 +56,21 @@ Each cached run built 267 meshes and 267 point buffers by the first grid. All 5,
 
 Median Windows process private memory sampled at toggle log lines (MiB, uncached → cached) was 553.9 → 552.8 at initial entry, 1,001.3 → 1,005.7 at first exit and 984.9 → 1,025.2 at final re-entry. These are approximate process snapshots, including allocator and renderer effects. They do not measure VRAM.
 
+### Unchanged material comparison
+
+One release run before (`f7573fe`) and one after, with the same 267-model workload. Bevy reported 801,000 material modifications across 1,500 playing frames and zero across 1,500 paused frames after the change. The previous system wrote both materials every frame. These counts describe asset changes, not GPU transfer commands.
+
+| Scenario | Before median (ms) | After median (ms) | Before P95 (ms) | After P95 (ms) |
+| --- | ---: | ---: | ---: | ---: |
+| Playing | 15.276 | 15.444 | 16.541 | 17.008 |
+| Paused | 15.717 | 8.450 | 16.701 | 9.104 |
+| Grid entry, five frames | 74.506 | 48.859 | 76.310 | 50.678 |
+| Grid exit, five frames | 14.559 | 13.635 | 15.341 | 15.226 |
+
 ### Reduce repeated work
 
 - [x] **Cache [meshes and point buffers](../src/plugins/voxel_anim/cache.rs) by model handle.** Share immutable geometry while keeping per-character materials independent. Check allocation counts and memory use across repeated grid toggles and model changes.
-- [ ] **Skip unchanged [material uploads](../src/plugins/voxel_anim/material.rs).** Measure writes while paused. Frame stepping, cross-fades and `B` / `C` toggles must still update both passes.
+- [x] **Skip unchanged [material uploads](../src/plugins/voxel_anim/material.rs).** Measure writes while paused. Frame stepping, cross-fades and `B` / `C` toggles must still update both passes.
 - [ ] **Reuse the evaluated pose for [stick drawing](../src/plugins/viewer/debug.rs).** Coordinate with the cross-fade fix above. Compare frame times with `G` on and off and verify that drawing sticks adds no second clip sample.
 - [ ] **Reduce [HUD](../src/plugins/viewer/ui/hud.rs) and [search](../src/plugins/viewer/ui/search.rs) allocations.** Avoid rebuilding unchanged labels and result lists. Profile an idle viewer and an open picker, then verify that edits, selection changes and frame statistics still refresh.
 

@@ -105,13 +105,19 @@ pub(super) fn update_skinned_materials(
         let Some(mut material) = materials.get_mut(&material_handle.0) else {
             continue;
         };
-        for i in 0..MAX_BONES {
-            material.uniforms.bones[i] = if settings.bypass_skinning {
-                Mat4::IDENTITY
-            } else {
-                skeleton.skin_matrices[i]
-            };
+        let bones = if settings.bypass_skinning {
+            &[Mat4::IDENTITY; MAX_BONES]
+        } else {
+            &skeleton.skin_matrices
+        };
+        // Bevy marks AssetMut as modified on mutable dereference. Compare
+        // first, since evaluating a paused skeleton can produce the same pose.
+        if material.uniforms.bones != *bones {
+            material.uniforms.bones = *bones;
         }
-        material.uniforms.bone_color_mode = settings.bone_colors as u32;
+        let color_mode = u32::from(settings.bone_colors);
+        if material.uniforms.bone_color_mode != color_mode {
+            material.uniforms.bone_color_mode = color_mode;
+        }
     }
 }

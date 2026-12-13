@@ -57,6 +57,7 @@ The benchmark uses the normal grid camera, all compatible models, the `running` 
 - Playing and paused results measure wall time between successive application updates, including any wait for rendering. Each uses 1,500 frames after 240 warm-up frames. The paused pose is at time zero.
 - Entry and exit results measure the **total time over five frames** starting with the X toggle. Each direction has 20 samples with 30 settling frames between toggles. The first cold grid load is excluded. These timings include ordinary frame work and are not GPU presentation timestamps.
 - Compare the median and 95th percentile in milliseconds for each scenario. Lower is faster. Repeat runs to check whether a difference exceeds normal variation.
+- `material_writes` counts Bevy material modification events across both passes during the measured frames. A static paused grid should report zero. This counts changed assets, not individual GPU transfers.
 - The `geometry_cache` lines report cumulative hits and misses, generated meshes and buffers, and the number of retained model entries. Compare `first_grid` and `last_grid` to check for new allocations. Payload bytes estimate a single copy of the vertex, index and point data. CPU and GPU copies, allocator overhead and materials affect actual memory usage.
 
 ## Plugin setup

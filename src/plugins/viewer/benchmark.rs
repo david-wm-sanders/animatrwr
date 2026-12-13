@@ -4,7 +4,10 @@ use super::{
     ViewerMode, ViewerSet,
     catalog::{CatalogLoading, CatalogSelection},
 };
-use crate::{AnimationPlayer, plugins::voxel_anim::VoxelGeometryCache};
+use crate::{
+    AnimationPlayer,
+    plugins::voxel_anim::{SkinnedBillboardMaterial, VoxelGeometryCache},
+};
 use bevy::{prelude::*, winit::WinitSettings};
 use std::time::{Duration, Instant};
 
@@ -25,7 +28,26 @@ impl Plugin for LabBenchPlugin {
         app.insert_resource(WinitSettings::continuous())
             .init_resource::<Run>()
             .add_systems(Update, drive.before(ViewerSet::Mode))
-            .add_systems(Last, report_geometry);
+            .add_systems(Last, (report_geometry, count_material_writes));
+    }
+}
+
+// Asset events arrive in PostUpdate. Each frame's interval ends at the
+// following Update, so include the frame that starts the first sample.
+fn count_material_writes(
+    mut events: MessageReader<AssetEvent<SkinnedBillboardMaterial>>,
+    mut run: ResMut<Run>,
+) {
+    let writes = events
+        .read()
+        .filter(|event| matches!(event, AssetEvent::Modified { .. }))
+        .count();
+    if run.frame >= WARMUP {
+        match run.stage {
+            Stage::Playing => run.playing_writes += writes,
+            Stage::Paused => run.paused_writes += writes,
+            _ => {}
+        }
     }
 }
 
@@ -66,6 +88,8 @@ struct Run {
     frame: usize,
     previous: Option<Instant>,
     elapsed: Duration,
+    playing_writes: usize,
+    paused_writes: usize,
     playing: Vec<Duration>,
     paused: Vec<Duration>,
     entry: Vec<Duration>,
@@ -81,6 +105,10 @@ impl Run {
 
     fn report(&mut self, models: usize) {
         println!("LAB BENCH | {models} models | {CLIP} | 800x600 | AutoNoVsync | warmup={WARMUP}");
+        println!(
+            "material_writes frames={FRAMES} playing={} paused={}",
+            self.playing_writes, self.paused_writes
+        );
         println!("scenario,samples,median_ms,p95_ms");
         for (label, samples) in [
             ("playing", &mut self.playing),

@@ -45,6 +45,89 @@ fn count<T: Component>(world: &mut World) -> usize {
 }
 
 #[test]
+fn material_updates_follow_pose_and_debug_changes_on_both_passes() {
+    use crate::{ClipTransition, VoxelRenderSettings};
+    type Event = AssetEvent<SkinnedBillboardMaterial>;
+    let mut app = core_app(App::new());
+    app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
+        std::time::Duration::from_millis(50),
+    ));
+    let world = app.world_mut();
+    let (model, animation) = assets(world);
+    world
+        .resource_mut::<Assets<VoxelAnimationAsset>>()
+        .get_mut(&animation)
+        .unwrap()
+        .name_to_index
+        .insert("restart".into(), 0);
+    let id = spawn_voxel_character(
+        &mut world.commands(),
+        model,
+        animation,
+        "dancing, flossing",
+        Transform::IDENTITY,
+    );
+    world.flush();
+    world.get_mut::<PendingVoxelCharacter>(id).unwrap().playing = false;
+    app.update();
+    let mut reader = app
+        .world()
+        .resource::<Messages<Event>>()
+        .get_cursor_current();
+    let mut check = |app: &mut App, changed: bool| {
+        app.update();
+        let world = app.world();
+        let writes = reader
+            .read(world.resource::<Messages<Event>>())
+            .filter(|event| matches!(event, Event::Modified { .. }))
+            .count();
+        assert_eq!(writes, if changed { 2 } else { 0 });
+        let settings = world.resource::<VoxelRenderSettings>();
+        let materials = world.resource::<Assets<SkinnedBillboardMaterial>>();
+        assert_eq!(materials.len(), 2);
+        for (_, material) in materials.iter() {
+            let expected = if settings.bypass_skinning {
+                [Mat4::IDENTITY; crate::components::MAX_BONES]
+            } else {
+                world.get::<SkeletonData>(id).unwrap().skin_matrices
+            };
+            assert_eq!(material.uniforms.bones, expected);
+            assert_eq!(
+                material.uniforms.bone_color_mode,
+                u32::from(settings.bone_colors)
+            );
+        }
+    };
+    check(&mut app, false);
+    app.world_mut().get_mut::<AnimationPlayer>(id).unwrap().time += 1. / 30.;
+    check(&mut app, true);
+    check(&mut app, false);
+    app.world_mut()
+        .resource_mut::<VoxelRenderSettings>()
+        .bone_colors = true;
+    check(&mut app, true);
+    app.world_mut()
+        .resource_mut::<VoxelRenderSettings>()
+        .bypass_skinning = true;
+    check(&mut app, true);
+    app.world_mut().get_mut::<AnimationPlayer>(id).unwrap().time = 0.7;
+    check(&mut app, false);
+    *app.world_mut().resource_mut::<VoxelRenderSettings>() = default();
+    check(&mut app, true);
+    let world = app.world_mut();
+    let (mut player, mut transition) = world
+        .query::<(&mut AnimationPlayer, &mut ClipTransition)>()
+        .get_mut(world, id)
+        .unwrap();
+    player.play_clip(&mut transition, "restart", 0.2);
+    player.playing = false;
+    for _ in 0..4 {
+        check(&mut app, true);
+    }
+    check(&mut app, false);
+}
+
+#[test]
 fn geometry_is_shared_across_characters_and_respawns_but_materials_are_independent() {
     let mut app = core_app(App::new());
     let (model, animation) = assets(app.world_mut());
