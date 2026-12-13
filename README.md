@@ -48,6 +48,16 @@ Changing clips cross-fades from the current pose over 0.2 seconds. The same key 
 
 In stress-test mode, all discovered models are arranged on a grid and animated together. The free camera uses right mouse to look, WASD to move, Q/E to move vertically, Shift to move faster, and the mouse wheel to change movement speed. Press `X` again to return to the selected model.
 
+## Benchmark LAB BENCH
+
+With RWR installed, run `cargo run --release -- --benchmark`. Append `--rwr-dir "C:/path/to/Running With Rifles"` for a manual installation. Leave the window visible and avoid keyboard and mouse input until the viewer prints its CSV summary and exits.
+
+The benchmark uses the normal grid camera, all compatible models, the `running` clip, an 800×600 window and `AutoNoVsync`. Keep the machine, driver, display settings and model count the same between runs. The renderer log identifies the GPU.
+
+- Playing and paused results measure wall time between successive application updates, including any wait for rendering. Each uses 1,500 frames after 240 warm-up frames. The paused pose is at time zero.
+- Entry and exit results measure the **total time over five frames** starting with the X toggle. Each direction has 20 samples with 30 settling frames between toggles. The first cold grid load is excluded. These timings include ordinary frame work and are not GPU presentation timestamps.
+- Compare the median and 95th percentile in milliseconds for each scenario. Lower is faster. Repeat runs to check whether a difference exceeds normal variation.
+
 ## Plugin setup
 
 `VoxelAnimPlugin` now installs only the loaders, character spawning, playback and rendering. If you previously relied on its viewer controls, add `ViewerPlugin` too. It provides the cameras, keyboard controls, picker, HUD, demo character and stress test. Remove any separate registration of `setup_scene` and the orbit and free camera plugins when using it.

@@ -1,11 +1,15 @@
 //! Standalone viewer entry point. Register external sources before the asset server.
-use animatrwr::{ViewerPlugin, VoxelAnimPlugin, plugins::viewer::configure_rwr_source};
+use animatrwr::{
+    ViewerPlugin, VoxelAnimPlugin,
+    plugins::viewer::{LabBenchPlugin, configure_rwr_source},
+};
 use bevy::prelude::*;
 use bevy::window::WindowResolution;
 use std::path::PathBuf;
 
-fn main() {
+fn main() -> AppExit {
     let args: Vec<String> = std::env::args().collect();
+    let benchmark = args.iter().any(|arg| arg == "--benchmark");
     let override_path = args
         .windows(2)
         .find(|pair| pair[0] == "--rwr-dir")
@@ -22,6 +26,12 @@ fn main() {
                 }
                 .into(),
                 resolution: WindowResolution::new(800, 600),
+                present_mode: if benchmark {
+                    bevy::window::PresentMode::AutoNoVsync
+                } else {
+                    default()
+                },
+                resizable: !benchmark,
                 ..default()
             }),
             ..default()
@@ -29,5 +39,8 @@ fn main() {
         VoxelAnimPlugin,
         ViewerPlugin,
     ));
-    app.run();
+    if benchmark {
+        app.add_plugins(LabBenchPlugin);
+    }
+    app.run()
 }

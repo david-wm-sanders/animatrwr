@@ -1,5 +1,6 @@
 //! Optional interactive viewer. The catalog supplies assets while ordered input
 //! sets coordinate mode switches, picker interaction and playback shortcuts.
+mod benchmark;
 mod camera;
 mod catalog;
 mod controls;
@@ -8,6 +9,7 @@ mod stress_test;
 mod ui;
 
 use crate::VoxelAnimSet;
+pub use benchmark::LabBenchPlugin;
 use bevy::prelude::*;
 pub use camera::setup_scene;
 pub use catalog::{DemoCharacter, DiscoveredRwrFiles, configure_rwr_source};

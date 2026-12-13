@@ -21,10 +21,10 @@ pub struct DiscoveredRwrFiles {
 pub struct DemoCharacter;
 
 #[derive(Resource, Default)]
-struct CatalogLoading {
+pub(super) struct CatalogLoading {
     pending_models: Vec<(String, Handle<RwrXmlAsset>)>,
     pending_animations: Option<Handle<RwrXmlAsset>>,
-    started: bool,
+    pub(super) finished: bool,
 }
 
 /// Typed handles retained for the lifetime of the viewer.
@@ -174,7 +174,7 @@ fn finish_external_catalog(
         mut models,
         mut animations,
     } = assets;
-    if loading.started {
+    if loading.finished {
         return;
     }
     // Publish the catalogue atomically in discovery order. Keep the handles
@@ -197,7 +197,7 @@ fn finish_external_catalog(
     {
         return;
     }
-    loading.started = true;
+    loading.finished = true;
     let pending = std::mem::take(&mut loading.pending_models);
     let Some(handle) = loading.pending_animations.take() else {
         warn!("No RWR soldier animation file found; using embedded fallback");
