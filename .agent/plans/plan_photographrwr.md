@@ -424,15 +424,177 @@ Overwrite refusal preserved the original. Explicit replacement matched the panda
 
 ## Phase 4 — Camera and framing
 
-- [ ] Reuse [posed bone bounds](../../src/plugins/voxel_anim/bounds.rs) and include the billboard and outline extent.
-- [ ] Start on positive Z looking towards the posed centre, matching the orientation of the [single viewer](../../src/plugins/viewer/camera.rs). Use Y as world up.
-- [ ] Fit horizontal and vertical extents using aspect ratio, vertical field of view and padding. Set near and far clipping planes to enclose the character.
-- [ ] Support target, orbit angles, roll, distance and zoom overrides. Document their units and interactions in CLI help.
-- [ ] For sequences, evaluate bounds across all requested samples before capture. Use one fixed camera for the entire sequence. Fit catalogue photographs independently per model.
+Replace the temporary fixed camera with automatic perspective framing for different models, poses and image dimensions. Start front-on and compare angles at Checkpoint B before tuning the defaults.
 
-**Acceptance · Checkpoint B** — Automatic framing includes the complete outlined character at each aspect ratio. Camera overrides give predictable results. Verify the sequence fit with moving poses at checkpoint C.
+Run focused checks after each stage and pause for review before committing and continuing. Obtain approval before the Stage 6 acceptance suite.
 
-Suggested commit — `Add automatic character framing and configurable Photographrwr cameras`
+### Camera behaviour
+
+| Argument | Initial default | Behaviour |
+| --- | --- | --- |
+| `--yaw` | 0° | Positive angles orbit from positive Z towards positive X |
+| `--pitch` | 0° | Positive angles raise the camera |
+| `--roll` | 0° | Positive angles rotate the camera clockwise from the photographer’s perspective |
+| `--zoom` | 1.0 | Optical magnification at a fixed camera location |
+| `--fov` | 45° | Base vertical perspective field of view |
+| `--distance` | Automatic | Override fitted distance in world units |
+| `--target` | Automatic | Override the orbit centre in world coordinates |
+| `--padding` | 10% | Minimum automatic margin on each side before zoom |
+| `--width`, `--height` | 1024 each | Output dimensions in pixels |
+
+Fit distance using the selected orientation, base FOV, aspect ratio and padding. An explicit target replaces the automatic centre while retaining distance fitting. An explicit distance bypasses fitting and ignores padding. Changing FOV with automatic distance changes perspective while keeping the character fitted.
+
+Apply optical zoom last, including with explicit distance. Values above 1 permit intentional cropping. Values below 1 reveal more of the surroundings. Use quaternion rotations for all finite orbit angles, including overhead views.
+
+### Stage 1 — Extract reusable posed geometry bounds
+
+- [ ] Reuse the [posed bone bounds](../../src/plugins/voxel_anim/bounds.rs). Provide crate-internal access to individual bind-space boxes without changing the public plugin API.
+- [ ] Provide a reusable iterator or helper over box corners transformed by the evaluated skin matrices and character world transform.
+- [ ] Read billboard sizes from the actual main and outline materials. Keep viewer culling unchanged.
+- [ ] Reject missing, empty or non-finite geometry with actionable errors.
+- [ ] Test identity, translated and rotated bones, multiple transforms, single voxels and degenerate boxes. Verify containment of corresponding skinned voxel centres and run existing bounds and geometry tests.
+
+Individual bone boxes avoid the extra space in the combined bounds used for culling from arbitrary camera angles.
+
+Suggested commit — `Expose reusable posed voxel bounds for Photographrwr framing`
+
+### Stage 2 — Implement automatic perspective fitting
+
+- [ ] Introduce a dedicated camera module with pure calculations returning a transform and perspective projection.
+- [ ] Construct orientation from yaw, pitch and roll. Match the [single viewer](../../src/plugins/viewer/camera.rs) by starting on positive Z looking towards the pose with Y as world up.
+- [ ] Transform posed bone corners into camera-aligned coordinates. Use the midpoint of their combined extents as the automatic orbit centre.
+- [ ] Expand the horizontal and vertical extents once by the largest billboard half-width, including the outline. Account for depth, aspect ratio and per-side padding.
+- [ ] Calculate a safe distance and clipping planes enclosing the geometry, including the outline depth bias. Allow a small numerical safety margin.
+
+#### Fitting calculation
+
+For each corner relative to the orbit centre, use camera-local coordinates with positive Z towards the camera. Convert the vertical FOV to radians. Use the maximum required distance across all corners.
+
+```text
+aspect = width / height
+usable_fraction = 1 - 2 × padding / 100
+vertical_limit = tan(vertical_fov / 2) × usable_fraction
+horizontal_limit = vertical_limit × aspect
+
+horizontal_distance = z + (abs(x) + billboard_half_width) / horizontal_limit
+vertical_distance   = z + (abs(y) + billboard_half_width) / vertical_limit
+distance = max over all corners of max(horizontal_distance, vertical_distance)
+```
+
+- [ ] Test square, portrait and landscape outputs with tall, wide, deep and asymmetric poses, including extended limbs.
+- [ ] Test front, side, oblique and overhead views. Project the outlined corners back into image coordinates and verify the margins and clipping planes.
+
+Suggested commit — `Calculate automatic perspective framing for posed voxel characters`
+
+### Stage 3 — Integrate automatic framing into capture
+
+- [ ] Replace the temporary viewer transform with the calculated camera. Remove the capture module’s dependency on the viewer’s initial orbit transform.
+- [ ] Frame after pose evaluation and world-transform propagation. Configure the camera before GPU readiness checks and screenshot capture.
+- [ ] Preserve the transparent target, capture layer, native 4× MSAA and PNG pipeline. Leave the live viewer and LAB BENCH cameras unchanged.
+- [ ] Adapt and run both headless GPU fixtures. Verify single-voxel framing, transparent output and that capture cannot use a previous camera configuration.
+
+Suggested commit — `Automatically frame Photographrwr headless captures`
+
+### Stage 4 — Enable manual camera controls
+
+- [ ] Connect the [existing CLI arguments](../../src/cli.rs) to framing and remove the temporary camera rejection. Retain validation of finite values and numeric ranges.
+- [ ] Implement explicit target and distance overrides. Apply optical zoom after positioning the camera.
+
+```text
+effective_fov = 2 × atan(tan(base_fov / 2) / zoom)
+```
+
+- [ ] Reject invalid derived projections and configurations placing the entire subject behind the camera. Permit intentional cropping.
+- [ ] Document units, angle conventions and control interactions in `--help`. Keep unsupported animation timing, sequences and catalogue exports disabled.
+- [ ] Test positive and negative rotations, ±90° pitch, zoom factors 0.5, 1 and 2, explicit distance with and without zoom, and automatic and explicit targets.
+- [ ] Test padding of 0%, 5%, 10% and 20%, narrow and wide FOVs, extreme numeric inputs and invalid combinations.
+
+Suggested commit — `Enable Photographrwr camera controls and optical zoom`
+
+### Stage 5 — Prepare framing for sequences and catalogue exports
+
+- [ ] Separate geometry accumulation from camera calculation. Accumulate constraints across evaluated poses without retaining complete geometry or animation data for each sample.
+- [ ] Calculate one fixed camera covering the combined poses. Apply the same override rules as for a single photograph.
+- [ ] Reset accumulated bounds between catalogue models so each is framed independently.
+- [ ] Test synthetic movement along all three axes, including an intermediate pose larger than either endpoint. Verify fixed transform and projection, order-independent results and independent framing after reset.
+
+Phase 5 will supply actual animation samples and verify moving poses at Checkpoint C. Phase 6 will drive catalogue iteration.
+
+Suggested commit — `Support accumulated pose bounds for stable Photographrwr framing`
+
+### Review checkpoint — Before Stage 6
+
+- [ ] Review implementation, automated checks, camera semantics and remaining limitations with the user.
+- [ ] Agree on the visual comparisons and obtain explicit approval before running the acceptance suite.
+
+### Stage 6 — Acceptance testing and camera tuning
+
+#### A · Automatic framing
+
+- [ ] Export each Phase 3 reference pose at zero seconds in all three formats. Save nine originals under `target/photographrwr/phase4/`.
+
+| Model | Animation |
+| --- | --- |
+| `soldier_agent_female` | `still` |
+| `costume_panda` | `still` |
+| `soldier_agent_female` | `running` |
+
+| Format | Resolution |
+| --- | --- |
+| Square | 1024 × 1024 |
+| Portrait | 768 × 1024 |
+| Landscape | 1024 × 768 |
+
+- [ ] Measure non-transparent pixel bounds, margins, subject occupancy and offset from the image centre. Verify minimum padding at default zoom within one pixel of rasterisation tolerance.
+
+#### B · Default camera angle exploration
+
+- [ ] Generate a labelled comparison sheet for the agent’s still pose. Inspect preferred candidates with the panda and running pose.
+
+| View | Yaw | Pitch |
+| --- | ---: | ---: |
+| Front | 0° | 0° |
+| Slight left | −15° | 0° |
+| Slight right | 15° | 0° |
+| Three-quarter left | −30° | 0° |
+| Three-quarter right | 30° | 0° |
+| Elevated front | 0° | 10° |
+| Elevated oblique | 30° | 10° |
+| Side | 90° | 0° |
+
+#### C · Padding and perspective
+
+Vary one setting at a time while holding the others fixed.
+
+- [ ] Compare padding of 5%, 10%, 15% and 20%.
+- [ ] Compare vertical FOVs of 30°, 45° and 60°.
+- [ ] Compare optical zoom factors of 0.75, 1 and 1.25.
+
+#### D · Manual controls
+
+- [ ] Verify orbit, roll, target and distance overrides produce predictable compositions.
+- [ ] Confirm optical zoom preserves camera position and perspective relationships. Verify intentional cropping.
+- [ ] Check invalid configurations fail cleanly and transparency and outline quality remain intact.
+
+#### E · Regression checks
+
+- [ ] Run the automated checks below and request a manual `cargo dev` check of both interactive modes.
+
+```powershell
+cargo fmt --check
+cargo check --all-targets
+cargo test --features bevy/dynamic_linking
+cargo test --features bevy/dynamic_linking --bin animatrwr photographrwr_ -- --ignored --nocapture --test-threads=1
+```
+
+### Checkpoint B — User review and sign-off
+
+- [ ] Present comparison sheets and measurements. Confirm complete outlined characters fit at every tested aspect ratio and asymmetric poses are appropriately centred.
+- [ ] Confirm predictable camera overrides, preserved transparency and intact outlines.
+- [ ] Agree on default yaw, pitch, FOV and padding with the user before finalising settings.
+- [ ] Record the revision, commands, output paths, findings and approved defaults in the review log. Obtain user sign-off before completing Phase 4.
+
+Suggested commit — `Verify Photographrwr camera framing and tune default composition`
 
 ## Phase 5 — Animation sampling and sequences
 
