@@ -18,6 +18,12 @@ use crate::{VoxelAnimSet, assets::VoxelModelAsset, components::VoxelModelRef};
 pub(super) struct ViewerCameraPlugin;
 
 const INITIAL_TARGET: Vec3 = Vec3::new(0.0, 28.0, 0.0);
+const INITIAL_ORBIT_DISTANCE: f32 = 101.735;
+
+fn initial_orbit_transform() -> Transform {
+    let position = INITIAL_TARGET + Vec3::Z * INITIAL_ORBIT_DISTANCE;
+    Transform::from_translation(position).looking_at(INITIAL_TARGET, Vec3::Y)
+}
 
 impl Plugin for ViewerCameraPlugin {
     fn build(&self, app: &mut App) {
@@ -98,8 +104,7 @@ fn switch_controller(
         }
     } else {
         for (entity, mut transform, mut projection) in &mut cameras {
-            transform.translation = Vec3::new(55.0, 38.0, 85.0);
-            transform.look_at(INITIAL_TARGET, Vec3::Y);
+            *transform = initial_orbit_transform();
             if let Projection::Perspective(perspective) = &mut *projection {
                 perspective.far = 1000.0;
             }
@@ -241,7 +246,7 @@ pub fn setup_scene(mut commands: Commands, mut gizmo_configs: ResMut<GizmoConfig
         Camera3d::default(),
         FixedOrbitTarget(None),
         ViewerCamera,
-        Transform::from_xyz(55.0, 38.0, 85.0).looking_at(INITIAL_TARGET, Vec3::Y),
+        initial_orbit_transform(),
         pan_orbit_camera(),
     ));
 }
