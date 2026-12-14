@@ -373,8 +373,10 @@ Suggested commit — `Verify transparent edge coverage and correct PNG alpha han
 
 ### Review checkpoint — Before Stage 6
 
-- [ ] Review the implementation, automated checks, Bevy limitations and proposed comparisons with the user.
+- [x] Review the implementation, automated checks, Bevy limitations and proposed comparisons with the user.
 - [ ] Obtain approval before running the full acceptance suite.
+
+**Review · `adbe090`** — Ready for Stage 6 pending approval. The previous checks passed formatting, all-target compilation, 73 active library tests and both Vulkan fixtures. Native 4× MSAA and straight-alpha conversion worked on the controlled fixture. Installed-model edge quality remains unverified. The conversion assumes opaque voxels, the camera uses fixed framing and the 30-second deadline ends at readback. Record any clipping separately from alpha defects. Compare all three originals and twelve composites below before signing off Checkpoint A.
 
 ### Stage 6 — Acceptance testing after approval
 
@@ -399,7 +401,7 @@ cargo run --release -- --render --model soldier_agent_female --animation still -
 cargo fmt --check
 cargo check --all-targets
 cargo test --features bevy/dynamic_linking
-cargo test --features bevy/dynamic_linking --bin animatrwr photographrwr_loads_without_a_window -- --ignored --nocapture
+cargo test --features bevy/dynamic_linking --bin animatrwr photographrwr_ -- --ignored --nocapture --test-threads=1
 ```
 
 - [ ] Ask the user to verify both interactive views with `cargo dev`. Record the revision, commands, output paths and visual findings in the review log.
