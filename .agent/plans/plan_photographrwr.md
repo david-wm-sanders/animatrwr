@@ -460,11 +460,11 @@ Suggested commit — `Expose reusable posed voxel bounds for Photographrwr frami
 
 ### Stage 2 — Implement automatic perspective fitting
 
-- [ ] Introduce a dedicated camera module with pure calculations returning a transform and perspective projection.
-- [ ] Construct orientation from yaw, pitch and roll. Match the [single viewer](../../src/plugins/viewer/camera.rs) by starting on positive Z looking towards the pose with Y as world up.
-- [ ] Transform posed bone corners into camera-aligned coordinates. Use the midpoint of their combined extents as the automatic orbit centre.
-- [ ] Expand the horizontal and vertical extents once by the largest billboard half-width, including the outline. Account for depth, aspect ratio and per-side padding.
-- [ ] Calculate a safe distance and clipping planes enclosing the geometry, including the outline depth bias. Allow a small numerical safety margin.
+- [x] Introduce a dedicated camera module with pure calculations returning a transform and perspective projection.
+- [x] Construct orientation from yaw, pitch and roll. Match the [single viewer](../../src/plugins/viewer/camera.rs) by starting on positive Z looking towards the pose with Y as world up.
+- [x] Transform posed bone corners into camera-aligned coordinates. Use the midpoint of their combined extents as the automatic orbit centre.
+- [x] Expand the horizontal and vertical extents once by the largest billboard half-width, including the outline. Account for depth, aspect ratio and per-side padding.
+- [x] Calculate a safe distance and clipping planes enclosing the geometry, including the outline depth bias. Allow a small numerical safety margin.
 
 #### Fitting calculation
 
@@ -481,8 +481,8 @@ vertical_distance   = z + (abs(y) + billboard_half_width) / vertical_limit
 distance = max over all corners of max(horizontal_distance, vertical_distance)
 ```
 
-- [ ] Test square, portrait and landscape outputs with tall, wide, deep and asymmetric poses, including extended limbs.
-- [ ] Test front, side, oblique and overhead views. Project the outlined corners back into image coordinates and verify the margins and clipping planes.
+- [x] Test square, portrait and landscape outputs with tall, wide, deep and asymmetric poses, including extended limbs.
+- [x] Test front, side, oblique and overhead views. Project the outlined corners back into image coordinates and verify the margins and clipping planes.
 
 Suggested commit — `Calculate automatic perspective framing for posed voxel characters`
 

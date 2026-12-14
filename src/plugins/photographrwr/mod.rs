@@ -1,4 +1,6 @@
 //! Windowless Photographrwr runtime and asset selection.
+#[cfg(test)] // Capture still uses the temporary camera until Phase 4 Stage 3.
+mod camera;
 mod capture;
 mod output;
 mod runtime;
