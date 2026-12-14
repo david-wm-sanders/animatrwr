@@ -110,15 +110,126 @@ Suggested commit — `Add Photographrwr command-line options and validation`
 
 ## Phase 2 — Headless runtime and discovery
 
-- [ ] Add a Photographrwr plugin using Bevy’s schedule runner with no primary window or Winit event loop. Retain GPU rendering, the asset server and [VoxelAnimPlugin](../../src/plugins/voxel_anim/mod.rs).
-- [ ] Share [installation discovery](../../src/discovery.rs), asset loading and [catalogue compatibility checks](../../src/plugins/viewer/catalog.rs) with the viewer. Keep interactive controls, UI and demo spawning out of the headless runtime.
-- [ ] Match model stems case-insensitively. Resolve exact clip names and numeric aliases first, then allow unambiguous case-insensitive names.
-- [ ] Load only the requested model and shared animation asset for individual exports. Use full-detail geometry for CLI photographs.
-- [ ] Report missing installations, missing or ambiguous names, incompatible assets and unavailable GPU resources. Exit cleanly on failure without substituting the embedded demo.
+Prepare one full-detail character for offscreen rendering without opening a window. Discovery still scans the catalogue. An individual request loads only the selected model and the shared animation asset.
 
-**Acceptance** — A valid CLI request resolves the intended model and clip without opening a window. Failed requests identify the cause and return a non-zero exit status.
+### Stage 1 — Extract shared catalogue infrastructure
 
-Suggested commit — `Introduce headless Photographrwr runtime and shared catalogue loading`
+- [ ] Move `DiscoveredRwrFiles` and RWR asset source configuration into `src/catalog.rs`. Re-export the existing viewer API so current callers continue to work.
+- [ ] Add a fallible entry point for [installation discovery](../../src/discovery.rs). Preserve the cause of missing installations, invalid overrides and failed directory scans.
+- [ ] Share XML asset requests, conversion to typed assets, animation particle validation and model compatibility checks. Preserve discovery order and the viewer’s compatibility rules.
+- [ ] Keep embedded fallback, interactive selection, grid transitions and viewer loading state in the [viewer catalogue](../../src/plugins/viewer/catalog.rs).
+
+**Acceptance** — Both modes use the shared infrastructure. The viewer can still fall back to the embedded character.
+
+Suggested commit — `Extract shared RWR catalogue discovery and asset validation`
+
+### Stage 2 — Resolve model and animation selections
+
+- [ ] Match complete model file stems case-insensitively before requesting model assets. Reject partial names. List matching paths when multiple candidates share a stem.
+- [ ] Look up exact clip names and existing numeric aliases first. For case-insensitive matches, require one distinct clip index and retain a valid lookup key for playback.
+- [ ] For individual shots and sequences, request only the resolved model XML and shared animation XML. Reject incompatible skeletons, empty voxel clouds and invalid animation data.
+- [ ] For `--all-models`, retain ordered candidate paths and resolve the shared animation. Report the candidate count and clip. Phase 6 will process the models sequentially.
+
+**Acceptance** — A request such as `--model SOLDIER_AGENT_FEMALE --animation running` resolves the intended assets without loading the whole catalogue.
+
+Suggested commit — `Resolve Photographrwr model and animation selections from discovered assets`
+
+### Stage 3 — Start the windowless Bevy runtime
+
+- [ ] Route `--render` to a separate setup path in the [entry point](../../src/main.rs) before constructing the interactive viewer. Pass validated CLI settings to `PhotographrwrPlugin` through a dedicated request type.
+- [ ] Add the plugin under `src/plugins/photographrwr/`. Follow Bevy 0.20.1’s `examples/app/headless_renderer.rs` for windowless startup.
+- [ ] Set `WindowPlugin.primary_window` to `None`, use `ExitCondition::DontExit`, disable `WinitPlugin` and drive the app with `ScheduleRunnerPlugin`.
+- [ ] Retain the asset server, rendering sub-app, GPU device, material and shader infrastructure and [VoxelAnimPlugin](../../src/plugins/voxel_anim/mod.rs).
+- [ ] Exclude viewer and LAB BENCH plugins, interactive cameras, controls, search, HUD and embedded demo spawning.
+
+**Acceptance** — The application advances loading and GPU preparation without creating a window, requesting input or exiting because no window exists.
+
+Suggested commit — `Add windowless Bevy runtime for Photographrwr`
+
+### Stage 4 — Prepare the selected character
+
+```mermaid
+flowchart LR
+    A[Discover] --> B[Load assets] --> C[Validate]
+    C --> D[Spawn character] --> E[Prepare geometry] --> F[Ready]
+    C -->|All models| G[Catalogue ready]
+```
+
+- [ ] Retain strong asset handles while loading asynchronously. Check both load states for failure, validate XML types and particle compatibility, then move the parsed assets into typed collections.
+- [ ] Spawn one character through the existing [spawn pipeline](../../src/plugins/voxel_anim/spawn.rs) with hollowing disabled. Pause at the start of the resolved clip. Phase 5 handles requested timestamps and sequences.
+- [ ] Wait for skeleton creation and both main and outline passes. Check mesh, point buffer and material handles and confirm GPU and source voxel counts agree.
+- [ ] Retain the prepared character and request at the handoff to Phase 3. The catalogue path reaches readiness after shared clip validation without spawning a grid.
+- [ ] Print a preparation summary and exit automatically. Until PNG capture is available, return a non-zero status even after successful preparation so scripts cannot mistake it for a completed export.
+
+Example diagnostic for an individual request
+
+```text
+Photographrwr
+Mode: Single photograph
+Model: soldier_agent_female
+Animation: running
+Voxels: 2,009
+Resolution: 1024 x 1024
+Output: agent.png
+
+Character prepared successfully.
+PNG capture is pending Phase 3.
+```
+
+**Acceptance** — The prepared character has the requested clip and full-detail geometry for both draws. The diagnostic distinguishes readiness from a failed load or a completed photograph.
+
+Suggested commit — `Prepare selected voxel characters for headless photography`
+
+### Stage 5 — Handle failures and shutdown
+
+- [ ] Route terminal failures to stderr and exit once with a non-zero status. Use Bevy’s application exit mechanism once the schedule is running. Never substitute the embedded demo for a CLI request.
+- [ ] Cover GPU adapter and device failures during startup, including Bevy’s missing-adapter panic path before scheduled systems can run.
+- [ ] Enforce a 30-second preparation timeout from application startup, excluding compilation. Identify the stalled stage and stop processing.
+
+| Failure | Diagnostic |
+| --- | --- |
+| Missing installation or invalid override | Suggest `--rwr-dir` or identify the invalid path |
+| Missing model directory or shared animation XML | Identify the path and discovery failure |
+| Missing or ambiguous model or clip | Include the requested name and conflicting candidates where applicable |
+| Unreadable, malformed or unexpected XML | Include the asset path and loader, parser or type error |
+| Incompatible skeleton or empty geometry | Report expected and actual particle counts or missing renderable voxels |
+| Spawn failure | Propagate the existing character spawn failure reason |
+| GPU initialisation or timeout | Identify adapter or device failure, or the stalled preparation stage |
+
+**Acceptance** — Failed requests terminate with actionable diagnostics. Loading and preparation cannot wait indefinitely.
+
+Suggested commit — `Handle Photographrwr discovery and character preparation failures`
+
+### Review checkpoint — Before Stage 6
+
+- [ ] Run `cargo check --all-targets`, check formatting of affected Rust files and build with `cargo build --features bevy/dynamic_linking`.
+- [ ] Record implementation progress and outstanding issues here. **Stop for review before running acceptance tests or committing implementation changes.**
+
+### Stage 6 — Acceptance testing after approval
+
+#### Successful preparation
+
+- [ ] Verify automatic installation discovery and an explicit `--rwr-dir` override.
+- [ ] Prepare `soldier_agent_female` with `running` and `costume_panda` with `still`.
+- [ ] Exercise case-insensitive model and clip names and numeric animation aliases.
+- [ ] Confirm only the requested model and shared animation load for an individual request. Check equal GPU and source counts and both render passes.
+- [ ] Confirm no window appears, the readiness diagnostic is correct and the process shuts down automatically with the temporary Phase 2 status.
+- [ ] Verify `--all-models` reports the ordered candidate count and resolved clip without loading every model.
+
+#### Failure handling
+
+- [ ] Exercise missing installations, invalid overrides and missing asset directories.
+- [ ] Test unknown and ambiguous model and animation names.
+- [ ] Test missing, malformed and wrong-type assets, incompatible particle counts and empty geometry.
+- [ ] Simulate a preparation timeout and unavailable GPU resources. Verify the reported cause, non-zero exit and absence of fallback.
+
+#### Regression checks
+
+- [ ] Confirm normal viewer startup, embedded fallback and existing benchmark argument handling.
+- [ ] Run focused catalogue, loading and character spawning tests.
+- [ ] Record commands, resolved assets, counts, exit statuses and findings here. Tick verified tasks and check in for sign-off.
+
+**Phase 2 acceptance** — Photographrwr reliably discovers, resolves, loads and prepares the intended character without a window. Failed requests identify the cause and terminate. Checkpoint A remains open until Phase 3 produces a transparent PNG for visual review.
 
 ## Phase 3 — Transparent PNG capture
 
