@@ -96,9 +96,9 @@ pub(crate) fn request_xml(server: &AssetServer, path: &Path) -> Handle<RwrXmlAss
 
 #[derive(bevy::ecs::system::SystemParam)]
 pub(crate) struct CatalogAssets<'w> {
-    server: Res<'w, AssetServer>,
+    pub(crate) server: Res<'w, AssetServer>,
     xml: ResMut<'w, Assets<RwrXmlAsset>>,
-    models: ResMut<'w, Assets<VoxelModelAsset>>,
+    pub(crate) models: ResMut<'w, Assets<VoxelModelAsset>>,
     pub(crate) animations: ResMut<'w, Assets<VoxelAnimationAsset>>,
 }
 

@@ -1,6 +1,6 @@
 # Photographrwr — Headless PNG rendering and viewer capture
 
-**Status** — Phase 2 Stage 1 complete · Stage 2 pending · Bevy 0.20.1
+**Status** — Phase 2 Stage 2 complete · Stage 3 pending · Bevy 0.20.1
 
 Export a posed voxel character as a transparent PNG from the command line or the single-character viewer. Use the existing voxel renderer for both paths so photographs retain the character’s colours, silhouette and black outlines. Keep the dark background in the live viewer and LAB BENCH.
 
@@ -127,10 +127,12 @@ Suggested commit — `Extract shared RWR catalogue discovery and asset validatio
 
 ### Stage 2 — Resolve model and animation selections
 
-- [ ] Match complete model file stems case-insensitively before requesting model assets. Reject partial names. List matching paths when multiple candidates share a stem.
-- [ ] Look up exact clip names and existing numeric aliases first. For case-insensitive matches, require one distinct clip index and retain a valid lookup key for playback.
-- [ ] For individual shots and sequences, request only the resolved model XML and shared animation XML. Reject incompatible skeletons, empty voxel clouds and invalid animation data.
-- [ ] For `--all-models`, retain ordered candidate paths and resolve the shared animation. Report the candidate count and clip. Phase 6 will process the models sequentially.
+- [x] Match complete model file stems case-insensitively before requesting model assets. Reject partial names. List matching paths when multiple candidates share a stem.
+- [x] Look up exact clip names and existing numeric aliases first. For case-insensitive matches, require one distinct clip index and retain a valid lookup key for playback.
+- [x] For individual shots and sequences, request only the resolved model XML and shared animation XML. Reject incompatible skeletons, empty voxel clouds and invalid animation data.
+- [x] For `--all-models`, retain ordered candidate paths and resolve the shared animation. Report the candidate count and clip. Phase 6 will process the models sequentially.
+
+**Evidence** — Five [selection tests](../../src/plugins/photographrwr/tests.rs) and four catalogue tests passed, along with `cargo check --all-targets` and formatting checks on the edited files. An in-memory RWR source verified one model request for an individual selection and zero for a catalogue selection. Stage 3 will connect the CLI to the runtime. Installed-game acceptance checks remain scheduled for Stage 6.
 
 **Acceptance** — A request such as `--model SOLDIER_AGENT_FEMALE --animation running` resolves the intended assets without loading the whole catalogue.
 
