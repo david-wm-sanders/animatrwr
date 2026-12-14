@@ -60,7 +60,7 @@ fn assert_hud_voxels(world: &mut World, expected: usize) {
         .expect("HUD with FPS");
     assert_eq!(
         text.lines().nth(1).unwrap().replace(',', ""),
-        format!("Voxels: {gpu} / {expected} (GPU / source)")
+        format!("Voxels: {gpu} gpu / {expected} src")
     );
 }
 
@@ -938,7 +938,7 @@ fn benchmark_progress_appears_below_voxel_count_without_replacing_the_model() {
             .find(|t| t.starts_with("FPS:"))
             .unwrap();
         assert!(text.contains(&format!(
-            "\nVoxels: 1,896 / 2,009 (GPU / source)\nBenchmark: Quick\n{stage}\nModel: [2/2] second"
+            "\nVoxels: 1,896 gpu / 2,009 src\nBenchmark: Quick\n{stage}\nModel: [2/2] second"
         )));
         progress = world.remove_resource().unwrap();
     }

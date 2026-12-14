@@ -147,9 +147,9 @@ fn update_viewer_hud(
         let counts: VoxelCounts = characters.iter().map(|(.., counts)| *counts).sum();
         cache.content.push_str("Voxels: ");
         write_count(&mut cache.content, counts.gpu);
-        cache.content.push_str(" / ");
+        cache.content.push_str(" gpu / ");
         write_count(&mut cache.content, counts.source);
-        cache.content.push_str(" (GPU / source)\n");
+        cache.content.push_str(" src\n");
     }
     if let Some(progress) = &progress {
         cache.content.push_str(&progress.text);
