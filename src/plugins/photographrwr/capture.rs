@@ -13,7 +13,10 @@ use bevy::{
         renderer::RenderDevice,
         storage::{GpuShaderBuffer, ShaderBuffer},
         texture::GpuImage,
-        view::RetainedViewEntity,
+        view::{
+            RetainedViewEntity,
+            screenshot::{Screenshot, ScreenshotCaptured},
+        },
     },
 };
 
@@ -28,10 +31,15 @@ pub(super) struct PhotoDraws {
 }
 
 #[derive(Resource)]
-struct CaptureView {
+pub(super) struct CaptureView {
     camera: Entity,
-    target: AssetId<Image>,
+    target: Handle<Image>,
+    size: UVec2,
 }
+
+/// Validated, unmodified RGBA8 sRGB readback from the offscreen camera.
+#[derive(Resource)]
+pub struct CapturedPhoto(pub Image);
 
 #[derive(Resource, Default, PartialEq)]
 pub(super) enum CaptureStage {
@@ -39,10 +47,15 @@ pub(super) enum CaptureStage {
     WaitingForGpu,
     Rendering,
     Ready,
+    Pending(Entity),
+    Captured,
 }
 
 impl CaptureStage {
     fn observe_frame(&mut self, ready: bool) {
+        if matches!(self, Self::Pending(_) | Self::Captured) {
+            return;
+        }
         *self = match (&*self, ready) {
             (_, false) => Self::WaitingForGpu,
             (Self::WaitingForGpu, true) => Self::Rendering,
@@ -66,7 +79,7 @@ pub(super) fn observe_frame(
     };
     let draws = main.resource::<PhotoDraws>();
     let key = RetainedViewEntity::new(view.camera.into(), None, 0);
-    let ready = images.get(view.target).is_some()
+    let ready = images.get(&view.target).is_some()
         && meshes.get(draws.mesh).is_some()
         && buffers.get(draws.points).is_some()
         && materials.get(&key).is_some_and(|ids| {
@@ -106,7 +119,6 @@ pub(super) fn setup(
         TextureFormat::Rgba8UnormSrgb,
         None,
     ));
-    let target_id = target.id();
     let camera = commands
         .spawn((
             Camera3d::default(),
@@ -114,7 +126,7 @@ pub(super) fn setup(
                 clear_color: ClearColorConfig::Custom(Color::NONE),
                 ..default()
             },
-            RenderTarget::Image(target.into()),
+            RenderTarget::Image(target.clone().into()),
             CAPTURE_LAYER,
             Msaa::Sample4,
             initial_orbit_transform(),
@@ -122,15 +134,173 @@ pub(super) fn setup(
         .id();
     commands.insert_resource(CaptureView {
         camera,
-        target: target_id,
+        target,
+        size: UVec2::new(request.width, request.height),
     });
     commands.init_resource::<CaptureStage>();
     preparation.advance("waiting for the offscreen target, voxel geometry and render pipelines");
 }
 
+pub(super) fn request_screenshot(
+    mut commands: Commands,
+    view: Res<CaptureView>,
+    mut stage: ResMut<CaptureStage>,
+    mut preparation: ResMut<Preparation>,
+) {
+    if *stage != CaptureStage::Ready || preparation.stopped() {
+        return;
+    }
+    preparation.advance("waiting for the offscreen screenshot readback");
+    let entity = commands
+        .spawn(Screenshot::image(view.target.clone()))
+        .observe(receive_screenshot)
+        .id();
+    *stage = CaptureStage::Pending(entity);
+}
+
+fn receive_screenshot(
+    mut event: On<ScreenshotCaptured>,
+    mut commands: Commands,
+    view: Res<CaptureView>,
+    mut stage: ResMut<CaptureStage>,
+    mut preparation: ResMut<Preparation>,
+) {
+    if *stage != CaptureStage::Pending(event.entity) || preparation.stopped() {
+        return;
+    }
+    if let Err(reason) = validate(&event.image, view.size) {
+        preparation.fail(format!("Invalid screenshot: {reason}"));
+        return;
+    }
+    commands.insert_resource(CapturedPhoto(std::mem::take(&mut event.image)));
+    *stage = CaptureStage::Captured;
+}
+
+fn validate(image: &Image, size: UVec2) -> Result<(), &'static str> {
+    if image.size() != size || image.texture_descriptor.size.depth_or_array_layers != 1 {
+        return Err("unexpected dimensions");
+    }
+    if image.texture_descriptor.format != TextureFormat::Rgba8UnormSrgb {
+        return Err("expected RGBA8 sRGB");
+    }
+    let pixels = image.data.as_deref().ok_or("missing pixel data")?;
+    if pixels.len() != size.x as usize * size.y as usize * 4 {
+        return Err("unexpected RGBA byte count");
+    }
+    if !pixels.chunks_exact(4).any(|pixel| pixel[3] != 0) {
+        return Err("no visible foreground");
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
-    use super::CaptureStage;
+    use super::*;
+
+    fn image() -> Image {
+        let mut image = Image::new_target_texture(2, 1, TextureFormat::Rgba8UnormSrgb, None);
+        image.data.as_mut().unwrap()[3] = 255;
+        image
+    }
+
+    fn pending() -> (App, Entity) {
+        let mut app = App::new();
+        app.init_resource::<Preparation>()
+            .insert_resource(CaptureView {
+                camera: Entity::PLACEHOLDER,
+                target: Handle::default(),
+                size: UVec2::new(2, 1),
+            })
+            .insert_resource(CaptureStage::Ready)
+            .add_systems(Update, request_screenshot);
+        app.update();
+        let CaptureStage::Pending(entity) = *app.world().resource::<CaptureStage>() else {
+            panic!("missing screenshot request");
+        };
+        (app, entity)
+    }
+
+    #[test]
+    fn only_one_request_and_only_its_first_result_is_accepted() {
+        let (mut app, entity) = pending();
+        app.world_mut()
+            .resource_mut::<CaptureStage>()
+            .observe_frame(true);
+        app.update();
+        let world = app.world_mut();
+        assert_eq!(
+            world
+                .query_filtered::<Entity, With<Screenshot>>()
+                .single(world)
+                .unwrap(),
+            entity
+        );
+        let stale = world.spawn_empty().observe(receive_screenshot).id();
+        world.trigger(ScreenshotCaptured {
+            entity: stale,
+            image: image(),
+        });
+        world.flush();
+        assert!(!world.contains_resource::<CapturedPhoto>());
+        world.trigger(ScreenshotCaptured {
+            entity,
+            image: image(),
+        });
+        world.trigger(ScreenshotCaptured {
+            entity,
+            image: Image::default(),
+        });
+        world.flush();
+        assert_eq!(world.resource::<CapturedPhoto>().0.data, image().data);
+        assert!(!world.resource::<Preparation>().stopped());
+    }
+
+    #[test]
+    fn rejects_malformed_or_blank_images() {
+        let size = UVec2::new(2, 1);
+        let mut bad = image();
+        assert!(validate(&bad, UVec2::new(1, 2)).is_err());
+        bad.texture_descriptor.format = TextureFormat::Bgra8UnormSrgb;
+        assert!(validate(&bad, size).is_err());
+        bad = image();
+        bad.data = Some(vec![0; 8]);
+        assert!(validate(&bad, size).is_err());
+        bad.data = Some(vec![255; 7]);
+        assert!(validate(&bad, size).is_err());
+        bad.data = None;
+        let (mut app, entity) = pending();
+        let world = app.world_mut();
+        world.trigger(ScreenshotCaptured { entity, image: bad });
+        world.flush();
+        assert!(!world.contains_resource::<CapturedPhoto>());
+        assert!(
+            world
+                .resource_mut::<Preparation>()
+                .finish()
+                .unwrap_err()
+                .contains("missing pixel data")
+        );
+    }
+
+    #[test]
+    fn late_readback_cannot_override_timeout() {
+        let (mut app, entity) = pending();
+        let world = app.world_mut();
+        world.resource_mut::<Preparation>().expire();
+        world.trigger(ScreenshotCaptured {
+            entity,
+            image: image(),
+        });
+        world.flush();
+        assert!(!world.contains_resource::<CapturedPhoto>());
+        assert!(
+            world
+                .resource_mut::<Preparation>()
+                .finish()
+                .unwrap_err()
+                .contains("screenshot readback")
+        );
+    }
 
     #[test]
     fn requires_a_complete_frame_after_gpu_readiness() {

@@ -310,10 +310,12 @@ Suggested commit — `Isolate Photographrwr character rendering on a dedicated l
 
 - [x] Replace the exit after successful single-character preparation with a capture lifecycle. Wait for pose evaluation, GPU assets, the target and rendering pipelines. Allow a complete rendered frame after readiness. Avoid relying solely on a fixed warm-up delay.
   - **Step 1 verification** — The Vulkan smoke test reached frame readiness at 640 × 480. A unit test verified that lost readiness restarts the wait. Library tests recorded 66 passes and two ignored tests. Screenshot requests and pixel checks remain pending.
-- [ ] Spawn one `Screenshot::image` request and observe `ScreenshotCaptured`. Match the request entity to the active photograph. Allow only one outstanding request.
-- [ ] Validate dimensions, pixel format, byte length and foreground coverage. Retain valid RGBA data in memory for encoding.
-- [ ] Extend timeout and shutdown handling through capture. Reject blank or stale results without saving.
-- [ ] Capture the in-memory test character headlessly and verify foreground and transparent background pixels. Test unrelated events, duplicate requests, missing data and timeout handling.
+- [x] Spawn one `Screenshot::image` request and observe `ScreenshotCaptured`. Match the request entity to the active photograph. Allow only one outstanding request.
+- [x] Validate dimensions, pixel format, byte length and foreground coverage. Retain valid RGBA data in memory for encoding.
+- [x] Extend timeout and shutdown handling through capture. Reject blank or stale results without saving.
+- [x] Capture the in-memory test character headlessly and verify foreground and transparent background pixels. Test unrelated events, duplicate requests, missing data and timeout handling.
+
+**Steps 2–5 verification** — The Vulkan smoke test captured a 640 × 480 RGBA8 sRGB image in memory with visible foreground and fully transparent background pixels. Library tests recorded 69 passes and two ignored tests, including checks for duplicate requests, unrelated or late events, invalid readback data and timeout handling. The existing 30-second deadline covers readback. CLI export still exits unsuccessfully until Stage 4 writes the PNG.
 
 ```mermaid
 flowchart TD

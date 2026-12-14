@@ -2,6 +2,7 @@
 mod capture;
 mod runtime;
 mod shutdown;
+pub use capture::CapturedPhoto;
 pub use runtime::{PhotoRequest, PhotographrwrPlugin, PreparedPhoto, Sampling};
 pub use shutdown::run_headless;
 

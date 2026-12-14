@@ -62,7 +62,7 @@ mod tests {
     use super::*;
     use animatrwr::{
         catalog::DiscoveredRwrFiles,
-        plugins::photographrwr::{PhotographrwrPlugin, PreparedPhoto, Selection},
+        plugins::photographrwr::{CapturedPhoto, PhotographrwrPlugin, PreparedPhoto, Selection},
     };
     use bevy::{
         asset::io::{AssetSourceBuilder, memory::MemoryAssetReader},
@@ -138,6 +138,7 @@ mod tests {
                   cameras: Query<(&Camera, &RenderTarget, &Msaa, &Projection, &RenderLayers), With<Camera3d>>,
                   draws: Query<&RenderLayers, With<Mesh3d>>,
                   images: Res<Assets<Image>>,
+                  captured: Option<Res<CapturedPhoto>>,
                   prepared: Option<Res<PreparedPhoto>>,
                   selection: Option<Res<Selection>>,
                   players: Query<(&animatrwr::AnimationPlayer, &Children)>| {
@@ -164,7 +165,13 @@ mod tests {
                     assert_eq!(player.clip_name, selection.unwrap().clip);
                     assert_eq!(player.time, 0.0);
                     assert!(!player.playing);
-                    observed.store(true, Ordering::Relaxed);
+                    if let Some(photo) = captured {
+                        assert_eq!(photo.0.size(), UVec2::new(640, 480));
+                        let pixels = photo.0.data.as_ref().unwrap();
+                        assert!(pixels.chunks_exact(4).any(|p| p[3] == 0));
+                        assert!(pixels.chunks_exact(4).any(|p| p[3] > 0));
+                        observed.store(true, Ordering::Relaxed);
+                    }
                 }
             },
         );

@@ -106,6 +106,11 @@ impl Default for Preparation {
 }
 
 impl Preparation {
+    #[cfg(test)]
+    pub(super) fn expire(&mut self) {
+        self.deadline = Instant::now();
+    }
+
     fn expired(&self) -> bool {
         Instant::now() >= self.deadline
     }

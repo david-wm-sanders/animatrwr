@@ -101,6 +101,7 @@ impl Plugin for PhotographrwrPlugin {
                     capture::setup
                         .after(check_character)
                         .run_if(resource_added::<PreparedPhoto>),
+                    capture::request_screenshot.run_if(resource_exists::<CaptureStage>),
                 ),
             )
             .add_systems(
@@ -293,7 +294,7 @@ fn finish_preparation(
 ) {
     if !preparation.stopped()
         && !matches!(prepared.as_deref(), Some(PreparedPhoto::Catalogue))
-        && stage.as_deref() != Some(&CaptureStage::Ready)
+        && stage.as_deref() != Some(&CaptureStage::Captured)
     {
         return;
     }
@@ -306,7 +307,7 @@ fn finish_preparation(
         }
     }
     commands.remove_resource::<Preparation>();
-    // Until capture is implemented, never signal a successful export.
+    // Until PNG encoding is implemented, never signal a successful export.
     exit.write(AppExit::error());
 }
 
@@ -341,8 +342,8 @@ fn report_prepared(
     println!("Resolution: {} x {}", request.width, request.height);
     println!("Output: {}", request.output.display());
     match *prepared {
-        PreparedPhoto::Character(_) => println!("Offscreen frame ready for capture."),
+        PreparedPhoto::Character(_) => println!("Captured RGBA image in memory."),
         PreparedPhoto::Catalogue => println!("Catalogue and shared clip ready."),
     }
-    eprintln!("PNG capture is pending Phase 3.");
+    eprintln!("PNG output is pending Phase 3, Stage 4.");
 }
