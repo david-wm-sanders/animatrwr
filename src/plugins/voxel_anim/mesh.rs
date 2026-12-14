@@ -1,4 +1,7 @@
 //! Indexed billboard geometry and the point records addressed by the vertex shader.
+//!
+//! Both assets are immutable. The cache keeps handles and computes bounds from
+//! source voxels, so Bevy can release the CPU payloads after render extraction.
 use crate::components::VoxelPoint;
 use bevy::asset::RenderAssetUsages;
 use bevy::mesh::{Indices, MeshVertexAttribute};
@@ -48,7 +51,7 @@ pub(super) fn build_voxel_point_buffer(points: &[VoxelPoint]) -> ShaderBuffer {
             }
         })
         .collect();
-    ShaderBuffer::from(gpu_points)
+    ShaderBuffer::new(gpu_points, RenderAssetUsages::RENDER_WORLD)
 }
 
 /// Creates an indexed quad per point with explicit model-local point indices.
@@ -74,7 +77,7 @@ pub fn build_voxel_billboard_mesh(points: &[VoxelPoint]) -> Mesh {
 
     let mut mesh = Mesh::new(
         PrimitiveTopology::TriangleList,
-        RenderAssetUsages::default(),
+        RenderAssetUsages::RENDER_WORLD,
     );
     mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, positions);
     mesh.insert_attribute(ATTRIBUTE_VOXEL_POINT_INDEX, point_indices);
