@@ -45,12 +45,23 @@ fn count<T: Component>(world: &mut World) -> usize {
 }
 
 fn assert_hud_voxels(world: &mut World, expected: usize) {
+    // Count actual quads from both passes in the headless app.
+    let mut passes = world.query_filtered::<&Mesh3d, With<SkinnedMeshInstance>>();
+    let meshes = world.resource::<Assets<Mesh>>();
+    let vertices: usize = passes
+        .iter(world)
+        .map(|handle| meshes.get(&handle.0).unwrap().count_vertices())
+        .sum();
+    let gpu = vertices / 8;
     let text = world
         .query::<&Text>()
         .iter(world)
         .find(|text| text.starts_with("FPS:"))
         .expect("HUD with FPS");
-    assert_eq!(text.lines().nth(1).unwrap(), format!("Voxels: {expected}"));
+    assert_eq!(
+        text.lines().nth(1).unwrap().replace(',', ""),
+        format!("Voxels: {gpu} / {expected} (GPU / source)")
+    );
 }
 
 #[test]
@@ -226,6 +237,8 @@ fn geometry_is_shared_across_characters_and_respawns_but_materials_are_independe
     assert!(passes.iter().all(|&(m, b, _)| (m, b) == (mesh, buffer)));
     let cache = app.world().resource::<VoxelGeometryCache>();
     assert_eq!((cache.misses, cache.hits), (1, 2));
+    assert_eq!(cache.counts().source, demo_model().point_count);
+    assert_eq!(cache.counts().gpu, cache.counts().source);
 }
 
 #[test]
@@ -908,7 +921,6 @@ fn picker_reuses_rows_and_ignores_hidden_choices() {
 fn benchmark_progress_appears_below_voxel_count_without_replacing_the_model() {
     let mut app = viewer_with_catalog();
     app.update();
-    let expected_voxels = demo_model().points.len();
     let mut progress = super::benchmark::BenchmarkProgress::default();
     for stage in [
         "Playing warmup [1/30]",
@@ -926,7 +938,7 @@ fn benchmark_progress_appears_below_voxel_count_without_replacing_the_model() {
             .find(|t| t.starts_with("FPS:"))
             .unwrap();
         assert!(text.contains(&format!(
-            "\nVoxels: {expected_voxels}\nBenchmark: Quick\n{stage}\nModel: [2/2] second"
+            "\nVoxels: 1,896 / 2,009 (GPU / source)\nBenchmark: Quick\n{stage}\nModel: [2/2] second"
         )));
         progress = world.remove_resource().unwrap();
     }
@@ -1195,6 +1207,13 @@ fn installed_catalog_and_grid() {
         assert_eq!(cache.misses, *warmed.get_or_insert(cache.misses));
     }
     let payload = world.resource::<VoxelGeometryCache>().payload_bytes();
+    let counts = world.resource::<VoxelGeometryCache>().counts();
+    assert_eq!(counts.source, grid_total);
+    assert!(counts.gpu <= counts.source);
+    println!(
+        "Full catalogue points: {} GPU / {} source",
+        counts.gpu, counts.source
+    );
     println!("Full catalogue geometry payload: {payload} bytes");
     for key in [KeyCode::KeyM, KeyCode::KeyK, KeyCode::KeyM, KeyCode::KeyK] {
         let mut input = world.resource_mut::<ButtonInput<KeyCode>>();

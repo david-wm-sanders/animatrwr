@@ -8,7 +8,10 @@ mod debug;
 mod stress_test;
 mod ui;
 
-use crate::{VoxelAnimSet, plugins::voxel_anim::LoopMode};
+use crate::{
+    VoxelAnimSet,
+    plugins::voxel_anim::{LoopMode, VoxelGeometryCache},
+};
 pub use benchmark::{BenchmarkPreset, LabBenchPlugin, PartialGrid};
 use bevy::prelude::*;
 pub use camera::setup_scene;
@@ -57,6 +60,7 @@ pub struct ViewerPlugin;
 impl Plugin for ViewerPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<ViewerMode>()
+            .insert_resource(VoxelGeometryCache::for_viewer())
             .init_resource::<AnimationViewer>()
             .init_resource::<LoopMode>()
             .configure_sets(

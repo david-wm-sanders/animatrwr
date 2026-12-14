@@ -32,6 +32,10 @@ fn fits_u16_indices(points: usize) -> bool {
     points <= (usize::from(u16::MAX) + 1) / 4
 }
 
+pub(super) fn point_buffer_bytes(points: usize) -> usize {
+    points * size_of::<VoxelGpuPoint>()
+}
+
 /// Raw payload for one copy of the vertices, indices and storage records.
 pub(super) fn geometry_bytes(points: usize) -> usize {
     let vertex = size_of::<[f32; 3]>() + size_of::<u32>();
@@ -40,7 +44,7 @@ pub(super) fn geometry_bytes(points: usize) -> usize {
     } else {
         size_of::<u32>()
     };
-    points * (4 * vertex + 6 * index + size_of::<VoxelGpuPoint>())
+    points * (4 * vertex + 6 * index) + point_buffer_bytes(points)
 }
 
 pub(super) fn build_voxel_point_buffer(points: &[VoxelPoint]) -> ShaderBuffer {

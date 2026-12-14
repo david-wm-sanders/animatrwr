@@ -5,12 +5,13 @@ mod bounds;
 mod cache;
 mod material;
 mod mesh;
+mod point_cloud;
 mod spawn;
 
 use crate::assets::*;
 use crate::components::AnimationFinished;
 use bevy::prelude::*;
-pub(crate) use cache::VoxelGeometryCache;
+pub(crate) use cache::{VoxelCounts, VoxelGeometryCache};
 pub use material::{SkinnedBillboardMaterial, SkinnedUniforms, VoxelRenderSettings};
 pub use mesh::build_voxel_billboard_mesh;
 pub use spawn::spawn_voxel_character;

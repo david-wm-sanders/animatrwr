@@ -108,14 +108,19 @@ fn report_geometry(run: Res<Run>, cache: Res<VoxelGeometryCache>, preset: Res<Be
         }
         _ => return,
     };
+    let counts = cache.counts();
+    let removed = counts.source - counts.gpu;
+    let reduction = 100.0 * removed as f64 / counts.source.max(1) as f64;
     println!(
-        "geometry_cache {phase} hits={} misses={} meshes_built={} buffers_built={} entries={} payload_bytes={}",
+        "geometry_cache {phase} hits={} misses={} meshes_built={} buffers_built={} entries={} payload_bytes={} source_points={} gpu_points={} removed_points={removed} reduction_pct={reduction:.2}",
         cache.hits,
         cache.misses,
-        cache.misses,
+        cache.meshes_built,
         cache.misses,
         cache.len(),
-        cache.payload_bytes()
+        cache.payload_bytes(),
+        counts.source,
+        counts.gpu,
     );
 }
 
@@ -138,6 +143,7 @@ struct Run {
     elapsed: Duration,
     playing_writes: usize,
     paused_writes: usize,
+    first_entry: Duration,
     playing: Vec<Duration>,
     paused: Vec<Duration>,
     entry: Vec<Duration>,
@@ -164,6 +170,8 @@ impl Run {
             self.playing_writes, self.paused_writes
         );
         println!("scenario,samples,median_ms,p95_ms");
+        let first_ms = self.first_entry.as_secs_f64() * 1000.;
+        println!("first_entry_5_frames,1,{first_ms:.3},{first_ms:.3}");
         for (label, samples) in [
             ("playing", &mut self.playing),
             ("paused", &mut self.paused),
@@ -302,6 +310,10 @@ fn drive(
         Stage::Single => {}
         Stage::Playing | Stage::Paused => {
             let playing = matches!(run.stage, Stage::Playing);
+            // Match the warm entry window, including geometry creation on the first X.
+            if playing && run.frame == TRANSITION {
+                run.first_entry = run.elapsed;
+            }
             if run.frame == preset.warmup() {
                 if *mode != ViewerMode::StressTest
                     || players.iter().len() != count

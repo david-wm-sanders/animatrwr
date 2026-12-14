@@ -50,6 +50,8 @@ Changing clips cross-fades from the current pose over 0.2 seconds. The same key 
 
 In stress-test mode, all discovered models are arranged on a grid and animated together. The free camera uses right mouse to look, WASD to move, Q/E to move vertically, Shift to move faster, and the mouse wheel to change movement speed. Press `X` again to return to the selected model.
 
+The voxel counter below FPS shows GPU points followed by source points. It counts each spawned character once, including off-screen grid characters. The viewer removes a point only when all 26 neighbouring cells contain a voxel attached to its bone. Models with the same retained point count share a billboard mesh. Each model keeps its own point buffer. The standalone `VoxelAnimPlugin` uses full geometry so custom scales and billboard sizes can reveal interior detail.
+
 ## Benchmark LAB BENCH
 
 **Contributors and coding agents should use Quick by default** for routine development, optimisation and regression checks. Use Standard for formal measurements, investigations that need more samples or an explicit request. Compare runs with matching presets and conditions.
@@ -68,10 +70,10 @@ To measure the cost of the G overlay, repeat the run with `cargo run --release -
 Use `cargo run --release -- --benchmark --partial-grid` to test frustum culling. The camera moves to 30% of its normal distance from the grid centre while the full catalogue continues animating. Omit the flag for a full-grid measurement. Both presets support combining `--partial-grid` and `--sticks`.
 
 - Playing and paused results measure wall time between successive application updates, including any wait for rendering. Each state has its own warmup. The paused pose is at time zero.
-- Entry and exit results measure the **total time over five frames** starting with the X toggle. Each cycle samples both directions with 30 settling frames after each measurement. The first cold grid load is excluded. For both presets, nearest-rank P95 is the slowest observed transition in each direction. Use Standard for closer investigation of transition timings.
+- Entry and exit results measure the **total time over five frames** starting with the X toggle. The single `first_entry_5_frames` sample includes initial grid geometry creation. Subsequent cycles sample warm entry and exit with 30 settling frames after each measurement. For both presets, nearest-rank P95 is the slowest observed transition in each direction. Use Standard for closer investigation of transition timings.
 - Compare the median and 95th percentile in milliseconds for each scenario. Lower is faster. Repeat runs to check whether a difference exceeds normal variation.
 - `material_writes` counts Bevy material modification events across both passes during the measured frames. A static paused grid should report zero. This counts changed assets, not individual GPU transfers.
-- The `geometry_cache` lines report cumulative hits and misses, generated meshes and buffers, and the number of retained model entries. Compare `first_grid` and `last_grid` to check for new allocations. Payload bytes estimate a single copy of the vertex, index and point data. CPU and GPU copies, allocator overhead and materials affect actual memory usage.
+- The `geometry_cache` lines report cumulative hits and misses, generated meshes and buffers, and the number of retained model entries. Point counts and the percentage removed cover each cached model once, even when the viewer returns to a single character. Compare `first_grid` and `last_grid` to check for new allocations. Payload bytes estimate a single copy of the vertex, index and point data. CPU and GPU copies, allocator overhead and materials affect actual memory usage.
 
 ## Plugin setup
 

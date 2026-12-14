@@ -6,9 +6,9 @@ use super::super::{
 };
 use crate::{
     AnimationPlayer, AnimationSet, VoxelAnimSet, VoxelRenderSettings, VoxelSpawnFailed,
-    assets::{VoxelAnimationAsset, VoxelModelAsset},
+    assets::VoxelAnimationAsset,
     components::VoxelModelRef,
-    plugins::voxel_anim::LoopMode,
+    plugins::voxel_anim::{LoopMode, VoxelCounts},
 };
 use bevy::prelude::*;
 use bevy::window::{PresentMode, PrimaryWindow};
@@ -85,19 +85,30 @@ struct HudData<'w> {
     mode: Res<'w, ViewerMode>,
     frame_stats: Res<'w, FrameStats>,
     asset_server: Res<'w, AssetServer>,
-    models: Res<'w, Assets<VoxelModelAsset>>,
     animations: Res<'w, Assets<VoxelAnimationAsset>>,
 }
+
+fn write_count(text: &mut String, count: usize) {
+    if count < 1_000 {
+        write!(text, "{count}").unwrap();
+    } else {
+        write_count(text, count / 1_000);
+        write!(text, ",{:03}", count % 1_000).unwrap();
+    }
+}
+
+type HudCharacter<'a> = (
+    Entity,
+    Ref<'a, VoxelModelRef>,
+    Ref<'a, AnimationSet>,
+    &'a AnimationPlayer,
+    &'a VoxelCounts,
+);
 
 fn update_viewer_hud(
     data: HudData,
     windows: Query<&Window, With<PrimaryWindow>>,
-    characters: Query<(
-        Entity,
-        Ref<VoxelModelRef>,
-        Ref<AnimationSet>,
-        &AnimationPlayer,
-    )>,
+    characters: Query<HudCharacter>,
     failures: Query<(Entity, &VoxelSpawnFailed, Has<DemoCharacter>)>,
     mut hud: Query<(&mut Text, &mut Visibility), With<ViewerHud>>,
     mut cache: Local<HudCache>,
@@ -112,7 +123,6 @@ fn update_viewer_hud(
         mode,
         frame_stats,
         asset_server,
-        models,
         animations,
     } = data;
     let cache = &mut *cache;
@@ -134,17 +144,17 @@ fn update_viewer_hud(
         let fps = 1.0 / frame_stats.average_delta.max(0.000_001);
         let frame_ms = frame_stats.average_delta * 1000.0;
         writeln!(cache.content, "FPS: {fps:.1} ({frame_ms:.2} ms)").unwrap();
-        let voxels: usize = characters
-            .iter()
-            .filter_map(|(_, model, ..)| models.get(&model.0))
-            .map(|model| model.point_count)
-            .sum();
-        writeln!(cache.content, "Voxels: {voxels}").unwrap();
+        let counts: VoxelCounts = characters.iter().map(|(.., counts)| *counts).sum();
+        cache.content.push_str("Voxels: ");
+        write_count(&mut cache.content, counts.gpu);
+        cache.content.push_str(" / ");
+        write_count(&mut cache.content, counts.source);
+        cache.content.push_str(" (GPU / source)\n");
     }
     if let Some(progress) = &progress {
         cache.content.push_str(&progress.text);
     }
-    if let Some((entity, model_ref, animation_set, player)) = character {
+    if let Some((entity, model_ref, animation_set, player, _)) = character {
         let vsync = windows
             .single()
             .ok()

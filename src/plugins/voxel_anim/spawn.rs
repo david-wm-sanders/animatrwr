@@ -174,6 +174,7 @@ pub(crate) fn prepare_pending_characters(
         commands.entity(entity).insert((
             SkeletonData::default(),
             geometry.bounds,
+            geometry.counts,
             VoxelModelRef(pending.model.clone()),
             AnimationSet(pending.animations.clone()),
             AnimationPlayer {
