@@ -9,6 +9,7 @@ use crate::{
     assets::VoxelAnimationAsset, components::VoxelModelRef,
 };
 use bevy::prelude::*;
+use bevy::window::{PresentMode, PrimaryWindow};
 use std::fmt::Write;
 
 pub(super) fn register(app: &mut App) {
@@ -43,6 +44,7 @@ struct ViewerHud;
 
 #[derive(Default)]
 struct HudCache {
+    vsync: Option<bool>,
     character: Option<Entity>,
     clip: String,
     playing: bool,
@@ -85,6 +87,7 @@ struct HudData<'w> {
 
 fn update_viewer_hud(
     data: HudData,
+    windows: Query<&Window, With<PrimaryWindow>>,
     characters: Query<(
         Entity,
         Ref<VoxelModelRef>,
@@ -126,12 +129,18 @@ fn update_viewer_hud(
         let frame_ms = frame_stats.average_delta * 1000.0;
         writeln!(cache.content, "FPS: {fps:.1} ({frame_ms:.2} ms)").unwrap();
     }
-    if let Some(progress) = progress {
+    if let Some(progress) = &progress {
         cache.content.push_str(&progress.text);
     }
     if let Some((entity, model_ref, animation_set, player)) = character {
+        let vsync = windows
+            .single()
+            .ok()
+            .filter(|_| progress.is_none())
+            .map(|window| window.present_mode != PresentMode::AutoNoVsync);
         // Playback time changes every frame but does not appear on the HUD.
         if cache.character != Some(entity)
+            || cache.vsync != vsync
             || cache.clip != player.clip_name
             || cache.playing != player.playing
             || model_ref.is_changed()
@@ -143,6 +152,7 @@ fn update_viewer_hud(
             || animations.is_changed()
         {
             cache.character = Some(entity);
+            cache.vsync = vsync;
             cache.clip.clone_from(&player.clip_name);
             cache.playing = player.playing;
             let external_model = selection
@@ -191,8 +201,13 @@ fn update_viewer_hud(
             } else {
                 "X: Stress test\n"
             };
+            let vsync_control = match vsync {
+                Some(true) => "V: Toggle VSync (ON)\n",
+                Some(false) => "V: Toggle VSync (OFF)\n",
+                None => "",
+            };
             cache.body = format!(
-                "{model_line}\nAnimation: [{animation_position}/{animation_total}] {}{}\n\n{camera_controls}\n\nANIMATION:\n{model_controls}\n\nOTHER:\n{stress_controls}G: Toggle skeleton\nB: Bypass skinning ({})\nC: Toggle model/bone colors ({})\nH: Hide UI",
+                "{model_line}\nAnimation: [{animation_position}/{animation_total}] {}{}\n\n{camera_controls}\n\nANIMATION:\n{model_controls}\n\nOTHER:\n{stress_controls}G: Toggle skeleton\nB: Bypass skinning ({})\nC: Toggle model/bone colors ({})\n{vsync_control}H: Hide UI",
                 player.clip_name,
                 if player.playing { "" } else { " (paused)" },
                 if settings.bypass_skinning {

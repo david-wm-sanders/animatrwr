@@ -34,6 +34,7 @@ Run `cargo build --release` and distribute just `target/release/animatrwr.exe`. 
 | `P` or `Left Arrow` | Switch to the previous animation clip |
 | `F` | Search models and animations. In LAB BENCH, search animations only and apply the selection to the whole grid. Scroll with the wheel or Page Up/Down, jump with Home/End, click to select, or press Esc to close. |
 | `X` | Toggle the all-model stress test |
+| `V` | Toggle VSync (on by default). The setting carries between the single-character viewer and interactive LAB BENCH. Automated benchmarks keep VSync off. |
 | `Space` | Pause or resume playback, or replay a finished clip |
 | `,` | Step backward by 1/30 second and pause |
 | `.` | Step forward by 1/30 second and pause |

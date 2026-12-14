@@ -29,7 +29,7 @@ fn main() -> AppExit {
                 present_mode: if benchmark {
                     bevy::window::PresentMode::AutoNoVsync
                 } else {
-                    default()
+                    bevy::window::PresentMode::Fifo
                 },
                 resizable: !benchmark,
                 ..default()

@@ -1,6 +1,7 @@
 //! Playback and selection actions shared by keyboard shortcuts and picker rows.
 use super::{
     AnimationViewer, ViewerMode, ViewerSet,
+    benchmark::BenchmarkProgress,
     catalog::{CatalogSelection, activate_external_model},
     ui::SearchState,
 };
@@ -8,6 +9,7 @@ use crate::{
     AnimationPlayer, AnimationSet, ClipTransition, VoxelRenderSettings, assets::VoxelAnimationAsset,
 };
 use bevy::prelude::*;
+use bevy::window::{PresentMode, PrimaryWindow};
 
 pub(super) fn register(app: &mut App) {
     app.add_systems(
@@ -28,9 +30,20 @@ pub(super) fn select_clip(
 
 fn display_shortcuts(
     keys: Res<ButtonInput<KeyCode>>,
+    benchmark: Option<Res<BenchmarkProgress>>,
+    mut windows: Query<&mut Window, With<PrimaryWindow>>,
     mut viewer: ResMut<AnimationViewer>,
     mut settings: ResMut<VoxelRenderSettings>,
 ) {
+    if benchmark.is_none()
+        && keys.just_pressed(KeyCode::KeyV)
+        && let Ok(mut window) = windows.single_mut()
+    {
+        window.present_mode = match window.present_mode {
+            PresentMode::AutoNoVsync => PresentMode::Fifo,
+            _ => PresentMode::AutoNoVsync,
+        };
+    }
     if keys.just_pressed(KeyCode::KeyH) {
         viewer.show_ui = !viewer.show_ui;
     }
