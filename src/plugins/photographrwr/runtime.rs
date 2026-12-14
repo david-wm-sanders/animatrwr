@@ -1,3 +1,4 @@
+use super::capture::{self, CaptureStage, PhotoDraws};
 use super::{PendingSelection, Selection, SelectionLoader, Subject, shutdown::Preparation};
 use crate::{
     AnimationPlayer, VoxelAnimPlugin, VoxelAnimSet, VoxelSpawnFailed,
@@ -6,7 +7,7 @@ use crate::{
         SkinnedBillboardMaterial, VoxelCounts, spawn_voxel_character_with_playback,
     },
 };
-use bevy::render::storage::ShaderBuffer;
+use bevy::render::{ExtractSchedule, RenderApp, storage::ShaderBuffer};
 use bevy::{app::ScheduleRunnerPlugin, prelude::*, window::ExitCondition, winit::WinitPlugin};
 use std::{path::PathBuf, time::Duration};
 
@@ -97,7 +98,7 @@ impl Plugin for PhotographrwrPlugin {
                     check_character
                         .after(VoxelAnimSet::UploadMaterials)
                         .run_if(resource_exists::<PreparingCharacter>),
-                    super::capture::setup
+                    capture::setup
                         .after(check_character)
                         .run_if(resource_added::<PreparedPhoto>),
                 ),
@@ -106,6 +107,9 @@ impl Plugin for PhotographrwrPlugin {
                 PostUpdate,
                 finish_preparation.run_if(resource_exists::<Preparation>),
             );
+        if let Some(render) = app.get_sub_app_mut(RenderApp) {
+            render.add_systems(ExtractSchedule, capture::observe_frame);
+        }
     }
 }
 
@@ -202,7 +206,7 @@ struct CharacterAssets<'w, 's> {
 }
 
 impl CharacterAssets<'_, '_> {
-    fn prepared_draws(&self, entity: Entity) -> Result<Option<[Entity; 2]>, String> {
+    fn prepared_draws(&self, entity: Entity) -> Result<Option<PhotoDraws>, String> {
         if let Ok(failure) = self.failures.get(entity) {
             return Err(failure.reason.clone());
         }
@@ -246,7 +250,11 @@ impl CharacterAssets<'_, '_> {
         if mesh != outline_mesh || points != outline_points {
             return Err("Main and outline passes require matching geometry".into());
         }
-        Ok(Some([main, outline]))
+        Ok(Some(PhotoDraws {
+            entities: [main, outline],
+            mesh,
+            points,
+        }))
     }
 }
 
@@ -262,9 +270,10 @@ fn check_character(
     match assets.prepared_draws(preparing.0) {
         Ok(None) => return,
         Ok(Some(draws)) => {
-            for draw in draws {
-                commands.entity(draw).insert(super::capture::CAPTURE_LAYER);
+            for draw in draws.entities {
+                commands.entity(draw).insert(capture::CAPTURE_LAYER);
             }
+            commands.insert_resource(draws);
             commands.insert_resource(PreparedPhoto::Character(preparing.0));
         }
         Err(error) => preparation.fail(error),
@@ -278,10 +287,14 @@ fn finish_preparation(
     request: Res<PhotoRequest>,
     selection: Option<Res<Selection>>,
     prepared: Option<Res<PreparedPhoto>>,
+    stage: Option<Res<CaptureStage>>,
     counts: Query<&VoxelCounts>,
     mut exit: MessageWriter<AppExit>,
 ) {
-    if !preparation.stopped() && prepared.is_none() {
+    if !preparation.stopped()
+        && !matches!(prepared.as_deref(), Some(PreparedPhoto::Catalogue))
+        && stage.as_deref() != Some(&CaptureStage::Ready)
+    {
         return;
     }
     match preparation.finish() {
@@ -328,7 +341,7 @@ fn report_prepared(
     println!("Resolution: {} x {}", request.width, request.height);
     println!("Output: {}", request.output.display());
     match *prepared {
-        PreparedPhoto::Character(_) => println!("Character prepared successfully."),
+        PreparedPhoto::Character(_) => println!("Offscreen frame ready for capture."),
         PreparedPhoto::Catalogue => println!("Catalogue and shared clip ready."),
     }
     eprintln!("PNG capture is pending Phase 3.");
