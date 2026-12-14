@@ -66,7 +66,7 @@ mod tests {
     };
     use bevy::{
         asset::io::{AssetSourceBuilder, memory::MemoryAssetReader},
-        camera::RenderTarget,
+        camera::{RenderTarget, visibility::RenderLayers},
         render::{RenderApp, render_resource::TextureFormat, renderer::RenderDevice},
     };
     use clap::Parser;
@@ -135,7 +135,8 @@ mod tests {
             Last,
             move |_: Res<RenderDevice>,
                   windows: Query<&Window>,
-                  cameras: Query<(&Camera, &RenderTarget, &Msaa, &Projection), With<Camera3d>>,
+                  cameras: Query<(&Camera, &RenderTarget, &Msaa, &Projection, &RenderLayers), With<Camera3d>>,
+                  draws: Query<&RenderLayers, With<Mesh3d>>,
                   images: Res<Assets<Image>>,
                   prepared: Option<Res<PreparedPhoto>>,
                   selection: Option<Res<Selection>>,
@@ -143,7 +144,8 @@ mod tests {
                 assert!(windows.is_empty());
                 assert!(start.elapsed() < Duration::from_secs(30));
                 if let Some(PreparedPhoto::Character(entity)) = prepared.as_deref() {
-                    let (camera, target, msaa, projection) = cameras.single().unwrap();
+                    let (camera, target, msaa, projection, layers) = cameras.single().unwrap();
+                    assert!(!layers.intersects(&RenderLayers::default()));
                     assert!(matches!(projection, Projection::Perspective(_)));
                     assert_eq!(*msaa, Msaa::Sample4);
                     assert!(matches!(camera.clear_color, ClearColorConfig::Custom(c) if c == Color::NONE));
@@ -156,6 +158,9 @@ mod tests {
                     assert_eq!(image.texture_descriptor.sample_count, 1);
                     let (player, children) = players.get(*entity).unwrap();
                     assert_eq!(children.len(), 2);
+                    for child in children.iter() {
+                        assert_eq!(draws.get(child).unwrap(), layers);
+                    }
                     assert_eq!(player.clip_name, selection.unwrap().clip);
                     assert_eq!(player.time, 0.0);
                     assert!(!player.playing);

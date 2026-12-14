@@ -297,10 +297,12 @@ Suggested commit — `Create a transparent offscreen render target for Photograp
 
 ### Stage 2 — Isolate the photographed character
 
-- [ ] Assign a dedicated render layer to the camera and both [voxel draws](../../src/plugins/voxel_anim/skinned_billboard.wesl). Preserve full geometry, colours, opaque black outlines and shared depth.
-- [ ] Exclude diagnostic gizmos and ordinary scene entities. Headless mode already excludes UI. Route UI explicitly to the live camera when adding F12 in Phase 7.
-- [ ] Make capture setup reusable with a future snapshot of the live character.
-- [ ] Verify both draws share the camera layer, default-layer entities are excluded and playback remains paused at zero seconds. Run existing voxel rendering and preparation tests.
+- [x] Assign a dedicated render layer to the camera and both [voxel draws](../../src/plugins/voxel_anim/skinned_billboard.wesl). Preserve full geometry, colours, opaque black outlines and shared depth.
+- [x] Exclude diagnostic gizmos and ordinary scene entities. Headless mode already excludes UI. Route UI explicitly to the live camera when adding F12 in Phase 7.
+- [x] Make capture setup reusable with a future snapshot of the live character.
+- [x] Verify both draws share the camera layer, default-layer entities are excluded and playback remains paused at zero seconds. Run existing voxel rendering and preparation tests.
+
+**Verification** — `cargo check --all-targets` passed. Library tests recorded 65 passes and two ignored tests. The headless Vulkan smoke test confirmed both meshes share the camera’s non-default layer, exclude layer 0 and remain paused at zero seconds. Stage 3 will verify rendered pixels.
 
 Suggested commit — `Isolate Photographrwr character rendering on a dedicated layer`
 

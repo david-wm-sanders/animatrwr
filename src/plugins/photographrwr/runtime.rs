@@ -202,12 +202,12 @@ struct CharacterAssets<'w, 's> {
 }
 
 impl CharacterAssets<'_, '_> {
-    fn ready(&self, entity: Entity) -> Result<bool, String> {
+    fn prepared_draws(&self, entity: Entity) -> Result<Option<[Entity; 2]>, String> {
         if let Ok(failure) = self.failures.get(entity) {
             return Err(failure.reason.clone());
         }
         let Ok((skeleton, counts, children)) = self.characters.get(entity) else {
-            return Ok(false);
+            return Ok(None);
         };
         if skeleton.particle_positions.is_empty() {
             return Err("Selected clip produced no pose".into());
@@ -234,12 +234,19 @@ impl CharacterAssets<'_, '_> {
             if !self.meshes.contains(&mesh.0) || !self.buffers.contains(&material.points) {
                 return Err("Missing billboard mesh or point buffer".into());
             }
-            *pass = Some((mesh.0.id(), material.points.id()));
+            *pass = Some((child, mesh.0.id(), material.points.id()));
         }
-        if passes[0].is_none() || passes[0] != passes[1] {
+        let [
+            Some((main, mesh, points)),
+            Some((outline, outline_mesh, outline_points)),
+        ] = passes
+        else {
+            return Err("Missing main or outline pass".into());
+        };
+        if mesh != outline_mesh || points != outline_points {
             return Err("Main and outline passes require matching geometry".into());
         }
-        Ok(true)
+        Ok(Some([main, outline]))
     }
 }
 
@@ -252,9 +259,14 @@ fn check_character(
     if preparation.stopped() {
         return;
     }
-    match assets.ready(preparing.0) {
-        Ok(false) => return,
-        Ok(true) => commands.insert_resource(PreparedPhoto::Character(preparing.0)),
+    match assets.prepared_draws(preparing.0) {
+        Ok(None) => return,
+        Ok(Some(draws)) => {
+            for draw in draws {
+                commands.entity(draw).insert(super::capture::CAPTURE_LAYER);
+            }
+            commands.insert_resource(PreparedPhoto::Character(preparing.0));
+        }
         Err(error) => preparation.fail(error),
     }
     commands.remove_resource::<PreparingCharacter>();

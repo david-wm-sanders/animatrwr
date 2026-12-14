@@ -2,10 +2,13 @@
 use super::{PhotoRequest, PreparedPhoto, shutdown::Preparation};
 use crate::plugins::viewer::initial_orbit_transform;
 use bevy::{
-    camera::RenderTarget,
+    camera::{RenderTarget, visibility::RenderLayers},
     prelude::*,
     render::{render_resource::TextureFormat, renderer::RenderDevice},
 };
+
+// Ordinary scene meshes and diagnostic gizmos stay on the default layer (0).
+pub(super) const CAPTURE_LAYER: RenderLayers = RenderLayers::layer(1);
 
 pub(super) fn setup(
     mut commands: Commands,
@@ -42,6 +45,7 @@ pub(super) fn setup(
             ..default()
         },
         RenderTarget::Image(target.into()),
+        CAPTURE_LAYER,
         Msaa::Sample4,
         initial_orbit_transform(),
     ));
