@@ -1,6 +1,6 @@
 # Photographrwr — Headless PNG rendering and viewer capture
 
-**Status** — Phase 2 complete · Phase 3 pending · Bevy 0.20.1
+**Status** — Phase 3 complete · Phase 4 next · Bevy 0.20.1
 
 Export a posed voxel character as a transparent PNG from the command line or the single-character viewer. Use the existing voxel renderer for both paths so photographs retain the character’s colours, silhouette and black outlines. Keep the dark background in the live viewer and LAB BENCH.
 
@@ -21,7 +21,7 @@ Tick each task as it is verified. At each lettered checkpoint, record the revisi
 
 ### Review checkpoints
 
-- [ ] **A · First photograph** — Inspect the same PNG over white, black, a saturated colour and a checkerboard. Resolve any outline or alpha defects before adding camera controls.
+- [x] **A · First photograph** — Inspect the same PNG over white, black, a saturated colour and a checkerboard. Resolve any outline or alpha defects before adding camera controls.
 - [ ] **B · Framing** — Compare front, oblique and side views in square, portrait and landscape images.
 - [ ] **C · Motion** — Review numbered frames from a looping clip and a one-shot. Check timing, endpoints and camera stability.
 - [ ] **D · Catalogue** — Reconcile the output files with discovery results and inspect representative models.
@@ -374,13 +374,13 @@ Suggested commit — `Verify transparent edge coverage and correct PNG alpha han
 ### Review checkpoint — Before Stage 6
 
 - [x] Review the implementation, automated checks, Bevy limitations and proposed comparisons with the user.
-- [ ] Obtain approval before running the full acceptance suite.
+- [x] Obtain approval before running the full acceptance suite.
 
 **Review · `adbe090`** — Ready for Stage 6 pending approval. The previous checks passed formatting, all-target compilation, 73 active library tests and both Vulkan fixtures. Native 4× MSAA and straight-alpha conversion worked on the controlled fixture. Installed-model edge quality remains unverified. The conversion assumes opaque voxels, the camera uses fixed framing and the 30-second deadline ends at readback. Record any clipping separately from alpha defects. Compare all three originals and twelve composites below before signing off Checkpoint A.
 
 ### Stage 6 — Acceptance testing after approval
 
-- [ ] Capture the following installed models at 1024 × 1024 and zero seconds under `target/photographrwr/phase3/`.
+- [x] Capture the following installed models at 1024 × 1024 and zero seconds under `target/photographrwr/phase3/`.
 
 | Model | Animation | Filename | Purpose |
 | --- | --- | --- | --- |
@@ -392,10 +392,10 @@ Suggested commit — `Verify transparent edge coverage and correct PNG alpha han
 cargo run --release -- --render --model soldier_agent_female --animation still --output ./target/photographrwr/phase3/agent.png
 ```
 
-- [ ] Inspect the originals and composite each over white, black, saturated green and a checkerboard. Check for dark halos, bright fringes, missing outlines and background contamination.
-- [ ] Verify dimensions, RGBA encoding and partial alpha. Repeat captures to check for blank or stale images.
-- [ ] Verify overwrite refusal and replacement, unwritable destinations, missing models or clips, and clear errors for unsupported camera, time, sequence and catalogue requests.
-- [ ] Run the regression checks and the separate headless GPU smoke test.
+- [x] Inspect the originals and composite each over white, black, saturated green and a checkerboard. Check for dark halos, bright fringes, missing outlines and background contamination.
+- [x] Verify dimensions, RGBA encoding and partial alpha. Repeat captures to check for blank or stale images.
+- [x] Verify overwrite refusal and replacement, unwritable destinations, missing models or clips, and clear errors for unsupported camera, time, sequence and catalogue requests.
+- [x] Run the regression checks and the separate headless GPU smoke test.
 
 ```powershell
 cargo fmt --check
@@ -404,7 +404,21 @@ cargo test --features bevy/dynamic_linking
 cargo test --features bevy/dynamic_linking --bin animatrwr photographrwr_ -- --ignored --nocapture --test-threads=1
 ```
 
-- [ ] Ask the user to verify both interactive views with `cargo dev`. Record the revision, commands, output paths and visual findings in the review log.
+- [x] Obtain user sign-off on Checkpoint A. The user approved Phase 3. A separate final `cargo dev` result for both interactive views was not recorded.
+
+#### Stage 6 results · `8546667`
+
+Built with `cargo build --release` and ran `target/release/animatrwr.exe` twice per model and clip using the arguments above. Each fresh process used automatic discovery, Vulkan on an RTX 5070 Ti, the temporary camera and 4× MSAA. Each pair of 1024 × 1024 RGBA8 PNGs matched byte for byte (SHA-256). All three poses produced distinct images.
+
+| Photograph | Transparent pixels | Partial alpha | Opaque pixels | Opaque black pixels |
+| --- | ---: | ---: | ---: | ---: |
+| Agent still | 940,790 | 2,406 | 105,380 | 7,818 |
+| Panda still | 934,779 | 2,278 | 111,519 | 7,374 |
+| Agent running | 945,650 | 2,068 | 100,858 | 7,668 |
+
+All zero-alpha pixels had zero RGB. Partial coverage occurred at alpha 64, 127 and 191, with black RGB throughout. All silhouettes fit. The still pose obscures much of the agent’s face and the running pose sits right of centre. Revisit composition in Phase 4. The twelve composites showed no visible halos, bright fringes or background contamination. The cropped comparison sheet `review.png` groups the rows above over white, black, green and checkerboard backgrounds from left to right.
+
+Overwrite refusal preserved the original. Explicit replacement matched the panda reference and restoring the agent matched the original. A locked destination returned access denied and preserved its hash without leaving a temporary file. Invalid paths, missing model or clip, yaw, non-zero time, sequence and catalogue requests all returned non-zero with diagnostics. All four regression commands passed (73 library tests, three doctests and both GPU fixtures, two library tests ignored).
 
 **Acceptance · Checkpoint A** — The background is fully transparent, interiors and black outlines are opaque, and partially covered edge pixels composite cleanly. Obtain user approval of the photographs before marking Phase 3 complete and beginning camera framing.
 
@@ -480,7 +494,7 @@ Suggested commit — `Verify Photographrwr exports and document headless renderi
 
 | Checkpoint | Revision | Command or settings | Evidence and decision |
 | --- | --- | --- | --- |
-| A · Transparency | | | |
+| A · Transparency | `8546667` | Phase 3 Stage 6 release commands, 1024 × 1024 at 0 s | `target/photographrwr/phase3/review.png` and originals. Automated and composite checks passed. User approved Phase 3. Retain native 4× MSAA and straight-alpha PNG conversion. |
 | B · Camera | | | |
 | C · Sequences | | | |
 | D · Catalogue | | | |
