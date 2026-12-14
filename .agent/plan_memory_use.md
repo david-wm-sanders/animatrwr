@@ -1,278 +1,163 @@
-I’ll trace what stays in memory after loading, what gets duplicated when the grid opens, and what survives when it closes. I’ll separate what the source proves from what needs a runtime measurement.
+﻿# Memory usage optimisation
 
-Yes! I've traced the asset lifecycle through discovery, XML parsing, the model catalogue, geometry caching and Bevy's render asset extraction. There are several opportunities to reduce memory consumption, including one particularly promising improvement that requires very little code.
+**Status** — Phase 2 complete · Phase 3 next · Bevy 0.20.1
 
-**The biggest identifiable culprit is the CPU-side retention of geometry that has already been uploaded to the GPU.**
+Reduce peak and steady-state memory use while preserving the viewer, LAB BENCH and reusable animation plugin. Track process memory and GPU geometry separately. The first change reduced observed benchmark peak memory by about **50 MB**.
 
-## 1. Where is the memory going?
+## Progress
 
-Using our previous benchmark measurements of 267 models containing 562,443 voxels collectively, we can calculate a reasonable breakdown.
+| Phase | Deliverable | Status |
+| --- | --- | --- |
+| 1 | Reproducible memory measurements | Pending |
+| 2 | Release CPU geometry after render extraction | Complete |
+| 3 | Reduce voxel vector allocations | Next |
+| 4 | Compact billboard geometry | Pending |
+| 5 | Investigate releasing processed source points | Pending |
+| 6 | Streamline XML discovery | Pending |
+| 7 | Verify memory, rendering and performance | Pending |
 
-| Data | Estimated memory | Retention |
-|---|---:|---|
-| Parsed voxel points | 17.2 MiB minimum | Entire session |
-| Billboard vertex positions | 25.7 MiB | Geometry cache |
-| Billboard point indices | 8.6 MiB | Geometry cache |
-| Billboard quad corners | 17.2 MiB | Geometry cache |
-| Triangle indices | 12.9 MiB | Geometry cache |
-| Shader storage buffers | 17.2 MiB | Geometry cache |
-| Animation particle positions | 0.58 MiB | Entire session |
-| Bone uniforms and skeletons | ~1 MiB | While spawned |
-| **Identified application data** | **~100 MiB** | |
+Phase 2 shipped before automated measurements. Phase 3 can proceed using vector capacity measurements. Establish the Phase 1 baseline before the larger rendering changes. Record evidence and update the phase status before each commit.
 
-These figures exclude allocation overhead, spare vector capacity, temporary extraction copies, Bevy itself, graphics drivers and GPU memory.
+## Original memory budget
 
-They're also representative of having visited LAB BENCH at least once, which populates the entire geometry cache.
+The original catalogue contained 267 models and 562,443 voxels. Visiting LAB BENCH populated the full [geometry cache](../src/plugins/voxel_anim/cache.rs). Estimates below describe one copy of each payload before Phase 2.
 
-## 2. High priority — Release CPU geometry after GPU upload
+| Data | Estimated size | Lifetime |
+| --- | ---: | --- |
+| Parsed voxel points | 17.2 MiB minimum | Catalogue lifetime |
+| Placeholder vertex positions | 25.7 MiB | Cached geometry |
+| Point indices | 8.6 MiB | Cached geometry |
+| Quad corners | 17.2 MiB | Cached geometry |
+| Triangle indices | 12.9 MiB | Cached geometry |
+| Shader point buffers | 17.2 MiB | Cached geometry |
+| Animation particle positions | 0.58 MiB | Catalogue lifetime |
+| Bone uniforms and skeletons | ~1 MiB | While characters are spawned |
+| **Identified CPU payload** | **~100 MiB** | **Original full grid** |
 
-In [mesh.rs](src/plugins/voxel_anim/mesh.rs), we currently create meshes with:
+These estimates exclude spare capacity, temporary copies, allocator overhead, engine and driver allocations, and GPU residency. They explain only part of the roughly 500 MB originally observed. The allocator may retain freed pages. Executable size alone cannot explain resident memory.
 
-```rust
-let mut mesh = Mesh::new(
-    PrimitiveTopology::TriangleList,
-    RenderAssetUsages::default(),
-);
+## Phase 1 — Establish memory measurements
+
+- [ ] Extend the [benchmark](../src/plugins/viewer/benchmark.rs) on Windows to sample process working set, private bytes and lifetime peak working set. Report MiB. Keep other platforms functional when counters are unavailable.
+- [ ] Use a fresh process per run. Record revision, hardware, release settings, preset, model count, clip, viewport, camera, VSync and MSAA. Use Quick for routine checks and Standard for ten complete grid cycles.
+- [ ] Sample the checkpoints below outside timed frame samples. Compare settled single-character readings after successive exits to distinguish cache growth from continuing growth.
+- [ ] Record the first instrumented revision as the baseline. For a controlled Phase 2 comparison, apply identical instrumentation to both sides of `a280659`.
+
+| Revision / preset | Checkpoint | Working set (MiB) | Private bytes (MiB) | Peak working set (MiB) |
+| --- | --- | ---: | ---: | ---: |
+| | Application initialisation | | | |
+| | Catalogue loaded, single character visible | | | |
+| | First grid entry | | | |
+| | Steady grid playback | | | |
+| | Settled after first exit | | | |
+| | Settled after ten cycles (Standard) | | | |
+
+**Acceptance** — Repeated runs produce comparable readings. Peak working set is labelled as cumulative for the process lifetime. Existing timing results remain available.
+
+Suggested commit — `Record Windows process memory at LAB BENCH checkpoints`
+
+## Phase 2 — Release CPU geometry after render extraction
+
+- [x] Set [billboard meshes and shader buffers](../src/plugins/voxel_anim/mesh.rs) to `RenderAssetUsages::RENDER_WORLD`.
+- [x] Retain strong cache handles and compute bone bounds from the original voxel points independently of extracted mesh data.
+- [x] Run `cargo check` and record the initial benchmark observation.
+
+**Evidence** — Commit `a280659` passed `cargo check`. The user observed approximately **50 MB lower peak memory** during benchmarking. The estimated removable CPU payload was **81.5 MiB** at 152 bytes per voxel. The two figures measure different things. The original counter and settled post-exit savings remain unverified.
+
+**Acceptance** — Both immutable assets use render-world-only storage. Phase 7 covers repeated handle reuse and Phase 1 covers precise memory readings.
+
+Committed as `Release CPU copies of voxel geometry after render extraction`
+
+## Phase 3 — Reduce voxel vector allocations
+
+- [ ] Record aggregate point count, capacity and spare bytes across the same catalogue before and after the change. Calculate spare bytes using `(capacity - len) * size_of::<VoxelPoint>()` per model.
+- [ ] In the [model parser](../src/parsing/model.rs), reserve `Vec::with_capacity(voxels.len())` before pushing bound points. Keep the public `Vec<VoxelPoint>` type.
+- [ ] Compare point order, colours, bone assignments and counts. Include models with unbound voxels and duplicate bindings. Check that skipped voxels do not leave excessive spare capacity.
+
+**Acceptance** — Aggregate spare capacity falls and parsed output remains identical. Record the measured difference. Consider boxed slices separately only if substantial waste remains.
+
+Suggested commit — `Preallocate voxel point vectors during model parsing`
+
+## Phase 4 — Compact billboard geometry
+
+Change one layout feature at a time. Keep the [mesh builder](../src/plugins/voxel_anim/mesh.rs), [material layout](../src/plugins/voxel_anim/material.rs), [embedded shader](../src/plugins/voxel_anim/skinned_billboard.wesl) and geometry byte accounting in sync.
+
+- [ ] Pack the model-local point index and corner into `(point_index << 2) | corner_index`. Decode with `>> 2u` and `& 3u` and reconstruct the original four corners in order.
+- [ ] Use 16-bit indices through 16,384 voxels per model and 32-bit indices above that. Test both sides of the boundary.
+- [ ] Check Bevy mesh preparation, pipeline specialisation and animated bounds before removing placeholder positions. Keep them if required and document the dependency.
+- [ ] Compare reference captures and run the full catalogue after each change. Check for missing limbs, stray points at the origin and GPU validation errors.
+
+| Cumulative layout | Bytes per voxel |
+| --- | ---: |
+| Original geometry including 32-byte storage record | 152 |
+| Packed point and corner | 120 |
+| Plus 16-bit triangle indices | 108 |
+| Plus removal of placeholder positions | 60 |
+
+**Acceptance** — Record the actual payload using each model's index width. The theoretical maximum reduction is **49.3 MiB** for the reference catalogue. This primarily reduces GPU payload and temporary construction memory. Do not add it to Phase 2 CPU savings.
+
+Suggested commit — `Compact billboard attributes while preserving model-local point lookup`
+
+## Phase 5 — Investigate releasing processed source points
+
+- [ ] Audit all readers of [VoxelModelAsset.points](../src/assets/mod.rs), including geometry creation, bounds, diagnostics and public callers.
+- [ ] Evaluate separating animation metadata from immutable source geometry. Define how to regenerate assets after cache eviction, model reload and GPU resource loss, including embedded fallback.
+- [ ] Compare the potential 17.2 MiB of point data against recovery costs and API impact. Document a keep or release decision before changing ownership.
+
+**Acceptance** — Retain source points unless recovery, independent plugin use and cache invalidation are verified. If released, test reconstruction and measure settled memory. Account for Phase 3 capacity savings separately.
+
+Suggested commit — `Document voxel source retention and geometry recovery requirements`
+
+## Phase 6 — Streamline XML discovery
+
+- [ ] Measure startup time, bytes read and peak memory during [discovery](../src/discovery.rs) and loading.
+- [ ] Evaluate streaming XML events until the model root and a skeleton stick are confirmed. Preserve existing handling of declarations, comments, empty skeletons, unsupported files and malformed input.
+- [ ] Compare candidate names, ordering, skip counts, warnings and fallback selection with the original scan.
+
+**Acceptance** — The catalogue and diagnostics remain equivalent. Keep the change only if startup time or transient memory improves.
+
+Suggested commit — `Stream XML candidate detection during model discovery`
+
+## Phase 7 — Verify memory, rendering and performance
+
+- [ ] Repeat Phase 1 checkpoints with matching conditions. Record median and p95 frame times and grid transition costs in the [performance backlog](planning_backlog.md).
+- [ ] Verify repeated model changes and ten LAB BENCH cycles reuse cached geometry. Investigate continued growth after the cache is populated.
+- [ ] Check animation playback, cross-fades, skinning bypass, bone colours, outlines and culling. Compare against the [accepted outline references](plan_depth_aware_character_outlines.md) after geometry changes.
+- [ ] Verify the installed catalogue and embedded fallback. Run the automated checks below.
+
+```powershell
+cargo test
+cargo test --lib installed_catalog_and_grid -- --ignored --nocapture
+cargo clippy --all-targets -- -D warnings
+cargo fmt --check
 ```
 
-I've checked the installed Bevy 0.20.1 source. The default expands to:
+Use `cargo run --release -- --benchmark` for routine Quick checks. Run both Standard views sequentially for final comparisons.
 
-```rust
-RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD
+```powershell
+cargo run --release -- --benchmark --standard
+cargo run --release -- --benchmark --standard --partial-grid
 ```
 
-This means Bevy retains the original mesh data on the CPU after uploading it to the GPU.
+| Revision | Peak working set | Settled after exit | Private bytes after exit | Geometry payload | Notes |
+| --- | ---: | ---: | ---: | ---: | --- |
+| Instrumented baseline | | | | | |
+| Final | | | | | |
 
-Our immutable geometry doesn't appear to require subsequent CPU access. We already calculate our own animation-aware bounding boxes independently.
+**Acceptance** — Report memory in MiB, explain remaining growth or performance regressions and confirm visual parity without GPU validation errors.
 
-We could change this to:
+Suggested commit — `Record memory savings and verify viewer rendering and cache reuse`
 
-```rust
-let mut mesh = Mesh::new(
-    PrimitiveTopology::TriangleList,
-    RenderAssetUsages::RENDER_WORLD,
-);
-```
+## Constraints and ownership findings
 
-The same applies to our shader storage buffers.
+- Preserve explicit model-local point indices. Bevy can offset the shader's built-in vertex index when batching meshes.
+- Preserve the embedded shader, both billboard draws, animated bounds and independent character materials.
+- [Loaders](../src/assets/loaders.rs) drop XML strings after parsing. Temporary model and animation structures are released after conversion. The [catalogue](../src/plugins/viewer/catalog.rs) moves external assets into typed collections.
+- Cloning model, animation, mesh and buffer handles shares their assets. Cached geometry clones include bounds. Player clones can allocate a clip name. Profile before changing these ownership patterns.
 
-Currently:
+## Implementation notes
 
-```rust
-ShaderBuffer::from(gpu_points)
-```
-
-Proposed:
-
-```rust
-ShaderBuffer::new(
-    gpu_points,
-    RenderAssetUsages::RENDER_WORLD,
-)
-```
-
-I've also verified that Bevy's mesh and shader buffer implementations support extracting their underlying data this way.
-
-**Potential saving of approximately 81.5 MiB of CPU-side geometry once the entire catalogue has been rendered.** This should also reduce temporary cloning during asset extraction.
-
-We would need to verify that cached handles remain reusable across repeated grid toggles and that no downstream systems attempt to access extracted mesh data.
-
-## 3. High priority — Redundant billboard vertex data
-
-There's another interesting issue in [mesh.rs](src/plugins/voxel_anim/mesh.rs).
-
-```rust
-let positions = vec![[0.0_f32; 3]; n * 4];
-```
-
-We're allocating **25.7 MiB of zeroes** across the complete catalogue.
-
-The shader doesn't actually consume these positions. It reads the voxel's real position from the storage buffer.
-
-Our current geometry layout costs:
-
-| Attribute | Bytes per voxel |
-|---|---:|
-| Placeholder positions | 48 |
-| Point indices | 16 |
-| Quad corners | 32 |
-| Triangle indices | 24 |
-| Storage buffer record | 32 |
-| **Total** | **152** |
-
-There are opportunities to eliminate or compress several of these attributes.
-
-We could encode the point index and corner number into a single `u32`, for example:
-
-```rust
-let packed_index = (point_index << 2) | corner_index;
-```
-
-And decode it in WESL:
-
-```wgsl
-let point_index = in.packed_index >> 2u;
-let corner_index = in.packed_index & 3u;
-```
-
-We could also use `U16` triangle indices for models containing at most 16,384 voxels.
-
-Importantly, this retains explicit model-local point indices. We should avoid reintroducing the `vertex_index` problem that previously caused characters to disappear.
-
-Removing placeholder positions would require checking Bevy's mesh pipeline assumptions first.
-
-## 4. XML loading — Actually pretty good already
-
-I specifically investigated your suspicion about retaining XML data.
-
-### Raw XML strings
-
-In [loaders.rs](src/assets/loaders.rs):
-
-```rust
-let xml = read_xml(reader).await?;
-```
-
-These strings are local variables and are dropped when loading finishes.
-
-Additionally:
-
-```rust
-String::from_utf8(bytes)
-```
-
-reuses the underlying byte allocation when decoding succeeds.
-
-### Intermediate XML structures
-
-In [model.rs](src/parsing/model.rs) and [animation.rs](src/parsing/animation.rs), the deserialised XML structures are temporary and released after conversion.
-
-### External asset conversion
-
-In [catalog.rs](src/plugins/viewer/catalog.rs):
-
-```rust
-match external_assets.remove(handle.id()) {
-    Some(RwrXmlAsset::Model(model)) => {
-        catalog.models.push((name, models.add(model)));
-    }
-```
-
-This is particularly good. We remove the intermediate asset and transfer ownership into the final asset collection.
-
-**I found no evidence that we permanently retain the external XML strings or duplicate the parsed catalogue during conversion.**
-
-There is, however, some unnecessary disk reading. Discovery reads XML files to identify candidates, then the asset loader reads them again. Improving that would primarily benefit startup time and transient allocations.
-
-## 5. Medium priority — Excess vector capacity
-
-In [model.rs](src/parsing/model.rs#L135):
-
-```rust
-let mut points = Vec::new();
-```
-
-We then push thousands of voxels individually.
-
-Rust progressively increases the vector's capacity as it grows. A model containing 2,268 points could end up with capacity for 4,096.
-
-We already know the maximum required length from the XML.
-
-```rust
-let mut points = Vec::with_capacity(voxels.len());
-```
-
-This would reduce allocation churn and retained unused capacity across all 267 models.
-
-We could also consider storing immutable point collections as:
-
-```rust
-pub points: Box<[VoxelPoint]>,
-```
-
-That would make their immutable, fixed-length nature explicit.
-
-**Potential saving of several MiB**, depending on the actual distribution of vector capacities.
-
-## 6. Medium priority — Retaining processed voxel points
-
-Our [VoxelModelAsset](src/assets/mod.rs) retains:
-
-```rust
-pub points: Vec<VoxelPoint>,
-```
-
-These are used to generate:
-
-- Billboard meshes.
-- GPU storage buffers.
-- Bone bounding boxes.
-
-Once all three have been generated and cached, the original points appear to have very little remaining purpose in the viewer.
-
-The animation system uses the skeleton and bind-pose information independently.
-
-We could eventually separate the model into immutable geometry and animation metadata, allowing us to discard the source points after GPU preparation.
-
-However, this requires careful consideration of cache invalidation, asset reloading and GPU resource recovery.
-
-**Potential additional saving of 17.2 MiB or more** once the entire catalogue is cached.
-
-## 7. Are we cloning too much?
-
-I checked the obvious candidates.
-
-| Operation | Assessment |
-|---|---|
-| `model_handle.clone()` | Cheap shared handle |
-| `animation_handle.clone()` | Cheap shared handle |
-| `geometry.mesh.clone()` | Cheap shared handle |
-| `geometry.points.clone()` | Cheap shared handle |
-| `CachedVoxelGeometry::clone()` | Handles and bounding data |
-| `AnimationPlayer::clone()` | Small allocation for clip name |
-| XML asset conversion | Ownership transfer |
-| Bevy default render asset extraction | Potentially expensive deep copies |
-
-Our own explicit `.clone()` calls are generally sensible. The more expensive cloning occurs implicitly inside Bevy's render asset extraction.
-
-## 8. What about the remaining ~400 MB?
-
-This is where I'd like to measure rather than speculate.
-
-I checked the compiled binaries in your workspace:
-
-| Binary | File size |
-|---|---:|
-| Debug `animatrwr.exe` | 3.4 MiB |
-| Debug `bevy_dylib.dll` | 104.0 MiB |
-| Release `animatrwr.exe` | 68.3 MiB |
-
-Binary size doesn't directly translate into resident memory, but Bevy, WGPU, Vulkan, graphics drivers, shader compilation, render targets, font atlases and allocator behaviour all contribute to the process footprint.
-
-There's also an important distinction between memory that Rust has freed and memory that the allocator has subsequently returned to Windows.
-
-We cannot reliably account for the entire 500 MB from static source inspection alone.
-
-## Recommended order of improvements
-
-| Priority | Improvement | Potential saving | Risk |
-|---|---|---:|---|
-| 1 | Establish memory benchmark | Measurement | Very low |
-| 2 | Render-world-only meshes and buffers | ~81.5 MiB | Low |
-| 3 | Preallocate voxel vectors | Several MiB | Very low |
-| 4 | Compact billboard attributes | Significant GPU savings | Medium |
-| 5 | Discard redundant source points | ~17.2+ MiB | Medium |
-| 6 | Optimise XML discovery | Transient memory | Low |
-
-I'd extend our existing LAB BENCH benchmarking infrastructure to record **working set, private memory and peak working set** at these checkpoints:
-
-- Application initialisation.
-- Catalogue loaded, single character visible.
-- First LAB BENCH entry.
-- Steady LAB BENCH playback.
-- Return to single-character mode.
-- After ten repeated grid toggles.
-
-That would also help distinguish deliberate caching from an actual memory leak.
-
-**My first implementation choice would be the render-world-only asset usage flags.** It's a small change with a substantial potential benefit, and we already have the rendering regression infrastructure to validate it.
+| Phase | Finding or decision | Evidence or follow-up |
+| --- | --- | --- |
+| 2 | Render-world-only geometry shipped before instrumentation | `a280659` · user observed ~50 MB lower benchmark peak |
+| 3 | Preallocate points next | Record capacity before editing the parser |
