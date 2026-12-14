@@ -650,6 +650,11 @@ fn broad_search_selects_late_rows_and_updates_the_orbit_after_model_changes() {
 }
 
 fn type_key(app: &mut App, code: KeyCode, text: &str) {
+    queue_key(app, code, text, false);
+    app.update();
+}
+
+fn queue_key(app: &mut App, code: KeyCode, text: &str, repeat: bool) {
     use bevy::input::{
         ButtonState,
         keyboard::{Key, KeyboardInput},
@@ -657,18 +662,81 @@ fn type_key(app: &mut App, code: KeyCode, text: &str) {
     for state in [ButtonState::Pressed, ButtonState::Released] {
         app.world_mut().write_message(KeyboardInput {
             key_code: code,
-            logical_key: if code == KeyCode::Escape {
-                Key::Escape
-            } else {
-                Key::Character(text.into())
+            logical_key: match code {
+                KeyCode::Escape => Key::Escape,
+                KeyCode::Backspace => Key::Backspace,
+                _ => Key::Character(text.into()),
             },
             text: (!text.is_empty()).then(|| text.into()),
             state,
-            repeat: false,
+            repeat: repeat && state == ButtonState::Pressed,
             window: Entity::PLACEHOLDER,
         });
     }
+}
+
+#[test]
+fn picker_keyboard_focus_tracks_filtered_rows_until_confirmed() {
+    let mut app = viewer_with_catalog();
+    let world = app.world_mut();
+    let mut catalog = world.resource_mut::<ModelCatalog>();
+    let model = catalog.models[0].1.clone();
+    // The non-matching model sorts between the two matching rows.
+    catalog.models = ["alpha dog", "beta cat", "gamma dog"]
+        .map(|name| (name.into(), model.clone()))
+        .into();
+    type_key(&mut app, KeyCode::KeyF, "f");
+    type_key(&mut app, KeyCode::KeyD, "dog");
+    assert_eq!(app.world().resource::<ViewerSelection>().active, 1);
+
+    queue_key(&mut app, KeyCode::ArrowDown, "", true);
     app.update();
+    assert_eq!(app.world().resource::<ViewerSelection>().active, 1);
+    type_key(&mut app, KeyCode::NumpadEnter, "");
+    assert_eq!(app.world().resource::<ViewerSelection>().active, 2);
+    assert!(!app.world().resource::<super::ui::SearchState>().open);
+
+    // A query edit and confirmation in the same frame must resolve the new matches.
+    type_key(&mut app, KeyCode::KeyF, "f");
+    type_key(&mut app, KeyCode::KeyG, "gamma");
+    for _ in 0..5 {
+        queue_key(&mut app, KeyCode::Backspace, "", false);
+    }
+    queue_key(&mut app, KeyCode::KeyD, "dog", false);
+    queue_key(&mut app, KeyCode::ArrowUp, "", false);
+    queue_key(&mut app, KeyCode::Enter, "", false);
+    app.update();
+    assert_eq!(app.world().resource::<ViewerSelection>().active, 0);
+    assert!(!app.world().resource::<super::ui::SearchState>().open);
+}
+
+#[test]
+fn picker_empty_query_and_no_matches_require_a_highlight_to_confirm() {
+    let mut app = viewer_with_catalog();
+    type_key(&mut app, KeyCode::KeyF, "f");
+    type_key(&mut app, KeyCode::Enter, "");
+    assert!(app.world().resource::<super::ui::SearchState>().open);
+    type_key(&mut app, KeyCode::KeyZ, "z");
+    type_key(&mut app, KeyCode::ArrowDown, "");
+    type_key(&mut app, KeyCode::Enter, "");
+    assert!(app.world().resource::<super::ui::SearchState>().open);
+
+    type_key(&mut app, KeyCode::Backspace, "");
+    type_key(&mut app, KeyCode::Enter, "");
+    assert!(app.world().resource::<super::ui::SearchState>().open);
+    type_key(&mut app, KeyCode::ArrowDown, "");
+    type_key(&mut app, KeyCode::Escape, "");
+    assert_eq!(app.world().resource::<ViewerSelection>().active, 1);
+
+    type_key(&mut app, KeyCode::KeyF, "f");
+    type_key(&mut app, KeyCode::KeyF, "fir");
+    type_key(&mut app, KeyCode::Enter, "");
+    assert_eq!(app.world().resource::<ViewerSelection>().active, 0);
+
+    type_key(&mut app, KeyCode::KeyF, "f");
+    type_key(&mut app, KeyCode::ArrowUp, "");
+    type_key(&mut app, KeyCode::Enter, "");
+    assert_eq!(app.world().resource::<ViewerSelection>().active, 1);
 }
 
 #[test]
@@ -772,7 +840,6 @@ fn hud_refreshes_stats_and_restores_changed_labels_after_hiding() {
 #[test]
 fn grid_search_switches_every_player_and_keeps_the_clip_on_exit() {
     use bevy::camera_controller::free_camera::FreeCameraState;
-    use bevy::picking::hover::PickingInteraction;
     let mut app = viewer_with_catalog();
     let world = app.world_mut();
     let handle = world.resource::<ModelCatalog>().animations.clone().unwrap();
@@ -800,16 +867,8 @@ fn grid_search_switches_every_player_and_keeps_the_clip_on_exit() {
             .any(|text| text.starts_with("MODEL  -"))
     );
     type_key(&mut app, KeyCode::KeyW, "w");
+    type_key(&mut app, KeyCode::Enter, "");
     let world = app.world_mut();
-    let row = world
-        .query::<(&Text, &ChildOf)>()
-        .iter(world)
-        .find(|(text, _)| text.as_str() == "ANIMATION  -  wave")
-        .unwrap()
-        .1
-        .parent();
-    world.entity_mut(row).insert(PickingInteraction::Pressed);
-    world.run_schedule(Update);
     assert!(!world.resource::<super::ui::SearchState>().open);
     assert!(
         world

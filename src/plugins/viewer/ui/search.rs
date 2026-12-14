@@ -6,6 +6,7 @@ use bevy::input::{
 };
 use bevy::picking::{Pickable, hover::PickingInteraction};
 use bevy::prelude::*;
+use bevy::ui::{UiGlobalTransform, UiSystems};
 
 use super::super::{
     ViewerMode, ViewerSet,
@@ -19,20 +20,40 @@ use crate::{AnimationPlayer, AnimationSet, ClipTransition, assets::VoxelAnimatio
 const ROW_HEIGHT: f32 = 30.;
 const ROW_GAP: f32 = 3.;
 
+#[derive(Resource, Default)]
+struct SearchNavigation {
+    keys: Vec<NavigationKey>,
+    focused: Option<Entity>,
+    confirmed: Option<Entity>,
+    reset_scroll: bool,
+    reveal_focused: bool,
+}
+
+#[derive(Clone, Copy)]
+enum NavigationKey {
+    Up,
+    Down,
+    Confirm,
+}
+
 pub(super) fn register(app: &mut App) {
-    app.add_systems(Startup, setup_search_picker).add_systems(
-        Update,
-        (
-            read_search_input,
-            update_row_colors,
-            apply_selection,
-            update_panel,
-            update_results,
-            scroll_results,
+    app.init_resource::<SearchNavigation>()
+        .add_systems(Startup, setup_search_picker)
+        .add_systems(
+            Update,
+            (
+                read_search_input,
+                update_results,
+                navigate_results,
+                apply_selection,
+                update_panel,
+                update_row_colors,
+                scroll_results,
+            )
+                .chain()
+                .in_set(ViewerSet::Search),
         )
-            .chain()
-            .in_set(ViewerSet::Search),
-    );
+        .add_systems(PostUpdate, reveal_focused_row.after(UiSystems::Layout));
 }
 
 #[derive(Component)]
@@ -110,7 +131,7 @@ fn setup_search_picker(mut commands: Commands) {
             SearchQueryLabel,
         ));
         parent.spawn((
-            Text::new("Wheel or PgUp/PgDn to scroll | Click to select | Esc to close"),
+            Text::new("Up/Down to highlight | Enter or click to select | Wheel or PgUp/PgDn to scroll | Esc to close"),
             TextFont {
                 font_size: FontSize::Px(12.0),
                 ..default()
@@ -133,53 +154,135 @@ fn setup_search_picker(mut commands: Commands) {
     });
 }
 
-fn read_search_input(mut keyboard: MessageReader<KeyboardInput>, mut search: ResMut<SearchState>) {
-    if !search.open {
-        for event in keyboard.read() {
-            if event.state == ButtonState::Pressed && event.key_code == KeyCode::KeyF {
+fn read_search_input(
+    mut keyboard: MessageReader<KeyboardInput>,
+    mut search: ResMut<SearchState>,
+    mut navigation: ResMut<SearchNavigation>,
+) {
+    navigation.keys.clear();
+    navigation.confirmed = None;
+    navigation.reset_scroll = false;
+    navigation.reveal_focused = false;
+    let mut cancelled = false;
+    for event in keyboard.read() {
+        if cancelled || event.state != ButtonState::Pressed {
+            continue;
+        }
+        if !search.open {
+            if event.key_code == KeyCode::KeyF && !event.repeat {
                 search.open = true;
                 search.query.clear();
             }
+            continue;
         }
-    } else {
-        for event in keyboard.read() {
-            if event.state != ButtonState::Pressed {
-                continue;
+        match event.key_code {
+            KeyCode::ArrowUp => navigation.keys.push(NavigationKey::Up),
+            KeyCode::ArrowDown => navigation.keys.push(NavigationKey::Down),
+            KeyCode::Enter | KeyCode::NumpadEnter => {
+                if !event.repeat {
+                    navigation.keys.push(NavigationKey::Confirm);
+                }
             }
-            match &event.logical_key {
-                Key::Escape => search.open = false,
-                Key::Backspace => {
-                    search.query.pop();
-                }
-                _ => {
-                    if let Some(text) = &event.text
-                        && !text.chars().any(char::is_control)
-                    {
-                        search.query.push_str(text);
-                    }
-                }
+            _ => {
+                read_query_key(event, &mut search);
+                cancelled = !search.open;
             }
         }
     }
 }
 
-type ChangedRow = (With<SearchResultEntry>, Changed<PickingInteraction>);
+fn read_query_key(event: &KeyboardInput, search: &mut ResMut<SearchState>) {
+    match &event.logical_key {
+        Key::Escape => search.open = false,
+        Key::Backspace if !search.query.is_empty() => {
+            search.query.pop();
+        }
+        _ => {
+            if let Some(text) = &event.text
+                && !text.is_empty()
+                && !text.chars().any(char::is_control)
+            {
+                search.query.push_str(text);
+            }
+        }
+    }
+}
+
+fn navigate_results(
+    search: Res<SearchState>,
+    mut navigation: ResMut<SearchNavigation>,
+    containers: Query<&Children, With<SearchResultsContainer>>,
+    rows: Query<&Node, With<SearchResultEntry>>,
+) {
+    if !search.open {
+        navigation.focused = None;
+        return;
+    }
+    navigation.reset_scroll |= search.is_changed();
+    if !navigation.reset_scroll && navigation.keys.is_empty() {
+        return;
+    }
+    let navigation = &mut *navigation;
+
+    let visible: Vec<_> = containers
+        .iter()
+        .flatten()
+        .copied()
+        .filter(|&row| {
+            rows.get(row)
+                .is_ok_and(|node| node.display != Display::None)
+        })
+        .collect();
+    let mut index = if navigation.reset_scroll {
+        (!search.query.is_empty() && !visible.is_empty()).then_some(0)
+    } else {
+        navigation
+            .focused
+            .and_then(|focused| visible.iter().position(|&row| row == focused))
+    };
+    if !visible.is_empty() {
+        for key in navigation.keys.iter().copied() {
+            index = match key {
+                NavigationKey::Up => Some(index.map_or(visible.len() - 1, |i| i.saturating_sub(1))),
+                NavigationKey::Down => Some(index.map_or(0, |i| (i + 1).min(visible.len() - 1))),
+                NavigationKey::Confirm if index.is_some() => {
+                    navigation.confirmed = index.map(|i| visible[i]);
+                    break;
+                }
+                NavigationKey::Confirm => continue,
+            };
+            navigation.reveal_focused = true;
+        }
+    }
+    navigation.focused = index.map(|i| visible[i]);
+}
 
 fn update_row_colors(
-    mut row_backgrounds: Query<(&PickingInteraction, &mut BackgroundColor), ChangedRow>,
+    search: Res<SearchState>,
+    navigation: Res<SearchNavigation>,
+    mut row_backgrounds: Query<
+        (Entity, Option<&PickingInteraction>, &mut BackgroundColor),
+        With<SearchResultEntry>,
+    >,
 ) {
-    for (interaction, mut color) in &mut row_backgrounds {
-        color.0 = match interaction {
-            PickingInteraction::Pressed => Color::srgb(0.22, 0.34, 0.48),
-            PickingInteraction::Hovered => Color::srgb(0.16, 0.21, 0.29),
-            PickingInteraction::None => Color::srgb(0.09, 0.11, 0.15),
+    if !search.open {
+        return;
+    }
+    for (row, interaction, mut color) in &mut row_backgrounds {
+        let background = match interaction {
+            Some(PickingInteraction::Pressed) => Color::srgb(0.22, 0.34, 0.48),
+            _ if navigation.focused == Some(row) => Color::srgb(0.25, 0.37, 0.54),
+            Some(PickingInteraction::Hovered) => Color::srgb(0.16, 0.21, 0.29),
+            _ => Color::srgb(0.09, 0.11, 0.15),
         };
+        color.set_if_neq(BackgroundColor(background));
     }
 }
 
 fn apply_selection(
     mut commands: Commands,
     mut search: ResMut<SearchState>,
+    navigation: Res<SearchNavigation>,
     data: CatalogSelection,
     mode: Res<ViewerMode>,
     mut characters: Query<
@@ -195,6 +298,7 @@ fn apply_selection(
         (&PickingInteraction, &SearchResultEntry, &Node),
         Changed<PickingInteraction>,
     >,
+    entries: Query<&SearchResultEntry>,
 ) {
     let CatalogSelection {
         catalog,
@@ -209,6 +313,12 @@ fn apply_selection(
         }
     }
 
+    let selected = selected.or_else(|| {
+        navigation
+            .confirmed
+            .and_then(|row| entries.get(row).ok())
+            .map(|entry| entry.0.clone())
+    });
     if search.open
         && let Some(choice) = selected
     {
@@ -348,6 +458,7 @@ struct ResultRows<'w, 's> {
 fn update_results(
     mut commands: Commands,
     search: Res<SearchState>,
+    mut navigation: ResMut<SearchNavigation>,
     mode: Res<ViewerMode>,
     catalog: Res<ModelCatalog>,
     animations: Res<Assets<VoxelAnimationAsset>>,
@@ -367,11 +478,18 @@ fn update_results(
         return;
     }
 
-    let Some(handle) = catalog
+    let handle = catalog
         .animations
         .as_ref()
-        .or_else(|| characters.iter().next().map(|set| &set.0))
+        .or_else(|| characters.iter().next().map(|set| &set.0));
+    let Some((handle, animation)) =
+        handle.and_then(|handle| animations.get(handle).map(|animation| (handle, animation)))
     else {
+        if results.rows.iter().any(|(_, row, _)| row.name.is_some()) {
+            *results.displayed = None;
+            navigation.reset_scroll = true;
+            replace_rows(&mut commands, &results, Vec::new(), "");
+        }
         return;
     };
     if *results.displayed == Some(handle.id()) {
@@ -398,10 +516,8 @@ fn update_results(
         }
         return;
     }
-    let Some(animation) = animations.get(handle) else {
-        return;
-    };
     *results.displayed = Some(handle.id());
+    navigation.reset_scroll = true;
     let models = (*mode == ViewerMode::SingleModel).then_some(&*catalog);
     let matches = sorted_results(models, animation);
     replace_rows(
@@ -422,6 +538,7 @@ fn row_display(visible: bool) -> Display {
 
 fn scroll_results(
     search: Res<SearchState>,
+    navigation: Res<SearchNavigation>,
     wheel: Res<AccumulatedMouseScroll>,
     keys: Res<ButtonInput<KeyCode>>,
     mut results: Query<(&ComputedNode, &mut ScrollPosition), With<SearchResultsContainer>>,
@@ -432,7 +549,7 @@ fn scroll_results(
     let Ok((node, mut scroll)) = results.single_mut() else {
         return;
     };
-    if search.is_changed() || keys.just_pressed(KeyCode::Home) {
+    if navigation.reset_scroll || keys.just_pressed(KeyCode::Home) {
         scroll.y = 0.;
         return;
     }
@@ -458,6 +575,47 @@ fn scroll_results(
     if scroll.y != y {
         scroll.y = y;
     }
+}
+
+fn reveal_focused_row(
+    search: Res<SearchState>,
+    navigation: Res<SearchNavigation>,
+    mut results: Query<
+        (&ComputedNode, &UiGlobalTransform, &mut ScrollPosition),
+        With<SearchResultsContainer>,
+    >,
+    rows: Query<(&ComputedNode, &UiGlobalTransform), With<SearchResultEntry>>,
+) {
+    if !search.open || !navigation.reveal_focused {
+        return;
+    }
+    let Some((row, row_transform)) = navigation.focused.and_then(|entity| rows.get(entity).ok())
+    else {
+        return;
+    };
+    let Ok((viewport, viewport_transform, mut scroll)) = results.single_mut() else {
+        return;
+    };
+    let center = row_transform.affine().translation.y - viewport_transform.affine().translation.y;
+    // Use the current layout, including the filter and any scroll offset applied this frame.
+    let y = scroll_to_reveal_row(viewport, row, center);
+    if scroll.y != y {
+        scroll.y = y;
+    }
+}
+
+fn scroll_to_reveal_row(viewport: &ComputedNode, row: &ComputedNode, center: f32) -> f32 {
+    let half_viewport = viewport.size().y / 2.;
+    let half_row = row.size().y / 2.;
+    let top = center - half_row;
+    let bottom = center + half_row;
+    let offset = if top < -half_viewport {
+        top + half_viewport
+    } else {
+        (bottom - half_viewport).max(0.)
+    };
+    let max = (viewport.content_size().y - viewport.size().y).max(0.);
+    (viewport.scroll_position.y + offset).clamp(0., max) * viewport.inverse_scale_factor()
 }
 
 fn replace_rows(
@@ -525,9 +683,30 @@ mod tests {
     use super::*;
 
     #[test]
+    fn keyboard_scroll_reveals_rows_at_both_edges_in_logical_pixels() {
+        let viewport = ComputedNode {
+            size: Vec2::splat(100.),
+            content_size: Vec2::new(100., 300.),
+            scroll_position: Vec2::new(0., 60.),
+            inverse_scale_factor: 0.5,
+            ..ComputedNode::DEFAULT
+        };
+        let row = ComputedNode {
+            size: Vec2::new(100., 30.),
+            ..ComputedNode::DEFAULT
+        };
+        assert_eq!(scroll_to_reveal_row(&viewport, &row, 0.), 30.);
+        assert_eq!(scroll_to_reveal_row(&viewport, &row, 45.), 35.);
+        assert_eq!(scroll_to_reveal_row(&viewport, &row, -45.), 25.);
+        assert_eq!(scroll_to_reveal_row(&viewport, &row, -200.), 0.);
+        assert_eq!(scroll_to_reveal_row(&viewport, &row, 200.), 100.);
+    }
+
+    #[test]
     fn pressing_an_animation_row_starts_a_cross_fade_and_closes_search() {
         let mut app = App::new();
         app.init_resource::<ViewerMode>()
+            .init_resource::<SearchNavigation>()
             .init_resource::<ModelCatalog>()
             .init_resource::<crate::plugins::viewer::catalog::ViewerSelection>()
             .init_resource::<Assets<VoxelAnimationAsset>>()
