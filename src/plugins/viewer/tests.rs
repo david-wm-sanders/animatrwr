@@ -53,15 +53,22 @@ fn assert_hud_voxels(world: &mut World, expected: usize) {
         .map(|handle| meshes.get(&handle.0).unwrap().count_vertices())
         .sum();
     let gpu = vertices / 8;
+    let expected_line = match world.resource::<super::ViewerHollowing>().active {
+        super::VoxelHollowing::Disabled => {
+            assert_eq!(gpu, expected);
+            format!("Voxels: {gpu} gpu")
+        }
+        super::VoxelHollowing::Faces | super::VoxelHollowing::Neighbours => {
+            let reduction = 100.0 * (expected - gpu) as f64 / expected.max(1) as f64;
+            format!("Voxels: {gpu} gpu / {expected} src ({reduction:.2}%)")
+        }
+    };
     let text = world
         .query::<&Text>()
         .iter(world)
         .find(|text| text.starts_with("FPS:"))
         .expect("HUD with FPS");
-    assert_eq!(
-        text.lines().nth(1).unwrap().replace(',', ""),
-        format!("Voxels: {gpu} gpu / {expected} src")
-    );
+    assert_eq!(text.lines().nth(1).unwrap().replace(',', ""), expected_line);
 }
 
 #[test]
@@ -938,7 +945,7 @@ fn benchmark_progress_appears_below_voxel_count_without_replacing_the_model() {
             .find(|t| t.starts_with("FPS:"))
             .unwrap();
         assert!(text.contains(&format!(
-            "\nVoxels: 2,009 gpu / 2,009 src\nBenchmark: Quick\n{stage}\nModel: [2/2] second"
+            "\nVoxels: 2,009 gpu\nBenchmark: Quick\n{stage}\nModel: [2/2] second"
         )));
         progress = world.remove_resource().unwrap();
     }

@@ -1,6 +1,6 @@
 # Photographrwr — Headless PNG rendering and viewer capture
 
-**Status** — Phase 2 Stage 5 complete · Awaiting approval for Stage 6 · Bevy 0.20.1
+**Status** — Phase 2 complete · Phase 3 pending · Bevy 0.20.1
 
 Export a posed voxel character as a transparent PNG from the command line or the single-character viewer. Use the existing voxel renderer for both paths so photographs retain the character’s colours, silhouette and black outlines. Keep the dark background in the live viewer and LAB BENCH.
 
@@ -221,25 +221,49 @@ Suggested commit — `Handle Photographrwr discovery and character preparation f
 
 #### Successful preparation
 
-- [ ] Verify automatic installation discovery and an explicit `--rwr-dir` override.
-- [ ] Prepare `soldier_agent_female` with `running` and `costume_panda` with `still`.
-- [ ] Exercise case-insensitive model and clip names and numeric animation aliases.
-- [ ] Confirm only the requested model and shared animation load for an individual request. Check equal GPU and source counts and both render passes.
-- [ ] Confirm no window appears, the readiness diagnostic is correct and the process shuts down automatically with the temporary Phase 2 status.
-- [ ] Verify `--all-models` reports the ordered candidate count and resolved clip without loading every model.
+- [x] Verify automatic installation discovery and an explicit `--rwr-dir` override.
+- [x] Prepare `soldier_agent_female` with `running` and `costume_panda` with `still`.
+- [x] Exercise case-insensitive model and clip names and numeric animation aliases.
+- [x] Confirm only the requested model and shared animation load for an individual request. Check equal GPU and source counts and both render passes.
+- [x] Confirm no window appears, the readiness diagnostic is correct and the process shuts down automatically with the temporary Phase 2 status.
+- [x] Verify `--all-models` reports the ordered candidate count and resolved clip without loading every model.
 
 #### Failure handling
 
-- [ ] Exercise missing installations, invalid overrides and missing asset directories.
-- [ ] Test unknown and ambiguous model and animation names.
-- [ ] Test missing, malformed and wrong-type assets, incompatible particle counts and empty geometry.
-- [ ] Simulate a preparation timeout and unavailable GPU resources. Verify the reported cause, non-zero exit and absence of fallback.
+- [x] Exercise missing installations, invalid overrides and missing asset directories.
+- [x] Test unknown and ambiguous model and animation names.
+- [x] Test missing, malformed and wrong-type assets, incompatible particle counts and empty geometry.
+- [x] Simulate a preparation timeout and unavailable GPU resources. Verify the reported cause, non-zero exit and absence of fallback.
 
 #### Regression checks
 
-- [ ] Confirm normal viewer startup, embedded fallback and existing benchmark argument handling.
-- [ ] Run focused catalogue, loading and character spawning tests.
-- [ ] Record commands, resolved assets, counts, exit statuses and findings here. Tick verified tasks and check in for sign-off.
+- [x] Confirm normal viewer startup, embedded fallback and existing benchmark argument handling.
+- [x] Run focused catalogue, loading and character spawning tests.
+- [x] Record commands, resolved assets, counts, exit statuses and findings here. Tick verified tasks and check in for sign-off.
+
+#### Stage 6 results · 8025089
+
+Tested on Windows with the dynamic debug build, RTX 5070 Ti and Vulkan. Steam discovery found `C:\Program Files (x86)\Steam\steamapps\common\RunningWithRifles`. The same path was passed as `$root` for the override. The shared `models/soldier_animations.xml` contained 556 clips.
+
+Each row used `target/debug/animatrwr.exe --render` with the arguments below. All five runs prepared successfully, showed no viewer window and exited automatically with code 1 and the Phase 3 notice. No PNG was written.
+
+| Arguments | Resolved subject and clip | GPU / source voxels |
+| --- | --- | --- |
+| `--model soldier_agent_female --animation running --output target/stage6.png` | soldier_agent_female · running | 2,009 / 2,009 |
+| `--rwr-dir "$root" --model costume_panda --animation still --output shot.png` | costume_panda · still | 2,914 / 2,914 |
+| `--model SOLDIER_AGENT_FEMALE --animation RUNNING --output shot.png` | soldier_agent_female · running | 2,009 / 2,009 |
+| `--model costume_panda --animation 0 --output shot.png` | costume_panda · 0 (walking) | 2,914 / 2,914 |
+| `--all-models --output catalogue` | 267 candidates · still | No character spawned |
+
+The runtime checks equal counts and shared geometry for the main and outline passes before reporting readiness. In-memory tests verified request scope, candidate ordering and zero model loads for catalogue preparation. Discovery still scans XML candidates. The windowless GPU test passed with no window or camera.
+
+**Failure cases** — Temporary RWR trees exercised a nonexistent root, a file as the override, missing models directory, missing shared animation, unknown and ambiguous model and clip names, malformed model and animation XML, a model in the animation file, incompatible particle counts (2 vs 1) and empty geometry. All 13 cases exited 1 with the expected cause, no fallback and no output. The installed Steam library was left intact.
+
+Setting `WGPU_BACKEND=gl` for one process reproduced an unavailable adapter. Bevy printed its original panic before the GPU diagnostic and exit 1. In a temporary source copy, forcing the deadline to expire at XML loading produced the stage-specific timeout diagnostic and exit 1. A blocked driver and the watchdog’s forced exit were not exercised.
+
+**Viewer regressions** — Normal startup selected soldier_agent_female from 267 usable models. An invalid `--rwr-dir` selected the embedded fallback. `--benchmark --standard --partial-grid --sticks` opened LAB BENCH with partial grid enabled. Each test window exited 0 when closed after startup. No timed benchmark was completed.
+
+**HUD regression resolved** — The initial focused run passed 15 of 16 tests. The fallback round-trip expected the old voxel label. Updated the [viewer tests](../../src/plugins/viewer/tests.rs) to check the GPU count alone at full detail, both counts and the reduction percentage with hollowing, and the placement of benchmark progress. `cargo test --features bevy/dynamic_linking --lib` passed all 65 enabled tests with two ignored. Formatting passed.
 
 **Phase 2 acceptance** — Photographrwr reliably discovers, resolves, loads and prepares the intended character without a window. Failed requests identify the cause and terminate. Checkpoint A remains open until Phase 3 produces a transparent PNG for visual review.
 
