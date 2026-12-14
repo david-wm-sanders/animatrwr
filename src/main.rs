@@ -1,8 +1,10 @@
-//! Standalone viewer entry point. Register external sources before the asset server.
+//! Standalone viewer and Photographrwr entry point.
 mod cli;
 
 use animatrwr::{
     ViewerPlugin, VoxelAnimPlugin,
+    catalog::try_configure_rwr_source,
+    plugins::photographrwr::PhotographrwrPlugin,
     plugins::viewer::{AnimationViewer, BenchmarkPreset, LabBenchPlugin, configure_rwr_source},
 };
 use bevy::prelude::*;
@@ -12,8 +14,15 @@ use cli::Cli;
 fn main() -> AppExit {
     let args = Cli::parse_validated();
     if args.render {
-        eprintln!("Photographrwr arguments validated. Headless rendering is not yet available.");
-        return AppExit::error();
+        let mut app = App::new();
+        if let Err(error) = try_configure_rwr_source(&mut app, args.rwr_dir.as_deref()) {
+            eprintln!("Photographrwr: {error}");
+            return AppExit::error();
+        }
+        return app
+            .insert_resource(args.into_request())
+            .add_plugins(PhotographrwrPlugin)
+            .run();
     }
     let benchmark = args.benchmark;
     let mut app = App::new();
@@ -54,4 +63,80 @@ fn main() -> AppExit {
         app.add_plugins(LabBenchPlugin);
     }
     app.run()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use animatrwr::{
+        catalog::DiscoveredRwrFiles,
+        plugins::photographrwr::{PendingSelection, SelectionLoader},
+    };
+    use bevy::{
+        asset::io::{AssetSourceBuilder, memory::MemoryAssetReader},
+        render::{RenderApp, renderer::RenderDevice},
+    };
+    use clap::Parser;
+    use std::{
+        path::Path,
+        sync::{
+            Arc,
+            atomic::{AtomicBool, Ordering},
+        },
+        time::{Duration, Instant},
+    };
+
+    #[test]
+    #[ignore = "requires a graphics adapter"]
+    fn photographrwr_loads_without_a_window() {
+        let request = Cli::try_parse_from([
+            "animatrwr",
+            "--render",
+            "--all-models",
+            "--output",
+            "catalogue",
+        ])
+        .unwrap()
+        .into_request();
+        let reader = MemoryAssetReader::default();
+        reader.root.insert_asset_text(
+            Path::new("clips.xml"),
+            r#"<animations>
+            <animation comment="still" end="1" loop="1">
+                <frame time="0"><position x="0" y="0" z="0"/></frame>
+            </animation></animations>"#,
+        );
+        let mut app = App::new();
+        app.register_asset_source(
+            "rwr",
+            AssetSourceBuilder::new(move || Box::new(reader.clone())),
+        )
+        .insert_resource(DiscoveredRwrFiles {
+            models: vec!["agent.xml".into()],
+            animations: Some("clips.xml".into()),
+        })
+        .insert_resource(request)
+        .add_plugins(PhotographrwrPlugin);
+        assert!(app.get_sub_app(RenderApp).is_some());
+        assert!(!app.is_plugin_added::<bevy::winit::WinitPlugin>());
+        assert!(!app.is_plugin_added::<ViewerPlugin>());
+        assert!(!app.is_plugin_added::<LabBenchPlugin>());
+        let loaded = Arc::new(AtomicBool::new(false));
+        let observed = loaded.clone();
+        let start = Instant::now();
+        app.add_systems(
+            Last,
+            move |_: Res<RenderDevice>,
+                  windows: Query<&Window>,
+                  cameras: Query<&Camera>,
+                  loader: SelectionLoader,
+                  pending: Res<PendingSelection>| {
+                assert!(windows.is_empty() && cameras.is_empty());
+                assert!(start.elapsed() < Duration::from_secs(30));
+                observed.store(loader.ready(&pending).unwrap(), Ordering::Relaxed);
+            },
+        );
+        assert_eq!(app.run(), AppExit::error());
+        assert!(loaded.load(Ordering::Relaxed));
+    }
 }

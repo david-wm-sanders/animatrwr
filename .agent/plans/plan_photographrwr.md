@@ -1,6 +1,6 @@
 # Photographrwr — Headless PNG rendering and viewer capture
 
-**Status** — Phase 2 Stage 2 complete · Stage 3 pending · Bevy 0.20.1
+**Status** — Phase 2 Stage 3 complete · Stage 4 pending · Bevy 0.20.1
 
 Export a posed voxel character as a transparent PNG from the command line or the single-character viewer. Use the existing voxel renderer for both paths so photographs retain the character’s colours, silhouette and black outlines. Keep the dark background in the live viewer and LAB BENCH.
 
@@ -140,11 +140,13 @@ Suggested commit — `Resolve Photographrwr model and animation selections from 
 
 ### Stage 3 — Start the windowless Bevy runtime
 
-- [ ] Route `--render` to a separate setup path in the [entry point](../../src/main.rs) before constructing the interactive viewer. Pass validated CLI settings to `PhotographrwrPlugin` through a dedicated request type.
-- [ ] Add the plugin under `src/plugins/photographrwr/`. Follow Bevy 0.20.1’s `examples/app/headless_renderer.rs` for windowless startup.
-- [ ] Set `WindowPlugin.primary_window` to `None`, use `ExitCondition::DontExit`, disable `WinitPlugin` and drive the app with `ScheduleRunnerPlugin`.
-- [ ] Retain the asset server, rendering sub-app, GPU device, material and shader infrastructure and [VoxelAnimPlugin](../../src/plugins/voxel_anim/mod.rs).
-- [ ] Exclude viewer and LAB BENCH plugins, interactive cameras, controls, search, HUD and embedded demo spawning.
+- [x] Route `--render` to a separate setup path in the [entry point](../../src/main.rs) before constructing the interactive viewer. Pass validated CLI settings to `PhotographrwrPlugin` through a dedicated request type.
+- [x] Add the plugin under `src/plugins/photographrwr/`. Follow Bevy 0.20.1’s `examples/app/headless_renderer.rs` for windowless startup.
+- [x] Set `WindowPlugin.primary_window` to `None`, use `ExitCondition::DontExit`, disable `WinitPlugin` and drive the app with `ScheduleRunnerPlugin`.
+- [x] Retain the asset server, rendering sub-app, GPU device, material and shader infrastructure and [VoxelAnimPlugin](../../src/plugins/voxel_anim/mod.rs).
+- [x] Exclude viewer and LAB BENCH plugins, interactive cameras, controls, search, HUD and embedded demo spawning.
+
+**Evidence** — `cargo test --features bevy/dynamic_linking --bin animatrwr photographrwr_loads_without_a_window -- --ignored` passed on an RTX 5070 Ti with Vulkan. The schedule loaded in-memory animation XML with a render sub-app and GPU device, zero windows and zero cameras. The runtime deliberately exits non-zero after loading until capture is available. All nine focused catalogue and selection tests, `cargo check --all-targets` and formatting checks on the edited files passed. Installed-game checks remain scheduled for Stage 6.
 
 **Acceptance** — The application advances loading and GPU preparation without creating a window, requesting input or exiting because no window exists.
 

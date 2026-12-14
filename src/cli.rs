@@ -1,4 +1,5 @@
 //! Validate application modes before starting Bevy or discovering game assets.
+use animatrwr::plugins::photographrwr::{PhotoRequest, Sampling};
 use clap::{Args, CommandFactory, Parser, error::ErrorKind};
 use std::path::{Path, PathBuf};
 
@@ -32,7 +33,7 @@ pub struct Cli {
     #[arg(long, requires = "benchmark")]
     pub sticks: bool,
 
-    /// Select headless Photographrwr mode (argument validation only in this build).
+    /// Start headless Photographrwr (asset loading only, PNG capture pending).
     #[arg(long, requires_all = ["subject", "output"])]
     pub render: bool,
 
@@ -117,6 +118,31 @@ struct Photographrwr {
 }
 
 impl Cli {
+    pub fn into_request(self) -> PhotoRequest {
+        let p = self.photo;
+        PhotoRequest {
+            model: p.model,
+            animation: p.animation,
+            sampling: if p.sequence {
+                Sampling::Sequence { fps: p.fps }
+            } else {
+                Sampling::Pose(p.time)
+            },
+            output: p.output.expect("--render requires --output"),
+            overwrite: p.overwrite,
+            width: p.width,
+            height: p.height,
+            yaw: p.yaw,
+            pitch: p.pitch,
+            roll: p.roll,
+            zoom: p.zoom,
+            fov: p.fov,
+            distance: p.distance,
+            target: p.target,
+            padding: p.padding,
+        }
+    }
+
     pub fn parse_validated() -> Self {
         let args = Self::parse();
         if args.render

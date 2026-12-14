@@ -1,4 +1,7 @@
-//! Resolve Photographrwr subjects and clips without loading the viewer catalogue.
+//! Windowless Photographrwr runtime and asset selection.
+mod runtime;
+pub use runtime::{PhotoRequest, PhotographrwrPlugin, Sampling};
+
 use crate::assets::{RwrXmlAsset, VoxelAnimationAsset, VoxelModelAsset};
 use crate::catalog::{CatalogAssets, DiscoveredRwrFiles, ModelError, request_xml};
 use bevy::asset::LoadState;
