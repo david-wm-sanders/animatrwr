@@ -8,15 +8,16 @@ mod debug;
 mod stress_test;
 mod ui;
 
+pub use crate::catalog::{DiscoveredRwrFiles, configure_rwr_source};
+pub use crate::plugins::voxel_anim::VoxelHollowing;
 use crate::{
     VoxelAnimSet,
     plugins::voxel_anim::{LoopMode, VoxelGeometryCache},
 };
-pub use crate::plugins::voxel_anim::VoxelHollowing;
 pub use benchmark::{BenchmarkPreset, LabBenchPlugin, PartialGrid};
 use bevy::prelude::*;
 pub use camera::setup_scene;
-pub use catalog::{DemoCharacter, DiscoveredRwrFiles, configure_rwr_source};
+pub use catalog::DemoCharacter;
 
 /// Viewer preferences for the controls panel and skeleton overlay.
 #[derive(Resource)]

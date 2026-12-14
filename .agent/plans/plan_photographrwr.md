@@ -1,6 +1,6 @@
 # Photographrwr — Headless PNG rendering and viewer capture
 
-**Status** — Phase 1 complete · Phase 2 pending · Bevy 0.20.1
+**Status** — Phase 2 Stage 1 complete · Stage 2 pending · Bevy 0.20.1
 
 Export a posed voxel character as a transparent PNG from the command line or the single-character viewer. Use the existing voxel renderer for both paths so photographs retain the character’s colours, silhouette and black outlines. Keep the dark background in the live viewer and LAB BENCH.
 
@@ -114,10 +114,12 @@ Prepare one full-detail character for offscreen rendering without opening a wind
 
 ### Stage 1 — Extract shared catalogue infrastructure
 
-- [ ] Move `DiscoveredRwrFiles` and RWR asset source configuration into `src/catalog.rs`. Re-export the existing viewer API so current callers continue to work.
-- [ ] Add a fallible entry point for [installation discovery](../../src/discovery.rs). Preserve the cause of missing installations, invalid overrides and failed directory scans.
-- [ ] Share XML asset requests, conversion to typed assets, animation particle validation and model compatibility checks. Preserve discovery order and the viewer’s compatibility rules.
-- [ ] Keep embedded fallback, interactive selection, grid transitions and viewer loading state in the [viewer catalogue](../../src/plugins/viewer/catalog.rs).
+- [x] Move `DiscoveredRwrFiles` and RWR asset source configuration into [the shared catalogue](../../src/catalog.rs). Re-export the existing viewer API so current callers continue to work.
+- [x] Add a fallible entry point for [installation discovery](../../src/discovery.rs). Preserve the cause of missing installations, invalid overrides and failed directory scans.
+- [x] Share XML asset requests, conversion to typed assets, animation particle validation and model compatibility checks. Preserve discovery order and the viewer’s compatibility rules.
+- [x] Keep embedded fallback, interactive selection, grid transitions and viewer loading state in the [viewer catalogue](../../src/plugins/viewer/catalog.rs).
+
+**Evidence** — `cargo check --all-targets` and formatting checks for the edited Rust files passed. All four catalogue tests passed with `cargo test --features bevy/dynamic_linking --lib catalog::`, covering invalid overrides, scan failures, discovery order, default selection and fallback for incompatible animations. The user confirmed the viewer passed manual review with `cargo dev`.
 
 **Acceptance** — Both modes use the shared infrastructure. The viewer can still fall back to the embedded character.
 

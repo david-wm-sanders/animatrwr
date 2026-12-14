@@ -28,6 +28,7 @@
 #![deny(rustdoc::broken_intra_doc_links)]
 
 pub mod assets;
+pub mod catalog;
 pub mod components;
 pub mod discovery;
 pub mod parsing;

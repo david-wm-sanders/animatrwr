@@ -2,23 +2,12 @@
 //! Replace the demo only after the entire catalog has been checked for compatibility.
 use super::{ViewerHollowing, stress_test::StressTestCharacter};
 use crate::assets::{RwrXmlAsset, VoxelAnimationAsset, VoxelModelAsset};
+use crate::catalog::{CatalogAssets, DiscoveredRwrFiles, ModelError, request_xml};
 use crate::components::PendingVoxelCharacter;
-use crate::discovery::{discover_vanilla_models, find_rwr_install_path, find_soldier_animations};
 use crate::plugins::voxel_anim::{
     CharacterHollowing, VoxelAnimSet, spawn_voxel_character, switch_geometry,
 };
-use bevy::asset::io::{AssetSourceBuilder, file::FileAssetReader};
 use bevy::prelude::*;
-use std::path::{Path, PathBuf};
-
-/// Paths relative to the registered `rwr` asset source.
-#[derive(Resource, Default)]
-pub struct DiscoveredRwrFiles {
-    /// Candidate model XML paths.
-    pub models: Vec<PathBuf>,
-    /// Shared animation XML, when discovered.
-    pub animations: Option<PathBuf>,
-}
 
 /// Marks the embedded character that is replaced when external assets are ready.
 #[derive(Component)]
@@ -50,51 +39,6 @@ pub(super) struct CatalogSelection<'w> {
     pub catalog: Res<'w, ModelCatalog>,
     pub selection: ResMut<'w, ViewerSelection>,
     pub animations: Res<'w, Assets<VoxelAnimationAsset>>,
-}
-
-/// Discovers vanilla data and registers its asset source before `DefaultPlugins`.
-///
-/// An explicit installation directory takes precedence over Steam discovery.
-/// If discovery fails the viewer uses its embedded demo.
-pub fn configure_rwr_source(app: &mut App, override_path: Option<&Path>) {
-    let rwr_path = find_rwr_install_path(override_path);
-    if let Some(path) = &rwr_path {
-        info!(
-            "Configuring external RWR asset source rooted at {}",
-            path.display()
-        );
-        let root = path.clone();
-        app.register_asset_source(
-            "rwr",
-            AssetSourceBuilder::new(move || Box::new(FileAssetReader::new(root.clone()))),
-        );
-        let models = discover_vanilla_models(path).unwrap_or_else(|error| {
-            warn!("Could not scan RWR models: {error}");
-            Vec::new()
-        });
-        let animations = find_soldier_animations(path);
-        let relative_models: Vec<PathBuf> = models
-            .into_iter()
-            .filter_map(|file| file.strip_prefix(path).ok().map(PathBuf::from))
-            .collect();
-        let relative_animations =
-            animations.and_then(|file| file.strip_prefix(path).ok().map(PathBuf::from));
-        info!(
-            "RWR discovery produced {} model candidates; soldier animations: {}",
-            relative_models.len(),
-            relative_animations
-                .as_ref()
-                .map_or("not found".to_owned(), |p| p.display().to_string())
-        );
-        app.insert_resource(DiscoveredRwrFiles {
-            models: relative_models,
-            animations: relative_animations,
-        });
-    } else {
-        warn!(
-            "RWR installation path could not be resolved; using bundled fallback assets (pass --rwr-dir <path> to set it manually)"
-        );
-    }
 }
 
 pub(super) fn register(app: &mut App) {
@@ -158,23 +102,19 @@ fn load_external_catalog(
     mut loading: ResMut<CatalogLoading>,
 ) {
     for path in &files.models {
-        if let Some(path) = path.to_str() {
-            debug!("Requesting external RWR model XML: {path}");
-            loading.pending_models.push((
-                PathBuf::from(path)
-                    .file_stem()
-                    .unwrap_or_default()
-                    .to_string_lossy()
-                    .into_owned(),
-                asset_server.load(format!("rwr://{path}")),
-            ));
-        }
+        debug!("Requesting external RWR model XML: {}", path.display());
+        let name = path
+            .file_stem()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned();
+        loading
+            .pending_models
+            .push((name, request_xml(&asset_server, path)));
     }
-    loading.pending_animations = files.animations.as_ref().and_then(|path| {
-        path.to_str().map(|path| {
-            info!("Requesting external RWR animation XML: {path}");
-            asset_server.load(format!("rwr://{path}"))
-        })
+    loading.pending_animations = files.animations.as_ref().map(|path| {
+        info!("Requesting external RWR animation XML: {}", path.display());
+        request_xml(&asset_server, path)
     });
     info!(
         "Queued {} external model XML files",
@@ -182,47 +122,27 @@ fn load_external_catalog(
     );
 }
 
-#[derive(bevy::ecs::system::SystemParam)]
-struct CatalogAssets<'w> {
-    external_assets: ResMut<'w, Assets<RwrXmlAsset>>,
-    models: ResMut<'w, Assets<VoxelModelAsset>>,
-    animations: ResMut<'w, Assets<VoxelAnimationAsset>>,
-}
-
 fn finish_external_catalog(
     mut commands: Commands,
     mut catalog: ResMut<ModelCatalog>,
     mut loading: ResMut<CatalogLoading>,
     mut selection: ResMut<ViewerSelection>,
-    assets: CatalogAssets,
+    mut assets: CatalogAssets,
     fallback: Query<Entity, With<DemoCharacter>>,
-    asset_server: Res<AssetServer>,
 ) {
-    let CatalogAssets {
-        mut external_assets,
-        mut models,
-        mut animations,
-    } = assets;
     if loading.finished {
         return;
     }
     // Publish the catalogue atomically in discovery order. Keep the handles
     // alive while the asset server finishes the remaining requests.
-    let ready = |handle: &Handle<RwrXmlAsset>| {
-        external_assets.contains(handle.id())
-            || matches!(
-                asset_server.get_load_state(handle.id()),
-                Some(bevy::asset::LoadState::Failed(_))
-            )
-    };
     if loading
         .pending_animations
         .as_ref()
-        .is_some_and(|handle| !ready(handle))
+        .is_some_and(|handle| !assets.ready(handle))
         || loading
             .pending_models
             .iter()
-            .any(|(_, handle)| !ready(handle))
+            .any(|(_, handle)| !assets.ready(handle))
     {
         return;
     }
@@ -232,21 +152,10 @@ fn finish_external_catalog(
         warn!("No RWR soldier animation file found; using embedded fallback");
         return;
     };
-    let animation_data = match external_assets.remove(handle.id()) {
-        Some(RwrXmlAsset::Animations(asset)) => asset,
-        Some(RwrXmlAsset::Model(_)) => {
-            warn!("RWR soldier_animations.xml contains a model root; keeping embedded fallback");
-            return;
-        }
-        None => {
-            warn!("RWR soldier animation asset failed to load; keeping embedded fallback");
-            return;
-        }
-    };
-    let particle_count = match required_particles(&animation_data) {
-        Ok(count) => count,
+    let (animation_data, particle_count) = match assets.take_animations(handle) {
+        Ok(validated) => validated,
         Err(reason) => {
-            warn!("Invalid soldier_animations.xml: {reason}; keeping embedded fallback");
+            warn!("{reason}; keeping embedded fallback");
             return;
         }
     };
@@ -258,19 +167,16 @@ fn finish_external_catalog(
 
     let (mut incompatible, mut failed, mut wrong_type) = (0, 0, 0);
     for (name, handle) in pending {
-        match external_assets.remove(handle.id()) {
-            Some(RwrXmlAsset::Model(model)) if model.particle_count == particle_count => {
-                catalog.models.push((name, models.add(model)));
-            }
-            Some(RwrXmlAsset::Model(model)) => {
+        match assets.take_model(handle, particle_count) {
+            Ok(model) => catalog.models.push((name, model)),
+            Err(ModelError::Incompatible { actual }) => {
                 incompatible += 1;
                 warn!(
-                    "Skipping {name}: model has {} particles, soldier animations require {particle_count}",
-                    model.particle_count
+                    "Skipping {name}: model has {actual} particles, soldier animations require {particle_count}"
                 );
             }
-            Some(RwrXmlAsset::Animations(_)) => wrong_type += 1,
-            None => failed += 1,
+            Err(ModelError::WrongType) => wrong_type += 1,
+            Err(ModelError::LoadFailed) => failed += 1,
         }
     }
     info!(
@@ -284,7 +190,7 @@ fn finish_external_catalog(
     };
     let model = model.clone();
     let clip = preferred_clip(&animation_data);
-    let animation = animations.add(animation_data);
+    let animation = assets.animations.add(animation_data);
     catalog.animations = Some(animation.clone());
     for entity in &fallback {
         commands.entity(entity).despawn();
@@ -297,31 +203,6 @@ fn finish_external_catalog(
         catalog.models.len(),
         catalog.models[active_model].0,
     );
-}
-
-/// A single shared animation asset must be playable on every catalogue model.
-fn required_particles(animation: &VoxelAnimationAsset) -> Result<usize, String> {
-    let mut expected = None;
-    for (clip_index, clip) in animation.clips.iter().enumerate() {
-        if clip.keyframes.is_empty() {
-            return Err(format!("clip {clip_index} has no keyframes"));
-        }
-        for (frame_index, frame) in clip.keyframes.iter().enumerate() {
-            let count = frame.positions.len();
-            if count == 0 {
-                return Err(format!(
-                    "clip {clip_index}, frame {frame_index} has no particles"
-                ));
-            }
-            let required = *expected.get_or_insert(count);
-            if count != required {
-                return Err(format!(
-                    "clip {clip_index}, frame {frame_index} has {count} particles, expected {required}"
-                ));
-            }
-        }
-    }
-    expected.ok_or_else(|| "no clips".to_owned())
 }
 
 fn preferred_model(models: &[(String, Handle<VoxelModelAsset>)]) -> usize {

@@ -247,6 +247,10 @@ pub fn discover_vanilla_models(install_dir: &Path) -> std::io::Result<Vec<PathBu
 ///
 /// Returns `None` if traversal fails or the file is missing.
 pub fn find_soldier_animations(install_dir: &Path) -> Option<PathBuf> {
+    try_find_soldier_animations(install_dir).ok().flatten()
+}
+
+pub(crate) fn try_find_soldier_animations(install_dir: &Path) -> std::io::Result<Option<PathBuf>> {
     let root = install_dir.join("media").join("packages").join("vanilla");
     eprintln!(
         "[discovery] Searching {} for soldier_animations.xml",
@@ -254,25 +258,20 @@ pub fn find_soldier_animations(install_dir: &Path) -> Option<PathBuf> {
     );
     let mut pending = vec![root];
     while let Some(dir) = pending.pop() {
-        let entries = std::fs::read_dir(&dir)
-            .map_err(|error| {
-                eprintln!(
-                    "[discovery] ERROR: Cannot read animation search directory {}: {error}",
-                    dir.display()
-                );
-                error
-            })
-            .ok()?;
+        let entries = std::fs::read_dir(&dir).inspect_err(|error| {
+            eprintln!(
+                "[discovery] ERROR: Cannot read animation search directory {}: {error}",
+                dir.display()
+            );
+        })?;
         for entry in entries {
             let path = entry
-                .map_err(|error| {
+                .inspect_err(|error| {
                     eprintln!(
                         "[discovery] ERROR: Cannot read an entry under {}: {error}",
                         dir.display()
                     );
-                    error
-                })
-                .ok()?
+                })?
                 .path();
             if path.is_dir() {
                 pending.push(path);
@@ -284,7 +283,7 @@ pub fn find_soldier_animations(install_dir: &Path) -> Option<PathBuf> {
                     "[discovery] Found soldier animation XML at {}",
                     path.display()
                 );
-                return Some(path);
+                return Ok(Some(path));
             }
         }
     }
@@ -292,5 +291,5 @@ pub fn find_soldier_animations(install_dir: &Path) -> Option<PathBuf> {
         "[discovery] ERROR: soldier_animations.xml was not found under {}",
         install_dir.display()
     );
-    None
+    Ok(None)
 }
