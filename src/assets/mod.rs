@@ -11,6 +11,9 @@ use std::collections::HashMap;
 pub struct VoxelModelAsset {
     /// Bound voxels in their original file order.
     pub points: Vec<VoxelPoint>,
+    /// Number of bound voxels. Keep this equal to `points.len()` when constructing
+    /// a model directly or changing the length of its points.
+    pub point_count: usize,
     /// Midpoint of the combined voxel and skeleton rest-pose bounds.
     pub rest_pose_center: Vec3,
     /// Joint positions in model space, ordered as in the source skeleton.

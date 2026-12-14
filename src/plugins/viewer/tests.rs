@@ -44,6 +44,15 @@ fn count<T: Component>(world: &mut World) -> usize {
     world.query::<&T>().iter(world).count()
 }
 
+fn assert_hud_voxels(world: &mut World, expected: usize) {
+    let text = world
+        .query::<&Text>()
+        .iter(world)
+        .find(|text| text.starts_with("FPS:"))
+        .expect("HUD with FPS");
+    assert_eq!(text.lines().nth(1).unwrap(), format!("Voxels: {expected}"));
+}
+
 #[test]
 fn material_updates_follow_pose_and_debug_changes_on_both_passes() {
     use crate::{ClipTransition, VoxelRenderSettings};
@@ -365,6 +374,7 @@ fn invalid_character_data_fails_once_per_entity() {
     let (model, animation) = assets(world);
     let mut empty = demo_model();
     empty.points.clear();
+    empty.point_count = 0;
     let empty = world.resource_mut::<Assets<VoxelModelAsset>>().add(empty);
     let invalid = spawn_voxel_character(
         &mut world.commands(),
@@ -544,6 +554,7 @@ fn hud_reports_a_failed_selection_and_model_switching_recovers() {
     let world = app.world_mut();
     let mut empty = demo_model();
     empty.points.clear();
+    empty.point_count = 0;
     let empty = world.resource_mut::<Assets<VoxelModelAsset>>().add(empty);
     world.resource_mut::<ModelCatalog>().models[0].1 = empty;
     let next = |world: &mut World| {
@@ -560,6 +571,10 @@ fn hud_reports_a_failed_selection_and_model_switching_recovers() {
             .iter(world)
             .any(|text| text.contains("no renderable voxels"))
     );
+    world.init_resource::<super::benchmark::BenchmarkProgress>();
+    world.resource_mut::<ButtonInput<KeyCode>>().reset_all();
+    world.run_schedule(Update);
+    assert_hud_voxels(world, 0);
     next(world);
     assert_eq!(count::<VoxelSpawnFailed>(world), 0);
     assert_eq!(count::<SkinnedMeshInstance>(world), 2);
@@ -780,9 +795,10 @@ fn picker_reuses_rows_and_ignores_hidden_choices() {
 }
 
 #[test]
-fn benchmark_progress_appears_below_fps_without_replacing_the_model() {
+fn benchmark_progress_appears_below_voxel_count_without_replacing_the_model() {
     let mut app = viewer_with_catalog();
     app.update();
+    let expected_voxels = demo_model().points.len();
     let mut progress = super::benchmark::BenchmarkProgress::default();
     for stage in [
         "Playing warmup [1/30]",
@@ -799,7 +815,9 @@ fn benchmark_progress_appears_below_fps_without_replacing_the_model() {
             .iter(world)
             .find(|t| t.starts_with("FPS:"))
             .unwrap();
-        assert!(text.contains(&format!("\nBenchmark: Quick\n{stage}\nModel: [2/2] second")));
+        assert!(text.contains(&format!(
+            "\nVoxels: {expected_voxels}\nBenchmark: Quick\n{stage}\nModel: [2/2] second"
+        )));
         progress = world.remove_resource().unwrap();
     }
 }
@@ -817,6 +835,13 @@ fn hud_refreshes_stats_and_restores_changed_labels_after_hiding() {
     };
     app.update();
     let (before, _) = hud(app.world_mut());
+    let mut smaller = demo_model();
+    let smaller_count = smaller.points.len() / 2;
+    smaller.points.truncate(smaller_count);
+    smaller.point_count = smaller.points.len();
+    let world = app.world_mut();
+    let smaller = world.resource_mut::<Assets<VoxelModelAsset>>().add(smaller);
+    world.resource_mut::<ModelCatalog>().models[0].1 = smaller;
     app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
         std::time::Duration::from_millis(100),
     ));
@@ -833,6 +858,7 @@ fn hud_refreshes_stats_and_restores_changed_labels_after_hiding() {
     let (restored, visibility) = hud(app.world_mut());
     assert_eq!(visibility, Visibility::Visible);
     assert!(restored.contains("Model: [1/2] first"));
+    assert_hud_voxels(app.world_mut(), smaller_count);
     assert!(restored.contains("(paused)"));
     assert!(restored.contains("colors (bone)"));
 }
@@ -947,6 +973,8 @@ fn viewer_loads_fallback_and_round_trips_the_grid() {
     let mut app = viewer_with_catalog();
     app.update();
     let world = app.world_mut();
+    let points_per_character = demo_model().points.len();
+    assert_hud_voxels(world, points_per_character);
     assert_viewer_camera(world, None);
     let id = world.resource::<ViewerSelection>().character.unwrap();
     let mut player = world.get_mut::<AnimationPlayer>(id).unwrap();
@@ -963,6 +991,7 @@ fn viewer_loads_fallback_and_round_trips_the_grid() {
         assert_viewer_camera(world, (expected == 2).then_some(expected));
         assert_eq!(count::<SkeletonData>(world), expected);
         assert_eq!(count::<SkinnedMeshInstance>(world), expected * 2);
+        assert_hud_voxels(world, expected * points_per_character);
         assert_eq!(world.resource::<ViewerSelection>().active, 1);
         assert_eq!(
             count::<bevy::camera_controller::free_camera::FreeCamera>(world),
@@ -1031,15 +1060,27 @@ fn installed_catalog_and_grid() {
     );
     assert!(!animations.clips.is_empty());
     assert!(count_models > 0);
+    let models = world.resource::<Assets<VoxelModelAsset>>();
+    let single_total = models.get(&catalog.models[index].1).unwrap().points.len();
+    let grid_total: usize = catalog
+        .models
+        .iter()
+        .map(|(_, handle)| models.get(handle).unwrap().points.len())
+        .sum();
     let mut warmed = None;
-    for expected in [count_models, 1, count_models, 1] {
+    for (grid, partial) in [(true, false), (false, false), (true, true), (false, true)] {
+        if partial {
+            world.insert_resource(super::PartialGrid);
+        }
+        let expected = if grid { count_models } else { 1 };
         let mut input = world.resource_mut::<ButtonInput<KeyCode>>();
         input.reset(KeyCode::KeyX);
         input.press(KeyCode::KeyX);
         world.run_schedule(Update);
-        assert_viewer_camera(world, (expected == count_models).then_some(count_models));
+        assert_viewer_camera(world, grid.then_some(count_models));
         assert_eq!(count::<SkeletonData>(world), expected);
         assert_eq!(count::<SkinnedMeshInstance>(world), expected * 2);
+        assert_hud_voxels(world, if grid { grid_total } else { single_total });
         let cache = world.resource::<VoxelGeometryCache>();
         assert_eq!(cache.misses, *warmed.get_or_insert(cache.misses));
     }

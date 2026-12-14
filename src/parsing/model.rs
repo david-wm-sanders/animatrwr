@@ -179,6 +179,7 @@ pub(crate) fn parse_voxel_model_with_source(
     };
 
     Ok(VoxelModelAsset {
+        point_count: points.len(),
         points,
         rest_pose_center,
         rest_particle_positions: particle_positions,
@@ -230,6 +231,7 @@ mod tests {
     fn preallocates_bound_points_in_source_order_using_the_first_binding() {
         let model = parse_voxel_model(MODEL_WITH_DUPLICATE_AND_UNBOUND_VOXELS).unwrap();
         assert_eq!(model.points.len(), 2);
+        assert_eq!(model.point_count, model.points.len());
         assert_eq!(model.points.capacity(), model.points.len());
         let first = &model.points[0];
         assert_eq!(first.position, Vec3::ZERO);
@@ -260,6 +262,7 @@ mod tests {
             );
         let model = parse_voxel_model(&xml).unwrap();
         assert!(model.points.is_empty());
+        assert_eq!(model.point_count, 0);
         assert_eq!(model.points.capacity(), 0);
     }
 

@@ -6,7 +6,8 @@ use super::super::{
 };
 use crate::{
     AnimationPlayer, AnimationSet, VoxelAnimSet, VoxelRenderSettings, VoxelSpawnFailed,
-    assets::VoxelAnimationAsset, components::VoxelModelRef,
+    assets::{VoxelAnimationAsset, VoxelModelAsset},
+    components::VoxelModelRef,
 };
 use bevy::prelude::*;
 use bevy::window::{PresentMode, PrimaryWindow};
@@ -82,6 +83,7 @@ struct HudData<'w> {
     mode: Res<'w, ViewerMode>,
     frame_stats: Res<'w, FrameStats>,
     asset_server: Res<'w, AssetServer>,
+    models: Res<'w, Assets<VoxelModelAsset>>,
     animations: Res<'w, Assets<VoxelAnimationAsset>>,
 }
 
@@ -107,6 +109,7 @@ fn update_viewer_hud(
         mode,
         frame_stats,
         asset_server,
+        models,
         animations,
     } = data;
     let cache = &mut *cache;
@@ -128,6 +131,12 @@ fn update_viewer_hud(
         let fps = 1.0 / frame_stats.average_delta.max(0.000_001);
         let frame_ms = frame_stats.average_delta * 1000.0;
         writeln!(cache.content, "FPS: {fps:.1} ({frame_ms:.2} ms)").unwrap();
+        let voxels: usize = characters
+            .iter()
+            .filter_map(|(_, model, ..)| models.get(&model.0))
+            .map(|model| model.point_count)
+            .sum();
+        writeln!(cache.content, "Voxels: {voxels}").unwrap();
     }
     if let Some(progress) = &progress {
         cache.content.push_str(&progress.text);
