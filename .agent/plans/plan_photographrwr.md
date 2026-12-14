@@ -278,30 +278,116 @@ Setting `WGPU_BACKEND=gl` for one process reproduced an unavailable adapter. Bev
 | Separate silhouette mask | Explicit control over alpha | Extra rendering and compositing pass |
 | Background colour removal | Simple post-processing | Can erase model colours and leave fringes |
 
-Start with **native RGBA capture and 4× MSAA**. Use the first review to decide whether supersampling is needed.
+Start with **native RGBA capture and 4× MSAA**. Use Bevy’s `Screenshot::image` for the offscreen target. The [capture example](../../examples/outline_references.rs) photographs the primary window and writes RGB. Leave it unchanged. Read RGBA directly from `ScreenshotCaptured` because Bevy’s `save_to_disk` drops alpha for 8-bit images.
 
-- [ ] Render a known pose with a temporary front-facing camera to an RGBA8 sRGB image cleared to transparent black. Keep the [main and outline passes](../../src/plugins/voxel_anim/skinned_billboard.wesl) together.
-- [ ] Isolate the capture camera and character with render layers. Explicitly direct UI to the live camera and exclude diagnostic gizmos.
-- [ ] Wait for asset readiness, pose evaluation and GPU preparation. Request one asynchronous image readback at a time and associate it with the intended shot. Handle failure and timeout without saving a blank or stale image.
-- [ ] Adapt the [capture example](../../examples/outline_references.rs) to preserve RGBA throughout. Promote `png` to a runtime dependency in [Cargo.toml](../../Cargo.toml).
-- [ ] Verify whether readback colours are premultiplied. Where needed, convert to straight alpha in linear colour space before encoding sRGB. Handle zero alpha safely.
-- [ ] Encode 8-bit RGBA PNGs. Write temporary files and publish completed images respecting the overwrite policy. Clean up after errors.
+Run basic checks after each stage and pause for review before committing and continuing. Reserve the full acceptance suite for Stage 6.
+
+### Stage 1 — Create the offscreen render target
+
+- [ ] Add a capture module to the [Photographrwr plugin](../../src/plugins/photographrwr/mod.rs). Create a single-sample `Rgba8UnormSrgb` image with the required render and capture usages. Retain its handle throughout capture.
+- [ ] Honour `--width` and `--height` (default 1024 × 1024). Target the image with a temporary perspective camera using the [single viewer’s initial front-facing placement](../../src/plugins/viewer/camera.rs).
+- [ ] Set a camera-specific transparent black clear colour and 4× MSAA. Preserve the dark backgrounds in both interactive views.
+- [ ] Update the headless smoke test to verify character preparation, camera target, dimensions, format, clear colour and MSAA with no windows.
+
+**Scope** — Capture one full-detail model at the selected animation’s initial pose. Return clear errors for custom camera settings, non-zero playback time, sequences and catalogue exports until their respective phases support them.
+
+Suggested commit — `Create a transparent offscreen render target for Photographrwr`
+
+### Stage 2 — Isolate the photographed character
+
+- [ ] Assign a dedicated render layer to the camera and both [voxel draws](../../src/plugins/voxel_anim/skinned_billboard.wesl). Preserve full geometry, colours, opaque black outlines and shared depth.
+- [ ] Exclude diagnostic gizmos and ordinary scene entities. Headless mode already excludes UI. Route UI explicitly to the live camera when adding F12 in Phase 7.
+- [ ] Make capture setup reusable with a future snapshot of the live character.
+- [ ] Verify both draws share the camera layer, default-layer entities are excluded and playback remains paused at zero seconds. Run existing voxel rendering and preparation tests.
+
+Suggested commit — `Isolate Photographrwr character rendering on a dedicated layer`
+
+### Stage 3 — Capture the rendered image
+
+- [ ] Replace the exit after successful single-character preparation with a capture lifecycle. Wait for pose evaluation, GPU assets, the target and rendering pipelines. Allow a complete rendered frame after readiness. Avoid relying solely on a fixed warm-up delay.
+- [ ] Spawn one `Screenshot::image` request and observe `ScreenshotCaptured`. Match the request entity to the active photograph. Allow only one outstanding request.
+- [ ] Validate dimensions, pixel format, byte length and foreground coverage. Retain valid RGBA data in memory for encoding.
+- [ ] Extend timeout and shutdown handling through capture. Reject blank or stale results without saving.
+- [ ] Capture the in-memory test character headlessly and verify foreground and transparent background pixels. Test unrelated events, duplicate requests, missing data and timeout handling.
 
 ```mermaid
-flowchart LR
-    A[Load assets] --> B[Evaluate pose]
-    B --> C[Set camera]
-    C --> D[Render RGBA]
-    D --> E[Read back image]
-    E --> F[Save PNG]
-    F --> G{More photographs?}
-    G -->|Yes| B
-    G -->|No| H[Finish]
+flowchart TD
+    A[Character prepared] --> B[Create capture scene]
+    B --> C{GPU ready?}
+    C -->|Wait| C
+    C -->|Yes| D[Complete rendered frame]
+    D --> E[Request screenshot]
+    E --> F[Receive matching screenshot]
+    F --> G{Valid RGBA image?}
+    G -->|Yes| H[Encode and publish PNG]
+    G -->|No| I[Report failure]
+    C -->|Timeout| I
+    E -->|Timeout| I
 ```
 
-**Acceptance · Checkpoint A** — The background is fully transparent, interiors and black outlines are opaque, and partially covered edge pixels composite cleanly. If necessary, evaluate 2× supersampling with linear premultiplied downsampling before proceeding.
+Suggested commit — `Capture offscreen Photographrwr images using Bevy screenshots`
 
-Suggested commit — `Render voxel characters to transparent offscreen PNG images`
+### Stage 4 — Encode and save transparent PNGs
+
+- [ ] Promote `png` to a runtime dependency in [Cargo.toml](../../Cargo.toml). Build an independently testable 8-bit RGBA encoder with sRGB metadata. Set fully transparent pixels to transparent black.
+- [ ] Create missing parent directories as needed. Write a temporary file in the destination directory, publish the completed image respecting `--overwrite` and clean up after failures.
+- [ ] Report the saved path and dimensions. Exit successfully only after publication succeeds.
+- [ ] Round-trip synthetic opaque, partially transparent and fully transparent pixels. Use temporary directories to test existing files with and without overwrite, invalid paths, failed writes and cleanup.
+
+Suggested commit — `Encode and save transparent Photographrwr PNG images`
+
+### Stage 5 — Investigate alpha and edge quality
+
+- [ ] Inspect alpha distributions for a controlled known-colour fixture. Check transparent backgrounds, opaque interiors and black outlines, and partially covered edge pixels.
+- [ ] Determine whether readback colours are premultiplied and whether camera colour processing changes edge colours.
+- [ ] If measurements confirm premultiplication, decode sRGB to linear colour, divide by non-zero alpha, clamp and re-encode to sRGB. Add regression tests for any conversion.
+- [ ] Record findings and retain native capture if edges composite cleanly.
+
+| Finding | Next experiment |
+| --- | --- |
+| Camera colour processing distorts edges | Isolate capture-specific colour processing |
+| Screenshot readback loses alpha | Investigate `Readback::texture` on the same target |
+| Native MSAA leaves visible edge defects | Evaluate 2× supersampling with linear premultiplied downsampling |
+| Coverage remains unreliable | Investigate a separate silhouette mask |
+
+Pause for discussion before introducing supersampling, a separate mask, shader changes or custom GPU readback. Revisit readback throughput in Phase 5 if sequence exports expose a bottleneck.
+
+Suggested commit — `Verify transparent edge coverage and correct PNG alpha handling`
+
+### Review checkpoint — Before Stage 6
+
+- [ ] Review the implementation, automated checks, Bevy limitations and proposed comparisons with the user.
+- [ ] Obtain approval before running the full acceptance suite.
+
+### Stage 6 — Acceptance testing after approval
+
+- [ ] Capture the following installed models at 1024 × 1024 and zero seconds under `target/photographrwr/phase3/`.
+
+| Model | Animation | Filename | Purpose |
+| --- | --- | --- | --- |
+| `soldier_agent_female` | `still` | `agent.png` | Primary reference |
+| `costume_panda` | `still` | `panda.png` | Black and white contrast |
+| `soldier_agent_female` | `running` | `running.png` | Alternative initial pose |
+
+```powershell
+cargo run --release -- --render --model soldier_agent_female --animation still --output ./target/photographrwr/phase3/agent.png
+```
+
+- [ ] Inspect the originals and composite each over white, black, saturated green and a checkerboard. Check for dark halos, bright fringes, missing outlines and background contamination.
+- [ ] Verify dimensions, RGBA encoding and partial alpha. Repeat captures to check for blank or stale images.
+- [ ] Verify overwrite refusal and replacement, unwritable destinations, missing models or clips, and clear errors for unsupported camera, time, sequence and catalogue requests.
+- [ ] Run the regression checks and the separate headless GPU smoke test.
+
+```powershell
+cargo fmt --check
+cargo check --all-targets
+cargo test --features bevy/dynamic_linking
+cargo test --features bevy/dynamic_linking --bin animatrwr photographrwr_loads_without_a_window -- --ignored --nocapture
+```
+
+- [ ] Ask the user to verify both interactive views with `cargo dev`. Record the revision, commands, output paths and visual findings in the review log.
+
+**Acceptance · Checkpoint A** — The background is fully transparent, interiors and black outlines are opaque, and partially covered edge pixels composite cleanly. Obtain user approval of the photographs before marking Phase 3 complete and beginning camera framing.
 
 ## Phase 4 — Camera and framing
 
