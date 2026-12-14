@@ -1,6 +1,7 @@
 //! Frame timing and the controls panel for both camera modes.
 use super::super::{
     AnimationViewer, ViewerMode,
+    benchmark::BenchmarkProgress,
     catalog::{DemoCharacter, ModelCatalog, ViewerSelection},
 };
 use crate::{
@@ -71,6 +72,7 @@ fn setup_viewer_hud(mut commands: Commands) {
 
 #[derive(bevy::ecs::system::SystemParam)]
 struct HudData<'w> {
+    progress: Option<Res<'w, BenchmarkProgress>>,
     settings: Res<'w, VoxelRenderSettings>,
     viewer: Res<'w, AnimationViewer>,
     catalog: Res<'w, ModelCatalog>,
@@ -94,6 +96,7 @@ fn update_viewer_hud(
     mut cache: Local<HudCache>,
 ) {
     let HudData {
+        progress,
         settings,
         viewer,
         catalog,
@@ -117,10 +120,16 @@ fn update_viewer_hud(
         return;
     }
     cache.content.clear();
-    if let Some((entity, model_ref, animation_set, player)) = characters.iter().next() {
+    let character = characters.iter().next();
+    if character.is_some() || progress.is_some() {
         let fps = 1.0 / frame_stats.average_delta.max(0.000_001);
         let frame_ms = frame_stats.average_delta * 1000.0;
         writeln!(cache.content, "FPS: {fps:.1} ({frame_ms:.2} ms)").unwrap();
+    }
+    if let Some(progress) = progress {
+        cache.content.push_str(&progress.text);
+    }
+    if let Some((entity, model_ref, animation_set, player)) = character {
         // Playback time changes every frame but does not appear on the HUD.
         if cache.character != Some(entity)
             || cache.clip != player.clip_name

@@ -712,6 +712,31 @@ fn picker_reuses_rows_and_ignores_hidden_choices() {
 }
 
 #[test]
+fn benchmark_progress_appears_below_fps_without_replacing_the_model() {
+    let mut app = viewer_with_catalog();
+    app.update();
+    let mut progress = super::benchmark::BenchmarkProgress::default();
+    for stage in [
+        "Playing warmup [1/30]",
+        "Playing [83/250]",
+        "Paused [1/250]",
+        "Grid transitions [2/3]",
+    ] {
+        progress.text = format!("Benchmark: Quick\n{stage}\n");
+        app.insert_resource(progress);
+        app.update();
+        let world = app.world_mut();
+        let text = world
+            .query::<&Text>()
+            .iter(world)
+            .find(|t| t.starts_with("FPS:"))
+            .unwrap();
+        assert!(text.contains(&format!("\nBenchmark: Quick\n{stage}\nModel: [2/2] second")));
+        progress = world.remove_resource().unwrap();
+    }
+}
+
+#[test]
 fn hud_refreshes_stats_and_restores_changed_labels_after_hiding() {
     let mut app = viewer_with_catalog();
     let hud = |world: &mut World| {

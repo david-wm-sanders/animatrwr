@@ -117,9 +117,11 @@ cargo fmt --check
 Use identical hardware, release settings, window size, VSync, MSAA, model count, clip and camera positions in Phases 1 and 5.
 
 ```powershell
-cargo run --release -- --benchmark
-cargo run --release -- --benchmark --partial-grid
+cargo run --release -- --benchmark --standard
+cargo run --release -- --benchmark --standard --partial-grid
 ```
+
+Standard retains the original 120 warmup frames. Phase 1 used 750 samples per state and 15 settling frames. Standard now uses 500 samples and 30 settling frames. Record that difference when comparing historical results. For a controlled comparison, rerun the original renderer with the current Standard preset before switching renderers.
 
 Record milliseconds and percentage changes against baseline. Entry and exit use the benchmark's five-frame totals.
 

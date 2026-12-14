@@ -1,7 +1,7 @@
 //! Standalone viewer entry point. Register external sources before the asset server.
 use animatrwr::{
     ViewerPlugin, VoxelAnimPlugin,
-    plugins::viewer::{AnimationViewer, LabBenchPlugin, configure_rwr_source},
+    plugins::viewer::{AnimationViewer, BenchmarkPreset, LabBenchPlugin, configure_rwr_source},
 };
 use bevy::prelude::*;
 use bevy::window::WindowResolution;
@@ -40,6 +40,9 @@ fn main() -> AppExit {
         ViewerPlugin,
     ));
     if benchmark {
+        if args.iter().any(|arg| arg == "--standard") {
+            app.insert_resource(BenchmarkPreset::Standard);
+        }
         if args.iter().any(|arg| arg == "--partial-grid") {
             app.insert_resource(animatrwr::plugins::viewer::PartialGrid);
         }

@@ -24,6 +24,17 @@ The plugin refactor and all nine behavioural improvements are complete. Check of
 
 ## Performance improvements
 
+### Benchmark presets, 2026-12-14
+
+Use Quick by default for routine work. These full-grid release runs used 267 models, `running`, 800×600, AutoNoVsync and sticks off. Elapsed times include startup and shutdown and exclude compilation. Quick measures three grid cycles and Standard measures ten, with five measured frames and 30 settling frames per toggle.
+
+| Preset | Warmup | Samples per state | Elapsed | Playing / paused material writes |
+| --- | ---: | ---: | ---: | ---: |
+| Quick (default) | 30 | 250 | 10.04 s | 133,500 / 0 |
+| Standard (`--standard`) | 120 | 500 | 21.43 s | 267,000 / 0 |
+
+Before reducing the sample counts, Quick took 15.16 s at 300 samples and Standard took 28.32 s at 750. Quick with 250 samples, 60 warmup frames and ten cycles took 13.56 s, including 3.82 s on transitions. Halving its warmup and reducing cycles to three brought the run to 10.04 s.
+
 ### Establish a baseline
 
 - [x] **Establish a release baseline for LAB BENCH.** Repeat [the benchmark](../README.md#benchmark-lab-bench) before and after each optimisation using the same settings.

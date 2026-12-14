@@ -9,7 +9,7 @@ mod stress_test;
 mod ui;
 
 use crate::VoxelAnimSet;
-pub use benchmark::{LabBenchPlugin, PartialGrid};
+pub use benchmark::{BenchmarkPreset, LabBenchPlugin, PartialGrid};
 use bevy::prelude::*;
 pub use camera::setup_scene;
 pub use catalog::{DemoCharacter, DiscoveredRwrFiles, configure_rwr_source};

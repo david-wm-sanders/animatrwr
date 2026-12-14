@@ -9,15 +9,45 @@ use crate::{
     plugins::voxel_anim::{SkinnedBillboardMaterial, VoxelGeometryCache},
 };
 use bevy::{prelude::*, winit::WinitSettings};
-use std::time::{Duration, Instant};
+use std::{
+    fmt::Write,
+    time::{Duration, Instant},
+};
 
 const CLIP: &str = "running";
-const WARMUP: usize = 120;
-const FRAMES: usize = 750;
-const CYCLES: usize = 10;
+/// Insert before adding [`LabBenchPlugin`] to select the measurement window.
+#[derive(Resource, Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum BenchmarkPreset {
+    /// Routine checks with 30 warmup frames, 250 samples per state and three cycles.
+    #[default]
+    Quick,
+    /// Longer measurements with 120 warmup frames, 500 samples per state and ten cycles.
+    Standard,
+}
+
+impl BenchmarkPreset {
+    fn warmup(self) -> usize {
+        match self {
+            Self::Quick => 30,
+            Self::Standard => 120,
+        }
+    }
+    fn frames(self) -> usize {
+        match self {
+            Self::Quick => 250,
+            Self::Standard => 500,
+        }
+    }
+    fn cycles(self) -> usize {
+        match self {
+            Self::Quick => 3,
+            Self::Standard => 10,
+        }
+    }
+}
 // Include deferred render work without claiming to measure presentation latency.
 const TRANSITION: usize = 5;
-const SETTLE: usize = 15;
+const SETTLE: usize = 30;
 
 /// Drives the viewer through a fixed workload, prints timings and exits.
 /// Add after [`super::ViewerPlugin`] with an external RWR catalogue.
@@ -34,8 +64,13 @@ impl Plugin for LabBenchPlugin {
             app.world().contains_resource::<PartialGrid>()
         );
         app.insert_resource(WinitSettings::continuous())
+            .init_resource::<BenchmarkPreset>()
+            .init_resource::<BenchmarkProgress>()
             .init_resource::<Run>()
-            .add_systems(Update, drive.before(ViewerSet::Mode))
+            .add_systems(
+                Update,
+                (drive, update_progress).chain().before(ViewerSet::Mode),
+            )
             .add_systems(Last, (report_geometry, count_material_writes));
     }
 }
@@ -43,6 +78,7 @@ impl Plugin for LabBenchPlugin {
 // Asset events arrive in PostUpdate. Each frame's interval ends at the
 // following Update, so include the frame that starts the first sample.
 fn count_material_writes(
+    preset: Res<BenchmarkPreset>,
     mut events: MessageReader<AssetEvent<SkinnedBillboardMaterial>>,
     mut run: ResMut<Run>,
 ) {
@@ -50,7 +86,7 @@ fn count_material_writes(
         .read()
         .filter(|event| matches!(event, AssetEvent::Modified { .. }))
         .count();
-    if run.frame >= WARMUP {
+    if run.frame >= preset.warmup() {
         match run.stage {
             Stage::Playing => run.playing_writes += writes,
             Stage::Paused => run.paused_writes += writes,
@@ -60,12 +96,16 @@ fn count_material_writes(
 }
 
 // Snapshot during settling frames so logging stays outside the timing windows.
-fn report_geometry(run: Res<Run>, cache: Res<VoxelGeometryCache>) {
+fn report_geometry(run: Res<Run>, cache: Res<VoxelGeometryCache>, preset: Res<BenchmarkPreset>) {
     let phase = match run.stage {
-        Stage::Single if run.frame == WARMUP / 2 => "single",
-        Stage::Playing if run.frame == WARMUP / 2 => "first_grid",
-        Stage::Exit if run.exit.len() == CYCLES && run.frame == TRANSITION + 2 => "last_single",
-        Stage::Enter if run.entry.len() == CYCLES && run.frame == TRANSITION + 2 => "last_grid",
+        Stage::Single if run.frame == preset.warmup() / 2 => "single",
+        Stage::Playing if run.frame == preset.warmup() / 2 => "first_grid",
+        Stage::Exit if run.exit.len() == preset.cycles() && run.frame == TRANSITION + 2 => {
+            "last_single"
+        }
+        Stage::Enter if run.entry.len() == preset.cycles() && run.frame == TRANSITION + 2 => {
+            "last_grid"
+        }
         _ => return,
     };
     println!(
@@ -111,13 +151,16 @@ impl Run {
         self.elapsed = Duration::ZERO;
     }
 
-    fn report(&mut self, models: usize, sticks: bool) {
+    fn report(&mut self, models: usize, sticks: bool, preset: BenchmarkPreset) {
+        let warmup = preset.warmup();
+        let frames = preset.frames();
+        let cycles = preset.cycles();
         println!(
-            "LAB BENCH | {models} models | {CLIP} | 800x600 | AutoNoVsync | warmup={WARMUP} | \
-             frames={FRAMES} | cycles={CYCLES} | transition={TRANSITION} | settle={SETTLE} | sticks={sticks}"
+            "LAB BENCH | {models} models | {CLIP} | 800x600 | AutoNoVsync | preset={preset:?} | warmup={warmup} | \
+             frames={frames} | cycles={cycles} | transition={TRANSITION} | settle={SETTLE} | sticks={sticks}"
         );
         println!(
-            "material_writes frames={FRAMES} playing={} paused={}",
+            "material_writes frames={frames} playing={} paused={}",
             self.playing_writes, self.paused_writes
         );
         println!("scenario,samples,median_ms,p95_ms");
@@ -131,6 +174,55 @@ impl Run {
             println!("{label},{},{median:.3},{p95:.3}", samples.len());
         }
     }
+}
+
+#[derive(Resource, Default)]
+pub(super) struct BenchmarkProgress {
+    pub(super) text: String,
+    label: &'static str,
+    updated: Duration,
+}
+
+impl BenchmarkProgress {
+    fn refresh(&mut self, run: &Run, preset: BenchmarkPreset) {
+        let warmup = preset.warmup();
+        let (label, current, total) = match run.stage {
+            Stage::Loading => ("Loading catalogue...", 0, 0),
+            Stage::Single => ("Single warmup", run.frame, warmup),
+            Stage::Playing if run.frame < warmup => ("Playing warmup", run.frame, warmup),
+            Stage::Paused if run.frame < warmup => ("Paused warmup", run.frame, warmup),
+            Stage::Playing => ("Playing", run.frame - warmup, preset.frames()),
+            Stage::Paused => ("Paused", run.frame - warmup, preset.frames()),
+            Stage::Exit | Stage::Enter => {
+                // An exit and the following entry form one cycle.
+                let cycle = run.exit.len()
+                    + usize::from(matches!(run.stage, Stage::Exit) && run.frame < TRANSITION);
+                ("Grid transitions", cycle, preset.cycles())
+            }
+        };
+        if self.label == label
+            && run.frame != 0
+            && run.elapsed.saturating_sub(self.updated) < Duration::from_millis(100)
+        {
+            return;
+        }
+        self.label = label;
+        self.updated = run.elapsed;
+        self.text.clear();
+        write!(self.text, "Benchmark: {preset:?}\n{label}").unwrap();
+        if total != 0 {
+            write!(self.text, " [{current}/{total}]").unwrap();
+        }
+        self.text.push('\n');
+    }
+}
+
+fn update_progress(
+    run: Res<Run>,
+    preset: Res<BenchmarkPreset>,
+    mut progress: ResMut<BenchmarkProgress>,
+) {
+    progress.refresh(&run, *preset);
 }
 
 fn stats(samples: &mut [Duration]) -> (f64, f64) {
@@ -147,7 +239,11 @@ fn drive(
     mut run: ResMut<Run>,
     loading: Res<CatalogLoading>,
     data: CatalogSelection,
-    (mode, viewer): (Res<ViewerMode>, Res<super::AnimationViewer>),
+    (mode, viewer, preset): (
+        Res<ViewerMode>,
+        Res<super::AnimationViewer>,
+        Res<BenchmarkPreset>,
+    ),
     mut players: Query<&mut AnimationPlayer>,
     mut keys: ResMut<ButtonInput<KeyCode>>,
     mut exit: MessageWriter<AppExit>,
@@ -195,18 +291,18 @@ fn drive(
             player.clip_name = CLIP.into();
             player.time = 0.;
             player.playing = true;
-            run.playing.reserve(FRAMES);
-            run.paused.reserve(FRAMES);
+            run.playing.reserve(preset.frames());
+            run.paused.reserve(preset.frames());
             run.begin(Stage::Single);
         }
-        Stage::Single if run.frame == WARMUP => {
+        Stage::Single if run.frame == preset.warmup() => {
             keys.press(KeyCode::KeyX);
             run.begin(Stage::Playing);
         }
         Stage::Single => {}
         Stage::Playing | Stage::Paused => {
             let playing = matches!(run.stage, Stage::Playing);
-            if run.frame == WARMUP {
+            if run.frame == preset.warmup() {
                 if *mode != ViewerMode::StressTest
                     || players.iter().len() != count
                     || players
@@ -215,13 +311,13 @@ fn drive(
                 {
                     fail("unexpected grid size or playback state");
                 }
-            } else if run.frame > WARMUP {
+            } else if run.frame > preset.warmup() {
                 if playing {
                     run.playing.push(dt);
                 } else {
                     run.paused.push(dt);
                 }
-                if run.frame == WARMUP + FRAMES {
+                if run.frame == preset.warmup() + preset.frames() {
                     if playing {
                         for mut player in &mut players {
                             player.playing = false;
@@ -251,8 +347,8 @@ fn drive(
                 }
             }
             if run.frame == TRANSITION + SETTLE {
-                if run.entry.len() == CYCLES {
-                    run.report(count, viewer.show_sticks);
+                if run.entry.len() == preset.cycles() {
+                    run.report(count, viewer.show_sticks, *preset);
                     exit.write(AppExit::Success);
                 } else {
                     keys.press(KeyCode::KeyX);
@@ -266,6 +362,76 @@ fn drive(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn quick_is_default_and_progress_switches_at_the_sampling_boundary() {
+        assert_eq!(BenchmarkPreset::default(), BenchmarkPreset::Quick);
+        for (preset, warmup, frames) in [
+            (BenchmarkPreset::Quick, 30, 250),
+            (BenchmarkPreset::Standard, 120, 500),
+        ] {
+            assert_eq!((preset.warmup(), preset.frames()), (warmup, frames));
+            let mut run = Run::default();
+            let mut hud = BenchmarkProgress::default();
+            hud.refresh(&run, preset);
+            assert_eq!(
+                hud.text,
+                format!("Benchmark: {preset:?}\nLoading catalogue...\n")
+            );
+            for (stage, label) in [
+                (Stage::Single, "Single"),
+                (Stage::Playing, "Playing"),
+                (Stage::Paused, "Paused"),
+            ] {
+                run.begin(stage);
+                run.frame = warmup - 1;
+                hud.refresh(&run, preset);
+                assert!(
+                    hud.text
+                        .ends_with(&format!("{label} warmup [{}/{warmup}]\n", warmup - 1))
+                );
+                if matches!(stage, Stage::Single) {
+                    continue;
+                }
+                run.frame = warmup;
+                hud.refresh(&run, preset);
+                assert!(hud.text.ends_with(&format!("{label} [0/{frames}]\n")));
+                run.frame += 1;
+                run.elapsed = Duration::from_millis(99);
+                hud.refresh(&run, preset);
+                assert!(hud.text.ends_with(&format!("{label} [0/{frames}]\n")));
+                run.elapsed = Duration::from_millis(100);
+                hud.refresh(&run, preset);
+                assert!(hud.text.ends_with(&format!("{label} [1/{frames}]\n")));
+            }
+        }
+    }
+
+    #[test]
+    fn hud_counts_each_exit_and_entry_pair_once() {
+        for (preset, cycles) in [(BenchmarkPreset::Quick, 3), (BenchmarkPreset::Standard, 10)] {
+            assert_eq!(preset.cycles(), cycles);
+            let mut run = Run::default();
+            let mut hud = BenchmarkProgress::default();
+            for cycle in 1..=cycles {
+                for stage in [Stage::Exit, Stage::Enter] {
+                    run.begin(stage);
+                    for frame in [0, TRANSITION, TRANSITION + SETTLE - 1] {
+                        run.frame = frame;
+                        run.elapsed = Duration::from_millis(frame as u64 * 25);
+                        if frame == TRANSITION && matches!(stage, Stage::Exit) {
+                            run.exit.push(run.elapsed);
+                        }
+                        hud.refresh(&run, preset);
+                        assert!(
+                            hud.text
+                                .ends_with(&format!("Grid transitions [{cycle}/{cycles}]\n"))
+                        );
+                    }
+                }
+            }
+        }
+    }
 
     #[test]
     fn median_and_nearest_rank_p95() {

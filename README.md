@@ -50,16 +50,23 @@ In stress-test mode, all discovered models are arranged on a grid and animated t
 
 ## Benchmark LAB BENCH
 
-With RWR installed, run `cargo run --release -- --benchmark`. Append `--rwr-dir "C:/path/to/Running With Rifles"` for a manual installation. Leave the window visible and avoid keyboard and mouse input until the viewer prints its CSV summary and exits.
+**Contributors and coding agents should use Quick by default** for routine development, optimisation and regression checks. Use Standard for formal measurements, investigations that need more samples or an explicit request. Compare runs with matching presets and conditions.
+
+| Preset | Release command | Warmup frames per stage | Samples per playback state | Grid cycles |
+| --- | --- | ---: | ---: | ---: |
+| Quick (default) | `cargo run --release -- --benchmark` | 30 | 250 | 3 |
+| Standard | `cargo run --release -- --benchmark --standard` | 120 | 500 | 10 |
+
+Both presets require RWR. Append `--rwr-dir "C:/path/to/Running With Rifles"` for a manual installation. Leave the window visible and avoid keyboard and mouse input until the viewer prints its CSV summary and exits. The HUD shows the preset, current stage and progress below the FPS counter.
 
 The benchmark uses the normal grid camera, all compatible models, the `running` clip, an 800×600 window and `AutoNoVsync`. Keep the machine, driver, display settings and model count the same between runs. The renderer log identifies the GPU.
 
 To measure the cost of the G overlay, repeat the run with `cargo run --release -- --benchmark --sticks`. The summary includes `sticks=true` when enabled. Sticks use the evaluated pose, including cross-fades, and share transformed joints between connected lines.
 
-Use `cargo run --release -- --benchmark --partial-grid` to test frustum culling. The camera moves to 30% of its normal distance from the grid centre while the full catalogue continues animating. Omit the flag for the standard full-grid measurement.
+Use `cargo run --release -- --benchmark --partial-grid` to test frustum culling. The camera moves to 30% of its normal distance from the grid centre while the full catalogue continues animating. Omit the flag for a full-grid measurement. Both presets support combining `--partial-grid` and `--sticks`.
 
-- Playing and paused results measure wall time between successive application updates, including any wait for rendering. Each uses 750 frames after 120 warm-up frames. The paused pose is at time zero.
-- Entry and exit results measure the **total time over five frames** starting with the X toggle. Each direction has 10 samples with 15 settling frames between toggles. The first cold grid load is excluded. With 10 samples, the nearest-rank P95 is the slowest observed transition in each direction.
+- Playing and paused results measure wall time between successive application updates, including any wait for rendering. Each state has its own warmup. The paused pose is at time zero.
+- Entry and exit results measure the **total time over five frames** starting with the X toggle. Each cycle samples both directions with 30 settling frames after each measurement. The first cold grid load is excluded. For both presets, nearest-rank P95 is the slowest observed transition in each direction. Use Standard for closer investigation of transition timings.
 - Compare the median and 95th percentile in milliseconds for each scenario. Lower is faster. Repeat runs to check whether a difference exceeds normal variation.
 - `material_writes` counts Bevy material modification events across both passes during the measured frames. A static paused grid should report zero. This counts changed assets, not individual GPU transfers.
 - The `geometry_cache` lines report cumulative hits and misses, generated meshes and buffers, and the number of retained model entries. Compare `first_grid` and `last_grid` to check for new allocations. Payload bytes estimate a single copy of the vertex, index and point data. CPU and GPU copies, allocator overhead and materials affect actual memory usage.
