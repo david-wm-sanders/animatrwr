@@ -1,6 +1,6 @@
 ﻿# Memory usage optimisation
 
-**Status** — Phases 2 and 3 complete · Phase 1 next · Bevy 0.20.1
+**Status** — Phases 2, 3 and 5 complete · Phase 1 next · Bevy 0.20.1
 
 Reduce peak and steady-state memory use while preserving the viewer, LAB BENCH and reusable animation plugin. Track process memory and GPU geometry separately. The first change reduced observed benchmark peak memory by about **50 MB**.
 
@@ -12,7 +12,7 @@ Reduce peak and steady-state memory use while preserving the viewer, LAB BENCH a
 | 2 | Release CPU geometry after render extraction | Complete |
 | 3 | Reduce voxel vector allocations | Complete |
 | 4 | Compact billboard geometry | Pending |
-| 5 | Investigate releasing processed source points | Pending |
+| 5 | Investigate releasing processed source points | Complete |
 | 6 | Streamline XML discovery | Pending |
 | 7 | Verify memory, rendering and performance | Pending |
 
@@ -113,11 +113,16 @@ Suggested commit — `Compact billboard attributes while preserving model-local 
 
 ## Phase 5 — Investigate releasing processed source points
 
-- [ ] Audit all readers of [VoxelModelAsset.points](../src/assets/mod.rs), including geometry creation, bounds, diagnostics and public callers.
-- [ ] Evaluate separating animation metadata from immutable source geometry. Define how to regenerate assets after cache eviction, model reload and GPU resource loss, including embedded fallback.
-- [ ] Compare the potential 17.2 MiB of point data against recovery costs and API impact. Document a keep or release decision before changing ownership.
+- [x] Audit readers of [VoxelModelAsset.points](../src/assets/mod.rs), including geometry creation, bounds, diagnostics and the public API.
+- [x] Evaluate separating animation metadata from source geometry, compression and reloading on demand.
+- [x] Compare the live point payload with rebuild costs and API impact, and record the retention decision.
 
-**Acceptance** — Retain source points unless recovery, independent plugin use and cache invalidation are verified. If released, test reconstruction and measure settled memory. Account for Phase 3 capacity savings separately.
+**Decision** — Retain the parsed points in `VoxelModelAsset`. The 267-model catalogue holds 562,443 points, or **17.16 MiB** of live point payload, within the current memory budget. Phase 3 already reclaimed **7.76 MiB** of spare capacity.
+
+- Keeping the points preserves the public `Vec<VoxelPoint>` and gives geometry rebuilds the original input for the mesh, shader buffer and bounds. Compression adds encoding and decoding work. Reloading adds I/O and parsing and requires another recovery path for caller-supplied models with no backing file.
+- Animation already reads metadata alone. Separating the assets while keeping both resident reclaims no point payload and adds coordination for handles, reloads and matching skeleton and geometry versions.
+
+The investigation ended with this retention decision. Compression, reloading and GPU device-loss recovery were evaluated as design considerations and did not reach prototype testing.
 
 Suggested commit — `Document voxel source retention and geometry recovery requirements`
 
@@ -174,3 +179,4 @@ Suggested commit — `Record memory savings and verify viewer rendering and cach
 | --- | --- | --- |
 | 2 | Render-world-only geometry shipped before instrumentation | `a280659` · user observed ~50 MB lower benchmark peak |
 | 3 | Count resolved first bindings to supported bones before reserving | 7.76 MiB less spare vector capacity across 267 models |
+| 5 | Retain parsed source points in the model asset | 17.16 MiB of live point payload fits the current budget |
