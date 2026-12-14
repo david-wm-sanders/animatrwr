@@ -1,6 +1,6 @@
 //! Deferred spawning keeps the entity ID stable while assets load.
 //! The two render children share geometry and have distinct material uniforms.
-use super::{GridHollowing, SkinnedBillboardMaterial, SkinnedUniforms, VoxelGeometryCache};
+use super::{CharacterHollowing, SkinnedBillboardMaterial, SkinnedUniforms, VoxelGeometryCache};
 use crate::assets::{VoxelAnimationAsset, VoxelModelAsset};
 use crate::components::*;
 use bevy::asset::LoadState;
@@ -131,14 +131,57 @@ impl SpawnAssets<'_> {
     }
 }
 
-pub(crate) fn prepare_pending_characters(
+#[derive(bevy::ecs::system::SystemParam)]
+pub(crate) struct GeometryAssets<'w> {
+    cache: ResMut<'w, VoxelGeometryCache>,
+    meshes: ResMut<'w, Assets<Mesh>>,
+    buffers: ResMut<'w, Assets<ShaderBuffer>>,
+    materials: ResMut<'w, Assets<SkinnedBillboardMaterial>>,
+}
+
+// Replace both draws in place so even a paused cross-fade keeps its exact pose.
+pub(crate) fn switch_geometry(
     mut commands: Commands,
-    pending: Query<(Entity, &PendingVoxelCharacter, Option<&GridHollowing>)>,
+    models: Res<Assets<VoxelModelAsset>>,
+    mut assets: GeometryAssets,
+    characters: Query<
+        (Entity, &VoxelModelRef, &CharacterHollowing, &Children),
+        Changed<CharacterHollowing>,
+    >,
+    mut passes: Query<
+        (&mut Mesh3d, &MeshMaterial3d<SkinnedBillboardMaterial>),
+        With<SkinnedMeshInstance>,
+    >,
+) {
+    for (entity, model_ref, filter, children) in &characters {
+        let Some(model) = models.get(&model_ref.0) else {
+            continue;
+        };
+        let geometry = assets.cache.get_or_create(
+            model_ref.0.id(),
+            model,
+            filter.0,
+            &mut assets.meshes,
+            &mut assets.buffers,
+        );
+        for child in children.iter() {
+            let Ok((mut mesh, handle)) = passes.get_mut(child) else {
+                continue;
+            };
+            if let Some(material) = assets.materials.get_mut(&handle.0) {
+                mesh.0 = geometry.mesh.clone();
+                material.points = geometry.points.clone();
+            }
+        }
+        commands.entity(entity).insert((geometry.bounds, geometry.counts));
+    }
+}
+
+pub(super) fn prepare_pending_characters(
+    mut commands: Commands,
+    pending: Query<(Entity, &PendingVoxelCharacter, Option<&CharacterHollowing>)>,
     assets: SpawnAssets,
-    mut cache: ResMut<VoxelGeometryCache>,
-    mut materials: ResMut<Assets<SkinnedBillboardMaterial>>,
-    mut meshes: ResMut<Assets<Mesh>>,
-    mut point_buffers: ResMut<Assets<ShaderBuffer>>,
+    mut render: GeometryAssets,
 ) {
     for (entity, pending, hollowing) in &pending {
         let model = match assets.resolve(pending) {
@@ -157,18 +200,18 @@ pub(crate) fn prepare_pending_characters(
             }
         };
 
-        let geometry = cache.get_or_create(
+        let geometry = render.cache.get_or_create(
             pending.model.id(),
             model,
             hollowing.map(|filter| filter.0).unwrap_or_default(),
-            &mut meshes,
-            &mut point_buffers,
+            &mut render.meshes,
+            &mut render.buffers,
         );
-        let main_material = materials.add(SkinnedBillboardMaterial {
+        let main_material = render.materials.add(SkinnedBillboardMaterial {
             uniforms: SkinnedUniforms::default(),
             points: geometry.points.clone(),
         });
-        let outline_material = materials.add(SkinnedBillboardMaterial {
+        let outline_material = render.materials.add(SkinnedBillboardMaterial {
             uniforms: SkinnedUniforms {
                 outline_mode: 1,
                 ..default()

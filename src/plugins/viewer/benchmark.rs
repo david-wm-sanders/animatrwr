@@ -1,12 +1,12 @@
 //! Automated LAB BENCH run. Measure wall time between consecutive Update
 //! boundaries, including renderer backpressure, without using the smoothed HUD.
 use super::{
-    ViewerMode, ViewerSet, VoxelHollowing,
+    ViewerHollowing, ViewerMode, ViewerSet,
     catalog::{CatalogLoading, CatalogSelection},
 };
 use crate::{
     AnimationPlayer,
-    plugins::voxel_anim::{GridHollowing, SkinnedBillboardMaterial, VoxelCounts, VoxelGeometryCache},
+    plugins::voxel_anim::{SkinnedBillboardMaterial, VoxelCounts, VoxelGeometryCache},
 };
 use bevy::{prelude::*, winit::WinitSettings};
 use std::{
@@ -100,7 +100,8 @@ fn report_geometry(
     run: Res<Run>,
     cache: Res<VoxelGeometryCache>,
     preset: Res<BenchmarkPreset>,
-    characters: Query<(&VoxelCounts, Option<&GridHollowing>)>,
+    filters: Res<ViewerHollowing>,
+    characters: Query<&VoxelCounts>,
 ) {
     let phase = match run.stage {
         Stage::Single if run.frame == preset.warmup() / 2 => "single",
@@ -113,11 +114,8 @@ fn report_geometry(
         }
         _ => return,
     };
-    let hollowing = characters
-        .iter()
-        .find_map(|(_, grid)| grid.map(|filter| filter.0))
-        .unwrap_or(VoxelHollowing::Disabled);
-    let counts: VoxelCounts = characters.iter().map(|(counts, _)| *counts).sum();
+    let hollowing = filters.active;
+    let counts: VoxelCounts = characters.iter().copied().sum();
     let removed = counts.source - counts.gpu;
     let reduction = 100.0 * removed as f64 / counts.source.max(1) as f64;
     println!(

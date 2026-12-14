@@ -1,8 +1,12 @@
 //! External XML requests resolve asynchronously while the embedded demo is visible.
 //! Replace the demo only after the entire catalog has been checked for compatibility.
+use super::{ViewerHollowing, stress_test::StressTestCharacter};
 use crate::assets::{RwrXmlAsset, VoxelAnimationAsset, VoxelModelAsset};
+use crate::components::PendingVoxelCharacter;
 use crate::discovery::{discover_vanilla_models, find_rwr_install_path, find_soldier_animations};
-use crate::plugins::voxel_anim::{VoxelAnimSet, prepare_pending_characters, spawn_voxel_character};
+use crate::plugins::voxel_anim::{
+    CharacterHollowing, VoxelAnimSet, spawn_voxel_character, switch_geometry,
+};
 use bevy::asset::io::{AssetSourceBuilder, file::FileAssetReader};
 use bevy::prelude::*;
 use std::path::{Path, PathBuf};
@@ -102,10 +106,35 @@ pub(super) fn register(app: &mut App) {
         .add_systems(Startup, (load_external_catalog, setup_demo_character))
         .add_systems(
             Update,
-            finish_external_catalog
+            (finish_external_catalog, apply_hollowing)
+                .chain()
                 .in_set(VoxelAnimSet::Spawn)
-                .before(prepare_pending_characters),
+                .before(switch_geometry),
         );
+}
+
+fn apply_hollowing(
+    mut commands: Commands,
+    filters: Res<ViewerHollowing>,
+    selection: Res<ViewerSelection>,
+    pending: Query<
+        (Entity, Has<DemoCharacter>, Has<StressTestCharacter>),
+        Added<PendingVoxelCharacter>,
+    >,
+    mut characters: Query<&mut CharacterHollowing>,
+) {
+    if filters.is_changed() {
+        for mut filter in &mut characters {
+            filter.set_if_neq(CharacterHollowing(filters.active));
+        }
+    }
+    for (entity, demo, grid) in &pending {
+        if demo || grid || selection.character == Some(entity) {
+            commands
+                .entity(entity)
+                .insert(CharacterHollowing(filters.active));
+        }
+    }
 }
 
 fn setup_demo_character(mut commands: Commands, asset_server: Res<AssetServer>) {

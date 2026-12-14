@@ -14,10 +14,10 @@ use bevy::prelude::*;
 pub(crate) use cache::{VoxelCounts, VoxelGeometryCache};
 pub use material::{SkinnedBillboardMaterial, SkinnedUniforms, VoxelRenderSettings};
 pub use mesh::build_voxel_billboard_mesh;
-pub(crate) use point_cloud::GridHollowing;
+pub(crate) use point_cloud::CharacterHollowing;
 pub use point_cloud::VoxelHollowing;
 pub use spawn::spawn_voxel_character;
-pub(crate) use spawn::{prepare_pending_characters, spawn_voxel_character_with_playback};
+pub(crate) use spawn::{spawn_voxel_character_with_playback, switch_geometry};
 
 #[derive(Resource, Default)]
 pub(crate) struct LoopMode(pub bool);
@@ -69,7 +69,11 @@ impl Plugin for VoxelAnimPlugin {
             )
             .add_systems(
                 Update,
-                (cache::invalidate_geometry, prepare_pending_characters)
+                (
+                    cache::invalidate_geometry,
+                    switch_geometry,
+                    spawn::prepare_pending_characters,
+                )
                     .chain()
                     .in_set(VoxelAnimSet::Spawn),
             )

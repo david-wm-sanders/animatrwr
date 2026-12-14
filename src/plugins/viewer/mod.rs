@@ -91,10 +91,7 @@ impl Plugin for ViewerPlugin {
                     .chain()
                     .in_set(VoxelAnimSet::Controls),
             )
-            .add_plugins((
-                stress_test::StressTestPlugin(self.hollowing),
-                camera::ViewerCameraPlugin,
-            ));
+            .add_plugins((stress_test::StressTestPlugin, camera::ViewerCameraPlugin));
         catalog::register(app);
         controls::register(app);
         debug::register(app);

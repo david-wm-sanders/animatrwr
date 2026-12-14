@@ -3,7 +3,7 @@ use crate::components::VoxelPoint;
 use bevy::math::IVec3;
 use std::borrow::Cow;
 
-/// Same-bone coverage required to omit a point from LAB BENCH geometry.
+/// Same-bone coverage required to omit a point from viewer geometry.
 #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
 pub enum VoxelHollowing {
     /// Keep all source points.
@@ -15,8 +15,8 @@ pub enum VoxelHollowing {
     Neighbours,
 }
 
-#[derive(bevy::prelude::Component)]
-pub(crate) struct GridHollowing(pub VoxelHollowing);
+#[derive(bevy::prelude::Component, PartialEq)]
+pub(crate) struct CharacterHollowing(pub VoxelHollowing);
 
 pub(super) fn surface_points(
     points: &[VoxelPoint],
