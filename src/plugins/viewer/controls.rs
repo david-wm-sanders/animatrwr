@@ -1,6 +1,6 @@
 //! Playback and selection actions shared by keyboard shortcuts and picker rows.
 use super::{
-    AnimationViewer, ViewerMode, ViewerSet,
+    AnimationViewer, ViewerHollowing, ViewerMode, ViewerSet, VoxelHollowing,
     benchmark::BenchmarkProgress,
     catalog::{CatalogSelection, activate_external_model},
     ui::SearchState,
@@ -13,12 +13,34 @@ use bevy::prelude::*;
 use bevy::window::{PresentMode, PrimaryWindow};
 
 pub(super) fn register(app: &mut App) {
+    app.add_systems(Update, select_hollowing.in_set(ViewerSet::Shortcuts));
     app.add_systems(
         Update,
         (display_shortcuts, model_shortcuts, playback_shortcuts)
             .in_set(ViewerSet::Shortcuts)
             .run_if(|search: Res<SearchState>| !search.open),
     );
+}
+
+fn select_hollowing(
+    keys: Res<ButtonInput<KeyCode>>,
+    mode: Res<ViewerMode>,
+    search: Res<SearchState>,
+    benchmark: Option<Res<BenchmarkProgress>>,
+    mut hollowing: ResMut<ViewerHollowing>,
+) {
+    if mode.is_changed() {
+        hollowing.active = match *mode {
+            ViewerMode::SingleModel => VoxelHollowing::Disabled,
+            ViewerMode::StressTest => hollowing.grid_default,
+        };
+    } else if benchmark.is_none() && !search.open && keys.just_pressed(KeyCode::F5) {
+        hollowing.active = match hollowing.active {
+            VoxelHollowing::Disabled => VoxelHollowing::Faces,
+            VoxelHollowing::Faces => VoxelHollowing::Neighbours,
+            VoxelHollowing::Neighbours => VoxelHollowing::Disabled,
+        };
+    }
 }
 
 pub(super) fn select_clip(

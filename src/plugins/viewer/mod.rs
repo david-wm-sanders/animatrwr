@@ -43,6 +43,12 @@ enum ViewerMode {
     StressTest,
 }
 
+#[derive(Resource)]
+struct ViewerHollowing {
+    active: VoxelHollowing,
+    grid_default: VoxelHollowing,
+}
+
 // Preserve input priority across independently registered viewer systems.
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
 enum ViewerSet {
@@ -56,15 +62,26 @@ enum ViewerSet {
 /// Includes the fallback character, camera controllers, model catalog, controls,
 /// picker, HUD, skeleton overlay and stress test. Call [`configure_rwr_source`]
 /// before `DefaultPlugins` to enable external game data.
-#[derive(Default)]
 pub struct ViewerPlugin {
-    /// Applies only to the LAB BENCH grid. Defaults to full geometry.
+    /// Initial filter on each LAB BENCH entry, including automated runs.
     pub hollowing: VoxelHollowing,
+}
+
+impl Default for ViewerPlugin {
+    fn default() -> Self {
+        Self {
+            hollowing: VoxelHollowing::Neighbours,
+        }
+    }
 }
 
 impl Plugin for ViewerPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<ViewerMode>()
+            .insert_resource(ViewerHollowing {
+                active: VoxelHollowing::Disabled,
+                grid_default: self.hollowing,
+            })
             .insert_resource(VoxelGeometryCache::for_viewer())
             .init_resource::<AnimationViewer>()
             .init_resource::<LoopMode>()
