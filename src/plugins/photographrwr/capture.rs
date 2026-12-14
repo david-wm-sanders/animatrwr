@@ -1,6 +1,5 @@
 //! Offscreen camera for a prepared single photograph.
-use super::{PhotoRequest, PreparedPhoto, shutdown::Preparation};
-use crate::plugins::viewer::initial_orbit_transform;
+use super::{PhotoRequest, shutdown::Preparation};
 use bevy::{
     camera::{RenderTarget, visibility::RenderLayers},
     pbr::SpecializedMaterialPipelineCache,
@@ -25,6 +24,8 @@ pub(super) const CAPTURE_LAYER: RenderLayers = RenderLayers::layer(1);
 
 #[derive(Resource)]
 pub(super) struct PhotoDraws {
+    pub transform: Transform,
+    pub projection: PerspectiveProjection,
     pub entities: [Entity; 2],
     pub mesh: AssetId<Mesh>,
     pub points: AssetId<ShaderBuffer>,
@@ -94,12 +95,12 @@ pub(super) fn observe_frame(
 pub(super) fn setup(
     mut commands: Commands,
     request: Res<PhotoRequest>,
-    prepared: Res<PreparedPhoto>,
+    draws: Res<PhotoDraws>,
     mut preparation: ResMut<Preparation>,
     device: Res<RenderDevice>,
     mut images: ResMut<Assets<Image>>,
 ) {
-    if preparation.stopped() || !matches!(*prepared, PreparedPhoto::Character(_)) {
+    if preparation.stopped() {
         return;
     }
 
@@ -129,7 +130,8 @@ pub(super) fn setup(
             RenderTarget::Image(target.clone().into()),
             CAPTURE_LAYER,
             Msaa::Sample4,
-            initial_orbit_transform(),
+            draws.transform,
+            Projection::Perspective(draws.projection.clone()),
         ))
         .id();
     commands.insert_resource(CaptureView {
@@ -137,7 +139,7 @@ pub(super) fn setup(
         target,
         size: UVec2::new(request.width, request.height),
     });
-    commands.init_resource::<CaptureStage>();
+    commands.insert_resource(CaptureStage::default());
     preparation.advance("waiting for the offscreen target, voxel geometry and render pipelines");
 }
 

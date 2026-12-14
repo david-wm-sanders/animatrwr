@@ -103,6 +103,11 @@ mod tests {
             "640",
             "--height",
             "480",
+            // Fractional pixel boundaries exercise partial MSAA coverage.
+            "--padding",
+            "10.1",
+            "--zoom",
+            if outlined { "1" } else { "0.75" },
             "--output",
             output.to_str().unwrap(),
         ])
@@ -146,7 +151,9 @@ mod tests {
             };
             app.add_systems(
                 PostUpdate,
-                expose_edges.run_if(resource_added::<PreparedPhoto>),
+                expose_edges
+                    .before(TransformSystems::Propagate)
+                    .run_if(not(resource_exists::<PreparedPhoto>)),
             );
         }
         assert!(app.get_sub_app(RenderApp).is_some());
@@ -170,6 +177,10 @@ mod tests {
                 assert!(windows.is_empty());
                 assert!(start.elapsed() < Duration::from_secs(30));
                 if let Some(PreparedPhoto::Character(entity)) = prepared.as_deref() {
+                    if cameras.is_empty() {
+                        assert!(captured.is_none());
+                        return;
+                    }
                     let (camera, target, msaa, projection, layers) = cameras.single().unwrap();
                     assert!(!layers.intersects(&RenderLayers::default()));
                     assert!(matches!(projection, Projection::Perspective(_)));
@@ -211,6 +222,19 @@ mod tests {
         assert!(pixels.chunks_exact(4).any(|p| p == [0; 4]));
         assert!(pixels.chunks_exact(4).any(|p| p[3] > 0));
         let samples = pixels.as_chunks::<4>().0;
+        // 480 * 10.1% = 48.48 pixels. The square is centred horizontally.
+        let mut min = UVec2::MAX;
+        let mut max = UVec2::ZERO;
+        for (index, pixel) in samples.iter().enumerate() {
+            if pixel[3] != 0 {
+                let pos = UVec2::new(index as u32 % 640, index as u32 / 640);
+                min = min.min(pos);
+                max = max.max(pos);
+            }
+        }
+        let inset = if outlined { 48 } else { 96 };
+        assert_eq!(min, UVec2::new(80 + inset, inset));
+        assert_eq!(max, UVec2::new(639, 479) - min);
         assert!(samples.contains(&[255, 0, 0, 255]));
         let mut edges = samples
             .iter()

@@ -96,18 +96,24 @@ impl Plugin for PhotographrwrPlugin {
                     wait_for_assets
                         .before(VoxelAnimSet::Spawn)
                         .run_if(resource_exists::<PendingSelection>),
-                    check_character
-                        .after(VoxelAnimSet::UploadMaterials)
-                        .run_if(resource_exists::<PreparingCharacter>),
-                    capture::setup
-                        .after(check_character)
-                        .run_if(resource_added::<PreparedPhoto>),
-                    capture::request_screenshot.run_if(resource_exists::<CaptureStage>),
+                    // Spawn the fitted camera on the next update so it gets a full
+                    // transform and visibility pass before its first extraction.
+                    capture::setup.run_if(resource_added::<PhotoDraws>),
+                    capture::request_screenshot
+                        .after(capture::setup)
+                        .run_if(resource_exists::<CaptureStage>),
                 ),
             )
             .add_systems(
                 PostUpdate,
-                finish_preparation.run_if(resource_exists::<Preparation>),
+                (
+                    check_character
+                        .after(TransformSystems::Propagate)
+                        .run_if(resource_exists::<PreparingCharacter>),
+                    finish_preparation
+                        .after(check_character)
+                        .run_if(resource_exists::<Preparation>),
+                ),
             );
         if let Some(render) = app.get_sub_app_mut(RenderApp) {
             render.add_systems(ExtractSchedule, capture::observe_frame);
@@ -130,19 +136,6 @@ fn start_loading(
         preparation.fail(
             "Only a single pose at time zero is supported. Omit --sequence and --time.".into(),
         );
-        return;
-    }
-    if request.yaw != 0.0
-        || request.pitch != 0.0
-        || request.roll != 0.0
-        || request.zoom != 1.0
-        || request.fov != 45.0
-        || request.padding != 10.0
-        || request.distance.is_some()
-        || request.target.is_some()
-    {
-        preparation
-            .fail("Camera overrides are not implemented yet. Use the default camera.".into());
         return;
     }
     preparation.advance("loading model and animation XML");
@@ -208,8 +201,8 @@ pub(super) fn prepare_subject(commands: &mut Commands, selection: &Selection) {
 
 #[derive(bevy::ecs::system::SystemParam)]
 struct CharacterAssets<'w, 's> {
-    transforms: bevy::transform::helper::TransformHelper<'w, 's>,
-    bounds: Query<'w, 's, &'static BoneBounds>,
+    request: Res<'w, PhotoRequest>,
+    bounds: Query<'w, 's, (&'static BoneBounds, &'static GlobalTransform)>,
     characters: Query<
         'w,
         's,
@@ -293,17 +286,19 @@ impl CharacterAssets<'_, '_> {
         if mesh != outline_mesh || points != outline_points {
             return Err("Main and outline passes require matching geometry".into());
         }
-        // Spawn-frame validation runs before normal transform propagation.
-        let world = self
-            .transforms
-            .compute_global_transform(entity)
-            .map_err(|error| format!("Cannot resolve character transform: {error}"))?;
-        self.bounds
+        let (bounds, world) = self
+            .bounds
             .get(entity)
-            .map_err(|_| "Missing character voxel bounds")?
-            .world_corners(&skeleton.skin_matrices, &world)?;
-        billboard_half_width(main_uniforms, outline_uniforms)?;
+            .map_err(|_| "Missing character voxel bounds or world transform")?;
+        let corners = bounds.world_corners(&skeleton.skin_matrices, world)?;
+        let (transform, projection) = super::camera::Framing::from(&*self.request).fit(
+            &corners,
+            billboard_half_width(main_uniforms, outline_uniforms)?,
+            outline_uniforms.outline_depth_offset,
+        )?;
         Ok(Some(PhotoDraws {
+            transform,
+            projection,
             entities: [main, outline],
             mesh,
             points,

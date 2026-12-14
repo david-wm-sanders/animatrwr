@@ -16,7 +16,6 @@ use crate::{
 };
 pub use benchmark::{BenchmarkPreset, LabBenchPlugin, PartialGrid};
 use bevy::prelude::*;
-pub(crate) use camera::initial_orbit_transform;
 pub use camera::setup_scene;
 pub use catalog::DemoCharacter;
 

@@ -488,26 +488,26 @@ Suggested commit — `Calculate automatic perspective framing for posed voxel ch
 
 ### Stage 3 — Integrate automatic framing into capture
 
-- [ ] Replace the temporary viewer transform with the calculated camera. Remove the capture module’s dependency on the viewer’s initial orbit transform.
-- [ ] Frame after pose evaluation and world-transform propagation. Configure the camera before GPU readiness checks and screenshot capture.
-- [ ] Preserve the transparent target, capture layer, native 4× MSAA and PNG pipeline. Leave the live viewer and LAB BENCH cameras unchanged.
-- [ ] Adapt and run both headless GPU fixtures. Verify single-voxel framing, transparent output and that capture cannot use a previous camera configuration.
+- [x] Replace the temporary viewer transform with the calculated camera. Remove the capture module’s dependency on the viewer’s initial orbit transform.
+- [x] Frame after pose evaluation and world-transform propagation. Configure the camera before GPU readiness checks and screenshot capture.
+- [x] Preserve the transparent target, capture layer, native 4× MSAA and PNG pipeline. Leave the live viewer and LAB BENCH cameras unchanged.
+- [x] Adapt and run both headless GPU fixtures. Verify single-voxel framing, transparent output and that capture cannot use a previous camera configuration.
 
 Suggested commit — `Automatically frame Photographrwr headless captures`
 
 ### Stage 4 — Enable manual camera controls
 
-- [ ] Connect the [existing CLI arguments](../../src/cli.rs) to framing and remove the temporary camera rejection. Retain validation of finite values and numeric ranges.
-- [ ] Implement explicit target and distance overrides. Apply optical zoom after positioning the camera.
+- [x] Connect the [existing CLI arguments](../../src/cli.rs) to framing and remove the temporary camera rejection. Retain validation of finite values and numeric ranges.
+- [x] Implement explicit target and distance overrides. Apply optical zoom after positioning the camera.
 
 ```text
 effective_fov = 2 × atan(tan(base_fov / 2) / zoom)
 ```
 
-- [ ] Reject invalid derived projections and configurations placing the entire subject behind the camera. Permit intentional cropping.
-- [ ] Document units, angle conventions and control interactions in `--help`. Keep unsupported animation timing, sequences and catalogue exports disabled.
-- [ ] Test positive and negative rotations, ±90° pitch, zoom factors 0.5, 1 and 2, explicit distance with and without zoom, and automatic and explicit targets.
-- [ ] Test padding of 0%, 5%, 10% and 20%, narrow and wide FOVs, extreme numeric inputs and invalid combinations.
+- [x] Reject invalid derived projections and configurations placing the entire subject behind the camera. Permit intentional cropping.
+- [x] Document units, angle conventions and control interactions in `--help`. Keep unsupported animation timing, sequences and catalogue exports disabled.
+- [x] Test positive and negative rotations, ±90° pitch, zoom factors 0.5, 1 and 2, explicit distance with and without zoom, and automatic and explicit targets.
+- [x] Test padding of 0%, 5%, 10% and 20%, narrow and wide FOVs, extreme numeric inputs and invalid combinations.
 
 Suggested commit — `Enable Photographrwr camera controls and optical zoom`
 

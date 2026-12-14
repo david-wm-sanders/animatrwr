@@ -84,35 +84,35 @@ struct Photographrwr {
     #[arg(long, default_value_t = 1024, value_parser = clap::value_parser!(u32).range(1..))]
     height: u32,
 
-    /// Horizontal orbit in degrees.
+    /// Horizontal orbit in degrees, from +Z towards +X for positive angles.
     #[arg(long, default_value_t = 0.0, allow_negative_numbers = true)]
     yaw: f32,
 
-    /// Vertical orbit in degrees.
+    /// Vertical orbit in degrees. Positive angles raise the camera towards +Y.
     #[arg(long, default_value_t = 0.0, allow_negative_numbers = true)]
     pitch: f32,
 
-    /// Camera roll in degrees.
+    /// Camera roll in degrees, positive clockwise from the photographer's view.
     #[arg(long, default_value_t = 0.0, allow_negative_numbers = true)]
     roll: f32,
 
-    /// Magnification relative to the fitted view.
+    /// Optical magnification at fixed distance, including with --distance. Above 1 may crop.
     #[arg(long, default_value_t = 1.0)]
     zoom: f32,
 
-    /// Vertical perspective field of view in degrees.
+    /// Vertical field of view in degrees before zoom (0 to 180, exclusive). Automatic distance adjusts to fit.
     #[arg(long, default_value_t = 45.0)]
     fov: f32,
 
-    /// Override the fitted camera distance in world units.
+    /// Set positive orbit distance in world units. Bypasses fitting and ignores --padding.
     #[arg(long)]
     distance: Option<f32>,
 
-    /// Override the orbit centre in world coordinates.
+    /// Orbit centre in world units. Defaults to the pose centre. Distance still fits unless specified.
     #[arg(long, value_name = "X,Y,Z", value_parser = target, allow_hyphen_values = true)]
     target: Option<[f32; 3]>,
 
-    /// Automatic framing margin on each side, in percent.
+    /// Minimum automatic margin per side before zoom, in percent (0 to below 50).
     #[arg(long, default_value_t = 10.0)]
     padding: f32,
 }
