@@ -156,13 +156,18 @@ impl SelectionLoader<'_> {
                         format!("Model '{path}' has {actual} particles, animations require {count}")
                     }
                 })?;
-            if self
+            let Some(asset) = self
                 .assets
                 .models
                 .get(&model)
-                .is_none_or(|asset| asset.points.is_empty())
-            {
+                .filter(|asset| !asset.points.is_empty())
+            else {
                 return Err(format!("Model '{path}' contains no renderable voxels"));
+            };
+            if asset.points.iter().any(|point| !point.position.is_finite()) {
+                return Err(format!(
+                    "Model '{path}' contains non-finite voxel positions"
+                ));
             }
             Subject::Model(model)
         } else {

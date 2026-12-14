@@ -448,11 +448,11 @@ Apply optical zoom last, including with explicit distance. Values above 1 permit
 
 ### Stage 1 — Extract reusable posed geometry bounds
 
-- [ ] Reuse the [posed bone bounds](../../src/plugins/voxel_anim/bounds.rs). Provide crate-internal access to individual bind-space boxes without changing the public plugin API.
-- [ ] Provide a reusable iterator or helper over box corners transformed by the evaluated skin matrices and character world transform.
-- [ ] Read billboard sizes from the actual main and outline materials. Keep viewer culling unchanged.
-- [ ] Reject missing, empty or non-finite geometry with actionable errors.
-- [ ] Test identity, translated and rotated bones, multiple transforms, single voxels and degenerate boxes. Verify containment of corresponding skinned voxel centres and run existing bounds and geometry tests.
+- [x] Reuse the [posed bone bounds](../../src/plugins/voxel_anim/bounds.rs). Provide crate-internal access to individual bind-space boxes without changing the public plugin API.
+- [x] Provide a reusable iterator or helper over box corners transformed by the evaluated skin matrices and character world transform.
+- [x] Read billboard sizes from the actual main and outline materials. Keep viewer culling unchanged.
+- [x] Reject missing, empty or non-finite geometry with actionable errors.
+- [x] Test identity, translated and rotated bones, multiple transforms, single voxels and degenerate boxes. Verify containment of corresponding skinned voxel centres and run existing bounds and geometry tests.
 
 Individual bone boxes avoid the extra space in the combined bounds used for culling from arbitrary camera angles.
 

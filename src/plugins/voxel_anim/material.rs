@@ -37,6 +37,16 @@ pub struct SkinnedUniforms {
     pub outline_depth_offset: f32,
 }
 
+impl SkinnedUniforms {
+    pub(crate) fn billboard_width(&self) -> f32 {
+        if self.outline_mode == 0 {
+            self.point_size
+        } else {
+            self.point_size + 2. * self.outline_offset
+        }
+    }
+}
+
 impl Default for SkinnedUniforms {
     fn default() -> Self {
         Self {

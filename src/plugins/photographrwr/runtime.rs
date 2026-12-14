@@ -4,7 +4,8 @@ use crate::{
     AnimationPlayer, VoxelAnimPlugin, VoxelAnimSet, VoxelSpawnFailed,
     components::SkeletonData,
     plugins::voxel_anim::{
-        SkinnedBillboardMaterial, VoxelCounts, spawn_voxel_character_with_playback,
+        BoneBounds, SkinnedBillboardMaterial, SkinnedUniforms, VoxelCounts,
+        spawn_voxel_character_with_playback,
     },
 };
 use bevy::render::{ExtractSchedule, RenderApp, storage::ShaderBuffer};
@@ -207,6 +208,8 @@ pub(super) fn prepare_subject(commands: &mut Commands, selection: &Selection) {
 
 #[derive(bevy::ecs::system::SystemParam)]
 struct CharacterAssets<'w, 's> {
+    transforms: bevy::transform::helper::TransformHelper<'w, 's>,
+    bounds: Query<'w, 's, &'static BoneBounds>,
     characters: Query<
         'w,
         's,
@@ -228,6 +231,21 @@ struct CharacterAssets<'w, 's> {
     materials: Res<'w, Assets<SkinnedBillboardMaterial>>,
     meshes: Res<'w, Assets<Mesh>>,
     buffers: Res<'w, Assets<ShaderBuffer>>,
+}
+
+fn billboard_half_width(main: &SkinnedUniforms, outline: &SkinnedUniforms) -> Result<f32, String> {
+    let mut largest = 0.0_f32;
+    for (pass, uniforms) in [("main", main), ("outline", outline)] {
+        let width = uniforms.billboard_width();
+        if !width.is_finite() || width <= 0.0 {
+            return Err(format!("Invalid {pass} billboard width: {width}"));
+        }
+        largest = largest.max(width);
+    }
+    if !outline.outline_depth_offset.is_finite() {
+        return Err("Non-finite outline depth offset".into());
+    }
+    Ok(largest * 0.5)
 }
 
 impl CharacterAssets<'_, '_> {
@@ -263,11 +281,11 @@ impl CharacterAssets<'_, '_> {
             if !self.meshes.contains(&mesh.0) || !self.buffers.contains(&material.points) {
                 return Err("Missing billboard mesh or point buffer".into());
             }
-            *pass = Some((child, mesh.0.id(), material.points.id()));
+            *pass = Some((child, mesh.0.id(), material.points.id(), &material.uniforms));
         }
         let [
-            Some((main, mesh, points)),
-            Some((outline, outline_mesh, outline_points)),
+            Some((main, mesh, points, main_uniforms)),
+            Some((outline, outline_mesh, outline_points, outline_uniforms)),
         ] = passes
         else {
             return Err("Missing main or outline pass".into());
@@ -275,6 +293,16 @@ impl CharacterAssets<'_, '_> {
         if mesh != outline_mesh || points != outline_points {
             return Err("Main and outline passes require matching geometry".into());
         }
+        // Spawn-frame validation runs before normal transform propagation.
+        let world = self
+            .transforms
+            .compute_global_transform(entity)
+            .map_err(|error| format!("Cannot resolve character transform: {error}"))?;
+        self.bounds
+            .get(entity)
+            .map_err(|_| "Missing character voxel bounds")?
+            .world_corners(&skeleton.skin_matrices, &world)?;
+        billboard_half_width(main_uniforms, outline_uniforms)?;
         Ok(Some(PhotoDraws {
             entities: [main, outline],
             mesh,
@@ -358,4 +386,26 @@ fn finish_preparation(
         request.output.display()
     );
     exit.write(AppExit::Success);
+}
+
+#[test]
+fn framing_uses_largest_actual_billboard_and_rejects_invalid_sizes() {
+    let mut main = SkinnedUniforms {
+        point_size: 4.,
+        ..default()
+    };
+    let mut outline = SkinnedUniforms {
+        outline_mode: 1,
+        point_size: 2.,
+        outline_offset: 0.5,
+        ..default()
+    };
+    assert_eq!(billboard_half_width(&main, &outline).unwrap(), 2.);
+    outline.outline_offset = 1.5;
+    assert_eq!(billboard_half_width(&main, &outline).unwrap(), 2.5);
+    outline.outline_offset = f32::NAN;
+    assert!(billboard_half_width(&main, &outline).is_err());
+    outline.outline_offset = 0.;
+    main.point_size = 0.;
+    assert!(billboard_half_width(&main, &outline).is_err());
 }

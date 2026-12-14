@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 /// Keep the bind-space boxes alive with the geometry even after asset reloads.
 #[derive(Component, Clone)]
-pub(super) struct BoneBounds(Arc<[(usize, Aabb)]>);
+pub(crate) struct BoneBounds(Arc<[(usize, Aabb)]>);
 
 impl BoneBounds {
     pub fn new(points: &[VoxelPoint]) -> Self {
@@ -28,6 +28,42 @@ impl BoneBounds {
                 .map(|(i, (min, max))| (i, Aabb::from_min_max(min, max)))
                 .collect(),
         )
+    }
+
+    pub(crate) fn bind_boxes(&self) -> &[(usize, Aabb)] {
+        &self.0
+    }
+
+    /// World-space voxel centres, bounded per bone. Camera-facing padding is applied later.
+    pub(crate) fn world_corners(
+        &self,
+        matrices: &[Mat4; MAX_BONES],
+        world: &GlobalTransform,
+    ) -> Result<Vec<Vec3>, String> {
+        if self.bind_boxes().is_empty() {
+            return Err("Cannot frame a character without voxel bounds".into());
+        }
+        let mut corners = Vec::with_capacity(self.bind_boxes().len() * 8);
+        for &(bone, bounds) in self.bind_boxes() {
+            let skin = matrices[bone];
+            if !skin.is_finite() {
+                return Err(format!("Non-finite skin matrix for bone {bone}"));
+            }
+            let transform = world.affine() * Affine3A::from_mat4(skin);
+            for i in 0..8 {
+                let sign = |bit| if i & bit == 0 { -1.0 } else { 1.0 };
+                let direction = Vec3A::new(sign(1), sign(2), sign(4));
+                let corner = bounds.center + direction * bounds.half_extents;
+                let point = transform.transform_point3a(corner);
+                if !point.is_finite() {
+                    return Err(format!(
+                        "Non-finite world-space voxel bounds for bone {bone}"
+                    ));
+                }
+                corners.push(point.into());
+            }
+        }
+        Ok(corners)
     }
 
     fn posed(&self, matrices: &[Mat4; MAX_BONES]) -> Aabb {
@@ -107,12 +143,7 @@ pub(super) fn update_bounds(
             let Some(material) = materials.get(&handle.0) else {
                 continue;
             };
-            let u = &material.uniforms;
-            let size = if u.outline_mode == 0 {
-                u.point_size
-            } else {
-                u.point_size + 2. * u.outline_offset
-            };
+            let size = material.uniforms.billboard_width();
             match (current, padded(centers, transform, size)) {
                 (Some(mut old), Some(new)) => {
                     old.set_if_neq(new);
@@ -127,5 +158,75 @@ pub(super) fn update_bounds(
                 (None, None) => {}
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn voxel(bone_index: u32, position: Vec3) -> VoxelPoint {
+        VoxelPoint {
+            position,
+            bone_index,
+            color: LinearRgba::WHITE,
+        }
+    }
+
+    #[test]
+    fn identity_preserves_single_voxel_and_flat_boxes() {
+        let bounds = BoneBounds::new(&[
+            voxel(0, Vec3::Y),
+            voxel(3, Vec3::ZERO),
+            voxel(3, Vec3::new(2., 1., 0.)),
+        ]);
+        let corners = bounds
+            .world_corners(&[Mat4::IDENTITY; MAX_BONES], &GlobalTransform::IDENTITY)
+            .unwrap();
+        assert_eq!(corners.len(), 16);
+        assert_eq!(&corners[..8], &[Vec3::Y; 8]);
+        assert!(corners[8..].contains(&(2. * Vec3::X)));
+        assert!(corners[8..].iter().all(|point| point.z == 0.));
+    }
+
+    #[test]
+    fn each_bone_encloses_its_voxels_after_skinning_then_world_transform() {
+        let points = [
+            voxel(1, Vec3::new(-1., 2., 3.)),
+            voxel(1, Vec3::new(4., -3., 2.)),
+            voxel(1, Vec3::new(1., 0., 2.5)),
+            voxel(4, Vec3::X),
+        ];
+        let mut skin = [Mat4::IDENTITY; MAX_BONES];
+        skin[1] = Mat4::from_rotation_translation(Quat::from_rotation_y(0.7), Vec3::Z);
+        skin[4] = Mat4::from_translation(Vec3::Y * 5.);
+        let world = GlobalTransform::from(
+            Transform::from_xyz(2., 5., -3.)
+                .with_rotation(Quat::from_rotation_z(0.3))
+                .with_scale(Vec3::new(2., 1., 0.5)),
+        );
+        let bounds = BoneBounds::new(&points);
+        let corners = bounds.world_corners(&skin, &world).unwrap();
+        assert_eq!(corners.len(), 16);
+        for (&(bone, _), group) in bounds.bind_boxes().iter().zip(corners.chunks_exact(8)) {
+            let min = group.iter().copied().reduce(Vec3::min).unwrap();
+            let max = group.iter().copied().reduce(Vec3::max).unwrap();
+            for point in points.iter().filter(|p| p.bone_index as usize == bone) {
+                let centre = world.transform_point(skin[bone].transform_point3(point.position));
+                assert!(centre.cmpge(min - 1e-5).all() && centre.cmple(max + 1e-5).all());
+            }
+        }
+    }
+
+    #[test]
+    fn rejects_empty_and_non_finite_pose_bounds() {
+        let mut skin = [Mat4::IDENTITY; MAX_BONES];
+        let world = GlobalTransform::IDENTITY;
+        assert!(BoneBounds::new(&[]).world_corners(&skin, &world).is_err());
+        let bounds = BoneBounds::new(&[voxel(0, Vec3::ZERO)]);
+        let invalid = GlobalTransform::from_translation(Vec3::splat(f32::INFINITY));
+        assert!(bounds.world_corners(&skin, &invalid).is_err());
+        skin[0].x_axis.x = f32::NAN;
+        assert!(bounds.world_corners(&skin, &world).is_err());
     }
 }
