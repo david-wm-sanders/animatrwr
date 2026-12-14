@@ -1,6 +1,6 @@
 ﻿# Memory usage optimisation
 
-**Status** — Phases 2, 3 and 5 complete · Phase 1 next · Bevy 0.20.1
+**Status** — Phases 2, 3, 5 and 6 complete · Phase 1 next · Bevy 0.20.1
 
 Reduce peak and steady-state memory use while preserving the viewer, LAB BENCH and reusable animation plugin. Track process memory and GPU geometry separately. The first change reduced observed benchmark peak memory by about **50 MB**.
 
@@ -13,7 +13,7 @@ Reduce peak and steady-state memory use while preserving the viewer, LAB BENCH a
 | 3 | Reduce voxel vector allocations | Complete |
 | 4 | Compact billboard geometry | Pending |
 | 5 | Investigate releasing processed source points | Complete |
-| 6 | Streamline XML discovery | Pending |
+| 6 | Evaluate streaming XML discovery | Complete |
 | 7 | Verify memory, rendering and performance | Pending |
 
 Phase 2 shipped before automated measurements. Phase 3 used vector capacity measurements. Establish the Phase 1 baseline before the larger rendering changes. Record evidence and update the phase status before each commit.
@@ -126,15 +126,28 @@ The investigation ended with this retention decision. Compression, reloading and
 
 Suggested commit — `Document voxel source retention and geometry recovery requirements`
 
-## Phase 6 — Streamline XML discovery
+## Phase 6 — Evaluate streaming XML discovery
 
-- [ ] Measure startup time, bytes read and peak memory during [discovery](../src/discovery.rs) and loading.
-- [ ] Evaluate streaming XML events until the model root and a skeleton stick are confirmed. Preserve existing handling of declarations, comments, empty skeletons, unsupported files and malformed input.
-- [ ] Compare candidate names, ordering, skip counts, warnings and fallback selection with the original scan.
+- [x] Measure discovery and loading time, XML bytes read, and process memory.
+- [x] Compare an early-exit XML event scanner with a compatibility-preserving scanner that reads through EOF.
+- [x] Compare candidate names and order, skip counts, warnings, and selected model with the original scan.
 
-**Acceptance** — The catalogue and diagnostics remain equivalent. Keep the change only if startup time or transient memory improves.
+**Decision** — Retain the original [discovery scan](../src/discovery.rs). The best compatible prototype reduced the scan's sampled private-bytes peak by **3.77 MiB**. It took longer to reach catalogue readiness in all seven paired runs of the tuning round, and the median process peak through loading stayed near **36.6 MiB**.
 
-Suggested commit — `Stream XML candidate detection during model discovery`
+Windows headless release measurements used fresh processes in alternating order on the same 267-model install. Values are medians of seven runs per variant in each round. Startup covers discovery setup through external catalogue selection. Sampled scan peaks include the process memory already in use.
+
+| Round / scanner | Discovery (ms) | Loading (ms) | Startup (ms) | Scan XML bytes | Scan working set (MiB) | Scan private bytes (MiB) | Lifetime peak working set through loading (MiB) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Initial / original | 122.0 | 591.4 | 709.6 | 82,423,593 | 11.01 | 5.44 | 36.69 |
+| Initial / early exit | 222.8 | 593.6 | 814.9 | 68,713,326 | 7.47 | 1.56 | 36.65 |
+| Tuning / original | 115.7 | 590.2 | 705.6 | 82,423,593 | 10.12 | 5.44 | 36.66 |
+| Tuning / compatible, 64 KiB | 139.2 | 594.4 | 730.9 | 82,423,593 | 7.46 | 1.67 | 36.57 |
+
+Loading read **68,155,913 XML bytes** in every installed-catalogue run. The original tuning runs reached catalogue readiness in 700.8–731.8 ms, and the 64 KiB compatible runs took 722.0–738.1 ms. The compatible 256 KiB and 512 KiB variants took 741.8 and 757.9 ms at the median.
+
+**Parity** — Both prototypes produced the same ordered installed catalogue, skip counts, diagnostics, and selected character. In a mixed fixture catalogue, early exit excluded a file whose markers appeared in a comment and queued a file with invalid UTF-8 after the first stick. The compatible scan reproduced the original candidate list and skip counts. Additional fixtures covered BOMs, declarations, empty skeletons, malformed XML, and markers split across buffer boundaries.
+
+Suggested commit — `Record XML discovery measurements and retain the current scan`
 
 ## Phase 7 — Verify memory, rendering and performance
 
@@ -180,3 +193,4 @@ Suggested commit — `Record memory savings and verify viewer rendering and cach
 | 2 | Render-world-only geometry shipped before instrumentation | `a280659` · user observed ~50 MB lower benchmark peak |
 | 3 | Count resolved first bindings to supported bones before reserving | 7.76 MiB less spare vector capacity across 267 models |
 | 5 | Retain parsed source points in the model asset | 17.16 MiB of live point payload fits the current budget |
+| 6 | Retain whole-file XML discovery | Compatible streaming reduced scan memory and added startup latency with a similar peak through loading |
