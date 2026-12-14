@@ -90,7 +90,7 @@ Call `configure_rwr_source` before `DefaultPlugins` for Steam discovery. Omit th
 
 ### Animation without the viewer
 
-`VoxelAnimPlugin` embeds its own billboard shader. Supply a camera for layer 0. For outlines, also render layer 1 first and preserve its color when rendering layer 0.
+`VoxelAnimPlugin` embeds its own billboard shader. Layer 0 contains the coloured voxels. Include `RenderLayers::from_layers(&[0, 1])` on one camera to draw the expanded outlines with shared depth. The viewer uses this prototype by default. Run `cargo dev --features legacy-outlines` to compare the original two-camera renderer.
 
 The renderer caches a rest-pose bounding box for each occupied bone. Each frame it transforms those boxes with the evaluated skin matrices and combines them once per character. Each render pass gets extra room for its camera-facing billboard corners in world units. Characters with singular or sheared transforms stay visible without frustum culling.
 

@@ -14,7 +14,7 @@ struct SkinnedUniforms {
     outline_offset: f32,
     outline_mode: u32,
     bone_color_mode: u32,
-    _pad: u32,
+    outline_depth_offset: f32,
 }
 
 // Binding 1 mirrors VoxelGpuPoint in plugins/voxel_anim/mesh.rs.
@@ -93,7 +93,19 @@ fn vertex(in: VertexInput) -> VertexOutput {
     let world_pos = center_world
         + (cam_right * in.quad_corner.x + cam_up * in.quad_corner.y) * size;
 
-    out.clip_position = position_world_to_clip(world_pos);
+    let clip = position_world_to_clip(world_pos);
+    out.clip_position = clip;
+    // Preserve the original silhouette and clipping. Moving the entire quad
+    // would shrink it and shift it towards the centre of a perspective view.
+    let bias = max(uniforms.outline_depth_offset, 0.0);
+    if is_outline && bias > 0.0 && clip.w > 0.0 && clip.z >= 0.0 && clip.z <= clip.w {
+        let forward = -view.world_from_view[2].xyz;
+        let biased = position_world_to_clip(world_pos + forward * bias);
+        if biased.w > 0.0 {
+            // Reverse Z decreases with distance. Stop at the far plane.
+            out.clip_position.z = clamp((biased.z / biased.w) * clip.w, 0.0, clip.z);
+        }
+    }
     let packed = point.packed_color;
     let color = vec4<f32>(
         f32(packed & 0xffu),

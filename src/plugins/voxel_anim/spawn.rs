@@ -20,8 +20,8 @@ use bevy::render::storage::ShaderBuffer;
 /// # Examples
 ///
 /// This minimal camera shows the main pass on layer 0. To include outlines,
-/// add an earlier camera for layer 1 and disable clearing on the main camera,
-/// as in [`crate::plugins::viewer::setup_scene`].
+/// include layer 1 on that camera as in [`crate::plugins::viewer::setup_scene`].
+/// The `legacy-outlines` feature requires the original two-camera setup.
 ///
 /// ```no_run
 /// use animatrwr::{VoxelAnimPlugin, spawn_voxel_character};

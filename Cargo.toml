@@ -3,6 +3,10 @@ name = "animatrwr"
 version = "0.2.5"
 edition = "2024"
 
+[features]
+# Temporary comparison path for the original two-camera renderer.
+legacy-outlines = []
+
 [dependencies]
 bevy = { version = "0.20.1", default-features = false, features = [
     "bevy_asset",          # for asset loading and embedded_asset!

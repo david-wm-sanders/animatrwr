@@ -1,6 +1,6 @@
 # Depth-aware character outlines
 
-**Status** — Phase 1 complete · Bevy 0.20.1 · Option A, depth-biased billboards
+**Status** — Phase 2 complete · Bevy 0.20.1 · Option A, depth-biased billboards
 
 The current outline camera draws first. The main camera preserves its colour but clears depth, so a distant character can paint over a nearer outline. Draw both sets of billboards through one camera with shared depth. Push only the outline depth slightly away from the camera.
 
@@ -13,7 +13,7 @@ Complete each phase independently. Record the evidence and update the status bef
 | Phase | Deliverable | Status |
 | --- | --- | --- |
 | 1 | Reproducible scenes and baseline | Complete |
-| 2 | Shared-depth rendering prototype | Pending |
+| 2 | Shared-depth rendering prototype | Complete |
 | 3 | Bias tuning and visual acceptance | Pending |
 | 4 | Single-camera cleanup and documentation | Pending |
 | 5 | Regression and performance checks | Pending |
@@ -39,21 +39,30 @@ Release baseline at `4b3b029` on an RTX 5070 Ti, Vulkan driver 617.42. Both runs
 
 ### Camera and materials
 
-- [ ] Add a temporary development switch between the original setup and the prototype. Activate only one path at a time.
-- [ ] In the prototype, use one camera with normal colour and depth clearing. Include the main and outline children in that view. Disable the old outline camera and its projection synchronisation.
-- [ ] Keep both draws opaque, with depth testing and depth writes enabled against the same attachment. Retain Bevy's reverse-Z convention. Check both submission orders so the result does not depend on opaque sorting.
-- [ ] Replace the trailing `_pad: u32` in [SkinnedUniforms](../src/plugins/voxel_anim/material.rs) and the [embedded shader](../src/plugins/voxel_anim/skinned_billboard.wesl) with `outline_depth_offset: f32`. Start at 1.0 world unit. Verify the Rust and WESL layouts still agree.
+- [x] Add a temporary development switch between the original setup and the prototype. Activate only one path at a time.
+- [x] In the prototype, use one camera with normal colour and depth clearing. Include the main and outline children in that view. Disable the old outline camera and its projection synchronisation.
+- [x] Keep both draws opaque, with depth testing and depth writes enabled against the same attachment. Retain Bevy's reverse-Z convention. Check both submission orders so the result does not depend on opaque sorting.
+- [x] Replace the trailing `_pad: u32` in [SkinnedUniforms](../src/plugins/voxel_anim/material.rs) and the [embedded shader](../src/plugins/voxel_anim/skinned_billboard.wesl) with `outline_depth_offset: f32`. Start at 1.0 world unit. Verify the Rust and WESL layouts still agree.
 
 ### Shader
 
-- [ ] Keep the existing skinning, model transform and billboard expansion. Preserve `point_size = 1.5` and `outline_offset = 0.2` while tuning depth.
-- [ ] Compute the original clip position for each corner. For outline vertices only, project a second position displaced along camera forward (negative camera-local Z) by the nonnegative world-space offset.
-- [ ] Apply only the displaced depth. Set the output clip Z to `(biased_clip.z / biased_clip.w) * original_clip.w` while preserving the original X, Y and W. Guard invalid projection denominators and preserve clipping behind the camera.
-- [ ] Check near and far plane behaviour. Keeping the original projected footprint avoids shrinking or shifting outlines near screen edges. Verify the existing animated bounds still cover all visible corners.
+- [x] Keep the existing skinning, model transform and billboard expansion. Preserve `point_size = 1.5` and `outline_offset = 0.2` while tuning depth.
+- [x] Compute the original clip position for each corner. For outline vertices only, project a second position displaced along camera forward (negative camera-local Z) by the nonnegative world-space offset.
+- [x] Apply only the displaced depth. Set the output clip Z to `(biased_clip.z / biased_clip.w) * original_clip.w` while preserving the original X, Y and W. Guard invalid projection denominators and preserve clipping behind the camera.
+- [x] Check near and far plane behaviour. Keeping the original projected footprint avoids shrinking or shifting outlines near screen edges. Verify the existing animated bounds still cover all visible corners.
 
 **Acceptance** — A single camera renders both draws. A nearer body covers a distant outline and a sufficiently separated foreground outline survives over a distant body. The main voxel positions and colours are unchanged.
 
 Suggested commit — `Prototype shared-depth voxel outlines with a world-space depth offset`
+
+### Prototype evidence
+
+Run `cargo dev` for the shared-depth camera or `cargo dev --features legacy-outlines` for the original pair. Use the [capture instructions](../docs/outline-baseline/README.md) to compare the same eight scenes.
+
+- At 1.0 world unit, the near character retains its contour in both depth-swap views. The agent's forearm is outlined over the torso. The grid also shows visible foreground edges.
+- All eight legacy captures matched the Phase 1 PNGs byte-for-byte. Temporarily exchanging the two material roles in the shared-depth draw slots produced identical PNGs to the normal prototype. The experiment was removed and the captures repeated.
+- Both configurations passed 44 library tests and three Rustdoc examples, including camera switching, animated bounds, uniform packing and a CPU reference check of reverse-Z depth and clipping. Only clip Z changes, so the existing world-space corner bounds still apply.
+- **Phase 3 follow-up** — Dotted seams remain along the arm and trousers, with visible steps on the oblique cap and shoulders. Compare bias settings in motion before accepting a final value.
 
 ## Phase 3 — Tune internal contours
 

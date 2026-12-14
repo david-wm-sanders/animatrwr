@@ -876,8 +876,19 @@ fn assert_viewer_projections(world: &mut World, grid_size: Option<usize>) {
         (p.near, p.far, p.fov, p.aspect_ratio)
     });
     let main = projections.next().unwrap();
-    assert_eq!(projections.next(), Some(main));
+    if cfg!(feature = "legacy-outlines") {
+        assert_eq!(projections.next(), Some(main));
+    }
     assert!(projections.next().is_none());
+    if !cfg!(feature = "legacy-outlines") {
+        use bevy::camera::visibility::RenderLayers;
+        let (camera, layers) = world
+            .query_filtered::<(&Camera, &RenderLayers), With<Camera3d>>()
+            .single(world)
+            .unwrap();
+        assert!(matches!(camera.clear_color, ClearColorConfig::Default));
+        assert_eq!(*layers, RenderLayers::from_layers(&[0, 1]));
+    }
 }
 
 #[test]

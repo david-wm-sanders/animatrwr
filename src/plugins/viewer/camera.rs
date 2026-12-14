@@ -1,4 +1,4 @@
-//! The outline camera inherits the main camera's transform and mirrors its projection.
+//! Both voxel layers share the viewer's depth buffer unless comparing legacy outlines.
 use bevy::camera::visibility::RenderLayers;
 use bevy::camera_controller::free_camera::{FreeCamera, FreeCameraState};
 use bevy::camera_controller::pan_orbit_camera::controller::component::Sensitivity;
@@ -34,6 +34,7 @@ impl Plugin for ViewerCameraPlugin {
                     switch_controller
                         .after(super::ViewerSet::Mode)
                         .in_set(VoxelAnimSet::Controls),
+                    #[cfg(feature = "legacy-outlines")]
                     sync_outline_projection.after(switch_controller),
                     sync_free_camera_input
                         .after(switch_controller)
@@ -50,6 +51,7 @@ struct FixedOrbitTarget(Option<Vec3>);
 #[derive(Component)]
 struct ViewerCamera;
 
+#[cfg(feature = "legacy-outlines")]
 #[derive(Component)]
 struct OutlineCamera;
 
@@ -68,6 +70,7 @@ fn sync_free_camera_input(
 
 // ChildOf propagates transforms only. Orbit input adjusts the near plane in
 // PreUpdate, and switching to the grid changes the far plane in Update.
+#[cfg(feature = "legacy-outlines")]
 fn sync_outline_projection(
     main: Query<&Projection, (Without<OutlineCamera>, Changed<Projection>)>,
     mut outlines: Query<(&ChildOf, &mut Projection), With<OutlineCamera>>,
@@ -248,7 +251,8 @@ fn pan_orbit_input(
     }
 }
 
-/// Creates the orbit camera on layer 0 and its outline child on layer 1.
+/// Creates the orbit camera with both voxel layers sharing colour and depth.
+/// The temporary `legacy-outlines` feature restores a separate outline camera.
 /// Installed automatically by [`super::ViewerPlugin`].
 pub fn setup_scene(mut commands: Commands, mut gizmo_configs: ResMut<GizmoConfigStore>) {
     // Draw skeleton lines over the opaque voxel model so the full structure stays visible.
@@ -256,30 +260,36 @@ pub fn setup_scene(mut commands: Commands, mut gizmo_configs: ResMut<GizmoConfig
     gizmo_config.render_layers = RenderLayers::layer(0);
     gizmo_config.depth_bias = -1.0;
     commands.insert_resource(ClearColor(Color::srgb(0.10, 0.10, 0.12)));
-    let main_camera = commands
-        .spawn((
+    let mut main_camera = commands.spawn((
+        Camera3d::default(),
+        FixedOrbitTarget(None),
+        ViewerCamera,
+        Transform::from_xyz(55.0, 38.0, 85.0).looking_at(INITIAL_TARGET, Vec3::Y),
+        pan_orbit_camera(),
+    ));
+    #[cfg(not(feature = "legacy-outlines"))]
+    main_camera.insert(RenderLayers::from_layers(&[0, 1]));
+    #[cfg(feature = "legacy-outlines")]
+    {
+        let main_camera = main_camera
+            .insert((
+                Camera {
+                    clear_color: ClearColorConfig::None,
+                    ..default()
+                },
+                RenderLayers::layer(0),
+            ))
+            .id();
+        commands.spawn((
             Camera3d::default(),
             Camera {
-                order: 0,
-                clear_color: ClearColorConfig::None,
+                order: -1,
                 ..default()
             },
-            RenderLayers::layer(0),
-            FixedOrbitTarget(None),
-            ViewerCamera,
-            Transform::from_xyz(55.0, 38.0, 85.0).looking_at(INITIAL_TARGET, Vec3::Y),
-            pan_orbit_camera(),
-        ))
-        .id();
-    commands.spawn((
-        Camera3d::default(),
-        Camera {
-            order: -1,
-            ..default()
-        },
-        RenderLayers::layer(1),
-        OutlineCamera,
-        Transform::IDENTITY,
-        ChildOf(main_camera),
-    ));
+            RenderLayers::layer(1),
+            OutlineCamera,
+            Transform::IDENTITY,
+            ChildOf(main_camera),
+        ));
+    }
 }

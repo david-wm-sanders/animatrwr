@@ -33,8 +33,8 @@ pub struct SkinnedUniforms {
     pub outline_mode: u32,
     /// One to color by bone index, zero to use packed model colors.
     pub bone_color_mode: u32,
-    /// Reserved uniform padding.
-    pub _pad: u32,
+    /// Distance away from the camera in world units, applied only to outline depth.
+    pub outline_depth_offset: f32,
 }
 
 impl Default for SkinnedUniforms {
@@ -46,7 +46,11 @@ impl Default for SkinnedUniforms {
             outline_offset: 0.2,
             outline_mode: 0,
             bone_color_mode: 0,
-            _pad: 0,
+            outline_depth_offset: if cfg!(feature = "legacy-outlines") {
+                0.0
+            } else {
+                1.0
+            },
         }
     }
 }
@@ -118,6 +122,60 @@ pub(super) fn update_skinned_materials(
         let color_mode = u32::from(settings.bone_colors);
         if material.uniforms.bone_color_mode != color_mode {
             material.uniforms.bone_color_mode = color_mode;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn outline_bias_uses_the_last_uniform_word_before_alignment_padding() {
+        let uniforms = SkinnedUniforms::default();
+        let expected: f32 = if cfg!(feature = "legacy-outlines") {
+            0.0
+        } else {
+            1.0
+        };
+        let mut buffer = encase::UniformBuffer::new(Vec::<u8>::new());
+        buffer.write(&uniforms).unwrap();
+        let bytes = buffer.into_inner();
+        let offset = MAX_BONES * 64 + 16 + 4 * 4;
+        assert_eq!(bytes.len(), offset + 16);
+        assert_eq!(bytes[offset..offset + 4], expected.to_le_bytes());
+        let shader = include_str!("skinned_billboard.wesl");
+        assert!(shader.contains("outline_depth_offset: f32,"));
+    }
+
+    // Reference calculation for the shader's clip-space depth replacement.
+    #[test]
+    fn outline_depth_preserves_screen_coordinates_and_clip_planes() {
+        use bevy::camera::CameraProjection;
+        let projection = PerspectiveProjection {
+            near: 0.1,
+            ..default()
+        }
+        .get_clip_from_view();
+        let project = |distance: f32| projection * Vec4::new(0.3, -0.4, -distance, 1.);
+        let outline = |distance: f32| {
+            let mut clip = project(distance);
+            let biased = project(distance + 1.);
+            if clip.w > 0. && clip.z >= 0. && clip.z <= clip.w && biased.w > 0. {
+                clip.z = (biased.z / biased.w * clip.w).clamp(0., clip.z);
+            }
+            clip
+        };
+        for distance in [-2., 0., 0.05] {
+            assert_eq!(outline(distance), project(distance));
+        }
+        for distance in [0.1, 5., 100., 7000.] {
+            let body = project(distance);
+            let edge = outline(distance);
+            assert_eq!(body.xyw(), edge.xyw());
+            assert!(edge.z >= 0. && edge.z < body.z);
+            let behind = project(distance + 2.);
+            assert!(edge.z / edge.w > behind.z / behind.w);
         }
     }
 }
