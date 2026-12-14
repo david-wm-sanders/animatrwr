@@ -82,6 +82,16 @@ mod tests {
     #[test]
     #[ignore = "requires a graphics adapter"]
     fn photographrwr_loads_without_a_window() {
+        capture_fixture(true);
+    }
+
+    #[test]
+    #[ignore = "requires a graphics adapter"]
+    fn photographrwr_coloured_edges() {
+        capture_fixture(false);
+    }
+
+    fn capture_fixture(outlined: bool) {
         let dir = tempfile::tempdir().unwrap();
         let output = dir.path().join("agent.png");
         let request = Cli::try_parse_from([
@@ -126,6 +136,19 @@ mod tests {
         })
         .insert_resource(request)
         .add_plugins(PhotographrwrPlugin);
+        if !outlined {
+            // Expose the red surface to the transparent background at the silhouette.
+            use animatrwr::plugins::voxel_anim::SkinnedBillboardMaterial;
+            let expose_edges = |mut materials: ResMut<Assets<SkinnedBillboardMaterial>>| {
+                for (_, material) in materials.iter_mut() {
+                    material.uniforms.outline_offset = 0.0;
+                }
+            };
+            app.add_systems(
+                PostUpdate,
+                expose_edges.run_if(resource_added::<PreparedPhoto>),
+            );
+        }
         assert!(app.get_sub_app(RenderApp).is_some());
         assert!(!app.is_plugin_added::<bevy::winit::WinitPlugin>());
         assert!(!app.is_plugin_added::<ViewerPlugin>());
@@ -187,5 +210,19 @@ mod tests {
         assert_eq!(frame.color_type, png::ColorType::Rgba);
         assert!(pixels.chunks_exact(4).any(|p| p == [0; 4]));
         assert!(pixels.chunks_exact(4).any(|p| p[3] > 0));
+        let samples = pixels.as_chunks::<4>().0;
+        assert!(samples.contains(&[255, 0, 0, 255]));
+        let mut edges = samples
+            .iter()
+            .filter(|p| (1..255).contains(&p[3]))
+            .peekable();
+        assert!(edges.peek().is_some());
+        if outlined {
+            assert!(samples.contains(&[0, 0, 0, 255]));
+            assert!(edges.all(|p| p[..3] == [0, 0, 0]));
+        } else {
+            // Allow for quantisation of the resolved sRGB and alpha channels.
+            assert!(edges.all(|p| p[0] >= 252 && p[1..3] == [0, 0]));
+        }
     }
 }

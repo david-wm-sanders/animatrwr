@@ -347,10 +347,18 @@ Suggested commit — `Encode and save transparent Photographrwr PNG images`
 
 ### Stage 5 — Investigate alpha and edge quality
 
-- [ ] Inspect alpha distributions for a controlled known-colour fixture. Check transparent backgrounds, opaque interiors and black outlines, and partially covered edge pixels.
-- [ ] Determine whether readback colours are premultiplied and whether camera colour processing changes edge colours.
-- [ ] If measurements confirm premultiplication, decode sRGB to linear colour, divide by non-zero alpha, clamp and re-encode to sRGB. Add regression tests for any conversion.
-- [ ] Record findings and retain native capture if edges composite cleanly.
+- [x] Inspect alpha distributions for a controlled known-colour fixture. Check transparent backgrounds, opaque interiors and black outlines, and partially covered edge pixels.
+- [x] Determine whether readback colours are premultiplied and whether camera colour processing changes edge colours.
+- [x] If measurements confirm premultiplication, decode sRGB to linear colour, divide by non-zero alpha, clamp and re-encode to sRGB. Add regression tests for any conversion.
+- [x] Record findings and retain native capture if edges composite cleanly.
+
+**Stage 5 evidence** — Vulkan on an RTX 5070 Ti, 640 × 480, 4× MSAA. With the outline offset set to zero in the test fixture, an opaque red voxel produced 56 opaque red pixels, 18 pixels at RGBA (137, 0, 0, 64) and 16 at (225, 0, 0, 191) before correction. These match linear coverage weighting followed by sRGB encoding within rounding error. No additional camera correction was indicated. With the normal outline, 20 opaque black pixels and 22 black pixels at alpha 127 surrounded the interior.
+
+**Decision** — Keep native capture. Convert partially covered pixels to straight alpha in the PNG encoder. The corrected fixtures verified red edges, black outlines and transparent black background. This assumes opaque source colours with alpha from coverage. Intrinsically translucent voxel colours were not evaluated. Both GPU tests and 73 library tests passed, with two library tests ignored. Full visual review is pending Stage 6 approval.
+
+```powershell
+cargo test --features bevy/dynamic_linking --bin animatrwr photographrwr_ -- --ignored --nocapture --test-threads=1
+```
 
 | Finding | Next experiment |
 | --- | --- |
