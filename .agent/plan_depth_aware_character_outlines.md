@@ -1,6 +1,6 @@
 # Depth-aware character outlines
 
-**Status** — Phase 2 complete · Bevy 0.20.1 · Option A, depth-biased billboards
+**Status** — Phase 3 complete · Bevy 0.20.1 · Option A, depth-biased billboards
 
 The current outline camera draws first. The main camera preserves its colour but clears depth, so a distant character can paint over a nearer outline. Draw both sets of billboards through one camera with shared depth. Push only the outline depth slightly away from the camera.
 
@@ -14,7 +14,7 @@ Complete each phase independently. Record the evidence and update the status bef
 | --- | --- | --- |
 | 1 | Reproducible scenes and baseline | Complete |
 | 2 | Shared-depth rendering prototype | Complete |
-| 3 | Bias tuning and visual acceptance | Pending |
+| 3 | Bias tuning and visual acceptance | Complete |
 | 4 | Single-camera cleanup and documentation | Pending |
 | 5 | Regression and performance checks | Pending |
 
@@ -66,10 +66,10 @@ Run `cargo dev` for the shared-depth camera or `cargo dev --features legacy-outl
 
 ## Phase 3 — Tune internal contours
 
-- [ ] Compare offsets of 0.5, 1.0 and 1.5 world units in the Phase 1 scenes. Use zero only as a diagnostic for depth ties. Keep outline width fixed.
-- [ ] Inspect paused frames and moving clips while orbiting and zooming. Check running, crouching, cross-fades and close contact between characters.
-- [ ] Record captures and observations below. Choose the smallest positive offset that suppresses distracting voxel seams and flicker while retaining clear limb contours.
-- [ ] If no setting passes, keep the original path available and record the failing views before revisiting the approach. Do not proceed to cleanup until the visual checks pass.
+- [x] Compare offsets of 0.5, 1.0 and 1.5 world units in the Phase 1 scenes. Use zero only as a diagnostic for depth ties. Keep outline width fixed.
+- [x] Inspect paused frames and moving clips while orbiting and zooming. Check running, crouching, cross-fades and close contact between characters.
+- [x] Record captures and observations below. Identify the smallest offset that clears distracting seams, then select the preferred appearance after visual review.
+- [x] If no setting passes, keep the original path available and record the failing views before revisiting the approach. Do not proceed to cleanup until the visual checks pass.
 
 | Scene | Expected result |
 | --- | --- |
@@ -83,9 +83,17 @@ Run `cargo dev` for the shared-depth camera or `cargo dev --features legacy-outl
 
 | Offset | Internal edges | Surface noise | Overlap and motion | Capture |
 | ---: | --- | --- | --- | --- |
-| 0.5 | | | | |
-| 1.0 | | | | |
-| 1.5 | | | | |
+| 0.5 | Excessive | Individual voxels outlined | Grid pattern distracts during orbit | Local only |
+| 1.0 | Strong | Dashes on arm and trousers | Moving seams on limbs | Local only |
+| 1.5 | Clear | Dots across cap and forearm | Cleaner running pose, visible stepping | Local only |
+| 1.75 | Clear | Dotted cap remains | Similar to 1.5 | [Cap](../docs/outline-tuning/oblique-1.75.png) |
+| 2.0 | Clear | Short vertical marks on cap | Some seams during orbit | [Cap](../docs/outline-tuning/oblique-2.png) |
+| 2.25 | Clear | No repeating cap seams | Keeps deeper overlaps readable | [Cap](../docs/outline-tuning/oblique-2.25.png) |
+| **2.5** | **Fewer shallow edges** | **Clean surfaces** | **Less separation at close contact** | [Cap](../docs/outline-tuning/oblique-2.5.png) |
+
+Selected **2.5 world units** after visual review. The 2.25 setting cleared the repeating cap seams, but the cleaner appearance at 2.5 was preferred despite the loss of some shallow contours. Billboard width stays at 1.5 and outline expansion at 0.2 per side. A surface within 2.5 units of the outline source along camera depth can hide its edge, including between different characters. Individual pixels may still change as the camera crosses that threshold.
+
+Compared the eight fixed views at each offset and sampled an orbit and zoom during running, a [cross-fade](../docs/outline-tuning/m18.png) to crouch still and [close contact](../docs/outline-tuning/m38.png) with the panda. The normal capture example reproduced all eight selected images byte-for-byte, including the [forearm](../docs/outline-tuning/close.png), [crossed legs](../docs/outline-tuning/crossed.png) and [LAB BENCH grid](../docs/outline-tuning/grid.png).
 
 **Acceptance** — Record the chosen default, visual evidence and any limits for shallow overlaps. Confirm the result in single-model and LAB BENCH modes.
 

@@ -1,3 +1,7 @@
 target/
 .agent/
 ref/
+
+/docs/outline-tuning/oblique-0.5.png
+/docs/outline-tuning/oblique-1.png
+/docs/outline-tuning/oblique-1.5.png

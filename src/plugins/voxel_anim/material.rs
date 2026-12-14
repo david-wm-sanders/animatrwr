@@ -49,7 +49,8 @@ impl Default for SkinnedUniforms {
             outline_depth_offset: if cfg!(feature = "legacy-outlines") {
                 0.0
             } else {
-                1.0
+                // Clear adjacent voxel steps on slopes while retaining deeper limb contours.
+                2.5
             },
         }
     }
@@ -136,7 +137,7 @@ mod tests {
         let expected: f32 = if cfg!(feature = "legacy-outlines") {
             0.0
         } else {
-            1.0
+            2.5
         };
         let mut buffer = encase::UniformBuffer::new(Vec::<u8>::new());
         buffer.write(&uniforms).unwrap();
@@ -160,7 +161,7 @@ mod tests {
         let project = |distance: f32| projection * Vec4::new(0.3, -0.4, -distance, 1.);
         let outline = |distance: f32| {
             let mut clip = project(distance);
-            let biased = project(distance + 1.);
+            let biased = project(distance + 2.5);
             if clip.w > 0. && clip.z >= 0. && clip.z <= clip.w && biased.w > 0. {
                 clip.z = (biased.z / biased.w * clip.w).clamp(0., clip.z);
             }
@@ -174,7 +175,10 @@ mod tests {
             let edge = outline(distance);
             assert_eq!(body.xyw(), edge.xyw());
             assert!(edge.z >= 0. && edge.z < body.z);
-            let behind = project(distance + 2.);
+            // A neighbouring surface hides the outline, a deeper overlap reveals it.
+            let adjacent = project(distance + 2.);
+            assert!(edge.z / edge.w < adjacent.z / adjacent.w);
+            let behind = project(distance + 3.);
             assert!(edge.z / edge.w > behind.z / behind.w);
         }
     }
