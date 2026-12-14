@@ -8,6 +8,7 @@ use crate::{
     AnimationPlayer, AnimationSet, VoxelAnimSet, VoxelRenderSettings, VoxelSpawnFailed,
     assets::{VoxelAnimationAsset, VoxelModelAsset},
     components::VoxelModelRef,
+    plugins::voxel_anim::LoopMode,
 };
 use bevy::prelude::*;
 use bevy::window::{PresentMode, PrimaryWindow};
@@ -78,6 +79,7 @@ struct HudData<'w> {
     progress: Option<Res<'w, BenchmarkProgress>>,
     settings: Res<'w, VoxelRenderSettings>,
     viewer: Res<'w, AnimationViewer>,
+    loop_mode: Res<'w, LoopMode>,
     catalog: Res<'w, ModelCatalog>,
     selection: Res<'w, ViewerSelection>,
     mode: Res<'w, ViewerMode>,
@@ -104,6 +106,7 @@ fn update_viewer_hud(
         progress,
         settings,
         viewer,
+        loop_mode,
         catalog,
         selection,
         mode,
@@ -155,6 +158,7 @@ fn update_viewer_hud(
             || model_ref.is_changed()
             || animation_set.is_changed()
             || settings.is_changed()
+            || loop_mode.is_changed()
             || mode.is_changed()
             || catalog.is_changed()
             || selection.is_changed()
@@ -215,8 +219,9 @@ fn update_viewer_hud(
                 Some(false) => "V: Toggle VSync (OFF)\n",
                 None => "",
             };
+            let loop_label = if loop_mode.0 { "ON" } else { "OFF" };
             cache.body = format!(
-                "{model_line}\nAnimation: [{animation_position}/{animation_total}] {}{}\n\n{camera_controls}\n\nANIMATION:\n{model_controls}\n\nOTHER:\n{stress_controls}G: Toggle skeleton\nB: Bypass skinning ({})\nC: Toggle model/bone colors ({})\n{vsync_control}H: Hide UI",
+                "{model_line}\nAnimation: [{animation_position}/{animation_total}] {}{}\n\n{camera_controls}\n\nANIMATION:\n{model_controls}\nL: Loop mode ({loop_label})\n\nOTHER:\n{stress_controls}G: Toggle skeleton\nB: Bypass skinning ({})\nC: Toggle model/bone colors ({})\n{vsync_control}H: Hide UI",
                 player.clip_name,
                 if player.playing { "" } else { " (paused)" },
                 if settings.bypass_skinning {

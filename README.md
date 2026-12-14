@@ -36,6 +36,7 @@ Run `cargo build --release` and distribute just `target/release/animatrwr.exe`. 
 | `X` | Toggle the all-model stress test |
 | `V` | Toggle VSync (on by default). The setting carries between the single-character viewer and interactive LAB BENCH. Automated benchmarks keep VSync off. |
 | `Space` | Pause or resume playback, or replay a finished clip |
+| `L` | Toggle Loop Mode for one-shot clips (off by default). Enabling it restarts finished one-shot clips. |
 | `,` | Step backward by 1/30 second and pause |
 | `.` | Step forward by 1/30 second and pause |
 | `G` | Toggle stick skeleton visualization |
@@ -137,7 +138,7 @@ The helper returns an entity immediately and queues the character while its asse
 
 If an asset fails to load, a clip is missing or a model has no renderable voxels, the plugin stops polling and records the reason on that entity. Use `Query<(Entity, &VoxelSpawnFailed), Added<VoxelSpawnFailed>>` to handle each failure once and despawn the entity when you no longer need it.
 
-`AnimationPlayer::play_clip` switches clips at runtime and accepts a blend duration in seconds. The plugin writes an `AnimationFinished` message when a non-looping clip reaches its end.
+`AnimationPlayer::play_clip` switches clips at runtime and accepts a blend duration in seconds. The plugin writes an `AnimationFinished` message when playback stops at a one-shot boundary.
 
 ## Code guide
 

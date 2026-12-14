@@ -6,7 +6,8 @@ use super::{
     ui::SearchState,
 };
 use crate::{
-    AnimationPlayer, AnimationSet, ClipTransition, VoxelRenderSettings, assets::VoxelAnimationAsset,
+    AnimationPlayer, AnimationSet, ClipTransition, VoxelRenderSettings,
+    assets::VoxelAnimationAsset, plugins::voxel_anim::LoopMode,
 };
 use bevy::prelude::*;
 use bevy::window::{PresentMode, PrimaryWindow};
@@ -34,6 +35,7 @@ fn display_shortcuts(
     mut windows: Query<&mut Window, With<PrimaryWindow>>,
     mut viewer: ResMut<AnimationViewer>,
     mut settings: ResMut<VoxelRenderSettings>,
+    mut loop_mode: ResMut<LoopMode>,
 ) {
     if benchmark.is_none()
         && keys.just_pressed(KeyCode::KeyV)
@@ -46,6 +48,9 @@ fn display_shortcuts(
     }
     if keys.just_pressed(KeyCode::KeyH) {
         viewer.show_ui = !viewer.show_ui;
+    }
+    if keys.just_pressed(KeyCode::KeyL) {
+        loop_mode.0 = !loop_mode.0;
     }
     if keys.just_pressed(KeyCode::KeyG) {
         viewer.show_sticks = !viewer.show_sticks;
@@ -108,18 +113,11 @@ fn playback_shortcuts(
             continue;
         };
         if keys.just_pressed(KeyCode::Space) {
-            if !player.playing
-                && let Some(&index) = animation.name_to_index.get(&player.clip_name)
+            if let Some(&index) = animation.name_to_index.get(&player.clip_name)
+                && let Some(clip) = animation.clips.get(index)
+                && let Some(time) = player.finished_clip_restart_time(clip)
             {
-                let clip = &animation.clips[index];
-                if !clip.looped && clip.end_time > 0.0 {
-                    let reverse = player.speed * clip.speed < 0.0;
-                    if reverse && player.time <= 0.0 {
-                        player.time = clip.end_time;
-                    } else if !reverse && player.time >= clip.end_time {
-                        player.time = 0.0;
-                    }
-                }
+                player.time = time;
             }
             player.playing = !player.playing;
         }

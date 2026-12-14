@@ -1,4 +1,5 @@
 //! Clip sampling and cross-fades in particle space, followed by rigid bone transforms.
+use super::LoopMode;
 use crate::assets::*;
 use crate::components::*;
 use bevy::prelude::*;
@@ -7,6 +8,7 @@ pub(super) fn animate_skeletons(
     time: Res<Time>,
     models: Res<Assets<VoxelModelAsset>>,
     animations: Res<Assets<VoxelAnimationAsset>>,
+    loop_mode: Option<Res<LoopMode>>,
     mut finished: MessageWriter<AnimationFinished>,
     mut query: Query<(
         Entity,
@@ -17,6 +19,8 @@ pub(super) fn animate_skeletons(
         &mut ClipTransition,
     )>,
 ) {
+    let force_loop = loop_mode.as_ref().is_some_and(|mode| mode.0);
+    let loop_just_enabled = force_loop && loop_mode.is_some_and(|mode| mode.is_changed());
     for (entity, mut skeleton, mut player, animation_set, model_ref, mut transition) in &mut query {
         let Some(animation) = animations.get(&animation_set.0) else {
             continue;
@@ -32,6 +36,10 @@ pub(super) fn animate_skeletons(
             continue;
         }
 
+        if loop_just_enabled && let Some(start) = player.finished_clip_restart_time(clip) {
+            player.time = start;
+            player.playing = true;
+        }
         let completed = {
             let player = &mut *player;
             advance_clip(
@@ -40,6 +48,7 @@ pub(super) fn animate_skeletons(
                 player.speed,
                 clip,
                 time.delta_secs(),
+                force_loop,
             )
         };
         if completed {
@@ -49,7 +58,9 @@ pub(super) fn animate_skeletons(
             });
         }
 
-        let Some((frame0, frame1, fraction)) = sample_clip(clip, player.time) else {
+        let Some((frame0, frame1, fraction)) =
+            sample_clip(clip, player.time, player.playing, force_loop)
+        else {
             continue;
         };
         if let Some(outgoing) = transition.outgoing.as_mut() {
@@ -62,8 +73,11 @@ pub(super) fn animate_skeletons(
                     outgoing.speed,
                     old_clip,
                     time.delta_secs(),
+                    force_loop,
                 );
-                if let Some((old0, old1, old_fraction)) = sample_clip(old_clip, outgoing.time) {
+                if let Some((old0, old1, old_fraction)) =
+                    sample_clip(old_clip, outgoing.time, outgoing.playing, force_loop)
+                {
                     let amount = (outgoing.elapsed / outgoing.duration).clamp(0.0, 1.0);
                     update_bones_blended(
                         &mut skeleton,
@@ -93,13 +107,14 @@ fn advance_clip(
     speed: f32,
     clip: &AnimationClip,
     delta: f32,
+    force_loop: bool,
 ) -> bool {
     if !*playing {
         *time = time.clamp(0.0, clip.end_time.max(0.0));
         return false;
     }
     let step = delta * speed * clip.speed;
-    if clip.looped && clip.end_time > 0.0 {
+    if (clip.looped || force_loop) && clip.end_time > 0.0 {
         *time = (*time + step).rem_euclid(clip.end_time);
         false
     } else if clip.end_time > 0.0 {
@@ -122,16 +137,24 @@ fn advance_clip(
 
 /// Return the surrounding frames and interpolation fraction. Looping clips
 /// can interpolate across the seam when the first or last key leaves a gap.
-fn sample_clip(clip: &AnimationClip, time: f32) -> Option<(&Keyframe, &Keyframe, f32)> {
+fn sample_clip(
+    clip: &AnimationClip,
+    time: f32,
+    playing: bool,
+    force_loop: bool,
+) -> Option<(&Keyframe, &Keyframe, f32)> {
     let frames = &clip.keyframes;
     if frames.is_empty() {
         return None;
     }
+    // Hold the authored pose when a one-shot is paused at an endpoint.
+    let looping = clip.looped
+        || (force_loop && clip.end_time > 0.0 && (playing || (time > 0.0 && time < clip.end_time)));
     let after = frames.partition_point(|frame| frame.time <= time);
     Some(if frames.len() == 1 {
         (&frames[0], &frames[0], 0.0)
     } else if after == 0 {
-        if clip.looped && clip.end_time > 0.0 {
+        if looping && clip.end_time > 0.0 {
             let last = frames.last()?;
             let first = &frames[0];
             let span = (clip.end_time - last.time + first.time).max(1e-6);
@@ -145,7 +168,7 @@ fn sample_clip(clip: &AnimationClip, time: f32) -> Option<(&Keyframe, &Keyframe,
         let b = &frames[after];
         let span = (b.time - a.time).max(1e-6);
         (a, b, ((time - a.time) / span).clamp(0.0, 1.0))
-    } else if clip.looped && clip.end_time > frames.last()?.time {
+    } else if looping && clip.end_time > frames.last()?.time {
         let last = frames.last()?;
         let first = &frames[0];
         let span = (clip.end_time - last.time + first.time).max(1e-6);
@@ -212,15 +235,74 @@ mod tests {
             keyframes: vec![],
         };
         let (mut time, mut playing) = (0.75, true);
-        assert!(!advance_clip(&mut time, &mut playing, 0.5, &clip, 0.5));
+        assert!(!advance_clip(
+            &mut time,
+            &mut playing,
+            0.5,
+            &clip,
+            0.5,
+            false
+        ));
         assert_eq!(time, 0.25);
-        assert!(!advance_clip(&mut time, &mut playing, -1., &clip, 0.25));
+        assert!(!advance_clip(
+            &mut time,
+            &mut playing,
+            -1.,
+            &clip,
+            0.25,
+            false
+        ));
         assert_eq!(time, 0.75);
         clip.looped = false;
-        assert!(advance_clip(&mut time, &mut playing, -1., &clip, 0.5));
+        assert!(advance_clip(
+            &mut time,
+            &mut playing,
+            -1.,
+            &clip,
+            0.5,
+            false
+        ));
         assert_eq!((time, playing), (0., false));
-        assert!(!advance_clip(&mut time, &mut playing, 1., &clip, 0.5));
+        assert!(!advance_clip(
+            &mut time,
+            &mut playing,
+            1.,
+            &clip,
+            0.5,
+            false
+        ));
         assert_eq!(time, 0.);
+    }
+
+    #[test]
+    fn loop_mode_wraps_one_shots_in_both_directions_and_leaves_zero_duration_clips_alone() {
+        let mut clip = AnimationClip {
+            looped: false,
+            end_time: 1.,
+            speed: 1.,
+            keyframes: vec![],
+        };
+        let (mut time, mut playing) = (0.75, true);
+        assert!(!advance_clip(&mut time, &mut playing, 1., &clip, 0.5, true));
+        assert_eq!((time, playing), (0.25, true));
+        assert!(!advance_clip(
+            &mut time,
+            &mut playing,
+            -1.,
+            &clip,
+            0.5,
+            true
+        ));
+        assert_eq!((time, playing), (0.75, true));
+        assert!(advance_clip(&mut time, &mut playing, 1., &clip, 0.5, false));
+        assert_eq!((time, playing), (1., false));
+        assert!(!advance_clip(&mut time, &mut playing, 1., &clip, 0.5, true));
+        assert_eq!((time, playing), (1., false));
+
+        clip.end_time = 0.;
+        (time, playing) = (0., true);
+        assert!(!advance_clip(&mut time, &mut playing, 1., &clip, 0.5, true));
+        assert_eq!((time, playing), (0.5, true));
     }
 
     #[test]
@@ -236,11 +318,32 @@ mod tests {
                 })
                 .into(),
         };
-        let (a, b, t) = sample_clip(&clip, 0.).unwrap();
+        let (a, b, t) = sample_clip(&clip, 0., true, false).unwrap();
         assert_eq!((a.time, b.time, t), (0.75, 0.25, 0.5));
         clip.keyframes.pop();
-        let (a, b, t) = sample_clip(&clip, 0.9).unwrap();
+        let (a, b, t) = sample_clip(&clip, 0.9, true, false).unwrap();
         assert_eq!((a.time, b.time, t), (0.25, 0.25, 0.));
+    }
+
+    #[test]
+    fn loop_mode_blends_across_the_seam_but_holds_paused_endpoints() {
+        let clip = AnimationClip {
+            looped: false,
+            end_time: 1.,
+            speed: 1.,
+            keyframes: [0.25, 0.75]
+                .map(|time| Keyframe {
+                    time,
+                    positions: vec![],
+                })
+                .into(),
+        };
+        let (a, b, t) = sample_clip(&clip, 0., true, true).unwrap();
+        assert_eq!((a.time, b.time, t), (0.75, 0.25, 0.5));
+        let (a, b, t) = sample_clip(&clip, 0., false, true).unwrap();
+        assert_eq!((a.time, b.time, t), (0.25, 0.25, 0.));
+        let (a, b, t) = sample_clip(&clip, 1., false, true).unwrap();
+        assert_eq!((a.time, b.time, t), (0.75, 0.75, 0.));
     }
 
     #[test]

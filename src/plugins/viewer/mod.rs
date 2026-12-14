@@ -8,7 +8,7 @@ mod debug;
 mod stress_test;
 mod ui;
 
-use crate::VoxelAnimSet;
+use crate::{VoxelAnimSet, plugins::voxel_anim::LoopMode};
 pub use benchmark::{BenchmarkPreset, LabBenchPlugin, PartialGrid};
 use bevy::prelude::*;
 pub use camera::setup_scene;
@@ -58,6 +58,7 @@ impl Plugin for ViewerPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<ViewerMode>()
             .init_resource::<AnimationViewer>()
+            .init_resource::<LoopMode>()
             .configure_sets(
                 Update,
                 (ViewerSet::Mode, ViewerSet::Search, ViewerSet::Shortcuts)

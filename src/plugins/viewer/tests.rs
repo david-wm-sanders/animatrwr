@@ -549,6 +549,116 @@ fn space_replays_finished_clips_and_resumes_mid_clip() {
 }
 
 #[test]
+fn loop_mode_wraps_without_completion_and_carries_through_the_grid() {
+    let mut app = viewer_with_catalog();
+    let world = app.world_mut();
+    let id = world.resource::<ViewerSelection>().character.unwrap();
+    let single = world.get::<crate::AnimationSet>(id).unwrap().0.clone();
+    let grid = world.resource::<ModelCatalog>().animations.clone().unwrap();
+    let end = {
+        let mut animations = world.resource_mut::<Assets<VoxelAnimationAsset>>();
+        for handle in [&single, &grid] {
+            animations.get_mut(handle).unwrap().clips[0].looped = false;
+        }
+        animations.get(&single).unwrap().clips[0].end_time
+    };
+    world
+        .resource_mut::<Time>()
+        .advance_by(std::time::Duration::from_millis(100));
+    let press = |world: &mut World, key| {
+        world.resource_mut::<ButtonInput<KeyCode>>().press(key);
+        world.run_schedule(Update);
+        world.resource_mut::<ButtonInput<KeyCode>>().reset(key);
+    };
+    let assert_hud = |world: &mut World, label| {
+        assert!(
+            world
+                .query::<&Text>()
+                .iter(world)
+                .any(|text| text.contains(label))
+        );
+    };
+    let mut finished = world
+        .resource::<Messages<AnimationFinished>>()
+        .get_cursor_current();
+    let mut player = world.get_mut::<AnimationPlayer>(id).unwrap();
+    player.time = end - 0.05;
+    player.playing = true;
+    world.run_schedule(Update);
+    assert_hud(world, "L: Loop mode (OFF)");
+    assert_eq!(
+        finished
+            .read(world.resource::<Messages<AnimationFinished>>())
+            .count(),
+        1
+    );
+
+    press(world, KeyCode::KeyL);
+    assert_hud(world, "L: Loop mode (ON)");
+    let player = world.get::<AnimationPlayer>(id).unwrap();
+    assert!(player.playing);
+    assert!((player.time - 0.1).abs() < 1e-5);
+    world.get_mut::<AnimationPlayer>(id).unwrap().time = end - 0.05;
+    press(world, KeyCode::KeyX);
+    assert_hud(world, "L: Loop mode (ON)");
+    let mut players = world.query::<&mut AnimationPlayer>();
+    assert_eq!(players.iter(world).count(), 2);
+    for mut player in players.iter_mut(world) {
+        assert!(player.playing);
+        assert!((player.time - 0.05).abs() < 1e-5);
+        player.time = end - 0.05;
+    }
+    assert_eq!(
+        finished
+            .read(world.resource::<Messages<AnimationFinished>>())
+            .count(),
+        0
+    );
+
+    press(world, KeyCode::KeyL);
+    assert_hud(world, "L: Loop mode (OFF)");
+    assert!(
+        players
+            .iter(world)
+            .all(|player| !player.playing && player.time == end)
+    );
+    assert_eq!(
+        finished
+            .read(world.resource::<Messages<AnimationFinished>>())
+            .count(),
+        2
+    );
+    press(world, KeyCode::KeyL);
+    assert!(
+        players
+            .iter(world)
+            .all(|player| player.playing && (player.time - 0.1).abs() < 1e-5)
+    );
+    press(world, KeyCode::KeyX);
+    assert_hud(world, "L: Loop mode (ON)");
+    assert!(players.single(world).unwrap().playing);
+
+    press(world, KeyCode::KeyL);
+    let mut player = players.single_mut(world).unwrap();
+    player.speed = -1.0;
+    player.time = 0.05;
+    world.run_schedule(Update);
+    let player = players.single(world).unwrap();
+    assert_eq!((player.time, player.playing), (0.0, false));
+    press(world, KeyCode::KeyL);
+    let player = players.single(world).unwrap();
+    assert!(player.playing);
+    assert!((player.time - (end - 0.1)).abs() < 1e-5);
+
+    press(world, KeyCode::Space);
+    let paused_time = players.single(world).unwrap().time;
+    press(world, KeyCode::KeyL);
+    press(world, KeyCode::KeyL);
+    let player = players.single(world).unwrap();
+    assert_eq!((player.time, player.playing), (paused_time, false));
+}
+
+#[test]
 fn hud_reports_a_failed_selection_and_model_switching_recovers() {
     let mut app = viewer_with_catalog();
     let world = app.world_mut();

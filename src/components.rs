@@ -3,7 +3,7 @@
 //! refer back to the same [`SkeletonData`] through [`SkinnedMeshInstance`].
 use bevy::prelude::*;
 
-use crate::assets::{VoxelAnimationAsset, VoxelModelAsset};
+use crate::assets::{AnimationClip, VoxelAnimationAsset, VoxelModelAsset};
 
 /// Maximum supported sticks per character, mirrored in `skinned_billboard.wesl`.
 pub const MAX_BONES: usize = 17;
@@ -62,6 +62,17 @@ pub struct AnimationPlayer {
 }
 
 impl AnimationPlayer {
+    pub(crate) fn finished_clip_restart_time(&self, clip: &AnimationClip) -> Option<f32> {
+        if self.playing || clip.looped || clip.end_time.is_nan() || clip.end_time <= 0.0 {
+            return None;
+        }
+        if self.speed * clip.speed < 0.0 {
+            (self.time <= 0.0).then_some(clip.end_time)
+        } else {
+            (self.time >= clip.end_time).then_some(0.0)
+        }
+    }
+
     /// Starts a different clip at time zero, preserving playback speed.
     ///
     /// A positive `blend_seconds` blends particle positions from the outgoing clip.
@@ -170,7 +181,7 @@ pub struct SkinnedMeshInstance {
 
 pub use crate::plugins::viewer::AnimationViewer;
 
-/// Emitted when a playing, non-looping clip reaches its forward or reverse boundary.
+/// Emitted when playback stops at the forward or reverse boundary of a one-shot clip.
 #[derive(Message, Clone, Debug)]
 pub struct AnimationFinished {
     /// Character that reached the boundary.

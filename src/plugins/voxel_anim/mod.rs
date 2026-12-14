@@ -16,6 +16,9 @@ pub use mesh::build_voxel_billboard_mesh;
 pub use spawn::spawn_voxel_character;
 pub(crate) use spawn::{prepare_pending_characters, spawn_voxel_character_with_playback};
 
+#[derive(Resource, Default)]
+pub(crate) struct LoopMode(pub bool);
+
 /// Ordered phases in Bevy's `Update` schedule. Controls and debug drawing are extension points.
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
 pub enum VoxelAnimSet {
