@@ -12,6 +12,7 @@ use crate::{
     VoxelAnimSet,
     plugins::voxel_anim::{LoopMode, VoxelGeometryCache},
 };
+pub use crate::plugins::voxel_anim::VoxelHollowing;
 pub use benchmark::{BenchmarkPreset, LabBenchPlugin, PartialGrid};
 use bevy::prelude::*;
 pub use camera::setup_scene;
@@ -55,7 +56,11 @@ enum ViewerSet {
 /// Includes the fallback character, camera controllers, model catalog, controls,
 /// picker, HUD, skeleton overlay and stress test. Call [`configure_rwr_source`]
 /// before `DefaultPlugins` to enable external game data.
-pub struct ViewerPlugin;
+#[derive(Default)]
+pub struct ViewerPlugin {
+    /// Applies only to the LAB BENCH grid. Defaults to full geometry.
+    pub hollowing: VoxelHollowing,
+}
 
 impl Plugin for ViewerPlugin {
     fn build(&self, app: &mut App) {
@@ -69,7 +74,10 @@ impl Plugin for ViewerPlugin {
                     .chain()
                     .in_set(VoxelAnimSet::Controls),
             )
-            .add_plugins((stress_test::StressTestPlugin, camera::ViewerCameraPlugin));
+            .add_plugins((
+                stress_test::StressTestPlugin(self.hollowing),
+                camera::ViewerCameraPlugin,
+            ));
         catalog::register(app);
         controls::register(app);
         debug::register(app);

@@ -1,6 +1,6 @@
 # GPU point cloud optimisation — Hollow voxel models
 
-**Status** — Phases 1–5 measured · Phases 6–8 planned for LAB BENCH · Bevy 0.20.1
+**Status** — Phases 1–5 measured · Phase 6 steps 1–4 implemented, awaiting review before tests · Bevy 0.20.1
 
 Target consistent **60 FPS or better** in LAB BENCH with all 267 models visible and no characters culled. Keep the single-character viewer as a full-detail reference. Retain hollowing only if it produces a repeatable playback speedup and passes visual review at the full-grid viewing distance.
 
@@ -118,10 +118,10 @@ Expose a `VoxelHollowing` choice during [ViewerPlugin setup](../../src/plugins/v
 | `Faces` | All six face neighbours at ±X, ±Y and ±Z | 522,838 | 7.04% |
 | `Neighbours` | All 26 face, edge and corner neighbours | 554,138 | 1.48% |
 
-- [ ] Keep one outer layer in both filters. Test each point against the complete original occupancy grid. A six-face enclosure needs at least seven points including the centre, while a 26-neighbour enclosure needs 27.
-- [ ] Apply the selected filter only to grid characters. Use full geometry for the single-character viewer, embedded fallback and standalone plugin. Consider single-character support and default enablement separately after LAB BENCH proves the benefit.
-- [ ] Key cached geometry by model and effective filter. Invalidate every variant on model changes. Continue sharing identical billboard meshes by retained count while keeping each variant's point buffer and bounds correct.
-- [ ] Keep both counts on one HUD line, for example `Voxels: 522,838 / 562,443 (GPU / source)`. Report the active filter and scene totals in benchmark output so cached full-detail copies cannot inflate grid counts.
+- [x] Keep one outer layer in both filters. Test each point against the complete original occupancy grid. A six-face enclosure needs at least seven points including the centre, while a 26-neighbour enclosure needs 27.
+- [x] Apply the selected filter only to grid characters. The executable selects `Faces` for the experiment. `ViewerPlugin::default()` uses `Disabled`. Use full geometry for the single-character viewer, embedded fallback and standalone plugin. Consider single-character support and default enablement separately after LAB BENCH proves the benefit.
+- [x] Key cached geometry by model and effective filter. Invalidate every variant on model changes. Continue sharing identical billboard meshes by retained count while keeping each variant's point buffer and bounds correct.
+- [x] Keep both counts on one HUD line, for example `Voxels: 522,838 gpu / 562,443 src`. Report the active filter and scene totals in benchmark output so cached full-detail copies cannot inflate grid counts.
 - [ ] Test entering and exiting LAB BENCH repeatedly with the same model selected. Check equal GPU and source counts in single view and the expected counts for all three grid configurations.
 
 ### Phase 7 — Review the one-layer shell and experiment with coverage

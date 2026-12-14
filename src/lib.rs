@@ -15,7 +15,7 @@
 //!
 //! let mut app = App::new();
 //! configure_rwr_source(&mut app, None);
-//! app.add_plugins((DefaultPlugins, VoxelAnimPlugin, ViewerPlugin)).run();
+//! app.add_plugins((DefaultPlugins, VoxelAnimPlugin, ViewerPlugin::default())).run();
 //! ```
 //!
 //! # Custom applications
@@ -38,7 +38,7 @@ pub mod systems;
 pub use components::{
     AnimationFinished, AnimationPlayer, AnimationSet, ClipTransition, VoxelSpawnFailed,
 };
-pub use plugins::viewer::ViewerPlugin;
+pub use plugins::viewer::{ViewerPlugin, VoxelHollowing};
 pub use plugins::voxel_anim::{
     VoxelAnimPlugin, VoxelAnimSet, VoxelRenderSettings, spawn_voxel_character,
 };

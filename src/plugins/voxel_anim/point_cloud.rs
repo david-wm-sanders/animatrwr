@@ -3,10 +3,31 @@ use crate::components::VoxelPoint;
 use bevy::math::IVec3;
 use std::borrow::Cow;
 
-/// Face neighbours alone leave diagonal gaps between camera-facing billboards.
-/// Keep a point whenever any of its 26 neighbours lacks a point on the same bone.
-pub(super) fn surface_points(points: &[VoxelPoint]) -> Cow<'_, [VoxelPoint]> {
-    if points.len() < 27 {
+/// Same-bone coverage required to omit a point from LAB BENCH geometry.
+#[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
+pub enum VoxelHollowing {
+    /// Keep all source points.
+    #[default]
+    Disabled,
+    /// Require six occupied faces. Diagonal gaps may be visible up close.
+    Faces,
+    /// Require all 26 surrounding cells, including edges and corners.
+    Neighbours,
+}
+
+#[derive(bevy::prelude::Component)]
+pub(crate) struct GridHollowing(pub VoxelHollowing);
+
+pub(super) fn surface_points(
+    points: &[VoxelPoint],
+    filter: VoxelHollowing,
+) -> Cow<'_, [VoxelPoint]> {
+    let minimum = match filter {
+        VoxelHollowing::Disabled => return Cow::Borrowed(points),
+        VoxelHollowing::Faces => 7,
+        VoxelHollowing::Neighbours => 27,
+    };
+    if points.len() < minimum {
         return Cow::Borrowed(points);
     }
 
@@ -56,12 +77,19 @@ pub(super) fn surface_points(points: &[VoxelPoint]) -> Cow<'_, [VoxelPoint]> {
     for point in points {
         let start = corner(point);
         let bone = 1 << point.bone_index;
-        let exposed = (0..3).any(|z| {
-            (0..3).any(|y| {
-                let row = start + z * plane + y * width;
-                occupied[row] & occupied[row + 1] & occupied[row + 2] & bone == 0
+        let exposed = if filter == VoxelHollowing::Faces {
+            let centre = start + 1 + width + plane;
+            [1, width, plane].into_iter().any(|stride| {
+                occupied[centre - stride] & occupied[centre + stride] & bone == 0
             })
-        });
+        } else {
+            (0..3).any(|z| {
+                (0..3).any(|y| {
+                    let row = start + z * plane + y * width;
+                    occupied[row] & occupied[row + 1] & occupied[row + 2] & bone == 0
+                })
+            })
+        };
         if exposed {
             surface.push(*point);
         }
@@ -72,6 +100,7 @@ pub(super) fn surface_points(points: &[VoxelPoint]) -> Cow<'_, [VoxelPoint]> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use VoxelHollowing::Neighbours;
     use bevy::prelude::*;
 
     fn point(cell: IVec3) -> VoxelPoint {
@@ -98,7 +127,7 @@ mod tests {
     fn solid_cube_keeps_one_layer_in_source_order() {
         let mut points = cube(2);
         points[0].color = LinearRgba::BLACK;
-        let surface = surface_points(&points);
+        let surface = surface_points(&points, Neighbours);
         assert_eq!(surface.len(), 125 - 27);
         let expected = points
             .iter()
@@ -114,19 +143,19 @@ mod tests {
     fn exposed_faces_survive_including_cavities_and_thin_surfaces() {
         let mut points = cube(2);
         points.retain(|p| p.position != Vec3::ZERO);
-        assert_eq!(surface_points(&points).len(), points.len());
+        assert_eq!(surface_points(&points, Neighbours).len(), points.len());
         points.retain(|p| p.position.abs().max_element() == 2.);
-        assert_eq!(surface_points(&points).len(), points.len());
+        assert_eq!(surface_points(&points, Neighbours).len(), points.len());
         points.retain(|p| p.position.x == 2.);
         points.push(point(IVec3::splat(-10)));
-        assert_eq!(surface_points(&points).len(), points.len());
+        assert_eq!(surface_points(&points, Neighbours).len(), points.len());
     }
 
     #[test]
     fn only_neighbours_on_the_same_bone_provide_cover() {
         let mut solid = cube(1);
         solid[0].bone_index = 2;
-        assert_eq!(surface_points(&solid).len(), solid.len());
+        assert_eq!(surface_points(&solid, Neighbours).len(), solid.len());
     }
 
     #[test]
@@ -146,7 +175,10 @@ mod tests {
             .collect();
         let source: usize = clouds.iter().map(Vec::len).sum();
         let start = std::time::Instant::now();
-        let surfaces: Vec<_> = clouds.iter().map(|points| surface_points(points)).collect();
+        let surfaces: Vec<_> = clouds
+            .iter()
+            .map(|points| surface_points(points, Neighbours))
+            .collect();
         let elapsed = start.elapsed();
         let kept: usize = surfaces.iter().map(|points| points.len()).sum();
         println!(
@@ -176,7 +208,7 @@ mod tests {
         for x in [0.5, f32::NAN, f32::INFINITY, 16_777_216., 1_000_000.] {
             let mut points = cube(1);
             points[0].position.x = x;
-            assert!(matches!(surface_points(&points), Cow::Borrowed(_)));
+            assert!(matches!(surface_points(&points, Neighbours), Cow::Borrowed(_)));
         }
     }
 }

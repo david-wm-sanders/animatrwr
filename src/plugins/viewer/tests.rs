@@ -487,7 +487,7 @@ fn viewer_with_catalog() -> App {
         .add_plugins((
             bevy::input::InputPlugin,
             bevy::gizmos::GizmoPlugin,
-            ViewerPlugin,
+            ViewerPlugin::default(),
         ));
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
     loop {
@@ -938,7 +938,7 @@ fn benchmark_progress_appears_below_voxel_count_without_replacing_the_model() {
             .find(|t| t.starts_with("FPS:"))
             .unwrap();
         assert!(text.contains(&format!(
-            "\nVoxels: 1,896 gpu / 2,009 src\nBenchmark: Quick\n{stage}\nModel: [2/2] second"
+            "\nVoxels: 2,009 gpu / 2,009 src\nBenchmark: Quick\n{stage}\nModel: [2/2] second"
         )));
         progress = world.remove_resource().unwrap();
     }
@@ -1144,7 +1144,7 @@ fn installed_catalog_and_grid() {
         .add_plugins((
             bevy::input::InputPlugin,
             bevy::gizmos::GizmoPlugin,
-            ViewerPlugin,
+            ViewerPlugin::default(),
         ));
     let candidates = app
         .world()

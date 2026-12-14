@@ -1,6 +1,6 @@
 //! Deferred spawning keeps the entity ID stable while assets load.
 //! The two render children share geometry and have distinct material uniforms.
-use super::{SkinnedBillboardMaterial, SkinnedUniforms, VoxelGeometryCache};
+use super::{GridHollowing, SkinnedBillboardMaterial, SkinnedUniforms, VoxelGeometryCache};
 use crate::assets::{VoxelAnimationAsset, VoxelModelAsset};
 use crate::components::*;
 use bevy::asset::LoadState;
@@ -133,14 +133,14 @@ impl SpawnAssets<'_> {
 
 pub(crate) fn prepare_pending_characters(
     mut commands: Commands,
-    pending: Query<(Entity, &PendingVoxelCharacter)>,
+    pending: Query<(Entity, &PendingVoxelCharacter, Option<&GridHollowing>)>,
     assets: SpawnAssets,
     mut cache: ResMut<VoxelGeometryCache>,
     mut materials: ResMut<Assets<SkinnedBillboardMaterial>>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut point_buffers: ResMut<Assets<ShaderBuffer>>,
 ) {
-    for (entity, pending) in &pending {
+    for (entity, pending, hollowing) in &pending {
         let model = match assets.resolve(pending) {
             Ok(Some(model)) => model,
             Ok(None) => continue,
@@ -157,8 +157,13 @@ pub(crate) fn prepare_pending_characters(
             }
         };
 
-        let geometry =
-            cache.get_or_create(pending.model.id(), model, &mut meshes, &mut point_buffers);
+        let geometry = cache.get_or_create(
+            pending.model.id(),
+            model,
+            hollowing.map(|filter| filter.0).unwrap_or_default(),
+            &mut meshes,
+            &mut point_buffers,
+        );
         let main_material = materials.add(SkinnedBillboardMaterial {
             uniforms: SkinnedUniforms::default(),
             points: geometry.points.clone(),

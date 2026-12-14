@@ -1,25 +1,29 @@
 //! Stress-test transitions own the grid entities, leaving the single-model selection intact.
 use super::{
-    ViewerMode,
+    ViewerMode, VoxelHollowing,
     catalog::{CatalogSelection, ModelCatalog, ViewerSelection, preferred_clip},
 };
 use crate::{
     AnimationPlayer, assets::VoxelAnimationAsset,
-    plugins::voxel_anim::spawn_voxel_character_with_playback,
+    plugins::voxel_anim::{GridHollowing, spawn_voxel_character_with_playback},
 };
 use bevy::prelude::*;
 
-pub(super) struct StressTestPlugin;
+pub(super) struct StressTestPlugin(pub VoxelHollowing);
 
 impl Plugin for StressTestPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<StressTestState>()
-            .add_systems(Update, toggle.in_set(super::ViewerSet::Mode));
+        app.insert_resource(StressTestState {
+            hollowing: self.0,
+            ..default()
+        })
+        .add_systems(Update, toggle.in_set(super::ViewerSet::Mode));
     }
 }
 
 #[derive(Resource, Default)]
 struct StressTestState {
+    hollowing: VoxelHollowing,
     characters: Vec<Entity>,
     clip_name: String,
 }
@@ -163,7 +167,9 @@ impl StressTestState {
                 Transform::from_translation(grid.position(index)),
                 playback.clone(),
             );
-            commands.entity(entity).insert(StressTestCharacter);
+            commands
+                .entity(entity)
+                .insert((StressTestCharacter, GridHollowing(self.hollowing)));
             self.characters.push(entity);
         }
         self.clip_name = playback.clip_name;

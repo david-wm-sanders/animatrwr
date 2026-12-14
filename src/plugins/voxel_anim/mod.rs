@@ -14,6 +14,8 @@ use bevy::prelude::*;
 pub(crate) use cache::{VoxelCounts, VoxelGeometryCache};
 pub use material::{SkinnedBillboardMaterial, SkinnedUniforms, VoxelRenderSettings};
 pub use mesh::build_voxel_billboard_mesh;
+pub(crate) use point_cloud::GridHollowing;
+pub use point_cloud::VoxelHollowing;
 pub use spawn::spawn_voxel_character;
 pub(crate) use spawn::{prepare_pending_characters, spawn_voxel_character_with_playback};
 

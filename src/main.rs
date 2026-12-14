@@ -1,6 +1,6 @@
 //! Standalone viewer entry point. Register external sources before the asset server.
 use animatrwr::{
-    ViewerPlugin, VoxelAnimPlugin,
+    ViewerPlugin, VoxelAnimPlugin, VoxelHollowing,
     plugins::viewer::{AnimationViewer, BenchmarkPreset, LabBenchPlugin, configure_rwr_source},
 };
 use bevy::prelude::*;
@@ -37,7 +37,9 @@ fn main() -> AppExit {
             ..default()
         }),
         VoxelAnimPlugin,
-        ViewerPlugin,
+        ViewerPlugin {
+            hollowing: VoxelHollowing::Faces,
+        },
     ));
     if benchmark {
         if args.iter().any(|arg| arg == "--standard") {

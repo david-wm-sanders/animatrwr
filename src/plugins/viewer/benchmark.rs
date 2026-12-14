@@ -1,12 +1,12 @@
 //! Automated LAB BENCH run. Measure wall time between consecutive Update
 //! boundaries, including renderer backpressure, without using the smoothed HUD.
 use super::{
-    ViewerMode, ViewerSet,
+    ViewerMode, ViewerSet, VoxelHollowing,
     catalog::{CatalogLoading, CatalogSelection},
 };
 use crate::{
     AnimationPlayer,
-    plugins::voxel_anim::{SkinnedBillboardMaterial, VoxelGeometryCache},
+    plugins::voxel_anim::{GridHollowing, SkinnedBillboardMaterial, VoxelCounts, VoxelGeometryCache},
 };
 use bevy::{prelude::*, winit::WinitSettings};
 use std::{
@@ -96,7 +96,12 @@ fn count_material_writes(
 }
 
 // Snapshot during settling frames so logging stays outside the timing windows.
-fn report_geometry(run: Res<Run>, cache: Res<VoxelGeometryCache>, preset: Res<BenchmarkPreset>) {
+fn report_geometry(
+    run: Res<Run>,
+    cache: Res<VoxelGeometryCache>,
+    preset: Res<BenchmarkPreset>,
+    characters: Query<(&VoxelCounts, Option<&GridHollowing>)>,
+) {
     let phase = match run.stage {
         Stage::Single if run.frame == preset.warmup() / 2 => "single",
         Stage::Playing if run.frame == preset.warmup() / 2 => "first_grid",
@@ -108,11 +113,15 @@ fn report_geometry(run: Res<Run>, cache: Res<VoxelGeometryCache>, preset: Res<Be
         }
         _ => return,
     };
-    let counts = cache.counts();
+    let hollowing = characters
+        .iter()
+        .find_map(|(_, grid)| grid.map(|filter| filter.0))
+        .unwrap_or(VoxelHollowing::Disabled);
+    let counts: VoxelCounts = characters.iter().map(|(counts, _)| *counts).sum();
     let removed = counts.source - counts.gpu;
     let reduction = 100.0 * removed as f64 / counts.source.max(1) as f64;
     println!(
-        "geometry_cache {phase} hits={} misses={} meshes_built={} buffers_built={} entries={} payload_bytes={} source_points={} gpu_points={} removed_points={removed} reduction_pct={reduction:.2}",
+        "geometry_cache {phase} hits={} misses={} meshes_built={} buffers_built={} entries={} payload_bytes={} hollowing={hollowing:?} source_points={} gpu_points={} removed_points={removed} reduction_pct={reduction:.2}",
         cache.hits,
         cache.misses,
         cache.meshes_built,
