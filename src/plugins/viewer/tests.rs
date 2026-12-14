@@ -985,6 +985,7 @@ fn installed_catalog_and_grid() {
         assert_eq!(cache.misses, *warmed.get_or_insert(cache.misses));
     }
     let payload = world.resource::<VoxelGeometryCache>().payload_bytes();
+    println!("Full catalogue geometry payload: {payload} bytes");
     for key in [KeyCode::KeyM, KeyCode::KeyK, KeyCode::KeyM, KeyCode::KeyK] {
         let mut input = world.resource_mut::<ButtonInput<KeyCode>>();
         input.reset_all();

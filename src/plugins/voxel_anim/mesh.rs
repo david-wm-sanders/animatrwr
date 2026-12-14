@@ -9,10 +9,12 @@ use bevy::prelude::*;
 use bevy::render::render_resource::{PrimitiveTopology, VertexFormat};
 use bevy::render::storage::ShaderBuffer;
 
-pub(super) const ATTRIBUTE_VOXEL_POINT_INDEX: MeshVertexAttribute =
-    MeshVertexAttribute::new("Voxel_Point_Index", 8, VertexFormat::Uint32);
-pub(super) const ATTRIBUTE_VOXEL_QUAD_CORNER: MeshVertexAttribute =
-    MeshVertexAttribute::new("Voxel_Quad_Corner", 9, VertexFormat::Float32x2);
+pub(super) const ATTRIBUTE_VOXEL_PACKED_POINT_INDEX_AND_CORNER: MeshVertexAttribute =
+    MeshVertexAttribute::new(
+        "Voxel_Packed_Point_Index_And_Corner",
+        8,
+        VertexFormat::Uint32,
+    );
 
 // Binding 1 has a 32-byte stride. Position occupies 16 bytes, followed by
 // little-endian RGBA channels, the bone index and two padding words.
@@ -27,7 +29,7 @@ struct VoxelGpuPoint {
 
 /// Raw payload for one copy of the vertices, indices and storage records.
 pub(super) fn geometry_bytes(points: usize) -> usize {
-    let vertex = size_of::<[f32; 3]>() + size_of::<u32>() + size_of::<[f32; 2]>();
+    let vertex = size_of::<[f32; 3]>() + size_of::<u32>();
     points * (4 * vertex + 6 * size_of::<u32>() + size_of::<VoxelGpuPoint>())
 }
 
@@ -54,7 +56,7 @@ pub(super) fn build_voxel_point_buffer(points: &[VoxelPoint]) -> ShaderBuffer {
     ShaderBuffer::new(gpu_points, RenderAssetUsages::RENDER_WORLD)
 }
 
-/// Creates an indexed quad per point with explicit model-local point indices.
+/// Creates an indexed quad per point with a packed model-local point index and corner.
 ///
 /// Positions are placeholders. The shader reads the actual centers from storage,
 /// so the mesh alone cannot supply a useful bounding box.
@@ -63,15 +65,13 @@ pub fn build_voxel_billboard_mesh(points: &[VoxelPoint]) -> Mesh {
     // Point indices and quad corners are explicit because vertex_index can
     // include a base-vertex offset when Bevy batches meshes into shared buffers.
     let positions = vec![[0.0_f32; 3]; n * 4];
-    let mut point_indices = Vec::with_capacity(n * 4);
-    let mut quad_corners = Vec::with_capacity(n * 4);
+    let mut packed_point_index_and_corners = Vec::with_capacity(n * 4);
     let mut indices = Vec::with_capacity(n * 6);
-    let corners = [[-0.5, -0.5], [0.5, -0.5], [-0.5, 0.5], [0.5, 0.5]];
 
-    for i in 0..n {
-        let base = (i * 4) as u32;
-        point_indices.extend_from_slice(&[i as u32; 4]);
-        quad_corners.extend_from_slice(&corners);
+    for point_index in 0..n {
+        // The low two bits encode the corner in the same order as the mesh vertices.
+        let base = (point_index as u32) << 2;
+        packed_point_index_and_corners.extend_from_slice(&[base, base | 1, base | 2, base | 3]);
         indices.extend_from_slice(&[base, base + 1, base + 2, base + 2, base + 1, base + 3]);
     }
 
@@ -80,8 +80,10 @@ pub fn build_voxel_billboard_mesh(points: &[VoxelPoint]) -> Mesh {
         RenderAssetUsages::RENDER_WORLD,
     );
     mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, positions);
-    mesh.insert_attribute(ATTRIBUTE_VOXEL_POINT_INDEX, point_indices);
-    mesh.insert_attribute(ATTRIBUTE_VOXEL_QUAD_CORNER, quad_corners);
+    mesh.insert_attribute(
+        ATTRIBUTE_VOXEL_PACKED_POINT_INDEX_AND_CORNER,
+        packed_point_index_and_corners,
+    );
     mesh.insert_indices(Indices::U32(indices));
     mesh
 }
@@ -122,21 +124,16 @@ mod tests {
     fn point_lookup_is_local_to_each_quad() {
         let mesh = build_voxel_billboard_mesh(&[point(), point()]);
         assert_eq!(mesh.count_vertices(), 8);
-        assert_eq!(mesh.indices().unwrap().len(), 12);
-        let Some(VertexAttributeValues::Uint32(ids)) = mesh.attribute(ATTRIBUTE_VOXEL_POINT_INDEX)
-        else {
-            panic!("missing point index")
+        let Some(Indices::U32(indices)) = mesh.indices() else {
+            panic!("missing 32-bit indices");
         };
-        assert_eq!(ids, &[0, 0, 0, 0, 1, 1, 1, 1]);
-        let Some(VertexAttributeValues::Float32x2(corners)) =
-            mesh.attribute(ATTRIBUTE_VOXEL_QUAD_CORNER)
+        assert_eq!(indices, &[0, 1, 2, 2, 1, 3, 4, 5, 6, 6, 5, 7]);
+        let Some(VertexAttributeValues::Uint32(packed_point_index_and_corners)) =
+            mesh.attribute(ATTRIBUTE_VOXEL_PACKED_POINT_INDEX_AND_CORNER)
         else {
-            panic!("missing corners")
+            panic!("missing packed point index and corner");
         };
-        assert_eq!(
-            corners[..4],
-            [[-0.5, -0.5], [0.5, -0.5], [-0.5, 0.5], [0.5, 0.5]]
-        );
-        assert_eq!(corners[..4], corners[4..]);
+        assert_eq!(packed_point_index_and_corners, &[0, 1, 2, 3, 4, 5, 6, 7]);
+        assert_eq!(geometry_bytes(2), 240);
     }
 }

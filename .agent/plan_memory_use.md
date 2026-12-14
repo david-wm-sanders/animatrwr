@@ -101,6 +101,8 @@ Change one layout feature at a time. Keep the [mesh builder](../src/plugins/voxe
 | Plus 16-bit triangle indices | 108 |
 | Plus removal of placeholder positions | 60 |
 
+**Stage 1 checkpoint** — The installed catalogue and grid test reported 67,493,160 bytes across 267 models at 120 bytes per voxel. The previous layout used 85,491,336 bytes for the same points, a reduction of 17,998,176 bytes (17.16 MiB). The close, crossed, grid and oblique captures matched the accepted 2.5-unit outline references byte-for-byte. The test suite and formatting check passed. The interactive `cargo dev` check is pending.
+
 **Acceptance** — Record the actual payload using each model's index width. The theoretical maximum reduction is **49.3 MiB** for the reference catalogue. This primarily reduces GPU payload and temporary construction memory. Do not add it to Phase 2 CPU savings.
 
 Suggested commit — `Compact billboard attributes while preserving model-local point lookup`

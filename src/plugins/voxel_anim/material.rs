@@ -6,7 +6,7 @@ use bevy::render::render_resource::*;
 use bevy::render::storage::ShaderBuffer;
 use bevy::shader::ShaderRef;
 
-use super::mesh::{ATTRIBUTE_VOXEL_POINT_INDEX, ATTRIBUTE_VOXEL_QUAD_CORNER};
+use super::mesh::ATTRIBUTE_VOXEL_PACKED_POINT_INDEX_AND_CORNER;
 use crate::components::{MAX_BONES, SkeletonData, SkinnedMeshInstance};
 
 /// Global diagnostic overrides shared by the main and outline passes.
@@ -81,8 +81,7 @@ impl Material for SkinnedBillboardMaterial {
     ) -> Result<(), SpecializedMeshPipelineError> {
         let vertex_layout = layout.0.get_layout(&[
             Mesh::ATTRIBUTE_POSITION.at_shader_location(0),
-            ATTRIBUTE_VOXEL_POINT_INDEX.at_shader_location(1),
-            ATTRIBUTE_VOXEL_QUAD_CORNER.at_shader_location(2),
+            ATTRIBUTE_VOXEL_PACKED_POINT_INDEX_AND_CORNER.at_shader_location(1),
         ])?;
         descriptor.vertex.buffers = vec![vertex_layout];
         descriptor.primitive.cull_mode = None;

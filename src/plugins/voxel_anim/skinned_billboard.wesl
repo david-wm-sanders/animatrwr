@@ -34,14 +34,12 @@ var<uniform> uniforms: SkinnedUniforms;
 var<storage, read> voxel_points: array<VoxelPoint>;
 
 // Match the specialized mesh layout. Location 0 is a placeholder. Bevy can
-// batch meshes with a base-vertex offset, so dividing vertex_index by four
-// previously addressed the wrong points. Location 1 is local to this buffer.
-// Location 2 expands each center into a camera-facing quad.
+// batch meshes with a base-vertex offset. Location 1 explicitly stores the
+// model-local point index in the upper bits and the quad corner in the low two.
 struct VertexInput {
     @builtin(instance_index) instance_index: u32,
     @location(0) position: vec3<f32>,
-    @location(1) point_index: u32,
-    @location(2) quad_corner: vec2<f32>,
+    @location(1) packed_point_index_and_corner: u32,
 }
 
 struct VertexOutput {
@@ -75,7 +73,9 @@ fn constraint_color(index: u32) -> vec4<f32> {
 fn vertex(in: VertexInput) -> VertexOutput {
     var out: VertexOutput;
 
-    let point = voxel_points[in.point_index];
+    let point = voxel_points[in.packed_point_index_and_corner >> 2u];
+    let corner = in.packed_point_index_and_corner & 3u;
+    let quad_corner = vec2<f32>(f32(corner & 1u), f32(corner >> 1u)) - vec2<f32>(0.5);
     let bone_idx = min(point.bone_index, MAX_BONES - 1u);
     let skinned_local = uniforms.bones[bone_idx] * vec4<f32>(point.position.xyz, 1.0);
     // Apply the character transform after skinning so grid instances stay separate.
@@ -91,7 +91,7 @@ fn vertex(in: VertexInput) -> VertexOutput {
         is_outline,
     );
     let world_pos = center_world
-        + (cam_right * in.quad_corner.x + cam_up * in.quad_corner.y) * size;
+        + (cam_right * quad_corner.x + cam_up * quad_corner.y) * size;
 
     let clip = position_world_to_clip(world_pos);
     out.clip_position = clip;
