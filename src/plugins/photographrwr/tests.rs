@@ -92,6 +92,15 @@ fn individual_request_loads_only_the_selected_model_and_shared_clip() {
 #[test]
 fn catalogue_preserves_order_without_requesting_any_model() {
     let selection = load(None, MODEL, CLIPS).unwrap();
+    let mut world = World::new();
+    runtime::prepare_subject(&mut world.commands(), &selection);
+    world.flush();
+    assert!(matches!(
+        world.resource::<PreparedPhoto>(),
+        PreparedPhoto::Catalogue
+    ));
+    let mut queued = world.query::<&crate::components::PendingVoxelCharacter>();
+    assert_eq!(queued.iter(&world).count(), 0);
     let Subject::Catalogue(paths) = selection.subject else {
         panic!("expected catalogue")
     };

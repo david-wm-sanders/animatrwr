@@ -1,5 +1,12 @@
-use super::{PendingSelection, SelectionLoader};
-use crate::VoxelAnimPlugin;
+use super::{PendingSelection, Selection, SelectionLoader, Subject};
+use crate::{
+    AnimationPlayer, VoxelAnimPlugin, VoxelAnimSet, VoxelSpawnFailed,
+    components::SkeletonData,
+    plugins::voxel_anim::{
+        SkinnedBillboardMaterial, VoxelCounts, spawn_voxel_character_with_playback,
+    },
+};
+use bevy::render::storage::ShaderBuffer;
 use bevy::{app::ScheduleRunnerPlugin, prelude::*, window::ExitCondition, winit::WinitPlugin};
 use std::{path::PathBuf, time::Duration};
 
@@ -50,6 +57,18 @@ pub struct PhotoRequest {
     pub padding: f32,
 }
 
+/// Main-world preparation is complete. GPU extraction and capture follow separately.
+#[derive(Resource)]
+pub enum PreparedPhoto {
+    /// Paused character with full-detail geometry for both passes.
+    Character(Entity),
+    /// Shared animation validated, with model paths retained in the selection.
+    Catalogue,
+}
+
+#[derive(Resource)]
+struct PreparingCharacter(Entity);
+
 /// Installs the complete windowless application, including Bevy's renderer.
 /// Register the RWR source and insert a [PhotoRequest] before running.
 pub struct PhotographrwrPlugin;
@@ -70,7 +89,18 @@ impl Plugin for PhotographrwrPlugin {
         .add_systems(Startup, start_loading)
         .add_systems(
             Update,
-            wait_for_assets.run_if(resource_exists::<PendingSelection>),
+            (
+                wait_for_assets
+                    .before(VoxelAnimSet::Spawn)
+                    .run_if(resource_exists::<PendingSelection>),
+                check_character
+                    .after(VoxelAnimSet::UploadMaterials)
+                    .run_if(resource_exists::<PreparingCharacter>),
+            ),
+        )
+        .add_systems(
+            PostUpdate,
+            report_prepared.run_if(resource_added::<PreparedPhoto>),
         );
     }
 }
@@ -92,16 +122,169 @@ fn start_loading(
 
 fn wait_for_assets(
     pending: Res<PendingSelection>,
-    loader: SelectionLoader,
+    mut loader: SelectionLoader,
+    mut commands: Commands,
     mut exit: MessageWriter<AppExit>,
 ) {
-    match loader.ready(&pending) {
+    let result = match loader.ready(&pending) {
         Ok(false) => return,
-        Ok(true) => eprintln!(
-            "Photographrwr: XML loaded. Character preparation and PNG capture are pending."
-        ),
-        Err(error) => eprintln!("Photographrwr: {error}"),
+        Ok(true) => loader.resolve(pending.clone()),
+        Err(error) => Err(error),
+    };
+    commands.remove_resource::<PendingSelection>();
+    match result {
+        Ok(selection) => {
+            prepare_subject(&mut commands, &selection);
+            commands.insert_resource(selection);
+        }
+        Err(error) => {
+            eprintln!("Photographrwr: {error}");
+            exit.write(AppExit::error());
+        }
     }
+}
+
+pub(super) fn prepare_subject(commands: &mut Commands, selection: &Selection) {
+    let Subject::Model(model) = &selection.subject else {
+        commands.insert_resource(PreparedPhoto::Catalogue);
+        return;
+    };
+    // The standalone spawn path defaults to disabled hollowing.
+    let entity = spawn_voxel_character_with_playback(
+        commands,
+        model.clone(),
+        selection.animations.clone(),
+        Transform::IDENTITY,
+        AnimationPlayer {
+            clip_name: selection.clip.clone(),
+            time: 0.0,
+            playing: false,
+            speed: 1.0,
+        },
+    );
+    commands.insert_resource(PreparingCharacter(entity));
+}
+
+#[derive(bevy::ecs::system::SystemParam)]
+struct CharacterAssets<'w, 's> {
+    characters: Query<
+        'w,
+        's,
+        (
+            &'static SkeletonData,
+            &'static VoxelCounts,
+            &'static Children,
+        ),
+    >,
+    failures: Query<'w, 's, &'static VoxelSpawnFailed>,
+    draws: Query<
+        'w,
+        's,
+        (
+            &'static Mesh3d,
+            &'static MeshMaterial3d<SkinnedBillboardMaterial>,
+        ),
+    >,
+    materials: Res<'w, Assets<SkinnedBillboardMaterial>>,
+    meshes: Res<'w, Assets<Mesh>>,
+    buffers: Res<'w, Assets<ShaderBuffer>>,
+}
+
+impl CharacterAssets<'_, '_> {
+    fn ready(&self, entity: Entity) -> Result<bool, String> {
+        if let Ok(failure) = self.failures.get(entity) {
+            return Err(failure.reason.clone());
+        }
+        let Ok((skeleton, counts, children)) = self.characters.get(entity) else {
+            return Ok(false);
+        };
+        if skeleton.particle_positions.is_empty() {
+            return Err("Selected clip produced no pose".into());
+        }
+        if counts.gpu == 0 || counts.gpu != counts.source {
+            return Err(format!(
+                "Expected {} full-detail voxels, got {}",
+                counts.source, counts.gpu
+            ));
+        }
+        // Validate render-only assets on the spawn frame, before extraction.
+        let mut passes = [None; 2];
+        for child in children.iter() {
+            let Ok((mesh, handle)) = self.draws.get(child) else {
+                continue;
+            };
+            let material = self
+                .materials
+                .get(&handle.0)
+                .ok_or("Missing billboard material")?;
+            let pass = passes
+                .get_mut(material.uniforms.outline_mode as usize)
+                .ok_or("Unexpected billboard pass")?;
+            if !self.meshes.contains(&mesh.0) || !self.buffers.contains(&material.points) {
+                return Err("Missing billboard mesh or point buffer".into());
+            }
+            *pass = Some((mesh.0.id(), material.points.id()));
+        }
+        if passes[0].is_none() || passes[0] != passes[1] {
+            return Err("Main and outline passes require matching geometry".into());
+        }
+        Ok(true)
+    }
+}
+
+fn check_character(
+    preparing: Res<PreparingCharacter>,
+    assets: CharacterAssets,
+    mut commands: Commands,
+    mut exit: MessageWriter<AppExit>,
+) {
+    match assets.ready(preparing.0) {
+        Ok(false) => return,
+        Ok(true) => commands.insert_resource(PreparedPhoto::Character(preparing.0)),
+        Err(error) => {
+            eprintln!("Photographrwr: {error}");
+            exit.write(AppExit::error());
+        }
+    }
+    commands.remove_resource::<PreparingCharacter>();
+}
+
+fn report_prepared(
+    request: Res<PhotoRequest>,
+    selection: Res<Selection>,
+    prepared: Res<PreparedPhoto>,
+    counts: Query<&VoxelCounts>,
+    mut exit: MessageWriter<AppExit>,
+) {
+    println!("Photographrwr");
+    match *prepared {
+        PreparedPhoto::Character(entity) => {
+            let mode = match request.sampling {
+                Sampling::Pose(_) => "Single photograph",
+                Sampling::Sequence { .. } => "Animation sequence",
+            };
+            println!("Mode: {mode}");
+            println!("Model: {}", request.model.as_deref().unwrap_or_default());
+            println!(
+                "Voxels: {}",
+                counts.get(entity).expect("prepared character").gpu
+            );
+        }
+        PreparedPhoto::Catalogue => {
+            println!("Mode: Catalogue");
+            if let Subject::Catalogue(paths) = &selection.subject {
+                println!("Candidates: {}", paths.len());
+            }
+        }
+    }
+    println!("Animation: {}", selection.clip);
+    println!("Resolution: {} x {}", request.width, request.height);
+    println!("Output: {}", request.output.display());
+    match *prepared {
+        PreparedPhoto::Character(_) => println!("Character prepared successfully."),
+        PreparedPhoto::Catalogue => println!("Catalogue and shared clip ready."),
+    }
+    eprintln!("PNG capture is pending Phase 3.");
     // Until capture is implemented, never signal a successful export.
     exit.write(AppExit::error());
 }

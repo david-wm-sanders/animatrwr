@@ -33,7 +33,7 @@ pub struct Cli {
     #[arg(long, requires = "benchmark")]
     pub sticks: bool,
 
-    /// Start headless Photographrwr (asset loading only, PNG capture pending).
+    /// Start headless Photographrwr (character preparation only, PNG capture pending).
     #[arg(long, requires_all = ["subject", "output"])]
     pub render: bool,
 

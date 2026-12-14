@@ -1,6 +1,6 @@
 //! Windowless Photographrwr runtime and asset selection.
 mod runtime;
-pub use runtime::{PhotoRequest, PhotographrwrPlugin, Sampling};
+pub use runtime::{PhotoRequest, PhotographrwrPlugin, PreparedPhoto, Sampling};
 
 use crate::assets::{RwrXmlAsset, VoxelAnimationAsset, VoxelModelAsset};
 use crate::catalog::{CatalogAssets, DiscoveredRwrFiles, ModelError, request_xml};
@@ -55,7 +55,7 @@ fn clip_key(animation: &VoxelAnimationAsset, name: &str) -> Result<String, Strin
 }
 
 /// Strong XML handles retained until the selected files have loaded.
-#[derive(Resource)]
+#[derive(Resource, Clone)]
 pub struct PendingSelection {
     model: Option<Handle<RwrXmlAsset>>,
     animations: Handle<RwrXmlAsset>,

@@ -70,7 +70,7 @@ mod tests {
     use super::*;
     use animatrwr::{
         catalog::DiscoveredRwrFiles,
-        plugins::photographrwr::{PendingSelection, SelectionLoader},
+        plugins::photographrwr::{PreparedPhoto, Selection},
     };
     use bevy::{
         asset::io::{AssetSourceBuilder, memory::MemoryAssetReader},
@@ -92,18 +92,28 @@ mod tests {
         let request = Cli::try_parse_from([
             "animatrwr",
             "--render",
-            "--all-models",
+            "--model",
+            "AGENT",
             "--output",
-            "catalogue",
+            "agent.png",
         ])
         .unwrap()
         .into_request();
         let reader = MemoryAssetReader::default();
+        reader.root.insert_asset_text(Path::new("agent.xml"), r#"<model>
+            <voxels><voxel x="0" y="0" z="0" r="1" g="0" b="0"/></voxels>
+            <skeletonVoxelBindings><group constraintIndex="0"><voxel index="0"/></group></skeletonVoxelBindings>
+            <skeleton>
+                <particle id="0" x="0" y="0" z="0"/>
+                <particle id="1" x="0" y="1" z="0"/>
+                <stick a="0" b="1"/>
+            </skeleton>
+        </model>"#);
         reader.root.insert_asset_text(
             Path::new("clips.xml"),
             r#"<animations>
             <animation comment="still" end="1" loop="1">
-                <frame time="0"><position x="0" y="0" z="0"/></frame>
+                <frame time="0"><position x="0" y="0" z="0"/><position x="0" y="1" z="0"/></frame>
             </animation></animations>"#,
         );
         let mut app = App::new();
@@ -129,11 +139,19 @@ mod tests {
             move |_: Res<RenderDevice>,
                   windows: Query<&Window>,
                   cameras: Query<&Camera>,
-                  loader: SelectionLoader,
-                  pending: Res<PendingSelection>| {
+                  prepared: Option<Res<PreparedPhoto>>,
+                  selection: Option<Res<Selection>>,
+                  players: Query<(&animatrwr::AnimationPlayer, &Children)>| {
                 assert!(windows.is_empty() && cameras.is_empty());
                 assert!(start.elapsed() < Duration::from_secs(30));
-                observed.store(loader.ready(&pending).unwrap(), Ordering::Relaxed);
+                if let Some(PreparedPhoto::Character(entity)) = prepared.as_deref() {
+                    let (player, children) = players.get(*entity).unwrap();
+                    assert_eq!(children.len(), 2);
+                    assert_eq!(player.clip_name, selection.unwrap().clip);
+                    assert_eq!(player.time, 0.0);
+                    assert!(!player.playing);
+                    observed.store(true, Ordering::Relaxed);
+                }
             },
         );
         assert_eq!(app.run(), AppExit::error());

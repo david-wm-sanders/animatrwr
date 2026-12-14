@@ -1,6 +1,6 @@
 # Photographrwr — Headless PNG rendering and viewer capture
 
-**Status** — Phase 2 Stage 3 complete · Stage 4 pending · Bevy 0.20.1
+**Status** — Phase 2 Stage 4 complete · Stage 5 pending · Bevy 0.20.1
 
 Export a posed voxel character as a transparent PNG from the command line or the single-character viewer. Use the existing voxel renderer for both paths so photographs retain the character’s colours, silhouette and black outlines. Keep the dark background in the live viewer and LAB BENCH.
 
@@ -161,11 +161,13 @@ flowchart LR
     C -->|All models| G[Catalogue ready]
 ```
 
-- [ ] Retain strong asset handles while loading asynchronously. Check both load states for failure, validate XML types and particle compatibility, then move the parsed assets into typed collections.
-- [ ] Spawn one character through the existing [spawn pipeline](../../src/plugins/voxel_anim/spawn.rs) with hollowing disabled. Pause at the start of the resolved clip. Phase 5 handles requested timestamps and sequences.
-- [ ] Wait for skeleton creation and both main and outline passes. Check mesh, point buffer and material handles and confirm GPU and source voxel counts agree.
-- [ ] Retain the prepared character and request at the handoff to Phase 3. The catalogue path reaches readiness after shared clip validation without spawning a grid.
-- [ ] Print a preparation summary and exit automatically. Until PNG capture is available, return a non-zero status even after successful preparation so scripts cannot mistake it for a completed export.
+- [x] Retain strong asset handles while loading asynchronously. Check both load states for failure, validate XML types and particle compatibility, then move the parsed assets into typed collections.
+- [x] Spawn one character through the existing [spawn pipeline](../../src/plugins/voxel_anim/spawn.rs) with hollowing disabled. Pause at the start of the resolved clip. Phase 5 handles requested timestamps and sequences.
+- [x] Wait for skeleton creation and both main and outline passes. Check mesh, point buffer and material handles and confirm GPU and source voxel counts agree.
+- [x] Retain the prepared character and request at the handoff to Phase 3. The catalogue path reaches readiness after shared clip validation without spawning a grid.
+- [x] Print a preparation summary and exit automatically. Until PNG capture is available, return a non-zero status even after successful preparation so scripts cannot mistake it for a completed export.
+
+**Evidence** — The Stage 3 windowless test now prepares an in-memory one-voxel character on Vulkan. It verified the resolved clip paused at zero, two render children, successful preparation and a non-zero exit while PNG capture is pending. The runtime checked matching mesh and buffer handles, both material passes and full voxel counts before extraction. All nine focused tests passed, including catalogue readiness without queuing a character. `cargo check --all-targets` and formatting checks passed. Installed-game checks remain scheduled for Stage 6.
 
 Example diagnostic for an individual request
 
