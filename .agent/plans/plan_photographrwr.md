@@ -1,6 +1,6 @@
-# Photographer — Headless PNG rendering and viewer capture
+# Photographrwr — Headless PNG rendering and viewer capture
 
-**Status** — Draft for review · Phase 1 pending · Bevy 0.20.1
+**Status** — Phase 1 complete · Phase 2 pending · Bevy 0.20.1
 
 Export a posed voxel character as a transparent PNG from the command line or the single-character viewer. Use the existing voxel renderer for both paths so photographs retain the character’s colours, silhouette and black outlines. Keep the dark background in the live viewer and LAB BENCH.
 
@@ -76,13 +76,17 @@ Press **F12** in single view to save a transparent PNG under `screenshots/`. Pre
 
 ## Phase 1 — Command-line interface
 
-- [ ] Introduce structured parsing with `clap` derive in the [application entry point](../../src/main.rs). Preserve existing viewer, discovery and benchmark invocations.
-- [ ] Validate mode combinations, dimensions, numeric ranges and output destinations before rendering. Reject non-finite inputs.
-- [ ] Include examples in `--help` and return actionable errors with a non-zero exit status.
+**Evidence** — The development build, `cargo check --all-targets` and formatting checks for the edited Rust files passed. The executable printed help with examples (exit 0). Eight valid Photographrwr requests reached the temporary validation endpoint (exit 1 pending the Phase 2 runtime). All 41 invalid invocations returned CLI errors (exit 2). The output checks confirmed that existing files were preserved and no images were created.
+
+The [CLI parser](../../src/cli.rs) also passed 18 viewer and benchmark argument combinations covering default startup, both presets, partial grid and sticks, each with and without an explicit installation path. These checks exercised argument parsing without opening a viewer or timing a benchmark.
+
+- [x] Introduce structured parsing with `clap` derive in the [application entry point](../../src/main.rs). Preserve existing viewer, discovery and benchmark invocations.
+- [x] Validate mode combinations, dimensions, numeric ranges and output destinations before rendering. Reject non-finite inputs.
+- [x] Include examples in `--help` and return actionable errors with a non-zero exit status.
 
 | Argument | Default | Behaviour |
 | --- | --- | --- |
-| `--render` | Off | Start Photographer without a window |
+| `--render` | Off | Start Photographrwr without a window |
 | `--model <name>` | Required for individual exports | Select a discovered model by file stem |
 | `--all-models` | Off | Photograph every compatible catalogue model once |
 | `--animation <name>` | `still` | Select a clip by name or numeric alias |
@@ -102,11 +106,11 @@ Press **F12** in single view to save a transparent PNG under `screenshots/`. Pre
 
 **Acceptance** — Require exactly one of `--model` and `--all-models` for rendering. Reject benchmark/render combinations, catalogue sequences, `--fps` without `--sequence` and explicit `--time` with `--sequence`. Existing viewer and benchmark commands still work.
 
-Suggested commit — `Add Photographer command-line options and validation`
+Suggested commit — `Add Photographrwr command-line options and validation`
 
 ## Phase 2 — Headless runtime and discovery
 
-- [ ] Add a Photographer plugin using Bevy’s schedule runner with no primary window or Winit event loop. Retain GPU rendering, the asset server and [VoxelAnimPlugin](../../src/plugins/voxel_anim/mod.rs).
+- [ ] Add a Photographrwr plugin using Bevy’s schedule runner with no primary window or Winit event loop. Retain GPU rendering, the asset server and [VoxelAnimPlugin](../../src/plugins/voxel_anim/mod.rs).
 - [ ] Share [installation discovery](../../src/discovery.rs), asset loading and [catalogue compatibility checks](../../src/plugins/viewer/catalog.rs) with the viewer. Keep interactive controls, UI and demo spawning out of the headless runtime.
 - [ ] Match model stems case-insensitively. Resolve exact clip names and numeric aliases first, then allow unambiguous case-insensitive names.
 - [ ] Load only the requested model and shared animation asset for individual exports. Use full-detail geometry for CLI photographs.
@@ -114,7 +118,7 @@ Suggested commit — `Add Photographer command-line options and validation`
 
 **Acceptance** — A valid CLI request resolves the intended model and clip without opening a window. Failed requests identify the cause and return a non-zero exit status.
 
-Suggested commit — `Introduce headless Photographer runtime and shared catalogue loading`
+Suggested commit — `Introduce headless Photographrwr runtime and shared catalogue loading`
 
 ## Phase 3 — Transparent PNG capture
 
@@ -162,7 +166,7 @@ Suggested commit — `Render voxel characters to transparent offscreen PNG image
 
 **Acceptance · Checkpoint B** — Automatic framing includes the complete outlined character at each aspect ratio. Camera overrides give predictable results. Verify the sequence fit with moving poses at checkpoint C.
 
-Suggested commit — `Add automatic character framing and configurable Photographer cameras`
+Suggested commit — `Add automatic character framing and configurable Photographrwr cameras`
 
 ## Phase 5 — Animation sampling and sequences
 
@@ -218,7 +222,7 @@ cargo test
 
 **Acceptance · Checkpoint F** — Record the checks and reviewed outputs below, including any limitations and follow-up decisions.
 
-Suggested commit — `Verify Photographer exports and document headless rendering`
+Suggested commit — `Verify Photographrwr exports and document headless rendering`
 
 ## Review log
 

@@ -1,0 +1,238 @@
+//! Validate application modes before starting Bevy or discovering game assets.
+use clap::{Args, CommandFactory, Parser, error::ErrorKind};
+use std::path::{Path, PathBuf};
+
+const EXAMPLES: &str = "Examples:
+  animatrwr --rwr-dir \"C:/Games/Running With Rifles\"
+  animatrwr --benchmark --standard --partial-grid
+  animatrwr --render --model soldier_agent_female --animation running --time 0.35 --output agent.png
+  animatrwr --render --model costume_panda --animation running --sequence --fps 30 --output frames
+  animatrwr --render --all-models --output catalogue";
+
+#[derive(Parser)]
+#[command(version, about = "View and benchmark animated RWR voxel models", after_help = EXAMPLES)]
+pub struct Cli {
+    /// Override the discovered Running With Rifles installation directory.
+    #[arg(long, value_name = "PATH")]
+    pub rwr_dir: Option<PathBuf>,
+
+    /// Run the automated LAB BENCH benchmark.
+    #[arg(long, conflicts_with = "render")]
+    pub benchmark: bool,
+
+    /// Run the Standard preset instead of Quick.
+    #[arg(long, requires = "benchmark")]
+    pub standard: bool,
+
+    /// Benchmark a closer view of the grid.
+    #[arg(long, requires = "benchmark")]
+    pub partial_grid: bool,
+
+    /// Include the skeleton overlay in the benchmark.
+    #[arg(long, requires = "benchmark")]
+    pub sticks: bool,
+
+    /// Select headless Photographrwr mode (argument validation only in this build).
+    #[arg(long, requires_all = ["subject", "output"])]
+    pub render: bool,
+
+    #[command(flatten, next_help_heading = "Photographrwr")]
+    photo: Photographrwr,
+}
+
+#[derive(Args)]
+#[group(requires = "render")]
+struct Photographrwr {
+    /// Select a model by file stem.
+    #[arg(long, group = "subject", value_parser = name)]
+    model: Option<String>,
+
+    /// Export one image per compatible model.
+    #[arg(long, group = "subject", conflicts_with = "sequence")]
+    all_models: bool,
+
+    /// Animation clip name or numeric alias.
+    #[arg(long, default_value = "still", value_parser = name)]
+    animation: String,
+
+    /// Playback time in seconds for a single pose.
+    #[arg(long, default_value_t = 0.0, conflicts_with = "sequence")]
+    time: f32,
+
+    /// Export one numbered PNG per authored keyframe unless --fps is supplied.
+    #[arg(long)]
+    sequence: bool,
+
+    /// Sample a sequence at this many frames per second of playback.
+    #[arg(long, requires = "sequence")]
+    fps: Option<f32>,
+
+    /// PNG filename for a single shot, directory for sequences and catalogues.
+    #[arg(long, value_name = "PATH")]
+    output: Option<PathBuf>,
+
+    /// Allow existing output files to be replaced.
+    #[arg(long)]
+    overwrite: bool,
+
+    /// Image width in pixels.
+    #[arg(long, default_value_t = 1024, value_parser = clap::value_parser!(u32).range(1..))]
+    width: u32,
+
+    /// Image height in pixels.
+    #[arg(long, default_value_t = 1024, value_parser = clap::value_parser!(u32).range(1..))]
+    height: u32,
+
+    /// Horizontal orbit in degrees.
+    #[arg(long, default_value_t = 0.0, allow_negative_numbers = true)]
+    yaw: f32,
+
+    /// Vertical orbit in degrees.
+    #[arg(long, default_value_t = 0.0, allow_negative_numbers = true)]
+    pitch: f32,
+
+    /// Camera roll in degrees.
+    #[arg(long, default_value_t = 0.0, allow_negative_numbers = true)]
+    roll: f32,
+
+    /// Magnification relative to the fitted view.
+    #[arg(long, default_value_t = 1.0)]
+    zoom: f32,
+
+    /// Vertical perspective field of view in degrees.
+    #[arg(long, default_value_t = 45.0)]
+    fov: f32,
+
+    /// Override the fitted camera distance in world units.
+    #[arg(long)]
+    distance: Option<f32>,
+
+    /// Override the orbit centre in world coordinates.
+    #[arg(long, value_name = "X,Y,Z", value_parser = target, allow_hyphen_values = true)]
+    target: Option<[f32; 3]>,
+
+    /// Automatic framing margin on each side, in percent.
+    #[arg(long, default_value_t = 10.0)]
+    padding: f32,
+}
+
+impl Cli {
+    pub fn parse_validated() -> Self {
+        let args = Self::parse();
+        if args.render
+            && let Err(message) = args.photo.validate()
+        {
+            Self::command()
+                .error(ErrorKind::ValueValidation, message)
+                .exit();
+        }
+        args
+    }
+}
+
+fn name(value: &str) -> Result<String, String> {
+    if value.trim().is_empty() {
+        return Err("provide a non-empty name".into());
+    }
+    Ok(value.to_owned())
+}
+
+fn target(value: &str) -> Result<[f32; 3], String> {
+    let mut coordinates = value.split(',');
+    let mut result = [0.0_f32; 3];
+    for axis in &mut result {
+        *axis = coordinates
+            .next()
+            .and_then(|s| s.trim().parse::<f32>().ok())
+            .filter(|v| v.is_finite())
+            .ok_or("expected three finite coordinates, for example --target 0,28,-5")?;
+    }
+    if coordinates.next().is_some() {
+        return Err("expected exactly three coordinates".into());
+    }
+    Ok(result)
+}
+
+impl Photographrwr {
+    fn validate(&self) -> Result<(), String> {
+        for (flag, value) in [
+            ("time", Some(self.time)),
+            ("fps", self.fps),
+            ("zoom", Some(self.zoom)),
+            ("distance", self.distance),
+            ("yaw", Some(self.yaw)),
+            ("pitch", Some(self.pitch)),
+            ("roll", Some(self.roll)),
+        ] {
+            if value.is_some_and(|v| !v.is_finite()) {
+                return Err(format!("--{flag} must be finite"));
+            }
+        }
+        if self.time < 0.0 {
+            return Err("--time must be zero or greater".into());
+        }
+        if self.fps.is_some_and(|fps| fps <= 0.0) {
+            return Err("--fps must be positive".into());
+        }
+        if self.zoom <= 0.0 || self.distance.is_some_and(|distance| distance <= 0.0) {
+            return Err("--zoom and --distance must be positive".into());
+        }
+        if !(self.fov > 0.0 && self.fov < 180.0) {
+            return Err("--fov must be greater than 0 and less than 180 degrees".into());
+        }
+        if !(0.0..50.0).contains(&self.padding) {
+            return Err("--padding must be at least 0 and less than 50 percent".into());
+        }
+        let output = self.output.as_deref().ok_or("--render requires --output")?;
+        self.validate_output(output)
+    }
+
+    fn validate_output(&self, path: &Path) -> Result<(), String> {
+        if path.as_os_str().is_empty() {
+            return Err("--output requires a path".into());
+        }
+        let directory = if self.sequence || self.all_models {
+            path
+        } else {
+            if !path
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("png"))
+            {
+                return Err("--output must be a .png filename for a single photograph".into());
+            }
+            if path.is_dir() {
+                return Err(format!(
+                    "--output '{}' is a directory, expected a PNG file",
+                    path.display()
+                ));
+            }
+            if path
+                .try_exists()
+                .map_err(|e| format!("cannot access --output: {e}"))?
+                && !self.overwrite
+            {
+                return Err(format!(
+                    "'{}' already exists. Choose another path or use --overwrite",
+                    path.display()
+                ));
+            }
+            path.parent().unwrap_or(Path::new("."))
+        };
+        // Allow new directories, but an existing ancestor must be a directory.
+        for parent in directory.ancestors().filter(|p| !p.as_os_str().is_empty()) {
+            if parent
+                .try_exists()
+                .map_err(|e| format!("cannot access '{}': {e}", parent.display()))?
+            {
+                if !parent.is_dir() {
+                    return Err(format!(
+                        "--output requires a directory at '{}'",
+                        parent.display()
+                    ));
+                }
+                break;
+            }
+        }
+        Ok(())
+    }
+}

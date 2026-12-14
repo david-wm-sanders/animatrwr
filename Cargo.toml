@@ -4,6 +4,7 @@ version = "0.2.5"
 edition = "2024"
 
 [dependencies]
+clap = { version = "4", features = ["derive"] }
 bevy = { version = "0.20.1", default-features = false, features = [
     "bevy_asset",          # for asset loading and embedded_asset!
     "bevy_render",         # for Buffer, RenderDevice, shader pipeline
