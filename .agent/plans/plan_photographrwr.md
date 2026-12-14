@@ -284,10 +284,12 @@ Run basic checks after each stage and pause for review before committing and con
 
 ### Stage 1 — Create the offscreen render target
 
-- [ ] Add a capture module to the [Photographrwr plugin](../../src/plugins/photographrwr/mod.rs). Create a single-sample `Rgba8UnormSrgb` image with the required render and capture usages. Retain its handle throughout capture.
-- [ ] Honour `--width` and `--height` (default 1024 × 1024). Target the image with a temporary perspective camera using the [single viewer’s initial front-facing placement](../../src/plugins/viewer/camera.rs).
-- [ ] Set a camera-specific transparent black clear colour and 4× MSAA. Preserve the dark backgrounds in both interactive views.
-- [ ] Update the headless smoke test to verify character preparation, camera target, dimensions, format, clear colour and MSAA with no windows.
+- [x] Add a capture module to the [Photographrwr plugin](../../src/plugins/photographrwr/mod.rs). Create a single-sample `Rgba8UnormSrgb` image with the required render and capture usages. Retain its handle throughout capture.
+- [x] Honour `--width` and `--height` (default 1024 × 1024). Target the image with a temporary perspective camera using the [single viewer’s initial front-facing placement](../../src/plugins/viewer/camera.rs).
+- [x] Set a camera-specific transparent black clear colour and 4× MSAA. Preserve the dark backgrounds in both interactive views.
+- [x] Update the headless smoke test to verify character preparation, camera target, dimensions, format, clear colour and MSAA with no windows.
+
+**Verification** — `cargo check --all-targets` and eight Photographrwr library tests passed. The windowless Vulkan smoke test verified the 640 × 480 camera and target configuration on an RTX 5070 Ti. The user confirmed `cargo dev` passed. Pixel readback follows in Stage 3.
 
 **Scope** — Capture one full-detail model at the selected animation’s initial pose. Return clear errors for custom camera settings, non-zero playback time, sequences and catalogue exports until their respective phases support them.
 

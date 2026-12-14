@@ -97,6 +97,9 @@ impl Plugin for PhotographrwrPlugin {
                     check_character
                         .after(VoxelAnimSet::UploadMaterials)
                         .run_if(resource_exists::<PreparingCharacter>),
+                    super::capture::setup
+                        .after(check_character)
+                        .run_if(resource_added::<PreparedPhoto>),
                 ),
             )
             .add_systems(

@@ -66,7 +66,8 @@ mod tests {
     };
     use bevy::{
         asset::io::{AssetSourceBuilder, memory::MemoryAssetReader},
-        render::{RenderApp, renderer::RenderDevice},
+        camera::RenderTarget,
+        render::{RenderApp, render_resource::TextureFormat, renderer::RenderDevice},
     };
     use clap::Parser;
     use std::{
@@ -86,6 +87,10 @@ mod tests {
             "--render",
             "--model",
             "AGENT",
+            "--width",
+            "640",
+            "--height",
+            "480",
             "--output",
             "agent.png",
         ])
@@ -130,13 +135,25 @@ mod tests {
             Last,
             move |_: Res<RenderDevice>,
                   windows: Query<&Window>,
-                  cameras: Query<&Camera>,
+                  cameras: Query<(&Camera, &RenderTarget, &Msaa, &Projection), With<Camera3d>>,
+                  images: Res<Assets<Image>>,
                   prepared: Option<Res<PreparedPhoto>>,
                   selection: Option<Res<Selection>>,
                   players: Query<(&animatrwr::AnimationPlayer, &Children)>| {
-                assert!(windows.is_empty() && cameras.is_empty());
+                assert!(windows.is_empty());
                 assert!(start.elapsed() < Duration::from_secs(30));
                 if let Some(PreparedPhoto::Character(entity)) = prepared.as_deref() {
+                    let (camera, target, msaa, projection) = cameras.single().unwrap();
+                    assert!(matches!(projection, Projection::Perspective(_)));
+                    assert_eq!(*msaa, Msaa::Sample4);
+                    assert!(matches!(camera.clear_color, ClearColorConfig::Custom(c) if c == Color::NONE));
+                    let RenderTarget::Image(target) = target else {
+                        panic!("expected an offscreen image target");
+                    };
+                    let image = images.get(&target.handle).unwrap();
+                    assert_eq!(image.size(), UVec2::new(640, 480));
+                    assert_eq!(image.texture_descriptor.format, TextureFormat::Rgba8UnormSrgb);
+                    assert_eq!(image.texture_descriptor.sample_count, 1);
                     let (player, children) = players.get(*entity).unwrap();
                     assert_eq!(children.len(), 2);
                     assert_eq!(player.clip_name, selection.unwrap().clip);

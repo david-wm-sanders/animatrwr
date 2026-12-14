@@ -20,7 +20,7 @@ pub(super) struct ViewerCameraPlugin;
 const INITIAL_TARGET: Vec3 = Vec3::new(0.0, 28.0, 0.0);
 const INITIAL_ORBIT_DISTANCE: f32 = 101.735;
 
-fn initial_orbit_transform() -> Transform {
+pub(crate) fn initial_orbit_transform() -> Transform {
     let position = INITIAL_TARGET + Vec3::Z * INITIAL_ORBIT_DISTANCE;
     Transform::from_translation(position).looking_at(INITIAL_TARGET, Vec3::Y)
 }

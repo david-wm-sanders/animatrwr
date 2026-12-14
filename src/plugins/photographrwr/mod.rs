@@ -1,4 +1,5 @@
 //! Windowless Photographrwr runtime and asset selection.
+mod capture;
 mod runtime;
 mod shutdown;
 pub use runtime::{PhotoRequest, PhotographrwrPlugin, PreparedPhoto, Sampling};
