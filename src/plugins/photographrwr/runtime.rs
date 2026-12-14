@@ -1,4 +1,4 @@
-use super::{PendingSelection, Selection, SelectionLoader, Subject};
+use super::{PendingSelection, Selection, SelectionLoader, Subject, shutdown::Preparation};
 use crate::{
     AnimationPlayer, VoxelAnimPlugin, VoxelAnimSet, VoxelSpawnFailed,
     components::SkeletonData,
@@ -75,33 +75,34 @@ pub struct PhotographrwrPlugin;
 
 impl Plugin for PhotographrwrPlugin {
     fn build(&self, app: &mut App) {
-        app.add_plugins((
-            DefaultPlugins
-                .set(WindowPlugin {
-                    primary_window: None,
-                    exit_condition: ExitCondition::DontExit,
-                    ..default()
-                })
-                .disable::<WinitPlugin>(),
-            ScheduleRunnerPlugin::run_loop(Duration::from_secs_f64(1.0 / 60.0)),
-            VoxelAnimPlugin,
-        ))
-        .add_systems(Startup, start_loading)
-        .add_systems(
-            Update,
-            (
-                wait_for_assets
-                    .before(VoxelAnimSet::Spawn)
-                    .run_if(resource_exists::<PendingSelection>),
-                check_character
-                    .after(VoxelAnimSet::UploadMaterials)
-                    .run_if(resource_exists::<PreparingCharacter>),
-            ),
-        )
-        .add_systems(
-            PostUpdate,
-            report_prepared.run_if(resource_added::<PreparedPhoto>),
-        );
+        app.init_resource::<Preparation>()
+            .add_plugins((
+                DefaultPlugins
+                    .set(WindowPlugin {
+                        primary_window: None,
+                        exit_condition: ExitCondition::DontExit,
+                        ..default()
+                    })
+                    .disable::<WinitPlugin>(),
+                ScheduleRunnerPlugin::run_loop(Duration::from_secs_f64(1.0 / 60.0)),
+                VoxelAnimPlugin,
+            ))
+            .add_systems(Startup, start_loading)
+            .add_systems(
+                Update,
+                (
+                    wait_for_assets
+                        .before(VoxelAnimSet::Spawn)
+                        .run_if(resource_exists::<PendingSelection>),
+                    check_character
+                        .after(VoxelAnimSet::UploadMaterials)
+                        .run_if(resource_exists::<PreparingCharacter>),
+                ),
+            )
+            .add_systems(
+                PostUpdate,
+                finish_preparation.run_if(resource_exists::<Preparation>),
+            );
     }
 }
 
@@ -109,14 +110,15 @@ fn start_loading(
     request: Res<PhotoRequest>,
     loader: SelectionLoader,
     mut commands: Commands,
-    mut exit: MessageWriter<AppExit>,
+    mut preparation: ResMut<Preparation>,
 ) {
+    preparation.advance("loading model and animation XML");
+    if preparation.stopped() {
+        return;
+    }
     match loader.request(request.model.as_deref(), &request.animation) {
         Ok(pending) => commands.insert_resource(pending),
-        Err(error) => {
-            eprintln!("Photographrwr: {error}");
-            exit.write(AppExit::error());
-        }
+        Err(error) => preparation.fail(error),
     }
 }
 
@@ -124,8 +126,11 @@ fn wait_for_assets(
     pending: Res<PendingSelection>,
     mut loader: SelectionLoader,
     mut commands: Commands,
-    mut exit: MessageWriter<AppExit>,
+    mut preparation: ResMut<Preparation>,
 ) {
+    if preparation.stopped() {
+        return;
+    }
     let result = match loader.ready(&pending) {
         Ok(false) => return,
         Ok(true) => loader.resolve(pending.clone()),
@@ -134,13 +139,16 @@ fn wait_for_assets(
     commands.remove_resource::<PendingSelection>();
     match result {
         Ok(selection) => {
+            if matches!(selection.subject, Subject::Model(_)) {
+                preparation.advance("preparing the skeleton and billboard passes");
+            }
+            if preparation.stopped() {
+                return;
+            }
             prepare_subject(&mut commands, &selection);
             commands.insert_resource(selection);
         }
-        Err(error) => {
-            eprintln!("Photographrwr: {error}");
-            exit.write(AppExit::error());
-        }
+        Err(error) => preparation.fail(error),
     }
 }
 
@@ -236,25 +244,49 @@ fn check_character(
     preparing: Res<PreparingCharacter>,
     assets: CharacterAssets,
     mut commands: Commands,
-    mut exit: MessageWriter<AppExit>,
+    mut preparation: ResMut<Preparation>,
 ) {
+    if preparation.stopped() {
+        return;
+    }
     match assets.ready(preparing.0) {
         Ok(false) => return,
         Ok(true) => commands.insert_resource(PreparedPhoto::Character(preparing.0)),
-        Err(error) => {
-            eprintln!("Photographrwr: {error}");
-            exit.write(AppExit::error());
-        }
+        Err(error) => preparation.fail(error),
     }
     commands.remove_resource::<PreparingCharacter>();
 }
 
-fn report_prepared(
+fn finish_preparation(
+    mut preparation: ResMut<Preparation>,
+    mut commands: Commands,
     request: Res<PhotoRequest>,
-    selection: Res<Selection>,
-    prepared: Res<PreparedPhoto>,
+    selection: Option<Res<Selection>>,
+    prepared: Option<Res<PreparedPhoto>>,
     counts: Query<&VoxelCounts>,
     mut exit: MessageWriter<AppExit>,
+) {
+    if !preparation.stopped() && prepared.is_none() {
+        return;
+    }
+    match preparation.finish() {
+        Err(error) => eprintln!("Photographrwr: {error}"),
+        Ok(()) => {
+            if let (Some(selection), Some(prepared)) = (selection, prepared) {
+                report_prepared(&request, &selection, &prepared, counts);
+            }
+        }
+    }
+    commands.remove_resource::<Preparation>();
+    // Until capture is implemented, never signal a successful export.
+    exit.write(AppExit::error());
+}
+
+fn report_prepared(
+    request: &PhotoRequest,
+    selection: &Selection,
+    prepared: &PreparedPhoto,
+    counts: Query<&VoxelCounts>,
 ) {
     println!("Photographrwr");
     match *prepared {
@@ -285,6 +317,4 @@ fn report_prepared(
         PreparedPhoto::Catalogue => println!("Catalogue and shared clip ready."),
     }
     eprintln!("PNG capture is pending Phase 3.");
-    // Until capture is implemented, never signal a successful export.
-    exit.write(AppExit::error());
 }

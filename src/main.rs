@@ -3,8 +3,7 @@ mod cli;
 
 use animatrwr::{
     ViewerPlugin, VoxelAnimPlugin,
-    catalog::try_configure_rwr_source,
-    plugins::photographrwr::PhotographrwrPlugin,
+    plugins::photographrwr::run_headless,
     plugins::viewer::{AnimationViewer, BenchmarkPreset, LabBenchPlugin, configure_rwr_source},
 };
 use bevy::prelude::*;
@@ -14,15 +13,8 @@ use cli::Cli;
 fn main() -> AppExit {
     let args = Cli::parse_validated();
     if args.render {
-        let mut app = App::new();
-        if let Err(error) = try_configure_rwr_source(&mut app, args.rwr_dir.as_deref()) {
-            eprintln!("Photographrwr: {error}");
-            return AppExit::error();
-        }
-        return app
-            .insert_resource(args.into_request())
-            .add_plugins(PhotographrwrPlugin)
-            .run();
+        let root = args.rwr_dir.clone();
+        return run_headless(root.as_deref(), args.into_request());
     }
     let benchmark = args.benchmark;
     let mut app = App::new();
@@ -70,7 +62,7 @@ mod tests {
     use super::*;
     use animatrwr::{
         catalog::DiscoveredRwrFiles,
-        plugins::photographrwr::{PreparedPhoto, Selection},
+        plugins::photographrwr::{PhotographrwrPlugin, PreparedPhoto, Selection},
     };
     use bevy::{
         asset::io::{AssetSourceBuilder, memory::MemoryAssetReader},

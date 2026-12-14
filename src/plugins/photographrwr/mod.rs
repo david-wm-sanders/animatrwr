@@ -1,6 +1,8 @@
 //! Windowless Photographrwr runtime and asset selection.
 mod runtime;
+mod shutdown;
 pub use runtime::{PhotoRequest, PhotographrwrPlugin, PreparedPhoto, Sampling};
+pub use shutdown::run_headless;
 
 use crate::assets::{RwrXmlAsset, VoxelAnimationAsset, VoxelModelAsset};
 use crate::catalog::{CatalogAssets, DiscoveredRwrFiles, ModelError, request_xml};
@@ -124,7 +126,15 @@ impl SelectionLoader<'_> {
 
     /// Consume ready XML assets once, validating the clip before publishing handles.
     pub fn resolve(&mut self, pending: PendingSelection) -> Result<Selection, String> {
-        let (animations, count) = self.assets.take_animations(pending.animations)?;
+        let path = pending
+            .animations
+            .path()
+            .map(ToString::to_string)
+            .unwrap_or_default();
+        let (animations, count) = self
+            .assets
+            .take_animations(pending.animations)
+            .map_err(|error| format!("{path}: {error}"))?;
         let clip = clip_key(&animations, &pending.clip)?;
         let subject = if let Some(handle) = pending.model {
             let path = handle

@@ -1,6 +1,6 @@
 # Photographrwr — Headless PNG rendering and viewer capture
 
-**Status** — Phase 2 Stage 4 complete · Stage 5 pending · Bevy 0.20.1
+**Status** — Phase 2 Stage 5 complete · Awaiting approval for Stage 6 · Bevy 0.20.1
 
 Export a posed voxel character as a transparent PNG from the command line or the single-character viewer. Use the existing voxel renderer for both paths so photographs retain the character’s colours, silhouette and black outlines. Keep the dark background in the live viewer and LAB BENCH.
 
@@ -190,9 +190,9 @@ Suggested commit — `Prepare selected voxel characters for headless photography
 
 ### Stage 5 — Handle failures and shutdown
 
-- [ ] Route terminal failures to stderr and exit once with a non-zero status. Use Bevy’s application exit mechanism once the schedule is running. Never substitute the embedded demo for a CLI request.
-- [ ] Cover GPU adapter and device failures during startup, including Bevy’s missing-adapter panic path before scheduled systems can run.
-- [ ] Enforce a 30-second preparation timeout from application startup, excluding compilation. Identify the stalled stage and stop processing.
+- [x] Route terminal failures to stderr and exit once with a non-zero status. Use Bevy’s application exit mechanism once the schedule is running. Never substitute the embedded demo for a CLI request.
+- [x] Cover GPU adapter and device failures during startup, including Bevy’s missing-adapter panic path before scheduled systems can run.
+- [x] Enforce a 30-second preparation timeout from application startup, excluding compilation. Identify the stalled stage and stop processing.
 
 | Failure | Diagnostic |
 | --- | --- |
@@ -210,8 +210,12 @@ Suggested commit — `Handle Photographrwr discovery and character preparation f
 
 ### Review checkpoint — Before Stage 6
 
-- [ ] Run `cargo check --all-targets`, check formatting of affected Rust files and build with `cargo build --features bevy/dynamic_linking`.
-- [ ] Record implementation progress and outstanding issues here. **Stop for review before running acceptance tests or committing implementation changes.**
+- [x] Run `cargo check --all-targets`, check formatting of affected Rust files and build with `cargo build --features bevy/dynamic_linking`.
+- [x] Record implementation progress and outstanding issues here. **Stop for review before running acceptance tests or committing implementation changes.**
+
+**Stage 5 evidence** — All three checkpoint commands passed, along with 12 focused catalogue and Photographrwr tests and the in-memory Vulkan smoke test. Unit tests simulated adapter and device panics, an expired deadline and competing failures. The CLI starts a shared 30-second deadline before discovery. Scheduled failures use Bevy’s `AppExit`. A CLI watchdog allows one further second for shutdown before forcing an exit if startup or a frame is blocked.
+
+**Outstanding** — No hardware failure or actual driver hang was induced. Bevy’s panic hook may print the original startup panic before the Photographrwr diagnostic. Installed-game acceptance checks await approval. Successful preparation still exits non-zero until Phase 3 adds PNG capture.
 
 ### Stage 6 — Acceptance testing after approval
 
