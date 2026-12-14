@@ -336,10 +336,12 @@ Suggested commit — `Capture offscreen Photographrwr images using Bevy screensh
 
 ### Stage 4 — Encode and save transparent PNGs
 
-- [ ] Promote `png` to a runtime dependency in [Cargo.toml](../../Cargo.toml). Build an independently testable 8-bit RGBA encoder with sRGB metadata. Set fully transparent pixels to transparent black.
-- [ ] Create missing parent directories as needed. Write a temporary file in the destination directory, publish the completed image respecting `--overwrite` and clean up after failures.
-- [ ] Report the saved path and dimensions. Exit successfully only after publication succeeds.
-- [ ] Round-trip synthetic opaque, partially transparent and fully transparent pixels. Use temporary directories to test existing files with and without overwrite, invalid paths, failed writes and cleanup.
+- [x] Promote `png` to a runtime dependency in [Cargo.toml](../../Cargo.toml). Build an independently testable 8-bit RGBA encoder with sRGB metadata. Set fully transparent pixels to transparent black.
+- [x] Create missing parent directories as needed. Write a temporary file in the destination directory, publish the completed image respecting `--overwrite` and clean up after failures.
+- [x] Report the saved path and dimensions. Exit successfully only after publication succeeds.
+- [x] Round-trip synthetic opaque, partially transparent and fully transparent pixels. Use temporary directories to test existing files with and without overwrite, invalid paths, failed writes and cleanup.
+
+**Stage 4 verification** — The Vulkan smoke test saved and decoded a temporary 640 × 480 RGBA PNG with transparent black background pixels and visible foreground. All 72 active library tests and three doctests passed, including PNG round-trip, write failure, cleanup and overwrite checks. Two library tests remained ignored. Partial-alpha edge quality awaits Stage 5.
 
 Suggested commit — `Encode and save transparent Photographrwr PNG images`
 

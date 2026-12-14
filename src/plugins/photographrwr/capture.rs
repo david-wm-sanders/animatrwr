@@ -37,7 +37,7 @@ pub(super) struct CaptureView {
     size: UVec2,
 }
 
-/// Validated, unmodified RGBA8 sRGB readback from the offscreen camera.
+/// Validated RGBA8 sRGB readback. Encoding clears the RGB of fully transparent pixels in place.
 #[derive(Resource)]
 pub struct CapturedPhoto(pub Image);
 

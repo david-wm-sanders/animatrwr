@@ -1,5 +1,6 @@
 //! Windowless Photographrwr runtime and asset selection.
 mod capture;
+mod output;
 mod runtime;
 mod shutdown;
 pub use capture::CapturedPhoto;

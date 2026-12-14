@@ -120,6 +120,30 @@ fn start_loading(
     mut commands: Commands,
     mut preparation: ResMut<Preparation>,
 ) {
+    if request.model.is_none() {
+        preparation
+            .fail("Catalogue export is not implemented yet. Use --model for one PNG.".into());
+        return;
+    }
+    if request.sampling != Sampling::Pose(0.0) {
+        preparation.fail(
+            "Only a single pose at time zero is supported. Omit --sequence and --time.".into(),
+        );
+        return;
+    }
+    if request.yaw != 0.0
+        || request.pitch != 0.0
+        || request.roll != 0.0
+        || request.zoom != 1.0
+        || request.fov != 45.0
+        || request.padding != 10.0
+        || request.distance.is_some()
+        || request.target.is_some()
+    {
+        preparation
+            .fail("Camera overrides are not implemented yet. Use the default camera.".into());
+        return;
+    }
     preparation.advance("loading model and animation XML");
     if preparation.stopped() {
         return;
@@ -288,62 +312,50 @@ fn finish_preparation(
     request: Res<PhotoRequest>,
     selection: Option<Res<Selection>>,
     prepared: Option<Res<PreparedPhoto>>,
-    stage: Option<Res<CaptureStage>>,
+    captured: Option<ResMut<super::CapturedPhoto>>,
     counts: Query<&VoxelCounts>,
     mut exit: MessageWriter<AppExit>,
 ) {
-    if !preparation.stopped()
-        && !matches!(prepared.as_deref(), Some(PreparedPhoto::Catalogue))
-        && stage.as_deref() != Some(&CaptureStage::Captured)
-    {
+    if !preparation.stopped() && captured.is_none() {
         return;
     }
-    match preparation.finish() {
-        Err(error) => eprintln!("Photographrwr: {error}"),
-        Ok(()) => {
-            if let (Some(selection), Some(prepared)) = (selection, prepared) {
-                report_prepared(&request, &selection, &prepared, counts);
-            }
-        }
-    }
     commands.remove_resource::<Preparation>();
-    // Until PNG encoding is implemented, never signal a successful export.
-    exit.write(AppExit::error());
-}
-
-fn report_prepared(
-    request: &PhotoRequest,
-    selection: &Selection,
-    prepared: &PreparedPhoto,
-    counts: Query<&VoxelCounts>,
-) {
-    println!("Photographrwr");
-    match *prepared {
-        PreparedPhoto::Character(entity) => {
-            let mode = match request.sampling {
-                Sampling::Pose(_) => "Single photograph",
-                Sampling::Sequence { .. } => "Animation sequence",
-            };
-            println!("Mode: {mode}");
-            println!("Model: {}", request.model.as_deref().unwrap_or_default());
-            println!(
-                "Voxels: {}",
-                counts.get(entity).expect("prepared character").gpu
-            );
-        }
-        PreparedPhoto::Catalogue => {
-            println!("Mode: Catalogue");
-            if let Subject::Catalogue(paths) = &selection.subject {
-                println!("Candidates: {}", paths.len());
-            }
+    let result = preparation.finish().and_then(|()| {
+        let mut photo = captured.ok_or("Missing screenshot")?;
+        let pixels = photo
+            .0
+            .data
+            .as_deref_mut()
+            .ok_or("Missing screenshot pixels")?;
+        super::output::save(
+            &request.output,
+            request.overwrite,
+            request.width,
+            request.height,
+            pixels,
+        )
+        .map_err(|error| format!("Cannot save '{}': {error}", request.output.display()))
+    });
+    if let Err(error) = result {
+        eprintln!("Photographrwr: {error}");
+        exit.write(AppExit::error());
+        return;
+    }
+    if let (Some(selection), Some(PreparedPhoto::Character(entity))) =
+        (selection, prepared.as_deref())
+    {
+        println!("Photographrwr");
+        println!("Model: {}", request.model.as_deref().unwrap_or_default());
+        println!("Animation: {}", selection.clip);
+        if let Ok(counts) = counts.get(*entity) {
+            println!("Voxels: {}", counts.gpu);
         }
     }
-    println!("Animation: {}", selection.clip);
-    println!("Resolution: {} x {}", request.width, request.height);
-    println!("Output: {}", request.output.display());
-    match *prepared {
-        PreparedPhoto::Character(_) => println!("Captured RGBA image in memory."),
-        PreparedPhoto::Catalogue => println!("Catalogue and shared clip ready."),
-    }
-    eprintln!("PNG output is pending Phase 3, Stage 4.");
+    println!(
+        "Saved {} x {} PNG to {}",
+        request.width,
+        request.height,
+        request.output.display()
+    );
+    exit.write(AppExit::Success);
 }

@@ -82,6 +82,8 @@ mod tests {
     #[test]
     #[ignore = "requires a graphics adapter"]
     fn photographrwr_loads_without_a_window() {
+        let dir = tempfile::tempdir().unwrap();
+        let output = dir.path().join("agent.png");
         let request = Cli::try_parse_from([
             "animatrwr",
             "--render",
@@ -92,7 +94,7 @@ mod tests {
             "--height",
             "480",
             "--output",
-            "agent.png",
+            output.to_str().unwrap(),
         ])
         .unwrap()
         .into_request();
@@ -175,7 +177,15 @@ mod tests {
                 }
             },
         );
-        assert_eq!(app.run(), AppExit::error());
+        assert_eq!(app.run(), AppExit::Success);
         assert!(loaded.load(Ordering::Relaxed));
+        let file = std::io::BufReader::new(std::fs::File::open(output).unwrap());
+        let mut reader = png::Decoder::new(file).read_info().unwrap();
+        let mut pixels = vec![0; reader.output_buffer_size().unwrap()];
+        let frame = reader.next_frame(&mut pixels).unwrap();
+        assert_eq!((frame.width, frame.height), (640, 480));
+        assert_eq!(frame.color_type, png::ColorType::Rgba);
+        assert!(pixels.chunks_exact(4).any(|p| p == [0; 4]));
+        assert!(pixels.chunks_exact(4).any(|p| p[3] > 0));
     }
 }
