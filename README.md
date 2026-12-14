@@ -34,6 +34,7 @@ Run `cargo build --release` and distribute just `target/release/animatrwr.exe`. 
 | `P` or `Left Arrow` | Switch to the previous animation clip |
 | `F` | Search models and animations. In LAB BENCH, search animations only and apply the selection to the whole grid. Scroll with the wheel or Page Up/Down, jump with Home/End, click to select, or press Esc to close. |
 | `X` | Toggle the all-model stress test |
+| `F5` | Cycle voxel hollowing through Disabled → Faces → Neighbours → Disabled. X restores the destination view’s default, Disabled for single characters and Neighbours for LAB BENCH. Search and timed benchmarks disable F5. |
 | `V` | Toggle VSync (on by default). The setting carries between the single-character viewer and interactive LAB BENCH. Automated benchmarks keep VSync off. |
 | `Space` | Pause or resume playback, or replay a finished clip |
 | `L` | Toggle Loop Mode for one-shot clips (off by default). Enabling it restarts finished one-shot clips. |
@@ -102,7 +103,7 @@ In `SkinnedUniforms`, `outline_offset` expands each side of the billboard by 0.2
 
 The renderer caches a rest-pose bounding box for each occupied bone. Each frame it transforms those boxes with the evaluated skin matrices and combines them once per character. Each render pass gets extra room for its camera-facing billboard corners in world units. Characters with singular or sheared transforms stay visible without frustum culling.
 
-Characters using the same model handle share an immutable mesh and point buffer. Each keeps its own materials and playback state. Geometry is built on first use and retained while the source model stays loaded. This means visiting LAB BENCH keeps the catalogue's geometry available after returning to the single viewer. Once Bevy delivers a model change or removal event, future spawns rebuild the geometry. Existing characters keep their original render handles.
+Characters using the same model and hollowing mode share an immutable mesh and point buffer. Each keeps its own materials and playback state. The viewer builds each variant on first use and retains it while the source model stays loaded. Press Space to pause and F5 to compare variants at the same pose. Disabled shows only the GPU voxel count. Faces and Neighbours also show the source count. Once Bevy delivers a model change or removal event, future spawns and filter switches rebuild the geometry.
 
 Add `VoxelAnimPlugin` to the app alongside Bevy's `DefaultPlugins`. Load model and animation handles, then call `spawn_voxel_character` from a system that has `Commands`:
 

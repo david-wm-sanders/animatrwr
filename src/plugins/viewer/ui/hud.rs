@@ -1,6 +1,6 @@
 //! Frame timing and the controls panel for both camera modes.
 use super::super::{
-    AnimationViewer, ViewerMode,
+    AnimationViewer, ViewerHollowing, ViewerMode, VoxelHollowing,
     benchmark::BenchmarkProgress,
     catalog::{DemoCharacter, ModelCatalog, ViewerSelection},
 };
@@ -46,6 +46,7 @@ struct ViewerHud;
 
 #[derive(Default)]
 struct HudCache {
+    automated: bool,
     vsync: Option<bool>,
     character: Option<Entity>,
     clip: String,
@@ -79,6 +80,7 @@ struct HudData<'w> {
     progress: Option<Res<'w, BenchmarkProgress>>,
     settings: Res<'w, VoxelRenderSettings>,
     viewer: Res<'w, AnimationViewer>,
+    hollowing: Res<'w, ViewerHollowing>,
     loop_mode: Res<'w, LoopMode>,
     catalog: Res<'w, ModelCatalog>,
     selection: Res<'w, ViewerSelection>,
@@ -117,6 +119,7 @@ fn update_viewer_hud(
         progress,
         settings,
         viewer,
+        hollowing,
         loop_mode,
         catalog,
         selection,
@@ -147,9 +150,13 @@ fn update_viewer_hud(
         let counts: VoxelCounts = characters.iter().map(|(.., counts)| *counts).sum();
         cache.content.push_str("Voxels: ");
         write_count(&mut cache.content, counts.gpu);
-        cache.content.push_str(" gpu / ");
-        write_count(&mut cache.content, counts.source);
-        cache.content.push_str(" src\n");
+        cache.content.push_str(" gpu");
+        if hollowing.active != VoxelHollowing::Disabled {
+            cache.content.push_str(" / ");
+            write_count(&mut cache.content, counts.source);
+            cache.content.push_str(" src");
+        }
+        cache.content.push('\n');
     }
     if let Some(progress) = &progress {
         cache.content.push_str(&progress.text);
@@ -162,6 +169,8 @@ fn update_viewer_hud(
             .map(|window| window.present_mode != PresentMode::AutoNoVsync);
         // Playback time changes every frame but does not appear on the HUD.
         if cache.character != Some(entity)
+            || cache.automated != progress.is_some()
+            || hollowing.is_changed()
             || cache.vsync != vsync
             || cache.clip != player.clip_name
             || cache.playing != player.playing
@@ -175,6 +184,7 @@ fn update_viewer_hud(
             || animations.is_changed()
         {
             cache.character = Some(entity);
+            cache.automated = progress.is_some();
             cache.vsync = vsync;
             cache.clip.clone_from(&player.clip_name);
             cache.playing = player.playing;
@@ -230,8 +240,13 @@ fn update_viewer_hud(
                 None => "",
             };
             let loop_label = if loop_mode.0 { "ON" } else { "OFF" };
+            let hollowing_control = if cache.automated {
+                String::new()
+            } else {
+                format!("F5: Voxel hollowing ({:?})\n", hollowing.active)
+            };
             cache.body = format!(
-                "{model_line}\nAnimation: [{animation_position}/{animation_total}] {}{}\n\n{camera_controls}\n\nANIMATION:\n{model_controls}\nL: Loop mode ({loop_label})\n\nOTHER:\n{stress_controls}G: Toggle skeleton\nB: Bypass skinning ({})\nC: Toggle model/bone colors ({})\n{vsync_control}H: Hide UI",
+                "{model_line}\nAnimation: [{animation_position}/{animation_total}] {}{}\n\n{camera_controls}\n\nANIMATION:\n{model_controls}\nL: Loop mode ({loop_label})\n\nOTHER:\n{stress_controls}{hollowing_control}G: Toggle skeleton\nB: Bypass skinning ({})\nC: Toggle model/bone colors ({})\n{vsync_control}H: Hide UI",
                 player.clip_name,
                 if player.playing { "" } else { " (paused)" },
                 if settings.bypass_skinning {
