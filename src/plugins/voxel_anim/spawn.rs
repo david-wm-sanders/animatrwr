@@ -168,7 +168,7 @@ pub(crate) fn switch_geometry(
             let Ok((mut mesh, handle)) = passes.get_mut(child) else {
                 continue;
             };
-            if let Some(material) = assets.materials.get_mut(&handle.0) {
+            if let Some(mut material) = assets.materials.get_mut(&handle.0) {
                 mesh.0 = geometry.mesh.clone();
                 material.points = geometry.points.clone();
             }

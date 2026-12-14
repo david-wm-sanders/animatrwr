@@ -15,6 +15,12 @@ pub(crate) struct VoxelCounts {
     pub gpu: usize,
 }
 
+impl VoxelCounts {
+    pub(crate) fn reduction_percent(self) -> f64 {
+        100.0 * (self.source - self.gpu) as f64 / self.source.max(1) as f64
+    }
+}
+
 impl std::iter::Sum for VoxelCounts {
     fn sum<I: Iterator<Item = Self>>(iter: I) -> Self {
         iter.fold(Self::default(), |total, counts| Self {

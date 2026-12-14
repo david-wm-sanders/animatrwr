@@ -117,7 +117,7 @@ fn report_geometry(
     let hollowing = filters.active;
     let counts: VoxelCounts = characters.iter().copied().sum();
     let removed = counts.source - counts.gpu;
-    let reduction = 100.0 * removed as f64 / counts.source.max(1) as f64;
+    let reduction = counts.reduction_percent();
     println!(
         "geometry_cache {phase} hits={} misses={} meshes_built={} buffers_built={} entries={} payload_bytes={} hollowing={hollowing:?} source_points={} gpu_points={} removed_points={removed} reduction_pct={reduction:.2}",
         cache.hits,

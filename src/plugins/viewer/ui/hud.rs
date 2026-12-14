@@ -154,7 +154,7 @@ fn update_viewer_hud(
         if hollowing.active != VoxelHollowing::Disabled {
             cache.content.push_str(" / ");
             write_count(&mut cache.content, counts.source);
-            cache.content.push_str(" src");
+            write!(cache.content, " src ({:.2}%)", counts.reduction_percent()).unwrap();
         }
         cache.content.push('\n');
     }
@@ -240,13 +240,8 @@ fn update_viewer_hud(
                 None => "",
             };
             let loop_label = if loop_mode.0 { "ON" } else { "OFF" };
-            let hollowing_control = if cache.automated {
-                String::new()
-            } else {
-                format!("F5: Voxel hollowing ({:?})\n", hollowing.active)
-            };
             cache.body = format!(
-                "{model_line}\nAnimation: [{animation_position}/{animation_total}] {}{}\n\n{camera_controls}\n\nANIMATION:\n{model_controls}\nL: Loop mode ({loop_label})\n\nOTHER:\n{stress_controls}{hollowing_control}G: Toggle skeleton\nB: Bypass skinning ({})\nC: Toggle model/bone colors ({})\n{vsync_control}H: Hide UI",
+                "{model_line}\nAnimation: [{animation_position}/{animation_total}] {}{}\n\n{camera_controls}\n\nANIMATION:\n{model_controls}\nL: Loop mode ({loop_label})\n\nOTHER:\n{stress_controls}G: Toggle skeleton\nB: Bypass skinning ({})\nC: Toggle model/bone colors ({})\n{vsync_control}H: Hide UI",
                 player.clip_name,
                 if player.playing { "" } else { " (paused)" },
                 if settings.bypass_skinning {
@@ -260,6 +255,14 @@ fn update_viewer_hud(
                     "model"
                 },
             );
+            if !cache.automated {
+                write!(
+                    cache.body,
+                    "\n\nSPECIAL:\nF5: Voxel hollowing ({:?})",
+                    hollowing.active
+                )
+                .unwrap();
+            }
         }
         cache.content.push_str(&cache.body);
     } else {

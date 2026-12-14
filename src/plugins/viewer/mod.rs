@@ -70,7 +70,7 @@ pub struct ViewerPlugin {
 impl Default for ViewerPlugin {
     fn default() -> Self {
         Self {
-            hollowing: VoxelHollowing::Neighbours,
+            hollowing: VoxelHollowing::Faces,
         }
     }
 }
