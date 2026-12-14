@@ -1,4 +1,4 @@
-﻿# Memory usage optimisation
+# Memory usage optimisation
 
 **Status** — Phases 2, 3, 5 and 6 complete · Phase 1 next · Bevy 0.20.1
 
@@ -20,7 +20,7 @@ Phase 2 shipped before automated measurements. Phase 3 used vector capacity meas
 
 ## Original memory budget
 
-The original catalogue contained 267 models and 562,443 voxels. Visiting LAB BENCH populated the full [geometry cache](../src/plugins/voxel_anim/cache.rs). Estimates below describe one copy of each payload before Phase 2.
+The original catalogue contained 267 models and 562,443 voxels. Visiting LAB BENCH populated the full [geometry cache](../../../src/plugins/voxel_anim/cache.rs). Estimates below describe one copy of each payload before Phase 2.
 
 | Data | Estimated size | Lifetime |
 | --- | ---: | --- |
@@ -38,7 +38,7 @@ These estimates exclude spare capacity, temporary copies, allocator overhead, en
 
 ## Phase 1 — Establish memory measurements
 
-- [ ] Extend the [benchmark](../src/plugins/viewer/benchmark.rs) on Windows to sample process working set, private bytes and lifetime peak working set. Report MiB. Keep other platforms functional when counters are unavailable.
+- [ ] Extend the [benchmark](../../../src/plugins/viewer/benchmark.rs) on Windows to sample process working set, private bytes and lifetime peak working set. Report MiB. Keep other platforms functional when counters are unavailable.
 - [ ] Use a fresh process per run. Record revision, hardware, release settings, preset, model count, clip, viewport, camera, VSync and MSAA. Use Quick for routine checks and Standard for ten complete grid cycles.
 - [ ] Sample the checkpoints below outside timed frame samples. Compare settled single-character readings after successive exits to distinguish cache growth from continuing growth.
 - [ ] Record the first instrumented revision as the baseline. For a controlled Phase 2 comparison, apply identical instrumentation to both sides of `a280659`.
@@ -58,7 +58,7 @@ Suggested commit — `Record Windows process memory at LAB BENCH checkpoints`
 
 ## Phase 2 — Release CPU geometry after render extraction
 
-- [x] Set [billboard meshes and shader buffers](../src/plugins/voxel_anim/mesh.rs) to `RenderAssetUsages::RENDER_WORLD`.
+- [x] Set [billboard meshes and shader buffers](../../../src/plugins/voxel_anim/mesh.rs) to `RenderAssetUsages::RENDER_WORLD`.
 - [x] Retain strong cache handles and compute bone bounds from the original voxel points independently of extracted mesh data.
 - [x] Run `cargo check` and record the initial benchmark observation.
 
@@ -71,7 +71,7 @@ Committed as `Release CPU copies of voxel geometry after render extraction`
 ## Phase 3 — Reduce voxel vector allocations
 
 - [x] Measure aggregate point count, capacity and spare bytes across the same catalogue using `(capacity - len) * size_of::<VoxelPoint>()` per model.
-- [x] In the [model parser](../src/parsing/model.rs), reserve one slot for each first binding to a supported bone before pushing bound points. Keep the public `Vec<VoxelPoint>` type.
+- [x] In the [model parser](../../../src/parsing/model.rs), reserve one slot for each first binding to a supported bone before pushing bound points. Keep the public `Vec<VoxelPoint>` type.
 - [x] Compare point order, colours, bone assignments and counts. Cover duplicate bindings, unbound voxels and unsupported first bindings in parser tests.
 
 | Parser revision | Models | Points | Capacity (point slots) | Spare bytes |
@@ -87,7 +87,7 @@ Suggested commit — `Preallocate voxel point vectors during model parsing`
 
 ## Phase 4 — Compact billboard geometry
 
-Change one layout feature at a time. Keep the [mesh builder](../src/plugins/voxel_anim/mesh.rs), [material layout](../src/plugins/voxel_anim/material.rs), [embedded shader](../src/plugins/voxel_anim/skinned_billboard.wesl) and geometry byte accounting in sync.
+Change one layout feature at a time. Keep the [mesh builder](../../../src/plugins/voxel_anim/mesh.rs), [material layout](../../../src/plugins/voxel_anim/material.rs), [embedded shader](../../../src/plugins/voxel_anim/skinned_billboard.wesl) and geometry byte accounting in sync.
 
 - [x] Pack the model-local point index and corner into `(point_index << 2) | corner_index`. Decode with `>> 2u` and `& 3u` and reconstruct the original four corners in order.
 - [x] Use 16-bit indices through 16,384 voxels per model and 32-bit indices above that. Test both sides of the boundary.
@@ -113,7 +113,7 @@ Suggested commit — `Compact billboard attributes while preserving model-local 
 
 ## Phase 5 — Investigate releasing processed source points
 
-- [x] Audit readers of [VoxelModelAsset.points](../src/assets/mod.rs), including geometry creation, bounds, diagnostics and the public API.
+- [x] Audit readers of [VoxelModelAsset.points](../../../src/assets/mod.rs), including geometry creation, bounds, diagnostics and the public API.
 - [x] Evaluate separating animation metadata from source geometry, compression and reloading on demand.
 - [x] Compare the live point payload with rebuild costs and API impact, and record the retention decision.
 
@@ -132,7 +132,7 @@ Suggested commit — `Document voxel source retention and geometry recovery requ
 - [x] Compare an early-exit XML event scanner with a compatibility-preserving scanner that reads through EOF.
 - [x] Compare candidate names and order, skip counts, warnings, and selected model with the original scan.
 
-**Decision** — Retain the original [discovery scan](../src/discovery.rs). The best compatible prototype reduced the scan's sampled private-bytes peak by **3.77 MiB**. It took longer to reach catalogue readiness in all seven paired runs of the tuning round, and the median process peak through loading stayed near **36.6 MiB**.
+**Decision** — Retain the original [discovery scan](../../../src/discovery.rs). The best compatible prototype reduced the scan's sampled private-bytes peak by **3.77 MiB**. It took longer to reach catalogue readiness in all seven paired runs of the tuning round, and the median process peak through loading stayed near **36.6 MiB**.
 
 Windows headless release measurements used fresh processes in alternating order on the same 267-model install. Values are medians of seven runs per variant in each round. Startup covers discovery setup through external catalogue selection. Sampled scan peaks include the process memory already in use.
 
@@ -151,7 +151,7 @@ Suggested commit — `Record XML discovery measurements and retain the current s
 
 ## Phase 7 — Verify memory, rendering and performance
 
-- [ ] Repeat Phase 1 checkpoints with matching conditions. Record median and p95 frame times and grid transition costs in the [performance backlog](planning_backlog.md).
+- [ ] Repeat Phase 1 checkpoints with matching conditions. Record median and p95 frame times and grid transition costs in the [performance backlog](../../planning_backlog.md).
 - [ ] Verify repeated model changes and ten LAB BENCH cycles reuse cached geometry. Investigate continued growth after the cache is populated.
 - [ ] Check animation playback, cross-fades, skinning bypass, bone colours, outlines and culling. Compare against the [accepted outline references](plan_depth_aware_character_outlines.md) after geometry changes.
 - [ ] Verify the installed catalogue and embedded fallback. Run the automated checks below.
@@ -183,7 +183,7 @@ Suggested commit — `Record memory savings and verify viewer rendering and cach
 
 - Preserve explicit model-local point indices. Bevy can offset the shader's built-in vertex index when batching meshes.
 - Preserve the embedded shader, both billboard draws, animated bounds and independent character materials.
-- [Loaders](../src/assets/loaders.rs) drop XML strings after parsing. Temporary model and animation structures are released after conversion. The [catalogue](../src/plugins/viewer/catalog.rs) moves external assets into typed collections.
+- [Loaders](../../../src/assets/loaders.rs) drop XML strings after parsing. Temporary model and animation structures are released after conversion. The [catalogue](../../../src/plugins/viewer/catalog.rs) moves external assets into typed collections.
 - Cloning model, animation, mesh and buffer handles shares their assets. Cached geometry clones include bounds. Player clones can allocate a clip name. Profile before changing these ownership patterns.
 
 ## Implementation notes

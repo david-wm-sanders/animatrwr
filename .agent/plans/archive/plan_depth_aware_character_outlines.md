@@ -31,7 +31,7 @@ Suggested commit — `Establish visual and performance baselines for depth-biase
 
 ### Reference evidence
 
-The [eight baseline images and reproduction instructions](../docs/outline-baseline/README.md) cover the full catalogue, the depth swap and five single-character views. Two consecutive capture runs produced byte-identical PNGs. The [grid](../docs/outline-baseline/grid.png) and [agent in front](../docs/outline-baseline/agent-front.png) show the missing foreground contour.
+The [eight baseline images and reproduction instructions](../../../docs/outline-baseline/README.md) cover the full catalogue, the depth swap and five single-character views. Two consecutive capture runs produced byte-identical PNGs. The [grid](../../../docs/outline-baseline/grid.png) and [agent in front](../../../docs/outline-baseline/agent-front.png) show the missing foreground contour.
 
 Release baseline at `4b3b029` on an RTX 5070 Ti, Vulkan driver 617.42. Both runs used 267 models, `running`, 800 × 600, AutoNoVsync, default MSAA and sticks off. The benchmark warmed up for 120 frames, sampled 750 frames per playback state and measured 10 transition cycles with 15 settle frames. Both runs reported 400,500 playing material writes and zero paused writes. See Phase 5 for the timings.
 
@@ -42,7 +42,7 @@ Release baseline at `4b3b029` on an RTX 5070 Ti, Vulkan driver 617.42. Both runs
 - [x] Add a temporary development switch between the original setup and the prototype. Activate only one path at a time.
 - [x] In the prototype, use one camera with normal colour and depth clearing. Include the main and outline children in that view. Disable the old outline camera and its projection synchronisation.
 - [x] Keep both draws opaque, with depth testing and depth writes enabled against the same attachment. Retain Bevy's reverse-Z convention. Check both submission orders so the result does not depend on opaque sorting.
-- [x] Replace the trailing `_pad: u32` in [SkinnedUniforms](../src/plugins/voxel_anim/material.rs) and the [embedded shader](../src/plugins/voxel_anim/skinned_billboard.wesl) with `outline_depth_offset: f32`. Start at 1.0 world unit. Verify the Rust and WESL layouts still agree.
+- [x] Replace the trailing `_pad: u32` in [SkinnedUniforms](../../../src/plugins/voxel_anim/material.rs) and the [embedded shader](../../../src/plugins/voxel_anim/skinned_billboard.wesl) with `outline_depth_offset: f32`. Start at 1.0 world unit. Verify the Rust and WESL layouts still agree.
 
 ### Shader
 
@@ -57,7 +57,7 @@ Suggested commit — `Prototype shared-depth voxel outlines with a world-space d
 
 ### Prototype evidence
 
-Phase 4 retired the temporary comparison feature. Run `cargo dev` for the single-camera renderer. Use the [capture instructions](../docs/outline-baseline/README.md) to compare the same eight scenes.
+Phase 4 retired the temporary comparison feature. Run `cargo dev` for the single-camera renderer. Use the [capture instructions](../../../docs/outline-baseline/README.md) to compare the same eight scenes.
 
 - At 1.0 world unit, the near character retains its contour in both depth-swap views. The agent's forearm is outlined over the torso. The grid also shows visible foreground edges.
 - All eight legacy captures matched the Phase 1 PNGs byte-for-byte. Temporarily exchanging the two material roles in the shared-depth draw slots produced identical PNGs to the normal prototype. The experiment was removed and the captures repeated.
@@ -86,14 +86,14 @@ Phase 4 retired the temporary comparison feature. Run `cargo dev` for the single
 | 0.5 | Excessive | Individual voxels outlined | Grid pattern distracts during orbit | Local only |
 | 1.0 | Strong | Dashes on arm and trousers | Moving seams on limbs | Local only |
 | 1.5 | Clear | Dots across cap and forearm | Cleaner running pose, visible stepping | Local only |
-| 1.75 | Clear | Dotted cap remains | Similar to 1.5 | [Cap](../docs/outline-tuning/oblique-1.75.png) |
-| 2.0 | Clear | Short vertical marks on cap | Some seams during orbit | [Cap](../docs/outline-tuning/oblique-2.png) |
-| 2.25 | Clear | No repeating cap seams | Keeps deeper overlaps readable | [Cap](../docs/outline-tuning/oblique-2.25.png) |
-| **2.5** | **Fewer shallow edges** | **Clean surfaces** | **Less separation at close contact** | [Cap](../docs/outline-tuning/oblique-2.5.png) |
+| 1.75 | Clear | Dotted cap remains | Similar to 1.5 | [Cap](../../../docs/outline-tuning/oblique-1.75.png) |
+| 2.0 | Clear | Short vertical marks on cap | Some seams during orbit | [Cap](../../../docs/outline-tuning/oblique-2.png) |
+| 2.25 | Clear | No repeating cap seams | Keeps deeper overlaps readable | [Cap](../../../docs/outline-tuning/oblique-2.25.png) |
+| **2.5** | **Fewer shallow edges** | **Clean surfaces** | **Less separation at close contact** | [Cap](../../../docs/outline-tuning/oblique-2.5.png) |
 
 Selected **2.5 world units** after visual review. The 2.25 setting cleared the repeating cap seams, but the cleaner appearance at 2.5 was preferred despite the loss of some shallow contours. Billboard width stays at 1.5 and outline expansion at 0.2 per side. A surface within 2.5 units of the outline source along camera depth can hide its edge, including between different characters. Individual pixels may still change as the camera crosses that threshold.
 
-Compared the eight fixed views at each offset and sampled an orbit and zoom during running, a [cross-fade](../docs/outline-tuning/m18.png) to crouch still and [close contact](../docs/outline-tuning/m38.png) with the panda. The normal capture example reproduced all eight selected images byte-for-byte, including the [forearm](../docs/outline-tuning/close.png), [crossed legs](../docs/outline-tuning/crossed.png) and [LAB BENCH grid](../docs/outline-tuning/grid.png).
+Compared the eight fixed views at each offset and sampled an orbit and zoom during running, a [cross-fade](../../../docs/outline-tuning/m18.png) to crouch still and [close contact](../../../docs/outline-tuning/m38.png) with the panda. The normal capture example reproduced all eight selected images byte-for-byte, including the [forearm](../../../docs/outline-tuning/close.png), [crossed legs](../../../docs/outline-tuning/crossed.png) and [LAB BENCH grid](../../../docs/outline-tuning/grid.png).
 
 **Acceptance** — Record the chosen default, visual evidence and any limits for shallow overlaps. Confirm the result in single-model and LAB BENCH modes.
 
@@ -104,7 +104,7 @@ Suggested commit — `Tune outline depth bias for clean silhouettes and internal
 - [x] Remove the original rendering path, temporary switch, `OutlineCamera`, projection synchronisation and obsolete camera ordering.
 - [x] Put both render children on the normal scene layer. Remove outline-only layer routing. Keep separate materials and per-pass bounds.
 - [x] Retain one scene camera across orbit and free-camera modes. Check that skeleton gizmos render once, and the HUD and search remain above the scene.
-- [x] Update camera and spawn tests, plugin Rustdoc and [README examples](../README.md). Document the single-camera setup, migration from layer 1, and the distinction between outline width and depth offset.
+- [x] Update camera and spawn tests, plugin Rustdoc and [README examples](../../../README.md). Document the single-camera setup, migration from layer 1, and the distinction between outline width and depth offset.
 - [x] Keep the public character spawning API unchanged. Document the renamed public uniform field for callers using struct literals.
 
 **Acceptance** — Repeated LAB BENCH toggles preserve controls, projection, outlines and UI. A minimal application using `VoxelAnimPlugin` displays outlined characters with one standard scene camera.
@@ -155,7 +155,7 @@ Record milliseconds and percentage changes against baseline. Entry and exit use 
 | Partial | Entry | 37.400 | 36.051 | -3.6% | 38.741 | 36.339 | -6.2% |
 | Partial | Exit | 12.152 | 10.177 | -16.3% | 13.415 | 11.967 | -10.8% |
 
-The table above compares Phase 1 with the verified repeat run at `7a1e81b`. For the same-preset comparison with `79fde0e`, see the [performance backlog](planning_backlog.md#single-camera-outlines-2026-12-14).
+The table above compares Phase 1 with the verified repeat run at `7a1e81b`. For the same-preset comparison with `79fde0e`, see the [performance backlog](../../planning_backlog.md#single-camera-outlines-2026-12-14).
 
 ### Verification evidence — 2026-12-14
 
@@ -165,7 +165,7 @@ The table above compares Phase 1 with the verified repeat run at `7a1e81b`. For 
 - The library suite passed 44 tests including installed catalogue, animated bounds, uniform packing and reverse-Z projection checks. Three Rustdoc examples, Clippy and formatting passed. No GPU validation errors appeared.
 - Launched the release executable alone in an isolated folder with `--rwr-dir missing-directory`. Two window captures 400 ms apart showed different poses of the embedded Xmas agent playing `dancing, flossing`. The missing-directory diagnostic was expected.
 
-- [x] Record revisions, conditions and results in the [performance backlog](planning_backlog.md). Investigate regressions exceeding 10%.
+- [x] Record revisions, conditions and results in the [performance backlog](../../planning_backlog.md). Investigate regressions exceeding 10%.
 - [x] Check resource use across repeated grid toggles and confirm zero unchanged material writes while paused.
 
 **Acceptance** — All regression checks pass without GPU validation errors. Performance changes and visual trade-offs are documented.
