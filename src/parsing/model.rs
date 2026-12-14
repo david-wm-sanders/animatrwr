@@ -98,6 +98,7 @@ pub(crate) fn parse_voxel_model_with_source(
     let voxels = &model_xml.voxels.voxels;
     let mut bone_by_voxel = vec![None; voxels.len()];
     let mut duplicate_bindings = 0usize;
+    let mut point_count = 0;
     for group in model_xml.bindings.groups {
         let bone_idx = group.constraint_index as usize;
         if bone_idx < MAX_BONES && bone_idx >= stick_particle_indices.len() {
@@ -126,13 +127,16 @@ pub(crate) fn parse_voxel_model_with_source(
                 duplicate_bindings += 1;
             } else {
                 bone_by_voxel[voxel_ref.index] = Some(bone_idx);
+                if bone_idx < MAX_BONES {
+                    point_count += 1;
+                }
             }
         }
     }
 
     // RWR occasionally repeats a voxel in multiple groups. The renderer supports
     // one bone per point, so keep the first constraint's assignment deterministically.
-    let mut points = Vec::new();
+    let mut points = Vec::with_capacity(point_count);
     for (voxel_index, bone_idx) in bone_by_voxel.iter().copied().enumerate() {
         let Some(bone_idx) = bone_idx else { continue };
         if bone_idx >= MAX_BONES {
@@ -189,15 +193,20 @@ pub(crate) fn parse_voxel_model_with_source(
 
 #[cfg(test)]
 mod tests {
+    use bevy::prelude::{Color, LinearRgba, Vec3};
+
     use super::parse_voxel_model;
+    use crate::components::MAX_BONES;
 
     const MODEL_WITH_DUPLICATE_AND_UNBOUND_VOXELS: &str = r#"
         <model>
           <voxels>
             <voxel x="0" y="0" z="0" r="0.2" g="0.4" b="0.6" />
             <voxel x="1" y="0" z="0" r="1" g="1" b="1" a="1" />
+            <voxel x="2" y="1" z="0" r="0.6" g="0.4" b="0.2" a="0.5" />
           </voxels>
           <skeletonVoxelBindings>
+            <group constraintIndex="1"><voxel index="2" /></group>
             <group constraintIndex="0"><voxel index="0" /></group>
             <group constraintIndex="1"><voxel index="0" /></group>
           </skeletonVoxelBindings>
@@ -214,15 +223,44 @@ mod tests {
     #[test]
     fn missing_voxel_alpha_defaults_to_opaque() {
         let model = parse_voxel_model(MODEL_WITH_DUPLICATE_AND_UNBOUND_VOXELS).unwrap();
-        assert_eq!(model.points.len(), 1);
         assert_eq!(model.points[0].color.alpha, 1.0);
     }
 
     #[test]
-    fn duplicate_binding_keeps_first_constraint_and_unbound_voxel_is_omitted() {
+    fn preallocates_bound_points_in_source_order_using_the_first_binding() {
         let model = parse_voxel_model(MODEL_WITH_DUPLICATE_AND_UNBOUND_VOXELS).unwrap();
-        assert_eq!(model.points.len(), 1);
-        assert_eq!(model.points[0].bone_index, 0);
+        assert_eq!(model.points.len(), 2);
+        assert_eq!(model.points.capacity(), model.points.len());
+        let first = &model.points[0];
+        assert_eq!(first.position, Vec3::ZERO);
+        assert_eq!(
+            first.color,
+            LinearRgba::from(Color::srgba(0.2, 0.4, 0.6, 1.0))
+        );
+        assert_eq!(first.bone_index, 0);
+        let second = &model.points[1];
+        assert_eq!(second.position, Vec3::new(2.0, 1.0, 0.0));
+        assert_eq!(
+            second.color,
+            LinearRgba::from(Color::srgba(0.6, 0.4, 0.2, 0.5))
+        );
+        assert_eq!(second.bone_index, 1);
+    }
+
+    #[test]
+    fn unsupported_first_bindings_leave_no_points_or_spare_capacity() {
+        let xml = MODEL_WITH_DUPLICATE_AND_UNBOUND_VOXELS
+            .replace(
+                r#"constraintIndex="1"><voxel index="2""#,
+                &format!(r#"constraintIndex="{MAX_BONES}"><voxel index="2""#),
+            )
+            .replace(
+                r#"constraintIndex="0"><voxel index="0""#,
+                &format!(r#"constraintIndex="{MAX_BONES}"><voxel index="0""#),
+            );
+        let model = parse_voxel_model(&xml).unwrap();
+        assert!(model.points.is_empty());
+        assert_eq!(model.points.capacity(), 0);
     }
 
     #[test]

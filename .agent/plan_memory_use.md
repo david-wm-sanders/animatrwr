@@ -1,6 +1,6 @@
 ﻿# Memory usage optimisation
 
-**Status** — Phase 2 complete · Phase 3 next · Bevy 0.20.1
+**Status** — Phases 2 and 3 complete · Phase 1 next · Bevy 0.20.1
 
 Reduce peak and steady-state memory use while preserving the viewer, LAB BENCH and reusable animation plugin. Track process memory and GPU geometry separately. The first change reduced observed benchmark peak memory by about **50 MB**.
 
@@ -10,13 +10,13 @@ Reduce peak and steady-state memory use while preserving the viewer, LAB BENCH a
 | --- | --- | --- |
 | 1 | Reproducible memory measurements | Pending |
 | 2 | Release CPU geometry after render extraction | Complete |
-| 3 | Reduce voxel vector allocations | Next |
+| 3 | Reduce voxel vector allocations | Complete |
 | 4 | Compact billboard geometry | Pending |
 | 5 | Investigate releasing processed source points | Pending |
 | 6 | Streamline XML discovery | Pending |
 | 7 | Verify memory, rendering and performance | Pending |
 
-Phase 2 shipped before automated measurements. Phase 3 can proceed using vector capacity measurements. Establish the Phase 1 baseline before the larger rendering changes. Record evidence and update the phase status before each commit.
+Phase 2 shipped before automated measurements. Phase 3 used vector capacity measurements. Establish the Phase 1 baseline before the larger rendering changes. Record evidence and update the phase status before each commit.
 
 ## Original memory budget
 
@@ -70,11 +70,18 @@ Committed as `Release CPU copies of voxel geometry after render extraction`
 
 ## Phase 3 — Reduce voxel vector allocations
 
-- [ ] Record aggregate point count, capacity and spare bytes across the same catalogue before and after the change. Calculate spare bytes using `(capacity - len) * size_of::<VoxelPoint>()` per model.
-- [ ] In the [model parser](../src/parsing/model.rs), reserve `Vec::with_capacity(voxels.len())` before pushing bound points. Keep the public `Vec<VoxelPoint>` type.
-- [ ] Compare point order, colours, bone assignments and counts. Include models with unbound voxels and duplicate bindings. Check that skipped voxels do not leave excessive spare capacity.
+- [x] Measure aggregate point count, capacity and spare bytes across the same catalogue using `(capacity - len) * size_of::<VoxelPoint>()` per model.
+- [x] In the [model parser](../src/parsing/model.rs), reserve one slot for each first binding to a supported bone before pushing bound points. Keep the public `Vec<VoxelPoint>` type.
+- [x] Compare point order, colours, bone assignments and counts. Cover duplicate bindings, unbound voxels and unsupported first bindings in parser tests.
 
-**Acceptance** — Aggregate spare capacity falls and parsed output remains identical. Record the measured difference. Consider boxed slices separately only if substantial waste remains.
+| Parser revision | Models | Points | Capacity (point slots) | Spare bytes |
+| --- | ---: | ---: | ---: | ---: |
+| Baseline (`fb0dc29`) | 267 | 562,443 | 816,644 | 8,134,432 |
+| Phase 3 | 267 | 562,443 | 562,443 | 0 |
+
+**Evidence** — A temporary Windows dev-profile probe parsed the same installed vanilla catalogue in both runs. Each `VoxelPoint` occupied 32 bytes. Binary comparison of the model paths, parse outcomes and ordered point records found identical output, including the exact position and linear RGBA float bits and bone indices. `cargo test --locked`, the installed catalogue and grid test, and `cargo fmt --check` passed.
+
+**Acceptance** — The catalogue saved 254,201 spare point slots, or **7.76 MiB** of vector capacity, with identical parsed points. The measured capacity leaves no spare slots to reclaim with boxed slices.
 
 Suggested commit — `Preallocate voxel point vectors during model parsing`
 
@@ -160,4 +167,4 @@ Suggested commit — `Record memory savings and verify viewer rendering and cach
 | Phase | Finding or decision | Evidence or follow-up |
 | --- | --- | --- |
 | 2 | Render-world-only geometry shipped before instrumentation | `a280659` · user observed ~50 MB lower benchmark peak |
-| 3 | Preallocate points next | Record capacity before editing the parser |
+| 3 | Count resolved first bindings to supported bones before reserving | 7.76 MiB less spare vector capacity across 267 models |
