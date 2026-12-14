@@ -27,10 +27,20 @@ struct VoxelGpuPoint {
     _padding: [u32; 2],
 }
 
+fn fits_u16_indices(points: usize) -> bool {
+    // Each quad uses four vertices, and triangle lists can use index 65,535.
+    points <= (usize::from(u16::MAX) + 1) / 4
+}
+
 /// Raw payload for one copy of the vertices, indices and storage records.
 pub(super) fn geometry_bytes(points: usize) -> usize {
     let vertex = size_of::<[f32; 3]>() + size_of::<u32>();
-    points * (4 * vertex + 6 * size_of::<u32>() + size_of::<VoxelGpuPoint>())
+    let index = if fits_u16_indices(points) {
+        size_of::<u16>()
+    } else {
+        size_of::<u32>()
+    };
+    points * (4 * vertex + 6 * index + size_of::<VoxelGpuPoint>())
 }
 
 pub(super) fn build_voxel_point_buffer(points: &[VoxelPoint]) -> ShaderBuffer {
@@ -66,14 +76,22 @@ pub fn build_voxel_billboard_mesh(points: &[VoxelPoint]) -> Mesh {
     // include a base-vertex offset when Bevy batches meshes into shared buffers.
     let positions = vec![[0.0_f32; 3]; n * 4];
     let mut packed_point_index_and_corners = Vec::with_capacity(n * 4);
-    let mut indices = Vec::with_capacity(n * 6);
 
     for point_index in 0..n {
         // The low two bits encode the corner in the same order as the mesh vertices.
         let base = (point_index as u32) << 2;
         packed_point_index_and_corners.extend_from_slice(&[base, base | 1, base | 2, base | 3]);
-        indices.extend_from_slice(&[base, base + 1, base + 2, base + 2, base + 1, base + 3]);
     }
+
+    let indices = (0..n).flat_map(|point_index| {
+        let base = (point_index as u32) << 2;
+        [base, base + 1, base + 2, base + 2, base + 1, base + 3]
+    });
+    let indices = if fits_u16_indices(n) {
+        Indices::U16(indices.map(|index| index as u16).collect())
+    } else {
+        Indices::U32(indices.collect())
+    };
 
     let mut mesh = Mesh::new(
         PrimitiveTopology::TriangleList,
@@ -84,7 +102,7 @@ pub fn build_voxel_billboard_mesh(points: &[VoxelPoint]) -> Mesh {
         ATTRIBUTE_VOXEL_PACKED_POINT_INDEX_AND_CORNER,
         packed_point_index_and_corners,
     );
-    mesh.insert_indices(Indices::U32(indices));
+    mesh.insert_indices(indices);
     mesh
 }
 
@@ -124,8 +142,8 @@ mod tests {
     fn point_lookup_is_local_to_each_quad() {
         let mesh = build_voxel_billboard_mesh(&[point(), point()]);
         assert_eq!(mesh.count_vertices(), 8);
-        let Some(Indices::U32(indices)) = mesh.indices() else {
-            panic!("missing 32-bit indices");
+        let Some(Indices::U16(indices)) = mesh.indices() else {
+            panic!("missing 16-bit indices");
         };
         assert_eq!(indices, &[0, 1, 2, 2, 1, 3, 4, 5, 6, 6, 5, 7]);
         let Some(VertexAttributeValues::Uint32(packed_point_index_and_corners)) =
@@ -134,6 +152,27 @@ mod tests {
             panic!("missing packed point index and corner");
         };
         assert_eq!(packed_point_index_and_corners, &[0, 1, 2, 3, 4, 5, 6, 7]);
-        assert_eq!(geometry_bytes(2), 240);
+        assert_eq!(geometry_bytes(2), 216);
+    }
+
+    #[test]
+    fn index_width_changes_only_after_the_last_addressable_u16_quad() {
+        let mut points = vec![point(); 16_384];
+        let mesh = build_voxel_billboard_mesh(&points);
+        let Some(Indices::U16(indices)) = mesh.indices() else {
+            panic!("missing 16-bit indices at the cutoff");
+        };
+        assert_eq!(indices.len(), 16_384 * 6);
+        assert_eq!(indices.last(), Some(&65_535));
+        assert_eq!(geometry_bytes(points.len()), 16_384 * 108);
+
+        points.push(point());
+        let mesh = build_voxel_billboard_mesh(&points);
+        let Some(Indices::U32(indices)) = mesh.indices() else {
+            panic!("missing 32-bit indices above the cutoff");
+        };
+        assert_eq!(indices.len(), 16_385 * 6);
+        assert_eq!(indices.last(), Some(&65_539));
+        assert_eq!(geometry_bytes(points.len()), 16_385 * 120);
     }
 }
