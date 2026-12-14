@@ -173,7 +173,9 @@ pub(crate) fn switch_geometry(
                 material.points = geometry.points.clone();
             }
         }
-        commands.entity(entity).insert((geometry.bounds, geometry.counts));
+        commands
+            .entity(entity)
+            .insert((geometry.bounds, geometry.counts));
     }
 }
 

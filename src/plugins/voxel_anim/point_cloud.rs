@@ -79,9 +79,9 @@ pub(super) fn surface_points(
         let bone = 1 << point.bone_index;
         let exposed = if filter == VoxelHollowing::Faces {
             let centre = start + 1 + width + plane;
-            [1, width, plane].into_iter().any(|stride| {
-                occupied[centre - stride] & occupied[centre + stride] & bone == 0
-            })
+            [1, width, plane]
+                .into_iter()
+                .any(|stride| occupied[centre - stride] & occupied[centre + stride] & bone == 0)
         } else {
             (0..3).any(|z| {
                 (0..3).any(|y| {
@@ -208,7 +208,10 @@ mod tests {
         for x in [0.5, f32::NAN, f32::INFINITY, 16_777_216., 1_000_000.] {
             let mut points = cube(1);
             points[0].position.x = x;
-            assert!(matches!(surface_points(&points, Neighbours), Cow::Borrowed(_)));
+            assert!(matches!(
+                surface_points(&points, Neighbours),
+                Cow::Borrowed(_)
+            ));
         }
     }
 }
