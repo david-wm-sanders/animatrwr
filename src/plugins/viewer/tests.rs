@@ -863,32 +863,24 @@ fn typing_xmas_keeps_the_picker_open_until_escape() {
     assert!(*app.world().resource::<super::ViewerMode>() == super::ViewerMode::StressTest);
 }
 
-fn assert_viewer_projections(world: &mut World, grid_size: Option<usize>) {
+fn assert_viewer_camera(world: &mut World, grid_size: Option<usize>) {
     let far = grid_size.map_or(1000.0, |n| {
         super::stress_test::Grid::new(n).camera_distance() * 4.0
     });
-    let mut cameras = world.query_filtered::<&Projection, With<Camera3d>>();
-    let mut projections = cameras.iter(world).map(|projection| {
-        let Projection::Perspective(p) = projection else {
-            panic!("expected perspective")
-        };
-        assert_eq!(p.far, far);
-        (p.near, p.far, p.fov, p.aspect_ratio)
-    });
-    let main = projections.next().unwrap();
-    if cfg!(feature = "legacy-outlines") {
-        assert_eq!(projections.next(), Some(main));
-    }
-    assert!(projections.next().is_none());
-    if !cfg!(feature = "legacy-outlines") {
-        use bevy::camera::visibility::RenderLayers;
-        let (camera, layers) = world
-            .query_filtered::<(&Camera, &RenderLayers), With<Camera3d>>()
-            .single(world)
-            .unwrap();
-        assert!(matches!(camera.clear_color, ClearColorConfig::Default));
-        assert_eq!(*layers, RenderLayers::from_layers(&[0, 1]));
-    }
+    use bevy::camera::visibility::RenderLayers;
+    let (camera, projection, layers) = world
+        .query_filtered::<(&Camera, &Projection, Option<&RenderLayers>), With<Camera3d>>()
+        .single(world)
+        .expect("one scene camera for both voxel draws");
+    assert!(matches!(camera.clear_color, ClearColorConfig::Default));
+    assert!(layers.is_none());
+    let Projection::Perspective(p) = projection else {
+        panic!("expected perspective")
+    };
+    assert_eq!(p.far, far);
+    let mut passes = world.query_filtered::<Option<&RenderLayers>, With<SkinnedMeshInstance>>();
+    assert_eq!(passes.iter(world).count(), 2 * grid_size.unwrap_or(1));
+    assert!(passes.iter(world).all(|layers| layers.is_none()));
 }
 
 #[test]
@@ -896,7 +888,7 @@ fn viewer_loads_fallback_and_round_trips_the_grid() {
     let mut app = viewer_with_catalog();
     app.update();
     let world = app.world_mut();
-    assert_viewer_projections(world, None);
+    assert_viewer_camera(world, None);
     let id = world.resource::<ViewerSelection>().character.unwrap();
     let mut player = world.get_mut::<AnimationPlayer>(id).unwrap();
     player.playing = false;
@@ -909,7 +901,7 @@ fn viewer_loads_fallback_and_round_trips_the_grid() {
         input.reset(KeyCode::KeyX);
         input.press(KeyCode::KeyX);
         world.run_schedule(Update);
-        assert_viewer_projections(world, (expected == 2).then_some(expected));
+        assert_viewer_camera(world, (expected == 2).then_some(expected));
         assert_eq!(count::<SkeletonData>(world), expected);
         assert_eq!(count::<SkinnedMeshInstance>(world), expected * 2);
         assert_eq!(world.resource::<ViewerSelection>().active, 1);
@@ -986,7 +978,7 @@ fn installed_catalog_and_grid() {
         input.reset(KeyCode::KeyX);
         input.press(KeyCode::KeyX);
         world.run_schedule(Update);
-        assert_viewer_projections(world, (expected == count_models).then_some(count_models));
+        assert_viewer_camera(world, (expected == count_models).then_some(count_models));
         assert_eq!(count::<SkeletonData>(world), expected);
         assert_eq!(count::<SkinnedMeshInstance>(world), expected * 2);
         let cache = world.resource::<VoxelGeometryCache>();

@@ -46,12 +46,8 @@ impl Default for SkinnedUniforms {
             outline_offset: 0.2,
             outline_mode: 0,
             bone_color_mode: 0,
-            outline_depth_offset: if cfg!(feature = "legacy-outlines") {
-                0.0
-            } else {
-                // Clear adjacent voxel steps on slopes while retaining deeper limb contours.
-                2.5
-            },
+            // Clear adjacent voxel steps on slopes while retaining deeper limb contours.
+            outline_depth_offset: 2.5,
         }
     }
 }
@@ -134,11 +130,7 @@ mod tests {
     #[test]
     fn outline_bias_uses_the_last_uniform_word_before_alignment_padding() {
         let uniforms = SkinnedUniforms::default();
-        let expected: f32 = if cfg!(feature = "legacy-outlines") {
-            0.0
-        } else {
-            2.5
-        };
+        let expected: f32 = 2.5;
         let mut buffer = encase::UniformBuffer::new(Vec::<u8>::new());
         buffer.write(&uniforms).unwrap();
         let bytes = buffer.into_inner();

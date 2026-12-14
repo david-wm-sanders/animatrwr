@@ -1,14 +1,13 @@
 # Two-camera outline references
 
 Captured at renderer revision `4b3b029` with the 267-model vanilla RWR catalogue.
-Run the [capture example](../../examples/outline_references.rs) from the repository root.
+The original images are preserved here. To reproduce the two-camera setup, use commit `02c2dde`, which added the capture example before the renderer changed. To compare today's single-camera renderer, run the same [capture example](../../examples/outline_references.rs) from the current repository root.
 Leave the viewer controls untouched until it exits.
 
 ```powershell
-cargo run --example outline_references --features bevy/dynamic_linking,legacy-outlines
+cargo run --example outline_references --features bevy/dynamic_linking
 ```
 
-Omit `,legacy-outlines` to capture the shared-depth prototype instead.
 Append `-- "C:\path\to\RunningWithRifles"` to supply the game directory manually.
 The example writes fresh images to `target/outline-references/` and leaves these originals intact.
 Use the same game files for comparisons. Different GPU drivers may change individual pixels.

@@ -33,7 +33,7 @@ pub enum VoxelAnimSet {
 
 /// Installs voxel asset loaders, animation playback and skinned billboard rendering.
 ///
-/// Add after Bevy's `DefaultPlugins`. Supply a camera covering layers 0 and 1
+/// Add after Bevy's `DefaultPlugins`. Supply a single default-layer camera
 /// or add [`super::viewer::ViewerPlugin`] for the interactive viewer.
 pub struct VoxelAnimPlugin;
 

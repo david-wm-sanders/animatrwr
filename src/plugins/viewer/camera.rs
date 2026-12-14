@@ -1,5 +1,4 @@
-//! Both voxel layers share the viewer's depth buffer unless comparing legacy outlines.
-use bevy::camera::visibility::RenderLayers;
+//! Orbit and free-camera controls share one scene camera.
 use bevy::camera_controller::free_camera::{FreeCamera, FreeCameraState};
 use bevy::camera_controller::pan_orbit_camera::controller::component::Sensitivity;
 use bevy::camera_controller::pan_orbit_camera::prelude::PanOrbitCamera;
@@ -34,8 +33,6 @@ impl Plugin for ViewerCameraPlugin {
                     switch_controller
                         .after(super::ViewerSet::Mode)
                         .in_set(VoxelAnimSet::Controls),
-                    #[cfg(feature = "legacy-outlines")]
-                    sync_outline_projection.after(switch_controller),
                     sync_free_camera_input
                         .after(switch_controller)
                         .after(super::ViewerSet::Search),
@@ -51,10 +48,6 @@ struct FixedOrbitTarget(Option<Vec3>);
 #[derive(Component)]
 struct ViewerCamera;
 
-#[cfg(feature = "legacy-outlines")]
-#[derive(Component)]
-struct OutlineCamera;
-
 // Disabling Bevy's controller also releases a captured pointer for row clicks.
 fn sync_free_camera_input(
     search: Res<super::ui::SearchState>,
@@ -64,20 +57,6 @@ fn sync_free_camera_input(
         if state.enabled == search.open {
             state.enabled = !search.open;
             state.velocity = Vec3::ZERO;
-        }
-    }
-}
-
-// ChildOf propagates transforms only. Orbit input adjusts the near plane in
-// PreUpdate, and switching to the grid changes the far plane in Update.
-#[cfg(feature = "legacy-outlines")]
-fn sync_outline_projection(
-    main: Query<&Projection, (Without<OutlineCamera>, Changed<Projection>)>,
-    mut outlines: Query<(&ChildOf, &mut Projection), With<OutlineCamera>>,
-) {
-    for (parent, mut outline) in &mut outlines {
-        if let Ok(projection) = main.get(parent.parent()) {
-            *outline = projection.clone();
         }
     }
 }
@@ -251,45 +230,18 @@ fn pan_orbit_input(
     }
 }
 
-/// Creates the orbit camera with both voxel layers sharing colour and depth.
-/// The temporary `legacy-outlines` feature restores a separate outline camera.
+/// Creates the orbit camera with both voxel draws sharing colour and depth.
 /// Installed automatically by [`super::ViewerPlugin`].
 pub fn setup_scene(mut commands: Commands, mut gizmo_configs: ResMut<GizmoConfigStore>) {
     // Draw skeleton lines over the opaque voxel model so the full structure stays visible.
     let (gizmo_config, _) = gizmo_configs.config_mut::<DefaultGizmoConfigGroup>();
-    gizmo_config.render_layers = RenderLayers::layer(0);
     gizmo_config.depth_bias = -1.0;
     commands.insert_resource(ClearColor(Color::srgb(0.10, 0.10, 0.12)));
-    let mut main_camera = commands.spawn((
+    commands.spawn((
         Camera3d::default(),
         FixedOrbitTarget(None),
         ViewerCamera,
         Transform::from_xyz(55.0, 38.0, 85.0).looking_at(INITIAL_TARGET, Vec3::Y),
         pan_orbit_camera(),
     ));
-    #[cfg(not(feature = "legacy-outlines"))]
-    main_camera.insert(RenderLayers::from_layers(&[0, 1]));
-    #[cfg(feature = "legacy-outlines")]
-    {
-        let main_camera = main_camera
-            .insert((
-                Camera {
-                    clear_color: ClearColorConfig::None,
-                    ..default()
-                },
-                RenderLayers::layer(0),
-            ))
-            .id();
-        commands.spawn((
-            Camera3d::default(),
-            Camera {
-                order: -1,
-                ..default()
-            },
-            RenderLayers::layer(1),
-            OutlineCamera,
-            Transform::IDENTITY,
-            ChildOf(main_camera),
-        ));
-    }
 }

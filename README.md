@@ -73,7 +73,7 @@ Use `cargo run --release -- --benchmark --partial-grid` to test frustum culling.
 
 ## Plugin setup
 
-`VoxelAnimPlugin` now installs only the loaders, character spawning, playback and rendering. If you previously relied on its viewer controls, add `ViewerPlugin` too. It provides the cameras, keyboard controls, picker, HUD, demo character and stress test. Remove any separate registration of `setup_scene` and the orbit and free camera plugins when using it.
+`VoxelAnimPlugin` now installs only the loaders, character spawning, playback and rendering. If you previously relied on its viewer controls, add `ViewerPlugin` too. It provides the camera, keyboard controls, picker, HUD, demo character and stress test. Remove any separate registration of `setup_scene` and the orbit and free camera plugins when using it.
 
 ```rust
 use animatrwr::{ViewerPlugin, VoxelAnimPlugin, plugins::viewer::configure_rwr_source};
@@ -90,7 +90,11 @@ Call `configure_rwr_source` before `DefaultPlugins` for Steam discovery. Omit th
 
 ### Animation without the viewer
 
-`VoxelAnimPlugin` embeds its own billboard shader. Layer 0 contains the coloured voxels. Include `RenderLayers::from_layers(&[0, 1])` on one camera to draw the expanded outlines with shared depth. The viewer uses this prototype by default. Run `cargo dev --features legacy-outlines` to compare the original two-camera renderer.
+`VoxelAnimPlugin` embeds its billboard shader. One `Camera3d` on the default layer renders both coloured voxels and outlines using the same depth buffer. The viewer switches this camera between orbit and free movement.
+
+When migrating from the two-camera setup, remove the outline camera, restore normal colour clearing and drop any layer 1 routing used for outlines. The character spawning API is unchanged.
+
+In `SkinnedUniforms`, `outline_offset` expands each side of the billboard by 0.2 world units. The separate `outline_depth_offset` moves only the outline depth 2.5 world units away from the camera. This keeps the silhouette width fixed while allowing deeper overlaps to show internal contours. Update old struct literals by replacing `_pad: 0` with `outline_depth_offset: 2.5`.
 
 The renderer caches a rest-pose bounding box for each occupied bone. Each frame it transforms those boxes with the evaluated skin matrices and combines them once per character. Each render pass gets extra room for its camera-facing billboard corners in world units. Characters with singular or sheared transforms stay visible without frustum culling.
 

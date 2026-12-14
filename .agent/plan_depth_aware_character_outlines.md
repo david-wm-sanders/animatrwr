@@ -1,8 +1,8 @@
 # Depth-aware character outlines
 
-**Status** — Phase 3 complete · Bevy 0.20.1 · Option A, depth-biased billboards
+**Status** — Phase 4 complete · Bevy 0.20.1 · Option A, depth-biased billboards
 
-The current outline camera draws first. The main camera preserves its colour but clears depth, so a distant character can paint over a nearer outline. Draw both sets of billboards through one camera with shared depth. Push only the outline depth slightly away from the camera.
+The original main camera cleared depth between passes, allowing distant characters to paint over nearer outlines. Both draws now share a single camera and depth buffer. Only the outline depth moves away from the camera.
 
 The goal is a clean outer silhouette **and visible internal contours where limbs cross the body**. Depth separation determines whether an edge appears. A shallow overlap may deliberately lose its outline, even between different characters. The tuning phase will establish whether that trade-off works.
 
@@ -15,7 +15,7 @@ Complete each phase independently. Record the evidence and update the status bef
 | 1 | Reproducible scenes and baseline | Complete |
 | 2 | Shared-depth rendering prototype | Complete |
 | 3 | Bias tuning and visual acceptance | Complete |
-| 4 | Single-camera cleanup and documentation | Pending |
+| 4 | Single-camera cleanup and documentation | Complete |
 | 5 | Regression and performance checks | Pending |
 
 ## Phase 1 — Capture the current renderer
@@ -57,7 +57,7 @@ Suggested commit — `Prototype shared-depth voxel outlines with a world-space d
 
 ### Prototype evidence
 
-Run `cargo dev` for the shared-depth camera or `cargo dev --features legacy-outlines` for the original pair. Use the [capture instructions](../docs/outline-baseline/README.md) to compare the same eight scenes.
+Phase 4 retired the temporary comparison feature. Run `cargo dev` for the single-camera renderer. Use the [capture instructions](../docs/outline-baseline/README.md) to compare the same eight scenes.
 
 - At 1.0 world unit, the near character retains its contour in both depth-swap views. The agent's forearm is outlined over the torso. The grid also shows visible foreground edges.
 - All eight legacy captures matched the Phase 1 PNGs byte-for-byte. Temporarily exchanging the two material roles in the shared-depth draw slots produced identical PNGs to the normal prototype. The experiment was removed and the captures repeated.
@@ -101,15 +101,17 @@ Suggested commit — `Tune outline depth bias for clean silhouettes and internal
 
 ## Phase 4 — Retire the outline camera
 
-- [ ] Remove the original rendering path, temporary switch, `OutlineCamera`, projection synchronisation and obsolete camera ordering.
-- [ ] Put both render children on the normal scene layer. Remove outline-only layer routing. Keep separate materials and per-pass bounds.
-- [ ] Retain one scene camera across orbit and free-camera modes. Check that skeleton gizmos render once, and the HUD and search remain above the scene.
-- [ ] Update camera and spawn tests, plugin Rustdoc and [README examples](../README.md). Document the single-camera setup, migration from layer 1, and the distinction between outline width and depth offset.
-- [ ] Keep the public character spawning API unchanged. Document the renamed public uniform field for callers using struct literals.
+- [x] Remove the original rendering path, temporary switch, `OutlineCamera`, projection synchronisation and obsolete camera ordering.
+- [x] Put both render children on the normal scene layer. Remove outline-only layer routing. Keep separate materials and per-pass bounds.
+- [x] Retain one scene camera across orbit and free-camera modes. Check that skeleton gizmos render once, and the HUD and search remain above the scene.
+- [x] Update camera and spawn tests, plugin Rustdoc and [README examples](../README.md). Document the single-camera setup, migration from layer 1, and the distinction between outline width and depth offset.
+- [x] Keep the public character spawning API unchanged. Document the renamed public uniform field for callers using struct literals.
 
 **Acceptance** — Repeated LAB BENCH toggles preserve controls, projection, outlines and UI. A minimal application using `VoxelAnimPlugin` displays outlined characters with one standard scene camera.
 
 Suggested commit — `Remove the dedicated outline camera and simplify viewer setup`
+
+All eight captures matched the Phase 3 images at 2.5 world units byte-for-byte. The headless grid tests verify one camera with normal clearing and two default-layer draws per character across repeated mode switches. All 44 library tests and three Rustdoc examples passed.
 
 ## Phase 5 — Verify the final renderer
 

@@ -104,7 +104,7 @@ fn capture(
     mut state: ResMut<Capture>,
     files: Res<DiscoveredRwrFiles>,
     mut characters: Query<(Entity, &mut Transform, &mut Visibility), With<AnimationPlayer>>,
-    mut cameras: Query<(&mut Transform, &mut Msaa, Option<&ChildOf>), SceneCamera>,
+    mut cameras: Query<(&mut Transform, &mut Msaa), SceneCamera>,
     mut commands: Commands,
     mut exit: MessageWriter<AppExit>,
 ) {
@@ -168,12 +168,9 @@ fn capture(
         "close" => (Vec3::Y * 26., Vec3::Z * 82.),
         _ => (Vec3::Y * 26., Vec3::Z * 106.),
     };
-    for (mut transform, mut msaa, parent) in &mut cameras {
-        msaa.set_if_neq(Msaa::Sample4);
-        if parent.is_none() {
-            *transform = Transform::from_translation(target + offset).looking_at(target, Vec3::Y);
-        }
-    }
+    let (mut transform, mut msaa) = cameras.single_mut().expect("one viewer camera");
+    msaa.set_if_neq(Msaa::Sample4);
+    *transform = Transform::from_translation(target + offset).looking_at(target, Vec3::Y);
     state.frames += 1;
     if state.frames == if state.shot == 0 { 120 } else { 15 } {
         state.saving = true;

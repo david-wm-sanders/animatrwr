@@ -1,7 +1,7 @@
 //! Load and animate voxel characters in Bevy.
 //!
 //! [`VoxelAnimPlugin`] provides the asset loaders, playback and two-pass billboard
-//! renderer. [`ViewerPlugin`] adds the interactive demo and its cameras, controls,
+//! renderer. [`ViewerPlugin`] adds the interactive demo and its camera, controls,
 //! search picker and stress test.
 //!
 //! # Interactive viewer

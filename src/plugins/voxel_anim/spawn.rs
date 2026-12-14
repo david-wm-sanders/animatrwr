@@ -4,7 +4,7 @@ use super::{SkinnedBillboardMaterial, SkinnedUniforms, VoxelGeometryCache};
 use crate::assets::{VoxelAnimationAsset, VoxelModelAsset};
 use crate::components::*;
 use bevy::asset::LoadState;
-use bevy::camera::visibility::{NoAutoAabb, RenderLayers};
+use bevy::camera::visibility::NoAutoAabb;
 use bevy::prelude::*;
 use bevy::render::storage::ShaderBuffer;
 
@@ -19,9 +19,7 @@ use bevy::render::storage::ShaderBuffer;
 ///
 /// # Examples
 ///
-/// This minimal camera shows the main pass on layer 0. To include outlines,
-/// include layer 1 on that camera as in [`crate::plugins::viewer::setup_scene`].
-/// The `legacy-outlines` feature requires the original two-camera setup.
+/// A single default-layer camera renders both coloured voxels and depth-biased outlines.
 ///
 /// ```no_run
 /// use animatrwr::{VoxelAnimPlugin, spawn_voxel_character};
@@ -201,7 +199,6 @@ pub(crate) fn prepare_pending_characters(
             },
             Transform::default(),
             NoAutoAabb,
-            RenderLayers::layer(1),
             ChildOf(entity),
         ));
         commands.spawn((
@@ -213,7 +210,6 @@ pub(crate) fn prepare_pending_characters(
             },
             Transform::default(),
             NoAutoAabb,
-            RenderLayers::layer(0),
             ChildOf(entity),
         ));
     }
