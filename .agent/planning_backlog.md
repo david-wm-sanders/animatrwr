@@ -24,6 +24,27 @@ The plugin refactor and all nine behavioural improvements are complete. Check of
 
 ## Performance improvements
 
+### Single-camera outlines, 2026-12-14
+
+Compared two-camera `79fde0e` with single-camera `7a1e81b` in release mode on the same RTX 5070 Ti (Vulkan 617.42), 800×600, AutoNoVsync, default MSAA, 267 models, `running`, sticks off. Used Standard for both views with 120 warmup frames, 500 samples per state, 10 cycles and 30 settling frames. Partial uses 30% camera distance.
+
+Each renderer ran twice per view, reversing the order on the repeat. The table uses the repeat runs with individually verified zero exit codes. All values are milliseconds. Negative changes are faster. Entry and exit measure five-frame totals. Transition p95 is the slowest of ten samples.
+
+| View | Scenario | Original median | Final median | Change | Original p95 | Final p95 | Change |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Full | Playing | 16.126 | 15.420 | -4.4% | 17.111 | 16.585 | -3.1% |
+| Full | Paused | 9.095 | 8.476 | -6.8% | 10.228 | 9.304 | -9.0% |
+| Full | Entry | 51.270 | 49.430 | -3.6% | 53.036 | 52.220 | -1.5% |
+| Full | Exit | 14.457 | 12.418 | -14.1% | 16.161 | 13.200 | -18.3% |
+| Partial | Playing | 12.119 | 11.563 | -4.6% | 13.127 | 12.402 | -5.5% |
+| Partial | Paused | 6.469 | 5.854 | -9.5% | 7.294 | 6.674 | -8.5% |
+| Partial | Entry | 38.362 | 36.051 | -6.0% | 39.708 | 36.339 | -8.5% |
+| Partial | Exit | 12.770 | 10.177 | -20.3% | 13.157 | 11.967 | -9.0% |
+
+Both passes through the benchmark showed lower playing and paused medians in both views. Partial entry varied from 0.5% slower on the first run to 6.0% faster on repeat. No matched regression exceeded 10%. The first PowerShell batch returned a nonzero shell status despite complete summaries. All four repeat processes exited successfully.
+
+Every run reported 267,000 playing material writes and zero paused writes. The final renderer retained 267 meshes and 267 buffers from first to last grid, with 2,681 cache hits, 267 misses and 85,491,336 payload bytes at the last entry. These counters measure cached geometry, not total GPU memory.
+
 ### Benchmark presets, 2026-12-14
 
 Use Quick by default for routine work. These full-grid release runs used 267 models, `running`, 800×600, AutoNoVsync and sticks off. Elapsed times include startup and shutdown and exclude compilation. Quick measures three grid cycles and Standard measures ten, with five measured frames and 30 settling frames per toggle.

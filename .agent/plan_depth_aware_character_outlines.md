@@ -1,10 +1,10 @@
 # Depth-aware character outlines
 
-**Status** — Phase 4 complete · Bevy 0.20.1 · Option A, depth-biased billboards
+**Status** — All five phases complete · Bevy 0.20.1 · Option A, depth-biased billboards
 
 The original main camera cleared depth between passes, allowing distant characters to paint over nearer outlines. Both draws now share a single camera and depth buffer. Only the outline depth moves away from the camera.
 
-The goal is a clean outer silhouette **and visible internal contours where limbs cross the body**. Depth separation determines whether an edge appears. A shallow overlap may deliberately lose its outline, even between different characters. The tuning phase will establish whether that trade-off works.
+The renderer preserves the outer silhouette **and visible internal contours where limbs cross the body**. The selected 2.5-unit depth bias suppresses voxel seams at the cost of some shallow overlap edges, even between different characters.
 
 ## Progress
 
@@ -16,7 +16,7 @@ Complete each phase independently. Record the evidence and update the status bef
 | 2 | Shared-depth rendering prototype | Complete |
 | 3 | Bias tuning and visual acceptance | Complete |
 | 4 | Single-camera cleanup and documentation | Complete |
-| 5 | Regression and performance checks | Pending |
+| 5 | Regression and performance checks | Complete |
 
 ## Phase 1 — Capture the current renderer
 
@@ -117,12 +117,12 @@ All eight captures matched the Phase 3 images at 2.5 world units byte-for-byte. 
 
 ### Visual and automated checks
 
-- [ ] Repeat the Phase 3 visual checks after cleanup. Compare with Phase 1 captures, allowing the intended internal contours and corrected overlaps.
-- [ ] Check the full 267-model grid, bind poses, animated poses, bone colours, skinning bypass and skeleton gizmos.
-- [ ] Resize the window and move characters across every frustum edge. Inspect near and far clipping and test MSAA on and off.
-- [ ] Test that the main draw has unchanged depth, positive bias moves outline depth farther under reverse-Z, and projected X/Y stay fixed for off-centre corners.
-- [ ] Run the headless suite, Rustdoc examples, installed catalogue test, Clippy and formatting checks.
-- [ ] Verify the standalone release executable without an external assets directory and with the embedded fallback active.
+- [x] Repeat the Phase 3 visual checks after cleanup. Compare with Phase 1 captures, allowing the intended internal contours and corrected overlaps.
+- [x] Check the full 267-model grid, bind poses, animated poses, bone colours, skinning bypass and skeleton gizmos.
+- [x] Resize the window and move characters across every frustum edge. Inspect near and far clipping and test MSAA on and off.
+- [x] Test that the main draw has unchanged depth, positive bias moves outline depth farther under reverse-Z, and projected X/Y stay fixed for off-centre corners.
+- [x] Run the headless suite, Rustdoc examples, installed catalogue test, Clippy and formatting checks.
+- [x] Verify the standalone release executable without an external assets directory and with the embedded fallback active.
 
 ```powershell
 cargo test
@@ -146,17 +146,27 @@ Record milliseconds and percentage changes against baseline. Entry and exit use 
 
 | View | Scenario | Baseline median | New median | Median change | Baseline p95 | New p95 | p95 change |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Full | Playing | 15.455 | | | 17.445 | | |
-| Full | Paused | 8.519 | | | 9.167 | | |
-| Full | Entry | 51.164 | | | 56.724 | | |
-| Full | Exit | 14.001 | | | 17.351 | | |
-| Partial | Playing | 11.827 | | | 14.646 | | |
-| Partial | Paused | 6.309 | | | 6.965 | | |
-| Partial | Entry | 37.400 | | | 38.741 | | |
-| Partial | Exit | 12.152 | | | 13.415 | | |
+| Full | Playing | 15.455 | 15.420 | -0.2% | 17.445 | 16.585 | -4.9% |
+| Full | Paused | 8.519 | 8.476 | -0.5% | 9.167 | 9.304 | 1.5% |
+| Full | Entry | 51.164 | 49.430 | -3.4% | 56.724 | 52.220 | -7.9% |
+| Full | Exit | 14.001 | 12.418 | -11.3% | 17.351 | 13.200 | -23.9% |
+| Partial | Playing | 11.827 | 11.563 | -2.2% | 14.646 | 12.402 | -15.3% |
+| Partial | Paused | 6.309 | 5.854 | -7.2% | 6.965 | 6.674 | -4.2% |
+| Partial | Entry | 37.400 | 36.051 | -3.6% | 38.741 | 36.339 | -6.2% |
+| Partial | Exit | 12.152 | 10.177 | -16.3% | 13.415 | 11.967 | -10.8% |
 
-- [ ] Record revisions, conditions and results in the [performance backlog](planning_backlog.md). Investigate regressions exceeding 10%.
-- [ ] Check resource use across repeated grid toggles and confirm zero unchanged material writes while paused.
+The table above compares Phase 1 with the verified repeat run at `7a1e81b`. For the same-preset comparison with `79fde0e`, see the [performance backlog](planning_backlog.md#single-camera-outlines-2026-12-14).
+
+### Verification evidence — 2026-12-14
+
+- All eight reference PNGs matched the 2.5-unit Phase 3 captures byte-for-byte. Compared with Phase 1, foreground contours survive both depth swaps and the agent's forearm separates from the torso. Shallow overlaps can still lose an edge within the bias distance.
+- Inspected the full grid, bat costume, running, cross-fade to crouch, close contact, orbit and zoom. Checked sticks, bone colours and bind pose. Temporary isolation via hidden roots still showed their debug sticks, since the debug system queries all skeletons. This does not affect voxel visibility.
+- All 21 fixed captures matched with frustum culling enabled and disabled, including four screen edges, 800×600 and 960×540, MSAA 4× and off. The near plane clipped the model and a character behind the camera disappeared. The perspective view still showed a character beyond the nominal far distance with or without culling. Bevy uses infinite reverse-Z and skips the far plane in this visibility test. There is no hard far cutoff in this configuration.
+- The library suite passed 44 tests including installed catalogue, animated bounds, uniform packing and reverse-Z projection checks. Three Rustdoc examples, Clippy and formatting passed. No GPU validation errors appeared.
+- Launched the release executable alone in an isolated folder with `--rwr-dir missing-directory`. Two window captures 400 ms apart showed different poses of the embedded Xmas agent playing `dancing, flossing`. The missing-directory diagnostic was expected.
+
+- [x] Record revisions, conditions and results in the [performance backlog](planning_backlog.md). Investigate regressions exceeding 10%.
+- [x] Check resource use across repeated grid toggles and confirm zero unchanged material writes while paused.
 
 **Acceptance** — All regression checks pass without GPU validation errors. Performance changes and visual trade-offs are documented.
 
