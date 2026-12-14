@@ -153,3 +153,72 @@ Keep experimental settings local to LAB BENCH. Review each candidate in `cargo d
 | Neighbours, size 1.5 | | | | | | |
 
 **Decision** — Keep hollowing only if it passes full-grid visual review and improves playing FPS beyond normal run-to-run variation against the matching `Disabled` baseline. Report how often the 16.67 ms budget is exceeded even when the median meets the target. If the gain is inconclusive, use full geometry and evaluate mesh sharing on its own merits.
+
+## Exploration notes — Beyond a one-layer shell
+
+These are candidate experiments for Phases 6–8. The six-face rule removes 7.04% of this catalogue. Further reductions require a way to tell when neighbouring billboards can cover an exposed point, or when a group of points can share a coarser representation at a distance.
+
+### How sensitive is playback to point count?
+
+Before investing in more complex pruning, measure full-grid playback with 100%, 75%, 50% and 25% of the points. Use a deterministic subset per model, retain at least one point per character and keep all 267 characters visible in both passes. Hold the camera, animation, point size, shader and mesh sharing policy fixed. Record actual retained counts and the Phase 8 frame-time metrics.
+
+This diagnostic deliberately sacrifices visual quality. Thinning changes both vertex work and fragment coverage. A small timing difference even at half the points would be a reason to profile other costs before pursuing more elaborate filters.
+
+### Can a different neighbour order help?
+
+The [occupancy filter](../../src/plugins/voxel_anim/point_cloud.rs) runs on cache misses. A missing neighbour ends the enclosure test early. Changing the order can reduce first-use CPU work while producing exactly the same point cloud and per-frame GPU workload.
+
+- Try opposite face pairs in Z, X, Y order if front and back faces are frequently exposed. Compare with testing each bone's narrowest axis first.
+- Treat a point on any outer plane of its bone's bounding box as exposed. Measure whether the extra bounds checks save enough lookups to justify their cost.
+- Compare individual lookups with the existing bitwise checks of three adjacent cells at a time. Record filtering time, cold grid entry and exact equality of retained points, colours, bone assignments and order.
+
+### Which neighbours provide enough cover?
+
+| Candidate | Experiment | Failure to check |
+| --- | --- | --- |
+| Face thresholds | Count 5, 4 or 3 occupied faces out of 6 to estimate potential savings. | A flat exterior can have five occupied faces. A threshold alone can erase the entire surface. |
+| Weighted neighbourhood | Give each face weight 4, edge 2 and corner 1, for a maximum of 56. Compare score thresholds alongside directional coverage. | A high score can hide a missing direction or a thin feature. |
+| Projected coverage | Project nearby same-bone billboards from representative grid views and bone orientations. Test whether nearer retained quads cover the candidate's footprint. | A point visible through a diagonal opening can disappear at one angle and reappear at another. |
+
+Keep coverage decisions local to each bone. For aggressive pruning, verify coverage against the surviving points so two candidates cannot both rely on each other for cover. Protect silhouettes, cavities, joints, isolated details and colour boundaries. Review moving poses at the full-grid camera and pause on visible gaps.
+
+### How much can billboard size compensate?
+
+At unit spacing in a straight-on view, two neighbouring billboards overlap by their width minus one. Across a missing centre point their centres are two units apart. The table describes the main pass before perspective, rotation and depth effects.
+
+| Width | Adjacent overlap | Gap across one missing point | Quad area increase from 1.5 |
+| ---: | ---: | ---: | ---: |
+| 1.5 | 0.5 | 0.5 | 0% |
+| 1.6 | 0.6 | 0.4 | 13.8% |
+| 1.7 | 0.7 | 0.3 | 28.4% |
+| 1.8 | 0.8 | 0.2 | 44.0% |
+| 2.0 | 1.0 | 0.0 | 77.8% |
+
+Removing 20% of points while increasing width to 1.8 increases summed quad area by about 15%. Measure the cost of overdraw in both passes. A zero gap in this example gives no guarantee at oblique angles.
+
+**Adaptive sizing** — Try width 1.5 for isolated details, silhouettes and thin features, 1.6 for dense surfaces and up to 1.8 beside pruned openings. Compute sizing during cache creation. One padding word in [VoxelGpuPoint](../../src/plugins/voxel_anim/mesh.rs) could store a size multiplier within the existing 32-byte record. Mirror the layout in the shader, apply the size consistently to both passes and expand animated bounds for the largest billboard.
+
+**Edge falloff** — Keep the centre opaque and soften the outer band of an enlarged billboard. Falloff reduces edge coverage, so test size and falloff independently before combining them. Compare these options during Phase 7.
+
+| Technique | Potential benefit | What to inspect |
+| --- | --- | --- |
+| Alpha-to-coverage | First candidate with the current 4× MSAA setup | Limited coverage levels, depth and outline interactions, behaviour with MSAA off |
+| Alpha blending | Smooth opacity gradient | Sorting, depth writes, overlapping particles and fragment cost |
+| Dithered coverage | Can retain opaque depth testing | Noise, shimmer and stability as characters move |
+
+### Can we thin the surface itself?
+
+Start with a one-layer shell and try removing alternating points in flat, densely occupied regions of similar colour. Keep points near sharp changes in orientation or colour, silhouettes and bone boundaries. Test adaptive sizing to cover openings. Compare with the original shell during animation, especially when a flat patch turns edge-on.
+
+For distance-based level of detail (LOD), consider caching several representations per model.
+
+| Level | Representation | Intended view |
+| --- | --- | --- |
+| 0 | Original points | Single-character reference |
+| 1 | Six-face shell | Nearby grid characters |
+| 2 | Selectively thinned shell with adaptive sizing | Mid-distance grid characters |
+| 3 | Same-bone voxel clusters | Distant grid characters |
+
+For LOD 3, try grouping points in 2×2×2 cells and using their average position and colour. A full cell of eight same-bone points could become one billboard. Check loss of small details, colour bleeding, transitions between levels and the memory cost of extra cached variants. Keep every character visible and animated.
+
+**Suggested order** — Establish point-count sensitivity, then evaluate `Faces` at width 1.5. If visual review reveals gaps, pause and discuss the Phase 7 coverage experiments. If playback benefits from larger reductions, investigate adaptive sizing, directional coverage and selective thinning before adding multiple LODs. Evaluate neighbour ordering separately if cold entry becomes a bottleneck.
