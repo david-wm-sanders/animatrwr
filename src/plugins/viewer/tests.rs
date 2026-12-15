@@ -1078,6 +1078,10 @@ fn typing_xmas_keeps_the_picker_open_until_escape() {
 }
 
 fn assert_viewer_camera(world: &mut World, grid_size: Option<usize>) {
+    assert_eq!(
+        world.resource::<ClearColor>().0,
+        Color::srgb(0.1, 0.1, 0.12)
+    );
     let far = grid_size.map_or(1000.0, |n| {
         super::stress_test::Grid::new(n).camera_distance() * 4.0
     });
@@ -1215,21 +1219,30 @@ fn installed_catalog_and_grid() {
     }
     let payload = world.resource::<VoxelGeometryCache>().payload_bytes();
     let counts = world.resource::<VoxelGeometryCache>().counts();
-    assert_eq!(counts.source, grid_total);
+    // The Faces grid and the Disabled single-view model have separate cache entries.
+    assert_eq!(counts.source, grid_total + single_total);
     assert!(counts.gpu <= counts.source);
     println!(
-        "Full catalogue points: {} GPU / {} source",
+        "Grid and single-view cache: {} GPU / {} source",
         counts.gpu, counts.source
     );
-    println!("Full catalogue geometry payload: {payload} bytes");
+    println!("Grid and single-view geometry payload: {payload} bytes");
+    // First visit to the adjacent model builds its full-detail variant.
+    let mut adjacent_payload = None;
     for key in [KeyCode::KeyM, KeyCode::KeyK, KeyCode::KeyM, KeyCode::KeyK] {
         let mut input = world.resource_mut::<ButtonInput<KeyCode>>();
         input.reset_all();
         input.press(key);
         world.run_schedule(Update);
         let cache = world.resource::<VoxelGeometryCache>();
-        assert_eq!(Some(cache.misses), warmed);
-        assert_eq!(cache.payload_bytes(), payload);
+        assert_eq!(
+            cache.misses,
+            warmed.unwrap() + usize::from(count_models > 1)
+        );
+        assert_eq!(
+            cache.payload_bytes(),
+            *adjacent_payload.get_or_insert(cache.payload_bytes())
+        );
     }
     assert_eq!(world.resource::<ViewerSelection>().active, index);
 }

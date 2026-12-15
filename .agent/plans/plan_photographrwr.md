@@ -1,6 +1,6 @@
 # Photographrwr — Headless PNG rendering and viewer capture
 
-**Status** — Phase 7 implemented · Checkpoint E awaiting review · Bevy 0.20.1
+**Status** — Complete · All six checkpoints complete · Bevy 0.20.1
 
 Export a posed voxel character as a transparent PNG from the command line or the single-character viewer. Use the existing voxel renderer for both paths so photographs retain the character’s colours, silhouette and black outlines. Keep the dark background in the live viewer and LAB BENCH.
 
@@ -23,10 +23,10 @@ Tick each task as it is verified. At each lettered checkpoint, record the revisi
 
 - [x] **A · First photograph** — Inspect the same PNG over white, black, a saturated colour and a checkerboard. Resolve any outline or alpha defects before adding camera controls.
 - [x] **B · Framing** — Compare front, oblique and side views in square, portrait and landscape images.
-- [ ] **C · Motion** — Review numbered frames from a looping clip and a one-shot. Check timing, endpoints and camera stability.
-- [ ] **D · Catalogue** — Reconcile the output files with discovery results and inspect representative models.
-- [ ] **E · Interactive capture** — Run `cargo dev` and compare F12 photographs with the live single-character view.
-- [ ] **F · Final review** — Record automated checks, rendering evidence, documentation and any limitations.
+- [x] **C · Motion** — Review numbered frames from a looping clip and a one-shot. Check timing, endpoints and camera stability.
+- [x] **D · Catalogue** — Reconcile the output files with discovery results and inspect representative models.
+- [x] **E · Interactive capture** — Run `cargo dev` and compare F12 photographs with the live single-character view.
+- [x] **F · Final review** — Record automated checks, rendering evidence, documentation and any limitations.
 
 ## Proposed usage
 
@@ -700,13 +700,13 @@ Suggested commit — `Capture transparent single-view photographs with F12`
 
 ## Phase 8 — Verification and documentation
 
-- [ ] Test CLI defaults, argument conflicts, invalid values, name resolution and output collisions.
-- [ ] Test timing, interpolation, speed, loop seams, one-shot endpoints and numbering.
-- [ ] Test framing at multiple aspect ratios and check PNG dimensions, colour channels, alpha, failure handling and resource cleanup.
-- [ ] Compare equivalent viewer and headless captures at 512, 1024 and 2048 pixels. Inspect representative models and verify the full installed catalogue for missing, empty or duplicate output.
-- [ ] Confirm the normal viewer and LAB BENCH retain their dark backgrounds and controls.
-- [ ] Document the CLI, camera conventions, transparency, frame timing, output naming and F12 in the [README](../../README.md).
-- [ ] Run the project checks and record outcomes.
+- [x] Test CLI defaults, argument conflicts, invalid values, name resolution and output collisions.
+- [x] Test timing, interpolation, speed, loop seams, one-shot endpoints and numbering.
+- [x] Test framing at multiple aspect ratios and check PNG dimensions, colour channels, alpha, failure handling and resource cleanup.
+- [x] Compare equivalent viewer and headless captures at 512, 1024 and 2048 pixels. Inspect representative models and verify the full installed catalogue for missing, empty or duplicate output.
+- [x] Confirm the normal viewer and LAB BENCH retain their dark backgrounds and controls.
+- [x] Document the CLI, camera conventions, transparency, frame timing, output naming and F12 in the [README](../../README.md).
+- [x] Run the project checks and record outcomes.
 
 ```powershell
 cargo fmt --check
@@ -718,16 +718,34 @@ cargo test
 
 Suggested commit — `Verify Photographrwr exports and document headless rendering`
 
+### Phase 8 evidence · `66369bc` plus regression tests
+
+Outputs are under `target/photographrwr/phase8/`. The three project checks above passed with 94 unit tests and three doctests. These additional checks passed separately.
+
+```powershell
+cargo test --lib installed_catalog_and_grid -- --ignored --nocapture
+cargo test --lib f12_preserves -- --ignored
+cargo test --bin animatrwr photographrwr_ -- --ignored --test-threads=1
+cargo dev -- --render --all-models --width 256 --height 256 --output target/photographrwr/phase8/all
+```
+
+| Check | Findings |
+| --- | --- |
+| Equivalent captures | A temporary variant of the offscreen F12 fixture saved square PNGs at 512, 1024 and 2048 pixels. CLI used the same embedded Christmas agent and animations via a local discovery fixture, `--animation "dancing, flossing" --time 0 --target "5,28.5,0" --distance 101.735`. Each `view*.png` matched its `cli*.png` byte for byte. The temporary instrumentation was removed. |
+| Motion | Reviewed `loop.png` and `one.png` contact sheets for `costume_panda`. Running at 10 FPS produced six 256 × 320 frames. Throwing self over at 20 FPS produced eleven 320 × 256 frames. Both stayed in frame without camera drift. |
+| Catalogue | 267 distinct names matched discovery with one cached geometry at peak. Every 256 × 256 RGBA8 PNG contained transparent, partial and opaque alpha and matched Phase 6 byte for byte. The 263 unique hashes reflect four pairs of identical XML inputs across sunglasses, vest and navy variants. Reviewed panda, agent and chick in `samples.png`. |
+| Viewer | Tests verified the dark clear colour, mode switching, controls and cache reuse. Corrected the installed-grid test to account for separate full-detail and Faces cache entries. User approved the live `cargo dev` review. |
+
 ## Review log
 
 | Checkpoint | Revision | Command or settings | Evidence and decision |
 | --- | --- | --- | --- |
 | A · Transparency | `8546667` | Phase 3 Stage 6 release commands, 1024 × 1024 at 0 s | `target/photographrwr/phase3/review.png` and originals. Automated and composite checks passed. User approved Phase 3. Retain native 4× MSAA and straight-alpha PNG conversion. |
 | B · Camera | `235dc0f` plus default update | Stage 6 commands in `target/photographrwr/phase4/captures.txt`. Rechecked with `cargo dev -- --render --model soldier_agent_female --animation still --output target/photographrwr/phase4/approved.png` | User approved 5% padding for tighter framing, 0° yaw, pitch and roll, 45° FOV and 1× zoom. See Stage 6 results and `metrics.csv`. |
-| C · Sequences | | | |
-| D · Catalogue | `aa99778` plus Phase 6 changes | Default pose at 256 × 256 | `target/photographrwr/phase6/all` · 267/267 saved, one cached geometry at peak. Awaiting user review. |
-| E · F12 | `463b144` plus Phase 7 changes | Embedded viewer fixture, 320 x 240 | Temporary PNGs matched with and without overlays. Live `cargo dev` review pending. |
-| F · Verification | | | |
+| C · Sequences | `66369bc` | Panda portrait loop and landscape one-shot | All 17 poses reviewed. See Phase 8. |
+| D · Catalogue | `66369bc` | Default pose, 256 x 256 | 267/267 matched Phase 6. Four identical pairs confirmed against source XML. |
+| E · F12 | `463b144` plus Phase 7 changes | Embedded viewer fixture, 320 x 240 | Temporary PNGs matched with and without overlays. User confirmed the live `cargo dev` check passed. |
+| F · Verification | `66369bc` plus test additions | Phase 8 checks above | Automated verification passed. Live review passed at E. |
 
 ## Future possibilities
 

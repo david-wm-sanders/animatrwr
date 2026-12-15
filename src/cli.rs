@@ -262,3 +262,65 @@ impl Photographrwr {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn render_requires_one_subject_and_compatible_sampling_options() {
+        for options in [
+            "--benchmark --model agent",
+            "--model agent --all-models",
+            "--all-models --sequence",
+            "--model agent --fps 30",
+            "--model agent --sequence --time 0",
+            "--model agent --width 0",
+            "--model agent --target 0,NaN,0",
+            "",
+        ] {
+            let args = ["animatrwr", "--render", "--output", "shot.png"];
+            assert!(
+                Cli::try_parse_from(args.into_iter().chain(options.split_whitespace())).is_err(),
+                "{options}"
+            );
+        }
+    }
+
+    #[test]
+    fn validate_render_defaults_ranges_and_existing_output() {
+        let dir = tempfile::tempdir().unwrap();
+        let output = dir.path().join("shot.png");
+        let parse = |extra: &str| {
+            let args = [
+                "animatrwr",
+                "--render",
+                "--model",
+                "agent",
+                "--output",
+                output.to_str().unwrap(),
+            ];
+            Cli::try_parse_from(args.into_iter().chain(extra.split_whitespace()))
+                .unwrap()
+                .photo
+        };
+        let defaults = parse("");
+        defaults.validate().unwrap();
+        assert_eq!((defaults.width, defaults.height), (1024, 1024));
+        assert_eq!(defaults.animation, "still");
+        assert_eq!((defaults.time, defaults.fov, defaults.zoom), (0., 45., 1.));
+        for options in [
+            "--zoom 0",
+            "--distance inf",
+            "--time NaN",
+            "--padding 50",
+            "--fov 180",
+            "--sequence --fps 0",
+        ] {
+            assert!(parse(options).validate().is_err(), "{options}");
+        }
+        std::fs::write(&output, b"existing").unwrap();
+        assert!(defaults.validate().is_err());
+        parse("--overwrite").validate().unwrap();
+    }
+}

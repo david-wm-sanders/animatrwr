@@ -77,7 +77,11 @@ Compare median and P95 milliseconds under matching conditions. Lower is faster. 
 
 In single view, press `F12` to save the current pose to `screenshots/`. The PNG matches the camera, viewport resolution, colours and hollowing, with a transparent background and no UI or skeleton lines. Playback continues. Press Space first to hold a pose. Each shot gets a new number, including captures of the embedded character.
 
-Headless capture needs RWR and a graphics adapter. Choose a discovered model by file stem. Save a single transparent PNG or a numbered sequence in a fresh directory to avoid stale frames.
+F12 saves files such as `screenshots/costume_panda_running_0001.png`. It is disabled during search, LAB BENCH and automated runs. Wait for the save notification before taking another shot.
+
+### Headless PNG export
+
+Headless capture needs RWR and a graphics adapter. Use `--rwr-dir "C:/Games/Running With Rifles"` if discovery fails. Select a model by file stem and an animation by name or numeric alias. CLI exports use full-detail geometry. Both capture paths write straight-alpha RGBA PNGs with transparent backgrounds, black outlines and partially transparent edges.
 
 ```powershell
 cargo run --release -- --render --model soldier_agent_female --animation running --time 0.35 --output ./renders/agent.png
@@ -85,7 +89,27 @@ cargo run --release -- --render --model costume_panda --animation running --sequ
 cargo run --release -- --render --all-models --output ./renders/catalogue
 ```
 
-`--all-models` saves one PNG per model, named after its XML file stem. Each model is framed independently. The default pose is `still` at zero seconds. Set `--animation` and `--time` to change it for the whole catalogue. Existing output files block the batch unless you pass `--overwrite`.
+| Output | Selection and timing |
+| --- | --- |
+| Single PNG | `--model` defaults to the `still` clip at zero seconds. `--time` uses playback seconds, wrapping loops and holding the final pose of a one-shot. |
+| Numbered directory | Add `--sequence` instead of `--time` for authored keyframes. Add `--fps 30` to sample playback at 30 FPS including the clip speed multiplier. Loops omit a duplicate closing pose and one-shots include the endpoint once. Files start at `0001.png`. |
+| Catalogue directory | Replace `--model` with `--all-models` for one independently framed PNG per compatible XML file stem. All models share the same `--animation` and `--time`. |
+
+Supply `--output` for every export. Existing destination files block export unless you pass `--overwrite`. Use a fresh directory for sequences because replacing frames leaves any extra files from a longer sequence in place.
+
+### Camera and framing
+
+The camera looks from +Z with +Y up. It fits the entire pose or holds one framing across all sequence samples. Try the panda example above for an elevated view.
+
+| Options | Defaults and effects |
+| --- | --- |
+| `--width`, `--height` | 1024 × 1024 pixels |
+| `--yaw`, `--pitch`, `--roll` | 0° each. Positive angles orbit towards +X, raise the camera and roll clockwise respectively. |
+| `--fov`, `--padding` | 45° vertical field of view and 5% margin per side before zoom |
+| `--target "0,28,0"`, `--distance` | Override the automatic orbit centre and distance in world units. An explicit distance disables padding. |
+| `--zoom` | Optical magnification at fixed distance. Values above the default of 1 can crop the character. |
+
+### Convert a sequence
 
 To convert frames, use Windows PowerShell 5.1 or PowerShell 7 with [FFmpeg](https://ffmpeg.org/download.html) and FFprobe on PATH. The [converter](scripts/Convert-Sequence.ps1) reads equal-sized PNGs from `0001.png` without gaps. Match `-Fps` to the render rate. Without `--fps`, the renderer exports authored keyframes and the converter plays them at equal intervals.
 
