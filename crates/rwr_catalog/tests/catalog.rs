@@ -30,6 +30,8 @@ fn publishes_compatible_models_once_after_partial_failures() {
     }
     let extra = MODEL.replace("<stick", r#"<particle id="2" x="0" y="2" z="0"/><stick"#);
     fs::write(folder.join("extra.xml"), extra).unwrap();
+    let unbound = MODEL.replace("constraintIndex=\"0\"", "constraintIndex=\"99\"");
+    fs::write(folder.join("unbound.xml"), unbound).unwrap();
     fs::write(folder.join("soldier_animations.xml"), CLIPS).unwrap();
     let mut app = App::new();
     try_configure_rwr_source(&mut app, Some(dir.path())).unwrap();
@@ -64,7 +66,7 @@ fn publishes_compatible_models_once_after_partial_failures() {
     assert_eq!(
         world.resource::<CatalogLoading>().rejected,
         Rejections {
-            failed: 1,
+            failed: 2,
             wrong_type: 1,
             incompatible: 1
         }

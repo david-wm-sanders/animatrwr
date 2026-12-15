@@ -68,6 +68,7 @@ impl SelectionLoader<'_> {
             .take_model(handle, count)
             .map_err(|error| match error {
                 ModelError::LoadFailed => format!("Failed to load model '{path}'"),
+                ModelError::NoPoints => format!("Model '{path}' contains no renderable voxels"),
                 ModelError::WrongType => {
                     format!("Expected model XML at '{path}', found animations")
                 }
@@ -75,13 +76,8 @@ impl SelectionLoader<'_> {
                     format!("Model '{path}' has {actual} particles, animations require {count}")
                 }
             })?;
-        let Some(asset) = self
-            .assets
-            .models
-            .get(&model)
-            .filter(|asset| !asset.points.is_empty())
-        else {
-            return Err(format!("Model '{path}' contains no renderable voxels"));
+        let Some(asset) = self.assets.models.get(&model) else {
+            return Err(format!("Model '{path}' is no longer available"));
         };
         if asset.points.iter().any(|point| !point.position.is_finite()) {
             return Err(format!(

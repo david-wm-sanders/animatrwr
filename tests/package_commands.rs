@@ -1,0 +1,207 @@
+//! Exercise the installed binary's package-only paths without a Steam installation or GPU.
+use std::{fs, path::Path, process::Command};
+
+const MODEL: &str = r#"<model>
+    <voxels><voxel x="0" y="0" z="0" r="1" g="0" b="0"/></voxels>
+    <skeletonVoxelBindings><group constraintIndex="0"><voxel index="0"/></group></skeletonVoxelBindings>
+    <skeleton><particle id="0" x="0" y="0" z="0"/><particle id="1" x="0" y="1" z="0"/>
+    <stick a="0" b="1"/></skeleton></model>"#;
+
+const CLIPS: &str = r#"<animations><animation comment="still" end="1" loop="1">
+    <frame time="0"><position x="0" y="0" z="0"/><position x="0" y="1" z="0"/></frame>
+    </animation></animations>"#;
+
+fn write(root: &Path, path: &str, xml: &str) {
+    let file = root.join("media/packages").join(path);
+    fs::create_dir_all(file.parent().unwrap()).unwrap();
+    fs::write(file, xml).unwrap();
+}
+
+fn run(root: &Path, args: &[&str], code: i32) -> (String, String) {
+    let output = Command::new(env!("CARGO_BIN_EXE_animatrwr"))
+        .arg("--rwr-dir")
+        .arg(root)
+        .args(args)
+        .env("WGPU_BACKEND", "invalid")
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert_eq!(
+        output.status.code(),
+        Some(code),
+        "{args:?}\n{stdout}\n{stderr}"
+    );
+    (stdout, stderr)
+}
+
+#[test]
+fn invalid_combinations_exit_before_discovery() {
+    let temp = tempfile::tempdir().unwrap();
+    for args in [
+        "--list-packages --check-all-packages",
+        "--list-packages --package vanilla",
+        "--list-packages --animations-from vanilla",
+        "--list-packages --model agent",
+        "--check-all-packages --standard",
+        "--check-package",
+        "--check-all-packages --package vanilla",
+        "--check-all-packages --animations-from vanilla",
+        "--check-package --package vanilla --benchmark",
+        "--list-packages --render --model agent --output agent.png",
+        "--list-packages --asset-root malformed",
+    ] {
+        let (_, stderr) = run(temp.path(), &args.split_whitespace().collect::<Vec<_>>(), 2);
+        assert!(
+            stderr.contains("error:") && !stderr.contains("[discovery]"),
+            "{stderr}"
+        );
+    }
+}
+
+#[test]
+fn inventory_uses_metadata_and_reports_named_and_workshop_roots() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    write(
+        root,
+        "base/package_config.xml",
+        r#"<package name="A &amp; B"/>"#,
+    );
+    write(root, "base/models/broken.xml", "<model><skeleton><stick>");
+    write(root, "maps/maps/example.xml", "<map/>");
+    let workshop = root.join("Workshop");
+    write(
+        &workshop.join("42"),
+        "mod/models/soldier_animations.xml",
+        CLIPS,
+    );
+    let manual = root.join("Custom = Packages");
+    fs::create_dir_all(manual.join("scratch/models")).unwrap();
+    #[cfg(windows)]
+    let _locked = {
+        use std::os::windows::fs::OpenOptionsExt;
+        fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(root.join("media/packages/base/models/broken.xml"))
+            .unwrap()
+    };
+    let (out, err) = run(
+        root,
+        &[
+            "--list-packages",
+            "--workshop-dir",
+            workshop.to_str().unwrap(),
+            "--asset-root",
+            &format!("extra={}", manual.display()),
+        ],
+        0,
+    );
+    assert!(out.contains("game/base\tGame\tA & B\tyes\tno"), "{out}");
+    assert!(out.contains("game/maps\tGame\tmaps\tno\tno"));
+    assert!(out.contains("workshop/42/mod\tWorkshop 42\tmod\tyes\tyes"));
+    assert!(out.contains("extra/scratch"));
+    assert!(!out.contains("candidates") && !err.contains("Model scan"));
+}
+
+#[test]
+fn checks_require_a_pair_but_batch_skips_empty_and_library_only_packages() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    write(root, "winter/models/agent.xml", MODEL);
+    write(root, "library/soldier_animations.xml", CLIPS);
+    let (_, err) = run(root, &["--check-package", "--package", "winter"], 1);
+    assert!(err.contains("--animations-from"));
+    let (_, err) = run(root, &["--check-package", "--package", "library"], 1);
+    assert!(err.contains("No character"));
+    let (out, _) = run(
+        root,
+        &[
+            "--check-package",
+            "--package",
+            "winter",
+            "--animations-from",
+            "library",
+        ],
+        0,
+    );
+    assert!(out.contains("game/library (explicit)") && out.contains("1 accepted"));
+    let (out, _) = run(root, &["--check-all-packages"], 0);
+    assert!(out.contains("1 library required, 1 no character models"));
+}
+
+#[test]
+fn batch_continues_past_broken_clips_and_reports_per_file_rejections() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    for package in ["bad", "empty", "sizes", "timing", "partial", "valid"] {
+        write(root, &format!("{package}/models/agent.xml"), MODEL);
+        write(
+            root,
+            &format!("{package}/models/soldier_animations.xml"),
+            CLIPS,
+        );
+    }
+    write(root, "bad/models/soldier_animations.xml", "<animations>");
+    write(
+        root,
+        "timing/models/soldier_animations.xml",
+        &CLIPS.replace("time=\"0\"", "time=\"NaN\""),
+    );
+    write(
+        root,
+        "sizes/models/soldier_animations.xml",
+        &CLIPS.replace(
+            "</frame>",
+            r#"</frame><frame time="1"><position x="0" y="0" z="0"/></frame>"#,
+        ),
+    );
+    write(
+        root,
+        "empty/models/soldier_animations.xml",
+        r#"<animations><animation comment="empty" end="1" loop="1"/></animations>"#,
+    );
+    write(
+        root,
+        "partial/models/broken.xml",
+        "<model><skeleton><stick>",
+    );
+    write(
+        root,
+        "partial/models/unbound.xml",
+        &MODEL.replace("constraintIndex=\"0\"", "constraintIndex=\"99\""),
+    );
+    write(
+        root,
+        "partial/models/mismatch.xml",
+        &MODEL.replace("<stick", r#"<particle id="2" x="0" y="2" z="0"/><stick"#),
+    );
+    write(
+        root,
+        "partial/models/binding.xml",
+        &MODEL.replace("index=\"0\"", "index=\"9\""),
+    );
+    let (out, err) = run(root, &["--check-package", "--package", "partial"], 1);
+    assert!(
+        out.contains("5 candidates, 1 accepted, 4 rejected"),
+        "{out}\n{err}"
+    );
+    for reason in [
+        "broken.xml",
+        "binding.xml",
+        "unbound.xml",
+        "no renderable voxels",
+        "3 particles",
+    ] {
+        assert!(err.contains(reason), "{err}");
+    }
+    let (out, err) = run(root, &["--check-all-packages"], 1);
+    assert!(
+        out.contains("game/valid  Compatible")
+            && out.contains("1 compatible, 1 partially compatible, 4 failed"),
+        "{out}\n{err}"
+    );
+    assert!(err.contains("game/bad") && err.contains("game/empty"));
+    assert!(err.contains("game/timing") && err.contains("game/sizes"));
+}

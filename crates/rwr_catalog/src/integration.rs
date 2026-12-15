@@ -1,4 +1,5 @@
 //! Optional Bevy asset source and typed catalogue loading.
+mod compatibility;
 pub use crate::Catalog as DiscoveredRwrFiles;
 use crate::discovery::{discover_vanilla_models, find_rwr_install_path, find_soldier_animations};
 use bevy::asset::{
@@ -7,6 +8,7 @@ use bevy::asset::{
 };
 use bevy::prelude::*;
 use bevy_rwr_assets::{RwrXmlAsset, VoxelAnimationAsset, VoxelModelAsset};
+pub use compatibility::{CompatibilityReport, PackageCheck, check_package};
 use std::path::{Path, PathBuf};
 
 /// Register the external catalogue before `DefaultPlugins`, allowing viewer fallback.
@@ -72,6 +74,7 @@ pub struct CatalogAssets<'w> {
 pub enum ModelError {
     LoadFailed,
     WrongType,
+    NoPoints,
     Incompatible { actual: usize },
 }
 
@@ -97,13 +100,7 @@ impl CatalogAssets<'_> {
             }
             None => return Err("RWR soldier animation asset failed to load".into()),
         };
-        let count = rwr_data::required_particles(
-            asset
-                .clips
-                .iter()
-                .map(|clip| clip.keyframes.iter().map(|frame| frame.positions.len())),
-        )
-        .map_err(|reason| format!("Invalid soldier_animations.xml: {reason}"))?;
+        let count = compatibility::frame_size(&asset)?;
         Ok((asset, count))
     }
 
@@ -114,12 +111,10 @@ impl CatalogAssets<'_> {
         particle_count: usize,
     ) -> Result<Handle<VoxelModelAsset>, ModelError> {
         match self.xml.remove(handle.id()) {
-            Some(RwrXmlAsset::Model(model)) if model.particle_count == particle_count => {
+            Some(RwrXmlAsset::Model(model)) => {
+                compatibility::validate_model(&model, particle_count)?;
                 Ok(self.models.add(model))
             }
-            Some(RwrXmlAsset::Model(model)) => Err(ModelError::Incompatible {
-                actual: model.particle_count,
-            }),
             Some(RwrXmlAsset::Animations(_)) => Err(ModelError::WrongType),
             None => Err(ModelError::LoadFailed),
         }
@@ -271,6 +266,10 @@ impl CatalogLoading {
                     );
                 }
                 Err(ModelError::WrongType) => *wrong_type += 1,
+                Err(ModelError::NoPoints) => {
+                    *failed += 1;
+                    warn!("Skipping {name}: no renderable voxels");
+                }
                 Err(ModelError::LoadFailed) => *failed += 1,
             }
         }

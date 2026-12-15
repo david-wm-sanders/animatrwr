@@ -9,6 +9,7 @@ default = []
 bevy = ["dep:bevy", "dep:bevy_rwr_assets"]
 
 [dependencies]
+quick-xml.workspace = true
 rwr_data = { path = "../rwr_data" }
 bevy = { workspace = true, optional = true, features = ["bevy_asset", "bevy_log"] }
 bevy_rwr_assets = { path = "../bevy_rwr_assets", optional = true }

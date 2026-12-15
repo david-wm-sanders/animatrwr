@@ -50,6 +50,26 @@ pub struct DiscoveredPackage {
 }
 
 impl DiscoveredPackage {
+    /// Read only the optional display label. Folder names remain authoritative.
+    pub fn display_name(&self) -> Option<String> {
+        use quick_xml::{Reader, XmlVersion, events::Event};
+        let path = discovery::child(&self.checked_directory().ok()?, "package_config.xml").ok()?;
+        let xml = fs::read_to_string(path).ok()?;
+        let mut reader = Reader::from_str(&xml);
+        loop {
+            match reader.read_event().ok()? {
+                Event::Start(tag) | Event::Empty(tag) if tag.name().as_ref() == "package" => {
+                    let name = tag.try_get_attribute("name").ok()??;
+                    let value = name.normalized_value(XmlVersion::Implicit1_0).ok()?;
+                    let label = value.split_whitespace().collect::<Vec<_>>().join(" ");
+                    return (!label.is_empty()).then_some(label);
+                }
+                Event::Start(_) | Event::Empty(_) | Event::Eof => return None,
+                _ => {}
+            }
+        }
+    }
+
     fn keys(&self) -> impl Iterator<Item = &PackageKey> {
         std::iter::once(&self.key).chain(&self.aliases)
     }
@@ -229,7 +249,7 @@ pub struct AssetLocation {
 }
 
 impl AssetLocation {
-    fn new(dir: &PackageDirectory, path: &Path) -> Result<Self, String> {
+    pub(crate) fn new(dir: &PackageDirectory, path: &Path) -> Result<Self, String> {
         let relative = path
             .strip_prefix(&dir.source_root)
             .map_err(|e| e.to_string())?

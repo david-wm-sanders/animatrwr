@@ -1,6 +1,6 @@
 # animatrwr — RWR packages, Workshop and multiple asset roots
 
-**Status** — Stage 3 complete · Checkpoint C awaiting review · Bevy 0.20.1
+**Status** — Stage 4 complete · Checkpoint D awaiting review · Bevy 0.20.1
 
 **The viewer opens `game/vanilla` on every launch unless `--package` is supplied.** Use vanilla’s own animation library, prefer `soldier_agent_female` and `still`, and retain the embedded fallback if ordinary startup fails. Installing mods, adding search roots or switching packages in a previous session must never change this default.
 
@@ -274,17 +274,34 @@ Vanilla and winter resolved distinct model files. Winter alone reported the miss
 
 **Checks** — [Resolver fixtures](../../crates/rwr_catalog/tests/packages/mod.rs) cover conflicting copies in reversed root order, aliases, duplicate stems, path rejection, nested packages, library priority, ties and malformed or incompatible pairings. The catalogue passed 19 regular tests without Bevy, 21 with Bevy and three installed checks. The installed viewer/grid test retained the vanilla selection and 45,291,456-byte geometry payload. Formatting, workspace all-target checking, catalogue documentation and strict Clippy in both catalogue configurations passed.
 
-**Checkpoint C** — Resolution verified. Awaiting review before CLI integration.
+**Checkpoint C** — Resolution verified and approved.
 
 ### Stage 4 — Inventory and compatibility CLI
 
-- [ ] Add the three inventory and validation commands, root options, conflicts and examples to the [CLI](../../src/cli.rs).
-- [ ] Share validation with typed loading. Check parsing, timing, nonempty frames, consistent particle counts, model bindings and renderable points.
-- [ ] Retain one library and process one model at a time. Release completed assets between packages.
-- [ ] Test partial acceptance, invalid XML, empty packages, missing libraries, batch continuation, summaries and exit codes.
-- [ ] Verify fast listing reads no model XML and all three commands run without a window or GPU.
+- [x] Add the three inventory and validation commands, root options, conflicts and examples to the [CLI](../../src/cli.rs).
+- [x] Share validation with typed loading. Check parsing, timing, nonempty frames, consistent particle counts, model bindings and renderable points.
+- [x] Retain one library and process one model at a time. Release completed assets between packages.
+- [x] Test partial acceptance, invalid XML, empty packages, missing libraries, batch continuation, summaries and exit codes.
+- [x] Verify fast listing reads no model XML and all three commands run without a window or GPU.
 
-**Checkpoint D** — Review installed inventory and individual and batch reports. Compare accepted models with viewer results once integrated.
+#### Stage 4 results · based on `819a19e`
+
+The [CLI commands](../../src/packages.rs) return before Bevy application setup. Listing reads optional package labels and checks library availability without scanning model XML. The [compatibility checker](../../crates/rwr_catalog/src/integration/compatibility.rs) processes one character at a time and shares typed parsing, frame-size, particle-count and renderable-point checks with asset loading. Empty models are now rejected before entering the viewer catalogue.
+
+**Installed results** — `--list-packages` listed 25 packages. `--check-all-packages` exited 0 with three compatible local pairings, six requiring a library, 16 without characters and no failures or partial results. All three libraries required 15 particles.
+
+| Package | Library | Clips | Accepted / candidates |
+| --- | --- | ---: | ---: |
+| `game/vanilla` | Local | 556 | 267 / 267 |
+| `game/ww2_base` | Local | 641 | 217 / 217 |
+| `workshop/2263465540/running_from_exterminatus` | Local | 958 | 184 / 184 |
+| `game/vanilla.winter` | Explicit `game/vanilla`, individual check only | 556 | 23 / 23 |
+
+Winter alone exited 1 and requested `--animations-from`. The [command tests](../../tests/package_commands.rs) verified exit 2 for incompatible flags, exit 1 on failed or partial checks, batch continuation, invalid timing and frame sizes, malformed assets, binding errors and informative skips. The inventory test held a model file exclusively open on Windows and saw no model scan.
+
+**Regression checks** — Workspace tests, formatting, all-target checks and strict catalogue Clippy passed. Application Clippy allowed the existing search UI argument-count lint. The installed viewer/grid test accepted the same 267 vanilla models and retained `soldier_agent_female` and 45,291,456 geometry bytes.
+
+**Checkpoint D** — Inventory and compatibility reports ready for review. Compare non-vanilla viewer counts after Stage 5 integration.
 
 ### Stage 5 — Bevy integration and CLI selection
 
@@ -366,8 +383,8 @@ cargo clippy --workspace --all-targets --locked -- -D warnings
 | --- | --- | --- |
 | A · Inventory | `be0010e` | 25 packages, 822 candidates, all nine counts matched. Layouts approved. |
 | B · Roots | `212d102` | One Steam library, 23 game packages and both Workshop items. Approved. |
-| C · Resolution | Working tree on `212d102` | Distinct vanilla and winter models, three local libraries, four pairings verified. Review pending. |
-| D · Inventory and checks | | |
+| C · Resolution | `819a19e` | Distinct vanilla and winter models, three local libraries, four pairings verified. Approved. |
+| D · Inventory and checks | Working tree on `819a19e` | 668 local candidates and 23 winter candidates accepted. Review pending. |
 | E · CLI and loading | | |
 | F · Search interface | | |
 | G · Live switching | | |

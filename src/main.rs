@@ -1,5 +1,6 @@
 //! Standalone viewer and Photographrwr entry point.
 mod cli;
+mod packages;
 
 use animatrwr::{
     ViewerPlugin,
@@ -14,6 +15,18 @@ use rwr_catalog::integration::configure_rwr_source;
 
 fn main() -> AppExit {
     let args = Cli::parse_validated();
+    if args.packages.list_packages
+        || args.packages.check_package
+        || args.packages.check_all_packages
+    {
+        return match packages::run(args.packages, args.rwr_dir) {
+            Ok(()) => AppExit::Success,
+            Err(message) => {
+                eprintln!("error: {message}");
+                AppExit::error()
+            }
+        };
+    }
     if args.render {
         let root = args.rwr_dir.clone();
         return run_headless(root.as_deref(), args.into_request());

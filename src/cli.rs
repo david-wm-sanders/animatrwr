@@ -5,6 +5,10 @@ use std::path::{Path, PathBuf};
 
 const EXAMPLES: &str = "Examples:
   animatrwr --rwr-dir \"C:/Games/Running With Rifles\"
+  animatrwr --list-packages
+  animatrwr --check-package --package game/ww2_base
+  animatrwr --check-package --package game/vanilla.winter --animations-from game/vanilla
+  animatrwr --check-all-packages --asset-root \"scratch=D:/RWR mods/media/packages\"
   animatrwr --benchmark --standard --partial-grid
   animatrwr --render --model soldier_agent_female --animation running --time 0.35 --output agent.png
   animatrwr --render --model costume_panda --animation running --sequence --fps 30 --output frames
@@ -37,8 +41,53 @@ pub struct Cli {
     #[arg(long, requires_all = ["subject", "output"])]
     pub render: bool,
 
+    #[command(flatten, next_help_heading = "Package discovery")]
+    pub packages: PackageArgs,
+
     #[command(flatten, next_help_heading = "Photographrwr")]
     photo: Photographrwr,
+}
+
+#[derive(Args)]
+#[group(conflicts_with_all = ["benchmark", "standard", "partial_grid", "sticks", "render", "Photographrwr"])]
+#[command(group(clap::ArgGroup::new("inventory")
+    .args(["list_packages", "check_package", "check_all_packages"])))]
+pub struct PackageArgs {
+    /// List packages and local animation availability without scanning model XML.
+    #[arg(long, conflicts_with_all = ["package", "animations_from"])]
+    pub list_packages: bool,
+
+    /// Check a package against its local or explicitly selected animation library.
+    #[arg(long, requires = "package")]
+    pub check_package: bool,
+
+    /// Check all local pairings, reporting packages that need a library.
+    #[arg(long, conflicts_with_all = ["package", "animations_from"])]
+    pub check_all_packages: bool,
+
+    /// Qualified package key or unique folder name.
+    #[arg(long, requires = "check_package", value_name = "KEY", value_parser = name)]
+    pub package: Option<String>,
+
+    /// Use the local animations of another package.
+    #[arg(long, requires = "package", value_name = "KEY", value_parser = name)]
+    pub animations_from: Option<String>,
+
+    /// Replace automatic Workshop discovery with an item parent directory (repeatable).
+    #[arg(long, requires = "inventory", value_name = "PATH")]
+    pub workshop_dir: Vec<PathBuf>,
+
+    /// Add a named directory of packages (repeatable).
+    #[arg(long, requires = "inventory", value_name = "ALIAS=PATH", value_parser = asset_root)]
+    pub asset_root: Vec<(String, PathBuf)>,
+}
+
+fn asset_root(input: &str) -> Result<(String, PathBuf), String> {
+    let (alias, path) = input
+        .split_once('=')
+        .filter(|(alias, path)| !alias.trim().is_empty() && !path.is_empty())
+        .ok_or("expected ALIAS=PATH, for example mods=D:/mods/media/packages")?;
+    Ok((alias.into(), path.into()))
 }
 
 #[derive(Args)]

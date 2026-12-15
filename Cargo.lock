@@ -3864,6 +3864,7 @@ version = "0.1.0"
 dependencies = [
  "bevy",
  "bevy_rwr_assets",
+ "quick-xml",
  "rwr_data",
  "tempfile",
  "winreg",
