@@ -4,6 +4,9 @@ version = "0.1.0"
 edition = "2024"
 publish = false
 
+[lints]
+workspace = true
+
 [dependencies]
 bevy = { workspace = true, features = ["bevy_asset", "bevy_render", "bevy_pbr"] }
 bevy_rwr_assets = { path = "../bevy_rwr_assets" }

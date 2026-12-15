@@ -264,6 +264,19 @@ cargo run -p rwr_data --example inspect -- src/assets/soldier_agent_female_xmas.
 cargo run -p bevy_voxel_anim --example playback
 ```
 
+### Rust and Clippy checks
+
+All five packages inherit the [workspace lint policy](Cargo.toml). Add `[lints]` with `workspace = true` to each new package. The policy forbids unsafe Rust, enables Clippy’s pedantic group with selected exceptions and denies `unwrap()`, `expect()` and `panic!` in production. The [Clippy configuration](clippy.toml) permits these in tests. Examples follow production rules.
+
+Return useful errors for invalid input or unavailable assets. For an intentional exception, put `#[expect(clippy::lint_name, reason = "...")]` on the smallest applicable scope and explain the invariant or required behaviour. This also applies to integration-test helpers outside recognised test functions. Keep intentional stdout local to reports and examples.
+
+Run both checks before submitting changes. The second checks catalogue discovery without Bevy.
+
+```sh
+cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo clippy -p rwr_catalog --no-default-features --all-targets --locked -- -D warnings
+```
+
 ### Rendering checklist
 
 With RWR installed, run `cargo test --lib installed_catalog_and_grid -- --ignored --nocapture` to test the installed catalog without opening a window. Set `RWR_DIR` to the installation directory for this test if Steam detection is unavailable.

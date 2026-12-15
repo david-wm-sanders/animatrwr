@@ -1,6 +1,6 @@
 # animatrwr — Workspace Rust and Clippy lints
 
-**Status** — Stage 6 complete · Stage 7 next · Five workspace packages
+**Status** — Complete · Checkpoint B approved · Archived · Five workspace packages
 
 Adopt a shared lint policy that catches errors in parsing, discovery, playback and rendering while keeping tests readable and CLI output stable. Measure the impact before changing manifests. Keep the existing strict workspace check green at each commit.
 
@@ -14,7 +14,7 @@ Adopt a shared lint policy that catches errors in parsing, discovery, playback a
 | 4 | Data and catalogue libraries | Complete |
 | 5 | Bevy asset and animation libraries | Complete |
 | 6 | Application, CLI, examples and tests | Complete |
-| 7 | Workspace inheritance and final verification | Next |
+| 7 | Workspace inheritance and final verification | Complete |
 
 ## Starting proposal
 
@@ -49,7 +49,7 @@ The normal verification command uses `-D warnings`, so even a warning blocks tha
 ## Stage 1 — Audit without changing the workspace
 
 - [x] Record the revision, working tree state, `rustc -Vv`, `cargo -V` and `cargo clippy -V`. Start from a clean tree. Save local evidence under `target/lint-audit/<revision>/`.
-- [x] Run the existing strict check first. Stage 9 of [package discovery](plan_package_discovery.md) passed at the previous baseline. Record any new findings separately.
+- [x] Run the existing strict check first. Stage 9 of [package discovery](../plan_package_discovery.md) passed at the previous baseline. Record any new findings separately.
 - [x] Run the proposed Clippy rules as warnings using the command below. This keeps diagnostics flowing across packages. The audit measures occurrences, including test uses, before applying exemptions.
 - [x] Check the exit code and stderr. Confirm every package and applicable target was analysed. Repeat for `rwr_catalog` without default features to cover code excluded by workspace feature unification.
 
@@ -134,7 +134,7 @@ The nursery warning in `crates/bevy_rwr_assets/src/skeleton.rs:7` flags all four
 | Console output | Workspace warning with local exceptions or library-only policy | Preserve intentional reports and CSV output with narrow exceptions |
 | Public documentation | Relax globally or enforce in reusable libraries | Review error and panic documentation findings per API |
 
-Approved test settings in the root [clippy.toml](../../clippy.toml). Examples remain subject to production rules.
+Approved test settings in the root [clippy.toml](../../../clippy.toml). Examples remain subject to production rules.
 
 ```toml
 allow-unwrap-in-tests = true
@@ -144,7 +144,7 @@ allow-panic-in-tests = true
 
 ### Checkpoint A · approved policy
 
-Keep the starting Rust levels, restriction rules and four allowances. Retain pedantic, allow `needless_pass_by_value` for the Bevy-heavy workspace, select two nursery rules and leave the Cargo group at its default. The complete proposed manifest policy follows.
+Keep the starting Rust levels, restriction rules and four allowances. Retain pedantic, allow `needless_pass_by_value` for the Bevy-heavy workspace, select two nursery rules and leave the Cargo group at its default. The approved manifest policy follows.
 
 ```toml
 [workspace.lints.rust]
@@ -177,8 +177,8 @@ needless_pass_by_value = "allow"
 
 ## Stage 4 — Data and catalogue libraries
 
-- [x] Review [rwr_data](../../crates/rwr_data/) for malformed XML, missing references, indexing and numeric conversions. Preserve source order, duplicate bindings and validation diagnostics.
-- [x] Review [rwr_catalog](../../crates/rwr_catalog/) for file errors, path handling, ambiguous keys and explicit animation pairing. Keep standalone discovery independent of Bevy.
+- [x] Review [rwr_data](../../../crates/rwr_data/) for malformed XML, missing references, indexing and numeric conversions. Preserve source order, duplicate bindings and validation diagnostics.
+- [x] Review [rwr_catalog](../../../crates/rwr_catalog/) for file errors, path handling, ambiguous keys and explicit animation pairing. Keep standalone discovery independent of Bevy.
 - [x] Run the approved lint set and tests for each package. Test the catalogue both with `--no-default-features` and with `--features bevy`.
 
 **Acceptance** — Both configurations pass. Invalid input produces useful diagnostics and package selection remains deterministic.
@@ -195,8 +195,8 @@ Used `cargo clippy -p <package> --no-deps --all-targets --locked` with the appro
 
 ## Stage 5 — Bevy libraries
 
-- [x] Review [bevy_rwr_assets](../../crates/bevy_rwr_assets/) for validation boundaries, skeleton limits and asset conversion failures.
-- [x] Review [bevy_voxel_anim](../../crates/bevy_voxel_anim/) for casts, floating-point comparisons, time sampling, mesh indices and GPU data layout. Preserve the 16,384-voxel index boundary and packed point lookup.
+- [x] Review [bevy_rwr_assets](../../../crates/bevy_rwr_assets/) for validation boundaries, skeleton limits and asset conversion failures.
+- [x] Review [bevy_voxel_anim](../../../crates/bevy_voxel_anim/) for casts, floating-point comparisons, time sampling, mesh indices and GPU data layout. Preserve the 16,384-voxel index boundary and packed point lookup.
 - [x] Run package tests, examples and the approved lint set. If a fix changes arithmetic or geometry, compare representative renders before accepting it.
 
 **Acceptance** — Playback, skinning, geometry and asset semantics are preserved. Avoid broad automated rewrites of numerical code.
@@ -210,7 +210,7 @@ Used `cargo clippy -p <package> --no-deps --all-targets --locked` with the appro
 ## Stage 6 — Application and remaining targets
 
 - [x] Review CLI validation, catalogue switching, viewer systems and Photographrwr capture. Distinguish recoverable input errors from internal invariants. Keep useful error context.
-- [x] Check intentional stdout in [package commands](../../src/packages.rs), [LAB BENCH](../../src/plugins/viewer/benchmark.rs), exports and examples. Preserve machine-readable output, stderr diagnostics and exit codes.
+- [x] Check intentional stdout in [package commands](../../../src/packages.rs), [LAB BENCH](../../../src/plugins/viewer/benchmark.rs), exports and examples. Preserve machine-readable output, stderr diagnostics and exit codes.
 - [x] Prefer a narrow `#[expect(clippy::…, reason = "…")]` for a known exception. Use a scoped allowance for repeated intentional behaviour where appropriate. Avoid workspace-wide suppression to fix a single site.
 - [x] Check all targets, including test helpers and examples. Exercise viewer or GPU paths affected by changes and record the commands and outcomes.
 
@@ -227,24 +227,24 @@ Used `cargo clippy -p <package> --no-deps --all-targets --locked` with the appro
 | Debug `--render` | Six panda running frames at 10 FPS (256 × 320), eleven throwing self over frames at 20 FPS (320 × 256) and 23 winter catalogue stills with vanilla animations (256 × 256) matched the previous package discovery references byte for byte. |
 | `cargo build --locked --example outline_references` | Ran the example from an isolated directory. All eight 800 × 600 files saved and the process exited successfully. |
 
-Local logs and outputs are under `target/lint-audit/5d80d67/stage6/`. Workspace inheritance remains scheduled for Stage 7.
+Local logs and outputs are under `target/lint-audit/5d80d67/stage6/`. Stage 7 verifies the same policy through Cargo inheritance.
 
 ## Stage 7 — Enable inheritance and verify
 
-Add the agreed workspace tables to the [root manifest](../../Cargo.toml). Opt each package into the shared policy with the following package-level table.
+Add the agreed workspace tables to the [root manifest](../../../Cargo.toml). Opt each package into the shared policy with the following package-level table.
 
 ```toml
 [lints]
 workspace = true
 ```
 
-- [ ] [animatrwr](../../Cargo.toml) — the root is also a package.
-- [ ] [rwr_data](../../crates/rwr_data/Cargo.toml)
-- [ ] [rwr_catalog](../../crates/rwr_catalog/Cargo.toml)
-- [ ] [bevy_rwr_assets](../../crates/bevy_rwr_assets/Cargo.toml)
-- [ ] [bevy_voxel_anim](../../crates/bevy_voxel_anim/Cargo.toml)
-- [ ] Verify the effective lint flags for all five packages and remove temporary audit flags. Document the policy, test treatment and exception guidance in the [development notes](../../README.md#development).
-- [ ] Run the final checks below and record any additional installed-content or GPU checks warranted by the changes.
+- [x] [animatrwr](../../../Cargo.toml) — the root is also a package.
+- [x] [rwr_data](../../../crates/rwr_data/Cargo.toml)
+- [x] [rwr_catalog](../../../crates/rwr_catalog/Cargo.toml)
+- [x] [bevy_rwr_assets](../../../crates/bevy_rwr_assets/Cargo.toml)
+- [x] [bevy_voxel_anim](../../../crates/bevy_voxel_anim/Cargo.toml)
+- [x] Verify the effective lint flags for all five packages and remove temporary audit flags. Document the policy, test treatment and exception guidance in the [development notes](../../../README.md#development).
+- [x] Run the final checks below and record any additional installed-content or GPU checks warranted by the changes.
 
 ```powershell
 cargo fmt --all --check
@@ -257,11 +257,25 @@ cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo doc --workspace --no-deps --locked
 ```
 
-**Checkpoint B — Final review.** All five packages inherit the agreed policy, strict checks pass without temporary overrides, and exceptions have a documented rationale. Review any outstanding verification limits before archiving.
+### Stage 7 results · based on `cf12c11`
+
+The root manifest matches the approved policy. Each package opts in with `[lints]` and `workspace = true`. Verified all 17 flags in each of the 20 compiler invocations from verbose workspace Clippy output, including tests and examples. The pedantic group preceded the individual exceptions. No temporary rule overrides were supplied.
+
+| Verification | Result |
+| --- | --- |
+| Formatting, locked all-target check and workspace Rustdoc | Passed |
+| Strict Clippy for the workspace and standalone catalogue | Passed with warnings denied |
+| Workspace tests | 148 passed including doctests |
+| Isolated catalogue tests | 19 passed without default features and 24 with Bevy |
+| `cargo test --workspace --locked -- --ignored --test-threads=1` | All 11 passed, including installed discovery, grid and switching checks, F12 and headless GPU capture |
+
+The [README](../../../README.md#rust-and-clippy-checks) documents inheritance, test exemptions and scoped exceptions. Logs and flag verification are under `target/lint-audit/cf12c11/stage7/`. Verification used Windows MSVC and Rust 1.97.1. No Rust code changed in Stage 7.
+
+**Checkpoint B — Final review.** All five packages inherit the agreed policy, strict checks pass without temporary overrides, and exceptions have a documented rationale. User approved the results on 15 December 2026.
 
 ## Review log
 
 | Checkpoint | Revision | Evidence and decision |
 | --- | --- | --- |
 | A · Audit and policy | `4d6e536` | Strict baseline passed. Original proposal gave 809 source and 23 Cargo findings. User approved the 219-site trial policy and test settings. |
-| B · Final verification | | |
+| B · Final verification | Based on `cf12c11` | Policy verified across all five packages. All checks passed. User signed off on 15 December 2026. |
