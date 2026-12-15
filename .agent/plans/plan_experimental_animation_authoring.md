@@ -1,6 +1,6 @@
 # animatrwr — Experimental animation authoring
 
-**Status** — Proposed · Stage 1 next · All five approaches open for investigation
+**Status** — Stage 1 complete · Awaiting review before Stage 2 · All five approaches open for investigation
 
 Can an agent take a description such as “do the running man for two seconds” or a set of pose references, author an original RWR animation, inspect its own work with Photographrwr and improve it? Start with one pose and build towards a recognisable dance. Keep the first attempts so we can see what the feedback actually changed.
 
@@ -242,7 +242,36 @@ Seed a wrong particle count, a swapped joint pair, an interpolation collapse, a 
 
 ## Delivery stages
 
-- [ ] **Stage 1 — Map the skeleton and timing** — Set up the ignored [local workspace](#proposed-local-workspace-under-experiments) and verify the ignore rule. Annotate particles, sticks, axes, units, reference directions and loop rules for one vanilla model. Measure `still`, a moving loop and a one-shot.
+### Stage 1 — Map the skeleton and timing
+
+- [x] **1. Prepare the [local workspace](#proposed-local-workspace-under-experiments)** — Verify the root ignore rule, isolate experimental inputs and keep regenerable evidence under `target/`.
+- [x] **2. Build the inspector** — Use a standalone Rust tool with the existing data, Bevy asset and animation libraries. Recover original particle names and emit JSON and Markdown.
+- [x] **3. Map the skeleton** — Label the 15 particles and 17 directed sticks of vanilla `soldier_agent_female`. Record IDs, animation indices, mirror pairs, connectivity, lengths, rotation axes and reference sticks. Draw a numbered diagram.
+- [x] **4. Establish coordinates** — Check axes, ground, proportions, hip midpoint, bind pose versus `still` and the effect of reference sticks on roll.
+- [x] **5. Measure timing** — Compare authored and interpolated samples at 30 FPS for `still`, `running` and `salute`. Record motion, stick-length changes, the loop seam and the one-shot hold.
+- [x] **6. Review captures** — Compare 512 × 512 front, side, oblique and overhead Photographrwr skeletons, overlays and full characters against the measured poses.
+- [x] **7. Consolidate and verify** — Regenerate the reports, record evidence and findings here and check that the application and Cargo workspace are unchanged. Stop for review before Stage 2.
+
+#### Stage 1 results · based on `34dfc6c`
+
+**Complete** — The local inspector reads the installed `game/vanilla` model and animation library through the existing Rust crates. All 556 clips match the reference model's frame size. The agent has 15 named particles, 17 directed sticks and three closed triangles around the hips, shoulders and neck. Use the particle order for animation positions. XML IDs resolve the stick endpoints.
+
+The character faces +Z in bind pose, +Y points up and +X is the character's left. Use the hip midpoint (0.5, 28.5, 0.5) as a virtual pivot. The head-to-foot joint height is 55 grid units. The bind feet are at Y = 0.5 and the lowest voxel centres at Y = 0. The `still` clip is already turned with both arms raised. The first `salute` key gives a useful arms-down reference.
+
+| Clip | Authored keys → PNGs | Duration at authored speed | 30 Hz samples → PNGs | Largest absolute stick-length change from rest, keys → 30 Hz |
+| --- | ---: | ---: | ---: | ---: |
+| `still` | 1 → 1 | Static | 1 → 1 | 0.44% → 0.44% |
+| `running` | 7 → 6 | 0.5625 s at 1.6× | 17 → 17 | 9.06% → 26.94% |
+| `salute` | 6 → 6 | 4.5 s at 1× | 136 → 121 | 3.75% → 84.46% |
+
+Photographrwr omits the repeated running endpoint and exports the final half-second salute hold as one pose. At 3.5 s the salute's right forearm (stick 13) measures **1.10 units** between two keys measuring **7.07** each. The hand marker approaches the elbow while the rigid voxel arm keeps its length. For the wave, check the swing between keys and try an intermediate pose along the intended arc if the segment collapses.
+
+**Verification** — 39 headless runs at 512 × 512 produced 295 PNGs. All 2,865 calculated joint centres landed on opaque skeleton pixels. Across 52 matched skeleton, overlay and character sets, opaque skeleton pixels matched the overlay and pixels outside skeleton coverage matched the character. Inspected representative front, side, oblique and overhead views plus six additional PNGs at the two largest sampled contractions. The standalone 3.5 s salute skeleton matched frame 0106 byte-for-byte. The 17 generated rig and measurement files regenerated identically. Strict Clippy passed for the isolated inspector.
+
+**Local evidence** — See `experiments/animation-authoring/baseline/v01/notes.md` for reproduction, `rigs/vanilla_humanoid.{json,md}` for the map and diagram and `references/` for coordinate and timing notes under the same experiment root. Renders and measurements are under `target/animation-authoring/baseline/v01/`. These directories are ignored and local to this checkout.
+
+### Stages 2–9
+
 - [ ] **Stage 2 — Reproduce a known pose with direct XML** — Reloaded coordinates agree with the source pose. Matching cameras show the same skeleton and skin. Scratch package selection is confirmed.
 - [ ] **Stage 3 — Create an original static pose** — A clear one-handed greeting from text, with a recorded visual diagnosis and revision. **Checkpoint A**
 - [ ] **Stage 4 — Animate a wave** — Anticipation, lift, wave and recovery read clearly. The non-looping clip holds its final pose. Review keys and intermediate samples.
