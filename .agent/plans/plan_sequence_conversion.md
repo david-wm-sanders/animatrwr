@@ -1,0 +1,130 @@
+# Photographrwr — Convert PNG sequences to animated WebP, GIF and MP4
+
+**Status** — Draft for review · Animated WebP first · Implementation pending
+
+Turn a [Photographrwr sequence](plan_photographrwr.md#animation-sequence) into a shareable animation with one PowerShell command. Keep the original PNGs untouched. The converter runs independently of Rust, Bevy and the game installation.
+
+**Feasibility confirmed** — The installed FFmpeg 8.1.1 build encoded three frames from `renders/panda` in memory using `libwebp_anim`, BGRA and lossless compression. The WebP contained an animation header, three frame chunks and the alpha flag. Checkpoint A will verify the decoded edges and playback.
+
+## Choose a format
+
+| Output | Best suited to | Background when omitted | Encoding |
+| --- | --- | --- | --- |
+| **Animated WebP** | Transparent characters over changing backgrounds | Preserve source alpha | Lossless, full colour |
+| GIF | Sharing where GIF is required | Solid `#202020` | Shared palette, up to 256 colours |
+| MP4 | Conventional video playback | Solid `#202020` | H.264, CRF 18 |
+
+WebP preserves partially transparent outline pixels. GIF offers binary transparency, which would force a cutoff through those edges. Composite GIF and H.264 exports over a solid colour before encoding. Allow the same treatment for WebP when the user supplies a colour.
+
+## Proposed usage
+
+Run from the repository root. Each example uses the same 30 FPS panda sequence.
+
+```powershell
+# Keep transparent edges for display on any background
+.\scripts\Convert-Sequence.ps1 -InputDir ./renders/panda -Output ./renders/panda.webp -Fps 30
+
+# Bake a dark blue background into a looping GIF
+.\scripts\Convert-Sequence.ps1 -InputDir ./renders/panda -Output ./renders/panda.gif -Background '#263238'
+
+# Export a video on white
+.\scripts\Convert-Sequence.ps1 -InputDir ./renders/panda -Output ./renders/panda.mp4 -Background white
+```
+
+| Argument | Default | Behaviour |
+| --- | --- | --- |
+| `-InputDir` | Required | Folder containing `0001.png`, `0002.png` and so on |
+| `-Output` | Required | Choose the encoder by extension, ignoring case |
+| `-Fps` | `30` | Positive finite playback rate, including fractional rates |
+| `-Background` | Format dependent | Opaque FFmpeg colour name or quoted `'#RRGGBB'` |
+| `-Loop` | `0` | WebP and GIF only. Zero loops forever. Positive values specify total plays |
+| `-Overwrite` | Off | Permit replacement after successful encoding |
+
+Match `-Fps` to the rate used for `--sequence --fps`. PNG filenames contain no timing information. For authored keyframes, the converter gives every image the same duration, so the result may differ from in-game playback.
+
+## Conversion flow
+
+```mermaid
+flowchart TD
+    A[Validate options and numbered PNGs] --> B{WebP with no background?}
+    B -->|Yes| C[Keep straight alpha]
+    B -->|No| D[Composite over solid RGB colour]
+    C --> E[Lossless animated WebP]
+    D --> F{Output extension}
+    F -->|.webp| E
+    F -->|.gif| G[Build shared palette and apply dithering]
+    F -->|.mp4| H[Pad to even dimensions and encode H.264]
+    E --> I[Check temporary output]
+    G --> I
+    H --> I
+    I -->|Success| J[Publish destination]
+    I -->|Failure| K[Clean up and report error]
+```
+
+## Implementation stages
+
+### Stage 1 — Validate the sequence and protect existing exports
+
+- [ ] Create `scripts/Convert-Sequence.ps1` for Windows PowerShell 5.1 and PowerShell 7. Include comment-based help and the examples above.
+- [ ] Locate FFmpeg and FFprobe on PATH. Check encoder availability for the selected format and identify missing dependencies in errors.
+- [ ] Resolve literal paths and pass native arguments as arrays. Validate colour tokens before constructing filters. Reject unsupported extensions, invalid rates and explicit MP4 loop settings.
+- [ ] Check contiguous numeric indices from one, with at least four digits and no duplicate indices. Ignore unrelated files. Report the first missing or malformed numbered frame.
+- [ ] Probe the sequence dimensions with FFprobe. Reject inconsistent sizes or unreadable frames. Pass `-framerate` and `-start_number 1` before the `%04d.png` input.
+- [ ] Print frame count, dimensions, rate, expected duration and destination. Create missing output directories and encode to a unique sibling file retaining the destination extension.
+- [ ] Check native exit codes and output validity before publishing. Honour overwrite protection at publication, remove temporary files on failure and return a non-zero exit code.
+
+### Stage 2 — Export transparent animated WebP first
+
+- [ ] Deliver the first working conversion using `-c:v libwebp_anim -pix_fmt bgra -lossless 1`. Bypass compositing for transparent WebP.
+- [ ] Pass the WebP muxer loop count explicitly. Accept zero through 65,535 total plays. Verify one play and infinite playback.
+- [ ] Check animation timing in milliseconds, including the final frame delay. Allow encoders to merge identical consecutive frames when the displayed duration is preserved.
+- [ ] Explain how to obtain a build with `libwebp_anim` if missing. Never silently discard alpha or substitute another format.
+
+**Checkpoint A · Transparency** — Export `renders/panda/panda.webp` at 30 FPS. Compare against the PNGs over white, black, a saturated colour and a checkerboard. Inspect moving outlines for halos, trails and flicker. Pause for user review before Stage 3.
+
+### Stage 3 — Share solid background compositing
+
+- [ ] Build an FFmpeg `-filter_complex` graph using a `color` source matching the image dimensions and input rate. Use RGB processing to preserve odd dimensions.
+- [ ] Overlay the PNGs with straight alpha, RGB output and `shortest=1`. End with the last PNG and preserve the original frame cadence.
+- [ ] Route WebP with an explicit background through this graph. Use the same graph for GIF and MP4 with the requested colour or the default.
+- [ ] Test named and hexadecimal colours, partially covered edges and fully transparent corners.
+
+### Stage 4 — Export animated GIF
+
+- [ ] Split the composited stream into palette generation and application branches. Use `palettegen=reserve_transparent=0` and `paletteuse` with Bayer dithering as the starting point.
+- [ ] Compare Bayer with no dithering on the panda. Prefer stable flat colours and clean moving outlines.
+- [ ] Translate total plays to GIF repeat counts. Use `-1` for one play, `0` for infinite and one fewer repeat for other positive counts.
+- [ ] Verify timing at 25 and 30 FPS. Account for GIF's centisecond delays and warn if the requested cadence cannot be represented.
+
+### Stage 5 — Export MP4
+
+- [ ] Use `libx264`, CRF 18, the medium preset, `yuv420p`, `+faststart` and no audio.
+- [ ] Pad odd dimensions on the right or bottom with the selected background colour before chroma subsampling. Preserve the original image scale.
+- [ ] Verify a single pass through the sequence at the requested rate in a browser and a desktop video player.
+
+### Stage 6 — Verify and document
+
+| Check | Expected result |
+| --- | --- |
+| Panda at 30 FPS in all formats | Matching motion, order and duration within format timing precision |
+| WebP with and without a colour | Smooth alpha by default, opaque when requested |
+| GIF and WebP loop counts 0, 1 and 3 | Infinite, once and three total plays respectively |
+| Odd-sized frames | Only MP4 adds padding, at most one pixel per axis |
+| Paths with spaces, mixed-case extensions | Correct input and destination under both PowerShell versions |
+| Missing, corrupt or mismatched frames | Actionable error identifying the problem |
+| Existing output and failed overwrite | Original output preserved, temporary file removed |
+
+- [ ] Record FFmpeg and PowerShell versions, commands, output paths, sizes and timing evidence. Use FFprobe where supported and inspect WebP animation chunks and browser playback if decoding support is limited.
+- [ ] Document the utility alongside the Photographrwr sequence examples in the README.
+- [ ] Present sample outputs for review before committing the implementation.
+
+## Review log
+
+| Checkpoint | Revision | Evidence and decision |
+| --- | --- | --- |
+| A · Transparent WebP | | |
+| B · GIF, MP4 and final comparison | | |
+
+## Future possibilities
+
+Consider transparent GIF with an explicit alpha cutoff, lossy WebP quality controls, resizing, ping-pong playback, repeated MP4 sequences and batch conversion after reviewing the first exports.
