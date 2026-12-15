@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/rwr_catalog", "crates/rwr_data", "crates/bevy_rwr_assets"]
+members = ["crates/rwr_catalog", "crates/rwr_data", "crates/bevy_rwr_assets", "crates/bevy_voxel_anim"]
 
 [workspace.dependencies]
 bevy = { version = "0.20.1", default-features = false }
@@ -37,7 +37,7 @@ bevy = { workspace = true, features = [
 rwr_data = { path = "crates/rwr_data" }
 rwr_catalog = { path = "crates/rwr_catalog", features = ["bevy"] }
 bevy_rwr_assets = { path = "crates/bevy_rwr_assets" }
-bytemuck = "1.25.2"
+bevy_voxel_anim = { path = "crates/bevy_voxel_anim" }
 png = "0.18"
 tempfile = "3"
 

@@ -1,6 +1,6 @@
 # animatrwr — Cargo workspace and modular architecture
 
-**Status** — Phase 5 complete · Checkpoint E approved · Phase 6 next · Bevy 0.20.1
+**Status** — Phase 6 complete · Checkpoint F approved · Phase 7 next · Bevy 0.20.1
 
 Make RWR files and installed catalogues useful to ordinary Rust tools. Let Bevy applications animate bundled characters without installing RWR or pulling in Steam discovery. Keep the viewer, LAB BENCH and Photographrwr working throughout the migration.
 
@@ -319,18 +319,22 @@ The standalone installed test reproduced the 641 XML scan with eight other roots
 
 **Checkpoint E** — Run the viewer, grid and headless checks before extracting the plugin.
 
-The [runtime](../../src/plugins/voxel_anim/mod.rs) owns character components. Existing application imports remain available. Mesh sharing is optional and independent of per-character hollowing. Both capture paths use [VoxelDraws and VoxelSnapshot](../../src/plugins/voxel_anim/snapshot.rs) to validate paired geometry. F12 freezes the evaluated uniforms and transforms while headless framing reads the billboard extent.
+The [runtime](../../crates/bevy_voxel_anim/src/lib.rs) owns character components. Existing application imports remain available. Mesh sharing is optional and independent of per-character hollowing. Both capture paths use [VoxelDraws and VoxelSnapshot](../../crates/bevy_voxel_anim/src/snapshot.rs) to validate paired geometry. F12 freezes the evaluated uniforms and transforms while headless framing reads the billboard extent.
 
 Workspace formatting, all-target checks, documentation and 111 tests passed. All seven ignored tests passed separately. The new tests cover same-update preparation from `Configure`, pose and world bounds, F5 during a paused blend with a fixed clock and grid-wide filter changes. The installed grid retained 45,291,456 geometry bytes for 267 models plus the single-view variant. The six Phase 1 panda running frames matched byte for byte. Logs and captures are under `target/workspace-refactor/phase5/`. Strict Clippy reported only the two Phase 1 search UI argument-count findings.
 
 ## Phase 6 — bevy_voxel_anim
 
-- [ ] Extract components, messages, spawning, animation, skinning, geometry, bounds, materials and the embedded WESL shader.
-- [ ] Move independent unit tests and use local fixtures. Keep installed-catalogue measurements and application integration tests at the root.
-- [ ] Add a documented prelude and a standalone playback example loading bundled assets without the catalogue, viewer or Steam.
-- [ ] Test asset plugin registration exactly once, shader loading, bone layout, culling, geometry reuse and source eviction.
+- [x] Extract components, messages, spawning, animation, skinning, geometry, bounds, materials and the embedded WESL shader.
+- [x] Move independent unit tests and use local fixtures. Keep installed-catalogue measurements and application integration tests at the root.
+- [x] Add a documented prelude and a standalone playback example loading bundled assets without the catalogue, viewer or Steam.
+- [x] Test asset plugin registration exactly once, shader loading, bone layout, culling, geometry reuse and source eviction.
 
 **Checkpoint F** — Run standalone playback and inspect the plugin's dependency tree.
+
+`cargo run -p bevy_voxel_anim --example playback` printed 20 poses from the [two-bone example](../../crates/bevy_voxel_anim/examples/playback.rs) at 100 ms intervals without a window or GPU. The tip moved from (0, 4, 0) to (2, 2, 0) and back towards the starting point. `cargo tree -p bevy_voxel_anim` showed only Bevy, `bevy_rwr_assets` and `bytemuck` as direct dependencies. The tree excludes catalogue discovery, registry access via `winreg`, Winit, UI and export dependencies.
+
+`cargo test -p bevy_voxel_anim` passed 31 checks in isolation, including loading the embedded shader through both material stages. Workspace formatting, all-target checks, documentation and strict plugin Clippy passed. All 112 regular workspace tests and seven separately run ignored tests passed, including F12, GPU capture and the installed 267-model grid. The application retains its import bridge until Phase 7.
 
 ## Phase 7 — Application migration and documentation
 
@@ -392,7 +396,7 @@ Record the revision, commands, output locations, findings and decision at each c
 | C · Assets | `67d9d25` plus Phase 3 changes | All 267 models, 556 clips and 290 images matched Phase 1. Independent loader tests passed. User verified `cargo dev` and approved Checkpoint C. |
 | D · Catalogue | `6affe37` plus Phase 4 changes | Independent discovery, installed grid, embedded fallback and headless exports verified. User confirmed `cargo dev` and approved Checkpoint D. |
 | E · ECS | `a0f08ca` plus Phase 5 changes | Viewer, installed grid, F12 and headless checks passed. User verified playback, F5, LAB BENCH and F12 with `cargo dev` and approved Checkpoint E. |
-| F · Plugin | | |
+| F · Plugin | `ecd4a95` plus Phase 6 changes | Standalone playback and dependency isolation verified. GPU and catalogue checks passed. User verified `cargo dev` and approved Checkpoint F. |
 | G · Migration | | |
 | H · Verification | | |
 

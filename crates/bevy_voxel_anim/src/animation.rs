@@ -383,10 +383,9 @@ mod tests {
 
     #[test]
     fn bind_pose_and_blend_preserve_local_offsets() {
-        let model = bevy_rwr_assets::parse_voxel_model(include_str!(
-            "../../assets/soldier_agent_female_xmas.model"
-        ))
-        .unwrap();
+        let model =
+            bevy_rwr_assets::parse_voxel_model(include_str!("../examples/assets/arm.model"))
+                .unwrap();
         let rest = Keyframe {
             time: 0.,
             positions: model.rest_particle_positions.clone(),

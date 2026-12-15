@@ -1,0 +1,10 @@
+[package]
+name = "bevy_voxel_anim"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+bevy = { workspace = true, features = ["bevy_asset", "bevy_render", "bevy_pbr"] }
+bevy_rwr_assets = { path = "../bevy_rwr_assets" }
+bytemuck = { version = "1.25.2", features = ["derive"] }

@@ -144,7 +144,7 @@ version = "0.2.5"
 dependencies = [
  "bevy",
  "bevy_rwr_assets",
- "bytemuck",
+ "bevy_voxel_anim",
  "clap",
  "png",
  "rwr_catalog",
@@ -1519,6 +1519,15 @@ dependencies = [
  "disqualified",
  "indexmap",
  "thread_local",
+]
+
+[[package]]
+name = "bevy_voxel_anim"
+version = "0.1.0"
+dependencies = [
+ "bevy",
+ "bevy_rwr_assets",
+ "bytemuck",
 ]
 
 [[package]]

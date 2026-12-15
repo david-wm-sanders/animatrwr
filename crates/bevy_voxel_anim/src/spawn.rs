@@ -25,7 +25,7 @@ use bevy_rwr_assets::{VoxelAnimationAsset, VoxelModelAsset};
 /// A single default-layer camera renders both coloured voxels and depth-biased outlines.
 ///
 /// ```no_run
-/// use animatrwr::{VoxelAnimPlugin, spawn_voxel_character};
+/// use bevy_voxel_anim::prelude::{VoxelAnimPlugin, spawn_voxel_character};
 /// use bevy::prelude::*;
 ///
 /// fn setup(mut commands: Commands, assets: Res<AssetServer>) {

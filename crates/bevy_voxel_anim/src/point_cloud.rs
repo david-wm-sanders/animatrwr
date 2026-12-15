@@ -19,10 +19,8 @@ pub enum VoxelHollowing {
 #[derive(bevy::prelude::Component, PartialEq)]
 pub struct CharacterHollowing(pub VoxelHollowing);
 
-pub(super) fn surface_points(
-    points: &[VoxelPoint],
-    filter: VoxelHollowing,
-) -> Cow<'_, [VoxelPoint]> {
+/// Select the points used for billboard geometry. Unsupported grids retain every point.
+pub fn surface_points(points: &[VoxelPoint], filter: VoxelHollowing) -> Cow<'_, [VoxelPoint]> {
     let minimum = match filter {
         VoxelHollowing::Disabled => return Cow::Borrowed(points),
         VoxelHollowing::Faces => 7,
@@ -157,51 +155,6 @@ mod tests {
         let mut solid = cube(1);
         solid[0].bone_index = 2;
         assert_eq!(surface_points(&solid, Neighbours).len(), solid.len());
-    }
-
-    #[test]
-    #[ignore = "requires installed RWR models"]
-    fn measure_catalogue_interiors() {
-        use crate::discovery::{discover_vanilla_models, find_rwr_install_path};
-        let path = std::env::var_os("RWR_DIR").map(std::path::PathBuf::from);
-        let root = find_rwr_install_path(path.as_deref()).unwrap();
-        let clouds: Vec<_> = discover_vanilla_models(&root)
-            .unwrap()
-            .into_iter()
-            .map(|path| {
-                bevy_rwr_assets::parse_voxel_model(&std::fs::read_to_string(path).unwrap())
-                    .unwrap()
-                    .points
-            })
-            .collect();
-        let source: usize = clouds.iter().map(Vec::len).sum();
-        let start = std::time::Instant::now();
-        let surfaces: Vec<_> = clouds
-            .iter()
-            .map(|points| surface_points(points, Neighbours))
-            .collect();
-        let elapsed = start.elapsed();
-        let kept: usize = surfaces.iter().map(|points| points.len()).sum();
-        println!(
-            "{} models, {source} source, {kept} kept, {} removed in {elapsed:?}",
-            clouds.len(),
-            source - kept
-        );
-
-        let offsets: Vec<_> = cube(1).iter().map(|p| p.position.as_ivec3()).collect();
-        for (points, surface) in clouds.iter().zip(surfaces) {
-            let occupied: std::collections::HashSet<_> = points
-                .iter()
-                .map(|p| (p.bone_index, p.position.as_ivec3()))
-                .collect();
-            let expected = points.iter().filter(|p| {
-                offsets.iter().any(|offset| {
-                    !occupied.contains(&(p.bone_index, p.position.as_ivec3() + *offset))
-                })
-            });
-            let key = |p: &VoxelPoint| (p.position, p.bone_index, p.color);
-            assert!(surface.iter().map(key).eq(expected.map(key)));
-        }
     }
 
     #[test]

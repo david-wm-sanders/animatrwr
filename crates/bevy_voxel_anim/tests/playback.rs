@@ -1,0 +1,468 @@
+use bevy::{prelude::*, render::storage::ShaderBuffer};
+use bevy_rwr_assets::{parse_animation_asset, parse_voxel_model};
+use bevy_voxel_anim::{
+    SkinnedBillboardMaterial, VoxelGeometryCache, components::SkinnedMeshInstance, prelude::*,
+};
+
+fn core_app(mut app: App) -> App {
+    app.add_plugins((MinimalPlugins, AssetPlugin::default()))
+        .add_plugins(bevy::mesh::MeshPlugin)
+        .init_asset::<ShaderBuffer>()
+        .add_plugins(VoxelAnimPlugin);
+    app
+}
+
+#[test]
+fn animation_plugin_reuses_explicit_asset_registration() {
+    use bevy_rwr_assets::RwrAssetPlugin;
+    let mut app = App::new();
+    app.add_plugins((MinimalPlugins, AssetPlugin::default(), RwrAssetPlugin))
+        .add_plugins(bevy::mesh::MeshPlugin)
+        .init_asset::<ShaderBuffer>();
+    let handle = app
+        .world_mut()
+        .resource_mut::<Assets<VoxelModelAsset>>()
+        .add(demo_model());
+    app.add_plugins(VoxelAnimPlugin);
+    assert!(
+        app.world()
+            .resource::<Assets<VoxelModelAsset>>()
+            .contains(handle.id())
+    );
+    assert!(core_app(App::new()).is_plugin_added::<RwrAssetPlugin>());
+}
+
+#[test]
+fn vertex_and_fragment_stages_load_the_same_bundled_shader() {
+    use bevy::shader::{ShaderLoader, ShaderRef};
+    use std::time::{Duration, Instant};
+
+    let mut app = core_app(App::new());
+    app.init_asset::<Shader>()
+        .register_asset_loader(ShaderLoader);
+    let server = app.world().resource::<AssetServer>();
+    let shaders = [
+        SkinnedBillboardMaterial::vertex_shader(),
+        SkinnedBillboardMaterial::fragment_shader(),
+    ]
+    .map(|shader| {
+        let ShaderRef::Path(path) = shader else {
+            panic!("Expected embedded shader")
+        };
+        server.load::<Shader>(path)
+    });
+    assert_eq!(shaders[0], shaders[1]);
+    let start = Instant::now();
+    loop {
+        app.update();
+        if app
+            .world()
+            .resource::<Assets<Shader>>()
+            .contains(&shaders[0])
+        {
+            break;
+        }
+        assert!(
+            start.elapsed() < Duration::from_secs(5),
+            "Shader failed to load"
+        );
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
+fn demo_model() -> VoxelModelAsset {
+    parse_voxel_model(include_str!("../examples/assets/arm.model")).unwrap()
+}
+
+fn demo_animations() -> VoxelAnimationAsset {
+    parse_animation_asset(include_str!("../examples/assets/arm.animations")).unwrap()
+}
+
+fn assets(world: &mut World) -> (Handle<VoxelModelAsset>, Handle<VoxelAnimationAsset>) {
+    (
+        world
+            .resource_mut::<Assets<VoxelModelAsset>>()
+            .add(demo_model()),
+        world
+            .resource_mut::<Assets<VoxelAnimationAsset>>()
+            .add(demo_animations()),
+    )
+}
+
+fn count<T: Component>(world: &mut World) -> usize {
+    world.query::<&T>().iter(world).count()
+}
+
+#[test]
+fn material_updates_follow_pose_and_debug_changes_on_both_passes() {
+    type Event = AssetEvent<SkinnedBillboardMaterial>;
+    let mut app = core_app(App::new());
+    app.add_plugins(TransformPlugin);
+    app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
+        std::time::Duration::from_millis(50),
+    ));
+    let world = app.world_mut();
+    let (model, animation) = assets(world);
+    world
+        .resource_mut::<Assets<VoxelAnimationAsset>>()
+        .get_mut(&animation)
+        .unwrap()
+        .name_to_index
+        .insert("restart".into(), 0);
+    let id = spawn_voxel_character(
+        &mut world.commands(),
+        model,
+        animation,
+        "swing",
+        Transform::from_xyz(65., 0., -65.)
+            .with_rotation(Quat::from_rotation_y(0.75))
+            .with_scale(Vec3::new(0.25, 1.5, -0.5)),
+    );
+    world.flush();
+    world.get_mut::<PendingVoxelCharacter>(id).unwrap().playing = false;
+    app.update();
+    let mut reader = app
+        .world()
+        .resource::<Messages<Event>>()
+        .get_cursor_current();
+    let mut check = |app: &mut App, changed: bool| {
+        app.update();
+        assert_billboards_in_bounds(app.world_mut());
+        let world = app.world();
+        let writes = reader
+            .read(world.resource::<Messages<Event>>())
+            .filter(|event| matches!(event, Event::Modified { .. }))
+            .count();
+        assert_eq!(writes, if changed { 2 } else { 0 });
+        let settings = world.resource::<VoxelRenderSettings>();
+        let materials = world.resource::<Assets<SkinnedBillboardMaterial>>();
+        assert_eq!(materials.len(), 2);
+        for (_, material) in materials.iter() {
+            let expected = if settings.bypass_skinning {
+                [Mat4::IDENTITY; bevy_voxel_anim::components::MAX_BONES]
+            } else {
+                world.get::<SkeletonData>(id).unwrap().skin_matrices
+            };
+            assert_eq!(material.uniforms.bones, expected);
+            assert_eq!(
+                material.uniforms.bone_color_mode,
+                u32::from(settings.bone_colors)
+            );
+        }
+    };
+    check(&mut app, false);
+    app.world_mut().get_mut::<AnimationPlayer>(id).unwrap().time += 1. / 30.;
+    check(&mut app, true);
+    check(&mut app, false);
+    app.world_mut()
+        .resource_mut::<VoxelRenderSettings>()
+        .bone_colors = true;
+    check(&mut app, true);
+    app.world_mut()
+        .resource_mut::<VoxelRenderSettings>()
+        .bypass_skinning = true;
+    check(&mut app, true);
+    app.world_mut().get_mut::<AnimationPlayer>(id).unwrap().time = 0.7;
+    check(&mut app, false);
+    *app.world_mut().resource_mut::<VoxelRenderSettings>() = default();
+    check(&mut app, true);
+    let world = app.world_mut();
+    let (mut player, mut transition) = world
+        .query::<(&mut AnimationPlayer, &mut ClipTransition)>()
+        .get_mut(world, id)
+        .unwrap();
+    player.play_clip(&mut transition, "restart", 0.2);
+    player.playing = false;
+    for _ in 0..4 {
+        check(&mut app, true);
+    }
+    check(&mut app, false);
+}
+
+// Check actual shader inputs, including the half-diagonal of each world-space
+// square, on the initial pose, frame steps, bind pose and each cross-fade frame.
+fn assert_billboards_in_bounds(world: &mut World) {
+    use bevy::camera::{primitives::Aabb, visibility::NoFrustumCulling};
+    let mut passes = world.query::<(
+        &SkinnedMeshInstance,
+        &MeshMaterial3d<SkinnedBillboardMaterial>,
+        &GlobalTransform,
+        &Aabb,
+        Has<NoFrustumCulling>,
+    )>();
+    let models = world.resource::<Assets<VoxelModelAsset>>();
+    let materials = world.resource::<Assets<SkinnedBillboardMaterial>>();
+    assert_eq!(passes.iter(world).count(), 2);
+    for (instance, handle, transform, bounds, disabled) in passes.iter(world) {
+        assert!(!disabled);
+        let u = &materials.get(&handle.0).unwrap().uniforms;
+        let size = u.point_size + 2. * u.outline_offset * u.outline_mode as f32;
+        let scale = transform.compute_transform().scale.abs();
+        let margin = Vec3::splat(size * std::f32::consts::FRAC_1_SQRT_2) / scale;
+        for point in &models.get(&instance.model).unwrap().points {
+            let p = u.bones[point.bone_index as usize].transform_point3(point.position);
+            let offset = (p - Vec3::from(bounds.center)).abs();
+            assert!((offset + margin).cmple(bounds.half_extents.into()).all());
+        }
+    }
+}
+
+#[test]
+fn geometry_is_shared_across_characters_and_respawns_but_materials_are_independent() {
+    let mut app = core_app(App::new());
+    let (model, animation) = assets(app.world_mut());
+    let spawn = |world: &mut World| {
+        spawn_voxel_character(
+            &mut world.commands(),
+            model.clone(),
+            animation.clone(),
+            "swing",
+            Transform::IDENTITY,
+        )
+    };
+    let first = spawn(app.world_mut());
+    let second = spawn(app.world_mut());
+    app.world_mut().flush();
+    app.update();
+    let world = app.world_mut();
+    world.get_mut::<AnimationPlayer>(first).unwrap().playing = false;
+    assert!(world.get::<AnimationPlayer>(second).unwrap().playing);
+    let handles = |world: &mut World| {
+        let mut query = world.query::<(&Mesh3d, &MeshMaterial3d<SkinnedBillboardMaterial>)>();
+        let materials = world.resource::<Assets<SkinnedBillboardMaterial>>();
+        query
+            .iter(world)
+            .map(|(mesh, material)| {
+                (
+                    mesh.0.id(),
+                    materials.get(&material.0).unwrap().points.id(),
+                    material.0.id(),
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    let passes = handles(world);
+    assert_eq!(passes.len(), 4);
+    let (mesh, buffer, _) = passes[0];
+    assert!(passes.iter().all(|&(m, b, _)| (m, b) == (mesh, buffer)));
+    assert_eq!(
+        passes
+            .iter()
+            .map(|p| p.2)
+            .collect::<std::collections::HashSet<_>>()
+            .len(),
+        4
+    );
+    world.despawn(first);
+    world.despawn(second);
+    app.update();
+    app.update();
+    spawn(app.world_mut());
+    app.world_mut().flush();
+    app.update();
+    let passes = handles(app.world_mut());
+    assert_eq!(passes.len(), 2);
+    assert!(passes.iter().all(|&(m, b, _)| (m, b) == (mesh, buffer)));
+    let cache = app.world().resource::<VoxelGeometryCache>();
+    assert_eq!((cache.misses(), cache.hits()), (1, 2));
+    assert_eq!(cache.counts().source, demo_model().point_count);
+    assert_eq!(cache.counts().gpu, cache.counts().source);
+}
+
+#[test]
+fn model_events_evict_only_the_affected_geometry() {
+    let mut app = core_app(App::new());
+    let (model, animation) = assets(app.world_mut());
+    let other = app
+        .world_mut()
+        .resource_mut::<Assets<VoxelModelAsset>>()
+        .add(demo_model());
+    let spawn = |app: &mut App, handle: &Handle<VoxelModelAsset>| {
+        let id = spawn_voxel_character(
+            &mut app.world_mut().commands(),
+            handle.clone(),
+            animation.clone(),
+            "swing",
+            Transform::IDENTITY,
+        );
+        app.world_mut().flush();
+        app.update();
+        id
+    };
+    let first = spawn(&mut app, &model);
+    let second = spawn(&mut app, &other);
+    assert_eq!(app.world().resource::<VoxelGeometryCache>().len(), 2);
+    assert_eq!(app.world().resource::<Assets<Mesh>>().len(), 2);
+    assert_eq!(app.world().resource::<Assets<ShaderBuffer>>().len(), 2);
+    app.world_mut()
+        .resource_mut::<Assets<VoxelModelAsset>>()
+        .get_mut(&model)
+        .unwrap()
+        .points
+        .pop();
+    // Bevy publishes asset events in PostUpdate.
+    app.update();
+    app.update();
+    assert_eq!(app.world().resource::<VoxelGeometryCache>().len(), 1);
+    let replacement = spawn(&mut app, &model);
+    let cache = app.world().resource::<VoxelGeometryCache>();
+    assert_eq!((cache.len(), cache.misses()), (2, 3));
+    // The original character's mesh and buffer are still in use.
+    assert_eq!(app.world().resource::<Assets<Mesh>>().len(), 3);
+    assert_eq!(app.world().resource::<Assets<ShaderBuffer>>().len(), 3);
+    app.world_mut()
+        .resource_mut::<Assets<VoxelModelAsset>>()
+        .remove(model.id());
+    app.update();
+    app.update();
+    assert_eq!(app.world().resource::<VoxelGeometryCache>().len(), 1);
+    for id in [first, replacement, second] {
+        app.world_mut().despawn(id);
+    }
+    drop(other);
+    for _ in 0..5 {
+        app.update();
+    }
+    assert_eq!(app.world().resource::<VoxelGeometryCache>().len(), 0);
+    assert!(app.world().resource::<Assets<Mesh>>().is_empty());
+    assert!(app.world().resource::<Assets<ShaderBuffer>>().is_empty());
+}
+
+#[test]
+fn reserved_assets_can_arrive_in_different_frames() {
+    let mut app = core_app(App::new());
+    let world = app.world_mut();
+    let model = world.resource::<Assets<VoxelModelAsset>>().reserve_handle();
+    let animation = world
+        .resource::<Assets<VoxelAnimationAsset>>()
+        .reserve_handle();
+    let id = spawn_voxel_character(
+        &mut world.commands(),
+        model.clone(),
+        animation.clone(),
+        "swing",
+        Transform::IDENTITY,
+    );
+    world.flush();
+    app.update();
+    assert!(app.world().get::<PendingVoxelCharacter>(id).is_some());
+    app.world_mut()
+        .resource_mut::<Assets<VoxelAnimationAsset>>()
+        .insert(animation.id(), demo_animations())
+        .unwrap();
+    app.update();
+    assert!(app.world().get::<PendingVoxelCharacter>(id).is_some());
+    assert_eq!(count::<SkinnedMeshInstance>(app.world_mut()), 0);
+    assert_eq!(app.world().resource::<VoxelGeometryCache>().misses(), 0);
+    app.world_mut()
+        .resource_mut::<Assets<VoxelModelAsset>>()
+        .insert(model.id(), demo_model())
+        .unwrap();
+    app.update();
+    let world = app.world_mut();
+    assert!(world.get::<PendingVoxelCharacter>(id).is_none());
+    assert!(world.get::<VoxelSpawnFailed>(id).is_none());
+    assert!(world.get::<SkeletonData>(id).is_some());
+    assert_eq!(count::<SkinnedMeshInstance>(world), 2);
+}
+
+#[test]
+fn invalid_character_data_fails_once_per_entity() {
+    let mut app = core_app(App::new());
+    let world = app.world_mut();
+    let (model, animation) = assets(world);
+    let mut empty = demo_model();
+    empty.points.clear();
+    empty.point_count = 0;
+    let empty = world.resource_mut::<Assets<VoxelModelAsset>>().add(empty);
+    let invalid = spawn_voxel_character(
+        &mut world.commands(),
+        empty,
+        animation.clone(),
+        "swing",
+        Transform::IDENTITY,
+    );
+    let missing = spawn_voxel_character(
+        &mut world.commands(),
+        model,
+        animation,
+        "missing clip",
+        Transform::IDENTITY,
+    );
+    world.flush();
+    app.update();
+    let world = app.world_mut();
+    assert!(
+        world
+            .get::<VoxelSpawnFailed>(invalid)
+            .unwrap()
+            .reason
+            .contains("no renderable voxels")
+    );
+    assert!(
+        world
+            .get::<VoxelSpawnFailed>(missing)
+            .unwrap()
+            .reason
+            .contains("missing clip")
+    );
+    assert_eq!(count::<PendingVoxelCharacter>(world), 0);
+    assert_eq!(world.resource::<VoxelGeometryCache>().misses(), 0);
+    assert_eq!(count::<SkinnedMeshInstance>(world), 0);
+    world.entity_mut(invalid).remove::<VoxelSpawnFailed>();
+    app.update();
+    assert!(app.world().get::<VoxelSpawnFailed>(invalid).is_none());
+}
+
+#[test]
+fn failed_load_stops_polling_even_when_the_other_asset_is_pending() {
+    let mut app = core_app(App::new());
+    let world = app.world_mut();
+    let model = world.resource::<Assets<VoxelModelAsset>>().reserve_handle();
+    let animation = world
+        .resource::<Assets<VoxelAnimationAsset>>()
+        .reserve_handle();
+    let server = world.resource::<AssetServer>();
+    let bad_model = server.load("missing/test.model");
+    let bad_animation = server.load("missing/test.animations");
+    let first = spawn_voxel_character(
+        &mut world.commands(),
+        bad_model,
+        animation,
+        "walking",
+        Transform::IDENTITY,
+    );
+    let second = spawn_voxel_character(
+        &mut world.commands(),
+        model,
+        bad_animation,
+        "walking",
+        Transform::IDENTITY,
+    );
+    world.flush();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while count::<PendingVoxelCharacter>(app.world_mut()) > 0 {
+        app.update();
+        assert!(
+            std::time::Instant::now() < deadline,
+            "failed loads still pending"
+        );
+        std::thread::yield_now();
+    }
+    let world = app.world_mut();
+    assert!(
+        world
+            .get::<VoxelSpawnFailed>(first)
+            .unwrap()
+            .reason
+            .contains("Model load failed")
+    );
+    assert!(
+        world
+            .get::<VoxelSpawnFailed>(second)
+            .unwrap()
+            .reason
+            .contains("Animation load failed")
+    );
+    assert_eq!(count::<SkinnedMeshInstance>(world), 0);
+}

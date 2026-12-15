@@ -200,15 +200,13 @@ mod tests {
     use bevy_rwr_assets::parse_voxel_model;
 
     #[test]
-    fn equal_sized_viewer_models_share_only_the_mesh_until_the_last_eviction() {
+    fn equal_sized_models_share_only_the_mesh_until_the_last_eviction() {
         let mut cache = VoxelGeometryCache::with_shared_meshes();
         let filter = VoxelHollowing::Neighbours;
         let models = Assets::<VoxelModelAsset>::default();
         let mut meshes = Assets::<Mesh>::default();
         let mut buffers = Assets::<ShaderBuffer>::default();
-        let mut model =
-            parse_voxel_model(include_str!("../../assets/soldier_agent_female_xmas.model"))
-                .unwrap();
+        let mut model = parse_voxel_model(include_str!("../examples/assets/arm.model")).unwrap();
         let first = models.reserve_handle();
         let second = models.reserve_handle();
         let a = cache.get_or_create(first.id(), &model, filter, &mut meshes, &mut buffers);

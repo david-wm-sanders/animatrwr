@@ -2,10 +2,10 @@ import bevy_pbr::render::mesh_view_bindings::view;
 import bevy_pbr::render::mesh_functions::get_world_from_local;
 import bevy_pbr::render::view_transformations::position_world_to_clip;
 
-// Keep in sync with MAX_BONES in src/components.rs.
+// Keep in sync with bevy_rwr_assets::MAX_BONES.
 const MAX_BONES: u32 = 17u;
 
-// Binding 0 mirrors SkinnedUniforms in plugins/voxel_anim/material.rs.
+// Binding 0 mirrors SkinnedUniforms in material.rs.
 // The two materials have distinct outline settings and the same skin matrices.
 struct SkinnedUniforms {
     bones: array<mat4x4<f32>, MAX_BONES>,
@@ -17,7 +17,7 @@ struct SkinnedUniforms {
     outline_depth_offset: f32,
 }
 
-// Binding 1 mirrors VoxelGpuPoint in plugins/voxel_anim/mesh.rs.
+// Binding 1 mirrors VoxelGpuPoint in mesh.rs.
 // Each 32-byte record holds a rest center, packed RGBA (red in the low
 // byte), a zero-based bone index and eight bytes of trailing padding.
 struct VoxelPoint {

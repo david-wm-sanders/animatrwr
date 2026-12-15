@@ -70,7 +70,7 @@ impl AnimationPlayer {
     /// # Examples
     ///
     /// ```
-    /// use animatrwr::{AnimationPlayer, ClipTransition};
+    /// use bevy_voxel_anim::prelude::{AnimationPlayer, ClipTransition};
     /// let mut player = AnimationPlayer {
     ///     clip_name: "idle".into(), time: 0.5, playing: false, speed: 1.0,
     /// };

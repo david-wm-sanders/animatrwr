@@ -1,5 +1,14 @@
 //! Asset registration, deferred character spawning, pose evaluation and billboard rendering.
-//! Viewer-specific input and presentation are registered by [`super::viewer::ViewerPlugin`].
+//!
+//! Add [`VoxelAnimPlugin`] after Bevy's default plugins and use [`spawn_voxel_character`]
+//! with handles to a model and an animation set. The plugin registers the asset
+//! loaders if needed and embeds its shader. The host supplies the camera and input.
+//!
+//! Run `cargo run -p bevy_voxel_anim --example playback` to exercise the bundled
+//! two-bone animation without a window, graphics adapter or game installation.
+#![warn(missing_docs)]
+#![deny(rustdoc::broken_intra_doc_links)]
+
 mod animation;
 mod bounds;
 mod cache;
@@ -18,9 +27,25 @@ pub use cache::{VoxelCounts, VoxelGeometryCache};
 use components::AnimationFinished;
 pub use material::{SkinnedBillboardMaterial, SkinnedUniforms, VoxelRenderSettings};
 pub use mesh::build_voxel_billboard_mesh;
-pub use point_cloud::{CharacterHollowing, VoxelHollowing};
+pub use point_cloud::{CharacterHollowing, VoxelHollowing, surface_points};
 pub use snapshot::{VoxelDraws, VoxelSnapshot};
 pub use spawn::{spawn_voxel_character, spawn_voxel_character_with_playback};
+
+/// Common imports for spawning characters, controlling playback and observing completion.
+/// Schedule input in [VoxelAnimSet::Controls] and read [AnimationFinished] after
+/// [VoxelAnimSet::Animate]. Rendering and cache internals are available at the crate root.
+pub mod prelude {
+    pub use crate::{
+        CharacterHollowing, LoopMode, VoxelAnimPlugin, VoxelAnimSet, VoxelHollowing,
+        VoxelRenderSettings, VoxelSpawnSet,
+        components::{
+            AnimationFinished, AnimationPlayer, AnimationSet, ClipTransition,
+            PendingVoxelCharacter, SkeletonData, VoxelModelRef, VoxelSpawnFailed,
+        },
+        spawn_voxel_character, spawn_voxel_character_with_playback,
+    };
+    pub use bevy_rwr_assets::{VoxelAnimationAsset, VoxelModelAsset};
+}
 
 /// Optional global override. Enabling it restarts completed one-shot clips.
 #[derive(Resource, Default)]
@@ -54,8 +79,7 @@ pub enum VoxelSpawnSet {
 
 /// Installs voxel asset loaders, animation playback and skinned billboard rendering.
 ///
-/// Add after Bevy's `DefaultPlugins`. Supply a single default-layer camera
-/// or add [`super::viewer::ViewerPlugin`] for the interactive viewer.
+/// Add after Bevy's `DefaultPlugins`. Supply a default-layer camera for rendering.
 pub struct VoxelAnimPlugin;
 
 impl Plugin for VoxelAnimPlugin {
