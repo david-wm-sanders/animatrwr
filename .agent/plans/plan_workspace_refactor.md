@@ -1,6 +1,6 @@
 # animatrwr — Cargo workspace and modular architecture
 
-**Status** — Phase 7 complete · Checkpoint G approved · Phase 8 next · Bevy 0.20.1
+**Status** — All eight phases complete · Checkpoint H approved · Bevy 0.20.1
 
 Make RWR files and installed catalogues useful to ordinary Rust tools. Let Bevy applications animate bundled characters without installing RWR or pulling in Steam discovery. Keep the viewer, LAB BENCH and Photographrwr working throughout the migration.
 
@@ -358,11 +358,11 @@ Formatting, all-target workspace checks, Rustdoc, 113 regular tests and seven se
 
 ## Phase 8 — Final verification
 
-- [ ] Run workspace checks and isolated package checks below. Compare lint results with Phase 1 and resolve new failures.
-- [ ] Verify dependency isolation, one compatible Bevy version, public documentation and independent examples.
-- [ ] Compare render references, playback, transitions, catalogue loading, F12, PNG alpha and sequence timing. Reconcile all exported model names and verify bounded cache growth.
-- [ ] Repeat the [LAB BENCH workflow](../skills/benchmark-lab-bench/SKILL.md) and [export checks](../skills/photographrwr/SKILL.md). Review live viewer and grid behaviour with `cargo dev`.
-- [ ] Compare build times, loading, peak and retained memory, geometry and frame timing. Investigate material regressions and record limitations.
+- [x] Run workspace checks and isolated package checks below. Compare lint results with Phase 1 and resolve new failures.
+- [x] Verify dependency isolation, one compatible Bevy version, public documentation and independent examples.
+- [x] Compare render references, playback, transitions, catalogue loading, F12, PNG alpha and sequence timing. Reconcile all exported model names and verify bounded cache growth.
+- [x] Repeat the [LAB BENCH workflow](../skills/benchmark-lab-bench/SKILL.md) and [export checks](../skills/photographrwr/SKILL.md). Review live viewer and grid behaviour with `cargo dev`.
+- [x] Compare build times, loading, peak and retained memory, geometry and frame timing. Investigate material regressions and record limitations.
 
 ```powershell
 cargo fmt --all --check
@@ -389,6 +389,66 @@ cargo test -p animatrwr --bin animatrwr photographrwr_ -- --ignored --test-threa
 
 **Checkpoint H** — Sign off when the dependency boundaries hold, the application matches the baseline and no duplicate source catalogue persists. The current installation has 267 models and 556 clips. Compare against the actual Phase 1 installation if that changes.
 
+### Verification results · `b5fa16f`
+
+Evidence is under `target/workspace-refactor/b5fa16f/`. The comparison uses [Phase 1](#phase-1--architecture-and-baseline) and the same Windows machine, RTX 5070 Ti, Vulkan driver 617.42 and 3XS-Overclock power plan.
+
+**Checks** — Workspace formatting, all-target checking, documentation, 113 regular tests and seven separately run ignored tests passed. Both examples and every isolated package test passed, including both catalogue feature configurations. Strict Clippy still reports only the baseline eight-argument functions in `src/plugins/viewer/ui/search.rs` at lines 284 and 460.
+
+**Dependencies** — The workspace resolves one Bevy version, 0.20.1. The isolated data and default catalogue trees exclude Bevy. The asset crate excludes the renderer. The runtime excludes installation discovery, `winreg`, Winit, UI and PNG export. See `checks.txt`, `tree*.log` and `duplicates.log`.
+
+### Build and catalogue loading
+
+Repeated the Phase 1 dev build procedure with the workspace members included in a fresh archive. One sample per build condition limits precision.
+
+| `cargo build --locked` | Original | Workspace |
+| --- | ---: | ---: |
+| Clean | 214.40 s | 207.06 s |
+| Unchanged | 0.41 s | 0.55 s |
+| Whitespace edit to `src/main.rs` | 7.99 s | 7.12 s |
+
+Discovery again scanned 641 XML files, skipped eight other roots and 366 models without sticks, and loaded 267 models with 556 clips and 3,382 frames. The viewer selected `soldier_agent_female`. The standalone inspector agreed on 562,443 bound voxels. In the isolated viewer test, point capacity equalled length at 32 bytes per point, retaining 17,998,176 bytes with zero spare capacity. At first external selection the XML collection was empty and typed storage held 268 models including the embedded fallback. No second source catalogue persisted.
+
+The three fresh workspace processes took 275.10, 213.28 and 206.15 ms through discovery and 992.84, 934.06 and 927.14 ms through first selection. The median total exceeded Phase 1's 774.81 ms. To check whether the difference followed the code, the original and current instrumented test binaries then ran six times each in interleaved fresh processes. Median discovery / total was 204.76 / 947.28 ms for the original and 203.90 / 924.09 ms for the workspace. The historical slowdown also affected the original build. These timings include app setup and updates without a GPU. See `build.txt`, `probe*.log` and `pair*.log`.
+
+### Rendering and playback
+
+- All 290 PNGs matched the five Phase 1 SHA-256 manifests byte for byte. Each image decoded at the expected dimensions in RGBA with transparent, partially covered and opaque pixels. The 267 distinct catalogue stems matched all 267 outputs, with zero failures and one cached geometry at peak.
+- The panda running loop at 10 FPS and one-shot at 20 FPS produced six and eleven contiguous frames respectively. Tests covered loop seams, endpoints, clip speed, paused blends, grid transitions and F5 changes. The isolated F12 test matched CLI output at 512, 1024 and 2048 pixels and verified overlay exclusion.
+- Six of eight live viewer images differed from an older local outline set by 2–105 pixels. Fresh captures from the exact Phase 1 revision resolved the discrepancy. All eight views matched pixel for pixel in two runs per revision and again with `cargo dev --example outline_references`. The example enters the grid via X and captures fixed paused poses. The user checked interactive `cargo dev` at Checkpoint G on the same application code.
+
+### Standard LAB BENCH
+
+Repeated the Phase 1 full-grid workload with fresh release processes. Each used 267 models, Faces, `running`, 800 × 600, AutoNoVsync, sticks off, 120 warmup frames, 500 samples per playback state, ten cycles and 30 settling frames. Each timing pair is median / P95 in ms. Cold entry is one sample. Transitions cover five frames.
+
+| Run | Revision | Cold | Playing | Paused | Warm entry | Exit |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| 1 | Workspace | 134.326 | 15.834 / 16.860 | 8.562 / 9.359 | 49.406 / 51.082 | 11.882 / 14.286 |
+| 2 | Workspace | 128.722 | 16.112 / 17.921 | 8.580 / 9.455 | 49.259 / 54.855 | 12.751 / 13.135 |
+| 3 | Workspace | 174.178 | 21.680 / 23.853 | 10.985 / 12.658 | 62.072 / 66.134 | 14.399 / 16.336 |
+| 4 | Workspace | 135.014 | 17.160 / 18.518 | 9.098 / 9.908 | 52.052 / 53.857 | 12.628 / 15.369 |
+| 5 | Original | 135.239 | 15.512 / 16.591 | 8.450 / 9.430 | 49.082 / 51.899 | 12.398 / 13.680 |
+| 6 | Workspace | 127.000 | 15.935 / 17.497 | 8.575 / 9.380 | 48.679 / 54.095 | 12.195 / 14.598 |
+| 7 | Workspace | 132.586 | 15.702 / 16.608 | 8.536 / 9.450 | 47.838 / 49.451 | 11.651 / 14.218 |
+| 8 | Original | 133.447 | 15.507 / 16.597 | 8.200 / 9.098 | 47.355 / 49.179 | 12.062 / 12.596 |
+
+Run 3 slowed across all scenarios. To investigate, runs 5–8 bracketed two workspace runs with a rebuild of the original `3b75b81` archive. The only manifest addition to the archive was an empty workspace table to isolate it from the parent workspace. The large slowdown did not recur. The two workspace playing medians remained 0.19–0.43 ms above the original pair. This small sample cannot rule out a modest regression or explain the outlier. All runs are included. Neither revision consistently met a 16.67 ms P95 across the original and repeat measurements.
+
+**Cache** — All eight runs reproduced the reference counters exactly. The grid retained 522,838 of 562,443 points. Cache hits rose from 0 to 2,680 while misses stayed at 268. Meshes stayed at 191, buffers and entries at 268, and geometry at 45,291,456 bytes including the single-view variant. Each run recorded 267,000 playing writes and zero paused writes.
+
+### Process memory
+
+Each cell shows working set / private bytes / cumulative peak working set in MiB at the same log boundaries as Phase 1.
+
+| Snapshot | Workspace run 1 | Workspace run 2 |
+| --- | ---: | ---: |
+| Single | 347.75 / 518.67 / 347.75 | 347.91 / 517.77 / 347.91 |
+| First grid | 393.42 / 580.25 / 398.64 | 394.83 / 575.25 / 398.50 |
+| Tenth exit | 433.29 / 625.97 / 433.29 | 412.29 / 595.89 / 412.29 |
+| Tenth re-entry | 434.67 / 627.35 / 434.68 | 413.30 / 596.64 / 413.30 |
+
+After all settling frames, workspace runs 3, 4, 6 and 7 measured 410.10 / 594.43 / 410.10, 410.62 / 592.47 / 410.62, 430.12 / 617.79 / 430.12 and 411.97 / 595.61 / 411.97 MiB. Original runs 5 and 8 measured 413.28 / 595.59 / 413.28 and 411.39 / 593.98 / 411.39 MiB. Both revisions show variation across runs. Process counters rose after the first grid even with a stable cache, as in Phase 1. These readings cannot isolate allocator retention, driver allocations or GPU residency.
+
 ## Review log
 
 Record the revision, commands, output locations, findings and decision at each checkpoint. Keep generated captures and build measurements under `target/workspace-refactor/` outside version control.
@@ -402,7 +462,7 @@ Record the revision, commands, output locations, findings and decision at each c
 | E · ECS | `a0f08ca` plus Phase 5 changes | Viewer, installed grid, F12 and headless checks passed. User verified playback, F5, LAB BENCH and F12 with `cargo dev` and approved Checkpoint E. |
 | F · Plugin | `ecd4a95` plus Phase 6 changes | Standalone playback and dependency isolation verified. GPU and catalogue checks passed. User verified `cargo dev` and approved Checkpoint F. |
 | G · Migration | `0120474` plus Phase 7 changes | Imports, documentation, examples, aliases and capture checks verified. User verified `cargo dev` and approved Checkpoint G. |
-| H · Verification | | |
+| H · Verification | `b5fa16f` | All reference images, dependency boundaries and catalogue ownership verified. Cache counters matched. See timing variation and existing Clippy findings above. User approved Checkpoint H. |
 
 ## Future possibilities
 
