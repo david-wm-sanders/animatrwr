@@ -1,6 +1,6 @@
 # animatrwr — Experimental animation authoring
 
-**Status** — Stage 2 complete · Stage 3 next · All five approaches open for investigation
+**Status** — Stage 3 complete · Checkpoint A reviewed · Stage 4 next
 
 Can an agent take a description such as “do the running man for two seconds” or a set of pose references, author an original RWR animation, inspect its own work with Photographrwr and improve it? Start with one pose and build towards a recognisable dance. Keep the first attempts so we can see what the feedback actually changed.
 
@@ -285,9 +285,28 @@ The first attempt reproduced the arms-down pose with zero coordinate corrections
 
 **Local evidence** — The one-frame XML and reproduction notes are under `experiments/animation-authoring/neutral/v01/`. See `target/animation-authoring/neutral/v01/` for logs, renders and `comparison.txt`. The inspector's `verify_neutral` example compares the installed and scratch libraries directly. The isolated tools passed strict Clippy.
 
-### Stages 3–9
+### Stage 3 — Create an original static pose
 
-- [ ] **Stage 3 — Create an original static pose** — A clear one-handed greeting from text, with a recorded visual diagnosis and revision. **Checkpoint A**
+- [x] **1. Imagine the greeting** — Hand-write one frame for `lab_greeting`. Lift the character’s right hand beside the face, tilt the head slightly towards it and stagger the feet. Use the measured rig proportions without a generator or solver.
+- [x] **2. Inspect the first attempt** — Render the skeleton, overlay and character from the four reference cameras. Look for a readable gesture, a clear face and a balanced stance.
+- [x] **3. Revise by hand** — Preserve the original. Record the diagnosis, change the affected coordinates and compare the two versions with matching cameras.
+- [x] **4. Checkpoint A** — Review the greeting and select the pose to carry forward.
+
+#### Stage 3 results · based on `8e8892b`
+
+**Brief** — A casual hello. The agent steps slightly forward with her right foot, tips her head towards her raised right hand and leaves her other arm loose. Both attempts contain a single hand-written frame at zero seconds. No pose generator or solver was used.
+
+| Attempt | Right elbow (4) | Right hand (6) | Visual review |
+| --- | --- | --- | --- |
+| v01 | (−13.5, 44.35, 4.242) | (−14.5, 51.35, 4.242) | The face is clear from the front. The square elbow looks stiff and the hand nearly touches the face in profile. |
+| v02 | (−12.5, 48.35, 4.859) | (−14, 54.792, 7.359) | Lifting the elbow and reaching forwards opens up the bend. The hand clears the face in profile and reaches roughly head height. Use this pose as the starting point for the wave. |
+
+Only two of 15 positions changed in the revision. The right upper arm and forearm retain their bind lengths to within 0.001 model units in both poses. The rig ends at a single hand particle, so the silhouette and arm angle carry the greeting.
+
+**Local evidence** — Both versions rendered successfully with the Stage 2 camera settings. All 24 logs confirmed `game/vanilla`, `lab/greeting` and `lab_greeting`. Compare `character/front.png`, `character/oblique.png` and `overlay/side.png` under `target/animation-authoring/greeting/{v01,v02}/`. The XML and notes are under `experiments/animation-authoring/greeting/{v01,v02}/`.
+
+### Stages 4–9
+
 - [ ] **Stage 4 — Animate a wave** — Anticipation, lift, wave and recovery read clearly. The non-looping clip holds its final pose. Review keys and intermediate samples.
 - [ ] **Stage 5 — Create a simple loop** — A repeating weight shift survives several cycles without a visible hitch or unintentional foot drift. Save contact sheets and a timed preview. **Checkpoint B**
 - [ ] **Stage 6 — Compare procedural poses, remixing and IK** — Repeat the wave and weight shift with procedural operations, motion reuse and contact solving. Record where each helped, failed or added unnecessary complexity.
@@ -309,7 +328,7 @@ If several experiments reuse the same operations, evaluate a separate `rwr_anim_
 
 | Checkpoint | Revision and evidence | Findings and decision |
 | --- | --- | --- |
-| A · Original pose | | |
+| A · Original pose | `8e8892b` + two local greeting poses, 24 PNGs | The user liked v02 as a first attempt. Carry it forward as the raised-hand pose for Stage 4. |
 | B · Motion and looping | | |
 | C · Reference reconstruction | | |
 | D · Prompt-driven dance | | |
