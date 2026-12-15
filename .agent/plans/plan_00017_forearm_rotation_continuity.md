@@ -1,6 +1,6 @@
 # animatrwr — Forearm rotation continuity near a half-turn
 
-**Status** — Proposed · Future investigation · No stages started
+**Status** — Stage 1 complete · Checkpoint A approved · Stage 2 next
 
 Can we keep the forearm voxels moving smoothly when a stick points almost opposite its bind direction? In vanilla clip 50 the left forearm swings just **6.90°** while the attached points roll **175.74°** in one frame. Find out when that motion is visible and whether we can reduce it while keeping the sleeve aligned with the elbow and hand.
 
@@ -10,7 +10,7 @@ Keep the [shortest-arc playback restored in plan 00016](archive/plan_00016_inves
 
 | Stage | Deliverable | Review |
 | --- | --- | --- |
-| 1 | Reproduce the numerical and visual baseline | A · Agree on the symptom |
+| 1 | Reproduce the numerical and visual baseline | Complete · A approved |
 | 2 | Compare NLERP and SLERP between authored keys | |
 | 3 | Try rotation-minimising transport | |
 | 4 | Try a gradual correction near reversal | B · Choose candidates |
@@ -43,11 +43,11 @@ The [OGRE source notes](archive/plan_00016_investigate_bone_rotational_anomalies
 
 ## Stage 1 — Reproduce the baseline
 
-- [ ] Record the revision, dependency versions, installation, input hashes and model-to-rig mapping. Group by ordered bind coordinates and directed stick endpoints. Track actual voxel bindings separately for each model rendered.
-- [ ] Reuse the [local audit](../../target/bone-rotation/vanilla-audit-8412483/src/main.rs) if present. Otherwise parse the library with `rwr_data` and match [shared playback](../../crates/bevy_voxel_anim/src/animation.rs). Apply clip speed, honour the authored end, include loop interpolation and record seam jumps separately. The baseline had 52 clips with keys past their end. Keep authored key statistics separate from reachable poses.
-- [ ] Search inside every reachable linear segment. For bind unit vector `r` and interpolated endpoint difference `p + t q`, minimise `dot(r, normalize(p + t q))` over the segment endpoints and interior stationary points. Flag collapsed sticks separately. Around peaks above 179.85°, check every representable `f32` clip time within ±5 ms of playback for fallback activation.
-- [ ] At 60 Hz measure swing between successive stick directions. Carry the preceding orientation through that swing, then measure the remaining signed twist about the new direction. Record its absolute peak, timing and the largest displacement of a bound voxel centre relative to swing alone. Flag ambiguous opposite successive directions separately.
-- [ ] Recreate the primary view with [Photographrwr](../skills/photographrwr/SKILL.md). Repeat with `--sticks --joint-markers`. Inspect both at normal speed, in slow motion and around frames 0017–0020. Also render the chick at the peak and immediately either side of the fallback interval.
+- [x] Record the revision, dependency versions, installation, input hashes and model-to-rig mapping. Group by ordered bind coordinates and directed stick endpoints. Track actual voxel bindings separately for each model rendered.
+- [x] Reuse the [local audit](../../target/bone-rotation/vanilla-audit-8412483/src/main.rs) if present. Otherwise parse the library with `rwr_data` and match [shared playback](../../crates/bevy_voxel_anim/src/animation.rs). Apply clip speed, honour the authored end, include loop interpolation and record seam jumps separately. The baseline had 52 clips with keys past their end. Keep authored key statistics separate from reachable poses.
+- [x] Search inside every reachable linear segment. For bind unit vector `r` and interpolated endpoint difference `p + t q`, minimise `dot(r, normalize(p + t q))` over the segment endpoints and interior stationary points. Flag collapsed sticks separately. Around peaks above 179.85°, check every representable `f32` clip time within ±5 ms of playback for fallback activation.
+- [x] At 60 Hz measure swing between successive stick directions. Carry the preceding orientation through that swing, then measure the remaining signed twist about the new direction. Record its absolute peak, timing and the largest displacement of a bound voxel centre relative to swing alone. Flag ambiguous opposite successive directions separately.
+- [x] Recreate the primary view with [Photographrwr](../skills/photographrwr/SKILL.md). Repeat with `--sticks --joint-markers`. Inspect both at normal speed, in slow motion and around frames 0017–0020. Also render the chick at the peak and immediately either side of the fallback interval.
 
 ```powershell
 cargo run --release --locked -- --render --package game/vanilla `
@@ -56,7 +56,32 @@ cargo run --release --locked -- --render --package game/vanilla `
     --output target/bone-rotation/plan-00017/baseline/run50
 ```
 
-**Checkpoint A** — Review the paired captures and measurements. Agree which visible defects warrant experiments. If the sleeve hides the roll, trace an existing off-axis point in a diagnostic overlay and inspect an asymmetric model sharing the rig. Keep the source model and animation unchanged.
+### Stage 1 results · `3bcb3fb`
+
+The locked release build used Rust 1.97.1, animatrwr 0.4.2, Bevy 0.20.1, both Bevy workspace crates at 0.1.1, `rwr_data` 0.1.0 and `glam` 0.33.12. Photographrwr used Vulkan on an RTX 5070 Ti. The installation was `C:\Program Files (x86)\Steam\steamapps\common\RunningWithRifles`. The animation library hash matched the original audit.
+
+- The [input hashes and binding counts](../../target/bone-rotation/plan-00017/baseline/inputs.tsv) cover all 267 models. The [five rigs](../../target/bone-rotation/plan-00017/baseline/rigs.tsv) group 250 models with the cowboy, 7 with the banana chick, 5 with the dog, 4 with the elf and 1 with the old test chick.
+- The original audit reproduced its rig list, [peaks](../../target/bone-rotation/plan-00017/baseline/peaks.tsv), [dense fallback checks](../../target/bone-rotation/plan-00017/baseline/fine.tsv) and 60 Hz fallback log byte for byte. There were 52 clips with keys past the declared end. The largest authored angle was 178.8241°. Interpolation took 17 clips beyond 179°. The minimum stick length was 0.0323 model units. No stick collapsed to zero.
+- A [second pass](../../experiments/plan-00017/audit/src/bin/trace.rs) recorded [signed roll, swing, displacement and seams](../../target/bone-rotation/plan-00017/baseline/steps.tsv) separately. All 42 flagged clip IDs remained after separating end-to-start jumps. No successive directions triggered the ambiguous half-turn branch. The largest absolute in-clip step was 179.26° on the banana chick rig, clip 393, stick 13, from 0.08333 to 0.10000 s.
+
+#### Clip 50 · Inspect frames 0018 → 0019
+
+[Normal speed](../../target/bone-rotation/plan-00017/baseline/review-60.webp) · [One-sixth speed](../../target/bone-rotation/plan-00017/baseline/review-10.webp) · [Tracked points in frames 0017–0020](../../target/bone-rotation/plan-00017/baseline/track.png) · [Per-voxel measurements](../../target/bone-rotation/plan-00017/baseline/trace.tsv) · [Render commands](../../target/bone-rotation/plan-00017/baseline/commands.txt)
+
+All 34 clean cowboy frames and 34 joint overlays matched the earlier captures byte for byte. The previews retain the same 34 samples. The tracked comparison uses a separate shared camera with target `0.5,29,0.5` and distance 164. Cyan marks the projected centre of an existing voxel, including when occluded. Yellow marks where it would land with the same elbow translation and swing alone. Distances below are in 3D model units.
+
+| Model | Left forearm voxels | Tracked XML index (zero-based) | Displacement due to roll |
+| --- | ---: | ---: | ---: |
+| `soldier_cowboy_pink` | 39 | 1700 | 4.319 |
+| `soldier_agent_female` | 87 | 1630 | 12.195 |
+
+Both models show **−175.735° of roll around the elbow-to-hand direction for 6.902° of swing** from 0.28333 to 0.30000 s. The stick length changes from 7.035 to 6.798 units. The cowboy's sleeve partly hides the twist. The agent's asymmetric silhouette swings from below the wrist to above it in one step. The left forearm's end-to-start swing and roll are both zero. Neither fallback activates here.
+
+#### Clip 398 · Check the threshold separately
+
+The [three production shots](../../target/bone-rotation/plan-00017/baseline/boundary.png) use playback times 1.65353, 1.6537775 and 1.65403 s. The peak image matched the earlier capture. The chick's right forearm has 23 bound voxels. Its outline changes across the three shots as the direction approaches 179.9527°. The simulated OGRE threshold fired at 2,497 sampled timestamps per chick rig within the dense window. Production `glam` never took that branch. The images show only production playback.
+
+**Checkpoint A · Approved** — Use the agent's visible jump in clip 50 alongside the cowboy measurements. Reserve clip 398 for threshold checks. Keep the source models and animations unchanged.
 
 ## Stage 2 — Interpolate rotations between keys
 
@@ -96,6 +121,6 @@ cargo run --release --locked -- --render --package game/vanilla `
 
 | Checkpoint | Revision and evidence | Decision |
 | --- | --- | --- |
-| A · Reproduction | | |
+| A · Reproduction | `3bcb3fb` · 42 flagged clips reproduced, 68 matching cowboy frames and three chick captures | Approved. Compare NLERP and SLERP on both the pink cowboy and female agent in clip 50. |
 | B · Candidate comparison | | |
 | C · Recommendation | | |
