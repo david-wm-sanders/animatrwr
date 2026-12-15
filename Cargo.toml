@@ -1,5 +1,6 @@
 [workspace]
 resolver = "3"
+members = ["crates/rwr_data"]
 
 [workspace.dependencies]
 bevy = { version = "0.20.1", default-features = false }
@@ -33,8 +34,7 @@ bevy = { workspace = true, features = [
     "zstd_rust",
 ] }
 
-quick-xml.workspace = true
-serde.workspace = true
+rwr_data = { path = "crates/rwr_data" }
 bytemuck = "1.25.2"
 png = "0.18"
 tempfile = "3"

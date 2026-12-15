@@ -1,0 +1,9 @@
+[package]
+name = "rwr_data"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+quick-xml.workspace = true
+serde.workspace = true

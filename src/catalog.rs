@@ -128,8 +128,13 @@ impl CatalogAssets<'_> {
             }
             None => return Err("RWR soldier animation asset failed to load".into()),
         };
-        let count = required_particles(&asset)
-            .map_err(|reason| format!("Invalid soldier_animations.xml: {reason}"))?;
+        let count = rwr_data::required_particles(
+            asset
+                .clips
+                .iter()
+                .map(|clip| clip.keyframes.iter().map(|frame| frame.positions.len())),
+        )
+        .map_err(|reason| format!("Invalid soldier_animations.xml: {reason}"))?;
         Ok((asset, count))
     }
 
@@ -149,31 +154,6 @@ impl CatalogAssets<'_> {
             None => Err(ModelError::LoadFailed),
         }
     }
-}
-
-/// A single shared animation asset must be playable on every catalogue model.
-fn required_particles(animation: &VoxelAnimationAsset) -> Result<usize, String> {
-    let mut expected = None;
-    for (clip_index, clip) in animation.clips.iter().enumerate() {
-        if clip.keyframes.is_empty() {
-            return Err(format!("clip {clip_index} has no keyframes"));
-        }
-        for (frame_index, frame) in clip.keyframes.iter().enumerate() {
-            let count = frame.positions.len();
-            if count == 0 {
-                return Err(format!(
-                    "clip {clip_index}, frame {frame_index} has no particles"
-                ));
-            }
-            let required = *expected.get_or_insert(count);
-            if count != required {
-                return Err(format!(
-                    "clip {clip_index}, frame {frame_index} has {count} particles, expected {required}"
-                ));
-            }
-        }
-    }
-    expected.ok_or_else(|| "no clips".to_owned())
 }
 
 #[cfg(test)]

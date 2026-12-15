@@ -1,7 +1,5 @@
 //! Resolve particle IDs to dense indices before assigning voxels to sticks.
 use bevy::prelude::*;
-use quick_xml::de::from_str;
-use std::collections::HashMap;
 use std::io::{Error, ErrorKind};
 
 use super::ModelXml;
@@ -24,64 +22,33 @@ pub(crate) fn parse_voxel_model_with_source(
     xml_data: &str,
     source: &str,
 ) -> Result<VoxelModelAsset, Error> {
-    let model_xml: ModelXml =
-        from_str(xml_data).map_err(|error| Error::new(ErrorKind::InvalidData, error))?;
-
-    let particle_count = model_xml.skeleton.particles.len();
-    let mut particle_index_by_id = HashMap::with_capacity(particle_count);
-    for (idx, particle) in model_xml.skeleton.particles.iter().enumerate() {
-        if particle_index_by_id.insert(particle.id, idx).is_some() {
-            return Err(Error::new(
-                ErrorKind::InvalidData,
-                format!("Duplicate skeleton particle id {}", particle.id),
-            ));
-        }
-    }
-
-    let particle_positions: Vec<Vec3> = model_xml
-        .skeleton
+    let model = ModelXml::from_xml(xml_data)
+        .and_then(|raw| raw.validate_constraints(MAX_BONES))
+        .map_err(|error| Error::new(ErrorKind::InvalidData, error))?;
+    let particle_count = model.particles.len();
+    let particle_positions: Vec<Vec3> = model
         .particles
-        .iter()
+        .into_iter()
         .map(|p| Vec3::new(p.x, p.y, p.z))
         .collect();
-
-    if model_xml.skeleton.sticks.len() > MAX_BONES {
+    let mut stick_particle_indices = model.sticks;
+    if stick_particle_indices.len() > MAX_BONES {
         warn!(
             "Model '{source}' has {} sticks; only the first {} can be skinned",
-            model_xml.skeleton.sticks.len(),
+            stick_particle_indices.len(),
             MAX_BONES
         );
+        stick_particle_indices.truncate(MAX_BONES);
     }
-
-    let mut stick_particle_indices =
-        Vec::with_capacity(model_xml.skeleton.sticks.len().min(MAX_BONES));
     let mut bone_rest_dirs = [Vec3::Y; MAX_BONES];
     let mut bone_rest_axes = [Vec3::X; MAX_BONES];
     let mut bone_reference_indices = [None; MAX_BONES];
     let mut inverse_bind_poses = [Mat4::IDENTITY; MAX_BONES];
 
-    for (i, stick) in model_xml.skeleton.sticks.iter().enumerate() {
-        let idx_a = *particle_index_by_id.get(&stick.a).ok_or_else(|| {
-            Error::new(
-                ErrorKind::InvalidData,
-                format!("Stick {i} references unknown particle {}", stick.a),
-            )
-        })?;
-        let idx_b = *particle_index_by_id.get(&stick.b).ok_or_else(|| {
-            Error::new(
-                ErrorKind::InvalidData,
-                format!("Stick {i} references unknown particle {}", stick.b),
-            )
-        })?;
-
-        if i >= MAX_BONES {
-            continue;
-        }
-
+    for (i, &(idx_a, idx_b)) in stick_particle_indices.iter().enumerate() {
         let pos_a = particle_positions[idx_a];
         let pos_b = particle_positions[idx_b];
 
-        stick_particle_indices.push((idx_a, idx_b));
         bone_rest_dirs[i] = (pos_b - pos_a).try_normalize().unwrap_or(Vec3::Y);
         inverse_bind_poses[i] = Mat4::from_translation(-pos_a);
     }
@@ -95,62 +62,35 @@ pub(crate) fn parse_voxel_model_with_source(
         );
     }
 
-    let voxels = &model_xml.voxels.voxels;
-    let mut bone_by_voxel = vec![None; voxels.len()];
-    let mut duplicate_bindings = 0usize;
-    let mut point_count = 0;
-    for group in model_xml.bindings.groups {
-        let bone_idx = group.constraint_index as usize;
-        if bone_idx < MAX_BONES && bone_idx >= stick_particle_indices.len() {
-            return Err(Error::new(
-                ErrorKind::InvalidData,
-                format!("Voxel binding references missing bone/stick {bone_idx}"),
-            ));
-        }
-        if bone_idx >= MAX_BONES {
-            warn!(
-                "Skipping voxel binding for bone index {bone_idx}; maximum supported index is {}",
-                MAX_BONES - 1
-            );
-        }
-        for voxel_ref in group.voxel_refs {
-            if voxels.get(voxel_ref.index).is_none() {
-                return Err(Error::new(
-                    ErrorKind::InvalidData,
-                    format!(
-                        "Bone {bone_idx} references missing voxel {}",
-                        voxel_ref.index
-                    ),
-                ));
-            }
-            if bone_by_voxel[voxel_ref.index].is_some() {
-                duplicate_bindings += 1;
-            } else {
-                bone_by_voxel[voxel_ref.index] = Some(bone_idx);
-                if bone_idx < MAX_BONES {
-                    point_count += 1;
-                }
-            }
-        }
+    let rwr_data::Diagnostics {
+        unbound_voxels,
+        duplicate_bindings,
+        ignored_groups,
+    } = model.diagnostics;
+    for group in ignored_groups {
+        let bone_idx = model.groups[group].constraint_index;
+        warn!(
+            "Skipping voxel binding for bone index {bone_idx}; maximum supported index is {}",
+            MAX_BONES - 1
+        );
     }
-
-    // RWR occasionally repeats a voxel in multiple groups. The renderer supports
-    // one bone per point, so keep the first constraint's assignment deterministically.
+    let supported = |bone: u32| (bone as usize) < MAX_BONES;
+    let point_count = model
+        .first_bindings
+        .iter()
+        .filter(|bone| bone.is_some_and(supported))
+        .count();
     let mut points = Vec::with_capacity(point_count);
-    for (voxel_index, bone_idx) in bone_by_voxel.iter().copied().enumerate() {
-        let Some(bone_idx) = bone_idx else { continue };
-        if bone_idx >= MAX_BONES {
+    for (vox, binding) in model.voxels.into_iter().zip(model.first_bindings) {
+        let Some(bone_index) = binding.filter(|&bone| supported(bone)) else {
             continue;
-        }
-        let vox = &voxels[voxel_index];
+        };
         points.push(VoxelPoint {
             position: Vec3::new(vox.x as f32, vox.y as f32, vox.z as f32),
             color: LinearRgba::from(Color::srgba(vox.r, vox.g, vox.b, vox.a)),
-            bone_index: bone_idx as u32,
+            bone_index,
         });
     }
-
-    let unbound_voxels = bone_by_voxel.iter().filter(|bone| bone.is_none()).count();
     if unbound_voxels > 0 {
         warn!(
             "Model '{source}' contains {unbound_voxels} unbound voxels; they will not be rendered"
