@@ -1,6 +1,6 @@
 # animatrwr — Forearm rotation continuity near a half-turn
 
-**Status** — Stage 1 complete · Checkpoint A approved · Stage 2 next
+**Status** — Checkpoint A approved · Stage 2 complete · Stage 3 next
 
 Can we keep the forearm voxels moving smoothly when a stick points almost opposite its bind direction? In vanilla clip 50 the left forearm swings just **6.90°** while the attached points roll **175.74°** in one frame. Find out when that motion is visible and whether we can reduce it while keeping the sleeve aligned with the elbow and hand.
 
@@ -11,7 +11,7 @@ Keep the [shortest-arc playback restored in plan 00016](archive/plan_00016_inves
 | Stage | Deliverable | Review |
 | --- | --- | --- |
 | 1 | Reproduce the numerical and visual baseline | Complete · A approved |
-| 2 | Compare NLERP and SLERP between authored keys | |
+| 2 | Compare NLERP and SLERP between authored keys | Complete · Both models |
 | 3 | Try rotation-minimising transport | |
 | 4 | Try a gradual correction near reversal | B · Choose candidates |
 | 5 | Verify motion, playback consistency and cost | |
@@ -85,9 +85,35 @@ The [three production shots](../../target/bone-rotation/plan-00017/baseline/boun
 
 ## Stage 2 — Interpolate rotations between keys
 
-- [ ] Derive a bind-to-pose shortest-arc quaternion for each stick at each authored key. Align quaternion signs for the shorter interpolation path, including the loop seam. Use the same sampled particle positions, pivot and inverse bind transform in every variant.
-- [ ] Compare normalised linear interpolation (NLERP) and spherical interpolation (SLERP) at identical times. NLERP is simpler. SLERP gives a constant angular speed within each key interval. Either can inherit abrupt changes already present at keys.
-- [ ] Measure angular error between the rotated bind direction and the interpolated stick. Measure the gap at the rigid tip separately from shortening caused by particle interpolation. If the axes diverge, test a second pass that applies the smallest swing needed to align them. Report raw and corrected results separately.
+- [x] Derive a bind-to-pose shortest-arc quaternion for each stick at each authored key. Align quaternion signs for the shorter interpolation path, including the loop seam. Use the same sampled particle positions, pivot and inverse bind transform in every variant.
+- [x] Compare normalised linear interpolation (NLERP) and spherical interpolation (SLERP) at identical times. NLERP is simpler. SLERP gives a constant angular speed within each key interval. Either can inherit abrupt changes already present at keys.
+- [x] Measure angular error between the rotated bind direction and the interpolated stick. Measure the gap at the rigid tip separately from shortening caused by particle interpolation. If the axes diverge, test a second pass that applies the smallest swing needed to align them. Report raw and corrected results separately.
+
+### Stage 2 results · Isolated build based on `ef70cbc`
+
+[Five-way comparison at 60 FPS](../../target/bone-rotation/plan-00017/stage2/compare-60.webp) · [One-sixth speed](../../target/bone-rotation/plan-00017/stage2/compare-10.webp) · [Agent frames 0018–0019](../../target/bone-rotation/plan-00017/stage2/agent-18-19.png) · Corrected SLERP on the [cowboy](../../target/bone-rotation/plan-00017/stage2/soldier_cowboy_pink-slerp-fit.webp) and [agent](../../target/bone-rotation/plan-00017/stage2/soldier_agent_female-slerp-fit.webp)
+
+The [experimental calculation](../../experiments/plan-00017/keys/crates/bevy_voxel_anim/src/trial.rs) used a shortest arc at each authored key. For a negative quaternion dot product it negated the second quaternion before interpolation. Clip 50 had two such key pairs across the skeleton. The first and last poses coincide. All five methods preserved the authored orientations within 0.000001 units on transformed basis vectors and showed zero measured seam roll.
+
+The corrected variants apply the smallest swing from the interpolated orientation's stick axis to the sampled elbow-to-hand direction. Each method uses the same particle interpolation, translated pivot and inverse bind transform. The fixed camera used target `0.5,29,0.5`, distance 164 and the Stage 1 lens and angles.
+
+#### Left forearm · 60 Hz
+
+Roll measures the twist left after accounting for the swing of the rendered stick axis. Axis error measures how far that axis points away from the sampled stick. The displacement columns give the largest movement due to roll alone among each model's bound forearm voxels, in model units.
+
+| Method | Roll 0018 → 0019 | Peak absolute step | Sum of absolute steps | Peak axis error | Peak displacement, cowboy | Peak displacement, agent |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Shortest arc | −175.74° | 175.74° | 592.68° | <0.001° | 4.32 | 12.19 |
+| NLERP | +16.49° | 24.29° | 345.47° | 9.79° | 0.91 | 2.57 |
+| SLERP | +17.71° | 22.00° | 344.71° | 9.80° | 0.82 | 2.33 |
+| NLERP + alignment | +16.88° | 25.02° | 361.08° | <0.001° | 0.94 | 2.64 |
+| SLERP + alignment | +18.13° | **22.70°** | **360.35°** | <0.001° | **0.85** | **2.40** |
+
+- **Visible motion** — The agent's abrupt upward flip at 0019 disappeared with both interpolation methods. The difference is subtler on the cowboy. The largest remaining step in each interpolated variant ends at 0016. Both corrected methods also reduced total absolute roll at 600 Hz, from 620.27° to 366.46° for NLERP and 366.31° for SLERP.
+- **Alignment** — The rigid forearm length differed from the sampled stick length by up to 0.978 units. The maximum tip-to-hand gap reached 1.245 units with raw NLERP and 1.246 with raw SLERP. After correction the gap returned to 0.978 units, explained by length alone. Raw error reached 18.84° on the upper arm. Both corrected variants held all 17 sticks within 0.001° at 60 Hz.
+- **Checks** — Both shortest-arc controls matched all 68 Stage 1 fixed-camera PNGs byte for byte. Across 340 frames the sampled particles matched exactly and the camera-planning skin matrices matched the numerical run. All four WebPs decoded to their source frames. See the [checks](../../target/bone-rotation/plan-00017/stage2/checks.tsv), [summary](../../target/bone-rotation/plan-00017/stage2/summary.csv), [measurements](../../target/bone-rotation/plan-00017/stage2/measurements.tsv) and [commands](../../target/bone-rotation/plan-00017/stage2/commands.txt).
+
+**Recommendation** — Carry corrected SLERP forward as the comparison for transport and hybrid experiments. Corrected NLERP remains a close alternative and performed slightly better on the original 0018 → 0019 step. These results cover one loop on a shared rig. Cross-fades, other clips, other rigs and cost remain untested. Production playback still uses shortest arc.
 
 ## Stage 3 — Transport the previous orientation
 
@@ -122,5 +148,6 @@ The [three production shots](../../target/bone-rotation/plan-00017/baseline/boun
 | Checkpoint | Revision and evidence | Decision |
 | --- | --- | --- |
 | A · Reproduction | `3bcb3fb` · 42 flagged clips reproduced, 68 matching cowboy frames and three chick captures | Approved. Compare NLERP and SLERP on both the pink cowboy and female agent in clip 50. |
+| Stage 2 · Interpolation | `ef70cbc` · 340 frames across five variants and two models | Corrected SLERP had the lowest full-loop peak among the aligned variants on clip 50. Retain both corrected results for Checkpoint B. |
 | B · Candidate comparison | | |
 | C · Recommendation | | |
