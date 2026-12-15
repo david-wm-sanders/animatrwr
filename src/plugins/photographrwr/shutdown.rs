@@ -22,7 +22,7 @@ pub fn run_headless(root: Option<&Path>, request: PhotoRequest) -> AppExit {
         progress: Some(sender),
         ..default()
     };
-    let deadline = preparation.deadline;
+    let mut deadline = preparation.deadline;
     std::thread::spawn(move || {
         let mut stage = DISCOVERY;
         loop {
@@ -30,7 +30,7 @@ pub fn run_headless(root: Option<&Path>, request: PhotoRequest) -> AppExit {
             let remaining =
                 (deadline + Duration::from_secs(1)).saturating_duration_since(Instant::now());
             match receiver.recv_timeout(remaining) {
-                Ok(next) => stage = next,
+                Ok(next) => (stage, deadline) = next,
                 Err(RecvTimeoutError::Disconnected) => return,
                 Err(RecvTimeoutError::Timeout) => {
                     eprintln!("Photographrwr: {}", timeout_message(stage));
@@ -90,7 +90,7 @@ fn timeout_message(stage: &str) -> String {
 pub(super) struct Preparation {
     deadline: Instant,
     stage: &'static str,
-    progress: Option<Sender<&'static str>>,
+    progress: Option<Sender<(&'static str, Instant)>>,
     failure: Option<String>,
 }
 
@@ -122,7 +122,14 @@ impl Preparation {
         }
         self.stage = stage;
         if let Some(progress) = &self.progress {
-            let _ = progress.send(stage);
+            let _ = progress.send((stage, self.deadline));
+        }
+    }
+
+    pub(super) fn next_frame(&mut self) {
+        if !self.stopped() {
+            self.deadline = Instant::now() + LIMIT;
+            self.advance("rendering the next sequence frame");
         }
     }
 
@@ -181,7 +188,7 @@ mod tests {
             ..default()
         };
         preparation.advance("spawning");
-        assert_eq!(receiver.try_recv(), Ok("spawning"));
+        assert_eq!(receiver.try_recv(), Ok(("spawning", preparation.deadline)));
         preparation.fail("missing model".into());
         preparation.fail("later error".into());
         assert_eq!(preparation.finish().unwrap_err(), "missing model");

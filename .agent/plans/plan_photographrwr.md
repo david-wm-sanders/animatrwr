@@ -1,6 +1,6 @@
 # Photographrwr — Headless PNG rendering and viewer capture
 
-**Status** — Phase 4 complete · Phase 5 next · Bevy 0.20.1
+**Status** — Phase 5 implemented · Checkpoint C awaiting review · Bevy 0.20.1
 
 Export a posed voxel character as a transparent PNG from the command line or the single-character viewer. Use the existing voxel renderer for both paths so photographs retain the character’s colours, silhouette and black outlines. Keep the dark background in the live viewer and LAB BENCH.
 
@@ -619,12 +619,27 @@ Suggested commit — `Verify Photographrwr camera framing and tune default compo
 
 ## Phase 5 — Animation sampling and sequences
 
-- [ ] Reuse [clip sampling and skinning](../../src/plugins/voxel_anim/animation.rs). Evaluate explicitly requested poses independently of render-loop speed.
-- [ ] For a single photograph, convert playback seconds using the authored clip speed. Apply normal looping or one-shot endpoint behaviour and hold the pose until capture completes.
-- [ ] For `--sequence` alone, export each authored keyframe in chronological order.
-- [ ] For `--sequence --fps`, calculate each timestamp from its frame index and rate. Match viewer interpolation and the clip speed multiplier.
-- [ ] Export one complete loop without a duplicate seam. Include a non-looping clip’s final pose exactly once. Export a single image for a single-frame or zero-duration clip. Report unsupported speeds clearly.
-- [ ] Number files from one with at least four digits. Advance after a successful save and report progress and the final frame count.
+- [x] Reuse [clip sampling and skinning](../../src/plugins/voxel_anim/animation.rs). Evaluate explicitly requested poses independently of render-loop speed.
+- [x] For a single photograph, convert playback seconds using the authored clip speed. Apply normal looping or one-shot endpoint behaviour and hold the pose until capture completes.
+- [x] For `--sequence` alone, export each authored keyframe in chronological order.
+- [x] For `--sequence --fps`, calculate each timestamp from its frame index and rate. Match viewer interpolation and the clip speed multiplier.
+- [x] Export one complete loop without a duplicate seam. Include a non-looping clip’s final pose exactly once. Export a single image for a single-frame or zero-duration clip. Report unsupported speeds clearly.
+- [x] Number files from one with at least four digits. Advance after a successful save and report progress and the final frame count.
+
+### Checkpoint C evidence
+
+Used `cargo dev -- --render --model soldier_agent_female --width 256 --height 256` with the arguments below. Outputs and `metrics.csv` are under `target/photographrwr/phase5/`. Review `motion.png` for the loop (first row) and one-shot (remaining rows).
+
+| Additional arguments | Output directory | Result |
+| --- | --- | --- |
+| `--animation running --sequence` | `keys` | Six authored poses after removing the repeated loop seam |
+| `--animation running --sequence --fps 10` | `loop` | Six frames, 13 px minimum margin |
+| `--animation "throwing self over" --sequence --fps 20` | `one` | Eleven frames, 18 px minimum margin |
+| `--animation still --sequence` | `still` | One frame |
+
+Both fixed-rate sequences matched repeat runs byte for byte. With `--target 0,28,0 --distance 120`, frame 0004 at 10 FPS matched a single shot at 0.3 seconds. An existing 0002.png blocked export before 0001.png was written. One-shot exports sample until the final key, then emit the endpoint once, omitting repeated ticks in a trailing hold. Each successful save renews the capture timeout.
+
+Formatting, all-target checks, 89 unit tests, three doctests and both GPU fixtures passed.
 
 **Acceptance · Checkpoint C** — Repeat runs give matching poses, dimensions, filenames and counts. Verify a large movement stays in frame without camera drift, recentering or zoom changes.
 

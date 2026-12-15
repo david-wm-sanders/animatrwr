@@ -10,6 +10,7 @@ mod spawn;
 
 use crate::assets::*;
 use crate::components::AnimationFinished;
+pub(crate) use animation::sample_paused_pose;
 use bevy::prelude::*;
 pub(crate) use bounds::BoneBounds;
 pub(crate) use cache::{VoxelCounts, VoxelGeometryCache};

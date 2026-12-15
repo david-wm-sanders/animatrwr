@@ -93,7 +93,7 @@ fn individual_request_loads_only_the_selected_model_and_shared_clip() {
 fn catalogue_preserves_order_without_requesting_any_model() {
     let selection = load(None, MODEL, CLIPS).unwrap();
     let mut world = World::new();
-    runtime::prepare_subject(&mut world.commands(), &selection);
+    runtime::prepare_subject(&mut world.commands(), &selection, 0.);
     world.flush();
     assert!(matches!(
         world.resource::<PreparedPhoto>(),

@@ -1,5 +1,7 @@
 use super::capture::{self, CaptureStage, PhotoDraws};
+use super::sampling::Frames;
 use super::{PendingSelection, Selection, SelectionLoader, Subject, shutdown::Preparation};
+use crate::assets::{VoxelAnimationAsset, VoxelModelAsset};
 use crate::{
     AnimationPlayer, VoxelAnimPlugin, VoxelAnimSet, VoxelSpawnFailed,
     components::SkeletonData,
@@ -132,12 +134,6 @@ fn start_loading(
             .fail("Catalogue export is not implemented yet. Use --model for one PNG.".into());
         return;
     }
-    if request.sampling != Sampling::Pose(0.0) {
-        preparation.fail(
-            "Only a single pose at time zero is supported. Omit --sequence and --time.".into(),
-        );
-        return;
-    }
     preparation.advance("loading model and animation XML");
     if preparation.stopped() {
         return;
@@ -149,6 +145,7 @@ fn start_loading(
 }
 
 fn wait_for_assets(
+    request: Res<PhotoRequest>,
     pending: Res<PendingSelection>,
     mut loader: SelectionLoader,
     mut commands: Commands,
@@ -171,14 +168,23 @@ fn wait_for_assets(
             if preparation.stopped() {
                 return;
             }
-            prepare_subject(&mut commands, &selection);
+            let Some(animation) = loader.assets.animations.get(&selection.animations) else {
+                return preparation.fail("Missing animation while planning samples".into());
+            };
+            let clip = &animation.clips[animation.name_to_index[&selection.clip]];
+            let frames = match Frames::new(clip, &request) {
+                Ok(frames) => frames,
+                Err(error) => return preparation.fail(error),
+            };
+            prepare_subject(&mut commands, &selection, frames.times[0]);
+            commands.insert_resource(frames);
             commands.insert_resource(selection);
         }
         Err(error) => preparation.fail(error),
     }
 }
 
-pub(super) fn prepare_subject(commands: &mut Commands, selection: &Selection) {
+pub(super) fn prepare_subject(commands: &mut Commands, selection: &Selection, time: f32) {
     let Subject::Model(model) = &selection.subject else {
         commands.insert_resource(PreparedPhoto::Catalogue);
         return;
@@ -191,7 +197,7 @@ pub(super) fn prepare_subject(commands: &mut Commands, selection: &Selection) {
         Transform::IDENTITY,
         AnimationPlayer {
             clip_name: selection.clip.clone(),
-            time: 0.0,
+            time,
             playing: false,
             speed: 1.0,
         },
@@ -201,6 +207,10 @@ pub(super) fn prepare_subject(commands: &mut Commands, selection: &Selection) {
 
 #[derive(bevy::ecs::system::SystemParam)]
 struct CharacterAssets<'w, 's> {
+    frames: Res<'w, Frames>,
+    selection: Res<'w, Selection>,
+    models: Res<'w, Assets<VoxelModelAsset>>,
+    animations: Res<'w, Assets<VoxelAnimationAsset>>,
     request: Res<'w, PhotoRequest>,
     bounds: Query<'w, 's, (&'static BoneBounds, &'static GlobalTransform)>,
     characters: Query<
@@ -291,11 +301,37 @@ impl CharacterAssets<'_, '_> {
             .get(entity)
             .map_err(|_| "Missing character voxel bounds or world transform")?;
         let corners = bounds.world_corners(&skeleton.skin_matrices, world)?;
-        let (transform, projection) = super::camera::Framing::from(&*self.request).fit(
-            &corners,
-            billboard_half_width(main_uniforms, outline_uniforms)?,
-            outline_uniforms.outline_depth_offset,
-        )?;
+        let framing = super::camera::Framing::from(&*self.request);
+        let width = billboard_half_width(main_uniforms, outline_uniforms)?;
+        let bias = outline_uniforms.outline_depth_offset;
+        let (transform, projection) = if self.frames.times.len() == 1 {
+            framing.fit(&corners, width, bias)?
+        } else {
+            let Subject::Model(handle) = &self.selection.subject else {
+                return Err("Expected a selected model".into());
+            };
+            let model = self
+                .models
+                .get(handle)
+                .ok_or("Missing model during framing")?;
+            let animation = self
+                .animations
+                .get(&self.selection.animations)
+                .ok_or("Missing animation during framing")?;
+            let clip = &animation.clips[animation.name_to_index[&self.selection.clip]];
+            let mut poses = framing.start_model()?;
+            poses.include(&corners, width, bias)?;
+            let mut sample = skeleton.clone();
+            for &time in &self.frames.times[1..] {
+                crate::plugins::voxel_anim::sample_paused_pose(&mut sample, model, clip, time);
+                poses.include(
+                    &bounds.world_corners(&sample.skin_matrices, world)?,
+                    width,
+                    bias,
+                )?;
+            }
+            poses.finish()?
+        };
         Ok(Some(PhotoDraws {
             transform,
             projection,
@@ -330,6 +366,8 @@ fn check_character(
 }
 
 fn finish_preparation(
+    mut frames: Option<ResMut<Frames>>,
+    mut players: Query<&mut AnimationPlayer>,
     mut preparation: ResMut<Preparation>,
     mut commands: Commands,
     request: Res<PhotoRequest>,
@@ -342,24 +380,52 @@ fn finish_preparation(
     if !preparation.stopped() && captured.is_none() {
         return;
     }
+    if !preparation.stopped()
+        && let Some(frames) = frames.as_deref_mut()
+    {
+        let path = super::sampling::output_path(&request, frames.index);
+        let result = (|| -> Result<(), String> {
+            let mut photo = captured.ok_or("Missing screenshot")?;
+            let pixels = photo
+                .0
+                .data
+                .as_deref_mut()
+                .ok_or("Missing screenshot pixels")?;
+            super::output::save(
+                &path,
+                request.overwrite,
+                request.width,
+                request.height,
+                pixels,
+            )
+            .map_err(|error| format!("Cannot save '{}': {error}", path.display()))
+        })();
+        if let Err(error) = result {
+            preparation.fail(error);
+        } else if matches!(request.sampling, Sampling::Sequence { .. }) {
+            frames.index += 1;
+            println!(
+                "Frame {}/{} saved to {}",
+                frames.index,
+                frames.times.len(),
+                path.display()
+            );
+            if let Some(&time) = frames.times.get(frames.index) {
+                if let Some(PreparedPhoto::Character(entity)) = prepared.as_deref()
+                    && let Ok(mut player) = players.get_mut(*entity)
+                {
+                    player.time = time;
+                    commands.remove_resource::<super::CapturedPhoto>();
+                    commands.insert_resource(CaptureStage::default());
+                    preparation.next_frame();
+                    return;
+                }
+                preparation.fail("Lost the animation player during sequence capture".into());
+            }
+        }
+    }
     commands.remove_resource::<Preparation>();
-    let result = preparation.finish().and_then(|()| {
-        let mut photo = captured.ok_or("Missing screenshot")?;
-        let pixels = photo
-            .0
-            .data
-            .as_deref_mut()
-            .ok_or("Missing screenshot pixels")?;
-        super::output::save(
-            &request.output,
-            request.overwrite,
-            request.width,
-            request.height,
-            pixels,
-        )
-        .map_err(|error| format!("Cannot save '{}': {error}", request.output.display()))
-    });
-    if let Err(error) = result {
+    if let Err(error) = preparation.finish() {
         eprintln!("Photographrwr: {error}");
         exit.write(AppExit::error());
         return;
@@ -374,12 +440,20 @@ fn finish_preparation(
             println!("Voxels: {}", counts.gpu);
         }
     }
-    println!(
-        "Saved {} x {} PNG to {}",
-        request.width,
-        request.height,
-        request.output.display()
-    );
+    if matches!(request.sampling, Sampling::Sequence { .. }) {
+        println!(
+            "Saved {} frames to {}",
+            frames.unwrap().index,
+            request.output.display()
+        );
+    } else {
+        println!(
+            "Saved {} x {} PNG to {}",
+            request.width,
+            request.height,
+            request.output.display()
+        );
+    }
     exit.write(AppExit::Success);
 }
 

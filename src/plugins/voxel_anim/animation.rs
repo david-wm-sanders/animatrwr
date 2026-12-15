@@ -99,6 +99,18 @@ pub(super) fn animate_skeletons(
     }
 }
 
+/// Evaluate a camera-planning sample without touching the live player.
+pub(crate) fn sample_paused_pose(
+    skeleton: &mut SkeletonData,
+    model: &VoxelModelAsset,
+    clip: &AnimationClip,
+    time: f32,
+) {
+    if let Some(pose) = sample_clip(clip, time, false, false) {
+        update_bones_blended(skeleton, pose, pose, 1., model);
+    }
+}
+
 /// Advance in clip seconds, wrapping in either direction. Return true on
 /// completion so the caller emits one message and leaves the player paused.
 fn advance_clip(

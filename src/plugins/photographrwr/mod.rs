@@ -3,6 +3,7 @@ mod camera;
 mod capture;
 mod output;
 mod runtime;
+mod sampling;
 mod shutdown;
 pub use capture::CapturedPhoto;
 pub use runtime::{PhotoRequest, PhotographrwrPlugin, PreparedPhoto, Sampling};
