@@ -151,6 +151,17 @@ cargo run --release -- --render --package game/vanilla.winter --animations-from 
 
 Supply `--output` for every export. Existing destination files block export unless you pass `--overwrite`. Use a fresh directory for sequences because replacing frames leaves any extra files from a longer sequence in place.
 
+### Skeleton exports
+
+Use `--sticks` to draw the full skeleton over the character or `--sticks-only` to export it alone on transparency. Each stick uses the viewer's bone colour palette. Add `--joint-markers` to either mode for a small shaded sphere at each particle.
+
+```powershell
+cargo run --release -- --render --model costume_panda --animation running --sticks --joint-markers --output ./renders/overlay.png
+cargo run --release -- --render --model costume_panda --animation running --sticks-only --joint-markers --output ./renders/skeleton.png
+```
+
+Both modes work with individual poses, sequences and catalogue exports. They share the same framing for matching camera, pose and marker settings. Automatic framing includes the model and skeleton even when only the skeleton is visible. The viewer's `G` overlay and `--benchmark --sticks` keep their green lines. F12 continues to exclude skeletons.
+
 ### Camera and framing
 
 The camera looks from +Z with +Y up. It fits the entire pose or holds one framing across all sequence samples. Try the panda example above for an elevated view.

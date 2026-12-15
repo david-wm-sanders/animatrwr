@@ -57,6 +57,17 @@ cargo run --release -- --render --all-models --output ./renders/catalogue
 - Use `--time` for a single shot. Playback time accounts for clip speed, wraps looping clips and holds a finished one-shot at its endpoint.
 - Use `--sequence` alone for authored keyframes. A duplicate closing pose is omitted for loops. Use `--sequence --fps` for evenly sampled playback including the speed multiplier. Check the loop seam or final one-shot pose. Static clips can produce just one image.
 
+## Photograph a skeleton
+
+Choose `--sticks` for a bone-coloured overlay that stays visible through the model or `--sticks-only` for a transparent skeleton layer. Add `--joint-markers` to either for a small shaded sphere per particle. These switches work with single shots, sequences and `--all-models`.
+
+```powershell
+cargo run --release -- --render --model costume_panda --animation running --sequence --fps 30 --sticks --joint-markers --output ./renders/overlay
+cargo run --release -- --render --model costume_panda --animation running --sequence --fps 30 --sticks-only --joint-markers --output ./renders/skeleton
+```
+
+Keep the package, model, animation, sampling, camera and marker settings identical for aligned layers. Both skeleton modes fit the combined geometry. Compare opaque skeleton pixels against the corresponding overlay frame and check the silhouette for trails. F12 omits skeletons, even with the viewer's green lines visible.
+
 ## Frame the character
 
 The default perspective camera looks from +Z with +Y up. Automatic framing fits the whole pose or all sequence samples with one fixed camera.

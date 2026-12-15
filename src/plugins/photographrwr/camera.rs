@@ -37,7 +37,8 @@ impl From<&super::PhotoRequest> for Framing {
 }
 
 impl Framing {
-    pub(super) fn fit(
+    #[cfg(test)]
+    fn fit(
         self,
         corners: &[Vec3],
         half_width: f32,
@@ -124,16 +125,39 @@ impl PoseBounds {
             if !point.is_finite() {
                 return Err("Non-finite camera-space voxel bounds");
             }
-            self.min = self.min.min(point);
-            self.max = self.max.max(point);
-            // Split |x - centre.x| into two signed constraints (likewise Y).
-            // Keep depth paired with each corner until the final centre is known.
-            let extent = self.limits * point.z + half_width;
-            self.positive = self.positive.max(extent + point.truncate());
-            self.negative = self.negative.max(extent - point.truncate());
+            self.include_point(point, half_width, 0.);
         }
         self.bias = self.bias.max(outline_depth_bias);
         Ok(())
+    }
+
+    // Bound each sphere by a camera-aligned cube. The convex hull of the
+    // endpoint cubes also contains the cylinder joining the particles.
+    pub(super) fn include_joints(
+        &mut self,
+        positions: &[Vec3],
+        world: &GlobalTransform,
+        radius: f32,
+    ) -> Result<(), &'static str> {
+        let to_view = self.framing.rotation.inverse();
+        for &joint in positions {
+            let point = to_view * world.transform_point(joint);
+            if !point.is_finite() {
+                return Err("Non-finite camera-space skeleton position");
+            }
+            self.include_point(point, radius, radius);
+        }
+        Ok(())
+    }
+
+    fn include_point(&mut self, point: Vec3, half_width: f32, depth: f32) {
+        self.min = self.min.min(point - Vec3::Z * depth);
+        self.max = self.max.max(point + Vec3::Z * depth);
+        // Split |x - centre.x| into two signed constraints (likewise Y).
+        // Keep depth paired with each corner until the final centre is known.
+        let extent = self.limits * (point.z + depth) + half_width;
+        self.positive = self.positive.max(extent + point.truncate());
+        self.negative = self.negative.max(extent - point.truncate());
     }
 
     /// Consume the model's bounds once and reuse the result for every frame.
@@ -217,6 +241,34 @@ mod tests {
             target: None,
             distance: None,
             zoom: 1.,
+        }
+    }
+
+    #[test]
+    fn fitting_includes_markers_beyond_the_voxel_bounds_in_each_pose() {
+        let mut bounds = settings(orientation(45., 30., 10.), UVec2::new(320, 640))
+            .start_model()
+            .unwrap();
+        bounds.include(&[Vec3::ZERO], 0.5, 0.).unwrap();
+        let radius = 0.45;
+        let world = GlobalTransform::from_xyz(2., 4., 6.);
+        let points = [Vec3::new(-8., 15., 5.), Vec3::new(8., 10., -3.)];
+        for p in points {
+            bounds.include_joints(&[p], &world, radius).unwrap();
+        }
+        let (eye, projection) = bounds.finish().unwrap();
+        let view = eye.to_matrix().inverse();
+        for point in points {
+            let p = view.transform_point3(world.transform_point(point));
+            assert!(-p.z - radius > projection.near && -p.z + radius < projection.far);
+            for x in [-radius, radius] {
+                for y in [-radius, radius] {
+                    let ndc = projection
+                        .get_clip_from_view()
+                        .project_point3(p + Vec3::new(x, y, radius));
+                    assert!(ndc.truncate().abs().max_element() <= 0.80001);
+                }
+            }
         }
     }
 

@@ -1,6 +1,7 @@
 use super::capture::{self, CaptureStage, PhotoDraws};
 use super::catalogue::{self, Catalogue};
 use super::sampling::Frames;
+use super::sticks;
 use super::{PendingSelection, Selection, SelectionLoader, Subject, shutdown::Preparation};
 use bevy::render::storage::ShaderBuffer;
 use bevy::{app::ScheduleRunnerPlugin, prelude::*, window::ExitCondition, winit::WinitPlugin};
@@ -24,9 +25,25 @@ pub enum Sampling {
     },
 }
 
+/// Geometry visible in a headless photograph.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SkeletonMode {
+    /// Voxel model alone.
+    #[default]
+    Disabled,
+    /// Draw the complete skeleton over the character.
+    Overlay,
+    /// Only the skeleton contributes to the image.
+    Only,
+}
+
 /// Validated export settings, independent of the command-line parser.
 #[derive(Resource, Debug)]
 pub struct PhotoRequest {
+    /// Whether to photograph the model, skeleton or both.
+    pub skeleton: SkeletonMode,
+    /// Draw spheres at all particles when the skeleton is visible.
+    pub joint_markers: bool,
     /// Model stem, or None for the whole catalogue.
     pub model: Option<String>,
     /// Clip name or numeric alias.
@@ -110,12 +127,15 @@ impl Plugin for PhotographrwrPlugin {
                     check_character
                         .after(TransformSystems::Propagate)
                         .run_if(resource_exists::<PreparingCharacter>),
-                    catalogue::finish_model
+                    sticks::prepare
                         .after(check_character)
+                        .run_if(resource_exists::<PhotoDraws>),
+                    catalogue::finish_model
+                        .after(sticks::prepare)
                         .run_if(resource_exists::<Catalogue>),
                     finish_preparation
                         .run_if(not(resource_exists::<Catalogue>))
-                        .after(check_character)
+                        .after(sticks::prepare)
                         .run_if(resource_exists::<Preparation>),
                 ),
             );
@@ -279,12 +299,27 @@ impl CharacterAssets<'_, '_> {
             .bounds
             .get(entity)
             .map_err(|_| "Missing character voxel bounds or world transform")?;
-        let corners = bounds.world_corners(&skeleton.skin_matrices, world)?;
         let framing = super::camera::Framing::from(&*self.request);
         let (width, bias) = snapshot.billboard_extent()?;
-        let (transform, projection) = if self.frames.times.len() == 1 {
-            framing.fit(&corners, width, bias)?
-        } else {
+        let mut poses = framing.start_model()?;
+        let mut include_pose = |pose: &SkeletonData| -> Result<(), String> {
+            poses.include(
+                &bounds.world_corners(&pose.skin_matrices, world)?,
+                width,
+                bias,
+            )?;
+            if self.request.skeleton != SkeletonMode::Disabled {
+                let radius = if self.request.joint_markers {
+                    sticks::JOINT_RADIUS
+                } else {
+                    sticks::RADIUS
+                };
+                poses.include_joints(&pose.particle_positions, world, radius)?;
+            }
+            Ok(())
+        };
+        include_pose(skeleton)?;
+        if self.frames.times.len() > 1 {
             let Subject::Model(handle) = &self.selection.subject else {
                 return Err("Expected a selected model".into());
             };
@@ -297,19 +332,13 @@ impl CharacterAssets<'_, '_> {
                 .get(&self.selection.animations)
                 .ok_or("Missing animation during framing")?;
             let clip = &animation.clips[animation.name_to_index[&self.selection.clip]];
-            let mut poses = framing.start_model()?;
-            poses.include(&corners, width, bias)?;
             let mut sample = skeleton.clone();
             for &time in &self.frames.times[1..] {
                 bevy_voxel_anim::sample_paused_pose(&mut sample, model, clip, time);
-                poses.include(
-                    &bounds.world_corners(&sample.skin_matrices, world)?,
-                    width,
-                    bias,
-                )?;
+                include_pose(&sample)?;
             }
-            poses.finish()?
-        };
+        }
+        let (transform, projection) = poses.finish()?;
         Ok(Some(PhotoDraws {
             transform,
             projection: Projection::Perspective(projection),
@@ -334,8 +363,10 @@ fn check_character(
     match assets.prepared_draws(preparing.0) {
         Ok(None) => return,
         Ok(Some(draws)) => {
-            for draw in draws.entities {
-                commands.entity(draw).insert(capture::CAPTURE_LAYER);
+            if assets.request.skeleton != SkeletonMode::Only {
+                for draw in draws.entities {
+                    commands.entity(draw).insert(capture::CAPTURE_LAYER);
+                }
             }
             commands.insert_resource(draws);
             commands.insert_resource(PreparedPhoto::Character(preparing.0));

@@ -187,6 +187,7 @@ pub(super) fn finish_model(
     commands.remove_resource::<PreparedPhoto>();
     commands.remove_resource::<CapturedPhoto>();
     commands.remove_resource::<PhotoDraws>();
+    commands.remove_resource::<super::sticks::SkeletonDraw>();
     commands.remove_resource::<CaptureStage>();
     batch.index += 1;
     if batch.index < batch.outputs.len() && !preparation.stopped() {

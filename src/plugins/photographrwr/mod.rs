@@ -6,8 +6,9 @@ pub(super) mod output;
 mod runtime;
 mod sampling;
 pub(super) mod shutdown;
+mod sticks;
 pub use capture::CapturedPhoto;
-pub use runtime::{PhotoRequest, PhotographrwrPlugin, PreparedPhoto, Sampling};
+pub use runtime::{PhotoRequest, PhotographrwrPlugin, PreparedPhoto, Sampling, SkeletonMode};
 pub use shutdown::{run_headless, run_headless_package};
 
 use bevy::prelude::*;

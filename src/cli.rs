@@ -1,5 +1,5 @@
 //! Validate application modes before starting Bevy or discovering game assets.
-use animatrwr::plugins::photographrwr::{PhotoRequest, Sampling};
+use animatrwr::plugins::photographrwr::{PhotoRequest, Sampling, SkeletonMode};
 use animatrwr::plugins::viewer::ViewerLanguage;
 use clap::{Args, CommandFactory, Parser, error::ErrorKind};
 use std::path::{Path, PathBuf};
@@ -17,9 +17,13 @@ const EXAMPLES: &str = "Examples:
   animatrwr --benchmark --standard --partial-grid
   animatrwr --render --model soldier_agent_female --animation running --time 0.35 --output agent.png
   animatrwr --render --model costume_panda --animation running --sequence --fps 30 --output frames
+  animatrwr --render --model costume_panda --sticks --output overlay.png
+  animatrwr --render --model costume_panda --sticks-only --joint-markers --output skeleton.png
   animatrwr --render --all-models --output catalogue";
 
 #[derive(Parser)]
+#[command(group(clap::ArgGroup::new("stick_source").args(["render", "benchmark"])))]
+#[command(group(clap::ArgGroup::new("stick_mode").args(["sticks", "sticks_only"])))]
 #[command(version, about = "View and benchmark animated RWR voxel models", after_help = EXAMPLES)]
 #[expect(
     clippy::struct_excessive_bools,
@@ -51,8 +55,8 @@ pub struct Cli {
     #[arg(long, requires = "benchmark")]
     pub partial_grid: bool,
 
-    /// Include the skeleton overlay in the benchmark.
-    #[arg(long, requires = "benchmark")]
+    /// Overlay skeletons in LAB BENCH or bone-coloured sticks in a photograph.
+    #[arg(long, requires = "stick_source")]
     pub sticks: bool,
 
     /// Export transparent PNGs with headless Photographrwr.
@@ -123,7 +127,19 @@ fn asset_root(input: &str) -> Result<(String, PathBuf), String> {
 
 #[derive(Args)]
 #[group(requires = "render")]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "Each switch maps to a separate command-line flag"
+)]
 struct Photographrwr {
+    /// Render just the bone-coloured skeleton against transparency.
+    #[arg(long, requires = "render", conflicts_with = "benchmark")]
+    sticks_only: bool,
+
+    /// Draw a small sphere at each particle with --sticks or --sticks-only.
+    #[arg(long, requires_all = ["stick_mode", "render"], conflicts_with = "benchmark")]
+    joint_markers: bool,
+
     /// Select a model by file stem or exact XML path relative to models/.
     #[arg(long, group = "subject", value_parser = name)]
     model: Option<String>,
@@ -205,6 +221,14 @@ impl Cli {
     pub fn into_request(self) -> PhotoRequest {
         let p = self.photo;
         PhotoRequest {
+            skeleton: if p.sticks_only {
+                SkeletonMode::Only
+            } else if self.sticks {
+                SkeletonMode::Overlay
+            } else {
+                SkeletonMode::Disabled
+            },
+            joint_markers: p.joint_markers,
             model: p.model,
             animation: p.animation,
             sampling: if p.sequence {
@@ -350,6 +374,46 @@ impl Photographrwr {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn skeleton_options_respect_render_and_benchmark_modes() {
+        let parse = |args: &str| {
+            Cli::try_parse_from(std::iter::once("animatrwr").chain(args.split_whitespace()))
+        };
+        let shot = "--render --model agent --output shot.png";
+        for (options, expected) in [
+            ("", SkeletonMode::Disabled),
+            ("--sticks", SkeletonMode::Overlay),
+            ("--sticks-only", SkeletonMode::Only),
+        ] {
+            let request = parse(&format!("{shot} {options}")).unwrap().into_request();
+            assert_eq!(request.skeleton, expected);
+            assert!(!request.joint_markers);
+            if expected != SkeletonMode::Disabled {
+                for subject in ["--all-models", "--model agent --sequence"] {
+                    let request = parse(&format!(
+                        "--render {subject} --output frames {options} --joint-markers"
+                    ))
+                    .unwrap()
+                    .into_request();
+                    assert_eq!(request.skeleton, expected);
+                    assert!(request.joint_markers);
+                }
+            }
+        }
+        assert!(parse("--benchmark --sticks").unwrap().sticks);
+        for options in [
+            "--sticks",
+            "--sticks-only",
+            "--benchmark --sticks-only",
+            "--benchmark --sticks --joint-markers",
+            "--list-packages --sticks",
+            &format!("{shot} --sticks --sticks-only"),
+            &format!("{shot} --joint-markers"),
+        ] {
+            assert!(parse(options).is_err(), "{options}");
+        }
+    }
 
     #[test]
     fn language_is_for_interactive_and_timed_viewers_only() {

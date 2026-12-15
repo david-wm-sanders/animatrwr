@@ -1,18 +1,21 @@
 //! Offscreen camera for a prepared single photograph.
-use super::shutdown::Preparation;
+use super::{
+    shutdown::Preparation,
+    sticks::{self, SkeletonDraw},
+};
 use bevy::{
-    camera::{RenderTarget, visibility::RenderLayers},
+    camera::{CameraOutputMode, RenderTarget, visibility::RenderLayers},
     pbr::SpecializedMaterialPipelineCache,
     prelude::*,
     render::{
         MainWorld,
         mesh::RenderMesh,
         render_asset::RenderAssets,
-        render_resource::{PipelineCache, TextureFormat},
+        render_resource::{BlendState, PipelineCache, TextureFormat},
         storage::{GpuShaderBuffer, ShaderBuffer},
         texture::GpuImage,
         view::{
-            RetainedViewEntity,
+            DebandDither, RetainedViewEntity, Tonemapping,
             screenshot::{Screenshot, ScreenshotCaptured},
         },
     },
@@ -35,6 +38,7 @@ pub(in crate::plugins) struct PhotoDraws {
 #[derive(Resource)]
 pub(in crate::plugins) struct CaptureView {
     pub camera: Entity,
+    overlay: Option<Entity>,
     target: Handle<Image>,
     size: UVec2,
 }
@@ -67,7 +71,7 @@ impl CaptureStage {
 }
 
 // At extraction the previous render schedule has completed. Require a full
-// additional frame with the same target and both draw pipelines available.
+// additional frame with the same target and all visible draw pipelines available.
 fn observe_frame(
     mut main: ResMut<MainWorld>,
     images: Res<RenderAssets<GpuImage>>,
@@ -85,15 +89,24 @@ fn observe_frame(
     if !main.contains_resource::<CaptureStage>() {
         return;
     }
-    let key = RetainedViewEntity::new(view.camera.into(), None, 0);
+    let ready_for = |camera: Entity, entity: Entity| {
+        let key = RetainedViewEntity::new(camera.into(), None, 0);
+        materials
+            .get(&key)
+            .and_then(|ids| ids.get(&bevy::render::sync_world::MainEntity::from(entity)))
+            .is_some_and(|&id| pipelines.get_render_pipeline(id).is_some())
+    };
+    let skeleton = main.get_resource::<SkeletonDraw>();
     let ready = images.get(&view.target).is_some()
-        && meshes.get(draws.mesh).is_some()
-        && buffers.get(draws.points).is_some()
-        && materials.get(&key).is_some_and(|ids| {
-            draws.entities.iter().all(|&entity| {
-                ids.get(&bevy::render::sync_world::MainEntity::from(entity))
-                    .is_some_and(|&id| pipelines.get_render_pipeline(id).is_some())
-            })
+        && (skeleton.is_some_and(|s| s.only)
+            || (meshes.get(draws.mesh).is_some()
+                && buffers.get(draws.points).is_some()
+                && draws
+                    .entities
+                    .iter()
+                    .all(|&entity| ready_for(view.camera, entity))))
+        && skeleton.is_none_or(|s| {
+            meshes.get(s.mesh).is_some() && ready_for(view.overlay.unwrap_or(view.camera), s.entity)
         });
     main.resource_mut::<CaptureStage>().observe_frame(ready);
 }
@@ -117,6 +130,7 @@ pub(in crate::plugins) fn register(app: &mut App) {
 fn setup(
     mut commands: Commands,
     draws: Res<PhotoDraws>,
+    skeleton: Option<Res<SkeletonDraw>>,
     mut preparation: ResMut<Preparation>,
     view: Option<Res<CaptureView>>,
     mut images: ResMut<Assets<Image>>,
@@ -126,9 +140,12 @@ fn setup(
     }
 
     commands.insert_resource(CaptureStage::default());
-    preparation.advance("waiting for the offscreen target, voxel geometry and render pipelines");
+    preparation.advance("waiting for the offscreen target, visible geometry and render pipelines");
     let pose = (draws.transform, draws.projection.clone());
     if let Some(view) = view {
+        if let Some(overlay) = view.overlay {
+            commands.entity(overlay).insert(pose.clone());
+        }
         commands.entity(view.camera).insert(pose);
         return;
     }
@@ -139,21 +156,60 @@ fn setup(
         TextureFormat::Rgba8UnormSrgb,
         None,
     ));
-    let camera = commands
-        .spawn((
-            Camera3d::default(),
-            Camera {
+    // Clear depth for the second pass while preserving the colour attachment.
+    // Sticks occlude each other, but the model cannot hide them.
+    let mut camera_for = |layer, order, clear_color, output_mode| {
+        commands
+            .spawn((
+                Camera3d::default(),
+                Camera {
+                    order,
+                    clear_color,
+                    output_mode,
+                    ..default()
+                },
+                RenderTarget::Image(target.clone().into()),
+                layer,
+                draws.msaa,
+                pose.clone(),
+            ))
+            .id()
+    };
+    let only = skeleton.as_ref().is_some_and(|s| s.only);
+    let layered = skeleton.is_some() && !only;
+    let camera = camera_for(
+        if only { sticks::LAYER } else { CAPTURE_LAYER },
+        0,
+        ClearColorConfig::Custom(Color::NONE),
+        if layered {
+            CameraOutputMode::Skip
+        } else {
+            default()
+        },
+    );
+    // The intermediate texture already contains both passes. Bevy defaults
+    // to alpha blending for later cameras, which would apply coverage twice.
+    let overlay = layered.then(|| {
+        camera_for(
+            sticks::LAYER,
+            1,
+            ClearColorConfig::None,
+            CameraOutputMode::Write {
+                blend_state: Some(BlendState::REPLACE),
                 clear_color: ClearColorConfig::Custom(Color::NONE),
-                ..default()
             },
-            RenderTarget::Image(target.clone().into()),
-            CAPTURE_LAYER,
-            draws.msaa,
-            pose,
-        ))
-        .id();
+        )
+    });
+    // StandardMaterial normally tone-maps its colours. The billboard shader
+    // writes linear bone colours directly, so match it on the skeleton camera.
+    if skeleton.is_some() {
+        commands
+            .entity(overlay.unwrap_or(camera))
+            .insert((Tonemapping::None, DebandDither::Disabled));
+    }
     commands.insert_resource(CaptureView {
         camera,
+        overlay,
         target,
         size: draws.size,
     });
@@ -226,6 +282,7 @@ mod tests {
         app.init_resource::<Preparation>()
             .insert_resource(CaptureView {
                 camera: Entity::PLACEHOLDER,
+                overlay: None,
                 target: Handle::default(),
                 size: UVec2::new(2, 1),
             })

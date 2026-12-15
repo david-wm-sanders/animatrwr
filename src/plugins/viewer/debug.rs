@@ -1,5 +1,6 @@
 //! Draw evaluated stick constraints or their rest-pose counterparts in world space.
 use super::AnimationViewer;
+use crate::plugins::skeleton::WorldPose;
 use bevy::prelude::*;
 use bevy_rwr_assets::VoxelModelAsset;
 use bevy_voxel_anim::prelude::{SkeletonData, VoxelAnimSet, VoxelModelRef, VoxelRenderSettings};
@@ -13,7 +14,7 @@ fn draw_stick_skeletons(
     viewer: Res<AnimationViewer>,
     models: Res<Assets<VoxelModelAsset>>,
     characters: Query<(&VoxelModelRef, &SkeletonData, &GlobalTransform)>,
-    mut world_positions: Local<Vec<Vec3>>,
+    mut pose: Local<WorldPose>,
     mut gizmos: Gizmos,
 ) {
     if !viewer.show_sticks {
@@ -23,20 +24,8 @@ fn draw_stick_skeletons(
         let Some(model) = models.get(&model_ref.0) else {
             continue;
         };
-        let positions = if settings.bypass_skinning {
-            &model.rest_particle_positions
-        } else {
-            &skeleton.particle_positions
-        };
-        // Shared joints need just one transform each. Reuse the scratch space
-        // across characters and frames without modifying the model-space pose.
-        world_positions.clear();
-        world_positions.extend(positions.iter().map(|&p| transform.transform_point(p)));
-        for &(start, end) in &model.stick_particle_indices {
-            let (Some(&from), Some(&to)) = (world_positions.get(start), world_positions.get(end))
-            else {
-                continue;
-            };
+        pose.update(model, skeleton, transform, settings.bypass_skinning);
+        for (_, from, to) in pose.sticks(model).flatten() {
             gizmos.line(from, to, Color::srgb(0.2, 0.9, 0.35));
         }
     }

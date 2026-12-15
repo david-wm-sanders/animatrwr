@@ -206,6 +206,76 @@ mod tests {
 
     #[test]
     #[ignore = "requires a graphics adapter"]
+    fn photographrwr_overlay_preserves_voxels_and_edge_coverage() {
+        skeleton_fixture("--sticks", true);
+    }
+
+    #[test]
+    #[ignore = "requires a graphics adapter"]
+    fn photographrwr_skeleton_excludes_voxels() {
+        skeleton_fixture("--sticks-only", false);
+    }
+
+    fn skeleton_fixture(mode: &str, overlay: bool) {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("pose.png");
+        let request = Cli::try_parse_from([
+            "animatrwr",
+            "--render",
+            "--model",
+            "blue",
+            mode,
+            "--joint-markers",
+            "--width",
+            "256",
+            "--height",
+            "256",
+            "--output",
+            path.to_str().unwrap(),
+        ])
+        .unwrap()
+        .into_request();
+        let reader = fixture_assets();
+        let mut app = App::new();
+        app.register_asset_source(
+            "rwr",
+            AssetSourceBuilder::new(move || Box::new(reader.clone())),
+        )
+        .insert_resource(DiscoveredRwrFiles::new(
+            vec!["blue.xml".into()],
+            Some("clips.xml".into()),
+        ))
+        .insert_resource(request)
+        .add_plugins(PhotographrwrPlugin);
+        assert_eq!(app.run(), AppExit::Success);
+        let file = std::io::BufReader::new(std::fs::File::open(path).unwrap());
+        let mut reader = png::Decoder::new(file).read_info().unwrap();
+        let mut pixels = vec![0; reader.output_buffer_size().unwrap()];
+        reader.next_frame(&mut pixels).unwrap();
+        let samples = pixels.as_chunks::<4>().0;
+        assert!(samples.contains(&[0; 4]));
+        assert_eq!(samples.contains(&[0, 0, 255, 255]), overlay);
+        // The first bone is linear RGB (1, 0.2, 0.2), stored as sRGB. The
+        // transparent outline must retain single-resolve 4x MSAA coverage.
+        assert!(samples.iter().any(|&[r, g, b, a]| a == 255
+            && r == 255
+            && g.abs_diff(124) <= 1
+            && b.abs_diff(124) <= 1));
+        assert!(
+            samples
+                .iter()
+                .any(|&[r, g, b, a]| a == 255 && r == g && g == b && r > 120)
+        );
+        assert!(samples.iter().any(|p| (1..255).contains(&p[3])));
+        assert!(
+            samples
+                .iter()
+                .all(|p| matches!(p[3], 0 | 63..=64 | 127..=128 | 191..=192 | 255))
+        );
+    }
+
+    #[test]
+    #[ignore = "requires a graphics adapter"]
     fn photographrwr_catalogue_continues_after_a_failed_model() {
         let dir = tempfile::tempdir().unwrap();
         let output = dir.path();
