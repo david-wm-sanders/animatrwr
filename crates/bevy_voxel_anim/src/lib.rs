@@ -3,6 +3,12 @@
 //! Add [`VoxelAnimPlugin`] after Bevy's default plugins and use [`spawn_voxel_character`]
 //! with handles to a model and an animation set. The plugin registers the asset
 //! loaders if needed and embeds its shader. The host supplies the camera and input.
+//! Import [`prelude`] for playback. Bundled assets need no installation discovery.
+//! If using an external source, register it before Bevy's asset plugin.
+//!
+//! Queue characters in [`VoxelSpawnSet::Configure`] and observe completion after
+//! [`VoxelAnimSet::Animate`]. Read both material passes after [`VoxelAnimSet::UploadMaterials`].
+//! World-space bounds update in `PostUpdate` after transform propagation.
 //!
 //! Run `cargo run -p bevy_voxel_anim --example playback` to exercise the bundled
 //! two-bone animation without a window, graphics adapter or game installation.

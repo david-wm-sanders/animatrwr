@@ -41,6 +41,8 @@ cargo run --release -- --benchmark --standard --partial-grid
 
 ## Collect comparable runs
 
+For a catalogue or cache change, first run `cargo test -p animatrwr --lib installed_catalog_and_grid -- --ignored --nocapture`. This checks grid transitions without opening a window. Set `RWR_DIR` for this test if needed. The timed CLI uses `--rwr-dir` instead.
+
 1. Record the revision, local changes, GPU from the renderer log, driver, display settings and workload. Use the same machine, power settings and catalogue throughout.
 2. Launch a fresh process per run. Keep the window visible, avoid input and let the benchmark exit on its own. Watch the HUD for stage progress.
 3. Save the console header, `partial_grid`, `sticks`, `geometry_cache`, `material_writes` and CSV rows. Confirm the model count, `running` clip, 800×600 window, `AutoNoVsync`, preset and active grid filter match the intended comparison.
@@ -70,4 +72,4 @@ Include the commands, conditions, repetitions and any exclusions. Use one row pe
 
 Summarise run-to-run variation, paused writes and changes in cache counters. If the difference is within normal variation, report it as inconclusive. Use Standard for closer investigation and vary one factor at a time.
 
-See the [benchmark implementation](../../../src/plugins/viewer/benchmark.rs) for the measurement boundaries and [README](../../../README.md#benchmark-lab-bench) for user commands.
+See the [benchmark implementation](../../../src/plugins/viewer/benchmark.rs) for measurement boundaries, the [runtime cache](../../../crates/bevy_voxel_anim/src/cache.rs) for payload accounting and the [README](../../../README.md#benchmark-lab-bench) for user commands.

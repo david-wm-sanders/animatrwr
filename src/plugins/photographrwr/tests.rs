@@ -1,7 +1,7 @@
 use super::*;
-use crate::assets::RwrXmlLoader;
 use bevy::asset::io::{AssetSourceBuilder, memory::MemoryAssetReader};
 use bevy::ecs::system::SystemState;
+use bevy_rwr_assets::RwrXmlLoader;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
@@ -79,7 +79,7 @@ fn catalogue_preserves_order_without_requesting_any_model() {
         world.resource::<PreparedPhoto>(),
         PreparedPhoto::Catalogue
     ));
-    let mut queued = world.query::<&crate::components::PendingVoxelCharacter>();
+    let mut queued = world.query::<&bevy_voxel_anim::components::PendingVoxelCharacter>();
     assert_eq!(queued.iter(&world).count(), 0);
     let Subject::Catalogue(paths) = selection.subject else {
         panic!("expected catalogue")

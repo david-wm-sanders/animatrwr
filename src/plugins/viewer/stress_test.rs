@@ -1,13 +1,12 @@
 //! Stress-test transitions own the grid entities, leaving the single-model selection intact.
 use super::{
     ViewerMode,
-    catalog::{CatalogSelection, ModelCatalog, ViewerSelection, preferred_clip},
-};
-use crate::{
-    AnimationPlayer, assets::VoxelAnimationAsset,
-    plugins::voxel_anim::spawn_voxel_character_with_playback,
+    catalog::{CatalogSelection, ViewerSelection, preferred_clip},
 };
 use bevy::prelude::*;
+use bevy_rwr_assets::VoxelAnimationAsset;
+use bevy_voxel_anim::{components::AnimationPlayer, spawn_voxel_character_with_playback};
+use rwr_catalog::integration::LoadedCatalog;
 
 pub(super) struct StressTestPlugin;
 
@@ -145,7 +144,7 @@ impl StressTestState {
         &mut self,
         commands: &mut Commands,
         selection: &mut ViewerSelection,
-        catalog: &ModelCatalog,
+        catalog: &LoadedCatalog,
         handle: &Handle<VoxelAnimationAsset>,
         animation: &VoxelAnimationAsset,
         player: Option<AnimationPlayer>,
@@ -175,7 +174,7 @@ impl StressTestState {
         &mut self,
         commands: &mut Commands,
         selection: &mut ViewerSelection,
-        catalog: &ModelCatalog,
+        catalog: &LoadedCatalog,
         handle: &Handle<VoxelAnimationAsset>,
         animation: &VoxelAnimationAsset,
         player: Option<AnimationPlayer>,

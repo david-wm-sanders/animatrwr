@@ -2,16 +2,16 @@
 use super::super::{
     AnimationViewer, ViewerHollowing, ViewerMode, VoxelHollowing,
     benchmark::BenchmarkProgress,
-    catalog::{DemoCharacter, ModelCatalog, ViewerSelection},
-};
-use crate::{
-    AnimationPlayer, AnimationSet, VoxelAnimSet, VoxelRenderSettings, VoxelSpawnFailed,
-    assets::VoxelAnimationAsset,
-    components::VoxelModelRef,
-    plugins::voxel_anim::{LoopMode, VoxelCounts},
+    catalog::{DemoCharacter, ViewerSelection},
 };
 use bevy::prelude::*;
 use bevy::window::{PresentMode, PrimaryWindow};
+use bevy_rwr_assets::VoxelAnimationAsset;
+use bevy_voxel_anim::{
+    LoopMode, VoxelAnimSet, VoxelCounts, VoxelRenderSettings,
+    components::{AnimationPlayer, AnimationSet, VoxelModelRef, VoxelSpawnFailed},
+};
+use rwr_catalog::integration::LoadedCatalog;
 use std::fmt::Write;
 
 pub(super) fn register(app: &mut App) {
@@ -83,7 +83,7 @@ struct HudData<'w> {
     viewer: Res<'w, AnimationViewer>,
     hollowing: Res<'w, ViewerHollowing>,
     loop_mode: Res<'w, LoopMode>,
-    catalog: Res<'w, ModelCatalog>,
+    catalog: Res<'w, LoadedCatalog>,
     selection: Res<'w, ViewerSelection>,
     mode: Res<'w, ViewerMode>,
     frame_stats: Res<'w, FrameStats>,

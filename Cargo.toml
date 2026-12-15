@@ -34,7 +34,6 @@ bevy = { workspace = true, features = [
     "zstd_rust",
 ] }
 
-rwr_data = { path = "crates/rwr_data" }
 rwr_catalog = { path = "crates/rwr_catalog", features = ["bevy"] }
 bevy_rwr_assets = { path = "crates/bevy_rwr_assets" }
 bevy_voxel_anim = { path = "crates/bevy_voxel_anim" }

@@ -10,10 +10,12 @@ use bevy::prelude::*;
 
 use super::{
     ViewerMode,
-    catalog::{DemoCharacter, ModelCatalog, ViewerSelection},
+    catalog::{DemoCharacter, ViewerSelection},
     stress_test,
 };
-use crate::{VoxelAnimSet, assets::VoxelModelAsset, components::VoxelModelRef};
+use bevy_rwr_assets::VoxelModelAsset;
+use bevy_voxel_anim::{VoxelAnimSet, components::VoxelModelRef};
+use rwr_catalog::integration::LoadedCatalog;
 
 pub(super) struct ViewerCameraPlugin;
 
@@ -69,7 +71,7 @@ fn sync_free_camera_input(
 
 fn switch_controller(
     mode: Res<ViewerMode>,
-    catalog: Res<ModelCatalog>,
+    catalog: Res<LoadedCatalog>,
     partial: Option<Res<super::PartialGrid>>,
     mut commands: Commands,
     mut cameras: Query<(Entity, &mut Transform, &mut Projection), With<ViewerCamera>>,

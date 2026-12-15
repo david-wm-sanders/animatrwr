@@ -1,12 +1,12 @@
 //! External XML requests resolve asynchronously while the embedded demo is visible.
 //! Replace the demo only after the entire catalog has been checked for compatibility.
 use super::{ViewerHollowing, stress_test::StressTestCharacter};
-use crate::assets::{VoxelAnimationAsset, VoxelModelAsset};
-use crate::catalog::{CatalogAssets, DiscoveredRwrFiles, load_external_catalog};
-pub(super) use crate::catalog::{CatalogLoading, LoadedCatalog as ModelCatalog};
-use crate::components::PendingVoxelCharacter;
-use crate::plugins::voxel_anim::{CharacterHollowing, VoxelSpawnSet, spawn_voxel_character};
 use bevy::prelude::*;
+use bevy_rwr_assets::{VoxelAnimationAsset, VoxelModelAsset};
+use bevy_voxel_anim::components::PendingVoxelCharacter;
+use bevy_voxel_anim::{CharacterHollowing, VoxelSpawnSet, spawn_voxel_character};
+use rwr_catalog::integration::{CatalogAssets, DiscoveredRwrFiles, load_external_catalog};
+use rwr_catalog::integration::{CatalogLoading, LoadedCatalog};
 
 /// Marks the embedded character that is replaced when external assets are ready.
 #[derive(Component)]
@@ -21,7 +21,7 @@ pub(super) struct ViewerSelection {
 /// Shared system parameters for actions that change the selected character.
 #[derive(bevy::ecs::system::SystemParam)]
 pub(super) struct CatalogSelection<'w> {
-    pub catalog: Res<'w, ModelCatalog>,
+    pub catalog: Res<'w, LoadedCatalog>,
     pub selection: ResMut<'w, ViewerSelection>,
     pub animations: Res<'w, Assets<VoxelAnimationAsset>>,
 }
@@ -29,7 +29,7 @@ pub(super) struct CatalogSelection<'w> {
 pub(super) fn register(app: &mut App) {
     crate::register_viewer_assets(app);
     app.init_resource::<CatalogLoading>()
-        .init_resource::<ModelCatalog>()
+        .init_resource::<LoadedCatalog>()
         .init_resource::<ViewerSelection>()
         .init_resource::<DiscoveredRwrFiles>()
         .add_systems(Startup, (load_external_catalog, setup_demo_character))
@@ -82,7 +82,7 @@ fn setup_demo_character(mut commands: Commands, asset_server: Res<AssetServer>) 
 
 fn finish_external_catalog(
     mut commands: Commands,
-    mut catalog: ResMut<ModelCatalog>,
+    mut catalog: ResMut<LoadedCatalog>,
     mut loading: ResMut<CatalogLoading>,
     mut selection: ResMut<ViewerSelection>,
     mut assets: CatalogAssets,
@@ -147,7 +147,7 @@ pub(super) fn preferred_clip(animation: &VoxelAnimationAsset) -> String {
 
 pub(super) fn activate_external_model(
     commands: &mut Commands,
-    catalog: &ModelCatalog,
+    catalog: &LoadedCatalog,
     selection: &mut ViewerSelection,
     animations: &Assets<VoxelAnimationAsset>,
     index: usize,
@@ -182,10 +182,10 @@ pub(super) fn activate_external_model(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::assets::RwrXmlAsset;
+    use bevy_rwr_assets::RwrXmlAsset;
 
     fn animations() -> VoxelAnimationAsset {
-        crate::parsing::parse_animation_asset(include_str!("../../assets/soldier.animations"))
+        bevy_rwr_assets::parse_animation_asset(include_str!("../../assets/soldier.animations"))
             .unwrap()
     }
 
@@ -195,7 +195,7 @@ mod tests {
             .init_asset::<RwrXmlAsset>()
             .init_asset::<VoxelModelAsset>()
             .init_asset::<VoxelAnimationAsset>()
-            .init_resource::<ModelCatalog>()
+            .init_resource::<LoadedCatalog>()
             .init_resource::<ViewerSelection>()
             .add_systems(Update, finish_external_catalog);
         let mut xml = app.world_mut().resource_mut::<Assets<RwrXmlAsset>>();
@@ -208,12 +208,12 @@ mod tests {
             ..default()
         });
         app.world_mut().spawn(DemoCharacter);
-        let model = crate::parsing::parse_voxel_model(include_str!(
+        let model = bevy_rwr_assets::parse_voxel_model(include_str!(
             "../../assets/soldier_agent_female_xmas.model"
         ))
         .unwrap();
         for index in order {
-            assert!(app.world().resource::<ModelCatalog>().models.is_empty());
+            assert!(app.world().resource::<LoadedCatalog>().models.is_empty());
             app.world_mut()
                 .resource_mut::<Assets<RwrXmlAsset>>()
                 .insert(handles[index].1.id(), RwrXmlAsset::Model(model.clone()))
@@ -227,7 +227,7 @@ mod tests {
     fn discovery_order_survives_out_of_order_loads() {
         for order in [[0, 1, 2], [2, 0, 1]] {
             let app = load_in_order(animations(), order);
-            let catalog = app.world().resource::<ModelCatalog>();
+            let catalog = app.world().resource::<LoadedCatalog>();
             let names: Vec<_> = catalog.models.iter().map(|m| m.0.as_str()).collect();
             assert_eq!(names, ["zebra", "soldier_agent_female", "alpha"]);
             assert_eq!(app.world().resource::<ViewerSelection>().active, 1);
@@ -251,7 +251,7 @@ mod tests {
         for asset in [mixed, empty, no_frames, wrong_size] {
             let mut app = load_in_order(asset, [0, 2, 1]);
             let world = app.world_mut();
-            let catalog = world.resource::<ModelCatalog>();
+            let catalog = world.resource::<LoadedCatalog>();
             assert!(catalog.models.is_empty() && catalog.animations.is_none());
             assert!(
                 world

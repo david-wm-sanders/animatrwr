@@ -1,14 +1,11 @@
 //! Automated LAB BENCH run. Measure wall time between consecutive Update
 //! boundaries, including renderer backpressure, without using the smoothed HUD.
-use super::{
-    ViewerHollowing, ViewerMode, ViewerSet,
-    catalog::{CatalogLoading, CatalogSelection},
-};
-use crate::{
-    AnimationPlayer,
-    plugins::voxel_anim::{SkinnedBillboardMaterial, VoxelCounts, VoxelGeometryCache},
-};
+use super::{ViewerHollowing, ViewerMode, ViewerSet, catalog::CatalogSelection};
 use bevy::{prelude::*, winit::WinitSettings};
+use bevy_voxel_anim::{
+    SkinnedBillboardMaterial, VoxelCounts, VoxelGeometryCache, components::AnimationPlayer,
+};
+use rwr_catalog::integration::CatalogLoading;
 use std::{
     fmt::Write,
     time::{Duration, Instant},

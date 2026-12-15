@@ -2,17 +2,14 @@ use super::capture::{self, CaptureStage, PhotoDraws};
 use super::catalogue::{self, Catalogue};
 use super::sampling::Frames;
 use super::{PendingSelection, Selection, SelectionLoader, Subject, shutdown::Preparation};
-use crate::assets::{VoxelAnimationAsset, VoxelModelAsset};
-use crate::{
-    AnimationPlayer, VoxelAnimPlugin, VoxelAnimSet, VoxelSpawnFailed,
-    components::SkeletonData,
-    plugins::voxel_anim::{
-        BoneBounds, SkinnedBillboardMaterial, VoxelCounts, VoxelDraws,
-        spawn_voxel_character_with_playback,
-    },
-};
 use bevy::render::storage::ShaderBuffer;
 use bevy::{app::ScheduleRunnerPlugin, prelude::*, window::ExitCondition, winit::WinitPlugin};
+use bevy_rwr_assets::{VoxelAnimationAsset, VoxelModelAsset};
+use bevy_voxel_anim::{
+    BoneBounds, SkinnedBillboardMaterial, VoxelAnimPlugin, VoxelAnimSet, VoxelCounts, VoxelDraws,
+    components::{AnimationPlayer, SkeletonData, VoxelSpawnFailed},
+    spawn_voxel_character_with_playback,
+};
 use std::{path::PathBuf, time::Duration};
 
 /// Playback sampling requested for an export.
@@ -297,7 +294,7 @@ impl CharacterAssets<'_, '_> {
             poses.include(&corners, width, bias)?;
             let mut sample = skeleton.clone();
             for &time in &self.frames.times[1..] {
-                crate::plugins::voxel_anim::sample_paused_pose(&mut sample, model, clip, time);
+                bevy_voxel_anim::sample_paused_pose(&mut sample, model, clip, time);
                 poses.include(
                     &bounds.world_corners(&sample.skin_matrices, world)?,
                     width,

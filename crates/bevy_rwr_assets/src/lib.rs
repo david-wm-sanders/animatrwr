@@ -1,4 +1,14 @@
 //! Typed game assets shared by embedded files and the external XML loader.
+//!
+//! Install [`RwrAssetPlugin`] after Bevy's asset plugin for loading without a
+//! renderer. The animation plugin installs it automatically when absent.
+//! Load `.model` as [`VoxelModelAsset`], `.animations` as [`VoxelAnimationAsset`]
+//! and `.xml` as [`RwrXmlAsset`] for dispatch by document root.
+//!
+//! [`parse_voxel_model`] keeps the first binding and renders only points assigned
+//! to the first [`MAX_BONES`] sticks. [`parse_animation_asset`] validates timing.
+//! Check frame sizes and model compatibility before playback. For complete source
+//! records and strict validation, use [`rwr_data`] directly.
 #![warn(missing_docs)]
 use bevy::prelude::*;
 use bevy::reflect::TypePath;

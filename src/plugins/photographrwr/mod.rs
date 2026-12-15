@@ -10,11 +10,10 @@ pub use capture::CapturedPhoto;
 pub use runtime::{PhotoRequest, PhotographrwrPlugin, PreparedPhoto, Sampling};
 pub use shutdown::run_headless;
 
-use crate::assets::{RwrXmlAsset, VoxelAnimationAsset, VoxelModelAsset};
-pub use crate::catalog::PendingSelection;
-use crate::catalog::{CatalogAssets, DiscoveredRwrFiles, ModelError};
 use bevy::prelude::*;
+use bevy_rwr_assets::{RwrXmlAsset, VoxelAnimationAsset, VoxelModelAsset};
 use rwr_catalog::clip_key;
+use rwr_catalog::integration::{CatalogAssets, DiscoveredRwrFiles, ModelError, PendingSelection};
 use std::path::PathBuf;
 
 /// The individual model or ordered candidates for a catalogue export.

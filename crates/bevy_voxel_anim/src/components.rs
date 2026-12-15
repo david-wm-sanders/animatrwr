@@ -3,9 +3,7 @@
 //! refer back to the same [`SkeletonData`] through [`SkinnedMeshInstance`].
 use bevy::prelude::*;
 
-use bevy_rwr_assets::{AnimationClip, VoxelAnimationAsset, VoxelModelAsset};
-
-pub use bevy_rwr_assets::{MAX_BONES, VoxelPoint};
+use bevy_rwr_assets::{AnimationClip, MAX_BONES, VoxelAnimationAsset, VoxelModelAsset};
 
 /// The most recently evaluated pose in model space.
 #[derive(Component, Clone, Debug)]

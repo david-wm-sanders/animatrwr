@@ -1,4 +1,13 @@
-//! Discover and index vanilla RWR files. Enable the bevy feature for asset loading.
+//! Discover and index vanilla RWR files without loading a renderer.
+//!
+//! [`Catalog::discover`] returns the installation root and an index of relative
+//! paths. Use [`Catalog::model_path`] to resolve a unique file stem. Discovery
+//! identifies candidates. Loading checks the model against the animation frames.
+//!
+//! Enable the optional `bevy` feature to use `rwr_catalog::integration`.
+//! Call `configure_rwr_source` for viewer fallback or `try_configure_rwr_source`
+//! for strict discovery before Bevy creates its asset server. Use `CatalogAssets`
+//! for selected requests or `CatalogLoading` for the whole catalogue.
 pub mod discovery;
 #[cfg(feature = "bevy")]
 pub mod integration;

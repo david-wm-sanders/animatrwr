@@ -1,6 +1,6 @@
 # animatrwr — Cargo workspace and modular architecture
 
-**Status** — Phase 6 complete · Checkpoint F approved · Phase 7 next · Bevy 0.20.1
+**Status** — Phase 7 complete · Checkpoint G approved · Phase 8 next · Bevy 0.20.1
 
 Make RWR files and installed catalogues useful to ordinary Rust tools. Let Bevy applications animate bundled characters without installing RWR or pulling in Steam discovery. Keep the viewer, LAB BENCH and Photographrwr working throughout the migration.
 
@@ -338,9 +338,9 @@ Workspace formatting, all-target checks, documentation and 111 tests passed. All
 
 ## Phase 7 — Application migration and documentation
 
-- [ ] Finish migrating consumers, examples and doctests. Remove obsolete compatibility re-exports and [legacy system imports](../../src/systems.rs).
-- [ ] Document the new imports, plugin ordering, features, validation semantics and loading strategies in the migration guide and crate docs.
-- [ ] Update the [README](../../README.md) and affected agent skills. Preserve archived plans as historical records.
+- [x] Finish migrating consumers, examples and doctests. Remove obsolete compatibility re-exports and legacy imports from `src/systems.rs`.
+- [x] Document the new imports, plugin ordering, features, validation semantics and loading strategies in the [migration guide](../../docs/workspace-migration.md) and crate docs.
+- [x] Update the [README](../../README.md) and affected agent skills. Preserve archived plans as historical records.
 
 | Previous API | Migration destination |
 | --- | --- |
@@ -351,6 +351,10 @@ Workspace formatting, all-target checks, documentation and 111 tests passed. All
 | Viewer and Photographrwr APIs | Root application library |
 
 **Checkpoint G** — Verify documented examples and existing Cargo aliases, CLI workflows and controls.
+
+Both README Rust examples compiled against the workspace. The XML inspector confirmed 2,009 bound voxels and 15 particles per frame for the bundled soldier. The independent playback example ran successfully. `cargo dev -- --help` and `cargo rel -- --help` produced identical help. The six `costume_panda` running frames at 10 FPS and 256 × 320 matched Phase 1 byte for byte. See `target/workspace-refactor/phase7/` for the CLI output, frames and test logs.
+
+Formatting, all-target workspace checks, Rustdoc, 113 regular tests and seven separately run ignored tests passed, including the installed grid, F12 and headless GPU checks. Strict workspace Clippy reported the two existing argument-count findings in `apply_selection` and `update_results`.
 
 ## Phase 8 — Final verification
 
@@ -397,7 +401,7 @@ Record the revision, commands, output locations, findings and decision at each c
 | D · Catalogue | `6affe37` plus Phase 4 changes | Independent discovery, installed grid, embedded fallback and headless exports verified. User confirmed `cargo dev` and approved Checkpoint D. |
 | E · ECS | `a0f08ca` plus Phase 5 changes | Viewer, installed grid, F12 and headless checks passed. User verified playback, F5, LAB BENCH and F12 with `cargo dev` and approved Checkpoint E. |
 | F · Plugin | `ecd4a95` plus Phase 6 changes | Standalone playback and dependency isolation verified. GPU and catalogue checks passed. User verified `cargo dev` and approved Checkpoint F. |
-| G · Migration | | |
+| G · Migration | `0120474` plus Phase 7 changes | Imports, documentation, examples, aliases and capture checks verified. User verified `cargo dev` and approved Checkpoint G. |
 | H · Verification | | |
 
 ## Future possibilities

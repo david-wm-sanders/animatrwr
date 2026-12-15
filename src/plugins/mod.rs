@@ -1,4 +1,3 @@
-//! Reusable animation and optional viewer plugins.
+//! Application plugins for interactive viewing and headless capture.
 pub mod photographrwr;
 pub mod viewer;
-pub use bevy_voxel_anim as voxel_anim;

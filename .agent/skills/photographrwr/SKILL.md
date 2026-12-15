@@ -36,6 +36,9 @@ cargo run --release -- --render --model costume_panda --animation running --sequ
 
 # Elevated, isometric-style perspective for smooth playback
 cargo run --release -- --render --model costume_panda --animation running --sequence --fps 30 --yaw 45 --pitch 30 --fov 15 --output ./renders/panda
+
+# One independently framed still per compatible model
+cargo run --release -- --render --all-models --output ./renders/catalogue
 ```
 
 - Supply a PNG path for a pose or a fresh directory for a sequence. Use `--overwrite` only for intended replacements. It does not remove stale frames from longer sequences.
@@ -80,6 +83,8 @@ Use Windows PowerShell 5.1 or PowerShell 7 with `ffmpeg` and `ffprobe` on PATH. 
 
 ## Verify and report
 
+For a catalogue export, compare output stems with the discovered candidates and reconcile skips and failures with the final summary. For renderer changes, run `cargo test -p animatrwr --bin animatrwr photographrwr_ -- --ignored --test-threads=1` for headless GPU checks and `cargo test -p animatrwr --lib f12_preserves -- --ignored` for viewer capture.
+
 1. Confirm the render exited successfully. Check contiguous, equal-sized frames from `0001.png` and compare the first, widest and final poses for stable framing.
 2. Inspect transparent PNGs and WebP over black, white, a saturated colour and a checkerboard. Check partially covered edges, opaque outlines and moving silhouettes for trails.
 3. For GIF or MP4, inspect stream metadata and play the file through the end. Replace the filename below as needed.
@@ -98,4 +103,4 @@ ffprobe -v error -show_entries stream=codec_name,width,height,pix_fmt,nb_frames,
 - **Encoder unavailable** — Use an [FFmpeg build](https://ffmpeg.org/download.html) containing the required encoder. Check which executable resolves first with `Get-Command ffmpeg`. Preserve the requested format and alpha requirements.
 - **Destination locked** — Close any player holding the output or choose a different destination. Preserve the last good export.
 
-See the [renderer](../../../src/plugins/photographrwr/) and [conversion script](../../../scripts/Convert-Sequence.ps1) for implementation details.
+See [catalogue loading](../../../crates/rwr_catalog/src/integration.rs), [pose evaluation](../../../crates/bevy_voxel_anim/src/animation.rs), the [renderer](../../../src/plugins/photographrwr/) and the [conversion script](../../../scripts/Convert-Sequence.ps1) for implementation details.

@@ -2,12 +2,12 @@
 //!
 //! Both assets are immutable. The cache keeps handles and computes bounds from
 //! source voxels, so Bevy can release the CPU payloads after render extraction.
-use super::components::VoxelPoint;
 use bevy::asset::RenderAssetUsages;
 use bevy::mesh::{Indices, MeshVertexAttribute};
 use bevy::prelude::*;
 use bevy::render::render_resource::{PrimitiveTopology, VertexFormat};
 use bevy::render::storage::ShaderBuffer;
+use bevy_rwr_assets::VoxelPoint;
 
 pub(super) const ATTRIBUTE_VOXEL_PACKED_POINT_INDEX_AND_CORNER: MeshVertexAttribute =
     MeshVertexAttribute::new(

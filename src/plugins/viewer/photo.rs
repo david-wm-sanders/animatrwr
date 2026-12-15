@@ -3,27 +3,25 @@ use super::{
     ViewerMode,
     benchmark::BenchmarkProgress,
     camera::ViewerCamera,
-    catalog::{DemoCharacter, ModelCatalog, ViewerSelection},
+    catalog::{DemoCharacter, ViewerSelection},
     ui::SearchState,
 };
-use crate::{
-    AnimationPlayer,
-    components::VoxelModelRef,
-    plugins::{
-        photographrwr::{
-            CapturedPhoto,
-            capture::{self, CaptureStage, CaptureView, PhotoDraws},
-            output,
-            shutdown::Preparation,
-        },
-        voxel_anim::{SkinnedBillboardMaterial, VoxelDraws},
-    },
+use crate::plugins::photographrwr::{
+    CapturedPhoto,
+    capture::{self, CaptureStage, CaptureView, PhotoDraws},
+    output,
+    shutdown::Preparation,
 };
 use bevy::{
     input::common_conditions::input_just_pressed,
     prelude::*,
     tasks::{AsyncComputeTaskPool, Task, block_on, poll_once},
 };
+use bevy_voxel_anim::{
+    SkinnedBillboardMaterial, VoxelDraws,
+    components::{AnimationPlayer, VoxelModelRef},
+};
+use rwr_catalog::integration::LoadedCatalog;
 use std::path::{Path, PathBuf};
 
 #[derive(Resource)]
@@ -105,7 +103,7 @@ fn safe_part(value: &str) -> String {
 struct Scene<'w, 's> {
     directory: Res<'w, ScreenshotDirectory>,
     selection: Res<'w, ViewerSelection>,
-    catalog: Res<'w, ModelCatalog>,
+    catalog: Res<'w, LoadedCatalog>,
     camera: Query<
         'w,
         's,
@@ -265,11 +263,12 @@ fn report(mut commands: Commands, mut saving: ResMut<Saving>) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{ViewerPlugin, VoxelAnimPlugin, plugins::viewer::AnimationViewer};
+    use crate::{ViewerPlugin, plugins::viewer::AnimationViewer};
     use bevy::{
         app::ScheduleRunnerPlugin, camera::RenderTarget, render::render_resource::TextureFormat,
         window::ExitCondition, winit::WinitPlugin,
     };
+    use bevy_voxel_anim::VoxelAnimPlugin;
     use std::time::{Duration, Instant};
 
     #[test]

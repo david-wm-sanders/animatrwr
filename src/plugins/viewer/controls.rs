@@ -5,12 +5,12 @@ use super::{
     catalog::{CatalogSelection, activate_external_model},
     ui::SearchState,
 };
-use crate::{
-    AnimationPlayer, AnimationSet, ClipTransition, VoxelRenderSettings,
-    assets::VoxelAnimationAsset, plugins::voxel_anim::LoopMode,
-};
 use bevy::prelude::*;
 use bevy::window::{PresentMode, PrimaryWindow};
+use bevy_rwr_assets::VoxelAnimationAsset;
+use bevy_voxel_anim::prelude::{
+    AnimationPlayer, AnimationSet, ClipTransition, LoopMode, VoxelRenderSettings,
+};
 
 pub(super) fn register(app: &mut App) {
     app.add_systems(Update, select_hollowing.in_set(ViewerSet::Shortcuts));

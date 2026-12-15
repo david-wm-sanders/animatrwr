@@ -1,11 +1,8 @@
 //! Draw evaluated stick constraints or their rest-pose counterparts in world space.
 use super::AnimationViewer;
-use crate::{
-    VoxelAnimSet, VoxelRenderSettings,
-    assets::VoxelModelAsset,
-    components::{SkeletonData, VoxelModelRef},
-};
 use bevy::prelude::*;
+use bevy_rwr_assets::VoxelModelAsset;
+use bevy_voxel_anim::prelude::{SkeletonData, VoxelAnimSet, VoxelModelRef, VoxelRenderSettings};
 
 pub(super) fn register(app: &mut App) {
     app.add_systems(Update, draw_stick_skeletons.in_set(VoxelAnimSet::DebugDraw));
@@ -63,7 +60,7 @@ mod tests {
             });
         register(&mut app);
 
-        let model = crate::parsing::parse_voxel_model(include_str!(
+        let model = bevy_rwr_assets::parse_voxel_model(include_str!(
             "../../assets/soldier_agent_female_xmas.model"
         ))
         .unwrap();

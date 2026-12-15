@@ -1,6 +1,6 @@
 //! Remove interiors in bind space, where all points on a bone share a rigid transform.
-use super::components::VoxelPoint;
 use bevy::math::IVec3;
+use bevy_rwr_assets::VoxelPoint;
 use std::borrow::Cow;
 
 /// Same-bone coverage required to omit a point from billboard geometry.

@@ -5,8 +5,10 @@ use super::{
     sampling::Frames,
     shutdown::Preparation,
 };
-use crate::{assets::RwrXmlAsset, catalog::request_xml, plugins::voxel_anim::VoxelGeometryCache};
 use bevy::{asset::LoadState, prelude::*};
+use bevy_rwr_assets::RwrXmlAsset;
+use bevy_voxel_anim::VoxelGeometryCache;
+use rwr_catalog::integration::request_xml;
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},

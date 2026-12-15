@@ -135,11 +135,13 @@ Run `cargo build --release` and distribute just `target/release/animatrwr.exe`. 
 
 ## Plugin setup
 
-`VoxelAnimPlugin` handles asset loading, spawning, playback and rendering. Add `ViewerPlugin` for the demo, cameras, controls, picker, HUD and LAB BENCH.
+Use [`bevy_voxel_anim`](crates/bevy_voxel_anim/) for asset loading, spawning, playback and rendering. Add `ViewerPlugin` for the demo, cameras, controls, picker, HUD and LAB BENCH. See the [workspace migration guide](docs/workspace-migration.md) for dependencies, renamed imports and loading options.
 
 ```rust
-use animatrwr::{ViewerPlugin, VoxelAnimPlugin, plugins::viewer::configure_rwr_source};
+use animatrwr::ViewerPlugin;
 use bevy::prelude::*;
+use bevy_voxel_anim::VoxelAnimPlugin;
+use rwr_catalog::integration::configure_rwr_source;
 
 fn main() {
     let mut app = App::new();
@@ -148,16 +150,15 @@ fn main() {
 }
 ```
 
-Call `configure_rwr_source` before `DefaultPlugins` for Steam discovery. Omit it for the embedded character only. Use `VoxelRenderSettings` for bind-pose and bone-colour overrides. The viewer manages search internally.
+Enable the `bevy` feature of `rwr_catalog` and call `configure_rwr_source` before `DefaultPlugins` for Steam discovery. Omit discovery for the embedded character only. Use `VoxelRenderSettings` for bind-pose and bone-colour overrides. The viewer manages search internally.
 
 ### Animation without the viewer
 
 `VoxelAnimPlugin` embeds its shader. One default-layer `Camera3d` renders voxels and outlines with a shared depth buffer. Supply your own model and animation assets and call `spawn_voxel_character` from a system with `Commands`.
 
 ```rust
-use animatrwr::{spawn_voxel_character, VoxelAnimPlugin};
-use animatrwr::assets::{VoxelAnimationAsset, VoxelModelAsset};
 use bevy::prelude::*;
+use bevy_voxel_anim::prelude::{VoxelAnimPlugin, VoxelAnimationAsset, VoxelModelAsset, spawn_voxel_character};
 
 fn main() {
     App::new()
@@ -211,13 +212,21 @@ Characters sharing a model and filter reuse its point buffer and mesh but keep i
 
 Agent workflows cover [benchmark comparisons](.agent/skills/benchmark-lab-bench/SKILL.md) and [rendering and export checks](.agent/skills/photographrwr/SKILL.md).
 
-- `src/plugins/voxel_anim/` handles spawning, clip evaluation, billboard meshes and materials. The update order is Controls → Spawn → Animate → UploadMaterials → DebugDraw.
+- `crates/bevy_voxel_anim/` handles spawning, clip evaluation, billboard meshes and materials. The update order is Controls → Spawn → Animate → UploadMaterials → DebugDraw.
 - `src/plugins/viewer/` manages selection, camera controllers, stress test, gizmos and UI. Input runs in mode, search and shortcut order.
+- `src/plugins/photographrwr/` handles headless exports and shares capture and PNG output with the viewer.
 - `crates/rwr_catalog/` discovers installations and indexes model paths without Bevy. Its optional `bevy` feature provides the shared asset source and catalogue loading for the viewer and Photographrwr.
 - `crates/rwr_data/` reads XML and validates references without Bevy.
 - `crates/bevy_rwr_assets/` prepares typed assets and skeleton frames. Add `RwrAssetPlugin` after Bevy's asset support to load files without rendering. `VoxelAnimPlugin` installs it automatically if absent.
 
-Run `cargo doc --no-deps --document-private-items --open` to browse the source documentation and `cargo test` to run the headless tests and Rustdoc examples.
+From the repository root, `cargo dev` runs the viewer with dynamic linking and `cargo rel` runs the release build. Pass application arguments after `--`. Run `cargo doc --workspace --no-deps --open` to browse the crate documentation and `cargo test --workspace` for tests and Rustdoc examples across all packages.
+
+Try the bundled examples without an RWR installation or graphics adapter.
+
+```sh
+cargo run -p rwr_data --example inspect -- src/assets/soldier_agent_female_xmas.model src/assets/soldier.animations
+cargo run -p bevy_voxel_anim --example playback
+```
 
 ### Rendering checklist
 

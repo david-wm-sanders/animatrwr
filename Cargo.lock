@@ -148,7 +148,6 @@ dependencies = [
  "clap",
  "png",
  "rwr_catalog",
- "rwr_data",
  "tempfile",
 ]
 

@@ -139,7 +139,7 @@ fn material_updates_follow_pose_and_debug_changes_on_both_passes() {
         assert_eq!(materials.len(), 2);
         for (_, material) in materials.iter() {
             let expected = if settings.bypass_skinning {
-                [Mat4::IDENTITY; bevy_voxel_anim::components::MAX_BONES]
+                [Mat4::IDENTITY; bevy_rwr_assets::MAX_BONES]
             } else {
                 world.get::<SkeletonData>(id).unwrap().skin_matrices
             };

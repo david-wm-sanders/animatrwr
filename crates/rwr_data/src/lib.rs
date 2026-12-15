@@ -1,5 +1,17 @@
 //! Engine-independent RWR model and animation data.
-//! Inspect the source via [xml] or consume it with [Model] and [AnimationSet].
+//! Inspect authored records via [xml] before consuming them with
+//! [`xml::ModelXml::validate`] or [`xml::AnimationsXml::validate`]. The validated
+//! model keeps unbound voxels, repeated assignments and every stick. Validation
+//! resolves particle IDs and checks references without imposing a renderer limit.
+//! Animation validation checks finite timing and a common, nonzero frame size.
+//!
+//! ```
+//! use rwr_data::{AnimationSet, Error, Model};
+//!
+//! fn compatible(model: &str, clips: &str) -> Result<bool, Error> {
+//!     AnimationSet::from_xml(clips)?.compatible_with(&Model::from_xml(model)?)
+//! }
+//! ```
 #![warn(missing_docs)]
 mod animation;
 mod error;

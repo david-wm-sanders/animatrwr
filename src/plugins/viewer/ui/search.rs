@@ -10,12 +10,14 @@ use bevy::ui::{UiGlobalTransform, UiSystems};
 
 use super::super::{
     ViewerMode, ViewerSet,
-    catalog::{CatalogSelection, ModelCatalog, activate_external_model},
+    catalog::{CatalogSelection, activate_external_model},
     controls::select_clip,
     stress_test::StressTestCharacter,
 };
 use super::SearchState;
-use crate::{AnimationPlayer, AnimationSet, ClipTransition, assets::VoxelAnimationAsset};
+use bevy_rwr_assets::VoxelAnimationAsset;
+use bevy_voxel_anim::components::{AnimationPlayer, AnimationSet, ClipTransition};
+use rwr_catalog::integration::LoadedCatalog;
 
 const ROW_HEIGHT: f32 = 30.;
 const ROW_GAP: f32 = 3.;
@@ -409,7 +411,7 @@ fn update_panel(
 }
 
 fn sorted_results(
-    catalog: Option<&ModelCatalog>,
+    catalog: Option<&LoadedCatalog>,
     animation: &VoxelAnimationAsset,
 ) -> Vec<(String, String, SearchChoice)> {
     let mut matches = catalog
@@ -460,7 +462,7 @@ fn update_results(
     search: Res<SearchState>,
     mut navigation: ResMut<SearchNavigation>,
     mode: Res<ViewerMode>,
-    catalog: Res<ModelCatalog>,
+    catalog: Res<LoadedCatalog>,
     animations: Res<Assets<VoxelAnimationAsset>>,
     characters: Query<&AnimationSet>,
     mut results: ResultRows,
@@ -707,7 +709,7 @@ mod tests {
         let mut app = App::new();
         app.init_resource::<ViewerMode>()
             .init_resource::<SearchNavigation>()
-            .init_resource::<ModelCatalog>()
+            .init_resource::<LoadedCatalog>()
             .init_resource::<crate::plugins::viewer::catalog::ViewerSelection>()
             .init_resource::<Assets<VoxelAnimationAsset>>()
             .insert_resource(SearchState {
@@ -749,11 +751,11 @@ mod tests {
 
     #[test]
     fn search_sorts_case_insensitively_and_keeps_catalog_indices() {
-        let animation = crate::parsing::parse_animation_asset(include_str!(
+        let animation = bevy_rwr_assets::parse_animation_asset(include_str!(
             "../../../assets/soldier.animations"
         ))
         .unwrap();
-        let catalog = ModelCatalog {
+        let catalog = LoadedCatalog {
             models: ["Z_Dance", "a_dance"]
                 .map(|name| (name.to_owned(), Handle::default()))
                 .into(),

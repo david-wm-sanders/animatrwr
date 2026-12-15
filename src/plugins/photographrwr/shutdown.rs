@@ -1,6 +1,6 @@
 use super::{PhotoRequest, PhotographrwrPlugin};
-use crate::catalog::try_configure_rwr_source;
 use bevy::prelude::*;
+use rwr_catalog::integration::try_configure_rwr_source;
 use std::{
     panic::{AssertUnwindSafe, catch_unwind},
     path::Path,

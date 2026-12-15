@@ -1,11 +1,12 @@
 //! Bound the points fetched from storage, since the mesh vertices are placeholders.
-use super::components::{MAX_BONES, SkeletonData, SkinnedMeshInstance, VoxelPoint};
+use super::components::{SkeletonData, SkinnedMeshInstance};
 use super::{SkinnedBillboardMaterial, VoxelRenderSettings};
 use bevy::{
     camera::primitives::Aabb,
     math::{Affine3A, Vec3A},
     prelude::*,
 };
+use bevy_rwr_assets::{MAX_BONES, VoxelPoint};
 use std::sync::Arc;
 
 /// Keep the bind-space boxes alive with the geometry even after asset reloads.

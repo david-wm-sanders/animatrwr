@@ -1,16 +1,16 @@
 //! Capture fixed views of the installed vanilla catalogue using the real viewer.
 //! Run with `cargo run --example outline_references --features bevy/dynamic_linking`.
-use animatrwr::{
-    AnimationPlayer, AnimationSet, ViewerPlugin, VoxelAnimPlugin, VoxelAnimSet,
-    assets::VoxelAnimationAsset,
-    plugins::viewer::{AnimationViewer, DiscoveredRwrFiles, configure_rwr_source},
-};
+use animatrwr::{ViewerPlugin, plugins::viewer::AnimationViewer};
 use bevy::{
     prelude::*,
     render::view::screenshot::{Screenshot, ScreenshotCaptured},
     window::WindowResolution,
     winit::WinitSettings,
 };
+use bevy_voxel_anim::prelude::{
+    AnimationPlayer, AnimationSet, VoxelAnimPlugin, VoxelAnimSet, VoxelAnimationAsset,
+};
+use rwr_catalog::integration::{DiscoveredRwrFiles, configure_rwr_source};
 use std::{fs, path::Path};
 
 const SHOTS: [&str; 8] = [

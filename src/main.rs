@@ -2,13 +2,15 @@
 mod cli;
 
 use animatrwr::{
-    ViewerPlugin, VoxelAnimPlugin,
+    ViewerPlugin,
     plugins::photographrwr::run_headless,
-    plugins::viewer::{AnimationViewer, BenchmarkPreset, LabBenchPlugin, configure_rwr_source},
+    plugins::viewer::{AnimationViewer, BenchmarkPreset, LabBenchPlugin},
 };
 use bevy::prelude::*;
 use bevy::window::WindowResolution;
+use bevy_voxel_anim::VoxelAnimPlugin;
 use cli::Cli;
+use rwr_catalog::integration::configure_rwr_source;
 
 fn main() -> AppExit {
     let args = Cli::parse_validated();
@@ -60,9 +62,8 @@ fn main() -> AppExit {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use animatrwr::{
-        catalog::DiscoveredRwrFiles,
-        plugins::photographrwr::{CapturedPhoto, PhotographrwrPlugin, PreparedPhoto, Selection},
+    use animatrwr::plugins::photographrwr::{
+        CapturedPhoto, PhotographrwrPlugin, PreparedPhoto, Selection,
     };
     use bevy::{
         asset::io::{AssetSourceBuilder, memory::MemoryAssetReader},
@@ -70,6 +71,7 @@ mod tests {
         render::{RenderApp, render_resource::TextureFormat, renderer::RenderDevice},
     };
     use clap::Parser;
+    use rwr_catalog::integration::DiscoveredRwrFiles;
     use std::{
         path::Path,
         sync::{
@@ -215,7 +217,7 @@ mod tests {
         .add_plugins(PhotographrwrPlugin);
         if !outlined {
             // Expose the red surface to the transparent background at the silhouette.
-            use animatrwr::plugins::voxel_anim::SkinnedBillboardMaterial;
+            use bevy_voxel_anim::SkinnedBillboardMaterial;
             let expose_edges = |mut materials: ResMut<Assets<SkinnedBillboardMaterial>>| {
                 for (_, material) in materials.iter_mut() {
                     material.uniforms.outline_offset = 0.0;
@@ -245,7 +247,7 @@ mod tests {
                   captured: Option<Res<CapturedPhoto>>,
                   prepared: Option<Res<PreparedPhoto>>,
                   selection: Option<Res<Selection>>,
-                  players: Query<(&animatrwr::AnimationPlayer, &Children)>| {
+                  players: Query<(&bevy_voxel_anim::components::AnimationPlayer, &Children)>| {
                 assert!(windows.is_empty());
                 assert!(start.elapsed() < Duration::from_secs(30));
                 if let Some(PreparedPhoto::Character(entity)) = prepared.as_deref() {

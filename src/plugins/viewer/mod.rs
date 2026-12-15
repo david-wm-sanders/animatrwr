@@ -9,14 +9,9 @@ mod photo;
 mod stress_test;
 mod ui;
 
-pub use crate::catalog::{DiscoveredRwrFiles, configure_rwr_source};
-pub use crate::plugins::voxel_anim::VoxelHollowing;
-use crate::{
-    VoxelAnimSet,
-    plugins::voxel_anim::{LoopMode, VoxelGeometryCache},
-};
 pub use benchmark::{BenchmarkPreset, LabBenchPlugin, PartialGrid};
 use bevy::prelude::*;
+use bevy_voxel_anim::{LoopMode, VoxelAnimSet, VoxelGeometryCache, VoxelHollowing};
 pub use camera::setup_scene;
 pub use catalog::DemoCharacter;
 
@@ -59,10 +54,10 @@ enum ViewerSet {
     Shortcuts,
 }
 
-/// Installs the interactive viewer after [`crate::VoxelAnimPlugin`].
+/// Installs the interactive viewer after [`bevy_voxel_anim::VoxelAnimPlugin`].
 ///
 /// Includes the fallback character, camera controllers, model catalog, controls,
-/// picker, HUD, skeleton overlay and stress test. Call [`configure_rwr_source`]
+/// picker, HUD, skeleton overlay and stress test. Call [`rwr_catalog::integration::configure_rwr_source`]
 /// before `DefaultPlugins` to enable external game data.
 pub struct ViewerPlugin {
     /// Initial filter on each LAB BENCH entry, including automated runs.

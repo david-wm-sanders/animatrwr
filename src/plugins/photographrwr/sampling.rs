@@ -1,13 +1,13 @@
 use super::{PhotoRequest, Sampling};
-use crate::assets::AnimationClip;
 use bevy::prelude::Resource;
+use bevy_rwr_assets::AnimationClip;
 use std::path::PathBuf;
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::assets::Keyframe;
     use bevy::prelude::Vec3;
+    use bevy_rwr_assets::Keyframe;
 
     fn clip(looped: bool) -> AnimationClip {
         AnimationClip {

@@ -1,17 +1,19 @@
 //! Headless plugin checks exercise the real schedules without a window or GPU.
-use super::{
-    AnimationViewer, DemoCharacter,
-    catalog::{ModelCatalog, ViewerSelection},
+use super::{AnimationViewer, DemoCharacter, catalog::ViewerSelection};
+use crate::ViewerPlugin;
+use bevy::{prelude::*, render::storage::ShaderBuffer};
+use bevy_rwr_assets::{
+    VoxelAnimationAsset, VoxelModelAsset, parse_animation_asset, parse_voxel_model,
 };
-use crate::{
-    AnimationFinished, AnimationPlayer, ViewerPlugin, VoxelAnimPlugin, VoxelSpawnFailed,
-    assets::{VoxelAnimationAsset, VoxelModelAsset},
-    components::{PendingVoxelCharacter, SkeletonData, SkinnedMeshInstance},
-    parsing::{parse_animation_asset, parse_voxel_model},
-    plugins::voxel_anim::VoxelGeometryCache,
+use bevy_voxel_anim::{
+    VoxelAnimPlugin, VoxelGeometryCache,
+    components::{
+        AnimationFinished, AnimationPlayer, AnimationSet, PendingVoxelCharacter, SkeletonData,
+        SkinnedMeshInstance, VoxelSpawnFailed,
+    },
     spawn_voxel_character,
 };
-use bevy::{prelude::*, render::storage::ShaderBuffer};
+use rwr_catalog::integration::LoadedCatalog;
 
 fn core_app(mut app: App) -> App {
     app.add_plugins((MinimalPlugins, AssetPlugin::default()))
@@ -139,7 +141,7 @@ fn viewer_with_catalog() -> App {
         .single(world)
         .unwrap();
     let (model, animations) = assets(world);
-    *world.resource_mut::<ModelCatalog>() = ModelCatalog {
+    *world.resource_mut::<LoadedCatalog>() = LoadedCatalog {
         models: vec![("first".into(), model.clone()), ("second".into(), model)],
         animations: Some(animations),
     };
@@ -152,8 +154,8 @@ fn viewer_with_catalog() -> App {
 
 #[test]
 fn configure_set_spawns_a_filtered_paused_pose_in_one_update() {
-    use crate::plugins::voxel_anim::{BoneBounds, VoxelCounts, sample_paused_pose};
-    use crate::{VoxelHollowing, VoxelSpawnSet, spawn_voxel_character_with_playback};
+    use bevy_voxel_anim::{BoneBounds, VoxelCounts, sample_paused_pose};
+    use bevy_voxel_anim::{VoxelHollowing, VoxelSpawnSet, spawn_voxel_character_with_playback};
     let mut app = core_app(App::new());
     app.add_plugins(TransformPlugin);
     let (model, clips) = assets(app.world_mut());
@@ -205,8 +207,8 @@ fn configure_set_spawns_a_filtered_paused_pose_in_one_update() {
 
 #[test]
 fn f5_preserves_a_paused_blend_and_switches_the_entire_grid() {
-    use crate::plugins::voxel_anim::{CharacterHollowing, VoxelCounts};
-    use crate::{ClipTransition, VoxelHollowing::*};
+    use bevy_voxel_anim::{CharacterHollowing, VoxelCounts};
+    use bevy_voxel_anim::{VoxelHollowing::*, components::ClipTransition};
     let mut app = viewer_with_catalog();
     let world = app.world_mut();
     let id = world.resource::<ViewerSelection>().character.unwrap();
@@ -277,7 +279,7 @@ fn space_replays_finished_clips_and_resumes_mid_clip() {
     let mut app = viewer_with_catalog();
     let world = app.world_mut();
     let id = world.resource::<ViewerSelection>().character.unwrap();
-    let handle = world.get::<crate::AnimationSet>(id).unwrap().0.clone();
+    let handle = world.get::<AnimationSet>(id).unwrap().0.clone();
     let end = {
         let mut animations = world.resource_mut::<Assets<VoxelAnimationAsset>>();
         let clip = &mut animations.get_mut(&handle).unwrap().clips[0];
@@ -320,8 +322,12 @@ fn loop_mode_wraps_without_completion_and_carries_through_the_grid() {
     let mut app = viewer_with_catalog();
     let world = app.world_mut();
     let id = world.resource::<ViewerSelection>().character.unwrap();
-    let single = world.get::<crate::AnimationSet>(id).unwrap().0.clone();
-    let grid = world.resource::<ModelCatalog>().animations.clone().unwrap();
+    let single = world.get::<AnimationSet>(id).unwrap().0.clone();
+    let grid = world
+        .resource::<LoadedCatalog>()
+        .animations
+        .clone()
+        .unwrap();
     let end = {
         let mut animations = world.resource_mut::<Assets<VoxelAnimationAsset>>();
         for handle in [&single, &grid] {
@@ -433,7 +439,7 @@ fn hud_reports_a_failed_selection_and_model_switching_recovers() {
     empty.points.clear();
     empty.point_count = 0;
     let empty = world.resource_mut::<Assets<VoxelModelAsset>>().add(empty);
-    world.resource_mut::<ModelCatalog>().models[0].1 = empty;
+    world.resource_mut::<LoadedCatalog>().models[0].1 = empty;
     let next = |world: &mut World| {
         let mut input = world.resource_mut::<ButtonInput<KeyCode>>();
         input.reset(KeyCode::KeyM);
@@ -465,10 +471,10 @@ fn broad_search_selects_late_rows_and_updates_the_orbit_after_model_changes() {
     let mut small = demo_model();
     small.rest_pose_center = Vec3::new(0., 8., 0.);
     let small = world.resource_mut::<Assets<VoxelModelAsset>>().add(small);
-    let catalog = world.resource::<ModelCatalog>();
+    let catalog = world.resource::<LoadedCatalog>();
     let animation = catalog.animations.clone().unwrap();
     let original = world.resource::<ViewerSelection>().character.unwrap();
-    world.get_mut::<crate::AnimationSet>(original).unwrap().0 = animation.clone();
+    world.get_mut::<AnimationSet>(original).unwrap().0 = animation.clone();
     {
         let mut animations = world.resource_mut::<Assets<VoxelAnimationAsset>>();
         let clips = &mut *animations.get_mut(&animation).unwrap();
@@ -481,7 +487,7 @@ fn broad_search_selects_late_rows_and_updates_the_orbit_after_model_changes() {
         }
     }
     world
-        .resource_mut::<ModelCatalog>()
+        .resource_mut::<LoadedCatalog>()
         .models
         .push(("tiny".into(), small));
     let select = |world: &mut World, label: &str| {
@@ -571,7 +577,7 @@ fn queue_key(app: &mut App, code: KeyCode, text: &str, repeat: bool) {
 fn picker_keyboard_focus_tracks_filtered_rows_until_confirmed() {
     let mut app = viewer_with_catalog();
     let world = app.world_mut();
-    let mut catalog = world.resource_mut::<ModelCatalog>();
+    let mut catalog = world.resource_mut::<LoadedCatalog>();
     let model = catalog.models[0].1.clone();
     // The non-matching model sorts between the two matching rows.
     catalog.models = ["alpha dog", "beta cat", "gamma dog"]
@@ -717,7 +723,7 @@ fn hud_refreshes_stats_and_restores_changed_labels_after_hiding() {
     smaller.point_count = smaller.points.len();
     let world = app.world_mut();
     let smaller = world.resource_mut::<Assets<VoxelModelAsset>>().add(smaller);
-    world.resource_mut::<ModelCatalog>().models[0].1 = smaller;
+    world.resource_mut::<LoadedCatalog>().models[0].1 = smaller;
     app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
         std::time::Duration::from_millis(100),
     ));
@@ -744,7 +750,11 @@ fn grid_search_switches_every_player_and_keeps_the_clip_on_exit() {
     use bevy::camera_controller::free_camera::FreeCameraState;
     let mut app = viewer_with_catalog();
     let world = app.world_mut();
-    let handle = world.resource::<ModelCatalog>().animations.clone().unwrap();
+    let handle = world
+        .resource::<LoadedCatalog>()
+        .animations
+        .clone()
+        .unwrap();
     {
         let mut assets = world.resource_mut::<Assets<VoxelAnimationAsset>>();
         let mut animation = assets.get_mut(&handle).unwrap();
@@ -896,7 +906,7 @@ fn viewer_loads_fallback_and_round_trips_the_grid() {
 fn installed_catalog_and_grid() {
     let mut app = App::new();
     let path = std::env::var_os("RWR_DIR").map(std::path::PathBuf::from);
-    super::configure_rwr_source(&mut app, path.as_deref());
+    rwr_catalog::integration::configure_rwr_source(&mut app, path.as_deref());
     let mut app = core_app(app);
     app.add_message::<bevy::window::RequestRedraw>()
         .add_plugins((
@@ -906,7 +916,7 @@ fn installed_catalog_and_grid() {
         ));
     let candidates = app
         .world()
-        .resource::<super::DiscoveredRwrFiles>()
+        .resource::<rwr_catalog::integration::DiscoveredRwrFiles>()
         .models()
         .len();
     assert!(candidates > 0);
@@ -926,7 +936,7 @@ fn installed_catalog_and_grid() {
     }
     let world = app.world_mut();
     assert_eq!(count::<DemoCharacter>(world), 0);
-    let catalog = world.resource::<ModelCatalog>();
+    let catalog = world.resource::<LoadedCatalog>();
     let count_models = catalog.models.len();
     let index = world.resource::<ViewerSelection>().active;
     let animations = world
@@ -1047,9 +1057,9 @@ fn f12_respects_viewer_state_and_cleans_up_after_timeout() {
 #[test]
 #[ignore = "requires installed RWR models"]
 fn measure_catalogue_interiors() {
-    use crate::discovery::{discover_vanilla_models, find_rwr_install_path};
     use bevy_rwr_assets::VoxelPoint;
     use bevy_voxel_anim::{VoxelHollowing::Neighbours, surface_points};
+    use rwr_catalog::discovery::{discover_vanilla_models, find_rwr_install_path};
     let path = std::env::var_os("RWR_DIR").map(std::path::PathBuf::from);
     let root = find_rwr_install_path(path.as_deref()).unwrap();
     let clouds: Vec<_> = discover_vanilla_models(&root)
