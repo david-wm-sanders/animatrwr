@@ -1,6 +1,6 @@
 # Photographrwr — Convert PNG sequences to animated WebP, GIF and MP4
 
-**Status** — Draft for review · Animated WebP first · Implementation pending
+**Status** — Stage 1 complete · Transparent animated WebP next
 
 Turn a [Photographrwr sequence](plan_photographrwr.md#animation-sequence) into a shareable animation with one PowerShell command. Keep the original PNGs untouched. The converter runs independently of Rust, Bevy and the game installation.
 
@@ -11,8 +11,8 @@ Turn a [Photographrwr sequence](plan_photographrwr.md#animation-sequence) into a
 | Output | Best suited to | Background when omitted | Encoding |
 | --- | --- | --- | --- |
 | **Animated WebP** | Transparent characters over changing backgrounds | Preserve source alpha | Lossless, full colour |
-| GIF | Sharing where GIF is required | Solid `#202020` | Shared palette, up to 256 colours |
-| MP4 | Conventional video playback | Solid `#202020` | H.264, CRF 18 |
+| GIF | Sharing where GIF is required | Solid `#1a1a1e` | Shared palette, up to 256 colours |
+| MP4 | Conventional video playback | Solid `#1a1a1e` | H.264, CRF 18 |
 
 WebP preserves partially transparent outline pixels. GIF offers binary transparency, which would force a cutoff through those edges. Composite GIF and H.264 exports over a solid colour before encoding. Allow the same treatment for WebP when the user supplies a colour.
 
@@ -65,13 +65,15 @@ flowchart TD
 
 ### Stage 1 — Validate the sequence and protect existing exports
 
-- [ ] Create `scripts/Convert-Sequence.ps1` for Windows PowerShell 5.1 and PowerShell 7. Include comment-based help and the examples above.
-- [ ] Locate FFmpeg and FFprobe on PATH. Check encoder availability for the selected format and identify missing dependencies in errors.
-- [ ] Resolve literal paths and pass native arguments as arrays. Validate colour tokens before constructing filters. Reject unsupported extensions, invalid rates and explicit MP4 loop settings.
-- [ ] Check contiguous numeric indices from one, with at least four digits and no duplicate indices. Ignore unrelated files. Report the first missing or malformed numbered frame.
-- [ ] Probe the sequence dimensions with FFprobe. Reject inconsistent sizes or unreadable frames. Pass `-framerate` and `-start_number 1` before the `%04d.png` input.
-- [ ] Print frame count, dimensions, rate, expected duration and destination. Create missing output directories and encode to a unique sibling file retaining the destination extension.
-- [ ] Check native exit codes and output validity before publishing. Honour overwrite protection at publication, remove temporary files on failure and return a non-zero exit code.
+- [x] Create `scripts/Convert-Sequence.ps1` for Windows PowerShell 5.1 and PowerShell 7. Include comment-based help and the examples above.
+- [x] Locate FFmpeg and FFprobe on PATH. Check encoder availability for the selected format and identify missing dependencies in errors.
+- [x] Resolve literal paths and pass native arguments as arrays. Validate colour tokens before constructing filters. Reject unsupported extensions, invalid rates and explicit MP4 loop settings.
+- [x] Check contiguous numeric indices from one, with at least four digits and no duplicate indices. Ignore unrelated files. Report the first missing or malformed numbered frame.
+- [x] Probe the sequence dimensions with FFprobe. Reject inconsistent sizes or unreadable frames. Pass `-framerate` and `-start_number 1` before the `%04d.png` input.
+- [x] Print frame count, dimensions, rate, expected duration and destination. Create missing output directories and encode to a unique sibling file retaining the destination extension.
+- [x] Check native exit codes and output validity before publishing. Honour overwrite protection at publication, remove temporary files on failure and return a non-zero exit code.
+
+**Stage 1 results** — Windows PowerShell 5.1 and FFmpeg 8.1.1 validated all 17 panda frames at 1024×1024 for each destination format. Disposable fixtures covered fractional FPS, paths with spaces and brackets, invalid options, missing and duplicate numbers, damaged PNGs and mismatched dimensions. A synthetic GIF verified temporary output cleanup, overwrite protection and replacement after success. PowerShell 7 remains untested. The script currently stops after validation. Stage 2 will connect the export helper to WebP.
 
 ### Stage 2 — Export transparent animated WebP first
 
