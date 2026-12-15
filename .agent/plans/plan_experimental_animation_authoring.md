@@ -1,6 +1,6 @@
 # animatrwr — Experimental animation authoring
 
-**Status** — Stage 1 complete · Awaiting review before Stage 2 · All five approaches open for investigation
+**Status** — Stage 2 complete · Stage 3 next · All five approaches open for investigation
 
 Can an agent take a description such as “do the running man for two seconds” or a set of pose references, author an original RWR animation, inspect its own work with Photographrwr and improve it? Start with one pose and build towards a recognisable dance. Keep the first attempts so we can see what the feedback actually changed.
 
@@ -270,9 +270,23 @@ Photographrwr omits the repeated running endpoint and exports the final half-sec
 
 **Local evidence** — See `experiments/animation-authoring/baseline/v01/notes.md` for reproduction, `rigs/vanilla_humanoid.{json,md}` for the map and diagram and `references/` for coordinate and timing notes under the same experiment root. Renders and measurements are under `target/animation-authoring/baseline/v01/`. These directories are ignored and local to this checkout.
 
-### Stages 2–9
+### Stage 2 — Reproduce a known pose with direct XML
 
-- [ ] **Stage 2 — Reproduce a known pose with direct XML** — Reloaded coordinates agree with the source pose. Matching cameras show the same skeleton and skin. Scratch package selection is confirmed.
+- [x] **1. Write the pose** — Use the first vanilla `salute` key as an arms-down reference. Write its 15 ordered positions into a standalone one-frame clip named `lab_neutral`.
+- [x] **2. Verify the library** — Pair `game/vanilla` with the local `lab/neutral` package. Reload the XML, compare all coordinates and evaluate the skin transforms.
+- [x] **3. Compare the renders** — Match the Stage 1 cameras for the skeleton, overlay and full character. Compare decoded RGBA pixels with the original frame and inspect the results.
+- [x] **4. Record the evidence** — Document the reproduction steps and any corrections. Keep the generated library and renders local.
+
+#### Stage 2 results · based on `87f797e`
+
+**An animation-only package works.** With `--asset-root "lab=experiments/animation-authoring/neutral/v01/packages" --package game/vanilla --animations-from lab/neutral`, the existing CLI accepted 267 of 267 vanilla model candidates structurally. All 12 captures used the explicit `lab/neutral` library and `lab_neutral` clip. This path requires no model copies or changes to discovery.
+
+The first attempt reproduced the arms-down pose with zero coordinate corrections. All 45 position components matched the original key bit-for-bit after parsing. The evaluated 15 joints, 17 bone transforms and 17 skin matrices matched exactly. For `soldier_agent_female`, all 12 comparisons against Stage 1 frame `0001.png` had **zero changed RGBA pixels** across 3,145,728 pixels. These covered the four fixed cameras at 512 × 512 for skeletons with markers, overlays with markers and full characters.
+
+**Local evidence** — The one-frame XML and reproduction notes are under `experiments/animation-authoring/neutral/v01/`. See `target/animation-authoring/neutral/v01/` for logs, renders and `comparison.txt`. The inspector's `verify_neutral` example compares the installed and scratch libraries directly. The isolated tools passed strict Clippy.
+
+### Stages 3–9
+
 - [ ] **Stage 3 — Create an original static pose** — A clear one-handed greeting from text, with a recorded visual diagnosis and revision. **Checkpoint A**
 - [ ] **Stage 4 — Animate a wave** — Anticipation, lift, wave and recovery read clearly. The non-looping clip holds its final pose. Review keys and intermediate samples.
 - [ ] **Stage 5 — Create a simple loop** — A repeating weight shift survives several cycles without a visible hitch or unintentional foot drift. Save contact sheets and a timed preview. **Checkpoint B**
