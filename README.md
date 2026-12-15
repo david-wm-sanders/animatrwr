@@ -212,7 +212,8 @@ Agent workflows cover [benchmark comparisons](.agent/skills/benchmark-lab-bench/
 - `src/plugins/voxel_anim/` handles spawning, clip evaluation, billboard meshes and materials. The update order is Controls → Spawn → Animate → UploadMaterials → DebugDraw.
 - `src/plugins/viewer/` manages selection, camera controllers, stress test, gizmos and UI. Input runs in mode, search and shortcut order.
 - `src/catalog.rs` shares catalogue logic with `src/plugins/photographrwr/`, the headless renderer.
-- `src/assets/` defines runtime assets and loaders. `src/parsing/` reads XML and validates references. `src/skeleton.rs` builds rest and animated bone frames.
+- `crates/rwr_data/` reads XML and validates references without Bevy.
+- `crates/bevy_rwr_assets/` prepares typed assets and skeleton frames. Add `RwrAssetPlugin` after Bevy's asset support to load files without rendering. `VoxelAnimPlugin` installs it automatically if absent.
 
 Run `cargo doc --no-deps --document-private-items --open` to browse the source documentation and `cargo test` to run the headless tests and Rustdoc examples.
 

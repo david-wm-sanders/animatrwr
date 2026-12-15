@@ -143,6 +143,7 @@ name = "animatrwr"
 version = "0.2.5"
 dependencies = [
  "bevy",
+ "bevy_rwr_assets",
  "bytemuck",
  "clap",
  "png",
@@ -1249,6 +1250,15 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 2.0.119",
+]
+
+[[package]]
+name = "bevy_rwr_assets"
+version = "0.1.0"
+dependencies = [
+ "bevy",
+ "rwr_data",
+ "tempfile",
 ]
 
 [[package]]

@@ -1,6 +1,6 @@
 # animatrwr — Cargo workspace and modular architecture
 
-**Status** — Phase 2 complete · Checkpoint B approved · Bevy 0.20.1
+**Status** — Phase 3 complete · Checkpoint C approved · Phase 4 next · Bevy 0.20.1
 
 Make RWR files and installed catalogues useful to ordinary Rust tools. Let Bevy applications animate bundled characters without installing RWR or pulling in Steam discovery. Keep the viewer, LAB BENCH and Photographrwr working throughout the migration.
 
@@ -80,7 +80,7 @@ Declare Bevy centrally with default features disabled. Each package enables its 
 
 ## Where parsing belongs
 
-The [current model parser](../../src/parsing/model.rs) both interprets RWR files and prepares renderable points. Separate those decisions so a tool can inspect everything that a renderer omits.
+The [model validator](../../crates/rwr_data/src/model.rs) resolves source references. The [asset conversion](../../crates/bevy_rwr_assets/src/model.rs) prepares renderable points. This separation lets tools inspect everything the renderer omits.
 
 ```mermaid
 flowchart LR
@@ -95,7 +95,7 @@ flowchart LR
 
 ### Source and validated representations
 
-- Expose the [supported XML fields](../../src/parsing/xml.rs) in source order. Preserve particle IDs, integer voxel coordinates, sRGB channels, alpha, binding groups and original frame order. Allow inspection before reference validation. Exact XML round-tripping and unknown fields are outside this migration.
+- Expose the [supported XML fields](../../crates/rwr_data/src/xml.rs) in source order. Preserve particle IDs, integer voxel coordinates, sRGB channels, alpha, binding groups and original frame order. Allow inspection before reference validation. Exact XML round-tripping and unknown fields are outside this migration.
 - Use primitive numbers and arrays in the engine-independent API. Provide raw deserialisation, consuming validation and convenient `Model::from_xml` and `AnimationSet::from_xml` entry points.
 - Resolve sparse particle IDs to dense indices. Retain all voxels, duplicate bindings in order, unbound voxels and every valid stick, including those beyond the renderer's 17-bone limit. Provide first-binding lookup without discarding other assignments.
 - Preserve clip order, sort validated keyframes by time and retain named and numeric aliases. Share frame particle-count checks and model compatibility logic with catalogue consumers.
@@ -274,12 +274,27 @@ The bundled pair matched at 15 particles, 2,009 bound voxels and 13 frames. The 
 
 ## Phase 3 — bevy_rwr_assets
 
-- [ ] Extract typed assets, consuming conversions, skeleton preparation, loader registration and `RwrAssetPlugin`. Retire the temporary parser adapters.
-- [ ] Exercise all three extensions, wrong roots, missing files, unsupported first bindings, duplicate bindings and malformed input.
-- [ ] Compare point order, colour, bone assignments, capacities, skeleton metadata, animation timing and rendered references against Phase 1.
-- [ ] Check independent compilation without GPU rendering and compare conversion allocations and retained memory.
+- [x] Extract typed assets, consuming conversions, skeleton preparation, loader registration and `RwrAssetPlugin`. Retire the temporary parser adapters.
+- [x] Exercise all three extensions, wrong roots, missing files, unsupported first bindings, duplicate bindings and malformed input.
+- [x] Compare point order, colour, bone assignments, capacities, skeleton metadata, animation timing and rendered references against Phase 1.
+- [x] Check independent compilation without GPU rendering and compare conversion allocations and retained memory.
 
 **Checkpoint C** — Review asset and image parity before changing discovery.
+
+Repeated the Phase 1 capture commands and square F12 fixture in an isolated copy. All 290 PNGs matched the five reference manifests byte for byte. See `target/workspace-refactor/phase3/images.csv`. The installed grid test reproduced 45,291,456 geometry bytes. Formatting, workspace checks, documentation, 106 workspace tests (six ignored) and strict asset-crate Clippy passed. After the image comparison, the final conversion guard for callers using shorter constraint ranges was verified against the same full catalogue dump. Registration tests cover both automatic installation and reuse of explicitly registered assets.
+
+The [asset plugin](../../crates/bevy_rwr_assets/src/lib.rs) owns the three loaders. Existing application imports re-export the same types and functions. Isolated `cargo test -p bevy_rwr_assets --locked` passed eight unit tests and the [AssetServer integration test](../../crates/bevy_rwr_assets/tests/loaders.rs). The normal dependency tree excludes Bevy rendering, PBR, WGPU and windowing.
+
+Compared isolated dev builds of `3b75b81` and the Phase 3 working tree under `target/workspace-refactor/phase3/`. Both ran the same temporary `examples/measure.rs` over sorted, preloaded XML. All 267 model debug dumps including point capacities, ordered colours, bone assignments and rest metadata, plus 556 clips and sorted alias mappings, matched byte for byte. Combined SHA-256 was `980195ED7899226B36670CA22FA08CA0DC9A0F04409DA245710698ED38A18CFF`.
+
+| Parser heap measurement | Phase 1 | Phase 3 |
+| --- | ---: | ---: |
+| Allocation and reallocation calls | 3,870,899 | 3,872,808 |
+| Cumulative requested bytes | 251,402,848 | 247,042,482 |
+| Peak live bytes | 19,127,821 | 19,127,506 |
+| Retained bytes | 19,049,281 | 19,010,689 |
+
+The counting allocator measured from immediately before parsing through retaining the converted catalogue, excluding XML input, preallocated result slots and dump formatting. Reallocations count the full requested size. Calls increased by 0.05%, peak live bytes stayed nearly unchanged and retained storage fell by 38,592 bytes. These are Rust allocation requests, separate from process and GPU memory.
 
 ## Phase 4 — rwr_catalog
 
@@ -364,7 +379,7 @@ Record the revision, commands, output locations, findings and decision at each c
 | --- | --- | --- |
 | A · Baseline | `3b75b81` | [Phase 1 evidence](#phase-1--architecture-and-baseline) · 290 matching PNGs, 267 models, 556 clips, four Standard runs. Two pre-existing Clippy findings. Baseline approved for extraction. |
 | B · Data | `50dc5cf` plus tests and example | Installed and bundled files verified with the standalone inspector. No Bevy dependencies. Approved. |
-| C · Assets | | |
+| C · Assets | `67d9d25` plus Phase 3 changes | All 267 models, 556 clips and 290 images matched Phase 1. Independent loader tests passed. User verified `cargo dev` and approved Checkpoint C. |
 | D · Catalogue | | |
 | E · ECS | | |
 | F · Plugin | | |

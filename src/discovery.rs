@@ -219,7 +219,7 @@ pub fn discover_vanilla_models(install_dir: &Path) -> std::io::Result<Vec<PathBu
             {
                 xml_count += 1;
                 if let Ok(xml) = std::fs::read_to_string(&path) {
-                    let root = crate::parsing::xml_root_tag(&xml);
+                    let root = rwr_data::xml_root_tag(&xml);
                     if root.as_deref() != Some("model") {
                         other_root += 1;
                     } else if !xml.contains("<skeleton") || !xml.contains("<stick") {

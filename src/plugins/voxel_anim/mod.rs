@@ -8,10 +8,10 @@ mod mesh;
 mod point_cloud;
 mod spawn;
 
-use crate::assets::*;
 use crate::components::AnimationFinished;
 pub(crate) use animation::sample_paused_pose;
 use bevy::prelude::*;
+use bevy_rwr_assets::RwrAssetPlugin;
 pub(crate) use bounds::BoneBounds;
 pub(crate) use cache::{VoxelCounts, VoxelGeometryCache};
 pub use material::{SkinnedBillboardMaterial, SkinnedUniforms, VoxelRenderSettings};
@@ -48,13 +48,10 @@ pub struct VoxelAnimPlugin;
 impl Plugin for VoxelAnimPlugin {
     fn build(&self, app: &mut App) {
         bevy::asset::embedded_asset!(app, "skinned_billboard.wesl");
-        app.init_asset::<VoxelModelAsset>()
-            .init_asset::<VoxelAnimationAsset>()
-            .init_asset::<RwrXmlAsset>()
-            .init_asset_loader::<VoxelModelLoader>()
-            .init_asset_loader::<VoxelAnimationLoader>()
-            .init_asset_loader::<RwrXmlLoader>()
-            .add_plugins(MaterialPlugin::<SkinnedBillboardMaterial>::default())
+        if !app.is_plugin_added::<RwrAssetPlugin>() {
+            app.add_plugins(RwrAssetPlugin);
+        }
+        app.add_plugins(MaterialPlugin::<SkinnedBillboardMaterial>::default())
             .init_resource::<VoxelRenderSettings>()
             .init_resource::<VoxelGeometryCache>()
             .add_message::<AnimationFinished>()

@@ -21,6 +21,26 @@ fn core_app(mut app: App) -> App {
     app
 }
 
+#[test]
+fn animation_plugin_reuses_explicit_asset_registration() {
+    use bevy_rwr_assets::RwrAssetPlugin;
+    let mut app = App::new();
+    app.add_plugins((MinimalPlugins, AssetPlugin::default(), RwrAssetPlugin))
+        .add_plugins(bevy::mesh::MeshPlugin)
+        .init_asset::<ShaderBuffer>();
+    let handle = app
+        .world_mut()
+        .resource_mut::<Assets<VoxelModelAsset>>()
+        .add(demo_model());
+    app.add_plugins(VoxelAnimPlugin);
+    assert!(
+        app.world()
+            .resource::<Assets<VoxelModelAsset>>()
+            .contains(handle.id())
+    );
+    assert!(core_app(App::new()).is_plugin_added::<RwrAssetPlugin>());
+}
+
 fn demo_model() -> VoxelModelAsset {
     parse_voxel_model(include_str!("../../assets/soldier_agent_female_xmas.model")).unwrap()
 }

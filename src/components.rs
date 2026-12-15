@@ -5,19 +5,7 @@ use bevy::prelude::*;
 
 use crate::assets::{AnimationClip, VoxelAnimationAsset, VoxelModelAsset};
 
-/// Maximum supported sticks per character, mirrored in `skinned_billboard.wesl`.
-pub const MAX_BONES: usize = 17;
-
-/// A voxel in model rest space, rigidly attached to one stick.
-#[derive(Copy, Clone, Debug)]
-pub struct VoxelPoint {
-    /// Billboard center in model coordinates.
-    pub position: Vec3,
-    /// Linear RGBA before packing for the GPU.
-    pub color: LinearRgba,
-    /// Zero-based index into the supported sticks.
-    pub bone_index: u32,
-}
+pub use bevy_rwr_assets::{MAX_BONES, VoxelPoint};
 
 /// The most recently evaluated pose in model space.
 #[derive(Component, Clone, Debug)]

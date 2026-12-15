@@ -1,7 +1,7 @@
 //! Deserialize animation clips and index both named and numeric aliases.
-use super::AnimationsXml;
-use crate::assets::{AnimationClip, Keyframe, VoxelAnimationAsset};
+use crate::{AnimationClip, Keyframe, VoxelAnimationAsset};
 use bevy::prelude::*;
+use rwr_data::xml::AnimationsXml;
 use std::io::{Error, ErrorKind};
 
 /// Parses clips in file order and sorts each clip's keyframes by time.
@@ -13,30 +13,36 @@ pub fn parse_animation_asset(xml_data: &str) -> Result<VoxelAnimationAsset, Erro
     let set = AnimationsXml::from_xml(xml_data)
         .and_then(AnimationsXml::validate_timing)
         .map_err(|error| Error::new(ErrorKind::InvalidData, error))?;
-    let name_to_index = set.name_to_index;
-    let clips: Vec<_> = set
-        .clips
-        .into_iter()
-        .map(|clip| AnimationClip {
-            looped: clip.looped,
-            end_time: clip.end_time,
-            speed: clip.speed,
-            keyframes: clip
-                .keyframes
-                .into_iter()
-                .map(|frame| Keyframe {
-                    time: frame.time,
-                    positions: frame.positions.into_iter().map(Vec3::from_array).collect(),
-                })
-                .collect(),
-        })
-        .collect();
-    info!("Loaded {} animations", &clips.len());
+    Ok(set.into())
+}
 
-    Ok(VoxelAnimationAsset {
-        clips,
-        name_to_index,
-    })
+impl From<rwr_data::AnimationSet> for VoxelAnimationAsset {
+    fn from(set: rwr_data::AnimationSet) -> Self {
+        let name_to_index = set.name_to_index;
+        let clips: Vec<_> = set
+            .clips
+            .into_iter()
+            .map(|clip| AnimationClip {
+                looped: clip.looped,
+                end_time: clip.end_time,
+                speed: clip.speed,
+                keyframes: clip
+                    .keyframes
+                    .into_iter()
+                    .map(|frame| Keyframe {
+                        time: frame.time,
+                        positions: frame.positions.into_iter().map(Vec3::from_array).collect(),
+                    })
+                    .collect(),
+            })
+            .collect();
+        info!("Loaded {} animations", &clips.len());
+
+        Self {
+            clips,
+            name_to_index,
+        }
+    }
 }
 
 #[cfg(test)]

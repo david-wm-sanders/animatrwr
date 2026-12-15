@@ -74,7 +74,7 @@ fn stable_perpendicular(direction: Vec3) -> Vec3 {
 
 /// Resolve roll using the projected reference or transport the rest axis for
 /// degenerate sticks. At 180 degrees the rest axis gives a deterministic turn.
-pub(crate) fn bone_rotation(
+pub fn bone_rotation(
     rest: Vec3,
     rest_axis: Vec3,
     direction: Vec3,

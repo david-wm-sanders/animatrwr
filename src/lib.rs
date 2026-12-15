@@ -27,13 +27,12 @@
 #![warn(missing_docs)]
 #![deny(rustdoc::broken_intra_doc_links)]
 
-pub mod assets;
+pub use bevy_rwr_assets as assets;
 pub mod catalog;
 pub mod components;
 pub mod discovery;
 pub mod parsing;
 pub mod plugins;
-mod skeleton;
 pub mod systems;
 
 pub use components::{

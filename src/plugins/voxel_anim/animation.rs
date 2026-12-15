@@ -227,7 +227,7 @@ fn update_bones_blended(
             .and_then(|reference| model.stick_particle_indices.get(reference))
             .map(|&(start, end)| positions[end] - positions[start]);
         let rotation =
-            crate::skeleton::bone_rotation(rest, rest_axis, direction, animated_reference);
+            bevy_rwr_assets::bone_rotation(rest, rest_axis, direction, animated_reference);
         skeleton.bone_matrices[bone] = Mat4::from_translation(pos_a) * Mat4::from_quat(rotation);
         skeleton.skin_matrices[bone] =
             skeleton.bone_matrices[bone] * model.inverse_bind_poses[bone];

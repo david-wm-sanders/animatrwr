@@ -2,9 +2,9 @@
 use bevy::prelude::*;
 use std::io::{Error, ErrorKind};
 
-use super::ModelXml;
-use crate::assets::VoxelModelAsset;
-use crate::components::{MAX_BONES, VoxelPoint};
+use crate::VoxelModelAsset;
+use crate::{MAX_BONES, VoxelPoint};
+use rwr_data::xml::ModelXml;
 
 /// Parses a voxel model, keeping the first constraint for each bound voxel.
 ///
@@ -25,111 +25,120 @@ pub(crate) fn parse_voxel_model_with_source(
     let model = ModelXml::from_xml(xml_data)
         .and_then(|raw| raw.validate_constraints(MAX_BONES))
         .map_err(|error| Error::new(ErrorKind::InvalidData, error))?;
-    let particle_count = model.particles.len();
-    let particle_positions: Vec<Vec3> = model
-        .particles
-        .into_iter()
-        .map(|p| Vec3::new(p.x, p.y, p.z))
-        .collect();
-    let mut stick_particle_indices = model.sticks;
-    if stick_particle_indices.len() > MAX_BONES {
-        warn!(
-            "Model '{source}' has {} sticks; only the first {} can be skinned",
-            stick_particle_indices.len(),
-            MAX_BONES
-        );
-        stick_particle_indices.truncate(MAX_BONES);
-    }
-    let mut bone_rest_dirs = [Vec3::Y; MAX_BONES];
-    let mut bone_rest_axes = [Vec3::X; MAX_BONES];
-    let mut bone_reference_indices = [None; MAX_BONES];
-    let mut inverse_bind_poses = [Mat4::IDENTITY; MAX_BONES];
+    Ok(VoxelModelAsset::from_model(model, source))
+}
 
-    for (i, &(idx_a, idx_b)) in stick_particle_indices.iter().enumerate() {
-        let pos_a = particle_positions[idx_a];
-        let pos_b = particle_positions[idx_b];
+impl VoxelModelAsset {
+    /// Consume resolved data. A voxel is rendered only if its first binding
+    /// refers to a stick in the retained prefix.
+    /// The source label identifies this model in diagnostics.
+    pub fn from_model(model: rwr_data::Model, source: &str) -> Self {
+        let particle_count = model.particles.len();
+        let particle_positions: Vec<Vec3> = model
+            .particles
+            .into_iter()
+            .map(|p| Vec3::new(p.x, p.y, p.z))
+            .collect();
+        let mut stick_particle_indices = model.sticks;
+        if stick_particle_indices.len() > MAX_BONES {
+            warn!(
+                "Model '{source}' has {} sticks; only the first {} can be skinned",
+                stick_particle_indices.len(),
+                MAX_BONES
+            );
+            stick_particle_indices.truncate(MAX_BONES);
+        }
+        let mut bone_rest_dirs = [Vec3::Y; MAX_BONES];
+        let mut bone_rest_axes = [Vec3::X; MAX_BONES];
+        let mut bone_reference_indices = [None; MAX_BONES];
+        let mut inverse_bind_poses = [Mat4::IDENTITY; MAX_BONES];
 
-        bone_rest_dirs[i] = (pos_b - pos_a).try_normalize().unwrap_or(Vec3::Y);
-        inverse_bind_poses[i] = Mat4::from_translation(-pos_a);
-    }
+        for (i, &(idx_a, idx_b)) in stick_particle_indices.iter().enumerate() {
+            let pos_a = particle_positions[idx_a];
+            let pos_b = particle_positions[idx_b];
 
-    for bone in 0..stick_particle_indices.len() {
-        (bone_reference_indices[bone], bone_rest_axes[bone]) = crate::skeleton::rest_frame(
-            bone,
-            &stick_particle_indices,
-            &particle_positions,
-            bone_rest_dirs[bone],
-        );
-    }
+            bone_rest_dirs[i] = (pos_b - pos_a).try_normalize().unwrap_or(Vec3::Y);
+            inverse_bind_poses[i] = Mat4::from_translation(-pos_a);
+        }
 
-    let rwr_data::Diagnostics {
-        unbound_voxels,
-        duplicate_bindings,
-        ignored_groups,
-    } = model.diagnostics;
-    for group in ignored_groups {
-        let bone_idx = model.groups[group].constraint_index;
-        warn!(
-            "Skipping voxel binding for bone index {bone_idx}; maximum supported index is {}",
-            MAX_BONES - 1
-        );
-    }
-    let supported = |bone: u32| (bone as usize) < MAX_BONES;
-    let point_count = model
-        .first_bindings
-        .iter()
-        .filter(|bone| bone.is_some_and(supported))
-        .count();
-    let mut points = Vec::with_capacity(point_count);
-    for (vox, binding) in model.voxels.into_iter().zip(model.first_bindings) {
-        let Some(bone_index) = binding.filter(|&bone| supported(bone)) else {
-            continue;
+        for bone in 0..stick_particle_indices.len() {
+            (bone_reference_indices[bone], bone_rest_axes[bone]) = crate::skeleton::rest_frame(
+                bone,
+                &stick_particle_indices,
+                &particle_positions,
+                bone_rest_dirs[bone],
+            );
+        }
+
+        let rwr_data::Diagnostics {
+            unbound_voxels,
+            duplicate_bindings,
+            ignored_groups,
+        } = model.diagnostics;
+        for group in ignored_groups {
+            let bone_idx = model.groups[group].constraint_index;
+            warn!(
+                "Skipping voxel binding for bone index {bone_idx}; maximum supported index is {}",
+                MAX_BONES - 1
+            );
+        }
+        let supported = |bone: u32| (bone as usize) < stick_particle_indices.len();
+        let point_count = model
+            .first_bindings
+            .iter()
+            .filter(|bone| bone.is_some_and(supported))
+            .count();
+        let mut points = Vec::with_capacity(point_count);
+        for (vox, binding) in model.voxels.into_iter().zip(model.first_bindings) {
+            let Some(bone_index) = binding.filter(|&bone| supported(bone)) else {
+                continue;
+            };
+            points.push(VoxelPoint {
+                position: Vec3::new(vox.x as f32, vox.y as f32, vox.z as f32),
+                color: LinearRgba::from(Color::srgba(vox.r, vox.g, vox.b, vox.a)),
+                bone_index,
+            });
+        }
+        if unbound_voxels > 0 {
+            warn!(
+                "Model '{source}' contains {unbound_voxels} unbound voxels; they will not be rendered"
+            );
+        }
+        if duplicate_bindings > 0 {
+            warn!(
+                "Model '{source}' contains {duplicate_bindings} duplicate voxel bindings; first constraint assignment was kept"
+            );
+        }
+
+        let mut bounds_min = Vec3::splat(f32::INFINITY);
+        let mut bounds_max = Vec3::splat(f32::NEG_INFINITY);
+        for position in particle_positions
+            .iter()
+            .copied()
+            .chain(points.iter().map(|p| p.position))
+        {
+            bounds_min = bounds_min.min(position);
+            bounds_max = bounds_max.max(position);
+        }
+        let rest_pose_center = if bounds_min.is_finite() && bounds_max.is_finite() {
+            (bounds_min + bounds_max) * 0.5
+        } else {
+            Vec3::ZERO
         };
-        points.push(VoxelPoint {
-            position: Vec3::new(vox.x as f32, vox.y as f32, vox.z as f32),
-            color: LinearRgba::from(Color::srgba(vox.r, vox.g, vox.b, vox.a)),
-            bone_index,
-        });
-    }
-    if unbound_voxels > 0 {
-        warn!(
-            "Model '{source}' contains {unbound_voxels} unbound voxels; they will not be rendered"
-        );
-    }
-    if duplicate_bindings > 0 {
-        warn!(
-            "Model '{source}' contains {duplicate_bindings} duplicate voxel bindings; first constraint assignment was kept"
-        );
-    }
 
-    let mut bounds_min = Vec3::splat(f32::INFINITY);
-    let mut bounds_max = Vec3::splat(f32::NEG_INFINITY);
-    for position in particle_positions
-        .iter()
-        .copied()
-        .chain(points.iter().map(|p| p.position))
-    {
-        bounds_min = bounds_min.min(position);
-        bounds_max = bounds_max.max(position);
+        Self {
+            point_count: points.len(),
+            points,
+            rest_pose_center,
+            rest_particle_positions: particle_positions,
+            inverse_bind_poses,
+            bone_rest_dirs,
+            bone_rest_axes,
+            bone_reference_indices,
+            stick_particle_indices,
+            particle_count,
+        }
     }
-    let rest_pose_center = if bounds_min.is_finite() && bounds_max.is_finite() {
-        (bounds_min + bounds_max) * 0.5
-    } else {
-        Vec3::ZERO
-    };
-
-    Ok(VoxelModelAsset {
-        point_count: points.len(),
-        points,
-        rest_pose_center,
-        rest_particle_positions: particle_positions,
-        inverse_bind_poses,
-        bone_rest_dirs,
-        bone_rest_axes,
-        bone_reference_indices,
-        stick_particle_indices,
-        particle_count,
-    })
 }
 
 #[cfg(test)]
@@ -137,7 +146,7 @@ mod tests {
     use bevy::prelude::{Color, LinearRgba, Vec3};
 
     use super::parse_voxel_model;
-    use crate::components::MAX_BONES;
+    use crate::MAX_BONES;
 
     const MODEL_WITH_DUPLICATE_AND_UNBOUND_VOXELS: &str = r#"
         <model>

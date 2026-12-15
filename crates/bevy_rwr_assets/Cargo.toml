@@ -1,0 +1,12 @@
+[package]
+name = "bevy_rwr_assets"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+bevy = { workspace = true, features = ["bevy_asset", "bevy_color", "bevy_log"] }
+rwr_data = { path = "../rwr_data" }
+
+[dev-dependencies]
+tempfile = "3"

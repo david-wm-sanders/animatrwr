@@ -1,5 +1,5 @@
 //! Asset loaders share UTF-8 decoding and delegate validation to the parsers.
-use crate::parsing::{parse_animation_asset, parse_voxel_model_with_source};
+use crate::{model::parse_voxel_model_with_source, parse_animation_asset};
 use bevy::asset::{AssetLoader, LoadContext, io::Reader};
 use bevy::reflect::TypePath;
 use std::io::Error;
@@ -76,7 +76,7 @@ impl AssetLoader for RwrXmlLoader {
         load_context: &mut LoadContext<'_>,
     ) -> Result<Self::Asset, Self::Error> {
         let xml = read_xml(reader).await?;
-        match crate::parsing::xml_root_tag(&xml).as_deref() {
+        match rwr_data::xml_root_tag(&xml).as_deref() {
             Some("model") => parse_voxel_model_with_source(&xml, &load_context.path().to_string())
                 .map(RwrXmlAsset::Model),
             Some("animations") => parse_animation_asset(&xml).map(RwrXmlAsset::Animations),
