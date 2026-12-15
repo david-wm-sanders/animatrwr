@@ -2,21 +2,21 @@
 
 **Status** — U7 verified · G approved · Archived 15 December 2026 · Bevy 0.20.1 · Starting revision `0668eda`
 
-Keep the character in the centre of the screen. Replace the wall of shortcut text with compact, clickable controls that teach their keyboard equivalents. Use Feathers and `bsn!` for the HUD, search and selection. Bind controls through [Enhanced Input](plan_enhanced_input.md) and present them using [typed Fluent messages](plan_i18n.md).
+Keep the character in the centre of the screen. Replace the wall of shortcut text with compact, clickable controls that teach their keyboard equivalents. Use Feathers and `bsn!` for the HUD, search and selection. Bind controls through [Enhanced Input](plan_00012_enhanced_input.md) and present them using [typed Fluent messages](plan_00010_i18n.md).
 
 ## Shared delivery schedule
 
-See the [combined roadmap](plan_ui_and_i18n.md) for the stage order. Each row ends with **one joint review**. Tick tasks as verified, record evidence in all three review logs and stop for user approval before the next row. A stage spanning several rows can be signed off in parts.
+See the [combined roadmap](plan_00011_ui_and_i18n.md) for the stage order. Each row ends with **one joint review**. Tick tasks as verified, record evidence in all three review logs and stop for user approval before the next row. A stage spanning several rows can be signed off in parts.
 
 | Phase | Viewer work | Enhanced Input | Localisation work | Checkpoint | Status |
 | --- | --- | --- | --- | --- | --- |
-| 1 | [U1 · Baseline and window modes](#u1-window-management) | [E1 · Plugin and F11](plan_enhanced_input.md#e1-foundation) | [I1 · Fluent foundation](plan_i18n.md#i1-fluent-foundation) | A · Foundations | Approved |
-| 2 | [U2 · Theme, BSN and bone button](#u2-theme-and-bsn) | [E2 · Colour action](plan_enhanced_input.md#e2-one-action-end-to-end) | [I2 · Language and tooltip](plan_i18n.md#i2-language-selection) | B · First integrated control | Approved |
-| 3 | [U3 · Actions and focus](#u3-actions-and-focus), [U4 · Prototypes](#u4-procedural-icons) | [E3 · Contexts and dispatch](plan_enhanced_input.md#e3-contexts-and-dispatch) | [I3 · Typed presentation](plan_i18n.md#i3-typed-presentation) | C · Visual language | Approved |
-| 4 | Finish U4 and [U5 · Main interface](#u5-main-interface) | [E4 · Viewer and cameras](plan_enhanced_input.md#e4-viewer-and-camera-controls) | [I4 · HUD, help and controls](plan_i18n.md#i4-viewer-coverage) | D · Main interface | Approved |
-| 5 | [U6 · Search and selection](#u6-search-and-selection) | [E5 · Modal input](plan_enhanced_input.md#e5-picker-and-modal-input) | I4 · Search and packages | E · Search | Approved |
-| 6 | [U7 · Visual refinement](#u7-refinement-and-verification) | [E6 · Transition tests](plan_enhanced_input.md#e6-transition-and-language-tests) | Finish I4 and [I5 · Layout tests](plan_i18n.md#i5-validation-and-contributor-guide) | F · Localisation stress test | Verified |
-| 7 | U7 · Regression checks and documentation | [E7 · Final input audit](plan_enhanced_input.md#e7-final-verification) | I5 · Validation and contributor guide | G · Final acceptance | Approved |
+| 1 | [U1 · Baseline and window modes](#u1-window-management) | [E1 · Plugin and F11](plan_00012_enhanced_input.md#e1-foundation) | [I1 · Fluent foundation](plan_00010_i18n.md#i1-fluent-foundation) | A · Foundations | Approved |
+| 2 | [U2 · Theme, BSN and bone button](#u2-theme-and-bsn) | [E2 · Colour action](plan_00012_enhanced_input.md#e2-one-action-end-to-end) | [I2 · Language and tooltip](plan_00010_i18n.md#i2-language-selection) | B · First integrated control | Approved |
+| 3 | [U3 · Actions and focus](#u3-actions-and-focus), [U4 · Prototypes](#u4-procedural-icons) | [E3 · Contexts and dispatch](plan_00012_enhanced_input.md#e3-contexts-and-dispatch) | [I3 · Typed presentation](plan_00010_i18n.md#i3-typed-presentation) | C · Visual language | Approved |
+| 4 | Finish U4 and [U5 · Main interface](#u5-main-interface) | [E4 · Viewer and cameras](plan_00012_enhanced_input.md#e4-viewer-and-camera-controls) | [I4 · HUD, help and controls](plan_00010_i18n.md#i4-viewer-coverage) | D · Main interface | Approved |
+| 5 | [U6 · Search and selection](#u6-search-and-selection) | [E5 · Modal input](plan_00012_enhanced_input.md#e5-picker-and-modal-input) | I4 · Search and packages | E · Search | Approved |
+| 6 | [U7 · Visual refinement](#u7-refinement-and-verification) | [E6 · Transition tests](plan_00012_enhanced_input.md#e6-transition-and-language-tests) | Finish I4 and [I5 · Layout tests](plan_00010_i18n.md#i5-validation-and-contributor-guide) | F · Localisation stress test | Verified |
+| 7 | U7 · Regression checks and documentation | [E7 · Final input audit](plan_00012_enhanced_input.md#e7-final-verification) | I5 · Validation and contributor guide | G · Final acceptance | Approved |
 
 ## Layout
 
@@ -67,7 +67,7 @@ At smaller logical sizes, wrap status fields first, then compact group headings 
 - [x] Start the interactive viewer in borderless fullscreen on the primary monitor. Use the window's current monitor for F11. Keep the desktop resolution and respect OS scaling.
 - [x] Add `--window-size WIDTHxHEIGHT` to start a resizable window. Parse two positive physical pixel dimensions. Reject missing, zero, overflowing or malformed values with a useful example.
 - [x] Restrict this flag to interactive startup. Reject combinations with timed benchmarking, headless rendering and package inventory or check commands. Keep timed runs fixed at 800×600.
-- [x] After capturing the baseline, use [E1's F11 action](plan_enhanced_input.md#e1-foundation) to switch modes without resetting the scene. Remember the last windowed dimensions for the session, using 1280×720 for the first return from default fullscreen. Share this behaviour with the button in U5.
+- [x] After capturing the baseline, use [E1's F11 action](plan_00012_enhanced_input.md#e1-foundation) to switch modes without resetting the scene. Remember the last windowed dimensions for the session, using 1280×720 for the first return from default fullscreen. Share this behaviour with the button in U5.
 - [x] Verify startup, repeated toggles, manual resizing, switching views with X and F12 viewport dimensions. Confirm the old window size remains available explicitly.
 
 ```powershell
@@ -92,7 +92,7 @@ One fresh `animatrwr.exe --benchmark` run used game/vanilla with its own library
 
 Last grid cache had 804 hits, 268 misses, 191 meshes and 268 buffers (45,291,456 bytes). Material writes totalled 133,500 during playback and zero while paused.
 
-**Checkpoint A** — Review both startup modes, F11 restoration and the independent [Fluent smoke test](plan_i18n.md#i1-fluent-foundation). The old interface remains usable during migration.
+**Checkpoint A** — Review both startup modes, F11 restoration and the independent [Fluent smoke test](plan_00010_i18n.md#i1-fluent-foundation). The old interface remains usable during migration.
 
 ## U2 Theme and BSN
 
@@ -100,7 +100,7 @@ Last grid cache had 804 hits, 268 misses, 191 meshes and 268 buffers (45,291,456
 - [x] Register Feathers and the dark theme once through the viewer. Preserve `ViewerPlugin::default()` and keep UI setup out of Photographrwr's headless runtime. Exercise the minimal windowless viewer test harness.
 - [x] Define shared spacing, icon scale, text styles, panel colours, borders and focus outlines. Distinguish hover, pressed, toggled, keyboard focus and disabled states with shape or contrast as well as colour.
 - [x] Create reusable `bsn!` scenes for panels, themed labels, tool buttons, shortcut badges and translated tooltips. Use `FeathersToolButton` with an image and text badge as its caption. Make decoration ignore picking so the entire control is clickable.
-- [x] Build one complete example beside the existing HUD. Generate a coloured bone once, derive its C badge from [E2's colour action](plan_enhanced_input.md#e2-one-action-end-to-end), bind the [typed tooltip](plan_i18n.md#i2-language-selection) and send activation through the action's custom binding. Read the current state from `VoxelRenderSettings`.
+- [x] Build one complete example beside the existing HUD. Generate a coloured bone once, derive its C badge from [E2's colour action](plan_00012_enhanced_input.md#e2-one-action-end-to-end), bind the [typed tooltip](plan_00010_i18n.md#i2-language-selection) and send activation through the action's custom binding. Read the current state from `VoxelRenderSettings`.
 
 **Integration notes** — The application enables `bevy_feathers` and `custom_cursor` together so Winit supports the same cursor variants as Feathers. `DefaultPlugins` supplies input dispatch, focus, picking and UI widgets. The viewer installs `FeathersCorePlugin` and uses Bevy’s Tab handler only while the toolbar is visible. The existing picker keeps Tab during search. Windowless tests can build the button scene separately without a renderer.
 
@@ -128,11 +128,11 @@ flowchart LR
     V --> U[Stateful controls and translated labels]
 ```
 
-- [x] Use [E3's action definitions and eligibility checks](plan_enhanced_input.md#e3-contexts-and-dispatch) for icons, shortcut badges, aliases, disabled states and typed descriptions. Keep the current viewer resources authoritative for toggle and playback state.
+- [x] Use [E3's action definitions and eligibility checks](plan_00012_enhanced_input.md#e3-contexts-and-dispatch) for icons, shortcut badges, aliases, disabled states and typed descriptions. Keep the current viewer resources authoritative for toggle and playback state.
 - [x] Feed activation and held state into the registered custom bindings. Reuse IDs across widget rebuilds. Only the input layer dispatches commands and deduplicates requests.
 - [x] Give the active modal first claim on input. Outside modals, Tab and Shift+Tab move keyboard focus. Enter or Space activates a keyboard-focused control exactly once. Clear pointer-acquired button focus after activation so Space resumes ordinary playback. Escape transfers toolbar focus to No in the quit prompt.
 - [x] Keep timed runs read-only while E3 switches the benchmark to direct mode requests. Route F12 through E4's Last-stage capture request.
-- [x] Supply directional press, hold, release and cancellation to [E4's camera actions](plan_enhanced_input.md#e4-viewer-and-camera-controls). Review a short tap and sustained movement separately. Cancel held input on pointer cancellation, lost focus, view change, hidden controls or modal entry.
+- [x] Supply directional press, hold, release and cancellation to [E4's camera actions](plan_00012_enhanced_input.md#e4-viewer-and-camera-controls). Review a short tap and sustained movement separately. Cancel held input on pointer cancellation, lost focus, view change, hidden controls or modal entry.
 - [x] Ensure UI clicks and wheel scrolling never steer the camera underneath. Release free-camera capture while a modal is open. Preserve right-button look or orbit in the unobstructed viewport and M to release captured input.
 - [x] Test the behaviour with keyboard-only, pointer-only and mixed input. Include Space after clicking C, clicking an overlaid badge, holding a movement key while opening search and closing a modal without triggering a shortcut.
 
@@ -182,7 +182,7 @@ Try `cargo dev -- --window-size 1000x720`. Tab to a tool, reverse with Shift+Tab
 - [x] Replace the HUD text block with persistent BSN scenes. Use a content-sized two-column grid for package, animation library, indexed model and indexed clip. Right-align the labels at their colons and keep each value on one line. Show playback state on the play button. Show FPS, frame time and voxel counts together at bottom left without a panel. Refresh only changed values.
 - [x] Count all spawned characters including off-screen ones. In British English use `(voxels: X gpu)` for Disabled and `(voxels: X gpu / Y src (Z%))` for Faces and Neighbours. Preserve the current precision and per-view defaults.
 - [x] Build the playback dock and grouped controls from U4. Hide single-only actions in the grid, explain temporarily disabled actions and make current toggle states visible. H hides the HUD and releases its focus. H restores it, and F still opens search independently.
-- [x] Provide translated hover and keyboard-focus tooltips, accessible names, F1 help with secondary shortcuts and mouse gestures, and the [session language selector](plan_i18n.md#i2-language-selection). Keep tooltips inside the window.
+- [x] Provide translated hover and keyboard-focus tooltips, accessible names, F1 help with secondary shortcuts and mouse gestures, and the [session language selector](plan_00010_i18n.md#i2-language-selection). Keep tooltips inside the window.
 - [x] Show loading, rejection, failure and photograph notices using structured state. Keep UI on the live camera. Preserve screenshot filenames, transparency and exclusion of skeleton lines.
 - [x] Use a compact read-only HUD for timed runs. Keep counters, selection, benchmark phase and progress. Avoid per-frame reformatting of static labels or triggering catalogue enumeration.
 
@@ -198,11 +198,11 @@ Forcing ignored doctests as well exposed a missing `validate` import in the igno
 
 ## U6 Search and selection
 
-- [x] Rebuild the modal using BSN with a Feathers text field, tabs, scrolling list and selectable rows. Autofocus the field, retain the query while browsing and delegate navigation and confirmation to [E5's modal context](plan_enhanced_input.md#e5-picker-and-modal-input). Leave text editing and IME composition with the field.
+- [x] Rebuild the modal using BSN with a Feathers text field, tabs, scrolling list and selectable rows. Autofocus the field, retain the query while browsing and delegate navigation and confirmation to [E5's modal context](plan_00012_enhanced_input.md#e5-picker-and-modal-input). Leave text editing and IME composition with the field.
 - [x] Keep Models & Clips, Packages and Libraries in single view. Alternate matching models and animations from the first row, starting with a model. Keep each group alphabetical and append remaining results. Offer animation search only in the grid. Preserve click and Tab / Shift+Tab switching without allowing default tab traversal to escape the modal.
 - [x] Preserve first-match highlighting after typing, no initial selection for an empty query, Up/Down browsing, explicit Enter or click, Escape cancellation, wheel, Page Up/Down, Home and End. Reveal the active row after layout. Let IME composition finish before treating Enter as confirmation.
 - [x] Retain stable choices and reuse filtered rows. Separate translated display labels from the search index. Check that hidden results cannot receive focus or clicks, and avoid competing navigation from the text field and list.
-- [x] Preserve the session library suggestion for a returning package, requiring confirmation. Keep the current scene during replacement. Expose cancellable progress, rejected counts and errors through the [localised picker](plan_i18n.md#i4-viewer-coverage).
+- [x] Preserve the session library suggestion for a returning package, requiring confirmation. Keep the current scene during replacement. Expose cancellable progress, rejected counts and errors through the [localised picker](plan_00010_i18n.md#i4-viewer-coverage).
 - [x] Extend the [picker tests](../../../src/plugins/viewer/ui/search/picker_tests.rs) and [viewer tests](../../../src/plugins/viewer/tests.rs). Cover query editing, no results, late rows, interrupted scans, library changes, failed replacements and selecting a clip for every grid member.
 
 **E.2 scrollbar** — Live checks at 800×600 in en-GB and en-XA exercised wheel, track, Home, thumb dragging and typing `panda` immediately after a drag. The two results reclaimed the gutter. The final thumb uses a 24 px minimum and the mint accent for visibility on long lists. See `target/viewer-ui/e-scroll-xa/`.
@@ -236,7 +236,7 @@ Forcing ignored doctests as well exposed a missing `validate` import in the igno
 - [x] Keep long package keys clear of the top-right controls at 800×600. Retain four aligned rows. Compare `target/viewer-ui/e-wrap/selection.png` and `target/viewer-ui/f-overlap/selection.png`.
 
 - [x] Review fullscreen, 1280×720, 800×600 and high-DPI windows in both test languages. Check narrow layouts, long names, tooltips, search rows, modal scrolling, focus outlines and the character silhouette.
-- [x] Check that refreshing labels never recreates the camera, character, picker inventory or icon cache. Repeat language changes, grid transitions and package switches. See [E6](plan_enhanced_input.md#e6-transition-and-language-tests). The paused viewer retained the camera and character IDs, pose and cached bone icon across both language changes.
+- [x] Check that refreshing labels never recreates the camera, character, picker inventory or icon cache. Repeat language changes, grid transitions and package switches. See [E6](plan_00012_enhanced_input.md#e6-transition-and-language-tests). The paused viewer retained the camera and character IDs, pose and cached bone icon across both language changes.
 
 **F layout checks · based on `e4f23dc`** — Compared en-GB and en-XA at 800×600, 1280×720, 1920×1080 borderless fullscreen (96 DPI) and 1200×900 with a temporary 1.5× Bevy scale override (800×600 logical). The host monitor remained at 100%. See `target/viewer-ui/f-check-{small,720,full,dpi}-{GB,XA}/` for single view, LAB BENCH, Tab focus, help, picker and quit. The NVIDIA overlay appears in some fullscreen captures.
 
@@ -246,7 +246,7 @@ The original HUD covered the tools on long keys. Middle ellipses now use the act
 
 **Checkpoint F** — Compare the same views with British English and expanded text. Record screenshots, viewport sizes and scale factors alongside the E6 input results. Resolve clipping, missing glyphs, overlaps and unexpected focus changes before final checks.
 
-- [x] Run the checks below and the [localisation validation](plan_i18n.md#i5-validation-and-contributor-guide). Record installed-content or graphics limitations explicitly.
+- [x] Run the checks below and the [localisation validation](plan_00010_i18n.md#i5-validation-and-contributor-guide). Record installed-content or graphics limitations explicitly.
 - [x] Compare a matched release Quick run with U1. Record median and P95 playback times, transition timings, geometry and cache counters. Repeat unexpected regressions under matching conditions and investigate idle UI work.
 - [x] Compare F12 with the live scene at matching physical dimensions and inspect a headless PNG. Check that the HUD, picker, notifications and skeleton lines stay out of photographs.
 - [x] Update [viewer controls](../../../README.md#viewer-controls), startup examples, layout, shortcut help, language selection and benchmark guidance. Keep all workspace library APIs independent of the new UI.
@@ -302,7 +302,7 @@ All 21 comparisons retained the CSV schema, scenario order, four entries includi
 | D · Main interface | `b869c5f`, `7640ff0`, `79e6cf6` | `cargo dev --locked -- --window-size 800x600 --language en-GB` covered single, grid, language switching, help, F12, H and F. Also checked the embedded fallback at 1280×720 and Quick with 267 models, 250 samples per state and three five-frame transitions each way. Captures under `target/viewer-ui/{main-final,fallback-d,timed-d}/` precede the last focus fix. | Automated regression covers focus and holds across X. Timed HUD is read-only. Review live controls before E. Approved after manual `cargo dev` checks through `6b9312b`. |
 | E · Search | `95adab0`, `0c1fbd2`, `9d479b2` | Ran the 800×600 viewer in en-GB and en-XA. Verified `dog` → Down → Enter, `winter` → Libraries, clicking `costume_panda` and LAB BENCH clip search. Captures under `target/viewer-ui/{e-pointer,e-confirm}/`. | Formatting, workspace check, strict Clippy, 182 regular tests and 11 installed-content and GPU tests passed. Approved in `cargo dev`. |
 | F · Localisation stress test | `007a869`, `2ac0e06` + final message checks | [U7](#u7-refinement-and-verification) covers both languages, four display settings, long keys, popup and quit. Enter and No cancel the dialog. Y and a deliberate Yes click exit. | User approved through `e4f23dc` in `cargo dev`. The remaining checks passed with simulated 1.5× scale. |
-| G · Final acceptance | `4eaef68` | [Release comparison](#release-comparison), 201 regular tests, 12 separately enabled tests and matching live/F12 pixels. | Approved 15 December 2026. The remaining performance work is tracked in the [transition investigation](../plan_lab_bench_transition_regression.md). |
+| G · Final acceptance | `4eaef68` | [Release comparison](#release-comparison), 201 regular tests, 12 separately enabled tests and matching live/F12 pixels. | Approved 15 December 2026. The remaining performance work is tracked in the [transition investigation](../plan_00013_lab_bench_transition_regression.md). |
 
 ## Future possibilities
 

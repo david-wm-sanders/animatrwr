@@ -775,7 +775,7 @@ A preset could supply those three defaults while allowing individual overrides. 
 
 **Sprite sheets** can be prototyped as a separate packing step over numbered PNGs. Start with a fixed grid of equal-sized cells and a small manifest containing frame rectangles, playback times and a shared pivot. Test the six-frame running loop in a 3 × 2 sheet by extracting each cell and comparing it with its source PNG. Trimming transparent borders saves space but requires a per-frame offset to prevent jitter. Test gutters with linear filtering before packing multiple clips together.
 
-**Custom backgrounds** already work for animation delivery through the [sequence converter](../../../scripts/Convert-Sequence.ps1). It supports transparent WebP and solid backgrounds for WebP, GIF and MP4. See the [conversion plan](plan_sequence_conversion.md) for the verified workflow. For stills, try compositing the existing RGBA PNG over a colour or image in a separate step. Compare edges over white, black and a saturated colour. A scene with contact shadows or occlusion would justify investigating an in-render background pass.
+**Custom backgrounds** already work for animation delivery through the [sequence converter](../../../scripts/Convert-Sequence.ps1). It supports transparent WebP and solid backgrounds for WebP, GIF and MP4. See the [conversion plan](plan_00005_sequence_conversion.md) for the verified workflow. For stills, try compositing the existing RGBA PNG over a colour or image in a separate step. Compare edges over white, black and a saturated colour. A scene with contact shadows or occlusion would justify investigating an in-render background pass.
 
 ### Batch configuration and catalogue sequences
 

@@ -6,7 +6,7 @@ Find where the extra **5.180 ms across five frames** goes when returning to a wa
 
 ## Evidence from Stage G
 
-The [archived release comparison](archive/plan_viewer_ui.md#release-comparison) records the original measurements. These are medians of three run medians per build, in milliseconds. Each transition covers five frames. Playing and paused values cover one frame.
+The [archived release comparison](archive/plan_00009_viewer_ui.md#release-comparison) records the original measurements. These are medians of three run medians per build, in milliseconds. Each transition covers five frames. Playing and paused values cover one frame.
 
 | Scenario | Baseline `252031d` | Before picker change `7da1dd6` | Final `4eaef68` | Final minus baseline |
 | --- | ---: | ---: | ---: | ---: |

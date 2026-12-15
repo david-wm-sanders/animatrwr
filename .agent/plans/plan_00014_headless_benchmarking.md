@@ -101,7 +101,7 @@ flowchart TD
 
 - [ ] Run workspace formatting, locked checks, tests and strict Clippy. Run installed-content and GPU checks separately on a supported adapter. Verify the ordinary viewer, F12, transparent PNGs, visible benchmark and reference example.
 - [ ] Update the [README](../../README.md), [LAB BENCH skill](../skills/benchmark-lab-bench/SKILL.md) and [Photographrwr skill](../skills/photographrwr/SKILL.md) with the verified commands, artifact paths, prerequisites and decision table. Keep generated captures, logs and binaries under ignored `target/` directories.
-- [ ] Apply headless comparisons to the [grid transition investigation](plan_lab_bench_transition_regression.md) only as a diagnostic. Its historical **+5.180 ms** warm-entry result was windowed. Reproduce and verify any fix with matched visible runs and interactive X switches. Keep offscreen results in their own series.
+- [ ] Apply headless comparisons to the [grid transition investigation](plan_00013_lab_bench_transition_regression.md) only as a diagnostic. Its historical **+5.180 ms** warm-entry result was windowed. Reproduce and verify any fix with matched visible runs and interactive X switches. Keep offscreen results in their own series.
 
 **Acceptance** — Routine text and PNG regression checks run unattended without a desktop window. Every report identifies its execution path. A failed capture or invalid pair cannot produce a passing comparison. Visible checks remain available for presentation and interaction.
 

@@ -4,7 +4,7 @@
 
 Give every viewer command one meaning whether it comes from a shortcut, a Feathers button or a held camera control. The active input contexts determine what a gesture means. For example, M selects the next model in single view, toggles pointer capture in LAB BENCH and types a letter in search.
 
-Follow the [combined roadmap](plan_ui_and_i18n.md) and [shared delivery schedule](plan_viewer_ui.md#shared-delivery-schedule). Review each row with the matching UI and [localisation](plan_i18n.md) work. Keep application code and dependencies in the root package.
+Follow the [combined roadmap](plan_00011_ui_and_i18n.md) and [shared delivery schedule](plan_00009_viewer_ui.md#shared-delivery-schedule). Review each row with the matching UI and [localisation](plan_00010_i18n.md) work. Keep application code and dependencies in the root package.
 
 ## Progress
 
@@ -47,7 +47,7 @@ flowchart TD
 
 Use one persistent viewer controller entity with registered context components and their action entities. Keep it alive when replacing a character, camera controller, catalogue or translated widget. The grid uses the same controller regardless of model count.
 
-Define typed `InputAction` markers and bind them with `Actions<Context>` and `Bindings` in `bsn!`. Keep a stable viewer action ID for widget references, icon lookup, presentation and queued commands. Describe each default physical binding once, including aliases, modifiers and axis direction. Use those definitions to construct bindings and project human-readable shortcuts for the [control map](plan_viewer_ui.md#u4-procedural-icons). Exclude internal custom binding IDs from display.
+Define typed `InputAction` markers and bind them with `Actions<Context>` and `Bindings` in `bsn!`. Keep a stable viewer action ID for widget references, icon lookup, presentation and queued commands. Describe each default physical binding once, including aliases, modifiers and axis direction. Use those definitions to construct bindings and project human-readable shortcuts for the [control map](plan_00009_viewer_ui.md#u4-procedural-icons). Exclude internal custom binding IDs from display.
 
 ## Context and action map
 
@@ -85,7 +85,7 @@ bevy_enhanced_input = { version = "0.27.2", default-features = false }
 - [x] Implement F11 through the new path from its first appearance. U1 owns the window operation and E1 owns the shortcut. Gate it on window focus, existing search state and absence of timed runs. Verify that holding F11 toggles only once.
 - [x] Add a test helper that runs full app frames with real press, hold and release input. Keep command-level tests for business logic and binding-level tests for actual input evaluation.
 
-**Baseline · `252031d`** — [U1 evidence](plan_viewer_ui.md#baseline--252031d) includes the original release run and F, Escape and X checks. The controller configuration and startup log establish grid movement at 80 units/s or 240 with left Shift, wheel speed scaling, RMB hold and M toggle capture. Numpad 7/3/1 snap to top/right/front, reversed with left Ctrl. Single orbit sensitivity is 1 and zoom sensitivity is 3. The [viewer tests](../../../src/plugins/viewer/tests.rs) use Update-only fixtures for F5, playback, loop, model selection, picker clicks and grid transitions. Migrate those fixtures with their actions. F12's GPU test injects keys in PostUpdate.
+**Baseline · `252031d`** — [U1 evidence](plan_00009_viewer_ui.md#baseline--252031d) includes the original release run and F, Escape and X checks. The controller configuration and startup log establish grid movement at 80 units/s or 240 with left Shift, wheel speed scaling, RMB hold and M toggle capture. Numpad 7/3/1 snap to top/right/front, reversed with left Ctrl. Single orbit sensitivity is 1 and zoom sensitivity is 3. The [viewer tests](../../../src/plugins/viewer/tests.rs) use Update-only fixtures for F5, playback, loop, model selection, picker clicks and grid transitions. Migrate those fixtures with their actions. F12's GPU test injects keys in PostUpdate.
 
 **Checkpoint A** — Verify default fullscreen, windowed startup and F11 with the existing HUD, plus the I1 smoke test. Existing shortcuts continue to work during incremental migration.
 
@@ -121,7 +121,7 @@ References — [0.27.2 crate documentation](https://docs.rs/bevy_enhanced_input/
 - [x] Connect press-and-hold buttons through custom values. A short released tap gives the agreed minimum movement once. Clear held values on release, cancellation, lost focus, hidden HUD, view change and modal entry. Never turn a cancelled hold into a final nudge.
 - [x] Check grid pointer capture using M and RMB independently. Route wheel input over a scrollable UI surface solely to that surface. Confirm F12 still captures a clean image while a button has focus.
 
-**Checkpoint D** — Compare every [U5 control](plan_viewer_ui.md#u5-main-interface) with its shortcut in both views. Test simultaneous held input, low and high frame rates, cursor recovery, filtered geometry and screenshot timing.
+**Checkpoint D** — Compare every [U5 control](plan_00009_viewer_ui.md#u5-main-interface) with its shortcut in both views. Test simultaneous held input, low and high frame rates, cursor recovery, filtered geometry and screenshot timing.
 
 ## E5 Picker and modal input
 
@@ -158,15 +158,15 @@ References — [0.27.2 crate documentation](https://docs.rs/bevy_enhanced_input/
 
 **E6 results · based on `007a869`** — All 16 tests selected by `cargo test --lib --locked -- losing_focus catalogue_and_language_cycles ui::tools` passed. Focus loss cancelled orbit, held input, queued clicks and grid capture. Four rounds of catalogue, modal, grid and language changes kept the same eight context instances and the same action, binding and row entities. Rebuilding tools cleared obsolete focus. Both languages showed the correct M, Q/E, P/N aliases, preset keys and disabled reasons.
 
-In the [U7 matrix](plan_viewer_ui.md#u7-refinement-and-verification), Tab and hover help, scrolling to the end of the picker and entering the grid worked in both languages. Clicking the C badge and icon edge at 800×600 toggled colours once per click. Automated wheel tests cover HUD, search and viewport ownership.
+In the [U7 matrix](plan_00009_viewer_ui.md#u7-refinement-and-verification), Tab and hover help, scrolling to the end of the picker and entering the grid worked in both languages. Clicking the C badge and icon edge at 800×600 toggled colours once per click. Automated wheel tests cover HUD, search and viewport ownership.
 
-**Checkpoint F** — Record keyboard, mouse and mixed-input evidence with the [layout stress tests](plan_i18n.md#i5-validation-and-contributor-guide).
+**Checkpoint F** — Record keyboard, mouse and mixed-input evidence with the [layout stress tests](plan_00010_i18n.md#i5-validation-and-contributor-guide).
 
 ## E7 Final verification
 
 - [x] Audit direct `ButtonInput`, `KeyboardInput`, mouse accumulation, input run conditions and synthetic key presses. Document the remaining narrow uses for benchmark interruption, native text or ordered UI events and test injection. No parallel gameplay shortcut polling or second camera controller should remain.
 - [x] Replace tests that bypass PreUpdate for migrated bindings. Keep full-schedule coverage alongside direct command tests, including the installed catalogue and F12 GPU tests.
-- [x] Run the [shared checks and matched Quick benchmark](plan_viewer_ui.md#u7-refinement-and-verification). Compare stage order, abort behaviour, CSV shape, workload and frame times with A. Check the disabled input path in headless rendering.
+- [x] Run the [shared checks and matched Quick benchmark](plan_00009_viewer_ui.md#u7-refinement-and-verification). Compare stage order, abort behaviour, CSV shape, workload and frame times with A. Check the disabled input path in headless rendering.
 - [x] Document the action groups, focus rules and how to add a binding, icon, translated label and test together. Verify newly added actions cannot silently omit help or translation coverage.
 
 **G input audit · based on `a61d0fa`** — Verified all 111 regular library tests and strict workspace Clippy. Test log under `target/viewer-ui/g-input2-2.log`. The registered-control test checks both languages and help views, including shared entries for snap and speed. The Shift+Tab fixture now sends physical key messages. Both direct picker activations run PreUpdate. Shortcut fixtures run the real PreUpdate binding pipeline before Update, with controlled animation time. Update-only calls now cover simulation ticks. The GPU test injects F12 at PostUpdate for the next PreUpdate.
@@ -195,7 +195,7 @@ The viewer installs no second camera controller, raw mouse accumulator or parall
 | D · Main interface | `60160d7`, `7640ff0`, `79e6cf6` | Compared widget and shortcut actions in both views, taps and holds at 20 and 120 Hz, opposing directions, cursor release, grid snaps, F12 and playback after X. | A tap gives at least 1/12 s of movement. Changing views cancels held buttons and clears tool focus. Picker navigation stays on the existing implementation until E. Approved after manual `cargo dev` checks through `6b9312b`. |
 | E · Search | `95adab0`, `0c1fbd2`, `9d479b2` | Live keyboard checks covered arrows, Page Down, Home, End, editing inside the query and explicit confirmation. Wheel scrolling advanced one row per notch. See `target/viewer-ui/e-wheel/`. | Tests cover same-frame edits, modal cancellation and IME composition. Native paste and OS IME still need hands-on review. |
 | F · Localisation stress test | `007a869`, `2ac0e06` | [E6](#e6-transition-and-language-tests) covers focus recovery, controller reuse, shared shortcuts and pointer input. Earlier tests cover quit, hidden HUD, timed runs and popup ownership. | User approved through `e4f23dc` in `cargo dev`. The installed switching and F12 GPU tests passed. |
-| G · Final acceptance | `edf32ee`, `4eaef68` | All checks passed. [Matched Quick runs](plan_viewer_ui.md#release-comparison) retained stage order, abort behaviour, CSV and cache counters. The [guide](../../../docs/viewer-development.md) documents ownership, focus and binding coverage. | Approved 15 December 2026. See the [transition investigation](../plan_lab_bench_transition_regression.md) for warm grid entry. |
+| G · Final acceptance | `edf32ee`, `4eaef68` | All checks passed. [Matched Quick runs](plan_00009_viewer_ui.md#release-comparison) retained stage order, abort behaviour, CSV and cache counters. The [guide](../../../docs/viewer-development.md) documents ownership, focus and binding coverage. | Approved 15 December 2026. See the [transition investigation](../plan_00013_lab_bench_transition_regression.md) for warm grid entry. |
 
 ## Future possibilities
 

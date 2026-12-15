@@ -182,7 +182,7 @@ Each stage should leave vanilla usable. Record evidence in the review log and ch
 
 ### Stage 1 — Establish the package inventory
 
-- [x] Capture the existing vanilla candidate order, selected character, clip aliases, diagnostics and [workspace reference results](archive/plan_workspace_refactor.md#verification-results--b5fa16f).
+- [x] Capture the existing vanilla candidate order, selected character, clip aliases, diagnostics and [workspace reference results](archive/plan_00006_workspace_refactor.md#verification-results--b5fa16f).
 - [x] Create small synthetic filesystem fixtures for one installation, two Steam libraries, multiple packages in one Workshop item, separate manual roots, map-only content, duplicate stems and missing config files. Keep commercial and Workshop assets out of Git.
 - [x] Compare the Rust candidate predicate with the exploratory counts. Record malformed XML, unreadable files, empty skeletons and any layout exceptions separately. Record overlay metadata for context only.
 - [x] Measure directory enumeration, listing, selected-package loading and peak memory separately. Preserve a vanilla-only path that avoids scanning all Workshop model XML.
@@ -402,7 +402,7 @@ PowerShell sampled the test process with `Get-Process` during a 150 ms pause aft
 
 The benchmark reports the package key, library, local or explicit origin, model count and clip before measurement. The five timing rows retain `scenario,samples,median_ms,p95_ms`. Photographrwr identifies the pairing on stdout and in failure messages. F12 keeps vanilla and embedded stems and prefixes other sources with the sanitised package key, including the Workshop item ID where applicable. Existing numbered files remain protected.
 
-**LAB BENCH** — Two fresh `target/release/animatrwr.exe --benchmark --standard` runs used the [archived workload](archive/plan_workspace_refactor.md#lab-bench-reference) on an RTX 5070 Ti, NVIDIA 617.42, Vulkan, 800 × 600, AutoNoVsync, full Faces grid, sticks off and `running`. Times are median / P95 in ms. Memory is working set / private bytes / cumulative peak working set in MiB sampled at geometry reports.
+**LAB BENCH** — Two fresh `target/release/animatrwr.exe --benchmark --standard` runs used the [archived workload](archive/plan_00006_workspace_refactor.md#lab-bench-reference) on an RTX 5070 Ti, NVIDIA 617.42, Vulkan, 800 × 600, AutoNoVsync, full Faces grid, sticks off and `running`. Times are median / P95 in ms. Memory is working set / private bytes / cumulative peak working set in MiB sampled at geometry reports.
 
 | Measurement | Run 1 | Run 2 |
 | --- | ---: | ---: |
@@ -418,7 +418,7 @@ Both matched the archived 267 models, 522,838 / 562,443 points, 268 entries, 268
 
 Quick `--benchmark --package game/vanilla.winter --animations-from game/vanilla` reported Explicit, 23 models, 24 entries and 4,711,688 bytes throughout both grid snapshots. A fixture lacking `running` exited 1 before timing. A unit test also rejects non-looping `running`.
 
-**Exports** — All five [archived manifests](archive/plan_workspace_refactor.md#installed-catalogue-and-captures) matched byte for byte across 290 PNGs. The 267 vanilla images, six running and eleven one-shot frames used the archived settings. A temporary F12 test used the bundled Christmas model from `test/mixed` with `test/shared` animations, verified `test_mixed_agent_dancing_flossing_0001.png` and matched the CLI at 512, 1024 and 2048 pixels. Removed the temporary instrumentation.
+**Exports** — All five [archived manifests](archive/plan_00006_workspace_refactor.md#installed-catalogue-and-captures) matched byte for byte across 290 PNGs. The 267 vanilla images, six running and eleven one-shot frames used the archived settings. A temporary F12 test used the bundled Christmas model from `test/mixed` with `test/shared` animations, verified `test_mixed_agent_dancing_flossing_0001.png` and matched the CLI at 512, 1024 and 2048 pixels. Removed the temporary instrumentation.
 
 | Catalogue at 256 × 256 | Pose | Saved / expected | Failed | Peak cached geometries |
 | --- | --- | ---: | ---: | ---: |
@@ -470,7 +470,7 @@ All automated criteria passed. The only code change in this stage extends the CL
 | Installed inventory | One Windows Steam library, 23 game packages and Workshop items `784538402` and `2263465540`. The same installation served all installed checks. Workshop content remains optional in automated tests. |
 | CLI and viewer | Local checks and viewer grids agreed on 267 vanilla, 217 WW2 Base and 184 Running from Exterminatus models. Batch reported three compatible, six requiring a library, 16 without characters and zero partial or failed. Winter accepted 23 with explicit vanilla animations and exited 1 without a library. |
 | Switching | Search and replacement tests passed for keyboard and mouse selection, library confirmation, cancellation, partial acceptance and failed replacement. Thirty installed switches released obsolete assets and fresh startup restored vanilla. Stage 7 includes the interactive user check. |
-| Rendering and timing | Rehashed all 290 saved Stage 8 PNGs and verified all five manifests against the [archived reference](archive/plan_workspace_refactor.md#installed-catalogue-and-captures). Used the Stage 8 Standard runs for the unchanged runtime and benchmark workload. |
+| Rendering and timing | Rehashed all 290 saved Stage 8 PNGs and verified all five manifests against the [archived reference](archive/plan_00006_workspace_refactor.md#installed-catalogue-and-captures). Used the Stage 8 Standard runs for the unchanged runtime and benchmark workload. |
 
 Ready for user review. Structural checks cannot establish visual joint alignment for arbitrary mod pairings. Stage 9 used automated viewer checks and did not repeat the interactive session or timed runs.
 

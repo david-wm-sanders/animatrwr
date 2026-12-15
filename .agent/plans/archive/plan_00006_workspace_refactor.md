@@ -174,7 +174,7 @@ Verify deferred commands become visible at the ordered boundaries within the sam
 
 - [x] Inventory [public imports](../../../src/lib.rs), compatibility modules, private cross-module calls, feature flags, embedded paths, fixtures and ECS scheduling.
 - [x] Record the revision, toolchain, Bevy features, hardware, installed catalogue and test results. Record existing lint failures separately.
-- [x] Save reference images and sequences using the [Photographrwr verification settings](archive/plan_photographrwr.md#phase-8-evidence--66369bc-plus-regression-tests). Record frame names, counts and hashes.
+- [x] Save reference images and sequences using the [Photographrwr verification settings](plan_00004_photographrwr.md#phase-8-evidence--66369bc-plus-regression-tests). Record frame names, counts and hashes.
 - [x] Record catalogue load time, peak and settled memory, point capacities, geometry payload, LAB BENCH timing and clean and incremental build timings. Keep build profiles and comparison conditions fixed.
 
 **Checkpoint A** — Review the reference results and dependency boundaries before moving code.

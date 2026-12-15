@@ -153,7 +153,7 @@ Suggested commit — `Record XML discovery measurements and retain the current s
 
 - [ ] Repeat Phase 1 checkpoints with matching conditions. Record median and p95 frame times and grid transition costs in the [performance backlog](../../planning_backlog.md).
 - [ ] Verify repeated model changes and ten LAB BENCH cycles reuse cached geometry. Investigate continued growth after the cache is populated.
-- [ ] Check animation playback, cross-fades, skinning bypass, bone colours, outlines and culling. Compare against the [accepted outline references](plan_depth_aware_character_outlines.md) after geometry changes.
+- [ ] Check animation playback, cross-fades, skinning bypass, bone colours, outlines and culling. Compare against the [accepted outline references](plan_00001_depth_aware_character_outlines.md) after geometry changes.
 - [ ] Verify the installed catalogue and embedded fallback. Run the automated checks below.
 
 ```powershell
