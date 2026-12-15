@@ -1,4 +1,5 @@
 use super::capture::{self, CaptureStage, PhotoDraws};
+use super::catalogue::{self, Catalogue};
 use super::sampling::Frames;
 use super::{PendingSelection, Selection, SelectionLoader, Subject, shutdown::Preparation};
 use crate::assets::{VoxelAnimationAsset, VoxelModelAsset};
@@ -71,7 +72,7 @@ pub enum PreparedPhoto {
 }
 
 #[derive(Resource)]
-struct PreparingCharacter(Entity);
+pub(super) struct PreparingCharacter(pub Entity);
 
 /// Installs the complete windowless application, including Bevy's renderer.
 /// Register the RWR source and insert a [PhotoRequest] before running.
@@ -98,6 +99,12 @@ impl Plugin for PhotographrwrPlugin {
                     wait_for_assets
                         .before(VoxelAnimSet::Spawn)
                         .run_if(resource_exists::<PendingSelection>),
+                    catalogue::load_next
+                        .after(wait_for_assets)
+                        .run_if(not(resource_exists::<PreparingCharacter>))
+                        .run_if(not(resource_exists::<PreparedPhoto>))
+                        .before(VoxelAnimSet::Spawn)
+                        .run_if(resource_exists::<Catalogue>),
                     // Spawn the fitted camera on the next update so it gets a full
                     // transform and visibility pass before its first extraction.
                     capture::setup.run_if(resource_added::<PhotoDraws>),
@@ -112,7 +119,11 @@ impl Plugin for PhotographrwrPlugin {
                     check_character
                         .after(TransformSystems::Propagate)
                         .run_if(resource_exists::<PreparingCharacter>),
+                    catalogue::finish_model
+                        .after(check_character)
+                        .run_if(resource_exists::<Catalogue>),
                     finish_preparation
+                        .run_if(not(resource_exists::<Catalogue>))
                         .after(check_character)
                         .run_if(resource_exists::<Preparation>),
                 ),
@@ -124,16 +135,21 @@ impl Plugin for PhotographrwrPlugin {
 }
 
 fn start_loading(
+    device: Res<bevy::render::renderer::RenderDevice>,
     request: Res<PhotoRequest>,
     loader: SelectionLoader,
     mut commands: Commands,
     mut preparation: ResMut<Preparation>,
 ) {
-    if request.model.is_none() {
-        preparation
-            .fail("Catalogue export is not implemented yet. Use --model for one PNG.".into());
+    let limit = device.limits().max_texture_dimension_2d;
+    if request.width.max(request.height) > limit {
+        preparation.fail(format!(
+            "Requested image {} x {} exceeds the GPU limit of {limit} pixels per side",
+            request.width, request.height
+        ));
         return;
     }
+
     preparation.advance("loading model and animation XML");
     if preparation.stopped() {
         return;
@@ -176,7 +192,16 @@ fn wait_for_assets(
                 Ok(frames) => frames,
                 Err(error) => return preparation.fail(error),
             };
-            prepare_subject(&mut commands, &selection, frames.times[0]);
+            if let Subject::Catalogue(paths) = &selection.subject {
+                let batch = match Catalogue::new(paths, &request, clip.keyframes[0].positions.len())
+                {
+                    Ok(batch) => batch,
+                    Err(error) => return preparation.fail(error),
+                };
+                commands.insert_resource(batch);
+            } else {
+                prepare_subject(&mut commands, &selection, frames.times[0]);
+            }
             commands.insert_resource(frames);
             commands.insert_resource(selection);
         }
@@ -362,21 +387,57 @@ fn check_character(
         }
         Err(error) => preparation.fail(error),
     }
-    commands.remove_resource::<PreparingCharacter>();
+    if !preparation.stopped() {
+        commands.remove_resource::<PreparingCharacter>();
+    }
+}
+
+pub(super) fn save_capture(
+    request: &PhotoRequest,
+    path: &std::path::Path,
+    captured: Option<ResMut<super::CapturedPhoto>>,
+) -> Result<(), String> {
+    let mut photo = captured.ok_or("Missing screenshot")?;
+    let pixels = photo
+        .0
+        .data
+        .as_deref_mut()
+        .ok_or("Missing screenshot pixels")?;
+    super::output::save(
+        path,
+        request.overwrite,
+        request.width,
+        request.height,
+        pixels,
+    )
+    .map_err(|error| format!("Cannot save '{}': {error}", path.display()))
+}
+
+#[derive(bevy::ecs::system::SystemParam)]
+pub(super) struct CaptureCompletion<'w, 's> {
+    pub preparation: ResMut<'w, Preparation>,
+    pub commands: Commands<'w, 's>,
+    pub request: Res<'w, PhotoRequest>,
+    pub prepared: Option<Res<'w, PreparedPhoto>>,
+    pub captured: Option<ResMut<'w, super::CapturedPhoto>>,
+    pub exit: MessageWriter<'w, AppExit>,
 }
 
 fn finish_preparation(
     mut frames: Option<ResMut<Frames>>,
     mut players: Query<&mut AnimationPlayer>,
-    mut preparation: ResMut<Preparation>,
-    mut commands: Commands,
-    request: Res<PhotoRequest>,
     selection: Option<Res<Selection>>,
-    prepared: Option<Res<PreparedPhoto>>,
-    captured: Option<ResMut<super::CapturedPhoto>>,
     counts: Query<&VoxelCounts>,
-    mut exit: MessageWriter<AppExit>,
+    completion: CaptureCompletion,
 ) {
+    let CaptureCompletion {
+        mut preparation,
+        mut commands,
+        request,
+        prepared,
+        captured,
+        mut exit,
+    } = completion;
     if !preparation.stopped() && captured.is_none() {
         return;
     }
@@ -384,22 +445,7 @@ fn finish_preparation(
         && let Some(frames) = frames.as_deref_mut()
     {
         let path = super::sampling::output_path(&request, frames.index);
-        let result = (|| -> Result<(), String> {
-            let mut photo = captured.ok_or("Missing screenshot")?;
-            let pixels = photo
-                .0
-                .data
-                .as_deref_mut()
-                .ok_or("Missing screenshot pixels")?;
-            super::output::save(
-                &path,
-                request.overwrite,
-                request.width,
-                request.height,
-                pixels,
-            )
-            .map_err(|error| format!("Cannot save '{}': {error}", path.display()))
-        })();
+        let result = save_capture(&request, &path, captured);
         if let Err(error) = result {
             preparation.fail(error);
         } else if matches!(request.sampling, Sampling::Sequence { .. }) {
@@ -417,7 +463,7 @@ fn finish_preparation(
                     player.time = time;
                     commands.remove_resource::<super::CapturedPhoto>();
                     commands.insert_resource(CaptureStage::default());
-                    preparation.next_frame();
+                    preparation.renew("rendering the next sequence frame");
                     return;
                 }
                 preparation.fail("Lost the animation player during sequence capture".into());

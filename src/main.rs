@@ -109,6 +109,76 @@ mod tests {
         capture_fixture(false);
     }
 
+    fn fixture_assets() -> MemoryAssetReader {
+        let reader = MemoryAssetReader::default();
+        let model = r#"<model>
+            <voxels><voxel x="0" y="0" z="0" r="1" g="0" b="0"/></voxels>
+            <skeletonVoxelBindings><group constraintIndex="0"><voxel index="0"/></group></skeletonVoxelBindings>
+            <skeleton>
+                <particle id="0" x="0" y="0" z="0"/>
+                <particle id="1" x="0" y="1" z="0"/>
+                <stick a="0" b="1"/>
+            </skeleton>
+        </model>"#;
+        reader.root.insert_asset_text(Path::new("agent.xml"), model);
+        reader.root.insert_asset_text(
+            Path::new("blue.xml"),
+            &model.replace(r#"r="1" g="0" b="0""#, r#"r="0" g="0" b="1""#),
+        );
+        reader.root.insert_asset_text(
+            Path::new("clips.xml"),
+            r#"<animations>
+            <animation comment="still" end="1" loop="1">
+                <frame time="0"><position x="0" y="0" z="0"/><position x="0" y="1" z="0"/></frame>
+            </animation></animations>"#,
+        );
+        reader
+    }
+
+    #[test]
+    #[ignore = "requires a graphics adapter"]
+    fn photographrwr_catalogue_continues_after_a_failed_model() {
+        let dir = tempfile::tempdir().unwrap();
+        let output = dir.path();
+        let request = Cli::try_parse_from([
+            "animatrwr",
+            "--render",
+            "--all-models",
+            "--width",
+            "64",
+            "--height",
+            "64",
+            "--output",
+            output.to_str().unwrap(),
+        ])
+        .unwrap()
+        .into_request();
+        let reader = fixture_assets();
+        let mut app = App::new();
+        app.register_asset_source(
+            "rwr",
+            AssetSourceBuilder::new(move || Box::new(reader.clone())),
+        )
+        .insert_resource(DiscoveredRwrFiles {
+            models: vec!["agent.xml".into(), "missing.xml".into(), "blue.xml".into()],
+            animations: Some("clips.xml".into()),
+        })
+        .insert_resource(request)
+        .add_plugins(PhotographrwrPlugin);
+        assert_eq!(app.run(), AppExit::error());
+        assert!(!output.join("missing.png").exists());
+        for (name, colour) in [
+            ("agent.png", [255, 0, 0, 255]),
+            ("blue.png", [0, 0, 255, 255]),
+        ] {
+            let file = std::io::BufReader::new(std::fs::File::open(output.join(name)).unwrap());
+            let mut reader = png::Decoder::new(file).read_info().unwrap();
+            let mut pixels = vec![0; reader.output_buffer_size().unwrap()];
+            reader.next_frame(&mut pixels).unwrap();
+            assert!(pixels.as_chunks::<4>().0.contains(&colour));
+        }
+    }
+
     fn capture_fixture(outlined: bool) {
         let dir = tempfile::tempdir().unwrap();
         let output = dir.path().join("agent.png");
@@ -131,23 +201,7 @@ mod tests {
         ])
         .unwrap()
         .into_request();
-        let reader = MemoryAssetReader::default();
-        reader.root.insert_asset_text(Path::new("agent.xml"), r#"<model>
-            <voxels><voxel x="0" y="0" z="0" r="1" g="0" b="0"/></voxels>
-            <skeletonVoxelBindings><group constraintIndex="0"><voxel index="0"/></group></skeletonVoxelBindings>
-            <skeleton>
-                <particle id="0" x="0" y="0" z="0"/>
-                <particle id="1" x="0" y="1" z="0"/>
-                <stick a="0" b="1"/>
-            </skeleton>
-        </model>"#);
-        reader.root.insert_asset_text(
-            Path::new("clips.xml"),
-            r#"<animations>
-            <animation comment="still" end="1" loop="1">
-                <frame time="0"><position x="0" y="0" z="0"/><position x="0" y="1" z="0"/></frame>
-            </animation></animations>"#,
-        );
+        let reader = fixture_assets();
         let mut app = App::new();
         app.register_asset_source(
             "rwr",

@@ -9,7 +9,6 @@ use bevy::{
         mesh::RenderMesh,
         render_asset::RenderAssets,
         render_resource::{PipelineCache, TextureFormat},
-        renderer::RenderDevice,
         storage::{GpuShaderBuffer, ShaderBuffer},
         texture::GpuImage,
         view::{
@@ -78,7 +77,12 @@ pub(super) fn observe_frame(
     let Some(view) = main.get_resource::<CaptureView>() else {
         return;
     };
-    let draws = main.resource::<PhotoDraws>();
+    let Some(draws) = main.get_resource::<PhotoDraws>() else {
+        return;
+    };
+    if !main.contains_resource::<CaptureStage>() {
+        return;
+    }
     let key = RetainedViewEntity::new(view.camera.into(), None, 0);
     let ready = images.get(&view.target).is_some()
         && meshes.get(draws.mesh).is_some()
@@ -97,22 +101,23 @@ pub(super) fn setup(
     request: Res<PhotoRequest>,
     draws: Res<PhotoDraws>,
     mut preparation: ResMut<Preparation>,
-    device: Res<RenderDevice>,
+    view: Option<Res<CaptureView>>,
     mut images: ResMut<Assets<Image>>,
 ) {
     if preparation.stopped() {
         return;
     }
 
-    let limit = device.limits().max_texture_dimension_2d;
-    if request.width.max(request.height) > limit {
-        preparation.fail(format!(
-            "Requested image {} x {} exceeds the GPU limit of {limit} pixels per side",
-            request.width, request.height
-        ));
+    commands.insert_resource(CaptureStage::default());
+    preparation.advance("waiting for the offscreen target, voxel geometry and render pipelines");
+    let pose = (
+        draws.transform,
+        Projection::Perspective(draws.projection.clone()),
+    );
+    if let Some(view) = view {
+        commands.entity(view.camera).insert(pose);
         return;
     }
-
     // The camera holds the strong handle to the single-sample resolve target.
     let target = images.add(Image::new_target_texture(
         request.width,
@@ -130,8 +135,7 @@ pub(super) fn setup(
             RenderTarget::Image(target.clone().into()),
             CAPTURE_LAYER,
             Msaa::Sample4,
-            draws.transform,
-            Projection::Perspective(draws.projection.clone()),
+            pose,
         ))
         .id();
     commands.insert_resource(CaptureView {
@@ -139,8 +143,6 @@ pub(super) fn setup(
         target,
         size: UVec2::new(request.width, request.height),
     });
-    commands.insert_resource(CaptureStage::default());
-    preparation.advance("waiting for the offscreen target, voxel geometry and render pipelines");
 }
 
 pub(super) fn request_screenshot(

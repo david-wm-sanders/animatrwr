@@ -79,7 +79,10 @@ Headless capture needs RWR and a graphics adapter. Choose a discovered model by 
 ```powershell
 cargo run --release -- --render --model soldier_agent_female --animation running --time 0.35 --output ./renders/agent.png
 cargo run --release -- --render --model costume_panda --animation running --sequence --fps 30 --yaw 45 --pitch 30 --fov 15 --output ./renders/panda
+cargo run --release -- --render --all-models --output ./renders/catalogue
 ```
+
+`--all-models` saves one PNG per model, named after its XML file stem. Each model is framed independently. The default pose is `still` at zero seconds. Set `--animation` and `--time` to change it for the whole catalogue. Existing output files block the batch unless you pass `--overwrite`.
 
 To convert frames, use Windows PowerShell 5.1 or PowerShell 7 with [FFmpeg](https://ffmpeg.org/download.html) and FFprobe on PATH. The [converter](scripts/Convert-Sequence.ps1) reads equal-sized PNGs from `0001.png` without gaps. Match `-Fps` to the render rate. Without `--fps`, the renderer exports authored keyframes and the converter plays them at equal intervals.
 

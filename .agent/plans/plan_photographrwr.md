@@ -1,6 +1,6 @@
 # Photographrwr — Headless PNG rendering and viewer capture
 
-**Status** — Phase 5 implemented · Checkpoint C awaiting review · Bevy 0.20.1
+**Status** — Phase 6 implemented · Checkpoint D awaiting review · Bevy 0.20.1
 
 Export a posed voxel character as a transparent PNG from the command line or the single-character viewer. Use the existing voxel renderer for both paths so photographs retain the character’s colours, silhouette and black outlines. Keep the dark background in the live viewer and LAB BENCH.
 
@@ -647,10 +647,29 @@ Suggested commit — `Export deterministic animation keyframes and fixed-rate PN
 
 ## Phase 6 — Catalogue export
 
-- [ ] Walk the discovered catalogue in stable order. Apply one shared animation, playback time, camera configuration and output resolution.
-- [ ] Use each model’s file stem as its PNG name. Detect destination collisions before rendering and honour `--overwrite`.
-- [ ] Process one model at a time. Reuse the camera, target and shared animation asset. Release each completed model’s handles and derived geometry when no longer needed.
-- [ ] Report progress by model. Continue after individual failures where possible, list skipped or failed entries and summarise successful outputs. Return a non-zero exit status if requested photographs failed.
+- [x] Walk the discovered catalogue in stable order. Apply one shared animation, playback time, camera configuration and output resolution.
+- [x] Use each model’s file stem as its PNG name. Detect destination collisions before rendering and honour `--overwrite`.
+- [x] Process one model at a time. Reuse the camera, target and shared animation asset. Release each completed model’s handles and derived geometry when no longer needed.
+- [x] Report progress by model. Continue after individual failures where possible, list skipped or failed entries and summarise successful outputs. Return a non-zero exit status if requested photographs failed.
+
+### Checkpoint D evidence
+
+```powershell
+cargo dev -- --render --all-models --width 256 --height 256 --output target/photographrwr/phase6/all
+```
+
+The installed catalogue produced 267 PNGs for 267 candidates. Peak geometry cache size was one entry. All filenames matched discovery. FFmpeg decoded every 256 × 256 RGBA image with both transparent and opaque pixels. Four visually inspected images matched individual captures byte for byte, including the first and last models.
+
+| Discovery position | Model |
+| --- | --- |
+| 1 | `chick_bananchick` |
+| 24 | `costume_panda` |
+| 134 | `soldier_bunnycub_4` |
+| 267 | `ww2_soldier_ss_radio_undead` |
+
+Repeating the command without `--overwrite` returned exit code 1 before capture. With `--overwrite`, all 267 files were replaced successfully and the cache again peaked at one entry. Preflight tests cover duplicate stems, existing files and directory conflicts. A GPU fixture with a missing model between two differently coloured characters saved both valid images and returned a failure exit code. Model-specific errors count as failures. Timeouts stop the batch.
+
+Formatting, all-target checks, 90 unit tests, three doctests and three GPU fixtures passed. Strict Clippy still flags the argument counts of `apply_selection` and `update_results` in the viewer search UI.
 
 **Acceptance · Checkpoint D** — Each compatible discovered model has one valid PNG. Reconcile counts against the current installation and verify that completed models do not accumulate in the geometry cache.
 
@@ -695,7 +714,7 @@ Suggested commit — `Verify Photographrwr exports and document headless renderi
 | A · Transparency | `8546667` | Phase 3 Stage 6 release commands, 1024 × 1024 at 0 s | `target/photographrwr/phase3/review.png` and originals. Automated and composite checks passed. User approved Phase 3. Retain native 4× MSAA and straight-alpha PNG conversion. |
 | B · Camera | `235dc0f` plus default update | Stage 6 commands in `target/photographrwr/phase4/captures.txt`. Rechecked with `cargo dev -- --render --model soldier_agent_female --animation still --output target/photographrwr/phase4/approved.png` | User approved 5% padding for tighter framing, 0° yaw, pitch and roll, 45° FOV and 1× zoom. See Stage 6 results and `metrics.csv`. |
 | C · Sequences | | | |
-| D · Catalogue | | | |
+| D · Catalogue | `aa99778` plus Phase 6 changes | Default pose at 256 × 256 | `target/photographrwr/phase6/all` · 267/267 saved, one cached geometry at peak. Awaiting user review. |
 | E · F12 | | | |
 | F · Verification | | | |
 

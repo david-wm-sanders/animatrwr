@@ -126,10 +126,14 @@ impl Preparation {
         }
     }
 
-    pub(super) fn next_frame(&mut self) {
+    pub(super) fn take_failure(&mut self) -> Option<String> {
+        self.failure.take()
+    }
+
+    pub(super) fn renew(&mut self, stage: &'static str) {
         if !self.stopped() {
             self.deadline = Instant::now() + LIMIT;
-            self.advance("rendering the next sequence frame");
+            self.advance(stage);
         }
     }
 

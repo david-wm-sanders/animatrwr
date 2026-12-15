@@ -1,6 +1,7 @@
 //! Windowless Photographrwr runtime and asset selection.
 mod camera;
 mod capture;
+mod catalogue;
 mod output;
 mod runtime;
 mod sampling;
@@ -129,6 +130,43 @@ impl SelectionLoader<'_> {
         Ok(ready)
     }
 
+    fn load_model(
+        &mut self,
+        handle: Handle<RwrXmlAsset>,
+        count: usize,
+    ) -> Result<Handle<VoxelModelAsset>, String> {
+        let path = handle
+            .path()
+            .ok_or("Missing source path for requested model")?
+            .to_string();
+        let model = self
+            .assets
+            .take_model(handle, count)
+            .map_err(|error| match error {
+                ModelError::LoadFailed => format!("Failed to load model '{path}'"),
+                ModelError::WrongType => {
+                    format!("Expected model XML at '{path}', found animations")
+                }
+                ModelError::Incompatible { actual } => {
+                    format!("Model '{path}' has {actual} particles, animations require {count}")
+                }
+            })?;
+        let Some(asset) = self
+            .assets
+            .models
+            .get(&model)
+            .filter(|asset| !asset.points.is_empty())
+        else {
+            return Err(format!("Model '{path}' contains no renderable voxels"));
+        };
+        if asset.points.iter().any(|point| !point.position.is_finite()) {
+            return Err(format!(
+                "Model '{path}' contains non-finite voxel positions"
+            ));
+        }
+        Ok(model)
+    }
+
     /// Consume ready XML assets once, validating the clip before publishing handles.
     pub fn resolve(&mut self, pending: PendingSelection) -> Result<Selection, String> {
         let path = pending
@@ -142,36 +180,7 @@ impl SelectionLoader<'_> {
             .map_err(|error| format!("{path}: {error}"))?;
         let clip = clip_key(&animations, &pending.clip)?;
         let subject = if let Some(handle) = pending.model {
-            let path = handle
-                .path()
-                .ok_or("Missing source path for requested model")?
-                .to_string();
-            let model = self
-                .assets
-                .take_model(handle, count)
-                .map_err(|error| match error {
-                    ModelError::LoadFailed => format!("Failed to load model '{path}'"),
-                    ModelError::WrongType => {
-                        format!("Expected model XML at '{path}', found animations")
-                    }
-                    ModelError::Incompatible { actual } => {
-                        format!("Model '{path}' has {actual} particles, animations require {count}")
-                    }
-                })?;
-            let Some(asset) = self
-                .assets
-                .models
-                .get(&model)
-                .filter(|asset| !asset.points.is_empty())
-            else {
-                return Err(format!("Model '{path}' contains no renderable voxels"));
-            };
-            if asset.points.iter().any(|point| !point.position.is_finite()) {
-                return Err(format!(
-                    "Model '{path}' contains non-finite voxel positions"
-                ));
-            }
-            Subject::Model(model)
+            Subject::Model(self.load_model(handle, count)?)
         } else {
             info!(
                 "Photographrwr: {} catalogue candidates, clip '{clip}'",
