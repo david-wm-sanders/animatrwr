@@ -1,3 +1,11 @@
+[workspace]
+resolver = "3"
+
+[workspace.dependencies]
+bevy = { version = "0.20.1", default-features = false }
+quick-xml = { version = "0.42", features = ["serialize"] }
+serde = { version = "1", features = ["derive"] }
+
 [package]
 name = "animatrwr"
 version = "0.2.5"
@@ -5,7 +13,7 @@ edition = "2024"
 
 [dependencies]
 clap = { version = "4", features = ["derive"] }
-bevy = { version = "0.20.1", default-features = false, features = [
+bevy = { workspace = true, features = [
     "bevy_asset",          # for asset loading and embedded_asset!
     "bevy_render",         # for Buffer, RenderDevice, shader pipeline
     "bevy_pbr",            # for Material, MaterialPlugin, Mesh3d
@@ -25,8 +33,8 @@ bevy = { version = "0.20.1", default-features = false, features = [
     "zstd_rust",
 ] }
 
-quick-xml = { version = "0.42", features = ["serialize"] }
-serde = { version = "1", features = ["derive"] }
+quick-xml.workspace = true
+serde.workspace = true
 bytemuck = "1.25.2"
 png = "0.18"
 tempfile = "3"
