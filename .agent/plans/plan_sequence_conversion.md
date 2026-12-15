@@ -1,6 +1,6 @@
 # Photographrwr — Convert PNG sequences to animated WebP, GIF and MP4
 
-**Status** — Stage 2 complete · Checkpoint A approved · Stage 3 next
+**Status** — Stage 3 complete · Animated GIF next
 
 Turn a [Photographrwr sequence](plan_photographrwr.md#animation-sequence) into a shareable animation with one PowerShell command. Keep the original PNGs untouched. The converter runs independently of Rust, Bevy and the game installation.
 
@@ -90,10 +90,12 @@ FFmpeg 8.1.1 wrote the requested loop counts of 0, 1, 3 and 65,535 to seekable f
 
 ### Stage 3 — Share solid background compositing
 
-- [ ] Build an FFmpeg `-filter_complex` graph using a `color` source matching the image dimensions and input rate. Use RGB processing to preserve odd dimensions.
-- [ ] Overlay the PNGs with straight alpha, RGB output and `shortest=1`. End with the last PNG and preserve the original frame cadence.
-- [ ] Route WebP with an explicit background through this graph. Use the same graph for GIF and MP4 with the requested colour or the default.
-- [ ] Test named and hexadecimal colours, partially covered edges and fully transparent corners.
+- [x] Build an FFmpeg `-filter_complex` graph using a `color` source matching the image dimensions and input rate. Use RGB processing to preserve odd dimensions.
+- [x] Overlay the PNGs with straight alpha, RGB output and `shortest=1`. End with the last PNG and preserve the original frame cadence.
+- [x] Route WebP with an explicit background through this graph. Use the same graph for GIF and MP4 with the requested colour or the default.
+- [x] Test named and hexadecimal colours, partially covered edges and fully transparent corners.
+
+**Stage 3 results** — All 17 panda frames at 30 FPS were opaque after compositing and retained the original 566 ms duration. Edge comparisons against the PNGs matched exactly on white. On `#1a1a1e`, differences were confined to partially covered pixels and measured at most one level per RGB channel. See `renders/panda/panda-dark.webp`. Transparent output remained byte-identical. A 511×513 test retained all four frames at 29.97 FPS. Both GIF and MP4 default graphs ran through FFmpeg's null output. Their encoders follow in Stages 4 and 5.
 
 ### Stage 4 — Export animated GIF
 

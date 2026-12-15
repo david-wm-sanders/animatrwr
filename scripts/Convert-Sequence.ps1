@@ -3,8 +3,8 @@
 Converts a Photographrwr PNG sequence to lossless animated WebP.
 .DESCRIPTION
 Requires ffmpeg and ffprobe on PATH. Frames start at 0001.png.
-Omit -Background to preserve transparency. Solid backgrounds, GIF and
-MP4 currently support validation only.
+Omit -Background to preserve transparency or specify a solid colour.
+GIF and MP4 currently support validation only.
 .PARAMETER InputDir
 Directory containing the numbered frames.
 .PARAMETER Output
@@ -20,6 +20,8 @@ Total plays for GIF and WebP. Zero means forever.
 Allow an existing destination to be replaced after successful encoding.
 .EXAMPLE
 .\scripts\Convert-Sequence.ps1 -InputDir ./renders/panda -Output ./renders/panda.webp -Fps 30
+.EXAMPLE
+.\scripts\Convert-Sequence.ps1 -InputDir ./renders/panda -Output ./renders/solid.webp -Background '#1a1a1e'
 .EXAMPLE
 .\scripts\Convert-Sequence.ps1 -InputDir ./renders/panda -Output ./renders/panda.gif -Background '#263238'
 .EXAMPLE
@@ -155,14 +157,21 @@ $inputArgs = @('-framerate', $rate, '-start_number', '1', '-i', $pattern)
 $size = Get-SequenceSize $ffprobe $inputArgs $count
 Write-Host ("{0} frames | {1} | {2} FPS | {3:F3} seconds" -f $count, $size, $rate, ($count / $Fps))
 Write-Host "Destination: $destination"
-if ($extension -ne '.webp' -or $Background) {
-    Write-Host 'Validation only. Solid backgrounds, GIF and MP4 encoding are not implemented yet.'
+$encodeArgs = @('-hide_banner', '-loglevel', 'error', '-xerror') + $inputArgs
+if ($Background) {
+    # Keep the colour source in RGB so subsampling cannot round odd sizes down.
+    $graph = "color=c=${Background}:s=${size}:r=$rate,format=rgb24[bg];" +
+             '[bg][0:v]overlay=alpha=straight:format=rgb:shortest=1[composite]'
+    $encodeArgs += @('-filter_complex', $graph, '-map', '[composite]')
+}
+if ($extension -ne '.webp') {
+    Write-Host 'Validation only. GIF and MP4 encoding are not implemented yet.'
     return
 }
 
 # Write to a seekable file so the WebP muxer can set the animation loop count.
-$encodeArgs = @('-hide_banner', '-loglevel', 'error', '-xerror') + $inputArgs + @(
+$encodeArgs += @(
     '-c:v', 'libwebp_anim', '-pix_fmt', 'bgra', '-lossless', '1', '-loop', $Loop
 )
 Invoke-SequenceExport $ffmpeg $encodeArgs $destination -Replace:$Overwrite
-Write-Host "Saved transparent WebP: $destination"
+Write-Host "Saved WebP: $destination"
