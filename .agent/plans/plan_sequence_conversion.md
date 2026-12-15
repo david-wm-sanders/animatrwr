@@ -1,6 +1,6 @@
 # Photographrwr — Convert PNG sequences to animated WebP, GIF and MP4
 
-**Status** — Stage 3 complete · Animated GIF next
+**Status** — Stages 4 and 5 complete · Verification and documentation next
 
 Turn a [Photographrwr sequence](plan_photographrwr.md#animation-sequence) into a shareable animation with one PowerShell command. Keep the original PNGs untouched. The converter runs independently of Rust, Bevy and the game installation.
 
@@ -99,16 +99,20 @@ FFmpeg 8.1.1 wrote the requested loop counts of 0, 1, 3 and 65,535 to seekable f
 
 ### Stage 4 — Export animated GIF
 
-- [ ] Split the composited stream into palette generation and application branches. Use `palettegen=reserve_transparent=0` and `paletteuse` with Bayer dithering as the starting point.
-- [ ] Compare Bayer with no dithering on the panda. Prefer stable flat colours and clean moving outlines.
-- [ ] Translate total plays to GIF repeat counts. Use `-1` for one play, `0` for infinite and one fewer repeat for other positive counts.
-- [ ] Verify timing at 25 and 30 FPS. Account for GIF's centisecond delays and warn if the requested cadence cannot be represented.
+- [x] Split the composited stream into palette generation and application branches. Use `palettegen=reserve_transparent=0` and `paletteuse` with Bayer dithering as the starting point.
+- [x] Compare Bayer with no dithering on the panda. Prefer stable flat colours and clean moving outlines.
+- [x] Translate total plays to GIF repeat counts. Use `-1` for one play, `0` for infinite and one fewer repeat for other positive counts.
+- [x] Verify timing at 25 and 30 FPS. Account for GIF's centisecond delays and warn if the requested cadence cannot be represented.
+
+**Stage 4 results** — Chose no dithering for the flat voxel colours. Across the 17 panda frames, undithered RGB PSNR was 81.1 dB against the composited source versus 34.9 dB for Bayer. File size dropped from 589,299 to 356,336 bytes. The GIF loop metadata matched 0, 1 and 3 plays. At 25 FPS all delays were 40 ms. At 30 FPS delays alternated between 30 and 40 ms for 570 ms total. See `renders/panda/panda.gif`.
 
 ### Stage 5 — Export MP4
 
-- [ ] Use `libx264`, CRF 18, the medium preset, `yuv420p`, `+faststart` and no audio.
-- [ ] Pad odd dimensions on the right or bottom with the selected background colour before chroma subsampling. Preserve the original image scale.
-- [ ] Verify a single pass through the sequence at the requested rate in a browser and a desktop video player.
+- [x] Use `libx264`, CRF 18, the medium preset, `yuv420p`, `+faststart` and no audio.
+- [x] Pad odd dimensions on the right or bottom with the selected background colour before chroma subsampling. Preserve the original image scale.
+- [x] Verify a single pass through the sequence at the requested rate in a browser and a desktop video player.
+
+**Stage 5 results** — `renders/panda/panda.mp4` measured 106,325 bytes. Edge played all 17 frames through the end (1024×1024, 30 FPS, 0.566667 seconds). FFplay completed with the SDL dummy video driver. FFprobe confirmed H.264, yuv420p and no audio. The MP4 metadata preceded the media data. A 511×513 input produced 512×514 at 29.97 FPS. Transparent WebP remained byte-identical.
 
 ### Stage 6 — Verify and document
 

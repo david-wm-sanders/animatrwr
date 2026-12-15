@@ -1,10 +1,11 @@
 <#
 .SYNOPSIS
-Converts a Photographrwr PNG sequence to lossless animated WebP.
+Converts a Photographrwr PNG sequence to animated WebP, GIF or H.264 MP4.
 .DESCRIPTION
 Requires ffmpeg and ffprobe on PATH. Frames start at 0001.png.
-Omit -Background to preserve transparency or specify a solid colour.
-GIF and MP4 currently support validation only.
+Omit -Background for transparent WebP. GIF and MP4 use solid backgrounds.
+GIF delays are rounded to hundredths of a second. MP4 pads odd dimensions
+on the right or bottom to keep the original scale.
 .PARAMETER InputDir
 Directory containing the numbered frames.
 .PARAMETER Output
@@ -162,16 +163,36 @@ if ($Background) {
     # Keep the colour source in RGB so subsampling cannot round odd sizes down.
     $graph = "color=c=${Background}:s=${size}:r=$rate,format=rgb24[bg];" +
              '[bg][0:v]overlay=alpha=straight:format=rgb:shortest=1[composite]'
-    $encodeArgs += @('-filter_complex', $graph, '-map', '[composite]')
-}
-if ($extension -ne '.webp') {
-    Write-Host 'Validation only. GIF and MP4 encoding are not implemented yet.'
-    return
 }
 
-# Write to a seekable file so the WebP muxer can set the animation loop count.
-$encodeArgs += @(
-    '-c:v', 'libwebp_anim', '-pix_fmt', 'bgra', '-lossless', '1', '-loop', $Loop
-)
+switch ($extension) {
+    '.webp' {
+        if ($Background) { $encodeArgs += @('-filter_complex', $graph, '-map', '[composite]') }
+        # The WebP muxer needs a seekable file to set the loop count.
+        $encodeArgs += @('-c:v', 'libwebp_anim', '-pix_fmt', 'bgra', '-lossless', '1', '-loop', $Loop)
+    }
+    '.gif' {
+        $delay = 100 / $Fps
+        if ($delay -lt 1 -or $delay -gt 65535) {
+            throw 'GIF frame delays must be between 0.01 and 655.35 seconds. Adjust -Fps.'
+        }
+        if ($delay -ne [math]::Round($delay)) {
+            Write-Warning "GIF cannot represent $rate FPS exactly. Frame delays will vary in 0.01 second steps."
+        }
+        # Match FFmpeg's rounded timestamps at the end, including the final frame.
+        $lastDelay = [math]::Floor($count * $delay + 0.5) - [math]::Floor(($count - 1) * $delay + 0.5)
+        $repeats = if ($Loop -eq 1) { -1 } elseif ($Loop -eq 0) { 0 } else { $Loop - 1 }
+        # One palette keeps colours stable without introducing patterns on flat surfaces.
+        $graph += ';[composite]split[frames][colours];[colours]palettegen=reserve_transparent=0[palette];' +
+                  '[frames][palette]paletteuse=dither=none[gif]'
+        $encodeArgs += @('-filter_complex', $graph, '-map', '[gif]', '-c:v', 'gif',
+                         '-loop', $repeats, '-final_delay', $lastDelay)
+    }
+    '.mp4' {
+        $graph += ";[composite]pad=ceil(iw/2)*2:ceil(ih/2)*2:0:0:color=$Background,format=yuv420p[video]"
+        $encodeArgs += @('-filter_complex', $graph, '-map', '[video]', '-an', '-c:v', 'libx264',
+                         '-crf', '18', '-preset', 'medium', '-movflags', '+faststart')
+    }
+}
 Invoke-SequenceExport $ffmpeg $encodeArgs $destination -Replace:$Overwrite
-Write-Host "Saved WebP: $destination"
+Write-Host "Saved animation: $destination"
