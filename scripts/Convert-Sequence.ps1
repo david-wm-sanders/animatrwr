@@ -1,9 +1,10 @@
 <#
 .SYNOPSIS
-Validates a Photographrwr PNG sequence for WebP, GIF or MP4 export.
+Converts a Photographrwr PNG sequence to lossless animated WebP.
 .DESCRIPTION
-Stage 1 performs preflight checks only. No animation is written yet.
 Requires ffmpeg and ffprobe on PATH. Frames start at 0001.png.
+Omit -Background to preserve transparency. Solid backgrounds, GIF and
+MP4 currently support validation only.
 .PARAMETER InputDir
 Directory containing the numbered frames.
 .PARAMETER Output
@@ -137,7 +138,7 @@ $ffmpeg = Get-SequenceTool ffmpeg
 $ffprobe = Get-SequenceTool ffprobe
 $encoders = & $ffmpeg -hide_banner -encoders
 if ($LASTEXITCODE -ne 0 -or !($encoders -match "^\s*V\S+\s+$encoder\s")) {
-    throw "Install an FFmpeg build with the $encoder encoder for $extension output."
+    throw "Install a full FFmpeg build with $encoder from https://ffmpeg.org/download.html and put its bin directory first on PATH."
 }
 if (!$Background -and $extension -ne '.webp') { $Background = '#1a1a1e' }
 if ($Background -and $Background -notmatch '\A#[0-9a-f]{6}\z') {
@@ -154,4 +155,14 @@ $inputArgs = @('-framerate', $rate, '-start_number', '1', '-i', $pattern)
 $size = Get-SequenceSize $ffprobe $inputArgs $count
 Write-Host ("{0} frames | {1} | {2} FPS | {3:F3} seconds" -f $count, $size, $rate, ($count / $Fps))
 Write-Host "Destination: $destination"
-Write-Host 'Validation only. Encoding is not implemented yet.'
+if ($extension -ne '.webp' -or $Background) {
+    Write-Host 'Validation only. Solid backgrounds, GIF and MP4 encoding are not implemented yet.'
+    return
+}
+
+# Write to a seekable file so the WebP muxer can set the animation loop count.
+$encodeArgs = @('-hide_banner', '-loglevel', 'error', '-xerror') + $inputArgs + @(
+    '-c:v', 'libwebp_anim', '-pix_fmt', 'bgra', '-lossless', '1', '-loop', $Loop
+)
+Invoke-SequenceExport $ffmpeg $encodeArgs $destination -Replace:$Overwrite
+Write-Host "Saved transparent WebP: $destination"

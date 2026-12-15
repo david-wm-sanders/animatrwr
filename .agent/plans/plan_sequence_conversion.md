@@ -1,6 +1,6 @@
 # Photographrwr — Convert PNG sequences to animated WebP, GIF and MP4
 
-**Status** — Stage 1 complete · Transparent animated WebP next
+**Status** — Stage 2 complete · Checkpoint A approved · Stage 3 next
 
 Turn a [Photographrwr sequence](plan_photographrwr.md#animation-sequence) into a shareable animation with one PowerShell command. Keep the original PNGs untouched. The converter runs independently of Rust, Bevy and the game installation.
 
@@ -77,10 +77,14 @@ flowchart TD
 
 ### Stage 2 — Export transparent animated WebP first
 
-- [ ] Deliver the first working conversion using `-c:v libwebp_anim -pix_fmt bgra -lossless 1`. Bypass compositing for transparent WebP.
-- [ ] Pass the WebP muxer loop count explicitly. Accept zero through 65,535 total plays. Verify one play and infinite playback.
-- [ ] Check animation timing in milliseconds, including the final frame delay. Allow encoders to merge identical consecutive frames when the displayed duration is preserved.
-- [ ] Explain how to obtain a build with `libwebp_anim` if missing. Never silently discard alpha or substitute another format.
+- [x] Deliver the first working conversion using `-c:v libwebp_anim -pix_fmt bgra -lossless 1`. Bypass compositing for transparent WebP.
+- [x] Pass the WebP muxer loop count explicitly. Accept zero through 65,535 total plays. Verify one play and infinite playback.
+- [x] Check animation timing in milliseconds, including the final frame delay. Allow encoders to merge identical consecutive frames when the displayed duration is preserved.
+- [x] Explain how to obtain a build with `libwebp_anim` if missing. Never silently discard alpha or substitute another format.
+
+**Stage 2 results** — The 30 FPS panda export measured 85,322 bytes. All 17 decoded frames matched the PNGs pixel for pixel in Edge, including 40,493 partially transparent pixels across the sequence. The same comparison passed over white, black, magenta and checkerboard backgrounds. Frame delays were 33 or 34 ms, ending on 33 ms for 566 ms total (566.67 ms nominal). A five-frame 10 FPS test with three identical final frames produced delays of 100, 100 and 300 ms.
+
+FFmpeg 8.1.1 wrote the requested loop counts of 0, 1, 3 and 65,535 to seekable files. Piped output ignored finite loop counts. Inspect the WebP animation chunks and use a browser for decoding because the installed FFprobe could not decode this animated WebP.
 
 **Checkpoint A · Transparency** — Export `renders/panda/panda.webp` at 30 FPS. Compare against the PNGs over white, black, a saturated colour and a checkerboard. Inspect moving outlines for halos, trails and flicker. Pause for user review before Stage 3.
 
@@ -124,7 +128,7 @@ flowchart TD
 
 | Checkpoint | Revision | Evidence and decision |
 | --- | --- | --- |
-| A · Transparent WebP | | |
+| A · Transparent WebP | Stage 2 | `renders/panda/panda.webp` at 30 FPS passed automated comparisons and user visual review. |
 | B · GIF, MP4 and final comparison | | |
 
 ## Future possibilities
