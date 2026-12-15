@@ -21,7 +21,7 @@ use bevy_voxel_anim::{
     SkinnedBillboardMaterial, VoxelDraws,
     components::{AnimationPlayer, VoxelModelRef},
 };
-use rwr_catalog::integration::LoadedCatalog;
+use rwr_catalog::integration::{ActivePackage, CatalogLoading, LoadedCatalog};
 use std::path::{Path, PathBuf};
 
 #[derive(Resource)]
@@ -99,8 +99,20 @@ fn safe_part(value: &str) -> String {
     }
 }
 
+fn shot_stem(package: Option<&str>, model: &str, clip: &str) -> String {
+    let stem = format!("{}_{}", safe_part(model), safe_part(clip));
+    match package {
+        Some(key) if !key.eq_ignore_ascii_case("game/vanilla") => {
+            format!("{}_{stem}", safe_part(key))
+        }
+        _ => stem,
+    }
+}
+
 #[derive(bevy::ecs::system::SystemParam)]
 struct Scene<'w, 's> {
+    package: Option<Res<'w, ActivePackage>>,
+    loading: Res<'w, CatalogLoading>,
     directory: Res<'w, ScreenshotDirectory>,
     selection: Res<'w, ViewerSelection>,
     catalog: Res<'w, LoadedCatalog>,
@@ -136,7 +148,7 @@ fn snapshot(
     search: Res<SearchState>,
     mut scene: Scene,
 ) {
-    if *mode != ViewerMode::SingleModel || search.open {
+    if *mode != ViewerMode::SingleModel || search.open || !scene.loading.finished {
         return;
     }
     if let Err(error) = scene.freeze(&mut commands) {
@@ -175,7 +187,12 @@ impl Scene<'_, '_> {
                 .ok_or("No selected model")?
                 .0
         };
-        let stem = format!("{}_{}", safe_part(name), safe_part(&player.clip_name));
+        let package = self
+            .package
+            .as_deref()
+            .filter(|_| !demo)
+            .map(|p| p.package.as_str());
+        let stem = shot_stem(package, name, &player.clip_name);
 
         let snapshot = self.draws.snapshot(children, &self.materials)?;
         let mesh = snapshot.mesh();
@@ -270,6 +287,27 @@ mod tests {
     };
     use bevy_voxel_anim::VoxelAnimPlugin;
     use std::time::{Duration, Instant};
+
+    #[test]
+    fn package_shots_distinguish_identical_stems_and_keep_vanilla_names() {
+        let stem = |package| shot_stem(package, "soldier_a1", "still");
+        assert_eq!(stem(None), "soldier_a1_still");
+        assert_eq!(stem(Some("game/vanilla")), stem(None));
+        assert_eq!(
+            stem(Some("game/vanilla.winter")),
+            "game_vanilla_winter_soldier_a1_still"
+        );
+        assert_eq!(
+            stem(Some("workshop/123/vanilla.winter")),
+            "workshop_123_vanilla_winter_soldier_a1_still"
+        );
+        assert_eq!(
+            stem(Some("mods/../bad:*?\\name")),
+            "mods_bad_name_soldier_a1_still"
+        );
+        let long = "x".repeat(300);
+        assert!(shot_stem(Some(&long), &long, &long).len() + "_0001.png".len() <= 255);
+    }
 
     #[test]
     fn safe_names_preserve_existing_shots() {

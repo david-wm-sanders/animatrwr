@@ -36,6 +36,16 @@ pub struct ActivePackage {
     animation_source: String,
 }
 
+impl std::fmt::Display for ActivePackage {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "package={} animations={} origin={:?}",
+            self.package, self.library, self.origin
+        )
+    }
+}
+
 pub(super) fn register(app: &mut App, name: String, root: PathBuf) {
     app.register_asset_source(
         name,

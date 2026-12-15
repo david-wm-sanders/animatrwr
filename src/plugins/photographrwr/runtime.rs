@@ -140,6 +140,9 @@ fn start_loading(
     }
 
     preparation.advance("loading model and animation XML");
+    if let Some(package) = loader.assets.package.as_deref() {
+        println!("Photographrwr {package} clip={}", request.animation);
+    }
     if preparation.stopped() {
         return;
     }
@@ -363,6 +366,7 @@ pub(super) fn save_capture(
 
 #[derive(bevy::ecs::system::SystemParam)]
 pub(super) struct CaptureCompletion<'w, 's> {
+    pub package: Option<Res<'w, rwr_catalog::integration::ActivePackage>>,
     pub preparation: ResMut<'w, Preparation>,
     pub commands: Commands<'w, 's>,
     pub request: Res<'w, PhotoRequest>,
@@ -379,6 +383,7 @@ fn finish_preparation(
     completion: CaptureCompletion,
 ) {
     let CaptureCompletion {
+        package,
         mut preparation,
         mut commands,
         request,
@@ -420,7 +425,11 @@ fn finish_preparation(
     }
     commands.remove_resource::<Preparation>();
     if let Err(error) = preparation.finish() {
-        eprintln!("Photographrwr: {error}");
+        if let Some(package) = package.as_deref() {
+            eprintln!("Photographrwr {package}: {error}");
+        } else {
+            eprintln!("Photographrwr: {error}");
+        }
         exit.write(AppExit::error());
         return;
     }

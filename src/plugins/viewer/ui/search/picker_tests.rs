@@ -147,6 +147,13 @@ fn embedded_picker_requires_confirmation_and_escape_discards_the_scan() {
     assert!(app.world().resource::<SearchState>().request.is_none());
     type_key(&mut app, KeyCode::KeyS, "shared");
     type_key(&mut app, KeyCode::Enter, "");
+    let world = app.world_mut();
+    world
+        .resource_mut::<ButtonInput<KeyCode>>()
+        .press(KeyCode::F12);
+    world.run_schedule(Last);
+    assert!(!world.contains_resource::<crate::plugins::viewer::photo::Snapshot>());
+    assert!(!world.contains_resource::<crate::plugins::viewer::photo::Notice>());
     let search = app.world().resource::<SearchState>();
     assert_eq!(
         search
@@ -294,6 +301,75 @@ fn only_successfully_published_libraries_are_suggested_on_return() {
         hollowing
     );
     assert_eq!(app.world().resource::<VoxelGeometryCache>().len(), 1);
+}
+
+#[test]
+fn switched_grid_uses_only_the_new_roster_and_preserves_paused_playback() {
+    use crate::plugins::viewer::AnimationViewer;
+    use bevy_voxel_anim::{
+        CharacterHollowing, LoopMode, VoxelHollowing, components::VoxelModelRef,
+    };
+    let (mut app, temp) = picker();
+    fs::copy(
+        temp.path().join("local/models/test.xml"),
+        temp.path().join("local/models/second.xml"),
+    )
+    .unwrap();
+    choose_winter(&mut app);
+    type_key(&mut app, KeyCode::KeyS, "shared");
+    confirm(&mut app);
+    type_key(&mut app, KeyCode::KeyF, "f");
+    type_key(&mut app, KeyCode::Tab, "");
+    type_key(&mut app, KeyCode::KeyL, "local");
+    confirm(&mut app);
+    type_key(&mut app, KeyCode::KeyF, "f");
+    type_key(&mut app, KeyCode::KeyS, "second");
+    type_key(&mut app, KeyCode::Enter, "");
+    let selected = app.world().resource::<ViewerSelection>().active;
+    let catalog = app.world().resource::<LoadedCatalog>();
+    assert_eq!(catalog.models[selected].0, "second");
+    let mut expected: Vec<_> = catalog.models.iter().map(|(_, model)| model.id()).collect();
+    let library = catalog.animations.as_ref().unwrap().id();
+    for key in [
+        KeyCode::Space,
+        KeyCode::KeyL,
+        KeyCode::KeyB,
+        KeyCode::KeyG,
+        KeyCode::KeyX,
+        KeyCode::F5,
+    ] {
+        type_key(&mut app, key, "");
+    }
+    let world = app.world_mut();
+    assert_eq!(expected.len(), 2);
+    for (model, set, player, hollowing) in world
+        .query::<(
+            &VoxelModelRef,
+            &AnimationSet,
+            &AnimationPlayer,
+            &CharacterHollowing,
+        )>()
+        .iter(world)
+    {
+        expected.swap_remove(expected.iter().position(|&id| id == model.0.id()).unwrap());
+        assert_eq!(set.0.id(), library);
+        assert!(!player.playing);
+        assert_eq!(hollowing.0, VoxelHollowing::Neighbours);
+    }
+    assert!(expected.is_empty());
+    type_key(&mut app, KeyCode::KeyX, "");
+    let world = app.world_mut();
+    assert_eq!(world.resource::<ViewerSelection>().active, selected);
+    assert!(
+        !world
+            .query::<&AnimationPlayer>()
+            .single(world)
+            .unwrap()
+            .playing
+    );
+    assert!(world.resource::<LoopMode>().0);
+    assert!(world.resource::<AnimationViewer>().show_sticks);
+    assert!(world.resource::<VoxelRenderSettings>().bypass_skinning);
 }
 
 #[test]

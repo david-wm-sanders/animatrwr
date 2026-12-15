@@ -5,7 +5,7 @@ use bevy::{prelude::*, winit::WinitSettings};
 use bevy_voxel_anim::{
     SkinnedBillboardMaterial, VoxelCounts, VoxelGeometryCache, components::AnimationPlayer,
 };
-use rwr_catalog::integration::CatalogLoading;
+use rwr_catalog::integration::{ActivePackage, CatalogLoading};
 use std::{
     fmt::Write,
     time::{Duration, Instant},
@@ -249,7 +249,7 @@ fn stats(samples: &mut [Duration]) -> (f64, f64) {
 
 fn drive(
     mut run: ResMut<Run>,
-    loading: Res<CatalogLoading>,
+    (loading, package): (Res<CatalogLoading>, Option<Res<ActivePackage>>),
     data: CatalogSelection,
     (mode, viewer, preset): (
         Res<ViewerMode>,
@@ -290,12 +290,14 @@ fn drive(
             else {
                 return fail("requires installed RWR models and animations (use --rwr-dir)");
             };
-            if !animation
-                .name_to_index
-                .get(CLIP)
-                .is_some_and(|&i| animation.clips[i].looped)
-            {
-                return fail("requires the looping running clip");
+            if let Some(package) = package.as_deref() {
+                println!("LAB BENCH {package} models={count} clip={CLIP}");
+                if loading.rejected.total() > 0 {
+                    eprintln!("LAB BENCH {package}: {}", loading.rejected);
+                }
+            }
+            if let Err(reason) = validate_workload(animation) {
+                return fail(reason);
             }
             let Ok(mut player) = players.single_mut() else {
                 return fail("expected a single loaded character");
@@ -375,9 +377,34 @@ fn drive(
     }
 }
 
+fn validate_workload(animation: &bevy_rwr_assets::VoxelAnimationAsset) -> Result<(), &'static str> {
+    match animation
+        .name_to_index
+        .get(CLIP)
+        .and_then(|&i| animation.clips.get(i))
+    {
+        None => Err("missing 'running' clip. Select a library with --animations-from"),
+        Some(clip) if !clip.looped => Err("requires a looping 'running' clip"),
+        Some(_) => Ok(()),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn timed_runs_require_the_authored_looping_running_clip() {
+        let mut animation =
+            bevy_rwr_assets::parse_animation_asset(include_str!("../../assets/soldier.animations"))
+                .unwrap();
+        assert!(validate_workload(&animation).is_err());
+        animation.name_to_index.insert(CLIP.into(), 0);
+        animation.clips[0].looped = false;
+        assert!(validate_workload(&animation).is_err());
+        animation.clips[0].looped = true;
+        assert!(validate_workload(&animation).is_ok());
+    }
 
     #[test]
     fn quick_is_default_and_progress_switches_at_the_sampling_boundary() {

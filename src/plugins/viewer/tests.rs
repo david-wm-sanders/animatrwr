@@ -1103,6 +1103,14 @@ fn f12_respects_viewer_state_and_cleans_up_after_timeout() {
     world.run_schedule(Last);
     assert!(!world.contains_resource::<PhotoDraws>());
     world.resource_mut::<SearchState>().open = false;
+    world
+        .resource_mut::<rwr_catalog::integration::CatalogLoading>()
+        .finished = false;
+    world.run_schedule(Last);
+    assert!(!world.contains_resource::<PhotoDraws>());
+    world
+        .resource_mut::<rwr_catalog::integration::CatalogLoading>()
+        .finished = true;
     *world.resource_mut::<ViewerMode>() = ViewerMode::StressTest;
     world.run_schedule(Last);
     assert!(!world.contains_resource::<PhotoDraws>());

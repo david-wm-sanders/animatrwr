@@ -1,6 +1,6 @@
 # animatrwr — RWR packages, Workshop and multiple asset roots
 
-**Status** — Stage 7 complete · Stage 8 next · Bevy 0.20.1
+**Status** — Stage 8 complete · Stage 9 next · Bevy 0.20.1
 
 **The viewer opens `game/vanilla` on every launch unless `--package` is supplied.** Use vanilla’s own animation library, prefer `soldier_agent_female` and `still`, and retain the embedded fallback if ordinary startup fails. Installing mods, adding search roots or switching packages in a previous session must never change this default.
 
@@ -390,13 +390,45 @@ PowerShell sampled the test process with `Get-Process` during a 150 ms pause aft
 
 ### Stage 8 — LAB BENCH and Photographrwr
 
-- [ ] Keep the grid scoped to the selected package. Show package, animation origin, model count and clip in benchmark output. Preserve the existing vanilla workload and CSV columns. Reject timed runs without `running` instead of changing the workload silently.
-- [ ] Resolve search, clip aliases, selection and camera fitting against the active package. Preserve F5, loop mode, bind pose, overlays, grid transitions and paused playback.
-- [ ] Keep `--model`, sequences and `--all-models` scoped to one package. Preserve explicit destinations, preflight filename collisions and honour overwrite rules. Keep single-model requests selective and catalogue export bounded to one model at a time.
-- [ ] Preserve vanilla F12 filenames. Include a filesystem-safe origin and package identifier for other sources. Test duplicate names, invalid filename characters, capture during loading and output collisions.
-- [ ] Compare vanilla reference images and grid cache counters with the archived baseline. Validate at least one full Workshop export and one explicit cross-package pairing. Report rejected models by package and reason.
+- [x] Keep the grid scoped to the selected package. Show package, animation origin, model count and clip in benchmark output. Preserve the existing vanilla workload and CSV columns. Reject timed runs without `running` instead of changing the workload silently.
+- [x] Resolve search, clip aliases, selection and camera fitting against the active package. Preserve F5, loop mode, bind pose, overlays, grid transitions and paused playback.
+- [x] Keep `--model`, sequences and `--all-models` scoped to one package. Preserve explicit destinations, preflight filename collisions and honour overwrite rules. Keep single-model requests selective and catalogue export bounded to one model at a time.
+- [x] Preserve vanilla F12 filenames. Include a filesystem-safe origin and package identifier for other sources. Test duplicate names, invalid filename characters, capture during loading and output collisions.
+- [x] Compare vanilla reference images and grid cache counters with the archived baseline. Validate at least one full Workshop export and one explicit cross-package pairing. Report rejected models by package and reason.
 
 **Checkpoint H** — Review benchmark labels and cache counters, representative PNGs and memory behaviour.
+
+#### Stage 8 results · based on `96d0528`
+
+The benchmark reports the package key, library, local or explicit origin, model count and clip before measurement. The five timing rows retain `scenario,samples,median_ms,p95_ms`. Photographrwr identifies the pairing on stdout and in failure messages. F12 keeps vanilla and embedded stems and prefixes other sources with the sanitised package key, including the Workshop item ID where applicable. Existing numbered files remain protected.
+
+**LAB BENCH** — Two fresh `target/release/animatrwr.exe --benchmark --standard` runs used the [archived workload](archive/plan_workspace_refactor.md#lab-bench-reference) on an RTX 5070 Ti, NVIDIA 617.42, Vulkan, 800 × 600, AutoNoVsync, full Faces grid, sticks off and `running`. Times are median / P95 in ms. Memory is working set / private bytes / cumulative peak working set in MiB sampled at geometry reports.
+
+| Measurement | Run 1 | Run 2 |
+| --- | ---: | ---: |
+| Playing, 500 frames | 15.378 / 16.875 | 15.321 / 17.375 |
+| Paused, 500 frames | 8.243 / 8.936 | 8.672 / 10.098 |
+| Warm entry, 10 transitions | 48.157 / 49.783 | 48.169 / 49.761 |
+| Exit, 10 transitions | 11.792 / 12.556 | 11.941 / 13.002 |
+| Single | 349.27 / 521.47 / 349.27 | 349.38 / 521.09 / 349.38 |
+| First grid | 396.23 / 581.89 / 400.46 | 396.73 / 582.21 / 401.42 |
+| Tenth re-entry | 414.51 / 602.64 / 414.52 | 428.82 / 620.30 / 428.82 |
+
+Both matched the archived 267 models, 522,838 / 562,443 points, 268 entries, 268 misses, 191 meshes, 268 buffers and 45,291,456 payload bytes. Hits rose from zero to 2,680. Material writes were 267,000 playing and zero paused. Process memory grew across transitions despite stable geometry counts, as in the baseline. These runs do not establish a performance change.
+
+Quick `--benchmark --package game/vanilla.winter --animations-from game/vanilla` reported Explicit, 23 models, 24 entries and 4,711,688 bytes throughout both grid snapshots. A fixture lacking `running` exited 1 before timing. A unit test also rejects non-looping `running`.
+
+**Exports** — All five [archived manifests](archive/plan_workspace_refactor.md#installed-catalogue-and-captures) matched byte for byte across 290 PNGs. The 267 vanilla images, six running and eleven one-shot frames used the archived settings. A temporary F12 test used the bundled Christmas model from `test/mixed` with `test/shared` animations, verified `test_mixed_agent_dancing_flossing_0001.png` and matched the CLI at 512, 1024 and 2048 pixels. Removed the temporary instrumentation.
+
+| Catalogue at 256 × 256 | Pose | Saved / expected | Failed | Peak cached geometries |
+| --- | --- | ---: | ---: | ---: |
+| game/vanilla | still | 267 / 267 | 0 | 1 |
+| game/vanilla.winter with game/vanilla | still | 23 / 23 | 0 | 1 |
+| workshop/2263465540/running_from_exterminatus | 0 | 184 / 184 | 0 | 1 |
+
+Every catalogue filename matched its roster. All catalogue and panda frames decoded as RGBA with transparent, partial and opaque pixels. Inspected the vanilla agent, winter soldier, Workshop commissar and running panda. Winter alias 1 matched still and alias 2 matched six `RUNNING` frames after explicit overwrite. Winter rejected the vanilla-only panda and an existing destination. The mixed fixture saved its valid model, reported the package, library, broken file and XML parse error, and exited 1.
+
+**Checks** — Workspace tests, formatting, all-target checks, strict workspace Clippy, both installed grid tests, the F12 GPU test and three headless Photographrwr GPU tests passed. The switched-grid test checks model and clip handles, search, F5, loop, bind pose, sticks and paused playback. Logs, memory CSVs, manifests and images are under `target/package-discovery/96d0528/stage8/`.
 
 ### Stage 9 — Final verification and documentation
 
@@ -441,8 +473,8 @@ cargo clippy --workspace --all-targets --locked -- -D warnings
 | D · Inventory and checks | `a0ea872` | 668 local candidates and 23 winter candidates accepted. Approved. |
 | E · CLI and loading | `8587ecd` | Four automated viewer/grid selections and six PNGs verified. Approved for commit. |
 | F · Search interface | `ac44063` | Automated checks passed. Picker approved for commit. |
-| G · Live switching | Based on `ac44063` | Thirty installed switches and restart passed. User confirmed `cargo dev` and approved Stage 7. |
-| H · Benchmark and export | | |
+| G · Live switching | `96d0528` | Thirty installed switches and restart passed. User confirmed `cargo dev` and approved Stage 7. |
+| H · Benchmark and export | Based on `96d0528` | Cache counters and all five manifests match. Winter and Workshop exports verified. Approved for commit. |
 | I · Final verification | | |
 
 ## Future possibilities

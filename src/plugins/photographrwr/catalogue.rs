@@ -137,6 +137,7 @@ pub(super) fn finish_model(
     completion: CaptureCompletion,
 ) {
     let CaptureCompletion {
+        package,
         mut preparation,
         mut commands,
         request,
@@ -158,7 +159,10 @@ pub(super) fn finish_model(
         save_capture(&request, path, captured)
     };
     if let Err(error) = result {
-        let message = format!("{}: {error}", path.display());
+        let message = match package.as_deref() {
+            Some(package) => format!("{package} {}: {error}", path.display()),
+            None => format!("{}: {error}", path.display()),
+        };
         eprintln!("Failed {message}");
         batch.failures.push(message);
     } else {
