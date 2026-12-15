@@ -37,7 +37,7 @@ fn encode(out: impl Write, width: u32, height: u32, rgba: &mut [u8]) -> io::Resu
     writer.finish().map_err(io::Error::other)
 }
 
-pub(super) fn save(
+pub(in crate::plugins) fn save(
     path: &Path,
     overwrite: bool,
     width: u32,

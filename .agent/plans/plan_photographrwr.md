@@ -1,6 +1,6 @@
 # Photographrwr — Headless PNG rendering and viewer capture
 
-**Status** — Phase 6 implemented · Checkpoint D awaiting review · Bevy 0.20.1
+**Status** — Phase 7 implemented · Checkpoint E awaiting review · Bevy 0.20.1
 
 Export a posed voxel character as a transparent PNG from the command line or the single-character viewer. Use the existing voxel renderer for both paths so photographs retain the character’s colours, silhouette and black outlines. Keep the dark background in the live viewer and LAB BENCH.
 
@@ -677,11 +677,22 @@ Suggested commit — `Export transparent photographs of the complete model catal
 
 ## Phase 7 — F12 viewer capture
 
-- [ ] Add `F12: Save photograph` under `SPECIAL:` in the [viewer HUD](../../src/plugins/viewer/ui/hud.rs). Support discovered characters and the embedded fallback. Suppress capture during search, LAB BENCH and automated runs.
-- [ ] Snapshot the selected character’s evaluated pose, including cross-fades, current mesh and point buffer, hollowing mode, skinning bypass, colour settings and both material passes.
-- [ ] Copy the current camera transform, projection and physical viewport dimensions. Use the shared offscreen pipeline so the live background, UI and skeleton lines stay out of the PNG.
-- [ ] Allow playback to continue during readback. Hold snapshot resources until completion, prevent overlapping requests and release temporary entities and assets on success or failure.
-- [ ] Save under `screenshots/` with unique filesystem-safe names such as `soldier_agent_female_running_0001.png`. Give brief feedback with the saved path or error.
+- [x] Add `F12: Save photograph` under `SPECIAL:` in the [viewer HUD](../../src/plugins/viewer/ui/hud.rs). Support discovered characters and the embedded fallback. Suppress capture during search, LAB BENCH and automated runs.
+- [x] Snapshot the selected character’s evaluated pose, including cross-fades, current mesh and point buffer, hollowing mode, skinning bypass, colour settings and both material passes.
+- [x] Copy the current camera transform, projection and physical viewport dimensions. Use the shared offscreen pipeline so the live background, UI and skeleton lines stay out of the PNG.
+- [x] Allow playback to continue during readback. Hold snapshot resources until completion, prevent overlapping requests and release temporary entities and assets on success or failure.
+- [x] Save under `screenshots/` with unique filesystem-safe names such as `soldier_agent_female_running_0001.png`. Give brief feedback with the saved path or error.
+
+### Checkpoint E evidence
+
+The GPU fixture uses the viewer with an offscreen 320 x 240 viewport and the embedded character. Two captures of the same pose matched byte for byte with the HUD and skeleton enabled and disabled. Playback resumed during the second readback. Both PNGs contained transparent and opaque pixels. Only the live camera and two original draws remained after each save.
+
+The input test checks search, LAB BENCH, automated runs, repeated presses and timeout cleanup. Filename tests cover unsafe characters and existing files. Formatting, all-target checks, 92 unit tests, three doctests and four GPU fixtures passed. Strict Clippy still reports the two viewer search argument counts recorded in Phase 6.
+
+```powershell
+cargo test --features bevy/dynamic_linking --lib f12_preserves -- --ignored --nocapture
+cargo test --features bevy/dynamic_linking --bin animatrwr photographrwr_ -- --ignored --test-threads=1
+```
 
 **Acceptance · Checkpoint E** — Use `cargo dev` to compare the live view and exported images while playing, paused, blending clips and displaying the bind pose. Check camera alignment, colour modes and hollowing. Confirm the viewer stays visible without UI flicker.
 
@@ -715,7 +726,7 @@ Suggested commit — `Verify Photographrwr exports and document headless renderi
 | B · Camera | `235dc0f` plus default update | Stage 6 commands in `target/photographrwr/phase4/captures.txt`. Rechecked with `cargo dev -- --render --model soldier_agent_female --animation still --output target/photographrwr/phase4/approved.png` | User approved 5% padding for tighter framing, 0° yaw, pitch and roll, 45° FOV and 1× zoom. See Stage 6 results and `metrics.csv`. |
 | C · Sequences | | | |
 | D · Catalogue | `aa99778` plus Phase 6 changes | Default pose at 256 × 256 | `target/photographrwr/phase6/all` · 267/267 saved, one cached geometry at peak. Awaiting user review. |
-| E · F12 | | | |
+| E · F12 | `463b144` plus Phase 7 changes | Embedded viewer fixture, 320 x 240 | Temporary PNGs matched with and without overlays. Live `cargo dev` review pending. |
 | F · Verification | | | |
 
 ## Future possibilities

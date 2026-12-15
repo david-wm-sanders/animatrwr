@@ -1233,3 +1233,53 @@ fn installed_catalog_and_grid() {
     }
     assert_eq!(world.resource::<ViewerSelection>().active, index);
 }
+
+#[test]
+fn f12_respects_viewer_state_and_cleans_up_after_timeout() {
+    use super::{ViewerMode, benchmark::BenchmarkProgress, photo::Notice, ui::SearchState};
+    use crate::plugins::photographrwr::{capture::PhotoDraws, shutdown::Preparation};
+    let mut app = viewer_with_catalog();
+    let world = app.world_mut();
+    // The minimal app omits RenderPlugin and its required camera components.
+    let camera = world
+        .query_filtered::<Entity, With<Camera>>()
+        .single(world)
+        .unwrap();
+    world.entity_mut(camera).insert(Msaa::Sample4);
+    world
+        .query::<&mut Camera>()
+        .single_mut(world)
+        .unwrap()
+        .viewport = Some(bevy::camera::Viewport {
+        physical_size: UVec2::new(640, 360),
+        ..default()
+    });
+    world
+        .resource_mut::<ButtonInput<KeyCode>>()
+        .press(KeyCode::F12);
+    world.resource_mut::<SearchState>().open = true;
+    world.run_schedule(Last);
+    assert!(!world.contains_resource::<PhotoDraws>());
+    world.resource_mut::<SearchState>().open = false;
+    *world.resource_mut::<ViewerMode>() = ViewerMode::StressTest;
+    world.run_schedule(Last);
+    assert!(!world.contains_resource::<PhotoDraws>());
+    *world.resource_mut::<ViewerMode>() = ViewerMode::SingleModel;
+    world.init_resource::<BenchmarkProgress>();
+    world.run_schedule(Last);
+    assert!(!world.contains_resource::<PhotoDraws>());
+    world.remove_resource::<BenchmarkProgress>();
+    world.run_schedule(Last);
+    let draws = world.resource::<PhotoDraws>();
+    assert_eq!(draws.size, UVec2::new(640, 360));
+    let entities = draws.entities;
+    world.run_schedule(Last);
+    assert_eq!(world.resource::<PhotoDraws>().entities, entities);
+    assert_eq!(count::<Mesh3d>(world), 4);
+    world.resource_mut::<Preparation>().expire();
+    world.run_schedule(Last);
+    assert!(world.resource::<Notice>().text.contains("timed out"));
+    assert_eq!(count::<Mesh3d>(world), 2);
+    assert!(!world.contains_resource::<PhotoDraws>());
+    assert!(!world.contains_resource::<Preparation>());
+}

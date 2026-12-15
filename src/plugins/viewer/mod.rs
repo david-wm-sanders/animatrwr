@@ -5,6 +5,7 @@ mod camera;
 mod catalog;
 mod controls;
 mod debug;
+mod photo;
 mod stress_test;
 mod ui;
 
@@ -97,6 +98,7 @@ impl Plugin for ViewerPlugin {
         controls::register(app);
         debug::register(app);
         ui::register(app);
+        photo::register(app);
     }
 }
 

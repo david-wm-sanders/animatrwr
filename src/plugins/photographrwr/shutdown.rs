@@ -87,7 +87,7 @@ fn timeout_message(stage: &str) -> String {
 }
 
 #[derive(Resource)]
-pub(super) struct Preparation {
+pub(in crate::plugins) struct Preparation {
     deadline: Instant,
     stage: &'static str,
     progress: Option<Sender<(&'static str, Instant)>>,
@@ -107,7 +107,7 @@ impl Default for Preparation {
 
 impl Preparation {
     #[cfg(test)]
-    pub(super) fn expire(&mut self) {
+    pub(in crate::plugins) fn expire(&mut self) {
         self.deadline = Instant::now();
     }
 
@@ -115,7 +115,7 @@ impl Preparation {
         Instant::now() >= self.deadline
     }
 
-    pub(super) fn advance(&mut self, stage: &'static str) {
+    pub(in crate::plugins) fn advance(&mut self, stage: &'static str) {
         if self.expired() {
             self.fail(timeout_message(self.stage));
             return;
@@ -141,7 +141,7 @@ impl Preparation {
         self.failure.get_or_insert(error);
     }
 
-    pub(super) fn finish(&mut self) -> Result<(), String> {
+    pub(in crate::plugins) fn finish(&mut self) -> Result<(), String> {
         self.progress.take();
         if let Some(error) = self.failure.take() {
             return Err(error);
@@ -152,7 +152,7 @@ impl Preparation {
         Ok(())
     }
 
-    pub(super) fn stopped(&self) -> bool {
+    pub(in crate::plugins) fn stopped(&self) -> bool {
         self.failure.is_some() || self.expired()
     }
 }

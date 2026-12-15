@@ -77,6 +77,7 @@ fn setup_viewer_hud(mut commands: Commands) {
 
 #[derive(bevy::ecs::system::SystemParam)]
 struct HudData<'w> {
+    notice: Option<Res<'w, super::super::photo::Notice>>,
     progress: Option<Res<'w, BenchmarkProgress>>,
     settings: Res<'w, VoxelRenderSettings>,
     viewer: Res<'w, AnimationViewer>,
@@ -116,6 +117,7 @@ fn update_viewer_hud(
     mut cache: Local<HudCache>,
 ) {
     let HudData {
+        notice,
         progress,
         settings,
         viewer,
@@ -262,6 +264,9 @@ fn update_viewer_hud(
                     hollowing.active
                 )
                 .unwrap();
+                if *mode == ViewerMode::SingleModel {
+                    cache.body.push_str("\nF12: Save photograph");
+                }
             }
         }
         cache.content.push_str(&cache.body);
@@ -285,6 +290,9 @@ fn update_viewer_hud(
                 .content
                 .push_str("VOXEL ANIMATOR\nLoading character…\n\nH  Hide this panel");
         }
+    }
+    if let Some(notice) = notice {
+        write!(cache.content, "\n{}", notice.text).unwrap();
     }
     if **text != cache.content {
         (**text).clone_from(&cache.content);

@@ -1,5 +1,5 @@
 //! Offscreen camera for a prepared single photograph.
-use super::{PhotoRequest, shutdown::Preparation};
+use super::shutdown::Preparation;
 use bevy::{
     camera::{RenderTarget, visibility::RenderLayers},
     pbr::SpecializedMaterialPipelineCache,
@@ -19,20 +19,22 @@ use bevy::{
 };
 
 // Ordinary scene meshes and diagnostic gizmos stay on the default layer (0).
-pub(super) const CAPTURE_LAYER: RenderLayers = RenderLayers::layer(1);
+pub(in crate::plugins) const CAPTURE_LAYER: RenderLayers = RenderLayers::layer(1);
 
 #[derive(Resource)]
-pub(super) struct PhotoDraws {
+pub(in crate::plugins) struct PhotoDraws {
     pub transform: Transform,
-    pub projection: PerspectiveProjection,
+    pub projection: Projection,
+    pub size: UVec2,
+    pub msaa: Msaa,
     pub entities: [Entity; 2],
     pub mesh: AssetId<Mesh>,
     pub points: AssetId<ShaderBuffer>,
 }
 
 #[derive(Resource)]
-pub(super) struct CaptureView {
-    camera: Entity,
+pub(in crate::plugins) struct CaptureView {
+    pub camera: Entity,
     target: Handle<Image>,
     size: UVec2,
 }
@@ -42,7 +44,7 @@ pub(super) struct CaptureView {
 pub struct CapturedPhoto(pub Image);
 
 #[derive(Resource, Default, PartialEq)]
-pub(super) enum CaptureStage {
+pub(in crate::plugins) enum CaptureStage {
     #[default]
     WaitingForGpu,
     Rendering,
@@ -66,7 +68,7 @@ impl CaptureStage {
 
 // At extraction the previous render schedule has completed. Require a full
 // additional frame with the same target and both draw pipelines available.
-pub(super) fn observe_frame(
+fn observe_frame(
     mut main: ResMut<MainWorld>,
     images: Res<RenderAssets<GpuImage>>,
     meshes: Res<RenderAssets<RenderMesh>>,
@@ -96,9 +98,24 @@ pub(super) fn observe_frame(
     main.resource_mut::<CaptureStage>().observe_frame(ready);
 }
 
-pub(super) fn setup(
+pub(in crate::plugins) fn register(app: &mut App) {
+    use bevy::render::{ExtractSchedule, RenderApp};
+    app.add_systems(
+        Update,
+        (
+            setup.run_if(resource_added::<PhotoDraws>),
+            request_screenshot
+                .after(setup)
+                .run_if(resource_exists::<CaptureStage>),
+        ),
+    );
+    if let Some(render) = app.get_sub_app_mut(RenderApp) {
+        render.add_systems(ExtractSchedule, observe_frame);
+    }
+}
+
+fn setup(
     mut commands: Commands,
-    request: Res<PhotoRequest>,
     draws: Res<PhotoDraws>,
     mut preparation: ResMut<Preparation>,
     view: Option<Res<CaptureView>>,
@@ -110,18 +127,15 @@ pub(super) fn setup(
 
     commands.insert_resource(CaptureStage::default());
     preparation.advance("waiting for the offscreen target, voxel geometry and render pipelines");
-    let pose = (
-        draws.transform,
-        Projection::Perspective(draws.projection.clone()),
-    );
+    let pose = (draws.transform, draws.projection.clone());
     if let Some(view) = view {
         commands.entity(view.camera).insert(pose);
         return;
     }
     // The camera holds the strong handle to the single-sample resolve target.
     let target = images.add(Image::new_target_texture(
-        request.width,
-        request.height,
+        draws.size.x,
+        draws.size.y,
         TextureFormat::Rgba8UnormSrgb,
         None,
     ));
@@ -134,18 +148,18 @@ pub(super) fn setup(
             },
             RenderTarget::Image(target.clone().into()),
             CAPTURE_LAYER,
-            Msaa::Sample4,
+            draws.msaa,
             pose,
         ))
         .id();
     commands.insert_resource(CaptureView {
         camera,
         target,
-        size: UVec2::new(request.width, request.height),
+        size: draws.size,
     });
 }
 
-pub(super) fn request_screenshot(
+fn request_screenshot(
     mut commands: Commands,
     view: Res<CaptureView>,
     mut stage: ResMut<CaptureStage>,

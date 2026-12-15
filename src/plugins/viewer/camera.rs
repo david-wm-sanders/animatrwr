@@ -52,7 +52,7 @@ impl Plugin for ViewerCameraPlugin {
 struct FixedOrbitTarget(Option<Vec3>);
 
 #[derive(Component)]
-struct ViewerCamera;
+pub(super) struct ViewerCamera;
 
 // Disabling Bevy's controller also releases a captured pointer for row clicks.
 fn sync_free_camera_input(
@@ -244,6 +244,7 @@ pub fn setup_scene(mut commands: Commands, mut gizmo_configs: ResMut<GizmoConfig
     commands.insert_resource(ClearColor(Color::srgb(0.10, 0.10, 0.12)));
     commands.spawn((
         Camera3d::default(),
+        IsDefaultUiCamera,
         FixedOrbitTarget(None),
         ViewerCamera,
         initial_orbit_transform(),

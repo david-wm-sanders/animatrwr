@@ -1,0 +1,456 @@
+//! Freeze the evaluated viewer draws for a transparent offscreen photograph.
+use super::{
+    ViewerMode,
+    benchmark::BenchmarkProgress,
+    camera::ViewerCamera,
+    catalog::{DemoCharacter, ModelCatalog, ViewerSelection},
+    ui::SearchState,
+};
+use crate::{
+    AnimationPlayer,
+    components::VoxelModelRef,
+    plugins::{
+        photographrwr::{
+            CapturedPhoto,
+            capture::{self, CaptureStage, CaptureView, PhotoDraws},
+            output,
+            shutdown::Preparation,
+        },
+        voxel_anim::SkinnedBillboardMaterial,
+    },
+};
+use bevy::{
+    camera::visibility::{NoAutoAabb, NoFrustumCulling},
+    input::common_conditions::input_just_pressed,
+    prelude::*,
+    tasks::{AsyncComputeTaskPool, Task, block_on, poll_once},
+};
+use std::path::{Path, PathBuf};
+
+#[derive(Resource)]
+struct Snapshot(PathBuf);
+
+#[derive(Resource)]
+struct ScreenshotDirectory(PathBuf);
+
+#[derive(Resource)]
+struct Saving(Task<Result<PathBuf, String>>);
+
+#[derive(Resource)]
+pub(super) struct Notice {
+    pub text: String,
+    timer: Timer,
+}
+
+fn notify(commands: &mut Commands, result: Result<PathBuf, String>) {
+    let text = match result {
+        Ok(path) => {
+            let text = format!("Saved {}", path.display());
+            info!("{text}");
+            text
+        }
+        Err(error) => {
+            warn!("Photograph failed: {error}");
+            format!("Photograph failed: {error}")
+        }
+    };
+    commands.insert_resource(Notice {
+        text,
+        timer: Timer::from_seconds(4., TimerMode::Once),
+    });
+}
+
+pub(super) fn register(app: &mut App) {
+    capture::register(app);
+    app.insert_resource(ScreenshotDirectory("screenshots".into()))
+        .add_systems(Update, expire.run_if(resource_exists::<Notice>));
+    // Last sees this frame's final camera, propagated transforms and material uniforms.
+    app.add_systems(
+        Last,
+        (
+            snapshot
+                .run_if(input_just_pressed(KeyCode::F12))
+                .run_if(not(resource_exists::<BenchmarkProgress>))
+                .run_if(not(resource_exists::<Snapshot>))
+                .run_if(not(resource_exists::<Saving>)),
+            finish.run_if(resource_exists::<Snapshot>),
+            report.run_if(resource_exists::<Saving>),
+        ),
+    );
+}
+
+fn expire(mut commands: Commands, time: Res<Time<Real>>, mut notice: ResMut<Notice>) {
+    if notice.timer.tick(time.delta()).is_finished() {
+        commands.remove_resource::<Notice>();
+    }
+}
+
+fn safe_part(value: &str) -> String {
+    let mut name = String::new();
+    for c in value.chars().take(80) {
+        if c.is_ascii_alphanumeric() || c == '-' {
+            name.push(c);
+        } else if !name.is_empty() && !name.ends_with('_') {
+            name.push('_');
+        }
+    }
+    let name = name.trim_end_matches('_');
+    if name.is_empty() {
+        "unknown".into()
+    } else {
+        name.into()
+    }
+}
+
+#[derive(bevy::ecs::system::SystemParam)]
+struct Scene<'w, 's> {
+    directory: Res<'w, ScreenshotDirectory>,
+    selection: Res<'w, ViewerSelection>,
+    catalog: Res<'w, ModelCatalog>,
+    camera: Query<
+        'w,
+        's,
+        (
+            &'static Camera,
+            &'static Projection,
+            &'static GlobalTransform,
+            &'static Msaa,
+        ),
+        With<ViewerCamera>,
+    >,
+    characters: Query<
+        'w,
+        's,
+        (
+            Entity,
+            &'static AnimationPlayer,
+            &'static VoxelModelRef,
+            &'static Children,
+            Has<DemoCharacter>,
+        ),
+    >,
+    meshes: Query<
+        'w,
+        's,
+        (
+            &'static Mesh3d,
+            &'static MeshMaterial3d<SkinnedBillboardMaterial>,
+            &'static GlobalTransform,
+        ),
+    >,
+    materials: ResMut<'w, Assets<SkinnedBillboardMaterial>>,
+}
+
+fn snapshot(
+    mut commands: Commands,
+    mode: Res<ViewerMode>,
+    search: Res<SearchState>,
+    mut scene: Scene,
+) {
+    if *mode != ViewerMode::SingleModel || search.open {
+        return;
+    }
+    if let Err(error) = scene.freeze(&mut commands) {
+        notify(&mut commands, Err(error.into()));
+    }
+}
+
+impl Scene<'_, '_> {
+    fn freeze(&mut self, commands: &mut Commands) -> Result<(), &'static str> {
+        let (camera, projection, transform, msaa) =
+            self.camera.single().map_err(|_| "No viewer camera")?;
+        let size = camera
+            .physical_viewport_size()
+            .filter(|size| size.min_element() > 0)
+            .ok_or("No visible viewport")?;
+        let (_, player, model, children, demo) = self
+            .characters
+            .iter()
+            .find(|(id, .., demo)| {
+                self.selection
+                    .character
+                    .map_or(*demo, |selected| selected == *id)
+            })
+            .ok_or("Character is not ready")?;
+        let name = if demo {
+            model
+                .0
+                .path()
+                .and_then(|path| path.path().file_stem()?.to_str())
+                .unwrap_or("embedded")
+        } else {
+            &self
+                .catalog
+                .models
+                .get(self.selection.active)
+                .ok_or("No selected model")?
+                .0
+        };
+        let stem = format!("{}_{}", safe_part(name), safe_part(&player.clip_name));
+
+        // Validate both passes before spawning anything. Cloned uniforms stay frozen
+        // while strong mesh and buffer handles survive model and filter switches.
+        let mut passes = [None, None];
+        for child in children.iter() {
+            let Ok((mesh, handle, world)) = self.meshes.get(child) else {
+                continue;
+            };
+            let material = self
+                .materials
+                .get(&handle.0)
+                .ok_or("Missing billboard material")?;
+            let pass = material.uniforms.outline_mode as usize;
+            *passes.get_mut(pass).ok_or("Invalid billboard pass")? =
+                Some((mesh.0.clone(), material.clone(), world.compute_transform()));
+        }
+        let [Some(main), Some(outline)] = passes else {
+            return Err("Missing billboard pass");
+        };
+        let mesh = main.0.id();
+        let points = main.1.points.id();
+        if mesh != outline.0.id() || points != outline.1.points.id() {
+            return Err("Inconsistent billboard geometry");
+        }
+        let entities = [main, outline].map(|(mesh, material, transform)| {
+            commands
+                .spawn((
+                    Mesh3d(mesh),
+                    MeshMaterial3d(self.materials.add(material)),
+                    transform,
+                    capture::CAPTURE_LAYER,
+                    NoAutoAabb,
+                    NoFrustumCulling,
+                ))
+                .id()
+        });
+        let mut preparation = Preparation::default();
+        preparation.advance("preparing the viewer photograph");
+        commands.insert_resource(preparation);
+        commands.insert_resource(Snapshot(self.directory.0.join(stem)));
+        commands.insert_resource(PhotoDraws {
+            transform: transform.compute_transform(),
+            projection: projection.clone(),
+            size,
+            msaa: *msaa,
+            entities,
+            mesh,
+            points,
+        });
+        Ok(())
+    }
+}
+
+fn finish(
+    mut commands: Commands,
+    snapshot: Res<Snapshot>,
+    mut preparation: ResMut<Preparation>,
+    draws: Res<PhotoDraws>,
+    view: Option<Res<CaptureView>>,
+    stage: Option<Res<CaptureStage>>,
+    captured: Option<ResMut<CapturedPhoto>>,
+) {
+    if captured.is_none() && !preparation.stopped() {
+        return;
+    }
+    for entity in draws.entities {
+        commands.entity(entity).try_despawn();
+    }
+    if let Some(view) = view {
+        commands.entity(view.camera).try_despawn();
+    }
+    if let Some(CaptureStage::Pending(entity)) = stage.as_deref() {
+        commands.entity(*entity).try_despawn();
+    }
+    commands.remove_resource::<Snapshot>();
+    commands.remove_resource::<PhotoDraws>();
+    commands.remove_resource::<CaptureView>();
+    commands.remove_resource::<CaptureStage>();
+    commands.remove_resource::<CapturedPhoto>();
+    commands.remove_resource::<Preparation>();
+    if let Err(error) = preparation.finish() {
+        notify(&mut commands, Err(error));
+        return;
+    }
+    let Some(mut pixels) = captured.and_then(|mut image| image.0.data.take()) else {
+        return notify(&mut commands, Err("Missing screenshot pixels".into()));
+    };
+    let base = snapshot.0.clone();
+    let size = draws.size;
+    commands.insert_resource(Saving(AsyncComputeTaskPool::get().spawn(async move {
+        let path = next_path(&base).map_err(|e| e.to_string())?;
+        output::save(&path, false, size.x, size.y, &mut pixels)
+            .map_err(|e| format!("{}: {e}", path.display()))?;
+        Ok(path)
+    })));
+}
+
+fn next_path(base: &Path) -> std::io::Result<PathBuf> {
+    let stem = base.file_name().unwrap().to_string_lossy();
+    for number in 1u64.. {
+        let path = base.with_file_name(format!("{stem}_{number:04}.png"));
+        if !path.try_exists()? {
+            return Ok(path);
+        }
+    }
+    unreachable!()
+}
+
+fn report(mut commands: Commands, mut saving: ResMut<Saving>) {
+    if let Some(result) = block_on(poll_once(&mut saving.0)) {
+        commands.remove_resource::<Saving>();
+        notify(&mut commands, result);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{ViewerPlugin, VoxelAnimPlugin, plugins::viewer::AnimationViewer};
+    use bevy::{
+        app::ScheduleRunnerPlugin, camera::RenderTarget, render::render_resource::TextureFormat,
+        window::ExitCondition, winit::WinitPlugin,
+    };
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn safe_names_preserve_existing_shots() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(safe_part("../dancing, flossing:*?"), "dancing_flossing");
+        assert_eq!(safe_part("..."), "unknown");
+        let base = dir.path().join("agent_still");
+        let first = next_path(&base).unwrap();
+        assert_eq!(first, dir.path().join("agent_still_0001.png"));
+        std::fs::write(first, b"existing").unwrap();
+        assert_eq!(
+            next_path(&base).unwrap(),
+            dir.path().join("agent_still_0002.png")
+        );
+    }
+
+    #[test]
+    #[ignore = "requires a graphics adapter"]
+    fn f12_preserves_pose_excludes_overlays_and_releases_draws() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = App::new();
+        app.add_plugins((
+            DefaultPlugins
+                .set(WindowPlugin {
+                    primary_window: None,
+                    exit_condition: ExitCondition::DontExit,
+                    ..default()
+                })
+                .disable::<WinitPlugin>(),
+            ScheduleRunnerPlugin::run_loop(Duration::from_millis(16)),
+            VoxelAnimPlugin,
+            ViewerPlugin::default(),
+        ))
+        .insert_resource(AnimationViewer {
+            show_ui: true,
+            show_sticks: true,
+        })
+        .insert_resource(ScreenshotDirectory(dir.path().to_owned()))
+        .add_systems(
+            PostStartup,
+            |mut camera: Single<&mut RenderTarget, With<ViewerCamera>>,
+             mut images: ResMut<Assets<Image>>| {
+                **camera = RenderTarget::Image(
+                    images
+                        .add(Image::new_target_texture(
+                            320,
+                            240,
+                            TextureFormat::Rgba8UnormSrgb,
+                            None,
+                        ))
+                        .into(),
+                );
+            },
+        );
+        let start = Instant::now();
+        let mut shots = 0;
+        let mut initial_time = 0.;
+        let mut second_ready = false;
+        app.add_systems(PostUpdate, move |world: &mut World| {
+            assert!(start.elapsed() < Duration::from_secs(40));
+            let Ok(mut player) = world
+                .query_filtered::<&mut AnimationPlayer, With<DemoCharacter>>()
+                .single_mut(world)
+            else {
+                return;
+            };
+            if shots == 0 {
+                player.playing = false;
+                initial_time = player.time;
+            }
+            if shots == 2 {
+                player.playing = true;
+            }
+            if let Some(notice) = world.remove_resource::<Notice>() {
+                assert!(notice.text.starts_with("Saved "), "{}", notice.text);
+                assert_eq!(world.query::<&Camera3d>().iter(world).count(), 1);
+                assert_eq!(world.query::<&Mesh3d>().iter(world).count(), 2);
+                if shots == 2 {
+                    assert_ne!(
+                        world
+                            .query::<&AnimationPlayer>()
+                            .single(world)
+                            .unwrap()
+                            .time,
+                        initial_time
+                    );
+                    world.write_message(AppExit::Success);
+                    return;
+                }
+            }
+            if shots == 1
+                && !second_ready
+                && !world.contains_resource::<Snapshot>()
+                && !world.contains_resource::<Saving>()
+            {
+                *world.resource_mut::<AnimationViewer>() = AnimationViewer {
+                    show_ui: false,
+                    show_sticks: false,
+                };
+                second_ready = true;
+                return;
+            }
+            if shots > 0
+                && (world.contains_resource::<Snapshot>() || world.contains_resource::<Saving>())
+            {
+                return;
+            }
+            if shots == 0
+                && world
+                    .query::<&Camera>()
+                    .single(world)
+                    .unwrap()
+                    .physical_viewport_size()
+                    .is_none()
+            {
+                return;
+            }
+
+            let mut keys = world.resource_mut::<ButtonInput<KeyCode>>();
+            keys.reset(KeyCode::F12);
+            keys.press(KeyCode::F12);
+            shots += 1;
+        });
+        assert_eq!(app.run(), AppExit::Success);
+        let mut files = std::fs::read_dir(dir.path())
+            .unwrap()
+            .map(|file| file.unwrap().path())
+            .collect::<Vec<_>>();
+        files.sort();
+        assert_eq!(files.len(), 2);
+        assert!(std::fs::read(&files[0]).unwrap() == std::fs::read(&files[1]).unwrap());
+        let mut reader = png::Decoder::new(std::io::BufReader::new(
+            std::fs::File::open(&files[0]).unwrap(),
+        ))
+        .read_info()
+        .unwrap();
+        assert_eq!((reader.info().width, reader.info().height), (320, 240));
+        let mut pixels = vec![0; reader.output_buffer_size().unwrap()];
+        reader.next_frame(&mut pixels).unwrap();
+        assert!(pixels.chunks_exact(4).any(|p| p[3] == 0));
+        assert!(pixels.chunks_exact(4).any(|p| p[3] == 255));
+    }
+}

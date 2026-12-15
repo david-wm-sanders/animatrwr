@@ -40,6 +40,7 @@ cargo run -- --rwr-dir "C:/path/to/Running With Rifles"
 | | `V` | Toggle VSync | Toggle VSync |
 | | `H` | Toggle HUD | Toggle HUD |
 | **SPECIAL** | `F5` | Cycle voxel hollowing | Cycle voxel hollowing |
+| | `F12` | Save a transparent PNG | — |
 
 Clip changes cross-fade over 0.2 seconds. Stepping pauses playback and moves by 1/30 second. Loop mode starts off. Enabling it restarts finished one-shots and keeps them looping. VSync starts on and carries between interactive views.
 
@@ -73,6 +74,8 @@ Both run `running` at 800×600 with VSync off. Append `--partial-grid` for a clo
 Compare median and P95 milliseconds under matching conditions. Lower is faster. Playback rows measure individual updates. Entry and exit rows total five frames each. See the [benchmark skill](.agent/skills/benchmark-lab-bench/SKILL.md) for repeatable comparisons and cache diagnostics.
 
 ## Export an animation with Photographrwr
+
+In single view, press `F12` to save the current pose to `screenshots/`. The PNG matches the camera, viewport resolution, colours and hollowing, with a transparent background and no UI or skeleton lines. Playback continues. Press Space first to hold a pose. Each shot gets a new number, including captures of the embedded character.
 
 Headless capture needs RWR and a graphics adapter. Choose a discovered model by file stem. Save a single transparent PNG or a numbered sequence in a fresh directory to avoid stale frames.
 

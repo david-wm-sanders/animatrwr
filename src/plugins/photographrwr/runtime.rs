@@ -11,7 +11,7 @@ use crate::{
         spawn_voxel_character_with_playback,
     },
 };
-use bevy::render::{ExtractSchedule, RenderApp, storage::ShaderBuffer};
+use bevy::render::storage::ShaderBuffer;
 use bevy::{app::ScheduleRunnerPlugin, prelude::*, window::ExitCondition, winit::WinitPlugin};
 use std::{path::PathBuf, time::Duration};
 
@@ -105,12 +105,6 @@ impl Plugin for PhotographrwrPlugin {
                         .run_if(not(resource_exists::<PreparedPhoto>))
                         .before(VoxelAnimSet::Spawn)
                         .run_if(resource_exists::<Catalogue>),
-                    // Spawn the fitted camera on the next update so it gets a full
-                    // transform and visibility pass before its first extraction.
-                    capture::setup.run_if(resource_added::<PhotoDraws>),
-                    capture::request_screenshot
-                        .after(capture::setup)
-                        .run_if(resource_exists::<CaptureStage>),
                 ),
             )
             .add_systems(
@@ -128,9 +122,7 @@ impl Plugin for PhotographrwrPlugin {
                         .run_if(resource_exists::<Preparation>),
                 ),
             );
-        if let Some(render) = app.get_sub_app_mut(RenderApp) {
-            render.add_systems(ExtractSchedule, capture::observe_frame);
-        }
+        capture::register(app);
     }
 }
 
@@ -359,7 +351,9 @@ impl CharacterAssets<'_, '_> {
         };
         Ok(Some(PhotoDraws {
             transform,
-            projection,
+            projection: Projection::Perspective(projection),
+            size: UVec2::new(self.request.width, self.request.height),
+            msaa: Msaa::Sample4,
             entities: [main, outline],
             mesh,
             points,

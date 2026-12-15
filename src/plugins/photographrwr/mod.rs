@@ -1,11 +1,11 @@
 //! Windowless Photographrwr runtime and asset selection.
 mod camera;
-mod capture;
+pub(super) mod capture;
 mod catalogue;
-mod output;
+pub(super) mod output;
 mod runtime;
 mod sampling;
-mod shutdown;
+pub(super) mod shutdown;
 pub use capture::CapturedPhoto;
 pub use runtime::{PhotoRequest, PhotographrwrPlugin, PreparedPhoto, Sampling};
 pub use shutdown::run_headless;
