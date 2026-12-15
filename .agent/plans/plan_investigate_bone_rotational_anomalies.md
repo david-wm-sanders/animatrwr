@@ -1,6 +1,6 @@
 # animatrwr — Investigate bone rotational anomalies
 
-**Status** — Proposed · No stages started · Awaiting OGRE source references for Stage 1
+**Status** — Stage 1 source review recorded · Checkpoint A open · RWR's roll calculation remains unknown
 
 The pink cowboy's raised arm appears to twist abruptly while swinging an invisible lasso. Can we explain the motion from the authored joint positions, the way we infer bone rotation, or the way the renderer draws the voxels? Establish what RWR does where the evidence permits and decide together how animatrwr should behave.
 
@@ -8,7 +8,7 @@ The pink cowboy's raised arm appears to twist abruptly while swinging an invisib
 
 | Stage | Deliverable | Status |
 | --- | --- | --- |
-| 1 | OGRE 1.7.4 and RWR rendering evidence | Pending · Checkpoint A |
+| 1 | OGRE 1.7.4 and RWR rendering evidence | Source review complete · Awaiting joint review |
 | 2 | Explanation of animatrwr's transformations | Pending |
 | 3 | Reproduction and diagnosis | Pending · Checkpoint B |
 | 4 | Comparison of rotation strategies | Provisional |
@@ -56,16 +56,56 @@ Model   FA18D6F432ACAF5DD2C67B44461D52CB710C64E61C770C047479F69D628BE21D
 - The right upper arm (stick 12, particles 2 → 4) and forearm (stick 13, particles 4 → 6) appear to use stick 6 (midspine → right shoulder) as their roll reference.
 - An initial calculation from the XML suggests that from 0.725 to 0.750 seconds and again from 0.750 to 0.775 seconds, the forearm swings about 8° but rolls roughly 45–47° per frame. These are estimates from projected axes. Confirm them against the actual runtime matrices and visible voxels.
 - A nearly parallel reference can leave a small perpendicular component whose **direction** changes rapidly after normalisation. This could happen without entering `stable_perpendicular`. Check reference conditioning and actual fallback use separately.
-- The vanilla material and shader indicate point sprites and 17 matrix inputs. The construction of those matrices on the CPU remains an open question.
 
 ## Stage 1 — Discover what OGRE and RWR provide
 
-- [ ] Start with the OGRE bone, skeleton and animation files supplied by the user. Record their version and provenance. The local SDK at `C:\Users\david\projects\ogre\OgreSDK_vc10_v1-7-4` also provides headers and documentation. Check the installed game's version independently where possible.
-- [ ] Follow OGRE's bind transforms, bone matrix generation, quaternion operations and point rendering. Compare `Vector3::getRotationTo`, `Bone::_getOffsetTransform`, `Skeleton::_getBoneMatrices` and the point sprite path. Look for evidence of which mechanisms RWR actually invokes.
-- [ ] Trace the active vanilla material pass in `media/packages/vanilla/materials/soldier_3dpixel.material` through `soldier_skin.program` to `soldier_skin.cg`. Identify who supplies the matrices, how a point selects one and where camera projection happens. Distinguish active passes from commented alternatives.
-- [ ] Record each claim with a source location and classify it as confirmed OGRE behaviour, confirmed RWR behaviour, inference or unknown. A generic OGRE helper's availability alone cannot establish the game's roll convention.
+- [x] Identify the supplied source release and check the installed game's version metadata.
+- [x] Trace OGRE's standard animation, bind transforms, bone matrices and point rendering. Locate the separate shortest-arc helper.
+- [x] Follow the vanilla soldier material through its program declaration to the vertex shader. Separate active definitions from commented examples.
+- [x] Record source locations and distinguish confirmed engine behaviour, game asset declarations and open hypotheses.
 
-**Checkpoint A** — Review the evidence together. Decide how to weigh visible RWR fidelity and smooth motion if the original calculation remains unknown. Refine the investigation before tracing or testing alternatives.
+### Source provenance · 15 December 2026
+
+The user supplied `C:\Users\david\projects\libs\OGRE_SRC\ogre_src_v1-7-4`. Under `OgreMain`, `include/OgrePrerequisites.h:56–60` identifies **OGRE 1.7.4 “Cthugha”**. The separate SDK at `C:\Users\david\projects\ogre\OgreSDK_vc10_v1-7-4` provides matching headers. The installed `OgreMain.dll` reports blank file and product versions. Its exact build and any game-specific changes remain unverified.
+
+### Confirmed in OGRE's standard skeletal animation path
+
+The key distinction is **where the orientation comes from**. OGRE's standard transform tracks already have a quaternion at each key. The cowboy XML supplies particle positions. Interpolating rotations and inferring a rotation from two points are different problems.
+
+| Question | Source under `OgreMain/src/` | Finding |
+| --- | --- | --- |
+| What starts an update? | `OgreEntity.cpp:1154`, `OgreSkeleton.cpp:207`, `OgreAnimation.cpp:343` | The entity can apply enabled animation states before caching matrices. Each skeletal track targets a bone by handle. |
+| What does a track sample? | `OgreKeyFrame.cpp:99`, `OgreAnimationTrack.cpp:378,478`, `OgreQuaternion.cpp:424,593` | A transform key stores translation, rotation and scale. With linear track interpolation, OGRE uses normalised linear interpolation (NLERP) or spherical interpolation (SLERP) for rotation. It then applies the weighted transform to the node. |
+| How does a bone inherit rotation? | `OgreSkeletonInstance.cpp:111,142`, `OgreNode.cpp:240` | Skeleton instances clone the bone hierarchy. When orientation inheritance is enabled, a node combines its parent's derived orientation with its local orientation. |
+| What reaches the mesh? | `OgreSkeleton.cpp:270,459,641`, `OgreBone.cpp:70,95` | OGRE records the inverse bind components, updates derived transforms and calls `Bone::_getOffsetTransform` per bone. With unit scale, the rotation is the current derived orientation times the inverse bind orientation. Translation accounts for the bind pivot. |
+
+Two other OGRE capabilities are relevant to the comparison.
+
+- **Direction alignment.** `include/OgreVector3.h:649` implements `getRotationTo` using the shortest arc. Near opposite directions it uses a supplied fallback axis or constructs one. The standard track path above interpolates stored rotations. We found no call to this helper in that path.
+- **Point rendering.** `include/OgrePass.h:425–430` describes point sprites for point lists. `src/OgreBillboardSet.cpp:680,1474` shows one way OGRE can submit a point list. The material setting alone cannot identify which class submitted RWR's geometry.
+
+### Confirmed in the installed RWR assets
+
+Read these files relative to `RunningWithRifles/media/packages/vanilla/materials/`.
+
+| Source | Evidence |
+| --- | --- |
+| `soldier_3dpixel.material:125–180` | The `HighDetailHWSkin` technique declares separate outline and basic passes with point sprites enabled. The basic pass references `SoldierSkinVP` and binds `viewProj`. A comment says RWR supplies 17 bone matrix parameters programmatically. |
+| `soldier_skin.program:2–17` | Both delegates of `SoldierSkinVP` select `soldier_skin_vp` in `soldier_skin.cg`. |
+| `soldier_skin.cg:46–66` | The active vertex function uses `u` from `TEXCOORD0` to select `matrices[u]`. The clip position is `viewProj × matrices[u] × position`. The earlier integrated-outline example is commented out. |
+
+**Unknown** — These assets establish the shader interface. They leave open how RWR converts particle positions to matrices, which coordinate space the input points occupy, and which technique runs for a given game configuration. The shader cannot tell us whether RWR uses OGRE tracks, manual bone control or directly supplied transforms.
+
+### Avenues for joint review
+
+| Avenue | What would distinguish it? |
+| --- | --- |
+| Trace the matrix producer | If game-side source or documentation becomes available, follow the 17 parameters back to their producer. Look for authored or derived quaternions, manual bone updates or direct matrix construction. OGRE permits manual control (`OgreBone.cpp:85`) and custom track sampling (`OgreAnimationTrack.cpp:382`). Their use by RWR is unconfirmed. |
+| Compare visible motion in RWR | Choose a shared vanilla clip with an asymmetric sleeve or hand. Match pose, camera and model as closely as possible. Track an off-axis colour landmark relative to the elbow and wrist. Record timing or perspective uncertainty. The custom lasso is a local diagnostic case. |
+| Isolate direction from roll | Compare the current projected reference with shortest-arc swing on identical sampled particles. Include the pre-`00047c4` approach and check the reversal convention against OGRE's helper. A similar picture supports a candidate without proving its provenance. |
+| Isolate interpolation order | Compare deriving orientation after particle interpolation with interpolating orientations derived at the keys. Check exact keys separately from intermediate samples. A twist already present at a key needs a different explanation from one introduced between keys. |
+
+**Checkpoint A — Awaiting joint review.** Decide whether to seek more RWR evidence first or proceed with animatrwr's measurable behaviour. If the original roll convention remains unknown, agree how to weigh visible game fidelity against smooth motion. Select the comparisons to carry forward before starting Stage 2.
 
 ## Stage 2 — Trace animatrwr's transformations
 
@@ -73,6 +113,7 @@ Model   FA18D6F432ACAF5DD2C67B44461D52CB710C64E61C770C047479F69D628BE21D
 - [ ] Trace [model loading](../../crates/bevy_rwr_assets/src/model.rs), [frame construction](../../crates/bevy_rwr_assets/src/skeleton.rs), [playback and blending](../../crates/bevy_voxel_anim/src/animation.rs) and both billboard passes. Account for directed endpoints, pivot choice, inverse bind pose and rigid segment lengths.
 - [ ] Explain `rest_frame`, `project_axis`, `bone_rotation`, `rotation_between_frames` and `stable_perpendicular`. Identify exactly when each fallback runs. Check whether the projection magnitude is tested before or after normalisation.
 - [ ] Trace one off-axis forearm voxel numerically through the stages below. Verify bind-pose identity and show what changes if only the camera moves.
+- [ ] Compare the resulting transform with OGRE's unit-scale offset transform at the same pivot. Identify where animatrwr infers the orientation that OGRE's standard track already carries. Keep differences in coordinate space separate from differences in roll.
 
 ```mermaid
 flowchart LR
@@ -107,7 +148,8 @@ flowchart LR
 | --- | --- | --- |
 | Current projected reference | Preserves roll informed by nearby anatomy | Poor conditioning near parallel alignment |
 | Translation only, as a control | Isolates the contribution of all rotation | Clouds retain their bind orientation when limbs swing |
-| Shortest arc from bind direction | Simple, deterministic swing | Ambiguous half-turn and no anatomical twist cue |
+| Shortest arc from bind direction | Tests swing alone against the historical implementation and OGRE's `getRotationTo` | Ambiguous half-turn and no anatomical twist cue |
+| Interpolate key orientations with NLERP or SLERP | Tests whether intermediate reference alignment causes a spike | Key poses may already contain twist. The interpolated axis may miss the sampled endpoint. Measure that error alongside roll. |
 | Better reference selection | Uses a stronger anatomical cue | Switching references can cause sudden jumps |
 | Weighted references | Reduces dependence on one stick | Conflicting axes may cancel |
 | Anatomical joint planes | Follows the direction of a bend | Straight joints have no reliable bend plane |
@@ -138,7 +180,7 @@ flowchart LR
 
 | Checkpoint | Revision and evidence | Decision and changes to remaining stages |
 | --- | --- | --- |
-| A · OGRE and RWR discovery | | |
+| A · OGRE and RWR discovery | `4cec5f2` · OGRE 1.7.4 source and installed vanilla material chain reviewed | Open · Choose the next evidence source and comparison priorities together |
 | B · Diagnosis | | |
 | C · Experiments | | |
 | D · Recommendation | | |
