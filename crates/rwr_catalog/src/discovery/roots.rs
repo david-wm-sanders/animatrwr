@@ -16,7 +16,7 @@ pub struct DiscoveryOptions {
 }
 
 /// Canonical roots, before any package directories have been enumerated.
-#[derive(Default, Debug)]
+#[derive(Default, Debug, Clone)]
 pub struct DiscoveredRoots {
     pub install: Option<PathBuf>,
     pub workshop_dirs: Vec<PathBuf>,

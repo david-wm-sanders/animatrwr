@@ -7,6 +7,7 @@ mod controls;
 mod debug;
 mod photo;
 mod stress_test;
+mod switch;
 mod ui;
 
 pub use benchmark::{BenchmarkPreset, LabBenchPlugin, PartialGrid};

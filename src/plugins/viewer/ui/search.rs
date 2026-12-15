@@ -19,10 +19,11 @@ use super::super::{
     controls::select_clip,
     photo::{Saving, Snapshot},
     stress_test::StressTestCharacter,
+    switch::Request,
 };
 use bevy_rwr_assets::VoxelAnimationAsset;
 use bevy_voxel_anim::components::{AnimationPlayer, AnimationSet, ClipTransition};
-use packages::{Inventory, Pair, Pairings};
+use packages::{Inventory, Pairings};
 use rwr_catalog::integration::LoadedCatalog;
 use rwr_catalog::{PackageKey, integration::RegisteredRoots};
 
@@ -51,7 +52,8 @@ pub(in crate::plugins::viewer) struct SearchState {
     query: String,
     tab: SearchTab,
     pending: Option<PackageKey>,
-    preview: Option<Pair>,
+    pub(in crate::plugins::viewer) request: Option<Request>,
+    pub(in crate::plugins::viewer) error: Option<String>,
 }
 
 impl SearchState {
@@ -293,6 +295,16 @@ fn read_search_input(
         }
         return;
     }
+    if search.request.is_some() {
+        if keyboard
+            .read()
+            .any(|event| event.state == ButtonState::Pressed && event.key_code == KeyCode::Escape)
+        {
+            *search = default();
+        }
+        keyboard.clear();
+        return;
+    }
     let single = *input.mode == ViewerMode::SingleModel;
     if search.open {
         if !single && search.tab != SearchTab::Models {
@@ -349,7 +361,7 @@ fn read_query_key(event: &KeyboardInput, search: &mut ResMut<SearchState>) {
     match &event.logical_key {
         Key::Escape => **search = default(),
         Key::Backspace if !search.query.is_empty() => {
-            search.preview = None;
+            search.error = None;
             search.query.pop();
         }
         _ => {
@@ -357,7 +369,7 @@ fn read_query_key(event: &KeyboardInput, search: &mut ResMut<SearchState>) {
                 && !text.is_empty()
                 && !text.chars().any(char::is_control)
             {
-                search.preview = None;
+                search.error = None;
                 search.query.push_str(text);
             }
         }
@@ -375,7 +387,7 @@ fn navigate_results(
         navigation.focused = None;
         return;
     }
-    navigation.reset_scroll |= search.is_changed() && search.preview.is_none();
+    navigation.reset_scroll |= search.is_changed() && search.error.is_none();
     if !navigation.reset_scroll && navigation.keys.is_empty() {
         return;
     }
@@ -476,6 +488,9 @@ fn apply_selection(
         With<AnimationSet>,
     >,
 ) {
+    if !search.open || search.request.is_some() {
+        return;
+    }
     let SelectionInput {
         navigation,
         mode,
@@ -523,9 +538,9 @@ fn apply_selection(
         match choice {
             SearchChoice::Package(key, local) => {
                 if local {
-                    search.preview = Some(Pair {
-                        package: key.clone(),
-                        library: key,
+                    search.request = Some(Request {
+                        package: key,
+                        library: None,
                     });
                 } else {
                     search.switch(SearchTab::Libraries);
@@ -539,7 +554,10 @@ fn apply_selection(
                     .clone()
                     .or_else(|| pairs.active.as_ref().map(|p| p.package.clone()))
                 {
-                    search.preview = Some(Pair { package, library });
+                    search.request = Some(Request {
+                        package,
+                        library: Some(library),
+                    });
                 }
                 return;
             }
@@ -586,11 +604,8 @@ fn update_panel(
     for mut title in &mut titles {
         **title = if grid {
             "Find an animation".into()
-        } else if let Some(pair) = &search.preview {
-            format!(
-                "Preview only   |   {} with {}   |   Scene unchanged",
-                pair.package, pair.library
-            )
+        } else if let Some(error) = &search.error {
+            error.clone()
         } else {
             let context = match search.tab {
                 SearchTab::Libraries => search
@@ -610,7 +625,7 @@ fn update_panel(
         };
     }
     for mut visibility in &mut panels {
-        visibility.set_if_neq(if search.open {
+        visibility.set_if_neq(if search.open && search.request.is_none() {
             Visibility::Visible
         } else {
             Visibility::Hidden
@@ -708,6 +723,11 @@ fn update_results(
     }
     if !search.open {
         *results.inventory = None;
+        if catalog.is_changed() {
+            for (row, ..) in &results.rows {
+                commands.entity(row).despawn();
+            }
+        }
         return;
     }
 

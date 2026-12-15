@@ -51,7 +51,20 @@ impl Plugin for ViewerCameraPlugin {
 }
 
 #[derive(Component)]
-struct FixedOrbitTarget(Option<Vec3>);
+pub(super) struct FixedOrbitTarget(Option<Vec3>);
+
+pub(super) fn reset_orbit(
+    mut cameras: Query<
+        (&mut Transform, &mut PanOrbitCamera, &mut FixedOrbitTarget),
+        With<ViewerCamera>,
+    >,
+) {
+    for (mut transform, mut orbit, mut target) in &mut cameras {
+        *transform = initial_orbit_transform();
+        *orbit = pan_orbit_camera();
+        target.0 = None;
+    }
+}
 
 #[derive(Component)]
 pub(super) struct ViewerCamera;

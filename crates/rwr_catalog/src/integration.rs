@@ -4,7 +4,7 @@ mod sources;
 pub use crate::Catalog as DiscoveredRwrFiles;
 use crate::discovery::{discover_vanilla_models, find_rwr_install_path, find_soldier_animations};
 use bevy::asset::{
-    LoadState,
+    AssetPath, LoadState,
     io::{AssetSourceBuilder, file::FileAssetReader},
 };
 use bevy::prelude::*;
@@ -82,14 +82,14 @@ impl CatalogAssets<'_> {
     /// Queue a model from the active catalogue, including deferred catalogue exports.
     pub fn request_model(&self, path: &Path) -> Handle<RwrXmlAsset> {
         match self.package.as_deref() {
-            Some(package) => package.request_model(&self.server, path),
+            Some(package) => self.server.load(package.model_path(path)),
             None => request_xml(&self.server, path),
         }
     }
 
     fn request_library(&self, path: &Path) -> Handle<RwrXmlAsset> {
         match self.package.as_deref() {
-            Some(package) => package.request_library(&self.server, path),
+            Some(package) => self.server.load(package.library_path(path)),
             None => request_xml(&self.server, path),
         }
     }
@@ -188,11 +188,56 @@ pub struct Rejections {
     pub wrong_type: usize,
 }
 
+impl Rejections {
+    pub fn total(&self) -> usize {
+        self.incompatible + self.failed + self.wrong_type
+    }
+}
+
+impl std::fmt::Display for Rejections {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "Skipped {} model{} ({} incompatible, {} invalid or empty, {} wrong type)",
+            self.total(),
+            if self.total() == 1 { "" } else { "s" },
+            self.incompatible,
+            self.failed,
+            self.wrong_type
+        )
+    }
+}
+
+/// Reuse a typed asset only for the same registered source and relative path.
+pub enum CatalogInput<T: Asset> {
+    Xml(Handle<RwrXmlAsset>),
+    Shared(AssetPath<'static>, Handle<T>),
+}
+
+impl<T: Asset> CatalogInput<T> {
+    fn ready(&self, assets: &CatalogAssets) -> bool {
+        match self {
+            Self::Xml(handle) => assets.ready(handle),
+            Self::Shared(..) => true,
+        }
+    }
+
+    fn path(&self) -> Option<AssetPath<'static>> {
+        match self {
+            Self::Xml(handle) => handle.path().cloned(),
+            Self::Shared(path, _) => Some(path.clone()),
+        }
+    }
+}
+
 /// Outstanding requests for a complete catalogue.
 #[derive(Resource, Default)]
 pub struct CatalogLoading {
-    pub pending_models: Vec<(String, Handle<RwrXmlAsset>)>,
-    pub pending_animations: Option<Handle<RwrXmlAsset>>,
+    pub pending_models: Vec<(String, CatalogInput<VoxelModelAsset>)>,
+    pub pending_animations: Option<CatalogInput<VoxelAnimationAsset>>,
+    /// Only accepted paths are indexed. Indices refer to the published catalogue.
+    pub model_paths: std::collections::HashMap<AssetPath<'static>, usize>,
+    pub library_path: Option<AssetPath<'static>>,
     pub finished: bool,
     pub rejected: Rejections,
 }
@@ -220,11 +265,11 @@ pub fn load_external_catalog(
             .into_owned();
         loading
             .pending_models
-            .push((name, assets.request_model(path)));
+            .push((name, CatalogInput::Xml(assets.request_model(path))));
     }
     loading.pending_animations = files.animations.as_ref().map(|path| {
         info!("Requesting external RWR animation XML: {}", path.display());
-        assets.request_library(path)
+        CatalogInput::Xml(assets.request_library(path))
     });
     info!(
         "Queued {} external model XML files",
@@ -233,6 +278,70 @@ pub fn load_external_catalog(
 }
 
 impl CatalogLoading {
+    /// Queue a separate candidate without touching the active catalogue or its handles.
+    pub fn replacement(
+        &self,
+        current: &LoadedCatalog,
+        package: &ActivePackage,
+        files: &DiscoveredRwrFiles,
+        server: &AssetServer,
+    ) -> Self {
+        let pending_models = files
+            .models()
+            .iter()
+            .map(|file| {
+                let path = package.model_path(file);
+                let input = match self
+                    .model_paths
+                    .get(&path)
+                    .and_then(|&i| current.models.get(i))
+                {
+                    Some((_, model)) => CatalogInput::Shared(path, model.clone()),
+                    None => CatalogInput::Xml(server.load(path)),
+                };
+                (
+                    file.file_stem()
+                        .unwrap_or_default()
+                        .to_string_lossy()
+                        .into_owned(),
+                    input,
+                )
+            })
+            .collect();
+        let pending_animations = files.animations().map(|file| {
+            let path = package.library_path(file);
+            match &current.animations {
+                Some(handle) if self.library_path.as_ref() == Some(&path) => {
+                    CatalogInput::Shared(path, handle.clone())
+                }
+                _ => CatalogInput::Xml(server.load(path)),
+            }
+        });
+        Self {
+            pending_models,
+            pending_animations,
+            ..default()
+        }
+    }
+
+    /// Completed inputs (including reused or failed files) and total inputs.
+    pub fn progress(&self, assets: &CatalogAssets) -> (usize, usize) {
+        let ready = self
+            .pending_models
+            .iter()
+            .filter(|(_, input)| input.ready(assets))
+            .count()
+            + usize::from(
+                self.pending_animations
+                    .as_ref()
+                    .is_some_and(|input| input.ready(assets)),
+            );
+        (
+            ready,
+            self.pending_models.len() + usize::from(self.pending_animations.is_some()),
+        )
+    }
+
     /// Publish compatible models together, once all requests have settled.
     /// Returns None while waiting or after the result has been taken.
     pub fn poll(&mut self, assets: &mut CatalogAssets) -> Result<Option<LoadedCatalog>, String> {
@@ -244,11 +353,11 @@ impl CatalogLoading {
         if self
             .pending_animations
             .as_ref()
-            .is_some_and(|handle| !assets.ready(handle))
+            .is_some_and(|handle| !handle.ready(assets))
             || self
                 .pending_models
                 .iter()
-                .any(|(_, handle)| !assets.ready(handle))
+                .any(|(_, handle)| !handle.ready(assets))
         {
             return Ok(None);
         }
@@ -258,22 +367,49 @@ impl CatalogLoading {
             .pending_animations
             .take()
             .ok_or("No RWR soldier animation file found")?;
-        let (animation_data, particle_count) = assets.take_animations(handle)?;
+        self.library_path = handle.path();
+        let (animations, particle_count) = match handle {
+            CatalogInput::Xml(xml) => {
+                let (data, count) = assets.take_animations(xml)?;
+                let frames: usize = data.clips.iter().map(|clip| clip.keyframes.len()).sum();
+                info!(
+                    "Parsed external soldier animations ({} clips, {frames} frames, {count} particles per frame)",
+                    data.clips.len()
+                );
+                (assets.animations.add(data), count)
+            }
+            CatalogInput::Shared(_, handle) => {
+                let animation = assets
+                    .animations
+                    .get(&handle)
+                    .ok_or("Shared animations unavailable")?;
+                (handle, compatibility::frame_size(animation)?)
+            }
+        };
         let mut catalog = LoadedCatalog::default();
-        let frame_count: usize = animation_data.clips.iter().map(|c| c.keyframes.len()).sum();
-        info!(
-            "Parsed external soldier animations ({} clips, {frame_count} frames, {particle_count} particles per frame)",
-            animation_data.clips.len()
-        );
-
         let Rejections {
             incompatible,
             failed,
             wrong_type,
         } = &mut self.rejected;
         for (name, handle) in pending {
-            match assets.take_model(handle, particle_count) {
-                Ok(model) => catalog.models.push((name, model)),
+            let path = handle.path();
+            let result = match handle {
+                CatalogInput::Xml(xml) => assets.take_model(xml, particle_count),
+                CatalogInput::Shared(_, model) => assets
+                    .models
+                    .get(&model)
+                    .ok_or(ModelError::LoadFailed)
+                    .and_then(|asset| compatibility::validate_model(asset, particle_count))
+                    .map(|()| model),
+            };
+            match result {
+                Ok(model) => {
+                    if let Some(path) = path {
+                        self.model_paths.insert(path, catalog.models.len());
+                    }
+                    catalog.models.push((name, model));
+                }
                 Err(ModelError::Incompatible { actual }) => {
                     *incompatible += 1;
                     warn!(
@@ -296,7 +432,7 @@ impl CatalogLoading {
         if catalog.models.is_empty() {
             return Err("No RWR models are compatible with soldier_animations.xml".into());
         }
-        catalog.animations = Some(assets.animations.add(animation_data));
+        catalog.animations = Some(animations);
         Ok(Some(catalog))
     }
 }

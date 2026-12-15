@@ -32,10 +32,15 @@ pub(super) fn register(app: &mut App) {
         .init_resource::<LoadedCatalog>()
         .init_resource::<ViewerSelection>()
         .init_resource::<DiscoveredRwrFiles>()
+        .add_systems(Startup, super::switch::setup)
         .add_systems(Startup, (load_external_catalog, setup_demo_character))
         .add_systems(
             Update,
-            (finish_external_catalog, apply_hollowing)
+            (
+                finish_external_catalog,
+                super::switch::poll,
+                apply_hollowing,
+            )
                 .chain()
                 .in_set(VoxelSpawnSet::Configure),
         );
@@ -133,7 +138,7 @@ fn finish_external_catalog(
     );
 }
 
-fn preferred_model(models: &[(String, Handle<VoxelModelAsset>)]) -> usize {
+pub(super) fn preferred_model(models: &[(String, Handle<VoxelModelAsset>)]) -> usize {
     models
         .iter()
         .position(|(name, _)| name.eq_ignore_ascii_case("soldier_agent_female"))
@@ -147,8 +152,8 @@ pub(super) fn preferred_clip(animation: &VoxelAnimationAsset) -> String {
     animation
         .name_to_index
         .iter()
-        .filter(|(name, index)| name.parse::<usize>().is_err() && **index < animation.clips.len())
-        .min_by_key(|(name, index)| (*index, *name))
+        .filter(|(name, index)| !name.is_empty() && **index < animation.clips.len())
+        .min_by_key(|(name, index)| (*index, name.parse::<usize>().is_ok(), *name))
         .map(|(name, _)| name.clone())
         .unwrap_or_else(|| "0".to_owned())
 }
@@ -210,9 +215,13 @@ mod tests {
         let handles = ["zebra", "soldier_agent_female", "alpha"]
             .map(|name| (name.to_owned(), xml.reserve_handle()));
         let animations = xml.add(RwrXmlAsset::Animations(animation));
+        use rwr_catalog::integration::CatalogInput;
         app.insert_resource(CatalogLoading {
-            pending_models: handles.to_vec(),
-            pending_animations: Some(animations),
+            pending_models: handles
+                .iter()
+                .map(|(name, xml): &(String, _)| (name.clone(), CatalogInput::Xml(xml.clone())))
+                .collect(),
+            pending_animations: Some(CatalogInput::Xml(animations)),
             ..default()
         });
         app.world_mut().spawn(DemoCharacter);

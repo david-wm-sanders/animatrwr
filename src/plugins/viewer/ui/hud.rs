@@ -77,6 +77,7 @@ fn setup_viewer_hud(mut commands: Commands) {
 
 #[derive(bevy::ecs::system::SystemParam)]
 struct HudData<'w> {
+    loading: Res<'w, rwr_catalog::integration::CatalogLoading>,
     package: Option<Res<'w, rwr_catalog::integration::ActivePackage>>,
     notice: Option<Res<'w, super::super::photo::Notice>>,
     progress: Option<Res<'w, BenchmarkProgress>>,
@@ -118,6 +119,7 @@ fn update_viewer_hud(
     mut cache: Local<HudCache>,
 ) {
     let HudData {
+        loading,
         package,
         notice,
         progress,
@@ -172,6 +174,9 @@ fn update_viewer_hud(
     }
     if let Some(progress) = &progress {
         cache.content.push_str(&progress.text);
+    }
+    if !catalog.models.is_empty() && loading.rejected.total() > 0 {
+        writeln!(cache.content, "{}", loading.rejected).unwrap();
     }
     if let Some((entity, model_ref, animation_set, player, _)) = character {
         let vsync = windows

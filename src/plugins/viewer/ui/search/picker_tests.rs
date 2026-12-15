@@ -1,53 +1,64 @@
 use super::*;
-use crate::plugins::viewer::tests::{type_key, viewer_with_catalog};
+use crate::plugins::viewer::tests::{embedded_viewer, type_key};
 use rwr_catalog::{
     discovery::DiscoveredRoots,
     integration::{ActivePackage, PackageRequest},
 };
 use std::fs;
 
-// Simulate publication independently of the viewer asset server. Only the
-// directory index and startup selectors need to see these fixture files.
-fn picker() -> (App, tempfile::TempDir, ActivePackage) {
+use crate::plugins::viewer::{ViewerHollowing, catalog::ViewerSelection};
+use bevy_voxel_anim::{VoxelGeometryCache, VoxelRenderSettings};
+
+fn picker() -> (App, tempfile::TempDir) {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path();
-    for dir in ["winter/models", "local/models", "shared"] {
-        fs::create_dir_all(root.join(dir)).unwrap();
+    let model = include_str!("../../../../assets/soldier_agent_female_xmas.model");
+    let clips = include_str!("../../../../assets/soldier.animations");
+    for dir in ["winter", "local"] {
+        fs::create_dir_all(root.join(dir).join("models")).unwrap();
+        fs::write(root.join(dir).join("models/test.xml"), model).unwrap();
     }
     fs::write(
-        root.join("winter/models/test.xml"),
-        include_str!("../../../../assets/soldier_agent_female_xmas.model"),
+        root.join("winter/models/broken.xml"),
+        "<model><skeleton><stick>",
     )
     .unwrap();
+    fs::create_dir(root.join("shared")).unwrap();
+    fs::create_dir(root.join("bad")).unwrap();
+    fs::write(root.join("bad/soldier_animations.xml"),r#"<animations><animation comment="tiny" loop="1" end="1"><frame time="0"><position x="0" y="0" z="0"/></frame></animation></animations>"#).unwrap();
     for dir in ["local", "shared"] {
-        fs::write(root.join(dir).join("soldier_animations.xml"), "unparsed").unwrap();
+        fs::write(root.join(dir).join("soldier_animations.xml"), clips).unwrap();
     }
-    let mut sources = App::new();
-    PackageRequest {
-        package: Some("mods/winter".into()),
-        animations_from: Some("mods/shared".into()),
-        ..default()
-    }
-    .configure_with_roots(
-        &mut sources,
+    let mut app = App::new();
+    let registered = RegisteredRoots::register(
+        &mut app,
         DiscoveredRoots {
             asset_roots: vec![("mods".into(), root.canonicalize().unwrap())],
             ..default()
         },
-    )
-    .unwrap();
-    let mut app = viewer_with_catalog();
-    app.insert_resource(
-        sources
-            .world_mut()
-            .remove_resource::<RegisteredRoots>()
-            .unwrap(),
     );
-    let active = sources
-        .world_mut()
-        .remove_resource::<ActivePackage>()
-        .unwrap();
-    (app, temp, active)
+    app.insert_resource(registered);
+    (embedded_viewer(app), temp)
+}
+
+fn settle(app: &mut App) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while app.world().resource::<SearchState>().request.is_some() {
+        app.update();
+        assert!(std::time::Instant::now() < deadline, "switch timed out");
+        std::thread::yield_now();
+    }
+    for _ in 0..5 {
+        app.update();
+    }
+}
+
+fn confirm(app: &mut App) {
+    type_key(app, KeyCode::Enter, "");
+    assert!(app.world().resource::<SearchState>().request.is_some());
+    settle(app);
+    let search = app.world().resource::<SearchState>();
+    assert!(!search.open, "{:?}", search.error);
 }
 
 fn choose_winter(app: &mut App) {
@@ -59,48 +70,146 @@ fn choose_winter(app: &mut App) {
     let search = app.world().resource::<SearchState>();
     assert_eq!(search.tab, SearchTab::Libraries);
     assert_eq!(search.pending.as_ref().unwrap().as_str(), "mods/winter");
-    assert!(search.preview.is_none());
+    assert!(search.request.is_none());
 }
 
 #[test]
-fn embedded_picker_requires_confirmation_and_escape_discards_the_preview() {
-    let (mut app, _temp, requested) = picker();
-    // Startup selected a pair but loading failed and left the embedded model.
-    app.insert_resource(requested);
-    *app.world_mut().resource_mut::<LoadedCatalog>() = default();
+#[ignore = "requires installed vanilla, vanilla.winter and ww2_base packages"]
+fn installed_switch_cycles() {
+    use crate::plugins::viewer::tests::external_viewer;
+    use bevy_rwr_assets::{RwrXmlAsset, VoxelModelAsset};
+    let launch = || {
+        let mut app = App::new();
+        let mut request = PackageRequest::default();
+        request.discovery.rwr_dir = std::env::var_os("RWR_DIR").map(Into::into);
+        request.configure(&mut app).unwrap();
+        let mut app = external_viewer(app);
+        settle(&mut app);
+        assert_eq!(
+            app.world().resource::<ActivePackage>().package.as_str(),
+            "game/vanilla"
+        );
+        assert_eq!(app.world().resource::<Pairings>().history.len(), 1);
+        app
+    };
+    let mut app = launch();
+    // Give the external working-set sampler a stable window before the
+    // next request (or before dropping the app at the final checkpoint).
+    let checkpoint = |cycle| {
+        println!("settled {} {cycle}", std::process::id());
+        std::thread::sleep(std::time::Duration::from_millis(150));
+    };
+    checkpoint(0);
+    for cycle in 1..=10 {
+        let library = app
+            .world()
+            .resource::<LoadedCatalog>()
+            .animations
+            .as_ref()
+            .unwrap()
+            .id();
+        for key in ["game/vanilla.winter", "game/ww2_base", "game/vanilla"] {
+            type_key(&mut app, KeyCode::KeyF, "f");
+            type_key(&mut app, KeyCode::Tab, "");
+            type_key(&mut app, KeyCode::KeyA, key);
+            if key.ends_with(".winter") {
+                type_key(&mut app, KeyCode::Enter, "");
+                if cycle == 1 {
+                    type_key(&mut app, KeyCode::KeyV, "game/vanilla");
+                }
+            }
+            confirm(&mut app);
+            let world = app.world();
+            assert_eq!(world.resource::<ActivePackage>().package.as_str(), key);
+            let catalog = world.resource::<LoadedCatalog>();
+            if key.ends_with(".winter") {
+                assert_eq!(catalog.animations.as_ref().unwrap().id(), library);
+            }
+            assert_eq!(
+                world.resource::<Assets<VoxelModelAsset>>().len(),
+                catalog.models.len()
+            );
+            assert_eq!(world.resource::<Assets<VoxelAnimationAsset>>().len(), 1);
+            assert!(world.resource::<Assets<RwrXmlAsset>>().is_empty());
+            assert_eq!(world.resource::<VoxelGeometryCache>().len(), 1);
+        }
+        checkpoint(cycle);
+    }
+    drop(app);
+    drop(launch());
+}
+
+#[test]
+fn embedded_picker_requires_confirmation_and_escape_discards_the_scan() {
+    let (mut app, _temp) = picker();
     choose_winter(&mut app);
     type_key(&mut app, KeyCode::Enter, "");
-    assert!(app.world().resource::<SearchState>().preview.is_none());
+    assert!(app.world().resource::<SearchState>().request.is_none());
     type_key(&mut app, KeyCode::KeyS, "shared");
     type_key(&mut app, KeyCode::Enter, "");
     let search = app.world().resource::<SearchState>();
     assert_eq!(
-        search.preview.as_ref().unwrap().library.as_str(),
+        search
+            .request
+            .as_ref()
+            .unwrap()
+            .library
+            .as_ref()
+            .unwrap()
+            .as_str(),
         "mods/shared"
     );
     type_key(&mut app, KeyCode::Escape, "");
     let search = app.world().resource::<SearchState>();
-    assert!(!search.open && search.pending.is_none() && search.preview.is_none());
+    assert!(!search.open && search.pending.is_none() && search.request.is_none());
     assert!(app.world().resource::<Pairings>().history.is_empty());
     assert!(app.world().resource::<LoadedCatalog>().models.is_empty());
+
+    // Cancel again, this time once the scan has queued the XML requests.
+    choose_winter(&mut app);
+    type_key(&mut app, KeyCode::KeyS, "shared");
+    type_key(&mut app, KeyCode::Enter, "");
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    loop {
+        app.update();
+        let world = app.world_mut();
+        if world
+            .query::<&Text>()
+            .iter(world)
+            .any(|text| text.starts_with("Loading mods/winter"))
+        {
+            break;
+        }
+        assert!(std::time::Instant::now() < deadline);
+    }
+    type_key(&mut app, KeyCode::Escape, "");
+    type_key(&mut app, KeyCode::KeyF, "f");
+    type_key(&mut app, KeyCode::Tab, "");
+    type_key(&mut app, KeyCode::KeyL, "local");
+    confirm(&mut app);
+    assert_eq!(
+        app.world().resource::<ActivePackage>().package.as_str(),
+        "mods/local"
+    );
+    assert_eq!(app.world().resource::<Pairings>().history.len(), 1);
 }
 
 #[test]
 fn only_successfully_published_libraries_are_suggested_on_return() {
-    let (mut app, temp, active) = picker();
-    // A successful load publishes both resources together.
-    app.insert_resource(active);
-    app.world_mut()
-        .resource_mut::<LoadedCatalog>()
-        .set_changed();
+    let (mut app, _temp) = picker();
     choose_winter(&mut app);
-    type_key(&mut app, KeyCode::Enter, "");
+    type_key(&mut app, KeyCode::KeyS, "shared");
+    confirm(&mut app);
     let pair = app.world().resource::<Pairings>().active.clone().unwrap();
-    assert_eq!(
-        app.world().resource::<SearchState>().preview.as_ref(),
-        Some(&pair)
+    let model = app.world().resource::<LoadedCatalog>().models[0].1.id();
+    let character = app.world().resource::<ViewerSelection>().character;
+    let world = app.world_mut();
+    assert!(
+        world
+            .query::<&Text>()
+            .iter(world)
+            .any(|t| t.contains("Skipped 1 model"))
     );
-    type_key(&mut app, KeyCode::Escape, "");
     type_key(&mut app, KeyCode::KeyF, "f");
     app.world_mut()
         .resource_mut::<ButtonInput<KeyCode>>()
@@ -113,41 +222,83 @@ fn only_successfully_published_libraries_are_suggested_on_return() {
         app.world().resource::<SearchState>().tab,
         SearchTab::Libraries
     );
-    type_key(&mut app, KeyCode::KeyL, "local");
+    type_key(&mut app, KeyCode::KeyB, "bad");
     type_key(&mut app, KeyCode::Enter, "");
-    let preview = app
+    settle(&mut app);
+    let error = app
         .world()
         .resource::<SearchState>()
-        .preview
+        .error
         .as_ref()
         .unwrap();
-    assert_eq!(preview.package, pair.package);
-    assert_eq!(preview.library.as_str(), "mods/local");
-    // The candidate disappears after preview. Failed resolution publishes nothing.
-    fs::remove_file(temp.path().join("local/soldier_animations.xml")).unwrap();
-    let index =
-        rwr_catalog::PackageIndex::new(&app.world().resource::<RegisteredRoots>().roots).unwrap();
-    assert!(
-        index
-            .resolve(preview.package.as_str(), Some(preview.library.as_str()))
-            .is_err()
+    assert!(error.contains("1 incompatible"), "{error}");
+    assert_eq!(
+        app.world().resource::<ViewerSelection>().character,
+        character
     );
     type_key(&mut app, KeyCode::Escape, "");
     choose_winter(&mut app);
-    type_key(&mut app, KeyCode::Enter, "");
-    assert_eq!(
-        app.world().resource::<SearchState>().preview.as_ref(),
-        Some(&pair)
-    );
+    confirm(&mut app);
     assert_eq!(
         app.world().resource::<Pairings>().active.as_ref(),
         Some(&pair)
     );
+    type_key(&mut app, KeyCode::KeyF, "f");
+    type_key(&mut app, KeyCode::Tab, "");
+    type_key(&mut app, KeyCode::Tab, "");
+    type_key(&mut app, KeyCode::KeyL, "local");
+    confirm(&mut app);
+    assert_eq!(
+        app.world().resource::<LoadedCatalog>().models[0].1.id(),
+        model
+    );
+    assert_eq!(
+        app.world().resource::<ActivePackage>().library.as_str(),
+        "mods/local"
+    );
+    let library = app
+        .world()
+        .resource::<LoadedCatalog>()
+        .animations
+        .as_ref()
+        .unwrap()
+        .id();
+    let entity = app.world().resource::<ViewerSelection>().character.unwrap();
+    let mut player = app.world_mut().get_mut::<AnimationPlayer>(entity).unwrap();
+    player.playing = false;
+    player.speed = 0.5;
+    app.world_mut()
+        .resource_mut::<VoxelRenderSettings>()
+        .bone_colors = true;
+    type_key(&mut app, KeyCode::F5, "");
+    let hollowing = app.world().resource::<ViewerHollowing>().active;
+    assert_ne!(hollowing, bevy_voxel_anim::VoxelHollowing::Disabled);
+    type_key(&mut app, KeyCode::KeyF, "f");
+    type_key(&mut app, KeyCode::Tab, "");
+    type_key(&mut app, KeyCode::KeyL, "local");
+    confirm(&mut app);
+    let catalog = app.world().resource::<LoadedCatalog>();
+    assert_eq!(catalog.animations.as_ref().unwrap().id(), library);
+    assert_ne!(catalog.models[0].1.id(), model);
+    let entity = app.world().resource::<ViewerSelection>().character.unwrap();
+    let player = app.world().get::<AnimationPlayer>(entity).unwrap();
+    assert!(!player.playing);
+    assert_eq!(player.speed, 0.5);
+    assert!(app.world().resource::<VoxelRenderSettings>().bone_colors);
+    assert_eq!(app.world().resource::<ViewerHollowing>().active, hollowing);
+    assert_eq!(
+        app.world()
+            .get::<bevy_voxel_anim::CharacterHollowing>(entity)
+            .unwrap()
+            .0,
+        hollowing
+    );
+    assert_eq!(app.world().resource::<VoxelGeometryCache>().len(), 1);
 }
 
 #[test]
 fn mouse_selection_uses_local_animations_and_grid_and_timed_runs_block_switches() {
-    let (mut app, _temp, _active) = picker();
+    let (mut app, _temp) = picker();
     type_key(&mut app, KeyCode::KeyF, "f");
     let world = app.world_mut();
     let tab = world
@@ -167,15 +318,10 @@ fn mouse_selection_uses_local_animations_and_grid_and_timed_runs_block_switches(
         .0;
     world.entity_mut(row).insert(PickingInteraction::Pressed);
     app.update();
-    let pair = app
-        .world()
-        .resource::<SearchState>()
-        .preview
-        .as_ref()
-        .unwrap();
+    settle(&mut app);
+    let pair = app.world().resource::<ActivePackage>();
     assert_eq!(pair.package.as_str(), "mods/local");
     assert_eq!(pair.package, pair.library);
-    type_key(&mut app, KeyCode::Escape, "");
     type_key(&mut app, KeyCode::KeyX, "x");
     type_key(&mut app, KeyCode::KeyF, "f");
     type_key(&mut app, KeyCode::Tab, "");

@@ -1,6 +1,6 @@
 # animatrwr — RWR packages, Workshop and multiple asset roots
 
-**Status** — Stage 6 implemented · Checkpoint F awaiting viewer review · Bevy 0.20.1
+**Status** — Stage 7 complete · Stage 8 next · Bevy 0.20.1
 
 **The viewer opens `game/vanilla` on every launch unless `--package` is supplied.** Use vanilla’s own animation library, prefer `soldier_agent_female` and `still`, and retain the embedded fallback if ordinary startup fails. Installing mods, adding search roots or switching packages in a previous session must never change this default.
 
@@ -358,14 +358,35 @@ For visual review, run `cargo dev`, press **F**, then **Tab**, search for `vanil
 
 ### Stage 7 — Live catalogue switching
 
-- [ ] Prepare replacements separately while the current scene stays visible. Display progress, block competing requests, support cancellation and discard stale completions.
-- [ ] Reuse typed handles for shared files, including unchanged models during library swaps. Validate each pairing before publication. Avoid consuming the same XML asset twice.
-- [ ] Publish in `VoxelSpawnSet::Configure`. Accept compatible models and display rejection counts and reasons. On failure retain the old scene and previous successful pairing.
-- [ ] Preserve the selected model by unambiguous name and the clip by authored name where possible. Never carry numeric aliases between libraries. Otherwise prefer `soldier_agent_female` then the first model, and `still` then the first playable clip in file order.
-- [ ] Reset stale rows, indices and camera framing. Preserve playback preferences, hollowing and colour settings. Update session history only on success.
-- [ ] Release superseded handles and verify geometry eviction. Measure peak and settled memory over ten repeated switching cycles.
+- [x] Prepare replacements separately while the current scene stays visible. Display progress, block competing requests, support cancellation and discard stale completions.
+- [x] Reuse typed handles for shared files, including unchanged models during library swaps. Validate each pairing before publication. Avoid consuming the same XML asset twice.
+- [x] Publish in `VoxelSpawnSet::Configure`. Accept compatible models and display rejection counts and reasons. On failure retain the old scene and previous successful pairing.
+- [x] Preserve the selected model by unambiguous name and the clip by authored name where possible. Never carry numeric aliases between libraries. Otherwise prefer `soldier_agent_female` then the first model, and `still` then the first playable clip in file order.
+- [x] Reset stale rows, indices and camera framing. Preserve playback preferences, hollowing and colour settings. Update session history only on success.
+- [x] Release superseded handles and verify geometry eviction. Measure peak and settled memory over ten repeated switching cycles.
 
 **Checkpoint G** — Test successful, partial, failed and cancelled switches, library changes and return visits. Restart and verify vanilla opens with no remembered pairings.
+
+#### Stage 7 results · based on `ac44063`
+
+The viewer scans on a worker, then loads candidate assets through the registered Bevy sources. Escape discards the worker or queued handles. Publication in `VoxelSpawnSet::Configure` replaces the roster, selection, sources and camera framing together. Only published pairings update session history.
+
+`CatalogLoading` indexes accepted source-qualified paths. Its pending fields use `CatalogInput::Xml` for new requests or `CatalogInput::Shared` for existing typed handles. Shared models are rechecked against the requested library. The HUD reports partial rejections and the picker explains failures. Playback speed and pause state carry over. A shared library keeps playback time and a new library starts at zero.
+
+**Verification** — Workspace tests, formatting, all-target checking and strict workspace Clippy passed. Fixtures exercised embedded startup, partial acceptance, failed library validation, cancellation during scan and XML loading, subsequent selection, typed handle reuse, duplicate stems, numeric clip aliases, playback, hollowing and colours. The installed package/grid check passed for vanilla, winter, WW2 and Workshop.
+
+**Ten-cycle check** — Run `cargo test --locked -p animatrwr --lib installed_switch_cycles -- --ignored --nocapture`. Each cycle selects winter with vanilla animations, then WW2, then vanilla. Return visits require confirmation. All 30 switches released superseded assets within five extra updates. One geometry, one library, exactly the current model roster and no raw XML assets remained. Recreating the app restored vanilla with only its startup pairing in history.
+
+| Final run checkpoint | Working set (MiB) | Private bytes (MiB) | Lifetime peak working set (MiB) |
+| --- | ---: | ---: | ---: |
+| Startup | 43.73 | 27.18 | 43.73 |
+| Cycle 1 | 50.34 | 33.58 | 68.86 |
+| Cycle 5 | 52.81 | 37.85 | 70.43 |
+| Cycle 10 | 52.82 | 38.71 | 70.53 |
+
+PowerShell sampled the test process with `Get-Process` during a 150 ms pause after each settled marker. The first trial sampled teardown and was discarded. The two subsequent runs ended at 51.94 and 52.82 MiB working set. These measurements cover a headless ECS test without GPU rendering. Raw samples are under `target/package-discovery/ac44063/stage7-final/memory.csv`.
+
+**Interactive review** — Use `cargo dev` to switch via **F → Tab**, change the library via **F → Shift+Tab**, cancel a load with **Esc** and revisit winter. Inspect the character, camera, colours, playback and HUD, then restart to check the vanilla default.
 
 ### Stage 8 — LAB BENCH and Photographrwr
 
@@ -419,8 +440,8 @@ cargo clippy --workspace --all-targets --locked -- -D warnings
 | C · Resolution | `819a19e` | Distinct vanilla and winter models, three local libraries, four pairings verified. Approved. |
 | D · Inventory and checks | `a0ea872` | 668 local candidates and 23 winter candidates accepted. Approved. |
 | E · CLI and loading | `8587ecd` | Four automated viewer/grid selections and six PNGs verified. Approved for commit. |
-| F · Search interface | Based on `32460cc` | Automated checks passed. Awaiting interactive layout and selection review. |
-| G · Live switching | | |
+| F · Search interface | `ac44063` | Automated checks passed. Picker approved for commit. |
+| G · Live switching | Based on `ac44063` | Thirty installed switches and restart passed. User confirmed `cargo dev` and approved Stage 7. |
 | H · Benchmark and export | | |
 | I · Final verification | | |
 

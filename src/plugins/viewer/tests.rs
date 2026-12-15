@@ -115,8 +115,8 @@ fn core_spawns_two_passes_and_reports_completion_once_without_viewer() {
     );
 }
 
-pub(super) fn viewer_with_catalog() -> App {
-    let mut app = core_app(App::new());
+pub(super) fn embedded_viewer(app: App) -> App {
+    let mut app = core_app(app);
     app.add_message::<bevy::window::RequestRedraw>()
         .add_plugins((
             bevy::input::InputPlugin,
@@ -135,6 +135,11 @@ pub(super) fn viewer_with_catalog() -> App {
         );
         std::thread::yield_now();
     }
+    app
+}
+
+fn viewer_with_catalog() -> App {
+    let mut app = embedded_viewer(App::new());
     let world = app.world_mut();
     let id = world
         .query_filtered::<Entity, With<DemoCharacter>>()
@@ -943,7 +948,7 @@ fn installed_package_viewer_and_grid() {
     }
 }
 
-fn exercise_catalogue(app: App) {
+pub(super) fn external_viewer(app: App) -> App {
     let mut app = core_app(app);
     app.add_message::<bevy::window::RequestRedraw>()
         .add_plugins((
@@ -971,6 +976,16 @@ fn exercise_catalogue(app: App) {
         );
         std::thread::yield_now();
     }
+    app
+}
+
+fn exercise_catalogue(app: App) {
+    let mut app = external_viewer(app);
+    let candidates = app
+        .world()
+        .resource::<rwr_catalog::integration::DiscoveredRwrFiles>()
+        .models()
+        .len();
     if let Some(pair) = app
         .world()
         .get_resource::<rwr_catalog::integration::ActivePackage>()
@@ -988,15 +1003,7 @@ fn exercise_catalogue(app: App) {
                 .any(|text| text.contains(&format!("Package: {key}\nAnimations: {library}")))
         );
         type_key(&mut app, KeyCode::Enter, "");
-        app.update();
-        let world = app.world_mut();
-        assert!(
-            world
-                .query::<&Text>()
-                .iter(world)
-                .any(|text| text.starts_with("Preview only")
-                    || text.contains(&format!("Choose animations for {key}")))
-        );
+        assert!(app.world().resource::<super::ui::SearchState>().open);
         type_key(&mut app, KeyCode::Escape, "");
     }
     let world = app.world_mut();

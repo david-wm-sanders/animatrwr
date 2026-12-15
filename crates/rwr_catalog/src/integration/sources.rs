@@ -1,5 +1,5 @@
 //! Register physical roots once, then route a resolved model roster and library independently.
-use super::{AssetServer, AssetSourceBuilder, FileAssetReader, RwrXmlAsset};
+use super::{AssetSourceBuilder, FileAssetReader};
 use crate::{
     AnimationOrigin, Catalog, PackageIndex, PackageKey, ResolvedPackage,
     discovery::{DiscoveredRoots, DiscoveryOptions},
@@ -18,7 +18,7 @@ pub struct PackageRequest {
 }
 
 /// All permitted sources, including those not used by the initial selection.
-#[derive(Resource)]
+#[derive(Resource, Clone)]
 pub struct RegisteredRoots {
     pub roots: DiscoveredRoots,
     sources: HashMap<PathBuf, String>,
@@ -44,6 +44,20 @@ pub(super) fn register(app: &mut App, name: String, root: PathBuf) {
 }
 
 impl RegisteredRoots {
+    /// Resolve a viewer selection against already registered sources. This scans
+    /// the selected package and can run on a worker without changing the live app.
+    pub fn resolve(
+        &self,
+        package: &PackageKey,
+        library: Option<&PackageKey>,
+    ) -> Result<(ActivePackage, Catalog), String> {
+        let index = PackageIndex::new(&self.roots).map_err(|e| e.to_string())?;
+        self.bind(
+            index.resolve(package.as_str(), library.map(PackageKey::as_str))?,
+            true,
+        )
+    }
+
     /// Call before installing AssetPlugin. Keep the historical rwr:// source for the game.
     pub fn register(app: &mut App, roots: DiscoveredRoots) -> Self {
         let mut sources = HashMap::new();
@@ -150,16 +164,11 @@ impl PackageRequest {
 }
 
 impl ActivePackage {
-    pub(super) fn request_model(&self, server: &AssetServer, path: &Path) -> Handle<RwrXmlAsset> {
-        server.load(
-            AssetPath::from_path_buf(self.models_dir.join(path))
-                .with_source(self.model_source.clone()),
-        )
+    pub(super) fn model_path(&self, path: &Path) -> AssetPath<'static> {
+        AssetPath::from_path_buf(self.models_dir.join(path)).with_source(self.model_source.clone())
     }
 
-    pub(super) fn request_library(&self, server: &AssetServer, path: &Path) -> Handle<RwrXmlAsset> {
-        server.load(
-            AssetPath::from_path_buf(path.to_owned()).with_source(self.animation_source.clone()),
-        )
+    pub(super) fn library_path(&self, path: &Path) -> AssetPath<'static> {
+        AssetPath::from_path_buf(path.to_owned()).with_source(self.animation_source.clone())
     }
 }
