@@ -1,6 +1,6 @@
 # animatrwr — RWR packages, Workshop and multiple asset roots
 
-**Status** — Design agreed · Stage 1 pending · Bevy 0.20.1
+**Status** — Stage 1 complete · Checkpoint A awaiting review · Bevy 0.20.1
 
 **The viewer opens `game/vanilla` on every launch unless `--package` is supplied.** Use vanilla’s own animation library, prefer `soldier_agent_female` and `still`, and retain the embedded fallback if ordinary startup fails. Installing mods, adding search roots or switching packages in a previous session must never change this default.
 
@@ -182,12 +182,50 @@ Each stage should leave vanilla usable. Record evidence in the review log and ch
 
 ### Stage 1 — Establish the package inventory
 
-- [ ] Capture the existing vanilla candidate order, selected character, clip aliases, diagnostics and [workspace reference results](archive/plan_workspace_refactor.md#verification-results--b5fa16f).
-- [ ] Create small synthetic filesystem fixtures for one installation, two Steam libraries, multiple packages in one Workshop item, separate manual roots, map-only content, duplicate stems and missing config files. Keep commercial and Workshop assets out of Git.
-- [ ] Compare the Rust candidate predicate with the exploratory counts. Record malformed XML, unreadable files, empty skeletons and any layout exceptions separately. Record overlay metadata for context only.
-- [ ] Measure directory enumeration, listing, selected-package loading and peak memory separately. Preserve a vanilla-only path that avoids scanning all Workshop model XML.
+- [x] Capture the existing vanilla candidate order, selected character, clip aliases, diagnostics and [workspace reference results](archive/plan_workspace_refactor.md#verification-results--b5fa16f).
+- [x] Create small synthetic filesystem fixtures for one installation, two Steam libraries, multiple packages in one Workshop item, separate manual roots, map-only content, duplicate stems and missing config files. Keep commercial and Workshop assets out of Git.
+- [x] Compare the Rust candidate predicate with the exploratory counts. Record malformed XML, unreadable files, empty skeletons and any layout exceptions separately. Record overlay metadata for context only.
+- [x] Measure directory enumeration, listing, selected-package loading and peak memory separately. Preserve a vanilla-only path that avoids scanning all Workshop model XML.
 
-**Checkpoint A** — Agree on supported directory layouts and confirm the local counts or explain differences.
+#### Stage 1 results · `17ef846`
+
+**Inventory** — 23 game packages and two packages across two Workshop items. Nine have a direct `models/` directory. The Rust candidate counts match every row in the [exploratory inventory](#local-evidence--15-december-2026). These are candidates, not confirmed compatible characters.
+
+| Package | XML scanned | Candidates | Skeleton without sticks | No skeleton | Other roots |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| man_vs_world | 11 | 10 | 1 | 0 | 0 |
+| man_vs_zombies | 44 | 43 | 1 | 0 | 0 |
+| teddy_hunt | 1 | 1 | 0 | 0 | 0 |
+| vanilla | 641 | 267 | 365 | 1 | 8 |
+| vanilla.desert | 18 | 14 | 4 | 0 | 0 |
+| vanilla.winter | 27 | 23 | 4 | 0 | 0 |
+| ww2_base | 497 | 217 | 278 | 1 | 1 |
+| ww2_undead | 63 | 63 | 0 | 0 | 0 |
+| running_from_exterminatus | 376 | 184 | 191 | 0 | 1 |
+| **Total** | **1,678** | **822** | **844** | **2** | **10** |
+
+A temporary Rust probe reused the [vanilla scan loop](../../crates/rwr_catalog/src/discovery.rs) with each models directory as input. A separate quick-xml event pass counted direct `model/skeleton/stick` elements. It found zero unreadable files and zero XML stream errors. This pass does not check every attribute or validate asset semantics. The remaining 16 packages include map-only `viper`.
+
+**Layouts** — Both desert and winter lack top-level configs. Only vanilla, ww2_base and running_from_exterminatus have a local `models/soldier_animations.xml`. Keep `ww2_base/packages/{edelweiss,pacific,ww2_undead}` out of top-level discovery. The configs of edelweiss, pacific, ww2_combined and ww2_undead reference ww2_base. camera_mod references itself. None grant animation inheritance. Steam reported 31 library candidates for one VDF library path. Stage 2 must exclude numeric app entries.
+
+**Vanilla reference** — The installed viewer test selected `soldier_agent_female` (row 106 of 267). The preferred clip is `still` (1), with `running` at 2. All 556 decimal aliases resolve to their authored indices. The 556 clips, 3,382 frames and 562,443 bound voxels match the archived reference. Discovery skipped 631 mesh files and three other files in addition to the XML exclusions above. Only vanilla was scanned at ordinary startup.
+
+Local evidence lives under `target/package-discovery/17ef846/`. For comparisons, hash UTF-8 rows with LF terminators using SHA-256.
+
+- `models.txt` — installation-relative paths with forward slashes in discovery order, from `chick_bananchick.xml` through `ww2_soldier_ss_radio_undead.xml`. Digest `8ECDEE144302F6913C49C661FA5E9A02FCAAD0B70F2472C34BED37AABE560E2D`.
+- `aliases.tsv` — 1,112 sorted alias and index rows separated by a tab. Digest `6B2A5F58995C6E2431446643634D8706374B45D074EEA9B05E670A67DBDCA41E`.
+
+**Measurement** — Local Rust probe, Windows x64, dev dependencies, optimisation level 1, supplied game and Workshop paths. Each row used one warm-up and five fresh processes. Medians below use elapsed time inside the probe and process-lifetime peak working set through that operation. No Steam lookup, Bevy or GPU setup. The first two rows estimate filesystem costs ahead of CLI implementation.
+
+| Operation | Median ms | Median peak MiB |
+| --- | ---: | ---: |
+| Enumerate game and Workshop package directories | 0.219 | 4.625 |
+| Enumerate and probe config, models and conventional library paths without reading XML | 1.371 | 4.664 |
+| Vanilla only, discover and retain all validated rwr_data models and clips | 727.262 | 38.199 |
+
+**Checks** — The [synthetic fixture](../../crates/rwr_catalog/tests/fixtures/mod.rs) covers two Steam libraries, one installation, a second-library Workshop item containing character and map packages, a standalone named root, ambiguous stems and a config-free variant. The current tests verify vanilla isolation and independent sample data. Multi-root enumeration comes in Stage 2. Both catalogue feature configurations and the ignored `installed_catalog_without_renderer` and `installed_catalog_and_grid` tests passed.
+
+**Checkpoint A** — Awaiting review of direct game packages, numeric Workshop items containing `media/packages/`, and named package parents. All exploratory counts confirmed.
 
 ### Stage 2 — Discover multiple roots without Bevy
 
@@ -297,7 +335,7 @@ cargo clippy --workspace --all-targets --locked -- -D warnings
 
 | Checkpoint | Revision | Evidence and decision |
 | --- | --- | --- |
-| A · Inventory | | |
+| A · Inventory | `17ef846` | 25 packages, 822 candidates, all nine counts matched. Layout review pending. |
 | B · Roots | | |
 | C · Resolution | | |
 | D · Inventory and checks | | |

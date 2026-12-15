@@ -4,6 +4,9 @@ use std::{
     path::{Path, PathBuf},
 };
 
+mod fixtures;
+use fixtures::PackageTree;
+
 const CLIPS: &str = r#"<animations><animation comment="running" end="1" loop="1">
     <frame time="0"><position x="0" y="0" z="0"/><position x="0" y="1" z="0"/></frame>
 </animation></animations>"#;
@@ -13,25 +16,17 @@ const CLIPS: &str = r#"<animations><animation comment="running" end="1" loop="1"
 fn publishes_compatible_models_once_after_partial_failures() {
     use bevy::prelude::*;
     use bevy_rwr_assets::{RwrAssetPlugin, RwrXmlAsset, VoxelModelAsset};
+    use fixtures::MODEL;
     use rwr_catalog::integration::*;
     use std::time::{Duration, Instant};
 
     let dir = tempfile::tempdir().unwrap();
     let folder = dir.path().join("media/packages/vanilla/models");
     fs::create_dir_all(&folder).unwrap();
-    let model = r#"<model>
-        <voxels><voxel x="0" y="0" z="0" r="1" g="0" b="0"/></voxels>
-        <skeletonVoxelBindings><group constraintIndex="0"><voxel index="0"/></group></skeletonVoxelBindings>
-        <skeleton>
-            <particle id="0" x="0" y="0" z="0"/>
-            <particle id="1" x="0" y="1" z="0"/>
-            <stick a="0" b="1"/>
-        </skeleton>
-    </model>"#;
     for file in ["agent.xml", "broken.xml", "wrong.xml", "extra.xml"] {
-        fs::write(folder.join(file), model).unwrap();
+        fs::write(folder.join(file), MODEL).unwrap();
     }
-    let extra = model.replace("<stick", r#"<particle id="2" x="0" y="2" z="0"/><stick"#);
+    let extra = MODEL.replace("<stick", r#"<particle id="2" x="0" y="2" z="0"/><stick"#);
     fs::write(folder.join("extra.xml"), extra).unwrap();
     fs::write(folder.join("soldier_animations.xml"), CLIPS).unwrap();
     let mut app = App::new();
@@ -74,6 +69,57 @@ fn publishes_compatible_models_once_after_partial_failures() {
     );
     assert_eq!(world.resource::<Assets<VoxelModelAsset>>().len(), 1);
     assert!(world.resource::<Assets<RwrXmlAsset>>().is_empty());
+}
+
+#[test]
+fn vanilla_discovery_stays_local_in_a_multi_root_installation() {
+    let tree = PackageTree::new();
+    let (_, files) = Catalog::discover(Some(&tree.install)).unwrap();
+    let vanilla = Path::new("media/packages/vanilla/models");
+    assert_eq!(
+        files.models(),
+        [vanilla.join("agent.xml"), vanilla.join("nested/scout.xml")]
+    );
+    assert_eq!(
+        files.model_path("agent").unwrap(),
+        vanilla.join("agent.xml")
+    );
+    assert_eq!(
+        files.animations().unwrap(),
+        vanilla.join("soldier_animations.xml")
+    );
+    let text = fs::read_to_string(tree.install.join(files.animations().unwrap())).unwrap();
+    let clips = rwr_data::AnimationSet::from_xml(&text).unwrap();
+    assert_eq!(clips.name_to_index["running"], clips.name_to_index["0"]);
+    for path in files.models() {
+        let text = fs::read_to_string(tree.install.join(path)).unwrap();
+        let model = rwr_data::Model::from_xml(&text).unwrap();
+        assert!(clips.compatible_with(&model).unwrap());
+    }
+}
+
+#[test]
+fn fixture_keeps_duplicate_stems_and_distinct_libraries() {
+    let tree = PackageTree::new();
+    let item = tree.workshop.join("101/media/packages/expedition/models");
+    let xml = fs::read_to_string(item.join("soldier_animations.xml")).unwrap();
+    let clips = rwr_data::AnimationSet::from_xml(&xml).unwrap();
+    assert_eq!(clips.name_to_index["march"], 0);
+    assert!(!clips.name_to_index.contains_key("running"));
+
+    let paths = ["a/agent.xml", "b/Agent.xml"].map(PathBuf::from);
+    for path in &paths {
+        let text = fs::read_to_string(tree.manual.join("scratch/models").join(path)).unwrap();
+        let model = rwr_data::Model::from_xml(&text).unwrap();
+        assert!(clips.compatible_with(&model).unwrap());
+    }
+    let catalog = Catalog::new(paths.into(), None);
+    assert!(
+        catalog
+            .model_path("agent")
+            .unwrap_err()
+            .contains("Ambiguous")
+    );
 }
 
 #[test]
