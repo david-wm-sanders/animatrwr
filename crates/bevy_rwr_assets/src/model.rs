@@ -94,7 +94,7 @@ impl VoxelModelAsset {
                 continue;
             };
             points.push(VoxelPoint {
-                position: Vec3::new(vox.x as f32, vox.y as f32, vox.z as f32),
+                position: IVec3::new(vox.x, vox.y, vox.z).as_vec3(),
                 color: LinearRgba::from(Color::srgba(vox.r, vox.g, vox.b, vox.a)),
                 bone_index,
             });
@@ -171,6 +171,7 @@ mod tests {
     "#;
 
     #[test]
+    #[expect(clippy::float_cmp, reason = "The opaque default is exactly one")]
     fn missing_voxel_alpha_defaults_to_opaque() {
         let model = parse_voxel_model(MODEL_WITH_DUPLICATE_AND_UNBOUND_VOXELS).unwrap();
         assert_eq!(model.points[0].color.alpha, 1.0);

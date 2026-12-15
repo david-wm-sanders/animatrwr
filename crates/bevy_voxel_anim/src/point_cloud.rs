@@ -49,7 +49,10 @@ pub fn surface_points(points: &[VoxelPoint], filter: VoxelHollowing) -> Cow<'_, 
 
     // Pad each axis by one empty cell on both sides. Bound temporary memory
     // relative to input size even for very sparse, widely separated points.
-    let [width, height, depth] = (max - min + IVec3::splat(3)).to_array().map(|n| n as usize);
+    let [width, height, depth] = (max - min + IVec3::splat(3))
+        .as_uvec3()
+        .to_array()
+        .map(|n| n as usize);
     let Some(volume) = width
         .checked_mul(height)
         .and_then(|area| area.checked_mul(depth))
@@ -61,7 +64,7 @@ pub fn surface_points(points: &[VoxelPoint], filter: VoxelHollowing) -> Cow<'_, 
     }
     let plane = width * height;
     let corner = |point: &VoxelPoint| {
-        let cell = point.position.as_ivec3() - min;
+        let cell = (point.position.as_ivec3() - min).as_uvec3();
         cell.x as usize + cell.y as usize * width + cell.z as usize * plane
     };
 
@@ -123,6 +126,10 @@ mod tests {
     }
 
     #[test]
+    #[expect(
+        clippy::float_cmp,
+        reason = "The cube consists of exact integer grid positions"
+    )]
     fn solid_cube_keeps_one_layer_in_source_order() {
         let mut points = cube(2);
         points[0].color = LinearRgba::BLACK;
@@ -139,6 +146,10 @@ mod tests {
     }
 
     #[test]
+    #[expect(
+        clippy::float_cmp,
+        reason = "The cube consists of exact integer grid positions"
+    )]
     fn exposed_faces_survive_including_cavities_and_thin_surfaces() {
         let mut points = cube(2);
         points.retain(|p| p.position != Vec3::ZERO);

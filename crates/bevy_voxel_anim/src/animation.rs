@@ -1,8 +1,10 @@
 //! Clip sampling and cross-fades in particle space, followed by rigid bone transforms.
 use super::LoopMode;
-use super::components::*;
+use super::components::{
+    AnimationFinished, AnimationPlayer, AnimationSet, ClipTransition, SkeletonData, VoxelModelRef,
+};
 use bevy::prelude::*;
-use bevy_rwr_assets::*;
+use bevy_rwr_assets::{AnimationClip, Keyframe, VoxelAnimationAsset, VoxelModelAsset};
 
 pub(super) fn animate_skeletons(
     time: Res<Time>,
@@ -239,6 +241,10 @@ mod tests {
     use super::*;
 
     #[test]
+    #[expect(
+        clippy::float_cmp,
+        reason = "Quarter-second steps and clamped endpoints are exact"
+    )]
     fn loops_in_both_directions_and_clamps_at_completion() {
         let mut clip = AnimationClip {
             looped: true,

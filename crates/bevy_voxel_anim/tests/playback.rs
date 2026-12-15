@@ -70,10 +70,18 @@ fn vertex_and_fragment_stages_load_the_same_bundled_shader() {
     }
 }
 
+#[expect(
+    clippy::unwrap_used,
+    reason = "A malformed bundled model must fail the test"
+)]
 fn demo_model() -> VoxelModelAsset {
     parse_voxel_model(include_str!("../examples/assets/arm.model")).unwrap()
 }
 
+#[expect(
+    clippy::unwrap_used,
+    reason = "Malformed bundled animations must fail the test"
+)]
 fn demo_animations() -> VoxelAnimationAsset {
     parse_animation_asset(include_str!("../examples/assets/arm.animations")).unwrap()
 }
@@ -181,6 +189,10 @@ fn material_updates_follow_pose_and_debug_changes_on_both_passes() {
 
 // Check actual shader inputs, including the half-diagonal of each world-space
 // square, on the initial pose, frame steps, bind pose and each cross-fade frame.
+#[expect(
+    clippy::unwrap_used,
+    reason = "Every prepared render pass must have both assets"
+)]
 fn assert_billboards_in_bounds(world: &mut World) {
     use bevy::camera::{primitives::Aabb, visibility::NoFrustumCulling};
     let mut passes = world.query::<(
@@ -196,7 +208,11 @@ fn assert_billboards_in_bounds(world: &mut World) {
     for (instance, handle, transform, bounds, disabled) in passes.iter(world) {
         assert!(!disabled);
         let u = &materials.get(&handle.0).unwrap().uniforms;
-        let size = u.point_size + 2. * u.outline_offset * u.outline_mode as f32;
+        let size = if u.outline_mode != 0 {
+            u.point_size + 2. * u.outline_offset
+        } else {
+            u.point_size
+        };
         let scale = transform.compute_transform().scale.abs();
         let margin = Vec3::splat(size * std::f32::consts::FRAC_1_SQRT_2) / scale;
         for point in &models.get(&instance.model).unwrap().points {

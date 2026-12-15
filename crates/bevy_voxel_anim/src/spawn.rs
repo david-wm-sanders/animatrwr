@@ -1,6 +1,9 @@
 //! Deferred spawning keeps the entity ID stable while assets load.
 //! The two render children share geometry and have distinct material uniforms.
-use super::components::*;
+use super::components::{
+    AnimationPlayer, AnimationSet, ClipTransition, PendingVoxelCharacter, SkeletonData,
+    SkinnedMeshInstance, VoxelModelRef, VoxelSpawnFailed,
+};
 use super::{
     CharacterHollowing, SkinnedBillboardMaterial, SkinnedUniforms, VoxelGeometryCache,
     VoxelHollowing,
@@ -70,7 +73,7 @@ pub fn spawn_voxel_character(
 }
 
 /// Queue a character with an explicit pose clock and initial geometry variant.
-/// Change [CharacterHollowing] on the returned root to swap geometry in place.
+/// Change [`CharacterHollowing`] on the returned root to swap geometry in place.
 pub fn spawn_voxel_character_with_playback(
     commands: &mut Commands,
     model: Handle<VoxelModelAsset>,

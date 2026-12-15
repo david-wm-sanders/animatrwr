@@ -2,7 +2,9 @@
 use bevy::pbr::{MaterialPipeline, MaterialPipelineKey};
 use bevy::prelude::*;
 use bevy::render::mesh::MeshVertexBufferLayoutRef;
-use bevy::render::render_resource::*;
+use bevy::render::render_resource::{
+    AsBindGroup, RenderPipelineDescriptor, ShaderType, SpecializedMeshPipelineError,
+};
 use bevy::render::storage::ShaderBuffer;
 use bevy::shader::ShaderRef;
 
@@ -136,6 +138,7 @@ pub(super) fn update_skinned_materials(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bevy::render::render_resource::encase;
 
     #[test]
     fn outline_bias_uses_the_last_uniform_word_before_alignment_padding() {

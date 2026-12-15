@@ -4,7 +4,8 @@ use bevy::{prelude::*, render::storage::ShaderBuffer, time::TimeUpdateStrategy};
 use bevy_voxel_anim::prelude::*;
 use std::time::{Duration, Instant};
 
-fn main() {
+#[expect(clippy::print_stdout, reason = "The example prints the arm trajectory")]
+fn main() -> Result<(), String> {
     let mut app = App::new();
     // A graphical host can use DefaultPlugins and a Camera3d instead.
     app.add_plugins((
@@ -41,18 +42,24 @@ fn main() {
         app.update();
         let world = app.world();
         if let Some(failure) = world.get::<VoxelSpawnFailed>(arm) {
-            panic!("{}", failure.reason);
+            return Err(failure.reason.clone());
         }
         if let Some(pose) = world.get::<SkeletonData>(arm) {
-            let player = world.get::<AnimationPlayer>(arm).unwrap();
-            println!("{:.1}s  tip {}", player.time, pose.particle_positions[2]);
+            let player = world
+                .get::<AnimationPlayer>(arm)
+                .ok_or("Arm has no animation player")?;
+            let tip = pose
+                .particle_positions
+                .get(2)
+                .ok_or("Arm has no tip particle")?;
+            println!("{:.1}s  tip {tip}", player.time);
             frames += 1;
         } else {
-            assert!(
-                start.elapsed() < Duration::from_secs(10),
-                "Loading timed out"
-            );
+            if start.elapsed() >= Duration::from_secs(10) {
+                return Err("Loading timed out".into());
+            }
             std::thread::sleep(Duration::from_millis(1));
         }
     }
+    Ok(())
 }

@@ -19,6 +19,10 @@ pub struct VoxelCounts {
 
 impl VoxelCounts {
     /// Percentage of source points omitted.
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "Only the displayed percentage uses floating point, counts remain exact"
+    )]
     pub fn reduction_percent(self) -> f64 {
         100.0 * (self.source - self.gpu) as f64 / self.source.max(1) as f64
     }

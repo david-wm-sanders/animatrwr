@@ -38,8 +38,8 @@ pub use snapshot::{VoxelDraws, VoxelSnapshot};
 pub use spawn::{spawn_voxel_character, spawn_voxel_character_with_playback};
 
 /// Common imports for spawning characters, controlling playback and observing completion.
-/// Schedule input in [VoxelAnimSet::Controls] and read [AnimationFinished] after
-/// [VoxelAnimSet::Animate]. Rendering and cache internals are available at the crate root.
+/// Schedule input in [`VoxelAnimSet::Controls`] and read [`AnimationFinished`] after
+/// [`VoxelAnimSet::Animate`]. Rendering and cache internals are available at the crate root.
 pub mod prelude {
     pub use crate::{
         CharacterHollowing, LoopMode, VoxelAnimPlugin, VoxelAnimSet, VoxelHollowing,
@@ -72,7 +72,7 @@ pub enum VoxelAnimSet {
     DebugDraw,
 }
 
-/// Ordered extension points nested inside [VoxelAnimSet::Spawn].
+/// Ordered extension points nested inside [`VoxelAnimSet::Spawn`].
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
 pub enum VoxelSpawnSet {
     /// Queue characters and apply per-character settings before geometry work.

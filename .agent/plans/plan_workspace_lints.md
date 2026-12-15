@@ -1,6 +1,6 @@
 # animatrwr — Workspace Rust and Clippy lints
 
-**Status** — Stage 4 complete · Stage 5 next · Five workspace packages
+**Status** — Stage 5 complete · Stage 6 next · Five workspace packages
 
 Adopt a shared lint policy that catches errors in parsing, discovery, playback and rendering while keeping tests readable and CLI output stable. Measure the impact before changing manifests. Keep the existing strict workspace check green at each commit.
 
@@ -12,8 +12,8 @@ Adopt a shared lint policy that catches errors in parsing, discovery, playback a
 | 2 | Findings by lint, package and target | Complete |
 | 3 | Policy review and adoption strategy | Approved |
 | 4 | Data and catalogue libraries | Complete |
-| 5 | Bevy asset and animation libraries | Next |
-| 6 | Application, CLI, examples and tests | Pending |
+| 5 | Bevy asset and animation libraries | Complete |
+| 6 | Application, CLI, examples and tests | Next |
 | 7 | Workspace inheritance and final verification | Pending |
 
 ## Starting proposal
@@ -195,11 +195,17 @@ Used `cargo clippy -p <package> --no-deps --all-targets --locked` with the appro
 
 ## Stage 5 — Bevy libraries
 
-- [ ] Review [bevy_rwr_assets](../../crates/bevy_rwr_assets/) for validation boundaries, skeleton limits and asset conversion failures.
-- [ ] Review [bevy_voxel_anim](../../crates/bevy_voxel_anim/) for casts, floating-point comparisons, time sampling, mesh indices and GPU data layout. Preserve the 16,384-voxel index boundary and packed point lookup.
-- [ ] Run package tests, examples and the approved lint set. If a fix changes arithmetic or geometry, compare representative renders before accepting it.
+- [x] Review [bevy_rwr_assets](../../crates/bevy_rwr_assets/) for validation boundaries, skeleton limits and asset conversion failures.
+- [x] Review [bevy_voxel_anim](../../crates/bevy_voxel_anim/) for casts, floating-point comparisons, time sampling, mesh indices and GPU data layout. Preserve the 16,384-voxel index boundary and packed point lookup.
+- [x] Run package tests, examples and the approved lint set. If a fix changes arithmetic or geometry, compare representative renders before accepting it.
 
 **Acceptance** — Playback, skinning, geometry and asset semantics are preserved. Avoid broad automated rewrites of numerical code.
+
+**Stage 5 results · based on `60cc57b`** — Addressed seven asset and 36 animation findings. Coordinate conversion uses Bevy vectors. The packed mesh builder checks its 30-bit point index limit before allocation and panics for more than 2³⁰ points. Two new tests exercise the last representable corner and first invalid count without allocating a large mesh. Existing tests cover the 16,384 / 16,385 index transition, storage layout, malformed assets, bone limits, bounds and playback. No shader or timing changes.
+
+- Both packages passed the approved all-target lint flags together, including dependencies. The existing strict workspace check, formatting and package Rustdoc passed.
+- `cargo test -p bevy_rwr_assets -p bevy_voxel_anim --locked` passed 42 tests including two doctests. The playback example printed 20 samples at 100 ms intervals.
+- Fresh debug renders matched the Stage 8 package discovery references byte for byte. Checked `soldier_agent_female` and `costume_panda` at 256 × 256 in the default pose and all six panda `running` frames at 10 FPS and 256 × 320. Local evidence is under `target/lint-audit/60cc57b/stage5/`.
 
 ## Stage 6 — Application and remaining targets
 

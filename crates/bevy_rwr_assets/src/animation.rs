@@ -49,6 +49,10 @@ impl From<rwr_data::AnimationSet> for VoxelAnimationAsset {
 mod tests {
     use super::*;
     #[test]
+    #[expect(
+        clippy::float_cmp,
+        reason = "The authored and default speeds are exactly representable"
+    )]
     fn sorts_frames_and_preserves_speed_and_aliases() {
         let xml = r#"<animations><animation comment="walk" end="1" loop="1" speed="1.5">
             <frame time="0.5"><position x="1" y="0" z="0"/></frame>

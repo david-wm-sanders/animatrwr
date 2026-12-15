@@ -25,7 +25,7 @@ pub use model::parse_voxel_model;
 pub use skeleton::bone_rotation;
 
 /// Registers RWR assets and their standalone and root-dispatched XML loaders.
-/// Install after Bevy's AssetPlugin.
+/// Install after Bevy's `AssetPlugin`.
 pub struct RwrAssetPlugin;
 
 impl Plugin for RwrAssetPlugin {

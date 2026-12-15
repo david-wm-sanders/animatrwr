@@ -47,6 +47,15 @@ pub(super) fn geometry_bytes(points: usize) -> usize {
     points * (4 * vertex + 6 * index) + point_buffer_bytes(points)
 }
 
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "Clamping and rounding quantise each channel to a byte"
+)]
+fn color_byte(channel: f32) -> u32 {
+    (channel.clamp(0.0, 1.0) * 255.0).round() as u32
+}
+
 pub(super) fn build_voxel_point_buffer(points: &[VoxelPoint]) -> ShaderBuffer {
     let gpu_points: Vec<VoxelGpuPoint> = points
         .iter()
@@ -57,7 +66,7 @@ pub(super) fn build_voxel_point_buffer(points: &[VoxelPoint]) -> ShaderBuffer {
                 point.color.blue,
                 point.color.alpha,
             ]
-            .map(|channel| (channel.clamp(0.0, 1.0) * 255.0).round() as u32);
+            .map(color_byte);
             let position = point.position.to_array();
             VoxelGpuPoint {
                 position: [position[0], position[1], position[2], 1.0],
@@ -70,29 +79,51 @@ pub(super) fn build_voxel_point_buffer(points: &[VoxelPoint]) -> ShaderBuffer {
     ShaderBuffer::new(gpu_points, RenderAssetUsages::RENDER_WORLD)
 }
 
+// Two low bits select the corner, leaving 30 bits for each model-local point index.
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "The packed index limit is checked before narrowing"
+)]
+fn packed_point_count(count: usize) -> u32 {
+    assert!(
+        count <= 1 << 30,
+        "Too many points for 30-bit billboard indices"
+    );
+    count as u32
+}
+
 /// Creates an indexed quad per point with a packed model-local point index and corner.
 ///
 /// Positions are placeholders. The shader reads the actual centers from storage,
 /// so the mesh alone cannot supply a useful bounding box.
+///
+/// # Panics
+/// Panics if the model exceeds the packed index limit of 2³⁰ points.
 pub fn build_voxel_billboard_mesh(points: &[VoxelPoint]) -> Mesh {
     let n = points.len();
+    let point_count = packed_point_count(n);
     // Point indices and quad corners are explicit because vertex_index can
     // include a base-vertex offset when Bevy batches meshes into shared buffers.
     let positions = vec![[0.0_f32; 3]; n * 4];
     let mut packed_point_index_and_corners = Vec::with_capacity(n * 4);
 
-    for point_index in 0..n {
+    for point_index in 0..point_count {
         // The low two bits encode the corner in the same order as the mesh vertices.
-        let base = (point_index as u32) << 2;
+        let base = point_index << 2;
         packed_point_index_and_corners.extend_from_slice(&[base, base | 1, base | 2, base | 3]);
     }
 
-    let indices = (0..n).flat_map(|point_index| {
-        let base = (point_index as u32) << 2;
+    let indices = (0..point_count).flat_map(|point_index| {
+        let base = point_index << 2;
         [base, base + 1, base + 2, base + 2, base + 1, base + 3]
     });
     let indices = if fits_u16_indices(n) {
-        Indices::U16(indices.map(|index| index as u16).collect())
+        #[expect(
+            clippy::cast_possible_truncation,
+            reason = "At most 16,384 quads, so the largest vertex index is 65,535"
+        )]
+        let narrow = indices.map(|index| index as u16).collect();
+        Indices::U16(narrow)
     } else {
         Indices::U32(indices.collect())
     };
@@ -121,6 +152,18 @@ mod tests {
             color: LinearRgba::new(1., 0., 0.5, 1.),
             bone_index: 16,
         }
+    }
+
+    #[test]
+    fn last_packed_corner_uses_all_32_bits() {
+        let count = packed_point_count(1 << 30);
+        assert_eq!(((count - 1) << 2) | 3, u32::MAX);
+    }
+
+    #[test]
+    #[should_panic(expected = "Too many points for 30-bit billboard indices")]
+    fn rejects_overflow_before_allocating_vertices() {
+        packed_point_count((1 << 30) + 1);
     }
 
     #[test]

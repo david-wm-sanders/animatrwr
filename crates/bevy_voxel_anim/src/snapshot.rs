@@ -138,6 +138,10 @@ fn billboard_half_width(main: &SkinnedUniforms, outline: &SkinnedUniforms) -> Re
 }
 
 #[test]
+#[expect(
+    clippy::float_cmp,
+    reason = "The fixture uses exactly representable half widths"
+)]
 fn framing_uses_largest_actual_billboard_and_rejects_invalid_sizes() {
     let mut main = SkinnedUniforms {
         point_size: 4.,
