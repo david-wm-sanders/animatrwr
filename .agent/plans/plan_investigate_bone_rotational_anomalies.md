@@ -1,6 +1,6 @@
 # animatrwr — Investigate bone rotational anomalies
 
-**Status** — Stage 2 complete · Stages 3–6 discarded for now · Stage 7 next
+**Status** — Stage 7 complete · Checkpoint D signed off
 
 The pink cowboy's raised sleeve kinked as the forearm swung upright. In the matched Stage 2 comparison the original shortest arc gave a smoother silhouette with identical joint positions. The user preferred that result. **Restore the original shortest arc for all sticks in the shared animation runtime** and keep the wider investigation on file in case another clip exposes a problem.
 
@@ -14,7 +14,7 @@ The pink cowboy's raised sleeve kinked as the forearm swung upright. In the matc
 | 4 | Check reversal behaviour and transform invariants | Discarded for now |
 | 5 | Compare motion on control clips | Discarded for now |
 | 6 | Visual, numerical and playback regression checks | Discarded for now |
-| 7 | [Restore shortest-arc rotation in production](#stage-7--restore-shortest-arc-rotation-in-production) | Next · Checkpoint D |
+| 7 | [Restore shortest-arc rotation in production](#stage-7--restore-shortest-arc-rotation-in-production) | Complete · Checkpoint D signed off |
 
 Proceed directly from Stage 2 to Stage 7. Checkpoints B and C are skipped. The decision rests on the cowboy comparison. How RWR computes roll and how shortest arc behaves across other rigs remain open questions.
 
@@ -238,7 +238,7 @@ Implement Stage 2 variant B as the single playback path for the viewer, LAB BENC
 
 ### 7.1 · Change the shared pose calculation
 
-- [ ] In [`update_bones_blended`](../../crates/bevy_voxel_anim/src/animation.rs), remove the lookup of the neighbouring stick and the call to `bevy_rwr_assets::bone_rotation`. Compute each stick's rotation directly from its bind direction and its own blended endpoints.
+- [x] In [`update_bones_blended`](../../crates/bevy_voxel_anim/src/animation.rs), remove the lookup of the neighbouring stick and the call to `bevy_rwr_assets::bone_rotation`. Compute each stick's rotation directly from its bind direction and its own blended endpoints.
 
 ```rust
 let rest = model.bone_rest_dirs[bone];
@@ -246,16 +246,29 @@ let direction = (pos_b - pos_a).try_normalize().unwrap_or(rest);
 let rotation = Quat::from_rotation_arc(rest, direction);
 ```
 
-- [ ] Preserve particle sampling, cross-fades, the zero-length fallback, translation to `pos_a` and multiplication by the inverse bind pose. Leave the model, authored clip, bounds and billboard shaders unchanged.
-- [ ] Preserve the public [asset API](../../crates/bevy_rwr_assets/src/lib.rs) for this change. The loader can continue populating `bone_rest_axes` and `bone_reference_indices` for existing callers. Document that shared playback no longer uses them. Consider removal of these fields and the exported rotation helper separately.
+- [x] Preserve particle sampling, cross-fades, the zero-length fallback, translation to `pos_a` and multiplication by the inverse bind pose. Leave the model, authored clip, bounds and billboard shaders unchanged.
+- [x] Preserve the public [asset API](../../crates/bevy_rwr_assets/src/lib.rs) for this change. The loader can continue populating `bone_rest_axes` and `bone_reference_indices` for existing callers. Document that shared playback no longer uses them. Consider removal of these fields and the exported rotation helper separately.
 
 ### 7.2 · Verify the change against variant B
 
-- [ ] Add a focused playback test with two poses that share the same stick endpoints but move a neighbouring stick. Check that an off-axis point on the target stick follows the expected shortest arc in both poses. Keep the particle positions and pivot assertions specific to that stick.
-- [ ] Run `cargo fmt --all --check`, `cargo test -p bevy_voxel_anim --locked` and `cargo clippy --workspace --all-targets --locked -- -D warnings`. Record the revision and results below.
-- [ ] Render the original pink cowboy clip with the production executable at 40 FPS using the reported camera. Compare frames `0029`–`0032` with [variant B](../../target/bone-rotation/d42fed2/B/side/) and inspect the full loop. Check the sleeve at `0031` and the free hand near the belt. Record the capture path and any discrepancies.
+- [x] Add a focused playback test with two poses that share the same stick endpoints but move a neighbouring stick. Check that an off-axis point on the target stick follows the expected shortest arc in both poses. Keep the particle positions and pivot assertions specific to that stick.
+- [x] Run `cargo fmt --all --check`, `cargo test -p bevy_voxel_anim --locked` and `cargo clippy --workspace --all-targets --locked -- -D warnings`. Record the revision and results below.
+- [x] Render the original pink cowboy clip with the production executable at 40 FPS using the reported camera. Compare frames `0029`–`0032` with [variant B](../../target/bone-rotation/d42fed2/B/side/) and inspect the full loop. Check the sleeve at `0031` and the free hand near the belt. Record the capture path and any discrepancies.
 
-**Checkpoint D · Implementation review** — Confirm the shared runtime reproduces the preferred cowboy motion and the focused checks pass. Review the result together. Reopen the discarded investigations only if needed, for example if another clip shows a new twist near a half-turn.
+### Stage 7 results · Working tree based on `0356a88`
+
+Shared playback now uses `Quat::from_rotation_arc` for each stick. The loader continues to provide secondary axes, reference indices and the public rotation helper for callers that use them.
+
+| Check | Result |
+| --- | --- |
+| `moving_a_neighbor_does_not_twist_the_shortest_arc` | The off-axis voxel assertion failed with projected references and passed with shortest arc. The target stick's endpoints and pivot stayed fixed across both poses. |
+| `cargo test -p bevy_voxel_anim --locked` | 24 unit tests, 8 integration tests and 2 doctests passed. |
+| `cargo fmt --all --check` and `cargo clippy --workspace --all-targets --locked -- -D warnings` | Passed. |
+| `cargo doc -p bevy_rwr_assets --locked --no-deps` and `cargo build --release --locked --bin animatrwr` | Passed. |
+
+Photographrwr rendered `game/vanilla` → `soldier_cowboy_pink` with `lab/mime` → `invisible_lasso` using the reported camera at 640 × 640 and 40 FPS. Both input hashes matched Stage 2. All 40 PNGs [matched variant B byte for byte](../../target/bone-rotation/0356a88/comparison.csv). The [close-up of frames 0029–0032](../../target/bone-rotation/0356a88/frames-29-32.png) shows the smoother sleeve at 0031 and the free hand near the belt. The [full loop](../../target/bone-rotation/0356a88/loop.png) showed no clipping. The [transparent preview](../../target/bone-rotation/0356a88/shortest-arc.webp) contains 40 frames at 25 ms each.
+
+**Checkpoint D · Signed off** — The user approved the restored motion. Reopen the discarded investigations only if needed, for example if another clip shows a new twist near a half-turn.
 
 ## Review log
 
@@ -264,7 +277,7 @@ let rotation = Quat::from_rotation_arc(rest, direction);
 | A · OGRE and RWR discovery | `2039bf6` · OGRE source and vanilla material review, reported imports and subsequent RWR class hierarchy | Revised priority · Compare the current renderer with the original `0bdc751` shortest-arc calculation first. Defer additional import checks and the OGRE port. |
 | Stage 2 · Visual review | `d42fed2` · Pink cowboy lasso A/B comparison | The user preferred the original shortest arc (variant B) for this clip. Proceed directly to Stage 7 and restore variant B in shared playback. |
 | B and C · Skipped | Stages 3–6 discarded for now | Retain the investigation notes for future use. |
-| D · Implementation review | | |
+| D · Implementation review | Based on `0356a88` · 34 tests passed and all 40 cowboy frames matched variant B | User approved shortest-arc playback. Bump `bevy_voxel_anim` and `bevy_rwr_assets` to `0.1.1`. |
 
 ## Future possibilities
 

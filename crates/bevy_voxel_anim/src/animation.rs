@@ -193,8 +193,8 @@ fn sample_clip(
     })
 }
 
-/// Interpolate particle positions before deriving rotations. Each bone
-/// translates its rest origin to zero before rotating and moving into pose.
+/// Interpolate particles first, then rotate each stick along the shortest arc
+/// from its bind direction to its blended direction, independent of its neighbors.
 fn update_bones_blended(
     skeleton: &mut SkeletonData,
     outgoing: (&Keyframe, &Keyframe, f32),
@@ -224,12 +224,7 @@ fn update_bones_blended(
         let pos_b = positions[b];
         let rest = model.bone_rest_dirs[bone];
         let direction = (pos_b - pos_a).try_normalize().unwrap_or(rest);
-        let rest_axis = model.bone_rest_axes[bone];
-        let animated_reference = model.bone_reference_indices[bone]
-            .and_then(|reference| model.stick_particle_indices.get(reference))
-            .map(|&(start, end)| positions[end] - positions[start]);
-        let rotation =
-            bevy_rwr_assets::bone_rotation(rest, rest_axis, direction, animated_reference);
+        let rotation = Quat::from_rotation_arc(rest, direction);
         skeleton.bone_matrices[bone] = Mat4::from_translation(pos_a) * Mat4::from_quat(rotation);
         skeleton.skin_matrices[bone] =
             skeleton.bone_matrices[bone] * model.inverse_bind_poses[bone];
@@ -385,6 +380,45 @@ mod tests {
         );
         player.play_clip(&mut transition, "c", 0.);
         assert!(transition.outgoing.is_none());
+    }
+
+    #[test]
+    fn moving_a_neighbor_does_not_twist_the_shortest_arc() {
+        let model = bevy_rwr_assets::parse_voxel_model(
+            r#"<model>
+                <voxels><voxel x="1" y="1" z="0" r="1" g="1" b="1"/></voxels>
+                <skeletonVoxelBindings>
+                    <group constraintIndex="0"><voxel index="0"/></group>
+                </skeletonVoxelBindings>
+                <skeleton>
+                    <particle id="0" x="1" y="0" z="0"/>
+                    <particle id="1" x="2" y="0" z="0"/>
+                    <particle id="2" x="2" y="1" z="0"/>
+                    <stick a="0" b="1"/>
+                    <stick a="1" b="2"/>
+                </skeleton>
+            </model>"#,
+        )
+        .unwrap();
+        let mut skeleton = SkeletonData::default();
+        let pivot = Vec3::new(3., 4., 5.);
+        let tip = pivot + Vec3::Y;
+        for neighbor in [Vec3::NEG_X, Vec3::Z] {
+            let frame = Keyframe {
+                time: 0.,
+                positions: vec![pivot, tip, tip + neighbor],
+            };
+            let pose = (&frame, &frame, 0.);
+            update_bones_blended(&mut skeleton, pose, pose, 1., &model);
+
+            assert_eq!(skeleton.particle_positions[..2], [pivot, tip]);
+            let skin = skeleton.skin_matrices[0];
+            let origin = skin.transform_point3(model.rest_particle_positions[0]);
+            assert!(origin.abs_diff_eq(pivot, 1e-5));
+            // The quarter turn from +X to +Y carries the voxel's +Y offset to -X.
+            let voxel = skin.transform_point3(model.points[0].position);
+            assert!(voxel.abs_diff_eq(pivot - Vec3::X, 1e-5));
+        }
     }
 
     #[test]

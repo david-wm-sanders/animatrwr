@@ -69,9 +69,10 @@ pub struct VoxelModelAsset {
     pub inverse_bind_poses: [Mat4; MAX_BONES],
     /// Unit directions from the first particle of each stick to the second.
     pub bone_rest_dirs: [Vec3; MAX_BONES],
-    /// Rest-space secondary axes used to stabilize twist.
+    /// Rest-space secondary axes for callers of [`bone_rotation`].
+    /// Shortest-arc playback in `bevy_voxel_anim` uses only [`Self::bone_rest_dirs`].
     pub bone_rest_axes: [Vec3; MAX_BONES],
-    /// Optional neighboring stick used to stabilize each bone’s twist.
+    /// Optional neighboring sticks for callers of [`bone_rotation`].
     pub bone_reference_indices: [Option<usize>; MAX_BONES],
     /// Pairs of dense particle indices in constraint order.
     pub stick_particle_indices: Vec<(usize, usize)>,
