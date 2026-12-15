@@ -23,7 +23,7 @@ Keep every phase buildable. Tick tasks as they are verified, record evidence in 
 
 ## Workspace design
 
-Keep the existing `animatrwr` package at the root of a non-virtual Cargo workspace. Use resolver 3, a shared lockfile and workspace dependencies. Keep the root profiles, executable name and [Cargo aliases](../../.cargo/config.toml). Leave publishing and version changes for a separate release decision.
+Keep the existing `animatrwr` package at the root of a non-virtual Cargo workspace. Use resolver 3, a shared lockfile and workspace dependencies. Keep the root profiles, executable name and [Cargo aliases](../../../.cargo/config.toml). Leave publishing and version changes for a separate release decision.
 
 ```text
 animatrwr/
@@ -80,7 +80,7 @@ Declare Bevy centrally with default features disabled. Each package enables its 
 
 ## Where parsing belongs
 
-The [model validator](../../crates/rwr_data/src/model.rs) resolves source references. The [asset conversion](../../crates/bevy_rwr_assets/src/model.rs) prepares renderable points. This separation lets tools inspect everything the renderer omits.
+The [model validator](../../../crates/rwr_data/src/model.rs) resolves source references. The [asset conversion](../../../crates/bevy_rwr_assets/src/model.rs) prepares renderable points. This separation lets tools inspect everything the renderer omits.
 
 ```mermaid
 flowchart LR
@@ -95,7 +95,7 @@ flowchart LR
 
 ### Source and validated representations
 
-- Expose the [supported XML fields](../../crates/rwr_data/src/xml.rs) in source order. Preserve particle IDs, integer voxel coordinates, sRGB channels, alpha, binding groups and original frame order. Allow inspection before reference validation. Exact XML round-tripping and unknown fields are outside this migration.
+- Expose the [supported XML fields](../../../crates/rwr_data/src/xml.rs) in source order. Preserve particle IDs, integer voxel coordinates, sRGB channels, alpha, binding groups and original frame order. Allow inspection before reference validation. Exact XML round-tripping and unknown fields are outside this migration.
 - Use primitive numbers and arrays in the engine-independent API. Provide raw deserialisation, consuming validation and convenient `Model::from_xml` and `AnimationSet::from_xml` entry points.
 - Resolve sparse particle IDs to dense indices. Retain all voxels, duplicate bindings in order, unbound voxels and every valid stick, including those beyond the renderer's 17-bone limit. Provide first-binding lookup without discarding other assignments.
 - Preserve clip order, sort validated keyframes by time and retain named and numeric aliases. Share frame particle-count checks and model compatibility logic with catalogue consumers.
@@ -146,7 +146,7 @@ Preserve the character root entity ID from the pending request through preparati
 
 ### Scheduling contract
 
-The public `VoxelAnimSet` order is unchanged. Inside `Spawn`, three public `VoxelSpawnSet` values run in sequence. The [viewer](../../src/plugins/viewer/catalog.rs) uses `Configure` for catalogue selection and hollowing.
+The public `VoxelAnimSet` order is unchanged. Inside `Spawn`, three public `VoxelSpawnSet` values run in sequence. The [viewer](../../../src/plugins/viewer/catalog.rs) uses `Configure` for catalogue selection and hollowing.
 
 ```mermaid
 flowchart TD
@@ -172,7 +172,7 @@ Verify deferred commands become visible at the ordered boundaries within the sam
 
 ## Phase 1 — Architecture and baseline
 
-- [x] Inventory [public imports](../../src/lib.rs), compatibility modules, private cross-module calls, feature flags, embedded paths, fixtures and ECS scheduling.
+- [x] Inventory [public imports](../../../src/lib.rs), compatibility modules, private cross-module calls, feature flags, embedded paths, fixtures and ECS scheduling.
 - [x] Record the revision, toolchain, Bevy features, hardware, installed catalogue and test results. Record existing lint failures separately.
 - [x] Save reference images and sequences using the [Photographrwr verification settings](archive/plan_photographrwr.md#phase-8-evidence--66369bc-plus-regression-tests). Record frame names, counts and hashes.
 - [x] Record catalogue load time, peak and settled memory, point capacities, geometry payload, LAB BENCH timing and clean and incremental build timings. Keep build profiles and comparison conditions fixed.
@@ -258,13 +258,13 @@ Two additional Standard runs sampled the final report after all 30 settling fram
 
 **Step 1 evidence** — Cargo metadata confirmed `animatrwr` as the sole and default member of the resolver 3 workspace. Bevy, quick-xml and Serde inherit workspace declarations. The app retains its Bevy features. The lockfile and profiles are unchanged. Formatting, locked all-target workspace checks, locked workspace tests (97 passed, six ignored) and `cargo dev --locked -- --help` passed.
 
-**Step 2 evidence** — [rwr_data](../../crates/rwr_data/src/lib.rs) owns root detection, raw documents, resolved models, animation sets, diagnostics and frame-size checks. Strict validation checks all references. The temporary adapters retain the renderer's constraint limit and defer shared frame-size checks to catalogue selection. The crate depends directly on quick-xml and Serde only. Its isolated tests, documentation and strict Clippy passed, as did workspace formatting, all-target checking and tests (97 passed, six ignored). The separate installed grid test matched Phase 1 with 267 models, 556 clips and 45,291,456 cached geometry bytes.
+**Step 2 evidence** — [rwr_data](../../../crates/rwr_data/src/lib.rs) owns root detection, raw documents, resolved models, animation sets, diagnostics and frame-size checks. Strict validation checks all references. The temporary adapters retain the renderer's constraint limit and defer shared frame-size checks to catalogue selection. The crate depends directly on quick-xml and Serde only. Its isolated tests, documentation and strict Clippy passed, as did workspace formatting, all-target checking and tests (97 passed, six ignored). The separate installed grid test matched Phase 1 with 267 models, 556 clips and 45,291,456 cached geometry bytes.
 
 **Checkpoint B** — Inspect real files and verify the isolated dependency tree contains no Bevy packages.
 
-Seven [validation tests](../../crates/rwr_data/tests/validation.rs) passed. Workspace formatting, all-target checking, tests (104 passed, six ignored) and strict Clippy for `rwr_data` passed. `cargo tree -p rwr_data --locked` contained no Bevy packages.
+Seven [validation tests](../../../crates/rwr_data/tests/validation.rs) passed. Workspace formatting, all-target checking, tests (104 passed, six ignored) and strict Clippy for `rwr_data` passed. `cargo tree -p rwr_data --locked` contained no Bevy packages.
 
-Run the [inspection example](../../crates/rwr_data/examples/inspect.rs) from the workspace root.
+Run the [inspection example](../../../crates/rwr_data/examples/inspect.rs) from the workspace root.
 
 ```powershell
 cargo run -p rwr_data --example inspect -- src/assets/soldier_agent_female_xmas.model src/assets/soldier.animations
@@ -283,7 +283,7 @@ The bundled pair matched at 15 particles, 2,009 bound voxels and 13 frames. The 
 
 Repeated the Phase 1 capture commands and square F12 fixture in an isolated copy. All 290 PNGs matched the five reference manifests byte for byte. See `target/workspace-refactor/phase3/images.csv`. The installed grid test reproduced 45,291,456 geometry bytes. Formatting, workspace checks, documentation, 106 workspace tests (six ignored) and strict asset-crate Clippy passed. After the image comparison, the final conversion guard for callers using shorter constraint ranges was verified against the same full catalogue dump. Registration tests cover both automatic installation and reuse of explicitly registered assets.
 
-The [asset plugin](../../crates/bevy_rwr_assets/src/lib.rs) owns the three loaders. Existing application imports re-export the same types and functions. Isolated `cargo test -p bevy_rwr_assets --locked` passed eight unit tests and the [AssetServer integration test](../../crates/bevy_rwr_assets/tests/loaders.rs). The normal dependency tree excludes Bevy rendering, PBR, WGPU and windowing.
+The [asset plugin](../../../crates/bevy_rwr_assets/src/lib.rs) owns the three loaders. Existing application imports re-export the same types and functions. Isolated `cargo test -p bevy_rwr_assets --locked` passed eight unit tests and the [AssetServer integration test](../../../crates/bevy_rwr_assets/tests/loaders.rs). The normal dependency tree excludes Bevy rendering, PBR, WGPU and windowing.
 
 Compared isolated dev builds of `3b75b81` and the Phase 3 working tree under `target/workspace-refactor/phase3/`. Both ran the same temporary `examples/measure.rs` over sorted, preloaded XML. All 267 model debug dumps including point capacities, ordered colours, bone assignments and rest metadata, plus 556 clips and sorted alias mappings, matched byte for byte. Combined SHA-256 was `980195ED7899226B36670CA22FA08CA0DC9A0F04409DA245710698ED38A18CFF`.
 
@@ -298,16 +298,16 @@ The counting allocator measured from immediately before parsing through retainin
 
 ## Phase 4 — rwr_catalog
 
-- [x] Extract [discovery](../../crates/rwr_catalog/src/discovery.rs), Windows-only dependencies, file indexing and model and clip resolution. Preserve manual overrides, candidate ordering and skip diagnostics.
-- [x] Move [shared loading](../../crates/rwr_catalog/src/integration.rs) behind the optional Bevy feature. Separate loaded catalogue data from application selection and fallback.
+- [x] Extract [discovery](../../../crates/rwr_catalog/src/discovery.rs), Windows-only dependencies, file indexing and model and clip resolution. Preserve manual overrides, candidate ordering and skip diagnostics.
+- [x] Move [shared loading](../../../crates/rwr_catalog/src/integration.rs) behind the optional Bevy feature. Separate loaded catalogue data from application selection and fallback.
 - [x] Exercise discovery without Bevy, source registration, absent installations, incomplete scans, ambiguous names, incompatible files and partial failures.
 - [x] Verify full viewer loading, selective single-model requests and bounded catalogue export. Test both feature configurations separately.
 
 **Checkpoint D** — Reconcile discovery with the baseline and review external, embedded and headless loading.
 
-The [catalogue index](../../crates/rwr_catalog/src/lib.rs) stores ordered source-relative paths and resolves complete stems. For custom sources migrate `DiscoveredRwrFiles` literals to `DiscoveredRwrFiles::new(models, animations)` and read through `models()` and `animations()`. This keeps the index consistent. The viewer owns preferred selection and fallback. Photographrwr retains renderability checks and per-model eviction.
+The [catalogue index](../../../crates/rwr_catalog/src/lib.rs) stores ordered source-relative paths and resolves complete stems. For custom sources migrate `DiscoveredRwrFiles` literals to `DiscoveredRwrFiles::new(models, animations)` and read through `models()` and `animations()`. This keeps the index consistent. The viewer owns preferred selection and fallback. Photographrwr retains renderability checks and per-model eviction.
 
-Both `cargo test -p rwr_catalog --no-default-features` and `cargo test -p rwr_catalog --features bevy` passed, including strict Clippy in each configuration. The default dependency tree contains no Bevy. The [mixed catalogue test](../../crates/rwr_catalog/tests/catalog.rs) published one compatible model once and counted one malformed, one wrong-root and one incompatible candidate. Workspace formatting, all-target checking, documentation and 109 tests passed. All seven ignored tests passed separately.
+Both `cargo test -p rwr_catalog --no-default-features` and `cargo test -p rwr_catalog --features bevy` passed, including strict Clippy in each configuration. The default dependency tree contains no Bevy. The [mixed catalogue test](../../../crates/rwr_catalog/tests/catalog.rs) published one compatible model once and counted one malformed, one wrong-root and one incompatible candidate. Workspace formatting, all-target checking, documentation and 109 tests passed. All seven ignored tests passed separately.
 
 The standalone installed test reproduced the 641 XML scan with eight other roots and 366 models without sticks. Both loading paths found 267 models and 556 clips. The tool counted 562,443 bound voxels and the viewer selected `soldier_agent_female` with unchanged grid cache payload. Embedded F12 and selective request checks passed. The Phase 1 catalogue export and six-frame panda loop (requested as `Costume_PANDA` and `RUNNING`) matched all 273 PNGs byte for byte. Catalogue export peaked at one cached geometry. See `target/workspace-refactor/phase4/comparison.csv` and adjacent logs.
 
@@ -319,7 +319,7 @@ The standalone installed test reproduced the 641 XML scan with eight other roots
 
 **Checkpoint E** — Run the viewer, grid and headless checks before extracting the plugin.
 
-The [runtime](../../crates/bevy_voxel_anim/src/lib.rs) owns character components. Existing application imports remain available. Mesh sharing is optional and independent of per-character hollowing. Both capture paths use [VoxelDraws and VoxelSnapshot](../../crates/bevy_voxel_anim/src/snapshot.rs) to validate paired geometry. F12 freezes the evaluated uniforms and transforms while headless framing reads the billboard extent.
+The [runtime](../../../crates/bevy_voxel_anim/src/lib.rs) owns character components. Existing application imports remain available. Mesh sharing is optional and independent of per-character hollowing. Both capture paths use [VoxelDraws and VoxelSnapshot](../../../crates/bevy_voxel_anim/src/snapshot.rs) to validate paired geometry. F12 freezes the evaluated uniforms and transforms while headless framing reads the billboard extent.
 
 Workspace formatting, all-target checks, documentation and 111 tests passed. All seven ignored tests passed separately. The new tests cover same-update preparation from `Configure`, pose and world bounds, F5 during a paused blend with a fixed clock and grid-wide filter changes. The installed grid retained 45,291,456 geometry bytes for 267 models plus the single-view variant. The six Phase 1 panda running frames matched byte for byte. Logs and captures are under `target/workspace-refactor/phase5/`. Strict Clippy reported only the two Phase 1 search UI argument-count findings.
 
@@ -332,15 +332,15 @@ Workspace formatting, all-target checks, documentation and 111 tests passed. All
 
 **Checkpoint F** — Run standalone playback and inspect the plugin's dependency tree.
 
-`cargo run -p bevy_voxel_anim --example playback` printed 20 poses from the [two-bone example](../../crates/bevy_voxel_anim/examples/playback.rs) at 100 ms intervals without a window or GPU. The tip moved from (0, 4, 0) to (2, 2, 0) and back towards the starting point. `cargo tree -p bevy_voxel_anim` showed only Bevy, `bevy_rwr_assets` and `bytemuck` as direct dependencies. The tree excludes catalogue discovery, registry access via `winreg`, Winit, UI and export dependencies.
+`cargo run -p bevy_voxel_anim --example playback` printed 20 poses from the [two-bone example](../../../crates/bevy_voxel_anim/examples/playback.rs) at 100 ms intervals without a window or GPU. The tip moved from (0, 4, 0) to (2, 2, 0) and back towards the starting point. `cargo tree -p bevy_voxel_anim` showed only Bevy, `bevy_rwr_assets` and `bytemuck` as direct dependencies. The tree excludes catalogue discovery, registry access via `winreg`, Winit, UI and export dependencies.
 
 `cargo test -p bevy_voxel_anim` passed 31 checks in isolation, including loading the embedded shader through both material stages. Workspace formatting, all-target checks, documentation and strict plugin Clippy passed. All 112 regular workspace tests and seven separately run ignored tests passed, including F12, GPU capture and the installed 267-model grid. The application retains its import bridge until Phase 7.
 
 ## Phase 7 — Application migration and documentation
 
 - [x] Finish migrating consumers, examples and doctests. Remove obsolete compatibility re-exports and legacy imports from `src/systems.rs`.
-- [x] Document the new imports, plugin ordering, features, validation semantics and loading strategies in the [migration guide](../../docs/workspace-migration.md) and crate docs.
-- [x] Update the [README](../../README.md) and affected agent skills. Preserve archived plans as historical records.
+- [x] Document the new imports, plugin ordering, features, validation semantics and loading strategies in the [migration guide](../../../docs/workspace-migration.md) and crate docs.
+- [x] Update the [README](../../../README.md) and affected agent skills. Preserve archived plans as historical records.
 
 | Previous API | Migration destination |
 | --- | --- |
@@ -361,7 +361,7 @@ Formatting, all-target workspace checks, Rustdoc, 113 regular tests and seven se
 - [x] Run workspace checks and isolated package checks below. Compare lint results with Phase 1 and resolve new failures.
 - [x] Verify dependency isolation, one compatible Bevy version, public documentation and independent examples.
 - [x] Compare render references, playback, transitions, catalogue loading, F12, PNG alpha and sequence timing. Reconcile all exported model names and verify bounded cache growth.
-- [x] Repeat the [LAB BENCH workflow](../skills/benchmark-lab-bench/SKILL.md) and [export checks](../skills/photographrwr/SKILL.md). Review live viewer and grid behaviour with `cargo dev`.
+- [x] Repeat the [LAB BENCH workflow](../../skills/benchmark-lab-bench/SKILL.md) and [export checks](../../skills/photographrwr/SKILL.md). Review live viewer and grid behaviour with `cargo dev`.
 - [x] Compare build times, loading, peak and retained memory, geometry and frame timing. Investigate material regressions and record limitations.
 
 ```powershell
