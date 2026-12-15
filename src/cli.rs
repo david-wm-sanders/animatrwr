@@ -113,7 +113,7 @@ struct Photographrwr {
     target: Option<[f32; 3]>,
 
     /// Minimum automatic margin per side before zoom, in percent (0 to below 50).
-    #[arg(long, default_value_t = 10.0)]
+    #[arg(long, default_value_t = 5.0)]
     padding: f32,
 }
 

@@ -1,6 +1,6 @@
 # Photographrwr — Headless PNG rendering and viewer capture
 
-**Status** — Phase 3 complete · Phase 4 next · Bevy 0.20.1
+**Status** — Phase 4 complete · Phase 5 next · Bevy 0.20.1
 
 Export a posed voxel character as a transparent PNG from the command line or the single-character viewer. Use the existing voxel renderer for both paths so photographs retain the character’s colours, silhouette and black outlines. Keep the dark background in the live viewer and LAB BENCH.
 
@@ -22,7 +22,7 @@ Tick each task as it is verified. At each lettered checkpoint, record the revisi
 ### Review checkpoints
 
 - [x] **A · First photograph** — Inspect the same PNG over white, black, a saturated colour and a checkerboard. Resolve any outline or alpha defects before adding camera controls.
-- [ ] **B · Framing** — Compare front, oblique and side views in square, portrait and landscape images.
+- [x] **B · Framing** — Compare front, oblique and side views in square, portrait and landscape images.
 - [ ] **C · Motion** — Review numbered frames from a looping clip and a one-shot. Check timing, endpoints and camera stability.
 - [ ] **D · Catalogue** — Reconcile the output files with discovery results and inspect representative models.
 - [ ] **E · Interactive capture** — Run `cargo dev` and compare F12 photographs with the live single-character view.
@@ -102,7 +102,7 @@ The [CLI parser](../../src/cli.rs) also passed 18 viewer and benchmark argument 
 | `--fov <degrees>` | `45` | Vertical perspective field of view |
 | `--distance <units>` | Automatic | Override fitted camera distance |
 | `--target <x,y,z>` | Automatic | Override the orbit centre in world space |
-| `--padding <percent>` | `10` | Margin on each side when fitting automatically |
+| `--padding <percent>` | `5` | Margin on each side when fitting automatically |
 
 **Acceptance** — Require exactly one of `--model` and `--all-models` for rendering. Reject benchmark/render combinations, catalogue sequences, `--fps` without `--sequence` and explicit `--time` with `--sequence`. Existing viewer and benchmark commands still work.
 
@@ -430,7 +430,7 @@ Run focused checks after each stage and pause for review before committing and c
 
 ### Camera behaviour
 
-| Argument | Initial default | Behaviour |
+| Argument | Approved default | Behaviour |
 | --- | --- | --- |
 | `--yaw` | 0° | Positive angles orbit from positive Z towards positive X |
 | `--pitch` | 0° | Positive angles raise the camera |
@@ -439,7 +439,7 @@ Run focused checks after each stage and pause for review before committing and c
 | `--fov` | 45° | Base vertical perspective field of view |
 | `--distance` | Automatic | Override fitted distance in world units |
 | `--target` | Automatic | Override the orbit centre in world coordinates |
-| `--padding` | 10% | Minimum automatic margin on each side before zoom |
+| `--padding` | 5% | Minimum automatic margin on each side before zoom |
 | `--width`, `--height` | 1024 each | Output dimensions in pixels |
 
 Fit distance using the selected orientation, base FOV, aspect ratio and padding. An explicit target replaces the automatic centre while retaining distance fitting. An explicit distance bypasses fitting and ignores padding. Changing FOV with automatic distance changes perspective while keeping the character fitted.
@@ -524,14 +524,14 @@ Suggested commit — `Support accumulated pose bounds for stable Photographrwr f
 
 ### Review checkpoint — Before Stage 6
 
-- [ ] Review implementation, automated checks, camera semantics and remaining limitations with the user.
-- [ ] Agree on the visual comparisons and obtain explicit approval before running the acceptance suite.
+- [x] Review implementation, automated checks, camera semantics and remaining limitations with the user.
+- [x] Agree on the visual comparisons and obtain explicit approval before running the acceptance suite.
 
 ### Stage 6 — Acceptance testing and camera tuning
 
 #### A · Automatic framing
 
-- [ ] Export each Phase 3 reference pose at zero seconds in all three formats. Save nine originals under `target/photographrwr/phase4/`.
+- [x] Export each Phase 3 reference pose at zero seconds in all three formats. Save nine originals under `target/photographrwr/phase4/`.
 
 | Model | Animation |
 | --- | --- |
@@ -545,11 +545,11 @@ Suggested commit — `Support accumulated pose bounds for stable Photographrwr f
 | Portrait | 768 × 1024 |
 | Landscape | 1024 × 768 |
 
-- [ ] Measure non-transparent pixel bounds, margins, subject occupancy and offset from the image centre. Verify minimum padding at default zoom within one pixel of rasterisation tolerance.
+- [x] Measure non-transparent pixel bounds, margins, subject occupancy and offset from the image centre. Verify minimum padding at default zoom within one pixel of rasterisation tolerance.
 
 #### B · Default camera angle exploration
 
-- [ ] Generate a labelled comparison sheet for the agent’s still pose. Inspect preferred candidates with the panda and running pose.
+- [x] Generate a labelled comparison sheet for the agent’s still pose. Inspect preferred candidates with the panda and running pose.
 
 | View | Yaw | Pitch |
 | --- | ---: | ---: |
@@ -566,19 +566,20 @@ Suggested commit — `Support accumulated pose bounds for stable Photographrwr f
 
 Vary one setting at a time while holding the others fixed.
 
-- [ ] Compare padding of 5%, 10%, 15% and 20%.
-- [ ] Compare vertical FOVs of 30°, 45° and 60°.
-- [ ] Compare optical zoom factors of 0.75, 1 and 1.25.
+- [x] Compare padding of 5%, 10%, 15% and 20%.
+- [x] Compare vertical FOVs of 30°, 45° and 60°.
+- [x] Compare optical zoom factors of 0.75, 1 and 1.25.
 
 #### D · Manual controls
 
-- [ ] Verify orbit, roll, target and distance overrides produce predictable compositions.
-- [ ] Confirm optical zoom preserves camera position and perspective relationships. Verify intentional cropping.
-- [ ] Check invalid configurations fail cleanly and transparency and outline quality remain intact.
+- [x] Verify orbit, roll, target and distance overrides produce predictable compositions.
+- [x] Confirm optical zoom preserves camera position and perspective relationships. Verify intentional cropping.
+- [x] Check invalid configurations fail cleanly and transparency and outline quality remain intact.
 
 #### E · Regression checks
 
-- [ ] Run the automated checks below and request a manual `cargo dev` check of both interactive modes.
+- [x] Run the automated checks below.
+- [x] Confirm both interactive modes with a manual `cargo dev` check.
 
 ```powershell
 cargo fmt --check
@@ -587,12 +588,32 @@ cargo test --features bevy/dynamic_linking
 cargo test --features bevy/dynamic_linking --bin animatrwr photographrwr_ -- --ignored --nocapture --test-threads=1
 ```
 
+#### Stage 6 results · `235dc0f`
+
+Tested on Windows with Vulkan and an RTX 5070 Ti. The review folder `target/photographrwr/phase4/` contains 42 original PNGs, the exact `cargo dev -- --render` commands in `captures.txt`, exit codes in `status.txt`, pixel measurements in `metrics.csv` and five comparison sheets (`formats.png`, `angles.png`, `padding.png`, `perspective.png`, `controls.png`). These local outputs are ignored by Git.
+
+All nine captures with the original 10% default met the 10% minimum margin. Measurements use all pixels with nonzero alpha. Offsets are measured from the image centre to the silhouette bounding-box centre, positive right and down.
+
+| Pose | Height occupied | Smallest margin across formats | Square offset (px) |
+| --- | ---: | ---: | ---: |
+| Agent still | 77.7% | 10.29% | +1, −8 |
+| Panda still | 76.4% | 10.16% | 0, +17 |
+| Agent running | 78.6% | 10.16% | +13.5, +5.5 |
+
+- Compared all eight angles on all three poses. Yaw −30° exposes more of the still agent’s face. Yaw +30° separates the running legs more clearly.
+- At 5%, 10%, 15% and 20% padding, the still agent occupied 86.8%, 77.7%, 68.6% and 59.2% of image height. At 30°, 45° and 60° FOV with 10% padding, occupancy was 79.5%, 77.7% and 76.1%.
+- At distance 125, zoom 1.25 increased the agent’s height from 597 to 746 pixels. Zoom 2 with automatic distance cropped the top and bottom as intended. Roll 30° tilted the composition and target (10,28,0) moved the subject left. All 42 PNGs contained partial alpha and opaque black pixels.
+- A behind-camera pose exited 1 and zero zoom exited 2 with actionable errors. Neither produced a PNG.
+- Formatting, all-target checks, 85 unit tests, three doctests and both GPU fixtures passed. The second GPU fixture logged a duplicate global logger registration in the shared test process. No GPU validation failures were observed.
+
+The user approved Checkpoint B and both interactive modes. The new 5% default produced a byte-identical PNG to the reviewed explicit 5% capture (`approved.png` and `agent_p5.png`).
+
 ### Checkpoint B — User review and sign-off
 
-- [ ] Present comparison sheets and measurements. Confirm complete outlined characters fit at every tested aspect ratio and asymmetric poses are appropriately centred.
-- [ ] Confirm predictable camera overrides, preserved transparency and intact outlines.
-- [ ] Agree on default yaw, pitch, FOV and padding with the user before finalising settings.
-- [ ] Record the revision, commands, output paths, findings and approved defaults in the review log. Obtain user sign-off before completing Phase 4.
+- [x] Present comparison sheets and measurements. Confirm complete outlined characters fit at every tested aspect ratio and asymmetric poses are appropriately centred.
+- [x] Confirm predictable camera overrides, preserved transparency and intact outlines.
+- [x] Agree on default yaw, pitch, FOV and padding with the user before finalising settings.
+- [x] Record the revision, commands, output paths, findings and approved defaults in the review log. Obtain user sign-off before completing Phase 4.
 
 Suggested commit — `Verify Photographrwr camera framing and tune default composition`
 
@@ -657,7 +678,7 @@ Suggested commit — `Verify Photographrwr exports and document headless renderi
 | Checkpoint | Revision | Command or settings | Evidence and decision |
 | --- | --- | --- | --- |
 | A · Transparency | `8546667` | Phase 3 Stage 6 release commands, 1024 × 1024 at 0 s | `target/photographrwr/phase3/review.png` and originals. Automated and composite checks passed. User approved Phase 3. Retain native 4× MSAA and straight-alpha PNG conversion. |
-| B · Camera | | | |
+| B · Camera | `235dc0f` plus default update | Stage 6 commands in `target/photographrwr/phase4/captures.txt`. Rechecked with `cargo dev -- --render --model soldier_agent_female --animation still --output target/photographrwr/phase4/approved.png` | User approved 5% padding for tighter framing, 0° yaw, pitch and roll, 45° FOV and 1× zoom. See Stage 6 results and `metrics.csv`. |
 | C · Sequences | | | |
 | D · Catalogue | | | |
 | E · F12 | | | |

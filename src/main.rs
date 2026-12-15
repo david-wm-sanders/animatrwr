@@ -80,6 +80,24 @@ mod tests {
     };
 
     #[test]
+    fn render_padding_defaults_to_five_percent_and_accepts_overrides() {
+        let args = [
+            "animatrwr",
+            "--render",
+            "--model",
+            "agent",
+            "--output",
+            "agent.png",
+        ];
+        let default = Cli::try_parse_from(args).unwrap().into_request();
+        assert_eq!(default.padding, 5.);
+        let custom = Cli::try_parse_from(args.into_iter().chain(["--padding", "10"]))
+            .unwrap()
+            .into_request();
+        assert_eq!(custom.padding, 10.);
+    }
+
+    #[test]
     #[ignore = "requires a graphics adapter"]
     fn photographrwr_loads_without_a_window() {
         capture_fixture(true);
