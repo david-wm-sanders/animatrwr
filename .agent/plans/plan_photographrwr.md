@@ -701,4 +701,6 @@ Suggested commit — `Verify Photographrwr exports and document headless renderi
 
 ## Future possibilities
 
+**Isometric-style camera preset** — Keep `--yaw 45 --pitch 30 --fov 15` as a candidate preset. The user liked the elevated view of `costume_panda` running at 30 FPS. The narrow perspective FOV approximates an isometric look while retaining the existing perspective camera.
+
 Consider orthographic sprite rendering, turntables, sprite sheets, custom backgrounds, batch configuration, animation ranges and catalogue-wide sequences separately. Numbered PNGs can be assembled into GIFs with external tools.
