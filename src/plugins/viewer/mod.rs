@@ -84,7 +84,7 @@ impl Plugin for ViewerPlugin {
                 active: VoxelHollowing::Disabled,
                 grid_default: self.hollowing,
             })
-            .insert_resource(VoxelGeometryCache::for_viewer())
+            .insert_resource(VoxelGeometryCache::with_shared_meshes())
             .init_resource::<AnimationViewer>()
             .init_resource::<LoopMode>()
             .configure_sets(

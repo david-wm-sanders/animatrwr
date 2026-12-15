@@ -16,11 +16,10 @@ use crate::{
             output,
             shutdown::Preparation,
         },
-        voxel_anim::SkinnedBillboardMaterial,
+        voxel_anim::{SkinnedBillboardMaterial, VoxelDraws},
     },
 };
 use bevy::{
-    camera::visibility::{NoAutoAabb, NoFrustumCulling},
     input::common_conditions::input_just_pressed,
     prelude::*,
     tasks::{AsyncComputeTaskPool, Task, block_on, poll_once},
@@ -129,15 +128,7 @@ struct Scene<'w, 's> {
             Has<DemoCharacter>,
         ),
     >,
-    meshes: Query<
-        'w,
-        's,
-        (
-            &'static Mesh3d,
-            &'static MeshMaterial3d<SkinnedBillboardMaterial>,
-            &'static GlobalTransform,
-        ),
-    >,
+    draws: VoxelDraws<'w, 's>,
     materials: ResMut<'w, Assets<SkinnedBillboardMaterial>>,
 }
 
@@ -188,41 +179,10 @@ impl Scene<'_, '_> {
         };
         let stem = format!("{}_{}", safe_part(name), safe_part(&player.clip_name));
 
-        // Validate both passes before spawning anything. Cloned uniforms stay frozen
-        // while strong mesh and buffer handles survive model and filter switches.
-        let mut passes = [None, None];
-        for child in children.iter() {
-            let Ok((mesh, handle, world)) = self.meshes.get(child) else {
-                continue;
-            };
-            let material = self
-                .materials
-                .get(&handle.0)
-                .ok_or("Missing billboard material")?;
-            let pass = material.uniforms.outline_mode as usize;
-            *passes.get_mut(pass).ok_or("Invalid billboard pass")? =
-                Some((mesh.0.clone(), material.clone(), world.compute_transform()));
-        }
-        let [Some(main), Some(outline)] = passes else {
-            return Err("Missing billboard pass");
-        };
-        let mesh = main.0.id();
-        let points = main.1.points.id();
-        if mesh != outline.0.id() || points != outline.1.points.id() {
-            return Err("Inconsistent billboard geometry");
-        }
-        let entities = [main, outline].map(|(mesh, material, transform)| {
-            commands
-                .spawn((
-                    Mesh3d(mesh),
-                    MeshMaterial3d(self.materials.add(material)),
-                    transform,
-                    capture::CAPTURE_LAYER,
-                    NoAutoAabb,
-                    NoFrustumCulling,
-                ))
-                .id()
-        });
+        let snapshot = self.draws.snapshot(children, &self.materials)?;
+        let mesh = snapshot.mesh();
+        let points = snapshot.points();
+        let entities = snapshot.spawn_frozen(commands, &mut self.materials, capture::CAPTURE_LAYER);
         let mut preparation = Preparation::default();
         preparation.advance("preparing the viewer photograph");
         commands.insert_resource(preparation);

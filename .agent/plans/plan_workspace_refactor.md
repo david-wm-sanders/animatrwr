@@ -1,6 +1,6 @@
 # animatrwr — Cargo workspace and modular architecture
 
-**Status** — Phase 4 complete · Checkpoint D approved · Phase 5 next · Bevy 0.20.1
+**Status** — Phase 5 complete · Checkpoint E approved · Phase 6 next · Bevy 0.20.1
 
 Make RWR files and installed catalogues useful to ordinary Rust tools. Let Bevy applications animate bundled characters without installing RWR or pulling in Steam discovery. Keep the viewer, LAB BENCH and Photographrwr working throughout the migration.
 
@@ -146,7 +146,7 @@ Preserve the character root entity ID from the pending request through preparati
 
 ### Scheduling contract
 
-Retain the public `VoxelAnimSet` order. Inside `Spawn`, chain three public `VoxelSpawnSet` values. Replace the [viewer's direct dependency on switch_geometry](../../src/plugins/viewer/catalog.rs) with the `Configure` set.
+The public `VoxelAnimSet` order is unchanged. Inside `Spawn`, three public `VoxelSpawnSet` values run in sequence. The [viewer](../../src/plugins/viewer/catalog.rs) uses `Configure` for catalogue selection and hollowing.
 
 ```mermaid
 flowchart TD
@@ -313,11 +313,15 @@ The standalone installed test reproduced the 641 XML scan with eight other roots
 
 ## Phase 5 — Runtime interfaces
 
-- [ ] Establish component ownership, ordered spawn sets and narrow public APIs within the current package before moving the runtime.
-- [ ] Replace private system ordering, direct cache field access and viewer-specific configuration. Preserve cache statistics for tests across crate boundaries.
-- [ ] Expose pose, bounds and snapshot interfaces. Test same-frame spawning, failed loads, paused cross-fades, loop restart, F5 changes and F12 capture.
+- [x] Establish component ownership, ordered spawn sets and narrow public APIs within the current package before moving the runtime.
+- [x] Replace private system ordering, direct cache field access and viewer-specific configuration. Preserve cache statistics for tests across crate boundaries.
+- [x] Expose pose, bounds and snapshot interfaces. Test same-frame spawning, failed loads, paused cross-fades, loop restart, F5 changes and F12 capture.
 
 **Checkpoint E** — Run the viewer, grid and headless checks before extracting the plugin.
+
+The [runtime](../../src/plugins/voxel_anim/mod.rs) owns character components. Existing application imports remain available. Mesh sharing is optional and independent of per-character hollowing. Both capture paths use [VoxelDraws and VoxelSnapshot](../../src/plugins/voxel_anim/snapshot.rs) to validate paired geometry. F12 freezes the evaluated uniforms and transforms while headless framing reads the billboard extent.
+
+Workspace formatting, all-target checks, documentation and 111 tests passed. All seven ignored tests passed separately. The new tests cover same-update preparation from `Configure`, pose and world bounds, F5 during a paused blend with a fixed clock and grid-wide filter changes. The installed grid retained 45,291,456 geometry bytes for 267 models plus the single-view variant. The six Phase 1 panda running frames matched byte for byte. Logs and captures are under `target/workspace-refactor/phase5/`. Strict Clippy reported only the two Phase 1 search UI argument-count findings.
 
 ## Phase 6 — bevy_voxel_anim
 
@@ -387,7 +391,7 @@ Record the revision, commands, output locations, findings and decision at each c
 | B · Data | `50dc5cf` plus tests and example | Installed and bundled files verified with the standalone inspector. No Bevy dependencies. Approved. |
 | C · Assets | `67d9d25` plus Phase 3 changes | All 267 models, 556 clips and 290 images matched Phase 1. Independent loader tests passed. User verified `cargo dev` and approved Checkpoint C. |
 | D · Catalogue | `6affe37` plus Phase 4 changes | Independent discovery, installed grid, embedded fallback and headless exports verified. User confirmed `cargo dev` and approved Checkpoint D. |
-| E · ECS | | |
+| E · ECS | `a0f08ca` plus Phase 5 changes | Viewer, installed grid, F12 and headless checks passed. User verified playback, F5, LAB BENCH and F12 with `cargo dev` and approved Checkpoint E. |
 | F · Plugin | | |
 | G · Migration | | |
 | H · Verification | | |

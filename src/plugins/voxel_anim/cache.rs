@@ -4,19 +4,22 @@ use super::mesh::{
     build_voxel_billboard_mesh, build_voxel_point_buffer, geometry_bytes, point_buffer_bytes,
 };
 use super::point_cloud::{VoxelHollowing, surface_points};
-use crate::assets::VoxelModelAsset;
 use bevy::{prelude::*, render::storage::ShaderBuffer};
+use bevy_rwr_assets::VoxelModelAsset;
 use std::collections::HashMap;
 
 /// Snapshot the counts with the render handles, including across source reloads.
 #[derive(Component, Clone, Copy, Default)]
-pub(crate) struct VoxelCounts {
+pub struct VoxelCounts {
+    /// Total bound source voxels.
     pub source: usize,
+    /// Points retained for drawing.
     pub gpu: usize,
 }
 
 impl VoxelCounts {
-    pub(crate) fn reduction_percent(self) -> f64 {
+    /// Percentage of source points omitted.
+    pub fn reduction_percent(self) -> f64 {
         100.0 * (self.source - self.gpu) as f64 / self.source.max(1) as f64
     }
 }
@@ -46,21 +49,22 @@ struct SharedMesh {
 /// Only the derived assets are held strongly. Dropping the last source handle
 /// lets Bevy unload the model and evict its geometry, even outside the viewer.
 #[derive(Resource, Default)]
-pub(crate) struct VoxelGeometryCache {
+pub struct VoxelGeometryCache {
     entries: HashMap<(AssetId<VoxelModelAsset>, VoxelHollowing), CachedVoxelGeometry>,
-    // Viewer meshes contain only placeholders and local quad indices. Each
+    // Billboard meshes contain only placeholders and local quad indices. Each
     // model's material supplies the actual positions, colours and bone indices.
-    viewer_meshes: Option<HashMap<usize, SharedMesh>>,
-    pub(crate) meshes_built: usize,
-    pub(crate) hits: usize,
-    pub(crate) misses: usize,
+    shared_meshes: Option<HashMap<usize, SharedMesh>>,
+    meshes_built: usize,
+    hits: usize,
+    misses: usize,
 }
 
 impl VoxelGeometryCache {
-    // Only the viewer opts into sharing billboard meshes across models.
-    pub(crate) fn for_viewer() -> Self {
+    /// Share immutable billboard meshes by point count across model variants.
+    /// The default cache instead creates a separate mesh per variant.
+    pub fn with_shared_meshes() -> Self {
         Self {
-            viewer_meshes: Some(HashMap::new()),
+            shared_meshes: Some(HashMap::new()),
             ..default()
         }
     }
@@ -81,8 +85,8 @@ impl VoxelGeometryCache {
             }
             Entry::Vacant(entry) => {
                 self.misses += 1;
-                let (mesh, points) = if let Some(shared) = &mut self.viewer_meshes {
-                    let points = surface_points(&model.points, filter);
+                let points = surface_points(&model.points, filter);
+                let mesh = if let Some(shared) = &mut self.shared_meshes {
                     let mesh = shared.entry(points.len()).or_insert_with(|| {
                         self.meshes_built += 1;
                         SharedMesh {
@@ -91,11 +95,10 @@ impl VoxelGeometryCache {
                         }
                     });
                     mesh.variants += 1;
-                    (mesh.handle.clone(), points)
+                    mesh.handle.clone()
                 } else {
                     self.meshes_built += 1;
-                    let mesh = meshes.add(build_voxel_billboard_mesh(&model.points));
-                    (mesh, std::borrow::Cow::Borrowed(model.points.as_slice()))
+                    meshes.add(build_voxel_billboard_mesh(&points))
                 };
                 entry
                     .insert(CachedVoxelGeometry {
@@ -112,12 +115,30 @@ impl VoxelGeometryCache {
         }
     }
 
-    pub(crate) fn len(&self) -> usize {
+    /// Cumulative requests served by existing variants.
+    pub fn hits(&self) -> usize {
+        self.hits
+    }
+    /// Cumulative builds of new point buffers.
+    pub fn misses(&self) -> usize {
+        self.misses
+    }
+    /// Cumulative billboard mesh builds, excluding shared reuse.
+    pub fn meshes_built(&self) -> usize {
+        self.meshes_built
+    }
+    /// Whether the cache holds no model variants.
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+    /// Number of retained model variants.
+    pub fn len(&self) -> usize {
         self.entries.len()
     }
 
-    pub(crate) fn payload_bytes(&self) -> usize {
-        if let Some(shared) = &self.viewer_meshes {
+    /// Estimated mesh and point payload in bytes, counting shared meshes once.
+    pub fn payload_bytes(&self) -> usize {
+        if let Some(shared) = &self.shared_meshes {
             return shared
                 .iter()
                 .map(|(&points, mesh)| {
@@ -131,8 +152,8 @@ impl VoxelGeometryCache {
             .sum()
     }
 
-    #[cfg(test)]
-    pub(crate) fn counts(&self) -> VoxelCounts {
+    /// Sum of all cached variants, including inactive ones.
+    pub fn counts(&self) -> VoxelCounts {
         self.entries.values().map(|geometry| geometry.counts).sum()
     }
 
@@ -142,7 +163,7 @@ impl VoxelGeometryCache {
             let Some(geometry) = self.entries.remove(&(id, filter)) else {
                 continue;
             };
-            let Some(shared) = &mut self.viewer_meshes else {
+            let Some(shared) = &mut self.shared_meshes else {
                 continue;
             };
             let count = geometry.counts.gpu;
@@ -176,11 +197,11 @@ pub(super) fn invalidate_geometry(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::parsing::parse_voxel_model;
+    use bevy_rwr_assets::parse_voxel_model;
 
     #[test]
     fn equal_sized_viewer_models_share_only_the_mesh_until_the_last_eviction() {
-        let mut cache = VoxelGeometryCache::for_viewer();
+        let mut cache = VoxelGeometryCache::with_shared_meshes();
         let filter = VoxelHollowing::Neighbours;
         let models = Assets::<VoxelModelAsset>::default();
         let mut meshes = Assets::<Mesh>::default();

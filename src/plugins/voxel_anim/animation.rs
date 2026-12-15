@@ -1,8 +1,8 @@
 //! Clip sampling and cross-fades in particle space, followed by rigid bone transforms.
 use super::LoopMode;
-use crate::assets::*;
-use crate::components::*;
+use super::components::*;
 use bevy::prelude::*;
+use bevy_rwr_assets::*;
 
 pub(super) fn animate_skeletons(
     time: Res<Time>,
@@ -100,7 +100,7 @@ pub(super) fn animate_skeletons(
 }
 
 /// Evaluate a camera-planning sample without touching the live player.
-pub(crate) fn sample_paused_pose(
+pub fn sample_paused_pose(
     skeleton: &mut SkeletonData,
     model: &VoxelModelAsset,
     clip: &AnimationClip,
@@ -383,7 +383,7 @@ mod tests {
 
     #[test]
     fn bind_pose_and_blend_preserve_local_offsets() {
-        let model = crate::parsing::parse_voxel_model(include_str!(
+        let model = bevy_rwr_assets::parse_voxel_model(include_str!(
             "../../assets/soldier_agent_female_xmas.model"
         ))
         .unwrap();

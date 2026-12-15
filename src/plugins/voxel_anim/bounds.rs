@@ -1,6 +1,6 @@
 //! Bound the points fetched from storage, since the mesh vertices are placeholders.
+use super::components::{MAX_BONES, SkeletonData, SkinnedMeshInstance, VoxelPoint};
 use super::{SkinnedBillboardMaterial, VoxelRenderSettings};
-use crate::components::{MAX_BONES, SkeletonData, SkinnedMeshInstance, VoxelPoint};
 use bevy::{
     camera::primitives::Aabb,
     math::{Affine3A, Vec3A},
@@ -10,10 +10,10 @@ use std::sync::Arc;
 
 /// Keep the bind-space boxes alive with the geometry even after asset reloads.
 #[derive(Component, Clone)]
-pub(crate) struct BoneBounds(Arc<[(usize, Aabb)]>);
+pub struct BoneBounds(Arc<[(usize, Aabb)]>);
 
 impl BoneBounds {
-    pub fn new(points: &[VoxelPoint]) -> Self {
+    pub(super) fn new(points: &[VoxelPoint]) -> Self {
         let mut boxes = [(Vec3::INFINITY, Vec3::NEG_INFINITY); MAX_BONES];
         for point in points {
             let (min, max) = &mut boxes[(point.bone_index as usize).min(MAX_BONES - 1)];
@@ -30,12 +30,12 @@ impl BoneBounds {
         )
     }
 
-    pub(crate) fn bind_boxes(&self) -> &[(usize, Aabb)] {
+    fn bind_boxes(&self) -> &[(usize, Aabb)] {
         &self.0
     }
 
     /// World-space voxel centres, bounded per bone. Camera-facing padding is applied later.
-    pub(crate) fn world_corners(
+    pub fn world_corners(
         &self,
         matrices: &[Mat4; MAX_BONES],
         world: &GlobalTransform,

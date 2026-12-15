@@ -5,9 +5,7 @@ use crate::assets::{VoxelAnimationAsset, VoxelModelAsset};
 use crate::catalog::{CatalogAssets, DiscoveredRwrFiles, load_external_catalog};
 pub(super) use crate::catalog::{CatalogLoading, LoadedCatalog as ModelCatalog};
 use crate::components::PendingVoxelCharacter;
-use crate::plugins::voxel_anim::{
-    CharacterHollowing, VoxelAnimSet, spawn_voxel_character, switch_geometry,
-};
+use crate::plugins::voxel_anim::{CharacterHollowing, VoxelSpawnSet, spawn_voxel_character};
 use bevy::prelude::*;
 
 /// Marks the embedded character that is replaced when external assets are ready.
@@ -39,8 +37,7 @@ pub(super) fn register(app: &mut App) {
             Update,
             (finish_external_catalog, apply_hollowing)
                 .chain()
-                .in_set(VoxelAnimSet::Spawn)
-                .before(switch_geometry),
+                .in_set(VoxelSpawnSet::Configure),
         );
 }
 

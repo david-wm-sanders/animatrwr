@@ -2,7 +2,7 @@
 //!
 //! Both assets are immutable. The cache keeps handles and computes bounds from
 //! source voxels, so Bevy can release the CPU payloads after render extraction.
-use crate::components::VoxelPoint;
+use super::components::VoxelPoint;
 use bevy::asset::RenderAssetUsages;
 use bevy::mesh::{Indices, MeshVertexAttribute};
 use bevy::prelude::*;
@@ -138,7 +138,7 @@ mod tests {
         let shader = include_str!("skinned_billboard.wesl");
         assert!(shader.contains(&format!(
             "const MAX_BONES: u32 = {}u;",
-            crate::components::MAX_BONES
+            bevy_rwr_assets::MAX_BONES
         )));
     }
 

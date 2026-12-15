@@ -1,9 +1,9 @@
 //! Remove interiors in bind space, where all points on a bone share a rigid transform.
-use crate::components::VoxelPoint;
+use super::components::VoxelPoint;
 use bevy::math::IVec3;
 use std::borrow::Cow;
 
-/// Same-bone coverage required to omit a point from viewer geometry.
+/// Same-bone coverage required to omit a point from billboard geometry.
 #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
 pub enum VoxelHollowing {
     /// Keep all source points.
@@ -15,8 +15,9 @@ pub enum VoxelHollowing {
     Neighbours,
 }
 
+/// Geometry variant for one pending or prepared character.
 #[derive(bevy::prelude::Component, PartialEq)]
-pub(crate) struct CharacterHollowing(pub VoxelHollowing);
+pub struct CharacterHollowing(pub VoxelHollowing);
 
 pub(super) fn surface_points(
     points: &[VoxelPoint],
@@ -168,7 +169,7 @@ mod tests {
             .unwrap()
             .into_iter()
             .map(|path| {
-                crate::parsing::parse_voxel_model(&std::fs::read_to_string(path).unwrap())
+                bevy_rwr_assets::parse_voxel_model(&std::fs::read_to_string(path).unwrap())
                     .unwrap()
                     .points
             })

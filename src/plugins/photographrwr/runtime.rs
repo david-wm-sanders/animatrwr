@@ -7,7 +7,7 @@ use crate::{
     AnimationPlayer, VoxelAnimPlugin, VoxelAnimSet, VoxelSpawnFailed,
     components::SkeletonData,
     plugins::voxel_anim::{
-        BoneBounds, SkinnedBillboardMaterial, SkinnedUniforms, VoxelCounts,
+        BoneBounds, SkinnedBillboardMaterial, VoxelCounts, VoxelDraws,
         spawn_voxel_character_with_playback,
     },
 };
@@ -218,6 +218,7 @@ pub(super) fn prepare_subject(commands: &mut Commands, selection: &Selection, ti
             playing: false,
             speed: 1.0,
         },
+        default(),
     );
     commands.insert_resource(PreparingCharacter(entity));
 }
@@ -240,32 +241,10 @@ struct CharacterAssets<'w, 's> {
         ),
     >,
     failures: Query<'w, 's, &'static VoxelSpawnFailed>,
-    draws: Query<
-        'w,
-        's,
-        (
-            &'static Mesh3d,
-            &'static MeshMaterial3d<SkinnedBillboardMaterial>,
-        ),
-    >,
+    draws: VoxelDraws<'w, 's>,
     materials: Res<'w, Assets<SkinnedBillboardMaterial>>,
     meshes: Res<'w, Assets<Mesh>>,
     buffers: Res<'w, Assets<ShaderBuffer>>,
-}
-
-fn billboard_half_width(main: &SkinnedUniforms, outline: &SkinnedUniforms) -> Result<f32, String> {
-    let mut largest = 0.0_f32;
-    for (pass, uniforms) in [("main", main), ("outline", outline)] {
-        let width = uniforms.billboard_width();
-        if !width.is_finite() || width <= 0.0 {
-            return Err(format!("Invalid {pass} billboard width: {width}"));
-        }
-        largest = largest.max(width);
-    }
-    if !outline.outline_depth_offset.is_finite() {
-        return Err("Non-finite outline depth offset".into());
-    }
-    Ok(largest * 0.5)
 }
 
 impl CharacterAssets<'_, '_> {
@@ -286,32 +265,11 @@ impl CharacterAssets<'_, '_> {
             ));
         }
         // Validate render-only assets on the spawn frame, before extraction.
-        let mut passes = [None; 2];
-        for child in children.iter() {
-            let Ok((mesh, handle)) = self.draws.get(child) else {
-                continue;
-            };
-            let material = self
-                .materials
-                .get(&handle.0)
-                .ok_or("Missing billboard material")?;
-            let pass = passes
-                .get_mut(material.uniforms.outline_mode as usize)
-                .ok_or("Unexpected billboard pass")?;
-            if !self.meshes.contains(&mesh.0) || !self.buffers.contains(&material.points) {
-                return Err("Missing billboard mesh or point buffer".into());
-            }
-            *pass = Some((child, mesh.0.id(), material.points.id(), &material.uniforms));
-        }
-        let [
-            Some((main, mesh, points, main_uniforms)),
-            Some((outline, outline_mesh, outline_points, outline_uniforms)),
-        ] = passes
-        else {
-            return Err("Missing main or outline pass".into());
-        };
-        if mesh != outline_mesh || points != outline_points {
-            return Err("Main and outline passes require matching geometry".into());
+        let snapshot = self.draws.snapshot(children, &self.materials)?;
+        let mesh = snapshot.mesh();
+        let points = snapshot.points();
+        if !self.meshes.contains(mesh) || !self.buffers.contains(points) {
+            return Err("Missing billboard mesh or point buffer".into());
         }
         let (bounds, world) = self
             .bounds
@@ -319,8 +277,7 @@ impl CharacterAssets<'_, '_> {
             .map_err(|_| "Missing character voxel bounds or world transform")?;
         let corners = bounds.world_corners(&skeleton.skin_matrices, world)?;
         let framing = super::camera::Framing::from(&*self.request);
-        let width = billboard_half_width(main_uniforms, outline_uniforms)?;
-        let bias = outline_uniforms.outline_depth_offset;
+        let (width, bias) = snapshot.billboard_extent()?;
         let (transform, projection) = if self.frames.times.len() == 1 {
             framing.fit(&corners, width, bias)?
         } else {
@@ -354,7 +311,7 @@ impl CharacterAssets<'_, '_> {
             projection: Projection::Perspective(projection),
             size: UVec2::new(self.request.width, self.request.height),
             msaa: Msaa::Sample4,
-            entities: [main, outline],
+            entities: snapshot.entities(),
             mesh,
             points,
         }))
@@ -495,26 +452,4 @@ fn finish_preparation(
         );
     }
     exit.write(AppExit::Success);
-}
-
-#[test]
-fn framing_uses_largest_actual_billboard_and_rejects_invalid_sizes() {
-    let mut main = SkinnedUniforms {
-        point_size: 4.,
-        ..default()
-    };
-    let mut outline = SkinnedUniforms {
-        outline_mode: 1,
-        point_size: 2.,
-        outline_offset: 0.5,
-        ..default()
-    };
-    assert_eq!(billboard_half_width(&main, &outline).unwrap(), 2.);
-    outline.outline_offset = 1.5;
-    assert_eq!(billboard_half_width(&main, &outline).unwrap(), 2.5);
-    outline.outline_offset = f32::NAN;
-    assert!(billboard_half_width(&main, &outline).is_err());
-    outline.outline_offset = 0.;
-    main.point_size = 0.;
-    assert!(billboard_half_width(&main, &outline).is_err());
 }

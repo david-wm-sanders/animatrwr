@@ -120,10 +120,10 @@ fn report_geometry(
     let reduction = counts.reduction_percent();
     println!(
         "geometry_cache {phase} hits={} misses={} meshes_built={} buffers_built={} entries={} payload_bytes={} hollowing={hollowing:?} source_points={} gpu_points={} removed_points={removed} reduction_pct={reduction:.2}",
-        cache.hits,
-        cache.misses,
-        cache.meshes_built,
-        cache.misses,
+        cache.hits(),
+        cache.misses(),
+        cache.meshes_built(),
+        cache.misses(),
         cache.len(),
         cache.payload_bytes(),
         counts.source,

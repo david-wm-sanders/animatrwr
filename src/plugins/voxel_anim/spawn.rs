@@ -1,12 +1,15 @@
 //! Deferred spawning keeps the entity ID stable while assets load.
 //! The two render children share geometry and have distinct material uniforms.
-use super::{CharacterHollowing, SkinnedBillboardMaterial, SkinnedUniforms, VoxelGeometryCache};
-use crate::assets::{VoxelAnimationAsset, VoxelModelAsset};
-use crate::components::*;
+use super::components::*;
+use super::{
+    CharacterHollowing, SkinnedBillboardMaterial, SkinnedUniforms, VoxelGeometryCache,
+    VoxelHollowing,
+};
 use bevy::asset::LoadState;
 use bevy::camera::visibility::NoAutoAabb;
 use bevy::prelude::*;
 use bevy::render::storage::ShaderBuffer;
+use bevy_rwr_assets::{VoxelAnimationAsset, VoxelModelAsset};
 
 /// Queues a character and returns its entity immediately.
 ///
@@ -62,31 +65,38 @@ pub fn spawn_voxel_character(
             playing: true,
             speed: 1.0,
         },
+        VoxelHollowing::Disabled,
     )
 }
 
-pub(crate) fn spawn_voxel_character_with_playback(
+/// Queue a character with an explicit pose clock and initial geometry variant.
+/// Change [CharacterHollowing] on the returned root to swap geometry in place.
+pub fn spawn_voxel_character_with_playback(
     commands: &mut Commands,
     model: Handle<VoxelModelAsset>,
     animations: Handle<VoxelAnimationAsset>,
     transform: Transform,
     playback: AnimationPlayer,
+    hollowing: VoxelHollowing,
 ) -> Entity {
     commands
-        .spawn(PendingVoxelCharacter {
-            model,
-            animations,
-            clip_name: playback.clip_name,
-            transform,
-            time: playback.time,
-            speed: playback.speed,
-            playing: playback.playing,
-        })
+        .spawn((
+            CharacterHollowing(hollowing),
+            PendingVoxelCharacter {
+                model,
+                animations,
+                clip_name: playback.clip_name,
+                transform,
+                time: playback.time,
+                speed: playback.speed,
+                playing: playback.playing,
+            },
+        ))
         .id()
 }
 
 #[derive(bevy::ecs::system::SystemParam)]
-pub(crate) struct SpawnAssets<'w> {
+pub(super) struct SpawnAssets<'w> {
     server: Res<'w, AssetServer>,
     models: Res<'w, Assets<VoxelModelAsset>>,
     animations: Res<'w, Assets<VoxelAnimationAsset>>,
@@ -132,7 +142,7 @@ impl SpawnAssets<'_> {
 }
 
 #[derive(bevy::ecs::system::SystemParam)]
-pub(crate) struct GeometryAssets<'w> {
+pub(super) struct GeometryAssets<'w> {
     cache: ResMut<'w, VoxelGeometryCache>,
     meshes: ResMut<'w, Assets<Mesh>>,
     buffers: ResMut<'w, Assets<ShaderBuffer>>,
@@ -140,7 +150,7 @@ pub(crate) struct GeometryAssets<'w> {
 }
 
 // Replace both draws in place so even a paused cross-fade keeps its exact pose.
-pub(crate) fn switch_geometry(
+pub(super) fn switch_geometry(
     mut commands: Commands,
     models: Res<Assets<VoxelModelAsset>>,
     mut assets: GeometryAssets,

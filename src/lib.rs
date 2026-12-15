@@ -40,7 +40,8 @@ pub use components::{
 };
 pub use plugins::viewer::{ViewerPlugin, VoxelHollowing};
 pub use plugins::voxel_anim::{
-    VoxelAnimPlugin, VoxelAnimSet, VoxelRenderSettings, spawn_voxel_character,
+    VoxelAnimPlugin, VoxelAnimSet, VoxelRenderSettings, VoxelSpawnSet, spawn_voxel_character,
+    spawn_voxel_character_with_playback,
 };
 
 // Keep these macros at the source root so their embedded:// paths are stable.

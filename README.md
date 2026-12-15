@@ -190,6 +190,8 @@ Failed loads, missing clips and empty models stop polling and attach a reason to
 
 `AnimationPlayer::play_clip` switches clips at runtime and accepts a blend duration in seconds. The plugin writes an `AnimationFinished` message when playback stops at a one-shot boundary.
 
+Use `spawn_voxel_character_with_playback` to set the initial player, transform and hollowing. Schedule per-character setup in `VoxelSpawnSet::Configure` so geometry and pose preparation can finish in the same update. Change `CharacterHollowing` on the character root to switch geometry during playback. Full detail is the default. To share meshes across equal-sized variants, insert `VoxelGeometryCache::with_shared_meshes()` before spawning characters.
+
 <details>
 <summary>Rendering internals and migration notes</summary>
 

@@ -6,8 +6,8 @@ use bevy::render::render_resource::*;
 use bevy::render::storage::ShaderBuffer;
 use bevy::shader::ShaderRef;
 
+use super::components::{MAX_BONES, SkeletonData, SkinnedMeshInstance};
 use super::mesh::ATTRIBUTE_VOXEL_PACKED_POINT_INDEX_AND_CORNER;
-use crate::components::{MAX_BONES, SkeletonData, SkinnedMeshInstance};
 
 /// Global diagnostic overrides shared by the main and outline passes.
 #[derive(Resource, Default)]
