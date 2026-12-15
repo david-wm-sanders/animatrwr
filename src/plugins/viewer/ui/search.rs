@@ -1,4 +1,8 @@
-//! Combined catalog and clip search. Labels ignore picking so the entire row is clickable.
+//! Modal catalogue search. Labels ignore picking so the entire row is clickable.
+mod packages;
+#[cfg(test)]
+mod picker_tests;
+
 use bevy::input::keyboard::{Key, KeyboardInput};
 use bevy::input::{
     ButtonState,
@@ -10,14 +14,70 @@ use bevy::ui::{UiGlobalTransform, UiSystems};
 
 use super::super::{
     ViewerMode, ViewerSet,
+    benchmark::BenchmarkProgress,
     catalog::{CatalogSelection, activate_external_model},
     controls::select_clip,
+    photo::{Saving, Snapshot},
     stress_test::StressTestCharacter,
 };
-use super::SearchState;
 use bevy_rwr_assets::VoxelAnimationAsset;
 use bevy_voxel_anim::components::{AnimationPlayer, AnimationSet, ClipTransition};
+use packages::{Inventory, Pair, Pairings};
 use rwr_catalog::integration::LoadedCatalog;
+use rwr_catalog::{PackageKey, integration::RegisteredRoots};
+
+#[derive(Component, Clone, Copy, Default, PartialEq, Eq, Debug)]
+enum SearchTab {
+    #[default]
+    Models,
+    Packages,
+    Libraries,
+}
+
+impl SearchTab {
+    fn cycle(self, back: bool) -> Self {
+        use SearchTab::*;
+        match (self, back) {
+            (Models, false) | (Libraries, true) => Packages,
+            (Packages, false) | (Models, true) => Libraries,
+            _ => Models,
+        }
+    }
+}
+
+#[derive(Resource, Default)]
+pub(in crate::plugins::viewer) struct SearchState {
+    pub open: bool,
+    query: String,
+    tab: SearchTab,
+    pending: Option<PackageKey>,
+    preview: Option<Pair>,
+}
+
+impl SearchState {
+    fn switch(&mut self, tab: SearchTab) {
+        *self = Self {
+            open: true,
+            tab,
+            ..default()
+        };
+    }
+}
+
+#[derive(bevy::ecs::system::SystemParam)]
+struct SearchInput<'w, 's> {
+    keys: Res<'w, ButtonInput<KeyCode>>,
+    mode: Res<'w, ViewerMode>,
+    timed: Option<Res<'w, BenchmarkProgress>>,
+    snapshot: Option<Res<'w, Snapshot>>,
+    saving: Option<Res<'w, Saving>>,
+    tabs: Query<
+        'w,
+        's,
+        (&'static SearchTab, &'static PickingInteraction),
+        Changed<PickingInteraction>,
+    >,
+}
 
 const ROW_HEIGHT: f32 = 30.;
 const ROW_GAP: f32 = 3.;
@@ -40,15 +100,18 @@ enum NavigationKey {
 
 pub(super) fn register(app: &mut App) {
     app.init_resource::<SearchNavigation>()
+        .init_resource::<Pairings>()
         .add_systems(Startup, setup_search_picker)
         .add_systems(
             Update,
             (
+                packages::track_catalog,
                 read_search_input,
                 update_results,
                 navigate_results,
                 apply_selection,
                 update_panel,
+                update_tabs,
                 update_row_colors,
                 scroll_results,
             )
@@ -83,6 +146,8 @@ struct SearchResultContent {
 enum SearchChoice {
     Model(usize),
     Animation(String),
+    Package(PackageKey, bool),
+    Library(PackageKey),
 }
 
 fn setup_search_picker(mut commands: Commands) {
@@ -107,6 +172,7 @@ fn setup_search_picker(mut commands: Commands) {
         .id();
 
     commands.entity(panel).with_children(|parent| {
+        parent.spawn(Node { column_gap: px(5), ..default() }).with_children(setup_tabs);
         parent.spawn((
             Text::new("Find a model or animation"),
             SearchTitle,
@@ -133,7 +199,7 @@ fn setup_search_picker(mut commands: Commands) {
             SearchQueryLabel,
         ));
         parent.spawn((
-            Text::new("Up/Down to highlight | Enter or click to select | Wheel or PgUp/PgDn to scroll | Esc to close"),
+            Text::new("Up/Down to highlight | Enter or click to select | Wheel or PgUp/PgDn to scroll | Esc to cancel"),
             TextFont {
                 font_size: FontSize::Px(12.0),
                 ..default()
@@ -156,7 +222,62 @@ fn setup_search_picker(mut commands: Commands) {
     });
 }
 
+fn setup_tabs(bar: &mut ChildSpawnerCommands) {
+    for (tab, label) in [
+        (SearchTab::Models, "Models & Clips"),
+        (SearchTab::Packages, "Packages"),
+        (SearchTab::Libraries, "Libraries"),
+    ] {
+        bar.spawn((
+            tab,
+            Node {
+                padding: UiRect::axes(px(12), px(6)),
+                ..default()
+            },
+            BackgroundColor::default(),
+            Pickable::default(),
+        ))
+        .with_children(|button| {
+            button.spawn((
+                Text::new(label),
+                TextFont {
+                    font_size: FontSize::Px(15.),
+                    ..default()
+                },
+                Pickable::IGNORE,
+            ));
+        });
+    }
+}
+
+fn update_tabs(
+    mode: Res<ViewerMode>,
+    search: Res<SearchState>,
+    mut tabs: Query<(
+        &SearchTab,
+        Option<&PickingInteraction>,
+        &mut Node,
+        &mut BackgroundColor,
+    )>,
+) {
+    if !search.open {
+        return;
+    }
+    for (tab, interaction, node, mut color) in &mut tabs {
+        node.map_unchanged(|n| &mut n.display)
+            .set_if_neq(row_display(*mode == ViewerMode::SingleModel));
+        color.set_if_neq(BackgroundColor(if *tab == search.tab {
+            Color::srgb(0.25, 0.37, 0.54)
+        } else if matches!(interaction, Some(PickingInteraction::Hovered)) {
+            Color::srgb(0.16, 0.21, 0.29)
+        } else {
+            Color::srgb(0.09, 0.11, 0.15)
+        }));
+    }
+}
+
 fn read_search_input(
+    input: SearchInput,
     mut keyboard: MessageReader<KeyboardInput>,
     mut search: ResMut<SearchState>,
     mut navigation: ResMut<SearchNavigation>,
@@ -165,6 +286,27 @@ fn read_search_input(
     navigation.confirmed = None;
     navigation.reset_scroll = false;
     navigation.reveal_focused = false;
+    if input.timed.is_some() || input.snapshot.is_some() || input.saving.is_some() {
+        keyboard.clear();
+        if search.open {
+            *search = default();
+        }
+        return;
+    }
+    let single = *input.mode == ViewerMode::SingleModel;
+    if search.open {
+        if !single && search.tab != SearchTab::Models {
+            search.switch(SearchTab::Models);
+        } else if single
+            && let Some((tab, _)) = input
+                .tabs
+                .iter()
+                .find(|(_, i)| **i == PickingInteraction::Pressed)
+            && *tab != search.tab
+        {
+            search.switch(*tab);
+        }
+    }
     let mut cancelled = false;
     for event in keyboard.read() {
         if cancelled || event.state != ButtonState::Pressed {
@@ -172,12 +314,22 @@ fn read_search_input(
         }
         if !search.open {
             if event.key_code == KeyCode::KeyF && !event.repeat {
-                search.open = true;
-                search.query.clear();
+                search.switch(SearchTab::Models);
             }
             continue;
         }
         match event.key_code {
+            KeyCode::Tab => {
+                if single && !event.repeat {
+                    let next = search.tab.cycle(
+                        input
+                            .keys
+                            .any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]),
+                    );
+                    search.switch(next);
+                    navigation.keys.clear();
+                }
+            }
             KeyCode::ArrowUp => navigation.keys.push(NavigationKey::Up),
             KeyCode::ArrowDown => navigation.keys.push(NavigationKey::Down),
             KeyCode::Enter | KeyCode::NumpadEnter => {
@@ -195,8 +347,9 @@ fn read_search_input(
 
 fn read_query_key(event: &KeyboardInput, search: &mut ResMut<SearchState>) {
     match &event.logical_key {
-        Key::Escape => search.open = false,
+        Key::Escape => **search = default(),
         Key::Backspace if !search.query.is_empty() => {
+            search.preview = None;
             search.query.pop();
         }
         _ => {
@@ -204,6 +357,7 @@ fn read_query_key(event: &KeyboardInput, search: &mut ResMut<SearchState>) {
                 && !text.is_empty()
                 && !text.chars().any(char::is_control)
             {
+                search.preview = None;
                 search.query.push_str(text);
             }
         }
@@ -214,13 +368,14 @@ fn navigate_results(
     search: Res<SearchState>,
     mut navigation: ResMut<SearchNavigation>,
     containers: Query<&Children, With<SearchResultsContainer>>,
-    rows: Query<&Node, With<SearchResultEntry>>,
+    rows: Query<(&Node, &SearchResultEntry)>,
+    pairs: Res<Pairings>,
 ) {
     if !search.open {
         navigation.focused = None;
         return;
     }
-    navigation.reset_scroll |= search.is_changed();
+    navigation.reset_scroll |= search.is_changed() && search.preview.is_none();
     if !navigation.reset_scroll && navigation.keys.is_empty() {
         return;
     }
@@ -232,11 +387,18 @@ fn navigate_results(
         .copied()
         .filter(|&row| {
             rows.get(row)
-                .is_ok_and(|node| node.display != Display::None)
+                .is_ok_and(|(node, _)| node.display != Display::None)
         })
         .collect();
     let mut index = if navigation.reset_scroll {
-        (!search.query.is_empty() && !visible.is_empty()).then_some(0)
+        if !search.query.is_empty() {
+            (!visible.is_empty()).then_some(0)
+        } else if let Some(previous) = search.pending.as_ref().and_then(|p| pairs.history.get(p)) {
+            navigation.reveal_focused = true;
+            visible.iter().position(|row| matches!(rows.get(*row),Ok((_,SearchResultEntry(SearchChoice::Library(key)))) if key==previous))
+        } else {
+            None
+        }
     } else {
         navigation
             .focused
@@ -281,12 +443,29 @@ fn update_row_colors(
     }
 }
 
+#[derive(bevy::ecs::system::SystemParam)]
+struct SelectionInput<'w, 's> {
+    navigation: Res<'w, SearchNavigation>,
+    mode: Res<'w, ViewerMode>,
+    pairs: Res<'w, Pairings>,
+    clicked_rows: Query<
+        'w,
+        's,
+        (
+            &'static PickingInteraction,
+            &'static SearchResultEntry,
+            &'static Node,
+        ),
+        Changed<PickingInteraction>,
+    >,
+    entries: Query<'w, 's, &'static SearchResultEntry>,
+}
+
 fn apply_selection(
     mut commands: Commands,
     mut search: ResMut<SearchState>,
-    navigation: Res<SearchNavigation>,
+    input: SelectionInput,
     data: CatalogSelection,
-    mode: Res<ViewerMode>,
     mut characters: Query<
         (
             Entity,
@@ -296,12 +475,14 @@ fn apply_selection(
         ),
         With<AnimationSet>,
     >,
-    clicked_rows: Query<
-        (&PickingInteraction, &SearchResultEntry, &Node),
-        Changed<PickingInteraction>,
-    >,
-    entries: Query<&SearchResultEntry>,
 ) {
+    let SelectionInput {
+        navigation,
+        mode,
+        pairs,
+        clicked_rows,
+        entries,
+    } = input;
     let CatalogSelection {
         catalog,
         mut selection,
@@ -340,6 +521,28 @@ fn apply_selection(
             .filter(|entity| characters.get(*entity).is_ok())
             .or_else(|| characters.iter().next().map(|(entity, ..)| entity));
         match choice {
+            SearchChoice::Package(key, local) => {
+                if local {
+                    search.preview = Some(Pair {
+                        package: key.clone(),
+                        library: key,
+                    });
+                } else {
+                    search.switch(SearchTab::Libraries);
+                    search.pending = Some(key);
+                }
+                return;
+            }
+            SearchChoice::Library(library) => {
+                if let Some(package) = search
+                    .pending
+                    .clone()
+                    .or_else(|| pairs.active.as_ref().map(|p| p.package.clone()))
+                {
+                    search.preview = Some(Pair { package, library });
+                }
+                return;
+            }
             SearchChoice::Model(index) => {
                 let selected_clip = character.and_then(|entity| {
                     characters
@@ -369,25 +572,42 @@ fn apply_selection(
 }
 
 fn update_panel(
+    pairs: Res<Pairings>,
     search: Res<SearchState>,
     mode: Res<ViewerMode>,
     mut panels: Query<&mut Visibility, With<SearchPanel>>,
     mut titles: Query<&mut Text, (With<SearchTitle>, Without<SearchQueryLabel>)>,
     mut query_text: Query<&mut Text, With<SearchQueryLabel>>,
 ) {
-    if !search.is_changed() && !mode.is_changed() {
+    if !search.is_changed() && !mode.is_changed() && !pairs.is_changed() {
         return;
     }
     let grid = *mode == ViewerMode::StressTest;
-    if mode.is_changed() {
-        for mut title in &mut titles {
-            **title = if grid {
-                "Find an animation"
-            } else {
-                "Find a model or animation"
-            }
-            .into();
-        }
+    for mut title in &mut titles {
+        **title = if grid {
+            "Find an animation".into()
+        } else if let Some(pair) = &search.preview {
+            format!(
+                "Preview only   |   {} with {}   |   Scene unchanged",
+                pair.package, pair.library
+            )
+        } else {
+            let context = match search.tab {
+                SearchTab::Libraries => search
+                    .pending
+                    .as_ref()
+                    .or_else(|| pairs.active.as_ref().map(|p| &p.package))
+                    .map_or_else(
+                        || "Choose a package first".into(),
+                        |key| format!("Choose animations for {key}"),
+                    ),
+                _ => pairs.active.as_ref().map_or_else(
+                    || "Embedded character".into(),
+                    |p| format!("Active: {}   |   Animations: {}", p.package, p.library),
+                ),
+            };
+            format!("{context}   |   Tab / Shift+Tab to switch")
+        };
     }
     for mut visibility in &mut panels {
         visibility.set_if_neq(if search.open {
@@ -400,7 +620,12 @@ fn update_panel(
         let content = if search.query.is_empty() && grid {
             "Type to search animations".to_owned()
         } else if search.query.is_empty() {
-            "Type to search models and animations".to_owned()
+            match search.tab {
+                SearchTab::Models => "Type to search models and animations",
+                SearchTab::Packages => "Find a package by name, key or origin",
+                SearchTab::Libraries => "Find an animation library",
+            }
+            .to_owned()
         } else {
             format!("> {}", search.query)
         };
@@ -451,6 +676,12 @@ fn sorted_results(
 
 #[derive(bevy::ecs::system::SystemParam)]
 struct ResultRows<'w, 's> {
+    roots: Option<Res<'w, RegisteredRoots>>,
+    inventory: Local<'s, Option<Inventory>>,
+    tab: Local<'s, SearchTab>,
+    pairs: Res<'w, Pairings>,
+    animations: Res<'w, Assets<VoxelAnimationAsset>>,
+    characters: Query<'w, 's, &'static AnimationSet>,
     displayed: Local<'s, Option<AssetId<VoxelAnimationAsset>>>,
     events: MessageReader<'w, 's, AssetEvent<VoxelAnimationAsset>>,
     container: Query<'w, 's, Entity, With<SearchResultsContainer>>,
@@ -463,11 +694,10 @@ fn update_results(
     mut navigation: ResMut<SearchNavigation>,
     mode: Res<ViewerMode>,
     catalog: Res<LoadedCatalog>,
-    animations: Res<Assets<VoxelAnimationAsset>>,
-    characters: Query<&AnimationSet>,
     mut results: ResultRows,
 ) {
-    let mut invalidate = catalog.is_changed() || mode.is_changed();
+    let changed_tab = *results.tab != search.tab;
+    let mut invalidate = catalog.is_changed() || mode.is_changed() || changed_tab;
     for event in results.events.read() {
         if let AssetEvent::Modified { id } | AssetEvent::Removed { id } = event {
             invalidate |= Some(*id) == *results.displayed;
@@ -477,16 +707,40 @@ fn update_results(
         *results.displayed = None;
     }
     if !search.open {
+        *results.inventory = None;
+        return;
+    }
+
+    *results.tab = search.tab;
+    if search.tab != SearchTab::Models {
+        if changed_tab || results.inventory.is_none() || results.pairs.is_changed() {
+            let inventory = results
+                .inventory
+                .get_or_insert_with(|| Inventory::read(results.roots.as_deref()));
+            let matches = inventory.rows(search.tab, results.pairs.active.as_ref());
+            navigation.reset_scroll = true;
+            replace_rows(
+                &mut commands,
+                &results,
+                matches,
+                &search.query.to_lowercase(),
+            );
+        } else if search.is_changed() {
+            filter_rows(&mut results, &search.query.to_lowercase());
+        }
         return;
     }
 
     let handle = catalog
         .animations
         .as_ref()
-        .or_else(|| characters.iter().next().map(|set| &set.0));
-    let Some((handle, animation)) =
-        handle.and_then(|handle| animations.get(handle).map(|animation| (handle, animation)))
-    else {
+        .or_else(|| results.characters.iter().next().map(|set| &set.0));
+    let Some((handle, animation)) = handle.and_then(|handle| {
+        results
+            .animations
+            .get(handle)
+            .map(|animation| (handle, animation))
+    }) else {
         if results.rows.iter().any(|(_, row, _)| row.name.is_some()) {
             *results.displayed = None;
             navigation.reset_scroll = true;
@@ -497,24 +751,7 @@ fn update_results(
     if *results.displayed == Some(handle.id()) {
         if search.is_changed() {
             let query = search.query.to_lowercase();
-            let mut any = false;
-            let mut empty = None;
-            for (entity, row, node) in &mut results.rows {
-                if let Some(name) = &row.name {
-                    let visible = name.contains(&query);
-                    any |= visible;
-                    node.map_unchanged(|n| &mut n.display)
-                        .set_if_neq(row_display(visible));
-                } else {
-                    empty = Some(entity);
-                }
-            }
-            if let Some(entity) = empty
-                && let Ok((_, _, node)) = results.rows.get_mut(entity)
-            {
-                node.map_unchanged(|n| &mut n.display)
-                    .set_if_neq(row_display(!any));
-            }
+            filter_rows(&mut results, &query);
         }
         return;
     }
@@ -528,6 +765,27 @@ fn update_results(
         matches,
         &search.query.to_lowercase(),
     );
+}
+
+fn filter_rows(results: &mut ResultRows, query: &str) {
+    let mut any = false;
+    let mut empty = None;
+    for (entity, row, node) in &mut results.rows {
+        if let Some(name) = &row.name {
+            let visible = name.contains(query);
+            any |= visible;
+            node.map_unchanged(|n| &mut n.display)
+                .set_if_neq(row_display(visible));
+        } else {
+            empty = Some(entity);
+        }
+    }
+    if let Some(entity) = empty
+        && let Ok((_, _, node)) = results.rows.get_mut(entity)
+    {
+        node.map_unchanged(|n| &mut n.display)
+            .set_if_neq(row_display(!any));
+    }
 }
 
 fn row_display(visible: bool) -> Display {
@@ -654,7 +912,16 @@ fn replace_rows(
                         display: row_display(name.contains(query)),
                         width: percent(100),
                         min_width: percent(100),
-                        min_height: px(ROW_HEIGHT),
+                        min_height: px(
+                            if matches!(
+                                choice,
+                                SearchChoice::Package(..) | SearchChoice::Library(_)
+                            ) {
+                                48.
+                            } else {
+                                ROW_HEIGHT
+                            },
+                        ),
                         align_items: AlignItems::Center,
                         padding: UiRect::horizontal(px(8)),
                         flex_shrink: 0.0,
@@ -709,12 +976,14 @@ mod tests {
         let mut app = App::new();
         app.init_resource::<ViewerMode>()
             .init_resource::<SearchNavigation>()
+            .init_resource::<Pairings>()
             .init_resource::<LoadedCatalog>()
             .init_resource::<crate::plugins::viewer::catalog::ViewerSelection>()
             .init_resource::<Assets<VoxelAnimationAsset>>()
             .insert_resource(SearchState {
                 open: true,
                 query: "walk".into(),
+                ..default()
             })
             .add_systems(Update, apply_selection);
         let character = app

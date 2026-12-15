@@ -1,6 +1,6 @@
 # animatrwr — RWR packages, Workshop and multiple asset roots
 
-**Status** — Stage 5 complete · Stage 6 next · Bevy 0.20.1
+**Status** — Stage 6 implemented · Checkpoint F awaiting viewer review · Bevy 0.20.1
 
 **The viewer opens `game/vanilla` on every launch unless `--package` is supplied.** Use vanilla’s own animation library, prefer `soldier_agent_female` and `still`, and retain the embedded fallback if ordinary startup fails. Installing mods, adding search roots or switching packages in a previous session must never change this default.
 
@@ -339,12 +339,22 @@ cargo dev -- --package workshop/2263465540/running_from_exterminatus
 
 ### Stage 6 — Search interface
 
-- [ ] Add Models & Clips, Packages and Libraries to the existing search state. Keep filtering, mouse selection, scrolling and keyboard navigation.
-- [ ] Show package keys, origins, local animation availability and the active pairing. Allow discovery from the embedded viewer too.
-- [ ] Implement pending pair selection, session-only highlights and cancellation. Test with simulated successful and failed load results before enabling live swaps.
-- [ ] Preserve animation-only grid search and suppress conflicting shortcuts.
+- [x] Add Models & Clips, Packages and Libraries to the existing search state. Keep filtering, mouse selection, scrolling and keyboard navigation.
+- [x] Show package keys, origins, local animation availability and the active pairing. Allow discovery from the embedded viewer too.
+- [x] Implement pending pair selection, session-only highlights and cancellation. Test with simulated successful and failed load results before enabling live swaps.
+- [x] Preserve animation-only grid search and suppress conflicting shortcuts.
 
 **Checkpoint F** — Review tab layout, confirmation and cancellation with the current scene intact.
+
+#### Stage 6 results · based on `32460cc`
+
+The first visit to Packages or Libraries reads directory metadata for the open picker. Packages lists folders with a models directory. Libraries includes animation-only packages. Confirming a pair shows **Preview only** and leaves the scene and HUD pairing intact until Stage 7. Only a published catalogue updates session history.
+
+Fixture tests covered keyboard and mouse input, embedded fallback, explicit library confirmation, a failed replacement after a library disappeared, cancellation and shortcut suppression. The installed viewer/grid test checked HUD and picker state for vanilla, winter, WW2 and the Workshop package.
+
+Passed `cargo fmt --all --check`, `cargo check --workspace --all-targets --locked`, `cargo clippy -p animatrwr --all-targets --no-deps --locked -- -D warnings`, `cargo test --workspace --locked --quiet` and `cargo test --locked -p animatrwr --lib installed_package_viewer_and_grid -- --ignored --nocapture`.
+
+For visual review, run `cargo dev`, press **F**, then **Tab**, search for `vanilla.winter` and press **Enter**. Select `game/vanilla` in Libraries and verify the preview. Cancel with **Esc**. Try a local package by mouse, **Shift+Tab** directly to Libraries from Models & Clips, and **X** then **F** for animation-only grid search.
 
 ### Stage 7 — Live catalogue switching
 
@@ -408,8 +418,8 @@ cargo clippy --workspace --all-targets --locked -- -D warnings
 | B · Roots | `212d102` | One Steam library, 23 game packages and both Workshop items. Approved. |
 | C · Resolution | `819a19e` | Distinct vanilla and winter models, three local libraries, four pairings verified. Approved. |
 | D · Inventory and checks | `a0ea872` | 668 local candidates and 23 winter candidates accepted. Approved. |
-| E · CLI and loading | Based on `a0ea872` | Four automated viewer/grid selections and six PNGs verified. Approved for commit. |
-| F · Search interface | | |
+| E · CLI and loading | `8587ecd` | Four automated viewer/grid selections and six PNGs verified. Approved for commit. |
+| F · Search interface | Based on `32460cc` | Automated checks passed. Awaiting interactive layout and selection review. |
 | G · Live switching | | |
 | H · Benchmark and export | | |
 | I · Final verification | | |

@@ -115,7 +115,7 @@ fn core_spawns_two_passes_and_reports_completion_once_without_viewer() {
     );
 }
 
-fn viewer_with_catalog() -> App {
+pub(super) fn viewer_with_catalog() -> App {
     let mut app = core_app(App::new());
     app.add_message::<bevy::window::RequestRedraw>()
         .add_plugins((
@@ -547,7 +547,7 @@ fn broad_search_selects_late_rows_and_updates_the_orbit_after_model_changes() {
     check_center(app.world_mut(), tiny_center);
 }
 
-fn type_key(app: &mut App, code: KeyCode, text: &str) {
+pub(super) fn type_key(app: &mut App, code: KeyCode, text: &str) {
     queue_key(app, code, text, false);
     app.update();
 }
@@ -971,6 +971,34 @@ fn exercise_catalogue(app: App) {
         );
         std::thread::yield_now();
     }
+    if let Some(pair) = app
+        .world()
+        .get_resource::<rwr_catalog::integration::ActivePackage>()
+    {
+        let key = pair.package.to_string();
+        let library = pair.library.to_string();
+        type_key(&mut app, KeyCode::KeyF, "f");
+        type_key(&mut app, KeyCode::Tab, "");
+        type_key(&mut app, KeyCode::KeyA, &key);
+        let world = app.world_mut();
+        assert!(
+            world
+                .query::<&Text>()
+                .iter(world)
+                .any(|text| text.contains(&format!("Package: {key}\nAnimations: {library}")))
+        );
+        type_key(&mut app, KeyCode::Enter, "");
+        app.update();
+        let world = app.world_mut();
+        assert!(
+            world
+                .query::<&Text>()
+                .iter(world)
+                .any(|text| text.starts_with("Preview only")
+                    || text.contains(&format!("Choose animations for {key}")))
+        );
+        type_key(&mut app, KeyCode::Escape, "");
+    }
     let world = app.world_mut();
     assert_eq!(count::<DemoCharacter>(world), 0);
     let catalog = world.resource::<LoadedCatalog>();
@@ -1083,6 +1111,10 @@ fn f12_respects_viewer_state_and_cleans_up_after_timeout() {
     world.run_schedule(Last);
     assert_eq!(world.resource::<PhotoDraws>().entities, entities);
     assert_eq!(count::<Mesh3d>(world), 4);
+    world.init_resource::<Assets<Image>>();
+    type_key(&mut app, KeyCode::KeyF, "f");
+    let world = app.world_mut();
+    assert!(!world.resource::<SearchState>().open);
     world.resource_mut::<Preparation>().expire();
     world.run_schedule(Last);
     assert!(world.resource::<Notice>().text.contains("timed out"));

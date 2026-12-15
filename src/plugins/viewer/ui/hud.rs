@@ -77,6 +77,7 @@ fn setup_viewer_hud(mut commands: Commands) {
 
 #[derive(bevy::ecs::system::SystemParam)]
 struct HudData<'w> {
+    package: Option<Res<'w, rwr_catalog::integration::ActivePackage>>,
     notice: Option<Res<'w, super::super::photo::Notice>>,
     progress: Option<Res<'w, BenchmarkProgress>>,
     settings: Res<'w, VoxelRenderSettings>,
@@ -117,6 +118,7 @@ fn update_viewer_hud(
     mut cache: Local<HudCache>,
 ) {
     let HudData {
+        package,
         notice,
         progress,
         settings,
@@ -159,6 +161,14 @@ fn update_viewer_hud(
             write!(cache.content, " src ({:.2}%)", counts.reduction_percent()).unwrap();
         }
         cache.content.push('\n');
+    }
+    if let Some(package) = package.filter(|_| !catalog.models.is_empty()) {
+        writeln!(
+            cache.content,
+            "Package: {}\nAnimations: {} ({:?})",
+            package.package, package.library, package.origin
+        )
+        .unwrap();
     }
     if let Some(progress) = &progress {
         cache.content.push_str(&progress.text);
@@ -229,7 +239,7 @@ fn update_viewer_hud(
             let model_controls = if *mode == ViewerMode::StressTest {
                 "F: Find animation\nP/N: Previous/next clip\nSpace: Pause/resume/replay\n,/.: Step one frame"
             } else {
-                "F: Find model/animation\nK/M: Previous/next model\nP/N: Previous/next clip\nSpace: Pause/resume/replay\n,/.: Step one frame"
+                "F: Find model/clip/package\nK/M: Previous/next model\nP/N: Previous/next clip\nSpace: Pause/resume/replay\n,/.: Step one frame"
             };
             let stress_controls = if *mode == ViewerMode::StressTest {
                 "X: Exit stress test\n"

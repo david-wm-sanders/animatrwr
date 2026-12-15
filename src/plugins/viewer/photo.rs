@@ -25,13 +25,13 @@ use rwr_catalog::integration::LoadedCatalog;
 use std::path::{Path, PathBuf};
 
 #[derive(Resource)]
-struct Snapshot(PathBuf);
+pub(super) struct Snapshot(PathBuf);
 
 #[derive(Resource)]
 struct ScreenshotDirectory(PathBuf);
 
 #[derive(Resource)]
-struct Saving(Task<Result<PathBuf, String>>);
+pub(super) struct Saving(Task<Result<PathBuf, String>>);
 
 #[derive(Resource)]
 pub(super) struct Notice {
