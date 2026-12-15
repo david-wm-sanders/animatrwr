@@ -1,6 +1,6 @@
 # animatrwr — Investigate bone rotational anomalies
 
-**Status** — Stage 1 source review recorded · Checkpoint A open · RWR's roll calculation remains unknown
+**Status** — Checkpoint A direction agreed · Next, review related RWR imports and trace the current transform · Shortest arc is the first alternative to test
 
 The pink cowboy's raised arm appears to twist abruptly while swinging an invisible lasso. Can we explain the motion from the authored joint positions, the way we infer bone rotation, or the way the renderer draws the voxels? Establish what RWR does where the evidence permits and decide together how animatrwr should behave.
 
@@ -8,11 +8,11 @@ The pink cowboy's raised arm appears to twist abruptly while swinging an invisib
 
 | Stage | Deliverable | Status |
 | --- | --- | --- |
-| 1 | OGRE 1.7.4 and RWR rendering evidence | Source review complete · Awaiting joint review |
-| 2 | Explanation of animatrwr's transformations | Pending |
+| 1 | OGRE 1.7.4 and RWR rendering evidence | Source review complete · Checkpoint A direction recorded |
+| 2 | Check related imports and trace the transform from stick to voxel | Next |
 | 3 | Reproduction and diagnosis | Pending · Checkpoint B |
-| 4 | Comparison of rotation strategies | Provisional |
-| 5 | Isolated A/B experiments | Provisional · Checkpoint C |
+| 4 | Define and validate the three rotation methods | Proposed · Subject to Checkpoint B |
+| 5 | Compare the three methods on identical poses | Proposed · Checkpoint C |
 | 6 | Visual, numerical and playback regression checks | Provisional |
 | 7 | Decision on production changes | Provisional · Checkpoint D |
 
@@ -96,18 +96,30 @@ Read these files relative to `RunningWithRifles/media/packages/vanilla/materials
 
 **Unknown** — These assets establish the shader interface. They leave open how RWR converts particle positions to matrices, which coordinate space the input points occupy, and which technique runs for a given game configuration. The shader cannot tell us whether RWR uses OGRE tracks, manual bone control or directly supplied transforms.
 
-### Avenues for joint review
+### RWR imports reported by the user
 
-| Avenue | What would distinguish it? |
+The user reports that RWR imports the following OGRE symbols. The source references establish what each can do. The link to the soldier renderer remains unverified.
+
+| Reported import | Meaning for this investigation |
 | --- | --- |
-| Trace the matrix producer | If game-side source or documentation becomes available, follow the 17 parameters back to their producer. Look for authored or derived quaternions, manual bone updates or direct matrix construction. OGRE permits manual control (`OgreBone.cpp:85`) and custom track sampling (`OgreAnimationTrack.cpp:382`). Their use by RWR is unconfirmed. |
-| Compare visible motion in RWR | Choose a shared vanilla clip with an asymmetric sleeve or hand. Match pose, camera and model as closely as possible. Track an off-axis colour landmark relative to the elbow and wrist. Record timing or perspective uncertainty. The custom lasso is a local diagnostic case. |
-| Isolate direction from roll | Compare the current projected reference with shortest-arc swing on identical sampled particles. Include the pre-`00047c4` approach and check the reversal convention against OGRE's helper. A similar picture supports a candidate without proving its provenance. |
-| Isolate interpolation order | Compare deriving orientation after particle interpolation with interpolating orientations derived at the keys. Check exact keys separately from intermediate samples. A twist already present at a key needs a different explanation from one introduced between keys. |
+| `Vector3::getRotationTo` | Strongest lead for a direct stick rotation. It can align a bind direction with a posed direction using only those two vectors. Other uses include camera and scene-node alignment (`OgreCamera.cpp:207,376`, `OgreSceneNode.cpp:561,582`). |
+| `AnimableObject` and `AnimableValue` | Generic interfaces for properties such as vectors, quaternions and colours. Numeric animation tracks can drive them (`OgreAnimable.h:71,237`, `OgreAnimationTrack.cpp:319`). Even a generic `MovableObject` inherits `AnimableObject` (`OgreMovableObject.h:59`). |
+| `AnimationState` | Stores playback state including time, weight and enablement (`OgreAnimationState.h:52`). It does not specify how a stick's orientation is calculated. |
 
-**Checkpoint A — Awaiting joint review.** Decide whether to seek more RWR evidence first or proceed with animatrwr's measurable behaviour. If the original roll convention remains unknown, agree how to weigh visible game fidelity against smooth motion. Select the comparisons to carry forward before starting Stage 2.
+**Working hypothesis** — RWR could rotate each stick's voxel cloud directly from its bind direction to its current direction, without consulting a neighbouring stick. If that explains the cowboy's arm, both shortest-arc methods should reduce the same roll spike while preserving the sampled joint motion. A smoother result alone cannot identify the algorithm RWR uses.
 
-## Stage 2 — Trace animatrwr's transformations
+**Checkpoint A — Direction agreed.** Check related imports next, then establish the baseline and prioritise the three-way comparison below. Keep visual fidelity to RWR and motion continuity as separate findings. Defer any trade-off between them until there is comparative evidence.
+
+## Stage 2 — Check related imports and trace the transform
+
+### 2a · Narrow down the possible RWR paths
+
+- [ ] Review the available RWR import listing for `Ogre::Matrix4::makeTransform`, `Ogre::Bone`, `Ogre::Skeleton` and `Ogre::SkeletonInstance`. Record the game build, module, exact methods and source of the report. Distinguish present, absent from the listing and unavailable for review.
+- [ ] Compare the evidence for direct matrix construction (`OgreMatrix4.cpp:202`), manual bone control (`OgreBone.cpp:85`) and standard skeletal tracks. An import can serve unrelated systems, and inline calls can leave no import. If the listing is incomplete, record the uncertainty and continue with the measurable comparison.
+
+### 2b · Trace animatrwr's transformations
+
+For a rest-space point `p`, let `a₀` be the stick's bind pivot and `a` its posed pivot. The unit-scale mapping to check is **`p′ = a + R × (p − a₀)`**. The equivalent matrix has translation `a − R × a₀`. Keep that pivot calculation constant across the three methods. Only the choice of rotation `R` should vary.
 
 - [ ] Compare commit `00047c4` with its parent. Determine what motivated the move from shortest-arc rotation to reference sticks and which cases the existing tests protect.
 - [ ] Trace [model loading](../../crates/bevy_rwr_assets/src/model.rs), [frame construction](../../crates/bevy_rwr_assets/src/skeleton.rs), [playback and blending](../../crates/bevy_voxel_anim/src/animation.rs) and both billboard passes. Account for directed endpoints, pivot choice, inverse bind pose and rigid segment lengths.
@@ -138,17 +150,35 @@ flowchart LR
 - [ ] Compare particle trajectories, CPU-transformed centres and final silhouettes. Check whether shortened sticks, rigid limb endpoints, occlusion or billboard coverage explain the symptom. A smooth stick overlay alone cannot rule out roll.
 - [ ] Look for equivalent events in vanilla `salute`, `running` and `still` and the [hand-authored wave](../skills/hand-author-rwr-animations/references/wave-v02.md). Record unaffected controls as well as failures.
 
-**Checkpoint B** — Agree which observations the proposed cause explains. Decide whether to pursue rotation experiments, investigate another part of the pipeline or stop.
+**Checkpoint B** — Review the measured spikes and decide whether to run the three-way comparison. If the anomaly is already explained by the particle trajectories or rendering, redirect the investigation before building alternatives.
 
-## Stage 4 — Compare candidate strategies
+## Stage 4 — Define and validate the three rotation methods
 
-- [ ] Revise this shortlist using the diagnosis. For each retained candidate, state what should improve, what could regress and how to distinguish the two.
+| Method | Rotation for the same sampled stick | What it tests |
+| --- | --- | --- |
+| A · Current animatrwr | Use the existing `bone_rotation` with its projected reference and fallbacks unchanged. | Establish when the neighbouring reference contributes roll. |
+| B · Historical animatrwr | Reproduce `Quat::from_rotation_arc(rest, direction)` from `00047c4^` in the same build as A. Record the resolved `glam` version. | Isolate the effect of removing the reference stick while keeping the rest of today's renderer. |
+| C · OGRE 1.7.4 | Port `Vector3::getRotationTo` from `OgreMain/include/OgreVector3.h:649` to Rust, using its default zero fallback-axis argument. | Determine whether OGRE's numerical and half-turn conventions produce a meaningful difference from B. |
+
+- [ ] Keep experiment code under `experiments/`. Use the same directed sticks, input validation, particle samples, bind pivots and skin matrix composition for A, B and C. Preserve the current zero-length guard for all three and record when it runs.
+- [ ] For C, preserve OGRE's input normalisation, identity case, near-opposite test (`dot < 1e-6 − 1`), fallback axis selection and ordinary cross-product quaternion calculation. Check the optional supplied-axis branch separately. RWR's argument choice is unknown.
+- [ ] Verify C against the supplied C++ helper on identical, perpendicular, oblique, exactly opposite and nearly opposite directions on both sides of the threshold. Include a reversal along X to exercise the alternate axis. Compare transformed basis vectors so equivalent quaternions of opposite sign agree.
+- [ ] Verify bind identity, pivot placement and direction alignment for each method. Report angular error near a half-turn separately. Distinguish a near-opposite bind and pose direction from a near-parallel roll reference.
+
+## Stage 5 — Compare the three methods on identical poses
+
+- [ ] Run A, B and C through the same isolated Photographrwr setup. First confirm that A reproduces the Stage 3 baseline. Freeze the original XML, voxel bindings, pose times, camera, point size and outline settings.
+- [ ] Produce synchronised A/B/C previews and a contact sheet for the reported view. Repeat the 40 FPS measurements for sticks 12 and 13 around 0.5 seconds, frames `0030`–`0032` and the loop seam. Report peak signed roll, swing, off-axis displacement and visible artefacts for each method.
+- [ ] Compare A with B to isolate reference-driven roll. Compare B with C to isolate shortest-arc implementation differences. If B and C agree on the cowboy, use the synthetic reversal cases to explain any differences without claiming a visual advantage.
+- [ ] Repeat on the unaffected controls. If comparable RWR footage is available, use a shared vanilla clip and track an asymmetric sleeve or hand landmark relative to the elbow and wrist. Record camera and timing uncertainty separately from motion quality.
+
+**Checkpoint C** — Review the three approaches together. Decide whether any improvement survives the controls, whether a simpler method is sufficient and whether further evidence from RWR is needed. Select a candidate for Stage 6 or revisit the alternatives below.
+
+### Reserve options if the comparison leaves the anomaly unexplained
 
 | Candidate | Potential benefit | Main risk or limitation |
 | --- | --- | --- |
-| Current projected reference | Preserves roll informed by nearby anatomy | Poor conditioning near parallel alignment |
 | Translation only, as a control | Isolates the contribution of all rotation | Clouds retain their bind orientation when limbs swing |
-| Shortest arc from bind direction | Tests swing alone against the historical implementation and OGRE's `getRotationTo` | Ambiguous half-turn and no anatomical twist cue |
 | Interpolate key orientations with NLERP or SLERP | Tests whether intermediate reference alignment causes a spike | Key poses may already contain twist. The interpolated axis may miss the sampled endpoint. Measure that error alongside roll. |
 | Better reference selection | Uses a stronger anatomical cue | Switching references can cause sudden jumps |
 | Weighted references | Reduces dependence on one stick | Conflicting axes may cancel |
@@ -156,13 +186,6 @@ flowchart LR
 | Rotation-minimising transport | Limits incidental twist between samples | History dependence, loop drift and seeking |
 | Hybrid approach | Can preserve well-conditioned poses | Blending conventions and thresholds need verification |
 | Approach supported by OGRE or RWR evidence | May improve fidelity | Requires evidence of the actual game path |
-
-## Stage 5 — Run isolated A/B experiments
-
-- [ ] Prototype only the agreed candidates under `experiments/`. Retain the unchanged production implementation as the baseline. Vary one rotation decision at a time.
-- [ ] Use matched Photographrwr captures, synchronised previews and motion traces. Compare the problematic intervals and unaffected controls against the Checkpoint A priorities. Keep the authored animation and model unchanged.
-
-**Checkpoint C** — Review comparisons together. Select a candidate for wider verification only if the evidence supports it.
 
 ## Stage 6 — Verify motion and compatibility
 
@@ -180,7 +203,7 @@ flowchart LR
 
 | Checkpoint | Revision and evidence | Decision and changes to remaining stages |
 | --- | --- | --- |
-| A · OGRE and RWR discovery | `4cec5f2` · OGRE 1.7.4 source and installed vanilla material chain reviewed | Open · Choose the next evidence source and comparison priorities together |
+| A · OGRE and RWR discovery | `f4761ea` · OGRE source review, vanilla material chain and subsequent user-reported imports | Check related imports, trace the pivot and prioritise current rotation vs historical shortest arc vs OGRE 1.7.4. RWR's soldier-specific use remains unconfirmed. |
 | B · Diagnosis | | |
 | C · Experiments | | |
 | D · Recommendation | | |
