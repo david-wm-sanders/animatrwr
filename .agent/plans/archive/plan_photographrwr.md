@@ -78,9 +78,9 @@ Press **F12** in single view to save a transparent PNG under `screenshots/`. Pre
 
 **Evidence** — The development build, `cargo check --all-targets` and formatting checks for the edited Rust files passed. The executable printed help with examples (exit 0). Eight valid Photographrwr requests reached the temporary validation endpoint (exit 1 pending the Phase 2 runtime). All 41 invalid invocations returned CLI errors (exit 2). The output checks confirmed that existing files were preserved and no images were created.
 
-The [CLI parser](../../src/cli.rs) also passed 18 viewer and benchmark argument combinations covering default startup, both presets, partial grid and sticks, each with and without an explicit installation path. These checks exercised argument parsing without opening a viewer or timing a benchmark.
+The [CLI parser](../../../src/cli.rs) also passed 18 viewer and benchmark argument combinations covering default startup, both presets, partial grid and sticks, each with and without an explicit installation path. These checks exercised argument parsing without opening a viewer or timing a benchmark.
 
-- [x] Introduce structured parsing with `clap` derive in the [application entry point](../../src/main.rs). Preserve existing viewer, discovery and benchmark invocations.
+- [x] Introduce structured parsing with `clap` derive in the [application entry point](../../../src/main.rs). Preserve existing viewer, discovery and benchmark invocations.
 - [x] Validate mode combinations, dimensions, numeric ranges and output destinations before rendering. Reject non-finite inputs.
 - [x] Include examples in `--help` and return actionable errors with a non-zero exit status.
 
@@ -114,10 +114,10 @@ Prepare one full-detail character for offscreen rendering without opening a wind
 
 ### Stage 1 — Extract shared catalogue infrastructure
 
-- [x] Move `DiscoveredRwrFiles` and RWR asset source configuration into [the shared catalogue](../../src/catalog.rs). Re-export the existing viewer API so current callers continue to work.
-- [x] Add a fallible entry point for [installation discovery](../../src/discovery.rs). Preserve the cause of missing installations, invalid overrides and failed directory scans.
+- [x] Move `DiscoveredRwrFiles` and RWR asset source configuration into [the shared catalogue](../../../src/catalog.rs). Re-export the existing viewer API so current callers continue to work.
+- [x] Add a fallible entry point for [installation discovery](../../../src/discovery.rs). Preserve the cause of missing installations, invalid overrides and failed directory scans.
 - [x] Share XML asset requests, conversion to typed assets, animation particle validation and model compatibility checks. Preserve discovery order and the viewer’s compatibility rules.
-- [x] Keep embedded fallback, interactive selection, grid transitions and viewer loading state in the [viewer catalogue](../../src/plugins/viewer/catalog.rs).
+- [x] Keep embedded fallback, interactive selection, grid transitions and viewer loading state in the [viewer catalogue](../../../src/plugins/viewer/catalog.rs).
 
 **Evidence** — `cargo check --all-targets` and formatting checks for the edited Rust files passed. All four catalogue tests passed with `cargo test --features bevy/dynamic_linking --lib catalog::`, covering invalid overrides, scan failures, discovery order, default selection and fallback for incompatible animations. The user confirmed the viewer passed manual review with `cargo dev`.
 
@@ -132,7 +132,7 @@ Suggested commit — `Extract shared RWR catalogue discovery and asset validatio
 - [x] For individual shots and sequences, request only the resolved model XML and shared animation XML. Reject incompatible skeletons, empty voxel clouds and invalid animation data.
 - [x] For `--all-models`, retain ordered candidate paths and resolve the shared animation. Report the candidate count and clip. Phase 6 will process the models sequentially.
 
-**Evidence** — Five [selection tests](../../src/plugins/photographrwr/tests.rs) and four catalogue tests passed, along with `cargo check --all-targets` and formatting checks on the edited files. An in-memory RWR source verified one model request for an individual selection and zero for a catalogue selection. Stage 3 will connect the CLI to the runtime. Installed-game acceptance checks remain scheduled for Stage 6.
+**Evidence** — Five [selection tests](../../../src/plugins/photographrwr/tests.rs) and four catalogue tests passed, along with `cargo check --all-targets` and formatting checks on the edited files. An in-memory RWR source verified one model request for an individual selection and zero for a catalogue selection. Stage 3 will connect the CLI to the runtime. Installed-game acceptance checks remain scheduled for Stage 6.
 
 **Acceptance** — A request such as `--model SOLDIER_AGENT_FEMALE --animation running` resolves the intended assets without loading the whole catalogue.
 
@@ -140,10 +140,10 @@ Suggested commit — `Resolve Photographrwr model and animation selections from 
 
 ### Stage 3 — Start the windowless Bevy runtime
 
-- [x] Route `--render` to a separate setup path in the [entry point](../../src/main.rs) before constructing the interactive viewer. Pass validated CLI settings to `PhotographrwrPlugin` through a dedicated request type.
+- [x] Route `--render` to a separate setup path in the [entry point](../../../src/main.rs) before constructing the interactive viewer. Pass validated CLI settings to `PhotographrwrPlugin` through a dedicated request type.
 - [x] Add the plugin under `src/plugins/photographrwr/`. Follow Bevy 0.20.1’s `examples/app/headless_renderer.rs` for windowless startup.
 - [x] Set `WindowPlugin.primary_window` to `None`, use `ExitCondition::DontExit`, disable `WinitPlugin` and drive the app with `ScheduleRunnerPlugin`.
-- [x] Retain the asset server, rendering sub-app, GPU device, material and shader infrastructure and [VoxelAnimPlugin](../../src/plugins/voxel_anim/mod.rs).
+- [x] Retain the asset server, rendering sub-app, GPU device, material and shader infrastructure and [VoxelAnimPlugin](../../../src/plugins/voxel_anim/mod.rs).
 - [x] Exclude viewer and LAB BENCH plugins, interactive cameras, controls, search, HUD and embedded demo spawning.
 
 **Evidence** — `cargo test --features bevy/dynamic_linking --bin animatrwr photographrwr_loads_without_a_window -- --ignored` passed on an RTX 5070 Ti with Vulkan. The schedule loaded in-memory animation XML with a render sub-app and GPU device, zero windows and zero cameras. The runtime deliberately exits non-zero after loading until capture is available. All nine focused catalogue and selection tests, `cargo check --all-targets` and formatting checks on the edited files passed. Installed-game checks remain scheduled for Stage 6.
@@ -162,7 +162,7 @@ flowchart LR
 ```
 
 - [x] Retain strong asset handles while loading asynchronously. Check both load states for failure, validate XML types and particle compatibility, then move the parsed assets into typed collections.
-- [x] Spawn one character through the existing [spawn pipeline](../../src/plugins/voxel_anim/spawn.rs) with hollowing disabled. Pause at the start of the resolved clip. Phase 5 handles requested timestamps and sequences.
+- [x] Spawn one character through the existing [spawn pipeline](../../../src/plugins/voxel_anim/spawn.rs) with hollowing disabled. Pause at the start of the resolved clip. Phase 5 handles requested timestamps and sequences.
 - [x] Wait for skeleton creation and both main and outline passes. Check mesh, point buffer and material handles and confirm GPU and source voxel counts agree.
 - [x] Retain the prepared character and request at the handoff to Phase 3. The catalogue path reaches readiness after shared clip validation without spawning a grid.
 - [x] Print a preparation summary and exit automatically. Until PNG capture is available, return a non-zero status even after successful preparation so scripts cannot mistake it for a completed export.
@@ -263,7 +263,7 @@ Setting `WGPU_BACKEND=gl` for one process reproduced an unavailable adapter. Bev
 
 **Viewer regressions** — Normal startup selected soldier_agent_female from 267 usable models. An invalid `--rwr-dir` selected the embedded fallback. `--benchmark --standard --partial-grid --sticks` opened LAB BENCH with partial grid enabled. Each test window exited 0 when closed after startup. No timed benchmark was completed.
 
-**HUD regression resolved** — The initial focused run passed 15 of 16 tests. The fallback round-trip expected the old voxel label. Updated the [viewer tests](../../src/plugins/viewer/tests.rs) to check the GPU count alone at full detail, both counts and the reduction percentage with hollowing, and the placement of benchmark progress. `cargo test --features bevy/dynamic_linking --lib` passed all 65 enabled tests with two ignored. Formatting passed.
+**HUD regression resolved** — The initial focused run passed 15 of 16 tests. The fallback round-trip expected the old voxel label. Updated the [viewer tests](../../../src/plugins/viewer/tests.rs) to check the GPU count alone at full detail, both counts and the reduction percentage with hollowing, and the placement of benchmark progress. `cargo test --features bevy/dynamic_linking --lib` passed all 65 enabled tests with two ignored. Formatting passed.
 
 **Phase 2 acceptance** — Photographrwr reliably discovers, resolves, loads and prepares the intended character without a window. Failed requests identify the cause and terminate. Checkpoint A remains open until Phase 3 produces a transparent PNG for visual review.
 
@@ -278,14 +278,14 @@ Setting `WGPU_BACKEND=gl` for one process reproduced an unavailable adapter. Bev
 | Separate silhouette mask | Explicit control over alpha | Extra rendering and compositing pass |
 | Background colour removal | Simple post-processing | Can erase model colours and leave fringes |
 
-Start with **native RGBA capture and 4× MSAA**. Use Bevy’s `Screenshot::image` for the offscreen target. The [capture example](../../examples/outline_references.rs) photographs the primary window and writes RGB. Leave it unchanged. Read RGBA directly from `ScreenshotCaptured` because Bevy’s `save_to_disk` drops alpha for 8-bit images.
+Start with **native RGBA capture and 4× MSAA**. Use Bevy’s `Screenshot::image` for the offscreen target. The [capture example](../../../examples/outline_references.rs) photographs the primary window and writes RGB. Leave it unchanged. Read RGBA directly from `ScreenshotCaptured` because Bevy’s `save_to_disk` drops alpha for 8-bit images.
 
 Run basic checks after each stage and pause for review before committing and continuing. Reserve the full acceptance suite for Stage 6.
 
 ### Stage 1 — Create the offscreen render target
 
-- [x] Add a capture module to the [Photographrwr plugin](../../src/plugins/photographrwr/mod.rs). Create a single-sample `Rgba8UnormSrgb` image with the required render and capture usages. Retain its handle throughout capture.
-- [x] Honour `--width` and `--height` (default 1024 × 1024). Target the image with a temporary perspective camera using the [single viewer’s initial front-facing placement](../../src/plugins/viewer/camera.rs).
+- [x] Add a capture module to the [Photographrwr plugin](../../../src/plugins/photographrwr/mod.rs). Create a single-sample `Rgba8UnormSrgb` image with the required render and capture usages. Retain its handle throughout capture.
+- [x] Honour `--width` and `--height` (default 1024 × 1024). Target the image with a temporary perspective camera using the [single viewer’s initial front-facing placement](../../../src/plugins/viewer/camera.rs).
 - [x] Set a camera-specific transparent black clear colour and 4× MSAA. Preserve the dark backgrounds in both interactive views.
 - [x] Update the headless smoke test to verify character preparation, camera target, dimensions, format, clear colour and MSAA with no windows.
 
@@ -297,7 +297,7 @@ Suggested commit — `Create a transparent offscreen render target for Photograp
 
 ### Stage 2 — Isolate the photographed character
 
-- [x] Assign a dedicated render layer to the camera and both [voxel draws](../../src/plugins/voxel_anim/skinned_billboard.wesl). Preserve full geometry, colours, opaque black outlines and shared depth.
+- [x] Assign a dedicated render layer to the camera and both [voxel draws](../../../src/plugins/voxel_anim/skinned_billboard.wesl). Preserve full geometry, colours, opaque black outlines and shared depth.
 - [x] Exclude diagnostic gizmos and ordinary scene entities. Headless mode already excludes UI. Route UI explicitly to the live camera when adding F12 in Phase 7.
 - [x] Make capture setup reusable with a future snapshot of the live character.
 - [x] Verify both draws share the camera layer, default-layer entities are excluded and playback remains paused at zero seconds. Run existing voxel rendering and preparation tests.
@@ -336,7 +336,7 @@ Suggested commit — `Capture offscreen Photographrwr images using Bevy screensh
 
 ### Stage 4 — Encode and save transparent PNGs
 
-- [x] Promote `png` to a runtime dependency in [Cargo.toml](../../Cargo.toml). Build an independently testable 8-bit RGBA encoder with sRGB metadata. Set fully transparent pixels to transparent black.
+- [x] Promote `png` to a runtime dependency in [Cargo.toml](../../../Cargo.toml). Build an independently testable 8-bit RGBA encoder with sRGB metadata. Set fully transparent pixels to transparent black.
 - [x] Create missing parent directories as needed. Write a temporary file in the destination directory, publish the completed image respecting `--overwrite` and clean up after failures.
 - [x] Report the saved path and dimensions. Exit successfully only after publication succeeds.
 - [x] Round-trip synthetic opaque, partially transparent and fully transparent pixels. Use temporary directories to test existing files with and without overwrite, invalid paths, failed writes and cleanup.
@@ -448,7 +448,7 @@ Apply optical zoom last, including with explicit distance. Values above 1 permit
 
 ### Stage 1 — Extract reusable posed geometry bounds
 
-- [x] Reuse the [posed bone bounds](../../src/plugins/voxel_anim/bounds.rs). Provide crate-internal access to individual bind-space boxes without changing the public plugin API.
+- [x] Reuse the [posed bone bounds](../../../src/plugins/voxel_anim/bounds.rs). Provide crate-internal access to individual bind-space boxes without changing the public plugin API.
 - [x] Provide a reusable iterator or helper over box corners transformed by the evaluated skin matrices and character world transform.
 - [x] Read billboard sizes from the actual main and outline materials. Keep viewer culling unchanged.
 - [x] Reject missing, empty or non-finite geometry with actionable errors.
@@ -461,7 +461,7 @@ Suggested commit — `Expose reusable posed voxel bounds for Photographrwr frami
 ### Stage 2 — Implement automatic perspective fitting
 
 - [x] Introduce a dedicated camera module with pure calculations returning a transform and perspective projection.
-- [x] Construct orientation from yaw, pitch and roll. Match the [single viewer](../../src/plugins/viewer/camera.rs) by starting on positive Z looking towards the pose with Y as world up.
+- [x] Construct orientation from yaw, pitch and roll. Match the [single viewer](../../../src/plugins/viewer/camera.rs) by starting on positive Z looking towards the pose with Y as world up.
 - [x] Transform posed bone corners into camera-aligned coordinates. Use the midpoint of their combined extents as the automatic orbit centre.
 - [x] Expand the horizontal and vertical extents once by the largest billboard half-width, including the outline. Account for depth, aspect ratio and per-side padding.
 - [x] Calculate a safe distance and clipping planes enclosing the geometry, including the outline depth bias. Allow a small numerical safety margin.
@@ -497,7 +497,7 @@ Suggested commit — `Automatically frame Photographrwr headless captures`
 
 ### Stage 4 — Enable manual camera controls
 
-- [x] Connect the [existing CLI arguments](../../src/cli.rs) to framing and remove the temporary camera rejection. Retain validation of finite values and numeric ranges.
+- [x] Connect the [existing CLI arguments](../../../src/cli.rs) to framing and remove the temporary camera rejection. Retain validation of finite values and numeric ranges.
 - [x] Implement explicit target and distance overrides. Apply optical zoom after positioning the camera.
 
 ```text
@@ -619,7 +619,7 @@ Suggested commit — `Verify Photographrwr camera framing and tune default compo
 
 ## Phase 5 — Animation sampling and sequences
 
-- [x] Reuse [clip sampling and skinning](../../src/plugins/voxel_anim/animation.rs). Evaluate explicitly requested poses independently of render-loop speed.
+- [x] Reuse [clip sampling and skinning](../../../src/plugins/voxel_anim/animation.rs). Evaluate explicitly requested poses independently of render-loop speed.
 - [x] For a single photograph, convert playback seconds using the authored clip speed. Apply normal looping or one-shot endpoint behaviour and hold the pose until capture completes.
 - [x] For `--sequence` alone, export each authored keyframe in chronological order.
 - [x] For `--sequence --fps`, calculate each timestamp from its frame index and rate. Match viewer interpolation and the clip speed multiplier.
@@ -677,7 +677,7 @@ Suggested commit — `Export transparent photographs of the complete model catal
 
 ## Phase 7 — F12 viewer capture
 
-- [x] Add `F12: Save photograph` under `SPECIAL:` in the [viewer HUD](../../src/plugins/viewer/ui/hud.rs). Support discovered characters and the embedded fallback. Suppress capture during search, LAB BENCH and automated runs.
+- [x] Add `F12: Save photograph` under `SPECIAL:` in the [viewer HUD](../../../src/plugins/viewer/ui/hud.rs). Support discovered characters and the embedded fallback. Suppress capture during search, LAB BENCH and automated runs.
 - [x] Snapshot the selected character’s evaluated pose, including cross-fades, current mesh and point buffer, hollowing mode, skinning bypass, colour settings and both material passes.
 - [x] Copy the current camera transform, projection and physical viewport dimensions. Use the shared offscreen pipeline so the live background, UI and skeleton lines stay out of the PNG.
 - [x] Allow playback to continue during readback. Hold snapshot resources until completion, prevent overlapping requests and release temporary entities and assets on success or failure.
@@ -705,7 +705,7 @@ Suggested commit — `Capture transparent single-view photographs with F12`
 - [x] Test framing at multiple aspect ratios and check PNG dimensions, colour channels, alpha, failure handling and resource cleanup.
 - [x] Compare equivalent viewer and headless captures at 512, 1024 and 2048 pixels. Inspect representative models and verify the full installed catalogue for missing, empty or duplicate output.
 - [x] Confirm the normal viewer and LAB BENCH retain their dark backgrounds and controls.
-- [x] Document the CLI, camera conventions, transparency, frame timing, output naming and F12 in the [README](../../README.md).
+- [x] Document the CLI, camera conventions, transparency, frame timing, output naming and F12 in the [README](../../../README.md).
 - [x] Run the project checks and record outcomes.
 
 ```powershell
@@ -749,6 +749,36 @@ cargo dev -- --render --all-models --width 256 --height 256 --output target/phot
 
 ## Future possibilities
 
-**Isometric-style camera preset** — Keep `--yaw 45 --pitch 30 --fov 15` as a candidate preset. The user liked the elevated view of `costume_panda` running at 30 FPS. The narrow perspective FOV approximates an isometric look while retaining the existing perspective camera.
+These are optional experiments. The commands below use existing features. Start with the camera preset if the goal is to reproduce the panda view, or sprite sheets if the goal is to use the animations in a game.
 
-Consider orthographic sprite rendering, turntables, sprite sheets, custom backgrounds, batch configuration, animation ranges and catalogue-wide sequences separately. Numbered PNGs can be assembled into GIFs with external tools.
+### Camera presets and orthographic sprites
+
+The preferred panda view uses a narrow perspective field of view. Keep this command as a reference for an **isometric-style preset**.
+
+```powershell
+cargo dev -- --render --model costume_panda --animation running --sequence --fps 30 --yaw 45 --pitch 30 --fov 15 --output ./renders/panda-reference
+```
+
+A preset could supply those three defaults while allowing individual overrides. Compare its output with the explicit command frame by frame. Check whether the same angles keep faces and limbs readable on smaller models before offering it as a general shortcut.
+
+**Orthographic projection** would keep objects the same apparent size as they move towards the camera. For a true isometric view, try 45° yaw and approximately 35.264° elevation so the three world axes have equal projected lengths. Compare that with the preferred 30° elevation. Fit the projected pose bounds using a fixed world-space height across the sequence. Check billboard size, outline thickness and foot placement at 64 and 128 pixels. Decide whether sprites need a shared pixels-per-world-unit scale across models, since fitting each model independently loses relative height.
+
+### Turntables and animation ranges
+
+| Experiment | First trial | What to check |
+| --- | --- | --- |
+| Turntable | Freeze one pose and orbit in 24 steps of 15°. Export 0° through 345°. | Fit one distance across all angles and hold the pivot fixed. Check the last-to-first transition for a pause or apparent size changes. |
+| Directional sprites | Export the same running loop from eight yaw angles 45° apart. | Reuse timestamps and a common ground anchor so switching direction preserves the stride and foot position. |
+| Animation ranges | Sample a short interval in playback seconds, including the start and excluding the end. | Compare adjacent ranges with the full sequence at the same FPS. Define how off-grid boundaries, loop crossings and the final one-shot pose work before exposing flags. |
+
+### Sprite sheets and backgrounds
+
+**Sprite sheets** can be prototyped as a separate packing step over numbered PNGs. Start with a fixed grid of equal-sized cells and a small manifest containing frame rectangles, playback times and a shared pivot. Test the six-frame running loop in a 3 × 2 sheet by extracting each cell and comparing it with its source PNG. Trimming transparent borders saves space but requires a per-frame offset to prevent jitter. Test gutters with linear filtering before packing multiple clips together.
+
+**Custom backgrounds** already work for animation delivery through the [sequence converter](../../../scripts/Convert-Sequence.ps1). It supports transparent WebP and solid backgrounds for WebP, GIF and MP4. See the [conversion plan](plan_sequence_conversion.md) for the verified workflow. For stills, try compositing the existing RGBA PNG over a colour or image in a separate step. Compare edges over white, black and a saturated colour. A scene with contact shadows or occlusion would justify investigating an in-render background pass.
+
+### Batch configuration and catalogue sequences
+
+Start with a short list of model, clip, camera and output combinations invoking the current CLI. Separate processes isolate failures but repeat discovery and GPU startup. Measure that cost before adding a batch file format and a shared runtime. Validate names and destination collisions before rendering, and record completed jobs so an interrupted batch can resume safely.
+
+For **catalogue-wide sequences**, use one directory per model and clip so every sequence can start at `0001.png`. At 267 models and 30 frames each, one clip produces 8,010 PNGs. First sample three models of different sizes and estimate disk usage from actual encoded files. Then test interruption and restart, incompatible clips, stale frames and geometry release between models. Keep one camera fit per sequence unless the batch explicitly requests a shared scale.

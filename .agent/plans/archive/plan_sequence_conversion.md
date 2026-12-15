@@ -2,7 +2,7 @@
 
 **Status** — Complete · Archived after Stage 6
 
-Turn a [Photographrwr sequence](../plan_photographrwr.md#animation-sequence) into a shareable animation with one PowerShell command. Keep the original PNGs untouched. The converter runs independently of Rust, Bevy and the game installation.
+Turn a [Photographrwr sequence](plan_photographrwr.md#animation-sequence) into a shareable animation with one PowerShell command. Keep the original PNGs untouched. The converter runs independently of Rust, Bevy and the game installation.
 
 **Feasibility confirmed** — The installed FFmpeg 8.1.1 build encoded three frames from `renders/panda` in memory using `libwebp_anim`, BGRA and lossless compression. The WebP contained an animation header, three frame chunks and the alpha flag. Checkpoint A will verify the decoded edges and playback.
 
