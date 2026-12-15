@@ -1,8 +1,8 @@
 # Photographrwr — Convert PNG sequences to animated WebP, GIF and MP4
 
-**Status** — Stages 4 and 5 complete · Verification and documentation next
+**Status** — Complete · Archived after Stage 6
 
-Turn a [Photographrwr sequence](plan_photographrwr.md#animation-sequence) into a shareable animation with one PowerShell command. Keep the original PNGs untouched. The converter runs independently of Rust, Bevy and the game installation.
+Turn a [Photographrwr sequence](../plan_photographrwr.md#animation-sequence) into a shareable animation with one PowerShell command. Keep the original PNGs untouched. The converter runs independently of Rust, Bevy and the game installation.
 
 **Feasibility confirmed** — The installed FFmpeg 8.1.1 build encoded three frames from `renders/panda` in memory using `libwebp_anim`, BGRA and lossless compression. The WebP contained an animation header, three frame chunks and the alpha flag. Checkpoint A will verify the decoded edges and playback.
 
@@ -126,16 +126,47 @@ FFmpeg 8.1.1 wrote the requested loop counts of 0, 1, 3 and 65,535 to seekable f
 | Missing, corrupt or mismatched frames | Actionable error identifying the problem |
 | Existing output and failed overwrite | Original output preserved, temporary file removed |
 
-- [ ] Record FFmpeg and PowerShell versions, commands, output paths, sizes and timing evidence. Use FFprobe where supported and inspect WebP animation chunks and browser playback if decoding support is limited.
-- [ ] Document the utility alongside the Photographrwr sequence examples in the README.
-- [ ] Present sample outputs for review before committing the implementation.
+- [x] Record FFmpeg and PowerShell versions, commands, output paths, sizes and timing evidence. Use FFprobe where supported and inspect WebP animation chunks and browser playback if decoding support is limited.
+- [x] Document the utility alongside the Photographrwr sequence examples in the [README](../../../README.md#export-an-animation-with-photographrwr).
+- [x] Present sample outputs for review before committing the implementation.
+
+### Stage 6 results · `1344997`
+
+Windows PowerShell 5.1.26100.10248 and portable PowerShell 7.4.13 produced byte-identical files with FFmpeg and FFprobe 8.1.1. The 17 panda frames measure 1024×1024 at 30 FPS. One pass should last 566.67 ms.
+
+| Review file | Bytes | Duration |
+| --- | ---: | ---: |
+| `renders/panda/panda.webp` | 85,322 | 566 ms |
+| `renders/panda/panda-dark.webp` | 111,116 | 566 ms |
+| `renders/panda/panda.gif` | 356,336 | 570 ms |
+| `renders/panda/panda.mp4` | 106,325 | 566.67 ms |
+
+Reproduce the comparison in each shell from the repository root.
+
+```powershell
+$dir = "target/sequence-review/PS $($PSVersionTable.PSVersion.Major)"
+foreach ($ext in 'WeBp', 'GiF', 'Mp4') {
+    .\scripts\Convert-Sequence.ps1 renders/panda "$dir/panda.$ext" -Overwrite
+    if ($ext -ne 'Mp4') {
+        foreach ($n in 1, 3) {
+            .\scripts\Convert-Sequence.ps1 renders/panda "$dir/loop$n.$ext" -Loop $n -Overwrite
+        }
+    }
+}
+.\scripts\Convert-Sequence.ps1 renders/panda "$dir/dark.WeBp" -Background '#1a1a1e' -Overwrite
+```
+
+- FFprobe confirmed GIF and MP4 counts and durations. Comparing decoded 32×32 grayscale thumbnails with the solid-background source matched all 17 frames in order. Both WebP files matched the previously browser-tested exports byte for byte. WebP chunks and GIF metadata confirmed infinite, one-play and three-play settings.
+- Mixed-case extensions and spaces in both paths worked. Four 511×513 frames stayed 511×513 in WebP and GIF. MP4 alone grew to 512×514.
+- Missing, corrupt and mismatched PNGs and unapproved overwrites were rejected. Injecting an invalid encoded file preserved the destination hash and removed the temporary file in both shells.
+- One PowerShell 7 overwrite of a test GIF failed when Windows could not replace the destination. Four subsequent attempts succeeded without changes. Cause unconfirmed.
 
 ## Review log
 
 | Checkpoint | Revision | Evidence and decision |
 | --- | --- | --- |
 | A · Transparent WebP | Stage 2 | `renders/panda/panda.webp` at 30 FPS passed automated comparisons and user visual review. |
-| B · GIF, MP4 and final comparison | | |
+| B · GIF, MP4 and final comparison | `1344997` | Automated checks complete. Four panda exports presented for review and the user requested archival. |
 
 ## Future possibilities
 

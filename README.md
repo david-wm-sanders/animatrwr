@@ -18,6 +18,33 @@ To specify the game directory manually (also useful on non-Windows platforms):
 cargo run -- --rwr-dir "C:/path/to/Running With Rifles"
 ```
 
+## Export an animation with Photographrwr
+
+From the repository root, render a numbered sequence of transparent PNGs. This example needs the installed game's panda model and a graphics adapter. Use a fresh directory for each sequence so old frames cannot extend a shorter animation.
+
+```powershell
+cargo run --release -- --render --model costume_panda --animation running --sequence --fps 30 --yaw 45 --pitch 30 --fov 15 --output ./renders/panda
+```
+
+To convert the PNGs, use Windows PowerShell 5.1 or PowerShell 7 with `ffmpeg` and `ffprobe` on PATH. Choose an [FFmpeg build](https://ffmpeg.org/download.html) with the encoder for your output format. The [conversion script](scripts/Convert-Sequence.ps1) chooses the format from the filename.
+
+```powershell
+.\scripts\Convert-Sequence.ps1 -InputDir ./renders/panda -Output ./renders/panda.webp -Fps 30
+.\scripts\Convert-Sequence.ps1 -InputDir ./renders/panda -Output ./renders/panda.gif -Fps 30
+.\scripts\Convert-Sequence.ps1 -InputDir ./renders/panda -Output ./renders/panda.mp4 -Fps 30
+```
+
+| Format | Encoder | Defaults |
+| --- | --- | --- |
+| Animated WebP | `libwebp_anim` | Lossless, transparent edges, infinite playback |
+| GIF | `gif` | Solid `#1a1a1e`, shared palette, infinite playback |
+| MP4 | `libx264` | Solid `#1a1a1e`, H.264, one pass, no audio |
+
+- **Timing** — Match `-Fps` (default 30) to the render rate. Frames must start at `0001.png` with no gaps and have identical dimensions. Exporting without `--fps` gives authored keyframes, which the converter plays at equal intervals. GIF rounds delays to hundredths of a second, so 25 FPS is exact and 30 FPS is approximate.
+- **Background** — Add `-Background white` or `-Background '#263238'` to composite any format over a solid colour. Quote hexadecimal colours in PowerShell. MP4 pads odd widths or heights by one pixel on the right or bottom.
+- **Playback** — For WebP and GIF, `-Loop 3` plays three times, `-Loop 1` plays once and `-Loop 0` repeats forever.
+- **Existing files** — Add `-Overwrite` to replace an existing animation after successful encoding. The converter leaves the PNGs untouched.
+
 ## Portable Windows build
 
 Run `cargo build --release` and distribute just `target/release/animatrwr.exe`. The executable embeds the billboard shader, fallback model and animation. It needs no `assets/` directory and still discovers installed RWR content at launch. Rebuild after editing the shader.
