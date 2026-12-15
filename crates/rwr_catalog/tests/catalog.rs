@@ -5,6 +5,7 @@ use std::{
 };
 
 mod fixtures;
+mod roots;
 use fixtures::PackageTree;
 
 const CLIPS: &str = r#"<animations><animation comment="running" end="1" loop="1">

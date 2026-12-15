@@ -1,6 +1,6 @@
 # animatrwr — RWR packages, Workshop and multiple asset roots
 
-**Status** — Stage 1 complete · Checkpoint A awaiting review · Bevy 0.20.1
+**Status** — Stage 2 complete · Checkpoint B awaiting review · Bevy 0.20.1
 
 **The viewer opens `game/vanilla` on every launch unless `--package` is supplied.** Use vanilla’s own animation library, prefer `soldier_agent_female` and `still`, and retain the embedded fallback if ordinary startup fails. Installing mods, adding search roots or switching packages in a previous session must never change this default.
 
@@ -225,17 +225,29 @@ Local evidence lives under `target/package-discovery/17ef846/`. For comparisons,
 
 **Checks** — The [synthetic fixture](../../crates/rwr_catalog/tests/fixtures/mod.rs) covers two Steam libraries, one installation, a second-library Workshop item containing character and map packages, a standalone named root, ambiguous stems and a config-free variant. The current tests verify vanilla isolation and independent sample data. Multi-root enumeration comes in Stage 2. Both catalogue feature configurations and the ignored `installed_catalog_without_renderer` and `installed_catalog_and_grid` tests passed.
 
-**Checkpoint A** — Awaiting review of direct game packages, numeric Workshop items containing `media/packages/`, and named package parents. All exploratory counts confirmed.
+**Checkpoint A** — Approved direct game packages, numeric Workshop items containing `media/packages/`, and named package parents. All exploratory counts confirmed.
 
 ### Stage 2 — Discover multiple roots without Bevy
 
-- [ ] Extract Steam library enumeration from installation lookup. Retain the primary Steam folder and parse legacy and modern `libraryfolders.vdf` entries, including escaped paths. Avoid treating numeric app IDs and sizes inside nested tables as library paths.
-- [ ] Probe each library's `steamapps/workshop/content/270150` independently of its RWR app manifest. Enumerate numeric item folders, then each direct child of `media/packages`. Do not assume one package per item or require the game and mods to share a drive.
-- [ ] Accept explicit roots on all platforms, including standalone self-contained packages when Steam or the base game is unavailable. Validate supplied roots and distinguish user errors from absent optional libraries.
-- [ ] Canonicalise existing roots, deduplicate repeated physical paths and enforce containment. Skip directory links, junctions and cycles during traversal. Reject absolute or parent-traversing metadata paths and files resolving outside the intended root. Read local files only.
-- [ ] Enumerate immediate package directories even when `package_config.xml` is absent. Treat display names as optional metadata. Avoid promoting nested overlay content such as `ww2_base/packages/edelweiss` to a new top-level package.
+- [x] Extract Steam library enumeration from installation lookup. Retain the primary Steam folder and parse legacy and modern `libraryfolders.vdf` entries, including escaped paths. Avoid treating numeric app IDs and sizes inside nested tables as library paths.
+- [x] Probe each library's `steamapps/workshop/content/270150` independently of its RWR app manifest. Enumerate numeric item folders, then each direct child of `media/packages`. Do not assume one package per item or require the game and mods to share a drive.
+- [x] Accept explicit roots on all platforms, including standalone self-contained packages when Steam or the base game is unavailable. Validate supplied roots and distinguish user errors from absent optional libraries.
+- [x] Canonicalise existing roots, deduplicate repeated physical paths and enforce containment. Skip directory links, junctions and cycles during traversal. Reject absolute or parent-traversing metadata paths and files resolving outside the intended root. Read local files only.
+- [x] Enumerate immediate package directories even when `package_config.xml` is absent. Treat display names as optional metadata. Avoid promoting nested overlay content such as `ww2_base/packages/edelweiss` to a new top-level package.
 
-**Checkpoint B** — Fixture tests pass on the engine-independent path. The local inventory finds both Workshop items and identifies the map-only package without loading any character assets.
+#### Stage 2 results · based on `be0010e`
+
+The [root API](../../crates/rwr_catalog/src/discovery/roots.rs) separates `DiscoveryOptions::discover()` from `DiscoveredRoots::packages()`. The latter reads directory metadata only. The [Steam reader](../../crates/rwr_catalog/src/discovery/steam.rs) now reports one library on the reference machine, down from 31 candidates. Explicit Workshop paths replace automatic lookup. A supplied installation limits automatic probing to its own Steam library. Named roots work without Steam or an installation.
+
+**Installed inventory** — 23 game packages and two Workshop packages, matching Stage 1. Item `2263465540` contains `running_from_exterminatus` with a models directory. Item `784538402` contains `viper` with maps and no models directory. Neither package needed character XML reads. Reproduce with `cargo test -p rwr_catalog --no-default-features --locked installed_package_directories -- --ignored --nocapture`.
+
+**Checks** — [Fixture tests](../../crates/rwr_catalog/tests/roots/mod.rs) covered a Workshop-only secondary library, multiple packages per item, excluded nested overlays, absent or malformed library lists, invalid manifest paths, explicit overrides, standalone roots and Windows directory junctions. Windows symlink privileges were unavailable, so the test creates real junctions using PowerShell on Windows and symlinks on Unix. Only Windows was run here.
+
+- 13 regular catalogue tests passed without default features and 15 with Bevy. Both installed catalogue checks and the installed viewer/grid check passed. Vanilla loaded 267 models, 556 clips and 562,443 bound voxels and selected `soldier_agent_female`.
+- Workspace formatting and all-target checks passed. Strict catalogue Clippy passed in both configurations. The default catalogue dependency tree contains no Bevy crates.
+- Package keys and model resolution remain in Stage 3. The viewer still uses the vanilla adapter.
+
+**Checkpoint B** — Installed and synthetic inventories verified. Awaiting review.
 
 ### Stage 3 — Resolve identities, models and animations
 
@@ -335,8 +347,8 @@ cargo clippy --workspace --all-targets --locked -- -D warnings
 
 | Checkpoint | Revision | Evidence and decision |
 | --- | --- | --- |
-| A · Inventory | `17ef846` | 25 packages, 822 candidates, all nine counts matched. Layout review pending. |
-| B · Roots | | |
+| A · Inventory | `be0010e` | 25 packages, 822 candidates, all nine counts matched. Layouts approved. |
+| B · Roots | Working tree on `be0010e` | One Steam library, 23 game packages and both Workshop items. Review pending. |
 | C · Resolution | | |
 | D · Inventory and checks | | |
 | E · CLI and loading | | |

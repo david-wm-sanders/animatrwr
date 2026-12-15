@@ -1,4 +1,7 @@
-//! Discover and index vanilla RWR files without loading a renderer.
+//! Discover installed, Workshop and named package roots without loading a renderer.
+//!
+//! Use [`discovery::DiscoveryOptions`] to locate roots, then
+//! [`discovery::DiscoveredRoots::packages`] for directory-only inventory.
 //!
 //! [`Catalog::discover`] returns the installation root and an index of relative
 //! paths. Use [`Catalog::model_path`] to resolve a unique file stem. Discovery

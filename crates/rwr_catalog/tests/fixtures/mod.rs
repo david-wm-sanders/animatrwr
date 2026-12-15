@@ -13,6 +13,7 @@ pub const MODEL: &str = r#"<model>
 
 pub struct PackageTree {
     _temp: tempfile::TempDir,
+    pub primary: PathBuf,
     pub install: PathBuf,
     pub workshop: PathBuf,
     pub manual: PathBuf,
@@ -72,6 +73,7 @@ impl PackageTree {
         );
         Self {
             _temp: temp,
+            primary,
             install,
             workshop,
             manual,

@@ -1,16 +1,19 @@
-//! Resolve the game installation and find vanilla model and animation XML.
+//! Discover game, Workshop and named roots independently of model loading.
 //! Discovery diagnostics go to stderr so tools can use stdout for results.
-use std::path::{Path, PathBuf};
-
-#[cfg(windows)]
-const RWR_APP_ID: &str = "270150";
+use std::{
+    fs, io,
+    path::{Path, PathBuf},
+};
+mod roots;
+mod steam;
+pub use roots::{DiscoveredRoots, DiscoveryOptions, PackageDirectory, PackageOrigin};
 
 /// Uses an explicit installation directory or, on Windows, searches Steam libraries.
 ///
 /// Returns `None` for an invalid override or when detection fails.
 pub fn find_rwr_install_path(override_path: Option<&Path>) -> Option<PathBuf> {
     if let Some(path) = override_path {
-        if path.is_dir() {
+        if local_root(path).is_ok() {
             #[cfg(windows)]
             let path = PathBuf::from(path.to_string_lossy().replace('/', "\\"));
             #[cfg(not(windows))]
@@ -27,144 +30,69 @@ pub fn find_rwr_install_path(override_path: Option<&Path>) -> Option<PathBuf> {
         );
         return None;
     }
+    let primary = steam::primary()?;
+    let game = steam::installation(&steam::libraries(&primary));
+    if let Some(path) = &game {
+        eprintln!("[discovery] Found RWR installation at {}", path.display());
+    }
+    game
+}
+
+fn decimal(value: &str) -> bool {
+    !value.is_empty() && value.bytes().all(|b| b.is_ascii_digit())
+}
+
+fn local_root(path: &Path) -> io::Result<PathBuf> {
+    #[cfg(windows)]
+    fn check_drive(path: &Path) -> io::Result<()> {
+        use std::path::{Component, Prefix};
+        if let Some(Component::Prefix(p)) = path.components().next()
+            && !matches!(p.kind(), Prefix::Disk(_) | Prefix::VerbatimDisk(_))
+        {
+            return Err(io::Error::other("expected a local drive"));
+        }
+        Ok(())
+    }
+    #[cfg(windows)]
+    check_drive(path)?;
+    let root = path.canonicalize()?;
+    #[cfg(windows)]
+    check_drive(&root)?;
+    if !root.is_dir() {
+        return Err(io::Error::from(io::ErrorKind::NotADirectory));
+    }
+    Ok(root)
+}
+
+// Inspect metadata without following links. DirEntry caches this on Windows.
+fn ordinary(meta: fs::Metadata) -> io::Result<fs::Metadata> {
     #[cfg(windows)]
     {
-        find_windows_steam_game()
-    }
-    #[cfg(not(windows))]
-    {
-        None
-    }
-}
-
-#[cfg(windows)]
-fn find_windows_steam_game() -> Option<PathBuf> {
-    use winreg::{RegKey, enums::HKEY_CURRENT_USER};
-
-    eprintln!(
-        "[discovery] Looking up Steam install path in HKCU\\Software\\Valve\\Steam\\SteamPath"
-    );
-    let key = RegKey::predef(HKEY_CURRENT_USER)
-        .open_subkey("Software\\Valve\\Steam")
-        .map_err(|error| eprintln!("[discovery] ERROR: Steam registry key not available: {error}"))
-        .ok()?;
-    let steam_path: String = key
-        .get_value("SteamPath")
-        .map_err(|error| {
-            eprintln!("[discovery] ERROR: SteamPath registry value not available: {error}")
-        })
-        .ok()?;
-    let steam_path = PathBuf::from(steam_path.replace('/', "\\"));
-    eprintln!(
-        "[discovery] Steam installation found at {}",
-        steam_path.display()
-    );
-    let library_file = steam_path.join("steamapps").join("libraryfolders.vdf");
-    let library_text = std::fs::read_to_string(&library_file)
-        .map_err(|error| {
-            eprintln!(
-                "[discovery] ERROR: Could not read Steam library list {}: {error}",
-                library_file.display()
-            )
-        })
-        .ok()?;
-    let mut libraries = vec![steam_path];
-    libraries.extend(
-        library_paths(&library_text)
-            .into_iter()
-            .map(|path| PathBuf::from(path.replace('/', "\\"))),
-    );
-    libraries.sort();
-    libraries.dedup();
-    eprintln!(
-        "[discovery] Checking {} Steam library folders for RWR app {RWR_APP_ID}",
-        libraries.len()
-    );
-
-    for library in libraries {
-        let manifest = library
-            .join("steamapps")
-            .join(format!("appmanifest_{RWR_APP_ID}.acf"));
-        let Ok(text) = std::fs::read_to_string(&manifest) else {
-            eprintln!("[discovery] No RWR app manifest at {}", manifest.display());
-            continue;
-        };
-        if let Some(install_dir) = vdf_values_for_key(&text, "installdir").first() {
-            let path = library.join("steamapps").join("common").join(install_dir);
-            if path.is_dir() {
-                eprintln!(
-                    "[discovery] Found RWR app manifest; game install directory is {}",
-                    path.display()
-                );
-                return Some(path);
-            }
-            eprintln!(
-                "[discovery] ERROR: RWR manifest installdir points to a missing directory: {}",
-                path.display()
-            );
-        } else {
-            eprintln!(
-                "[discovery] ERROR: Found RWR app manifest in {} but it has no installdir value",
-                library.display()
-            );
+        use std::os::windows::fs::MetadataExt;
+        if meta.file_attributes() & 0x400 != 0 {
+            return Err(io::Error::other("skipping Windows reparse point"));
         }
     }
-    eprintln!(
-        "[discovery] ERROR: RWR app {RWR_APP_ID} was not found in the checked Steam libraries"
-    );
-    None
-}
-
-#[cfg(windows)]
-fn vdf_values_for_key(text: &str, key: &str) -> Vec<String> {
-    let tokens = tokenize_vdf(text);
-    tokens
-        .windows(2)
-        .filter(|pair| pair[0] == key)
-        .map(|pair| pair[1].clone())
-        .collect()
-}
-
-#[cfg(windows)]
-fn library_paths(text: &str) -> Vec<String> {
-    tokenize_vdf(text)
-        .windows(2)
-        .filter(|pair| pair[0] == "path" || pair[0].parse::<u32>().is_ok())
-        .map(|pair| pair[1].clone())
-        .collect()
-}
-
-#[cfg(windows)]
-fn tokenize_vdf(text: &str) -> Vec<String> {
-    let mut tokens = Vec::new();
-    let mut chars = text.chars().peekable();
-    while let Some(ch) = chars.next() {
-        match ch {
-            '"' => {
-                let mut token = String::new();
-                while let Some(ch) = chars.next() {
-                    match ch {
-                        '\\' => match chars.next() {
-                            Some(escaped) => token.push(escaped),
-                            None => break,
-                        },
-                        '"' => break,
-                        other => token.push(other),
-                    }
-                }
-                tokens.push(token);
-            }
-            '/' if chars.peek() == Some(&'/') => {
-                for next in chars.by_ref() {
-                    if next == '\n' {
-                        break;
-                    }
-                }
-            }
-            _ => {}
-        }
+    if !meta.is_file() && !meta.is_dir() {
+        return Err(io::Error::other("skipping link or special file"));
     }
-    tokens
+    Ok(meta)
+}
+
+// Check every intermediate component, including fixed folders such as media/packages.
+fn child(root: &Path, relative: &str) -> io::Result<PathBuf> {
+    let mut path = root.to_owned();
+    for part in relative.split(['/', '\\']) {
+        if matches!(part, "" | "." | "..") || part.contains(':') {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "expected a relative child path",
+            ));
+        }
+        path.push(part);
+        ordinary(fs::symlink_metadata(&path)?)?;
+    }
+    Ok(path)
 }
 
 /// Lists sorted vanilla model XML candidates containing skeleton and stick tags.
@@ -176,11 +104,7 @@ fn tokenize_vdf(text: &str) -> Vec<String> {
 /// Returns an I/O error if a directory or directory entry cannot be read.
 /// Unreadable individual XML files are counted and skipped.
 pub fn discover_vanilla_models(install_dir: &Path) -> std::io::Result<Vec<PathBuf>> {
-    let models_dir = install_dir
-        .join("media")
-        .join("packages")
-        .join("vanilla")
-        .join("models");
+    let models_dir = child(install_dir, "media/packages/vanilla/models")?;
     eprintln!(
         "[discovery] Scanning RWR model directory {}",
         models_dir.display()
@@ -206,7 +130,10 @@ pub fn discover_vanilla_models(install_dir: &Path) -> std::io::Result<Vec<PathBu
         for entry in entries {
             let entry = entry?;
             let path = entry.path();
-            if path.is_dir() {
+            let Ok(meta) = entry.metadata().and_then(ordinary) else {
+                continue;
+            };
+            if meta.is_dir() {
                 pending.push(path);
             } else if path
                 .extension()
@@ -251,7 +178,7 @@ pub fn find_soldier_animations(install_dir: &Path) -> Option<PathBuf> {
 }
 
 pub(crate) fn try_find_soldier_animations(install_dir: &Path) -> std::io::Result<Option<PathBuf>> {
-    let root = install_dir.join("media").join("packages").join("vanilla");
+    let root = child(install_dir, "media/packages/vanilla")?;
     eprintln!(
         "[discovery] Searching {} for soldier_animations.xml",
         root.display()
@@ -265,15 +192,17 @@ pub(crate) fn try_find_soldier_animations(install_dir: &Path) -> std::io::Result
             );
         })?;
         for entry in entries {
-            let path = entry
-                .inspect_err(|error| {
-                    eprintln!(
-                        "[discovery] ERROR: Cannot read an entry under {}: {error}",
-                        dir.display()
-                    );
-                })?
-                .path();
-            if path.is_dir() {
+            let entry = entry.inspect_err(|error| {
+                eprintln!(
+                    "[discovery] ERROR: Cannot read an entry under {}: {error}",
+                    dir.display()
+                );
+            })?;
+            let path = entry.path();
+            let Ok(meta) = entry.metadata().and_then(ordinary) else {
+                continue;
+            };
+            if meta.is_dir() {
                 pending.push(path);
             } else if path
                 .file_name()
