@@ -1,6 +1,6 @@
 # animatrwr — Cargo workspace and modular architecture
 
-**Status** — Architecture agreed · Phase 1 pending · Bevy 0.20.1
+**Status** — Phase 1 complete · Checkpoint A approved · Phase 2 next · Bevy 0.20.1
 
 Make RWR files and installed catalogues useful to ordinary Rust tools. Let Bevy applications animate bundled characters without installing RWR or pulling in Steam discovery. Keep the viewer, LAB BENCH and Photographrwr working throughout the migration.
 
@@ -172,12 +172,82 @@ Verify deferred commands become visible at the ordered boundaries within the sam
 
 ## Phase 1 — Architecture and baseline
 
-- [ ] Inventory [public imports](../../src/lib.rs), compatibility modules, private cross-module calls, feature flags, embedded paths, fixtures and ECS scheduling.
-- [ ] Record the revision, toolchain, Bevy features, hardware, installed catalogue and test results. Record existing lint failures separately.
-- [ ] Save reference images and sequences using the [Photographrwr verification settings](archive/plan_photographrwr.md#phase-8-evidence--66369bc-plus-regression-tests). Record frame names, counts and hashes.
-- [ ] Record catalogue load time, peak and settled memory, point capacities, geometry payload, LAB BENCH timing and clean and incremental build timings. Keep build profiles and comparison conditions fixed.
+- [x] Inventory [public imports](../../src/lib.rs), compatibility modules, private cross-module calls, feature flags, embedded paths, fixtures and ECS scheduling.
+- [x] Record the revision, toolchain, Bevy features, hardware, installed catalogue and test results. Record existing lint failures separately.
+- [x] Save reference images and sequences using the [Photographrwr verification settings](archive/plan_photographrwr.md#phase-8-evidence--66369bc-plus-regression-tests). Record frame names, counts and hashes.
+- [x] Record catalogue load time, peak and settled memory, point capacities, geometry payload, LAB BENCH timing and clean and incremental build timings. Keep build profiles and comparison conditions fixed.
 
 **Checkpoint A** — Review the reference results and dependency boundaries before moving code.
+
+### Baseline inventory · `3b75b81`
+
+Measured on 15 December 2026. Only an unrelated local `.gitignore` edit was present. Local evidence lives under `target/workspace-refactor/3b75b81/`. Preserve it before cleaning the target directory. The source archive, instrumented tests and build products there are disposable after comparison.
+
+| Current boundary | Migration checks |
+| --- | --- |
+| Root API | Map `AnimationFinished`, `AnimationPlayer`, `AnimationSet`, `ClipTransition`, `VoxelSpawnFailed`, `VoxelAnimPlugin`, `VoxelAnimSet`, `VoxelRenderSettings`, `VoxelHollowing` and `spawn_voxel_character` to the runtime. Keep `ViewerPlugin` in the app. Distinguish the playback handle component `AnimationSet` from the proposed data type. |
+| Compatibility paths | Audit `systems` re-exports of demo, discovery, scene, material, uniforms, mesh, plugin, sets and spawn helpers. Include `components::AnimationViewer` and viewer aliases for discovery and hollowing in the migration guide. Update the outline example and doctests. |
+| File and asset APIs | `parsing` exposes XML structs and two parsers returning Bevy assets. The model loader also calls private `parse_voxel_model_with_source`. Split source validation from point conversion, shared skeleton math and loader registration. Move `components::VoxelPoint` alongside the prepared assets. |
+| Discovery and catalogue | Move the three path finders in `discovery` behind the tool API. Keep both source configuration functions and `DiscoveredRwrFiles` in the Bevy integration. Viewer and export share private `request_xml`, `CatalogAssets` readiness and take methods, and `ModelError`. Preserve single ownership on transfer. |
+| Runtime consumers | Viewer uses `LoopMode`, `CharacterHollowing`, `switch_geometry`, counts and cache internals. Exports need configured spawn, `sample_paused_pose`, `BoneBounds`, uniforms and cache eviction. F12 shares capture, output and shutdown helpers inside the app. Expose snapshots and statistics at the boundary. |
+| Paths and fixtures | Keep `embedded://animatrwr/assets/soldier_agent_female_xmas.model` and `embedded://animatrwr/assets/soldier.animations`. Move both registration and lookup of `skinned_billboard.wesl` with the material. Review relative `include_str!` fixtures, inline XML, temporary installation trees and installed `rwr://` paths after every move. |
+
+The existing Update chain is Controls → Spawn → Animate → UploadMaterials → DebugDraw. Benchmark input precedes Mode → Search → Shortcuts within Controls. Spawn chains invalidation → geometry switch → pending preparation. Viewer catalogue work orders directly before the switch. Preserve the headless pre-spawn requests, post-propagation bounds before visibility, HUD after animation, F12 in Last and render extraction. The proposed nested sets above replace the private ordering dependency.
+
+**Environment** — Windows x86_64 MSVC, Rust 1.97.1, Cargo 1.97.1, edition 2024, Core Ultra 7 265KF, RTX 5070 Ti, Vulkan 617.42, 1920 × 1080 at 60 Hz, 3XS-Overclock power plan. See `inventory.txt`, `features.txt` and `duplicates.txt` for source declarations, `cargo tree -e features` and `cargo tree -d`.
+
+Bevy 0.20.1 disables defaults and enables `bevy_asset`, `bevy_render`, `bevy_pbr`, `bevy_core_pipeline`, `bevy_window`, `bevy_winit`, `bevy_log`, `bevy_gizmos`, `bevy_gizmos_render`, `bevy_ui`, `bevy_ui_render`, `ui_picking`, `default_font`, `pan_orbit_camera`, `free_camera`, `tonemapping_luts` and `zstd_rust`. Only `cargo dev` adds `bevy/dynamic_linking` here. Preserve Windows-only `winreg` and isolate Serde derive and quick-xml serialisation from graphics.
+
+### Build and test reference
+
+Used a fresh `git archive` of `Cargo.toml`, `Cargo.lock`, `.cargo`, `src` and `examples` in `base/` with its own empty target and the existing Cargo package cache. Repeat with workspace members included after extraction. PowerShell wall time for `cargo build --locked` in the dev profile (opt-level 1, dependencies 3, static Bevy linkage) was 214.40 s clean, 0.41 s unchanged and 7.99 s incremental after appending a whitespace-only line to `src/main.rs`. One sample per condition. Compare like edits in Phase 8.
+
+- Passed the Phase 8 workspace commands for formatting, all-target checking, tests and documentation. 91 library tests, three binary tests and three doctests passed.
+- All six ignored tests passed separately. Ran the three Phase 8 application test commands and `cargo test --lib measure_catalogue_interiors -- --ignored --nocapture`. Coverage includes installed grid transitions, F12 overlay exclusion, headless startup, coloured edges and catalogue failure recovery.
+- **Existing lint failures** — `cargo clippy --workspace --all-targets -- -D warnings` exited 101. Both `apply_selection` and `update_results` in `src/plugins/viewer/ui/search.rs` take eight arguments against the Clippy threshold of seven. Track separately from regressions.
+
+### Installed catalogue and captures
+
+Steam discovery scanned 641 XML files, skipping eight non-model roots and 366 models without sticks. All 267 candidates loaded, with 556 clips and 3,382 frames. The selected model was `soldier_agent_female`. Keep the existing unbound and duplicate binding diagnostics, including `costume_lizard`.
+
+In the isolated dev copy, timed three fresh `installed_catalog_and_grid` processes from test entry through source registration (211.43, 131.27, 133.59 ms) and through first selected external character (884.38, 764.18, 774.81 ms total). The **774.81 ms median** includes discovery, app setup, loading and updates without a GPU. Across all three runs the 267 point vectors had 562,443 elements and 562,443 capacity at 32 bytes each, 17,998,176 retained bytes and zero spare bytes.
+
+All **290 PNGs** matched their corresponding archived Phase 8 outputs byte for byte. Used `cargo dev -- --render` and the isolated F12 test with square target sizes and a file copy before temporary directory cleanup. For the CLI parity fixture use the bundled Christmas model as `media/packages/vanilla/models/agent.xml` and animations as `media/packages/vanilla/soldier_animations.xml` under the override root. Use `--model agent --animation "dancing, flossing" --distance 101.735 --target 5,28.5,0` at time zero. Catalogue export peaked at one cached geometry.
+
+Each row gives the SHA-256 of its local `<set>.sha256` manifest. Sort by path in Windows PowerShell, write uppercase SHA-256, two spaces and the relative path with forward slashes per line (UTF-8 without BOM, CRLF including the last line). `images.csv` records individual hashes and comparisons. The CLI and F12 manifests include different filenames.
+
+| Set | Files and settings | Manifest SHA-256 |
+| --- | --- | --- |
+| all | 267 × `all/<stem>.png`, 256 × 256, `--all-models` defaults | `8025149DDA6659C7666C5E19477CA896D2EA94724601DF378E49FE45B860B55C` |
+| loop | 6 × `loop/0001.png` through `0006.png`, costume_panda running, 10 FPS, 256 × 320 | `4F61C8ACF1FF0DC1A64BF173E99768028EBDA362EAA7F7B73827DE7BF919573F` |
+| one | 11 × `one/0001.png` through `0011.png`, costume_panda throwing self over, 20 FPS, 320 × 256 | `C67F1C3E16479048ADA9B8FBD7FB1D2D12D7ACE0B20648AE135181FD1ACB316A` |
+| cli | `cli512.png`, `cli1024.png`, `cli2048.png` | `78566D1D22ADDDBF7B51D14A3BE72E7DB7C04445985579DD693552867C0B61A1` |
+| view | `view512.png`, `view1024.png`, `view2048.png` | `69A221CC893408D276625312A874A6DA81B870A6CF9E12058BA77693607AF363` |
+
+### LAB BENCH reference
+
+Built with `cargo build --release --locked` (ThinLTO, four codegen units). Ran `target/release/animatrwr.exe --benchmark --standard` twice in fresh processes before the clean build. Both used the full Faces grid, `running`, sticks off, 800 × 600, AutoNoVsync, 120 warmup frames, ten cycles and 30 settling frames. Timings are median / P95 in milliseconds. Transitions cover five frames.
+
+| Scenario | Samples per run | Run 1 | Run 2 |
+| --- | ---: | ---: | ---: |
+| Cold entry | 1 | 128.556 | 134.680 |
+| Playing | 500 | 15.724 / 18.147 | 15.812 / 17.574 |
+| Paused | 500 | 8.589 / 9.274 | 8.548 / 9.796 |
+| Warm entry | 10 | 48.591 / 49.963 | 48.580 / 49.779 |
+| Exit | 10 | 12.120 / 13.894 | 12.131 / 14.558 |
+
+Both runs recorded 267,000 playing and zero paused material writes. Faces retained 522,838 of 562,443 points (7.04% removed). The initial Disabled agent contributed 2,009 additional cached points and 216,972 bytes. First and last grids held 268 entries, 268 misses, 191 meshes, 268 buffers and 45,291,456 estimated payload bytes including the agent. Hits rose from zero to 2,680. This estimate excludes allocator and driver overhead.
+
+Windows process counters in MiB sampled externally on each `geometry_cache` line. Each cell gives working set / private bytes / cumulative peak working set through that sample. The first two samples occur 60 frames into warmup. The final two occur seven frames into each transition, early in settling. Use the same boundaries for comparison. The cache stayed stable while process memory grew. These samples cannot establish a leak or measure GPU residency.
+
+| Snapshot | Run 1 | Run 2 |
+| --- | ---: | ---: |
+| Single | 347.47 / 519.61 / 347.47 | 347.60 / 518.44 / 347.60 |
+| First grid | 393.03 / 576.21 / 398.42 | 394.71 / 580.34 / 398.47 |
+| Tenth exit | 427.42 / 616.96 / 427.42 | 433.32 / 628.23 / 433.32 |
+| Tenth re-entry | 428.52 / 617.46 / 428.52 | 433.84 / 628.23 / 433.84 |
+
+Two additional Standard runs sampled the final report after all 30 settling frames in the full grid. Working set / private bytes / peak through the report were **432.54 / 624.30 / 432.54 MiB** and **430.12 / 619.80 / 430.12 MiB**. Playing median / P95 was 15.354 / 17.660 ms and 15.496 / 17.067 ms respectively. All four runs completed. See `bench1.log` through `bench4.log` and the corresponding `driver` and `memory` logs.
 
 ## Phase 2 — Workspace and rwr_data
 
@@ -278,7 +348,7 @@ Record the revision, commands, output locations, findings and decision at each c
 
 | Review | Revision | Evidence and decision |
 | --- | --- | --- |
-| A · Baseline | | |
+| A · Baseline | `3b75b81` | [Phase 1 evidence](#phase-1--architecture-and-baseline) · 290 matching PNGs, 267 models, 556 clips, four Standard runs. Two pre-existing Clippy findings. Baseline approved for extraction. |
 | B · Data | | |
 | C · Assets | | |
 | D · Catalogue | | |
