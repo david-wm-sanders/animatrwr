@@ -49,7 +49,7 @@ The normal verification command uses `-D warnings`, so even a warning blocks tha
 ## Stage 1 — Audit without changing the workspace
 
 - [x] Record the revision, working tree state, `rustc -Vv`, `cargo -V` and `cargo clippy -V`. Start from a clean tree. Save local evidence under `target/lint-audit/<revision>/`.
-- [x] Run the existing strict check first. Stage 9 of [package discovery](../plan_00007_package_discovery.md) passed at the previous baseline. Record any new findings separately.
+- [x] Run the existing strict check first. Stage 9 of [package discovery](plan_00007_package_discovery.md) passed at the previous baseline. Record any new findings separately.
 - [x] Run the proposed Clippy rules as warnings using the command below. This keeps diagnostics flowing across packages. The audit measures occurrences, including test uses, before applying exemptions.
 - [x] Check the exit code and stderr. Confirm every package and applicable target was analysed. Repeat for `rwr_catalog` without default features to cover code excluded by workspace feature unification.
 

@@ -18,7 +18,7 @@
 
 ## Local evidence · 15 December 2026
 
-Read-only inspection found 23 directories under `RunningWithRifles/media/packages` and two items under the supplied Workshop root. The candidate counts below come from an exploratory XML scan of model roots containing skeleton sticks. Reproduce them with the Rust scanner before using them as acceptance data. The [XML inspector](../../crates/rwr_data/examples/inspect.rs) verified one model and its local clip library for each row with a clip count.
+Read-only inspection found 23 directories under `RunningWithRifles/media/packages` and two items under the supplied Workshop root. The candidate counts below come from an exploratory XML scan of model roots containing skeleton sticks. Reproduce them with the Rust scanner before using them as acceptance data. The [XML inspector](../../../crates/rwr_data/examples/inspect.rs) verified one model and its local clip library for each row with a clip count.
 
 | Origin | Package | Character candidates | Local soldier clips | Notes |
 | --- | --- | ---: | ---: | --- |
@@ -99,7 +99,7 @@ cargo rel -- --render --package game/ww2_base --all-models --animation 0 --outpu
 
 ## Architecture
 
-The [current discovery code](../../crates/rwr_catalog/src/discovery.rs) hard-codes vanilla and stops after finding one game installation. The [catalogue](../../crates/rwr_catalog/src/lib.rs) stores paths relative to one root. The [Bevy integration](../../crates/rwr_catalog/src/integration.rs) registers one `rwr://` reader and moves completed XML into typed storage. The [viewer](../../src/plugins/viewer/catalog.rs) and [grid](../../src/plugins/viewer/stress_test.rs) share one animation handle. Preserve that simple playback model for each active package.
+The [current discovery code](../../../crates/rwr_catalog/src/discovery.rs) hard-codes vanilla and stops after finding one game installation. The [catalogue](../../../crates/rwr_catalog/src/lib.rs) stores paths relative to one root. The [Bevy integration](../../../crates/rwr_catalog/src/integration.rs) registers one `rwr://` reader and moves completed XML into typed storage. The [viewer](../../../src/plugins/viewer/catalog.rs) and [grid](../../../src/plugins/viewer/stress_test.rs) share one animation handle. Preserve that simple playback model for each active package.
 
 ```mermaid
 flowchart TD
@@ -121,7 +121,7 @@ flowchart TD
 
 - **`rwr_catalog` without Bevy** owns root enumeration, package identity, relative file locations, deterministic selection and diagnostics. Keep the vanilla convenience APIs as adapters. Use a separate package index so existing single-root users can still construct a catalogue from relative paths.
 - **`rwr_catalog` with `bevy`** maps each validated root to a distinct asset source before `AssetPlugin` starts. Keep `rwr://` for existing installation paths. Generate internal source names for other roots. Use a root ID plus relative path for every model and animation, including explicit cross-root pairings. Never use the stem as a cache key.
-- **`animatrwr`** owns CLI policy, the package picker, embedded fallback, benchmark labels and output naming. Keep [Photographrwr](../../src/plugins/photographrwr/) and viewer selection on the same resolver.
+- **`animatrwr`** owns CLI policy, the package picker, embedded fallback, benchmark labels and output naming. Keep [Photographrwr](../../../src/plugins/photographrwr/) and viewer selection on the same resolver.
 - **`rwr_data`**, **`bevy_rwr_assets`** and **`bevy_voxel_anim`** retain their current responsibilities. Keep Steam and package policy out of asset conversion, animation systems and the shader. No new renderer features are planned.
 
 Register the game installation, permitted Workshop content directories and named roots up front for interactive use. Enumerate packages when first needed. Ordinary startup can scan vanilla directly without indexing unrelated packages. Inventory and checks bypass Bevy application setup.
@@ -135,7 +135,7 @@ Register the game installation, permitted Workshop content directories and named
 
 ## Interactive switching
 
-Extend the [existing search](../../src/plugins/viewer/ui/search.rs) with three tabs. Show the active package and animation source in the HUD.
+Extend the [existing search](../../../src/plugins/viewer/ui/search.rs) with three tabs. Show the active package and animation source in the HUD.
 
 ```text
  Models & Clips     [ Packages ]     Libraries
@@ -182,7 +182,7 @@ Each stage should leave vanilla usable. Record evidence in the review log and ch
 
 ### Stage 1 — Establish the package inventory
 
-- [x] Capture the existing vanilla candidate order, selected character, clip aliases, diagnostics and [workspace reference results](archive/plan_00006_workspace_refactor.md#verification-results--b5fa16f).
+- [x] Capture the existing vanilla candidate order, selected character, clip aliases, diagnostics and [workspace reference results](plan_00006_workspace_refactor.md#verification-results--b5fa16f).
 - [x] Create small synthetic filesystem fixtures for one installation, two Steam libraries, multiple packages in one Workshop item, separate manual roots, map-only content, duplicate stems and missing config files. Keep commercial and Workshop assets out of Git.
 - [x] Compare the Rust candidate predicate with the exploratory counts. Record malformed XML, unreadable files, empty skeletons and any layout exceptions separately. Record overlay metadata for context only.
 - [x] Measure directory enumeration, listing, selected-package loading and peak memory separately. Preserve a vanilla-only path that avoids scanning all Workshop model XML.
@@ -204,7 +204,7 @@ Each stage should leave vanilla usable. Record evidence in the review log and ch
 | running_from_exterminatus | 376 | 184 | 191 | 0 | 1 |
 | **Total** | **1,678** | **822** | **844** | **2** | **10** |
 
-A temporary Rust probe reused the [vanilla scan loop](../../crates/rwr_catalog/src/discovery.rs) with each models directory as input. A separate quick-xml event pass counted direct `model/skeleton/stick` elements. It found zero unreadable files and zero XML stream errors. This pass does not check every attribute or validate asset semantics. The remaining 16 packages include map-only `viper`.
+A temporary Rust probe reused the [vanilla scan loop](../../../crates/rwr_catalog/src/discovery.rs) with each models directory as input. A separate quick-xml event pass counted direct `model/skeleton/stick` elements. It found zero unreadable files and zero XML stream errors. This pass does not check every attribute or validate asset semantics. The remaining 16 packages include map-only `viper`.
 
 **Layouts** — Both desert and winter lack top-level configs. Only vanilla, ww2_base and running_from_exterminatus have a local `models/soldier_animations.xml`. Keep `ww2_base/packages/{edelweiss,pacific,ww2_undead}` out of top-level discovery. The configs of edelweiss, pacific, ww2_combined and ww2_undead reference ww2_base. camera_mod references itself. None grant animation inheritance. Steam reported 31 library candidates for one VDF library path. Stage 2 must exclude numeric app entries.
 
@@ -223,7 +223,7 @@ Local evidence lives under `target/package-discovery/17ef846/`. For comparisons,
 | Enumerate and probe config, models and conventional library paths without reading XML | 1.371 | 4.664 |
 | Vanilla only, discover and retain all validated rwr_data models and clips | 727.262 | 38.199 |
 
-**Checks** — The [synthetic fixture](../../crates/rwr_catalog/tests/fixtures/mod.rs) covers two Steam libraries, one installation, a second-library Workshop item containing character and map packages, a standalone named root, ambiguous stems and a config-free variant. The current tests verify vanilla isolation and independent sample data. Multi-root enumeration comes in Stage 2. Both catalogue feature configurations and the ignored `installed_catalog_without_renderer` and `installed_catalog_and_grid` tests passed.
+**Checks** — The [synthetic fixture](../../../crates/rwr_catalog/tests/fixtures/mod.rs) covers two Steam libraries, one installation, a second-library Workshop item containing character and map packages, a standalone named root, ambiguous stems and a config-free variant. The current tests verify vanilla isolation and independent sample data. Multi-root enumeration comes in Stage 2. Both catalogue feature configurations and the ignored `installed_catalog_without_renderer` and `installed_catalog_and_grid` tests passed.
 
 **Checkpoint A** — Approved direct game packages, numeric Workshop items containing `media/packages/`, and named package parents. All exploratory counts confirmed.
 
@@ -237,11 +237,11 @@ Local evidence lives under `target/package-discovery/17ef846/`. For comparisons,
 
 #### Stage 2 results · based on `be0010e`
 
-The [root API](../../crates/rwr_catalog/src/discovery/roots.rs) separates `DiscoveryOptions::discover()` from `DiscoveredRoots::packages()`. The latter reads directory metadata only. The [Steam reader](../../crates/rwr_catalog/src/discovery/steam.rs) now reports one library on the reference machine, down from 31 candidates. Explicit Workshop paths replace automatic lookup. A supplied installation limits automatic probing to its own Steam library. Named roots work without Steam or an installation.
+The [root API](../../../crates/rwr_catalog/src/discovery/roots.rs) separates `DiscoveryOptions::discover()` from `DiscoveredRoots::packages()`. The latter reads directory metadata only. The [Steam reader](../../../crates/rwr_catalog/src/discovery/steam.rs) now reports one library on the reference machine, down from 31 candidates. Explicit Workshop paths replace automatic lookup. A supplied installation limits automatic probing to its own Steam library. Named roots work without Steam or an installation.
 
 **Installed inventory** — 23 game packages and two Workshop packages, matching Stage 1. Item `2263465540` contains `running_from_exterminatus` with a models directory. Item `784538402` contains `viper` with maps and no models directory. Neither package needed character XML reads. Reproduce with `cargo test -p rwr_catalog --no-default-features --locked installed_package_directories -- --ignored --nocapture`.
 
-**Checks** — [Fixture tests](../../crates/rwr_catalog/tests/roots/mod.rs) covered a Workshop-only secondary library, multiple packages per item, excluded nested overlays, absent or malformed library lists, invalid manifest paths, explicit overrides, standalone roots and Windows directory junctions. Windows symlink privileges were unavailable, so the test creates real junctions using PowerShell on Windows and symlinks on Unix. Only Windows was run here.
+**Checks** — [Fixture tests](../../../crates/rwr_catalog/tests/roots/mod.rs) covered a Workshop-only secondary library, multiple packages per item, excluded nested overlays, absent or malformed library lists, invalid manifest paths, explicit overrides, standalone roots and Windows directory junctions. Windows symlink privileges were unavailable, so the test creates real junctions using PowerShell on Windows and symlinks on Unix. Only Windows was run here.
 
 - 13 regular catalogue tests passed without default features and 15 with Bevy. Both installed catalogue checks and the installed viewer/grid check passed. Vanilla loaded 267 models, 556 clips and 562,443 bound voxels and selected `soldier_agent_female`.
 - Workspace formatting and all-target checks passed. Strict catalogue Clippy passed in both configurations. The default catalogue dependency tree contains no Bevy crates.
@@ -259,7 +259,7 @@ The [root API](../../crates/rwr_catalog/src/discovery/roots.rs) separates `Disco
 
 #### Stage 3 results · based on `212d102`
 
-The [package index](../../crates/rwr_catalog/src/packages.rs) keeps one entry per physical package, retaining named aliases for explicit selection. Separate copies sharing a Workshop key remain ambiguous. Model paths are exact indexed filenames relative to `models/`, including the XML extension. Bare stems are ASCII case-insensitive. The [shared scanner](../../crates/rwr_catalog/src/discovery.rs) reports skip counts and excludes nested `packages/` trees.
+The [package index](../../../crates/rwr_catalog/src/packages.rs) keeps one entry per physical package, retaining named aliases for explicit selection. Separate copies sharing a Workshop key remain ambiguous. Model paths are exact indexed filenames relative to `models/`, including the XML extension. Bare stems are ASCII case-insensitive. The [shared scanner](../../../crates/rwr_catalog/src/discovery.rs) reports skip counts and excludes nested `packages/` trees.
 
 **Installed pairings** — Run `cargo test --locked -p rwr_catalog --no-default-features installed_package_pairings -- --ignored --nocapture`. Each row checked one selected character and the complete chosen animation library.
 
@@ -272,13 +272,13 @@ The [package index](../../crates/rwr_catalog/src/packages.rs) keeps one entry pe
 
 Vanilla and winter resolved distinct model files. Winter alone reported the missing library and requested `--animations-from <package>`. All four selected pairs parsed and matched particle counts. Full compatibility reports follow in Stage 4 and visual review in Stage 5.
 
-**Checks** — [Resolver fixtures](../../crates/rwr_catalog/tests/packages/mod.rs) cover conflicting copies in reversed root order, aliases, duplicate stems, path rejection, nested packages, library priority, ties and malformed or incompatible pairings. The catalogue passed 19 regular tests without Bevy, 21 with Bevy and three installed checks. The installed viewer/grid test retained the vanilla selection and 45,291,456-byte geometry payload. Formatting, workspace all-target checking, catalogue documentation and strict Clippy in both catalogue configurations passed.
+**Checks** — [Resolver fixtures](../../../crates/rwr_catalog/tests/packages/mod.rs) cover conflicting copies in reversed root order, aliases, duplicate stems, path rejection, nested packages, library priority, ties and malformed or incompatible pairings. The catalogue passed 19 regular tests without Bevy, 21 with Bevy and three installed checks. The installed viewer/grid test retained the vanilla selection and 45,291,456-byte geometry payload. Formatting, workspace all-target checking, catalogue documentation and strict Clippy in both catalogue configurations passed.
 
 **Checkpoint C** — Resolution verified and approved.
 
 ### Stage 4 — Inventory and compatibility CLI
 
-- [x] Add the three inventory and validation commands, root options, conflicts and examples to the [CLI](../../src/cli.rs).
+- [x] Add the three inventory and validation commands, root options, conflicts and examples to the [CLI](../../../src/cli.rs).
 - [x] Share validation with typed loading. Check parsing, timing, nonempty frames, consistent particle counts, model bindings and renderable points.
 - [x] Retain one library and process one model at a time. Release completed assets between packages.
 - [x] Test partial acceptance, invalid XML, empty packages, missing libraries, batch continuation, summaries and exit codes.
@@ -286,7 +286,7 @@ Vanilla and winter resolved distinct model files. Winter alone reported the miss
 
 #### Stage 4 results · based on `819a19e`
 
-The [CLI commands](../../src/packages.rs) return before Bevy application setup. Listing reads optional package labels and checks library availability without scanning model XML. The [compatibility checker](../../crates/rwr_catalog/src/integration/compatibility.rs) processes one character at a time and shares typed parsing, frame-size, particle-count and renderable-point checks with asset loading. Empty models are now rejected before entering the viewer catalogue.
+The [CLI commands](../../../src/packages.rs) return before Bevy application setup. Listing reads optional package labels and checks library availability without scanning model XML. The [compatibility checker](../../../crates/rwr_catalog/src/integration/compatibility.rs) processes one character at a time and shares typed parsing, frame-size, particle-count and renderable-point checks with asset loading. Empty models are now rejected before entering the viewer catalogue.
 
 **Installed results** — `--list-packages` listed 25 packages. `--check-all-packages` exited 0 with three compatible local pairings, six requiring a library, 16 without characters and no failures or partial results. All three libraries required 15 particles.
 
@@ -297,7 +297,7 @@ The [CLI commands](../../src/packages.rs) return before Bevy application setup. 
 | `workshop/2263465540/running_from_exterminatus` | Local | 958 | 184 / 184 |
 | `game/vanilla.winter` | Explicit `game/vanilla`, individual check only | 556 | 23 / 23 |
 
-Winter alone exited 1 and requested `--animations-from`. The [command tests](../../tests/package_commands.rs) verified exit 2 for incompatible flags, exit 1 on failed or partial checks, batch continuation, invalid timing and frame sizes, malformed assets, binding errors and informative skips. The inventory test held a model file exclusively open on Windows and saw no model scan.
+Winter alone exited 1 and requested `--animations-from`. The [command tests](../../../tests/package_commands.rs) verified exit 2 for incompatible flags, exit 1 on failed or partial checks, batch continuation, invalid timing and frame sizes, malformed assets, binding errors and informative skips. The inventory test held a model file exclusively open on Windows and saw no model scan.
 
 **Regression checks** — Workspace tests, formatting, all-target checks and strict catalogue Clippy passed. Application Clippy allowed the existing search UI argument-count lint. The installed viewer/grid test accepted the same 267 vanilla models and retained `soldier_agent_female` and 45,291,456 geometry bytes.
 
@@ -313,7 +313,7 @@ Winter alone exited 1 and requested `--animations-from`. The [command tests](../
 
 #### Stage 5 results · based on `a0ea872`
 
-The [source registration code](../../crates/rwr_catalog/src/integration/sources.rs) registers canonical directories before Bevy creates its asset server. The game retains `rwr://`. The active package records separate model and animation sources. Default startup resolves `game/vanilla` without enumerating Workshop items or named packages. The viewer retains the demo on ordinary loading failures, while explicit package failures exit with an error.
+The [source registration code](../../../crates/rwr_catalog/src/integration/sources.rs) registers canonical directories before Bevy creates its asset server. The game retains `rwr://`. The active package records separate model and animation sources. Default startup resolves `game/vanilla` without enumerating Workshop items or named packages. The viewer retains the demo on ordinary loading failures, while explicit package failures exit with an error.
 
 **Viewer and grid** — `cargo test --locked -p animatrwr --lib installed_package_viewer_and_grid -- --ignored --nocapture` exercised the windowless viewer schedules, grid entry and exit, character changes and geometry cache reuse. Accepted counts matched Stage 4.
 
@@ -326,7 +326,7 @@ The [source registration code](../../crates/rwr_catalog/src/integration/sources.
 
 **Photographrwr** — Four 256 × 256 RGBA captures under `target/package-discovery/819a19e/stage5/` used `soldier_a1` with `still` for vanilla and winter, and clip 0 for the first WW2 and Workshop characters. The vanilla PNG matched the archived reference byte for byte. A separate `cargo dev` batch used two project models from `characters/demo` with `animations/shared` on another root. Both images saved, with one cached geometry at peak. All six PNGs had transparent, partially covered and opaque pixels.
 
-**Checks** — Workspace tests, isolated catalogue tests without Bevy, formatting and all-target checks passed. Strict catalogue Clippy passed. Application Clippy allowed the existing search argument-count lint. [Source tests](../../crates/rwr_catalog/tests/sources/mod.rs) covered standalone loading without Steam, distinct handles for identical relative paths, selective model requests and a single shared animation asset. Missing-library requests failed before window or GPU setup in all three modes. Timed performance checks remain in Stage 8.
+**Checks** — Workspace tests, isolated catalogue tests without Bevy, formatting and all-target checks passed. Strict catalogue Clippy passed. Application Clippy allowed the existing search argument-count lint. [Source tests](../../../crates/rwr_catalog/tests/sources/mod.rs) covered standalone loading without Steam, distinct handles for identical relative paths, selective model requests and a single shared animation asset. Missing-library requests failed before window or GPU setup in all three modes. Timed performance checks remain in Stage 8.
 
 **Checkpoint E** — Stage 5 approved for commit. To review interactively, launch each command separately and compare poses while playing, then press X to check the selected grid.
 
@@ -402,7 +402,7 @@ PowerShell sampled the test process with `Get-Process` during a 150 ms pause aft
 
 The benchmark reports the package key, library, local or explicit origin, model count and clip before measurement. The five timing rows retain `scenario,samples,median_ms,p95_ms`. Photographrwr identifies the pairing on stdout and in failure messages. F12 keeps vanilla and embedded stems and prefixes other sources with the sanitised package key, including the Workshop item ID where applicable. Existing numbered files remain protected.
 
-**LAB BENCH** — Two fresh `target/release/animatrwr.exe --benchmark --standard` runs used the [archived workload](archive/plan_00006_workspace_refactor.md#lab-bench-reference) on an RTX 5070 Ti, NVIDIA 617.42, Vulkan, 800 × 600, AutoNoVsync, full Faces grid, sticks off and `running`. Times are median / P95 in ms. Memory is working set / private bytes / cumulative peak working set in MiB sampled at geometry reports.
+**LAB BENCH** — Two fresh `target/release/animatrwr.exe --benchmark --standard` runs used the [archived workload](plan_00006_workspace_refactor.md#lab-bench-reference) on an RTX 5070 Ti, NVIDIA 617.42, Vulkan, 800 × 600, AutoNoVsync, full Faces grid, sticks off and `running`. Times are median / P95 in ms. Memory is working set / private bytes / cumulative peak working set in MiB sampled at geometry reports.
 
 | Measurement | Run 1 | Run 2 |
 | --- | ---: | ---: |
@@ -418,7 +418,7 @@ Both matched the archived 267 models, 522,838 / 562,443 points, 268 entries, 268
 
 Quick `--benchmark --package game/vanilla.winter --animations-from game/vanilla` reported Explicit, 23 models, 24 entries and 4,711,688 bytes throughout both grid snapshots. A fixture lacking `running` exited 1 before timing. A unit test also rejects non-looping `running`.
 
-**Exports** — All five [archived manifests](archive/plan_00006_workspace_refactor.md#installed-catalogue-and-captures) matched byte for byte across 290 PNGs. The 267 vanilla images, six running and eleven one-shot frames used the archived settings. A temporary F12 test used the bundled Christmas model from `test/mixed` with `test/shared` animations, verified `test_mixed_agent_dancing_flossing_0001.png` and matched the CLI at 512, 1024 and 2048 pixels. Removed the temporary instrumentation.
+**Exports** — All five [archived manifests](plan_00006_workspace_refactor.md#installed-catalogue-and-captures) matched byte for byte across 290 PNGs. The 267 vanilla images, six running and eleven one-shot frames used the archived settings. A temporary F12 test used the bundled Christmas model from `test/mixed` with `test/shared` animations, verified `test_mixed_agent_dancing_flossing_0001.png` and matched the CLI at 512, 1024 and 2048 pixels. Removed the temporary instrumentation.
 
 | Catalogue at 256 × 256 | Pose | Saved / expected | Failed | Peak cached geometries |
 | --- | --- | ---: | ---: | ---: |
@@ -434,7 +434,7 @@ Every catalogue filename matched its roster. All catalogue and panda frames deco
 
 - [x] Run the workspace and isolated catalogue checks. Include synthetic tests for unavailable Steam, explicit paths with spaces, case collisions, conflicting roots, traversal, bad metadata and missing clips.
 - [x] Repeat installed checks when the relevant content is available. Keep optional Workshop tests independent of specific subscriptions in CI. Record the inventory used in each manual run.
-- [x] Update the [README](../../README.md), [migration guide](../../docs/workspace-migration.md), [benchmark workflow](../skills/benchmark-lab-bench/SKILL.md) and [export workflow](../skills/photographrwr/SKILL.md). Document package keys, precedence, diagnostics, fallback and exclusions.
+- [x] Update the [README](../../../README.md), [migration guide](../../../docs/workspace-migration.md), [benchmark workflow](../../skills/benchmark-lab-bench/SKILL.md) and [export workflow](../../skills/photographrwr/SKILL.md). Document package keys, precedence, diagnostics, fallback and exclusions.
 
 ```powershell
 cargo fmt --all --check
@@ -470,7 +470,7 @@ All automated criteria passed. The only code change in this stage extends the CL
 | Installed inventory | One Windows Steam library, 23 game packages and Workshop items `784538402` and `2263465540`. The same installation served all installed checks. Workshop content remains optional in automated tests. |
 | CLI and viewer | Local checks and viewer grids agreed on 267 vanilla, 217 WW2 Base and 184 Running from Exterminatus models. Batch reported three compatible, six requiring a library, 16 without characters and zero partial or failed. Winter accepted 23 with explicit vanilla animations and exited 1 without a library. |
 | Switching | Search and replacement tests passed for keyboard and mouse selection, library confirmation, cancellation, partial acceptance and failed replacement. Thirty installed switches released obsolete assets and fresh startup restored vanilla. Stage 7 includes the interactive user check. |
-| Rendering and timing | Rehashed all 290 saved Stage 8 PNGs and verified all five manifests against the [archived reference](archive/plan_00006_workspace_refactor.md#installed-catalogue-and-captures). Used the Stage 8 Standard runs for the unchanged runtime and benchmark workload. |
+| Rendering and timing | Rehashed all 290 saved Stage 8 PNGs and verified all five manifests against the [archived reference](plan_00006_workspace_refactor.md#installed-catalogue-and-captures). Used the Stage 8 Standard runs for the unchanged runtime and benchmark workload. |
 
 Ready for user review. Structural checks cannot establish visual joint alignment for arbitrary mod pairings. Stage 9 used automated viewer checks and did not repeat the interactive session or timed runs.
 

@@ -32,16 +32,16 @@ A voxel's distance from its stick cannot establish enclosure around cavities or 
 - [x] Test solid and hollow cubes, cavities, thin surfaces, isolated points, negative coordinates, adjacent bones and non-grid fallback.
 - [x] Measure filtering time and catalogue totals without changing rendering.
 
-**Evidence** — The initial hash set reproduced 39,605 removable points with six neighbours (17.28 ms) and 8,305 with 26 neighbours (17.24 ms). These are individual test-profile measurements for the full catalogue, excluding parsing. The final [filter](../../src/plugins/voxel_anim/point_cloud.rs) uses a temporary padded grid with one bit per bone per cell. Its ordered output matches the 26-neighbour hash set point-for-point, including colours and bindings. Clouds smaller than 27 points, unsupported positions and sparse volumes over 64 padded cells per point use full geometry.
+**Evidence** — The initial hash set reproduced 39,605 removable points with six neighbours (17.28 ms) and 8,305 with 26 neighbours (17.24 ms). These are individual test-profile measurements for the full catalogue, excluding parsing. The final [filter](../../../crates/bevy_voxel_anim/src/point_cloud.rs) uses a temporary padded grid with one bit per bone per cell. Its ordered output matches the 26-neighbour hash set point-for-point, including colours and bindings. Clouds smaller than 27 points, unsupported positions and sparse volumes over 64 padded cells per point use full geometry.
 
 Suggested commit — `Identify interior voxels using same-bone spatial occupancy`
 
 ## Phase 2 — Hollow cached GPU geometry
 
 - [x] Capture full-geometry reference images and matching release benchmarks before enabling filtering.
-- [x] Filter only on [cache](../../src/plugins/voxel_anim/cache.rs) misses in the viewer, including LAB BENCH and the embedded fallback. Keep full geometry for standalone plugin users.
-- [x] Build the [mesh and storage buffer](../../src/plugins/voxel_anim/mesh.rs) from the same ordered slice. Use its length for index width and payload bytes, and release temporary data after creation.
-- [x] Keep [bounds](../../src/plugins/voxel_anim/bounds.rs) based on all source points. Verify cache reuse and model invalidation, packed indices, both passes and material independence.
+- [x] Filter only on [cache](../../../crates/bevy_voxel_anim/src/cache.rs) misses in the viewer, including LAB BENCH and the embedded fallback. Keep full geometry for standalone plugin users.
+- [x] Build the [mesh and storage buffer](../../../crates/bevy_voxel_anim/src/mesh.rs) from the same ordered slice. Use its length for index width and payload bytes, and release temporary data after creation.
+- [x] Keep [bounds](../../../crates/bevy_voxel_anim/src/bounds.rs) based on all source points. Verify cache reuse and model invalidation, packed indices, both passes and material independence.
 
 | Full grid | Original | Six faces (initial trial) | 26 neighbours | 26 neighbours + shared meshes |
 | --- | ---: | ---: | ---: | ---: |
@@ -60,7 +60,7 @@ Suggested commit — `Remove enclosed same-bone voxels from cached GPU geometry`
 
 - [x] Cache source and retained point counts and attach them to each successfully spawned character root.
 - [x] Show `Voxels: 554,138 / 562,443 (GPU / source)` below FPS. Count each spawned character once including off-screen characters and repeated instances.
-- [x] Report source, retained and removed counts and percentage reduction in [benchmark snapshots](../../src/plugins/viewer/benchmark.rs). Distinguish cache entries from scene instances.
+- [x] Report source, retained and removed counts and percentage reduction in [benchmark snapshots](../../../src/plugins/viewer/benchmark.rs). Distinguish cache entries from scene instances.
 
 **Checkpoint** — The `cargo dev` Quick run showed 1,896 / 2,009 for the agent and 554,138 / 562,443 for LAB BENCH. Headless tests compare the HUD with actual mesh vertex totals through model changes and both views.
 
@@ -68,7 +68,7 @@ Suggested commit — `Report GPU and source voxel counts in the viewer and bench
 
 ## Phase 4 — Verify visual equivalence
 
-- [x] Compare the eight [fixed views](../../docs/outline-baseline/README.md) against fresh full-geometry captures from the same machine. Inspect silhouettes, interior colours, contours, joints and diagonal gaps.
+- [x] Compare the eight [fixed views](../../../docs/outline-baseline/README.md) against fresh full-geometry captures from the same machine. Inspect silhouettes, interior colours, contours, joints and diagonal gaps.
 - [x] Compare close and oblique captures at sampled running, crouching, dancing and cross-fade poses. Check bind pose, bone colours and skeleton overlays.
 - [x] Check embedded fallback and full and partial grids. Watch for flicker, clipping and GPU validation errors.
 
@@ -104,13 +104,13 @@ Baseline `5297aa2` with the same cold-entry timing instrumentation. NVIDIA GeFor
 
 **Initial results** — The combined change saved 14.37 MiB (24.81%) of cached geometry and reduced first entry by 8.567 ms full and 7.392 ms partial. Playing medians rose by 0.105 ms full and 0.172 ms partial, while p95 fell in both views. The ranges of playing medians overlap (14.700–14.988 vs 14.879–14.957 full and 10.931–11.325 vs 11.247–12.004 partial). These runs show no clear playback speedup. Individual transitions vary, with full-grid exit median up 0.321 ms and partial-grid exit median down 0.242 ms.
 
-**Checks** — First and last grid snapshots held 267 model entries, 178 meshes, 267 point buffers, 267 misses and 45,675,488 payload bytes. Paused material writes stayed at zero. All 58 library tests including both installed-catalogue tests and three doctests passed. Formatting and diff checks passed. Strict Clippy flagged the existing eight-argument `apply_selection` and `update_results` systems in [search](../../src/plugins/viewer/ui/search.rs).
+**Checks** — First and last grid snapshots held 267 model entries, 178 meshes, 267 point buffers, 267 misses and 45,675,488 payload bytes. Paused material writes stayed at zero. All 58 library tests including both installed-catalogue tests and three doctests passed. Formatting and diff checks passed. Strict Clippy flagged the existing eight-argument `apply_selection` and `update_results` systems in [search](../../../src/plugins/viewer/ui/search.rs).
 
 ## Future work
 
 ### Phase 6 — Configure hollowing for LAB BENCH
 
-The [viewer plugin](../../src/plugins/viewer/mod.rs) sets the LAB BENCH entry default to `Faces`. Automated runs keep the configured filter fixed in the grid. Use `Disabled` as the full-detail baseline for future comparisons.
+The [viewer plugin](../../../src/plugins/viewer/mod.rs) sets the LAB BENCH entry default to `Faces`. Automated runs keep the configured filter fixed in the grid. Use `Disabled` as the full-detail baseline for future comparisons.
 
 | Mode | Same-bone coverage required to remove a point | Expected GPU points | Reduction |
 | --- | --- | ---: | ---: |
@@ -140,7 +140,7 @@ Press F5 to cycle Disabled → Faces → Neighbours → Disabled. The selection 
 If coverage needs improvement, compare each candidate against the original and the unmodified `Faces` run.
 
 1. Increase billboard size to 1.6, then 1.7. Check for thicker silhouettes, obscured details and additional fragment work. Keep animated bounds conservative for both passes.
-2. At size 1.5, prototype opacity falloff near billboard edges in the [fragment shader](../../src/plugins/voxel_anim/skinned_billboard.wesl). Correctly apply the falloff through the material's coverage or blending configuration. Check depth writes, overlapping points, MSAA and outline visibility.
+2. At size 1.5, prototype opacity falloff near billboard edges in the [fragment shader](../../../crates/bevy_voxel_anim/src/skinned_billboard.wesl). Correctly apply the falloff through the material's coverage or blending configuration. Check depth writes, overlapping points, MSAA and outline visibility.
 3. Combine the best larger size with edge falloff. Measure whether the added coverage fills gaps without introducing halos or enough overdraw to erase the speedup.
 4. Compare `Neighbours` at the original settings as the conservative alternative.
 
@@ -174,7 +174,7 @@ This diagnostic deliberately sacrifices visual quality. Thinning changes both ve
 
 ### Can a different neighbour order help?
 
-The [occupancy filter](../../src/plugins/voxel_anim/point_cloud.rs) runs on cache misses. A missing neighbour ends the enclosure test early. Changing the order can reduce first-use CPU work while producing exactly the same point cloud and per-frame GPU workload.
+The [occupancy filter](../../../crates/bevy_voxel_anim/src/point_cloud.rs) runs on cache misses. A missing neighbour ends the enclosure test early. Changing the order can reduce first-use CPU work while producing exactly the same point cloud and per-frame GPU workload.
 
 - Try opposite face pairs in Z, X, Y order if front and back faces are frequently exposed. Compare with testing each bone's narrowest axis first.
 - Treat a point on any outer plane of its bone's bounding box as exposed. Measure whether the extra bounds checks save enough lookups to justify their cost.
@@ -204,7 +204,7 @@ At unit spacing in a straight-on view, two neighbouring billboards overlap by th
 
 Removing 20% of points while increasing width to 1.8 increases summed quad area by about 15%. Measure the cost of overdraw in both passes. A zero gap in this example gives no guarantee at oblique angles.
 
-**Adaptive sizing** — Try width 1.5 for isolated details, silhouettes and thin features, 1.6 for dense surfaces and up to 1.8 beside pruned openings. Compute sizing during cache creation. One padding word in [VoxelGpuPoint](../../src/plugins/voxel_anim/mesh.rs) could store a size multiplier within the existing 32-byte record. Mirror the layout in the shader, apply the size consistently to both passes and expand animated bounds for the largest billboard.
+**Adaptive sizing** — Try width 1.5 for isolated details, silhouettes and thin features, 1.6 for dense surfaces and up to 1.8 beside pruned openings. Compute sizing during cache creation. One padding word in [VoxelGpuPoint](../../../crates/bevy_voxel_anim/src/mesh.rs) could store a size multiplier within the existing 32-byte record. Mirror the layout in the shader, apply the size consistently to both passes and expand animated bounds for the largest billboard.
 
 **Edge falloff** — Keep the centre opaque and soften the outer band of an enlarged billboard. Falloff reduces edge coverage, so test size and falloff independently before combining them. Compare these options during Phase 7.
 

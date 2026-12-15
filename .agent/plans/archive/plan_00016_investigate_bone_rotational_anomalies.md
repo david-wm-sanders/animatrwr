@@ -20,7 +20,7 @@ Proceed directly from Stage 2 to Stage 7. Checkpoints B and C are skipped. The d
 
 ## Why would a camera-facing voxel need bone rotation?
 
-The [billboard shader](../../crates/bevy_voxel_anim/src/skinned_billboard.wesl) transforms a voxel's **centre** with its skin matrix. It then uses the camera's right and up vectors to draw a square around that centre. The square faces the camera regardless of where the arm points.
+The [billboard shader](../../../crates/bevy_voxel_anim/src/skinned_billboard.wesl) transforms a voxel's **centre** with its skin matrix. It then uses the camera's right and up vectors to draw a square around that centre. The square faces the camera regardless of where the arm points.
 
 Imagine a sleeve with one coloured voxel two units off the forearm's axis. Bending the elbow moves that voxel with the forearm. Rolling the forearm by 90° moves the voxel a quarter of the way around the axis, even when the elbow and hand stay still. A voxel exactly on the axis would stay put during the roll. Both squares still face the camera.
 
@@ -38,13 +38,13 @@ Use the unchanged vanilla `soldier_cowboy_pink` with the hand-authored `invisibl
 
 | Baseline at `337adc4` | Local evidence |
 | --- | --- |
-| [Animation XML](../../experiments/animation-authoring/pink-cowboy/packages/mime/models/soldier_animations.xml) | 12 keys, 15 positions per key, one-second loop at speed 1 |
+| [Animation XML](../../../experiments/animation-authoring/pink-cowboy/packages/mime/models/soldier_animations.xml) | 12 keys, 15 positions per key, one-second loop at speed 1 |
 | Model | `game/vanilla` · 15 particles · 17 sticks · 1,923 voxels |
-| [Reported contact sheet](../../target/animation-authoring/pink-cowboy/side-grid.png) | 12 authored poses in four columns, read left to right · yaw −36°, pitch 30°, FOV 19°, distance 210, target `-1,30,0` |
-| [Clean timed preview](../../experiments/animation-authoring/pink-cowboy/invisible-lasso.webp) | 640 × 640 at 40 FPS · yaw 14°, pitch 28°, FOV 19°, distance 210, target `-1.5,31,0` |
-| [Overhead inspection](../../target/animation-authoring/pink-cowboy/orbit-grid.png) | Authored poses with sticks and markers · yaw 0°, pitch 85°, FOV 22°, distance 130, target `-2,48,0` |
+| [Reported contact sheet](../../../target/animation-authoring/pink-cowboy/side-grid.png) | 12 authored poses in four columns, read left to right · yaw −36°, pitch 30°, FOV 19°, distance 210, target `-1,30,0` |
+| [Clean timed preview](../../../experiments/animation-authoring/pink-cowboy/invisible-lasso.webp) | 640 × 640 at 40 FPS · yaw 14°, pitch 28°, FOV 19°, distance 210, target `-1.5,31,0` |
+| [Overhead inspection](../../../target/animation-authoring/pink-cowboy/orbit-grid.png) | Authored poses with sticks and markers · yaw 0°, pitch 85°, FOV 22°, distance 130, target `-2,48,0` |
 
-The contact sheet and timed preview use different cameras and sample times. Compare like with like. The [authoring experiment](plan_00015_experimental_animation_authoring.md) keeps inputs under `experiments/` and rebuildable evidence under `target/`. Both are ignored. Preserve the original XML locally and verify its SHA-256 before reproducing the case. If missing, recover the original before claiming a matched reproduction.
+The contact sheet and timed preview use different cameras and sample times. Compare like with like. The [authoring experiment](../plan_00015_experimental_animation_authoring.md) keeps inputs under `experiments/` and rebuildable evidence under `target/`. Both are ignored. Preserve the original XML locally and verify its SHA-256 before reproducing the case. If missing, recover the original before claiming a matched reproduction.
 
 ```text
 XML     0EEE3D4FD002EBAC50211A49694CD7048FBEBADCE7B612C67769A296D66F8F06
@@ -134,8 +134,8 @@ The matrix handler, the individual bone mesh and the combined mesh's nested bone
 | A · Current baseline | Keep `bevy_rwr_assets::bone_rotation` with the projected reference and existing fallbacks. |
 | B · Original shortest arc | Restore `Quat::from_rotation_arc(rest, direction)` from `0bdc751`, the parent of `00047c4`. Compute it directly from the bind and posed directions at each sample. |
 
-- [x] Verify the reference hashes and follow the [Photographrwr workflow](../skills/photographrwr/SKILL.md). Render A first. Match the 12-pose contact sheet and the 40 FPS preview using their respective camera settings above. Record the revision, resolved `glam` version, commands and output paths under `target/bone-rotation/`.
-- [x] In an isolated copy under `experiments/`, change only the rotation choice in [playback and blending](../../crates/bevy_voxel_anim/src/animation.rs) for B. Keep today's renderer, dependencies, particle interpolation, zero-length guard, bind pivots, inverse bind poses and skin matrix composition. Leave the production checkout and public API unchanged.
+- [x] Verify the reference hashes and follow the [Photographrwr workflow](../../skills/photographrwr/SKILL.md). Render A first. Match the 12-pose contact sheet and the 40 FPS preview using their respective camera settings above. Record the revision, resolved `glam` version, commands and output paths under `target/bone-rotation/`.
+- [x] In an isolated copy under `experiments/`, change only the rotation choice in [playback and blending](../../../crates/bevy_voxel_anim/src/animation.rs) for B. Keep today's renderer, dependencies, particle interpolation, zero-length guard, bind pivots, inverse bind poses and skin matrix composition. Leave the production checkout and public API unchanged.
 - [x] Render B with the same model, XML, full geometry, sample times, framing, point size and outlines. Make synchronised A/B loops and paired contact sheets. Compare the raised sleeve, elbow, hand and hat clearance at normal speed and frame by frame.
 - [x] Check that the sampled particle arrays match across A and B. Use `--sticks --joint-markers` and `--sticks-only` at matched times to distinguish joint motion from the rotation of the attached voxels. Flag any mismatched inputs before interpreting the comparison.
 
@@ -143,15 +143,15 @@ The matrix handler, the individual bone mesh and the combined mesh's nested bone
 
 ### Stage 2 evidence · `d42fed2`
 
-The release build used `glam 0.33.12` and an NVIDIA GeForce RTX 5070 Ti with Vulkan. The XML and model hashes matched the reference case. All 12 authored PNGs, all 40 timed PNGs, the rebuilt contact sheet and the transparent WebP matched the original files byte for byte. Local commands and captures are under [target/bone-rotation/d42fed2/](../../target/bone-rotation/d42fed2/).
+The release build used `glam 0.33.12` and an NVIDIA GeForce RTX 5070 Ti with Vulkan. The XML and model hashes matched the reference case. All 12 authored PNGs, all 40 timed PNGs, the rebuilt contact sheet and the transparent WebP matched the original files byte for byte. Local commands and captures are under [target/bone-rotation/d42fed2/](../../../target/bone-rotation/d42fed2/).
 
-One [isolated build](../../experiments/bone-rotation/d42fed2/source/) ran both variants. `COWBOY_SHORTEST_ARC=0` selected A and `=1` selected B for all 17 sticks. A reproduced the production build’s 12 keys and 40 preview frames byte for byte. The [comparison log](../../target/bone-rotation/d42fed2/comparison.log) records identical sampled particle arrays across all five paired passes. All 40 skeleton-only frames matched exactly. Every frame showing voxels differed.
+One [isolated build](../../../experiments/bone-rotation/d42fed2/source/) ran both variants. `COWBOY_SHORTEST_ARC=0` selected A and `=1` selected B for all 17 sticks. A reproduced the production build’s 12 keys and 40 preview frames byte for byte. The [comparison log](../../../target/bone-rotation/d42fed2/comparison.log) records identical sampled particle arrays across all five paired passes. All 40 skeleton-only frames matched exactly. Every frame showing voxels differed.
 
 | Local comparison · A on the left, B on the right | What to inspect |
 | --- | --- |
-| [Reported camera at 40 FPS](../../target/bone-rotation/d42fed2/reported.webp) · [Original preview camera at 40 FPS](../../target/bone-rotation/d42fed2/preview.webp) | Whole-body motion from both angles |
-| [Arm at quarter speed](../../target/bone-rotation/d42fed2/arm-slow.webp) · [Frames 0029–0033](../../target/bone-rotation/d42fed2/frames-29-33.png) | Elbow silhouette as the forearm rises |
-| [Joint overlay](../../target/bone-rotation/d42fed2/overlay-pair.webp) · [12 paired poses](../../target/bone-rotation/d42fed2/poses.png) | Hand clearance and changes away from the raised arm |
+| [Reported camera at 40 FPS](../../../target/bone-rotation/d42fed2/reported.webp) · [Original preview camera at 40 FPS](../../../target/bone-rotation/d42fed2/preview.webp) | Whole-body motion from both angles |
+| [Arm at quarter speed](../../../target/bone-rotation/d42fed2/arm-slow.webp) · [Frames 0029–0033](../../../target/bone-rotation/d42fed2/frames-29-33.png) | Elbow silhouette as the forearm rises |
+| [Joint overlay](../../../target/bone-rotation/d42fed2/overlay-pair.webp) · [12 paired poses](../../../target/bone-rotation/d42fed2/poses.png) | Hand clearance and changes away from the raised arm |
 
 **Visual findings** — In A the raised sleeve forms a sharp kink around the elbow during frames 0029–0032, clearest at 0031 (0.750 s). B keeps a smoother contour through that interval. The extended arm looks similar across the loop seam. The hand still overlaps the hat brim in both variants from the reported angle.
 
@@ -165,7 +165,7 @@ B also changes the shape of the raised hand, brings the free hand visually close
 For a rest-space point `p`, let `a₀` be the stick's bind pivot and `a` its posed pivot. The unit-scale mapping to check is **`p′ = a + R × (p − a₀)`**. The equivalent matrix has translation `a − R × a₀`. Only the rotation `R` should vary between A and B.
 
 - Compare commit `00047c4` with its parent. Determine what motivated the move from shortest-arc rotation to reference sticks and which cases the existing tests protect.
-- Trace [model loading](../../crates/bevy_rwr_assets/src/model.rs), [frame construction](../../crates/bevy_rwr_assets/src/skeleton.rs), [playback and blending](../../crates/bevy_voxel_anim/src/animation.rs) and both billboard passes. Account for directed endpoints, pivot choice, inverse bind pose and rigid segment lengths.
+- Trace [model loading](../../../crates/bevy_rwr_assets/src/model.rs), [frame construction](../../../crates/bevy_rwr_assets/src/skeleton.rs), [playback and blending](../../../crates/bevy_voxel_anim/src/animation.rs) and both billboard passes. Account for directed endpoints, pivot choice, inverse bind pose and rigid segment lengths.
 - Explain `rest_frame`, `project_axis`, `bone_rotation`, `rotation_between_frames` and `stable_perpendicular`. Identify exactly when each fallback runs. Check whether the projection magnitude is tested before or after normalisation.
 - Trace one off-axis forearm voxel numerically through the stages below. Verify bind-pose identity and show what changes if only the camera moves.
 - Compare the resulting transform with OGRE's unit-scale offset transform at the same pivot. Identify where animatrwr infers the orientation that OGRE's standard track already carries. Keep differences in coordinate space separate from differences in roll.
@@ -201,7 +201,7 @@ flowchart LR
 
 ## Stage 5 — Compare motion on control clips · Discarded for now
 
-- Repeat the matched A/B comparison on vanilla `salute`, `running` and `still` and the [hand-authored wave](../skills/hand-author-rwr-animations/references/wave-v02.md). Inspect both arms and any loss of useful torso, hand or foot rotation. Record unchanged clips as well as regressions.
+- Repeat the matched A/B comparison on vanilla `salute`, `running` and `still` and the [hand-authored wave](../../skills/hand-author-rwr-animations/references/wave-v02.md). Inspect both arms and any loss of useful torso, hand or foot rotation. Record unchanged clips as well as regressions.
 - If comparable RWR footage is available, use a shared vanilla clip and track an asymmetric sleeve or hand landmark relative to the elbow and wrist. Record camera and timing uncertainty separately from motion quality.
 
 **Checkpoint C · Skipped** — Decide together whether the original shortest arc holds up beyond the cowboy. Select a candidate for Stage 6, retain the baseline or revisit a specific unresolved case.
@@ -228,7 +228,7 @@ flowchart LR
 
 - Repeat the reference cases across additional rigs and mirrored limbs. Include straight, reversed, nearly parallel, zero-length and isolated sticks. Check finite transforms, endpoint alignment, bind identity and off-axis continuity.
 - Compare sequential playback with direct sampling at identical times. Exercise loops, reverse playback, seeking, pausing, cross-fades and different frame rates. Check repeated headless captures for determinism.
-- Review the viewer, Photographrwr, animated bounds and reusable plugin behaviour. Follow the [LAB BENCH workflow](../skills/benchmark-lab-bench/SKILL.md) to measure any added per-character cost before recommending adoption.
+- Review the viewer, Photographrwr, animated bounds and reusable plugin behaviour. Follow the [LAB BENCH workflow](../../skills/benchmark-lab-bench/SKILL.md) to measure any added per-character cost before recommending adoption.
 
 </details>
 
@@ -238,7 +238,7 @@ Implement Stage 2 variant B as the single playback path for the viewer, LAB BENC
 
 ### 7.1 · Change the shared pose calculation
 
-- [x] In [`update_bones_blended`](../../crates/bevy_voxel_anim/src/animation.rs), remove the lookup of the neighbouring stick and the call to `bevy_rwr_assets::bone_rotation`. Compute each stick's rotation directly from its bind direction and its own blended endpoints.
+- [x] In [`update_bones_blended`](../../../crates/bevy_voxel_anim/src/animation.rs), remove the lookup of the neighbouring stick and the call to `bevy_rwr_assets::bone_rotation`. Compute each stick's rotation directly from its bind direction and its own blended endpoints.
 
 ```rust
 let rest = model.bone_rest_dirs[bone];
@@ -247,13 +247,13 @@ let rotation = Quat::from_rotation_arc(rest, direction);
 ```
 
 - [x] Preserve particle sampling, cross-fades, the zero-length fallback, translation to `pos_a` and multiplication by the inverse bind pose. Leave the model, authored clip, bounds and billboard shaders unchanged.
-- [x] Preserve the public [asset API](../../crates/bevy_rwr_assets/src/lib.rs) for this change. The loader can continue populating `bone_rest_axes` and `bone_reference_indices` for existing callers. Document that shared playback no longer uses them. Consider removal of these fields and the exported rotation helper separately.
+- [x] Preserve the public [asset API](../../../crates/bevy_rwr_assets/src/lib.rs) for this change. The loader can continue populating `bone_rest_axes` and `bone_reference_indices` for existing callers. Document that shared playback no longer uses them. Consider removal of these fields and the exported rotation helper separately.
 
 ### 7.2 · Verify the change against variant B
 
 - [x] Add a focused playback test with two poses that share the same stick endpoints but move a neighbouring stick. Check that an off-axis point on the target stick follows the expected shortest arc in both poses. Keep the particle positions and pivot assertions specific to that stick.
 - [x] Run `cargo fmt --all --check`, `cargo test -p bevy_voxel_anim --locked` and `cargo clippy --workspace --all-targets --locked -- -D warnings`. Record the revision and results below.
-- [x] Render the original pink cowboy clip with the production executable at 40 FPS using the reported camera. Compare frames `0029`–`0032` with [variant B](../../target/bone-rotation/d42fed2/B/side/) and inspect the full loop. Check the sleeve at `0031` and the free hand near the belt. Record the capture path and any discrepancies.
+- [x] Render the original pink cowboy clip with the production executable at 40 FPS using the reported camera. Compare frames `0029`–`0032` with [variant B](../../../target/bone-rotation/d42fed2/B/side/) and inspect the full loop. Check the sleeve at `0031` and the free hand near the belt. Record the capture path and any discrepancies.
 
 ### Stage 7 results · Working tree based on `0356a88`
 
@@ -266,7 +266,7 @@ Shared playback now uses `Quat::from_rotation_arc` for each stick. The loader co
 | `cargo fmt --all --check` and `cargo clippy --workspace --all-targets --locked -- -D warnings` | Passed. |
 | `cargo doc -p bevy_rwr_assets --locked --no-deps` and `cargo build --release --locked --bin animatrwr` | Passed. |
 
-Photographrwr rendered `game/vanilla` → `soldier_cowboy_pink` with `lab/mime` → `invisible_lasso` using the reported camera at 640 × 640 and 40 FPS. Both input hashes matched Stage 2. All 40 PNGs [matched variant B byte for byte](../../target/bone-rotation/0356a88/comparison.csv). The [close-up of frames 0029–0032](../../target/bone-rotation/0356a88/frames-29-32.png) shows the smoother sleeve at 0031 and the free hand near the belt. The [full loop](../../target/bone-rotation/0356a88/loop.png) showed no clipping. The [transparent preview](../../target/bone-rotation/0356a88/shortest-arc.webp) contains 40 frames at 25 ms each.
+Photographrwr rendered `game/vanilla` → `soldier_cowboy_pink` with `lab/mime` → `invisible_lasso` using the reported camera at 640 × 640 and 40 FPS. Both input hashes matched Stage 2. All 40 PNGs [matched variant B byte for byte](../../../target/bone-rotation/0356a88/comparison.csv). The [close-up of frames 0029–0032](../../../target/bone-rotation/0356a88/frames-29-32.png) shows the smoother sleeve at 0031 and the free hand near the belt. The [full loop](../../../target/bone-rotation/0356a88/loop.png) showed no clipping. The [transparent preview](../../../target/bone-rotation/0356a88/shortest-arc.webp) contains 40 frames at 25 ms each.
 
 **Checkpoint D · Signed off** — The user approved the restored motion. Reopen the discarded investigations only if needed, for example if another clip shows a new twist near a half-turn.
 
