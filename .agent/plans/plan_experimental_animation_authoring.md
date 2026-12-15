@@ -1,6 +1,6 @@
 # animatrwr — Experimental animation authoring
 
-**Status** — Stage 3 complete · Checkpoint A reviewed · Stage 4 next
+**Status** — Stage 4 complete · Stage 5 next · Checkpoint B follows the looping experiment
 
 Can an agent take a description such as “do the running man for two seconds” or a set of pose references, author an original RWR animation, inspect its own work with Photographrwr and improve it? Start with one pose and build towards a recognisable dance. Keep the first attempts so we can see what the feedback actually changed.
 
@@ -305,9 +305,31 @@ Only two of 15 positions changed in the revision. The right upper arm and forear
 
 **Local evidence** — Both versions rendered successfully with the Stage 2 camera settings. All 24 logs confirmed `game/vanilla`, `lab/greeting` and `lab_greeting`. Compare `character/front.png`, `character/oblique.png` and `overlay/side.png` under `target/animation-authoring/greeting/{v01,v02}/`. The XML and notes are under `experiments/animation-authoring/greeting/{v01,v02}/`.
 
-### Stages 4–9
+### Stage 4 — Animate a wave
 
-- [ ] **Stage 4 — Animate a wave** — Anticipation, lift, wave and recovery read clearly. The non-looping clip holds its final pose. Review keys and intermediate samples.
+- [x] **1. Author the one-shot** — Hand-write a two-second `lab_wave` clip with anticipation, a lift into the approved v02 greeting, two waves and a return to rest. Keep the staggered feet planted.
+- [x] **2. Inspect motion** — Compare key poses and 30 FPS samples in Photographrwr. Check the arc, elbow and hand spacing, head movement, profile and both direction changes. Inspect the skeleton and full character together.
+- [x] **3. Refine and verify** — Keep the first attempt. Address visible defects by hand and confirm the ending holds after two seconds. Record the results and make a timed preview.
+
+#### Stage 4 results · based on `3c03845`
+
+**Two-second wave** — Wrote `lab_wave` directly in XML with speed 1 and looping disabled. A small nod and backswing lead into a forward lift. At 0.6 s the agent reaches the approved greeting. She waves twice, with a smaller second sweep, then lowers her elbow and settles back into the starting stance. Both feet keep their original coordinates throughout.
+
+| Attempt | Keys | Largest sampled shortening at 30 Hz | Observation |
+| --- | ---: | ---: | --- |
+| v01 | 29 | 3.65% at 0.767 s | The right forearm shortened most as the hand changed direction after the first outward sweep. |
+| v02 | 36 | 2.69% at 1.167 s | Seven extra hand-written poses round out the lift and first sweep. The largest remaining change is on the second sweep. |
+
+These measurements use linear interpolation of the XML positions against the measured bind lengths. At the revised authored keys the largest absolute length deviation was 0.23% (rounded up). The front and angled renders show the hand clearing the face. The side overlay shows why the arm looks shorter from the front when it points towards the camera.
+
+**Verification** — Both attempts rendered with the explicit `lab/wave` library on `game/vanilla` / `soldier_agent_female`. Reviewed authored overlays and 30 FPS front, skeleton, profile and oblique samples. Front frame 0019 matched the approved static pose PNG byte-for-byte. Frame 0060 and stills at 2.0 and 2.6 s were identical. MP4 and GIF each contain 60 frames over 2.000 s. The GIF repeats for review. The three single-play WebPs each total 1,999 ms with millisecond rounding.
+
+**Local evidence** — Both XML versions and notes live under `experiments/animation-authoring/wave/`. Review `target/animation-authoring/wave/v02/wave.mp4`, `wave.gif`, `front.webp`, `oblique.webp` or `skeleton.webp`. The first two use the dark viewer background. WebPs retain transparency.
+
+**User review** — The user found the movement in v02 convincing. Keep this wave as the hand-authored reference for Stage 6.
+
+### Stages 5–9
+
 - [ ] **Stage 5 — Create a simple loop** — A repeating weight shift survives several cycles without a visible hitch or unintentional foot drift. Save contact sheets and a timed preview. **Checkpoint B**
 - [ ] **Stage 6 — Compare procedural poses, remixing and IK** — Repeat the wave and weight shift with procedural operations, motion reuse and contact solving. Record where each helped, failed or added unnecessary complexity.
 - [ ] **Stage 7 — Reconstruct a reference pose** — Compare projected landmarks and silhouette against the reference. Inspect depth in another view and document uncertainty. **Checkpoint C**
