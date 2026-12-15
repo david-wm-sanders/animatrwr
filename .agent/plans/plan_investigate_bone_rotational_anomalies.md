@@ -1,8 +1,8 @@
 # animatrwr — Investigate bone rotational anomalies
 
-**Status** — Stage 2 complete · Stage 3 next · Checkpoint B follows diagnosis
+**Status** — Stage 2 complete · Stages 3–6 discarded for now · Stage 7 next
 
-The pink cowboy's raised arm appears to twist abruptly while swinging an invisible lasso. Can we explain the motion from the authored joint positions, the way we infer bone rotation, or the way the renderer draws the voxels? Establish what RWR does where the evidence permits and decide together how animatrwr should behave.
+The pink cowboy's raised sleeve kinked as the forearm swung upright. In the matched Stage 2 comparison the original shortest arc gave a smoother silhouette with identical joint positions. The user preferred that result. **Restore the original shortest arc for all sticks in the shared animation runtime** and keep the wider investigation on file in case another clip exposes a problem.
 
 ## Progress
 
@@ -10,13 +10,13 @@ The pink cowboy's raised arm appears to twist abruptly while swinging an invisib
 | --- | --- | --- |
 | 1 | OGRE 1.7.4 and RWR rendering evidence | Source review complete · Checkpoint A direction recorded |
 | 2 | Reproduce the cowboy and run the original shortest-arc A/B comparison | Complete |
-| 3 | Measure and explain the differences | Next · Checkpoint B |
-| 4 | Check reversal behaviour and transform invariants | Proposed · Subject to Checkpoint B |
-| 5 | Compare motion on control clips | Proposed · Checkpoint C |
-| 6 | Visual, numerical and playback regression checks | Provisional |
-| 7 | Decision on production changes | Provisional · Checkpoint D |
+| 3 | Measure and explain the differences | Discarded for now |
+| 4 | Check reversal behaviour and transform invariants | Discarded for now |
+| 5 | Compare motion on control clips | Discarded for now |
+| 6 | Visual, numerical and playback regression checks | Discarded for now |
+| 7 | [Restore shortest-arc rotation in production](#stage-7--restore-shortest-arc-rotation-in-production) | Next · Checkpoint D |
 
-At each checkpoint, pause for joint review. Record the findings, open questions and decisions in the review log. Revise the remaining stages before continuing. A finding that the animation or rendering is responsible can redirect the investigation or end it early.
+Proceed directly from Stage 2 to Stage 7. Checkpoints B and C are skipped. The decision rests on the cowboy comparison. How RWR computes roll and how shortest arc behaves across other rigs remain open questions.
 
 ## Why would a camera-facing voxel need bone rotation?
 
@@ -30,7 +30,7 @@ Imagine a sleeve with one coloured voxel two units off the forearm's axis. Bendi
 | Swing | Change in direction between the two endpoints | Aligns the cloud with the posed limb |
 | Twist or roll | A choice of orientation around the stick | Moves off-axis points around the limb |
 
-The XML gives us particle positions. Two endpoints alone leave roll ambiguous. **How should we place off-axis points consistently as the limb moves?** Test how much of the apparent twist comes from our choice of reference, and whether a simpler convention gives a better result.
+The XML gives us particle positions. Two endpoints alone leave roll ambiguous. The original shortest arc rotates the bind direction onto the sampled direction without using a neighbouring stick to infer extra twist. At an exact half-turn, several rotation axes are valid.
 
 ## Reference case — Pink cowboy
 
@@ -51,7 +51,7 @@ XML     0EEE3D4FD002EBAC50211A49694CD7048FBEBADCE7B612C67769A296D66F8F06
 Model   FA18D6F432ACAF5DD2C67B44461D52CB710C64E61C770C047479F69D628BE21D
 ```
 
-### Preliminary leads to verify
+### Preliminary leads retained for future investigation
 
 - The right upper arm (stick 12, particles 2 → 4) and forearm (stick 13, particles 4 → 6) appear to use stick 6 (midspine → right shoulder) as their roll reference.
 - An initial calculation from the XML suggests that from 0.725 to 0.750 seconds and again from 0.750 to 0.775 seconds, the forearm swings about 8° but rolls roughly 45–47° per frame. These are estimates from projected axes. Confirm them against the actual runtime matrices and visible voxels.
@@ -155,17 +155,20 @@ One [isolated build](../../experiments/bone-rotation/d42fed2/source/) ran both v
 
 **Visual findings** — In A the raised sleeve forms a sharp kink around the elbow during frames 0029–0032, clearest at 0031 (0.750 s). B keeps a smoother contour through that interval. The extended arm looks similar across the loop seam. The hand still overlaps the hat brim in both variants from the reported angle.
 
-B also changes the shape of the raised hand, brings the free hand visually closer to the belt and changes which parts of the shirt, buckle and boots are visible. The comparison isolates a visible effect of the rotation choice. Stage 3 will measure which sticks and axes account for it. The original game's roll convention remains unknown.
+B also changes the shape of the raised hand, brings the free hand visually closer to the belt and changes which parts of the shirt, buckle and boots are visible. The comparison isolates a visible effect of the rotation choice. The contribution of each stick and axis remains unmeasured. The original game's roll convention remains unknown.
 
-## Stage 3 — Measure and explain the differences
+<details>
+<summary>Stages 3–6 · Discarded for now. Expand to revisit the original investigation.</summary>
+
+## Stage 3 — Measure and explain the differences · Discarded for now
 
 For a rest-space point `p`, let `a₀` be the stick's bind pivot and `a` its posed pivot. The unit-scale mapping to check is **`p′ = a + R × (p − a₀)`**. The equivalent matrix has translation `a − R × a₀`. Only the rotation `R` should vary between A and B.
 
-- [ ] Compare commit `00047c4` with its parent. Determine what motivated the move from shortest-arc rotation to reference sticks and which cases the existing tests protect.
-- [ ] Trace [model loading](../../crates/bevy_rwr_assets/src/model.rs), [frame construction](../../crates/bevy_rwr_assets/src/skeleton.rs), [playback and blending](../../crates/bevy_voxel_anim/src/animation.rs) and both billboard passes. Account for directed endpoints, pivot choice, inverse bind pose and rigid segment lengths.
-- [ ] Explain `rest_frame`, `project_axis`, `bone_rotation`, `rotation_between_frames` and `stable_perpendicular`. Identify exactly when each fallback runs. Check whether the projection magnitude is tested before or after normalisation.
-- [ ] Trace one off-axis forearm voxel numerically through the stages below. Verify bind-pose identity and show what changes if only the camera moves.
-- [ ] Compare the resulting transform with OGRE's unit-scale offset transform at the same pivot. Identify where animatrwr infers the orientation that OGRE's standard track already carries. Keep differences in coordinate space separate from differences in roll.
+- Compare commit `00047c4` with its parent. Determine what motivated the move from shortest-arc rotation to reference sticks and which cases the existing tests protect.
+- Trace [model loading](../../crates/bevy_rwr_assets/src/model.rs), [frame construction](../../crates/bevy_rwr_assets/src/skeleton.rs), [playback and blending](../../crates/bevy_voxel_anim/src/animation.rs) and both billboard passes. Account for directed endpoints, pivot choice, inverse bind pose and rigid segment lengths.
+- Explain `rest_frame`, `project_axis`, `bone_rotation`, `rotation_between_frames` and `stable_perpendicular`. Identify exactly when each fallback runs. Check whether the projection magnitude is tested before or after normalisation.
+- Trace one off-axis forearm voxel numerically through the stages below. Verify bind-pose identity and show what changes if only the camera moves.
+- Compare the resulting transform with OGRE's unit-scale offset transform at the same pivot. Identify where animatrwr infers the orientation that OGRE's standard track already carries. Keep differences in coordinate space separate from differences in roll.
 
 ```mermaid
 flowchart LR
@@ -184,24 +187,24 @@ flowchart LR
 
 ### Measure the raised arm
 
-- [ ] Compare A and B on sticks 12 and 13 at authored keys, during 40 FPS playback and with dense samples around 0.5 and 0.75 seconds and the loop seam. At 40 FPS, inspect frames `0030`–`0032` around 0.75 seconds. Repeat suspect intervals from the front, side and overhead.
-- [ ] Record stick lengths, reference index, raw and relative perpendicular projection lengths, fallback branch, angular changes and displacement of identified off-axis voxels. Measure signed roll by carrying the preceding transverse axis through the shortest swing and comparing it with the new axis around the new direction. Flag ambiguous reversals separately.
-- [ ] Compare particle trajectories, CPU-transformed centres and final silhouettes. Check whether shortened sticks, rigid limb endpoints, occlusion or billboard coverage explain the symptom. A smooth stick overlay alone cannot rule out roll.
-- [ ] Report peak absolute roll and its signed value, timing, swing and off-axis displacement in both variants. Check the whole loop for a new spike elsewhere. Shortest arc aligns each pose to bind independently, so it can still produce roll between successive poses.
+- Compare A and B on sticks 12 and 13 at authored keys, during 40 FPS playback and with dense samples around 0.5 and 0.75 seconds and the loop seam. At 40 FPS, inspect frames `0030`–`0032` around 0.75 seconds. Repeat suspect intervals from the front, side and overhead.
+- Record stick lengths, reference index, raw and relative perpendicular projection lengths, fallback branch, angular changes and displacement of identified off-axis voxels. Measure signed roll by carrying the preceding transverse axis through the shortest swing and comparing it with the new axis around the new direction. Flag ambiguous reversals separately.
+- Compare particle trajectories, CPU-transformed centres and final silhouettes. Check whether shortened sticks, rigid limb endpoints, occlusion or billboard coverage explain the symptom. A smooth stick overlay alone cannot rule out roll.
+- Report peak absolute roll and its signed value, timing, swing and off-axis displacement in both variants. Check the whole loop for a new spike elsewhere. Shortest arc aligns each pose to bind independently, so it can still produce roll between successive poses.
 
-**Checkpoint B** — Review the paired previews and measurements together. Advance B if the visible hitch improves with identical particle motion and the measurements explain why. If both variants show the hitch, investigate the authored motion, interpolation or rendering before adding another rotation method.
+**Checkpoint B · Skipped** — Review the paired previews and measurements together. Advance B if the visible hitch improves with identical particle motion and the measurements explain why. If both variants show the hitch, investigate the authored motion, interpolation or rendering before adding another rotation method.
 
-## Stage 4 — Check reversal behaviour and transform invariants
+## Stage 4 — Check reversal behaviour and transform invariants · Discarded for now
 
-- [ ] Compare A and B on identical, perpendicular, oblique, exactly opposite and nearly opposite directions. Sweep through reversal from both sides. Include zero-length and isolated sticks. Compare transformed basis vectors so equivalent quaternions of opposite sign agree.
-- [ ] Verify bind identity, pivot placement and direction alignment for each method. Report angular error near a half-turn separately. Distinguish a near-opposite bind and pose direction from a near-parallel roll reference.
+- Compare A and B on identical, perpendicular, oblique, exactly opposite and nearly opposite directions. Sweep through reversal from both sides. Include zero-length and isolated sticks. Compare transformed basis vectors so equivalent quaternions of opposite sign agree.
+- Verify bind identity, pivot placement and direction alignment for each method. Report angular error near a half-turn separately. Distinguish a near-opposite bind and pose direction from a near-parallel roll reference.
 
-## Stage 5 — Compare motion on control clips
+## Stage 5 — Compare motion on control clips · Discarded for now
 
-- [ ] Repeat the matched A/B comparison on vanilla `salute`, `running` and `still` and the [hand-authored wave](../skills/hand-author-rwr-animations/references/wave-v02.md). Inspect both arms and any loss of useful torso, hand or foot rotation. Record unchanged clips as well as regressions.
-- [ ] If comparable RWR footage is available, use a shared vanilla clip and track an asymmetric sleeve or hand landmark relative to the elbow and wrist. Record camera and timing uncertainty separately from motion quality.
+- Repeat the matched A/B comparison on vanilla `salute`, `running` and `still` and the [hand-authored wave](../skills/hand-author-rwr-animations/references/wave-v02.md). Inspect both arms and any loss of useful torso, hand or foot rotation. Record unchanged clips as well as regressions.
+- If comparable RWR footage is available, use a shared vanilla clip and track an asymmetric sleeve or hand landmark relative to the elbow and wrist. Record camera and timing uncertainty separately from motion quality.
 
-**Checkpoint C** — Decide together whether the original shortest arc holds up beyond the cowboy. Select a candidate for Stage 6, retain the baseline or revisit a specific unresolved case.
+**Checkpoint C · Skipped** — Decide together whether the original shortest arc holds up beyond the cowboy. Select a candidate for Stage 6, retain the baseline or revisit a specific unresolved case.
 
 ### Deferred investigations
 
@@ -221,24 +224,66 @@ flowchart LR
 | Hybrid approach | Can preserve well-conditioned poses | Blending conventions and thresholds need verification |
 | Approach supported by OGRE or RWR evidence | May improve fidelity | Requires evidence of the actual game path |
 
-## Stage 6 — Verify motion and compatibility
+## Stage 6 — Verify motion and compatibility · Discarded for now
 
-- [ ] Repeat the reference cases across additional rigs and mirrored limbs. Include straight, reversed, nearly parallel, zero-length and isolated sticks. Check finite transforms, endpoint alignment, bind identity and off-axis continuity.
-- [ ] Compare sequential playback with direct sampling at identical times. Exercise loops, reverse playback, seeking, pausing, cross-fades and different frame rates. Check repeated headless captures for determinism.
-- [ ] Review the viewer, Photographrwr, animated bounds and reusable plugin behaviour. Follow the [LAB BENCH workflow](../skills/benchmark-lab-bench/SKILL.md) to measure any added per-character cost before recommending adoption.
+- Repeat the reference cases across additional rigs and mirrored limbs. Include straight, reversed, nearly parallel, zero-length and isolated sticks. Check finite transforms, endpoint alignment, bind identity and off-axis continuity.
+- Compare sequential playback with direct sampling at identical times. Exercise loops, reverse playback, seeking, pausing, cross-fades and different frame rates. Check repeated headless captures for determinism.
+- Review the viewer, Photographrwr, animated bounds and reusable plugin behaviour. Follow the [LAB BENCH workflow](../skills/benchmark-lab-bench/SKILL.md) to measure any added per-character cost before recommending adoption.
 
-## Stage 7 — Decide together
+</details>
 
-- [ ] Summarise evidence for retaining, simplifying or replacing the current approach. Include remaining uncertainties, regressions, performance costs and any fixture worth preserving.
+## Stage 7 — Restore shortest-arc rotation in production
 
-**Checkpoint D** — Agree on the outcome. If a production change is justified, prepare a separate implementation breakdown with regression tests and acceptance criteria. This investigation authorises no production changes.
+Implement Stage 2 variant B as the single playback path for the viewer, LAB BENCH, Photographrwr and standalone plugin users. Use the calculation from `0bdc751` in the current workspace. Keep the experimental switch and particle logging confined to the local comparison build.
+
+### 7.1 · Change the shared pose calculation
+
+- [ ] In [`update_bones_blended`](../../crates/bevy_voxel_anim/src/animation.rs), remove the lookup of the neighbouring stick and the call to `bevy_rwr_assets::bone_rotation`. Compute each stick's rotation directly from its bind direction and its own blended endpoints.
+
+```rust
+let rest = model.bone_rest_dirs[bone];
+let direction = (pos_b - pos_a).try_normalize().unwrap_or(rest);
+let rotation = Quat::from_rotation_arc(rest, direction);
+```
+
+- [ ] Preserve particle sampling, cross-fades, the zero-length fallback, translation to `pos_a` and multiplication by the inverse bind pose. Leave the model, authored clip, bounds and billboard shaders unchanged.
+- [ ] Preserve the public [asset API](../../crates/bevy_rwr_assets/src/lib.rs) for this change. The loader can continue populating `bone_rest_axes` and `bone_reference_indices` for existing callers. Document that shared playback no longer uses them. Consider removal of these fields and the exported rotation helper separately.
+
+### 7.2 · Verify the change against variant B
+
+- [ ] Add a focused playback test with two poses that share the same stick endpoints but move a neighbouring stick. Check that an off-axis point on the target stick follows the expected shortest arc in both poses. Keep the particle positions and pivot assertions specific to that stick.
+- [ ] Run `cargo fmt --all --check`, `cargo test -p bevy_voxel_anim --locked` and `cargo clippy --workspace --all-targets --locked -- -D warnings`. Record the revision and results below.
+- [ ] Render the original pink cowboy clip with the production executable at 40 FPS using the reported camera. Compare frames `0029`–`0032` with [variant B](../../target/bone-rotation/d42fed2/B/side/) and inspect the full loop. Check the sleeve at `0031` and the free hand near the belt. Record the capture path and any discrepancies.
+
+**Checkpoint D · Implementation review** — Confirm the shared runtime reproduces the preferred cowboy motion and the focused checks pass. Review the result together. Reopen the discarded investigations only if needed, for example if another clip shows a new twist near a half-turn.
 
 ## Review log
 
 | Checkpoint | Revision and evidence | Decision and changes to remaining stages |
 | --- | --- | --- |
 | A · OGRE and RWR discovery | `2039bf6` · OGRE source and vanilla material review, reported imports and subsequent RWR class hierarchy | Revised priority · Compare the current renderer with the original `0bdc751` shortest-arc calculation first. Defer additional import checks and the OGRE port. |
-| Stage 2 · Visual review | `d42fed2` · Pink cowboy lasso A/B comparison | The user preferred the original shortest arc (variant B) for this clip. Carry that preference into Stage 3 and check other motions before deciding on a production change. |
-| B · Diagnosis | | |
-| C · Experiments | | |
-| D · Recommendation | | |
+| Stage 2 · Visual review | `d42fed2` · Pink cowboy lasso A/B comparison | The user preferred the original shortest arc (variant B) for this clip. Proceed directly to Stage 7 and restore variant B in shared playback. |
+| B and C · Skipped | Stages 3–6 discarded for now | Retain the investigation notes for future use. |
+| D · Implementation review | | |
+
+## Future possibilities
+
+These are independent experiments for after Stage 7. Source locations refer to the supplied OGRE 1.7.4 tree under `OgreMain/`. Whether RWR uses either approach for soldiers remains unknown.
+
+### Interpolate key rotations with NLERP or SLERP
+
+OGRE's standard animation tracks interpolate **quaternions**. The source includes the maths to build rotation matrices at runtime. The actual values depend on the animation and bind pose.
+
+| Step | OGRE source | Behaviour |
+| --- | --- | --- |
+| Sample two keys | `src/OgreAnimationTrack.cpp:361–369,416–425` and `src/OgreQuaternion.cpp:424,593` | The track defaults to the shorter rotation path. Both NLERP and SLERP can negate the second quaternion when the dot product is negative. |
+| Account for the bind pose | `src/OgreBone.cpp:95–111` | Combine the derived orientation with the inverse bind orientation and adjust the translation around the bind pivot. |
+| Build the skinning matrix | `src/OgreMatrix4.cpp:202–210` and `src/OgreQuaternion.cpp:90` | `Matrix4::makeTransform` calls `Quaternion::ToRotationMatrix` to build a 3×3 rotation and incorporates it into a 4×4 transform with scale and translation. |
+
+Our XML supplies positions. Try deriving one shortest-arc quaternion per stick at each authored key, then interpolate those orientations with NLERP or SLERP. Compare both against Stage 7, which derives rotation from the interpolated endpoints. Watch the sleeve between keys and measure how far the rotated stick direction deviates from the sampled elbow-to-hand direction.
+
+### Reproduce OGRE's shortest arc between two directions
+
+`Vector3::getRotationTo` in `include/OgreVector3.h:649–695` aligns two vectors in a single pose. It normalises both directions and returns identity for a dot product of at least 1. Below `-1 + 1e-6` it turns 180° around a supplied fallback axis or constructs one from `UNIT_X × source`, trying `UNIT_Y × source` if the first cross product is effectively zero.
+
+If a limb flips near a half-turn, compare this rule with `Quat::from_rotation_arc` on the same input directions. Keep Stage 7's particle interpolation and zero-length guard fixed. Check the path of an off-axis voxel on both sides of the reversal to see whether OGRE's axis choice improves continuity.
