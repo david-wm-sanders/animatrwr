@@ -6,15 +6,15 @@ Localise the viewer, interactive LAB BENCH and visible benchmark progress. Ship 
 
 ## Progress
 
-See the [UI and i18n flowchart](plan_ui_and_i18n.md) for the stage order and the [shared delivery schedule](plan_viewer_ui.md#shared-delivery-schedule) for progress. Record translation evidence here and visual or interaction evidence in the companion plan. Stop for joint approval at each letter.
+See the [combined roadmap](plan_ui_and_i18n.md) for the stage order and the [shared delivery schedule](plan_viewer_ui.md#shared-delivery-schedule) for progress. Record translation evidence here, controls in the [Enhanced Input plan](plan_enhanced_input.md) and visual results in the viewer plan. Stop for joint approval at each letter.
 
-| Stage | Deliverable | Shared review | Status |
-| --- | --- | --- | --- |
-| [I1](#i1-fluent-foundation) | Build integration and a typed message | A · Foundations | Next |
-| [I2](#i2-language-selection) | Catalogue, language choice and first translated tooltip | B · First integrated control | Pending |
-| [I3](#i3-typed-presentation) | Structured state, typed messages and formatting | C · Visual language | Pending |
-| [I4](#i4-viewer-coverage) | HUD and controls, picker, progress and notices | D · Main interface, E · Search, F · Localisation stress test | Pending |
-| [I5](#i5-validation-and-contributor-guide) | Layout tests, translation checks and documentation | F · Localisation stress test, G · Final acceptance | Pending |
+| Stage | Deliverable | Input integration | Shared review | Status |
+| --- | --- | --- | --- | --- |
+| [I1](#i1-fluent-foundation) | Build integration and a typed message | Independent of E1 | A · Foundations | Next |
+| [I2](#i2-language-selection) | Catalogue, language choice and first translated tooltip | E2 colour action | B · First integrated control | Pending |
+| [I3](#i3-typed-presentation) | Structured state, typed messages and formatting | E3 descriptors | C · Visual language | Pending |
+| [I4](#i4-viewer-coverage) | HUD and controls, picker, progress and notices | E4 controls, E5 picker, E6 transitions | D · Main interface, E · Search, F · Localisation stress test | Pending |
+| [I5](#i5-validation-and-contributor-guide) | Layout tests, translation checks and documentation | E6 stress tests, E7 audit | F · Localisation stress test, G · Final acceptance | Pending |
 
 ## Translation boundaries
 
@@ -23,14 +23,14 @@ See the [UI and i18n flowchart](plan_ui_and_i18n.md) for the stage order and the
 | HUD, help, tooltips, accessible labels, picker, loading, notifications and on-screen errors | Translate complete messages inside `animatrwr`. |
 | Timed LAB BENCH | Translate its read-only on-screen progress. Preserve workload, stage identity, output columns, numeric conventions and terminal reports. |
 | Models, clips, package keys, library names, user queries, paths and filenames | Pass through as data. Preserve casing and spelling. |
-| Keyboard bindings and mouse gestures | Keep the physical bindings stable. Translate descriptions and present shared key labels on badges and in help. |
+| Keyboard bindings and mouse gestures | Take primary shortcuts, aliases and modifiers from the [action map](plan_enhanced_input.md#context-and-action-map). Translate descriptions around those values. Keep custom input IDs internal. |
 | Photographrwr | Translate viewer F12 notices. Keep headless commands, diagnostics and image naming unchanged. |
 | Terminal and logs | Keep CLI help, argument errors, discovery reports, stdout, stderr and CSV in English. |
 | Workspace libraries | Keep `rwr_data`, `rwr_catalog`, `bevy_rwr_assets` and `bevy_voxel_anim` independent of Fluent. Translate application-owned context around technical details. |
 
 ## I1 Fluent foundation
 
-Use the application's [root manifest](../../Cargo.toml) for both dependency entries. Merge the following into the existing package sections. Retain `bevy = { workspace = true, ... }` and the explicit feature list. The [UI plan](plan_viewer_ui.md#u2-theme-and-bsn) owns Feathers and scene features.
+Use the application's [root manifest](../../Cargo.toml) for both dependency entries. Merge the following into the existing package sections. Retain `bevy = { workspace = true, ... }` and the explicit feature list. [E1](plan_enhanced_input.md#e1-foundation) enables scenes and [U2](plan_viewer_ui.md#u2-theme-and-bsn) adds Feathers.
 
 ```toml
 [dependencies]
@@ -110,7 +110,7 @@ flowchart TD
 - [ ] When no system preference matches, use `en-GB`. Never select `en-XA` automatically. Restrict explicit selection and listing of the pseudo-locale to debug builds and tests. Verify that normal release builds neither offer nor accept it.
 - [ ] Choose the initial locale before the viewer requests translated text. Keep the language selector visible with the current language's own name. Disable switching when only one public language is available and omit interactive settings during timed runs.
 - [ ] Implement the session-only picker with Feathers in U5. Use the generated locale values and Fluent's `set_locale` flow. Retain the active language during preparation. On failure keep the previous language and display a translated notice. Persist no preference.
-- [ ] Exercise the switching path programmatically before the picker exists. Add the first typed colour tooltip and state label to the [C button prototype](plan_viewer_ui.md#u2-theme-and-bsn). Confirm a language change refreshes both without changing the selected colour mode.
+- [ ] Exercise the switching path programmatically before the picker exists. Bind the first tooltip and state label to [E2's colour action](plan_enhanced_input.md#e2-one-action-end-to-end) on the [C button prototype](plan_viewer_ui.md#u2-theme-and-bsn). Confirm a language change refreshes both without changing the colour mode or registering new bindings.
 
 ```powershell
 cargo dev -- --language en-GB
@@ -135,7 +135,7 @@ flowchart LR
 ```
 
 - [ ] Bind fixed labels using `Localized<Text, Scope>` in `bsn!` scenes. For changing values, use generated scope accessors and refresh on relevant state or language changes. Give each text target one writer.
-- [ ] Share action identities with [U3](plan_viewer_ui.md#u3-actions-and-focus). Map each action to typed descriptions and state variants. Get badge and help shortcuts from the same binding data. Never dispatch actions by translated text.
+- [ ] Map [E3's action IDs](plan_enhanced_input.md#e3-contexts-and-dispatch) to typed descriptions, state variants and disabled reasons for [U3](plan_viewer_ui.md#u3-actions-and-focus). Accept shortcut tokens as message arguments. Keep binding definitions and key combinations out of FTL. Never dispatch actions by translated text.
 - [ ] Replace preformatted viewer strings with small typed values for benchmark phase and counts, package progress, selection errors and photograph results. Preserve timing, cancellation and notification expiry independently of the text.
 - [ ] Use complete messages with named arguments and generated argument types. Keep numeric values available for singular and plural selection. Test zero, one and several models or rejections.
 - [ ] Own number formatting in the application. Preserve English grouping, one decimal for FPS, two for milliseconds and two for reduction percentages. Apply the same conventions in the test language and keep formatting out of machine-readable output.
@@ -157,7 +157,7 @@ flowchart LR
 
 ### E · Search and package changes
 
-- [ ] Translate [search](../../src/plugins/viewer/ui/search.rs) tabs, titles, hints, empty results, category labels and keyboard guidance. Preserve typed input, IME composition, focused choice and scroll position when visible labels refresh.
+- [ ] Translate [search](../../src/plugins/viewer/ui/search.rs) tabs, titles, hints, empty results, category labels and keyboard guidance. Preserve typed input, IME composition, focused choice and scroll position when visible labels refresh. Check that [E5](plan_enhanced_input.md#e5-picker-and-modal-input) keeps its active context throughout the refresh.
 - [ ] Keep search and sort keys independent of translated display labels. Preserve model names, clip names, package keys and existing origin searches. Keep numeric aliases and package resolution rules unchanged.
 - [ ] Translate [package rows](../../src/plugins/viewer/ui/search/packages.rs), origin and active markers, library requirements, previous-choice suggestions and rejection summaries. Preserve explicit confirmation.
 - [ ] Translate [replacement progress](../../src/plugins/viewer/switch.rs), including startup wait, scanning, loading, file counts, cancellation and failure. Ensure a change of language cannot publish a cancelled catalogue, discard an error or reload the inventory.
@@ -170,7 +170,7 @@ flowchart LR
 - [ ] Translate [F12 notices](../../src/plugins/viewer/photo.rs), including success paths and failure context. Confirm changing languages during a notice preserves its remaining lifetime and the exact output path.
 - [ ] Cover embedded fallback, missing assets and spawn failures. Audit viewer-facing string literals and debug enum formatting. Record any deliberately untranslated technical values.
 
-**Checkpoint F** — Review the full expanded interface using the matrix below and the [U7 visual checks](plan_viewer_ui.md#u7-refinement-and-verification).
+**Checkpoint F** — Review the expanded interface using the matrix below, [E6 transition tests](plan_enhanced_input.md#e6-transition-and-language-tests) and [U7 visual checks](plan_viewer_ui.md#u7-refinement-and-verification).
 
 ## I5 Validation and contributor guide
 
@@ -193,7 +193,7 @@ flowchart LR
 - [ ] Add contributor instructions to the [development documentation](../../README.md#development) covering tags, file layout, typed arguments, plural cases, pseudo-locale maintenance, visual review, supported fonts and testing from a portable build.
 - [ ] Document how to add a real language, validate coverage and expose its native name. Explain English fallback, CLI precedence and the session-only picker.
 
-**Checkpoint G** — Review all translation checks, unresolved glyph or formatting limitations and contributor guidance alongside [U7](plan_viewer_ui.md#u7-refinement-and-verification). Archive both plans together after approval.
+**Checkpoint G** — Review translation coverage, glyph or formatting limitations and contributor guidance alongside [E7](plan_enhanced_input.md#e7-final-verification) and [U7](plan_viewer_ui.md#u7-refinement-and-verification). Archive all three plans and the roadmap together after approval.
 
 ## Review log
 
