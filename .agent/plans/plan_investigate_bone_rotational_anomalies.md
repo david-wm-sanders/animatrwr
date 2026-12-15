@@ -1,6 +1,6 @@
 # animatrwr — Investigate bone rotational anomalies
 
-**Status** — Checkpoint A direction revised · Next, try the original shortest-arc rotation on the pink cowboy
+**Status** — Stage 2 complete · Stage 3 next · Checkpoint B follows diagnosis
 
 The pink cowboy's raised arm appears to twist abruptly while swinging an invisible lasso. Can we explain the motion from the authored joint positions, the way we infer bone rotation, or the way the renderer draws the voxels? Establish what RWR does where the evidence permits and decide together how animatrwr should behave.
 
@@ -9,8 +9,8 @@ The pink cowboy's raised arm appears to twist abruptly while swinging an invisib
 | Stage | Deliverable | Status |
 | --- | --- | --- |
 | 1 | OGRE 1.7.4 and RWR rendering evidence | Source review complete · Checkpoint A direction recorded |
-| 2 | Reproduce the cowboy and run the original shortest-arc A/B comparison | Next |
-| 3 | Measure and explain the differences | Pending · Checkpoint B |
+| 2 | Reproduce the cowboy and run the original shortest-arc A/B comparison | Complete |
+| 3 | Measure and explain the differences | Next · Checkpoint B |
 | 4 | Check reversal behaviour and transform invariants | Proposed · Subject to Checkpoint B |
 | 5 | Compare motion on control clips | Proposed · Checkpoint C |
 | 6 | Visual, numerical and playback regression checks | Provisional |
@@ -134,12 +134,28 @@ The matrix handler, the individual bone mesh and the combined mesh's nested bone
 | A · Current baseline | Keep `bevy_rwr_assets::bone_rotation` with the projected reference and existing fallbacks. |
 | B · Original shortest arc | Restore `Quat::from_rotation_arc(rest, direction)` from `0bdc751`, the parent of `00047c4`. Compute it directly from the bind and posed directions at each sample. |
 
-- [ ] Verify the reference hashes and follow the [Photographrwr workflow](../skills/photographrwr/SKILL.md). Render A first. Match the 12-pose contact sheet and the 40 FPS preview using their respective camera settings above. Record the revision, resolved `glam` version, commands and output paths under `target/bone-rotation/`.
-- [ ] In an isolated copy under `experiments/`, change only the rotation choice in [playback and blending](../../crates/bevy_voxel_anim/src/animation.rs) for B. Keep today's renderer, dependencies, particle interpolation, zero-length guard, bind pivots, inverse bind poses and skin matrix composition. Leave the production checkout and public API unchanged.
-- [ ] Render B with the same model, XML, full geometry, sample times, framing, point size and outlines. Make synchronised A/B loops and paired contact sheets. Compare the raised sleeve, elbow, hand and hat clearance at normal speed and frame by frame.
-- [ ] Check that the sampled particle arrays match across A and B. Use `--sticks --joint-markers` and `--sticks-only` at matched times to distinguish joint motion from the rotation of the attached voxels. Flag any mismatched inputs before interpreting the comparison.
+- [x] Verify the reference hashes and follow the [Photographrwr workflow](../skills/photographrwr/SKILL.md). Render A first. Match the 12-pose contact sheet and the 40 FPS preview using their respective camera settings above. Record the revision, resolved `glam` version, commands and output paths under `target/bone-rotation/`.
+- [x] In an isolated copy under `experiments/`, change only the rotation choice in [playback and blending](../../crates/bevy_voxel_anim/src/animation.rs) for B. Keep today's renderer, dependencies, particle interpolation, zero-length guard, bind pivots, inverse bind poses and skin matrix composition. Leave the production checkout and public API unchanged.
+- [x] Render B with the same model, XML, full geometry, sample times, framing, point size and outlines. Make synchronised A/B loops and paired contact sheets. Compare the raised sleeve, elbow, hand and hat clearance at normal speed and frame by frame.
+- [x] Check that the sampled particle arrays match across A and B. Use `--sticks --joint-markers` and `--sticks-only` at matched times to distinguish joint motion from the rotation of the attached voxels. Flag any mismatched inputs before interpreting the comparison.
 
 **First deliverable** — Two labelled cowboy previews and a short account of where the original rotation improves, worsens or leaves the motion unchanged.
+
+### Stage 2 evidence · `d42fed2`
+
+The release build used `glam 0.33.12` and an NVIDIA GeForce RTX 5070 Ti with Vulkan. The XML and model hashes matched the reference case. All 12 authored PNGs, all 40 timed PNGs, the rebuilt contact sheet and the transparent WebP matched the original files byte for byte. Local commands and captures are under [target/bone-rotation/d42fed2/](../../target/bone-rotation/d42fed2/).
+
+One [isolated build](../../experiments/bone-rotation/d42fed2/source/) ran both variants. `COWBOY_SHORTEST_ARC=0` selected A and `=1` selected B for all 17 sticks. A reproduced the production build’s 12 keys and 40 preview frames byte for byte. The [comparison log](../../target/bone-rotation/d42fed2/comparison.log) records identical sampled particle arrays across all five paired passes. All 40 skeleton-only frames matched exactly. Every frame showing voxels differed.
+
+| Local comparison · A on the left, B on the right | What to inspect |
+| --- | --- |
+| [Reported camera at 40 FPS](../../target/bone-rotation/d42fed2/reported.webp) · [Original preview camera at 40 FPS](../../target/bone-rotation/d42fed2/preview.webp) | Whole-body motion from both angles |
+| [Arm at quarter speed](../../target/bone-rotation/d42fed2/arm-slow.webp) · [Frames 0029–0033](../../target/bone-rotation/d42fed2/frames-29-33.png) | Elbow silhouette as the forearm rises |
+| [Joint overlay](../../target/bone-rotation/d42fed2/overlay-pair.webp) · [12 paired poses](../../target/bone-rotation/d42fed2/poses.png) | Hand clearance and changes away from the raised arm |
+
+**Visual findings** — In A the raised sleeve forms a sharp kink around the elbow during frames 0029–0032, clearest at 0031 (0.750 s). B keeps a smoother contour through that interval. The extended arm looks similar across the loop seam. The hand still overlaps the hat brim in both variants from the reported angle.
+
+B also changes the shape of the raised hand, brings the free hand visually closer to the belt and changes which parts of the shirt, buckle and boots are visible. The comparison isolates a visible effect of the rotation choice. Stage 3 will measure which sticks and axes account for it. The original game's roll convention remains unknown.
 
 ## Stage 3 — Measure and explain the differences
 
@@ -222,6 +238,7 @@ flowchart LR
 | Checkpoint | Revision and evidence | Decision and changes to remaining stages |
 | --- | --- | --- |
 | A · OGRE and RWR discovery | `2039bf6` · OGRE source and vanilla material review, reported imports and subsequent RWR class hierarchy | Revised priority · Compare the current renderer with the original `0bdc751` shortest-arc calculation first. Defer additional import checks and the OGRE port. |
+| Stage 2 · Visual review | `d42fed2` · Pink cowboy lasso A/B comparison | The user preferred the original shortest arc (variant B) for this clip. Carry that preference into Stage 3 and check other motions before deciding on a production change. |
 | B · Diagnosis | | |
 | C · Experiments | | |
 | D · Recommendation | | |
