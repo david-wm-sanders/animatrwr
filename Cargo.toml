@@ -34,13 +34,20 @@ name = "animatrwr"
 version = "0.4.2"
 edition = "2024"
 
+[package.metadata.localization]
+catalog = "assets/localizations/localization.toml"
+
 [lints]
 workspace = true
 
 [dependencies]
+bevy_enhanced_input = { version = "0.27.2", default-features = false }
+bevy_fluent_typed = { version = "0.5.0", features = ["codegen"] }
 clap = { version = "4", features = ["derive"] }
 bevy = { workspace = true, features = [
     "bevy_asset",          # for asset loading and embedded_asset!
+    "bevy_curve",          # grid camera axis snapping
+    "bevy_scene",          # BSN input contexts
     "bevy_render",         # for Buffer, RenderDevice, shader pipeline
     "bevy_pbr",            # for Material, MaterialPlugin, Mesh3d
     "bevy_core_pipeline",  # for camera, render passes
@@ -50,6 +57,9 @@ bevy = { workspace = true, features = [
     "bevy_gizmos",
     "bevy_gizmos_render",
     "bevy_ui",
+    "bevy_feathers",
+    "system_clipboard",    # native copy and paste in the search field
+    "custom_cursor",       # match Feathers cursor support in Winit
     "bevy_ui_render",
     "ui_picking",
     "default_font",
@@ -64,6 +74,11 @@ bevy_rwr_assets = { path = "crates/bevy_rwr_assets" }
 bevy_voxel_anim = { path = "crates/bevy_voxel_anim" }
 png = "0.18"
 tempfile = "3"
+sys-locale = "0.3"
+unic-langid = "0.9"
+
+[build-dependencies]
+bevy_fluent_typed = { version = "0.5.0", default-features = false, features = ["build"] }
 
 # Enable a small amount of optimization in the dev profile.
 [profile.dev]

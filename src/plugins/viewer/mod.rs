@@ -5,6 +5,8 @@ mod camera;
 mod catalog;
 mod controls;
 mod debug;
+mod i18n;
+mod input;
 mod photo;
 mod stress_test;
 mod switch;
@@ -15,6 +17,8 @@ use bevy::prelude::*;
 use bevy_voxel_anim::{LoopMode, VoxelAnimSet, VoxelGeometryCache, VoxelHollowing};
 pub use camera::setup_scene;
 pub use catalog::DemoCharacter;
+pub use i18n::ViewerLanguage;
+pub use stress_test::ToggleGrid;
 
 /// Viewer preferences for the controls panel and skeleton overlay.
 #[derive(Resource)]
@@ -93,6 +97,8 @@ impl Plugin for ViewerPlugin {
         catalog::register(app);
         controls::register(app);
         debug::register(app);
+        i18n::register(app);
+        input::register(app);
         ui::register(app);
         photo::register(app);
     }

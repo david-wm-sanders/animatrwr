@@ -16,11 +16,69 @@ use bevy_voxel_anim::{
 use rwr_catalog::integration::LoadedCatalog;
 
 fn core_app(mut app: App) -> App {
+    use bevy::feathers::constants::fonts::{MONO, REGULAR};
+
     app.add_plugins((MinimalPlugins, AssetPlugin::default()))
+        .init_resource::<bevy::clipboard::Clipboard>()
+        .init_resource::<bevy::text::FontCx>()
+        .init_resource::<bevy::text::LayoutCx>()
+        .init_resource::<bevy::picking::events::PointerState>()
+        .init_resource::<UiScale>()
+        .add_message::<bevy::input::keyboard::KeyboardInput>()
+        .add_message::<bevy::picking::events::PointerRelease>()
+        .add_message::<bevy::window::Ime>()
+        .add_plugins((
+            bevy::input_focus::InputFocusPlugin,
+            bevy::ui_widgets::TextInputPlugin,
+        ))
+        .add_systems(
+            PreUpdate,
+            dispatch_without_window
+                .in_set(bevy::input_focus::InputFocusSystems::Dispatch)
+                .after(bevy::input::InputSystems),
+        )
+        .add_plugins(bevy::scene::ScenePlugin)
         .add_plugins(bevy::mesh::MeshPlugin)
         .init_asset::<ShaderBuffer>()
+        .init_asset::<Font>()
+        .init_asset_loader::<bevy::text::FontLoader>()
         .add_plugins(VoxelAnimPlugin);
+    // Stand in for Feathers' embedded fonts without installing its render plugins.
+    let registry = app
+        .world()
+        .resource::<bevy::asset::io::embedded::EmbeddedAssetRegistry>();
+    for uri in [MONO, REGULAR] {
+        let path = std::path::Path::new(uri.trim_start_matches("embedded://"));
+        registry.insert_asset(path.to_owned(), path, bevy::text::DEFAULT_FONT_DATA);
+    }
+    // Cursor movement and grapheme deletion need a real glyph layout.
+    let font = Font::from_bytes(bevy::text::DEFAULT_FONT_DATA.to_vec());
+    let mut fonts = app.world_mut().resource_mut::<bevy::text::FontCx>();
+    fonts.collection.register_fonts(font.data, None);
+    fonts.set_sans_serif_family("Fira Mono").unwrap();
+    fonts.set_serif_family("Fira Mono").unwrap();
     app
+}
+
+// InputDispatchPlugin needs a primary window. Send the same events to
+// Bevy's text input observer in the windowless schedule fixtures.
+fn dispatch_without_window(
+    mut events: MessageReader<bevy::input::keyboard::KeyboardInput>,
+    focus: Res<bevy::input_focus::InputFocus>,
+    windows: Query<(), With<bevy::window::PrimaryWindow>>,
+    mut commands: Commands,
+) {
+    for event in events.read() {
+        if windows.is_empty()
+            && let Some(entity) = focus.get()
+        {
+            commands.trigger(bevy::input_focus::FocusedInput::new(
+                entity,
+                event.clone(),
+                Entity::PLACEHOLDER,
+            ));
+        }
+    }
 }
 
 fn demo_model() -> VoxelModelAsset {
@@ -46,6 +104,42 @@ fn count<T: Component>(world: &mut World) -> usize {
     world.query::<&T>().iter(world).count()
 }
 
+fn visible_text(text: &str) -> String {
+    text.replace(['\u{2068}', '\u{2069}'], "")
+}
+
+fn frame_stats(world: &mut World) -> String {
+    let text = world
+        .query_filtered::<&Text, With<super::ui::FrameStats>>()
+        .single(world)
+        .unwrap();
+    visible_text(text)
+}
+
+fn status_cells(world: &mut World) -> Vec<String> {
+    let (panel, children, background) = world
+        .query_filtered::<(&Node, &Children, &BackgroundColor), With<super::ui::Status>>()
+        .single(world)
+        .unwrap();
+    assert_eq!(panel.display, Display::Grid);
+    assert_eq!(panel.width, Val::Auto);
+    assert!((background.0.alpha() - 0.6).abs() < 0.001);
+    children
+        .iter()
+        .filter(|&id| world.get::<Node>(id).unwrap().display != Display::None)
+        .map(|id| {
+            let node = world.get::<Node>(id).unwrap();
+            if node.grid_column == GridPlacement::default() {
+                assert_eq!(
+                    world.get::<TextLayout>(id).unwrap().linebreak,
+                    bevy::text::LineBreak::NoWrap
+                );
+            }
+            visible_text(world.get::<Text>(id).unwrap())
+        })
+        .collect()
+}
+
 fn assert_hud_voxels(world: &mut World, expected: usize) {
     // Count actual quads from both passes in the headless app.
     let mut passes = world.query_filtered::<&Mesh3d, With<SkinnedMeshInstance>>();
@@ -66,12 +160,14 @@ fn assert_hud_voxels(world: &mut World, expected: usize) {
             format!("Voxels: {gpu} gpu / {expected} src ({reduction:.2}%)")
         }
     };
-    let text = world
-        .query::<&Text>()
-        .iter(world)
-        .find(|text| text.starts_with("FPS:"))
-        .expect("HUD with FPS");
-    assert_eq!(text.lines().nth(1).unwrap().replace(',', ""), expected_line);
+    let metrics = frame_stats(world);
+    assert!(metrics.starts_with("FPS: "));
+    assert!(
+        metrics
+            .replace(',', "")
+            .ends_with(&format!(" | {expected_line}")),
+        "{metrics}"
+    );
 }
 
 #[test]
@@ -117,6 +213,10 @@ fn core_spawns_two_passes_and_reports_completion_once_without_viewer() {
 }
 
 pub(super) fn embedded_viewer(app: App) -> App {
+    embedded_viewer_with(app, |_| {})
+}
+
+pub(super) fn embedded_viewer_with(app: App, configure: impl FnOnce(&mut App)) -> App {
     let mut app = core_app(app);
     app.add_message::<bevy::window::RequestRedraw>()
         .add_plugins((
@@ -124,6 +224,9 @@ pub(super) fn embedded_viewer(app: App) -> App {
             bevy::gizmos::GizmoPlugin,
             ViewerPlugin::default(),
         ));
+    configure(&mut app);
+    app.finish();
+    app.cleanup();
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
     loop {
         app.update();
@@ -250,9 +353,7 @@ fn f5_preserves_a_paused_blend_and_switches_the_entire_grid() {
         (KeyCode::F5, Neighbours, 2),
         (KeyCode::F5, Disabled, 2),
     ] {
-        world.resource_mut::<ButtonInput<KeyCode>>().press(key);
-        world.run_schedule(Update);
-        world.resource_mut::<ButtonInput<KeyCode>>().reset(key);
+        press_shortcut(world, key);
         let mut query = world.query::<(&CharacterHollowing, &VoxelCounts)>();
         assert_eq!(query.iter(world).count(), n);
         for (filter, counts) in query.iter(world) {
@@ -299,15 +400,7 @@ fn space_replays_finished_clips_and_resumes_mid_clip() {
     world
         .resource_mut::<Time>()
         .advance_by(std::time::Duration::from_millis(100));
-    let space = |world: &mut World| {
-        world
-            .resource_mut::<ButtonInput<KeyCode>>()
-            .press(KeyCode::Space);
-        world.run_schedule(Update);
-        world
-            .resource_mut::<ButtonInput<KeyCode>>()
-            .reset(KeyCode::Space);
-    };
+    let space = |world: &mut World| press_shortcut(world, KeyCode::Space);
     for (speed, finish, first_step) in [(1.0, end, 0.1), (-1.0, 0.0, end - 0.1)] {
         let mut player = world.get_mut::<AnimationPlayer>(id).unwrap();
         player.speed = speed;
@@ -330,7 +423,6 @@ fn space_replays_finished_clips_and_resumes_mid_clip() {
 #[test]
 #[expect(
     clippy::float_cmp,
-    clippy::too_many_lines,
     reason = "Follow the same players through mode changes and check the exact clamped endpoint"
 )]
 fn loop_mode_wraps_without_completion_and_carries_through_the_grid() {
@@ -353,19 +445,6 @@ fn loop_mode_wraps_without_completion_and_carries_through_the_grid() {
     world
         .resource_mut::<Time>()
         .advance_by(std::time::Duration::from_millis(100));
-    let press = |world: &mut World, key| {
-        world.resource_mut::<ButtonInput<KeyCode>>().press(key);
-        world.run_schedule(Update);
-        world.resource_mut::<ButtonInput<KeyCode>>().reset(key);
-    };
-    let assert_hud = |world: &mut World, label| {
-        assert!(
-            world
-                .query::<&Text>()
-                .iter(world)
-                .any(|text| text.contains(label))
-        );
-    };
     let mut finished = world
         .resource::<Messages<AnimationFinished>>()
         .get_cursor_current();
@@ -373,7 +452,7 @@ fn loop_mode_wraps_without_completion_and_carries_through_the_grid() {
     player.time = end - 0.05;
     player.playing = true;
     world.run_schedule(Update);
-    assert_hud(world, "L: Loop mode (OFF)");
+    assert!(!world.resource::<bevy_voxel_anim::LoopMode>().0);
     assert_eq!(
         finished
             .read(world.resource::<Messages<AnimationFinished>>())
@@ -381,14 +460,14 @@ fn loop_mode_wraps_without_completion_and_carries_through_the_grid() {
         1
     );
 
-    press(world, KeyCode::KeyL);
-    assert_hud(world, "L: Loop mode (ON)");
+    press_shortcut(world, KeyCode::KeyL);
+    assert!(world.resource::<bevy_voxel_anim::LoopMode>().0);
     let player = world.get::<AnimationPlayer>(id).unwrap();
     assert!(player.playing);
     assert!((player.time - 0.1).abs() < 1e-5);
     world.get_mut::<AnimationPlayer>(id).unwrap().time = end - 0.05;
-    press(world, KeyCode::KeyX);
-    assert_hud(world, "L: Loop mode (ON)");
+    press_shortcut(world, KeyCode::KeyX);
+    assert!(world.resource::<bevy_voxel_anim::LoopMode>().0);
     let mut players = world.query::<&mut AnimationPlayer>();
     assert_eq!(players.iter(world).count(), 2);
     for mut player in players.iter_mut(world) {
@@ -403,8 +482,8 @@ fn loop_mode_wraps_without_completion_and_carries_through_the_grid() {
         0
     );
 
-    press(world, KeyCode::KeyL);
-    assert_hud(world, "L: Loop mode (OFF)");
+    press_shortcut(world, KeyCode::KeyL);
+    assert!(!world.resource::<bevy_voxel_anim::LoopMode>().0);
     assert!(
         players
             .iter(world)
@@ -416,32 +495,32 @@ fn loop_mode_wraps_without_completion_and_carries_through_the_grid() {
             .count(),
         2
     );
-    press(world, KeyCode::KeyL);
+    press_shortcut(world, KeyCode::KeyL);
     assert!(
         players
             .iter(world)
             .all(|player| player.playing && (player.time - 0.1).abs() < 1e-5)
     );
-    press(world, KeyCode::KeyX);
-    assert_hud(world, "L: Loop mode (ON)");
+    press_shortcut(world, KeyCode::KeyX);
+    assert!(world.resource::<bevy_voxel_anim::LoopMode>().0);
     assert!(players.single(world).unwrap().playing);
 
-    press(world, KeyCode::KeyL);
+    press_shortcut(world, KeyCode::KeyL);
     let mut player = players.single_mut(world).unwrap();
     player.speed = -1.0;
     player.time = 0.05;
     world.run_schedule(Update);
     let player = players.single(world).unwrap();
     assert_eq!((player.time, player.playing), (0.0, false));
-    press(world, KeyCode::KeyL);
+    press_shortcut(world, KeyCode::KeyL);
     let player = players.single(world).unwrap();
     assert!(player.playing);
     assert!((player.time - (end - 0.1)).abs() < 1e-5);
 
-    press(world, KeyCode::Space);
+    press_shortcut(world, KeyCode::Space);
     let paused_time = players.single(world).unwrap().time;
-    press(world, KeyCode::KeyL);
-    press(world, KeyCode::KeyL);
+    press_shortcut(world, KeyCode::KeyL);
+    press_shortcut(world, KeyCode::KeyL);
     let player = players.single(world).unwrap();
     assert_eq!((player.time, player.playing), (paused_time, false));
 }
@@ -456,10 +535,7 @@ fn hud_reports_a_failed_selection_and_model_switching_recovers() {
     let empty = world.resource_mut::<Assets<VoxelModelAsset>>().add(empty);
     world.resource_mut::<LoadedCatalog>().models[0].1 = empty;
     let next = |world: &mut World| {
-        let mut input = world.resource_mut::<ButtonInput<KeyCode>>();
-        input.reset(KeyCode::KeyM);
-        input.press(KeyCode::KeyM);
-        world.run_schedule(Update);
+        press_shortcut(world, KeyCode::KeyM);
     };
     next(world);
     assert_eq!(count::<VoxelSpawnFailed>(world), 1);
@@ -469,10 +545,25 @@ fn hud_reports_a_failed_selection_and_model_switching_recovers() {
             .iter(world)
             .any(|text| text.contains("no renderable voxels"))
     );
+    super::i18n::show_expanded_text(&mut app);
+    let world = app.world_mut();
+    let status = status_cells(world);
+    assert!(
+        status
+            .iter()
+            .any(|s| s.contains("first · [Spåwn· fåïléd··:") && s.contains("no renderable voxels")),
+        "{status:?}"
+    );
     world.init_resource::<super::benchmark::BenchmarkProgress>();
-    world.resource_mut::<ButtonInput<KeyCode>>().reset_all();
-    world.run_schedule(Update);
-    assert_hud_voxels(world, 0);
+    app.update();
+    let world = app.world_mut();
+    assert!(
+        status_cells(world)
+            .iter()
+            .any(|cell| cell.starts_with("first · "))
+    );
+    assert!(frame_stats(world).ends_with(" | [Vöxëls: 0 gpu ··]"));
+    world.remove_resource::<super::benchmark::BenchmarkProgress>();
     next(world);
     assert_eq!(count::<VoxelSpawnFailed>(world), 0);
     assert_eq!(count::<SkinnedMeshInstance>(world), 2);
@@ -480,7 +571,6 @@ fn hud_reports_a_failed_selection_and_model_switching_recovers() {
 
 #[test]
 fn broad_search_selects_late_rows_and_updates_the_orbit_after_model_changes() {
-    use bevy::picking::hover::PickingInteraction;
     let mut app = viewer_with_catalog();
     let world = app.world_mut();
     let mut small = demo_model();
@@ -506,8 +596,7 @@ fn broad_search_selects_late_rows_and_updates_the_orbit_after_model_changes() {
         .models
         .push(("tiny".into(), small));
     let select = |world: &mut World, label: &str| {
-        world.resource_mut::<super::ui::SearchState>().open = true;
-        world.run_schedule(Update);
+        press_shortcut(world, KeyCode::KeyF);
         let row = world
             .query::<(&Text, &ChildOf)>()
             .iter(world)
@@ -515,7 +604,8 @@ fn broad_search_selects_late_rows_and_updates_the_orbit_after_model_changes() {
             .unwrap()
             .1
             .parent();
-        world.entity_mut(row).insert(PickingInteraction::Pressed);
+        world.trigger(bevy::ui_widgets::Activate { entity: row });
+        world.run_schedule(PreUpdate);
         world.run_schedule(Update);
         assert!(!world.resource::<super::ui::SearchState>().open);
     };
@@ -543,19 +633,11 @@ fn broad_search_selects_late_rows_and_updates_the_orbit_after_model_changes() {
         (KeyCode::KeyK, soldier_center),
         (KeyCode::KeyM, tiny_center),
     ] {
-        world.resource_mut::<ButtonInput<KeyCode>>().press(key);
-        world.run_schedule(Update);
-        world.resource_mut::<ButtonInput<KeyCode>>().reset(key);
+        press_shortcut(world, key);
         check_center(world, center);
     }
     for _ in 0..2 {
-        world
-            .resource_mut::<ButtonInput<KeyCode>>()
-            .press(KeyCode::KeyX);
-        world.run_schedule(Update);
-        world
-            .resource_mut::<ButtonInput<KeyCode>>()
-            .reset(KeyCode::KeyX);
+        press_shortcut(world, KeyCode::KeyX);
     }
     check_center(world, tiny_center);
     app.update();
@@ -567,25 +649,340 @@ pub(super) fn type_key(app: &mut App, code: KeyCode, text: &str) {
     app.update();
 }
 
+// Exercise the real input pipeline while keeping the test's simulation clock fixed.
+fn press_shortcut(world: &mut World, code: KeyCode) {
+    use bevy::input::ButtonState::{Pressed, Released};
+    send_world_key(world, code, "", Pressed, false);
+    world.run_schedule(PreUpdate);
+    world.run_schedule(Update);
+    send_world_key(world, code, "", Released, false);
+    world.run_schedule(PreUpdate);
+}
+
 fn queue_key(app: &mut App, code: KeyCode, text: &str, repeat: bool) {
-    use bevy::input::{
-        ButtonState,
-        keyboard::{Key, KeyboardInput},
-    };
+    use bevy::input::ButtonState;
     for state in [ButtonState::Pressed, ButtonState::Released] {
-        app.world_mut().write_message(KeyboardInput {
-            key_code: code,
-            logical_key: match code {
-                KeyCode::Escape => Key::Escape,
-                KeyCode::Backspace => Key::Backspace,
-                _ => Key::Character(text.into()),
-            },
-            text: (!text.is_empty()).then(|| text.into()),
+        send_key(
+            app,
+            code,
+            text,
             state,
-            repeat: repeat && state == ButtonState::Pressed,
-            window: Entity::PLACEHOLDER,
-        });
+            repeat && state == ButtonState::Pressed,
+        );
     }
+}
+
+fn send_key(
+    app: &mut App,
+    code: KeyCode,
+    text: &str,
+    state: bevy::input::ButtonState,
+    repeat: bool,
+) {
+    send_world_key(app.world_mut(), code, text, state, repeat);
+}
+
+pub(super) fn send_world_key(
+    world: &mut World,
+    code: KeyCode,
+    text: &str,
+    state: bevy::input::ButtonState,
+    repeat: bool,
+) {
+    use bevy::input::keyboard::{Key, KeyboardInput};
+    let window = world
+        .query_filtered::<Entity, With<bevy::window::PrimaryWindow>>()
+        .single(world)
+        .unwrap_or(Entity::PLACEHOLDER);
+    world.write_message(KeyboardInput {
+        key_code: code,
+        logical_key: match code {
+            KeyCode::Escape => Key::Escape,
+            KeyCode::Backspace => Key::Backspace,
+            KeyCode::F11 => Key::F11,
+            KeyCode::ArrowLeft => Key::ArrowLeft,
+            KeyCode::ArrowRight => Key::ArrowRight,
+            KeyCode::ArrowUp => Key::ArrowUp,
+            KeyCode::ArrowDown => Key::ArrowDown,
+            KeyCode::Enter | KeyCode::NumpadEnter => Key::Enter,
+            KeyCode::Space => Key::Space,
+            KeyCode::Tab => Key::Tab,
+            KeyCode::Home => Key::Home,
+            KeyCode::End => Key::End,
+            _ => Key::Character(text.into()),
+        },
+        text: (!text.is_empty()).then(|| text.into()),
+        state,
+        repeat,
+        window,
+    });
+}
+
+#[test]
+fn colour_action_merges_clicks_and_key_edges_without_repeating() {
+    use super::input::Control;
+    use bevy::input::ButtonState::{Pressed, Released};
+    let mut app = embedded_viewer(App::new());
+    let bones = |app: &App| {
+        app.world()
+            .resource::<bevy_voxel_anim::VoxelRenderSettings>()
+            .bone_colors
+    };
+    assert!(!bones(&app));
+    for expected in [true, false] {
+        app.world_mut().write_message(Control::Colours);
+        app.update();
+        assert_eq!(bones(&app), expected);
+    }
+    send_key(&mut app, KeyCode::KeyC, "c", Pressed, false);
+    app.world_mut().write_message(Control::Colours);
+    app.update();
+    assert!(bones(&app));
+    send_key(&mut app, KeyCode::KeyC, "c", Pressed, true);
+    app.update();
+    assert!(bones(&app));
+    send_key(&mut app, KeyCode::KeyC, "c", Released, false);
+    app.update();
+    type_key(&mut app, KeyCode::KeyC, "c");
+    assert!(!bones(&app));
+}
+
+#[test]
+fn unavailable_colour_clicks_are_discarded() {
+    use super::input::Control;
+    use bevy::window::PrimaryWindow;
+    let mut app = embedded_viewer(App::new());
+    let window = app
+        .world_mut()
+        .spawn((Window::default(), PrimaryWindow))
+        .id();
+    let click = |app: &mut App| {
+        app.world_mut().write_message(Control::Colours);
+        app.update();
+        assert!(
+            !app.world()
+                .resource::<bevy_voxel_anim::VoxelRenderSettings>()
+                .bone_colors
+        );
+    };
+    type_key(&mut app, KeyCode::KeyH, "h");
+    click(&mut app);
+    type_key(&mut app, KeyCode::KeyH, "h");
+    type_key(&mut app, KeyCode::KeyF, "f");
+    click(&mut app);
+    type_key(&mut app, KeyCode::Escape, "");
+    app.update();
+    app.world_mut().get_mut::<Window>(window).unwrap().focused = false;
+    click(&mut app);
+    app.world_mut().get_mut::<Window>(window).unwrap().focused = true;
+    app.update();
+    app.world_mut()
+        .init_resource::<super::benchmark::BenchmarkProgress>();
+    click(&mut app);
+    app.world_mut()
+        .remove_resource::<super::benchmark::BenchmarkProgress>();
+    app.update();
+    assert!(
+        !app.world()
+            .resource::<bevy_voxel_anim::VoxelRenderSettings>()
+            .bone_colors
+    );
+}
+
+#[test]
+fn hovering_tools_blocks_grid_scroll_but_keeps_keyboard_movement() {
+    use bevy::camera_controller::free_camera::FreeCameraState;
+    use bevy::input::mouse::{MouseScrollUnit, MouseWheel};
+    use bevy::picking::hover::Hovered;
+    let mut app = viewer_with_catalog();
+    type_key(&mut app, KeyCode::KeyX, "x");
+    let panel = app
+        .world_mut()
+        .spawn((super::ui::ToolPanel, Hovered(true)))
+        .id();
+    let state = |world: &mut World| {
+        let camera = world.query::<&FreeCameraState>().single(world).unwrap();
+        (camera.speed_multiplier, camera.velocity)
+    };
+    let scroll = MouseWheel {
+        phase: bevy::input::touch::TouchPhase::Moved,
+        unit: MouseScrollUnit::Line,
+        x: 0.,
+        y: 1.,
+        window: Entity::PLACEHOLDER,
+    };
+    let initial = state(app.world_mut()).0;
+    app.world_mut().write_message(scroll);
+    app.update();
+    assert!((state(app.world_mut()).0 - initial).abs() < f32::EPSILON);
+    send_world_key(
+        app.world_mut(),
+        KeyCode::KeyW,
+        "w",
+        bevy::input::ButtonState::Pressed,
+        false,
+    );
+    app.update();
+    assert!(state(app.world_mut()).1.length_squared() > 0.);
+    app.world_mut().entity_mut(panel).insert(Hovered(false));
+    app.world_mut().write_message(scroll);
+    app.update();
+    assert!(state(app.world_mut()).0 > initial);
+}
+
+#[test]
+fn orbit_keys_held_across_search_wait_for_a_fresh_press() {
+    use bevy::input::ButtonState::{Pressed, Released};
+    let mut app = viewer_with_catalog();
+    let motion = |app: &App| app.world().resource::<super::input::Frame>().horizontal;
+    send_world_key(app.world_mut(), KeyCode::KeyA, "a", Pressed, false);
+    app.update();
+    assert!(motion(&app) < 0.);
+    type_key(&mut app, KeyCode::KeyF, "f");
+    assert!(app.world().resource::<super::ui::SearchState>().open);
+    app.update();
+    assert!(motion(&app).abs() < f32::EPSILON);
+    type_key(&mut app, KeyCode::Escape, "");
+    app.update();
+    assert!(motion(&app).abs() < f32::EPSILON);
+    send_world_key(app.world_mut(), KeyCode::KeyA, "a", Released, false);
+    app.update();
+    send_world_key(app.world_mut(), KeyCode::KeyA, "a", Pressed, false);
+    app.update();
+    assert!(motion(&app) < 0.);
+    assert_eq!(super::input::Control::Next.shortcut(), "N / ArrowRight");
+}
+
+#[test]
+fn clip_aliases_coalesce_and_modal_edges_do_not_dispatch() {
+    let mut app = viewer_with_catalog();
+    let world = app.world_mut();
+    let handle = world
+        .query::<&AnimationSet>()
+        .single(world)
+        .unwrap()
+        .0
+        .clone();
+    {
+        let mut assets = app
+            .world_mut()
+            .resource_mut::<Assets<VoxelAnimationAsset>>();
+        let mut data = assets.get_mut(&handle).unwrap();
+        data.clips = vec![data.clips[0].clone(); 3];
+        data.name_to_index = ["0", "1", "2"]
+            .into_iter()
+            .enumerate()
+            .map(|(i, name)| (name.into(), i))
+            .collect();
+    }
+    let clip = |world: &mut World| {
+        world
+            .query::<&AnimationPlayer>()
+            .single(world)
+            .unwrap()
+            .clip_name
+            .clone()
+    };
+    queue_key(&mut app, KeyCode::KeyN, "n", false);
+    type_key(&mut app, KeyCode::ArrowRight, "");
+    assert_eq!(clip(app.world_mut()), "1");
+    type_key(&mut app, KeyCode::ArrowLeft, "");
+    assert_eq!(clip(app.world_mut()), "0");
+    queue_key(&mut app, KeyCode::KeyF, "f", false);
+    type_key(&mut app, KeyCode::KeyN, "n");
+    queue_key(&mut app, KeyCode::Escape, "", false);
+    type_key(&mut app, KeyCode::KeyP, "p");
+    assert_eq!(clip(app.world_mut()), "0");
+}
+
+#[test]
+fn fullscreen_shortcut_fires_once_and_remembers_resized_window() {
+    use bevy::input::ButtonState::{Pressed, Released};
+    use bevy::window::{MonitorSelection, PrimaryWindow, WindowMode};
+
+    let mut app = embedded_viewer(App::new());
+    let fullscreen = WindowMode::BorderlessFullscreen(MonitorSelection::Current);
+    let id = app
+        .world_mut()
+        .spawn((
+            Window {
+                mode: fullscreen,
+                focused: true,
+                ..default()
+            },
+            PrimaryWindow,
+        ))
+        .id();
+    app.update();
+    let window = |app: &App| {
+        let window = app.world().get::<Window>(id).unwrap();
+        (window.mode, window.physical_size())
+    };
+    send_key(&mut app, KeyCode::F11, "", Pressed, false);
+    app.update();
+    assert_eq!(window(&app), (WindowMode::Windowed, UVec2::new(1280, 720)));
+    app.update();
+    send_key(&mut app, KeyCode::F11, "", Pressed, true);
+    app.update();
+    assert_eq!(window(&app).0, WindowMode::Windowed);
+    send_key(&mut app, KeyCode::F11, "", Released, false);
+    app.update();
+    app.world_mut()
+        .get_mut::<Window>(id)
+        .unwrap()
+        .resolution
+        .set_physical_resolution(925, 617);
+    type_key(&mut app, KeyCode::F11, "");
+    assert_eq!(window(&app).0, fullscreen);
+    app.update();
+    app.world_mut()
+        .get_mut::<Window>(id)
+        .unwrap()
+        .resolution
+        .set_physical_resolution(1920, 1080);
+    type_key(&mut app, KeyCode::F11, "");
+    assert_eq!(window(&app), (WindowMode::Windowed, UVec2::new(925, 617)));
+}
+
+#[test]
+fn fullscreen_shortcut_respects_modal_focus_and_timed_runs() {
+    use bevy::window::{PrimaryWindow, WindowMode};
+    let mut app = embedded_viewer(App::new());
+    let id = app
+        .world_mut()
+        .spawn((Window::default(), PrimaryWindow))
+        .id();
+    app.update();
+    type_key(&mut app, KeyCode::KeyF, "f");
+    type_key(&mut app, KeyCode::F11, "");
+    assert!(app.world().resource::<super::ui::SearchState>().open);
+    type_key(&mut app, KeyCode::Escape, "");
+    let mode = |app: &App| app.world().get::<Window>(id).unwrap().mode;
+    assert_eq!(mode(&app), WindowMode::Windowed);
+    app.world_mut().get_mut::<Window>(id).unwrap().focused = false;
+    send_key(
+        &mut app,
+        KeyCode::F11,
+        "",
+        bevy::input::ButtonState::Pressed,
+        false,
+    );
+    app.update();
+    app.world_mut().get_mut::<Window>(id).unwrap().focused = true;
+    app.update();
+    assert_eq!(mode(&app), WindowMode::Windowed);
+    send_key(
+        &mut app,
+        KeyCode::F11,
+        "",
+        bevy::input::ButtonState::Released,
+        false,
+    );
+    app.update();
+    app.world_mut()
+        .init_resource::<super::benchmark::BenchmarkProgress>();
+    type_key(&mut app, KeyCode::F11, "");
+    assert_eq!(mode(&app), WindowMode::Windowed);
 }
 
 #[test]
@@ -654,7 +1051,6 @@ fn picker_empty_query_and_no_matches_require_a_highlight_to_confirm() {
 
 #[test]
 fn picker_reuses_rows_and_ignores_hidden_choices() {
-    use bevy::picking::hover::PickingInteraction;
     let mut app = viewer_with_catalog();
     type_key(&mut app, KeyCode::KeyF, "f");
     let world = app.world_mut();
@@ -673,8 +1069,9 @@ fn picker_reuses_rows_and_ignores_hidden_choices() {
     let world = app.world_mut();
     assert_eq!(world.get::<Node>(first).unwrap().display, Display::Flex);
     assert_eq!(world.get::<Node>(second).unwrap().display, Display::None);
-    world.entity_mut(second).insert(PickingInteraction::Pressed);
-    world.run_schedule(Update);
+    world.trigger(bevy::ui_widgets::Activate { entity: second });
+    app.update();
+    let world = app.world_mut();
     assert!(world.resource::<super::ui::SearchState>().open);
     type_key(&mut app, KeyCode::KeyZ, "z");
     let world = app.world_mut();
@@ -693,45 +1090,58 @@ fn picker_reuses_rows_and_ignores_hidden_choices() {
 }
 
 #[test]
-fn benchmark_progress_appears_below_voxel_count_without_replacing_the_model() {
+fn benchmark_progress_keeps_the_model_and_counters_visible() {
+    use super::benchmark::Phase;
     let mut app = viewer_with_catalog();
     app.update();
     let mut progress = super::benchmark::BenchmarkProgress::default();
-    for stage in [
-        "Playing warmup [1/30]",
-        "Playing [83/250]",
-        "Paused [1/250]",
-        "Grid transitions [2/3]",
+    for (phase, current, total, stage) in [
+        (Phase::PlayingWarmup, 1, 30, "Playing warmup [1/30]"),
+        (Phase::Playing, 83, 250, "Playing [83/250]"),
+        (Phase::Paused, 1, 250, "Paused [1/250]"),
+        (Phase::Transitions, 2, 3, "Grid transitions [2/3]"),
     ] {
-        progress.text = format!("Benchmark: Quick\n{stage}\n");
+        progress.phase = phase;
+        progress.current = current;
+        progress.total = total;
         app.insert_resource(progress);
         app.update();
         let world = app.world_mut();
-        let text = world
-            .query::<&Text>()
-            .iter(world)
-            .find(|t| t.starts_with("FPS:"))
-            .unwrap();
-        assert!(text.contains(&format!(
-            "\nVoxels: 2,009 gpu\nBenchmark: Quick\n{stage}\nModel: [2/2] second"
-        )));
+        let text = frame_stats(world);
+        let cells = status_cells(world);
+        assert_eq!(cells[..3], ["Model:", "[2/2] second", "Clip:"]);
+        assert!(text.contains(" | Voxels: 2,009 gpu"));
+        assert!(
+            cells
+                .iter()
+                .any(|cell| cell.trim_end() == format!("Benchmark: Quick\n{stage}"))
+        );
+        assert!(text.contains("FPS: "));
         progress = world.remove_resource().unwrap();
     }
 }
 
 #[test]
-fn hud_refreshes_stats_and_restores_changed_labels_after_hiding() {
+fn hud_rows_are_stable_across_frame_times_and_refresh_after_hiding() {
     let mut app = viewer_with_catalog();
     let hud = |world: &mut World| {
-        world
-            .query::<(&Text, &Visibility)>()
-            .iter(world)
-            .find(|(text, _)| text.starts_with("FPS:"))
-            .map(|(text, v)| (text.to_string(), *v))
-            .unwrap()
+        let visibility = world
+            .query_filtered::<&Visibility, With<super::ui::Status>>()
+            .single(world)
+            .unwrap();
+        let visible = *visibility;
+        let (_, node, timing_visibility, parent) = world
+            .query_filtered::<(&Text, &Node, &Visibility, Option<&ChildOf>), With<super::ui::FrameStats>>()
+            .single(world).unwrap();
+        assert!(parent.is_none());
+        assert_eq!(node.position_type, PositionType::Absolute);
+        assert_eq!((node.left, node.bottom), (px(12), px(8)));
+        assert_eq!(*timing_visibility, visible);
+        (frame_stats(world), visible)
     };
     app.update();
     let (before, _) = hud(app.world_mut());
+    let initial_cells = status_cells(app.world_mut());
     let mut smaller = demo_model();
     let smaller_count = smaller.points.len() / 2;
     smaller.points.truncate(smaller_count);
@@ -744,20 +1154,35 @@ fn hud_refreshes_stats_and_restores_changed_labels_after_hiding() {
     ));
     app.update();
     let (after, _) = hud(app.world_mut());
-    assert_ne!(before.lines().next(), after.lines().next());
-    assert!(after.contains("Model: [2/2] second"));
+    assert_ne!(before, after);
+    let cells = status_cells(app.world_mut());
+    assert_eq!(cells[..3], ["Model:", "[2/2] second", "Clip:"]);
+    assert!(cells[3].starts_with('['));
+    assert!(after.ends_with(" | Voxels: 2,009 gpu"));
+    assert_eq!(initial_cells, cells);
     type_key(&mut app, KeyCode::KeyH, "h");
     assert_eq!(hud(app.world_mut()).1, Visibility::Hidden);
     type_key(&mut app, KeyCode::KeyM, "m");
     type_key(&mut app, KeyCode::KeyC, "c");
     type_key(&mut app, KeyCode::Space, " ");
     type_key(&mut app, KeyCode::KeyH, "h");
-    let (restored, visibility) = hud(app.world_mut());
-    assert_eq!(visibility, Visibility::Visible);
-    assert!(restored.contains("Model: [1/2] first"));
+    let (_, visibility) = hud(app.world_mut());
+    assert_eq!(visibility, Visibility::Inherited);
+    assert_eq!(
+        status_cells(app.world_mut())[..2],
+        ["Model:", "[1/2] first"]
+    );
     assert_hud_voxels(app.world_mut(), smaller_count);
-    assert!(restored.contains("(paused)"));
-    assert!(restored.contains("colors (bone)"));
+    assert!(
+        status_cells(app.world_mut())
+            .iter()
+            .all(|s| !s.contains("(paused)"))
+    );
+    assert!(
+        app.world()
+            .resource::<bevy_voxel_anim::VoxelRenderSettings>()
+            .bone_colors
+    );
 }
 
 #[test]
@@ -837,9 +1262,9 @@ fn typing_xmas_keeps_the_picker_open_until_escape() {
     assert!(world.resource::<super::ui::SearchState>().open);
     assert!(
         world
-            .query::<&Text>()
+            .query::<&bevy::text::EditableText>()
             .iter(world)
-            .any(|text| **text == "> xmas")
+            .any(|text| text.value() == "xmas")
     );
     assert!(*world.resource::<super::ViewerMode>() == super::ViewerMode::SingleModel);
     assert_eq!(world.resource::<ViewerSelection>().active, 1);
@@ -875,6 +1300,22 @@ fn assert_viewer_camera(world: &mut World, grid_size: Option<usize>) {
 }
 
 #[test]
+fn automated_grid_requests_coalesce_and_never_write_keyboard_state() {
+    let mut app = viewer_with_catalog();
+    app.init_resource::<super::benchmark::BenchmarkProgress>();
+    type_key(&mut app, KeyCode::KeyX, "x");
+    assert_eq!(count::<SkeletonData>(app.world_mut()), 1);
+    for expected in [2, 1] {
+        app.world_mut().write_message(super::ToggleGrid);
+        app.world_mut().write_message(super::ToggleGrid);
+        app.update();
+        assert_eq!(count::<SkeletonData>(app.world_mut()), expected);
+        let keys = app.world().resource::<ButtonInput<KeyCode>>();
+        assert!(!keys.just_pressed(KeyCode::KeyX) && !keys.pressed(KeyCode::KeyX));
+    }
+}
+
+#[test]
 fn viewer_loads_fallback_and_round_trips_the_grid() {
     let mut app = viewer_with_catalog();
     app.update();
@@ -888,12 +1329,8 @@ fn viewer_loads_fallback_and_round_trips_the_grid() {
     player.time = 0.75;
     player.speed = -0.5;
     for expected in [2, 1, 2, 1] {
-        // Inject the shortcut after Bevy's input clearing in PreUpdate.
         let world = app.world_mut();
-        let mut input = world.resource_mut::<ButtonInput<KeyCode>>();
-        input.reset(KeyCode::KeyX);
-        input.press(KeyCode::KeyX);
-        world.run_schedule(Update);
+        press_shortcut(world, KeyCode::KeyX);
         assert_viewer_camera(world, (expected == 2).then_some(expected));
         assert_eq!(count::<SkeletonData>(world), expected);
         assert_eq!(count::<SkinnedMeshInstance>(world), expected * 2);
@@ -971,6 +1408,8 @@ pub(super) fn external_viewer(app: App) -> App {
             bevy::gizmos::GizmoPlugin,
             ViewerPlugin::default(),
         ));
+    app.finish();
+    app.cleanup();
     let candidates = app
         .world()
         .resource::<rwr_catalog::integration::DiscoveredRwrFiles>()
@@ -1015,11 +1454,9 @@ fn exercise_catalogue(app: App) {
         type_key(&mut app, KeyCode::Tab, "");
         type_key(&mut app, KeyCode::KeyA, &key);
         let world = app.world_mut();
-        assert!(
-            world
-                .query::<&Text>()
-                .iter(world)
-                .any(|text| text.contains(&format!("Package: {key}\nAnimations: {library}")))
+        assert_eq!(
+            status_cells(world)[..5],
+            ["Package:", &key, "Animations:", &library, "Model:"]
         );
         type_key(&mut app, KeyCode::Enter, "");
         assert!(app.world().resource::<super::ui::SearchState>().open);
@@ -1054,10 +1491,7 @@ fn exercise_catalogue(app: App) {
             world.insert_resource(super::PartialGrid);
         }
         let expected = if grid { count_models } else { 1 };
-        let mut input = world.resource_mut::<ButtonInput<KeyCode>>();
-        input.reset(KeyCode::KeyX);
-        input.press(KeyCode::KeyX);
-        world.run_schedule(Update);
+        press_shortcut(world, KeyCode::KeyX);
         assert_viewer_camera(world, grid.then_some(count_models));
         assert_eq!(count::<SkeletonData>(world), expected);
         assert_eq!(count::<SkinnedMeshInstance>(world), expected * 2);
@@ -1081,10 +1515,7 @@ fn exercise_catalogue(app: App) {
     // First visit to the adjacent model builds its full-detail variant.
     let mut adjacent_payload = None;
     for key in [KeyCode::KeyM, KeyCode::KeyK, KeyCode::KeyM, KeyCode::KeyK] {
-        let mut input = world.resource_mut::<ButtonInput<KeyCode>>();
-        input.reset_all();
-        input.press(key);
-        world.run_schedule(Update);
+        press_shortcut(world, key);
         let cache = world.resource::<VoxelGeometryCache>();
         assert_eq!(
             cache.misses(),
@@ -1118,30 +1549,32 @@ fn f12_respects_viewer_state_and_cleans_up_after_timeout() {
         physical_size: UVec2::new(640, 360),
         ..default()
     });
-    world
-        .resource_mut::<ButtonInput<KeyCode>>()
-        .press(KeyCode::F12);
+    let photograph = |world: &mut World| {
+        world.write_message(super::input::Control::Photo);
+        world.run_schedule(PreUpdate);
+        world.run_schedule(Last);
+    };
     world.resource_mut::<SearchState>().open = true;
-    world.run_schedule(Last);
+    photograph(world);
     assert!(!world.contains_resource::<PhotoDraws>());
     world.resource_mut::<SearchState>().open = false;
     world
         .resource_mut::<rwr_catalog::integration::CatalogLoading>()
         .finished = false;
-    world.run_schedule(Last);
+    photograph(world);
     assert!(!world.contains_resource::<PhotoDraws>());
     world
         .resource_mut::<rwr_catalog::integration::CatalogLoading>()
         .finished = true;
     *world.resource_mut::<ViewerMode>() = ViewerMode::StressTest;
-    world.run_schedule(Last);
+    photograph(world);
     assert!(!world.contains_resource::<PhotoDraws>());
     *world.resource_mut::<ViewerMode>() = ViewerMode::SingleModel;
     world.init_resource::<BenchmarkProgress>();
-    world.run_schedule(Last);
+    photograph(world);
     assert!(!world.contains_resource::<PhotoDraws>());
     world.remove_resource::<BenchmarkProgress>();
-    world.run_schedule(Last);
+    photograph(world);
     let draws = world.resource::<PhotoDraws>();
     assert_eq!(draws.size, UVec2::new(640, 360));
     let entities = draws.entities;
@@ -1154,7 +1587,15 @@ fn f12_respects_viewer_state_and_cleans_up_after_timeout() {
     assert!(!world.resource::<SearchState>().open);
     world.resource_mut::<Preparation>().expire();
     world.run_schedule(Last);
-    assert!(world.resource::<Notice>().text.contains("timed out"));
+    assert!(
+        world
+            .resource::<Notice>()
+            .result
+            .as_ref()
+            .unwrap_err()
+            .diagnostic()
+            .contains("timed out")
+    );
     assert_eq!(count::<Mesh3d>(world), 2);
     assert!(!world.contains_resource::<PhotoDraws>());
     assert!(!world.contains_resource::<Preparation>());
@@ -1211,4 +1652,245 @@ fn measure_catalogue_interiors() {
         let key = |p: &VoxelPoint| (p.position, p.bone_index, p.color);
         assert!(surface.iter().map(key).eq(expected.map(key)));
     }
+}
+
+#[test]
+fn viewer_shortcuts_share_actions_and_grid_capture_releases_on_search() {
+    use super::input::{Control, Dialog};
+    use bevy::input::ButtonState;
+    use bevy::window::{CursorGrabMode, CursorOptions, PrimaryWindow};
+    let mut app = viewer_with_catalog();
+    let window = app
+        .world_mut()
+        .spawn((Window::default(), PrimaryWindow))
+        .id();
+    let lock = |app: &App| app.world().get::<CursorOptions>(window).unwrap().grab_mode;
+    app.update();
+    app.world_mut().write_message(Control::Search);
+    app.update();
+    assert!(app.world().resource::<super::ui::SearchState>().open);
+    type_key(&mut app, KeyCode::Escape, "");
+    type_key(&mut app, KeyCode::F1, "");
+    assert!(matches!(*app.world().resource::<Dialog>(), Dialog::Help));
+    type_key(&mut app, KeyCode::KeyH, "h");
+    assert!(app.world().resource::<AnimationViewer>().show_ui);
+    type_key(&mut app, KeyCode::Escape, "");
+    assert!(matches!(*app.world().resource::<Dialog>(), Dialog::Closed));
+    type_key(&mut app, KeyCode::KeyX, "x");
+    app.update();
+    type_key(&mut app, KeyCode::KeyM, "m");
+    assert_eq!(lock(&app), CursorGrabMode::Locked);
+    type_key(&mut app, KeyCode::Escape, "");
+    assert_eq!(lock(&app), CursorGrabMode::None);
+    type_key(&mut app, KeyCode::Enter, "");
+    type_key(&mut app, KeyCode::KeyM, "m");
+    assert_eq!(lock(&app), CursorGrabMode::Locked);
+    type_key(&mut app, KeyCode::KeyM, "m");
+    assert_eq!(lock(&app), CursorGrabMode::None);
+    let mouse = |app: &mut App, state| {
+        app.world_mut()
+            .write_message(bevy::input::mouse::MouseButtonInput {
+                button: MouseButton::Right,
+                state,
+                window,
+            });
+        app.update();
+    };
+    mouse(&mut app, ButtonState::Pressed);
+    assert_eq!(lock(&app), CursorGrabMode::Locked);
+    mouse(&mut app, ButtonState::Released);
+    assert_eq!(lock(&app), CursorGrabMode::None);
+    type_key(&mut app, KeyCode::KeyM, "m");
+    type_key(&mut app, KeyCode::KeyF, "f");
+    assert_eq!(lock(&app), CursorGrabMode::None);
+}
+
+#[test]
+fn movement_scales_with_time_and_opposite_inputs_cancel() {
+    use super::input::Frame;
+    use bevy::input::ButtonState::Pressed;
+    for rate in [20., 120.] {
+        let mut app = viewer_with_catalog();
+        let dt = 1. / rate;
+        app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
+            std::time::Duration::from_secs_f32(dt),
+        ));
+        for key in [KeyCode::KeyA, KeyCode::KeyD, KeyCode::KeyQ, KeyCode::KeyW] {
+            send_world_key(app.world_mut(), key, "", Pressed, false);
+        }
+        app.update();
+        let frame = app.world().resource::<Frame>();
+        assert!(frame.horizontal.abs() < f32::EPSILON);
+        assert!((frame.vertical - dt).abs() < 1e-6);
+        assert!((frame.forward - dt).abs() < 1e-6);
+    }
+}
+
+#[test]
+fn held_help_key_never_dismisses_its_own_dialog_in_either_view() {
+    use super::input::Dialog;
+    use bevy::input::ButtonState::{Pressed, Released};
+    let mut app = viewer_with_catalog();
+    for _ in 0..2 {
+        send_world_key(app.world_mut(), KeyCode::F1, "", Pressed, false);
+        for _ in 0..4 {
+            app.update();
+            assert!(*app.world().resource::<Dialog>() == Dialog::Help);
+        }
+        send_world_key(app.world_mut(), KeyCode::F1, "", Released, false);
+        app.update();
+        type_key(&mut app, KeyCode::Escape, "");
+        assert!(*app.world().resource::<Dialog>() == Dialog::Closed);
+        type_key(&mut app, KeyCode::KeyX, "x");
+        app.update();
+    }
+}
+
+#[test]
+fn quit_requires_a_fresh_y_in_an_open_dialog_in_both_views() {
+    use super::{
+        ViewerMode,
+        input::{Dialog, Frame},
+    };
+    use bevy::input::ButtonState::{Pressed, Released};
+
+    for mode in [ViewerMode::SingleModel, ViewerMode::StressTest] {
+        let mut app = viewer_with_catalog();
+        if mode == ViewerMode::StressTest {
+            type_key(&mut app, KeyCode::KeyX, "x");
+            app.update();
+        }
+        type_key(&mut app, KeyCode::KeyH, "h");
+        for code in [
+            KeyCode::Enter,
+            KeyCode::NumpadEnter,
+            KeyCode::Space,
+            KeyCode::Escape,
+            KeyCode::KeyX,
+            KeyCode::F12,
+            KeyCode::KeyF,
+            KeyCode::KeyH,
+            KeyCode::Tab,
+            KeyCode::KeyW,
+        ] {
+            type_key(&mut app, KeyCode::Escape, "");
+            assert!(*app.world().resource::<Dialog>() == Dialog::ConfirmQuit);
+            type_key(&mut app, code, "");
+            assert!(*app.world().resource::<Dialog>() == Dialog::Closed);
+            assert!(!app.world().resource::<Frame>().interactive);
+            app.update();
+            assert!(app.world().resource::<Frame>().interactive);
+            assert!(!app.world().resource::<AnimationViewer>().show_ui);
+            assert!(!app.world().resource::<super::ui::SearchState>().open);
+            assert!(*app.world().resource::<ViewerMode>() == mode);
+            assert_eq!(app.should_exit(), None);
+        }
+
+        send_key(&mut app, KeyCode::KeyY, "y", Pressed, false);
+        send_key(&mut app, KeyCode::Escape, "", Pressed, false);
+        app.update();
+        for code in [KeyCode::Escape, KeyCode::KeyY] {
+            send_key(&mut app, code, "", Pressed, true);
+            app.update();
+            send_key(&mut app, code, "", Released, false);
+            app.update();
+            assert!(*app.world().resource::<Dialog>() == Dialog::ConfirmQuit);
+            assert_eq!(app.should_exit(), None);
+        }
+        queue_key(&mut app, KeyCode::KeyY, "y", false);
+        type_key(&mut app, KeyCode::Enter, "");
+        assert!(*app.world().resource::<Dialog>() == Dialog::Closed);
+        assert_eq!(app.should_exit(), None);
+        type_key(&mut app, KeyCode::Escape, "");
+        type_key(&mut app, KeyCode::KeyY, "y");
+        assert_eq!(app.should_exit(), Some(AppExit::Success));
+    }
+}
+
+#[test]
+fn quit_respects_existing_modal_ownership_and_timed_runs() {
+    use super::input::Dialog;
+
+    let mut app = viewer_with_catalog();
+    type_key(&mut app, KeyCode::KeyF, "f");
+    type_key(&mut app, KeyCode::Escape, "");
+    assert!(*app.world().resource::<Dialog>() == Dialog::Closed);
+    for dialog in [Dialog::Help, Dialog::Languages] {
+        app.insert_resource(dialog);
+        type_key(&mut app, KeyCode::Escape, "");
+        assert!(*app.world().resource::<Dialog>() == Dialog::Closed);
+    }
+    app.init_resource::<super::benchmark::BenchmarkProgress>();
+    type_key(&mut app, KeyCode::Escape, "");
+    type_key(&mut app, KeyCode::KeyY, "y");
+    assert!(*app.world().resource::<Dialog>() == Dialog::Closed);
+    assert_eq!(app.should_exit(), None);
+}
+
+#[test]
+fn losing_focus_cancels_orbit_clicks_and_grid_capture_until_fresh_input() {
+    use super::input::{Control, Frame};
+    use bevy::input::{
+        ButtonState::{Pressed, Released},
+        mouse::MouseButtonInput,
+    };
+    use bevy::window::{CursorGrabMode, CursorOptions, PrimaryWindow};
+    let mut app = viewer_with_catalog();
+    let window = app
+        .world_mut()
+        .spawn((Window::default(), PrimaryWindow))
+        .id();
+    let focus = |app: &mut App, focused| {
+        app.world_mut().get_mut::<Window>(window).unwrap().focused = focused;
+        app.update();
+    };
+    let right = |app: &mut App, state| {
+        app.world_mut().write_message(MouseButtonInput {
+            button: MouseButton::Right,
+            state,
+            window,
+        });
+        app.update();
+    };
+    app.update();
+    send_key(&mut app, KeyCode::KeyA, "a", Pressed, false);
+    right(&mut app, Pressed);
+    assert!(app.world().resource::<Frame>().horizontal < 0.);
+    assert!(app.world().resource::<Frame>().drag);
+    app.world_mut().write_message(Control::Colours);
+    focus(&mut app, false);
+    focus(&mut app, true);
+    for _ in 0..3 {
+        app.update();
+        let frame = app.world().resource::<Frame>();
+        assert!(frame.horizontal.abs() < f32::EPSILON);
+        assert!(!frame.drag);
+        assert!(
+            !app.world()
+                .resource::<bevy_voxel_anim::VoxelRenderSettings>()
+                .bone_colors
+        );
+    }
+    send_key(&mut app, KeyCode::KeyA, "a", Released, false);
+    right(&mut app, Released);
+    send_key(&mut app, KeyCode::KeyA, "a", Pressed, false);
+    right(&mut app, Pressed);
+    assert!(app.world().resource::<Frame>().horizontal < 0.);
+    assert!(app.world().resource::<Frame>().drag);
+    send_key(&mut app, KeyCode::KeyA, "a", Released, false);
+    right(&mut app, Released);
+    type_key(&mut app, KeyCode::KeyX, "x");
+    app.update();
+    let grab = |app: &App| app.world().get::<CursorOptions>(window).unwrap().grab_mode;
+    send_key(&mut app, KeyCode::KeyM, "m", Pressed, false);
+    app.update();
+    assert_eq!(grab(&app), CursorGrabMode::Locked);
+    focus(&mut app, false);
+    assert_eq!(grab(&app), CursorGrabMode::None);
+    focus(&mut app, true);
+    assert_eq!(grab(&app), CursorGrabMode::None);
+    send_key(&mut app, KeyCode::KeyM, "m", Released, false);
+    app.update();
+    type_key(&mut app, KeyCode::KeyM, "m");
+    assert_eq!(grab(&app), CursorGrabMode::Locked);
 }

@@ -1,6 +1,9 @@
 //! Capture fixed views of the installed vanilla catalogue using the real viewer.
 //! Run with `cargo run --example outline_references --features bevy/dynamic_linking`.
-use animatrwr::{ViewerPlugin, plugins::viewer::AnimationViewer};
+use animatrwr::{
+    ViewerPlugin,
+    plugins::viewer::{AnimationViewer, ToggleGrid},
+};
 use bevy::{
     prelude::*,
     render::view::screenshot::{Screenshot, ScreenshotCaptured},
@@ -71,7 +74,7 @@ fn main() -> AppExit {
 
 fn enter_grid(
     mut state: ResMut<Capture>,
-    mut keys: ResMut<ButtonInput<KeyCode>>,
+    mut grid: MessageWriter<ToggleGrid>,
     mut players: Query<(&mut AnimationPlayer, &AnimationSet)>,
     animations: Res<Assets<VoxelAnimationAsset>>,
     time: Res<Time<Real>>,
@@ -93,7 +96,7 @@ fn enter_grid(
         player.clip_name = "running".into();
         player.time = 0.1;
         player.playing = false;
-        keys.press(KeyCode::KeyX);
+        grid.write(ToggleGrid);
         state.entered = true;
     }
 }

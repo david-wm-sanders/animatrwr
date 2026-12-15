@@ -13,7 +13,6 @@ use crate::plugins::photographrwr::{
     shutdown::Preparation,
 };
 use bevy::{
-    input::common_conditions::input_just_pressed,
     prelude::*,
     tasks::{AsyncComputeTaskPool, Task, block_on, poll_once},
 };
@@ -35,38 +34,50 @@ pub(super) struct Saving(Task<Result<PathBuf, String>>);
 
 #[derive(Resource)]
 pub(super) struct Notice {
-    pub text: String,
-    timer: Timer,
+    pub result: Result<PathBuf, Failure>,
 }
 
-fn notify(commands: &mut Commands, result: Result<PathBuf, String>) {
-    let text = match result {
-        Ok(path) => {
-            let text = format!("Saved {}", path.display());
-            info!("{text}");
-            text
+/// Keep viewer failures translatable until the notice expires. Preserve
+/// diagnostics supplied by the renderer and filesystem verbatim.
+#[derive(Debug)]
+pub(super) enum Failure {
+    Camera,
+    Viewport,
+    Character,
+    Model,
+    Pixels,
+    Technical(String),
+}
+
+impl Failure {
+    pub fn diagnostic(&self) -> &str {
+        match self {
+            Self::Camera => "No viewer camera",
+            Self::Viewport => "No visible viewport",
+            Self::Character => "Character is not ready",
+            Self::Model => "No selected model",
+            Self::Pixels => "Missing screenshot pixels",
+            Self::Technical(reason) => reason,
         }
-        Err(error) => {
-            warn!("Photograph failed: {error}");
-            format!("Photograph failed: {error}")
-        }
-    };
-    commands.insert_resource(Notice {
-        text,
-        timer: Timer::from_seconds(4., TimerMode::Once),
-    });
+    }
+}
+
+fn notify(commands: &mut Commands, result: Result<PathBuf, Failure>) {
+    match &result {
+        Ok(path) => info!("Saved {}", path.display()),
+        Err(error) => warn!("Photograph failed: {}", error.diagnostic()),
+    }
+    commands.insert_resource(Notice { result });
 }
 
 pub(super) fn register(app: &mut App) {
     capture::register(app);
-    app.insert_resource(ScreenshotDirectory("screenshots".into()))
-        .add_systems(Update, expire.run_if(resource_exists::<Notice>));
+    app.insert_resource(ScreenshotDirectory("screenshots".into()));
     // Last sees this frame's final camera, propagated transforms and material uniforms.
     app.add_systems(
         Last,
         (
             snapshot
-                .run_if(input_just_pressed(KeyCode::F12))
                 .run_if(not(resource_exists::<BenchmarkProgress>))
                 .run_if(not(resource_exists::<Snapshot>))
                 .run_if(not(resource_exists::<Saving>)),
@@ -74,12 +85,6 @@ pub(super) fn register(app: &mut App) {
             report.run_if(resource_exists::<Saving>),
         ),
     );
-}
-
-fn expire(mut commands: Commands, time: Res<Time<Real>>, mut notice: ResMut<Notice>) {
-    if notice.timer.tick(time.delta()).is_finished() {
-        commands.remove_resource::<Notice>();
-    }
 }
 
 fn safe_part(value: &str) -> String {
@@ -143,27 +148,32 @@ struct Scene<'w, 's> {
 }
 
 fn snapshot(
+    mut frame: ResMut<super::input::Frame>,
     mut commands: Commands,
     mode: Res<ViewerMode>,
     search: Res<SearchState>,
     mut scene: Scene,
 ) {
-    if *mode != ViewerMode::SingleModel || search.open || !scene.loading.finished {
+    if !frame.take_photo()
+        || *mode != ViewerMode::SingleModel
+        || search.open
+        || !scene.loading.finished
+    {
         return;
     }
     if let Err(error) = scene.freeze(&mut commands) {
-        notify(&mut commands, Err(error.into()));
+        notify(&mut commands, Err(error));
     }
 }
 
 impl Scene<'_, '_> {
-    fn freeze(&mut self, commands: &mut Commands) -> Result<(), &'static str> {
+    fn freeze(&mut self, commands: &mut Commands) -> Result<(), Failure> {
         let (camera, projection, transform, msaa) =
-            self.camera.single().map_err(|_| "No viewer camera")?;
+            self.camera.single().map_err(|_| Failure::Camera)?;
         let size = camera
             .physical_viewport_size()
             .filter(|size| size.min_element() > 0)
-            .ok_or("No visible viewport")?;
+            .ok_or(Failure::Viewport)?;
         let (_, player, model, children, demo) = self
             .characters
             .iter()
@@ -172,7 +182,7 @@ impl Scene<'_, '_> {
                     .character
                     .map_or(*demo, |selected| selected == *id)
             })
-            .ok_or("Character is not ready")?;
+            .ok_or(Failure::Character)?;
         let name = if demo {
             model
                 .0
@@ -184,7 +194,7 @@ impl Scene<'_, '_> {
                 .catalog
                 .models
                 .get(self.selection.active)
-                .ok_or("No selected model")?
+                .ok_or(Failure::Model)?
                 .0
         };
         let package = self
@@ -194,7 +204,10 @@ impl Scene<'_, '_> {
             .map(|p| p.package.as_str());
         let stem = shot_stem(package, name, &player.clip_name);
 
-        let snapshot = self.draws.snapshot(children, &self.materials)?;
+        let snapshot = self
+            .draws
+            .snapshot(children, &self.materials)
+            .map_err(|reason| Failure::Technical(reason.to_owned()))?;
         let mesh = snapshot.mesh();
         let points = snapshot.points();
         let entities = snapshot.spawn_frozen(commands, &mut self.materials, capture::CAPTURE_LAYER);
@@ -243,11 +256,11 @@ fn finish(
     commands.remove_resource::<CapturedPhoto>();
     commands.remove_resource::<Preparation>();
     if let Err(error) = preparation.finish() {
-        notify(&mut commands, Err(error));
+        notify(&mut commands, Err(Failure::Technical(error)));
         return;
     }
     let Some(mut pixels) = captured.and_then(|mut image| image.0.data.take()) else {
-        return notify(&mut commands, Err("Missing screenshot pixels".into()));
+        return notify(&mut commands, Err(Failure::Pixels));
     };
     let base = snapshot.0.clone();
     let size = draws.size;
@@ -281,7 +294,7 @@ fn next_path(base: &Path) -> std::io::Result<PathBuf> {
 fn report(mut commands: Commands, mut saving: ResMut<Saving>) {
     if let Some(result) = block_on(poll_once(&mut saving.0)) {
         commands.remove_resource::<Saving>();
-        notify(&mut commands, result);
+        notify(&mut commands, result.map_err(Failure::Technical));
     }
 }
 
@@ -385,6 +398,7 @@ mod tests {
         let mut second_ready = false;
         app.add_systems(PostUpdate, move |world: &mut World| {
             assert!(start.elapsed() < Duration::from_secs(40));
+            let world_has_snapshot = world.contains_resource::<Snapshot>();
             let Ok(mut player) = world
                 .query_filtered::<&mut AnimationPlayer, With<DemoCharacter>>()
                 .single_mut(world)
@@ -395,11 +409,11 @@ mod tests {
                 player.playing = false;
                 initial_time = player.time;
             }
-            if shots == 2 {
+            if shots == 2 && world_has_snapshot {
                 player.playing = true;
             }
             if let Some(notice) = world.remove_resource::<Notice>() {
-                assert!(notice.text.starts_with("Saved "), "{}", notice.text);
+                assert!(notice.result.is_ok(), "{:?}", notice.result);
                 assert_eq!(world.query::<&Camera3d>().iter(world).count(), 1);
                 assert_eq!(world.query::<&Mesh3d>().iter(world).count(), 2);
                 if shots == 2 {
@@ -414,12 +428,6 @@ mod tests {
                     world.write_message(AppExit::Success);
                     return;
                 }
-            }
-            if shots == 1
-                && !second_ready
-                && !world.contains_resource::<Snapshot>()
-                && !world.contains_resource::<Saving>()
-            {
                 *world.resource_mut::<AnimationViewer>() = AnimationViewer {
                     show_ui: false,
                     show_sticks: false,
@@ -427,9 +435,9 @@ mod tests {
                 second_ready = true;
                 return;
             }
-            if shots > 0
-                && (world.contains_resource::<Snapshot>() || world.contains_resource::<Saving>())
-            {
+            // A real key message is consumed on the following PreUpdate.
+            // Wait for completion before queuing the next one.
+            if shots == 2 || (shots == 1 && !second_ready) {
                 return;
             }
             if shots == 0
@@ -443,9 +451,18 @@ mod tests {
                 return;
             }
 
-            let mut keys = world.resource_mut::<ButtonInput<KeyCode>>();
-            keys.reset(KeyCode::F12);
-            keys.press(KeyCode::F12);
+            for state in [
+                bevy::input::ButtonState::Pressed,
+                bevy::input::ButtonState::Released,
+            ] {
+                crate::plugins::viewer::tests::send_world_key(
+                    world,
+                    KeyCode::F12,
+                    "",
+                    state,
+                    false,
+                );
+            }
             shots += 1;
         });
         assert_eq!(app.run(), AppExit::Success);

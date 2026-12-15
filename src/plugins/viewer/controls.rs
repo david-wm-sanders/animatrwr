@@ -3,6 +3,7 @@ use super::{
     AnimationViewer, ViewerHollowing, ViewerMode, ViewerSet, VoxelHollowing,
     benchmark::BenchmarkProgress,
     catalog::{CatalogSelection, activate_external_model},
+    input::{Control, Frame},
     ui::SearchState,
 };
 use bevy::prelude::*;
@@ -18,15 +19,15 @@ pub(super) fn register(app: &mut App) {
         Update,
         (display_shortcuts, model_shortcuts, playback_shortcuts)
             .in_set(ViewerSet::Shortcuts)
-            .run_if(|search: Res<SearchState>| !search.open),
+            .run_if(|search: Res<SearchState>, frame: Res<Frame>| {
+                frame.interactive && !search.open
+            }),
     );
 }
 
 fn select_hollowing(
-    keys: Res<ButtonInput<KeyCode>>,
+    frame: Res<Frame>,
     mode: Res<ViewerMode>,
-    search: Res<SearchState>,
-    benchmark: Option<Res<BenchmarkProgress>>,
     mut hollowing: ResMut<ViewerHollowing>,
 ) {
     if mode.is_changed() {
@@ -34,7 +35,7 @@ fn select_hollowing(
             ViewerMode::SingleModel => VoxelHollowing::Disabled,
             ViewerMode::StressTest => hollowing.grid_default,
         };
-    } else if benchmark.is_none() && !search.open && keys.just_pressed(KeyCode::F5) {
+    } else if frame.has(Control::Hollow) {
         hollowing.active = match hollowing.active {
             VoxelHollowing::Disabled => VoxelHollowing::Faces,
             VoxelHollowing::Faces => VoxelHollowing::Neighbours,
@@ -52,7 +53,7 @@ pub(super) fn select_clip(
 }
 
 fn display_shortcuts(
-    keys: Res<ButtonInput<KeyCode>>,
+    frame: Res<Frame>,
     benchmark: Option<Res<BenchmarkProgress>>,
     mut windows: Query<&mut Window, With<PrimaryWindow>>,
     mut viewer: ResMut<AnimationViewer>,
@@ -60,7 +61,7 @@ fn display_shortcuts(
     mut loop_mode: ResMut<LoopMode>,
 ) {
     if benchmark.is_none()
-        && keys.just_pressed(KeyCode::KeyV)
+        && frame.has(Control::Sync)
         && let Ok(mut window) = windows.single_mut()
     {
         window.present_mode = match window.present_mode {
@@ -68,27 +69,24 @@ fn display_shortcuts(
             _ => PresentMode::AutoNoVsync,
         };
     }
-    if keys.just_pressed(KeyCode::KeyH) {
+    if frame.has(Control::Hud) {
         viewer.show_ui = !viewer.show_ui;
     }
-    if keys.just_pressed(KeyCode::KeyL) {
+    if frame.has(Control::Loop) {
         loop_mode.0 = !loop_mode.0;
     }
-    if keys.just_pressed(KeyCode::KeyG) {
+    if frame.has(Control::Skeleton) {
         viewer.show_sticks = !viewer.show_sticks;
         info!("Stick visualization: {}", viewer.show_sticks);
     }
-    if keys.just_pressed(KeyCode::KeyB) {
+    if frame.has(Control::BindPose) {
         settings.bypass_skinning = !settings.bypass_skinning;
         info!("Bind-pose render: {}", settings.bypass_skinning);
-    }
-    if keys.just_pressed(KeyCode::KeyC) {
-        settings.bone_colors = !settings.bone_colors;
     }
 }
 
 fn model_shortcuts(
-    keys: Res<ButtonInput<KeyCode>>,
+    frame: Res<Frame>,
     data: CatalogSelection,
     characters: Query<&AnimationPlayer>,
     mode: Res<ViewerMode>,
@@ -100,8 +98,8 @@ fn model_shortcuts(
         animations,
     } = data;
     if *mode == ViewerMode::SingleModel && catalog.models.len() > 1 {
-        let next_model = keys.just_pressed(KeyCode::KeyM);
-        let previous_model = keys.just_pressed(KeyCode::KeyK);
+        let next_model = frame.has(Control::NextModel);
+        let previous_model = frame.has(Control::PrevModel);
         if next_model || previous_model {
             let model_count = catalog.models.len();
             let index = if previous_model {
@@ -126,7 +124,7 @@ fn model_shortcuts(
 }
 
 fn playback_shortcuts(
-    keys: Res<ButtonInput<KeyCode>>,
+    frame: Res<Frame>,
     animations: Res<Assets<VoxelAnimationAsset>>,
     mut characters: Query<(&AnimationSet, &mut AnimationPlayer, &mut ClipTransition)>,
 ) {
@@ -134,7 +132,7 @@ fn playback_shortcuts(
         let Some(animation) = animations.get(&set.0) else {
             continue;
         };
-        if keys.just_pressed(KeyCode::Space) {
+        if frame.has(Control::Play) {
             if let Some(&index) = animation.name_to_index.get(&player.clip_name)
                 && let Some(clip) = animation.clips.get(index)
                 && let Some(time) = player.finished_clip_restart_time(clip)
@@ -143,11 +141,11 @@ fn playback_shortcuts(
             }
             player.playing = !player.playing;
         }
-        if keys.just_pressed(KeyCode::Comma) {
+        if frame.has(Control::Back) {
             player.time = (player.time - 1.0 / 30.0).max(0.0);
             player.playing = false;
         }
-        if keys.just_pressed(KeyCode::Period) {
+        if frame.has(Control::Step) {
             let end = animation
                 .name_to_index
                 .get(&player.clip_name)
@@ -155,14 +153,13 @@ fn playback_shortcuts(
             player.time = (player.time + 1.0 / 30.0).min(end);
             player.playing = false;
         }
-        let direction =
-            if keys.just_pressed(KeyCode::KeyN) || keys.just_pressed(KeyCode::ArrowRight) {
-                1
-            } else if keys.just_pressed(KeyCode::KeyP) || keys.just_pressed(KeyCode::ArrowLeft) {
-                -1
-            } else {
-                0
-            };
+        let direction = if frame.has(Control::Next) {
+            1
+        } else if frame.has(Control::Previous) {
+            -1
+        } else {
+            0
+        };
         if direction != 0 {
             let current = animation
                 .name_to_index

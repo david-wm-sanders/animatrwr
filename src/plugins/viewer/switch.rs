@@ -2,6 +2,7 @@
 use super::{
     ViewerHollowing, camera,
     catalog::{DemoCharacter, ViewerSelection, preferred_clip, preferred_model},
+    i18n::Hud,
     ui::SearchState,
 };
 use bevy::{
@@ -17,7 +18,7 @@ use rwr_catalog::{
     PackageKey,
     integration::{
         ActivePackage, CatalogAssets, CatalogLoading, DiscoveredRwrFiles, LoadedCatalog,
-        RegisteredRoots,
+        RegisteredRoots, Rejections,
     },
 };
 
@@ -33,14 +34,30 @@ pub(super) enum Work {
     Load(Box<(Resolved, CatalogLoading)>),
 }
 
-#[derive(Component)]
-pub(super) struct Progress;
+#[derive(Component, Default, PartialEq, Eq)]
+pub(super) enum Progress {
+    #[default]
+    Waiting,
+    Scanning,
+    Loading,
+    Files(usize, usize),
+}
 
-pub(super) fn setup(mut commands: Commands) {
+#[derive(Debug)]
+pub(super) enum SwitchFailure {
+    Discovery(String),
+    Loading(String),
+    Rejected(Rejections),
+}
+
+pub(super) fn setup(mut commands: Commands, assets: Res<AssetServer>) {
     commands.spawn((
-        Progress,
+        Progress::Waiting,
         Text::default(),
         TextFont {
+            font: bevy::text::FontSource::Handle(
+                assets.load(bevy::feathers::constants::fonts::REGULAR),
+            ),
             font_size: FontSize::Px(16.),
             ..default()
         },
@@ -75,9 +92,10 @@ pub(super) fn poll(
     mut work: Local<Option<Work>>,
     mut scene: Scene,
     mut assets: CatalogAssets,
-    mut progress: Single<(&mut Text, &mut Visibility), With<Progress>>,
+    mut progress: Single<(&mut Text, &mut Visibility, &mut Progress)>,
+    hud: Res<Hud>,
 ) {
-    let (text, visibility) = &mut *progress;
+    let (text, visibility, phase) = &mut *progress;
     let Some(request) = &search.request else {
         // Dropping a scan or its pending handles disconnects every completion
         // from the viewer, even if the asset server finishes a cancelled read.
@@ -85,13 +103,33 @@ pub(super) fn poll(
         visibility.set_if_neq(Visibility::Hidden);
         return;
     };
-    visibility.set_if_neq(Visibility::Visible);
-    let result = advance(&mut work, request, &scene, &mut assets, text);
-    match result {
-        Ok(None) => return,
+    let starting = work.is_none();
+    let mut next = Progress::Waiting;
+    match advance(&mut work, request, &scene, &mut assets, &mut next) {
+        Ok(None) => {
+            visibility.set_if_neq(Visibility::Visible);
+            if phase.set_if_neq(next) || starting || hud.is_changed() {
+                let key = request.package.as_str();
+                let label = match **phase {
+                    Progress::Waiting => hud.msg_waiting(),
+                    Progress::Scanning => hud.msg_scanning(key),
+                    Progress::Loading => hud.msg_loading(key),
+                    Progress::Files(ready, total) => hud.msg_files(key, ready, total),
+                };
+                text.0 = format!("{label}   |   {}", hud.msg_cancel_hint("Esc"));
+            }
+            return;
+        }
         Err(error) => {
             warn!("Cannot switch to {}: {error}", request.package);
-            search.error = Some(format!("Switch failed: {error}"));
+            search.error = Some(match work.as_mut() {
+                Some(Work::Load(batch)) if batch.1.rejected.total() != 0 => {
+                    warn!("{}", batch.1.rejected);
+                    SwitchFailure::Rejected(std::mem::take(&mut batch.1.rejected))
+                }
+                Some(Work::Load(_)) => SwitchFailure::Loading(error),
+                _ => SwitchFailure::Discovery(error),
+            });
             search.request = None;
         }
         Ok(Some(next)) => {
@@ -115,11 +153,11 @@ fn advance(
     request: &Request,
     scene: &Scene,
     assets: &mut CatalogAssets,
-    text: &mut Text,
+    phase: &mut Progress,
 ) -> Result<Option<LoadedCatalog>, String> {
     let key = &request.package;
     if !scene.loading.finished {
-        text.0 = "Waiting for startup catalogue   |   Esc to cancel".into();
+        *phase = Progress::Waiting;
         return Ok(None);
     }
     match work {
@@ -135,9 +173,10 @@ fn advance(
                 Some(Work::Scan(IoTaskPool::get().spawn(async move {
                     roots.resolve(&package, library.as_ref())
                 })));
-            text.0 = format!("Scanning {key}   |   Esc to cancel");
+            *phase = Progress::Scanning;
         }
         Some(Work::Scan(task)) => {
+            *phase = Progress::Scanning;
             let Some(result) = block_on(poll_once(task)) else {
                 return Ok(None);
             };
@@ -146,22 +185,15 @@ fn advance(
                 scene
                     .loading
                     .replacement(&scene.catalog, &package, &files, &assets.server);
-            text.0 = format!("Loading {key}   |   Esc to cancel");
+            *phase = Progress::Loading;
             *work = Some(Work::Load(Box::new(((package, files), loading))));
         }
         Some(Work::Load(batch)) => {
             let (_, loading) = batch.as_mut();
             let (ready, total) = loading.progress(assets);
-            text.0 = format!("Loading {key}   |   {ready}/{total} files   |   Esc to cancel");
+            *phase = Progress::Files(ready, total);
             if ready == total {
-                return loading.poll(assets).map_err(|error| {
-                    let rejected = &loading.rejected;
-                    if rejected.total() == 0 {
-                        error
-                    } else {
-                        format!("{error}. {rejected}")
-                    }
-                });
+                return loading.poll(assets);
             }
         }
     }

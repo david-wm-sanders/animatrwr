@@ -1,94 +1,177 @@
-//! Frame timing and the controls panel for both camera modes.
+//! Stable selection rows and timed benchmark progress for both camera modes.
 use super::super::{
     AnimationViewer, ViewerHollowing, ViewerMode, VoxelHollowing,
-    benchmark::BenchmarkProgress,
+    benchmark::{BenchmarkPreset, BenchmarkProgress, Phase},
     catalog::{DemoCharacter, ViewerSelection},
+    i18n::Hud,
 };
+use super::tools::{ACCENT, panel};
+use bevy::feathers::display::label;
 use bevy::prelude::*;
-use bevy::window::{PresentMode, PrimaryWindow};
+use bevy::text::ComputedTextBlock;
+use bevy::ui::UiSystems;
+use bevy::window::PrimaryWindow;
 use bevy_rwr_assets::VoxelAnimationAsset;
 use bevy_voxel_anim::{
-    LoopMode, VoxelAnimSet, VoxelCounts, VoxelRenderSettings,
+    VoxelAnimSet, VoxelCounts,
     components::{AnimationPlayer, AnimationSet, VoxelModelRef, VoxelSpawnFailed},
 };
 use rwr_catalog::integration::LoadedCatalog;
 use std::fmt::Write;
 
 pub(super) fn register(app: &mut App) {
-    app.init_resource::<FrameStats>()
-        .add_systems(Startup, setup_viewer_hud)
-        .add_systems(
-            Update,
-            (
-                update_frame_stats,
-                update_viewer_hud
-                    .after(update_frame_stats)
-                    .after(VoxelAnimSet::Animate),
-            ),
-        );
+    app.add_systems(PostUpdate, fit_values.after(UiSystems::PostLayout));
+    app.add_systems(Startup, setup_viewer_hud).add_systems(
+        Update,
+        (update_frame_stats, update_viewer_hud).after(VoxelAnimSet::Animate),
+    );
 }
 
-#[derive(Resource)]
-struct FrameStats {
+#[derive(Component)]
+pub(in crate::plugins::viewer) struct FrameStats {
     average_delta: f32,
+    counts: Option<(usize, usize, VoxelHollowing)>,
+    count_label: String,
 }
 
 impl Default for FrameStats {
     fn default() -> Self {
         Self {
             average_delta: 1.0 / 60.0,
+            counts: None,
+            count_label: String::new(),
         }
     }
 }
 
-#[derive(Component)]
-struct ViewerHud;
+#[derive(Component, Clone, Copy, PartialEq, Eq)]
+enum Field {
+    Package,
+    Animations,
+    Model,
+    Clip,
+    Progress,
+    Rejection,
+}
+
+#[derive(Component, Clone, Default)]
+struct Heading;
 
 #[derive(Default)]
 struct HudCache {
-    automated: bool,
-    vsync: Option<bool>,
     character: Option<Entity>,
     clip: String,
-    playing: bool,
-    body: String,
-    content: String,
+    failed: Option<Entity>,
 }
 
-fn setup_viewer_hud(mut commands: Commands) {
+fn line(field: Field, colour: Color) -> impl Scene {
+    bsn! {
+        @label("")
+        field
+        TextColor(colour)
+        TextFont {font_size:FontSize::Px(14.)}
+        Pickable::IGNORE
+    }
+}
+
+fn heading(field: Field) -> impl Scene {
+    bsn! {
+        @line(field, Color::srgb_u8(172, 186, 209))
+        Heading
+        TextLayout::no_wrap()
+        Node {justify_self:JustifySelf::End}
+    }
+}
+
+fn value(field: Field) -> impl Scene {
+    bsn! {
+        @line(field, Color::srgb_u8(232, 237, 247))
+        TextLayout::no_wrap()
+    }
+}
+
+fn message(field: Field, colour: Color) -> impl Scene {
+    bsn! {
+        @line(field, colour)
+        Node {grid_column:GridPlacement::span(2),max_width:Val::Vw(60.)}
+    }
+}
+
+#[derive(Component, Clone, Default)]
+pub(in crate::plugins::viewer) struct Status;
+
+fn setup_viewer_hud(mut commands: Commands, assets: Res<AssetServer>) {
+    let white = Color::srgb_u8(232, 237, 247);
     commands.spawn((
+        FrameStats::default(),
+        Text::default(),
+        TextFont {
+            font: bevy::text::FontSource::Handle(
+                assets.load(bevy::feathers::constants::fonts::MONO),
+            ),
+            font_size: FontSize::Px(14.),
+            ..default()
+        },
+        TextColor(white),
+        TextShadow::default(),
+        Pickable::IGNORE,
         Node {
             position_type: PositionType::Absolute,
             left: px(12),
-            top: px(12),
-            width: px(360),
-            padding: UiRect::all(px(8)),
+            bottom: px(8),
             ..default()
         },
-        Text::new("Loading model and animation…"),
-        TextFont {
-            font_size: FontSize::Px(12.0),
-            ..default()
-        },
-        TextColor(Color::srgb(0.9, 0.93, 0.97)),
-        ViewerHud,
     ));
+    commands.spawn_scene(bsn! {
+        @panel()
+        Status
+        bevy::picking::hover::Hovered
+        Pickable::default()
+        Node {
+            position_type:PositionType::Absolute,
+            top:px(12),left:px(12),
+            display:Display::Grid, overflow:Overflow::clip_x(),
+            grid_template_columns:RepeatedGridTrack::max_content::<Vec<RepeatedGridTrack>>(2),
+            justify_items:JustifyItems::Start,
+            padding:UiRect::axes(px(12),px(9)),
+            column_gap:px(8),row_gap:px(3),
+        }
+        Children [
+            @heading(Field::Package)
+            --
+            @value(Field::Package)
+            --
+            @heading(Field::Animations)
+            --
+            @value(Field::Animations)
+            --
+            @heading(Field::Model)
+            --
+            @value(Field::Model)
+            --
+            @heading(Field::Clip)
+            --
+            @value(Field::Clip)
+            --
+            @message(Field::Progress,ACCENT)
+            --
+            @message(Field::Rejection,Color::srgb_u8(255,211,110))
+        ]
+    });
 }
 
 #[derive(bevy::ecs::system::SystemParam)]
-struct HudData<'w> {
+struct HudData<'w, 's> {
+    window: Option<Single<'w, 's, &'static Window, With<PrimaryWindow>>>,
+    scale: Res<'w, UiScale>,
+    messages: Res<'w, Hud>,
     loading: Res<'w, rwr_catalog::integration::CatalogLoading>,
     package: Option<Res<'w, rwr_catalog::integration::ActivePackage>>,
-    notice: Option<Res<'w, super::super::photo::Notice>>,
     progress: Option<Res<'w, BenchmarkProgress>>,
-    settings: Res<'w, VoxelRenderSettings>,
     viewer: Res<'w, AnimationViewer>,
-    hollowing: Res<'w, ViewerHollowing>,
-    loop_mode: Res<'w, LoopMode>,
     catalog: Res<'w, LoadedCatalog>,
     selection: Res<'w, ViewerSelection>,
     mode: Res<'w, ViewerMode>,
-    frame_stats: Res<'w, FrameStats>,
     asset_server: Res<'w, AssetServer>,
     animations: Res<'w, Assets<VoxelAnimationAsset>>,
 }
@@ -114,214 +197,175 @@ type HudCharacter<'a> = (
     &'a VoxelCounts,
 );
 
-#[expect(
-    clippy::unwrap_used,
-    reason = "Formatting HUD values into a String is infallible"
-)]
 fn update_viewer_hud(
     data: HudData,
-    windows: Query<&Window, With<PrimaryWindow>>,
     characters: Query<HudCharacter>,
     failures: Query<(Entity, &VoxelSpawnFailed, Has<DemoCharacter>)>,
-    mut hud: Query<(&mut Text, &mut Visibility), With<ViewerHud>>,
+    mut status: Single<(&mut Visibility, &mut Node), With<Status>>,
+    mut fields: Query<(&Field, Has<Heading>, &mut Text, &mut Node), Without<Status>>,
     mut cache: Local<HudCache>,
 ) {
     let HudData {
-        loading,
-        package,
-        notice,
+        messages,
         progress,
         viewer,
-        hollowing,
-        catalog,
         selection,
-        frame_stats,
         ..
     } = &data;
-    let cache = &mut *cache;
-    let Ok((mut text, mut visibility)) = hud.single_mut() else {
-        return;
-    };
-    visibility.set_if_neq(if viewer.show_ui {
-        Visibility::Visible
+    let was_hidden = *status.0 == Visibility::Hidden;
+    status.0.set_if_neq(if viewer.show_ui {
+        Visibility::Inherited
     } else {
         Visibility::Hidden
     });
     if !viewer.show_ui {
-        cache.character = None;
         return;
     }
-    cache.content.clear();
-    let character = characters.iter().next();
-    if character.is_some() || progress.is_some() {
-        let fps = 1.0 / frame_stats.average_delta.max(0.000_001);
-        let frame_ms = frame_stats.average_delta * 1000.0;
-        writeln!(cache.content, "FPS: {fps:.1} ({frame_ms:.2} ms)").unwrap();
-        let counts: VoxelCounts = characters.iter().map(|(.., counts)| *counts).sum();
-        cache.content.push_str("Voxels: ");
-        write_count(&mut cache.content, counts.gpu);
-        cache.content.push_str(" gpu");
-        if hollowing.active != VoxelHollowing::Disabled {
-            cache.content.push_str(" / ");
-            write_count(&mut cache.content, counts.source);
-            write!(cache.content, " src ({:.2}%)", counts.reduction_percent()).unwrap();
-        }
-        cache.content.push('\n');
+    // Allow for the widest tool group (270 px), two margins and the gap.
+    let limit = data.window.as_ref().map_or(Val::Auto, |window| {
+        let reserve = if progress.is_some() { 24. } else { 306. };
+        px((window.width() / data.scale.0 - reserve).max(0.))
+    });
+    let resized = status.1.max_width != limit;
+    if resized {
+        status.1.max_width = limit;
     }
-    if let Some(package) = package.as_deref().filter(|_| !catalog.models.is_empty()) {
-        writeln!(
-            cache.content,
-            "Package: {}\nAnimations: {} ({:?})",
-            package.package, package.library, package.origin
-        )
-        .unwrap();
-    }
-    if let Some(progress) = progress {
-        cache.content.push_str(&progress.text);
-    }
-    if !catalog.models.is_empty() && loading.rejected.total() > 0 {
-        writeln!(cache.content, "{}", loading.rejected).unwrap();
-    }
-    if let Some(character) = character {
-        let vsync = windows
-            .single()
-            .ok()
-            .filter(|_| progress.is_none())
-            .map(|window| window.present_mode != PresentMode::AutoNoVsync);
-        refresh_body(cache, &data, &characters, character, vsync);
-        cache.content.push_str(&cache.body);
-    } else {
-        cache.character = None;
-        if let Some((_, failure, _)) = failures.iter().find(|(entity, _, demo)| {
-            selection.character == Some(*entity) || (selection.character.is_none() && *demo)
-        }) {
-            let name = catalog
-                .models
-                .get(selection.active)
-                .map_or("Embedded character", |(name, _)| name.as_str());
-            write!(
-                cache.content,
-                "Model: {name}\nSpawn failed: {}\n\nH: Hide UI",
-                failure.reason
-            )
-            .unwrap();
-        } else {
-            cache
-                .content
-                .push_str("VOXEL ANIMATOR\nLoading character…\n\nH  Hide this panel");
-        }
-    }
-    if let Some(notice) = notice {
-        write!(cache.content, "\n{}", notice.text).unwrap();
-    }
-    if **text != cache.content {
-        (**text).clone_from(&cache.content);
+    let refresh = messages.is_changed() || was_hidden || status.1.is_added() || resized;
+    let failure = failures.iter().find(|(entity, _, demo)| {
+        selection.character == Some(*entity) || (selection.character.is_none() && *demo)
+    });
+    let (model, clip) = selection_lines(&data, &characters, failure, &mut cache, refresh).unzip();
+    for (&field, heading, mut text, mut node) in &mut fields {
+        let force = refresh || text.is_added();
+        let value = match field {
+            Field::Model | Field::Clip => {
+                let line = if field == Field::Model { &model } else { &clip };
+                let Some(value) = line.as_ref() else {
+                    continue;
+                };
+                if heading {
+                    if value.is_empty() {
+                        String::new()
+                    } else if field == Field::Model {
+                        messages.msg_model_label()
+                    } else {
+                        messages.msg_clip_label()
+                    }
+                } else {
+                    value.clone()
+                }
+            }
+            Field::Package | Field::Animations | Field::Rejection => {
+                let Some(line) = catalogue_line(field, heading, &data, force) else {
+                    continue;
+                };
+                line
+            }
+            Field::Progress => {
+                if let Some(progress) = progress {
+                    if !force && !progress.is_changed() {
+                        continue;
+                    }
+                    benchmark_text(messages, progress)
+                } else {
+                    String::new()
+                }
+            }
+        };
+        update_line(&mut text, &mut node, value);
     }
 }
 
-fn update_frame_stats(time: Res<Time>, mut frame_stats: ResMut<FrameStats>) {
-    let delta = time.delta_secs();
-    if delta.is_finite() && delta > 0.0 {
-        frame_stats.average_delta += (delta - frame_stats.average_delta) * 0.08;
-    }
-}
-
-#[expect(
-    clippy::unwrap_used,
-    reason = "Formatting HUD values into a String is infallible"
-)]
-fn refresh_body(
-    cache: &mut HudCache,
-    data: &HudData,
-    characters: &Query<HudCharacter>,
-    (entity, model_ref, animation_set, player, _): HudCharacter,
-    vsync: Option<bool>,
+// Use the shaped text so narrow glyphs, accents and DPI affect the budget
+// exactly as they do in the renderer. The picker retains the original names.
+fn fit_values(
+    panel: Single<&ComputedNode, With<Status>>,
+    headings: Query<&ComputedNode, With<Heading>>,
+    mut values: Query<(&Field, &ComputedTextBlock, &mut Text), Without<Heading>>,
 ) {
-    let HudData {
-        progress,
-        settings,
-        hollowing,
-        loop_mode,
-        catalog,
-        selection,
-        mode,
-        animations,
-        ..
-    } = data;
-    // Playback time changes every frame but does not appear on the HUD.
-    if cache.character != Some(entity)
-        || cache.automated != progress.is_some()
-        || hollowing.is_changed()
-        || cache.vsync != vsync
-        || cache.clip != player.clip_name
-        || cache.playing != player.playing
-        || model_ref.is_changed()
-        || animation_set.is_changed()
-        || settings.is_changed()
-        || loop_mode.is_changed()
-        || mode.is_changed()
-        || catalog.is_changed()
-        || selection.is_changed()
-        || animations.is_changed()
-    {
-        cache.character = Some(entity);
-        cache.automated = progress.is_some();
-        cache.vsync = vsync;
-        cache.clip.clone_from(&player.clip_name);
-        cache.playing = player.playing;
-        let model_line = model_label(data, characters, &model_ref);
-        let animation = animations.get(&animation_set.0);
-        let animation_position = animation
-            .and_then(|asset| asset.name_to_index.get(&player.clip_name))
-            .map_or(0, |&index| index + 1);
-        let animation_total = animation.map_or(0, |asset| asset.clips.len());
-        let camera_controls = if **mode == ViewerMode::StressTest {
-            "CAMERA:\nRMB: Look around\nM: Toggle mouse capture\nW/A/S/D: Move\nQ/E: Down/up\nShift: Move faster\nScroll: Change speed"
-        } else {
-            "CAMERA:\nRMB: Orbit\nA/D: Orbit left/right\nQ/E: Orbit up/down\nW/S: Zoom in/out"
-        };
-        let model_controls = if **mode == ViewerMode::StressTest {
-            "F: Find animation\nP/N: Previous/next clip\nSpace: Pause/resume/replay\n,/.: Step one frame"
-        } else {
-            "F: Find model/clip/package\nK/M: Previous/next model\nP/N: Previous/next clip\nSpace: Pause/resume/replay\n,/.: Step one frame"
-        };
-        let stress_controls = if **mode == ViewerMode::StressTest {
-            "X: Exit stress test\n"
-        } else {
-            "X: Stress test\n"
-        };
-        let vsync_control = match vsync {
-            Some(true) => "V: Toggle VSync (ON)\n",
-            Some(false) => "V: Toggle VSync (OFF)\n",
-            None => "",
-        };
-        let loop_label = if loop_mode.0 { "ON" } else { "OFF" };
-        cache.body = format!(
-            "{model_line}\nAnimation: [{animation_position}/{animation_total}] {}{}\n\n{camera_controls}\n\nANIMATION:\n{model_controls}\nL: Loop mode ({loop_label})\n\nOTHER:\n{stress_controls}G: Toggle skeleton\nB: Bypass skinning ({})\nC: Toggle model/bone colors ({})\n{vsync_control}H: Hide UI",
-            player.clip_name,
-            if player.playing { "" } else { " (paused)" },
-            if settings.bypass_skinning {
-                "ON"
-            } else {
-                "OFF"
-            },
-            if settings.bone_colors {
-                "bone"
-            } else {
-                "model"
-            },
-        );
-        if !cache.automated {
-            write!(
-                cache.body,
-                "\n\nSPECIAL:\nF5: Voxel hollowing ({:?})",
-                hollowing.active
-            )
-            .unwrap();
-            if **mode == ViewerMode::SingleModel {
-                cache.body.push_str("\nF12: Save photograph");
+    let heading = headings.iter().map(|node| node.size().x).fold(0., f32::max);
+    let scale = panel.inverse_scale_factor();
+    let available = panel.content_box().width() - heading - 8. / scale;
+    if available <= 0. {
+        return;
+    }
+    for (field, block, mut text) in &mut values {
+        let layout = block.buffer();
+        if matches!(field, Field::Progress | Field::Rejection) || layout.width() <= available + 1. {
+            continue;
+        }
+        // Leave one em for the ellipsis and a little room for pixel rounding.
+        let keep = (available - 16. / scale) * 0.5;
+        let mut advance = 0.;
+        let mut left = 0;
+        let mut right = text.len();
+        for run in layout.lines().flat_map(|line| line.runs()) {
+            for cluster in run.clusters() {
+                if advance >= layout.width() - keep {
+                    right = right.min(cluster.text_range().start);
+                }
+                advance += cluster.advance();
+                if advance <= keep {
+                    left = cluster.text_range().end;
+                }
             }
         }
+        if left < right
+            && let (Some(prefix), Some(suffix)) = (text.get(..left), text.get(right..))
+        {
+            text.0 = format!("{prefix}…{suffix}");
+        }
+    }
+}
+
+fn update_line(text: &mut Mut<Text>, node: &mut Mut<Node>, value: String) {
+    let display = if value.is_empty() {
+        Display::None
+    } else {
+        Display::Flex
+    };
+    if node.display != display {
+        node.display = display;
+    }
+    if ***text != value {
+        ***text = value;
+    }
+}
+
+fn update_frame_stats(
+    time: Res<Time>,
+    viewer: Res<AnimationViewer>,
+    messages: Res<Hud>,
+    hollowing: Res<ViewerHollowing>,
+    characters: Query<HudCharacter>,
+    timing: Single<(&mut FrameStats, &mut Text, &mut Visibility)>,
+) {
+    let (mut stats, mut text, mut visibility) = timing.into_inner();
+    let delta = time.delta_secs();
+    if delta.is_finite() && delta > 0.0 {
+        stats.average_delta += (delta - stats.average_delta) * 0.08;
+    }
+    if !viewer.show_ui {
+        stats.counts = None;
+        visibility.set_if_neq(Visibility::Hidden);
+        return;
+    }
+    visibility.set_if_neq(Visibility::Inherited);
+    let delta = stats.average_delta.max(0.000_001);
+    let counts: VoxelCounts = characters.iter().map(|(.., counts)| *counts).sum();
+    let key = (counts.gpu, counts.source, hollowing.active);
+    if stats.counts != Some(key) || messages.is_changed() {
+        stats.count_label = count_text(&messages, counts, hollowing.active);
+        stats.counts = Some(key);
+    }
+    let mut value = messages.msg_metrics(
+        format!("{:.1}", delta.recip()),
+        format!("{:.2}", delta * 1000.),
+    );
+    value.push_str(" | ");
+    value.push_str(&stats.count_label);
+    if **text != value {
+        **text = value;
     }
 }
 
@@ -342,13 +386,11 @@ fn model_label(
         .and_then(|entity| characters.get(entity).ok())
         .and_then(|_| catalog.models.get(selection.active));
     if **mode == ViewerMode::StressTest {
-        format!("Model: LAB BENCH ({} models)", catalog.models.len())
+        data.messages.msg_grid_models(catalog.models.len())
     } else if let Some((name, _)) = external_model {
-        format!(
-            "Model: [{}/{}] {}",
-            selection.active + 1,
-            catalog.models.len(),
-            name
+        data.messages.msg_indexed_name(
+            format!("{}/{}", selection.active + 1, catalog.models.len()),
+            name,
         )
     } else {
         let name = asset_server
@@ -359,7 +401,230 @@ fn model_label(
                     .and_then(|name| name.to_str())
                     .map(str::to_owned)
             })
-            .unwrap_or_else(|| "Unknown model".to_owned());
-        format!("Model: [1/1] {name}")
+            .unwrap_or_else(|| data.messages.msg_embedded());
+        data.messages.msg_indexed_name("1/1", name)
+    }
+}
+
+fn benchmark_text(hud: &Hud, progress: &BenchmarkProgress) -> String {
+    let label = match progress.phase {
+        Phase::Catalogue => hud.msg_catalogue(),
+        Phase::SingleWarmup => hud.msg_single_warmup(),
+        Phase::PlayingWarmup => hud.msg_playing_warmup(),
+        Phase::PausedWarmup => hud.msg_paused_warmup(),
+        Phase::Playing => hud.msg_playing(),
+        Phase::Paused => hud.msg_paused(),
+        Phase::Transitions => hud.msg_transitions(),
+    };
+    let title = hud.msg_benchmark(match progress.preset {
+        BenchmarkPreset::Quick => hud.msg_quick(),
+        BenchmarkPreset::Standard => hud.msg_standard(),
+    });
+    if progress.total == 0 {
+        format!("{title}\n{label}\n")
+    } else {
+        format!(
+            "{title}\n{label} [{}/{}]\n",
+            progress.current, progress.total
+        )
+    }
+}
+
+fn count_text(hud: &Hud, counts: VoxelCounts, hollowing: VoxelHollowing) -> String {
+    let mut gpu = String::new();
+    write_count(&mut gpu, counts.gpu);
+    if hollowing == VoxelHollowing::Disabled {
+        return hud.msg_full_count(gpu);
+    }
+    let mut source = String::new();
+    write_count(&mut source, counts.source);
+    hud.msg_filtered_count(gpu, source, format!("{:.2}", counts.reduction_percent()))
+}
+
+fn selection_lines(
+    data: &HudData,
+    characters: &Query<HudCharacter>,
+    failure: Option<(Entity, &VoxelSpawnFailed, bool)>,
+    cache: &mut HudCache,
+    force: bool,
+) -> Option<(String, String)> {
+    let HudData {
+        messages,
+        catalog,
+        selection,
+        ..
+    } = data;
+    let character = characters.iter().next();
+    let Some((entity, model_ref, set, player, _)) = character.as_ref() else {
+        let failed = failure.map(|(entity, _, _)| entity);
+        if !force && cache.character.is_none() && cache.failed == failed && !selection.is_changed()
+        {
+            return None;
+        }
+        cache.character = None;
+        cache.failed = failed;
+        let value = if let Some((_, failure, _)) = failure {
+            let name = catalog
+                .models
+                .get(selection.active)
+                .map_or_else(|| messages.msg_embedded(), |(name, _)| name.clone());
+            format!("{name} · {}", messages.msg_spawn_failed(&failure.reason))
+        } else {
+            messages.msg_loading_character()
+        };
+        return Some((value, String::new()));
+    };
+    if !force
+        && cache.character == Some(*entity)
+        && cache.clip == player.clip_name
+        && !model_ref.is_changed()
+        && !set.is_changed()
+        && !data.animations.is_changed()
+        && !selection.is_changed()
+        && !catalog.is_changed()
+        && !data.mode.is_changed()
+    {
+        return None;
+    }
+    cache.character = Some(*entity);
+    cache.clip.clone_from(&player.clip_name);
+    let model = model_label(data, characters, model_ref);
+    let animation = data.animations.get(&set.0);
+    let position = animation
+        .and_then(|a| a.name_to_index.get(&player.clip_name))
+        .map_or(0, |&i| i + 1);
+    let total = animation.map_or(0, |a| a.clips.len());
+    let clip = messages.msg_indexed_name(format!("{position}/{total}"), &player.clip_name);
+    Some((model, clip))
+}
+
+pub(super) fn rejection_summary(
+    messages: &Hud,
+    rejected: &rwr_catalog::integration::Rejections,
+) -> String {
+    messages.msg_skipped(
+        rejected.total(),
+        rejected.incompatible.to_string(),
+        rejected.failed.to_string(),
+        rejected.wrong_type.to_string(),
+    )
+}
+
+fn catalogue_line(field: Field, heading: bool, data: &HudData, force: bool) -> Option<String> {
+    let HudData {
+        messages,
+        catalog,
+        package,
+        loading,
+        ..
+    } = data;
+    Some(match field {
+        Field::Package | Field::Animations => {
+            if let Some(package) = package.as_ref().filter(|_| !catalog.models.is_empty()) {
+                if !force && !package.is_changed() && !catalog.is_changed() {
+                    return None;
+                }
+                match (field, heading) {
+                    (Field::Package, true) => messages.msg_package_label(),
+                    (Field::Package, false) => package.package.to_string(),
+                    (_, true) => messages.msg_animations_label(),
+                    (_, false) => package.library.to_string(),
+                }
+            } else {
+                String::new()
+            }
+        }
+        Field::Rejection => {
+            let rejected = &loading.rejected;
+            if !force && !catalog.is_changed() && !loading.is_changed() {
+                return None;
+            }
+            if catalog.models.is_empty() || rejected.total() == 0 {
+                String::new()
+            } else {
+                rejection_summary(messages, rejected)
+            }
+        }
+
+        _ => return None,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn benchmark_progress_translates_every_phase_and_preserves_counts() {
+        use crate::plugins::viewer::{i18n, tests::embedded_viewer};
+        let mut app = embedded_viewer(App::new());
+        for expanded in [false, true] {
+            if expanded {
+                i18n::show_expanded_text(&mut app);
+            }
+            for (phase, english, extended) in [
+                (
+                    Phase::Catalogue,
+                    "Loading catalogue...",
+                    "[Löådïng·· cåtålögûé···...]",
+                ),
+                (Phase::SingleWarmup, "Single warmup", "[Sïnglé·· wårmûp··]"),
+                (
+                    Phase::PlayingWarmup,
+                    "Playing warmup",
+                    "[Plåyïng·· wårmûp··]",
+                ),
+                (Phase::PausedWarmup, "Paused warmup", "[Påûséd·· wårmûp··]"),
+                (Phase::Playing, "Playing", "[Plåyïng··]"),
+                (Phase::Paused, "Paused", "[Påûséd··]"),
+                (
+                    Phase::Transitions,
+                    "Grid transitions",
+                    "[Grïd· trånsïtïöns···]",
+                ),
+            ] {
+                let loading = phase == Phase::Catalogue;
+                app.insert_resource(BenchmarkProgress {
+                    preset: BenchmarkPreset::Standard,
+                    phase,
+                    current: if loading { 0 } else { 2 },
+                    total: if loading { 0 } else { 10 },
+                    ..default()
+                });
+                app.update();
+                let world = app.world_mut();
+                let (_, text) = world
+                    .query::<(&Field, &Text)>()
+                    .iter(world)
+                    .find(|(field, _)| **field == Field::Progress)
+                    .unwrap();
+                let (title, stage) = if expanded {
+                    ("[Bénchmårk···: [Ståndård··]]", extended)
+                } else {
+                    ("Benchmark: Standard", english)
+                };
+                let count = if loading { "" } else { " [2/10]" };
+                assert_eq!(
+                    text.replace(['\u{2068}', '\u{2069}'], ""),
+                    format!("{title}\n{stage}{count}\n")
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn full_grid_keeps_counts_and_percentage_precision() {
+        let app = crate::plugins::viewer::tests::embedded_viewer(App::new());
+        let value = count_text(
+            app.world().resource::<Hud>(),
+            VoxelCounts {
+                source: 562_443,
+                gpu: 522_838,
+            },
+            VoxelHollowing::Faces,
+        );
+        assert_eq!(
+            value.replace(['\u{2068}', '\u{2069}'], ""),
+            "Voxels: 522,838 gpu / 562,443 src (7.04%)"
+        );
     }
 }

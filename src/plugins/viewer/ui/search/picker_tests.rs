@@ -1,5 +1,5 @@
 use super::*;
-use crate::plugins::viewer::tests::{embedded_viewer, type_key};
+use crate::plugins::viewer::tests::{embedded_viewer, send_world_key, type_key};
 use rwr_catalog::{
     discovery::DiscoveredRoots,
     integration::{ActivePackage, PackageRequest},
@@ -59,6 +59,60 @@ fn confirm(app: &mut App) {
     settle(app);
     let search = app.world().resource::<SearchState>();
     assert!(!search.open, "{:?}", search.error);
+}
+
+fn visible_matches(world: &mut World) -> Vec<String> {
+    let children = world
+        .query_filtered::<&Children, With<SearchResultsContainer>>()
+        .single(world)
+        .unwrap();
+    children
+        .iter()
+        .filter(|id| world.get::<Node>(*id).unwrap().display != Display::None)
+        .filter_map(|id| world.get::<SearchResultContent>(id)?.name.clone())
+        .collect()
+}
+
+#[test]
+fn switching_to_a_shared_library_interleaves_matching_models_and_clips() {
+    let (mut app, temp) = picker();
+    let models = temp.path().join("winter/models");
+    for name in ["alpha", "second"] {
+        fs::copy(models.join("test.xml"), models.join(format!("{name}.xml"))).unwrap();
+    }
+    choose_winter(&mut app);
+    type_key(&mut app, KeyCode::KeyS, "shared");
+    confirm(&mut app);
+    let world = app.world_mut();
+    let handle = world
+        .resource::<LoadedCatalog>()
+        .animations
+        .clone()
+        .unwrap();
+    {
+        let mut animations = world.resource_mut::<Assets<VoxelAnimationAsset>>();
+        let animation = &mut *animations.get_mut(&handle).unwrap();
+        animation.name_to_index.clear();
+        for name in ["zest", "east", "rest"] {
+            animation.name_to_index.insert(name.into(), 0);
+        }
+    }
+    type_key(&mut app, KeyCode::KeyF, "f");
+    let all = ["alpha", "east", "second", "rest", "test", "zest"];
+    assert_eq!(visible_matches(app.world_mut()), all);
+    type_key(&mut app, KeyCode::KeyE, "e");
+    assert_eq!(
+        visible_matches(app.world_mut()),
+        ["second", "east", "test", "rest", "zest"]
+    );
+    type_key(&mut app, KeyCode::Backspace, "");
+    assert_eq!(visible_matches(app.world_mut()), all);
+    type_key(&mut app, KeyCode::KeyE, "es");
+    assert_eq!(visible_matches(app.world_mut()), ["test", "rest", "zest"]);
+    type_key(&mut app, KeyCode::Enter, "");
+    let world = app.world();
+    let index = world.resource::<ViewerSelection>().active;
+    assert_eq!(world.resource::<LoadedCatalog>().models[index].0, "test");
 }
 
 fn choose_winter(app: &mut App) {
@@ -152,9 +206,8 @@ fn embedded_picker_requires_confirmation_and_escape_discards_the_scan() {
     type_key(&mut app, KeyCode::KeyS, "shared");
     type_key(&mut app, KeyCode::Enter, "");
     let world = app.world_mut();
-    world
-        .resource_mut::<ButtonInput<KeyCode>>()
-        .press(KeyCode::F12);
+    world.write_message(crate::plugins::viewer::input::Control::Photo);
+    world.run_schedule(PreUpdate);
     world.run_schedule(Last);
     assert!(!world.contains_resource::<crate::plugins::viewer::photo::Snapshot>());
     assert!(!world.contains_resource::<crate::plugins::viewer::photo::Notice>());
@@ -185,9 +238,9 @@ fn embedded_picker_requires_confirmation_and_escape_discards_the_scan() {
         app.update();
         let world = app.world_mut();
         if world
-            .query::<&Text>()
+            .query::<&crate::plugins::viewer::switch::Progress>()
             .iter(world)
-            .any(|text| text.starts_with("Loading mods/winter"))
+            .any(|phase| matches!(phase, crate::plugins::viewer::switch::Progress::Loading))
         {
             break;
         }
@@ -205,6 +258,25 @@ fn embedded_picker_requires_confirmation_and_escape_discards_the_scan() {
     assert_eq!(app.world().resource::<Pairings>().history.len(), 1);
 }
 
+fn previous_tab(app: &mut App) {
+    send_world_key(
+        app.world_mut(),
+        KeyCode::ShiftLeft,
+        "",
+        bevy::input::ButtonState::Pressed,
+        false,
+    );
+    type_key(app, KeyCode::Tab, "");
+    send_world_key(
+        app.world_mut(),
+        KeyCode::ShiftLeft,
+        "",
+        bevy::input::ButtonState::Released,
+        false,
+    );
+    app.update();
+}
+
 #[test]
 #[expect(
     clippy::float_cmp,
@@ -219,20 +291,12 @@ fn only_successfully_published_libraries_are_suggested_on_return() {
     let model = app.world().resource::<LoadedCatalog>().models[0].1.id();
     let character = app.world().resource::<ViewerSelection>().character;
     let world = app.world_mut();
-    assert!(
-        world
-            .query::<&Text>()
-            .iter(world)
-            .any(|t| t.contains("Skipped 1 model"))
-    );
+    assert!(world.query::<&Text>().iter(world).any(|t| {
+        t.replace(['\u{2068}', '\u{2069}'], "")
+            .contains("Skipped 1 model")
+    }));
     type_key(&mut app, KeyCode::KeyF, "f");
-    app.world_mut()
-        .resource_mut::<ButtonInput<KeyCode>>()
-        .press(KeyCode::ShiftLeft);
-    type_key(&mut app, KeyCode::Tab, "");
-    app.world_mut()
-        .resource_mut::<ButtonInput<KeyCode>>()
-        .reset(KeyCode::ShiftLeft);
+    previous_tab(&mut app);
     assert_eq!(
         app.world().resource::<SearchState>().tab,
         SearchTab::Libraries
@@ -240,13 +304,12 @@ fn only_successfully_published_libraries_are_suggested_on_return() {
     type_key(&mut app, KeyCode::KeyB, "bad");
     type_key(&mut app, KeyCode::Enter, "");
     settle(&mut app);
-    let error = app
-        .world()
-        .resource::<SearchState>()
-        .error
-        .as_ref()
-        .unwrap();
-    assert!(error.contains("1 incompatible"), "{error}");
+    let state = app.world().resource::<SearchState>();
+    let error = state.error.as_ref().unwrap();
+    assert!(
+        matches!(error, SwitchFailure::Rejected(counts) if counts.incompatible == 1),
+        "{error:?}"
+    );
     assert_eq!(
         app.world().resource::<ViewerSelection>().character,
         character
@@ -391,7 +454,7 @@ fn mouse_selection_uses_local_animations_and_grid_and_timed_runs_block_switches(
         .find(|(_, t)| **t == SearchTab::Packages)
         .unwrap()
         .0;
-    world.entity_mut(tab).insert(PickingInteraction::Pressed);
+    world.trigger(bevy::ui_widgets::Activate { entity: tab });
     app.update();
     let world = app.world_mut();
     let row = world
@@ -400,7 +463,7 @@ fn mouse_selection_uses_local_animations_and_grid_and_timed_runs_block_switches(
         .find(|(_, entry)| matches!(entry.0, SearchChoice::Package(_, true)))
         .unwrap()
         .0;
-    world.entity_mut(row).insert(PickingInteraction::Pressed);
+    world.trigger(bevy::ui_widgets::Activate { entity: row });
     app.update();
     settle(&mut app);
     let pair = app.world().resource::<ActivePackage>();
@@ -415,4 +478,405 @@ fn mouse_selection_uses_local_animations_and_grid_and_timed_runs_block_switches(
     world.init_resource::<BenchmarkProgress>();
     type_key(&mut app, KeyCode::KeyF, "f");
     assert!(!app.world().resource::<SearchState>().open);
+}
+
+#[test]
+fn scrollbar_and_picker_share_logical_offsets_without_moving_the_camera() {
+    use bevy::input::mouse::{MouseScrollUnit, MouseWheel};
+    use bevy::ui_widgets::{ControlOrientation, Scrollbar};
+    let (mut app, _temp) = picker();
+    type_key(&mut app, KeyCode::KeyF, "f");
+    let world = app.world_mut();
+    let scrollbar = world.query::<&Scrollbar>().single(world).unwrap();
+    assert_eq!(scrollbar.orientation, ControlOrientation::Vertical);
+    assert!((scrollbar.min_thumb_length - 24.).abs() < f32::EPSILON);
+    let target = scrollbar.target;
+    assert!(world.get::<SearchResultsContainer>(target).is_some());
+    let editor = world.resource::<InputFocus>().get().unwrap();
+    *world.get_mut::<ComputedNode>(target).unwrap() = ComputedNode {
+        size: Vec2::splat(200.),
+        content_size: Vec2::new(200., 1000.),
+        inverse_scale_factor: 0.5,
+        ..ComputedNode::DEFAULT
+    };
+    let offset = |app: &App| app.world().get::<ScrollPosition>(target).unwrap().y;
+    for (unit, y, expected) in [
+        (MouseScrollUnit::Line, -1., 33.),
+        (MouseScrollUnit::Pixel, -50., 49.5),
+        (MouseScrollUnit::Line, 2., 0.),
+    ] {
+        app.world_mut().write_message(MouseWheel {
+            phase: bevy::input::touch::TouchPhase::Moved,
+            unit,
+            x: 0.,
+            y,
+            window: Entity::PLACEHOLDER,
+        });
+        app.update();
+        assert!((offset(&app) - expected).abs() < 1e-5);
+        assert!(
+            app.world()
+                .resource::<crate::plugins::viewer::input::Frame>()
+                .wheel
+                .abs()
+                < f32::EPSILON
+        );
+    }
+    type_key(&mut app, KeyCode::End, "");
+    assert!((offset(&app) - 400.).abs() < 1e-5);
+    type_key(&mut app, KeyCode::PageUp, "");
+    assert!((offset(&app) - 333.).abs() < 1e-5);
+    type_key(&mut app, KeyCode::KeyZ, "zz");
+    assert!(offset(&app).abs() < f32::EPSILON);
+    assert_eq!(app.world().resource::<InputFocus>().get(), Some(editor));
+}
+
+#[test]
+fn field_owns_spaces_cursor_edits_and_ime_until_commit() {
+    use bevy::window::Ime;
+    let mut app = embedded_viewer(App::new());
+    type_key(&mut app, KeyCode::KeyF, "f");
+    let world = app.world_mut();
+    let id = world
+        .query_filtered::<Entity, With<SearchEditor>>()
+        .single(world)
+        .unwrap();
+    assert_eq!(world.resource::<InputFocus>().get(), Some(id));
+    assert!(world.resource::<SearchState>().query.is_empty());
+    type_key(&mut app, KeyCode::KeyF, "f");
+    type_key(&mut app, KeyCode::Space, " ");
+    type_key(&mut app, KeyCode::KeyD, "dg");
+    type_key(&mut app, KeyCode::ArrowLeft, "");
+    type_key(&mut app, KeyCode::KeyO, "o");
+    assert_eq!(app.world().resource::<SearchState>().query, "f dog");
+    type_key(&mut app, KeyCode::Escape, "");
+    type_key(&mut app, KeyCode::KeyF, "f");
+    let window = Entity::PLACEHOLDER;
+    app.world_mut().write_message(Ime::Preedit {
+        window,
+        value: "danc".into(),
+        cursor: Some((4, 4)),
+    });
+    app.update();
+    assert!(app.world().get::<EditableText>(id).unwrap().is_composing());
+    set_language(&mut app, crate::plugins::viewer::i18n::Locale::EnXa);
+    assert!(app.world().get::<EditableText>(id).unwrap().is_composing());
+    type_key(&mut app, KeyCode::Escape, "");
+    assert!(app.world().resource::<SearchState>().open);
+    app.world_mut().write_message(Ime::Commit {
+        window,
+        value: "dancing".into(),
+    });
+    type_key(&mut app, KeyCode::Enter, "");
+    let search = app.world().resource::<SearchState>();
+    assert!(search.open);
+    assert_eq!(search.query, "dancing");
+    type_key(&mut app, KeyCode::Escape, "");
+    assert!(!app.world().resource::<SearchState>().open);
+    assert_ne!(app.world().resource::<InputFocus>().get(), Some(id));
+}
+
+#[test]
+fn disabled_rows_and_modal_close_use_widget_activation() {
+    use bevy::{ui::InteractionDisabled, ui_widgets::Activate};
+    let (mut app, _temp) = picker();
+    type_key(&mut app, KeyCode::KeyF, "f");
+    let world = app.world_mut();
+    let row = world
+        .query_filtered::<Entity, With<SearchResultEntry>>()
+        .iter(world)
+        .next()
+        .unwrap();
+    let close = world
+        .query_filtered::<Entity, With<layout::Close>>()
+        .single(world)
+        .unwrap();
+    world.entity_mut(row).insert(InteractionDisabled);
+    world.trigger(Activate { entity: row });
+    app.update();
+    assert!(app.world().resource::<SearchState>().open);
+    app.world_mut().trigger(Activate { entity: close });
+    app.update();
+    assert!(!app.world().resource::<SearchState>().open);
+    assert!(app.world().resource::<InputFocus>().get().is_none());
+}
+
+fn set_language(app: &mut App, locale: crate::plugins::viewer::i18n::Locale) {
+    use crate::plugins::viewer::i18n::Languages;
+    app.world_mut()
+        .resource_mut::<Languages>()
+        .set_locale(locale);
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    loop {
+        app.update();
+        if app.world().resource::<Languages>().locale() == locale {
+            break;
+        }
+        assert!(std::time::Instant::now() < until);
+        std::thread::yield_now();
+    }
+    app.update();
+}
+
+fn visible_row_text(world: &World, row: Entity) -> Vec<String> {
+    fn collect(world: &World, entity: Entity, cells: &mut Vec<String>) {
+        if world
+            .get::<Node>(entity)
+            .is_some_and(|n| n.display == Display::None)
+        {
+            return;
+        }
+        if let Some(text) = world.get::<Text>(entity) {
+            cells.push(text.0.clone());
+        }
+        if let Some(span) = world.get::<TextSpan>(entity) {
+            cells.push(span.trim().to_string());
+        }
+        if let Some(children) = world.get::<Children>(entity) {
+            for id in children.iter() {
+                collect(world, id, cells);
+            }
+        }
+    }
+    let mut cells = Vec::new();
+    collect(world, row, &mut cells);
+    cells
+}
+
+#[test]
+fn package_columns_share_a_header_and_keyboard_selection_keeps_the_qualified_key() {
+    let (mut app, temp) = picker();
+    let title = "An unusually long package title for the winter catalogue";
+    fs::write(
+        temp.path().join("winter/package_config.xml"),
+        format!(r#"<package name="{title}"/>"#),
+    )
+    .unwrap();
+    type_key(&mut app, KeyCode::KeyF, "f");
+    let world = app.world_mut();
+    let header = world
+        .query_filtered::<Entity, With<packages::Header>>()
+        .single(world)
+        .unwrap();
+    assert!(visible_row_text(world, header).is_empty());
+    type_key(&mut app, KeyCode::Tab, "");
+    type_key(&mut app, KeyCode::KeyC, "custom");
+    let world = app.world();
+    assert_eq!(
+        visible_row_text(world, header),
+        ["Package", "Origin", "Animation library"]
+    );
+    let focused = world.resource::<SearchNavigation>().focused.unwrap();
+    assert_eq!(
+        visible_row_text(world, focused),
+        ["local", "(mods/local)", "Custom", "Local animations"]
+    );
+    type_key(&mut app, KeyCode::ArrowDown, "");
+    let world = app.world();
+    let focused = world.resource::<SearchNavigation>().focused.unwrap();
+    assert_eq!(
+        visible_row_text(world, focused),
+        [title, "(mods/winter)", "Custom", "Library required"]
+    );
+    type_key(&mut app, KeyCode::Enter, "");
+    let state = app.world().resource::<SearchState>();
+    assert_eq!(state.tab, SearchTab::Libraries);
+    assert_eq!(state.pending.as_ref().unwrap().as_str(), "mods/winter");
+    type_key(&mut app, KeyCode::Tab, "");
+    assert!(visible_row_text(app.world(), header).is_empty());
+}
+
+#[test]
+fn translating_library_choices_keeps_focus_query_scroll_and_confirmation() {
+    use crate::plugins::viewer::i18n::Locale;
+    let (mut app, _temp) = picker();
+    choose_winter(&mut app);
+    type_key(&mut app, KeyCode::KeyS, "shared");
+    let world = app.world_mut();
+    let row = world.resource::<SearchNavigation>().focused.unwrap();
+    let field = world.resource::<InputFocus>().get();
+    let viewport = world
+        .query_filtered::<Entity, With<SearchResultsContainer>>()
+        .single(world)
+        .unwrap();
+    world.get_mut::<ScrollPosition>(viewport).unwrap().y = 12.;
+    set_language(&mut app, Locale::EnXa);
+    let world = app.world_mut();
+    assert!(world.resource::<PickerInput>().active);
+    assert_eq!(world.resource::<InputFocus>().get(), field);
+    assert_eq!(world.resource::<SearchNavigation>().focused, Some(row));
+    assert!((world.get::<ScrollPosition>(viewport).unwrap().y - 12.).abs() < f32::EPSILON);
+    assert_eq!(world.resource::<SearchState>().query, "shared");
+    let cells = visible_row_text(world, row);
+    assert!(
+        cells.iter().any(|t| t.contains("Åñïmåţïöñš öñļý")),
+        "{cells:?}"
+    );
+    assert!(cells.iter().any(|t| t == "(mods/shared)"));
+    confirm(&mut app);
+    let pair = app.world().resource::<ActivePackage>();
+    assert_eq!(pair.package.as_str(), "mods/winter");
+    assert_eq!(pair.library.as_str(), "mods/shared");
+    choose_winter(&mut app);
+    let world = app.world_mut();
+    let selected = world.resource::<SearchNavigation>().focused.unwrap();
+    let cells = visible_row_text(world, selected);
+    assert!(cells.iter().any(|t| t.contains("Pŕévïöüš")), "{cells:?}");
+    assert!(cells.iter().any(|t| t.contains("Åçţïvé")));
+    assert!(cells.iter().any(|t| t == "(mods/shared)"));
+    assert!(world.resource::<SearchState>().request.is_none());
+}
+
+#[test]
+fn language_change_during_replacement_does_not_publish_cancelled_work() {
+    use crate::plugins::viewer::{i18n::Locale, switch::Progress};
+    use rwr_catalog::integration::{CatalogInput, CatalogLoading};
+    let (mut app, _temp) = picker();
+    choose_winter(&mut app);
+    type_key(&mut app, KeyCode::KeyS, "shared");
+    type_key(&mut app, KeyCode::Enter, "");
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    loop {
+        let world = app.world_mut();
+        if world
+            .query::<&Progress>()
+            .iter(world)
+            .any(|p| matches!(p, Progress::Loading))
+        {
+            break;
+        }
+        assert!(std::time::Instant::now() < until);
+        app.update();
+    }
+    // Keep the pending batch behind the startup barrier while Fluent prepares.
+    let mut startup = app.world_mut().resource_mut::<CatalogLoading>();
+    startup.finished = false;
+    startup.pending_animations = Some(CatalogInput::Xml(Handle::default()));
+    set_language(&mut app, Locale::EnXa);
+    let world = app.world_mut();
+    assert!(
+        world
+            .query_filtered::<&Text, With<Progress>>()
+            .single(world)
+            .unwrap()
+            .contains("Wåïtïng")
+    );
+    assert_eq!(
+        world
+            .resource::<SearchState>()
+            .request
+            .as_ref()
+            .unwrap()
+            .package
+            .as_str(),
+        "mods/winter"
+    );
+    let mut startup = world.resource_mut::<CatalogLoading>();
+    startup.pending_animations = None;
+    startup.finished = true;
+    type_key(&mut app, KeyCode::Escape, "");
+    set_language(&mut app, Locale::EnGb);
+    assert!(!app.world().resource::<SearchState>().open);
+    assert!(app.world().resource::<LoadedCatalog>().models.is_empty());
+    assert!(app.world().resource::<Pairings>().history.is_empty());
+}
+
+#[test]
+fn translating_a_rejection_preserves_the_previous_scene_and_error() {
+    use crate::plugins::viewer::i18n::Locale;
+    let (mut app, _temp) = picker();
+    choose_winter(&mut app);
+    type_key(&mut app, KeyCode::KeyB, "bad");
+    type_key(&mut app, KeyCode::Enter, "");
+    settle(&mut app);
+    let title = |world: &mut World| {
+        world
+            .query_filtered::<&Text, With<SearchTitle>>()
+            .single(world)
+            .unwrap()
+            .to_string()
+    };
+    assert!(title(app.world_mut()).contains("Switch failed"));
+    set_language(&mut app, Locale::EnXa);
+    let message = title(app.world_mut());
+    assert!(
+        message.contains("Swïtch") && message.contains("Škïppëd"),
+        "{message}"
+    );
+    assert!(app.world().resource::<SearchState>().error.is_some());
+    assert!(app.world().resource::<LoadedCatalog>().models.is_empty());
+    assert!(app.world().resource::<Pairings>().history.is_empty());
+    type_key(&mut app, KeyCode::Escape, "");
+    type_key(&mut app, KeyCode::KeyF, "f");
+    type_key(&mut app, KeyCode::Tab, "");
+    type_key(&mut app, KeyCode::KeyC, "Custom");
+    let world = app.world_mut();
+    assert!(
+        world
+            .query::<(&SearchResultEntry, &Node)>()
+            .iter(world)
+            .any(|(row, node)| node.display != Display::None
+                && matches!(&row.0,SearchChoice::Package(key,_) if key.as_str()=="mods/winter"))
+    );
+}
+
+#[test]
+fn catalogue_and_language_cycles_reuse_the_input_controller_and_picker_rows() {
+    use crate::plugins::viewer::{camera::ViewerCamera, i18n::Locale};
+    use bevy_enhanced_input::{
+        context::instance::ContextInstances,
+        prelude::{ActionSettings, Binding},
+    };
+    fn entities<T: Component>(world: &mut World) -> Vec<Entity> {
+        let mut result = world
+            .query_filtered::<Entity, With<T>>()
+            .iter(world)
+            .collect::<Vec<_>>();
+        result.sort_unstable();
+        result
+    }
+    let controller = |world: &mut World| {
+        let contexts = world
+            .resource::<ContextInstances<PreUpdate>>()
+            .iter()
+            .map(|ctx| (ctx.entity(), ctx.name().to_string()))
+            .collect::<Vec<_>>();
+        (
+            contexts,
+            entities::<ActionSettings>(world),
+            entities::<Binding>(world),
+        )
+    };
+    let (mut app, _temp) = picker();
+    let initial = controller(app.world_mut());
+    assert_eq!(initial.0.len(), 8);
+    assert!(initial.0.iter().all(|ctx| ctx.0 == initial.0[0].0));
+    assert!(!initial.1.is_empty() && !initial.2.is_empty());
+    let camera = entities::<ViewerCamera>(app.world_mut());
+    for locale in [Locale::EnXa, Locale::EnGb, Locale::EnXa, Locale::EnGb] {
+        choose_winter(&mut app);
+        type_key(&mut app, KeyCode::KeyS, "shared");
+        let rows = entities::<SearchResultEntry>(app.world_mut());
+        let selected = app.world().resource::<SearchNavigation>().focused;
+        let model = entities::<AnimationPlayer>(app.world_mut());
+        set_language(&mut app, locale);
+        assert_eq!(entities::<SearchResultEntry>(app.world_mut()), rows);
+        assert_eq!(app.world().resource::<SearchNavigation>().focused, selected);
+        assert_eq!(entities::<AnimationPlayer>(app.world_mut()), model);
+        confirm(&mut app);
+        for key in [KeyCode::KeyX, KeyCode::F1, KeyCode::Escape, KeyCode::KeyX] {
+            type_key(&mut app, key, "");
+            assert_eq!(controller(app.world_mut()), initial);
+        }
+        type_key(&mut app, KeyCode::KeyF, "f");
+        type_key(&mut app, KeyCode::Tab, "");
+        type_key(&mut app, KeyCode::KeyL, "local");
+        confirm(&mut app);
+        assert_eq!(
+            app.world().resource::<ActivePackage>().package.as_str(),
+            "mods/local"
+        );
+        assert_eq!(controller(app.world_mut()), initial);
+        assert_eq!(entities::<ViewerCamera>(app.world_mut()), camera);
+    }
 }

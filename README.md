@@ -10,6 +10,15 @@ Install [Rust](https://rustup.rs/) and run from the repository root.
 cargo run
 ```
 
+The viewer starts in borderless fullscreen. Press **F11** to switch to a resizable window and back. To start windowed, specify the size in physical pixels.
+
+```sh
+cargo run -- --window-size 1280x720
+cargo run -- --language en-GB
+```
+
+The viewer checks your system language preferences and falls back to British English, currently the only release language. `--language` overrides detection for the viewer or the timed benchmark. When another language is available, click the globe to switch for this session. The expanded `en-XA` layout test is available in development builds. Terminal output stays in English.
+
 The viewer starts with `game/vanilla` and its own animations, preferring `soldier_agent_female` and `still`. If ordinary startup cannot load vanilla, you can still explore the bundled soldier and animation. Windows detects Steam libraries automatically. To specify an installation on any platform, run
 
 ```sh
@@ -49,35 +58,46 @@ The same selection flags work with `--benchmark` and `--render`. A package uses 
 
 ## Viewer controls
 
-| HUD group | Key | Single viewer | LAB BENCH |
+The top-left panel shows package, animation library, model and clip. Open **F** to read a shortened key in full. Playback sits at the bottom centre, with frame and voxel statistics at the bottom left. Camera and display tools are on the right.
+
+Hover over an icon or use **Tab** and **Shift+Tab** for three seconds of help. Activate a focused button with **Enter** or **Space**. The badge shows the keyboard shortcut. Tap a camera button to nudge or hold it to keep moving.
+
+| HUD group | Key or gesture | Single viewer | LAB BENCH |
 | --- | --- | --- | --- |
-| **CAMERA** | Right mouse | Orbit | Look around |
+| **Top right** | `F` | Find model, clip, package or library | Find a clip for the grid |
+| | `F1` | Shortcut help | Shortcut help |
+| | Globe | Choose language | Choose language |
+| **Camera** | Right mouse drag | Orbit | Look around |
 | | `A` / `D` | Orbit left / right | Strafe left / right |
 | | `W` / `S` | Zoom in / out | Move forward / back |
 | | `Q` / `E` | Orbit up / down | Move down / up |
-| | Left Shift | — | Move faster |
-| | Scroll wheel | — | Change movement speed |
-| **ANIMATION** | `F` | Find model, clip, package or library | Find animation for the grid |
-| | `K` | Previous model | — |
-| **ANIMATION** / **CAMERA** | `M` | Next model | Toggle mouse capture |
+| | Left Shift | Orbit and zoom 3× faster with keys and buttons | Move 3× faster |
+| | Scroll wheel | Zoom around the model centre | Change movement speed, also available with the − / + buttons |
+| | Numpad `1` / `3` / `7` | — | Front / right / top. Hold left Ctrl for the opposite view |
+| **Playback** / **Camera** | `M` | Next model | Toggle pointer capture |
+| **Playback** | `K` | Previous model | — |
 | | `P` / `N` or `←` / `→` | Previous / next clip | Previous / next clip |
 | | `Space` | Pause, resume or replay | Pause, resume or replay |
 | | `,` / `.` | Step back / forward | Step back / forward |
 | | `L` | Toggle loop mode | Toggle loop mode |
-| **OTHER** | `X` | Enter LAB BENCH | Return to selected model |
-| | `G` | Toggle skeleton | Toggle skeletons |
+| **Display** | `G` | Toggle skeleton | Toggle skeletons |
 | | `B` | Toggle bind pose | Toggle bind pose |
 | | `C` | Model / bone colours | Model / bone colours |
 | | `V` | Toggle VSync | Toggle VSync |
-| | `H` | Toggle HUD | Toggle HUD |
-| **SPECIAL** | `F5` | Cycle voxel hollowing | Cycle voxel hollowing |
+| **Special** | `F5` | Cycle voxel hollowing | Cycle voxel hollowing |
 | | `F12` | Save a transparent PNG | — |
+| **Bottom right** | `X` | Enter LAB BENCH | Return to selected model |
+| | `F11` | Toggle fullscreen | Toggle fullscreen |
+| | `H` | Hide or restore HUD | Hide or restore HUD |
+| **Global** | `Esc` | Confirm quit | Confirm quit |
+
+Press **Esc** to close an open dialog or bring up **Confirm quit?** in either view. Press **Y** or click **[Y]es** to quit. **No** is selected by default. Click it or press any other key, including Enter or Esc, to return to the viewer.
 
 Clip changes cross-fade over 0.2 seconds. Stepping pauses playback and moves by 1/30 second. Loop mode starts off. Enabling it restarts finished one-shots and keeps them looping. VSync starts on and carries between interactive views.
 
 ### Search controls
 
-In single view, click a tab or use Tab / Shift+Tab to cycle through **Models & Clips**, **Packages** and **Libraries**. Open Libraries directly to change animations for the current roster. Type to highlight the first match or use `↑` / `↓` to browse. Press Enter or click to select, or Esc to cancel. Scroll with the wheel or Page Up/Down. Home and End jump to the top and bottom.
+In single view, click a tab or use Tab / Shift+Tab to cycle through **Models & Clips**, **Packages** and **Libraries**. The Packages and Libraries tabs show each name and catalogue key, its origin and the animation library status. Open Libraries directly to change animations for the current roster. Matching models and clips alternate, starting with a model. Each group is alphabetical. Type to highlight the first match or use `↑` / `↓` to browse. Press Enter or click to select, or Esc to cancel. Drag the scrollbar, click its track, or scroll with the wheel or Page Up/Down. Home and End jump to the top and bottom.
 
 While a replacement loads, the current scene stays visible. The viewer reports rejections and switches to the compatible models. If none work, it keeps the previous scene. Return to single view to change packages or libraries.
 
@@ -91,11 +111,11 @@ Press `X` to animate all compatible models together in a grid. Playback controls
 | Faces | Enclosed on all six faces by voxels on the same bone | LAB BENCH |
 | Neighbours | Surrounded by 26 voxels on the same bone | — |
 
-Switching views restores that view's default. Search and timed benchmarks disable `F5`. The counter below FPS includes off-screen characters. Disabled shows only the GPU count. With filtering it also shows source voxels and the percentage removed, e.g. `Voxels: 522,838 gpu / 562,443 src (7.04%)`.
+Switching views restores that view's default. Search and timed benchmarks disable `F5`. The voxel count beside FPS and frame time includes off-screen characters. Disabled shows only the GPU count. With filtering it also shows source voxels and the percentage removed, e.g. `Voxels: 522,838 gpu / 562,443 src (7.04%)`.
 
 ## Benchmark LAB BENCH
 
-Timed runs require a compatible roster and an authored looping `running` clip. Check the reported package, library and model count before comparing runs. Leave the window visible and avoid input until the CSV summary prints and the app exits. The HUD shows progress.
+Timed runs require a compatible roster and an authored looping `running` clip. Check the reported package, library and model count before comparing runs. Leave the window visible and avoid input until the CSV summary prints and the app exits. The HUD shows progress. Any fresh key press aborts measurement with a nonzero exit code. Interactive controls are disabled during the run.
 
 | Preset | Release command | Warmup frames | Samples per state | Grid cycles |
 | --- | --- | ---: | ---: | ---: |
@@ -108,7 +128,7 @@ Compare median and P95 milliseconds under matching conditions. Lower is faster. 
 
 ## Export an animation with Photographrwr
 
-In single view, press `F12` to save the current pose to `screenshots/`. The PNG matches the camera, viewport resolution, colours and hollowing, with a transparent background and no UI or skeleton lines. Playback continues. Press Space first to hold a pose. Each shot gets a new number, including captures of the embedded character.
+In single view, press `F12` to save the current pose to `screenshots/`. The PNG matches the camera, viewport resolution, colours and hollowing, with a transparent background and no UI or skeleton lines. Playback continues. Press Space first to hold a pose. Each shot gets a new number, including captures of the embedded character. A notification shows the path or error for 1.5 seconds before fading.
 
 F12 saves files such as `screenshots/costume_panda_running_0001.png`. Packages other than vanilla add a filename-safe package prefix, e.g. `game_vanilla_winter_soldier_a1_still_0001.png`. Embedded captures keep their original naming. F12 is disabled during search, package changes, LAB BENCH and automated runs. Wait for the save notification before taking another shot.
 
@@ -165,7 +185,7 @@ Use `--overwrite` for existing PNGs or `-Overwrite` for a converted file. Conver
 
 ## Portable Windows build
 
-Run `cargo build --release` and distribute just `target/release/animatrwr.exe`. The executable embeds the billboard shader, fallback model and animation. It needs no `assets/` directory and still discovers installed RWR content at launch. Rebuild after editing the shader.
+Run `cargo build --release` and distribute just `target/release/animatrwr.exe`. The executable embeds the billboard shader, fallback model, animation and translations. It needs no `assets/` directory and still discovers installed RWR content at launch. Rebuild after editing the shader or translation files.
 
 ## Plugin setup
 
@@ -245,6 +265,8 @@ Characters sharing a model and filter reuse its point buffer and mesh but keep i
 </details>
 
 ## Development
+
+See the [viewer development guide](docs/viewer-development.md) for input contexts, new actions, Feathers widgets, Fluent catalogues and translation tests.
 
 Agent workflows cover [benchmark comparisons](.agent/skills/benchmark-lab-bench/SKILL.md) and [rendering and export checks](.agent/skills/photographrwr/SKILL.md).
 

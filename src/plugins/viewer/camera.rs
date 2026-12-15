@@ -1,12 +1,15 @@
 //! Orbit and free-camera controls share one scene camera.
+use super::input::{Frame, TAP_SECONDS};
+use bevy::app::RunFixedMainLoopSystems;
 use bevy::camera_controller::free_camera::{FreeCamera, FreeCameraState};
 use bevy::camera_controller::pan_orbit_camera::controller::component::Sensitivity;
 use bevy::camera_controller::pan_orbit_camera::prelude::PanOrbitCamera;
 use bevy::camera_controller::{
-    free_camera::FreeCameraPlugin, pan_orbit_camera::controller::MinimalPanOrbitCameraPlugin,
+    free_camera::rotate_freecam_to, pan_orbit_camera::controller::MinimalPanOrbitCameraPlugin,
 };
-use bevy::input::mouse::AccumulatedMouseMotion;
+mod grid;
 use bevy::prelude::*;
+pub(super) use grid::PointerLock;
 
 use super::{
     ViewerMode,
@@ -21,6 +24,10 @@ pub(super) struct ViewerCameraPlugin;
 
 const INITIAL_TARGET: Vec3 = Vec3::new(0.0, 28.0, 0.0);
 const INITIAL_ORBIT_DISTANCE: f32 = 101.735;
+const FAST_MULTIPLIER: f32 = 3.;
+const ORBIT_SPEED: f32 = 540.;
+const ZOOM_SPEED: f32 = 120.;
+const GRID_WALK_SPEED: f32 = 80.;
 
 fn initial_orbit_transform() -> Transform {
     let position = INITIAL_TARGET + Vec3::Z * INITIAL_ORBIT_DISTANCE;
@@ -29,11 +36,19 @@ fn initial_orbit_transform() -> Transform {
 
 impl Plugin for ViewerCameraPlugin {
     fn build(&self, app: &mut App) {
-        app.add_plugins((MinimalPanOrbitCameraPlugin, FreeCameraPlugin))
+        app.add_plugins(MinimalPanOrbitCameraPlugin)
+            .add_systems(
+                RunFixedMainLoop,
+                (grid::drive, rotate_freecam_to)
+                    .chain()
+                    .in_set(RunFixedMainLoopSystems::BeforeFixedMainLoop),
+            )
             .add_systems(Startup, setup_scene)
             .add_systems(
                 PreUpdate,
-                pan_orbit_input.before(PanOrbitCamera::update_camera_positions),
+                pan_orbit_input
+                    .after(super::input::CollectInput)
+                    .before(PanOrbitCamera::update_camera_positions),
             )
             .add_systems(
                 Update,
@@ -72,11 +87,13 @@ pub(super) struct ViewerCamera;
 // Disabling Bevy's controller also releases a captured pointer for row clicks.
 fn sync_free_camera_input(
     search: Res<super::ui::SearchState>,
+    dialog: Res<super::input::Dialog>,
     mut cameras: Query<&mut FreeCameraState, With<ViewerCamera>>,
 ) {
     for mut state in &mut cameras {
-        if state.enabled == search.open {
-            state.enabled = !search.open;
+        let blocked = search.open || *dialog != super::input::Dialog::Closed;
+        if state.enabled == blocked {
+            state.enabled = !blocked;
             state.velocity = Vec3::ZERO;
         }
     }
@@ -111,11 +128,14 @@ fn switch_controller(
                 .entity(entity)
                 .remove::<PanOrbitCamera>()
                 .remove::<FixedOrbitTarget>()
-                .insert(FreeCamera {
-                    walk_speed: 80.0,
-                    run_speed: 240.0,
-                    ..default()
-                });
+                .insert((
+                    grid::PointerLock::default(),
+                    FreeCamera {
+                        walk_speed: GRID_WALK_SPEED,
+                        run_speed: GRID_WALK_SPEED * FAST_MULTIPLIER,
+                        ..default()
+                    },
+                ));
         }
     } else {
         for (entity, mut transform, mut projection) in &mut cameras {
@@ -125,7 +145,7 @@ fn switch_controller(
             }
             commands
                 .entity(entity)
-                .remove::<FreeCamera>()
+                .remove::<(FreeCamera, grid::PointerLock)>()
                 .remove::<FreeCameraState>()
                 .insert((pan_orbit_camera(), FixedOrbitTarget(None)));
         }
@@ -167,34 +187,33 @@ fn refresh_orbit_target(
     }
 }
 
+// Apply Shift to keys and their on-screen equivalents, leaving pointer deltas alone.
+fn orbit_motion(frame: &Frame) -> (Vec2, f32) {
+    let speed = if frame.modifiers.fast {
+        FAST_MULTIPLIER
+    } else {
+        1.
+    };
+    let orbit = Vec2::new(frame.horizontal, frame.vertical) * (ORBIT_SPEED * speed);
+    // Enhanced Input supplies fractional wheel lines, independent of elapsed time.
+    let zoom = (frame.forward * speed + frame.wheel * TAP_SECONDS * 5.) * ZOOM_SPEED;
+    (orbit, zoom)
+}
+
 /// Orbit around the fixed model center without picking. Right-drag and A/D/Q/E
-/// orbit; W/S zoom toward or away from the same center.
+/// orbit. W/S and the wheel zoom toward or away from the same center.
 fn pan_orbit_input(
-    time: Res<Time>,
-    search: Res<super::ui::SearchState>,
-    buttons: Res<ButtonInput<MouseButton>>,
-    keys: Res<ButtonInput<KeyCode>>,
-    mouse_motion: Res<AccumulatedMouseMotion>,
+    frame: Res<Frame>,
     mut cameras: Query<(&mut PanOrbitCamera, &GlobalTransform, &FixedOrbitTarget)>,
 ) {
-    if search.open {
+    if !frame.camera_active() {
         for (mut controller, _, _) in &mut cameras {
             controller.end_move();
         }
         return;
     }
-    let zoom_in = keys.pressed(KeyCode::KeyW);
-    let zoom_out = keys.pressed(KeyCode::KeyS);
-    let axis = |positive: bool, negative: bool| f32::from(i8::from(positive) - i8::from(negative));
-    let zoom_input = axis(zoom_in, zoom_out) * 2.0;
-    let orbit_left = keys.pressed(KeyCode::KeyA);
-    let orbit_right = keys.pressed(KeyCode::KeyD);
-    let orbit_up = keys.pressed(KeyCode::KeyQ);
-    let orbit_down = keys.pressed(KeyCode::KeyE);
-    let keyboard_orbit_active = orbit_left || orbit_right || orbit_up || orbit_down;
-    let keyboard_orbit_input = Vec2::new(axis(orbit_right, orbit_left), axis(orbit_up, orbit_down))
-        * (360.0 * time.delta_secs());
-
+    let (orbit, zoom_input) = orbit_motion(&frame);
+    let orbit_active = frame.drag || orbit != Vec2::ZERO;
     for (mut controller, transform, target) in &mut cameras {
         let Some(target_world) = target.0 else {
             continue;
@@ -205,46 +224,23 @@ fn pan_orbit_input(
             .transform_point3(target_world)
             .as_dvec3();
 
-        let orbit_active = buttons.pressed(MouseButton::Right) || keyboard_orbit_active;
-        if buttons.just_pressed(MouseButton::Right)
-            || (keyboard_orbit_active && !controller.current_motion.is_orbiting())
-        {
-            controller.start_orbit(Some(anchor_view));
-        }
-        if !buttons.pressed(MouseButton::Right)
-            && !keyboard_orbit_active
-            && (keys.just_pressed(KeyCode::KeyW) || keys.just_pressed(KeyCode::KeyS))
-        {
-            controller.start_zoom(Some(anchor_view));
-        }
         if orbit_active {
-            let mouse_input = if buttons.pressed(MouseButton::Right) {
-                mouse_motion.delta
-            } else {
-                Vec2::ZERO
-            };
-            controller.send_screenspace_input(mouse_input + keyboard_orbit_input);
-        }
-        if zoom_input != 0.0 {
-            controller.send_zoom_input(zoom_input);
-        }
-        let orbit_key_released = keys.just_released(KeyCode::KeyA)
-            || keys.just_released(KeyCode::KeyD)
-            || keys.just_released(KeyCode::KeyQ)
-            || keys.just_released(KeyCode::KeyE);
-        if !orbit_active && (buttons.just_released(MouseButton::Right) || orbit_key_released) {
-            if zoom_input == 0.0 {
-                controller.end_move();
-            } else {
-                controller.start_zoom(Some(anchor_view));
-                controller.send_zoom_input(zoom_input);
+            if !controller.current_motion.is_orbiting() {
+                controller.start_orbit(Some(anchor_view));
             }
-        }
-        if zoom_input == 0.0
-            && !orbit_active
-            && (keys.just_released(KeyCode::KeyW) || keys.just_released(KeyCode::KeyS))
+            controller
+                .send_screenspace_input(orbit + if frame.drag { frame.delta } else { Vec2::ZERO });
+        } else if zoom_input != 0. {
+            if !controller.current_motion.is_zooming_only() {
+                controller.start_zoom(Some(anchor_view));
+            }
+        } else if controller.current_motion.is_zooming_only()
+            || controller.current_motion.is_orbiting()
         {
             controller.end_move();
+        }
+        if zoom_input != 0. {
+            controller.send_zoom_input(zoom_input);
         }
     }
 }
@@ -264,4 +260,71 @@ pub fn setup_scene(mut commands: Commands, mut gizmo_configs: ResMut<GizmoConfig
         initial_orbit_transform(),
         pan_orbit_camera(),
     ));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::plugins::viewer::tests::{embedded_viewer, send_world_key};
+    use bevy::input::ButtonState::{Pressed, Released};
+
+    #[test]
+    fn orbit_and_zoom_scale_with_time_but_wheel_steps_ignore_time_and_shift() {
+        use bevy::input::mouse::MouseScrollUnit::{Line, Pixel};
+        for rate in [20., 60., 120.] {
+            let mut app = embedded_viewer(App::new());
+            app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
+                std::time::Duration::from_secs_f32(1. / rate),
+            ));
+            for key in [KeyCode::KeyA, KeyCode::KeyQ, KeyCode::KeyW] {
+                send_world_key(app.world_mut(), key, "", Pressed, false);
+            }
+            for (state, speed) in [(Pressed, 3.), (Released, 1.)] {
+                send_world_key(app.world_mut(), KeyCode::ShiftLeft, "", state, false);
+                for (unit, amount, step) in [
+                    (Line, 1., 50.),
+                    (Line, -1., -50.),
+                    (Pixel, 25., 12.5),
+                    (Line, 0., 0.),
+                ] {
+                    let (orbit, zoom) = scroll(&mut app, unit, amount);
+                    assert!(orbit.abs_diff_eq(Vec2::new(-540., 540.) * speed / rate, 1e-4));
+                    assert!((zoom - (120. * speed / rate + step)).abs() < 1e-4);
+                }
+            }
+        }
+    }
+
+    fn scroll(app: &mut App, unit: bevy::input::mouse::MouseScrollUnit, y: f32) -> (Vec2, f32) {
+        app.world_mut()
+            .write_message(bevy::input::mouse::MouseWheel {
+                phase: bevy::input::touch::TouchPhase::Moved,
+                unit,
+                x: 0.,
+                y,
+                window: Entity::PLACEHOLDER,
+            });
+        app.update();
+        orbit_motion(app.world().resource::<Frame>())
+    }
+
+    #[test]
+    fn single_view_wheel_yields_to_the_hud_and_search() {
+        use crate::plugins::viewer::{tests::type_key, ui::Status};
+        use bevy::{input::mouse::MouseScrollUnit::Line, picking::hover::Hovered};
+        let mut app = embedded_viewer(App::new());
+        let world = app.world_mut();
+        let panel = world
+            .query_filtered::<Entity, With<Status>>()
+            .single(world)
+            .unwrap();
+        world.entity_mut(panel).insert(Hovered(true));
+        assert!(scroll(&mut app, Line, 1.).1.abs() < f32::EPSILON);
+        app.world_mut().entity_mut(panel).insert(Hovered(false));
+        assert!((scroll(&mut app, Line, 1.).1 - 50.).abs() < 1e-5);
+        type_key(&mut app, KeyCode::KeyF, "f");
+        assert!(scroll(&mut app, Line, 1.).1.abs() < f32::EPSILON);
+        type_key(&mut app, KeyCode::Escape, "");
+        assert!(scroll(&mut app, Line, 0.).1.abs() < f32::EPSILON);
+    }
 }

@@ -8,13 +8,37 @@ use animatrwr::{
     plugins::viewer::{AnimationViewer, BenchmarkPreset, LabBenchPlugin},
 };
 use bevy::prelude::*;
-use bevy::window::WindowResolution;
+use bevy::window::{MonitorSelection, WindowMode, WindowResolution};
 use bevy_voxel_anim::VoxelAnimPlugin;
 use cli::Cli;
 use rwr_catalog::{
     discovery::DiscoveryOptions,
     integration::{PackageRequest, RegisteredRoots},
 };
+
+fn viewer_window(benchmark: bool, window_size: Option<(u32, u32)>) -> Window {
+    let mut window = Window {
+        title: if cfg!(debug_assertions) {
+            "animatrwr (debug)"
+        } else {
+            "animatrwr"
+        }
+        .into(),
+        present_mode: bevy::window::PresentMode::Fifo,
+        ..default()
+    };
+    if benchmark {
+        window.resolution = WindowResolution::new(800, 600);
+        window.present_mode = bevy::window::PresentMode::AutoNoVsync;
+        window.resizable = false;
+    } else if let Some((width, height)) = window_size {
+        window.resolution = WindowResolution::new(width, height);
+    } else {
+        // Winit only knows the current monitor once the window exists.
+        window.mode = WindowMode::BorderlessFullscreen(MonitorSelection::Primary);
+    }
+    window
+}
 
 fn main() -> AppExit {
     let mut args = Cli::parse_validated();
@@ -44,6 +68,9 @@ fn main() -> AppExit {
     }
     let benchmark = args.benchmark;
     let mut app = App::new();
+    if let Some(language) = args.language {
+        app.insert_resource(language);
+    }
     if let Err(error) = request.configure(&mut app) {
         let extra_roots = !request.discovery.asset_roots.is_empty()
             || !request.discovery.workshop_dirs.is_empty();
@@ -56,22 +83,7 @@ fn main() -> AppExit {
     }
     app.add_plugins((
         DefaultPlugins.set(WindowPlugin {
-            primary_window: Some(Window {
-                title: if cfg!(debug_assertions) {
-                    "animatrwr (debug)"
-                } else {
-                    "animatrwr"
-                }
-                .into(),
-                resolution: WindowResolution::new(800, 600),
-                present_mode: if benchmark {
-                    bevy::window::PresentMode::AutoNoVsync
-                } else {
-                    bevy::window::PresentMode::Fifo
-                },
-                resizable: !benchmark,
-                ..default()
-            }),
+            primary_window: Some(viewer_window(benchmark, args.window_size)),
             ..default()
         }),
         VoxelAnimPlugin,
@@ -113,6 +125,24 @@ mod tests {
         },
         time::{Duration, Instant},
     };
+
+    #[test]
+    fn viewer_and_benchmark_window_defaults() {
+        let fullscreen = viewer_window(false, None);
+        assert_eq!(
+            fullscreen.mode,
+            WindowMode::BorderlessFullscreen(MonitorSelection::Primary)
+        );
+        let sized = viewer_window(false, Some((910, 630)));
+        assert_eq!(sized.mode, WindowMode::Windowed);
+        assert_eq!(sized.physical_size(), UVec2::new(910, 630));
+        assert!(sized.resizable);
+        let bench = viewer_window(true, None);
+        assert_eq!(bench.mode, WindowMode::Windowed);
+        assert_eq!(bench.physical_size(), UVec2::new(800, 600));
+        assert_eq!(bench.present_mode, bevy::window::PresentMode::AutoNoVsync);
+        assert!(!bench.resizable);
+    }
 
     #[test]
     #[expect(

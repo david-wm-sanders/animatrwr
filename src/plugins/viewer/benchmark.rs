@@ -6,10 +6,7 @@ use bevy_voxel_anim::{
     SkinnedBillboardMaterial, VoxelCounts, VoxelGeometryCache, components::AnimationPlayer,
 };
 use rwr_catalog::integration::{ActivePackage, CatalogLoading};
-use std::{
-    fmt::Write,
-    time::{Duration, Instant},
-};
+use std::time::{Duration, Instant};
 
 const CLIP: &str = "running";
 /// Insert before adding [`LabBenchPlugin`] to select the measurement window.
@@ -200,48 +197,58 @@ impl Run {
     }
 }
 
-#[derive(Resource, Default)]
+#[derive(Default, Debug, PartialEq, Eq, Clone, Copy)]
+pub(super) enum Phase {
+    #[default]
+    Catalogue,
+    SingleWarmup,
+    PlayingWarmup,
+    PausedWarmup,
+    Playing,
+    Paused,
+    Transitions,
+}
+
+#[derive(Resource, Default, PartialEq, Eq, Clone, Copy)]
 pub(super) struct BenchmarkProgress {
-    pub(super) text: String,
-    label: &'static str,
-    updated: Duration,
+    pub phase: Phase,
+    pub preset: BenchmarkPreset,
+    pub current: usize,
+    pub total: usize,
+    pub updated: Duration,
 }
 
 impl BenchmarkProgress {
-    #[expect(
-        clippy::unwrap_used,
-        reason = "Formatting labels and integers into a String is infallible"
-    )]
     fn refresh(&mut self, run: &Run, preset: BenchmarkPreset) {
         let warmup = preset.warmup();
-        let (label, current, total) = match run.stage {
-            Stage::Loading => ("Loading catalogue...", 0, 0),
-            Stage::Single => ("Single warmup", run.frame, warmup),
-            Stage::Playing if run.frame < warmup => ("Playing warmup", run.frame, warmup),
-            Stage::Paused if run.frame < warmup => ("Paused warmup", run.frame, warmup),
-            Stage::Playing => ("Playing", run.frame - warmup, preset.frames()),
-            Stage::Paused => ("Paused", run.frame - warmup, preset.frames()),
+        let (phase, current, total) = match run.stage {
+            Stage::Loading => (Phase::Catalogue, 0, 0),
+            Stage::Single => (Phase::SingleWarmup, run.frame, warmup),
+            Stage::Playing if run.frame < warmup => (Phase::PlayingWarmup, run.frame, warmup),
+            Stage::Paused if run.frame < warmup => (Phase::PausedWarmup, run.frame, warmup),
+            Stage::Playing => (Phase::Playing, run.frame - warmup, preset.frames()),
+            Stage::Paused => (Phase::Paused, run.frame - warmup, preset.frames()),
             Stage::Exit | Stage::Enter => {
                 // An exit and the following entry form one cycle.
                 let cycle = run.exit.len()
                     + usize::from(matches!(run.stage, Stage::Exit) && run.frame < TRANSITION);
-                ("Grid transitions", cycle, preset.cycles())
+                (Phase::Transitions, cycle, preset.cycles())
             }
         };
-        if self.label == label
+        if self.phase == phase
+            && self.preset == preset
             && run.frame != 0
             && run.elapsed.saturating_sub(self.updated) < Duration::from_millis(100)
         {
             return;
         }
-        self.label = label;
-        self.updated = run.elapsed;
-        self.text.clear();
-        write!(self.text, "Benchmark: {preset:?}\n{label}").unwrap();
-        if total != 0 {
-            write!(self.text, " [{current}/{total}]").unwrap();
-        }
-        self.text.push('\n');
+        *self = Self {
+            phase,
+            current,
+            total,
+            preset,
+            updated: run.elapsed,
+        };
     }
 }
 
@@ -250,7 +257,9 @@ fn update_progress(
     preset: Res<BenchmarkPreset>,
     mut progress: ResMut<BenchmarkProgress>,
 ) {
-    progress.refresh(&run, *preset);
+    let mut next = *progress;
+    next.refresh(&run, *preset);
+    progress.set_if_neq(next);
 }
 
 fn stats(samples: &mut [Duration]) -> (f64, f64) {
@@ -300,7 +309,7 @@ fn drive(
         Res<BenchmarkPreset>,
     ),
     mut players: Query<&mut AnimationPlayer>,
-    mut keys: ResMut<ButtonInput<KeyCode>>,
+    (keys, mut grid): (Res<ButtonInput<KeyCode>>, MessageWriter<super::ToggleGrid>),
     mut exit: MessageWriter<AppExit>,
 ) {
     let now = Instant::now();
@@ -314,8 +323,6 @@ fn drive(
     if keys.get_just_pressed().next().is_some() {
         return fail("keyboard input during measurement");
     }
-    // Synthetic presses have no OS key-up event.
-    keys.reset(KeyCode::KeyX);
     let count = data.catalog.models.len();
     match run.stage {
         Stage::Loading => {
@@ -339,7 +346,7 @@ fn drive(
             run.begin(Stage::Single);
         }
         Stage::Single if run.frame == preset.warmup() => {
-            keys.press(KeyCode::KeyX);
+            grid.write(super::ToggleGrid);
             run.begin(Stage::Playing);
         }
         Stage::Single => {}
@@ -372,7 +379,7 @@ fn drive(
                         }
                         run.begin(Stage::Paused);
                     } else {
-                        keys.press(KeyCode::KeyX);
+                        grid.write(super::ToggleGrid);
                         run.begin(Stage::Exit);
                     }
                 }
@@ -398,7 +405,7 @@ fn drive(
                     run.report(count, viewer.show_sticks, *preset);
                     exit.write(AppExit::Success);
                 } else {
-                    keys.press(KeyCode::KeyX);
+                    grid.write(super::ToggleGrid);
                     run.begin(if entering { Stage::Exit } else { Stage::Enter });
                 }
             }
@@ -446,35 +453,30 @@ mod tests {
             let mut run = Run::default();
             let mut hud = BenchmarkProgress::default();
             hud.refresh(&run, preset);
-            assert_eq!(
-                hud.text,
-                format!("Benchmark: {preset:?}\nLoading catalogue...\n")
-            );
-            for (stage, label) in [
-                (Stage::Single, "Single"),
-                (Stage::Playing, "Playing"),
-                (Stage::Paused, "Paused"),
+            assert_eq!((hud.phase, hud.preset), (Phase::Catalogue, preset));
+            for (stage, warming, sampling) in [
+                (Stage::Single, Phase::SingleWarmup, None),
+                (Stage::Playing, Phase::PlayingWarmup, Some(Phase::Playing)),
+                (Stage::Paused, Phase::PausedWarmup, Some(Phase::Paused)),
             ] {
                 run.begin(stage);
                 run.frame = warmup - 1;
                 hud.refresh(&run, preset);
-                assert!(
-                    hud.text
-                        .ends_with(&format!("{label} warmup [{}/{warmup}]\n", warmup - 1))
+                assert_eq!(
+                    (hud.phase, hud.current, hud.total),
+                    (warming, warmup - 1, warmup)
                 );
-                if matches!(stage, Stage::Single) {
-                    continue;
-                }
+                let Some(phase) = sampling else { continue };
                 run.frame = warmup;
                 hud.refresh(&run, preset);
-                assert!(hud.text.ends_with(&format!("{label} [0/{frames}]\n")));
+                assert_eq!((hud.phase, hud.current, hud.total), (phase, 0, frames));
                 run.frame += 1;
                 run.elapsed = Duration::from_millis(99);
                 hud.refresh(&run, preset);
-                assert!(hud.text.ends_with(&format!("{label} [0/{frames}]\n")));
+                assert_eq!(hud.current, 0);
                 run.elapsed = Duration::from_millis(100);
                 hud.refresh(&run, preset);
-                assert!(hud.text.ends_with(&format!("{label} [1/{frames}]\n")));
+                assert_eq!(hud.current, 1);
             }
         }
     }
@@ -495,9 +497,9 @@ mod tests {
                             run.exit.push(run.elapsed);
                         }
                         hud.refresh(&run, preset);
-                        assert!(
-                            hud.text
-                                .ends_with(&format!("Grid transitions [{cycle}/{cycles}]\n"))
+                        assert_eq!(
+                            (hud.phase, hud.current, hud.total),
+                            (Phase::Transitions, cycle, cycles)
                         );
                     }
                 }

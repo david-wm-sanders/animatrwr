@@ -1,0 +1,293 @@
+//! One non-interactive overlay for capture feedback and short-lived control help.
+use super::*;
+use crate::plugins::viewer::{
+    i18n::Hud,
+    photo::{Failure, Notice},
+};
+use bevy::{
+    feathers::constants::fonts,
+    text::{FontSourceTemplate, LineBreak},
+};
+use icons::Icon;
+
+const HELP: f32 = 3.;
+const NOTICE: f32 = 1.5;
+const POP: f32 = 0.12;
+const FADE: f32 = 0.25;
+
+#[derive(Component, Clone, Default)]
+pub(super) struct Popup;
+
+#[derive(Component, Clone, Default)]
+struct Glyph;
+
+#[derive(Component, Clone, Default)]
+struct Caption;
+
+fn caption(size: f32) -> impl Scene {
+    bsn! {
+        Caption
+        Text("")
+        TextFont {font:FontSourceTemplate::Handle(fonts::REGULAR),font_size:FontSize::Px(size)}
+        TextLayout::linebreak(LineBreak::WordOrCharacter)
+        Pickable::IGNORE
+    }
+}
+
+pub(super) fn scene() -> impl Scene {
+    bsn! {
+        GlobalZIndex(3)
+        Node {
+            position_type:PositionType::Absolute, top:percent(100./3.),
+            width:percent(100), height:px(0),
+            justify_content:JustifyContent::Center, align_items:AlignItems::Center,
+        }
+        Pickable::IGNORE
+        Children [
+            Popup
+            Visibility::Hidden
+            @panel()
+            Node {
+                flex_direction:FlexDirection::Row, column_gap:px(10),
+                padding:UiRect::axes(px(12),px(7)), max_width:Val::Vw(48.),
+                border_radius:BorderRadius::all(px(8)),
+            }
+            Children [
+                Glyph
+                ImageNode
+                Node { width:px(32),height:px(32),flex_shrink:0. }
+                Pickable::IGNORE
+                --
+                Node {flex_direction:FlexDirection::Column, row_gap:px(1),max_width:px(440),min_width:px(0)}
+                Pickable::IGNORE
+                Children [
+                    @caption(15.)
+                    Description
+                    --
+                    @caption(13.)
+                    Detail
+                ]
+                --
+                @caption(13.)
+                TextLayout::no_wrap()
+                Node {flex_shrink:0.,padding:UiRect::axes(px(6),px(2)),border_radius:BorderRadius::all(px(4))}
+                BackgroundColor(Color::NONE)
+            ]
+        ]
+    }
+}
+
+#[derive(Default)]
+pub(super) struct State {
+    target: Option<Entity>,
+    hovered: Option<Entity>,
+    prefer_hover: bool,
+    elapsed: f32,
+    showing: bool,
+}
+
+struct Content {
+    icon: Icon,
+    title: String,
+    detail: String,
+    shortcut: String,
+}
+
+impl Content {
+    fn help(tool: &Tool, id: Control, state: ToolState) -> Self {
+        let shortcut = id.shortcut();
+        Self {
+            icon: state.icon(),
+            title: tool.title.clone(),
+            detail: if tool.detail == shortcut {
+                String::new()
+            } else {
+                tool.detail.clone()
+            },
+            shortcut,
+        }
+    }
+
+    fn photo(messages: &Hud, notice: &Notice) -> Self {
+        let (title, detail) = match &notice.result {
+            Ok(path) => (messages.msg_saved(), path.to_string_lossy().into_owned()),
+            Err(reason) => (
+                messages.msg_photo_failed(),
+                match reason {
+                    Failure::Camera => messages.msg_photo_camera(),
+                    Failure::Viewport => messages.msg_photo_viewport(),
+                    Failure::Character => messages.msg_photo_character(),
+                    Failure::Model => messages.msg_photo_model(),
+                    Failure::Pixels => messages.msg_photo_pixels(),
+                    Failure::Technical(detail) => detail.clone(),
+                },
+            ),
+        };
+        Self {
+            icon: Icon::Camera,
+            title,
+            detail,
+            shortcut: String::new(),
+        }
+    }
+}
+
+type Panel<'a> = (
+    &'a mut Visibility,
+    &'a mut UiTransform,
+    &'a mut BackgroundColor,
+    &'a mut BorderColor,
+);
+type Line<'a> = (
+    Has<Description>,
+    Has<Detail>,
+    &'a mut Text,
+    &'a mut TextColor,
+    &'a mut Node,
+    &'a mut BackgroundColor,
+);
+
+#[derive(bevy::ecs::system::SystemParam)]
+pub(super) struct View<'w, 's> {
+    panel: Single<'w, 's, Panel<'static>, With<Popup>>,
+    icon: Single<'w, 's, &'static mut ImageNode, With<Glyph>>,
+    captions: Query<'w, 's, Line<'static>, (With<Caption>, Without<Popup>)>,
+    icons: Res<'w, Icons>,
+}
+
+impl View<'_, '_> {
+    fn set(&mut self, content: Content) {
+        self.icon.image = self.icons.get(content.icon);
+        for (title, detail, mut text, _, mut node, _) in &mut self.captions {
+            let value = if title {
+                &content.title
+            } else if detail {
+                &content.detail
+            } else {
+                &content.shortcut
+            };
+            node.display = if value.is_empty() {
+                Display::None
+            } else {
+                Display::Flex
+            };
+            text.0.clone_from(value);
+        }
+    }
+
+    fn animate(&mut self, elapsed: f32, duration: f32, title_colour: Color) {
+        let (visibility, transform, fill, border) = &mut *self.panel;
+        visibility.set_if_neq(Visibility::Inherited);
+        let remaining = (1. - elapsed / POP).max(0.);
+        transform.set_if_neq(UiTransform::from_translation(Val2::px(
+            0.,
+            7. * remaining.powi(3),
+        )));
+        let alpha = ((duration + FADE - elapsed) / FADE).clamp(0., 1.);
+        fill.set_if_neq(BackgroundColor(Color::srgba(
+            0.09,
+            0.105,
+            0.145,
+            0.96 * alpha,
+        )));
+        border.set_if_neq(BorderColor::all(EDGE.with_alpha(alpha)));
+        if (self.icon.color.alpha() - alpha).abs() > f32::EPSILON {
+            self.icon.color = Color::WHITE.with_alpha(alpha);
+        }
+        for (title, detail, _, mut colour, _, mut fill) in &mut self.captions {
+            let tint = if title {
+                title_colour
+            } else if detail {
+                Color::srgb_u8(191, 205, 226)
+            } else {
+                ACCENT
+            };
+            colour.set_if_neq(TextColor(tint.with_alpha(alpha)));
+            if !title && !detail {
+                fill.set_if_neq(BackgroundColor(ACCENT.with_alpha(0.12 * alpha)));
+            }
+        }
+    }
+}
+
+pub(super) fn update(
+    mut commands: Commands,
+    (time, mut state): (Res<Time<Real>>, Local<State>),
+    (notice, messages): (Option<Res<Notice>>, Res<Hud>),
+    focus: Res<InputFocus>,
+    toolbar: Single<&Visibility, (With<ToolPanel>, Without<Popup>)>,
+    buttons: Query<(Entity, &Control, Ref<Tool>, &Hovered)>,
+    mut view: View,
+) {
+    // A stationary pointer must not override Tab, and moving onto a different
+    // button must not require clicking to release keyboard focus.
+    let hovered = buttons
+        .iter()
+        .find(|(_, _, _, hover)| hover.0)
+        .map(|(entity, ..)| entity);
+    if focus.is_changed() && focus.get().is_some() {
+        state.prefer_hover = false;
+    } else if hovered.is_some() && hovered != state.hovered {
+        state.prefer_hover = true;
+    }
+    state.hovered = hovered;
+    let target = if **toolbar == Visibility::Hidden {
+        None
+    } else if state.prefer_hover {
+        hovered
+    } else {
+        focus
+            .get()
+            .filter(|&entity| buttons.contains(entity))
+            .or(hovered)
+    };
+    state.elapsed += time.delta_secs();
+    let mut title_colour = Color::WHITE;
+    let duration = if let Some(notice) = &notice {
+        if notice.is_changed() {
+            // A completion supersedes the help for the button that launched it.
+            state.target = target;
+            state.elapsed = 0.;
+            state.showing = true;
+        }
+        if notice.is_changed() || messages.is_changed() {
+            view.set(Content::photo(&messages, notice));
+        }
+        title_colour = if notice.result.is_err() {
+            Color::srgb_u8(255, 188, 100)
+        } else {
+            ACCENT
+        };
+        if state.elapsed >= NOTICE + FADE {
+            commands.remove_resource::<Notice>();
+        }
+        NOTICE
+    } else {
+        let changed = state.target != target;
+        state.target = target;
+        if let Some((_, &id, tool, _)) = target.and_then(|entity| buttons.get(entity).ok())
+            && let Some(snapshot) = tool.state
+        {
+            if changed {
+                state.elapsed = 0.;
+                state.showing = true;
+            }
+            if changed || tool.is_changed() {
+                view.set(Content::help(&tool, id, snapshot));
+            }
+        } else {
+            state.elapsed = state.elapsed.max(HELP);
+        }
+        HELP
+    };
+    // A modal hides feedback, but the notice keeps its original deadline.
+    let hidden = **toolbar == Visibility::Hidden;
+    if state.elapsed >= duration + FADE || (hidden && notice.is_none()) {
+        state.showing = false;
+    }
+    if state.showing && !hidden {
+        view.animate(state.elapsed, duration, title_colour);
+    } else {
+        view.panel.0.set_if_neq(Visibility::Hidden);
+    }
+}

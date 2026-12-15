@@ -1,0 +1,262 @@
+//! Help, language selection and quit confirmation share one modal layer.
+use super::*;
+use crate::plugins::viewer::i18n::{LanguageSwitch, Languages, Locale, choices, native_name};
+use bevy::{
+    feathers::controls::FeathersButton, input_focus::FocusCause, picking::pointer::PointerButton,
+};
+
+#[derive(Component, Default, Clone)]
+struct MenuRoot;
+
+#[derive(Component, Message, Clone, Copy)]
+enum Choice {
+    Close,
+    Quit,
+    Language(Locale),
+}
+
+pub(super) fn register(app: &mut App) {
+    app.add_message::<Choice>()
+        .add_systems(
+            Update,
+            apply_choice.before(crate::plugins::viewer::ViewerSet::Shortcuts),
+        )
+        .add_systems(
+            Update,
+            show_menu.after(bevy_voxel_anim::VoxelAnimSet::Animate),
+        );
+}
+
+fn show_menu(
+    mut commands: Commands,
+    dialog: Res<Dialog>,
+    controls: Res<Controls>,
+    mode: Res<ViewerMode>,
+    existing: Query<Entity, With<MenuRoot>>,
+    mut focus: ResMut<InputFocus>,
+    change: Res<LanguageSwitch>,
+) {
+    if !dialog.is_changed() && !change.is_changed() && !controls.is_changed() {
+        return;
+    }
+    for entity in &existing {
+        commands.entity(entity).despawn();
+        focus.clear();
+    }
+    let title = match *dialog {
+        Dialog::Closed => return,
+        Dialog::Help => controls.msg_help(),
+        Dialog::Languages => controls.msg_language(),
+        Dialog::ConfirmQuit => controls.msg_confirm_quit(),
+    };
+    focus.clear();
+    let grid = *mode == ViewerMode::StressTest;
+    let root = commands
+        .spawn_scene(bsn! {
+            MenuRoot
+            TabGroup
+            GlobalZIndex(10)
+            Node {position_type:PositionType::Absolute,width:percent(100),height:percent(100),
+                align_items:AlignItems::Center, justify_content:JustifyContent::Center}
+            BackgroundColor(Color::srgba(0.02,0.03,0.06,0.84))
+        })
+        .id();
+    let body = commands
+        .spawn_scene(bsn! {
+            ChildOf(root)
+            @panel()
+            Pickable::default()
+            Node {max_width:percent(98),padding:UiRect::all(px(20)),row_gap:px(14)}
+            Children [
+                @label(title)
+                ThemeTextColor(tokens::TEXT_DIM)
+                TextFont {font_size:FontSize::Px(19.)}
+            ]
+        })
+        .id();
+    if *dialog == Dialog::ConfirmQuit {
+        let no = quit_buttons(&mut commands, body, &controls);
+        focus.set(no, FocusCause::Auto);
+        return;
+    }
+    if *dialog == Dialog::Help {
+        let (left, right) = reference(&controls, grid);
+        commands.spawn_scene(bsn! {
+            ChildOf(body)
+            Node {column_gap:px(26)}
+            Children [
+                @label(left)
+                --
+                @label(right)
+            ]
+        });
+    } else {
+        for locale in choices() {
+            let name = native_name(locale);
+            commands
+                .spawn_scene(button(Choice::Language(locale), name.to_owned()))
+                .insert(ChildOf(body));
+        }
+        if change.failed {
+            let message = controls.msg_language_failed();
+            commands.spawn_scene(bsn! { ChildOf(body) @label(message) });
+        }
+    }
+    commands
+        .spawn_scene(button(
+            Choice::Close,
+            controls.msg_shortcut(controls.msg_close(), "Esc"),
+        ))
+        .insert(ChildOf(body));
+}
+
+fn quit_buttons(commands: &mut Commands, body: Entity, controls: &Controls) -> Entity {
+    let row = commands
+        .spawn_scene(bsn! {
+            ChildOf(body)
+            Node {column_gap:px(12)}
+        })
+        .id();
+    let yes = controls.msg_quit_yes();
+    // Feathers Activate also fires on Enter and Space. Only accept pointer clicks here.
+    commands.spawn_scene(bsn! {
+        ChildOf(row)
+        @FeathersButton { @caption:bsn! { @label(yes) Pickable::IGNORE } }
+        Node {min_width:px(110),min_height:px(36)}
+        on(click_yes)
+    });
+    let no = controls.msg_quit_no();
+    let cancel = Choice::Close;
+    commands.spawn_scene(bsn! {
+        ChildOf(row)
+        @FeathersButton { @variant:ButtonVariant::Primary, @caption:bsn! { @label(no) Pickable::IGNORE } }
+        Node {min_width:px(110),min_height:px(36)}
+        cancel
+        on(choose)
+    }).id()
+}
+
+fn click_yes(event: On<PointerClick>, mut requests: MessageWriter<Choice>) {
+    if event.button == PointerButton::Primary {
+        requests.write(Choice::Quit);
+    }
+}
+
+fn button(choice: Choice, caption: String) -> impl Scene {
+    bsn! {
+        @FeathersButton { @caption:bsn! { @label(caption) Pickable::IGNORE } }
+        choice
+        Node {min_width:px(158),min_height:px(36)}
+        on(choose)
+    }
+}
+
+fn choose(event: On<Activate>, choices: Query<&Choice>, mut requests: MessageWriter<Choice>) {
+    if let Ok(choice) = choices.get(event.entity) {
+        requests.write(*choice);
+    }
+}
+
+// Keep modal ownership through input evaluation, even when Space closes help.
+fn apply_choice(
+    mut choices: MessageReader<Choice>,
+    mut dialog: ResMut<Dialog>,
+    mut change: ResMut<LanguageSwitch>,
+    mut languages: ResMut<Languages>,
+    mut exit: MessageWriter<AppExit>,
+) {
+    for choice in choices.read() {
+        match choice {
+            Choice::Close => *dialog = Dialog::Closed,
+            Choice::Language(locale) if *dialog == Dialog::Languages => {
+                change.request(*locale, &mut languages);
+            }
+            Choice::Quit if *dialog == Dialog::ConfirmQuit => {
+                exit.write(AppExit::Success);
+            }
+            Choice::Quit | Choice::Language(_) => {}
+        }
+    }
+}
+
+pub(super) fn reference(c: &Controls, grid: bool) -> (String, String) {
+    let mut left = Vec::new();
+    let mut right = Vec::new();
+    let entry = |key: &str, text: String| c.msg_shortcut(text, key);
+    let describe = |id: Control| entry(&id.shortcut(), presentation::title(id, grid, c));
+    left.push(c.msg_selection_playback());
+    left.push(describe(Control::Search));
+    if !grid {
+        left.extend([Control::PrevModel, Control::NextModel].map(describe));
+    }
+    left.extend(
+        [
+            Control::Previous,
+            Control::Back,
+            Control::Play,
+            Control::Step,
+            Control::Next,
+            Control::Loop,
+        ]
+        .map(describe),
+    );
+    left.push(String::new());
+    left.push(c.msg_display());
+    left.extend(
+        [
+            Control::Skeleton,
+            Control::BindPose,
+            Control::Colours,
+            Control::Sync,
+            Control::Hollow,
+        ]
+        .map(describe),
+    );
+    if !grid {
+        left.push(describe(Control::Photo));
+    }
+    right.push(c.msg_camera());
+    right.push(entry(
+        "RMB",
+        if grid {
+            c.msg_mouse_look()
+        } else {
+            c.msg_mouse_orbit()
+        },
+    ));
+    right.extend(
+        [
+            Control::Left,
+            Control::Right,
+            Control::Up,
+            Control::Down,
+            Control::Forward,
+            Control::Backward,
+        ]
+        .map(describe),
+    );
+    right.push(describe(Control::Fast));
+    if grid {
+        right.push(entry("M", c.msg_capture_help()));
+        right.push(entry(&c.msg_wheel(), c.msg_speed()));
+        right.push(entry("Num 1 / 3 / 7", c.msg_snap()));
+        right.push(entry("Ctrl", c.msg_reverse()));
+    } else {
+        right.push(entry(&c.msg_wheel(), c.msg_wheel_zoom()));
+    }
+    right.push(String::new());
+    right.push(c.msg_tools());
+    right.extend(
+        [
+            Control::Grid,
+            Control::Fullscreen,
+            Control::Hud,
+            Control::Help,
+        ]
+        .map(describe),
+    );
+    right.push(entry("Tab / Shift+Tab", c.msg_tab_focus()));
+    right.push(entry("Enter / Space", c.msg_activate()));
+    right.push(entry("Esc", c.msg_escape()));
+    (left.join("\n"), right.join("\n"))
+}

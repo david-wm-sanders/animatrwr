@@ -1,9 +1,11 @@
 //! Validate application modes before starting Bevy or discovering game assets.
 use animatrwr::plugins::photographrwr::{PhotoRequest, Sampling};
+use animatrwr::plugins::viewer::ViewerLanguage;
 use clap::{Args, CommandFactory, Parser, error::ErrorKind};
 use std::path::{Path, PathBuf};
 
 const EXAMPLES: &str = "Examples:
+  animatrwr --window-size 1280x720
   animatrwr --rwr-dir \"C:/Games/Running With Rifles\"
   animatrwr --list-packages
   animatrwr --check-package --package game/ww2_base
@@ -27,6 +29,15 @@ pub struct Cli {
     /// Override the discovered Running With Rifles installation directory.
     #[arg(long, value_name = "PATH")]
     pub rwr_dir: Option<PathBuf>,
+
+    /// Start the interactive viewer in a resizable window (physical pixels).
+    #[arg(long, value_name = "WIDTHxHEIGHT", value_parser = window_size,
+        conflicts_with_all = ["benchmark", "render", "inventory"])]
+    pub window_size: Option<(u32, u32)>,
+
+    /// Viewer language tag. Defaults to the system language, falling back to en-GB.
+    #[arg(long, value_name = "LOCALE", conflicts_with_all = ["render", "inventory"])]
+    pub language: Option<ViewerLanguage>,
 
     /// Run the automated LAB BENCH benchmark.
     #[arg(long, conflicts_with = "render")]
@@ -88,6 +99,18 @@ pub struct PackageArgs {
     /// Add a named directory of packages (repeatable).
     #[arg(long, value_name = "ALIAS=PATH", value_parser = asset_root)]
     pub asset_root: Vec<(String, PathBuf)>,
+}
+
+fn window_size(input: &str) -> Result<(u32, u32), &'static str> {
+    const ERROR: &str = "expected positive pixel dimensions, for example 1280x720";
+    let (width, height) = input.split_once(['x', 'X']).ok_or(ERROR)?;
+    let pixels = |s: &str| {
+        s.parse::<u32>()
+            .ok()
+            .filter(|&n| n > 0 && !s.starts_with('+'))
+            .ok_or(ERROR)
+    };
+    Ok((pixels(width)?, pixels(height)?))
 }
 
 fn asset_root(input: &str) -> Result<(String, PathBuf), String> {
@@ -327,6 +350,65 @@ impl Photographrwr {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn language_is_for_interactive_and_timed_viewers_only() {
+        let parse = |args: &str| {
+            Cli::try_parse_from(std::iter::once("animatrwr").chain(args.split_whitespace()))
+        };
+        assert!(parse("").unwrap().language.is_none());
+        assert!(parse("--language EN_gb").is_ok());
+        assert!(parse("--benchmark --language en-US").is_ok());
+        for mode in [
+            "--render --model agent --output shot.png",
+            "--list-packages",
+            "--check-package --package game/vanilla",
+            "--check-all-packages",
+        ] {
+            assert!(parse(&format!("--language en-GB {mode}")).is_err());
+        }
+        let error = parse("--language fr").err().unwrap().to_string();
+        assert!(error.contains("available languages") && error.contains("en-GB"));
+    }
+
+    #[test]
+    fn window_size_is_only_for_interactive_startup() {
+        let parse = |options: &str| {
+            Cli::try_parse_from(std::iter::once("animatrwr").chain(options.split_whitespace()))
+        };
+        assert!(parse("").unwrap().window_size.is_none());
+        assert_eq!(
+            parse("--window-size 800x600 --package game/vanilla")
+                .unwrap()
+                .window_size,
+            Some((800, 600))
+        );
+        for size in [
+            "",
+            "0x720",
+            "800x0",
+            "1x4294967296",
+            "800",
+            "3x4x5",
+            "x64",
+            "ax2",
+            "3x-1",
+        ] {
+            assert!(parse(&format!("--window-size {size}")).is_err(), "{size}");
+        }
+        for mode in [
+            "--benchmark",
+            "--render --model agent --output shot.png",
+            "--list-packages",
+            "--check-package --package game/vanilla",
+            "--check-all-packages",
+        ] {
+            assert!(
+                parse(&format!("--window-size 800x600 {mode}")).is_err(),
+                "{mode}"
+            );
+        }
+    }
 
     #[test]
     fn render_requires_one_subject_and_compatible_sampling_options() {

@@ -1,6 +1,8 @@
 # animatrwr — Viewer UI, Enhanced Input and i18n at a glance
 
-[Enhanced Input (E)](plan_enhanced_input.md) owns bindings and contexts. [Feathers UI (U)](plan_viewer_ui.md) displays and activates those actions. [Fluent (I)](plan_i18n.md) supplies their descriptions. Start with the U1 baseline, then install E1 before wiring F11. I1 can proceed independently.
+**Complete · Stage G approved 15 December 2026** — Archived with all three implementation plans. The [release comparison](plan_viewer_ui.md#release-comparison) informs the separate LAB BENCH [transition investigation](../plan_lab_bench_transition_regression.md).
+
+[Enhanced Input (E)](plan_enhanced_input.md) owns bindings and contexts. [Feathers UI (U)](plan_viewer_ui.md) displays and activates those actions. [Fluent (I)](plan_i18n.md) supplies their descriptions. The diagram records the delivery order.
 
 ```mermaid
 flowchart TD
@@ -20,4 +22,4 @@ flowchart TD
     F --> G["G · E7, U7 and I5 verification and documentation"]
 ```
 
-At each letter, update the [shared schedule](plan_viewer_ui.md#shared-delivery-schedule), record evidence in all three review logs and pause for approval. Migrate each command alongside its widget and translation. Remove the old input reader as each binding goes live. Archive all four documents together after G.
+The [shared schedule](plan_viewer_ui.md#shared-delivery-schedule) and review logs record the decisions at each checkpoint.

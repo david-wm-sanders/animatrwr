@@ -8,11 +8,17 @@ use bevy_rwr_assets::VoxelAnimationAsset;
 use bevy_voxel_anim::{components::AnimationPlayer, spawn_voxel_character_with_playback};
 use rwr_catalog::integration::LoadedCatalog;
 
+/// Requests one transition between the single viewer and LAB BENCH.
+/// Multiple requests in the same update coalesce.
+#[derive(Message)]
+pub struct ToggleGrid;
+
 pub(super) struct StressTestPlugin;
 
 impl Plugin for StressTestPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<StressTestState>()
+        app.add_message::<ToggleGrid>()
+            .init_resource::<StressTestState>()
             .add_systems(Update, toggle.in_set(super::ViewerSet::Mode));
     }
 }
@@ -66,7 +72,7 @@ impl Grid {
 }
 
 fn toggle(
-    keys: Res<ButtonInput<KeyCode>>,
+    mut requests: MessageReader<ToggleGrid>,
     search: Res<super::ui::SearchState>,
     mut mode: ResMut<ViewerMode>,
     mut state: ResMut<StressTestState>,
@@ -74,7 +80,7 @@ fn toggle(
     mut commands: Commands,
     players: Query<&AnimationPlayer>,
 ) {
-    if search.open || !keys.just_pressed(KeyCode::KeyX) {
+    if requests.read().count() == 0 || search.open {
         return;
     }
     let CatalogSelection {
