@@ -9,7 +9,7 @@ serde = { version = "1", features = ["derive"] }
 
 [package]
 name = "animatrwr"
-version = "0.2.5"
+version = "0.4.2"
 edition = "2024"
 
 [dependencies]

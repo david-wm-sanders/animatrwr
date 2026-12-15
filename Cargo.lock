@@ -140,7 +140,7 @@ dependencies = [
 
 [[package]]
 name = "animatrwr"
-version = "0.2.5"
+version = "0.4.2"
 dependencies = [
  "bevy",
  "bevy_rwr_assets",
