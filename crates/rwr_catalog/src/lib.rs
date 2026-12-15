@@ -2,6 +2,8 @@
 //!
 //! Use [`discovery::DiscoveryOptions`] to locate roots, then
 //! [`discovery::DiscoveredRoots::packages`] for directory-only inventory.
+//! [`PackageIndex::new`] indexes those directories. [`PackageIndex::resolve`]
+//! scans only the selected roster and identifies its animation source.
 //!
 //! [`Catalog::discover`] returns the installation root and an index of relative
 //! paths. Use [`Catalog::model_path`] to resolve a unique file stem. Discovery
@@ -14,6 +16,10 @@
 pub mod discovery;
 #[cfg(feature = "bevy")]
 pub mod integration;
+mod packages;
+pub use packages::{
+    AnimationOrigin, AssetLocation, DiscoveredPackage, PackageIndex, PackageKey, ResolvedPackage,
+};
 
 use discovery::{discover_vanilla_models, find_rwr_install_path, try_find_soldier_animations};
 use std::{

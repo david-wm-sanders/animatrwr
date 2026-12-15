@@ -35,6 +35,8 @@ pub enum PackageOrigin {
 #[derive(Debug)]
 pub struct PackageDirectory {
     pub origin: PackageOrigin,
+    /// Canonical installation, Workshop content directory or named root.
+    pub source_root: PathBuf,
     pub path: PathBuf,
     pub has_models: bool,
     pub has_maps: bool,
@@ -149,9 +151,10 @@ impl DiscoveredRoots {
     /// Enumerate one level of packages, without reading configs, model XML or animations.
     pub fn packages(&self) -> io::Result<Vec<PackageDirectory>> {
         let mut packages = Vec::new();
-        let mut collect = |parent: &Path, origin: PackageOrigin| -> io::Result<()> {
+        let mut collect = |source: &Path, parent: &Path, origin: PackageOrigin| -> io::Result<()> {
             for path in directories(parent)? {
                 packages.push(PackageDirectory {
+                    source_root: source.to_owned(),
                     origin: origin.clone(),
                     has_models: child(&path, "models").is_ok_and(|p| p.is_dir()),
                     has_maps: child(&path, "maps").is_ok_and(|p| p.is_dir()),
@@ -161,7 +164,7 @@ impl DiscoveredRoots {
             Ok(())
         };
         if let Some(game) = &self.install {
-            collect(&child(game, "media/packages")?, PackageOrigin::Game)?;
+            collect(game, &child(game, "media/packages")?, PackageOrigin::Game)?;
         }
         for root in &self.workshop_dirs {
             for item in directories(root)? {
@@ -175,13 +178,18 @@ impl DiscoveredRoots {
                 let Ok(parent) = child(&item, "media/packages") else {
                     continue;
                 };
-                if let Err(e) = collect(&parent, PackageOrigin::Workshop { item_id: id.into() }) {
+                if let Err(e) = collect(
+                    root,
+                    &parent,
+                    PackageOrigin::Workshop { item_id: id.into() },
+                ) {
                     eprintln!("[discovery] Skipping {}: {e}", parent.display());
                 }
             }
         }
         for (alias, dir) in &self.asset_roots {
             collect(
+                dir,
                 dir,
                 PackageOrigin::Named {
                     alias: alias.clone(),

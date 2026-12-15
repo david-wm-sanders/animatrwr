@@ -5,6 +5,7 @@ use std::{
 };
 
 mod fixtures;
+mod packages;
 mod roots;
 use fixtures::PackageTree;
 

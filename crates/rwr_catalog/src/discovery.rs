@@ -80,7 +80,7 @@ fn ordinary(meta: fs::Metadata) -> io::Result<fs::Metadata> {
 }
 
 // Check every intermediate component, including fixed folders such as media/packages.
-fn child(root: &Path, relative: &str) -> io::Result<PathBuf> {
+pub(crate) fn child(root: &Path, relative: &str) -> io::Result<PathBuf> {
     let mut path = root.to_owned();
     for part in relative.split(['/', '\\']) {
         if matches!(part, "" | "." | "..") || part.contains(':') {
@@ -105,20 +105,33 @@ fn child(root: &Path, relative: &str) -> io::Result<PathBuf> {
 /// Unreadable individual XML files are counted and skipped.
 pub fn discover_vanilla_models(install_dir: &Path) -> std::io::Result<Vec<PathBuf>> {
     let models_dir = child(install_dir, "media/packages/vanilla/models")?;
+    Ok(scan_models(models_dir)?.files)
+}
+
+/// Candidate scan totals, before asset validation.
+#[derive(Default, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ScanCounts {
+    pub xml: usize,
+    pub meshes: usize,
+    pub other_files: usize,
+    pub other_roots: usize,
+    pub without_sticks: usize,
+    pub unreadable: usize,
+}
+
+pub(crate) struct ModelScan {
+    pub files: Vec<PathBuf>,
+    pub counts: ScanCounts,
+}
+
+pub(crate) fn scan_models(models_dir: PathBuf) -> io::Result<ModelScan> {
     eprintln!(
         "[discovery] Scanning RWR model directory {}",
         models_dir.display()
     );
     let mut files = Vec::new();
     let mut pending = vec![models_dir];
-    let (
-        mut xml_count,
-        mut mesh_count,
-        mut other_count,
-        mut other_root,
-        mut no_skeleton,
-        mut unreadable,
-    ) = (0usize, 0usize, 0usize, 0usize, 0usize, 0usize);
+    let mut counts = ScanCounts::default();
     while let Some(dir) = pending.pop() {
         let entries = std::fs::read_dir(&dir).map_err(|error| {
             eprintln!(
@@ -134,91 +147,113 @@ pub fn discover_vanilla_models(install_dir: &Path) -> std::io::Result<Vec<PathBu
                 continue;
             };
             if meta.is_dir() {
-                pending.push(path);
+                if !entry.file_name().eq_ignore_ascii_case("packages") {
+                    pending.push(path);
+                }
             } else if path
                 .extension()
                 .is_some_and(|ext| ext.eq_ignore_ascii_case("mesh"))
             {
-                mesh_count += 1;
+                counts.meshes += 1;
             } else if path
                 .extension()
                 .is_some_and(|ext| ext.eq_ignore_ascii_case("xml"))
             {
-                xml_count += 1;
+                counts.xml += 1;
                 if let Ok(xml) = std::fs::read_to_string(&path) {
                     let root = rwr_data::xml_root_tag(&xml);
                     if root.as_deref() != Some("model") {
-                        other_root += 1;
+                        counts.other_roots += 1;
                     } else if !xml.contains("<skeleton") || !xml.contains("<stick") {
-                        no_skeleton += 1;
+                        counts.without_sticks += 1;
                     } else {
                         files.push(path);
                     }
                 } else {
-                    unreadable += 1;
+                    counts.unreadable += 1;
                 }
             } else {
-                other_count += 1;
+                counts.other_files += 1;
             }
         }
     }
     files.sort();
     eprintln!(
-        "[discovery] Model scan: {} candidates; skipped: {other_root} XML with non-model roots, {no_skeleton} models without skeleton sticks, {unreadable} unreadable XML, {mesh_count} .mesh files, {other_count} other files (scanned {xml_count} XML total)",
-        files.len()
+        "[discovery] Model scan: {} candidates; skipped: {} XML with non-model roots, {} models without skeleton sticks, {} unreadable XML, {} .mesh files, {} other files (scanned {} XML total)",
+        files.len(),
+        counts.other_roots,
+        counts.without_sticks,
+        counts.unreadable,
+        counts.meshes,
+        counts.other_files,
+        counts.xml
     );
-    Ok(files)
+    Ok(ModelScan { files, counts })
 }
 
 /// Searches the vanilla package for `soldier_animations.xml`.
 ///
 /// Returns `None` if traversal fails or the file is missing.
 pub fn find_soldier_animations(install_dir: &Path) -> Option<PathBuf> {
-    try_find_soldier_animations(install_dir).ok().flatten()
+    try_find_soldier_animations(install_dir)
+        .inspect_err(|e| eprintln!("[discovery] Cannot resolve vanilla animations: {e}"))
+        .ok()
+        .flatten()
 }
 
 pub(crate) fn try_find_soldier_animations(install_dir: &Path) -> std::io::Result<Option<PathBuf>> {
     let root = child(install_dir, "media/packages/vanilla")?;
-    eprintln!(
-        "[discovery] Searching {} for soldier_animations.xml",
-        root.display()
-    );
-    let mut pending = vec![root];
-    while let Some(dir) = pending.pop() {
-        let entries = std::fs::read_dir(&dir).inspect_err(|error| {
-            eprintln!(
-                "[discovery] ERROR: Cannot read animation search directory {}: {error}",
-                dir.display()
-            );
-        })?;
-        for entry in entries {
-            let entry = entry.inspect_err(|error| {
-                eprintln!(
-                    "[discovery] ERROR: Cannot read an entry under {}: {error}",
-                    dir.display()
-                );
-            })?;
-            let path = entry.path();
+    local_animations(&root)
+}
+
+/// Prefer a direct models/ match. Only search other locations if that tier is empty.
+pub(crate) fn local_animations(root: &Path) -> io::Result<Option<PathBuf>> {
+    let mut candidates = Vec::new();
+    let mut direct = Vec::new();
+    let mut preferred = vec![root.to_owned()];
+    let mut other = Vec::new();
+    // Visit the root and its direct models folders before descending elsewhere.
+    while let Some(dir) = preferred.pop().or_else(|| other.pop()) {
+        let conventional = dir.parent() == Some(root)
+            && dir
+                .file_name()
+                .is_some_and(|n| n.eq_ignore_ascii_case("models"));
+        for entry in fs::read_dir(&dir)? {
+            let entry = entry?;
+            let name = entry.file_name();
             let Ok(meta) = entry.metadata().and_then(ordinary) else {
                 continue;
             };
             if meta.is_dir() {
-                pending.push(path);
-            } else if path
-                .file_name()
-                .is_some_and(|name| name.eq_ignore_ascii_case("soldier_animations.xml"))
-            {
-                eprintln!(
-                    "[discovery] Found soldier animation XML at {}",
-                    path.display()
-                );
-                return Ok(Some(path));
+                if dir == root && name.eq_ignore_ascii_case("models") {
+                    preferred.push(entry.path());
+                } else if !name.eq_ignore_ascii_case("packages") {
+                    other.push(entry.path());
+                }
+            } else if name.eq_ignore_ascii_case("soldier_animations.xml") {
+                if conventional {
+                    direct.push(entry.path());
+                } else {
+                    candidates.push(entry.path());
+                }
             }
         }
+        if preferred.is_empty() && !direct.is_empty() {
+            candidates = direct;
+            break;
+        }
     }
-    eprintln!(
-        "[discovery] ERROR: soldier_animations.xml was not found under {}",
-        install_dir.display()
-    );
-    Ok(None)
+    candidates.sort();
+    match candidates.len() {
+        0 => Ok(None),
+        1 => Ok(candidates.pop()),
+        _ => Err(io::Error::other(format!(
+            "Ambiguous soldier_animations.xml: {}",
+            candidates
+                .iter()
+                .map(|p| p.display().to_string())
+                .collect::<Vec<_>>()
+                .join(", ")
+        ))),
+    }
 }

@@ -1,6 +1,6 @@
 # animatrwr — RWR packages, Workshop and multiple asset roots
 
-**Status** — Stage 2 complete · Checkpoint B awaiting review · Bevy 0.20.1
+**Status** — Stage 3 complete · Checkpoint C awaiting review · Bevy 0.20.1
 
 **The viewer opens `game/vanilla` on every launch unless `--package` is supplied.** Use vanilla’s own animation library, prefer `soldier_agent_female` and `still`, and retain the embedded fallback if ordinary startup fails. Installing mods, adding search roots or switching packages in a previous session must never change this default.
 
@@ -247,17 +247,34 @@ The [root API](../../crates/rwr_catalog/src/discovery/roots.rs) separates `Disco
 - Workspace formatting and all-target checks passed. Strict catalogue Clippy passed in both configurations. The default catalogue dependency tree contains no Bevy crates.
 - Package keys and model resolution remain in Stage 3. The viewer still uses the vanilla adapter.
 
-**Checkpoint B** — Installed and synthetic inventories verified. Awaiting review.
+**Checkpoint B** — Installed and synthetic inventories verified and approved.
 
 ### Stage 3 — Resolve identities, models and animations
 
-- [ ] Use stable keys `game/<package>`, `workshop/<item-id>/<package>` and `<alias>/<package>`. Preserve spelling for display and use the current ASCII-insensitive matching rules. Sort by origin, item ID or alias, package and relative path with deterministic tie-breaks.
-- [ ] Deduplicate the same physical package reached twice. If distinct libraries contain different copies of one Workshop key, report both paths and require a narrower explicit root or named alias. Never silently prefer scan order.
-- [ ] Generalise the existing recursive `models/` scan and preserve skip counts. Collect package-local `soldier_animations.xml` candidates, preferring the conventional `models/` location. Restrict any wider search to that package, excluding nested package trees. Report ties.
-- [ ] Resolve exact qualified keys first. For ambiguous bare package names or duplicate model stems inside a package, list the qualified choices or relative files. Support an exact indexed model-relative path when a stem alone cannot disambiguate. Never interpret arbitrary input as a host file path.
-- [ ] Resolve `--animations-from` first, otherwise use the selected package’s local file. Require explicit selection for missing libraries. Report malformed, ambiguous or incompatible files without substituting another library.
+- [x] Use stable keys `game/<package>`, `workshop/<item-id>/<package>` and `<alias>/<package>`. Preserve spelling for display and use the current ASCII-insensitive matching rules. Sort by origin, item ID or alias, package and relative path with deterministic tie-breaks.
+- [x] Deduplicate the same physical package reached twice. If distinct libraries contain different copies of one Workshop key, report both paths and require a narrower explicit root or named alias. Never silently prefer scan order.
+- [x] Generalise the existing recursive `models/` scan and preserve skip counts. Collect package-local `soldier_animations.xml` candidates, preferring the conventional `models/` location. Restrict any wider search to that package, excluding nested package trees. Report ties.
+- [x] Resolve exact qualified keys first. For ambiguous bare package names or duplicate model stems inside a package, list the qualified choices or relative files. Support an exact indexed model-relative path when a stem alone cannot disambiguate. Never interpret arbitrary input as a host file path.
+- [x] Resolve `--animations-from` first, otherwise use the selected package’s local file. Require explicit selection for missing libraries. Report malformed, ambiguous or incompatible files without substituting another library.
 
-**Checkpoint C** — Demonstrate distinct vanilla and winter `soldier_a1` selections, correct provenance for the three measured libraries and actionable missing-library errors.
+#### Stage 3 results · based on `212d102`
+
+The [package index](../../crates/rwr_catalog/src/packages.rs) keeps one entry per physical package, retaining named aliases for explicit selection. Separate copies sharing a Workshop key remain ambiguous. Model paths are exact indexed filenames relative to `models/`, including the XML extension. Bare stems are ASCII case-insensitive. The [shared scanner](../../crates/rwr_catalog/src/discovery.rs) reports skip counts and excludes nested `packages/` trees.
+
+**Installed pairings** — Run `cargo test --locked -p rwr_catalog --no-default-features installed_package_pairings -- --ignored --nocapture`. Each row checked one selected character and the complete chosen animation library.
+
+| Package | Candidates | Character | Animation source | Clips |
+| --- | ---: | --- | --- | ---: |
+| `game/vanilla` | 267 | `soldier_a1` | Local | 556 |
+| `game/vanilla.winter` | 23 | `soldier_a1` | Explicit `game/vanilla` | 556 |
+| `game/ww2_base` | 217 | `soldier_fsj_1` | Local | 641 |
+| `workshop/2263465540/running_from_exterminatus` | 184 | `am_commissar` | Local | 958 |
+
+Vanilla and winter resolved distinct model files. Winter alone reported the missing library and requested `--animations-from <package>`. All four selected pairs parsed and matched particle counts. Full compatibility reports follow in Stage 4 and visual review in Stage 5.
+
+**Checks** — [Resolver fixtures](../../crates/rwr_catalog/tests/packages/mod.rs) cover conflicting copies in reversed root order, aliases, duplicate stems, path rejection, nested packages, library priority, ties and malformed or incompatible pairings. The catalogue passed 19 regular tests without Bevy, 21 with Bevy and three installed checks. The installed viewer/grid test retained the vanilla selection and 45,291,456-byte geometry payload. Formatting, workspace all-target checking, catalogue documentation and strict Clippy in both catalogue configurations passed.
+
+**Checkpoint C** — Resolution verified. Awaiting review before CLI integration.
 
 ### Stage 4 — Inventory and compatibility CLI
 
@@ -348,8 +365,8 @@ cargo clippy --workspace --all-targets --locked -- -D warnings
 | Checkpoint | Revision | Evidence and decision |
 | --- | --- | --- |
 | A · Inventory | `be0010e` | 25 packages, 822 candidates, all nine counts matched. Layouts approved. |
-| B · Roots | Working tree on `be0010e` | One Steam library, 23 game packages and both Workshop items. Review pending. |
-| C · Resolution | | |
+| B · Roots | `212d102` | One Steam library, 23 game packages and both Workshop items. Approved. |
+| C · Resolution | Working tree on `212d102` | Distinct vanilla and winter models, three local libraries, four pairings verified. Review pending. |
 | D · Inventory and checks | | |
 | E · CLI and loading | | |
 | F · Search interface | | |
