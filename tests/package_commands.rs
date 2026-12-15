@@ -11,12 +11,20 @@ const CLIPS: &str = r#"<animations><animation comment="still" end="1" loop="1">
     <frame time="0"><position x="0" y="0" z="0"/><position x="0" y="1" z="0"/></frame>
     </animation></animations>"#;
 
+#[expect(
+    clippy::unwrap_used,
+    reason = "Fixture creation, CLI execution and valid UTF-8 output are required by the tests"
+)]
 fn write(root: &Path, path: &str, xml: &str) {
     let file = root.join("media/packages").join(path);
     fs::create_dir_all(file.parent().unwrap()).unwrap();
     fs::write(file, xml).unwrap();
 }
 
+#[expect(
+    clippy::unwrap_used,
+    reason = "Fixture creation, CLI execution and valid UTF-8 output are required by the tests"
+)]
 fn run(root: &Path, args: &[&str], code: i32) -> (String, String) {
     let output = Command::new(env!("CARGO_BIN_EXE_animatrwr"))
         .arg("--rwr-dir")

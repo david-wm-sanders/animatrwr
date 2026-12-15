@@ -84,6 +84,10 @@ impl Catalogue {
     }
 }
 
+#[expect(
+    clippy::print_stdout,
+    reason = "The CLI reports catalogue progress and output paths"
+)]
 pub(super) fn load_next(
     mut batch: ResMut<Catalogue>,
     selection: Res<Selection>,
@@ -99,7 +103,7 @@ pub(super) fn load_next(
         unreachable!()
     };
     let index = batch.index;
-    let handle = batch.pending.get_or_insert_with(|| {
+    let handle = batch.pending.take().unwrap_or_else(|| {
         preparation.renew("loading the next catalogue model");
         println!(
             "Model {}/{}: {}",
@@ -109,10 +113,10 @@ pub(super) fn load_next(
         );
         loader.assets.request_model(&paths[index])
     });
-    if !loader.assets.ready(handle) {
+    if !loader.assets.ready(&handle) {
+        batch.pending = Some(handle);
         return;
     }
-    let handle = batch.pending.take().unwrap();
     if let Some(LoadState::Failed(error)) = loader.assets.server.get_load_state(handle.id()) {
         return preparation.fail(error.to_string());
     }
@@ -130,6 +134,10 @@ pub(super) fn load_next(
     }
 }
 
+#[expect(
+    clippy::print_stdout,
+    reason = "The CLI reports catalogue progress and output paths"
+)]
 pub(super) fn finish_model(
     mut batch: ResMut<Catalogue>,
     cache: Res<VoxelGeometryCache>,

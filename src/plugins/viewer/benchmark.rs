@@ -55,6 +55,10 @@ pub struct LabBenchPlugin;
 pub struct PartialGrid;
 
 impl Plugin for LabBenchPlugin {
+    #[expect(
+        clippy::print_stdout,
+        reason = "The benchmark emits workload metadata, cache diagnostics and timing CSV on stdout"
+    )]
     fn build(&self, app: &mut App) {
         println!(
             "LAB BENCH partial_grid={}",
@@ -93,6 +97,10 @@ fn count_material_writes(
 }
 
 // Snapshot during settling frames so logging stays outside the timing windows.
+#[expect(
+    clippy::print_stdout,
+    reason = "The benchmark emits workload metadata, cache diagnostics and timing CSV on stdout"
+)]
 fn report_geometry(
     run: Res<Run>,
     cache: Res<VoxelGeometryCache>,
@@ -161,6 +169,10 @@ impl Run {
         self.elapsed = Duration::ZERO;
     }
 
+    #[expect(
+        clippy::print_stdout,
+        reason = "The benchmark emits workload metadata, cache diagnostics and timing CSV on stdout"
+    )]
     fn report(&mut self, models: usize, sticks: bool, preset: BenchmarkPreset) {
         let warmup = preset.warmup();
         let frames = preset.frames();
@@ -196,6 +208,10 @@ pub(super) struct BenchmarkProgress {
 }
 
 impl BenchmarkProgress {
+    #[expect(
+        clippy::unwrap_used,
+        reason = "Formatting labels and integers into a String is infallible"
+    )]
     fn refresh(&mut self, run: &Run, preset: BenchmarkPreset) {
         let warmup = preset.warmup();
         let (label, current, total) = match run.stage {
@@ -242,9 +258,36 @@ fn stats(samples: &mut [Duration]) -> (f64, f64) {
     let n = samples.len();
     let ms = |i: usize| samples[i].as_secs_f64() * 1000.;
     (
-        (ms((n - 1) / 2) + ms(n / 2)) / 2.,
+        ms((n - 1) / 2).midpoint(ms(n / 2)),
         ms((95 * n).div_ceil(100) - 1),
     )
+}
+
+#[expect(
+    clippy::print_stdout,
+    reason = "The benchmark emits workload metadata, cache diagnostics and timing CSV on stdout"
+)]
+fn check_catalogue(
+    data: &CatalogSelection,
+    package: Option<&ActivePackage>,
+    loading: &CatalogLoading,
+) -> Result<(), &'static str> {
+    let count = data.catalog.models.len();
+    let Some(animation) = data
+        .catalog
+        .animations
+        .as_ref()
+        .and_then(|h| data.animations.get(h))
+    else {
+        return Err("requires installed RWR models and animations (use --rwr-dir)");
+    };
+    if let Some(package) = package {
+        println!("LAB BENCH {package} models={count} clip={CLIP}");
+        if loading.rejected.total() > 0 {
+            eprintln!("LAB BENCH {package}: {}", loading.rejected);
+        }
+    }
+    validate_workload(animation)
 }
 
 fn drive(
@@ -277,26 +320,12 @@ fn drive(
     match run.stage {
         Stage::Loading => {
             if !loading.finished {
-                if run.elapsed > Duration::from_secs(60) {
+                if run.elapsed > Duration::from_mins(1) {
                     fail("catalogue loading timed out");
                 }
                 return;
             }
-            let Some(animation) = data
-                .catalog
-                .animations
-                .as_ref()
-                .and_then(|h| data.animations.get(h))
-            else {
-                return fail("requires installed RWR models and animations (use --rwr-dir)");
-            };
-            if let Some(package) = package.as_deref() {
-                println!("LAB BENCH {package} models={count} clip={CLIP}");
-                if loading.rejected.total() > 0 {
-                    eprintln!("LAB BENCH {package}: {}", loading.rejected);
-                }
-            }
-            if let Err(reason) = validate_workload(animation) {
+            if let Err(reason) = check_catalogue(&data, package.as_deref(), &loading) {
                 return fail(reason);
             }
             let Ok(mut player) = players.single_mut() else {

@@ -185,16 +185,15 @@ fn pan_orbit_input(
     }
     let zoom_in = keys.pressed(KeyCode::KeyW);
     let zoom_out = keys.pressed(KeyCode::KeyS);
-    let zoom_input = (zoom_in as i8 - zoom_out as i8) as f32 * 2.0;
+    let axis = |positive: bool, negative: bool| f32::from(i8::from(positive) - i8::from(negative));
+    let zoom_input = axis(zoom_in, zoom_out) * 2.0;
     let orbit_left = keys.pressed(KeyCode::KeyA);
     let orbit_right = keys.pressed(KeyCode::KeyD);
     let orbit_up = keys.pressed(KeyCode::KeyQ);
     let orbit_down = keys.pressed(KeyCode::KeyE);
     let keyboard_orbit_active = orbit_left || orbit_right || orbit_up || orbit_down;
-    let keyboard_orbit_input = Vec2::new(
-        (orbit_right as i8 - orbit_left as i8) as f32,
-        (orbit_up as i8 - orbit_down as i8) as f32,
-    ) * (360.0 * time.delta_secs());
+    let keyboard_orbit_input = Vec2::new(axis(orbit_right, orbit_left), axis(orbit_up, orbit_down))
+        * (360.0 * time.delta_secs());
 
     for (mut controller, transform, target) in &mut cameras {
         let Some(target_world) = target.0 else {
@@ -234,11 +233,11 @@ fn pan_orbit_input(
             || keys.just_released(KeyCode::KeyQ)
             || keys.just_released(KeyCode::KeyE);
         if !orbit_active && (buttons.just_released(MouseButton::Right) || orbit_key_released) {
-            if zoom_input != 0.0 {
+            if zoom_input == 0.0 {
+                controller.end_move();
+            } else {
                 controller.start_zoom(Some(anchor_view));
                 controller.send_zoom_input(zoom_input);
-            } else {
-                controller.end_move();
             }
         }
         if zoom_input == 0.0

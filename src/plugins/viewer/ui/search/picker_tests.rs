@@ -75,6 +75,10 @@ fn choose_winter(app: &mut App) {
 
 #[test]
 #[ignore = "requires installed vanilla, vanilla.winter and ww2_base packages"]
+#[expect(
+    clippy::print_stdout,
+    reason = "Expose settled process checkpoints for manual memory sampling"
+)]
 fn installed_switch_cycles() {
     use crate::plugins::viewer::tests::external_viewer;
     use bevy_rwr_assets::{RwrXmlAsset, VoxelModelAsset};
@@ -202,6 +206,10 @@ fn embedded_picker_requires_confirmation_and_escape_discards_the_scan() {
 }
 
 #[test]
+#[expect(
+    clippy::float_cmp,
+    reason = "Changing the library must preserve the stored playback speed exactly"
+)]
 fn only_successfully_published_libraries_are_suggested_on_return() {
     let (mut app, _temp) = picker();
     choose_winter(&mut app);

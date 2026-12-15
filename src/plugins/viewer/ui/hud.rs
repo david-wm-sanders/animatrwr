@@ -93,6 +93,10 @@ struct HudData<'w> {
     animations: Res<'w, Assets<VoxelAnimationAsset>>,
 }
 
+#[expect(
+    clippy::unwrap_used,
+    reason = "Formatting HUD values into a String is infallible"
+)]
 fn write_count(text: &mut String, count: usize) {
     if count < 1_000 {
         write!(text, "{count}").unwrap();
@@ -110,6 +114,10 @@ type HudCharacter<'a> = (
     &'a VoxelCounts,
 );
 
+#[expect(
+    clippy::unwrap_used,
+    reason = "Formatting HUD values into a String is infallible"
+)]
 fn update_viewer_hud(
     data: HudData,
     windows: Query<&Window, With<PrimaryWindow>>,
@@ -123,17 +131,13 @@ fn update_viewer_hud(
         package,
         notice,
         progress,
-        settings,
         viewer,
         hollowing,
-        loop_mode,
         catalog,
         selection,
-        mode,
         frame_stats,
-        asset_server,
-        animations,
-    } = data;
+        ..
+    } = &data;
     let cache = &mut *cache;
     let Ok((mut text, mut visibility)) = hud.single_mut() else {
         return;
@@ -164,7 +168,7 @@ fn update_viewer_hud(
         }
         cache.content.push('\n');
     }
-    if let Some(package) = package.filter(|_| !catalog.models.is_empty()) {
+    if let Some(package) = package.as_deref().filter(|_| !catalog.models.is_empty()) {
         writeln!(
             cache.content,
             "Package: {}\nAnimations: {} ({:?})",
@@ -172,118 +176,19 @@ fn update_viewer_hud(
         )
         .unwrap();
     }
-    if let Some(progress) = &progress {
+    if let Some(progress) = progress {
         cache.content.push_str(&progress.text);
     }
     if !catalog.models.is_empty() && loading.rejected.total() > 0 {
         writeln!(cache.content, "{}", loading.rejected).unwrap();
     }
-    if let Some((entity, model_ref, animation_set, player, _)) = character {
+    if let Some(character) = character {
         let vsync = windows
             .single()
             .ok()
             .filter(|_| progress.is_none())
             .map(|window| window.present_mode != PresentMode::AutoNoVsync);
-        // Playback time changes every frame but does not appear on the HUD.
-        if cache.character != Some(entity)
-            || cache.automated != progress.is_some()
-            || hollowing.is_changed()
-            || cache.vsync != vsync
-            || cache.clip != player.clip_name
-            || cache.playing != player.playing
-            || model_ref.is_changed()
-            || animation_set.is_changed()
-            || settings.is_changed()
-            || loop_mode.is_changed()
-            || mode.is_changed()
-            || catalog.is_changed()
-            || selection.is_changed()
-            || animations.is_changed()
-        {
-            cache.character = Some(entity);
-            cache.automated = progress.is_some();
-            cache.vsync = vsync;
-            cache.clip.clone_from(&player.clip_name);
-            cache.playing = player.playing;
-            let external_model = selection
-                .character
-                .and_then(|entity| characters.get(entity).ok())
-                .and_then(|_| catalog.models.get(selection.active));
-            let model_line = if *mode == ViewerMode::StressTest {
-                format!("Model: LAB BENCH ({} models)", catalog.models.len())
-            } else if let Some((name, _)) = external_model {
-                format!(
-                    "Model: [{}/{}] {}",
-                    selection.active + 1,
-                    catalog.models.len(),
-                    name
-                )
-            } else {
-                let name = asset_server
-                    .get_path(model_ref.0.id())
-                    .and_then(|path| {
-                        path.path()
-                            .file_stem()
-                            .and_then(|name| name.to_str())
-                            .map(str::to_owned)
-                    })
-                    .unwrap_or_else(|| "Unknown model".to_owned());
-                format!("Model: [1/1] {name}")
-            };
-            let animation = animations.get(&animation_set.0);
-            let animation_position = animation
-                .and_then(|asset| asset.name_to_index.get(&player.clip_name))
-                .map(|&index| index + 1)
-                .unwrap_or(0);
-            let animation_total = animation.map_or(0, |asset| asset.clips.len());
-            let camera_controls = if *mode == ViewerMode::StressTest {
-                "CAMERA:\nRMB: Look around\nM: Toggle mouse capture\nW/A/S/D: Move\nQ/E: Down/up\nShift: Move faster\nScroll: Change speed"
-            } else {
-                "CAMERA:\nRMB: Orbit\nA/D: Orbit left/right\nQ/E: Orbit up/down\nW/S: Zoom in/out"
-            };
-            let model_controls = if *mode == ViewerMode::StressTest {
-                "F: Find animation\nP/N: Previous/next clip\nSpace: Pause/resume/replay\n,/.: Step one frame"
-            } else {
-                "F: Find model/clip/package\nK/M: Previous/next model\nP/N: Previous/next clip\nSpace: Pause/resume/replay\n,/.: Step one frame"
-            };
-            let stress_controls = if *mode == ViewerMode::StressTest {
-                "X: Exit stress test\n"
-            } else {
-                "X: Stress test\n"
-            };
-            let vsync_control = match vsync {
-                Some(true) => "V: Toggle VSync (ON)\n",
-                Some(false) => "V: Toggle VSync (OFF)\n",
-                None => "",
-            };
-            let loop_label = if loop_mode.0 { "ON" } else { "OFF" };
-            cache.body = format!(
-                "{model_line}\nAnimation: [{animation_position}/{animation_total}] {}{}\n\n{camera_controls}\n\nANIMATION:\n{model_controls}\nL: Loop mode ({loop_label})\n\nOTHER:\n{stress_controls}G: Toggle skeleton\nB: Bypass skinning ({})\nC: Toggle model/bone colors ({})\n{vsync_control}H: Hide UI",
-                player.clip_name,
-                if player.playing { "" } else { " (paused)" },
-                if settings.bypass_skinning {
-                    "ON"
-                } else {
-                    "OFF"
-                },
-                if settings.bone_colors {
-                    "bone"
-                } else {
-                    "model"
-                },
-            );
-            if !cache.automated {
-                write!(
-                    cache.body,
-                    "\n\nSPECIAL:\nF5: Voxel hollowing ({:?})",
-                    hollowing.active
-                )
-                .unwrap();
-                if *mode == ViewerMode::SingleModel {
-                    cache.body.push_str("\nF12: Save photograph");
-                }
-            }
-        }
+        refresh_body(cache, &data, &characters, character, vsync);
         cache.content.push_str(&cache.body);
     } else {
         cache.character = None;
@@ -318,5 +223,143 @@ fn update_frame_stats(time: Res<Time>, mut frame_stats: ResMut<FrameStats>) {
     let delta = time.delta_secs();
     if delta.is_finite() && delta > 0.0 {
         frame_stats.average_delta += (delta - frame_stats.average_delta) * 0.08;
+    }
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "Formatting HUD values into a String is infallible"
+)]
+fn refresh_body(
+    cache: &mut HudCache,
+    data: &HudData,
+    characters: &Query<HudCharacter>,
+    (entity, model_ref, animation_set, player, _): HudCharacter,
+    vsync: Option<bool>,
+) {
+    let HudData {
+        progress,
+        settings,
+        hollowing,
+        loop_mode,
+        catalog,
+        selection,
+        mode,
+        animations,
+        ..
+    } = data;
+    // Playback time changes every frame but does not appear on the HUD.
+    if cache.character != Some(entity)
+        || cache.automated != progress.is_some()
+        || hollowing.is_changed()
+        || cache.vsync != vsync
+        || cache.clip != player.clip_name
+        || cache.playing != player.playing
+        || model_ref.is_changed()
+        || animation_set.is_changed()
+        || settings.is_changed()
+        || loop_mode.is_changed()
+        || mode.is_changed()
+        || catalog.is_changed()
+        || selection.is_changed()
+        || animations.is_changed()
+    {
+        cache.character = Some(entity);
+        cache.automated = progress.is_some();
+        cache.vsync = vsync;
+        cache.clip.clone_from(&player.clip_name);
+        cache.playing = player.playing;
+        let model_line = model_label(data, characters, &model_ref);
+        let animation = animations.get(&animation_set.0);
+        let animation_position = animation
+            .and_then(|asset| asset.name_to_index.get(&player.clip_name))
+            .map_or(0, |&index| index + 1);
+        let animation_total = animation.map_or(0, |asset| asset.clips.len());
+        let camera_controls = if **mode == ViewerMode::StressTest {
+            "CAMERA:\nRMB: Look around\nM: Toggle mouse capture\nW/A/S/D: Move\nQ/E: Down/up\nShift: Move faster\nScroll: Change speed"
+        } else {
+            "CAMERA:\nRMB: Orbit\nA/D: Orbit left/right\nQ/E: Orbit up/down\nW/S: Zoom in/out"
+        };
+        let model_controls = if **mode == ViewerMode::StressTest {
+            "F: Find animation\nP/N: Previous/next clip\nSpace: Pause/resume/replay\n,/.: Step one frame"
+        } else {
+            "F: Find model/clip/package\nK/M: Previous/next model\nP/N: Previous/next clip\nSpace: Pause/resume/replay\n,/.: Step one frame"
+        };
+        let stress_controls = if **mode == ViewerMode::StressTest {
+            "X: Exit stress test\n"
+        } else {
+            "X: Stress test\n"
+        };
+        let vsync_control = match vsync {
+            Some(true) => "V: Toggle VSync (ON)\n",
+            Some(false) => "V: Toggle VSync (OFF)\n",
+            None => "",
+        };
+        let loop_label = if loop_mode.0 { "ON" } else { "OFF" };
+        cache.body = format!(
+            "{model_line}\nAnimation: [{animation_position}/{animation_total}] {}{}\n\n{camera_controls}\n\nANIMATION:\n{model_controls}\nL: Loop mode ({loop_label})\n\nOTHER:\n{stress_controls}G: Toggle skeleton\nB: Bypass skinning ({})\nC: Toggle model/bone colors ({})\n{vsync_control}H: Hide UI",
+            player.clip_name,
+            if player.playing { "" } else { " (paused)" },
+            if settings.bypass_skinning {
+                "ON"
+            } else {
+                "OFF"
+            },
+            if settings.bone_colors {
+                "bone"
+            } else {
+                "model"
+            },
+        );
+        if !cache.automated {
+            write!(
+                cache.body,
+                "\n\nSPECIAL:\nF5: Voxel hollowing ({:?})",
+                hollowing.active
+            )
+            .unwrap();
+            if **mode == ViewerMode::SingleModel {
+                cache.body.push_str("\nF12: Save photograph");
+            }
+        }
+    }
+}
+
+fn model_label(
+    data: &HudData,
+    characters: &Query<HudCharacter>,
+    model_ref: &VoxelModelRef,
+) -> String {
+    let HudData {
+        mode,
+        selection,
+        catalog,
+        asset_server,
+        ..
+    } = data;
+    let external_model = selection
+        .character
+        .and_then(|entity| characters.get(entity).ok())
+        .and_then(|_| catalog.models.get(selection.active));
+    if **mode == ViewerMode::StressTest {
+        format!("Model: LAB BENCH ({} models)", catalog.models.len())
+    } else if let Some((name, _)) = external_model {
+        format!(
+            "Model: [{}/{}] {}",
+            selection.active + 1,
+            catalog.models.len(),
+            name
+        )
+    } else {
+        let name = asset_server
+            .get_path(model_ref.0.id())
+            .and_then(|path| {
+                path.path()
+                    .file_stem()
+                    .and_then(|name| name.to_str())
+                    .map(str::to_owned)
+            })
+            .unwrap_or_else(|| "Unknown model".to_owned());
+        format!("Model: [1/1] {name}")
     }
 }

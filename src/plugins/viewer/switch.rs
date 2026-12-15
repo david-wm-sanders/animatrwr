@@ -169,6 +169,10 @@ fn advance(
 }
 
 impl Scene<'_, '_> {
+    #[expect(
+        clippy::expect_used,
+        reason = "The same system just validated the library and its handle in CatalogLoading::poll"
+    )]
     fn publish(&mut self, commands: &mut Commands, assets: &CatalogAssets, next: LoadedCatalog) {
         let previous = self.selection.character.or_else(|| self.demo.single().ok());
         let name = self

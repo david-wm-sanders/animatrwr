@@ -19,6 +19,10 @@ const EXAMPLES: &str = "Examples:
 
 #[derive(Parser)]
 #[command(version, about = "View and benchmark animated RWR voxel models", after_help = EXAMPLES)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "Each switch maps to a separate command-line flag"
+)]
 pub struct Cli {
     /// Override the discovered Running With Rifles installation directory.
     #[arg(long, value_name = "PATH")]
@@ -171,6 +175,10 @@ struct Photographrwr {
 }
 
 impl Cli {
+    #[expect(
+        clippy::expect_used,
+        reason = "Clap requires --output for --render before conversion"
+    )]
     pub fn into_request(self) -> PhotoRequest {
         let p = self.photo;
         PhotoRequest {
@@ -295,7 +303,7 @@ impl Photographrwr {
                     path.display()
                 ));
             }
-            path.parent().unwrap_or(Path::new("."))
+            path.parent().unwrap_or_else(|| Path::new("."))
         };
         // Allow new directories, but an existing ancestor must be a directory.
         for parent in directory.ancestors().filter(|p| !p.as_os_str().is_empty()) {

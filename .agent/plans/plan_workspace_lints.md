@@ -1,6 +1,6 @@
 # animatrwr — Workspace Rust and Clippy lints
 
-**Status** — Stage 5 complete · Stage 6 next · Five workspace packages
+**Status** — Stage 6 complete · Stage 7 next · Five workspace packages
 
 Adopt a shared lint policy that catches errors in parsing, discovery, playback and rendering while keeping tests readable and CLI output stable. Measure the impact before changing manifests. Keep the existing strict workspace check green at each commit.
 
@@ -13,8 +13,8 @@ Adopt a shared lint policy that catches errors in parsing, discovery, playback a
 | 3 | Policy review and adoption strategy | Approved |
 | 4 | Data and catalogue libraries | Complete |
 | 5 | Bevy asset and animation libraries | Complete |
-| 6 | Application, CLI, examples and tests | Next |
-| 7 | Workspace inheritance and final verification | Pending |
+| 6 | Application, CLI, examples and tests | Complete |
+| 7 | Workspace inheritance and final verification | Next |
 
 ## Starting proposal
 
@@ -209,12 +209,25 @@ Used `cargo clippy -p <package> --no-deps --all-targets --locked` with the appro
 
 ## Stage 6 — Application and remaining targets
 
-- [ ] Review CLI validation, catalogue switching, viewer systems and Photographrwr capture. Distinguish recoverable input errors from internal invariants. Keep useful error context.
-- [ ] Check intentional stdout in [package commands](../../src/packages.rs), [LAB BENCH](../../src/plugins/viewer/benchmark.rs), exports and examples. Preserve machine-readable output, stderr diagnostics and exit codes.
-- [ ] Prefer a narrow `#[expect(clippy::…, reason = "…")]` for a known exception. Use a scoped allowance for repeated intentional behaviour where appropriate. Avoid workspace-wide suppression to fix a single site.
-- [ ] Check all targets, including test helpers and examples. Exercise viewer or GPU paths affected by changes and record the commands and outcomes.
+- [x] Review CLI validation, catalogue switching, viewer systems and Photographrwr capture. Distinguish recoverable input errors from internal invariants. Keep useful error context.
+- [x] Check intentional stdout in [package commands](../../src/packages.rs), [LAB BENCH](../../src/plugins/viewer/benchmark.rs), exports and examples. Preserve machine-readable output, stderr diagnostics and exit codes.
+- [x] Prefer a narrow `#[expect(clippy::…, reason = "…")]` for a known exception. Use a scoped allowance for repeated intentional behaviour where appropriate. Avoid workspace-wide suppression to fix a single site.
+- [x] Check all targets, including test helpers and examples. Exercise viewer or GPU paths affected by changes and record the commands and outcomes.
 
 **Acceptance** — The agreed policy passes across the workspace. Review remaining exceptions and any user-visible changes before enabling inheritance.
+
+**Stage 6 results · based on `5d80d67`** — Addressed 141 application findings. Split HUD formatting and benchmark setup into helpers. Grid width now uses integer arithmetic, including just beyond a perfect square. Sequence timestamps retain double-precision calculations until playback conversion. Missing screenshot filenames and outline example failures report errors. Scoped expectations cover validated CLI and catalogue invariants, infallible string formatting, intentional stdout, bounded casts and test assertions.
+
+| Verification | Result |
+| --- | --- |
+| `cargo clippy --workspace --all-targets --locked` | Passed with the approved command-line policy plus `-D warnings` and separately with the existing strict check. Formatting and application Rustdoc passed. |
+| `cargo test -p animatrwr --locked` | 73 passed. Repeated with `--lib` and `--bin animatrwr` separately using `-- --ignored --test-threads=1`. All eight installed and GPU tests passed, including live switching and F12. |
+| Package commands | Listing succeeded. Winter accepted 23 models with vanilla animations. Omitting the library exited 1 with the required flag on stderr. |
+| Debug `--benchmark --package game/vanilla.winter --animations-from game/vanilla` | Quick printed the expected pairing, CSV header and five timing rows. Both grid snapshots retained 24 entries and 4,711,688 bytes. Functional check only. |
+| Debug `--render` | Six panda running frames at 10 FPS (256 × 320), eleven throwing self over frames at 20 FPS (320 × 256) and 23 winter catalogue stills with vanilla animations (256 × 256) matched the previous package discovery references byte for byte. |
+| `cargo build --locked --example outline_references` | Ran the example from an isolated directory. All eight 800 × 600 files saved and the process exited successfully. |
+
+Local logs and outputs are under `target/lint-audit/5d80d67/stage6/`. Workspace inheritance remains scheduled for Stage 7.
 
 ## Stage 7 — Enable inheritance and verify
 

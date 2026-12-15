@@ -115,6 +115,10 @@ mod tests {
     };
 
     #[test]
+    #[expect(
+        clippy::float_cmp,
+        reason = "Both padding values are exactly representable"
+    )]
     fn render_padding_defaults_to_five_percent_and_accepts_overrides() {
         let args = [
             "animatrwr",
@@ -214,6 +218,10 @@ mod tests {
         }
     }
 
+    #[expect(
+        clippy::float_cmp,
+        reason = "Capture must hold the player at exactly time zero"
+    )]
     fn capture_fixture(outlined: bool) {
         let dir = tempfile::tempdir().unwrap();
         let output = dir.path().join("agent.png");
@@ -249,13 +257,6 @@ mod tests {
         .insert_resource(request)
         .add_plugins(PhotographrwrPlugin);
         if !outlined {
-            // Expose the red surface to the transparent background at the silhouette.
-            use bevy_voxel_anim::SkinnedBillboardMaterial;
-            let expose_edges = |mut materials: ResMut<Assets<SkinnedBillboardMaterial>>| {
-                for (_, material) in materials.iter_mut() {
-                    material.uniforms.outline_offset = 0.0;
-                }
-            };
             app.add_systems(
                 PostUpdate,
                 expose_edges
@@ -320,6 +321,17 @@ mod tests {
         );
         assert_eq!(app.run(), AppExit::Success);
         assert!(loaded.load(Ordering::Relaxed));
+        assert_capture_pixels(&output, outlined);
+    }
+
+    // Expose the red surface to the transparent background at the silhouette.
+    fn expose_edges(mut materials: ResMut<Assets<bevy_voxel_anim::SkinnedBillboardMaterial>>) {
+        for (_, material) in materials.iter_mut() {
+            material.uniforms.outline_offset = 0.0;
+        }
+    }
+
+    fn assert_capture_pixels(output: &std::path::Path, outlined: bool) {
         let file = std::io::BufReader::new(std::fs::File::open(output).unwrap());
         let mut reader = png::Decoder::new(file).read_info().unwrap();
         let mut pixels = vec![0; reader.output_buffer_size().unwrap()];
@@ -332,9 +344,9 @@ mod tests {
         // 480 * 10.1% = 48.48 pixels. The square is centred horizontally.
         let mut min = UVec2::MAX;
         let mut max = UVec2::ZERO;
-        for (index, pixel) in samples.iter().enumerate() {
+        for (index, pixel) in (0_u32..).zip(samples) {
             if pixel[3] != 0 {
-                let pos = UVec2::new(index as u32 % 640, index as u32 / 640);
+                let pos = UVec2::new(index % 640, index / 640);
                 min = min.min(pos);
                 max = max.max(pos);
             }

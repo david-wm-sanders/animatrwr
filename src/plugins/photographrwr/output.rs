@@ -47,7 +47,7 @@ pub(in crate::plugins) fn save(
     let parent = path
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
-        .unwrap_or(Path::new("."));
+        .unwrap_or_else(|| Path::new("."));
     fs::create_dir_all(parent)?;
     let mut file = NamedTempFile::new_in(parent)?;
     encode(&mut file, width, height, rgba)?;

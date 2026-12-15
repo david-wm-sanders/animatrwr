@@ -151,8 +151,7 @@ fn playback_shortcuts(
             let end = animation
                 .name_to_index
                 .get(&player.clip_name)
-                .map(|&i| animation.clips[i].end_time)
-                .unwrap_or(f32::MAX);
+                .map_or(f32::MAX, |&i| animation.clips[i].end_time);
             player.time = (player.time + 1.0 / 30.0).min(end);
             player.playing = false;
         }
@@ -172,8 +171,11 @@ fn playback_shortcuts(
                 .unwrap_or(0);
             let count = animation.clips.len();
             if count > 0 {
-                let next =
-                    (current as isize + direction as isize).rem_euclid(count as isize) as usize;
+                let next = if direction > 0 {
+                    (current + 1) % count
+                } else {
+                    current.checked_sub(1).unwrap_or(count - 1)
+                };
                 let name = animation
                     .name_to_index
                     .iter()

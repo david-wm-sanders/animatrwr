@@ -77,6 +77,8 @@ mod tests {
         animation.end_time = 1.;
         animation.keyframes.truncate(1);
         assert_eq!(sample_times(&animation, &rate).unwrap(), [0.]);
+        animation.keyframes.clear();
+        assert!(sample_times(&animation, &rate).is_err());
     }
 }
 
@@ -113,9 +115,19 @@ pub(super) fn output_path(request: &PhotoRequest, index: usize) -> PathBuf {
     }
 }
 
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "Playback uses f32 timestamps after calculating each sample in f64"
+)]
+fn playback_time(seconds: f64) -> f32 {
+    seconds as f32
+}
+
 fn sample_times(clip: &AnimationClip, sampling: &Sampling) -> Result<Vec<f32>, String> {
     let keys = &clip.keyframes;
-    let first = keys.first().ok_or("Selected animation has no keyframes")?;
+    let (Some(first), Some(last)) = (keys.first(), keys.last()) else {
+        return Err("Selected animation has no keyframes".into());
+    };
     let end = clip.end_time;
     if keys.len() == 1 || end <= 0. {
         return Ok(vec![0.]);
@@ -139,24 +151,34 @@ fn sample_times(clip: &AnimationClip, sampling: &Sampling) -> Result<Vec<f32>, S
             } else {
                 time.min(end.into())
             };
-            Ok(vec![time as f32])
+            Ok(vec![playback_time(time)])
         }
         Sampling::Sequence { fps: Some(rate) } => {
-            let step = f64::from(clip.speed) / f64::from(rate);
+            let interval = f64::from(clip.speed) / f64::from(rate);
             // The viewer holds the final key until end_time on a one-shot.
             // Export that pose once, even when the hold spans several ticks.
             let stop = if clip.looped {
                 end
             } else {
-                end.min(keys.last().unwrap().time.max(0.))
+                end.min(last.time.max(0.))
             };
-            let count = (f64::from(stop) / step).ceil();
-            if !step.is_finite() || step <= 0. || count > (1 << f32::MANTISSA_DIGITS) as f64 {
+            let count = (f64::from(stop) / interval).ceil();
+            let max_frames = 1_u32 << f32::MANTISSA_DIGITS;
+            if !interval.is_finite()
+                || interval <= 0.
+                || !(0.0..=f64::from(max_frames)).contains(&count)
+            {
                 return Err("Frame rate exceeds clip timestamp precision. Reduce --fps".into());
             }
             let mut times = Vec::new();
-            for index in 0..count as usize {
-                let time = (index as f64 * step) as f32;
+            #[expect(
+                clippy::cast_possible_truncation,
+                clippy::cast_sign_loss,
+                reason = "The ceiling is integral and bounded by 0..=2^24 above"
+            )]
+            let frame_count = count as u32;
+            for index in 0..frame_count {
+                let time = playback_time(f64::from(index) * interval);
                 if time >= stop {
                     break;
                 }
@@ -169,12 +191,15 @@ fn sample_times(clip: &AnimationClip, sampling: &Sampling) -> Result<Vec<f32>, S
         }
         Sampling::Sequence { fps: None } => {
             let mut times: Vec<_> = keys.iter().map(|key| key.time).collect();
-            if clip.looped
+            #[expect(
+                clippy::float_cmp,
+                reason = "Only an exact authored endpoint duplicates the loop seam"
+            )]
+            let duplicate = clip.looped
                 && first.time == 0.
-                && keys
-                    .last()
-                    .is_some_and(|last| last.time == end && last.positions == first.positions)
-            {
+                && last.time == end
+                && last.positions == first.positions;
+            if duplicate {
                 times.pop();
             }
             Ok(times)

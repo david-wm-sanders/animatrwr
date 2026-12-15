@@ -61,7 +61,8 @@ fn assert_hud_voxels(world: &mut World, expected: usize) {
             format!("Voxels: {gpu} gpu")
         }
         super::VoxelHollowing::Faces | super::VoxelHollowing::Neighbours => {
-            let reduction = 100.0 * (expected - gpu) as f64 / expected.max(1) as f64;
+            let reduction = 100.0 * f64::from(u32::try_from(expected - gpu).unwrap())
+                / f64::from(u32::try_from(expected.max(1)).unwrap());
             format!("Voxels: {gpu} gpu / {expected} src ({reduction:.2}%)")
         }
     };
@@ -211,6 +212,10 @@ fn configure_set_spawns_a_filtered_paused_pose_in_one_update() {
 }
 
 #[test]
+#[expect(
+    clippy::float_cmp,
+    reason = "Switching geometry must leave the paused transition clock unchanged"
+)]
 fn f5_preserves_a_paused_blend_and_switches_the_entire_grid() {
     use bevy_voxel_anim::{CharacterHollowing, VoxelCounts};
     use bevy_voxel_anim::{VoxelHollowing::*, components::ClipTransition};
@@ -323,6 +328,11 @@ fn space_replays_finished_clips_and_resumes_mid_clip() {
 }
 
 #[test]
+#[expect(
+    clippy::float_cmp,
+    clippy::too_many_lines,
+    reason = "Follow the same players through mode changes and check the exact clamped endpoint"
+)]
 fn loop_mode_wraps_without_completion_and_carries_through_the_grid() {
     let mut app = viewer_with_catalog();
     let world = app.world_mut();
@@ -839,7 +849,9 @@ fn typing_xmas_keeps_the_picker_open_until_escape() {
     assert!(*app.world().resource::<super::ViewerMode>() == super::ViewerMode::StressTest);
 }
 
+#[expect(clippy::float_cmp, reason = "Check the exact configured far plane")]
 fn assert_viewer_camera(world: &mut World, grid_size: Option<usize>) {
+    use bevy::camera::visibility::RenderLayers;
     assert_eq!(
         world.resource::<ClearColor>().0,
         Color::srgb(0.1, 0.1, 0.12)
@@ -847,7 +859,6 @@ fn assert_viewer_camera(world: &mut World, grid_size: Option<usize>) {
     let far = grid_size.map_or(1000.0, |n| {
         super::stress_test::Grid::new(n).camera_distance() * 4.0
     });
-    use bevy::camera::visibility::RenderLayers;
     let (camera, projection, layers) = world
         .query_filtered::<(&Camera, &Projection, Option<&RenderLayers>), With<Camera3d>>()
         .single(world)
@@ -917,6 +928,10 @@ fn installed_catalog_and_grid() {
 
 #[test]
 #[ignore = "requires installed RWR packages, Workshop optional"]
+#[expect(
+    clippy::print_stdout,
+    reason = "Report installed catalogue checks and measurements under --nocapture"
+)]
 fn installed_package_viewer_and_grid() {
     use rwr_catalog::{PackageIndex, discovery::DiscoveryOptions, integration::PackageRequest};
     let discovery = DiscoveryOptions {
@@ -979,6 +994,10 @@ pub(super) fn external_viewer(app: App) -> App {
     app
 }
 
+#[expect(
+    clippy::print_stdout,
+    reason = "Report installed catalogue checks and measurements under --nocapture"
+)]
 fn exercise_catalogue(app: App) {
     let mut app = external_viewer(app);
     let candidates = app
@@ -1044,7 +1063,10 @@ fn exercise_catalogue(app: App) {
         assert_eq!(count::<SkinnedMeshInstance>(world), expected * 2);
         assert_hud_voxels(world, if grid { grid_total } else { single_total });
         let cache = world.resource::<VoxelGeometryCache>();
-        assert_eq!(cache.misses(), *warmed.get_or_insert(cache.misses()));
+        assert_eq!(
+            cache.misses(),
+            *warmed.get_or_insert_with(|| cache.misses())
+        );
     }
     let payload = world.resource::<VoxelGeometryCache>().payload_bytes();
     let counts = world.resource::<VoxelGeometryCache>().counts();
@@ -1070,7 +1092,7 @@ fn exercise_catalogue(app: App) {
         );
         assert_eq!(
             cache.payload_bytes(),
-            *adjacent_payload.get_or_insert(cache.payload_bytes())
+            *adjacent_payload.get_or_insert_with(|| cache.payload_bytes())
         );
     }
     assert_eq!(world.resource::<ViewerSelection>().active, index);
@@ -1140,6 +1162,10 @@ fn f12_respects_viewer_state_and_cleans_up_after_timeout() {
 
 #[test]
 #[ignore = "requires installed RWR models"]
+#[expect(
+    clippy::print_stdout,
+    reason = "Report installed catalogue checks and measurements under --nocapture"
+)]
 fn measure_catalogue_interiors() {
     use bevy_rwr_assets::VoxelPoint;
     use bevy_voxel_anim::{VoxelHollowing::Neighbours, surface_points};

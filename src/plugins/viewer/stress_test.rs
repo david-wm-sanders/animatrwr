@@ -36,13 +36,17 @@ impl Grid {
     const SPACING: f32 = 65.0;
 
     pub(super) fn new(count: usize) -> Self {
-        let columns = (count as f32).sqrt().ceil().max(1.0) as usize;
+        let columns = count.saturating_sub(1).isqrt() + 1;
         Self {
             columns,
             rows: count.div_ceil(columns),
         }
     }
 
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "Grid coordinates use Bevy world-space floats, indexing remains integral"
+    )]
     fn position(&self, index: usize) -> Vec3 {
         let centered = |i: usize, n: usize| (i as f32 - (n as f32 - 1.0) * 0.5) * Self::SPACING;
         Vec3::new(
@@ -52,6 +56,10 @@ impl Grid {
         )
     }
 
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "Grid coordinates use Bevy world-space floats, indexing remains integral"
+    )]
     pub(super) fn camera_distance(&self) -> f32 {
         (self.columns.max(self.rows) as f32 * Self::SPACING * 0.5 * 3.5).max(180.0)
     }
@@ -202,6 +210,19 @@ mod tests {
     use super::*;
 
     #[test]
+    fn grid_width_rounds_up_only_after_a_complete_square() {
+        assert_eq!(Grid::new(0).columns, 1);
+        for side in [1, 16, 4096] {
+            assert_eq!(Grid::new(side * side).columns, side);
+            assert_eq!(Grid::new(side * side + 1).columns, side + 1);
+        }
+    }
+
+    #[test]
+    #[expect(
+        clippy::float_cmp,
+        reason = "Grid spacing and half-spacing are exactly representable"
+    )]
     fn centers_grid_and_preserves_spacing_on_incomplete_rows() {
         assert_eq!(Grid::new(1).position(0), Vec3::ZERO);
         let grid = Grid::new(267);

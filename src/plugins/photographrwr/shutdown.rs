@@ -14,7 +14,7 @@ const STARTUP: &str = "initialising Bevy and the GPU adapter/device";
 
 /// Run the standalone CLI. A blocked driver or filesystem can prevent Bevy
 /// from ticking, so this entry point may terminate the process on timeout.
-/// Embedded applications should install [PhotographrwrPlugin] directly.
+/// Embedded applications should install [`PhotographrwrPlugin`] directly.
 pub fn run_headless(root: Option<&Path>, request: PhotoRequest) -> AppExit {
     run_headless_package(
         PackageRequest {
@@ -28,7 +28,7 @@ pub fn run_headless(root: Option<&Path>, request: PhotoRequest) -> AppExit {
     )
 }
 
-/// Run a package-scoped capture with the same discovery and GPU timeout as [run_headless].
+/// Run a package-scoped capture with the same discovery and GPU timeout as [`run_headless`].
 pub fn run_headless_package(package: PackageRequest, request: PhotoRequest) -> AppExit {
     let (sender, receiver) = mpsc::channel();
     let mut preparation = Preparation {

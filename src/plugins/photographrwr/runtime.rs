@@ -72,7 +72,7 @@ pub enum PreparedPhoto {
 pub(super) struct PreparingCharacter(pub Entity);
 
 /// Installs the complete windowless application, including Bevy's renderer.
-/// Register the RWR source and insert a [PhotoRequest] before running.
+/// Register the RWR source and insert a [`PhotoRequest`] before running.
 pub struct PhotographrwrPlugin;
 
 impl Plugin for PhotographrwrPlugin {
@@ -123,6 +123,10 @@ impl Plugin for PhotographrwrPlugin {
     }
 }
 
+#[expect(
+    clippy::print_stdout,
+    reason = "The CLI reports the selected package, progress and saved images"
+)]
 fn start_loading(
     device: Res<bevy::render::renderer::RenderDevice>,
     request: Res<PhotoRequest>,
@@ -375,6 +379,10 @@ pub(super) struct CaptureCompletion<'w, 's> {
     pub exit: MessageWriter<'w, AppExit>,
 }
 
+#[expect(
+    clippy::print_stdout,
+    reason = "The CLI reports the selected package, progress and saved images"
+)]
 fn finish_preparation(
     mut frames: Option<ResMut<Frames>>,
     mut players: Query<&mut AnimationPlayer>,
@@ -393,6 +401,9 @@ fn finish_preparation(
     } = completion;
     if !preparation.stopped() && captured.is_none() {
         return;
+    }
+    if !preparation.stopped() && frames.is_none() {
+        preparation.fail("Missing frame schedule during capture".into());
     }
     if !preparation.stopped()
         && let Some(frames) = frames.as_deref_mut()
@@ -443,10 +454,10 @@ fn finish_preparation(
             println!("Voxels: {}", counts.gpu);
         }
     }
-    if matches!(request.sampling, Sampling::Sequence { .. }) {
+    if let (Sampling::Sequence { .. }, Some(frames)) = (&request.sampling, frames) {
         println!(
             "Saved {} frames to {}",
-            frames.unwrap().index,
+            frames.index,
             request.output.display()
         );
     } else {

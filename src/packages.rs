@@ -42,6 +42,7 @@ pub fn run(args: PackageArgs, rwr_dir: Option<PathBuf>) -> Result<(), String> {
     batch(&index)
 }
 
+#[expect(clippy::print_stdout, reason = "Package reports are CLI output")]
 fn list(index: &PackageIndex) {
     println!("Key\tOrigin\tDisplay name\tModels directory\tLocal animations");
     for package in index.packages() {
@@ -79,6 +80,7 @@ enum Status {
     NoCharacters,
 }
 
+#[expect(clippy::print_stdout, reason = "Package reports are CLI output")]
 fn report(
     package: &DiscoveredPackage,
     library: Option<&DiscoveredPackage>,
@@ -123,6 +125,7 @@ fn report(
     }
 }
 
+#[expect(clippy::print_stdout, reason = "Package reports are CLI output")]
 fn batch(index: &PackageIndex) -> Result<(), String> {
     let (mut compatible, mut partial, mut failed, mut missing, mut empty) = (0, 0, 0, 0, 0);
     for package in index.packages() {

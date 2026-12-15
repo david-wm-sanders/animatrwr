@@ -59,7 +59,8 @@ impl Framing {
             zoom,
             ..
         } = self;
-        let aspect = size.x as f32 / size.y as f32;
+        let pixels = size.as_vec2();
+        let aspect = pixels.x / pixels.y;
         let tangent = (fov.to_radians() * 0.5).tan();
         let fov = 2. * (tangent / zoom).atan();
         if !(fov > 0. && fov < std::f32::consts::PI) {
@@ -183,7 +184,7 @@ impl PoseBounds {
             depth * 1e-5
         };
         let far = (depth + bias) * (1. + 32. * f32::EPSILON);
-        if !transform.translation.is_finite() || !far.is_finite() || !(near > 0. && near < far) {
+        if !(transform.translation.is_finite() && far.is_finite() && near > 0. && near < far) {
             return Err("Cannot represent fitted camera position or clipping planes");
         }
         let projection = PerspectiveProjection {
@@ -296,8 +297,8 @@ mod tests {
         for distance in [None, Some(30.)] {
             for target in [None, Some(Vec3::new(2., 3., 4.))] {
                 let base = Framing {
-                    distance,
                     target,
+                    distance,
                     ..settings(rotation, UVec2::splat(512))
                 };
                 let (eye, _) = base.fit(&pose, 1., 0.).unwrap();

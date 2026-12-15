@@ -260,7 +260,15 @@ fn finish(
 }
 
 fn next_path(base: &Path) -> std::io::Result<PathBuf> {
-    let stem = base.file_name().unwrap().to_string_lossy();
+    let stem = base
+        .file_name()
+        .ok_or_else(|| {
+            std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "Missing screenshot filename",
+            )
+        })?
+        .to_string_lossy();
     for number in 1u64.. {
         let path = base.with_file_name(format!("{stem}_{number:04}.png"));
         if !path.try_exists()? {
@@ -312,6 +320,10 @@ mod tests {
     #[test]
     fn safe_names_preserve_existing_shots() {
         let dir = tempfile::tempdir().unwrap();
+        assert_eq!(
+            next_path(Path::new("")).unwrap_err().kind(),
+            std::io::ErrorKind::InvalidInput
+        );
         assert_eq!(safe_part("../dancing, flossing:*?"), "dancing_flossing");
         assert_eq!(safe_part("..."), "unknown");
         let base = dir.path().join("agent_still");
@@ -326,6 +338,11 @@ mod tests {
 
     #[test]
     #[ignore = "requires a graphics adapter"]
+    #[expect(
+        clippy::float_cmp,
+        clippy::too_many_lines,
+        reason = "One GPU lifecycle verifies two captures and that the playback clock changed at all"
+    )]
     fn f12_preserves_pose_excludes_overlays_and_releases_draws() {
         let dir = tempfile::tempdir().unwrap();
         let mut app = App::new();
@@ -438,7 +455,10 @@ mod tests {
             .collect::<Vec<_>>();
         files.sort();
         assert_eq!(files.len(), 2);
-        assert!(std::fs::read(&files[0]).unwrap() == std::fs::read(&files[1]).unwrap());
+        assert_eq!(
+            std::fs::read(&files[0]).unwrap(),
+            std::fs::read(&files[1]).unwrap()
+        );
         let mut reader = png::Decoder::new(std::io::BufReader::new(
             std::fs::File::open(&files[0]).unwrap(),
         ))

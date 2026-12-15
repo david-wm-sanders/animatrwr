@@ -85,6 +85,10 @@ fn setup_demo_character(mut commands: Commands, asset_server: Res<AssetServer>) 
     commands.entity(entity).insert(DemoCharacter);
 }
 
+#[expect(
+    clippy::expect_used,
+    reason = "CatalogLoading::poll publishes only after inserting or validating the animation handle in these assets"
+)]
 fn finish_external_catalog(
     mut commands: Commands,
     mut catalog: ResMut<LoadedCatalog>,
@@ -154,8 +158,7 @@ pub(super) fn preferred_clip(animation: &VoxelAnimationAsset) -> String {
         .iter()
         .filter(|(name, index)| !name.is_empty() && **index < animation.clips.len())
         .min_by_key(|(name, index)| (*index, name.parse::<usize>().is_ok(), *name))
-        .map(|(name, _)| name.clone())
-        .unwrap_or_else(|| "0".to_owned())
+        .map_or_else(|| "0".to_owned(), |(name, _)| name.clone())
 }
 
 pub(super) fn activate_external_model(
@@ -181,8 +184,7 @@ pub(super) fn activate_external_model(
     };
     let clip_name = selected_clip
         .filter(|name| animation.name_to_index.contains_key(*name))
-        .map(str::to_owned)
-        .unwrap_or_else(|| preferred_clip(animation));
+        .map_or_else(|| preferred_clip(animation), str::to_owned);
     selection.character = Some(spawn_voxel_character(
         commands,
         model_handle.clone(),
@@ -196,6 +198,7 @@ pub(super) fn activate_external_model(
 mod tests {
     use super::*;
     use bevy_rwr_assets::RwrXmlAsset;
+    use rwr_catalog::integration::CatalogInput;
 
     fn animations() -> VoxelAnimationAsset {
         bevy_rwr_assets::parse_animation_asset(include_str!("../../assets/soldier.animations"))
@@ -215,7 +218,6 @@ mod tests {
         let handles = ["zebra", "soldier_agent_female", "alpha"]
             .map(|name| (name.to_owned(), xml.reserve_handle()));
         let animations = xml.add(RwrXmlAsset::Animations(animation));
-        use rwr_catalog::integration::CatalogInput;
         app.insert_resource(CatalogLoading {
             pending_models: handles
                 .iter()

@@ -37,7 +37,7 @@ enum SearchTab {
 
 impl SearchTab {
     fn cycle(self, back: bool) -> Self {
-        use SearchTab::*;
+        use SearchTab::{Libraries, Models, Packages};
         match (self, back) {
             (Models, false) | (Libraries, true) => Packages,
             (Packages, false) | (Models, true) => Libraries,
@@ -852,9 +852,9 @@ fn scroll_results(
         y = max;
     }
     let y = y.clamp(0., max);
-    if scroll.y != y {
-        scroll.y = y;
-    }
+    scroll
+        .map_unchanged(|position| &mut position.y)
+        .set_if_neq(y);
 }
 
 fn reveal_focused_row(
@@ -873,15 +873,15 @@ fn reveal_focused_row(
     else {
         return;
     };
-    let Ok((viewport, viewport_transform, mut scroll)) = results.single_mut() else {
+    let Ok((viewport, viewport_transform, scroll)) = results.single_mut() else {
         return;
     };
     let center = row_transform.affine().translation.y - viewport_transform.affine().translation.y;
     // Use the current layout, including the filter and any scroll offset applied this frame.
     let y = scroll_to_reveal_row(viewport, row, center);
-    if scroll.y != y {
-        scroll.y = y;
-    }
+    scroll
+        .map_unchanged(|position| &mut position.y)
+        .set_if_neq(y);
 }
 
 fn scroll_to_reveal_row(viewport: &ComputedNode, row: &ComputedNode, center: f32) -> f32 {
@@ -972,6 +972,10 @@ mod tests {
     use super::*;
 
     #[test]
+    #[expect(
+        clippy::float_cmp,
+        reason = "The layout fixture uses integral pixel offsets"
+    )]
     fn keyboard_scroll_reveals_rows_at_both_edges_in_logical_pixels() {
         let viewport = ComputedNode {
             size: Vec2::splat(100.),
