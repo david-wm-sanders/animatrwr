@@ -11,64 +11,11 @@ pub use runtime::{PhotoRequest, PhotographrwrPlugin, PreparedPhoto, Sampling};
 pub use shutdown::run_headless;
 
 use crate::assets::{RwrXmlAsset, VoxelAnimationAsset, VoxelModelAsset};
-use crate::catalog::{CatalogAssets, DiscoveredRwrFiles, ModelError, request_xml};
-use bevy::asset::LoadState;
+pub use crate::catalog::PendingSelection;
+use crate::catalog::{CatalogAssets, DiscoveredRwrFiles, ModelError};
 use bevy::prelude::*;
-use std::path::{Path, PathBuf};
-
-fn model_path<'a>(paths: &'a [PathBuf], name: &str) -> Result<&'a Path, String> {
-    let matches: Vec<_> = paths
-        .iter()
-        .filter(|path| {
-            path.file_stem()
-                .and_then(|stem| stem.to_str())
-                .is_some_and(|stem| stem.eq_ignore_ascii_case(name))
-        })
-        .collect();
-    match matches.as_slice() {
-        [] => Err(format!("No discovered model matches '{name}'")),
-        [path] => Ok(path.as_path()),
-        _ => {
-            let paths = matches
-                .iter()
-                .map(|path| path.display().to_string())
-                .collect::<Vec<_>>();
-            Err(format!("Ambiguous model '{name}': {}", paths.join(", ")))
-        }
-    }
-}
-
-fn clip_key(animation: &VoxelAnimationAsset, name: &str) -> Result<String, String> {
-    let names = &animation.name_to_index;
-    if names.contains_key(name) {
-        return Ok(name.to_owned());
-    }
-    let mut matches: Vec<_> = names
-        .iter()
-        .filter(|(key, _)| key.eq_ignore_ascii_case(name))
-        .collect();
-    // Several aliases may point at one clip. Choose a stable playback key.
-    matches.sort_unstable();
-    let Some(&(key, index)) = matches.first() else {
-        return Err(format!("Animation '{name}' was not found"));
-    };
-    if matches.iter().any(|&(_, other)| other != index) {
-        let keys = matches
-            .iter()
-            .map(|(key, _)| key.as_str())
-            .collect::<Vec<_>>();
-        return Err(format!("Ambiguous animation '{name}': {}", keys.join(", ")));
-    }
-    Ok(key.clone())
-}
-
-/// Strong XML handles retained until the selected files have loaded.
-#[derive(Resource, Clone)]
-pub struct PendingSelection {
-    model: Option<Handle<RwrXmlAsset>>,
-    animations: Handle<RwrXmlAsset>,
-    clip: String,
-}
+use rwr_catalog::clip_key;
+use std::path::PathBuf;
 
 /// The individual model or ordered candidates for a catalogue export.
 #[derive(Debug)]
@@ -100,34 +47,12 @@ pub struct SelectionLoader<'w> {
 impl SelectionLoader<'_> {
     /// Resolve the stem before queuing XML. Pass `None` for `--all-models`.
     pub fn request(&self, model: Option<&str>, clip: &str) -> Result<PendingSelection, String> {
-        let path = model
-            .map(|name| model_path(&self.files.models, name))
-            .transpose()?;
-        if self.files.models.is_empty() {
-            return Err("No RWR model candidates were discovered".into());
-        }
-        let animations = self
-            .files
-            .animations
-            .as_deref()
-            .ok_or("Missing soldier_animations.xml")?;
-        Ok(PendingSelection {
-            model: path.map(|path| request_xml(&self.assets.server, path)),
-            animations: request_xml(&self.assets.server, animations),
-            clip: clip.to_owned(),
-        })
+        self.assets.request(&self.files, model, clip)
     }
 
-    /// Check both requests for failure even while another file is still loading.
+    /// Report failures even while other requests are outstanding.
     pub fn ready(&self, pending: &PendingSelection) -> Result<bool, String> {
-        let mut ready = true;
-        for handle in pending.model.iter().chain([&pending.animations]) {
-            if let Some(LoadState::Failed(error)) = self.assets.server.get_load_state(handle.id()) {
-                return Err(error.to_string());
-            }
-            ready &= self.assets.ready(handle);
-        }
-        Ok(ready)
+        self.assets.selection_ready(pending)
     }
 
     fn load_model(
@@ -178,15 +103,15 @@ impl SelectionLoader<'_> {
             .assets
             .take_animations(pending.animations)
             .map_err(|error| format!("{path}: {error}"))?;
-        let clip = clip_key(&animations, &pending.clip)?;
+        let clip = clip_key(&animations.name_to_index, &pending.clip)?;
         let subject = if let Some(handle) = pending.model {
             Subject::Model(self.load_model(handle, count)?)
         } else {
             info!(
                 "Photographrwr: {} catalogue candidates, clip '{clip}'",
-                self.files.models.len()
+                self.files.models().len()
             );
-            Subject::Catalogue(self.files.models.clone())
+            Subject::Catalogue(self.files.models().to_vec())
         };
         Ok(Selection {
             subject,

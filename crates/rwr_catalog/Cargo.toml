@@ -1,0 +1,20 @@
+[package]
+name = "rwr_catalog"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[features]
+default = []
+bevy = ["dep:bevy", "dep:bevy_rwr_assets"]
+
+[dependencies]
+rwr_data = { path = "../rwr_data" }
+bevy = { workspace = true, optional = true, features = ["bevy_asset", "bevy_log"] }
+bevy_rwr_assets = { path = "../bevy_rwr_assets", optional = true }
+
+[target.'cfg(windows)'.dependencies]
+winreg = "0.55"
+
+[dev-dependencies]
+tempfile = "3"

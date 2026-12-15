@@ -147,9 +147,9 @@ dependencies = [
  "bytemuck",
  "clap",
  "png",
+ "rwr_catalog",
  "rwr_data",
  "tempfile",
- "winreg",
 ]
 
 [[package]]
@@ -3848,6 +3848,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "69e4ce4a039f42bf25920b95667e4d789e98749ab11bbb8d2c2936f788421bb5"
 dependencies = [
  "twox-hash",
+]
+
+[[package]]
+name = "rwr_catalog"
+version = "0.1.0"
+dependencies = [
+ "bevy",
+ "bevy_rwr_assets",
+ "rwr_data",
+ "tempfile",
+ "winreg",
 ]
 
 [[package]]

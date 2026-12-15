@@ -1180,7 +1180,7 @@ fn installed_catalog_and_grid() {
     let candidates = app
         .world()
         .resource::<super::DiscoveredRwrFiles>()
-        .models
+        .models()
         .len();
     assert!(candidates > 0);
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);

@@ -123,13 +123,13 @@ fn capture(
             .collect();
         assert_eq!(
             grid.len(),
-            files.models.len(),
+            files.models().len(),
             "A complete vanilla catalogue is required"
         );
         grid.sort_by(|(a, _), (b, _)| a.z.total_cmp(&b.z).then(a.x.total_cmp(&b.x)));
         ["soldier_agent_female", "costume_panda"].map(|model| {
             let i = files
-                .models
+                .models()
                 .iter()
                 .position(|p| p.file_stem().is_some_and(|s| s == model))
                 .expect("Missing reference model");

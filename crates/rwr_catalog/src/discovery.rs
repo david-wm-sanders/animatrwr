@@ -1,8 +1,8 @@
 //! Resolve the game installation and find vanilla model and animation XML.
-//! Discovery runs before the Bevy logger starts, so diagnostics go to stderr.
-use bevy::prelude::*;
+//! Discovery diagnostics go to stderr so tools can use stdout for results.
 use std::path::{Path, PathBuf};
 
+#[cfg(windows)]
 const RWR_APP_ID: &str = "270150";
 
 /// Uses an explicit installation directory or, on Windows, searches Steam libraries.

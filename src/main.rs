@@ -159,10 +159,10 @@ mod tests {
             "rwr",
             AssetSourceBuilder::new(move || Box::new(reader.clone())),
         )
-        .insert_resource(DiscoveredRwrFiles {
-            models: vec!["agent.xml".into(), "missing.xml".into(), "blue.xml".into()],
-            animations: Some("clips.xml".into()),
-        })
+        .insert_resource(DiscoveredRwrFiles::new(
+            vec!["agent.xml".into(), "missing.xml".into(), "blue.xml".into()],
+            Some("clips.xml".into()),
+        ))
         .insert_resource(request)
         .add_plugins(PhotographrwrPlugin);
         assert_eq!(app.run(), AppExit::error());
@@ -207,10 +207,10 @@ mod tests {
             "rwr",
             AssetSourceBuilder::new(move || Box::new(reader.clone())),
         )
-        .insert_resource(DiscoveredRwrFiles {
-            models: vec!["agent.xml".into()],
-            animations: Some("clips.xml".into()),
-        })
+        .insert_resource(DiscoveredRwrFiles::new(
+            vec!["agent.xml".into()],
+            Some("clips.xml".into()),
+        ))
         .insert_resource(request)
         .add_plugins(PhotographrwrPlugin);
         if !outlined {

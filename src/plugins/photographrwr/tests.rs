@@ -2,6 +2,7 @@ use super::*;
 use crate::assets::RwrXmlLoader;
 use bevy::asset::io::{AssetSourceBuilder, memory::MemoryAssetReader};
 use bevy::ecs::system::SystemState;
+use std::path::Path;
 use std::time::{Duration, Instant};
 
 const MODEL: &str = r#"<model>
@@ -20,27 +21,6 @@ const CLIPS: &str = r#"<animations><animation comment="running" end="1" loop="1"
     <frame time="0"><position x="0" y="0" z="0"/><position x="0" y="1" z="0"/></frame>
 </animation></animations>"#;
 
-#[test]
-fn model_matches_only_a_unique_complete_stem() {
-    let paths = [PathBuf::from("a/Agent.xml"), PathBuf::from("b/agent.xml")];
-    assert!(model_path(&paths, "age").is_err());
-    let err = model_path(&paths, "Agent").unwrap_err();
-    assert!(err.contains("a/Agent.xml") && err.contains("b/agent.xml"));
-}
-
-#[test]
-fn exact_clip_and_numeric_alias_take_priority_over_case_matching() {
-    let mut clips = crate::parsing::parse_animation_asset(CLIPS).unwrap();
-    clips.name_to_index.insert("Running".into(), 0);
-    assert_eq!(clip_key(&clips, "RUNNING").unwrap(), "Running");
-    clips.name_to_index.insert("Running".into(), 1);
-    assert_eq!(clip_key(&clips, "running").unwrap(), "running");
-    assert_eq!(clip_key(&clips, "0").unwrap(), "0");
-    let err = clip_key(&clips, "RUNNING").unwrap_err();
-    assert!(err.contains("Running") && err.contains("running"));
-    assert!(clip_key(&clips, "missing").is_err());
-}
-
 fn load(model: Option<&str>, xml: &str, clips: &str) -> Result<Selection, String> {
     let reader = MemoryAssetReader::default();
     reader.root.insert_asset_text(Path::new("agent.xml"), xml);
@@ -55,10 +35,10 @@ fn load(model: Option<&str>, xml: &str, clips: &str) -> Result<Selection, String
     .init_asset_loader::<RwrXmlLoader>()
     .init_asset::<VoxelAnimationAsset>()
     .init_asset::<VoxelModelAsset>()
-    .insert_resource(DiscoveredRwrFiles {
-        models: vec!["zebra.xml".into(), "agent.xml".into()],
-        animations: Some("clips.xml".into()),
-    });
+    .insert_resource(DiscoveredRwrFiles::new(
+        vec!["zebra.xml".into(), "agent.xml".into()],
+        Some("clips.xml".into()),
+    ));
     let mut state = SystemState::<SelectionLoader>::new(app.world_mut());
     let pending = state
         .get_mut(app.world_mut())

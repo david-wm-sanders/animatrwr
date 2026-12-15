@@ -28,9 +28,9 @@
 #![deny(rustdoc::broken_intra_doc_links)]
 
 pub use bevy_rwr_assets as assets;
-pub mod catalog;
+pub use rwr_catalog::integration as catalog;
 pub mod components;
-pub mod discovery;
+pub use rwr_catalog::discovery;
 pub mod parsing;
 pub mod plugins;
 pub mod systems;

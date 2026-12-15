@@ -1,8 +1,9 @@
 //! External XML requests resolve asynchronously while the embedded demo is visible.
 //! Replace the demo only after the entire catalog has been checked for compatibility.
 use super::{ViewerHollowing, stress_test::StressTestCharacter};
-use crate::assets::{RwrXmlAsset, VoxelAnimationAsset, VoxelModelAsset};
-use crate::catalog::{CatalogAssets, DiscoveredRwrFiles, ModelError, request_xml};
+use crate::assets::{VoxelAnimationAsset, VoxelModelAsset};
+use crate::catalog::{CatalogAssets, DiscoveredRwrFiles, load_external_catalog};
+pub(super) use crate::catalog::{CatalogLoading, LoadedCatalog as ModelCatalog};
 use crate::components::PendingVoxelCharacter;
 use crate::plugins::voxel_anim::{
     CharacterHollowing, VoxelAnimSet, spawn_voxel_character, switch_geometry,
@@ -12,20 +13,6 @@ use bevy::prelude::*;
 /// Marks the embedded character that is replaced when external assets are ready.
 #[derive(Component)]
 pub struct DemoCharacter;
-
-#[derive(Resource, Default)]
-pub(super) struct CatalogLoading {
-    pending_models: Vec<(String, Handle<RwrXmlAsset>)>,
-    pending_animations: Option<Handle<RwrXmlAsset>>,
-    pub(super) finished: bool,
-}
-
-/// Typed handles retained for the lifetime of the viewer.
-#[derive(Resource, Default)]
-pub(super) struct ModelCatalog {
-    pub models: Vec<(String, Handle<VoxelModelAsset>)>,
-    pub animations: Option<Handle<VoxelAnimationAsset>>,
-}
 
 #[derive(Resource, Default)]
 pub(super) struct ViewerSelection {
@@ -96,32 +83,6 @@ fn setup_demo_character(mut commands: Commands, asset_server: Res<AssetServer>) 
     commands.entity(entity).insert(DemoCharacter);
 }
 
-fn load_external_catalog(
-    files: Res<DiscoveredRwrFiles>,
-    asset_server: Res<AssetServer>,
-    mut loading: ResMut<CatalogLoading>,
-) {
-    for path in &files.models {
-        debug!("Requesting external RWR model XML: {}", path.display());
-        let name = path
-            .file_stem()
-            .unwrap_or_default()
-            .to_string_lossy()
-            .into_owned();
-        loading
-            .pending_models
-            .push((name, request_xml(&asset_server, path)));
-    }
-    loading.pending_animations = files.animations.as_ref().map(|path| {
-        info!("Requesting external RWR animation XML: {}", path.display());
-        request_xml(&asset_server, path)
-    });
-    info!(
-        "Queued {} external model XML files",
-        loading.pending_models.len()
-    );
-}
-
 fn finish_external_catalog(
     mut commands: Commands,
     mut catalog: ResMut<ModelCatalog>,
@@ -133,65 +94,27 @@ fn finish_external_catalog(
     if loading.finished {
         return;
     }
-    // Publish the catalogue atomically in discovery order. Keep the handles
-    // alive while the asset server finishes the remaining requests.
-    if loading
-        .pending_animations
-        .as_ref()
-        .is_some_and(|handle| !assets.ready(handle))
-        || loading
-            .pending_models
-            .iter()
-            .any(|(_, handle)| !assets.ready(handle))
-    {
-        return;
-    }
-    loading.finished = true;
-    let pending = std::mem::take(&mut loading.pending_models);
-    let Some(handle) = loading.pending_animations.take() else {
-        warn!("No RWR soldier animation file found; using embedded fallback");
-        return;
-    };
-    let (animation_data, particle_count) = match assets.take_animations(handle) {
-        Ok(validated) => validated,
+    let loaded = match loading.poll(&mut assets) {
+        Ok(None) => return,
         Err(reason) => {
             warn!("{reason}; keeping embedded fallback");
             return;
         }
+        Ok(Some(loaded)) => loaded,
     };
-    let frame_count: usize = animation_data.clips.iter().map(|c| c.keyframes.len()).sum();
-    info!(
-        "Parsed external soldier animations ({} clips, {frame_count} frames, {particle_count} particles per frame)",
-        animation_data.clips.len()
+    let active_model = preferred_model(&loaded.models);
+    let model = loaded.models[active_model].1.clone();
+    let animation = loaded
+        .animations
+        .clone()
+        .expect("a published catalogue has animations");
+    let clip = preferred_clip(
+        assets
+            .animations
+            .get(&animation)
+            .expect("animations were just inserted"),
     );
-
-    let (mut incompatible, mut failed, mut wrong_type) = (0, 0, 0);
-    for (name, handle) in pending {
-        match assets.take_model(handle, particle_count) {
-            Ok(model) => catalog.models.push((name, model)),
-            Err(ModelError::Incompatible { actual }) => {
-                incompatible += 1;
-                warn!(
-                    "Skipping {name}: model has {actual} particles, soldier animations require {particle_count}"
-                );
-            }
-            Err(ModelError::WrongType) => wrong_type += 1,
-            Err(ModelError::LoadFailed) => failed += 1,
-        }
-    }
-    info!(
-        "RWR asset summary: {} models loaded, {incompatible} incompatible, {failed} failed to parse/load, {wrong_type} contained non-model XML",
-        catalog.models.len()
-    );
-    let active_model = preferred_model(&catalog.models);
-    let Some((_, model)) = catalog.models.get(active_model) else {
-        warn!("No RWR models are compatible with soldier_animations.xml; using embedded fallback");
-        return;
-    };
-    let model = model.clone();
-    let clip = preferred_clip(&animation_data);
-    let animation = assets.animations.add(animation_data);
-    catalog.animations = Some(animation.clone());
+    *catalog = loaded;
     for entity in &fallback {
         commands.entity(entity).despawn();
     }
@@ -262,6 +185,7 @@ pub(super) fn activate_external_model(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::assets::RwrXmlAsset;
 
     fn animations() -> VoxelAnimationAsset {
         crate::parsing::parse_animation_asset(include_str!("../../assets/soldier.animations"))

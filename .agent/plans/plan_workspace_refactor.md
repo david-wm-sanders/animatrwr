@@ -1,6 +1,6 @@
 # animatrwr — Cargo workspace and modular architecture
 
-**Status** — Phase 3 complete · Checkpoint C approved · Phase 4 next · Bevy 0.20.1
+**Status** — Phase 4 complete · Checkpoint D approved · Phase 5 next · Bevy 0.20.1
 
 Make RWR files and installed catalogues useful to ordinary Rust tools. Let Bevy applications animate bundled characters without installing RWR or pulling in Steam discovery. Keep the viewer, LAB BENCH and Photographrwr working throughout the migration.
 
@@ -298,12 +298,18 @@ The counting allocator measured from immediately before parsing through retainin
 
 ## Phase 4 — rwr_catalog
 
-- [ ] Extract [discovery](../../src/discovery.rs), Windows-only dependencies, file indexing and model and clip resolution. Preserve manual overrides, candidate ordering and skip diagnostics.
-- [ ] Move [shared loading](../../src/catalog.rs) behind the optional Bevy feature. Separate loaded catalogue data from application selection and fallback.
-- [ ] Exercise discovery without Bevy, source registration, absent installations, incomplete scans, ambiguous names, incompatible files and partial failures.
-- [ ] Verify full viewer loading, selective single-model requests and bounded catalogue export. Test both feature configurations separately.
+- [x] Extract [discovery](../../crates/rwr_catalog/src/discovery.rs), Windows-only dependencies, file indexing and model and clip resolution. Preserve manual overrides, candidate ordering and skip diagnostics.
+- [x] Move [shared loading](../../crates/rwr_catalog/src/integration.rs) behind the optional Bevy feature. Separate loaded catalogue data from application selection and fallback.
+- [x] Exercise discovery without Bevy, source registration, absent installations, incomplete scans, ambiguous names, incompatible files and partial failures.
+- [x] Verify full viewer loading, selective single-model requests and bounded catalogue export. Test both feature configurations separately.
 
 **Checkpoint D** — Reconcile discovery with the baseline and review external, embedded and headless loading.
+
+The [catalogue index](../../crates/rwr_catalog/src/lib.rs) stores ordered source-relative paths and resolves complete stems. For custom sources migrate `DiscoveredRwrFiles` literals to `DiscoveredRwrFiles::new(models, animations)` and read through `models()` and `animations()`. This keeps the index consistent. The viewer owns preferred selection and fallback. Photographrwr retains renderability checks and per-model eviction.
+
+Both `cargo test -p rwr_catalog --no-default-features` and `cargo test -p rwr_catalog --features bevy` passed, including strict Clippy in each configuration. The default dependency tree contains no Bevy. The [mixed catalogue test](../../crates/rwr_catalog/tests/catalog.rs) published one compatible model once and counted one malformed, one wrong-root and one incompatible candidate. Workspace formatting, all-target checking, documentation and 109 tests passed. All seven ignored tests passed separately.
+
+The standalone installed test reproduced the 641 XML scan with eight other roots and 366 models without sticks. Both loading paths found 267 models and 556 clips. The tool counted 562,443 bound voxels and the viewer selected `soldier_agent_female` with unchanged grid cache payload. Embedded F12 and selective request checks passed. The Phase 1 catalogue export and six-frame panda loop (requested as `Costume_PANDA` and `RUNNING`) matched all 273 PNGs byte for byte. Catalogue export peaked at one cached geometry. See `target/workspace-refactor/phase4/comparison.csv` and adjacent logs.
 
 ## Phase 5 — Runtime interfaces
 
@@ -380,7 +386,7 @@ Record the revision, commands, output locations, findings and decision at each c
 | A · Baseline | `3b75b81` | [Phase 1 evidence](#phase-1--architecture-and-baseline) · 290 matching PNGs, 267 models, 556 clips, four Standard runs. Two pre-existing Clippy findings. Baseline approved for extraction. |
 | B · Data | `50dc5cf` plus tests and example | Installed and bundled files verified with the standalone inspector. No Bevy dependencies. Approved. |
 | C · Assets | `67d9d25` plus Phase 3 changes | All 267 models, 556 clips and 290 images matched Phase 1. Independent loader tests passed. User verified `cargo dev` and approved Checkpoint C. |
-| D · Catalogue | | |
+| D · Catalogue | `6affe37` plus Phase 4 changes | Independent discovery, installed grid, embedded fallback and headless exports verified. User confirmed `cargo dev` and approved Checkpoint D. |
 | E · ECS | | |
 | F · Plugin | | |
 | G · Migration | | |
