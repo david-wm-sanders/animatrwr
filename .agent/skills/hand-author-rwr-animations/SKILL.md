@@ -1,11 +1,15 @@
 ---
 name: hand-author-rwr-animations
-description: Hand-write original RWR poses and animation XML from a brief or pose references, check the target skeleton, and refine motion with Photographrwr renders. Use for creating or revising particle keyframes in soldier_animations.xml. For exporting existing clips, use photographrwr.
+description: Hand-write RWR poses and motion in soldier_animations.xml for an unchanged voxel model and skeleton. Test with Photographrwr and export with Convert-Sequence.ps1. For exporting existing clips, use photographrwr.
 ---
 
 # Hand-author RWR animations
 
-Write the joint positions yourself. Use the target model for proportions, imagine the gesture in three dimensions, then let the renders guide the next edit. Arithmetic, validators and capture tools can check your work. Leave pose generation and IK solvers out of this technique.
+**Author only `soldier_animations.xml`.** Treat the selected model and skeleton as read-only, including any local copies. Never add, remove, move or recolour voxels, change bindings, edit the bind pose, or add or repurpose particles or sticks. Skeleton editing is outside this workflow.
+
+Write the positions of the existing joints yourself. Test the gesture in Photographrwr, revise the animation XML and export the reviewed sequence with `Convert-Sequence.ps1`. Use arithmetic and validators to check your work. Leave pose generators and IK solvers out of this technique.
+
+> **Cowboy lesson — mime the lasso.** An earlier attempt built a voxel rope and changed the cowboy's rig. The request was for the motion of swinging an invisible lasso. When a prop is absent, convey it through movement alone. Plant the cowboy's boots, raise the elbow, circle the hand above the hat and let the shoulders follow. Check the hand's path from above with `--sticks`, then watch the original cowboy without overlays to see whether the gesture reads.
 
 ![Wave v02, a two-second right-handed greeting rendered on transparency](assets/wave-v02.webp)
 
@@ -16,7 +20,7 @@ Write the joint positions yourself. Use the target model for proportions, imagin
 1. Identify the model, its package and the intended action. Decide which side leads, where the weight sits, which contacts stay fixed, and what a viewer should recognise in silhouette. For an image reference, separate visible landmarks from guesses about depth.
 2. Read the model's skeleton in file order. Map each particle ID to its **zero-based array index**. Resolve each stick's directed endpoints through that map. Check lengths, shared joints and the neighbouring sticks that control roll. Matching particle counts alone cannot prove two rigs match.
 3. For `game/vanilla` → `soldier_agent_female`, use the [15-particle map, 17 sticks and coordinate guide](references/vanilla-humanoid.md). In bind pose +Y is up, +Z is forward and +X is the character's left. A right-handed wave appears on screen left from the front. Verify these conventions on other models.
-4. If the pipeline or rig is unfamiliar, reproduce a known key under a fresh clip name first. We checked the arms-down opening of `salute` against the original in four views. The vanilla `still` action already turns the body and raises both arms.
+4. Render a known pose on the chosen model with Photographrwr `--sticks --joint-markers`. Trace the coloured sticks through the voxels to locate the shoulders, elbows, hands, hips and feet. Use `--sticks-only` to isolate overlapping limbs. If the rig is unfamiliar, reproduce a known key under a fresh clip name first. The vanilla `salute` opening has the arms down, while `still` turns the body and raises both arms.
 
 ## 2. Hand-write one decisive pose
 
@@ -24,7 +28,7 @@ Choose a stance and place the hips, spine, shoulders and head. Trace the support
 
 For the greeting, a square elbow put the hand close to the face in profile. We lifted joint 4 and moved joint 6 forwards, leaving the other 13 particles alone. The revised silhouette became the key at 0.6 seconds. See the [coordinate example](references/vanilla-humanoid.md#work-through-one-arm).
 
-Use a fresh, local package for each attempt. Run the PowerShell examples from the repository root. Change the example names together when authoring a different clip. Keep installed assets untouched.
+Use a fresh local animation library for each attempt. Its `models/` directory should contain only `soldier_animations.xml`. Keep `--package` and `--model` pointed at the original character and select the scratch library with `--animations-from`. Run the PowerShell examples from the repository root and adapt the names together.
 
 ```powershell
 $attempt = 'greeting/v01'
@@ -40,7 +44,7 @@ New-Item -ItemType Directory -Force -Path (Split-Path -Parent $file) | Out-Null
 Write UTF-8 XML at `$file`. Use the [complete example](references/wave-v02.md#complete-xml) for syntax.
 
 - Put an `animation` inside `animations`. Set `comment` to the unique, non-numeric clip name. Start a static pose with `loop="0" end="0" speed="1"` and one `frame time="0"`.
-- Every frame supplies **all** the `position` elements in model particle order, including stationary joints. Each `x`, `y` and `z` is a finite, absolute model-space coordinate. Preserve the stance when editing isolated joints.
+- Supply **exactly one `position` per original particle** in model order, including stationary joints. Each `x`, `y` and `z` is a finite, absolute model-space coordinate. If the counts or joint order disagree, correct the animation XML.
 - For motion, use increasing key times in clip seconds and set `end` to the intended clip duration. At speed 1 the clip and playback clocks agree. At other positive speeds, multiply playback seconds by `speed` before wrapping or clamping.
 
 ## 3. Get fast visual feedback
@@ -56,6 +60,7 @@ $pair = @('--asset-root',"lab=$root",'--package','game/vanilla','--animations-fr
 $shot = $pair + @('--render','--model','soldier_agent_female','--animation',$clip,
     '--width','512','--height','512','--target','0.5,28.5,0.5','--distance','100','--fov','45')
 $t = 0
+& $exe @shot --time $t --sticks --joint-markers --output "$out/overlay.png"
 & $exe @shot --time $t --sticks-only --joint-markers --output "$out/joints.png"
 & $exe @shot --time $t --yaw 90 --sticks --joint-markers --output "$out/profile.png"
 & $exe @shot --time $t --output "$out/character.png"
@@ -78,17 +83,24 @@ These camera settings suit the example rig. If a new motion clips, omit the targ
 
 - **Block the beats.** For the wave, a nod and backswing anticipate the lift. The forearm swings forwards, rises to the chosen pose, sweeps twice and settles. The second sweep is smaller. During recovery the elbow drops first and the hand follows.
 - **Shape the arc.** Playback interpolates positions along straight segments. If a hand travels around an elbow, place passing keys along the arc. Reduce travel per second near reversals to ease into them. Keep intentional support contacts fixed. Use a small head or free-arm response where it helps the action.
-- **Inspect between keys.** Compare the 3D distance between endpoints with the bind length. A stick can collapse between two good poses while the rigid voxel arm keeps its length. Check the [measured examples](references/vanilla-humanoid.md#diagnose-shortening) before diagnosing a camera effect or changing the renderer.
+- **Inspect between keys.** Compare the 3D distance between endpoints with the bind length. A stick can collapse between two good poses while the rigid voxel arm keeps its length. Check the [measured examples](references/vanilla-humanoid.md#diagnose-shortening) and add passing keys where needed.
 
 ```powershell
 & $exe @shot --sequence --sticks --joint-markers --output "$out/keys"
 & $exe @shot --sequence --fps 30 --sticks-only --joint-markers --output "$out/skeleton"
 & $exe @shot --sequence --fps 30 --output "$out/front"
-& .\scripts\Convert-Sequence.ps1 -InputDir "$out/front" -Output "$out/preview.webp" -Fps 30 -Loop 1
 ```
 
 Use the key export to inspect poses. Use the fixed-rate sequence to judge timing. Open frames before, during and after each reversal. In an ordinary 30 FPS sequence, PNG `0019` samples 0.6 seconds because numbering starts at one. Photographrwr exports the final pose of a one-shot once, so a long final hold may need separate verification with `--time` at and beyond the end.
 
 For a loop, compare position and travel direction across the seam and inspect several cycles. Check foot drift during planted intervals. The worked wave is a one-shot. Repeating a preview alone does not verify looping in the viewer.
 
-Deliver the XML, a timed preview and a short account of what changed, what you checked and any remaining concerns. Keep source attempts under `experiments/` and rebuildable captures under `target/` during development. Both directories are ignored. Include any requested durable deliverables explicitly when sharing the work.
+## 5. Export the reviewed motion
+
+Run the [FFmpeg PowerShell converter](../../../scripts/Convert-Sequence.ps1) on the clean, fixed-rate character frames. Match `-Fps` to the render rate. Use `-Loop 1` for a one-shot or `-Loop 0` for continuous playback.
+
+```powershell
+& .\scripts\Convert-Sequence.ps1 -InputDir "$out/front" -Output "$out/preview.webp" -Fps 30 -Loop 1
+```
+
+Verify playback and deliver only the requested formats. Keep the animation XML under `experiments/` and intermediate captures under `target/`. Both directories are ignored.
