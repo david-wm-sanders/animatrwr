@@ -1,32 +1,87 @@
 # animatrwr
 
-A Bevy viewer for voxel character models and skeletal animations. `VoxelAnimPlugin` loads the model and animation asset types, builds character render entities, and updates animation and materials.
+Explore Running With Rifles (RWR) voxel characters and animations in Bevy. Inspect a single pose, stress-test the catalogue in LAB BENCH or render transparent PNGs with Photographrwr. Use [`VoxelAnimPlugin`](#plugin-setup) to animate characters in your own Bevy app.
 
-## Run
+## Getting started
 
-If Rust is not installed, install the Rust toolchain from [rustup.rs](https://rustup.rs/) and follow its instructions. Then open a terminal in this project folder and run:
+Install [Rust](https://rustup.rs/) and run from the repository root.
 
 ```sh
 cargo run
 ```
 
-The viewer searches for the Steam installation of Running With Rifles and loads compatible vanilla character models with `soldier_animations.xml`. On Windows it checks the Steam registry entry and library manifests. If the game is not found or no compatible model/animation pair can be loaded, it starts with the bundled soldier assets.
-
-To specify the game directory manually (also useful on non-Windows platforms):
+On Windows the viewer searches the Steam registry and library manifests for RWR models compatible with `soldier_animations.xml`. If no compatible pair loads, the viewer uses a bundled soldier and animation. To specify an installation manually on any platform, run
 
 ```sh
 cargo run -- --rwr-dir "C:/path/to/Running With Rifles"
 ```
 
+## Viewer controls
+
+| HUD group | Key | Single viewer | LAB BENCH |
+| --- | --- | --- | --- |
+| **CAMERA** | Right mouse | Orbit | Look around |
+| | `A` / `D` | Orbit left / right | Strafe left / right |
+| | `W` / `S` | Zoom in / out | Move forward / back |
+| | `Q` / `E` | Orbit up / down | Move down / up |
+| | Left Shift | — | Move faster |
+| | Scroll wheel | — | Change movement speed |
+| **ANIMATION** | `F` | Find model or animation | Find animation for the grid |
+| | `K` | Previous model | — |
+| **ANIMATION** / **CAMERA** | `M` | Next model | Toggle mouse capture |
+| | `P` / `N` or `←` / `→` | Previous / next clip | Previous / next clip |
+| | `Space` | Pause, resume or replay | Pause, resume or replay |
+| | `,` / `.` | Step back / forward | Step back / forward |
+| | `L` | Toggle loop mode | Toggle loop mode |
+| **OTHER** | `X` | Enter LAB BENCH | Return to selected model |
+| | `G` | Toggle skeleton | Toggle skeletons |
+| | `B` | Toggle bind pose | Toggle bind pose |
+| | `C` | Model / bone colours | Model / bone colours |
+| | `V` | Toggle VSync | Toggle VSync |
+| | `H` | Toggle HUD | Toggle HUD |
+| **SPECIAL** | `F5` | Cycle voxel hollowing | Cycle voxel hollowing |
+
+Clip changes cross-fade over 0.2 seconds. Stepping pauses playback and moves by 1/30 second. Loop mode starts off. Enabling it restarts finished one-shots and keeps them looping. VSync starts on and carries between interactive views.
+
+### Search controls
+
+Type to highlight the first match. With an empty query, use `↑` / `↓` to start browsing. Move the highlight with the arrows, press Enter or click to select, or press Esc to close. Scroll with the wheel or Page Up/Down. Home and End jump to the top and bottom.
+
+## LAB BENCH
+
+Press `X` to animate all compatible models together in a grid. Playback controls affect every character using its own animation asset. Press Space to hold a pose and `F5` to compare filters in either view.
+
+| Filter in cycle order | Voxels removed | Default view |
+| --- | --- | --- |
+| Disabled | None | Single viewer |
+| Faces | Enclosed on all six faces by voxels on the same bone | LAB BENCH |
+| Neighbours | Surrounded by 26 voxels on the same bone | — |
+
+Switching views restores that view's default. Search and timed benchmarks disable `F5`. The counter below FPS includes off-screen characters. Disabled shows only the GPU count. With filtering it also shows source voxels and the percentage removed, e.g. `Voxels: 522,838 gpu / 562,443 src (7.04%)`.
+
+## Benchmark LAB BENCH
+
+Timed runs need RWR. Leave the window visible and avoid input until the CSV summary prints and the app exits. The HUD shows progress.
+
+| Preset | Release command | Warmup frames | Samples per state | Grid cycles |
+| --- | --- | ---: | ---: | ---: |
+| Quick | `cargo run --release -- --benchmark` | 30 | 250 | 3 |
+| Standard | `cargo run --release -- --benchmark --standard` | 120 | 500 | 10 |
+
+Both run `running` at 800×600 with VSync off. Append `--partial-grid` for a closer culling test, `--sticks` for skeletons or both. The same `--rwr-dir` override works here.
+
+Compare median and P95 milliseconds under matching conditions. Lower is faster. Playback rows measure individual updates. Entry and exit rows total five frames each. See the [benchmark skill](.agent/skills/benchmark-lab-bench/SKILL.md) for repeatable comparisons and cache diagnostics.
+
 ## Export an animation with Photographrwr
 
-From the repository root, render a numbered sequence of transparent PNGs. This example needs the installed game's panda model and a graphics adapter. Use a fresh directory for each sequence so old frames cannot extend a shorter animation.
+Headless capture needs RWR and a graphics adapter. Choose a discovered model by file stem. Save a single transparent PNG or a numbered sequence in a fresh directory to avoid stale frames.
 
 ```powershell
+cargo run --release -- --render --model soldier_agent_female --animation running --time 0.35 --output ./renders/agent.png
 cargo run --release -- --render --model costume_panda --animation running --sequence --fps 30 --yaw 45 --pitch 30 --fov 15 --output ./renders/panda
 ```
 
-To convert the PNGs, use Windows PowerShell 5.1 or PowerShell 7 with `ffmpeg` and `ffprobe` on PATH. Choose an [FFmpeg build](https://ffmpeg.org/download.html) with the encoder for your output format. The [conversion script](scripts/Convert-Sequence.ps1) chooses the format from the filename.
+To convert frames, use Windows PowerShell 5.1 or PowerShell 7 with [FFmpeg](https://ffmpeg.org/download.html) and FFprobe on PATH. The [converter](scripts/Convert-Sequence.ps1) reads equal-sized PNGs from `0001.png` without gaps. Match `-Fps` to the render rate. Without `--fps`, the renderer exports authored keyframes and the converter plays them at equal intervals.
 
 ```powershell
 .\scripts\Convert-Sequence.ps1 -InputDir ./renders/panda -Output ./renders/panda.webp -Fps 30
@@ -40,72 +95,17 @@ To convert the PNGs, use Windows PowerShell 5.1 or PowerShell 7 with `ffmpeg` an
 | GIF | `gif` | Solid `#1a1a1e`, shared palette, infinite playback |
 | MP4 | `libx264` | Solid `#1a1a1e`, H.264, one pass, no audio |
 
-- **Timing** — Match `-Fps` (default 30) to the render rate. Frames must start at `0001.png` with no gaps and have identical dimensions. Exporting without `--fps` gives authored keyframes, which the converter plays at equal intervals. GIF rounds delays to hundredths of a second, so 25 FPS is exact and 30 FPS is approximate.
-- **Background** — Add `-Background white` or `-Background '#263238'` to composite any format over a solid colour. Quote hexadecimal colours in PowerShell. MP4 pads odd widths or heights by one pixel on the right or bottom.
-- **Playback** — For WebP and GIF, `-Loop 3` plays three times, `-Loop 1` plays once and `-Loop 0` repeats forever.
-- **Existing files** — Add `-Overwrite` to replace an existing animation after successful encoding. The converter leaves the PNGs untouched.
+Add `-Background white` or `-Background '#263238'` for a solid colour. For WebP and GIF, `-Loop 3` plays three times and `-Loop 0` repeats forever. GIF timing rounds to hundredths of a second. MP4 pads odd dimensions to even sizes.
+
+Use `--overwrite` for existing PNGs or `-Overwrite` for a converted file. Conversion preserves the PNGs. See the [Photographrwr skill](.agent/skills/photographrwr/SKILL.md) for framing, timing and verification.
 
 ## Portable Windows build
 
 Run `cargo build --release` and distribute just `target/release/animatrwr.exe`. The executable embeds the billboard shader, fallback model and animation. It needs no `assets/` directory and still discovers installed RWR content at launch. Rebuild after editing the shader.
 
-## Viewer controls
-
-| Key | Action |
-| --- | --- |
-| `A` / `D` | Orbit left / right |
-| `Q` / `E` | Orbit up / down |
-| Right mouse button | Orbit with pointer movement |
-| `W` / `S` | Zoom in / out |
-| `N` or `Right Arrow` | Switch to the next animation clip |
-| `P` or `Left Arrow` | Switch to the previous animation clip |
-| `F` | Search models and animations. In LAB BENCH, search animations only and apply the selection to the whole grid. Scroll with the wheel or Page Up/Down, jump with Home/End, click to select, or press Esc to close. |
-| `X` | Toggle the all-model stress test |
-| `F5` | Cycle voxel hollowing through Disabled → Faces → Neighbours → Disabled. X restores Disabled for single characters and Faces for LAB BENCH. Search and timed benchmarks disable F5. |
-| `V` | Toggle VSync (on by default). The setting carries between the single-character viewer and interactive LAB BENCH. Automated benchmarks keep VSync off. |
-| `Space` | Pause or resume playback, or replay a finished clip |
-| `L` | Toggle Loop Mode for one-shot clips (off by default). Enabling it restarts finished one-shot clips. |
-| `,` | Step backward by 1/30 second and pause |
-| `.` | Step forward by 1/30 second and pause |
-| `G` | Toggle stick skeleton visualization |
-| `K` | Select the previous compatible vanilla model |
-| `M` | Select the next compatible vanilla model |
-| `B` | Toggle bind-pose rendering to diagnose skinning |
-| `C` | Toggle between model colors and bone colors |
-| `H` | Toggle the HUD |
-
-Changing clips cross-fades from the current pose over 0.2 seconds. The same key controls apply to every spawned character, with each character cycling through its own animation asset.
-
-In stress-test mode, all discovered models are arranged on a grid and animated together. The free camera uses right mouse to look, WASD to move, Q/E to move vertically, Shift to move faster, and the mouse wheel to change movement speed. Press `X` again to return to the selected model.
-
-The voxel counter below FPS shows GPU points followed by source points. It counts each spawned character once, including off-screen grid characters. The viewer removes a point only when all 26 neighbouring cells contain a voxel attached to its bone. Models with the same retained point count share a billboard mesh. Each model keeps its own point buffer. The standalone `VoxelAnimPlugin` uses full geometry so custom scales and billboard sizes can reveal interior detail.
-
-## Benchmark LAB BENCH
-
-**Contributors and coding agents should use Quick by default** for routine development, optimisation and regression checks. Use Standard for formal measurements, investigations that need more samples or an explicit request. Compare runs with matching presets and conditions.
-
-| Preset | Release command | Warmup frames per stage | Samples per playback state | Grid cycles |
-| --- | --- | ---: | ---: | ---: |
-| Quick (default) | `cargo run --release -- --benchmark` | 30 | 250 | 3 |
-| Standard | `cargo run --release -- --benchmark --standard` | 120 | 500 | 10 |
-
-Both presets require RWR. Append `--rwr-dir "C:/path/to/Running With Rifles"` for a manual installation. Leave the window visible and avoid keyboard and mouse input until the viewer prints its CSV summary and exits. The HUD shows the preset, current stage and progress below the FPS counter.
-
-The benchmark uses the normal grid camera, all compatible models, the `running` clip, an 800×600 window and `AutoNoVsync`. Keep the machine, driver, display settings and model count the same between runs. The renderer log identifies the GPU.
-
-To measure the cost of the G overlay, repeat the run with `cargo run --release -- --benchmark --sticks`. The summary includes `sticks=true` when enabled. Sticks use the evaluated pose, including cross-fades, and share transformed joints between connected lines.
-
-Use `cargo run --release -- --benchmark --partial-grid` to test frustum culling. The camera moves to 30% of its normal distance from the grid centre while the full catalogue continues animating. Omit the flag for a full-grid measurement. Both presets support combining `--partial-grid` and `--sticks`.
-
-- Playing and paused results measure wall time between successive application updates, including any wait for rendering. Each state has its own warmup. The paused pose is at time zero.
-- Entry and exit results measure the **total time over five frames** starting with the X toggle. The single `first_entry_5_frames` sample includes initial grid geometry creation. Subsequent cycles sample warm entry and exit with 30 settling frames after each measurement. For both presets, nearest-rank P95 is the slowest observed transition in each direction. Use Standard for closer investigation of transition timings.
-- Compare the median and 95th percentile in milliseconds for each scenario. Lower is faster. Repeat runs to check whether a difference exceeds normal variation.
-- `material_writes` counts Bevy material modification events across both passes during the measured frames. A static paused grid should report zero. This counts changed assets, not individual GPU transfers.
-- The `geometry_cache` lines report cumulative hits and misses, generated meshes and buffers, and the number of retained model entries. Point counts and the percentage removed cover each cached model once, even when the viewer returns to a single character. Compare `first_grid` and `last_grid` to check for new allocations. Payload bytes estimate a single copy of the vertex, index and point data. CPU and GPU copies, allocator overhead and materials affect actual memory usage.
-
 ## Plugin setup
 
-`VoxelAnimPlugin` now installs only the loaders, character spawning, playback and rendering. If you previously relied on its viewer controls, add `ViewerPlugin` too. It provides the camera, keyboard controls, picker, HUD, demo character and stress test. Remove any separate registration of `setup_scene` and the orbit and free camera plugins when using it.
+`VoxelAnimPlugin` handles asset loading, spawning, playback and rendering. Add `ViewerPlugin` for the demo, cameras, controls, picker, HUD and LAB BENCH.
 
 ```rust
 use animatrwr::{ViewerPlugin, VoxelAnimPlugin, plugins::viewer::configure_rwr_source};
@@ -118,23 +118,11 @@ fn main() {
 }
 ```
 
-Call `configure_rwr_source` before `DefaultPlugins` for Steam discovery. Omit the call to use the embedded character only. Bind-pose and bone-color overrides now live in `VoxelRenderSettings`. The viewer manages search state internally.
+Call `configure_rwr_source` before `DefaultPlugins` for Steam discovery. Omit it for the embedded character only. Use `VoxelRenderSettings` for bind-pose and bone-colour overrides. The viewer manages search internally.
 
 ### Animation without the viewer
 
-`VoxelAnimPlugin` embeds its billboard shader. One `Camera3d` on the default layer renders both coloured voxels and outlines using the same depth buffer. The viewer switches this camera between orbit and free movement.
-
-When migrating from the two-camera setup, remove the outline camera, restore normal colour clearing and drop any layer 1 routing used for outlines. The character spawning API is unchanged.
-
-In `SkinnedUniforms`, `outline_offset` expands each side of the billboard by 0.2 world units. The separate `outline_depth_offset` moves only the outline depth 2.5 world units away from the camera. This keeps the silhouette width fixed while allowing deeper overlaps to show internal contours. Update old struct literals by replacing `_pad: 0` with `outline_depth_offset: 2.5`.
-
-The renderer caches a rest-pose bounding box for each occupied bone. Each frame it transforms those boxes with the evaluated skin matrices and combines them once per character. Each render pass gets extra room for its camera-facing billboard corners in world units. Characters with singular or sheared transforms stay visible without frustum culling.
-
-Characters using the same model and hollowing mode share an immutable mesh and point buffer. Each keeps its own materials and playback state. The viewer builds each variant on first use and retains it while the source model stays loaded. Once Bevy delivers a model change or removal event, future spawns and filter switches rebuild the geometry.
-
-Press Space to pause and F5 to compare variants at the same pose. The SPECIAL section shows the active filter. Disabled shows only the GPU voxel count. Faces and Neighbours also show the source count and the percentage of source voxels removed across all spawned characters, for example `Voxels: 522,838 gpu / 562,443 src (7.04%)`.
-
-Add `VoxelAnimPlugin` to the app alongside Bevy's `DefaultPlugins`. Load model and animation handles, then call `spawn_voxel_character` from a system that has `Commands`:
+`VoxelAnimPlugin` embeds its shader. One default-layer `Camera3d` renders voxels and outlines with a shared depth buffer. Supply your own model and animation assets and call `spawn_voxel_character` from a system with `Commands`.
 
 ```rust
 use animatrwr::{spawn_voxel_character, VoxelAnimPlugin};
@@ -166,16 +154,34 @@ fn spawn_character(mut commands: Commands, asset_server: Res<AssetServer>) {
 }
 ```
 
-The helper returns an entity immediately and queues the character while its assets load. Once both are ready, the plugin creates the skeleton and render passes. It is safe to call the helper for multiple characters with different model handles, animation handles, clips, and transforms.
+Each call returns an entity immediately. The plugin builds its skeleton and render passes when both assets load. Characters can use different models, clips and transforms.
 
-If an asset fails to load, a clip is missing or a model has no renderable voxels, the plugin stops polling and records the reason on that entity. Use `Query<(Entity, &VoxelSpawnFailed), Added<VoxelSpawnFailed>>` to handle each failure once and despawn the entity when you no longer need it.
+Failed loads, missing clips and empty models stop polling and attach a reason to the entity. Use `Query<(Entity, &VoxelSpawnFailed), Added<VoxelSpawnFailed>>` to handle failures once and despawn unwanted entities.
 
 `AnimationPlayer::play_clip` switches clips at runtime and accepts a blend duration in seconds. The plugin writes an `AnimationFinished` message when playback stops at a one-shot boundary.
 
-## Code guide
+<details>
+<summary>Rendering internals and migration notes</summary>
+
+When adding `ViewerPlugin`, remove separate registration of `setup_scene` and the orbit and free camera plugins. The standalone animation plugin uses full geometry.
+
+When migrating from the two-camera setup, remove the outline camera, restore normal colour clearing and drop any layer 1 routing used for outlines. The character spawning API is unchanged.
+
+In `SkinnedUniforms`, `outline_offset` expands each side of the billboard by 0.2 world units. The separate `outline_depth_offset` moves only the outline depth 2.5 world units away from the camera. This keeps the silhouette width fixed while allowing deeper overlaps to show internal contours. Update old struct literals by replacing `_pad: 0` with `outline_depth_offset: 2.5`.
+
+The renderer caches a rest-pose bounding box for each occupied bone. Each frame it transforms those boxes with the evaluated skin matrices and combines them once per character. Each render pass gets extra room for its camera-facing billboard corners in world units. Characters with singular or sheared transforms stay visible without frustum culling.
+
+Characters sharing a model and filter reuse its point buffer and mesh but keep independent materials and playback. Viewer variants with equal point counts can also share a mesh. The viewer caches variants on first use. After a model change or removal event, future spawns and filter switches rebuild affected geometry.
+
+</details>
+
+## Development
+
+Agent workflows cover [benchmark comparisons](.agent/skills/benchmark-lab-bench/SKILL.md) and [rendering and export checks](.agent/skills/photographrwr/SKILL.md).
 
 - `src/plugins/voxel_anim/` handles spawning, clip evaluation, billboard meshes and materials. The update order is Controls → Spawn → Animate → UploadMaterials → DebugDraw.
-- `src/plugins/viewer/` owns the catalog, selection, camera controllers, stress test, gizmos and UI. Input runs in mode, search and shortcut order.
+- `src/plugins/viewer/` manages selection, camera controllers, stress test, gizmos and UI. Input runs in mode, search and shortcut order.
+- `src/catalog.rs` shares catalogue logic with `src/plugins/photographrwr/`, the headless renderer.
 - `src/assets/` defines runtime assets and loaders. `src/parsing/` reads XML and validates references. `src/skeleton.rs` builds rest and animated bone frames.
 
 Run `cargo doc --no-deps --document-private-items --open` to browse the source documentation and `cargo test` to run the headless tests and Rustdoc examples.

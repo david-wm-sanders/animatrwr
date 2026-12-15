@@ -1,0 +1,101 @@
+---
+name: photographrwr
+description: Render transparent voxel character PNGs and animation sequences with Photographrwr, then convert and verify animated WebP, GIF or H.264 MP4 exports.
+---
+
+# Photographrwr
+
+Run from the repository root. Headless rendering needs a graphics adapter, Rust for the Cargo commands and a compatible Running With Rifles installation. For existing numbered PNGs, skip directly to conversion.
+
+```mermaid
+flowchart TD
+    A[Choose model, clip and camera] --> B{Output}
+    B -->|Pose| C[Transparent PNG]
+    B -->|Motion| D[Numbered PNGs]
+    D --> E{Delivery format}
+    E --> F[WebP with optional background]
+    E --> G[GIF with solid background]
+    E --> H[MP4 with solid background]
+    C --> I[Verify output]
+    D -->|Frames only| I
+    F --> I
+    G --> I
+    H --> I
+```
+
+## Render the requested pose or sequence
+
+Use a discovered model file stem without its extension. Matching ignores ASCII case. An exact animation name or numeric alias wins, followed by an unambiguous case-insensitive match. Quote names containing spaces. Defaults are `still` at zero seconds.
+
+```powershell
+# Front view at 0.35 seconds of playback
+cargo run --release -- --render --model soldier_agent_female --animation running --time 0.35 --output ./renders/agent.png
+
+# Authored poses
+cargo run --release -- --render --model costume_panda --animation running --sequence --output ./renders/keyframes
+
+# Elevated, isometric-style perspective for smooth playback
+cargo run --release -- --render --model costume_panda --animation running --sequence --fps 30 --yaw 45 --pitch 30 --fov 15 --output ./renders/panda
+```
+
+- Supply a PNG path for a pose or a fresh directory for a sequence. Use `--overwrite` only for intended replacements. It does not remove stale frames from longer sequences.
+- Use `--time` for a single shot. Playback time accounts for clip speed, wraps looping clips and holds a finished one-shot at its endpoint.
+- Use `--sequence` alone for authored keyframes. A duplicate closing pose is omitted for loops. Use `--sequence --fps` for evenly sampled playback including the speed multiplier. Check the loop seam or final one-shot pose. Static clips can produce just one image.
+
+## Frame the character
+
+The default perspective camera looks from +Z with +Y up. Automatic framing fits the whole pose or all sequence samples with one fixed camera.
+
+| Arguments | Defaults and interaction |
+| --- | --- |
+| `--width`, `--height` | 1024 × 1024 pixels. Both must be positive. |
+| `--yaw`, `--pitch`, `--roll` | Zero degrees. Positive yaw moves towards +X, pitch raises the camera and roll turns it clockwise. |
+| `--fov`, `--padding` | 45° vertical field of view and 5% margin per side before zoom. Use 0 < FOV < 180 and 0 ≤ padding < 50. |
+| `--target "0,28,0"` | Example world-space orbit centre. Defaults to the fitted centre. |
+| `--distance` | Positive camera distance in world units replaces automatic fitting and ignores padding. |
+| `--zoom` | Positive optical magnification at fixed distance. Default 1. Values above 1 can crop even an automatically fitted pose. |
+
+If limbs clip, remove the distance and target overrides, restore zoom to 1 and inspect the widest pose before changing padding.
+
+## Convert the PNGs
+
+Use Windows PowerShell 5.1 or PowerShell 7 with `ffmpeg` and `ffprobe` on PATH. Check available encoders with `ffmpeg -hide_banner -encoders`. Select the requested format by filename.
+
+```powershell
+.\scripts\Convert-Sequence.ps1 -InputDir ./renders/panda -Output ./renders/panda.webp -Fps 30
+.\scripts\Convert-Sequence.ps1 -InputDir ./renders/panda -Output ./renders/panda.gif -Fps 30
+.\scripts\Convert-Sequence.ps1 -InputDir ./renders/panda -Output ./renders/panda.mp4 -Fps 30
+```
+
+| Format | Encoder | Defaults |
+| --- | --- | --- |
+| Animated WebP | `libwebp_anim` | Lossless, transparent edges, infinite playback |
+| GIF | `gif` | Solid `#1a1a1e`, shared palette, infinite playback |
+| MP4 | `libx264` | Solid `#1a1a1e`, H.264, one pass, no audio |
+
+- **Timing** — Match `-Fps` (default 30) to the render rate. Frames must start at `0001.png` with no gaps and have identical dimensions. Exporting without `--fps` gives authored keyframes, which the converter plays at equal intervals. GIF rounds delays to hundredths of a second, so 25 FPS is exact and 30 FPS is approximate.
+- **Background** — Add `-Background white` or `-Background '#263238'` to composite any format over a solid colour. Quote hexadecimal colours in PowerShell. MP4 pads odd widths or heights by one pixel on the right or bottom.
+- **Playback** — For WebP and GIF, `-Loop 3` plays three times, `-Loop 1` plays once and `-Loop 0` repeats forever.
+- **Existing files** — Add `-Overwrite` to replace an existing animation after successful encoding. The converter leaves the PNGs untouched.
+
+## Verify and report
+
+1. Confirm the render exited successfully. Check contiguous, equal-sized frames from `0001.png` and compare the first, widest and final poses for stable framing.
+2. Inspect transparent PNGs and WebP over black, white, a saturated colour and a checkerboard. Check partially covered edges, opaque outlines and moving silhouettes for trails.
+3. For GIF or MP4, inspect stream metadata and play the file through the end. Replace the filename below as needed.
+
+```powershell
+ffprobe -v error -show_entries stream=codec_name,width,height,pix_fmt,nb_frames,duration -of default=noprint_wrappers=1 ./renders/panda.mp4
+```
+
+4. Compare duration with frame count divided by the conversion rate, allowing for format rounding. For animated WebP, use a browser if FFprobe reports zero dimensions. Inspect the WebP ANIM loop count and ANMF delays in milliseconds when timing matters. Identical frames may merge while preserving duration.
+5. Report source model, clip, camera options, rate, frame count, file paths, sizes and verification limits. Keep the PNGs available for re-encoding.
+
+## Resolve failures
+
+- **Discovery or clip selection** — Append `--rwr-dir "C:/path/to/Running With Rifles"` for a manual installation. Check compatibility and exact spelling in the viewer. The headless renderer cannot substitute the embedded demo.
+- **Output conflicts or gaps** — Choose a new directory and render the complete sequence. A converter overwrite cannot repair missing frames or discard stale ones.
+- **Encoder unavailable** — Use an [FFmpeg build](https://ffmpeg.org/download.html) containing the required encoder. Check which executable resolves first with `Get-Command ffmpeg`. Preserve the requested format and alpha requirements.
+- **Destination locked** — Close any player holding the output or choose a different destination. Preserve the last good export.
+
+See the [renderer](../../../src/plugins/photographrwr/) and [conversion script](../../../scripts/Convert-Sequence.ps1) for implementation details.
