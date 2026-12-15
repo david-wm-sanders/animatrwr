@@ -513,10 +513,10 @@ Suggested commit — `Enable Photographrwr camera controls and optical zoom`
 
 ### Stage 5 — Prepare framing for sequences and catalogue exports
 
-- [ ] Separate geometry accumulation from camera calculation. Accumulate constraints across evaluated poses without retaining complete geometry or animation data for each sample.
-- [ ] Calculate one fixed camera covering the combined poses. Apply the same override rules as for a single photograph.
-- [ ] Reset accumulated bounds between catalogue models so each is framed independently.
-- [ ] Test synthetic movement along all three axes, including an intermediate pose larger than either endpoint. Verify fixed transform and projection, order-independent results and independent framing after reset.
+- [x] Separate geometry accumulation from camera calculation. Accumulate constraints across evaluated poses without retaining complete geometry or animation data for each sample.
+- [x] Calculate one fixed camera covering the combined poses. Apply the same override rules as for a single photograph.
+- [x] Reset accumulated bounds between catalogue models so each is framed independently.
+- [x] Test synthetic movement along all three axes, including an intermediate pose larger than either endpoint. Verify fixed transform and projection, order-independent results and independent framing after reset.
 
 Phase 5 will supply actual animation samples and verify moving poses at Checkpoint C. Phase 6 will drive catalogue iteration.
 

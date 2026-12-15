@@ -43,14 +43,21 @@ impl Framing {
         half_width: f32,
         outline_depth_bias: f32,
     ) -> Result<(Transform, PerspectiveProjection), &'static str> {
+        let mut poses = self.start_model()?;
+        poses.include(corners, half_width, outline_depth_bias)?;
+        poses.finish()
+    }
+
+    /// Each catalogue model starts with independent constraints, even when
+    /// all models share the same camera options.
+    pub(super) fn start_model(self) -> Result<PoseBounds, &'static str> {
         let Self {
-            rotation,
             size,
             fov,
             padding,
-            target,
             distance,
             zoom,
+            ..
         } = self;
         let aspect = size.x as f32 / size.y as f32;
         let tangent = (fov.to_radians() * 0.5).tan();
@@ -68,6 +75,40 @@ impl Framing {
         if !limits.is_finite() || limits.min_element() <= 0. {
             return Err("Invalid perspective limits for image dimensions, FOV or padding");
         }
+        Ok(PoseBounds {
+            framing: self,
+            aspect,
+            fov,
+            limits,
+            min: Vec3::INFINITY,
+            max: Vec3::NEG_INFINITY,
+            positive: Vec2::NEG_INFINITY,
+            negative: Vec2::NEG_INFINITY,
+            bias: 0.,
+        })
+    }
+}
+
+/// Constant storage for any number of poses, in the chosen camera orientation.
+pub(super) struct PoseBounds {
+    framing: Framing,
+    aspect: f32,
+    fov: f32,
+    limits: Vec2,
+    min: Vec3,
+    max: Vec3,
+    positive: Vec2,
+    negative: Vec2,
+    bias: f32,
+}
+
+impl PoseBounds {
+    pub(super) fn include(
+        &mut self,
+        corners: &[Vec3],
+        half_width: f32,
+        outline_depth_bias: f32,
+    ) -> Result<(), &'static str> {
         if corners.is_empty()
             || !half_width.is_finite()
             || half_width <= 0.
@@ -76,17 +117,47 @@ impl Framing {
             return Err("Expected voxel bounds and finite billboard dimensions");
         }
 
-        let to_view = rotation.inverse();
-        let mut min = Vec3::INFINITY;
-        let mut max = Vec3::NEG_INFINITY;
+        let to_view = self.framing.rotation.inverse();
         for &corner in corners {
             let point = to_view * corner;
             if !point.is_finite() {
                 return Err("Non-finite camera-space voxel bounds");
             }
-            min = min.min(point);
-            max = max.max(point);
+            self.min = self.min.min(point);
+            self.max = self.max.max(point);
+            // Split |x - centre.x| into two signed constraints (likewise Y).
+            // Keep depth paired with each corner until the final centre is known.
+            let extent = self.limits * point.z + half_width;
+            self.positive = self.positive.max(extent + point.truncate());
+            self.negative = self.negative.max(extent - point.truncate());
         }
+        self.bias = self.bias.max(outline_depth_bias);
+        Ok(())
+    }
+
+    /// Consume the model's bounds once and reuse the result for every frame.
+    pub(super) fn finish(self) -> Result<(Transform, PerspectiveProjection), &'static str> {
+        let Self {
+            framing,
+            aspect,
+            fov,
+            limits,
+            min,
+            max,
+            positive,
+            negative,
+            bias,
+        } = self;
+        if !min.is_finite() {
+            return Err("Cannot frame a model without evaluated poses");
+        }
+        let Framing {
+            rotation,
+            target,
+            distance,
+            ..
+        } = framing;
+        let to_view = rotation.inverse();
         let centre = target.map_or(min * 0.5 + max * 0.5, |p| to_view * p);
         let distance = if let Some(distance) = distance {
             if !distance.is_finite() || distance <= 0. {
@@ -94,14 +165,9 @@ impl Framing {
             }
             distance
         } else {
-            let mut distance = 0_f32;
-            for &corner in corners {
-                let relative = to_view * corner - centre;
-                // The shader expands each centre in the image plane only. The depth
-                // bias affects clipping but never changes the projected silhouette.
-                let clearance = (relative.truncate().abs() + half_width) / limits;
-                distance = distance.max(relative.z + clearance.max_element());
-            }
+            let offset = centre.truncate();
+            let required = (positive - offset).max(negative + offset) / limits;
+            let distance = (required.max_element() - centre.z).max(0.);
             distance + 32. * f32::EPSILON * distance.max(centre.abs().max_element())
         };
         let eye = centre + Vec3::Z * distance;
@@ -116,7 +182,7 @@ impl Framing {
         } else {
             depth * 1e-5
         };
-        let far = (depth + outline_depth_bias.max(0.)) * (1. + 32. * f32::EPSILON);
+        let far = (depth + bias) * (1. + 32. * f32::EPSILON);
         if !transform.translation.is_finite() || !far.is_finite() || !(near > 0. && near < far) {
             return Err("Cannot represent fitted camera position or clipping planes");
         }
@@ -151,6 +217,76 @@ mod tests {
             distance: None,
             zoom: 1.,
         }
+    }
+
+    #[test]
+    fn one_camera_covers_motion_and_the_largest_intermediate_pose_in_any_order() {
+        let frames = [
+            [Vec3::new(-6., -3., -4.), Vec3::new(-4., 1., -2.)],
+            [Vec3::new(-16., -9., 1.), Vec3::new(14., 20., 9.)],
+            [Vec3::new(4., 2., 3.), Vec3::new(6., 6., 5.)],
+        ];
+        let base = settings(orientation(25., -15., 10.), UVec2::new(640, 480));
+        for framing in [
+            base,
+            Framing {
+                target: Some(Vec3::Y),
+                ..base
+            },
+            Framing {
+                distance: Some(100.),
+                zoom: 0.5,
+                ..base
+            },
+        ] {
+            let camera_for = |order: &[usize]| {
+                let mut poses = framing.start_model().unwrap();
+                for &index in order {
+                    poses.include(&frames[index], 1., 2.5).unwrap();
+                }
+                let (eye, projection) = poses.finish().unwrap();
+                (
+                    eye,
+                    projection.get_clip_from_view(),
+                    projection.near,
+                    projection.far,
+                )
+            };
+            let fixed = camera_for(&[0, 1, 2]);
+            assert_eq!(fixed, camera_for(&[2, 1, 0]));
+            assert_eq!(fixed, camera_for(&[1, 0, 2]));
+            let (eye, clip, near, far) = fixed;
+            let view = eye.to_matrix().inverse();
+            for &point in frames.iter().flatten() {
+                let p = view.transform_point3(point);
+                assert!(-p.z > near && -p.z + 2.5 < far);
+                for x in [-1., 1.] {
+                    for y in [-1., 1.] {
+                        let ndc = clip.project_point3(p + Vec3::new(x, y, 0.));
+                        assert!(ndc.truncate().abs().max_element() <= 0.80001);
+                    }
+                }
+            }
+            if framing.distance.is_none() {
+                assert_ne!(eye, camera_for(&[0, 2]).0);
+            }
+        }
+    }
+
+    #[test]
+    fn catalogue_models_do_not_share_pose_or_billboard_extents() {
+        let framing = settings(Quat::IDENTITY, UVec2::splat(512));
+        let mut first = framing.start_model().unwrap();
+        first.include(&[Vec3::X * 100.], 12., 50.).unwrap();
+        first.include(&[Vec3::ZERO], 1., 0.).unwrap();
+        let (_, large) = first.finish().unwrap();
+        assert!(large.far > 50.);
+        assert!(framing.start_model().unwrap().finish().is_err());
+        let mut second = framing.start_model().unwrap();
+        second.include(&[Vec3::ZERO], 1., 0.).unwrap();
+        let (eye, small) = second.finish().unwrap();
+        assert_eq!(eye.translation.truncate(), Vec2::ZERO);
+        assert!(small.far < 4.);
     }
 
     #[test]
