@@ -45,6 +45,7 @@ fn invalid_combinations_exit_before_discovery() {
         "--list-packages --model agent",
         "--check-all-packages --standard",
         "--check-package",
+        "--animations-from vanilla",
         "--check-all-packages --package vanilla",
         "--check-all-packages --animations-from vanilla",
         "--check-package --package vanilla --benchmark",
@@ -55,6 +56,24 @@ fn invalid_combinations_exit_before_discovery() {
         assert!(
             stderr.contains("error:") && !stderr.contains("[discovery]"),
             "{stderr}"
+        );
+    }
+}
+
+#[test]
+fn unusable_selections_fail_before_window_or_gpu_setup() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    write(root, "winter/models/agent.xml", MODEL);
+    for args in [
+        "--package game/winter",
+        "--benchmark --package game/winter",
+        "--render --package game/winter --model agent --output never.png",
+    ] {
+        let (_, err) = run(root, &args.split_whitespace().collect::<Vec<_>>(), 1);
+        assert!(
+            err.contains("game/winter") && err.contains("--animations-from"),
+            "{err}"
         );
     }
 }

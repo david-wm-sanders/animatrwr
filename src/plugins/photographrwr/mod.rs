@@ -8,7 +8,7 @@ mod sampling;
 pub(super) mod shutdown;
 pub use capture::CapturedPhoto;
 pub use runtime::{PhotoRequest, PhotographrwrPlugin, PreparedPhoto, Sampling};
-pub use shutdown::run_headless;
+pub use shutdown::{run_headless, run_headless_package};
 
 use bevy::prelude::*;
 use bevy_rwr_assets::{RwrXmlAsset, VoxelAnimationAsset, VoxelModelAsset};

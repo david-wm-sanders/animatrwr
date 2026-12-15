@@ -104,8 +104,18 @@ impl Catalog {
         self.animations.as_deref()
     }
 
-    /// Match one complete stem, ignoring ASCII case.
+    /// Match an exact indexed XML path or one complete stem, ignoring ASCII case for stems.
     pub fn model_path(&self, name: &str) -> Result<&Path, String> {
+        if name.to_ascii_lowercase().ends_with(".xml") {
+            let normalized = name.replace(['/', '\\'], std::path::MAIN_SEPARATOR_STR);
+            if let Some(path) = self
+                .models
+                .iter()
+                .find(|p| p.as_os_str() == normalized.as_str())
+            {
+                return Ok(path);
+            }
+        }
         match self
             .stems
             .get(&name.to_ascii_lowercase())

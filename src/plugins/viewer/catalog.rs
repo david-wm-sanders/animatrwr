@@ -94,6 +94,14 @@ fn finish_external_catalog(
     let loaded = match loading.poll(&mut assets) {
         Ok(None) => return,
         Err(reason) => {
+            if let Some(package) = assets.package.as_deref().filter(|p| p.explicit) {
+                error!(
+                    "Cannot load package '{}' with animations '{}': {reason}",
+                    package.package, package.library
+                );
+                commands.write_message(AppExit::error());
+                return;
+            }
             warn!("{reason}; keeping embedded fallback");
             return;
         }
@@ -139,9 +147,9 @@ pub(super) fn preferred_clip(animation: &VoxelAnimationAsset) -> String {
     animation
         .name_to_index
         .iter()
-        .find_map(|(name, index)| {
-            (name.parse::<usize>().is_err() && *index < animation.clips.len()).then(|| name.clone())
-        })
+        .filter(|(name, index)| name.parse::<usize>().is_err() && **index < animation.clips.len())
+        .min_by_key(|(name, index)| (*index, *name))
+        .map(|(name, _)| name.clone())
         .unwrap_or_else(|| "0".to_owned())
 }
 
@@ -259,6 +267,46 @@ mod tests {
                     .single(world)
                     .is_ok()
             );
+        }
+    }
+
+    #[test]
+    fn failed_explicit_package_exits_while_default_keeps_the_demo() {
+        use bevy_rwr_assets::RwrAssetPlugin;
+        use rwr_catalog::discovery::DiscoveryOptions;
+        use rwr_catalog::integration::PackageRequest;
+        let temp = tempfile::tempdir().unwrap();
+        let folder = temp.path().join("media/packages/vanilla/models");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("candidate.xml"), "<model><skeleton><stick>").unwrap();
+        std::fs::write(folder.join("soldier_animations.xml"), "<broken/>").unwrap();
+        for explicit in [false, true] {
+            let mut app = App::new();
+            PackageRequest {
+                discovery: DiscoveryOptions {
+                    rwr_dir: Some(temp.path().into()),
+                    ..default()
+                },
+                package: explicit.then(|| "game/vanilla".to_owned()),
+                ..default()
+            }
+            .configure(&mut app)
+            .unwrap();
+            app.add_plugins((MinimalPlugins, AssetPlugin::default(), RwrAssetPlugin))
+                .init_resource::<LoadedCatalog>()
+                .init_resource::<CatalogLoading>()
+                .init_resource::<ViewerSelection>()
+                .add_systems(Startup, load_external_catalog)
+                .add_systems(Update, finish_external_catalog);
+            let demo = app.world_mut().spawn(DemoCharacter).id();
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+            while !app.world().resource::<CatalogLoading>().finished {
+                app.update();
+                assert!(std::time::Instant::now() < deadline);
+                std::thread::yield_now();
+            }
+            assert_eq!(app.should_exit(), explicit.then(AppExit::error));
+            assert!(app.world().get::<DemoCharacter>(demo).is_some());
         }
     }
 

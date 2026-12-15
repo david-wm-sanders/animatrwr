@@ -9,6 +9,9 @@ const EXAMPLES: &str = "Examples:
   animatrwr --check-package --package game/ww2_base
   animatrwr --check-package --package game/vanilla.winter --animations-from game/vanilla
   animatrwr --check-all-packages --asset-root \"scratch=D:/RWR mods/media/packages\"
+  animatrwr --package game/vanilla.winter --animations-from game/vanilla
+  animatrwr --benchmark --package game/ww2_base
+  animatrwr --render --package workshop/2263465540/running_from_exterminatus --model am_commissar --animation 0 --output commissar.png
   animatrwr --benchmark --standard --partial-grid
   animatrwr --render --model soldier_agent_female --animation running --time 0.35 --output agent.png
   animatrwr --render --model costume_panda --animation running --sequence --fps 30 --output frames
@@ -49,9 +52,10 @@ pub struct Cli {
 }
 
 #[derive(Args)]
-#[group(conflicts_with_all = ["benchmark", "standard", "partial_grid", "sticks", "render", "Photographrwr"])]
+#[group(skip)]
 #[command(group(clap::ArgGroup::new("inventory")
-    .args(["list_packages", "check_package", "check_all_packages"])))]
+    .args(["list_packages", "check_package", "check_all_packages"])
+    .conflicts_with_all(["benchmark", "standard", "partial_grid", "sticks", "render", "Photographrwr"])))]
 pub struct PackageArgs {
     /// List packages and local animation availability without scanning model XML.
     #[arg(long, conflicts_with_all = ["package", "animations_from"])]
@@ -65,8 +69,8 @@ pub struct PackageArgs {
     #[arg(long, conflicts_with_all = ["package", "animations_from"])]
     pub check_all_packages: bool,
 
-    /// Qualified package key or unique folder name.
-    #[arg(long, requires = "check_package", value_name = "KEY", value_parser = name)]
+    /// Qualified package key or unique folder name. Defaults to game/vanilla.
+    #[arg(long, value_name = "KEY", value_parser = name)]
     pub package: Option<String>,
 
     /// Use the local animations of another package.
@@ -74,11 +78,11 @@ pub struct PackageArgs {
     pub animations_from: Option<String>,
 
     /// Replace automatic Workshop discovery with an item parent directory (repeatable).
-    #[arg(long, requires = "inventory", value_name = "PATH")]
+    #[arg(long, value_name = "PATH")]
     pub workshop_dir: Vec<PathBuf>,
 
     /// Add a named directory of packages (repeatable).
-    #[arg(long, requires = "inventory", value_name = "ALIAS=PATH", value_parser = asset_root)]
+    #[arg(long, value_name = "ALIAS=PATH", value_parser = asset_root)]
     pub asset_root: Vec<(String, PathBuf)>,
 }
 
@@ -93,7 +97,7 @@ fn asset_root(input: &str) -> Result<(String, PathBuf), String> {
 #[derive(Args)]
 #[group(requires = "render")]
 struct Photographrwr {
-    /// Select a model by file stem.
+    /// Select a model by file stem or exact XML path relative to models/.
     #[arg(long, group = "subject", value_parser = name)]
     model: Option<String>,
 

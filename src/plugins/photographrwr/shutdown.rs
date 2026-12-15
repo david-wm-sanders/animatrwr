@@ -1,6 +1,6 @@
 use super::{PhotoRequest, PhotographrwrPlugin};
 use bevy::prelude::*;
-use rwr_catalog::integration::try_configure_rwr_source;
+use rwr_catalog::{discovery::DiscoveryOptions, integration::PackageRequest};
 use std::{
     panic::{AssertUnwindSafe, catch_unwind},
     path::Path,
@@ -16,6 +16,20 @@ const STARTUP: &str = "initialising Bevy and the GPU adapter/device";
 /// from ticking, so this entry point may terminate the process on timeout.
 /// Embedded applications should install [PhotographrwrPlugin] directly.
 pub fn run_headless(root: Option<&Path>, request: PhotoRequest) -> AppExit {
+    run_headless_package(
+        PackageRequest {
+            discovery: DiscoveryOptions {
+                rwr_dir: root.map(Path::to_owned),
+                ..default()
+            },
+            ..default()
+        },
+        request,
+    )
+}
+
+/// Run a package-scoped capture with the same discovery and GPU timeout as [run_headless].
+pub fn run_headless_package(package: PackageRequest, request: PhotoRequest) -> AppExit {
     let (sender, receiver) = mpsc::channel();
     let mut preparation = Preparation {
         stage: DISCOVERY,
@@ -41,7 +55,7 @@ pub fn run_headless(root: Option<&Path>, request: PhotoRequest) -> AppExit {
     });
 
     let mut app = App::new();
-    if let Err(error) = try_configure_rwr_source(&mut app, root) {
+    if let Err(error) = package.configure(&mut app) {
         eprintln!("Photographrwr: {error}");
         return AppExit::error();
     }

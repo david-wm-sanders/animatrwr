@@ -7,6 +7,8 @@ use std::{
 mod fixtures;
 mod packages;
 mod roots;
+#[cfg(feature = "bevy")]
+mod sources;
 use fixtures::PackageTree;
 
 const CLIPS: &str = r#"<animations><animation comment="running" end="1" loop="1">

@@ -292,7 +292,7 @@ pub struct ResolvedPackage<'a> {
     pub origin: AnimationOrigin,
     pub animations: AssetLocation,
     pub counts: ScanCounts,
-    models: Catalog,
+    pub(crate) models: Catalog,
 }
 
 impl ResolvedPackage<'_> {
@@ -302,18 +302,7 @@ impl ResolvedPackage<'_> {
 
     /// Accept a unique stem or the exact indexed path relative to models/, including extension.
     pub fn model(&self, name: &str) -> Result<AssetLocation, String> {
-        let indexed = if name.to_ascii_lowercase().ends_with(".xml") {
-            let normalized = name.replace(['/', '\\'], std::path::MAIN_SEPARATOR_STR);
-            self.models()
-                .iter()
-                .find(|p| p.as_os_str() == normalized.as_str())
-        } else {
-            None
-        };
-        let path = match indexed {
-            Some(path) => path.as_path(),
-            None => self.models.model_path(name)?,
-        };
+        let path = self.models.model_path(name)?;
         let dir = &self.package.directory;
         AssetLocation::new(dir, &dir.path.join("models").join(path))
     }

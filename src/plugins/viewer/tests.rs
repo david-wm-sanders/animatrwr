@@ -907,6 +907,43 @@ fn installed_catalog_and_grid() {
     let mut app = App::new();
     let path = std::env::var_os("RWR_DIR").map(std::path::PathBuf::from);
     rwr_catalog::integration::configure_rwr_source(&mut app, path.as_deref());
+    exercise_catalogue(app);
+}
+
+#[test]
+#[ignore = "requires installed RWR packages, Workshop optional"]
+fn installed_package_viewer_and_grid() {
+    use rwr_catalog::{PackageIndex, discovery::DiscoveryOptions, integration::PackageRequest};
+    let discovery = DiscoveryOptions {
+        rwr_dir: std::env::var_os("RWR_DIR").map(Into::into),
+        ..default()
+    };
+    let index = PackageIndex::new(&discovery.discover().unwrap()).unwrap();
+    for (key, library) in [
+        (None, None),
+        (Some("game/vanilla.winter"), Some("game/vanilla")),
+        (Some("game/ww2_base"), None),
+        (Some("workshop/2263465540/running_from_exterminatus"), None),
+    ] {
+        if let Some(key) = key
+            && !index.packages().iter().any(|p| p.key.as_str() == key)
+        {
+            println!("Skipping absent package {key}");
+            continue;
+        }
+        let mut app = App::new();
+        PackageRequest {
+            discovery: discovery.clone(),
+            package: key.map(str::to_owned),
+            animations_from: library.map(str::to_owned),
+        }
+        .configure(&mut app)
+        .unwrap();
+        exercise_catalogue(app);
+    }
+}
+
+fn exercise_catalogue(app: App) {
     let mut app = core_app(app);
     app.add_message::<bevy::window::RequestRedraw>()
         .add_plugins((

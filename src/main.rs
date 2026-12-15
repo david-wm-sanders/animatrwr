@@ -4,17 +4,20 @@ mod packages;
 
 use animatrwr::{
     ViewerPlugin,
-    plugins::photographrwr::run_headless,
+    plugins::photographrwr::run_headless_package,
     plugins::viewer::{AnimationViewer, BenchmarkPreset, LabBenchPlugin},
 };
 use bevy::prelude::*;
 use bevy::window::WindowResolution;
 use bevy_voxel_anim::VoxelAnimPlugin;
 use cli::Cli;
-use rwr_catalog::integration::configure_rwr_source;
+use rwr_catalog::{
+    discovery::DiscoveryOptions,
+    integration::{PackageRequest, RegisteredRoots},
+};
 
 fn main() -> AppExit {
-    let args = Cli::parse_validated();
+    let mut args = Cli::parse_validated();
     if args.packages.list_packages
         || args.packages.check_package
         || args.packages.check_all_packages
@@ -27,13 +30,30 @@ fn main() -> AppExit {
             }
         };
     }
+    let request = PackageRequest {
+        discovery: DiscoveryOptions {
+            rwr_dir: args.rwr_dir.take(),
+            workshop_dirs: std::mem::take(&mut args.packages.workshop_dir),
+            asset_roots: std::mem::take(&mut args.packages.asset_root),
+        },
+        package: args.packages.package.take(),
+        animations_from: args.packages.animations_from.take(),
+    };
     if args.render {
-        let root = args.rwr_dir.clone();
-        return run_headless(root.as_deref(), args.into_request());
+        return run_headless_package(request, args.into_request());
     }
     let benchmark = args.benchmark;
     let mut app = App::new();
-    configure_rwr_source(&mut app, args.rwr_dir.as_deref());
+    if let Err(error) = request.configure(&mut app) {
+        let extra_roots = !request.discovery.asset_roots.is_empty()
+            || !request.discovery.workshop_dirs.is_empty();
+        let invalid_roots = extra_roots && !app.world().contains_resource::<RegisteredRoots>();
+        if benchmark || request.package.is_some() || invalid_roots {
+            eprintln!("error: {error}");
+            return AppExit::error();
+        }
+        eprintln!("[discovery] {error} Using embedded character.");
+    }
     app.add_plugins((
         DefaultPlugins.set(WindowPlugin {
             primary_window: Some(Window {

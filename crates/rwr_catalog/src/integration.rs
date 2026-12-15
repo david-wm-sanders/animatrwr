@@ -1,5 +1,6 @@
 //! Optional Bevy asset source and typed catalogue loading.
 mod compatibility;
+mod sources;
 pub use crate::Catalog as DiscoveredRwrFiles;
 use crate::discovery::{discover_vanilla_models, find_rwr_install_path, find_soldier_animations};
 use bevy::asset::{
@@ -9,6 +10,7 @@ use bevy::asset::{
 use bevy::prelude::*;
 use bevy_rwr_assets::{RwrXmlAsset, VoxelAnimationAsset, VoxelModelAsset};
 pub use compatibility::{CompatibilityReport, PackageCheck, check_package};
+pub use sources::{ActivePackage, PackageRequest, RegisteredRoots};
 use std::path::{Path, PathBuf};
 
 /// Register the external catalogue before `DefaultPlugins`, allowing viewer fallback.
@@ -48,10 +50,7 @@ fn register_source(app: &mut App, root: PathBuf, files: DiscoveredRwrFiles) {
             .as_ref()
             .map_or("not found".to_owned(), |p| p.display().to_string())
     );
-    app.register_asset_source(
-        "rwr",
-        AssetSourceBuilder::new(move || Box::new(FileAssetReader::new(root.clone()))),
-    );
+    sources::register(app, "rwr".into(), root);
     app.insert_resource(files);
 }
 
@@ -64,6 +63,7 @@ pub fn request_xml(server: &AssetServer, path: &Path) -> Handle<RwrXmlAsset> {
 #[derive(bevy::ecs::system::SystemParam)]
 pub struct CatalogAssets<'w> {
     pub server: Res<'w, AssetServer>,
+    pub package: Option<Res<'w, ActivePackage>>,
     xml: ResMut<'w, Assets<RwrXmlAsset>>,
     pub models: ResMut<'w, Assets<VoxelModelAsset>>,
     pub animations: ResMut<'w, Assets<VoxelAnimationAsset>>,
@@ -79,6 +79,21 @@ pub enum ModelError {
 }
 
 impl CatalogAssets<'_> {
+    /// Queue a model from the active catalogue, including deferred catalogue exports.
+    pub fn request_model(&self, path: &Path) -> Handle<RwrXmlAsset> {
+        match self.package.as_deref() {
+            Some(package) => package.request_model(&self.server, path),
+            None => request_xml(&self.server, path),
+        }
+    }
+
+    fn request_library(&self, path: &Path) -> Handle<RwrXmlAsset> {
+        match self.package.as_deref() {
+            Some(package) => package.request_library(&self.server, path),
+            None => request_xml(&self.server, path),
+        }
+    }
+
     /// True when a request has either loaded or failed.
     pub fn ready(&self, handle: &Handle<RwrXmlAsset>) -> bool {
         self.xml.contains(handle.id())
@@ -146,8 +161,8 @@ impl CatalogAssets<'_> {
             .as_deref()
             .ok_or("Missing soldier_animations.xml")?;
         Ok(PendingSelection {
-            model: path.map(|path| request_xml(&self.server, path)),
-            animations: request_xml(&self.server, animations),
+            model: path.map(|path| self.request_model(path)),
+            animations: self.request_library(animations),
             clip: clip.to_owned(),
         })
     }
@@ -192,7 +207,7 @@ pub struct LoadedCatalog {
 /// Queue every candidate and the shared animations.
 pub fn load_external_catalog(
     files: Res<DiscoveredRwrFiles>,
-    asset_server: Res<AssetServer>,
+    assets: CatalogAssets,
     mut loading: ResMut<CatalogLoading>,
 ) {
     *loading = CatalogLoading::default();
@@ -205,11 +220,11 @@ pub fn load_external_catalog(
             .into_owned();
         loading
             .pending_models
-            .push((name, request_xml(&asset_server, path)));
+            .push((name, assets.request_model(path)));
     }
     loading.pending_animations = files.animations.as_ref().map(|path| {
         info!("Requesting external RWR animation XML: {}", path.display());
-        request_xml(&asset_server, path)
+        assets.request_library(path)
     });
     info!(
         "Queued {} external model XML files",

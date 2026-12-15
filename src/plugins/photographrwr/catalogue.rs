@@ -8,7 +8,6 @@ use super::{
 use bevy::{asset::LoadState, prelude::*};
 use bevy_rwr_assets::RwrXmlAsset;
 use bevy_voxel_anim::VoxelGeometryCache;
-use rwr_catalog::integration::request_xml;
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
@@ -108,7 +107,7 @@ pub(super) fn load_next(
             paths.len(),
             paths[index].display()
         );
-        request_xml(&loader.assets.server, &paths[index])
+        loader.assets.request_model(&paths[index])
     });
     if !loader.assets.ready(handle) {
         return;

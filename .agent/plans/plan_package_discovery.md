@@ -1,6 +1,6 @@
 # animatrwr — RWR packages, Workshop and multiple asset roots
 
-**Status** — Stage 4 complete · Checkpoint D awaiting review · Bevy 0.20.1
+**Status** — Stage 5 complete · Stage 6 next · Bevy 0.20.1
 
 **The viewer opens `game/vanilla` on every launch unless `--package` is supplied.** Use vanilla’s own animation library, prefer `soldier_agent_female` and `still`, and retain the embedded fallback if ordinary startup fails. Installing mods, adding search roots or switching packages in a previous session must never change this default.
 
@@ -301,18 +301,41 @@ Winter alone exited 1 and requested `--animations-from`. The [command tests](../
 
 **Regression checks** — Workspace tests, formatting, all-target checks and strict catalogue Clippy passed. Application Clippy allowed the existing search UI argument-count lint. The installed viewer/grid test accepted the same 267 vanilla models and retained `soldier_agent_female` and 45,291,456 geometry bytes.
 
-**Checkpoint D** — Inventory and compatibility reports ready for review. Compare non-vanilla viewer counts after Stage 5 integration.
+**Checkpoint D** — Inventory and compatibility reports approved.
 
 ### Stage 5 — Bevy integration and CLI selection
 
-- [ ] Route viewer, benchmark and export selections through the shared resolver. Register permitted roots before creating the asset server.
-- [ ] Carry package identity and resolved animation origin through requests, diagnostics and selection. Verify that identical relative paths from different roots produce distinct handles. Keep typed transfers single-owner and preserve strong handles for active characters.
-- [ ] Keep the viewer's embedded fallback for ordinary startup. Report a specific failure for an explicit unusable package. Timed and headless commands must fail with a nonzero exit if the requested assets cannot be used.
-- [ ] Exercise selected-package viewing, one-model loading and shared animations across roots. Verify an unrelated broken package cannot block a valid selection.
+- [x] Route viewer, benchmark and export selections through the shared resolver. Register permitted roots before creating the asset server.
+- [x] Carry package identity and resolved animation origin through requests, diagnostics and selection. Verify that identical relative paths from different roots produce distinct handles. Keep typed transfers single-owner and preserve strong handles for active characters.
+- [x] Keep the viewer's embedded fallback for ordinary startup. Report a specific failure for an explicit unusable package. Timed and headless commands must fail with a nonzero exit if the requested assets cannot be used.
+- [x] Exercise selected-package viewing, one-model loading and shared animations across roots. Verify an unrelated broken package cannot block a valid selection.
+- [x] Verify fresh launches open vanilla even with Workshop and named roots present. Test a standalone package without an installed game.
 
-- [ ] Verify fresh launches open vanilla even with Workshop and named roots present. Test a standalone package without an installed game.
+#### Stage 5 results · based on `a0ea872`
 
-**Checkpoint E** — Review vanilla, winter with explicit vanilla animations, WW2 and Workshop characters using `cargo dev`. Inspect representative poses for joint mismatch.
+The [source registration code](../../crates/rwr_catalog/src/integration/sources.rs) registers canonical directories before Bevy creates its asset server. The game retains `rwr://`. The active package records separate model and animation sources. Default startup resolves `game/vanilla` without enumerating Workshop items or named packages. The viewer retains the demo on ordinary loading failures, while explicit package failures exit with an error.
+
+**Viewer and grid** — `cargo test --locked -p animatrwr --lib installed_package_viewer_and_grid -- --ignored --nocapture` exercised the windowless viewer schedules, grid entry and exit, character changes and geometry cache reuse. Accepted counts matched Stage 4.
+
+| Package | Library | Loaded | Clips | First character |
+| --- | --- | ---: | ---: | --- |
+| `game/vanilla` | Local | 267 | 556 | `soldier_agent_female` |
+| `game/vanilla.winter` | Explicit vanilla | 23 | 556 | `soldier_a1` |
+| `game/ww2_base` | Local | 217 | 641 | `soldier_fsj_1` |
+| `workshop/2263465540/running_from_exterminatus` | Local | 184 | 958 | `am_commissar` |
+
+**Photographrwr** — Four 256 × 256 RGBA captures under `target/package-discovery/819a19e/stage5/` used `soldier_a1` with `still` for vanilla and winter, and clip 0 for the first WW2 and Workshop characters. The vanilla PNG matched the archived reference byte for byte. A separate `cargo dev` batch used two project models from `characters/demo` with `animations/shared` on another root. Both images saved, with one cached geometry at peak. All six PNGs had transparent, partially covered and opaque pixels.
+
+**Checks** — Workspace tests, isolated catalogue tests without Bevy, formatting and all-target checks passed. Strict catalogue Clippy passed. Application Clippy allowed the existing search argument-count lint. [Source tests](../../crates/rwr_catalog/tests/sources/mod.rs) covered standalone loading without Steam, distinct handles for identical relative paths, selective model requests and a single shared animation asset. Missing-library requests failed before window or GPU setup in all three modes. Timed performance checks remain in Stage 8.
+
+**Checkpoint E** — Stage 5 approved for commit. To review interactively, launch each command separately and compare poses while playing, then press X to check the selected grid.
+
+```powershell
+cargo dev
+cargo dev -- --package game/vanilla.winter --animations-from game/vanilla
+cargo dev -- --package game/ww2_base
+cargo dev -- --package workshop/2263465540/running_from_exterminatus
+```
 
 ### Stage 6 — Search interface
 
@@ -384,8 +407,8 @@ cargo clippy --workspace --all-targets --locked -- -D warnings
 | A · Inventory | `be0010e` | 25 packages, 822 candidates, all nine counts matched. Layouts approved. |
 | B · Roots | `212d102` | One Steam library, 23 game packages and both Workshop items. Approved. |
 | C · Resolution | `819a19e` | Distinct vanilla and winter models, three local libraries, four pairings verified. Approved. |
-| D · Inventory and checks | Working tree on `819a19e` | 668 local candidates and 23 winter candidates accepted. Review pending. |
-| E · CLI and loading | | |
+| D · Inventory and checks | `a0ea872` | 668 local candidates and 23 winter candidates accepted. Approved. |
+| E · CLI and loading | Based on `a0ea872` | Four automated viewer/grid selections and six PNGs verified. Approved for commit. |
 | F · Search interface | | |
 | G · Live switching | | |
 | H · Benchmark and export | | |
