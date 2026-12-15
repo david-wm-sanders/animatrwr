@@ -1,6 +1,6 @@
 # animatrwr — Cargo workspace and modular architecture
 
-**Status** — Phase 2 in progress · Step 2 complete · Bevy 0.20.1
+**Status** — Phase 2 complete · Checkpoint B approved · Bevy 0.20.1
 
 Make RWR files and installed catalogues useful to ordinary Rust tools. Let Bevy applications animate bundled characters without installing RWR or pulling in Steam discovery. Keep the viewer, LAB BENCH and Photographrwr working throughout the migration.
 
@@ -253,14 +253,24 @@ Two additional Standard runs sampled the final report after all 30 settling fram
 
 - [x] Introduce the workspace and shared dependencies. Add member packages as they become buildable.
 - [x] Extract XML structures, root detection, independent domain data, validation and diagnostics. Use temporary application adapters to keep the existing renderer working.
-- [ ] Test sparse IDs, malformed references, duplicate and unbound voxels, more than 17 sticks, omitted alpha, frame sorting, aliases and non-finite timing.
-- [ ] Add a Rust example accepting model and animation paths. Print source counts, validated relationships and diagnostics without Bevy.
+- [x] Test sparse IDs, malformed references, duplicate and unbound voxels, more than 17 sticks, omitted alpha, frame sorting, aliases and non-finite timing.
+- [x] Add a Rust example accepting model and animation paths. Print source counts, validated relationships and diagnostics without Bevy.
 
 **Step 1 evidence** — Cargo metadata confirmed `animatrwr` as the sole and default member of the resolver 3 workspace. Bevy, quick-xml and Serde inherit workspace declarations. The app retains its Bevy features. The lockfile and profiles are unchanged. Formatting, locked all-target workspace checks, locked workspace tests (97 passed, six ignored) and `cargo dev --locked -- --help` passed.
 
 **Step 2 evidence** — [rwr_data](../../crates/rwr_data/src/lib.rs) owns root detection, raw documents, resolved models, animation sets, diagnostics and frame-size checks. Strict validation checks all references. The temporary adapters retain the renderer's constraint limit and defer shared frame-size checks to catalogue selection. The crate depends directly on quick-xml and Serde only. Its isolated tests, documentation and strict Clippy passed, as did workspace formatting, all-target checking and tests (97 passed, six ignored). The separate installed grid test matched Phase 1 with 267 models, 556 clips and 45,291,456 cached geometry bytes.
 
 **Checkpoint B** — Inspect real files and verify the isolated dependency tree contains no Bevy packages.
+
+Seven [validation tests](../../crates/rwr_data/tests/validation.rs) passed. Workspace formatting, all-target checking, tests (104 passed, six ignored) and strict Clippy for `rwr_data` passed. `cargo tree -p rwr_data --locked` contained no Bevy packages.
+
+Run the [inspection example](../../crates/rwr_data/examples/inspect.rs) from the workspace root.
+
+```powershell
+cargo run -p rwr_data --example inspect -- src/assets/soldier_agent_female_xmas.model src/assets/soldier.animations
+```
+
+The bundled pair matched at 15 particles, 2,009 bound voxels and 13 frames. The installed `costume_lizard.xml` and `soldier_animations.xml` matched at 15 particles across 556 clips and 3,382 frames. Inspection preserved all 1,392 voxels and identified one unbound voxel and one duplicate assignment.
 
 ## Phase 3 — bevy_rwr_assets
 
@@ -353,7 +363,7 @@ Record the revision, commands, output locations, findings and decision at each c
 | Review | Revision | Evidence and decision |
 | --- | --- | --- |
 | A · Baseline | `3b75b81` | [Phase 1 evidence](#phase-1--architecture-and-baseline) · 290 matching PNGs, 267 models, 556 clips, four Standard runs. Two pre-existing Clippy findings. Baseline approved for extraction. |
-| B · Data | | |
+| B · Data | `50dc5cf` plus tests and example | Installed and bundled files verified with the standalone inspector. No Bevy dependencies. Approved. |
 | C · Assets | | |
 | D · Catalogue | | |
 | E · ECS | | |
