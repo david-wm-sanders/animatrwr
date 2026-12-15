@@ -1,6 +1,6 @@
 # Migrating from the original animatrwr library
 
-Viewer controls, CLI flags and output formats are unchanged. Rust consumers now import the crates that own the data and systems they use. The root application still provides [the viewer and Photographrwr](../src/plugins/).
+Existing vanilla commands still work. The viewer, LAB BENCH and Photographrwr now share [package selection](../README.md#packages-and-workshop). Rust consumers import the crates that own the data and systems they use. The root application still provides [the viewer and Photographrwr](../src/plugins/).
 
 ## Choose dependencies
 
@@ -53,9 +53,31 @@ For common playback imports use `bevy_voxel_anim::prelude`. Qualify `bevy_voxel_
 
 **Load your own Bevy assets.** Add `VoxelAnimPlugin` after `DefaultPlugins`. It registers `RwrAssetPlugin` once if absent. For asset-only use, install `RwrAssetPlugin` after `AssetPlugin`. Load `.model` and `.animations` as typed handles or load `.xml` as `RwrXmlAsset` and match its variant. The runtime embeds its shader. The viewer owns the fallback soldier and animation.
 
-**Use an installation.** Without Bevy, `Catalog::discover` returns a root and an index. Join the root to paths from `models()` and `animations()` for filesystem reads. Use `Catalog::new` for your own ordered paths. The Bevy resource `DiscoveredRwrFiles` is an alias for this index. Replace direct field access with those methods.
+**Keep a single root.** Without Bevy, `Catalog::discover` returns the vanilla installation root and an index. Join that root to paths from `models()` and `animations()` for filesystem reads. Use `Catalog::new` for your own ordered paths. The Bevy resource `DiscoveredRwrFiles` aliases this index. Existing `configure_rwr_source` and `try_configure_rwr_source` callers can keep the single `rwr://` source.
 
-Register the `rwr://` source **before** `DefaultPlugins` creates the asset server. Use `configure_rwr_source` for viewer fallback or `try_configure_rwr_source` to propagate discovery errors. The viewer loads the whole catalogue into `LoadedCatalog`. Photographrwr requests selected files or processes catalogue models one at a time. Transfer each loaded XML asset once and share typed handles between consumers.
+## Migrate to multiple roots
+
+**Filesystem tools** can use `rwr_catalog` without Bevy. Call `discovery::DiscoveryOptions::discover`, then `PackageIndex::new(&roots)`. Use `packages()` for inventory. Folder keys identify packages even when display metadata is missing or malformed. Resolve one roster and library with `index.resolve("game/vanilla.winter", Some("game/vanilla"))`. Passing `None` requires a local library. Use the returned `AssetLocation` for each file, since model and animation roots can differ. For viewer-compatible validation without a GPU, enable the `bevy` feature and use `integration::check_package`.
+
+**Bevy hosts** should replace the single-source registration with one `integration::PackageRequest` **before** installing `DefaultPlugins` or `AssetPlugin`. For example, inside a function returning `Result<(), String>` with a mutable `App` named `app`, use
+
+```rust
+use rwr_catalog::integration::PackageRequest;
+
+let request = PackageRequest {
+    package: Some("game/vanilla.winter".into()),
+    animations_from: Some("game/vanilla".into()),
+    ..Default::default()
+};
+request.configure(&mut app)?;
+```
+
+- Set `request.discovery` when constructing the request to override the install, replace automatic Workshop directories or add named roots. Use `PackageRequest::default()` for vanilla. Propagate explicit selection errors. The [viewer example](../README.md#plugin-setup) handles ordinary startup failure with the bundled character.
+- `RegisteredRoots` keeps `rwr://` for the installation and registers additional sources up front. Use `RegisteredRoots::resolve` for later switches. `ActivePackage` records the selected keys and animation origin. Keep generated source names internal.
+- In a package selection, model paths are relative to the package's `models/` folder. Use `CatalogAssets` to route requests. Cache by full Bevy asset path including source. Matching stems can identify different files.
+- `CatalogLoading::replacement` can reuse accepted typed handles. Pending entries use `CatalogInput::Xml` or `CatalogInput::Shared`. Keep the current `LoadedCatalog` alive until the replacement passes validation. Discard cancelled or failed replacements and release obsolete handles after publishing a successful switch.
+
+Photographrwr accepts a `PackageRequest` through `run_headless_package` and processes catalogue models one at a time. Package policy stays in the host and catalogue crates. Standalone animation and rendering need no Steam installation or package resources.
 
 ## Schedule character systems
 

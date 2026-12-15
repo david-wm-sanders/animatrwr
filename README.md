@@ -10,11 +10,42 @@ Install [Rust](https://rustup.rs/) and run from the repository root.
 cargo run
 ```
 
-On Windows the viewer searches the Steam registry and library manifests for RWR models compatible with `soldier_animations.xml`. If no compatible pair loads, the viewer uses a bundled soldier and animation. To specify an installation manually on any platform, run
+The viewer starts with `game/vanilla` and its own animations, preferring `soldier_agent_female` and `still`. If ordinary startup cannot load vanilla, you can still explore the bundled soldier and animation. Windows detects Steam libraries automatically. To specify an installation on any platform, run
 
 ```sh
 cargo run -- --rwr-dir "C:/path/to/Running With Rifles"
 ```
+
+## Packages and Workshop
+
+Press **F** and choose **Packages** to switch characters by package. Each package shows only its own models. If it lacks animations, choose a library and confirm it. The viewer remembers suggestions for this session only.
+
+Use these commands to inspect installed content without opening a window or using a GPU.
+
+```powershell
+cargo run -- --list-packages
+cargo run -- --check-all-packages
+cargo run -- --check-package --package game/vanilla.winter --animations-from game/vanilla
+```
+
+Listing shows folders and library availability without reading model XML. Checks parse candidates and report rejected files on stderr. A failed or partially compatible pairing returns a nonzero exit code. The batch checks local pairings only and lists packages needing a library or lacking characters separately. A successful structural check still warrants a visual check of joint alignment.
+
+| Source | Example package key | Directory to supply |
+| --- | --- | --- |
+| Game | `game/vanilla.winter` | `--rwr-dir "D:/Games/RunningWithRifles"` containing `media/packages/` |
+| Workshop | `workshop/2263465540/running_from_exterminatus` | `--workshop-dir "D:/Steam/steamapps/workshop/content/270150"` containing `<item ID>/media/packages/` |
+| Custom | `scratch/my_mod` | `--asset-root "scratch=D:/RWR mods/media/packages"` containing package folders directly |
+
+An explicit installation limits automatic Workshop lookup to its containing Steam library, if identifiable. Repeat `--workshop-dir` to replace automatic Workshop lookup with your own directories. Repeat `--asset-root` to add distinct roots with unique aliases. The names `game` and `workshop` are reserved. Only local files are scanned. Downloads, merged rosters and inherited libraries are unsupported.
+
+Copy a key from the list or use a unique folder name. Exact qualified keys win before case-insensitive matching. For ambiguous Workshop keys, narrow the Workshop roots or name the item's `media/packages` directory with `--asset-root`.
+
+```powershell
+cargo run -- --package game/ww2_base
+cargo run -- --package game/vanilla.winter --animations-from game/vanilla
+```
+
+The same selection flags work with `--benchmark` and `--render`. A package uses its own `models/soldier_animations.xml` first, then a unique copy elsewhere in that package. An explicit `--animations-from` overrides local lookup and requires `--package`. Explicit selections, timed runs and headless exports fail if the pairing is unusable. They never substitute the bundled demo.
 
 ## Viewer controls
 
@@ -26,7 +57,7 @@ cargo run -- --rwr-dir "C:/path/to/Running With Rifles"
 | | `Q` / `E` | Orbit up / down | Move down / up |
 | | Left Shift | — | Move faster |
 | | Scroll wheel | — | Change movement speed |
-| **ANIMATION** | `F` | Find model or animation | Find animation for the grid |
+| **ANIMATION** | `F` | Find model, clip, package or library | Find animation for the grid |
 | | `K` | Previous model | — |
 | **ANIMATION** / **CAMERA** | `M` | Next model | Toggle mouse capture |
 | | `P` / `N` or `←` / `→` | Previous / next clip | Previous / next clip |
@@ -46,7 +77,9 @@ Clip changes cross-fade over 0.2 seconds. Stepping pauses playback and moves by 
 
 ### Search controls
 
-Type to highlight the first match. With an empty query, use `↑` / `↓` to start browsing. Move the highlight with the arrows, press Enter or click to select, or press Esc to close. Scroll with the wheel or Page Up/Down. Home and End jump to the top and bottom.
+In single view, click a tab or use Tab / Shift+Tab to cycle through **Models & Clips**, **Packages** and **Libraries**. Open Libraries directly to change animations for the current roster. Type to highlight the first match or use `↑` / `↓` to browse. Press Enter or click to select, or Esc to cancel. Scroll with the wheel or Page Up/Down. Home and End jump to the top and bottom.
+
+While a replacement loads, the current scene stays visible. The viewer reports rejections and switches to the compatible models. If none work, it keeps the previous scene. Return to single view to change packages or libraries.
 
 ## LAB BENCH
 
@@ -62,7 +95,7 @@ Switching views restores that view's default. Search and timed benchmarks disabl
 
 ## Benchmark LAB BENCH
 
-Timed runs need RWR. Leave the window visible and avoid input until the CSV summary prints and the app exits. The HUD shows progress.
+Timed runs require a compatible roster and an authored looping `running` clip. Check the reported package, library and model count before comparing runs. Leave the window visible and avoid input until the CSV summary prints and the app exits. The HUD shows progress.
 
 | Preset | Release command | Warmup frames | Samples per state | Grid cycles |
 | --- | --- | ---: | ---: | ---: |
@@ -77,16 +110,17 @@ Compare median and P95 milliseconds under matching conditions. Lower is faster. 
 
 In single view, press `F12` to save the current pose to `screenshots/`. The PNG matches the camera, viewport resolution, colours and hollowing, with a transparent background and no UI or skeleton lines. Playback continues. Press Space first to hold a pose. Each shot gets a new number, including captures of the embedded character.
 
-F12 saves files such as `screenshots/costume_panda_running_0001.png`. It is disabled during search, LAB BENCH and automated runs. Wait for the save notification before taking another shot.
+F12 saves files such as `screenshots/costume_panda_running_0001.png`. Packages other than vanilla add a filename-safe package prefix, e.g. `game_vanilla_winter_soldier_a1_still_0001.png`. Embedded captures keep their original naming. F12 is disabled during search, package changes, LAB BENCH and automated runs. Wait for the save notification before taking another shot.
 
 ### Headless PNG export
 
-Headless capture needs RWR and a graphics adapter. Use `--rwr-dir "C:/Games/Running With Rifles"` if discovery fails. Select a model by file stem and an animation by name or numeric alias. CLI exports use full-detail geometry. Both capture paths write straight-alpha RGBA PNGs with transparent backgrounds, black outlines and partially transparent edges.
+Headless capture needs a compatible package and a graphics adapter. Select a model by unique file stem or exact XML path relative to its `models/` folder, and an animation by name or numeric alias. Use separate output directories for different packages to avoid filename collisions. CLI exports use full-detail geometry. Both capture paths write straight-alpha RGBA PNGs with transparent backgrounds, black outlines and partially transparent edges.
 
 ```powershell
 cargo run --release -- --render --model soldier_agent_female --animation running --time 0.35 --output ./renders/agent.png
 cargo run --release -- --render --model costume_panda --animation running --sequence --fps 30 --yaw 45 --pitch 30 --fov 15 --output ./renders/panda
 cargo run --release -- --render --all-models --output ./renders/catalogue
+cargo run --release -- --render --package game/vanilla.winter --animations-from game/vanilla --model soldier_a1 --output ./renders/winter.png
 ```
 
 | Output | Selection and timing |
@@ -141,16 +175,18 @@ Use [`bevy_voxel_anim`](crates/bevy_voxel_anim/) for asset loading, spawning, pl
 use animatrwr::ViewerPlugin;
 use bevy::prelude::*;
 use bevy_voxel_anim::VoxelAnimPlugin;
-use rwr_catalog::integration::configure_rwr_source;
+use rwr_catalog::integration::PackageRequest;
 
 fn main() {
     let mut app = App::new();
-    configure_rwr_source(&mut app, None);
+    if let Err(error) = PackageRequest::default().configure(&mut app) {
+        eprintln!("{error}. Using the embedded character.");
+    }
     app.add_plugins((DefaultPlugins, VoxelAnimPlugin, ViewerPlugin::default())).run();
 }
 ```
 
-Enable the `bevy` feature of `rwr_catalog` and call `configure_rwr_source` before `DefaultPlugins` for Steam discovery. Omit discovery for the embedded character only. Use `VoxelRenderSettings` for bind-pose and bone-colour overrides. The viewer manages search internally.
+Enable the `bevy` feature of `rwr_catalog` and configure the roots before `DefaultPlugins` for package switching. Omit discovery for the embedded character only. Use `VoxelRenderSettings` for bind-pose and bone-colour overrides. The viewer manages search internally.
 
 ### Animation without the viewer
 

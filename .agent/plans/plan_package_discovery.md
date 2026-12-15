@@ -1,6 +1,6 @@
 # animatrwr — RWR packages, Workshop and multiple asset roots
 
-**Status** — Stage 8 complete · Stage 9 next · Bevy 0.20.1
+**Status** — Stage 9 complete · Checkpoint I awaiting sign-off · Bevy 0.20.1
 
 **The viewer opens `game/vanilla` on every launch unless `--package` is supplied.** Use vanilla’s own animation library, prefer `soldier_agent_female` and `still`, and retain the embedded fallback if ordinary startup fails. Installing mods, adding search roots or switching packages in a previous session must never change this default.
 
@@ -432,9 +432,9 @@ Every catalogue filename matched its roster. All catalogue and panda frames deco
 
 ### Stage 9 — Final verification and documentation
 
-- [ ] Run the workspace and isolated catalogue checks. Include synthetic tests for unavailable Steam, explicit paths with spaces, case collisions, conflicting roots, traversal, bad metadata and missing clips.
-- [ ] Repeat installed checks when the relevant content is available. Keep optional Workshop tests independent of specific subscriptions in CI. Record the inventory used in each manual run.
-- [ ] Update the [README](../../README.md), [migration guide](../../docs/workspace-migration.md), [benchmark workflow](../skills/benchmark-lab-bench/SKILL.md) and [export workflow](../skills/photographrwr/SKILL.md). Document package keys, precedence, diagnostics, fallback and exclusions.
+- [x] Run the workspace and isolated catalogue checks. Include synthetic tests for unavailable Steam, explicit paths with spaces, case collisions, conflicting roots, traversal, bad metadata and missing clips.
+- [x] Repeat installed checks when the relevant content is available. Keep optional Workshop tests independent of specific subscriptions in CI. Record the inventory used in each manual run.
+- [x] Update the [README](../../README.md), [migration guide](../../docs/workspace-migration.md), [benchmark workflow](../skills/benchmark-lab-bench/SKILL.md) and [export workflow](../skills/photographrwr/SKILL.md). Document package keys, precedence, diagnostics, fallback and exclusions.
 
 ```powershell
 cargo fmt --all --check
@@ -443,17 +443,36 @@ cargo test --workspace --locked
 cargo test -p rwr_catalog --no-default-features --locked
 cargo test -p rwr_catalog --features bevy --locked
 cargo tree -p rwr_catalog --no-default-features
+cargo test -p rwr_catalog --no-default-features --locked installed_ -- --ignored --nocapture
 cargo test -p animatrwr --lib installed_catalog_and_grid -- --ignored --nocapture
+cargo test -p animatrwr --lib installed_package_viewer_and_grid -- --ignored --nocapture
+cargo test -p animatrwr --lib installed_switch_cycles -- --ignored --nocapture
+cargo test -p animatrwr --lib measure_catalogue_interiors -- --ignored
 cargo test -p animatrwr --lib f12_preserves -- --ignored
 cargo test -p animatrwr --bin animatrwr photographrwr_ -- --ignored --test-threads=1
 cargo doc --workspace --no-deps --locked
 cargo clippy --workspace --all-targets --locked -- -D warnings
 ```
 
-- [ ] Compare vanilla reference renders with the archived workspace baseline. Verify default startup, search controls, explicit pairings and compatibility reports.
-- [ ] Compare lint output with the two existing search UI argument-count findings.
+- [x] Compare vanilla reference renders with the archived workspace baseline. Verify default startup, search controls, explicit pairings and compatibility reports.
+- [x] Compare lint output with the two existing search UI argument-count findings.
 
 **Checkpoint I** — Record release readiness against the criteria below. Archive the completed plan after sign-off.
+
+#### Stage 9 results · based on `79e4c65` · 15 December 2026
+
+All automated criteria passed. The only code change in this stage extends the CLI inventory test with malformed `package_config.xml`. The package retains its key and displays its folder name. Logs and inventory are under `target/package-discovery/79e4c65/stage9/`.
+
+| Check | Result |
+| --- | --- |
+| Workspace | 145 passed. All 11 ignored tests passed separately, including the three headless GPU tests and F12. Formatting, all-target checks, Rustdoc and strict Clippy passed. Neither earlier search argument-count warning remains. |
+| Isolation | 19 tests passed without default features and 24 with Bevy, excluding installed tests. The standalone catalogue dependency tree contains no Bevy. Synthetic tests cover absent Steam, spaces, conflicting keys and roots, traversal, metadata and missing clips. |
+| Installed inventory | One Windows Steam library, 23 game packages and Workshop items `784538402` and `2263465540`. The same installation served all installed checks. Workshop content remains optional in automated tests. |
+| CLI and viewer | Local checks and viewer grids agreed on 267 vanilla, 217 WW2 Base and 184 Running from Exterminatus models. Batch reported three compatible, six requiring a library, 16 without characters and zero partial or failed. Winter accepted 23 with explicit vanilla animations and exited 1 without a library. |
+| Switching | Search and replacement tests passed for keyboard and mouse selection, library confirmation, cancellation, partial acceptance and failed replacement. Thirty installed switches released obsolete assets and fresh startup restored vanilla. Stage 7 includes the interactive user check. |
+| Rendering and timing | Rehashed all 290 saved Stage 8 PNGs and verified all five manifests against the [archived reference](archive/plan_workspace_refactor.md#installed-catalogue-and-captures). Used the Stage 8 Standard runs for the unchanged runtime and benchmark workload. |
+
+Ready for user review. Structural checks cannot establish visual joint alignment for arbitrary mod pairings. Stage 9 used automated viewer checks and did not repeat the interactive session or timed runs.
 
 ## Acceptance criteria
 
@@ -474,8 +493,8 @@ cargo clippy --workspace --all-targets --locked -- -D warnings
 | E · CLI and loading | `8587ecd` | Four automated viewer/grid selections and six PNGs verified. Approved for commit. |
 | F · Search interface | `ac44063` | Automated checks passed. Picker approved for commit. |
 | G · Live switching | `96d0528` | Thirty installed switches and restart passed. User confirmed `cargo dev` and approved Stage 7. |
-| H · Benchmark and export | Based on `96d0528` | Cache counters and all five manifests match. Winter and Workshop exports verified. Approved for commit. |
-| I · Final verification | | |
+| H · Benchmark and export | `79e4c65` | Cache counters and all five manifests match. Winter and Workshop exports verified. Approved for commit. |
+| I · Final verification | Based on `79e4c65` | Automated checks and documentation complete. Awaiting user sign-off before archiving. |
 
 ## Future possibilities
 

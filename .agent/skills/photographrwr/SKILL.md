@@ -5,7 +5,7 @@ description: Render transparent voxel character PNGs and animation sequences wit
 
 # Photographrwr
 
-Run from the repository root. Headless rendering needs a graphics adapter, Rust for the Cargo commands and a compatible Running With Rifles installation. For existing numbered PNGs, skip directly to conversion.
+Run from the repository root. Headless rendering needs a graphics adapter, Rust for the Cargo commands and a compatible RWR package. For existing numbered PNGs, skip directly to conversion.
 
 ```mermaid
 flowchart TD
@@ -23,9 +23,21 @@ flowchart TD
     H --> I
 ```
 
+## Select a package and library
+
+Default to `game/vanilla` with its own clips. For other content, copy a qualified key from inventory and check the exact pairing. Repeat the same [root flags](../../../README.md#packages-and-workshop) for every command. An explicit library overrides local animations. Packages without a local library require an explicit choice.
+
+```powershell
+cargo run --release -- --list-packages
+cargo run --release -- --check-package --package game/vanilla.winter --animations-from game/vanilla
+cargo run --release -- --render --package game/vanilla.winter --animations-from game/vanilla --all-models --output ./renders/winter
+```
+
+Record both keys and the reported origin. Each export uses only the selected package's models. Choose separate directories for different pairings, since filenames can repeat. For F12 comparisons, non-vanilla package filenames include a sanitised package prefix. Embedded and vanilla shots keep the original naming.
+
 ## Render the requested pose or sequence
 
-Use a discovered model file stem without its extension. Matching ignores ASCII case. An exact animation name or numeric alias wins, followed by an unambiguous case-insensitive match. Quote names containing spaces. Defaults are `still` at zero seconds.
+Use a unique model file stem without its extension. Matching ignores ASCII case. Resolve collisions with an exact XML path relative to `models/`, e.g. `--model "winter/agent.xml"`. An exact animation name or numeric alias wins, followed by an unambiguous case-insensitive match. Quote names containing spaces. Defaults are `still` at zero seconds. If the library lacks `still`, select an available clip explicitly.
 
 ```powershell
 # Front view at 0.35 seconds of playback
@@ -83,7 +95,7 @@ Use Windows PowerShell 5.1 or PowerShell 7 with `ffmpeg` and `ffprobe` on PATH. 
 
 ## Verify and report
 
-For a catalogue export, compare output stems with the discovered candidates and reconcile skips and failures with the final summary. For renderer changes, run `cargo test -p animatrwr --bin animatrwr photographrwr_ -- --ignored --test-threads=1` for headless GPU checks and `cargo test -p animatrwr --lib f12_preserves -- --ignored` for viewer capture.
+For a catalogue export, compare output stems with the selected roster and reconcile skips and failures with the check report and final summary. A failed batch can leave valid PNGs alongside per-file errors. Report partial output and the exit code. For renderer changes, run `cargo test -p animatrwr --bin animatrwr photographrwr_ -- --ignored --test-threads=1` for headless GPU checks and `cargo test -p animatrwr --lib f12_preserves -- --ignored` for viewer capture.
 
 1. Confirm the render exited successfully. Check contiguous, equal-sized frames from `0001.png` and compare the first, widest and final poses for stable framing.
 2. Inspect transparent PNGs and WebP over black, white, a saturated colour and a checkerboard. Check partially covered edges, opaque outlines and moving silhouettes for trails.

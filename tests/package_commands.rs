@@ -88,6 +88,12 @@ fn inventory_uses_metadata_and_reports_named_and_workshop_roots() {
         r#"<package name="A &amp; B"/>"#,
     );
     write(root, "base/models/broken.xml", "<model><skeleton><stick>");
+    // A broken display label must leave the folder key and fallback name usable.
+    write(
+        root,
+        "maps/package_config.xml",
+        r#"<package name="unfinished"#,
+    );
     write(root, "maps/maps/example.xml", "<map/>");
     let workshop = root.join("Workshop");
     write(

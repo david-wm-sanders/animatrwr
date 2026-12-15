@@ -20,7 +20,17 @@ flowchart TD
     D -->|Skeleton cost| G[Compare sticks off and on at the same view]
 ```
 
-Run from the repository root with Rust and a compatible Running With Rifles installation. If discovery fails, append `--rwr-dir "C:/path/to/Running With Rifles"`. The embedded character cannot supply the grid.
+Run from the repository root with Rust and a compatible package. The default workload is `game/vanilla` with its own animations. If discovery fails, append `--rwr-dir "C:/path/to/Running With Rifles"`. For Workshop or custom content, use the same [root options](../../../README.md#packages-and-workshop) for inventory, checks and timing.
+
+For a different roster, verify the pairing before timing. This winter example uses only winter models and explicitly selects vanilla animations.
+
+```powershell
+cargo run --release -- --list-packages
+cargo run --release -- --check-package --package game/vanilla.winter --animations-from game/vanilla
+cargo run --release -- --benchmark --package game/vanilla.winter --animations-from game/vanilla
+```
+
+Review stderr for rejected models and investigate a nonzero check result before comparing timings. A compatible library must also contain an exact looping `running` clip for timed runs. Missing clips stop the benchmark. There is no embedded fallback or package switching during measurement.
 
 | Preset | Command | Warmup per state | Samples per playback state | Grid cycles |
 | --- | --- | ---: | ---: | ---: |
@@ -45,7 +55,7 @@ For a catalogue or cache change, first run `cargo test -p animatrwr --lib instal
 
 1. Record the revision, local changes, GPU from the renderer log, driver, display settings and workload. Use the same machine, power settings and catalogue throughout.
 2. Launch a fresh process per run. Keep the window visible, avoid input and let the benchmark exit on its own. Watch the HUD for stage progress.
-3. Save the console header, `partial_grid`, `sticks`, `geometry_cache`, `material_writes` and CSV rows. Confirm the model count, `running` clip, 800×600 window, `AutoNoVsync`, preset and active grid filter match the intended comparison.
+3. Save the `LAB BENCH package=… animations=… origin=… models=… clip=…` line, `partial_grid`, `sticks`, `geometry_cache`, `material_writes` and CSV rows. Confirm both keys, local or explicit origin, model count, `running` clip, 800×600 window, `AutoNoVsync`, preset and active grid filter match the intended comparison.
 4. Repeat baseline and candidate runs under matching conditions. If a run fails, is interrupted or lacks a complete summary, record the problem and exclude it from comparisons.
 
 ## Interpret the measurements
@@ -64,7 +74,7 @@ Compare median and nearest-rank P95 in milliseconds. Lower is faster. For both p
 
 ## Report the result
 
-Include the commands, conditions, repetitions and any exclusions. Use one row per scenario and configuration.
+Include the commands, package and library keys, conditions, repetitions and any exclusions. Treat different rosters or libraries as separate workloads. Use one row per scenario and configuration.
 
 | Revision | Preset / view / sticks | Models / filter | Scenario | Samples | Median ms | P95 ms |
 | --- | --- | --- | --- | ---: | ---: | ---: |
