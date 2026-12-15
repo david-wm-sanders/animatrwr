@@ -20,6 +20,10 @@ pub struct PackageTree {
 }
 
 impl PackageTree {
+    #[expect(
+        clippy::unwrap_used,
+        reason = "Fixture setup failures must fail the calling test"
+    )]
     pub fn new() -> Self {
         let temp = tempfile::tempdir().unwrap();
         let primary = temp.path().join("Steam");

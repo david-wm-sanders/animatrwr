@@ -111,10 +111,7 @@ fn standalone_selection_queues_only_one_model_and_separates_identical_paths() {
     .unwrap();
     let request = PackageRequest {
         discovery: DiscoveryOptions {
-            asset_roots: vec![
-                ("first".into(), tree.manual.clone()),
-                ("second".into(), other),
-            ],
+            asset_roots: vec![("first".into(), tree.manual), ("second".into(), other)],
             ..default()
         },
         package: Some("first/scratch".into()),

@@ -201,6 +201,10 @@ fn distinguishes_missing_installation_scan_failure_and_missing_animation() {
 
 #[test]
 #[ignore = "requires an installed RWR catalogue"]
+#[expect(
+    clippy::print_stdout,
+    reason = "Report the installed catalogue under --nocapture"
+)]
 fn installed_catalog_without_renderer() {
     let path = std::env::var_os("RWR_DIR").map(PathBuf::from);
     let (root, files) = Catalog::discover(path.as_deref()).unwrap();

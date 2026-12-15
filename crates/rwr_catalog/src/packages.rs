@@ -31,7 +31,9 @@ impl PackageKey {
         &self.0
     }
     pub fn name(&self) -> &str {
-        self.0.rsplit('/').next().unwrap()
+        self.0
+            .rsplit_once('/')
+            .map_or(self.as_str(), |(_, name)| name)
     }
 }
 
@@ -124,7 +126,9 @@ impl PackageIndex {
             };
             (
                 origin,
-                dir.path.file_name().unwrap().to_ascii_lowercase(),
+                dir.path
+                    .file_name()
+                    .map(std::ffi::OsStr::to_ascii_lowercase),
                 dir.path.clone(),
             )
         });
@@ -229,8 +233,8 @@ impl PackageIndex {
             library,
             origin,
             animations,
-            models,
             counts,
+            models,
         })
     }
 }

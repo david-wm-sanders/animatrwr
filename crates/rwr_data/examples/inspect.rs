@@ -2,6 +2,10 @@
 use rwr_data::xml::{AnimationsXml, ModelXml};
 use std::{env, fs, path::PathBuf, process::ExitCode};
 
+#[expect(
+    clippy::print_stdout,
+    reason = "The inspection report is the example's output"
+)]
 fn inspect() -> Result<(), String> {
     let paths: Vec<_> = env::args_os().skip(1).map(PathBuf::from).collect();
     let [model_path, animation_path] = paths.as_slice() else {

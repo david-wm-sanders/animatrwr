@@ -136,7 +136,10 @@ impl Catalog {
 }
 
 /// Resolve exact keys (including numeric aliases) before case-insensitive names.
-pub fn clip_key(names: &HashMap<String, usize>, name: &str) -> Result<String, String> {
+pub fn clip_key(
+    names: &HashMap<String, usize, impl std::hash::BuildHasher>,
+    name: &str,
+) -> Result<String, String> {
     if names.contains_key(name) {
         return Ok(name.to_owned());
     }

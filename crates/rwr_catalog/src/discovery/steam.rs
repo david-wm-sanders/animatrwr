@@ -1,4 +1,4 @@
-//! The two quoted KeyValues layouts used by Steam's library and app manifests.
+//! The two quoted `KeyValues` layouts used by Steam's library and app manifests.
 use super::{child, local_root};
 use std::{
     fs,
@@ -105,7 +105,7 @@ fn visit_values(text: &str, mut visit: impl FnMut(&[String], String)) -> Option<
                     match chars.next()? {
                         '"' => break,
                         '\\' if matches!(chars.peek(), Some('\\' | '"')) => {
-                            token.push(chars.next()?)
+                            token.push(chars.next()?);
                         }
                         c => token.push(c),
                     }

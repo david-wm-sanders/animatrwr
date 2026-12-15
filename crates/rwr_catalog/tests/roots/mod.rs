@@ -173,6 +173,10 @@ fn links_cannot_add_packages_or_escape_vanilla_scans() {
 
 #[test]
 #[ignore = "requires an installed RWR catalogue, Workshop subscriptions optional"]
+#[expect(
+    clippy::print_stdout,
+    reason = "Report installed package directories under --nocapture"
+)]
 fn installed_package_directories() {
     let roots = DiscoveryOptions {
         rwr_dir: std::env::var_os("RWR_DIR").map(PathBuf::from),

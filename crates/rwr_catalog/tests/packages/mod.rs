@@ -16,10 +16,18 @@ fn options(tree: &PackageTree) -> DiscoveryOptions {
     }
 }
 
+#[expect(
+    clippy::unwrap_used,
+    reason = "These fixtures require a valid package index"
+)]
 fn index(options: DiscoveryOptions) -> PackageIndex {
     PackageIndex::new(&options.discover_from_steam(None).unwrap()).unwrap()
 }
 
+#[expect(
+    clippy::unwrap_used,
+    reason = "Fixture write failures must fail the calling test"
+)]
 fn write(root: &Path, relative: &str, xml: &str) {
     let path = root.join(relative);
     fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -196,6 +204,10 @@ fn incompatible_override_never_falls_back_to_working_local_clips() {
 
 #[test]
 #[ignore = "requires vanilla and vanilla.winter, WW2 and Workshop optional"]
+#[expect(
+    clippy::print_stdout,
+    reason = "Report installed pairings and optional skips under --nocapture"
+)]
 fn installed_package_pairings() {
     let roots = DiscoveryOptions {
         rwr_dir: std::env::var_os("RWR_DIR").map(PathBuf::from),

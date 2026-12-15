@@ -22,6 +22,10 @@ const MODEL: &str = r#"<model>
 </model>"#;
 
 #[test]
+#[expect(
+    clippy::float_cmp,
+    reason = "The default and authored alpha values are exactly representable"
+)]
 fn resolves_sparse_ids_and_keeps_all_source_assignments() {
     let model = Model::from_xml(MODEL).unwrap();
     assert_eq!(model.particles[1].id, 42);
@@ -110,6 +114,10 @@ const CLIPS: &str = r#"<animations>
 </animations>"#;
 
 #[test]
+#[expect(
+    clippy::float_cmp,
+    reason = "The fixture's frame times and speeds are exactly representable"
+)]
 fn sorts_frames_stably_and_indexes_clips_in_source_order() {
     let raw = AnimationsXml::from_xml(CLIPS).unwrap();
     assert_eq!(raw.animations[0].frames[0].time, 1.0);

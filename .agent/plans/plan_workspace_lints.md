@@ -1,6 +1,6 @@
 # animatrwr — Workspace Rust and Clippy lints
 
-**Status** — Proposed · Stage 1 next · Five workspace packages
+**Status** — Stage 4 complete · Stage 5 next · Five workspace packages
 
 Adopt a shared lint policy that catches errors in parsing, discovery, playback and rendering while keeping tests readable and CLI output stable. Measure the impact before changing manifests. Keep the existing strict workspace check green at each commit.
 
@@ -8,11 +8,11 @@ Adopt a shared lint policy that catches errors in parsing, discovery, playback a
 
 | Stage | Deliverable | Status |
 | --- | --- | --- |
-| 1 | Reproducible diagnostic audit | Next |
-| 2 | Findings by lint, package and target | Pending |
-| 3 | Policy review and adoption strategy | Pending |
-| 4 | Data and catalogue libraries | Pending |
-| 5 | Bevy asset and animation libraries | Pending |
+| 1 | Reproducible diagnostic audit | Complete |
+| 2 | Findings by lint, package and target | Complete |
+| 3 | Policy review and adoption strategy | Approved |
+| 4 | Data and catalogue libraries | Complete |
+| 5 | Bevy asset and animation libraries | Next |
 | 6 | Application, CLI, examples and tests | Pending |
 | 7 | Workspace inheritance and final verification | Pending |
 
@@ -48,10 +48,10 @@ The normal verification command uses `-D warnings`, so even a warning blocks tha
 
 ## Stage 1 — Audit without changing the workspace
 
-- [ ] Record the revision, working tree state, `rustc -Vv`, `cargo -V` and `cargo clippy -V`. Start from a clean tree. Save local evidence under `target/lint-audit/<revision>/`.
-- [ ] Run the existing strict check first. Stage 9 of [package discovery](plan_package_discovery.md) passed at the previous baseline. Record any new findings separately.
-- [ ] Run the proposed Clippy rules as warnings using the command below. This keeps diagnostics flowing across packages. The audit measures occurrences, including test uses, before applying exemptions.
-- [ ] Check the exit code and stderr. Confirm every package and applicable target was analysed. Repeat for `rwr_catalog` without default features to cover code excluded by workspace feature unification.
+- [x] Record the revision, working tree state, `rustc -Vv`, `cargo -V` and `cargo clippy -V`. Start from a clean tree. Save local evidence under `target/lint-audit/<revision>/`.
+- [x] Run the existing strict check first. Stage 9 of [package discovery](plan_package_discovery.md) passed at the previous baseline. Record any new findings separately.
+- [x] Run the proposed Clippy rules as warnings using the command below. This keeps diagnostics flowing across packages. The audit measures occurrences, including test uses, before applying exemptions.
+- [x] Check the exit code and stderr. Confirm every package and applicable target was analysed. Repeat for `rwr_catalog` without default features to cover code excluded by workspace feature unification.
 
 ```powershell
 cargo clippy --workspace --all-targets --locked -- -D warnings
@@ -74,20 +74,52 @@ cargo clippy -p rwr_catalog --no-default-features --all-targets --locked --messa
 
 **Acceptance** — Both reports are complete and no tracked files changed. Keep the raw reports local. On Windows PowerShell 5.1, account for UTF-16 redirection when reading the files.
 
+**Evidence · 4d6e536** — Clean tree before and after analysis. Windows x86_64 MSVC, rustc 1.97.1 and Clippy 0.1.97 (8bab26f4f6), Cargo 1.97.1 (c980f4866). Strict baseline passed. The proposed rules, optional comparison and policy trial all exited 0 in warning mode for both configurations. Cargo reported successful builds covering all 14 workspace targets, including three examples and five integration tests. The standalone run built the catalogue library and integration test plus its data dependency. No benchmark targets were declared.
+
+Local evidence in `target/lint-audit/4d6e536/` includes raw UTF-8 Cargo JSON captured directly from the process, stderr, commands, tool versions, per-site CSVs and separate manifest reports. The production comparison used `--workspace --lib --bins`. The trial used a temporary `CLIPPY_CONF_DIR` under the evidence directory.
+
 ## Stage 2 — Classify the findings
 
-- [ ] Read Cargo `compiler-message` records. Group by package, lint code and target. Deduplicate repeated diagnostics by primary location and lint, retaining the target list. Record manifest diagnostics without spans separately.
-- [ ] Separate production paths, unit tests, integration tests, examples and benchmarks. Inspect inline test modules manually where necessary. A test build can also report production code.
-- [ ] Identify correctness risks, mechanical fixes, intentional behaviour and suggestions with unclear benefit. Give one representative file and line for each high-volume rule.
-- [ ] Run a separate optional comparison for public error and panic documentation, `let_underscore_must_use`, `exit`, `mem_forget` and `wildcard_enum_match_arm`. Keep those counts separate from the original proposal.
+- [x] Read Cargo `compiler-message` records. Group by package, lint code and target. Deduplicate repeated diagnostics by primary location and lint, retaining the target list. Record manifest diagnostics without spans separately.
+- [x] Separate production paths, unit tests, integration tests, examples and benchmarks. Inspect inline test modules manually where necessary. A test build can also report production code.
+- [x] Identify correctness risks, mechanical fixes, intentional behaviour and suggestions with unclear benefit. Give one representative file and line for each high-volume rule.
+- [x] Run a separate optional comparison for public error and panic documentation, `let_underscore_must_use`, `exit`, `mem_forget` and `wildcard_enum_match_arm`. Keep those counts separate from the original proposal.
 
-| Package | Production | Tests | Examples / benches | Main findings and proposed action |
-| --- | ---: | ---: | ---: | --- |
-| animatrwr | | | | |
-| rwr_data | | | | |
-| rwr_catalog | | | | |
-| bevy_rwr_assets | | | | |
-| bevy_voxel_anim | | | | |
+The original proposal produced 1,550 diagnostic records across both runs. Deduplicating by lint and source file, line and column yielded **809 source findings**. Macro diagnostics use the calling location so distinct assertions remain separate. Library and binary findings also seen in the production comparison count once as production. Checked test-only locations against inline tests and separate test files.
+
+| Package | Production | Unit | Integration | Examples | Total | Trial total |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| animatrwr | 191 | 268 | 14 | 13 | 486 | 141 |
+| rwr_data | 2 | 0 | 15 | 5 | 22 | 10 |
+| rwr_catalog | 18 | 2 | 157 | 0 | 177 | 25 |
+| bevy_rwr_assets | 8 | 10 | 3 | 0 | 21 | 7 |
+| bevy_voxel_anim | 49 | 28 | 23 | 3 | 103 | 36 |
+| **Total** | **268** | **308** | **212** | **21** | **809** | **219** |
+
+**Cargo findings** — Deduplicating workspace-wide messages by lint and text yielded five missing metadata fields on `animatrwr` and 18 dependencies with multiple versions. These messages repeat at target entry points. Keep them separate from source findings. Review packaging and dependency changes independently.
+
+### Findings by lint
+
+Examples refer to the audited revision. The CSVs retain all targets and lower-volume rules.
+
+| Rule | Total | Production | Example and proposed treatment |
+| --- | ---: | ---: | --- |
+| `unwrap_used` | 469 | 17 | `src/plugins/viewer/ui/hud.rs:98` · 11 production sites format into strings in the HUD and benchmark. Document infallible writes locally. Review the six remaining path and state assumptions individually. |
+| `needless_pass_by_value` | 101 | 96 | `src/plugins/photographrwr/capture.rs:73` · Bevy systems receive parameters by value. Preserve system signatures. |
+| `print_stdout` | 44 | 26 | `src/plugins/photographrwr/catalogue.rs:104` · Scope exceptions to intentional CLI, benchmark, example and test output. |
+| `float_cmp` | 34 | 3 | `src/plugins/photographrwr/sampling.rs:176` · Review exact loop endpoints and scroll changes. Preserve exact assertions where intentional. |
+| `missing_const_for_fn` | 17 | 17 | `crates/rwr_data/src/xml.rs:52` · Consider const APIs individually. |
+| `redundant_pub_crate` | 15 | 15 | `crates/bevy_rwr_assets/src/model.rs:21` · Low priority visibility cleanup. |
+| `cast_precision_loss` | 15 | 12 | `crates/bevy_rwr_assets/src/model.rs:97` · Check representable ranges before changing conversions. |
+| `panic` | 12 | 0 | `crates/bevy_voxel_anim/src/mesh.rs:130` · Eleven test sites and one playback example. Return an error in the example where appropriate. |
+| `doc_markdown` | 11 | 11 | `crates/bevy_rwr_assets/src/lib.rs:28` · Mechanical documentation edits. |
+| `cast_possible_truncation` | 10 | 8 | `crates/bevy_voxel_anim/src/mesh.rs:86` · Check packed index range and the guarded U16 conversion. Also review sample counts. |
+| `cast_lossless` | 10 | 10 | `src/plugins/photographrwr/sampling.rs:154` · Use lossless conversions where equivalent. |
+| `expect_used` | 9 | 5 | `src/cli.rs:184` · Review CLI validation and library publication invariants. |
+
+The nursery warning in `crates/bevy_rwr_assets/src/skeleton.rs:7` flags all four endpoint comparisons in `shares_particle`. All four are intentional. Preserve them. There were no findings for unsafe code, unused imports, `todo!`, `unimplemented!` or `dbg!`.
+
+**Optional comparison** — 58 additional sites, counted separately. Missing error documentation accounts for 42, e.g. `crates/rwr_data/src/animation.rs:39`. Both missing panic docs are in `rwr_catalog/src/packages.rs` at lines 33 and 113. Revisit after removing the unwraps. There are 12 wildcard enum arms, one watchdog exit and one discarded progress send in `src/plugins/photographrwr/shutdown.rs` at lines 51 and 139 respectively. No `mem_forget` findings. Defer these optional rules for the first adoption.
 
 ## Stage 3 — Agree the policy
 
@@ -102,7 +134,7 @@ cargo clippy -p rwr_catalog --no-default-features --all-targets --locked --messa
 | Console output | Workspace warning with local exceptions or library-only policy | Preserve intentional reports and CSV output with narrow exceptions |
 | Public documentation | Relax globally or enforce in reusable libraries | Review error and panic documentation findings per API |
 
-Proposed test settings for a root `clippy.toml` if approved. Verify them against the installed toolchain and check examples separately.
+Approved test settings in the root [clippy.toml](../../clippy.toml). Examples remain subject to production rules.
 
 ```toml
 allow-unwrap-in-tests = true
@@ -110,15 +142,56 @@ allow-expect-in-tests = true
 allow-panic-in-tests = true
 ```
 
-**Checkpoint A — Stop for review.** Present counts, representative findings, expected effort, proposed exceptions and the exact policy. Get agreement before editing manifests or fixing code. Record the approved rules here. During Stages 4–6 use the agreed command-line flags per package, introducing approved test settings as needed. Enable shared inheritance once all packages pass, avoiding intermediate commits that break strict checks.
+### Checkpoint A · approved policy
+
+Keep the starting Rust levels, restriction rules and four allowances. Retain pedantic, allow `needless_pass_by_value` for the Bevy-heavy workspace, select two nursery rules and leave the Cargo group at its default. The complete proposed manifest policy follows.
+
+```toml
+[workspace.lints.rust]
+unsafe_code = "forbid"
+unused_imports = "warn"
+
+[workspace.lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+or_fun_call = "warn"
+redundant_clone = "warn"
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+todo = "warn"
+unimplemented = "warn"
+dbg_macro = "warn"
+print_stdout = "warn"
+module_name_repetitions = "allow"
+missing_errors_doc = "allow"
+missing_panics_doc = "allow"
+must_use_candidate = "allow"
+needless_pass_by_value = "allow"
+```
+
+**Trial** — With the three test settings above and all proposed enforcement levels measured as warnings, 219 sites remain across 125 production, 45 unit, 32 integration and 17 example locations. The exemptions remove 438 test findings. Twenty helper unwraps remain across four integration-test files outside recognised test functions. Review these locally. Keep examples under the production policy. Retain `print_stdout` and `float_cmp` with narrow exceptions for intentional output and exact comparisons.
+
+**Estimated effort** — Stage 4 covers 35 sites, mostly tests and examples. Stage 5 covers 43, including mesh range checks and numerical review. Stage 6 covers 141, the largest change, with 92 production sites. Split application work into CLI and reporting, viewer, and capture changes. Counts measure diagnostics, so one scoped exception or helper change can resolve several sites.
+
+**Checkpoint A — Approved.** During Stages 4–6 use the agreed command-line flags per package. Enable shared inheritance once all packages pass, avoiding intermediate commits that break strict checks.
 
 ## Stage 4 — Data and catalogue libraries
 
-- [ ] Review [rwr_data](../../crates/rwr_data/) for malformed XML, missing references, indexing and numeric conversions. Preserve source order, duplicate bindings and validation diagnostics.
-- [ ] Review [rwr_catalog](../../crates/rwr_catalog/) for file errors, path handling, ambiguous keys and explicit animation pairing. Keep standalone discovery independent of Bevy.
-- [ ] Run the approved lint set and tests for each package. Test the catalogue both with `--no-default-features` and with `--features bevy`.
+- [x] Review [rwr_data](../../crates/rwr_data/) for malformed XML, missing references, indexing and numeric conversions. Preserve source order, duplicate bindings and validation diagnostics.
+- [x] Review [rwr_catalog](../../crates/rwr_catalog/) for file errors, path handling, ambiguous keys and explicit animation pairing. Keep standalone discovery independent of Bevy.
+- [x] Run the approved lint set and tests for each package. Test the catalogue both with `--no-default-features` and with `--features bevy`.
 
 **Acceptance** — Both configurations pass. Invalid input produces useful diagnostics and package selection remains deterministic.
+
+**Stage 4 results** — All 35 findings addressed. Removed both catalogue production unwraps, generalised clip lookup over hashers and avoided an eager fallback allocation. XML parsing stayed unchanged. Scoped lint expectations document exact fixture values, test setup failures and intentional reports.
+
+| Configuration | Tests passed | Approved all-target lints |
+| --- | ---: | --- |
+| `rwr_data` | 9 including Rustdoc | Passed |
+| `rwr_catalog --no-default-features` | 19 plus 3 installed checks | Passed |
+| `rwr_catalog --features bevy` | 24 | Passed |
+
+Used `cargo clippy -p <package> --no-deps --all-targets --locked` with the approved flags and `-D warnings` to isolate each package. Without isolation, the Bevy configuration also reports the three coordinate casts and documentation finding in `bevy_rwr_assets` scheduled for Stage 5. The existing strict workspace check including dependencies and `cargo fmt --all --check` passed. The bundled inspector reported 2,009 bound voxels, 15 particles and 13 frames.
 
 ## Stage 5 — Bevy libraries
 
@@ -171,5 +244,5 @@ cargo doc --workspace --no-deps --locked
 
 | Checkpoint | Revision | Evidence and decision |
 | --- | --- | --- |
-| A · Audit and policy | | |
+| A · Audit and policy | `4d6e536` | Strict baseline passed. Original proposal gave 809 source and 23 Cargo findings. User approved the 219-site trial policy and test settings. |
 | B · Final verification | | |

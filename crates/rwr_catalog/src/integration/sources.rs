@@ -68,7 +68,7 @@ impl RegisteredRoots {
         )
     }
 
-    /// Call before installing AssetPlugin. Keep the historical rwr:// source for the game.
+    /// Call before installing `AssetPlugin`. Keep the historical `rwr://` source for the game.
     pub fn register(app: &mut App, roots: DiscoveredRoots) -> Self {
         let mut sources = HashMap::new();
         for root in roots

@@ -48,7 +48,7 @@ fn register_source(app: &mut App, root: PathBuf, files: DiscoveredRwrFiles) {
         files
             .animations
             .as_ref()
-            .map_or("not found".to_owned(), |p| p.display().to_string())
+            .map_or_else(|| "not found".to_owned(), |p| p.display().to_string())
     );
     sources::register(app, "rwr".into(), root);
     app.insert_resource(files);
@@ -279,6 +279,7 @@ pub fn load_external_catalog(
 
 impl CatalogLoading {
     /// Queue a separate candidate without touching the active catalogue or its handles.
+    #[must_use]
     pub fn replacement(
         &self,
         current: &LoadedCatalog,
