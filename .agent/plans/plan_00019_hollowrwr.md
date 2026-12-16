@@ -1,6 +1,6 @@
 # hollowrwr — Offline voxel model optimisation
 
-**Status** — Read-only analysis complete · Stage 2.5 next · XML output pending
+**Status** — Checkpoint B · XML export and Photographrwr checks complete · Awaiting review
 
 Give RWR model authors a standalone Rust CLI to inspect interior voxels and write an optimised copy of a model. Keep the original XML intact for editing. Authors choose which version to distribute after comparing the results.
 
@@ -10,15 +10,15 @@ Give RWR model authors a standalone Rust CLI to inspect interior voxels and writ
 | --- | --- | --- |
 | 1 | [Establish the XML contract](#stage-1--establish-the-xml-contract) | Complete · Proposed export boundary recorded |
 | 2 | [Analyse interior voxels](#stage-2--analyse-interior-voxels) | Complete · [Checkpoint A results](#checkpoint-a-results) |
-| 2.5 | [Extend rwr_data particle metadata](#stage-25--extend-rwr_data-particle-metadata) | Next · Read-only |
-| 3 | [Write a separate optimised model](#stage-3--write-a-separate-optimised-model) | Pending |
-| 4 | [Verify and document](#stage-4--verify-and-document) | Pending · Checkpoint B |
+| 2.5 | [Extend rwr_data particle metadata](#stage-25--extend-rwr_data-particle-metadata) | Complete · All 12,330 particles verified |
+| 3 | [Write a separate optimised model](#stage-3--write-a-separate-optimised-model) | Complete |
+| 4 | [Verify and document](#stage-4--verify-and-document) | [Checkpoint B results](#checkpoint-b-results) · In-game loading unverified |
 
 ## Scope and ownership
 
-The [workspace binary](../../tools/hollowrwr/) inherits the shared lint policy and uses [rwr_data](../../crates/rwr_data/) for parsing and validation. The selection algorithm lives in the tool. Keep the future XML writer there too. No Bevy, Steam installation, GPU or catalogue discovery is needed. The viewer, loaders and animation plugin have no dependency on the tool.
+The [workspace binary](../../tools/hollowrwr/) inherits the shared lint policy and uses [rwr_data](../../crates/rwr_data/) for parsing and validation. The selection algorithm and XML writer live in the tool. No Bevy, Steam installation, GPU or catalogue discovery is needed. The viewer, loaders and animation plugin have no dependency on the tool.
 
-The [rendering plan](plan_00018_voxel_rendering.md) can remove the runtime implementation and proceed with pooling independently. Recover the original Rust filter and tests from Git when work begins.
+The [rendering plan](plan_00018_voxel_rendering.md) can remove the runtime implementation and proceed with pooling independently. The original filter and tests remain available in Git.
 
 ```powershell
 git show 1256e24:crates/bevy_voxel_anim/src/point_cloud.rs
@@ -38,15 +38,15 @@ flowchart LR
     O --> A[Inspect in animatrwr or RWR]
 ```
 
-## Proposed interface
+## Command-line interface
 
-**Available at Checkpoint A** — Run the analysis from the repository root using any model XML path.
+**Read-only analysis** — Run the analysis from the repository root using any model XML path.
 
 ```powershell
 cargo run --locked -p hollowrwr -- tools/hollowrwr/tests/fixtures/shift.xml --analyse
 ```
 
-**Future exports** — Only the first command below is supported today.
+**Standalone use** — Build with `cargo build --release --locked -p hollowrwr`. Use `target/release/hollowrwr.exe` from PowerShell or put it on PATH.
 
 ```powershell
 hollowrwr costume_panda.xml --analyse
@@ -132,29 +132,53 @@ Faces can expose gaps or lose detail. No files written.
 
 Expose the known RWR particle attributes to model tools and future editors. Keep the original XML as the source for Stage 3 so unfamiliar attributes, comments and numeric formatting survive export too.
 
-- [ ] Inspect the values and omissions of `invMass`, `name` and `bodyAreaHint` in vanilla, Workshop and minimal models. Confirm suitable Rust types and document how missing, empty and malformed values are handled.
-- [ ] Add optional `inv_mass`, `name` and `body_area_hint` fields to [ParticleXml](../../crates/rwr_data/src/xml.rs) using the original XML attribute names. Preserve absent values without inventing defaults. Verify [Model::particles](../../crates/rwr_data/src/model.rs) retains the metadata through both validation paths.
-- [ ] Update callers that construct `ParticleXml` directly and document the public API change. Preserve particle order, ID resolution, directed stick endpoints and existing Bevy animation behaviour.
-- [ ] Test fully populated particles, mixed and missing attributes, explicit zero values, escaped names and unfamiliar metadata. Use the [mixed fixture](../../tools/hollowrwr/tests/fixtures/shift.xml) to check that attributes remain attached to the correct particle after validation.
-- [ ] Run the `rwr_data` and `hollowrwr` tests, workspace checks and strict Clippy. Compare parsed metadata against the original attributes across the [Checkpoint A inventory](#checkpoint-a-results) and confirm both analysis masks remain unchanged.
+- [x] Inspect the values and omissions of `invMass`, `name` and `bodyAreaHint` in vanilla, Workshop and minimal models. Confirm suitable Rust types and document how missing, empty and malformed values are handled.
+- [x] Add optional `inv_mass`, `name` and `body_area_hint` fields to [ParticleXml](../../crates/rwr_data/src/xml.rs) using the original XML attribute names. Preserve absent values without inventing defaults. Verify [Model::particles](../../crates/rwr_data/src/model.rs) retains the metadata through both validation paths.
+- [x] Update callers that construct `ParticleXml` directly and document the public API change. Preserve particle order, ID resolution, directed stick endpoints and existing Bevy animation behaviour.
+- [x] Test fully populated particles, mixed and missing attributes, explicit zero values, escaped names and unfamiliar metadata. Use the [mixed fixture](../../tools/hollowrwr/tests/fixtures/shift.xml) to check that attributes remain attached to the correct particle after validation.
+- [x] Run the `rwr_data` and `hollowrwr` tests, workspace checks and strict Clippy. Compare parsed metadata against the original attributes across the [Checkpoint A inventory](#checkpoint-a-results) and confirm both analysis masks remain unchanged.
 
 **Acceptance** — Known attributes are accessible on raw and validated particles. Models omitting them still load. On the same 822 files, all 12,330 particles retain their metadata and the analyser selects the same voxel indices. This stage keeps the CLI read-only.
 
+**Results · Based on `3d4bf2b`** — The inventory contained six inverse masses (8–200), 15 names and area hints 1 and 2. All 12,330 IDs, inverse masses, names and hints matched an independent XML read. The concatenated keep masks for both methods across all 822 files had identical SHA-256 digests before and after the change (`d05ac021…625bdf4b`). See [local evidence](../../target/hollowrwr/3d4bf2b/). No direct workspace struct literals required changes. The [migration guide](../../docs/workspace-migration.md#choose-how-to-read-files) documents optional fields and empty values. Both package test suites, workspace checks and strict Clippy passed.
+
 ## Stage 3 — Write a separate optimised model
 
-- [ ] Build one old-to-new index map in original order. Remove selected voxel definitions and every reference to them. Rewrite each retained `skeletonVoxelBindings` index through the map. Preserve group order, constraint indices, repeated references and first-binding precedence.
-- [ ] Use `quick-xml` events to identify the affected voxel definitions and binding references. Copy untouched source spans verbatim, including the complete `<skeleton>` element. Refuse export when an extension could contain references that cannot be remapped safely.
-- [ ] Keep particle IDs, particle order, stick direction, positions, colour values, opacity and unrelated metadata intact. Test empty groups and models with no removable points. Fail clearly if the result cannot round-trip.
-- [ ] Write a temporary sibling file. Reparse with `rwr_data` and compare the complete skeleton, retained voxel sequence and remapped bindings with the expected result. Publish only after validation, without overwriting an existing file. Clean up temporary output on failure.
-- [ ] Test invalid XML, invalid references, source aliases, occupied destinations and interrupted writes. Confirm the input remains byte-identical on success and failure.
+- [x] Build one old-to-new index map in original order. Remove selected voxel definitions and every reference to them. Rewrite each retained `skeletonVoxelBindings` index through the map. Preserve group order, constraint indices, repeated references and first-binding precedence.
+- [x] Use `quick-xml` events to identify the affected voxel definitions and binding references. Copy untouched source spans verbatim, including the complete `<skeleton>` element. Refuse export when an extension could contain references that cannot be remapped safely.
+- [x] Keep particle IDs, particle order, stick direction, positions, colour values, opacity and unrelated metadata intact. Test empty groups and models with no removable points. Fail clearly if the result cannot round-trip.
+- [x] Write a temporary sibling file. Reparse with `rwr_data` and compare the complete skeleton, retained voxel sequence and remapped bindings with the expected result. Publish only after validation, without overwriting an existing file. Clean up temporary output on failure.
+- [x] Test invalid XML, invalid references, source aliases, occupied destinations and interrupted writes. Confirm the input remains byte-identical on success and failure.
 
 **Acceptance** — Before publishing, require a byte-for-byte match of the entire source and output `<skeleton>` elements, including particle attributes, stick definitions, ordering and unknown metadata. Verify the parsed metadata and remapped bindings independently. Test both methods on files where voxel removal actually shifts indices.
 
+### Stage 3 results
+
+The [source scanner](../../tools/hollowrwr/src/export/layout.rs) records byte ranges in file order. The [exporter](../../tools/hollowrwr/src/export.rs) maps source indices to retained positions, reopens a temporary sibling for verification and uses `persist_noclobber` to protect a destination created during validation. Empty binding groups retain their constraint indices. The [export tests](../../tools/hollowrwr/tests/export.rs) exercise both methods, a UTF-8 BOM, repeated and conflicting assignments, comments, single-quoted references, paired tags, empty groups, aliases, malformed XML and byte-identical no-op copies. Failure injection covers interrupted writes, late destination creation and skeleton formatting changes.
+
+**Installed inventory** — Both methods exported 813 of the 822 source files in scratch directories. All 1,626 copies retained the complete skeleton byte for byte, matched the expected point counts and left their originals unchanged. The nine refusals per method were `costume_lizard`, `costume_were`, `dog_1` through `dog_5`, `soldier_wicklizard` and `soldier_wickwere`. Each embeds a free-text `//voxels` tail range immediately inside `<model>`. Renumbering voxels could invalidate the range. Keep analysis available and reject export until its interpretation is established. No partial files remained. See the [inventory checks](../../target/hollowrwr/3d4bf2b/recheck.py) and [refusals](../../target/hollowrwr/3d4bf2b/exceptions.txt).
+
 ## Stage 4 — Verify and document
 
-- [ ] Run formatting, locked checks, tests and strict Clippy for the tool. Inspect its dependency tree and confirm it builds without Bevy. Verify the existing viewer and plugin can still build independently.
-- [ ] Load originals and exported copies from separate scratch packages. Use [Photographrwr](../skills/photographrwr/SKILL.md) with identical camera settings and animation times. Compare front, side, oblique and close-up views at joint bends. Record lost details or exposed gaps for each method.
-- [ ] Check output in RWR where possible. Record renderer-specific limits and any unverified compatibility. Document the CLI, safe output behaviour, examples and the importance of retaining the editable original.
+- [x] Run formatting, locked checks, tests and strict Clippy for the tool. Inspect its dependency tree and confirm it builds without Bevy. Verify the existing viewer and plugin can still build independently.
+- [x] Load originals and exported copies from separate scratch packages. Use [Photographrwr](../skills/photographrwr/SKILL.md) with identical camera settings and animation times. Compare front, side, oblique and close-up views at joint bends. Record lost details or exposed gaps for each method.
+- [x] Record renderer-specific limits and unverified compatibility. Document the CLI, safe output behaviour, examples and the importance of retaining the editable original in the [tool guide](../../tools/hollowrwr/README.md) and [README](../../README.md#optimise-a-model-with-hollowrwr).
+- [ ] Verify loading in RWR when an isolated game package is available. No standalone game-side XML validator was found. The installed game and its packages were left untouched.
+
+### Checkpoint B results
+
+**Automated checks** — Workspace formatting, locked all-target checks and strict Clippy passed. [Workspace tests](../../target/hollowrwr/3d4bf2b/workspace.log) passed 247 tests including all 19 `hollowrwr` tests, with 15 ignored. The standalone [normal dependency tree](../../target/hollowrwr/3d4bf2b/tree.txt) contains no Bevy. The viewer and tool built separately in release mode. The animation plugin passed its standalone check.
+
+**Visual comparison** — [Photographrwr](../../target/hollowrwr/3d4bf2b/render.log) loaded three matching scratch packages (`lab/original`, `lab/neighbours`, `lab/faces`) against `game/vanilla`. All three characters in each passed the package check. Captured 36 transparent 640 × 640 PNGs of `running` using local transport 150–175°, vertical FOV 45°, Vulkan and an RTX 5070 Ti. The close-up intentionally crops the character to inspect bends. [Full captures](../../target/hollowrwr/3d4bf2b/shots/) · [RGBA comparisons](../../target/hollowrwr/3d4bf2b/diffs.txt)
+
+| View | Seconds | Yaw / pitch | Distance · target | Faces changed pixels · panda / agent / bunny |
+| --- | ---: | --- | --- | --- |
+| Front | 0.35 | 0° / 0° | 100 · `0,28,0` | 35 / 9 / 28 |
+| Side | 0.35 | 90° / 0° | 100 · `0,28,0` | 35 / 57 / 51 |
+| Oblique | 0.15 | 45° / 25° | 100 · `0,28,0` | 13 / 19 / 34 |
+| Close | 0.25 | −35° / 10° | 52 · `0,32,0` | 78 / 145 / 97 |
+
+**Recommendation** — Keep Neighbours as the default. All 12 Neighbours PNGs matched byte for byte. Faces changed 601 RGB pixels across all 12 comparisons, including small details around the agent's hair and clothing. No alpha differences or newly transparent holes appeared in this sample. Keep Faces opt-in with a warning. Review the agent close-up in [original](../../target/hollowrwr/3d4bf2b/shots/original/close/soldier_agent_female.png), [Neighbours](../../target/hollowrwr/3d4bf2b/shots/neighbours/close/soldier_agent_female.png) and [Faces](../../target/hollowrwr/3d4bf2b/shots/faces/close/soldier_agent_female.png).
 
 **Checkpoint B** — Review the XML comparisons and visual examples. Decide whether the tool is ready to distribute. Keep batch export, additional shell thicknesses and other optimisation methods for later.
 
@@ -163,6 +187,6 @@ Expose the known RWR particle attributes to model tools and future editors. Keep
 | Checkpoint | Revision and evidence | Decision |
 | --- | --- | --- |
 | Scope | `1256e24` · Historical filter and tests | Separate offline Rust CLI. Preserve original source files and keep hollowing out of the runtime. |
-| A · Analysis | `53e8d19` plus working tree · 822 files, 821 renderer comparisons, four clean fixtures | Awaiting review of skipped cases, Neighbours default and export boundary. XML output remains disabled. |
+| A · Analysis | `53e8d19` plus working tree · 822 files, 821 renderer comparisons, four clean fixtures | Proceed with Neighbours by default, explicit Faces, conservative skipped cases and a separate output path. |
 | 2.5 · Metadata decision | Checkpoint A inventory · 12,330 particles | User approved both typed particle metadata in `rwr_data` and event-based XML preservation in `hollowrwr`. Extend the reader before implementing exports. |
-| B · Export | | |
+| B · Export | `3d4bf2b` plus working tree · 1,626 verified exports, nine source files refused, 36 PNGs | Awaiting user review of the export boundary and visual results. In-game compatibility remains unverified. |

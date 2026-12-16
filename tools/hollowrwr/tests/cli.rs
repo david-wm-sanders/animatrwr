@@ -42,9 +42,17 @@ fn bad_reference_reports_the_file_and_voxel_on_stderr() {
 }
 
 #[test]
-fn analysis_requires_explicit_selection_and_rejects_output() {
+fn analysis_requires_explicit_selection_and_rejects_export_options() {
     for args in [
         &["tests/fixtures/shift.xml"][..],
+        &["tests/fixtures/shift.xml", "--analyse", "--method", "faces"],
+        &[
+            "tests/fixtures/shift.xml",
+            "--output",
+            "out.xml",
+            "--method",
+            "invalid",
+        ],
         &[
             "tests/fixtures/shift.xml",
             "--analyse",

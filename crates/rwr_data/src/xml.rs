@@ -24,7 +24,7 @@ pub struct VoxelsXml {
 }
 
 /// One colored voxel before conversion to linear RGBA.
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, PartialEq)]
 pub struct VoxelXml {
     /// X coordinate in model space.
     #[serde(rename = "@x")]
@@ -67,8 +67,8 @@ pub struct GroupXml {
     /// Zero-based stick index.
     #[serde(rename = "@constraintIndex")]
     pub constraint_index: u32,
-    /// References into the source voxel table.
-    #[serde(rename = "voxel")]
+    /// References into the source voxel table. A group can be empty after editing.
+    #[serde(rename = "voxel", default)]
     pub voxel_refs: Vec<VoxelRefXml>,
 }
 
@@ -92,7 +92,7 @@ pub struct SkeletonXml {
 }
 
 /// A rest-pose joint identified by a source ID.
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, PartialEq)]
 pub struct ParticleXml {
     /// ID referenced by stick endpoints.
     #[serde(rename = "@id")]
@@ -106,6 +106,15 @@ pub struct ParticleXml {
     /// Z coordinate in model space.
     #[serde(rename = "@z")]
     pub z: f32,
+    /// Authored inverse mass, when supplied.
+    #[serde(rename = "@invMass")]
+    pub inv_mass: Option<f32>,
+    /// Joint name, including an explicitly empty string.
+    #[serde(rename = "@name")]
+    pub name: Option<String>,
+    /// Source body area identifier. Unrecognised integer hints are retained.
+    #[serde(rename = "@bodyAreaHint")]
+    pub body_area_hint: Option<i32>,
 }
 
 /// Directed connection between two source particles.

@@ -9,8 +9,6 @@ workspace = true
 
 [dependencies]
 clap = { version = "4", features = ["derive"] }
-rwr_data = { path = "../../crates/rwr_data" }
-
-[dev-dependencies]
 quick-xml.workspace = true
+rwr_data = { path = "../../crates/rwr_data" }
 tempfile = "3"

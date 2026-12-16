@@ -6,6 +6,16 @@ const FIXTURE: &str = include_str!("fixtures/shift.xml");
 #[test]
 fn original_indices_and_conflicting_assignments_are_available() {
     let model = Model::from_xml(FIXTURE).unwrap();
+    let base = &model.particles[0];
+    assert_eq!(base.id, 30);
+    assert_eq!(base.name.as_deref(), Some("base"));
+    assert_eq!(base.inv_mass, Some(1.0));
+    assert_eq!(base.body_area_hint, Some(1));
+    assert!(
+        model.particles[1..]
+            .iter()
+            .all(|p| p.inv_mass.is_none() && p.name.is_none() && p.body_area_hint.is_none())
+    );
     assert_eq!(model.sticks, [(0, 1), (1, 2), (2, 3)]);
     assert_eq!(model.voxels[0].a.to_bits(), 1.0_f32.to_bits());
     assert_eq!(model.voxels[7].a.to_bits(), 0.5_f32.to_bits());
@@ -27,8 +37,7 @@ fn invalid_reference_retains_group_and_index() {
     ));
 }
 
-// Probe the lossless path for future edits. The typed model alone omits
-// particle metadata, comments and extensions. No XML is written to disk.
+// The typed model omits comments, original formatting and extensions.
 #[test]
 fn forwarding_untouched_events_preserves_source_bytes() {
     let mut reader = Reader::from_str(FIXTURE);

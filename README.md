@@ -220,6 +220,17 @@ Add `-Background white` or `-Background '#263238'` for a solid colour. For WebP 
 
 Use `--overwrite` for existing PNGs or `-Overwrite` for a converted file. Conversion preserves the PNGs. See the [Photographrwr skill](.agent/skills/photographrwr/SKILL.md) for framing, timing and verification.
 
+## Optimise a model with hollowrwr
+
+[hollowrwr](tools/hollowrwr/README.md) is a standalone Rust tool for model authors. Compare both filters with `--analyse`, then write a new XML file with `--output`. Keep the original for editing.
+
+```powershell
+cargo run --locked -p hollowrwr -- costume_panda.xml --analyse
+cargo run --locked -p hollowrwr -- costume_panda.xml --output panda_optimised.xml
+```
+
+The default `neighbours` filter requires all 26 adjacent cells on the same stick. The optional `--method faces` filter can remove more voxels and expose gaps. Inspect the copy at several angles before distributing it.
+
 ## Portable Windows build
 
 Run `cargo build --release` and distribute just `target/release/animatrwr.exe`. The executable embeds the billboard shader, fallback model, animation and translations. It needs no `assets/` directory and still discovers installed RWR content at launch. Rebuild after editing the shader or translation files.
@@ -329,7 +340,7 @@ cargo run -p bevy_voxel_anim --example playback
 
 ### Rust and Clippy checks
 
-All five packages inherit the [workspace lint policy](Cargo.toml). Add `[lints]` with `workspace = true` to each new package. The policy forbids unsafe Rust, enables Clippy’s pedantic group with selected exceptions and denies `unwrap()`, `expect()` and `panic!` in production. The [Clippy configuration](clippy.toml) permits these in tests. Examples follow production rules.
+All packages inherit the [workspace lint policy](Cargo.toml). Add `[lints]` with `workspace = true` to each new package. The policy forbids unsafe Rust, enables Clippy’s pedantic group with selected exceptions and denies `unwrap()`, `expect()` and `panic!` in production. The [Clippy configuration](clippy.toml) permits these in tests. Examples follow production rules.
 
 Return useful errors for invalid input or unavailable assets. For an intentional exception, put `#[expect(clippy::lint_name, reason = "...")]` on the smallest applicable scope and explain the invariant or required behaviour. This also applies to integration-test helpers outside recognised test functions. Keep intentional stdout local to reports and examples.
 

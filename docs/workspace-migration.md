@@ -45,9 +45,11 @@ For common playback imports use `bevy_voxel_anim::prelude`. Qualify `bevy_voxel_
 
 ## Choose how to read files
 
+**Particle metadata.** Code constructing `rwr_data::xml::ParticleXml` directly must now supply `inv_mass: Option<f32>`, `name: Option<String>` and `body_area_hint: Option<i32>`. Use `None` for omitted XML attributes. Both model validation paths retain these fields in particle order. An explicitly empty name stays `Some("")`. Empty or unparseable numeric attributes cause an XML error. The renderer continues to use the same rest positions and directed sticks.
+
 **Inspect source data.** Decode with `ModelXml::from_xml` or `AnimationsXml::from_xml` from `rwr_data::xml`. Inspect authored order before calling `validate()`, which consumes the records. For strict validation in one step use `rwr_data::Model::from_xml` and `rwr_data::AnimationSet::from_xml`, then call `clips.compatible_with(&model)`.
 
-- Model validation resolves particle IDs, checks references and retains all sticks, unbound voxels and repeated assignments. Inspect `diagnostics` and `first_bindings` for ambiguous data.
+- Model validation resolves particle IDs, checks references and retains all sticks, unbound voxels and repeated assignments. Empty binding groups now load with an empty `voxel_refs` list, preserving group order after optimisation. Inspect `diagnostics` and `first_bindings` for ambiguous data.
 - Animation validation checks finite timing and requires nonempty clips and frames with one common particle count. Frames are sorted by time. Clip comments and zero-based decimal indices are playback keys.
 - The Bevy parsers use `validate_constraints(MAX_BONES)` and `validate_timing()`. The first assignment wins even when outside the 17-stick rendering limit. Only bound points within that limit reach the renderer. The catalogue checks frame sizes and model compatibility during loading. Custom loaders should check compatibility too.
 

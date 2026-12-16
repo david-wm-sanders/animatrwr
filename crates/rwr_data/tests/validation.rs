@@ -22,6 +22,48 @@ const MODEL: &str = r#"<model>
 </model>"#;
 
 #[test]
+fn particle_metadata_survives_both_validation_paths() {
+    let text = MODEL
+        .replace(
+            "id=\"7\"",
+            r#"id="7" invMass="0" name="A &amp; B" bodyAreaHint="0" extra="ok""#,
+        )
+        .replace("id=\"42\"", r#"id="42" name="""#);
+    let raw = ModelXml::from_xml(&text).unwrap();
+    let particles = &raw.skeleton.particles;
+    assert_eq!(particles[0].inv_mass, Some(0.0));
+    assert_eq!(particles[0].name.as_deref(), Some("A & B"));
+    assert_eq!(particles[0].body_area_hint, Some(0));
+    assert_eq!(particles[1].name.as_deref(), Some(""));
+    assert_eq!(particles[1].inv_mass, None);
+    assert_eq!(particles[1].body_area_hint, None);
+    let limited = ModelXml::from_xml(&text)
+        .unwrap()
+        .validate_constraints(17)
+        .unwrap();
+    assert_eq!(&limited.particles, particles);
+    let strict = raw.validate().unwrap();
+    assert_eq!(strict.particles, limited.particles);
+    assert_eq!(strict.sticks, [(0, 1), (1, 0)]);
+}
+
+#[test]
+fn invalid_numeric_particle_metadata_is_reported() {
+    for attr in [
+        r#"invMass="none""#,
+        r#"bodyAreaHint="1.5""#,
+        r#"invMass="""#,
+        r#"bodyAreaHint="""#,
+    ] {
+        let text = MODEL.replace("id=\"7\"", &format!(r#"id="7" {attr}"#));
+        assert!(
+            matches!(Model::from_xml(&text), Err(Error::Xml(_))),
+            "{attr}"
+        );
+    }
+}
+
+#[test]
 #[expect(
     clippy::float_cmp,
     reason = "The default and authored alpha values are exactly representable"
