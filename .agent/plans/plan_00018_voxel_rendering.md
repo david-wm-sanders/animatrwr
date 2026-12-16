@@ -1,6 +1,6 @@
 # animatrwr — Voxel rendering and GPU draw strategies
 
-**Status** — 8-byte records adopted · Stage 6.1–6.3 complete · 6.4 next · Pre-6.1 skipped by request · Bevy 0.20.1
+**Status** — 8-byte records adopted · Stage 6.1–6.4 verified · Pooling review pending · Pre-6.1 skipped by request · Bevy 0.20.1
 
 Can we render the existing voxel point buffers directly, keep the depth-aware outlines and sustain 60 FPS in a fully visible LAB BENCH grid? Investigate frame time, geometry memory and grid entry cost separately.
 
@@ -19,7 +19,7 @@ Can we render the existing voxel point buffers directly, keep the depth-aware ou
 | Pre-5 | [Make the shared index buffer permanent](#pre-stage-5--make-the-shared-index-buffer-permanent) | Complete |
 | 5 | [Compact point records](#stage-5--compact-point-records) | Complete · [8-byte records adopted](#52-results) |
 | Pre-6 | [Retire runtime hollowing](#pre-stage-6--retire-runtime-hollowing) | Complete · Pre-6.1 skipped by request · [Reference](#pre-64--verify-and-establish-the-pooling-reference) |
-| 6 | [Pool immutable voxel points](#stage-6--pool-immutable-voxel-points) | 6.1–6.3 complete · 6.4 next · E1 · Keep direct indexed draws |
+| 6 | [Pool immutable voxel points](#stage-6--pool-immutable-voxel-points) | 6.1–6.4 verified · Pooling review pending · E1 · Keep direct indexed draws |
 | 6B | [Compare draw submission options](#stage-6b--compare-draw-submission-options) | Optional · Decide after pooling |
 | 7 | [Evaluate compute skinning and culling](#stage-7--evaluate-compute-skinning-and-culling) | Conditional · F |
 | 8 | [Verify and decide](#stage-8--verify-and-decide) | Pending · Checkpoint C |
@@ -748,13 +748,55 @@ Both views retained **4,499,536 B** of point storage after first entry. Counted 
 
 #### 6.4 — Verify pooling independently
 
-- [ ] Compare the five Stage 5.2 PNG cases against the Pre-6 reference. Exercise F12 across model changes, Photographrwr, multiple views, package switching, despawn and respawn, embedded assets and standalone plugin use. Check for missing draws, stale points, changed outlines and GPU validation errors.
-- [ ] Compare matched full and partial LAB BENCH runs using the [Stage 8 protocol](#stage-8--verify-and-decide). Report live ranges and pages, used and reserved bytes, peak growth overhead, upload traffic, binding changes, draw counts and timings. Repeat transitions to verify reuse. Keep logical cache payload distinct from GPU capacity.
-- [ ] Run workspace checks and document ownership, cache statistics and any migration steps. Record results and the revision in the review log.
+- [x] Compare the five Stage 5.2 PNG cases against the Pre-6 reference. Exercise F12 across model changes, Photographrwr, multiple views, package switching, despawn and respawn, embedded assets and standalone plugin use. Check for missing draws, stale points, changed outlines and GPU validation errors.
+- [x] Compare matched full and partial LAB BENCH runs using the [Stage 8 protocol](#stage-8--verify-and-decide). Report live ranges and pages, used and reserved bytes, peak growth overhead, upload traffic, binding changes, draw counts and timings. Repeat transitions to verify reuse. Keep logical cache payload distinct from GPU capacity.
+- [x] Run workspace checks and document ownership, cache statistics and any migration steps. Record results and the revision in the review log.
 
 **Acceptance** — The vanilla grid uses fewer physical point buffers than cached models. All points and both passes match the full-detail reference. Unchanged frames require no point uploads. Repeated transitions reuse storage safely. Explain any increase in reserved memory, frame time or transition cost.
 
-**Pooling review** — Review E1 on its own merits. Once accepted, use pooled direct draws as the reference. We can proceed straight to final verification and leave all draw experiments for later.
+##### 6.4 results · `9181a3a`
+
+**Comparison** — Reused the [verified `8e98d58` executable](#pre-64-results--8e98d58) and built `9181a3a` with `cargo build --release --locked --bin animatrwr` on a clean tree. [Binary hashes](../../target/voxel-rendering/9181a3a/hash.txt) and raw evidence are local under [`target/voxel-rendering/9181a3a/`](../../target/voxel-rendering/9181a3a/). Test and documentation changes followed the build.
+
+**Image and lifecycle checks**
+
+- Replayed the [five original requests](../../target/voxel-rendering/8e98d58/requests.txt). The running agent, panda, pink cowboy, sticks and joint markers, and Workshop character matched their 640 × 640 reference PNGs byte for byte. [Pixel counts and SHA-256 hashes](../../target/voxel-rendering/9181a3a/images.txt) confirm unchanged transparency, edge coverage and black outlines.
+- Added an [installed F12 regression](../../src/plugins/viewer/photo.rs). Captured `soldier_agent_female` and `soldier_am` twice each at the start of `still`. During each second capture the live viewer switched models while the offscreen camera retained the frozen draws. Images matched within each pair and differed between models. The embedded character also matched across three captures with playback, overlays and despawn. Both tests verified camera cleanup.
+- The shared index test covered different poses and outlines during page growth, despawn and respawn. Device recreation, installed vanilla, Winter, WW2, Workshop, ten package-switch cycles and all five Photographrwr tests passed. No GPU validation failures. Logs include the deliberate missing-file test and repeated logger registration when running multiple Bevy apps in one test process.
+
+**Storage and draws** — A separate [instrumented copy](../../target/voxel-rendering/9181a3a/probe/crates/bevy_voxel_anim/src/render.rs) ran Quick [full](../../target/voxel-rendering/9181a3a/full.csv) and [partial](../../target/voxel-rendering/9181a3a/partial.csv) views. Excluded these timings. Counted live ranges, prepared GPU pages, queue writes and successful submissions. Compared with [6.1](#61--establish-the-baseline-and-ownership).
+
+| Checkpoint | Live ranges / pages | Used / reserved point bytes | Host writes / bytes | Full / partial draws |
+| --- | ---: | ---: | ---: | ---: |
+| First agent | 1 / 1 | 16,072 / 16,072 | 1 / 16,072 | 2 / 2 |
+| First grid frame | 266 / 1 | 4,499,536 / 5,313,120 | 265 / 4,483,464 | 532 / 344 |
+| Playing after first frame | 266 / 1 | 4,499,536 / 5,313,120 | 0 / 0 | 532 / 342–346 |
+| Paused and three warm entries | 266 / 1 | 4,499,536 / 5,313,120 | 0 / 0 | 532 / 345 |
+| Warm single | 266 / 1 | 4,499,536 / 5,313,120 | 0 / 0 | 2 / 2 |
+
+- Physical point buffers fell from **266 to one**. Each full grid frame drew 1,124,884 quads across both passes, matching 562,442 scene points. Each view selected one point page throughout, down from 266 selections during full playback. Every draw still changed the group 3 material binding and group 2 dynamic offset. Per-view culling remained active.
+- One resize copied the initial 16,072 B on the GPU. Old and new pages together accounted for **5,329,192 B** during growth, excluding staging and driver memory. The retained page has 813,584 B spare. Add the shared index buffer once (196,608 B) for **5,509,728 B reserved** versus **4,696,144 B logical payload**. Packed records retained on the CPU for device recovery add 4,499,536 B plus metadata.
+- Across all 24 timed runs, the grid started with 1 hit and 266 misses and finished with 2,671 hits and 266 misses. All 266 entries stayed cached. The legacy `buffers_built=266` counter counts these allocations. Neither playback state recorded material writes.
+
+**Standard timings** — Ran `--benchmark --standard` with and without `--partial-grid` in fresh windowed processes. RTX 5070 Ti, Vulkan 617.42, 800 × 600, AutoNoVsync, sticks off, vanilla and its local `running` clip, local transport 150°–175°. Each run warmed each playback state for 120 frames, sampled 500 updates per state and completed ten grid cycles. Alternated builds and views in [three pairs](../../target/voxel-rendering/9181a3a/compare.ps1), then [reversed build order](../../target/voxel-rendering/9181a3a/reverse.ps1) for three more pairs because timings varied. All runs included.
+
+Values are medians of six per-run medians / p95s in ms per build and view. Transitions total five frames. Cold entry has one sample per run. [Results and ranges](../../target/voxel-rendering/9181a3a/results.csv) include paired differences. The median of paired differences can differ from the difference between medians.
+
+| Scenario | Full baseline | Full pooled | Partial baseline | Partial pooled |
+| --- | ---: | ---: | ---: | ---: |
+| Playing | 2.143 / 2.650 | 2.143 / 2.723 | 2.022 / 2.519 | 1.992 / 2.482 |
+| Paused | 1.933 / 2.324 | 2.203 / 2.987 | 1.774 / 2.192 | 1.965 / 2.528 |
+| Cold entry | 30.031 / — | 31.332 / — | 29.990 / — | 30.602 / — |
+| Warm entry | 15.228 / 18.384 | 16.263 / 17.672 | 14.220 / 15.195 | 15.681 / 17.116 |
+| Exit | 8.557 / 9.995 | 9.081 / 11.169 | 8.629 / 9.753 | 8.815 / 11.099 |
+
+- **Playback** — Full-grid medians ranged from 1.819–2.455 ms before and 1.813–2.623 ms after pooling. The first series favoured the baseline (2.224 vs 2.502 ms). The second favoured pooling (2.083 vs 1.819 ms). No repeatable playback gain. The worst pooled playing p95 was 3.496 ms.
+- **Pause and transitions** — Full paused p95 rose in five of six pairs (median paired increase 0.214 ms). Partial cold entry increased in all six pairs (median +0.952 ms). Cold entry now includes a resize copy and 265 queue writes. The timings do not isolate their cost. Warm entry was faster in five pairs per view despite higher aggregate medians. No new uploads or page growth explain the warm variation. Watch paused tails and measure cold upload batching separately if needed.
+- **Process memory** — Median observed peak working set rose from 374.99 to 379.34 MiB full and from 374.83 to 378.39 MiB partial. The first pooled full run peaked at 409.37 MiB. Retained recovery records are consistent with the typical increase. The outlier remains unexplained. Polling lifetime peaks every 100 ms can miss a final rise before process exit. GPU payload is accounted for separately.
+
+**Verification** — [Commands and exit codes](../../target/voxel-rendering/9181a3a/checks.txt) cover formatting, locked all-target checking, strict Clippy, 247 workspace tests (16 ignored) and 42 standalone tests. Ran 12 ignored GPU and installed-content checks separately. All passed. Updated the [cache counter guide](../../README.md#benchmark-lab-bench), [ownership and migration notes](../../docs/workspace-migration.md) and both workflow skills. Production code stayed at `9181a3a`.
+
+**Pooling review pending** — Recommend retaining E1 as the direct-draw reference for its single shared page, verified image parity and stable reuse. Accept the extra CPU recovery data and GPU headroom explicitly. Playback timings give no reliable speedup. Track the partial cold-entry and paused p95 increases if transition performance becomes a priority. Decide whether to go straight to final verification or investigate submission costs before selecting any Stage 6B experiment.
 
 ### Stage 6B — Compare draw submission options
 
@@ -819,5 +861,5 @@ Both views retained **4,499,536 B** of point storage after first entry. Counted 
 | Pre-6 · Full-detail reference | `8e98d58` · [Six Standard runs, captures and checks](#pre-64--verify-and-establish-the-pooling-reference) | Use 266 models and 562,442 points for pooling. Preserve direct indexed draws. Recheck warm-entry variation. |
 | 6.1–6.2 · Ownership and uploads | Based on `06c8544` · [Baseline](#61--establish-the-baseline-and-ownership) and [range tests](#62--allocate-and-upload-immutable-ranges) | One page per test catalogue. GPU growth, reuse and recreation verified. Live non-zero draws pending 6.3. |
 | 6.3 · Pooled draws | Based on `fe524dd` · [Live range checks](#63--draw-from-the-pool) | Shared offsets enabled. Preserved direct draws, independent poses and capture acknowledgements. User confirmed `cargo dev` passed. Measure in 6.4. |
-| Stage 6 · Pooling review | | |
+| Stage 6 · Pooling review | `8e98d58` vs `9181a3a` · [Results](#64-results--9181a3a) · 24 Standard runs | One page for 266 models, stable reuse and identical reference images. No repeatable FPS improvement. Awaiting user decision on E1. |
 | C · Production recommendation | | |

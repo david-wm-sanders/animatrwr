@@ -144,6 +144,10 @@ The renderer packs every bound point in model order. Single view, LAB BENCH and 
 
 The cache holds one current point allocation per `AssetId<VoxelModelAsset>`. Repeated instances share points and retain independent pose slots. Modifying or removing an asset evicts its cache entry. Existing draws and frozen captures keep their original ranges alive, and the next spawn uses the updated model.
 
+Keep the `PointAllocation` alive for as long as a draw or capture needs its points. A cloned page handle alone allows the range to be recycled. The pool keeps the packed eight-byte records for device recovery. On page growth, existing ranges retain their offsets and Bevy refreshes the material bindings. The renderer waits for range uploads and validates the full range against the prepared page before acknowledging a capture.
+
+`VoxelGeometryCache::payload_bytes()` reports the logical payload of current cache entries plus the shared index allocation. It excludes spare page capacity, retired ranges, the CPU recovery copy and transient buffers during growth. The LAB BENCH `buffers_built` field still tracks cumulative cache misses. Multiple misses can share one physical page.
+
 ## Schedule character systems
 
 Add `ViewerPlugin` after `VoxelAnimPlugin` when using the viewer. It installs its own scene and camera controls. For independent playback, supply a camera and call `spawn_voxel_character`. The returned entity starts pending and receives playback components or `VoxelSpawnFailed`.

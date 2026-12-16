@@ -349,16 +349,7 @@ mod tests {
         );
     }
 
-    #[test]
-    #[ignore = "requires a graphics adapter"]
-    #[expect(
-        clippy::float_cmp,
-        clippy::too_many_lines,
-        reason = "One GPU lifecycle verifies three captures and that the playback clock changed at all"
-    )]
-    fn f12_preserves_pose_excludes_overlays_and_releases_draws() {
-        let dir = tempfile::tempdir().unwrap();
-        let mut app = App::new();
+    fn setup_capture(app: &mut App, directory: &Path) {
         app.add_plugins((
             DefaultPlugins
                 .set(WindowPlugin {
@@ -375,7 +366,7 @@ mod tests {
             show_ui: true,
             show_sticks: true,
         })
-        .insert_resource(ScreenshotDirectory(dir.path().to_owned()))
+        .insert_resource(ScreenshotDirectory(directory.to_owned()))
         .add_systems(
             PostStartup,
             |mut camera: Single<&mut RenderTarget, With<ViewerCamera>>,
@@ -392,6 +383,107 @@ mod tests {
                 );
             },
         );
+    }
+
+    fn tap(world: &mut World, key: KeyCode) {
+        for state in [
+            bevy::input::ButtonState::Pressed,
+            bevy::input::ButtonState::Released,
+        ] {
+            crate::plugins::viewer::tests::send_world_key(world, key, "", state, false);
+        }
+    }
+
+    #[test]
+    #[ignore = "requires a graphics adapter and an installed vanilla catalogue"]
+    fn f12_preserves_frozen_ranges_across_model_switches() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = App::new();
+        let root = std::env::var_os("RWR_DIR").map(PathBuf::from);
+        rwr_catalog::integration::configure_rwr_source(&mut app, root.as_deref());
+        setup_capture(&mut app, dir.path());
+
+        // Capture A twice and B twice. Switch live models during the second
+        // capture in each pair, while the offscreen camera still needs it.
+        let start = Instant::now();
+        let mut shots = Vec::new();
+        let mut pending = false;
+        let mut switch = None;
+        let mut initial = None;
+        app.add_systems(
+            Update,
+            (|mut players: Query<&mut AnimationPlayer>| {
+                for mut player in &mut players {
+                    player.playing = false;
+                    player.time = 0.;
+                }
+            })
+            .after(bevy_voxel_anim::VoxelAnimSet::Spawn)
+            .before(bevy_voxel_anim::VoxelAnimSet::Animate),
+        );
+        app.add_systems(PostUpdate, move |world: &mut World| {
+            assert!(start.elapsed() < Duration::from_secs(40));
+            if !world.resource::<CatalogLoading>().finished {
+                return;
+            }
+            let selection = world.resource::<ViewerSelection>();
+            let Some(entity) = selection.character else {
+                return;
+            };
+            if world.get::<Children>(entity).is_none() {
+                return;
+            }
+            let active = selection.active;
+            let first = *initial.get_or_insert(active);
+            if world.contains_resource::<Snapshot>()
+                && let Some(key) = switch.take()
+            {
+                tap(world, key);
+            }
+            if let Some(notice) = world.remove_resource::<Notice>() {
+                let file = notice.result.unwrap();
+                shots.push(std::fs::read(file).unwrap());
+                assert!(switch.is_none());
+                match shots.len() {
+                    2 => {
+                        assert_ne!(active, first);
+                        assert_eq!(shots[0], shots[1]);
+                    }
+                    4 => {
+                        assert_eq!(active, first);
+                        assert_ne!(shots[0], shots[2]);
+                        assert_eq!(shots[2], shots[3]);
+                        assert_eq!(world.query::<&Camera3d>().iter(world).count(), 1);
+                        world.write_message(AppExit::Success);
+                        return;
+                    }
+                    _ => {}
+                }
+                pending = false;
+            }
+            if !pending {
+                switch = match shots.len() {
+                    1 => Some(KeyCode::KeyM),
+                    3 => Some(KeyCode::KeyK),
+                    _ => None,
+                };
+                tap(world, KeyCode::F12);
+                pending = true;
+            }
+        });
+        assert_eq!(app.run(), AppExit::Success);
+    }
+
+    #[test]
+    #[ignore = "requires a graphics adapter"]
+    #[expect(
+        clippy::float_cmp,
+        reason = "Verify that the playback clock changed at all"
+    )]
+    fn f12_preserves_pose_excludes_overlays_and_releases_draws() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = App::new();
+        setup_capture(&mut app, dir.path());
         let start = Instant::now();
         let mut shots = 0;
         let mut initial_time = 0.;
@@ -461,18 +553,7 @@ mod tests {
                 return;
             }
 
-            for state in [
-                bevy::input::ButtonState::Pressed,
-                bevy::input::ButtonState::Released,
-            ] {
-                crate::plugins::viewer::tests::send_world_key(
-                    world,
-                    KeyCode::F12,
-                    "",
-                    state,
-                    false,
-                );
-            }
+            tap(world, KeyCode::F12);
             shots += 1;
             pending = true;
         });

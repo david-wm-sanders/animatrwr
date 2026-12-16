@@ -106,7 +106,7 @@ Use Windows PowerShell 5.1 or PowerShell 7 with `ffmpeg` and `ffprobe` on PATH. 
 
 ## Verify and report
 
-For a catalogue export, compare output stems with the selected roster and reconcile skips and failures with the check report and final summary. A failed batch can leave valid PNGs alongside per-file errors. Report partial output and the exit code. For renderer changes, run `cargo test -p animatrwr --bin animatrwr photographrwr_ -- --ignored --test-threads=1` for headless GPU checks and `cargo test -p animatrwr --lib f12_preserves -- --ignored` for viewer capture.
+For a catalogue export, compare output stems with the selected roster and reconcile skips and failures with the check report and final summary. A failed batch can leave valid PNGs alongside per-file errors. Report partial output and the exit code. For renderer changes, run `cargo test -p animatrwr --bin animatrwr photographrwr_ -- --ignored --test-threads=1` for headless GPU checks and `cargo test -p animatrwr --lib f12_preserves_pose -- --ignored` for embedded viewer capture. With vanilla installed, also run `cargo test -p animatrwr --lib f12_preserves_frozen_ranges -- --ignored` to check switching models during a capture.
 
 1. Confirm the render exited successfully. Check contiguous, equal-sized frames from `0001.png` and compare the first, widest and final poses for stable framing.
 2. Inspect transparent PNGs and WebP over black, white, a saturated colour and a checkerboard. Check partially covered edges, opaque outlines and moving silhouettes for trails.

@@ -143,7 +143,9 @@ Timed runs require a compatible roster and an authored looping `running` clip. C
 
 Both run `running` at 800×600 with VSync off. Append `--partial-grid` for a closer culling test, `--sticks` for skeletons or both. The same `--rwr-dir` override works here.
 
-Check the `geometry_cache` lines before comparing runs. `scene_points` counts every spawned character and `cached_points` counts each cached model once, including inactive models. LAB BENCH now renders full detail. For the same 266 vanilla models, older `hollowing=Faces` runs drew 522,837 points and full detail draws 562,442. Treat these as separate workloads.
+Check the `geometry_cache` lines before comparing runs. `scene_points` counts every spawned character and `cached_points` counts each cached model once, including inactive models. The legacy `buffers_built` counter counts model allocations, including ranges that share a GPU page. `payload_bytes` adds eight bytes per cached point to the shared index buffer capacity. It excludes spare page capacity, CPU recovery data and any evicted ranges still in use.
+
+LAB BENCH renders full detail. For the same 266 vanilla models, older `hollowing=Faces` runs drew 522,837 points and full detail draws 562,442. Treat these as separate workloads.
 
 Compare median and P95 milliseconds under matching conditions. Lower is faster. Playback rows measure individual updates. Entry and exit rows total five frames each. See the [benchmark skill](.agent/skills/benchmark-lab-bench/SKILL.md) for repeatable comparisons and cache diagnostics.
 
