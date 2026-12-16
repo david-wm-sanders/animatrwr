@@ -1,7 +1,8 @@
 use bevy::{prelude::*, render::storage::ShaderBuffer};
 use bevy_rwr_assets::{parse_animation_asset, parse_voxel_model};
 use bevy_voxel_anim::{
-    SkinnedBillboardMaterial, VoxelGeometryCache, components::SkinnedBillboard, prelude::*,
+    BillboardBuffers, SkinnedBillboardMaterial, VoxelGeometryCache, components::SkinnedBillboard,
+    prelude::*,
 };
 
 fn core_app(mut app: App) -> App {
@@ -112,10 +113,13 @@ fn draw_pose<'a>(
     entity: Entity,
     material: &SkinnedBillboardMaterial,
 ) -> &'a Pose {
+    let child = world.get::<BillboardBuffers>(entity).unwrap();
+    assert_eq!(child.poses, material.poses);
+    assert_eq!(child.points.id(), material.points.id());
     let index = world.get::<bevy::mesh::MeshTag>(entity).unwrap().value as usize;
     &world
         .resource::<Assets<ShaderBuffer>>()
-        .get(&material.poses)
+        .get(&child.poses)
         .unwrap()
         .cast_slice::<Pose>()
         .unwrap()[index]
@@ -159,7 +163,10 @@ fn shared_slots_survive_growth_and_recycle_without_aliasing() {
                 world.get::<GlobalTransform>(root),
                 world.get::<GlobalTransform>(child)
             );
-            pair.push((tag, material.poses.id()));
+            pair.push((
+                tag,
+                world.get::<BillboardBuffers>(child).unwrap().poses.id(),
+            ));
         }
         assert_eq!(pair.len(), 2);
         assert_eq!(pair[0], pair[1]);
@@ -356,17 +363,17 @@ fn geometry_is_shared_across_characters_and_respawns_but_materials_are_independe
     let handles = |world: &mut World| {
         let mut query = world.query::<(
             &bevy_voxel_anim::BillboardDraw,
+            &BillboardBuffers,
             &MeshMaterial3d<SkinnedBillboardMaterial>,
         )>();
         let materials = world.resource::<Assets<SkinnedBillboardMaterial>>();
         query
             .iter(world)
-            .map(|(draw, material)| {
-                (
-                    draw.point_count,
-                    materials.get(&material.0).unwrap().points.clone(),
-                    material.0.id(),
-                )
+            .map(|(draw, buffers, handle)| {
+                let material = materials.get(&handle.0).unwrap();
+                assert_eq!(buffers.points.id(), material.points.id());
+                assert_eq!(buffers.poses, material.poses);
+                (draw.point_count, buffers.points.clone(), handle.0.id())
             })
             .collect::<Vec<_>>()
     };
@@ -403,6 +410,59 @@ fn geometry_is_shared_across_characters_and_respawns_but_materials_are_independe
     let cache = app.world().resource::<VoxelGeometryCache>();
     assert_eq!((cache.misses(), cache.hits()), (1, 2));
     assert_eq!(cache.point_count(), demo_model().points.len());
+}
+
+#[test]
+fn snapshots_reject_mixed_draw_sources_even_on_the_same_page() {
+    use bevy::mesh::MeshTag;
+    let mut app = core_app(App::new());
+    let (first, animation) = assets(app.world_mut());
+    let (second, _) = assets(app.world_mut());
+    let roots = [first, second].map(|model| {
+        spawn_voxel_character(
+            &mut app.world_mut().commands(),
+            model,
+            animation.clone(),
+            "swing",
+            Transform::IDENTITY,
+        )
+    });
+    app.world_mut().flush();
+    app.update();
+    let world = app.world_mut();
+    let [child, other] = roots.map(|root| world.get::<Children>(root).unwrap()[0]);
+    let original = world.get::<BillboardBuffers>(child).unwrap().clone();
+    let neighbour = world.get::<BillboardBuffers>(other).unwrap().clone();
+    assert_eq!(original.points.id(), neighbour.points.id());
+    assert_eq!(
+        original.points.point_count(),
+        neighbour.points.point_count()
+    );
+    assert_ne!(original.points, neighbour.points);
+
+    let mut draws = bevy::ecs::system::SystemState::<bevy_voxel_anim::VoxelDraws>::new(world);
+    let mut snapshot = |world: &World| {
+        draws.get(world).unwrap().snapshot(
+            world.get::<Children>(roots[0]).unwrap(),
+            world.resource::<Assets<SkinnedBillboardMaterial>>(),
+        )
+    };
+    let saved = snapshot(world).unwrap();
+    world.entity_mut(child).insert(neighbour);
+    assert!(snapshot(world).is_err());
+    world.entity_mut(child).insert(original.clone());
+    assert_eq!(snapshot(world).unwrap().allocation(), saved.allocation());
+    let tag = world.get::<MeshTag>(child).unwrap().clone();
+    world.entity_mut(child).insert(MeshTag::new(tag.value + 1));
+    assert!(snapshot(world).is_err());
+    world.entity_mut(child).insert((
+        tag,
+        BillboardBuffers {
+            poses: default(),
+            ..original
+        },
+    ));
+    assert!(snapshot(world).is_err());
 }
 
 #[test]
@@ -464,14 +524,7 @@ fn model_events_evict_only_the_affected_geometry() {
             let world = app.world();
             let draw = world.get::<bevy_voxel_anim::BillboardDraw>(child).unwrap();
             assert_eq!(draw.point_count, expected);
-            let material = world
-                .get::<MeshMaterial3d<SkinnedBillboardMaterial>>(child)
-                .unwrap();
-            let points = &world
-                .resource::<Assets<SkinnedBillboardMaterial>>()
-                .get(&material.0)
-                .unwrap()
-                .points;
+            let points = &world.get::<BillboardBuffers>(child).unwrap().points;
             assert_eq!(points.id(), snapshot.points());
             assert_eq!(points == snapshot.allocation(), entity == first);
             if entity == replacement {

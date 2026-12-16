@@ -1,6 +1,6 @@
 //! One immutable triangle list per device. A larger allocation replaces the
 //! whole list before rendering, so all views in a frame use the same format.
-use super::DrawRange;
+use super::BillboardBuffers;
 use crate::VoxelGeometryCache;
 use bevy::{
     mesh::Indices,
@@ -110,13 +110,13 @@ impl SharedIndexBuffer {
 
 pub(super) fn prepare(
     mut indices: ResMut<SharedIndexBuffer>,
-    draws: Query<&DrawRange>,
+    draws: Query<&BillboardBuffers>,
     device: Res<RenderDevice>,
 ) {
     let current = indices.allocation.as_ref().map_or(0, |a| a.capacity);
     let mut required = current;
-    for range in &draws {
-        let points = range.0.point_count();
+    for buffers in &draws {
+        let points = buffers.points.point_count();
         if points <= required as usize {
             continue;
         }

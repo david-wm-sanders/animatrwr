@@ -1,6 +1,7 @@
 //! Read the evaluated pair of draws without exposing the geometry cache.
 use super::{
-    BillboardDraw, SkinnedBillboardMaterial, SkinnedUniforms, components::SkinnedBillboard,
+    BillboardBuffers, BillboardDraw, SkinnedBillboardMaterial, SkinnedUniforms,
+    components::SkinnedBillboard,
 };
 use bevy::{
     camera::visibility::{NoAutoAabb, NoFrustumCulling, RenderLayers},
@@ -56,10 +57,9 @@ fn capture_requires_both_distinct_passes_for_the_requested_pair() {
 }
 
 type DrawPass = (
-    &'static BillboardDraw,
+    super::render::DrawSource,
     &'static MeshMaterial3d<SkinnedBillboardMaterial>,
     &'static GlobalTransform,
-    Option<&'static MeshTag>,
 );
 
 /// Query the active render children after material upload and transform propagation.
@@ -72,13 +72,14 @@ pub struct VoxelDraws<'w, 's> {
 
 struct Pass {
     entity: Entity,
-    material: SkinnedBillboardMaterial,
+    uniforms: SkinnedUniforms,
     transform: Transform,
 }
 
 /// A frozen pose with independent uniforms and strong handles to shared geometry.
 pub struct VoxelSnapshot {
     draw: BillboardDraw,
+    points: super::PointAllocation,
     passes: [Pass; 2],
     server: AssetServer,
     pose: super::poses::Pose,
@@ -92,55 +93,53 @@ impl VoxelDraws<'_, '_> {
         materials: &Assets<SkinnedBillboardMaterial>,
     ) -> Result<VoxelSnapshot, &'static str> {
         let mut passes = [None, None];
-        let mut draw = None;
-        let mut pose_slot = None;
+        let mut source = None;
         for child in children.iter() {
-            let Ok((pass, handle, world, tag)) = self.passes.get(child) else {
+            let Ok((current, handle, world)) = self.passes.get(child) else {
                 continue;
             };
-            let tag = tag.ok_or("Missing pose tag")?.value;
-            if pose_slot.replace(tag).is_some_and(|other| other != tag) {
-                return Err("Inconsistent pose slots");
+            let (draw, buffers, _) = current;
+            if source
+                .replace(current)
+                .is_some_and(|other| other != current)
+            {
+                return Err("Inconsistent billboard point range, count, pose buffer or slot");
             }
             let material = materials
                 .get(&handle.0)
                 .ok_or("Missing billboard material")?;
+            if !buffers.matches(material) {
+                return Err("Billboard material does not match draw buffers");
+            }
             let slot = passes
                 .get_mut(material.uniforms.outline_mode as usize)
                 .ok_or("Invalid billboard pass")?;
             if slot.is_some() {
                 return Err("Duplicate billboard pass");
             }
-            if pass.point_count != material.points.point_count()
-                || draw.replace(*pass).is_some_and(|other| other != *pass)
-            {
+            if draw.point_count != buffers.points.point_count() {
                 return Err("Inconsistent billboard point counts");
             }
             *slot = Some(Pass {
                 entity: child,
-                material: material.clone(),
+                uniforms: material.uniforms.clone(),
                 transform: world.compute_transform(),
             });
         }
         let [Some(main), Some(outline)] = passes else {
             return Err("Missing main or outline pass");
         };
-        if main.material.points != outline.material.points {
-            return Err("Inconsistent billboard point ranges");
-        }
-        if main.material.poses != outline.material.poses {
-            return Err("Inconsistent pose buffers");
-        }
-        let index = pose_slot.ok_or("Missing pose slot")? as usize;
+        let (draw, buffers, tag) = source.ok_or("Missing billboard draw")?;
         let pose = *self
             .buffers
-            .get(&main.material.poses)
+            .get(&buffers.poses)
             .and_then(ShaderBuffer::cast_slice::<super::poses::Pose>)
-            .and_then(|poses| poses.get(index))
+            .and_then(|poses| poses.get(tag.value as usize))
             .ok_or("Missing billboard pose")?;
         Ok(VoxelSnapshot {
-            draw: draw.ok_or("Missing billboard draw")?,
+            draw: *draw,
             passes: [main, outline],
+            points: buffers.points.clone(),
             server: self.server.clone(),
             pose,
         })
@@ -158,7 +157,7 @@ impl VoxelSnapshot {
     }
     /// Immutable range retained by both frozen passes.
     pub fn allocation(&self) -> &super::PointAllocation {
-        &self.passes[0].material.points
+        &self.points
     }
     /// Storage page identifier. Multiple allocations can share this page.
     pub fn points(&self) -> AssetId<ShaderBuffer> {
@@ -166,7 +165,7 @@ impl VoxelSnapshot {
     }
     /// Largest billboard half-width and outline depth bias in world units.
     pub fn billboard_extent(&self) -> Result<(f32, f32), String> {
-        let [main, outline] = self.passes.each_ref().map(|pass| &pass.material.uniforms);
+        let [main, outline] = self.passes.each_ref().map(|pass| &pass.uniforms);
         Ok((
             billboard_half_width(main, outline)?,
             outline.outline_depth_offset,
@@ -185,20 +184,26 @@ impl VoxelSnapshot {
             vec![self.pose],
             bevy::asset::RenderAssetUsages::RENDER_WORLD,
         ));
-        self.passes.map(|mut pass| {
-            pass.material.poses = frozen.clone();
+        let buffers = BillboardBuffers {
+            points: self.points,
+            poses: frozen,
+        };
+        let entities = self.passes.map(|pass| {
             commands
                 .spawn((
                     MeshTag::new(0),
                     self.draw,
-                    MeshMaterial3d(materials.add(pass.material)),
+                    buffers.clone(),
+                    MeshMaterial3d(materials.add(buffers.material(pass.uniforms))),
                     pass.transform,
                     layers.clone(),
                     NoAutoAabb,
                     NoFrustumCulling,
                 ))
                 .id()
-        })
+        });
+        super::render::link_passes(commands, entities);
+        entities
     }
 }
 

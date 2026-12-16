@@ -1,7 +1,10 @@
 //! Shared index buffer draws in the host camera's ordinary opaque phase.
 //! Each pass draws a prefix of one device-wide triangle list.
 mod shared_index_buffer;
-use crate::{BillboardCapture, PointAllocation, SkinnedBillboardMaterial, point_pool::Uploads};
+use crate::{
+    BillboardCapture, PointAllocation, SkinnedBillboardMaterial, SkinnedUniforms,
+    point_pool::Uploads,
+};
 use bevy::{
     camera::visibility::{self, VisibilityClass},
     core_pipeline::core_3d::{CORE_3D_DEPTH_FORMAT, Opaque3d, Opaque3dBatchSetKey, Opaque3dBinKey},
@@ -34,7 +37,7 @@ use bevy::{
             binding_types::uniform_buffer,
         },
         renderer::RenderDevice,
-        storage::GpuShaderBuffer,
+        storage::{GpuShaderBuffer, ShaderBuffer},
         sync_component::{SyncComponent, SyncComponentPlugin},
         sync_world::{MainEntityHashSet, RenderEntity},
         view::{ExtractedView, RenderVisibleEntities},
@@ -52,9 +55,29 @@ pub struct BillboardDraw {
     pub point_count: usize,
 }
 
-/// Pin the exact range used to build the extracted character uniform.
-#[derive(Component)]
-pub struct DrawRange(PointAllocation);
+/// Resources owned by one live or frozen render child. [`MeshTag`] selects its pose row.
+/// Extraction clones this component to pin the range until the render world releases it.
+#[derive(Component, Clone, Debug, PartialEq, Eq)]
+pub struct BillboardBuffers {
+    /// Exact range within the pooled point page, including its lifetime.
+    pub points: PointAllocation,
+    /// Live pose table or independent frozen pose buffer.
+    pub poses: Handle<ShaderBuffer>,
+}
+
+impl BillboardBuffers {
+    pub(super) fn material(&self, uniforms: SkinnedUniforms) -> SkinnedBillboardMaterial {
+        SkinnedBillboardMaterial {
+            uniforms,
+            points: (*self.points).clone(),
+            poses: self.poses.clone(),
+        }
+    }
+
+    pub(super) fn matches(&self, material: &SkinnedBillboardMaterial) -> bool {
+        self.points.id() == material.points.id() && self.poses == material.poses
+    }
+}
 
 /// Group 2 selects a render child, a pose row and a range of eight-byte points.
 #[derive(Component, Clone, ShaderType)]
@@ -65,46 +88,70 @@ pub struct Character {
 }
 
 impl SyncComponent<RenderApp> for BillboardDraw {
-    type Target = (DrawRange, Character);
+    type Target = (BillboardBuffers, Character);
 }
+
+// Keep plugin-created pairs consistent even if a consumer replaces one child's
+// buffers or tag. A frozen pair has no character parent to look up.
+#[derive(Component)]
+struct OtherPass(#[entities] Entity);
+
+pub(super) fn link_passes(commands: &mut Commands, [a, b]: [Entity; 2]) {
+    commands.entity(a).insert(OtherPass(b));
+    commands.entity(b).insert(OtherPass(a));
+}
+
+/// Both passes must agree on the count, allocation identity, pose table and row.
+pub(super) type DrawSource = (
+    &'static BillboardDraw,
+    &'static BillboardBuffers,
+    &'static MeshTag,
+);
 
 type PassQuery = (
     RenderEntity,
-    Read<BillboardDraw>,
+    Option<DrawSource>,
     Read<GlobalTransform>,
     Read<ViewVisibility>,
-    Option<Read<MeshTag>>,
+    Option<Read<OtherPass>>,
     Option<Read<MeshMaterial3d<SkinnedBillboardMaterial>>>,
 );
 
-// Read the allocation from the same material that supplies binding 1. This
-// also covers frozen captures, whose pose row is independent of the viewer.
+// A missing or mismatched binding must clear the previous frame's extracted draw.
 fn extract_billboards(
     mut commands: Commands,
-    draws: Extract<Query<PassQuery>>,
+    draws: Extract<Query<PassQuery, With<BillboardDraw>>>,
     materials: Extract<Res<Assets<SkinnedBillboardMaterial>>>,
     mut previous_len: Local<usize>,
 ) {
     let mut values = Vec::with_capacity(*previous_len);
-    for (entity, draw, world, visible, tag, handle) in &draws {
+    for (entity, source, world, visible, peer, handle) in &draws {
         if visible.get()
-            && let Some(tag) = tag
+            && let Some((draw, buffers, tag)) = source
             && let Some(material) = handle.and_then(|handle| materials.get(&handle.0))
-            && draw.point_count == material.points.point_count()
+            && draw.point_count == buffers.points.point_count()
+            && buffers.matches(material)
+            && peer.is_none_or(|peer| {
+                draws
+                    .get(peer.0)
+                    .is_ok_and(|(_, other, ..)| other == source)
+            })
         {
             values.push((
                 entity,
                 (
-                    DrawRange(material.points.clone()),
+                    buffers.clone(),
                     Character {
                         world_from_local: world.to_matrix(),
                         pose_slot: tag.value,
-                        point_offset: material.points.point_offset(),
+                        point_offset: buffers.points.point_offset(),
                     },
                 ),
             ));
         } else {
-            commands.entity(entity).remove::<(DrawRange, Character)>();
+            commands
+                .entity(entity)
+                .remove::<(BillboardBuffers, Character)>();
         }
     }
     *previous_len = values.len();
@@ -317,25 +364,26 @@ impl RenderCommand<Opaque3d> for DrawCharacter {
         SRes<RenderAssets<GpuShaderBuffer>>,
     );
     type ViewQuery = Option<Read<BillboardCapture>>;
-    type ItemQuery = (Read<DrawRange>, Read<DynamicUniformIndex<Character>>);
+    type ItemQuery = (Read<BillboardBuffers>, Read<DynamicUniformIndex<Character>>);
 
     fn render<'w>(
         draw: &Opaque3d,
         capture: Option<&BillboardCapture>,
-        item: Option<(&'w DrawRange, &'w DynamicUniformIndex<Character>)>,
+        item: Option<(&'w BillboardBuffers, &'w DynamicUniformIndex<Character>)>,
         (characters, indices, uploads, pages): SystemParamItem<'w, '_, Self::Param>,
         pass: &mut TrackedRenderPass<'w>,
     ) -> RenderCommandResult {
-        let Some((range, offset)) = item else {
+        let Some((buffers, offset)) = item else {
             return RenderCommandResult::Skip;
         };
         let Some(characters) = characters else {
             return RenderCommandResult::Skip;
         };
-        if !uploads.ready(&range.0, &pages) {
+        if !uploads.ready(&buffers.points, &pages) {
             return RenderCommandResult::Skip;
         }
-        let Some((buffer, format, count)) = indices.into_inner().prefix(range.0.point_count())
+        let Some((buffer, format, count)) =
+            indices.into_inner().prefix(buffers.points.point_count())
         else {
             return RenderCommandResult::Skip;
         };
@@ -354,7 +402,78 @@ mod tests {
     use super::*;
 
     #[test]
-    fn visible_draw_extracts_the_material_range_and_independent_pose_slot() {
+    fn extraction_rejects_both_passes_if_a_neighbour_range_or_pose_slot_is_substituted() {
+        use bevy::ecs::system::RunSystemOnce;
+        use bevy::render::MainWorld;
+        let mut main = MainWorld::default();
+        let mut render = World::new();
+        let mut materials = Assets::<SkinnedBillboardMaterial>::default();
+        let mut pool = crate::point_pool::PointPool::default();
+        let mut buffers = Assets::default();
+        let model =
+            bevy_rwr_assets::parse_voxel_model(include_str!("../examples/assets/arm.model"))
+                .unwrap();
+        let child = BillboardBuffers {
+            points: pool.allocate(&model.points, &mut buffers).unwrap(),
+            poses: default(),
+        };
+        let neighbour = pool.allocate(&model.points, &mut buffers).unwrap();
+        assert_eq!(child.points.id(), neighbour.id());
+        assert_ne!(child.points, neighbour);
+        let entities = [render.spawn_empty().id(), render.spawn_empty().id()];
+        let children = entities.map(|entity| {
+            main.spawn((
+                RenderEntity::from(entity),
+                BillboardDraw {
+                    point_count: child.points.point_count(),
+                },
+                child.clone(),
+                MeshTag::new(3),
+                MeshMaterial3d(materials.add(child.material(default()))),
+                GlobalTransform::IDENTITY,
+                ViewVisibility::VISIBLE,
+            ))
+            .id()
+        });
+        link_passes(&mut main.commands(), children);
+        main.flush();
+        main.insert_resource(materials);
+        render.insert_resource(main);
+        let check = |render: &mut World, valid| {
+            render.run_system_once(extract_billboards).unwrap();
+            for entity in entities {
+                assert_eq!(render.get::<BillboardBuffers>(entity).is_some(), valid);
+                assert_eq!(render.get::<Character>(entity).is_some(), valid);
+            }
+        };
+        check(&mut render, true);
+        render
+            .resource_mut::<MainWorld>()
+            .entity_mut(children[0])
+            .insert(BillboardBuffers {
+                points: neighbour,
+                ..child.clone()
+            });
+        check(&mut render, false);
+        render
+            .resource_mut::<MainWorld>()
+            .entity_mut(children[0])
+            .insert((child, MeshTag::new(4)));
+        check(&mut render, false);
+        render
+            .resource_mut::<MainWorld>()
+            .entity_mut(children[0])
+            .insert(MeshTag::new(3));
+        check(&mut render, true);
+        render
+            .resource_mut::<MainWorld>()
+            .entity_mut(children[0])
+            .remove::<BillboardBuffers>();
+        check(&mut render, false);
+    }
+
+    #[test]
+    fn extraction_keeps_the_child_range_and_slot_across_material_changes() {
         use bevy::ecs::system::RunSystemOnce;
         use bevy::render::MainWorld;
         let mut main = MainWorld::default();
@@ -372,6 +491,10 @@ mod tests {
             rotation: Quat::from_rotation_y(0.4),
             scale: Vec3::new(1., 2., 0.75),
         });
+        let bindings = BillboardBuffers {
+            points: points.clone(),
+            poses: default(),
+        };
         let entity = render.spawn_empty().id();
         let source = main
             .spawn((
@@ -381,11 +504,8 @@ mod tests {
                 },
                 transform,
                 MeshTag::new(7),
-                MeshMaterial3d(materials.add(SkinnedBillboardMaterial {
-                    uniforms: default(),
-                    points: points.clone(),
-                    poses: default(),
-                })),
+                bindings.clone(),
+                MeshMaterial3d(materials.add(bindings.material(default()))),
                 ViewVisibility::VISIBLE,
             ))
             .id();
@@ -396,7 +516,35 @@ mod tests {
         assert_eq!(character.world_from_local, transform.to_matrix());
         assert_eq!(character.pose_slot, 7);
         assert_eq!(character.point_offset as usize, first.point_count());
-        assert_eq!(render.get::<DrawRange>(entity).unwrap().0, points);
+        assert_eq!(render.get::<BillboardBuffers>(entity), Some(&bindings));
+
+        // Changing appearance leaves the child's allocation and row intact.
+        let mut changed = bindings.material(SkinnedUniforms {
+            point_size: 3.0,
+            ..default()
+        });
+        let replace = |render: &mut World, material| {
+            let mut main = render.resource_mut::<MainWorld>();
+            let handle = main
+                .resource_mut::<Assets<SkinnedBillboardMaterial>>()
+                .add(material);
+            main.entity_mut(source).insert(MeshMaterial3d(handle));
+        };
+        replace(&mut render, changed.clone());
+        render.run_system_once(extract_billboards).unwrap();
+        assert_eq!(render.get::<BillboardBuffers>(entity), Some(&bindings));
+        assert_eq!(render.get::<Character>(entity).unwrap().pose_slot, 7);
+
+        let mut wrong_page = changed.clone();
+        wrong_page.points = default();
+        changed.poses = (*points).clone();
+        for invalid in [wrong_page, changed] {
+            replace(&mut render, invalid);
+            render.run_system_once(extract_billboards).unwrap();
+            assert!(render.get::<BillboardBuffers>(entity).is_none());
+            assert!(render.get::<Character>(entity).is_none());
+        }
+        replace(&mut render, bindings.material(default()));
 
         // Neither a hidden pass nor an excessive count can retain the old range.
         for (visibility, count) in [
@@ -408,7 +556,7 @@ mod tests {
                 .entity_mut(source)
                 .insert((visibility, BillboardDraw { point_count: count }));
             render.run_system_once(extract_billboards).unwrap();
-            assert!(render.get::<DrawRange>(entity).is_none());
+            assert!(render.get::<BillboardBuffers>(entity).is_none());
             assert!(render.get::<Character>(entity).is_none());
         }
     }

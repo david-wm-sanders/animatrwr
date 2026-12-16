@@ -41,7 +41,7 @@ pub use cache::{VoxelCount, VoxelGeometryCache};
 use components::AnimationFinished;
 pub use material::{SkinnedBillboardMaterial, SkinnedUniforms, VoxelRenderSettings};
 pub use point_pool::PointAllocation;
-pub use render::BillboardDraw;
+pub use render::{BillboardBuffers, BillboardDraw};
 pub use rotation::{PoseSampler, RotationMethod, RotationSettings, TransportRange};
 pub use snapshot::{BillboardCapture, VoxelDraws, VoxelSnapshot};
 pub use spawn::{spawn_voxel_character, spawn_voxel_character_with_playback};

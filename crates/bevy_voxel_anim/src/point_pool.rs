@@ -47,7 +47,7 @@ impl PointAllocation {
     }
 }
 
-// AsBindGroup reads the page handle through this coercion.
+// Access to the storage page does not confer ownership of any particular range.
 impl std::ops::Deref for PointAllocation {
     type Target = Handle<ShaderBuffer>;
     fn deref(&self) -> &Self::Target {

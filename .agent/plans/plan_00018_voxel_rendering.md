@@ -1,6 +1,6 @@
 # animatrwr — Voxel rendering and GPU draw strategies
 
-**Status** — 8-byte records adopted · Pooling accepted · Stage 6A next · Shared Bevy material, then custom bindings · Pre-6.1 skipped by request · Bevy 0.20.1
+**Status** — 8-byte records adopted · Pooling accepted · 6A.1 complete · 6A.2 next · Shared Bevy material, then custom bindings · Pre-6.1 skipped by request · Bevy 0.20.1
 
 Can we render the existing voxel point buffers directly, keep the depth-aware outlines and sustain 60 FPS in a fully visible LAB BENCH grid? Investigate frame time, geometry memory and grid entry cost separately.
 
@@ -20,7 +20,7 @@ Can we render the existing voxel point buffers directly, keep the depth-aware ou
 | 5 | [Compact point records](#stage-5--compact-point-records) | Complete · [8-byte records adopted](#52-results) |
 | Pre-6 | [Retire runtime hollowing](#pre-stage-6--retire-runtime-hollowing) | Complete · Pre-6.1 skipped by request · [Reference](#pre-64--verify-and-establish-the-pooling-reference) |
 | 6 | [Pool immutable voxel points](#stage-6--pool-immutable-voxel-points) | Complete · E1 accepted · [Results](#64-results--9181a3a) |
-| 6A | [Share material bindings](#stage-6a--share-material-bindings) | Next · [B · Shared Bevy material](#6a1--separate-draw-ownership-from-materials) then [C · Custom bind groups](#6a5--replace-bevy-materials-with-custom-bind-groups) |
+| 6A | [Share material bindings](#stage-6a--share-material-bindings) | [6A.2 next](#6a2--move-appearance-into-the-character-uniform) · [B · Shared Bevy material](#6a1--separate-draw-ownership-from-materials) then [C · Custom bind groups](#6a5--replace-bevy-materials-with-custom-bind-groups) |
 | 6B | [Compare draw submission options](#stage-6b--compare-draw-submission-options) | Optional · Decide after the binding comparison |
 | 7 | [Evaluate compute skinning and culling](#stage-7--evaluate-compute-skinning-and-culling) | Conditional · F |
 | 8 | [Verify and decide](#stage-8--verify-and-decide) | Pending · Checkpoint C |
@@ -829,12 +829,24 @@ These targets assume consecutive compatible draws. Record interleaving with othe
 
 #### 6A.1 — Separate draw ownership from materials
 
-- [ ] Pin `9181a3a` as the E1 renderer with the [6.4 tests and evidence](#64-results--9181a3a) in `60dee4f`. Verify the [retained binary hash](../../target/voxel-rendering/9181a3a/hash.txt) and save commands, captures, counters and binaries under `target/voxel-rendering/<revision>/`. Reuse the same cameras, catalogue and settings for B and C.
-- [ ] In [spawn](../../crates/bevy_voxel_anim/src/spawn.rs), give each render child a strong `PointAllocation` and the appropriate pose buffer handle. Keep `MeshTag` as the independent pose slot. Preserve `BillboardDraw::point_count` and root `VoxelCount`. Both passes must agree on allocation identity, count, pose buffer and slot, including equal-sized neighbours on the same page.
-- [ ] Make [extraction](../../crates/bevy_voxel_anim/src/render.rs) and [snapshots](../../crates/bevy_voxel_anim/src/snapshot.rs) read those references directly. The render world pins the range until its draw is done. A page handle alone cannot prevent slot reuse. Keep the existing material path operational during the move and assert that its handles match the child.
-- [ ] Exercise eviction, model reload, pose slot reuse, package switches and frozen captures while changing the live model. Reject mismatched pairs. Check that a pending upload, missing page or stale range cannot draw or acknowledge a photograph.
+- [x] Pin `9181a3a` as the E1 renderer with the [6.4 tests and evidence](#64-results--9181a3a) in `60dee4f`. Verify the [retained binary hash](../../target/voxel-rendering/9181a3a/hash.txt) and save commands, captures, counters and binaries under `target/voxel-rendering/<revision>/`. Reuse the same cameras, catalogue and settings for B and C.
+- [x] In [spawn](../../crates/bevy_voxel_anim/src/spawn.rs), give each render child a strong `PointAllocation` and the appropriate pose buffer handle. Keep `MeshTag` as the independent pose slot. Preserve `BillboardDraw::point_count` and root `VoxelCount`. Both passes must agree on allocation identity, count, pose buffer and slot, including equal-sized neighbours on the same page.
+- [x] Make [extraction](../../crates/bevy_voxel_anim/src/render.rs) and [snapshots](../../crates/bevy_voxel_anim/src/snapshot.rs) read those references directly. The render world pins the range until its draw is done. A page handle alone cannot prevent slot reuse. Keep the existing material path operational during the move and assert that its handles match the child.
+- [x] Exercise eviction, model reload, pose slot reuse, package switches and frozen captures while changing the live model. Reject mismatched pairs. Check that a pending upload, missing page or stale range cannot draw or acknowledge a photograph.
 
 **Exit** — Geometry and pose ownership survives replacing a material. The last owner releasing a range makes it reusable.
+
+##### 6A.1 results · Based on `20f44ab`
+
+**Reference** — Verified the [E1 release binary](../../target/voxel-rendering/20f44ab/reference.txt) against the retained SHA-256 for `9181a3a`. Keep its [6.4 measurements](#64-results--9181a3a) for the B and C comparisons.
+
+**Ownership** — Each live or frozen child owns a `BillboardBuffers` component. Extraction clones the exact allocation and pose handle into the render world. Both passes must agree on the allocation, draw count, pose buffer and `MeshTag`. Snapshot capture copies the selected pose into an independent buffer at row zero. A material still supplies appearance and both storage bindings. Its `points` field is now a page handle, so keeping an old material cannot reserve a retired range. See the [migration guide](../../docs/workspace-migration.md).
+
+**Checks** — Replacement materials preserved draw ownership. Substituting an equal-sized neighbour on the same page or a different pose slot invalidated the pair. The [GPU test](../../crates/bevy_voxel_anim/src/point_pool/tests.rs) checked missing pages, pending writes, slot reuse and device recreation. The [draw command](../../crates/bevy_voxel_anim/src/render.rs) checks readiness before issuing the draw and records capture submission only afterwards. [Installed tests](../../target/voxel-rendering/20f44ab/installed.log) covered package switches and one page each for 266, 23, 217 and 184 models. Both [F12 checks](../../target/voxel-rendering/20f44ab/f12.log) passed, including model changes during capture.
+
+**Image comparison** — Replayed the [five 640 × 640 requests](../../target/voxel-rendering/20f44ab/requests.txt) with the [debug binary](../../target/voxel-rendering/20f44ab/hash.txt). All [PNG hashes](../../target/voxel-rendering/20f44ab/images.txt) matched E1 for the agent, panda, pink cowboy, stick overlay and Workshop model. Performance measurements belong to 6A.4.
+
+**Verification** — [Commands and exit codes](../../target/voxel-rendering/20f44ab/checks.txt) cover formatting, locked workspace checks, strict Clippy, 44 standalone tests and 249 workspace tests (16 ignored). Ran 12 of the ignored GPU and installed-content checks separately. All passed. [Plugin documentation](../../target/voxel-rendering/20f44ab/docs.log) built successfully.
 
 #### 6A.2 — Move appearance into the character uniform
 
@@ -984,6 +996,7 @@ Apply this checklist at both measurement steps. Record the two results separatel
 | 6.3 · Pooled draws | Based on `fe524dd` · [Live range checks](#63--draw-from-the-pool) | Shared offsets enabled. Preserved direct draws, independent poses and capture acknowledgements. User confirmed `cargo dev` passed. Measure in 6.4. |
 | Stage 6 · Pooling review | `8e98d58` vs `9181a3a` · [Results](#64-results--9181a3a) · 24 Standard runs | One page for 266 models, stable reuse and identical reference images. No repeatable FPS improvement. User accepted E1 to keep future indirect and multi-draw indirect options open. |
 | 6A · Scope | `60dee4f` · [Binding plan](#stage-6a--share-material-bindings) | User chose B then C. Keep direct draws for both comparisons. |
+| 6A.1 · Draw ownership | Based on `20f44ab` · [Results](#6a1--separate-draw-ownership-from-materials) | Both passes own their buffers. Five E1 captures matched. Appearance and material sharing remain separate steps. |
 | 6A.4 · Shared Bevy material | | |
 | 6A.7 · Direct renderer selection | | |
 | C · Production recommendation | | |

@@ -1395,11 +1395,11 @@ pub(super) fn external_viewer(app: App) -> App {
     clippy::print_stdout,
     reason = "Report installed catalogue checks and measurements under --nocapture"
 )]
-fn assert_point_page(world: &World, models: usize, points: usize) {
-    let materials = world.resource::<Assets<bevy_voxel_anim::SkinnedBillboardMaterial>>();
-    let mut ranges = materials
-        .iter()
-        .map(|(_, material)| &material.points)
+fn assert_point_page(world: &mut World, models: usize, points: usize) {
+    let mut draws = world.query::<&bevy_voxel_anim::BillboardBuffers>();
+    let mut ranges = draws
+        .iter(world)
+        .map(|draw| &draw.points)
         .collect::<Vec<_>>();
     ranges.sort_by_key(|range| range.point_offset());
     ranges.dedup();

@@ -5,7 +5,8 @@ use super::components::{
     SkinnedBillboard, VoxelModelRef, VoxelSpawnFailed,
 };
 use super::{
-    BillboardDraw, SkinnedBillboardMaterial, SkinnedUniforms, VoxelCount, VoxelGeometryCache,
+    BillboardBuffers, BillboardDraw, SkinnedBillboardMaterial, SkinnedUniforms, VoxelCount,
+    VoxelGeometryCache,
 };
 use bevy::asset::LoadState;
 use bevy::camera::visibility::NoAutoAabb;
@@ -178,19 +179,10 @@ pub(super) fn prepare_pending_characters(
 
         let (slot, buffer) = poses.allocate(&mut render.buffers);
         let point_count = geometry.points.point_count();
-        let main_material = render.materials.add(SkinnedBillboardMaterial {
-            uniforms: SkinnedUniforms::default(),
-            points: geometry.points.clone(),
-            poses: buffer.clone(),
-        });
-        let outline_material = render.materials.add(SkinnedBillboardMaterial {
-            uniforms: SkinnedUniforms {
-                outline_mode: 1,
-                ..default()
-            },
+        let buffers = BillboardBuffers {
             points: geometry.points,
             poses: buffer,
-        });
+        };
 
         commands.entity(entity).insert((
             slot,
@@ -213,19 +205,27 @@ pub(super) fn prepare_pending_characters(
             .entity(entity)
             .remove::<(PendingVoxelCharacter, VoxelSpawnFailed)>();
 
-        for material in [outline_material, main_material] {
-            commands.spawn((
-                slot.tag(),
-                BillboardDraw { point_count },
-                MeshMaterial3d(material),
-                SkinnedBillboard {
-                    skeleton: entity,
-                    model: pending.model.clone(),
-                },
-                Transform::default(),
-                NoAutoAabb,
-                ChildOf(entity),
-            ));
-        }
+        let children = [1, 0].map(|outline_mode| {
+            let material = render.materials.add(buffers.material(SkinnedUniforms {
+                outline_mode,
+                ..default()
+            }));
+            commands
+                .spawn((
+                    slot.tag(),
+                    BillboardDraw { point_count },
+                    buffers.clone(),
+                    MeshMaterial3d(material),
+                    SkinnedBillboard {
+                        skeleton: entity,
+                        model: pending.model.clone(),
+                    },
+                    Transform::default(),
+                    NoAutoAabb,
+                    ChildOf(entity),
+                ))
+                .id()
+        });
+        super::render::link_passes(&mut commands, children);
     }
 }

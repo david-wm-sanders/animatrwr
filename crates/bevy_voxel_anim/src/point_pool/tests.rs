@@ -69,7 +69,13 @@ fn queued_upload_and_capture_pin_a_range_until_the_last_owner_drops() {
     let mut uploads = Uploads::default();
     let a = pool.allocate(&[point(1)], &mut buffers).unwrap();
     let old = Arc::downgrade(&a.0);
-    let snapshot = a.clone();
+    let child = crate::BillboardBuffers {
+        points: a.clone(),
+        poses: default(),
+    };
+    let retained_material = child.material(default());
+    let snapshot = child.points.clone();
+    drop(child);
     uploads.collect(&pool);
     drop(a);
     let b = pool.allocate(&[point(2)], &mut buffers).unwrap();
@@ -82,6 +88,7 @@ fn queued_upload_and_capture_pin_a_range_until_the_last_owner_drops() {
     assert_eq!(d.point_offset(), 0);
     assert_eq!(d.id(), c.id());
     assert!(old.upgrade().is_none());
+    assert_eq!(retained_material.points.id(), d.id());
     uploads.collect(&pool);
     uploads.collect(&pool);
     assert_eq!(uploads.pending, [d, b, c]);
@@ -156,10 +163,12 @@ fn gpu_growth_reuse_and_device_recreation() {
     );
     let first = pool.allocate(&[point(1), point(2)], &mut buffers).unwrap();
     let id = first.id();
-    prepare(&gpu, &mut pages, &buffers, id);
     uploads.collect(&pool);
+    assert!(!uploads.ready(&first, &pages));
+    prepare(&gpu, &mut pages, &buffers, id);
     uploads.write(&pages, &gpu.1);
     assert!(uploads.ready(&first, &pages));
+    assert!(!uploads.ready(&first, &RenderAssets::default()));
     let initial = read(&gpu, pages.get(id).unwrap());
     assert_eq!(initial, bytemuck::cast_slice::<_, u8>(&first.0.records));
     let second = pool.allocate(&[point(3), point(4)], &mut buffers).unwrap();
@@ -187,6 +196,7 @@ fn gpu_growth_reuse_and_device_recreation() {
     drop(first);
     let third = pool.allocate(&[point(5), point(6)], &mut buffers).unwrap();
     assert_eq!(third.point_offset(), 0);
+    assert!(!uploads.ready(&third, &pages));
     uploads.collect(&pool);
     assert_eq!(uploads.pending, std::slice::from_ref(&third));
     assert!(!uploads.ready(&third, &pages));

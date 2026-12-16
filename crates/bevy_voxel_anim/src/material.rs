@@ -62,9 +62,9 @@ pub struct SkinnedBillboardMaterial {
     /// Per-pass display settings.
     #[uniform(0)]
     pub uniforms: SkinnedUniforms,
-    /// Keeps the immutable point range alive for this pass.
+    /// Storage page only. The draw child owns the exact range through [`crate::BillboardBuffers`].
     #[storage(1, read_only)]
-    pub points: super::PointAllocation,
+    pub points: Handle<ShaderBuffer>,
     /// One array of 17 skin matrices per slot, indexed by the render child's `MeshTag`.
     #[storage(2, read_only)]
     pub poses: Handle<ShaderBuffer>,
