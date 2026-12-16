@@ -10,12 +10,12 @@ Keep the [shortest-arc playback restored in plan 00016](archive/plan_00016_inves
 
 | Stage | Deliverable | Review |
 | --- | --- | --- |
-| 1 | Reproduce the numerical and visual baseline | Complete · A approved |
-| 2 | Compare NLERP and SLERP between authored keys | Complete · Both models |
-| 3 | Try rotation-minimising transport | Complete · Both models |
-| 4 | Try a gradual correction near reversal | Complete · B favours local transport at 150°–175° |
-| 5 | Verify motion, playback consistency and cost | Complete · Local transport introduced new flips |
-| 6 | Recommend an approach or retain shortest arc | C · Decide together |
+| 1 | [Reproduce the numerical and visual baseline](#stage-1--reproduce-the-baseline) | Complete · A approved |
+| 2 | [Compare NLERP and SLERP between authored keys](#stage-2--interpolate-rotations-between-keys) | Complete · Both models |
+| 3 | [Try rotation-minimising transport](#stage-3--transport-the-previous-orientation) | Complete · Both models |
+| 4 | [Try a gradual correction near reversal](#stage-4--blend-in-a-correction-near-reversal) | Complete · B favours local transport at 150°–175° |
+| 5 | [Verify motion, playback consistency and cost](#stage-5--verify-the-shortlist) | Complete · Local transport introduced new flips |
+| 6 | [Recommend an approach or retain shortest arc](#stage-6--decide-together) | C · Decide together |
 
 ## Starting evidence · 15 December 2026
 
@@ -239,7 +239,27 @@ The [scan](../../experiments/plan-00017/audit/src/bin/scan.rs) rechecked the fla
 | Right · 13 | 81 | 56 | 25 | 8 | 33 |
 | Both | 180 | 118 | 62 | 43 | 105 |
 
-Across **distinct clips**, 27 of the original 42 cleared completely, 15 remained flagged and 13 previously clear clips became flagged. The new clips were 56, 92, 93, 134, 169, 196, 207, 208, 385, 387, 392, 438 and 459. Clips 376 and 408 gained flags on additional rigs. The [per-rig and bone report](../../target/bone-rotation/plan-00017/stage5/flags.csv) gives the verdict and whole-pass peaks. The [individual events](../../target/bone-rotation/plan-00017/stage5/events.tsv) identify the exact qualifying steps, which can differ from the peaks.
+Across **distinct clips**, 27 of the original 42 cleared completely, 15 remained flagged and 13 previously clear clips became flagged.
+
+| Clip ID | Newly flagged animation |
+| ---: | --- |
+| 56 | `change weapon in` |
+| 92 | `reloading, imi-negev` |
+| 93 | `reloading, stoner_lmg` |
+| 134 | `reloading, muzzle loader` |
+| 169 | `melee, bayonet` |
+| 196 | `pistol whip 3` |
+| 207 | `recoil, knife` |
+| 208 | `stabbing, fast` |
+| 385 | `reloading, flamethrower` |
+| 387 | `reloading, ultimax` |
+| 392 | `zweihander slash 3` |
+| 438 | `fast grinch attack` |
+| 459 | `changing barrel` |
+
+Two previously flagged clips gained flags on additional rigs — 376 (`reloading, double barrel shotgun`) and 408 (`mount suppressor, fd338`).
+
+The [per-rig and bone report](../../target/bone-rotation/plan-00017/stage5/flags.csv) gives the verdict and whole-pass peaks. The [individual events](../../target/bone-rotation/plan-00017/stage5/events.tsv) identify the exact qualifying steps, which can differ from the peaks.
 
 | Method | Median peak roll | Median total absolute roll | Median maximum voxel displacement |
 | --- | ---: | ---: | ---: |
