@@ -249,6 +249,8 @@ The `bevy_voxel_anim` plugin reads the shared `RotationSettings` resource each u
 
 `VoxelAnimPlugin` embeds its shader. One default-layer `Camera3d` renders voxels and outlines with a shared depth buffer. Supply your own model and animation assets and call `spawn_voxel_character` from a system with `Commands`.
 
+Since `bevy_voxel_anim` 0.2.0, compact meshes and a shared pose buffer are built in. Characters still play independent clips at independent times. The plugin reserves both render children's `MeshTag` for the character's pose. Voxel billboards write main-pass depth and skip Bevy's prepass and shadow maps. See the [renderer migration guide](docs/workspace-migration.md#upgrade-bevy_voxel_anim-to-020) if you access meshes or materials directly.
+
 ```rust
 use bevy::prelude::*;
 use bevy_voxel_anim::prelude::{VoxelAnimPlugin, VoxelAnimationAsset, VoxelModelAsset, spawn_voxel_character};

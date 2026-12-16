@@ -10,6 +10,12 @@
 //! [`VoxelAnimSet::Animate`]. Read both material passes after [`VoxelAnimSet::UploadMaterials`].
 //! World-space bounds update in `PostUpdate` after transform propagation.
 //!
+//! Each character owns one row in a shared skin matrix buffer. Both render children
+//! reserve their `MeshTag` for that row. Read the evaluated matrices from
+//! [`components::SkeletonData`] on the character root. The compact mesh has no
+//! position attribute. Billboards write depth in the main pass and skip Bevy's
+//! prepass and shadow maps, even when the host enables them.
+//!
 //! Run `cargo run -p bevy_voxel_anim --example playback` to exercise the bundled
 //! two-bone animation without a window, graphics adapter or game installation.
 #![warn(missing_docs)]
@@ -22,6 +28,7 @@ pub mod components;
 mod material;
 mod mesh;
 mod point_cloud;
+mod poses;
 mod rotation;
 mod snapshot;
 mod spawn;
@@ -69,7 +76,7 @@ pub enum VoxelAnimSet {
     Spawn,
     /// Advance players and compute bone transforms.
     Animate,
-    /// Copy skinning matrices and display settings to both render passes.
+    /// Update the shared pose table and per-pass material settings.
     UploadMaterials,
     /// Draw overlays using the evaluated pose.
     DebugDraw,
@@ -98,6 +105,7 @@ impl Plugin for VoxelAnimPlugin {
             app.add_plugins(RwrAssetPlugin);
         }
         app.add_plugins(MaterialPlugin::<SkinnedBillboardMaterial>::default())
+            .init_resource::<poses::PoseTable>()
             .init_resource::<VoxelRenderSettings>()
             .init_resource::<RotationSettings>()
             .init_resource::<VoxelGeometryCache>()
@@ -139,7 +147,7 @@ impl Plugin for VoxelAnimPlugin {
             )
             .add_systems(
                 Update,
-                material::update_skinned_materials.in_set(VoxelAnimSet::UploadMaterials),
+                (poses::upload, material::update_bone_colors).in_set(VoxelAnimSet::UploadMaterials),
             )
             .add_systems(
                 PostUpdate,

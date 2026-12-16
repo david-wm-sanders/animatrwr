@@ -1,5 +1,6 @@
 import bevy_pbr::render::mesh_view_bindings::view;
 import bevy_pbr::render::mesh_functions::get_world_from_local;
+import bevy_pbr::render::mesh_functions::get_tag;
 import bevy_pbr::render::view_transformations::position_world_to_clip;
 
 // Keep in sync with bevy_rwr_assets::MAX_BONES.
@@ -8,7 +9,6 @@ const MAX_BONES: u32 = 17u;
 // Binding 0 mirrors SkinnedUniforms in material.rs.
 // The two materials have distinct outline settings and the same skin matrices.
 struct SkinnedUniforms {
-    bones: array<mat4x4<f32>, MAX_BONES>,
     outline_color: vec4<f32>,
     point_size: f32,
     outline_offset: f32,
@@ -33,12 +33,13 @@ var<uniform> uniforms: SkinnedUniforms;
 @group(constants::MATERIAL_BIND_GROUP) @binding(1)
 var<storage, read> voxel_points: array<VoxelPoint>;
 
-// Match the specialized mesh layout. Location 0 is a placeholder. Bevy can
-// batch meshes with a base-vertex offset. Location 1 explicitly stores the
-// model-local point index in the upper bits and the quad corner in the low two.
+// Binding 2 is shared by both passes. Each character has its own row.
+@group(constants::MATERIAL_BIND_GROUP) @binding(2)
+var<storage, read> poses: array<array<mat4x4<f32>, MAX_BONES>>;
+
+// Batching can add a base-vertex offset. Keep the point index model-local.
 struct VertexInput {
     @builtin(instance_index) instance_index: u32,
-    @location(0) position: vec3<f32>,
     @location(1) packed_point_index_and_corner: u32,
 }
 
@@ -77,7 +78,8 @@ fn vertex(in: VertexInput) -> VertexOutput {
     let corner = in.packed_point_index_and_corner & 3u;
     let quad_corner = vec2<f32>(f32(corner & 1u), f32(corner >> 1u)) - vec2<f32>(0.5);
     let bone_idx = min(point.bone_index, MAX_BONES - 1u);
-    let skinned_local = uniforms.bones[bone_idx] * vec4<f32>(point.position.xyz, 1.0);
+    let bone = poses[get_tag(in.instance_index)][bone_idx];
+    let skinned_local = bone * vec4<f32>(point.position.xyz, 1.0);
     // Apply the character transform after skinning so grid instances stay separate.
     let world_from_local = get_world_from_local(in.instance_index);
     let center_world = (world_from_local * skinned_local).xyz;

@@ -1,37 +1,36 @@
 # animatrwr — Voxel rendering and GPU draw strategies
 
-**Status** — Proposed · Stage 1 next · Bevy 0.20.1 · Based on `39f646b`
+**Status** — A + D2 permanent and verified · Awaiting review before further experiments · Bevy 0.20.1
 
-Can we render the existing voxel point buffers directly, keep the depth-aware outlines and sustain 60 FPS in a fully visible LAB BENCH grid? Investigate frame time, geometry memory and grid entry cost separately. Keep the current renderer available as the reference throughout the experiments.
+Can we render the existing voxel point buffers directly, keep the depth-aware outlines and sustain 60 FPS in a fully visible LAB BENCH grid? Investigate frame time, geometry memory and grid entry cost separately.
 
-**First recommendation** — Profile a playing and a paused grid, then test a shared pose buffer with the existing materials. The leading alternative is a procedural four-vertex billboard per voxel in Bevy's opaque phase, with both draws reading the same pose. Pursue indirect drawing if draw submission remains expensive.
+**Decision** — Use compact meshes and a shared pose table together in `bevy_voxel_anim` 0.2.0. Run `cargo dev` with no extra features. The original baseline is `e992a54`. Revision `14580b2` preserves the four experimental configurations for comparisons. Use the permanent path as the reference for future work.
 
 ## Progress
 
 | Stage | Deliverable | Status |
 | --- | --- | --- |
-| 1 | [Profile the current renderer](#stage-1--profile-the-current-renderer) | Next · Checkpoint A |
-| 2 | [Isolate material and mesh costs](#stage-2--isolate-material-and-mesh-costs) | Pending · D and A |
-| 3 | [Prototype a custom opaque draw](#stage-3--prototype-a-custom-opaque-draw) | Pending · B |
-| 4 | [Compare billboard strategies](#stage-4--compare-billboard-strategies) | Pending · B and C · Checkpoint B |
-| 5 | [Compact point records](#stage-5--compact-point-records) | Pending · Independent experiment |
+| 1 | [Profile the current renderer](#stage-1--profile-the-current-renderer) | Complete · D2 selected |
+| 2 | [Isolate material and mesh costs](#stage-2--isolate-material-and-mesh-costs) | A + D2 adopted · [Verification](#production-renderer--a--d2) |
+| 3 | [Prototype a custom opaque draw](#stage-3--prototype-a-custom-opaque-draw) | On hold · Supports B |
+| 4 | [Compare billboard strategies](#stage-4--compare-billboard-strategies) | Open · B may precede Stage 5 |
+| 5 | [Compact point records](#stage-5--compact-point-records) | On hold · Independent of B |
 | 6 | [Evaluate shared buffers and indirect draws](#stage-6--evaluate-shared-buffers-and-indirect-draws) | Conditional · E |
 | 7 | [Evaluate compute skinning and culling](#stage-7--evaluate-compute-skinning-and-culling) | Conditional · F |
 | 8 | [Verify and decide](#stage-8--verify-and-decide) | Pending · Checkpoint C |
 
 ## What we draw today
 
-The [geometry cache](../../crates/bevy_voxel_anim/src/cache.rs) filters points on a cache miss. The viewer shares [billboard meshes](../../crates/bevy_voxel_anim/src/mesh.rs) between variants with equal retained point counts. Each variant has its own immutable point buffer. Each spawned character has two [materials](../../crates/bevy_voxel_anim/src/material.rs) with separate copies of the same 17 skin matrices.
+The [geometry cache](../../crates/bevy_voxel_anim/src/cache.rs) filters points on a cache miss. The viewer shares [billboard meshes](../../crates/bevy_voxel_anim/src/mesh.rs) between variants with equal retained point counts. Each variant has its own immutable point buffer. Each character's two [materials](../../crates/bevy_voxel_anim/src/material.rs) read the same row of 17 skin matrices in the [pose table](../../crates/bevy_voxel_anim/src/poses.rs).
 
 The [vertex shader](../../crates/bevy_voxel_anim/src/skinned_billboard.wesl) fetches the rest centre, colour and bone index from storage. It skins the centre, applies the character transform and expands a camera-facing square. The outline uses a larger square with a reverse-Z depth adjustment that preserves its projected size.
 
 | Per retained voxel | Bytes | Purpose |
 | --- | ---: | --- |
-| Four zero positions | 48 | Default mesh vertex layout |
 | Four packed indices and corners | 16 | Model-local point lookup despite Bevy's base vertex offset |
 | Six triangle indices | 12 or 24 | 16-bit through 16,384 voxels per mesh, then 32-bit |
 | Storage record | 32 | XYZ, unused fourth position component, RGBA, bone index and padding |
-| **Total before mesh sharing** | **108 or 120** | Both draws reuse the geometry |
+| **Total before mesh sharing** | **60 or 72** | Both draws reuse the geometry |
 
 **Bevy already supports indexed and indirect drawing.** In the pinned Bevy source, `bevy_pbr/src/material.rs` queues opaque batches using the material bind group and mesh buffer allocations. In `bevy_pbr/src/render/mesh.rs`, `DrawMesh::render` can issue `draw_indexed`, `multi_draw_indexed_indirect` or the count variant. The recorded adapter supports GPU preprocessing. Confirm the actual draw path, batch sizes and state changes in a capture. Separate per-character bindings can limit batching even with indirect draws.
 
@@ -52,6 +51,8 @@ The [previous Standard runs](plan_00017_forearm_rotation_continuity.md#standard-
 The [benchmark](../../src/plugins/viewer/benchmark.rs) counts modified material assets. GPU writes, bind group changes and draw calls need separate measurements. The roughly 7 ms gap includes animation evaluation and other work that changes during playback. The goal is a **playing p95 at or below 16.67 ms** with all characters in view. Record useful partial gains even if the target remains out of reach.
 
 ## Options
+
+These are the original alternatives against `e992a54`. A and D2 are now implemented. The remaining options are candidates for later experiments.
 
 ### A · Remove placeholder positions
 
@@ -137,18 +138,204 @@ flowchart TD
 
 ### Stage 1 — Profile the current renderer
 
-- [ ] Follow the [LAB BENCH skill](../skills/benchmark-lab-bench/SKILL.md). Record revision, adapter, backend, driver, viewport, MSAA, camera, clip, rotation, hollowing and visibility. Run full and partial grids in fresh release processes.
-- [ ] Measure CPU animation, bounds, material changes, extraction, preparation, queueing and submission. Capture GPU pass times, draw types, instances, binding changes and vertex and fragment work where counters permit.
-- [ ] Compare playing, paused and a controlled frozen-pose upload test. Vary resolution and temporarily suppress outlines as separate diagnostic controls to identify fill and overdraw costs. Keep both passes enabled for acceptance.
-- [ ] Save commands, raw timings, traces and fixed-pose reference images under `target/voxel-rendering/<revision>/`. Distinguish instrumented captures from normal timings. Track [grid transition costs](plan_00013_lab_bench_transition_regression.md) separately.
+- [x] Follow the [LAB BENCH skill](../skills/benchmark-lab-bench/SKILL.md). Record revision, adapter, backend, driver, viewport, MSAA, camera, clip, rotation, hollowing and visibility. Run full and partial grids in fresh release processes.
+- [x] Measure CPU animation, bounds, material changes, extraction, preparation, queueing and submission. Capture GPU pass times, draw types, instances, binding changes and vertex and fragment work where counters permit.
+- [x] Compare playing, paused and a controlled frozen-pose upload test. Vary resolution and temporarily suppress outlines as separate diagnostic controls to identify fill and overdraw costs. Keep both passes enabled for acceptance.
+- [x] Save commands, raw timings, traces and fixed-pose reference images under `target/voxel-rendering/<revision>/`. Distinguish instrumented captures from normal timings. Track [grid transition costs](plan_00013_lab_bench_transition_regression.md) separately.
 
-**Checkpoint A** — Review the bottleneck and choose experiments. If CPU animation dominates, investigate it before committing to a renderer rewrite.
+#### Stage 1 evidence · 16 December 2026
+
+Started from a clean `e992a54` on `feature/rendering-improvement-experiments`. Built `cargo build --release --locked --bin animatrwr`. Each Standard sample below used a fresh visible process with `--benchmark --standard --package game/vanilla`, adding `--partial-grid` only for the closer camera. Both passes enabled, sticks off, AutoNoVsync, 800 × 600, 4× MSAA, Vulkan on an RTX 5070 Ti with driver 617.42. The grid played the local `running` clip with Faces and default local transport at 150°–175°.
+
+The [grid camera](../../src/plugins/viewer/camera.rs) looks at (0, 27.5, 0) with a 45° vertical field of view. The full camera was at (1256.94, 1574.50, 1256.94) and the partial camera at (377.08, 491.60, 377.08). The instrumented runs recorded the physical viewport, projection, transform and visibility.
+
+**267 spawned, 266 visible.** The full grid has 522,838 retained points. Its visible main draws account for 522,837. An independent scan of all 267 XML models reproduced the source and Faces totals. The only one-point model is `soldier_invisible`, with a transparent voxel at (0, 0, 10000). The visibility probe confirmed both children of the one-point model were culled. Keep this distinction when comparing future draw counts.
+
+#### Uninstrumented Standard runs
+
+Values are median / p95 milliseconds over 500 frames per state after 120 warmup frames. Cold entry is a single five-frame interval. Warm entry and exit cover ten five-frame transitions each. Runs are listed in execution order.
+
+| Run | Playing | Paused | Cold entry | Warm entry | Exit |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Full 1 | 15.010 / 16.486 | 8.058 / 8.618 | 128.858 | 50.144 / 51.195 | 12.616 / 13.137 |
+| Partial 1 | 11.713 / 12.828 | 5.733 / 6.287 | 116.011 | 37.800 / 41.011 | 10.967 / 12.546 |
+| Partial 2 | 11.715 / 13.926 | 5.743 / 6.361 | 108.113 | 37.331 / 37.824 | 11.121 / 12.247 |
+| Full 2 | 15.517 / 19.536 | 12.374 / 15.185 | 128.741 | 79.411 / 83.565 | 21.531 / 25.834 |
+| Full 3 | 15.871 / 17.708 | 8.594 / 9.621 | 141.787 | 52.163 / 58.587 | 13.335 / 14.764 |
+| Partial 3 | 12.049 / 13.046 | 6.221 / 7.281 | 110.850 | 40.359 / 42.064 | 12.937 / 15.386 |
+| Full 4 | 15.767 / 16.612 | 8.495 / 9.267 | 133.161 | 52.390 / 54.062 | 12.991 / 14.611 |
+
+Two of four full runs met the 16.67 ms playing p95 target. Full 2 also had unusually slow paused and transition timings. The cause is unknown. Retain it and alternate fresh baseline and candidate runs in Stage 2. All seven runs reported 267,000 playing and zero paused material modifications. Cache misses stayed at 268, with 191 meshes, 268 buffers and 45,291,456 payload bytes from first to last grid.
+
+#### CPU and frozen-pose controls
+
+Two Quick profiling series used an isolated copy of the application and Bevy renderer. The CPU series measured system bodies and elapsed time between ordered render sets with GPU queries off. The GPU series enabled Bevy's render diagnostics. Each series bracketed the controls with two normal full-grid runs. These are diagnostic timings, separate from Standard.
+
+| Quick control | CPU series playing / paused ms | GPU series playing / paused ms |
+| --- | ---: | ---: |
+| Full grid, first | 15.94 / 8.42 | 16.44 / 9.04 |
+| Force unchanged matrices into both materials | 15.93 / 16.18 | 15.88 / 16.04 |
+| Full grid at 1600 × 1200 | 15.89 / 8.70 | 16.39 / 8.90 |
+| Full grid with outline entities hidden | 10.31 / 5.17 | 10.48 / 5.44 |
+| Partial grid | 11.86 / 6.00 | 12.13 / 6.48 |
+| Full grid, last | 15.77 / 8.71 | 15.84 / 8.74 |
+
+**The frozen pose reproduced the playing cost.** Pausing held the clip at time zero. Assigning the same matrices every frame through Bevy's normal material API raised paused modifications from zero to 133,500 over 250 frames. This exercises the full material change path. The GPU opaque pass stayed at 0.338 ms in the forced paused case. Actual transfer sizes remain a Stage 2 measurement.
+
+| CPU scope, median ms | Playing, two runs | Paused, two runs | Paused with forced updates |
+| --- | ---: | ---: | ---: |
+| Evaluate skeletons | 0.137–0.145 | 0.129–0.130 | 0.133 |
+| Animated bounds | 0.038–0.042 | 0.038–0.039 | 0.038 |
+| Compare and update materials | 0.058–0.059 | 0.065–0.070 | 0.086 |
+| Extract render world | 0.293–0.304 | 0.169–0.174 | 0.296 |
+| Prepare billboard material assets | 1.927–2.003 | <0.001 | 1.990 |
+| Queue phase | 0.556–0.589 | 0.018 | 0.555 |
+| Prepare phase | 5.93–6.05 | 3.69–3.73 | 6.36 |
+| ↳ Write phase buffers | 3.17–3.29 | 1.76–1.83 | 3.50 |
+| ↳ Prepare bind groups | 2.45–2.51 | 1.63–1.65 | 2.57 |
+| Render graph submission | 4.44–4.71 | 2.68–2.69 | 4.37 |
+
+The CPU scopes use the central 220 samples per state. Render sets cover the whole view. Submission includes finishing command buffers and any waits. The main and render worlds can overlap, and the indented scopes are inside Prepare. Do not add these medians or interpret the submission interval as GPU execution time.
+
+#### GPU and draw evidence
+
+The Quick probe used Bevy render diagnostics for pass timestamps and pipeline statistics. It counted opaque `TrackedRenderPass` commands after redundant state changes were filtered. The medians below use frames 51–270 within each playing state, leaving room for warmup and asynchronous results. Counts refer to the main opaque pass including both billboard draws. Frame times elsewhere in the plan use the benchmark's full sample windows.
+
+| Probe | Main / outline visible | Indirect calls | Vertex invocations | Fragment invocations | Opaque GPU ms |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Full 1 | 266 / 266 | 532 | 4,182,696 | 301,435 | 0.339 |
+| Full 2 | 266 / 266 | 532 | 4,182,696 | 302,944 | 0.339 |
+| Partial | 171 / 171 | 342 | 2,688,368 | 1,273,640 | 0.214 |
+| Full at 1600 × 1200 | 266 / 266 | 532 | 4,182,696 | 1,040,261 | 0.322 |
+| Full without outline draws | 266 / 0 | 266 | 2,091,348 | 214,526 | 0.169 |
+
+Each full frame set one opaque pipeline, bound groups 0–2 once each and changed material group 3 **532 times**. All 532 calls used `multi_draw_indexed_indirect_count`, each with a maximum of one command. The visible pass count and 2,091,348 clipper invocations match one character instance per visible pass. The probe did not read back indirect arguments. Partial visibility varied with the pose, from 170–172 main and 170–173 outline entities.
+
+Bevy's GPU uniform allocation and bin unpacking spans measured 0.87–0.88 ms and 0.82 ms respectively in the full grid. Both approximately halved with the outline hidden. These timings include work outside the opaque pass. Increasing pixel count fourfold raised fragment invocations substantially without a corresponding frame-time increase. Hiding outlines also removes queue and draw work, so its improvement cannot be attributed solely to fill rate. Both outline materials and their updates remained in the test.
+
+#### Evidence and recommendation
+
+[Local evidence](../../target/voxel-rendering/e992a54/) includes [commands](../../target/voxel-rendering/e992a54/commands.txt), [all run timings](../../target/voxel-rendering/e992a54/runs.tsv), [counter summaries](../../target/voxel-rendering/e992a54/summary.csv), per-run logs, raw probe CSVs and the profiling source. The four inspected Photographrwr references use full-detail vanilla `soldier_agent_female` and `soldier_cowboy_pink`, `running` at 0.35 s, yaw 0° and 45°, pitch 15°, 640 × 640, default framing and local transport. All four have clear margins, opaque pixels and fractional alpha. The directory is ignored and can be regenerated after cleanup using the settings above.
+
+**Checkpoint A · Recommendation for review** — Start with **D**. Move per-frame matrices out of the two material assets and let both passes read a persistent pose slot. Compare against the same frozen-pose control and monitor material preparation, phase buffers, bind groups and submission. The controlled slowdown follows material updates even when the pose stays fixed. The measurements do not predict how much of it D will recover. Try **A** separately for memory and cold entry. If many single-command batches remain expensive, compare shared bindings and a custom draw. Defer compute skinning and fragment changes.
 
 ### Stage 2 — Isolate material and mesh costs
 
-- [ ] Test D against the unchanged baseline. Count pose updates, actual bytes uploaded, material changes and paused writes. Confirm independent playback, transforms and snapshot poses.
-- [ ] Test A separately against the same baseline, including plugin hosts with prepass and shadows enabled. Verify animated culling, cache payload and cold entry time.
-- [ ] Keep isolated results before combining improvements. Decide whether the remaining cost justifies a custom draw.
+- [x] Test D against the unchanged baseline. Count pose updates, actual bytes uploaded, material changes and paused writes. Confirm independent playback, transforms and snapshot poses.
+- [x] Test A separately against the same baseline, including plugin hosts with prepass and shadows enabled. Verify animated culling, cache payload and cold entry time.
+- [x] Keep isolated results before combining improvements. Decide whether the remaining cost justifies a custom draw.
+
+#### D2 · One shared pose buffer
+
+At `dfb0f22` the prototype used `cargo dev --features shared-poses` and the reference used `cargo dev`. D1 would give every character a buffer. D3 would split the table into fixed-size pages. D2 uses one table per world. Every character retains its own player, clip, clock, blend and rig. Sharing the storage never requires characters to have matching poses.
+
+- [x] Keep the two materials, point buffer, geometry and world transforms. Use one stable slot per live character and its index as the mesh tag for both draws.
+- [x] Verify buffer growth, slot reuse, independent animation, debug settings, frozen F12 poses and Photographrwr output.
+- [x] Compare matched release runs with synchronised playback and with a deterministic mix of clips, phases and speeds. Repeat the frozen-pose control and measure GPU buffer writes.
+
+#### D2 results · Based on `e992a54`
+
+The [pose table](../../crates/bevy_voxel_anim/src/poses.rs) holds one 17-matrix row per character. Both draws use the same row via `get_tag(instance_index)`. Point data, geometry and world transforms follow the original paths. F12 copies one row into a separate frozen buffer. The public material gained a storage binding, its uniform lost `bones` and both render children reserve `MeshTag`. The prototype kept the old material layout as its control.
+
+Fresh 800 × 600 vanilla runs used the Stage 1 settings. The Standard values below are the median of three run results per build, alternating order across pairs. The partial view has one pair. Each row uses milliseconds.
+
+| Standard | Playing median / p95 | Paused median / p95 | First entry | Warm entry / exit medians |
+| --- | ---: | ---: | ---: | ---: |
+| Original | 15.530 / 17.402 | 8.416 / 9.425 | 130.233 | 51.625 / 12.908 |
+| D2 | 8.171 / 8.946 | 8.049 / 8.986 | 106.000 | 51.085 / 13.091 |
+| Partial original | 11.543 / 13.354 | 5.797 / 6.408 | 113.061 | 37.630 / 11.286 |
+| Partial D2 | 5.920 / 6.919 | 5.581 / 6.145 | 91.844 | 36.948 / 11.272 |
+
+Full-grid playing p95 ranged from 17.122 to 18.142 ms originally and 8.620 to 9.481 ms with D2. All three D2 runs met the 16.67 ms goal. Pose-driven material modifications fell from 267,000 to zero over 500 frames. Both builds reported zero while paused. The geometry cache still held 45,291,456 payload bytes, excluding dynamic pose storage.
+
+**Independent animation** — Two instrumented Quick pairs cycled eight looping clips across the grid, staggered the start times and used eleven speeds from 0.75× to 1.25×. The probe confirmed eight clips and 267 distinct clocks during playback. Playing median / p95 went from 14.859 / 17.749 and 15.527 / 19.676 ms to 7.969 / 8.723 and 8.160 / 8.889 ms. A keyboard event aborted one D2 attempt. The replacement ran in a fresh process. The benchmark's regular header still names `running` in the local probes. See the `Actual grid clips` log lines for the measured workload.
+
+**Transport and timing** — The local Quick probe recorded the byte count at Bevy's storage-buffer queue write. All five D2 probes wrote 290,496 bytes once per playing frame over the central 220 samples. No steady-state reallocation occurred. A normal pause produced no pose writes. Forcing identical matrices through the original materials raised paused median frame time to 15.217 ms. Forcing the D2 table to upload every paused frame gave 7.963 ms. The 580,992-byte original figure is the logical matrix payload across both passes. It excludes other uniforms and does not measure driver transfers.
+
+| Quick probe · playing median | Original | D2 |
+| --- | ---: | ---: |
+| Material asset preparation | 1.874 ms | <0.001 ms |
+| Queue phase | 0.524 ms | 0.018 ms |
+| Write phase buffers | 3.047 ms | 1.670 ms |
+| Prepare bind groups | 2.332 ms | 1.537 ms |
+| Submission | 4.242 ms | 2.537 ms |
+| Opaque GPU pass · separate timestamp run | 0.333 ms | 0.365 ms |
+| Visible main / outline draws | 266 / 266 | 266 / 266 |
+| Indirect calls / group 3 changes | 532 / 532 | 532 / 532 |
+
+CPU scopes can overlap. The small increase in opaque GPU time is from one pair. The speedup follows reduced material processing with unchanged draw counts. D2 still uploads every row up to the highest allocated slot if even one pose changes. Vacant slots are reused and the table resets when the last live character despawns. With 267 rows the GPU reserves 512 slots (544 KiB). Check sparse scenes and device binding limits before adopting the approach for much larger populations.
+
+**Verification** — Four Stage 1 Photographrwr images and eight viewer captures matched byte for byte. For the latter, a local copy of `outline_references` fixed each player's clip and time using the mixed workload before taking the grid, overlap, distance and angle views. The [playback tests](../../crates/bevy_voxel_anim/tests/playback.rs) exercise independent phases on shared geometry, both tags, transforms, growth, recycling the middle slot, resetting the table, bounds, cross-fades, skinning bypass and bone colours. Workspace tests passed in both configurations (217 default, 218 D2), plus ten installed-content and GPU tests on D2, including F12 during continued playback. Formatting and strict workspace Clippy passed for both configurations.
+
+[Local evidence](../../target/voxel-rendering/e992a54/d2/) includes the [run order](../../target/voxel-rendering/e992a54/d2/commands.txt), [timings](../../target/voxel-rendering/e992a54/d2/timings.tsv), source for the probes and mixed captures, logs, CSVs and PNG pairs. The profiling changes are confined to this ignored directory. D2 met the frame-time target with Bevy materials. A was then tested independently for geometry savings.
+
+#### A · Compact billboard mesh
+
+- [x] Trace mesh preparation, vertex specialisation, bounds, prepass and shadows.
+- [x] Add `compact-mesh` independently of `shared-poses`. Keep the packed word at location 1 and both index widths.
+- [x] Check actual vertex data and payload, animated bounds, plugin hosts with prepass and shadows, F12 and reference images.
+- [x] Measure all four configurations, including cache reuse, cold entry and partial-grid behaviour.
+
+Bevy 0.20.1 derives vertex count and stride from the mesh attributes. Its mesh pipeline defines `VERTEX_POSITIONS` when positions exist (`bevy_pbr/src/render/mesh.rs:3403`). The prototype followed that definition. The permanent shader accepts only the packed attribute and the instance index. The voxel material skips Bevy's prepass and shadow queues (`prepass/mod.rs:1126` and `render/light.rs:2556`). The regular colour and outline draws still write depth. Both draws use `NoAutoAabb` and [posed bounds](../../crates/bevy_voxel_anim/src/bounds.rs) derived from source points.
+
+#### A verification · Based on `dfb0f22`
+
+At `14580b2` the prototype used `cargo dev --features compact-mesh` for A alone and `cargo dev --features compact-mesh,shared-poses` for A with D2. The original layout was still available at that revision. See the [migration guide](../../docs/workspace-migration.md#upgrade-bevy_voxel_anim-to-020) for the permanent layout.
+
+The [mesh tests](../../crates/bevy_voxel_anim/src/mesh.rs) check the four packed words for a complete quad, the vertex stride, material pass settings and actual mesh byte counts for 16,384 and 16,385 voxels. The compact layout uses 60 bytes per voxel with 16-bit indices and 72 with 32-bit indices, including 32 bytes of point data. The [bounds tests](../../crates/bevy_voxel_anim/tests/playback.rs) continue to check the shader inputs across animation, cross-fades and skinning bypass.
+
+Each compact configuration matched all four Photographrwr references and all eight mixed-animation viewer views byte for byte. A second set of eight viewer views enabled depth and normal prepasses, a directional light with shadow maps, a floor and a cuboid using Bevy's standard material. Both compact configurations matched the original host captures byte for byte. The mixed grid had 152 of 534 billboard entities visible in the normal scene and 160 in the host scene across builds. These are Bevy visibility counts across views, including the light. This verifies coexistence with the host's passes. It does not establish that the original placeholder geometry produced useful voxel shadows.
+
+**Cache payload** — The 191 unique meshes represent 374,952 quads. Removing 48 bytes from each saves 17,997,696 bytes (17.16 MiB). The first and last full grid cache reports fall from 45,291,456 to 27,293,760 bytes (43.19 to 26.03 MiB, **39.74%**). A standalone 16-bit mesh with one point buffer saves 44.44%. The catalogue percentage is smaller because multiple point buffers can use one mesh. These are payload counts. GPU allocator overhead, process memory and the dynamic pose buffer are outside this measure.
+
+**Checks** — `cargo fmt --all --check` passed. Locked workspace tests and strict all-target Clippy passed with no features, each experimental feature alone and both together. Tests passed in each configuration (218 original, 218 A, 219 D2 and 219 combined). Both compact builds passed the ten additional ignored application tests for installed assets and GPU capture, including F12.
+
+#### A and D2 · Matched Standard measurements
+
+The two retained uninstrumented release binaries from the D2 comparison served as controls. Built A and A + D2 from the working tree based on `dfb0f22`. Ran all four again in fresh processes using `--benchmark --package game/vanilla --standard`, 800 × 600, AutoNoVsync, 4× MSAA, Faces, local transport 150–175°, no sticks. The adapter was an RTX 5070 Ti, Vulkan, NVIDIA 617.42. Each run sampled 500 playing and 500 paused frames and ten transitions. The table gives medians of the three full-grid results per build in milliseconds. The p95 range spans the three individual playing p95s.
+
+| Build | Playing median / p95 | Playing p95 range | Paused median / p95 | First entry | Warm entry / exit medians |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Original | 15.870 / 17.322 | 17.248–17.378 | 8.349 / 9.150 | 131.642 | 51.849 / 12.882 |
+| A | 16.004 / 17.576 | 17.203–18.091 | 8.476 / 9.586 | 112.194 | 51.022 / 12.832 |
+| D2 | 8.295 / 9.112 | 9.050–9.199 | 8.099 / 8.931 | 105.640 | 52.094 / 13.145 |
+| A + D2 | 8.419 / 9.290 | 8.586–13.874 | 7.994 / 8.844 | 89.462 | 51.767 / 12.833 |
+
+Adding A reduced median first entry by 19.448 ms on the original path and 16.178 ms on D2. Warm transitions changed little. There was no repeatable playback speedup from A. The combined build's first run had a slower 13.874 ms playing p95. The cause is unknown and that run remains in the results. All six runs with shared poses met the 16.67 ms target.
+
+One additional Standard run per build used `--partial-grid`. The smaller sample supports a culling check only.
+
+| Partial grid | Playing median / p95 | Paused median / p95 | First entry |
+| --- | ---: | ---: | ---: |
+| Original | 12.006 / 12.855 | 5.897 / 6.510 | 113.659 |
+| A | 12.017 / 13.100 | 6.307 / 7.470 | 93.923 |
+| D2 | 5.815 / 6.436 | 5.592 / 6.204 | 93.861 |
+| A + D2 | 5.956 / 6.614 | 5.913 / 6.652 | 70.487 |
+
+All 16 runs retained the same cache counts between first and last grid (268 misses, 191 meshes, 268 point buffers and 522,838 retained voxels across 267 characters). See the [run order](../../target/voxel-rendering/dfb0f22/commands.txt), [individual measurements](../../target/voxel-rendering/dfb0f22/results.tsv) and [local verification files](../../target/voxel-rendering/dfb0f22/).
+
+#### Production renderer · A + D2
+
+- [x] Make compact billboard geometry and the shared pose table the only rendering path.
+- [x] Remove both feature flags, legacy uniforms, placeholder positions and shader branches.
+- [x] Update the README and [migration notes](../../docs/workspace-migration.md#upgrade-bevy_voxel_anim-to-020).
+- [x] Verify standalone playback, workspace checks, reference images, F12 and Standard LAB BENCH.
+- [x] Bump `bevy_voxel_anim` from 0.1.2 to 0.2.0 for the breaking material and mesh changes. Leave the application and other libraries unchanged.
+
+**Verification on the working tree based on `14580b2`** — Formatting, locked workspace checks, strict all-target Clippy, 219 workspace tests, ten additional installed-content and GPU tests, and plugin rustdoc passed. The standalone `cargo run -p bevy_voxel_anim --example playback --locked` completed 20 steps. F12 preserved the frozen pose during playback. Four Photographrwr images matched the Stage 1 references byte for byte. Eight mixed viewer images and eight prepass and shadow host images matched the combined prototype byte for byte.
+
+Repeated the above Standard settings in fresh processes, alternating the retained A + D2 executable and the new release build without feature flags. Full-grid results are medians of three runs per build. Partial-grid results are one run each. All times are in milliseconds.
+
+| Build and view | Playing median / p95 | Paused median / p95 | First entry | Warm entry / exit medians |
+| --- | ---: | ---: | ---: | ---: |
+| A + D2 prototype · full | 8.347 / 9.125 | 8.575 / 9.516 | 89.296 | 53.201 / 13.772 |
+| 0.2.0 · full | 8.762 / 9.751 | 8.111 / 8.966 | 92.928 | 51.886 / 13.039 |
+| A + D2 prototype · partial | 6.090 / 7.116 | 5.816 / 6.601 | 76.832 | 38.482 / 12.005 |
+| 0.2.0 · partial | 5.959 / 6.817 | 5.840 / 6.767 | 72.607 | 40.628 / 12.609 |
+
+Full-grid playing p95 ranged from 9.108 to 9.589 ms for the prototype and 9.105 to 9.926 ms for 0.2.0. The latter median was 0.626 ms slower. The ranges overlap and the partial-grid ordering reversed. All runs met the 16.67 ms target, retained 27,293,760 bytes of cached geometry and reported zero playing and paused material writes. See [run order](../../target/voxel-rendering/14580b2/commands.txt), [individual results](../../target/voxel-rendering/14580b2/results.tsv) and [local evidence](../../target/voxel-rendering/14580b2/).
+
+**Review before further experiments** — Choose whether to compare B (one indexed quad instanced per voxel) in Stage 4, using the Stage 3 prototype as needed, or investigate point records independently in Stage 5. Keep the 32-byte point record fixed for any initial B comparison.
 
 ### Stage 3 — Prototype a custom opaque draw
 
@@ -185,12 +372,13 @@ flowchart TD
 - [ ] Repeat matched Standard runs at least three times per finalist and baseline, alternating order. Report playing and paused median and p95, cold entry, warm transitions, memory and run-to-run variation. Use [headless timings](plan_00014_headless_benchmarking.md) only after calibration against the windowed workload.
 - [ ] Run workspace formatting, locked checks, tests and strict Clippy. Document API impacts on mesh construction, materials, cache statistics and capture readiness.
 
-**Checkpoint C** — Decide whether to retain the current renderer, adopt isolated improvements or prepare a production migration. Record skipped experiments and reasons. Keep production defaults unchanged until review.
+**Checkpoint C** — Decide whether any further changes warrant replacing or extending A + D2. Record skipped experiments and reasons. Keep the production renderer unchanged until review.
 
 ## Review log
 
 | Checkpoint | Revision and evidence | Decision |
 | --- | --- | --- |
-| A · Profiling and priorities | | |
+| A · Profiling and priorities | `e992a54` · 7 Standard runs, 12 Quick probes, 4 reference PNGs | User selected D2 for prototyping on the feature branch. A remains separate. |
+| Stage 2 · Production decision | `14580b2` · 16 Standard runs and matched reference images | User approved making A + D2 permanent. Review the next experiment separately. |
 | B · Material or custom draw | | |
 | C · Production recommendation | | |

@@ -8,9 +8,8 @@ use bevy::render::render_resource::{
 use bevy::render::storage::ShaderBuffer;
 use bevy::shader::ShaderRef;
 
-use super::components::{SkeletonData, SkinnedMeshInstance};
+use super::components::SkinnedMeshInstance;
 use super::mesh::ATTRIBUTE_VOXEL_PACKED_POINT_INDEX_AND_CORNER;
-use bevy_rwr_assets::MAX_BONES;
 
 /// Global diagnostic overrides shared by the main and outline passes.
 #[derive(Resource, Default)]
@@ -24,8 +23,6 @@ pub struct VoxelRenderSettings {
 /// Binding 0 of `skinned_billboard.wesl`. Keep field order and types in sync.
 #[derive(Clone, ShaderType)]
 pub struct SkinnedUniforms {
-    /// Transforms from model rest space into the current pose.
-    pub bones: [Mat4; MAX_BONES],
     /// Linear RGBA used for the silhouette.
     pub outline_color: Vec4,
     /// Billboard width and height in world units.
@@ -53,7 +50,6 @@ impl SkinnedUniforms {
 impl Default for SkinnedUniforms {
     fn default() -> Self {
         Self {
-            bones: [Mat4::IDENTITY; MAX_BONES],
             outline_color: Vec4::new(0., 0., 0., 1.0),
             point_size: 1.5,
             outline_offset: 0.2,
@@ -65,18 +61,30 @@ impl Default for SkinnedUniforms {
     }
 }
 
-/// Material for one pass of a character. Both passes share the same point buffer.
+/// Material for one pass of a character. Both passes share point and pose buffers.
 #[derive(Asset, AsBindGroup, TypePath, Clone)]
 pub struct SkinnedBillboardMaterial {
-    /// Per-character pose and per-pass settings.
+    /// Per-pass display settings.
     #[uniform(0)]
     pub uniforms: SkinnedUniforms,
     /// Read-only storage containing one record per voxel.
     #[storage(1, read_only)]
     pub points: Handle<ShaderBuffer>,
+    /// One array of 17 skin matrices per slot, indexed by the render child's `MeshTag`.
+    #[storage(2, read_only)]
+    pub poses: Handle<ShaderBuffer>,
 }
 
 impl Material for SkinnedBillboardMaterial {
+    // Bevy's stock prepass and shadow vertex shaders expect a position.
+    fn enable_prepass() -> bool {
+        false
+    }
+
+    fn enable_shadows() -> bool {
+        false
+    }
+
     fn vertex_shader() -> ShaderRef {
         let path = bevy::asset::embedded_path!("skinned_billboard.wesl");
         ShaderRef::Path(bevy::asset::AssetPath::from(path).with_source("embedded"))
@@ -92,44 +100,25 @@ impl Material for SkinnedBillboardMaterial {
         layout: &MeshVertexBufferLayoutRef,
         _key: MaterialPipelineKey<Self>,
     ) -> Result<(), SpecializedMeshPipelineError> {
-        let vertex_layout = layout.0.get_layout(&[
-            Mesh::ATTRIBUTE_POSITION.at_shader_location(0),
-            ATTRIBUTE_VOXEL_PACKED_POINT_INDEX_AND_CORNER.at_shader_location(1),
-        ])?;
+        let vertex_layout = layout
+            .0
+            .get_layout(&[ATTRIBUTE_VOXEL_PACKED_POINT_INDEX_AND_CORNER.at_shader_location(1)])?;
         descriptor.vertex.buffers = vec![vertex_layout];
         descriptor.primitive.cull_mode = None;
         Ok(())
     }
 }
 
-pub(super) fn update_skinned_materials(
+pub(super) fn update_bone_colors(
     settings: Res<VoxelRenderSettings>,
     mut materials: ResMut<Assets<SkinnedBillboardMaterial>>,
-    skeletons: Query<&SkeletonData>,
-    meshes: Query<(
-        &SkinnedMeshInstance,
-        &MeshMaterial3d<SkinnedBillboardMaterial>,
-    )>,
+    meshes: Query<&MeshMaterial3d<SkinnedBillboardMaterial>, With<SkinnedMeshInstance>>,
 ) {
-    for (instance, material_handle) in &meshes {
-        let Ok(skeleton) = skeletons.get(instance.skeleton) else {
-            continue;
-        };
-        let Some(mut material) = materials.get_mut(&material_handle.0) else {
-            continue;
-        };
-        let bones = if settings.bypass_skinning {
-            &[Mat4::IDENTITY; MAX_BONES]
-        } else {
-            &skeleton.skin_matrices
-        };
-        // Bevy marks AssetMut as modified on mutable dereference. Compare
-        // first, since evaluating a paused skeleton can produce the same pose.
-        if material.uniforms.bones != *bones {
-            material.uniforms.bones = *bones;
-        }
-        let color_mode = u32::from(settings.bone_colors);
-        if material.uniforms.bone_color_mode != color_mode {
+    let color_mode = u32::from(settings.bone_colors);
+    for handle in &meshes {
+        if let Some(mut material) = materials.get_mut(&handle.0)
+            && material.uniforms.bone_color_mode != color_mode
+        {
             material.uniforms.bone_color_mode = color_mode;
         }
     }
@@ -147,7 +136,7 @@ mod tests {
         let mut buffer = encase::UniformBuffer::new(Vec::<u8>::new());
         buffer.write(&uniforms).unwrap();
         let bytes = buffer.into_inner();
-        let offset = MAX_BONES * 64 + 16 + 4 * 4;
+        let offset = 32;
         assert_eq!(bytes.len(), offset + 16);
         assert_eq!(bytes[offset..offset + 4], expected.to_le_bytes());
         let shader = include_str!("skinned_billboard.wesl");

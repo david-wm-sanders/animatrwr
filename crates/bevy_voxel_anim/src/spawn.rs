@@ -197,6 +197,7 @@ pub(super) fn prepare_pending_characters(
     pending: Query<(Entity, &PendingVoxelCharacter, Option<&CharacterHollowing>)>,
     assets: SpawnAssets,
     mut render: GeometryAssets,
+    mut poses: ResMut<super::poses::PoseTable>,
 ) {
     for (entity, pending, hollowing) in &pending {
         let model = match assets.resolve(pending) {
@@ -222,9 +223,11 @@ pub(super) fn prepare_pending_characters(
             &mut render.meshes,
             &mut render.buffers,
         );
+        let (slot, buffer) = poses.allocate(&mut render.buffers);
         let main_material = render.materials.add(SkinnedBillboardMaterial {
             uniforms: SkinnedUniforms::default(),
             points: geometry.points.clone(),
+            poses: buffer.clone(),
         });
         let outline_material = render.materials.add(SkinnedBillboardMaterial {
             uniforms: SkinnedUniforms {
@@ -232,9 +235,11 @@ pub(super) fn prepare_pending_characters(
                 ..default()
             },
             points: geometry.points,
+            poses: buffer,
         });
 
         commands.entity(entity).insert((
+            slot,
             SkeletonData::default(),
             geometry.bounds,
             geometry.counts,
@@ -255,6 +260,7 @@ pub(super) fn prepare_pending_characters(
             .remove::<(PendingVoxelCharacter, VoxelSpawnFailed)>();
 
         commands.spawn((
+            slot.tag(),
             Mesh3d(geometry.mesh.clone()),
             MeshMaterial3d(outline_material),
             SkinnedMeshInstance {
@@ -266,6 +272,7 @@ pub(super) fn prepare_pending_characters(
             ChildOf(entity),
         ));
         commands.spawn((
+            slot.tag(),
             Mesh3d(geometry.mesh),
             MeshMaterial3d(main_material),
             SkinnedMeshInstance {

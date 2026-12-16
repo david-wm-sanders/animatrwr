@@ -55,7 +55,7 @@ struct SharedMesh {
 #[derive(Resource, Default)]
 pub struct VoxelGeometryCache {
     entries: HashMap<(AssetId<VoxelModelAsset>, VoxelHollowing), CachedVoxelGeometry>,
-    // Billboard meshes contain only placeholders and local quad indices. Each
+    // Billboard meshes encode local quads independently of voxel positions. Each
     // model's material supplies the actual positions, colours and bone indices.
     shared_meshes: Option<HashMap<usize, SharedMesh>>,
     meshes_built: usize,

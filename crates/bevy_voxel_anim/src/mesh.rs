@@ -38,7 +38,7 @@ pub(super) fn point_buffer_bytes(points: usize) -> usize {
 
 /// Raw payload for one copy of the vertices, indices and storage records.
 pub(super) fn geometry_bytes(points: usize) -> usize {
-    let vertex = size_of::<[f32; 3]>() + size_of::<u32>();
+    let vertex = size_of::<u32>();
     let index = if fits_u16_indices(points) {
         size_of::<u16>()
     } else {
@@ -94,8 +94,9 @@ fn packed_point_count(count: usize) -> u32 {
 
 /// Creates an indexed quad per point with a packed model-local point index and corner.
 ///
-/// Positions are placeholders. The shader reads the actual centers from storage,
-/// so the mesh alone cannot supply a useful bounding box.
+/// The only vertex attribute is a packed `u32`. The shader reads centres from
+/// storage, so the mesh has no position attribute. The plugin supplies animated
+/// bounds from the original points.
 ///
 /// # Panics
 /// Panics if the model exceeds the packed index limit of 2³⁰ points.
@@ -104,7 +105,6 @@ pub fn build_voxel_billboard_mesh(points: &[VoxelPoint]) -> Mesh {
     let point_count = packed_point_count(n);
     // Point indices and quad corners are explicit because vertex_index can
     // include a base-vertex offset when Bevy batches meshes into shared buffers.
-    let positions = vec![[0.0_f32; 3]; n * 4];
     let mut packed_point_index_and_corners = Vec::with_capacity(n * 4);
 
     for point_index in 0..point_count {
@@ -132,7 +132,6 @@ pub fn build_voxel_billboard_mesh(points: &[VoxelPoint]) -> Mesh {
         PrimitiveTopology::TriangleList,
         RenderAssetUsages::RENDER_WORLD,
     );
-    mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, positions);
     mesh.insert_attribute(
         ATTRIBUTE_VOXEL_PACKED_POINT_INDEX_AND_CORNER,
         packed_point_index_and_corners,
@@ -186,6 +185,21 @@ mod tests {
     }
 
     #[test]
+    fn vertex_layout_matches_enabled_material_passes() {
+        use crate::SkinnedBillboardMaterial;
+
+        let mesh = build_voxel_billboard_mesh(&[point()]);
+        assert!(!mesh.contains_attribute(Mesh::ATTRIBUTE_POSITION));
+        assert!(!SkinnedBillboardMaterial::enable_prepass());
+        assert!(!SkinnedBillboardMaterial::enable_shadows());
+        assert_eq!(mesh.get_vertex_size(), 4);
+        assert_eq!(
+            mesh.create_packed_vertex_buffer_data(),
+            bytemuck::cast_slice::<u32, u8>(&[0, 1, 2, 3])
+        );
+    }
+
+    #[test]
     fn point_lookup_is_local_to_each_quad() {
         let mesh = build_voxel_billboard_mesh(&[point(), point()]);
         assert_eq!(mesh.count_vertices(), 8);
@@ -199,7 +213,13 @@ mod tests {
             panic!("missing packed point index and corner");
         };
         assert_eq!(packed_point_index_and_corners, &[0, 1, 2, 3, 4, 5, 6, 7]);
-        assert_eq!(geometry_bytes(2), 216);
+        assert_eq!(geometry_bytes(2), 120);
+    }
+
+    fn payload_bytes(mesh: &Mesh, points: usize) -> usize {
+        mesh.get_vertex_buffer_size()
+            + mesh.get_index_buffer_bytes().map_or(0, <[u8]>::len)
+            + point_buffer_bytes(points)
     }
 
     #[test]
@@ -211,7 +231,10 @@ mod tests {
         };
         assert_eq!(indices.len(), 16_384 * 6);
         assert_eq!(indices.last(), Some(&65_535));
-        assert_eq!(geometry_bytes(points.len()), 16_384 * 108);
+        assert_eq!(
+            geometry_bytes(points.len()),
+            payload_bytes(&mesh, points.len())
+        );
 
         points.push(point());
         let mesh = build_voxel_billboard_mesh(&points);
@@ -220,6 +243,9 @@ mod tests {
         };
         assert_eq!(indices.len(), 16_385 * 6);
         assert_eq!(indices.last(), Some(&65_539));
-        assert_eq!(geometry_bytes(points.len()), 16_385 * 120);
+        assert_eq!(
+            geometry_bytes(points.len()),
+            payload_bytes(&mesh, points.len())
+        );
     }
 }

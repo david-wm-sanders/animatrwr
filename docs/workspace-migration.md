@@ -79,6 +79,20 @@ request.configure(&mut app)?;
 
 Photographrwr accepts a `PackageRequest` through `run_headless_package` and processes catalogue models one at a time. Package policy stays in the host and catalogue crates. Standalone animation and rendering need no Steam installation or package resources.
 
+## Upgrade bevy_voxel_anim to 0.2.0
+
+The spawning API is unchanged. Remove the experimental `compact-mesh` and `shared-poses` features from manifests and build commands. Both changes now apply to every build, including standalone plugin hosts.
+
+| Previous dependency | How to migrate |
+| --- | --- |
+| `SkinnedUniforms::bones` | Read `SkeletonData::skin_matrices` on the character root after `VoxelAnimSet::Animate`. Skinning bypass uploads identity matrices while leaving the evaluated skeleton available. |
+| Custom `SkinnedBillboardMaterial` literals | Supply `poses: Handle<ShaderBuffer>` at binding 2 alongside the point buffer at binding 1. Each row stores 17 model-space skin matrices. The two draws for one character must reference the same buffer and row. |
+| Custom render child tags | Reserve `MeshTag` on both billboard children for the row index. Put application identifiers on the root or use a separate component. Despawning a character frees its row for reuse. |
+| Reading `Mesh::ATTRIBUTE_POSITION` | Use the source model for rest positions and the plugin's animated bounds for culling. The only vertex attribute is a packed `u32` at location 1. The upper 30 bits select a point and the low two select a corner. |
+| Prepass or shadow consumers | The billboard material writes main-pass depth but skips prepass textures and shadow maps. Other materials keep their own pass settings. |
+
+Both passes share a character's matrices, including when several characters use the same model at different times. A change to any row uploads the populated range of the table. A fully unchanged pose table needs no upload. A frozen capture copies the selected row so playback and row reuse can continue independently.
+
 ## Schedule character systems
 
 Add `ViewerPlugin` after `VoxelAnimPlugin` when using the viewer. It installs its own scene and camera controls. For independent playback, supply a camera and call `spawn_voxel_character`. The returned entity starts pending and receives playback components or `VoxelSpawnFailed`.

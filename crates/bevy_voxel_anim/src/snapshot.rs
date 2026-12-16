@@ -2,23 +2,24 @@
 use super::{SkinnedBillboardMaterial, SkinnedUniforms, components::SkinnedMeshInstance};
 use bevy::{
     camera::visibility::{NoAutoAabb, NoFrustumCulling, RenderLayers},
+    mesh::MeshTag,
     prelude::*,
     render::storage::ShaderBuffer,
 };
 
+type DrawPass = (
+    &'static Mesh3d,
+    &'static MeshMaterial3d<SkinnedBillboardMaterial>,
+    &'static GlobalTransform,
+    Option<&'static MeshTag>,
+);
+
 /// Query the active render children after material upload and transform propagation.
 #[derive(bevy::ecs::system::SystemParam)]
 pub struct VoxelDraws<'w, 's> {
-    passes: Query<
-        'w,
-        's,
-        (
-            &'static Mesh3d,
-            &'static MeshMaterial3d<SkinnedBillboardMaterial>,
-            &'static GlobalTransform,
-        ),
-        With<SkinnedMeshInstance>,
-    >,
+    buffers: Res<'w, Assets<ShaderBuffer>>,
+    server: Res<'w, AssetServer>,
+    passes: Query<'w, 's, DrawPass, With<SkinnedMeshInstance>>,
 }
 
 struct Pass {
@@ -31,6 +32,8 @@ struct Pass {
 pub struct VoxelSnapshot {
     mesh: Handle<Mesh>,
     passes: [Pass; 2],
+    server: AssetServer,
+    pose: super::poses::Pose,
 }
 
 impl VoxelDraws<'_, '_> {
@@ -42,10 +45,15 @@ impl VoxelDraws<'_, '_> {
     ) -> Result<VoxelSnapshot, &'static str> {
         let mut passes = [None, None];
         let mut geometry: Option<&Handle<Mesh>> = None;
+        let mut pose_slot = None;
         for child in children.iter() {
-            let Ok((mesh, handle, world)) = self.passes.get(child) else {
+            let Ok((mesh, handle, world, tag)) = self.passes.get(child) else {
                 continue;
             };
+            let tag = tag.ok_or("Missing pose tag")?.value;
+            if pose_slot.replace(tag).is_some_and(|other| other != tag) {
+                return Err("Inconsistent pose slots");
+            }
             let material = materials
                 .get(&handle.0)
                 .ok_or("Missing billboard material")?;
@@ -71,9 +79,21 @@ impl VoxelDraws<'_, '_> {
         if main.material.points != outline.material.points {
             return Err("Inconsistent billboard point buffers");
         }
+        if main.material.poses != outline.material.poses {
+            return Err("Inconsistent pose buffers");
+        }
+        let index = pose_slot.ok_or("Missing pose slot")? as usize;
+        let pose = *self
+            .buffers
+            .get(&main.material.poses)
+            .and_then(ShaderBuffer::cast_slice::<super::poses::Pose>)
+            .and_then(|poses| poses.get(index))
+            .ok_or("Missing billboard pose")?;
         Ok(VoxelSnapshot {
             mesh: geometry.ok_or("Missing billboard mesh")?.clone(),
             passes: [main, outline],
+            server: self.server.clone(),
+            pose,
         })
     }
 }
@@ -107,9 +127,16 @@ impl VoxelSnapshot {
         materials: &mut Assets<SkinnedBillboardMaterial>,
         layers: RenderLayers,
     ) -> [Entity; 2] {
-        self.passes.map(|pass| {
+        // Keep the captured row independent of live playback and slot reuse.
+        let frozen = self.server.add(ShaderBuffer::new(
+            vec![self.pose],
+            bevy::asset::RenderAssetUsages::RENDER_WORLD,
+        ));
+        self.passes.map(|mut pass| {
+            pass.material.poses = frozen.clone();
             commands
                 .spawn((
+                    MeshTag::new(0),
                     Mesh3d(self.mesh.clone()),
                     MeshMaterial3d(materials.add(pass.material)),
                     pass.transform,

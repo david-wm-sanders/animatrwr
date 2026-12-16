@@ -1,4 +1,4 @@
-//! Bound the points fetched from storage, since the mesh vertices are placeholders.
+//! Bound the points fetched from storage, since the mesh has no usable positions.
 use super::components::{SkeletonData, SkinnedMeshInstance};
 use super::{SkinnedBillboardMaterial, VoxelRenderSettings};
 use bevy::{
