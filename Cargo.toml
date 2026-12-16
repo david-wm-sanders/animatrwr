@@ -1,6 +1,12 @@
 [workspace]
 resolver = "3"
-members = ["crates/rwr_catalog", "crates/rwr_data", "crates/bevy_rwr_assets", "crates/bevy_voxel_anim"]
+members = [
+    "crates/rwr_catalog",
+    "crates/rwr_data",
+    "crates/bevy_rwr_assets",
+    "crates/bevy_voxel_anim",
+    "tools/hollowrwr",
+]
 
 [workspace.dependencies]
 bevy = { version = "0.20.1", default-features = false }

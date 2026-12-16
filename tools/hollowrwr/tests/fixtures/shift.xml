@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<model author="A &amp; B">
+    <!-- Removing voxel 1 shifts references in all three groups. -->
+    <voxels>
+        <voxel x="-1" y="0" z="0" r="1" g="0" b="0" />
+        <voxel x="0" y="0" z="0" r="1" g="1" b="1" />
+        <voxel x="1" y="0" z="0" r="0" g="1" b="0" />
+        <voxel x="0" y="-1" z="0" r="1" g="0" b="0" />
+        <voxel x="0" y="1" z="0" r="0" g="1" b="0" />
+        <voxel x="0" y="0" z="-1" r="1" g="0" b="0" />
+        <voxel x="0" y="0" z="1" r="0" g="1" b="0" />
+        <voxel x="2" y="0" z="0" r="0" g="0" b="1" a="0.5" />
+        <voxel x="3" y="0" z="0" r="0" g="0" b="1" />
+        <voxel x="4" y="0" z="0" r="0" g="0" b="1" />
+        <voxel x="5" y="0" z="0" r="0" g="0" b="1" />
+    </voxels>
+    <skeleton>
+        <particle id="30" x="0" y="0" z="0" invMass="1" name="base" bodyAreaHint="1" />
+        <particle id="10" x="1" y="0" z="0" />
+        <particle id="20" x="2" y="0" z="0" />
+        <particle id="40" x="3" y="0" z="0" />
+        <stick a="30" b="10" />
+        <stick a="10" b="20" />
+        <stick a="20" b="40" />
+    </skeleton>
+    <skeletonVoxelBindings>
+        <group constraintIndex="0">
+            <voxel index="0" />
+            <voxel index="1" />
+            <voxel index="2" />
+            <voxel index="3" />
+            <voxel index="4" />
+            <voxel index="5" />
+            <voxel index="6" />
+        </group>
+        <group constraintIndex="1">
+            <voxel index="7" />
+            <voxel index="8" />
+            <voxel index="8" />
+            <voxel index="9" />
+        </group>
+        <group constraintIndex="2">
+            <voxel index="9" />
+        </group>
+    </skeletonVoxelBindings>
+    <notes><![CDATA[Keep <this> untouched.]]></notes>
+</model>
