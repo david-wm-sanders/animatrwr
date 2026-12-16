@@ -1,12 +1,12 @@
 # animatrwr — Voxel rendering and GPU draw strategies
 
-**Status** — 8-byte records adopted · Stage 6.1–6.4 verified · Pooling review pending · Pre-6.1 skipped by request · Bevy 0.20.1
+**Status** — 8-byte records adopted · Pooling accepted · Stage 6A next · Shared Bevy material, then custom bindings · Pre-6.1 skipped by request · Bevy 0.20.1
 
 Can we render the existing voxel point buffers directly, keep the depth-aware outlines and sustain 60 FPS in a fully visible LAB BENCH grid? Investigate frame time, geometry memory and grid entry cost separately.
 
 **Decision** — Keep the [shared index buffer](#c3--share-one-index-buffer-across-models), D2's shared pose table and [8-byte point records](#52-results) at `1256e24`. Use [`8e98d58`](#pre-64--verify-and-establish-the-pooling-reference) as the full-detail reference for pooling. Keep direct indexed draws. [hollowrwr](plan_00019_hollowrwr.md) lets authors optimise a copy of a model offline. Neither that tool nor further draw experiments block pooling. Stage 4 remains deferred.
 
-**Current builds** — The viewer, LAB BENCH, Photographrwr and standalone plugin use the shared index buffer by default. Use `cargo dev` with no renderer flags. Revision `569c0b0` preserves both paths for the deferred comparison. The original baseline is `e992a54`. Revision `14580b2` preserves the four earlier experimental configurations.
+**Current builds** — The viewer, LAB BENCH, Photographrwr and standalone plugin use pooled points, the shared pose table and the shared index buffer by default. Use `cargo dev` with no renderer flags. Revision `569c0b0` preserves both paths for the deferred comparison. The original baseline is `e992a54`. Revision `14580b2` preserves the four earlier experimental configurations.
 
 ## Progress
 
@@ -19,8 +19,9 @@ Can we render the existing voxel point buffers directly, keep the depth-aware ou
 | Pre-5 | [Make the shared index buffer permanent](#pre-stage-5--make-the-shared-index-buffer-permanent) | Complete |
 | 5 | [Compact point records](#stage-5--compact-point-records) | Complete · [8-byte records adopted](#52-results) |
 | Pre-6 | [Retire runtime hollowing](#pre-stage-6--retire-runtime-hollowing) | Complete · Pre-6.1 skipped by request · [Reference](#pre-64--verify-and-establish-the-pooling-reference) |
-| 6 | [Pool immutable voxel points](#stage-6--pool-immutable-voxel-points) | 6.1–6.4 verified · Pooling review pending · E1 · Keep direct indexed draws |
-| 6B | [Compare draw submission options](#stage-6b--compare-draw-submission-options) | Optional · Decide after pooling |
+| 6 | [Pool immutable voxel points](#stage-6--pool-immutable-voxel-points) | Complete · E1 accepted · [Results](#64-results--9181a3a) |
+| 6A | [Share material bindings](#stage-6a--share-material-bindings) | Next · [B · Shared Bevy material](#6a1--separate-draw-ownership-from-materials) then [C · Custom bind groups](#6a5--replace-bevy-materials-with-custom-bind-groups) |
+| 6B | [Compare draw submission options](#stage-6b--compare-draw-submission-options) | Optional · Decide after the binding comparison |
 | 7 | [Evaluate compute skinning and culling](#stage-7--evaluate-compute-skinning-and-culling) | Conditional · F |
 | 8 | [Verify and decide](#stage-8--verify-and-decide) | Pending · Checkpoint C |
 
@@ -138,6 +139,8 @@ Keep static point buffers separate from a persistent dynamic table. Give each ch
 
 **Benefit** — Fewer GPU point allocations and a common way to address different models. The packed point payload stays the same. Pool capacity, gaps and temporary copies can increase allocated memory. The material still binds pass settings, so count actual binding changes separately.
 
+**Next** — Keep E1 for its shared address space and the option of indirect or multi-draw indirect submission later. [Stage 6A](#stage-6a--share-material-bindings) first moves appearance settings into the dynamic character uniform and shares the remaining Bevy material. It then tests renderer-owned bind groups with the same data and draw calls.
+
 **Later options** — Bevy's current direct `draw_indexed` accepts an instance range for one index range. Multiple independent indexed commands in one multi-draw call use an indirect argument buffer, which the CPU can populate. [Stage 6B](#stage-6b--compare-draw-submission-options) preserves both routes for separate review.
 
 ### F · Pre-skin points with compute
@@ -178,10 +181,15 @@ flowchart TD
     R6 --> B6[Verify full detail and record baseline]
     B6 --> P6[Stage 6 · Pool points with direct draws]
     S -.-> O[Independent tool · hollowrwr]
-    P6 --> H[Verify pooling and review results]
-    H -->|Keep direct draws| V[Verify and decide]
-    H -.-> E[6B · Optional draw experiments]
-    H -.-> F[Stage 7 · Compute if profiling warrants it]
+    P6 --> H[E1 · Pooled direct draws accepted]
+    H --> MB[6A.1–4 · Share one Bevy material per buffer pair]
+    MB --> RB{Shared material verified and measured?}
+    RB -->|No| R
+    RB -->|Yes| MC[6A.5–6 · Custom bind groups and matched comparison]
+    MC --> D6[6A.7 · Choose direct renderer]
+    D6 --> V[Stage 8 · Verify and decide]
+    D6 -.-> E[6B · Optional draw experiments]
+    D6 -.-> F[Stage 7 · Compute if profiling warrants it]
     E --> V
     F --> V
 ```
@@ -796,11 +804,124 @@ Values are medians of six per-run medians / p95s in ms per build and view. Trans
 
 **Verification** — [Commands and exit codes](../../target/voxel-rendering/9181a3a/checks.txt) cover formatting, locked all-target checking, strict Clippy, 247 workspace tests (16 ignored) and 42 standalone tests. Ran 12 ignored GPU and installed-content checks separately. All passed. Updated the [cache counter guide](../../README.md#benchmark-lab-bench), [ownership and migration notes](../../docs/workspace-migration.md) and both workflow skills. Production code stayed at `9181a3a`.
 
-**Pooling review pending** — Recommend retaining E1 as the direct-draw reference for its single shared page, verified image parity and stable reuse. Accept the extra CPU recovery data and GPU headroom explicitly. Playback timings give no reliable speedup. Track the partial cold-entry and paused p95 increases if transition performance becomes a priority. Decide whether to go straight to final verification or investigate submission costs before selecting any Stage 6B experiment.
+**Pooling accepted** — Keep E1 as the reference for the binding comparison. Its shared point storage keeps indirect and multi-draw indirect submission viable. Accept the CPU recovery copy and GPU headroom. Track partial cold entry and paused p95 in the next comparison.
+
+### Stage 6A — Share material bindings
+
+**Decision** — Implement **B · Shared Bevy material** first. Measure and preserve it, then implement **C · Custom bind groups** on top of the same per-draw data. Here B and C refer to the two binding approaches. The earlier geometry options retain their original names and [Stage 4](#stage-4--compare-billboard-strategies) stays deferred.
+
+**Question** — How much work can we remove by sharing the material? Once shared, what further benefit comes from managing group 3 ourselves? Compare E1 → B to measure the combined effect of moving settings and sharing materials. Compare B → C to isolate the change in binding ownership. Keep each verified revision and its release binary so the comparisons remain reproducible without permanent feature flags.
+
+#### What stays fixed
+
+- Keep the 8-byte point format, pooled page growth, pose evaluation and independent clocks, two render children per character, animated bounds, per-view CPU culling, opaque phase, draw order policy and depth-aware outlines. Keep one direct indexed draw per visible pass with base vertex zero. Defer storage tables for character data, instancing, indirect commands and compute work.
+- Groups 0 and 1 remain Bevy's view bindings. Group 2 stays a dynamic uniform selected per render child. Group 3 binds one point page and one pose buffer. An F12 snapshot normally pairs a live point page with its own frozen pose buffer at slot zero. Additional pages, concurrent captures and device replacement must work.
+- Count **material assets**, **GPU bind groups created**, **binding selections**, **buffer writes** and **draws** separately. E1 already has zero steady-state material modifications. Reusing a group can avoid a GPU state change even when the draw command still looks it up.
+
+| Fully visible vanilla grid · one view, one compatible buffer pair | E1 measured | B target | C target |
+| --- | ---: | ---: | ---: |
+| Live voxel material assets for grid characters | 532 | 1 | 0 |
+| Distinct group 3 selections in draw order, including the first | 532 | 1 | 1 |
+| Group 2 dynamic offset selections | 532 | 532 | 532 |
+| Direct indexed draws | 532 | 532 | 532 |
+
+These targets assume consecutive compatible draws. Record interleaving with other pipelines, view changes and transitions between buffer pairs. Do not reorder passes to force a lower count.
+
+#### 6A.1 — Separate draw ownership from materials
+
+- [ ] Pin `9181a3a` as the E1 renderer with the [6.4 tests and evidence](#64-results--9181a3a) in `60dee4f`. Verify the [retained binary hash](../../target/voxel-rendering/9181a3a/hash.txt) and save commands, captures, counters and binaries under `target/voxel-rendering/<revision>/`. Reuse the same cameras, catalogue and settings for B and C.
+- [ ] In [spawn](../../crates/bevy_voxel_anim/src/spawn.rs), give each render child a strong `PointAllocation` and the appropriate pose buffer handle. Keep `MeshTag` as the independent pose slot. Preserve `BillboardDraw::point_count` and root `VoxelCount`. Both passes must agree on allocation identity, count, pose buffer and slot, including equal-sized neighbours on the same page.
+- [ ] Make [extraction](../../crates/bevy_voxel_anim/src/render.rs) and [snapshots](../../crates/bevy_voxel_anim/src/snapshot.rs) read those references directly. The render world pins the range until its draw is done. A page handle alone cannot prevent slot reuse. Keep the existing material path operational during the move and assert that its handles match the child.
+- [ ] Exercise eviction, model reload, pose slot reuse, package switches and frozen captures while changing the live model. Reject mismatched pairs. Check that a pending upload, missing page or stale range cannot draw or acknowledge a photograph.
+
+**Exit** — Geometry and pose ownership survives replacing a material. The last owner releasing a range makes it reusable.
+
+#### 6A.2 — Move appearance into the character uniform
+
+- [ ] Give each child its own appearance component. Start by reusing the fields and defaults of [`SkinnedUniforms`](../../crates/bevy_voxel_anim/src/material.rs). Preserve the public settings API where practical. Define one source for the main or outline role and derive its shader flag consistently.
+- [ ] Resolve bone colours and per-pass overrides before extraction. Keep skinning bypass in pose evaluation. Update [bounds](../../crates/bevy_voxel_anim/src/bounds.rs), snapshot extent and camera fitting to read the same effective sizes and depth bias. Freeze those values for F12 so later viewer changes cannot alter a pending image.
+- [ ] Update Rust `Character` and [WESL](../../crates/bevy_voxel_anim/src/skinned_billboard.wesl) together. Add the settings to group 2, remove the old settings uniform from group 3, and keep point and pose lookups unchanged. Keep individual buffer-only materials until 6A.3 to isolate layout errors.
+
+Proposed flat field order for group 2, using the same order in Rust and WESL.
+
+```rust
+#[derive(Component, Clone, ShaderType)]
+struct Character {
+    world_from_local: Mat4,
+    outline_color: Vec4,
+    pose_slot: u32,
+    point_offset: u32,
+    point_size: f32,
+    outline_offset: f32,
+    outline_depth_offset: f32,
+    outline_mode: u32,
+    bone_color_mode: u32,
+}
+```
+
+- [ ] Check the expected 80 → 112 byte shader layout with `ShaderType`, encoded bytes and a GPU fixture. Record the adapter's minimum dynamic uniform offset alignment, actual stride, allocated capacity and bytes uploaded per frame. A 256-byte alignment could leave the stride unchanged. Check the actual writes separately.
+- [ ] Put two instances of the same model in one view with different clocks, outline colours, sizes and colour modes. Change one while the other remains paused. Inspect both passes, outlines at the frustum edge, and a frozen capture with the live settings subsequently changed. Adapt the [Photographrwr edge test](../../src/main.rs) to edit the child settings.
+
+**Exit** — Independent appearance, framing and culling work without a per-material settings buffer.
+
+#### 6A.3 — Share the Bevy material
+
+- [ ] Reduce `SkinnedBillboardMaterial` to two read-only `Handle<ShaderBuffer>` fields. Use group 3 binding 0 for points and binding 1 for poses. Keep `MaterialPlugin`, `MeshMaterial3d` and `SetMaterialBindGroup<3>` for B. Both live and frozen spawns acquire a material through the same helper.
+- [ ] Cache by the pair of logical asset IDs **(point page, pose buffer)**. Offsets, model IDs, pose slots, colour settings and pass roles belong to the draws. Reuse the same material for both passes and all compatible characters. Scope the cache to the app and release unused entries so it cannot keep old pages or frozen poses alive.
+- [ ] Let Bevy refresh material bindings when a backing GPU buffer changes under the same asset ID. Test point page growth and pose table growth independently. Force a second point page with a small test limit. Verify that a frozen pose on the same page gets a separate material and that repeated captures return to the original live count.
+- [ ] Update tests that currently expect distinct material assets. Assert shared handles for compatible draws and independent appearance, transforms and playback. Check the render-world material binding against the child's current page and pose buffer after replacement.
+
+**Exit** — The vanilla grid uses one live voxel material for one compatible pair. A single character can change its appearance without modifying that material or another character.
+
+#### 6A.4 — Measure B against E1
+
+- [ ] Run the [comparison protocol](#binding-comparison-protocol) with E1 and B. Record the actual number of material assets, bind group creations, group 3 selections and dynamic offsets. Confirm whether the group stays bound across adjacent draws. Identify any unexpected binding churn before moving on.
+- [ ] Check spawning, transitions and extraction separately from steady playback. Record extra character upload cost, including paused frames. Keep a revision, binary, captures and summary for B as the direct control for C.
+
+**Review after B** — Inspect correctness and results together before replacing the Bevy material path. Resolve unintended differences first. A neutral FPS result still supplies the comparison needed for C.
+
+#### 6A.5 — Replace Bevy materials with custom bind groups
+
+- [ ] Carry forward the B child components, `Character` layout, WESL bindings, shared points, pose table and indexed draw command. Keep Bevy's `ShaderBuffer` assets, GPU preparation, resize copies and recovery path. Leave ordinary Bevy meshes, skeleton overlays, UI and view bindings alone.
+- [ ] In [the voxel renderer](../../crates/bevy_voxel_anim/src/render.rs), define group 3 explicitly with the same two read-only vertex storage bindings as B. Initialise its layout and cache per render device. Extract both buffer references alongside the range, pose slot and character data.
+- [ ] Prepare groups in `RenderSystems::PrepareBindGroups` after GPU asset preparation and point and pose uploads. Resolve the actual `GpuShaderBuffer` values each frame. Cache by the pair of GPU `BufferId` values for this layout. Use a frame-local lookup or component so draws reuse the prepared group. Avoid creating groups inside the draw command.
+- [ ] Replace `SetMaterialBindGroup<3>` with a voxel render command. Require a current group, a ready point range, a valid pose row, a character uniform and an index prefix. Clear stale state on missing or replaced buffers. Skip incomplete draws and record `BillboardCapture` only after a successful submission. Retain per-view visibility and distinct entity acknowledgements.
+- [ ] Invalidate affected groups on point or pose growth even if asset IDs remain unchanged. Refresh after device recreation. Retire groups whose resources are no longer in use without rebuilding paused or temporarily culled scenes every frame. Verify old GPU buffers and frozen pose tables can be released.
+- [ ] Remove the voxel-specific `MaterialPlugin`, material cache, asset and component dependencies once both spawn paths use the new command. Audit [plugin exports and scheduling](../../crates/bevy_voxel_anim/src/lib.rs), [viewer capture](../../src/plugins/viewer/photo.rs), [headless preparation](../../src/plugins/photographrwr/runtime.rs), [capture readiness](../../src/plugins/photographrwr/capture.rs), tests and examples. Keep the pose upload ordering contract. Retain any stock material checks needed for skeleton overlays.
+- [ ] Update [LAB BENCH](../../src/plugins/viewer/benchmark.rs) so the removed material event type is no longer required. Preserve timing CSV and cache counter meanings. Document how C reports the absence of voxel material assets. Measure component changes, group preparations and uploads independently.
+
+**Exit** — The voxel path uses zero Bevy material assets. All compatible draws share a prepared group. Growth, resource loss or capture cleanup cannot leave a stale group available for submission.
+
+#### 6A.6 — Measure C against B and E1
+
+- [ ] Repeat the [comparison protocol](#binding-comparison-protocol) with B and C. Compare C to E1 under matching conditions. Keep the B and C appearance layout, draw count and workload identical. Attribute differences to measured preparation, extraction or submission costs only where the evidence supports it.
+- [ ] Stress simultaneous viewer and capture cameras, alternating pages, frozen and live poses, growth under stable asset IDs, repeated captures, device recreation and missing resources. Record groups built and retired and any excess memory retained after returning to one character. Compare the complexity of cleanup and public API changes with B.
+
+**Exit** — Report what custom binding ownership adds beyond sharing a Bevy material. Preserve C as a separate reproducible revision for review.
+
+#### 6A.7 — Choose the direct renderer
+
+- [ ] Summarise E1, B and C in one table. Include visual parity, resource ownership, measured changes, uncertainty, migration cost and suitability for later indexed or indirect submission. Keep B available if C adds maintenance costs without a useful benefit. Retain E1 as the fallback if either approach breaks the required behaviour.
+- [ ] Record the choice in the review log. For the chosen approach, update the [README](../../README.md), [migration guide](../../docs/workspace-migration.md) and test instructions. Include how to customise one character, read bounds and poses, and freeze a capture. Remove superseded paths only after review.
+
+**Review after C** — Agree on the direct renderer before choosing any [Stage 6B](#stage-6b--compare-draw-submission-options) work. A future character storage table indexed by `instance_index` is a separate experiment. It would need explicit character selection across both passes and capability checks for indirect first-instance support.
+
+#### Binding comparison protocol
+
+Apply this checklist at both measurement steps. Record the two results separately in the review log.
+
+| Check | Evidence required for each build |
+| --- | --- |
+| Output | Compare the [five E1 PNGs](#64-results--9181a3a), a moving sequence and fixed-pose outlines using the [Photographrwr workflow](../skills/photographrwr/SKILL.md). Require pixel parity under matched conditions. Investigate any difference. |
+| Independent draws | Repeat the [shared index GPU test](../../tests/shared_index_buffer.rs), mixed clips and phases, different settings on the same model, adjacent equal-sized allocations, multiple pages, growth across the 16,384-quad boundary and repeated despawn and respawn. |
+| Capture and lifecycle | Run both F12 tests, installed package switches, headless catalogue reuse, embedded fallback and standalone plugin checks. Verify frozen images remain unchanged while live poses, settings or models change. Check for missing draws, validation errors and retained resources. |
+| Binding diagnostics | In separate untimed runs, count live materials, unique buffer pairs, group creation and retirement, group 3 identity changes in draw order, group 2 offset changes, per-view draw counts and point, pose and character upload bytes. Include first entry, playing, paused, warm re-entry and capture. Distinguish command invocations from effective changes. |
+| Timings and memory | Use the [LAB BENCH workflow](../skills/benchmark-lab-bench/SKILL.md) and [Stage 8 protocol](#stage-8--verify-and-decide). Alternate at least three matched Standard pairs per view and comparison. Retain the 266-model, 562,442-point vanilla workload. Report median, p95, paired changes, variation, peak working set and reserved GPU bytes. Recheck paused p95 and partial cold entry. Repeat in reverse order if conditions drift. |
+| Build quality | Run `cargo fmt --all --check`, `cargo check --workspace --all-targets --locked`, `cargo test --workspace --locked`, `cargo test -p bevy_voxel_anim --locked` and `cargo clippy --workspace --all-targets --locked -- -D warnings`. Record ignored GPU and installation tests separately. |
 
 ### Stage 6B — Compare draw submission options
 
-**Optional** — Revisit after the pooling review. Select experiments based on measured CPU submission cost, binding changes and the intended workload. Keep E1 available throughout.
+**Optional** — Revisit after [6A.7](#6a7--choose-the-direct-renderer). Use the selected direct renderer as the immediate control and keep the E1 binary for historical comparisons. Choose experiments using measured submission costs, binding changes and the intended workload.
 
 | Option | Approach | Trade-off |
 | --- | --- | --- |
@@ -814,7 +935,7 @@ Values are medians of six per-run medians / p95s in ms per build and view. Trans
 - [ ] For batched draws, move transforms, range metadata, pose slots and differing settings into shared tables or group by compatible state. Prove character lookup with `instance_index`. Measure this change separately while retaining direct draws.
 - [ ] For E4, calculate padding and metadata for 32, 64, 128 and 256 points per block. Clip unused tail quads before any out-of-range point fetch.
 - [ ] For E5, compare CPU-built single and multi-draw indirect submissions. Verify indirect execution, non-zero first-instance support and native versus emulated multi-draw on the adapter. Report API calls and underlying draw counts separately. Preserve a direct fallback.
-- [ ] Compare selected candidates against E1 with identical visible sets, both passes and per-entity capture tracking. Include full and partial grids, a repeated model and a mixed roster with independent clips and phases.
+- [ ] Compare selected candidates against the direct renderer selected in 6A.7 with identical visible sets, both passes and per-entity capture tracking. Include full and partial grids, a repeated model and a mixed roster with independent clips and phases.
 
 ### Stage 7 — Evaluate compute skinning and culling
 
@@ -861,5 +982,8 @@ Values are medians of six per-run medians / p95s in ms per build and view. Trans
 | Pre-6 · Full-detail reference | `8e98d58` · [Six Standard runs, captures and checks](#pre-64--verify-and-establish-the-pooling-reference) | Use 266 models and 562,442 points for pooling. Preserve direct indexed draws. Recheck warm-entry variation. |
 | 6.1–6.2 · Ownership and uploads | Based on `06c8544` · [Baseline](#61--establish-the-baseline-and-ownership) and [range tests](#62--allocate-and-upload-immutable-ranges) | One page per test catalogue. GPU growth, reuse and recreation verified. Live non-zero draws pending 6.3. |
 | 6.3 · Pooled draws | Based on `fe524dd` · [Live range checks](#63--draw-from-the-pool) | Shared offsets enabled. Preserved direct draws, independent poses and capture acknowledgements. User confirmed `cargo dev` passed. Measure in 6.4. |
-| Stage 6 · Pooling review | `8e98d58` vs `9181a3a` · [Results](#64-results--9181a3a) · 24 Standard runs | One page for 266 models, stable reuse and identical reference images. No repeatable FPS improvement. Awaiting user decision on E1. |
+| Stage 6 · Pooling review | `8e98d58` vs `9181a3a` · [Results](#64-results--9181a3a) · 24 Standard runs | One page for 266 models, stable reuse and identical reference images. No repeatable FPS improvement. User accepted E1 to keep future indirect and multi-draw indirect options open. |
+| 6A · Scope | `60dee4f` · [Binding plan](#stage-6a--share-material-bindings) | User chose B then C. Keep direct draws for both comparisons. |
+| 6A.4 · Shared Bevy material | | |
+| 6A.7 · Direct renderer selection | | |
 | C · Production recommendation | | |
