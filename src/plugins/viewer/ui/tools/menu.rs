@@ -31,7 +31,7 @@ fn show_menu(
     mut commands: Commands,
     dialog: Res<Dialog>,
     controls: Res<Controls>,
-    mode: Res<ViewerMode>,
+    (mode, cycle): (Res<ViewerMode>, Option<Res<ShowRotationCycle>>),
     existing: Query<Entity, With<MenuRoot>>,
     mut focus: ResMut<InputFocus>,
     change: Res<LanguageSwitch>,
@@ -80,7 +80,7 @@ fn show_menu(
         return;
     }
     if *dialog == Dialog::Help {
-        let (left, right) = reference(&controls, grid);
+        let (left, right) = reference(&controls, grid, cycle.is_some());
         commands.spawn_scene(bsn! {
             ChildOf(body)
             Node {column_gap:px(26)}
@@ -179,7 +179,7 @@ fn apply_choice(
     }
 }
 
-pub(super) fn reference(c: &Controls, grid: bool) -> (String, String) {
+pub(super) fn reference(c: &Controls, grid: bool, show_rot_cycle: bool) -> (String, String) {
     let mut left = Vec::new();
     let mut right = Vec::new();
     let entry = |key: &str, text: String| c.msg_shortcut(text, key);
@@ -209,10 +209,12 @@ pub(super) fn reference(c: &Controls, grid: bool) -> (String, String) {
             Control::Colours,
             Control::Sync,
             Control::Hollow,
-            Control::Rotation,
         ]
         .map(describe),
     );
+    if show_rot_cycle {
+        left.push(describe(Control::Rotation));
+    }
     if !grid {
         left.push(describe(Control::Photo));
     }

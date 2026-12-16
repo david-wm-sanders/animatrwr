@@ -399,7 +399,11 @@ fn menu_bindings() -> impl Scene {
     }
 }
 
-fn spawn_controller(mut commands: Commands, mut inputs: ResMut<CustomInputs>) {
+fn spawn_controller(
+    mut commands: Commands,
+    mut inputs: ResMut<CustomInputs>,
+    cycle: Option<Res<super::ShowRotationCycle>>,
+) {
     let mut virtuals = VirtualInputs::default();
     let mut bind = |id| {
         *virtuals
@@ -407,6 +411,11 @@ fn spawn_controller(mut commands: Commands, mut inputs: ResMut<CustomInputs>) {
             .entry(id)
             .or_insert_with(|| inputs.register_input())
     };
+    let rotation = cycle.map(|_| {
+        bsn_list! {
+            @shortcut::<CycleRotation>(Control::Rotation, bind(Control::Rotation))
+        }
+    });
     let camera = motion::bindings(&mut bind);
     let picker = picker::bindings();
     let faster = bind(Control::Faster);
@@ -430,7 +439,7 @@ fn spawn_controller(mut commands: Commands, mut inputs: ResMut<CustomInputs>) {
             --
             @shortcut::<CycleHollowing>(Control::Hollow, bind(Control::Hollow))
             --
-            @shortcut::<CycleRotation>(Control::Rotation, bind(Control::Rotation))
+            {rotation}
             --
             @shortcut::<Find>(Control::Search, bind(Control::Search))
             --

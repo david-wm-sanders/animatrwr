@@ -47,10 +47,14 @@ pub struct Cli {
     /// Bone rotation for the viewer, LAB BENCH and Photographrwr.
     #[arg(long, value_parser = rotation_method,
         value_name = "shortest-arc|local-transport|corrected-slerp",
-        default_value = "shortest-arc", conflicts_with = "inventory")]
+        default_value = "local-transport", conflicts_with = "inventory")]
     rotation: RotationMethod,
 
-    /// Local transport transition in degrees from bind. Also applies when switching with F6.
+    /// Enable F6 and the Special button to cycle bone rotation in the interactive viewer.
+    #[arg(long, conflicts_with_all = ["benchmark", "render", "inventory"])]
+    pub show_rot_cycle: bool,
+
+    /// Local transport transition in degrees from bind.
     #[arg(long, value_parser = transport_range, value_name = "LOW,HIGH",
         default_value = "150,175", conflicts_with = "inventory")]
     transport_range: TransportRange,
@@ -420,11 +424,22 @@ mod tests {
             parse("").unwrap().rotation_settings(),
             RotationSettings::default()
         );
+        assert!(!parse("").unwrap().show_rot_cycle);
+        assert!(parse("--show-rot-cycle").unwrap().show_rot_cycle);
         for mode in [
             "",
             "--benchmark",
             "--render --model agent --output shot.png",
         ] {
+            let initial = parse(mode).unwrap();
+            assert_eq!(initial.rotation, RotationMethod::LocalTransport);
+            assert_eq!(initial.transport_range.degrees(), (150., 175.));
+            let old = parse(&format!("{mode} --rotation shortest-arc")).unwrap();
+            assert_eq!(old.rotation, RotationMethod::ShortestArc);
+            assert!(!old.show_rot_cycle);
+            if !mode.is_empty() {
+                assert!(parse(&format!("{mode} --show-rot-cycle")).is_err());
+            }
             let opts = parse(&format!(
                 "{mode} --rotation local-transport --transport-range 145,171.5"
             ))

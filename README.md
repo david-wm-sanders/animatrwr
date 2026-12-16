@@ -85,7 +85,7 @@ Hover over an icon or use **Tab** and **Shift+Tab** for three seconds of help. A
 | | `C` | Model / bone colours | Model / bone colours |
 | | `V` | Toggle VSync | Toggle VSync |
 | **Special** | `F5` | Cycle voxel hollowing | Cycle voxel hollowing |
-| | `F6` | Cycle bone rotation | Cycle bone rotation |
+| | `F6` | Cycle bone rotation with `--show-rot-cycle` | Same |
 | | `F12` | Save a transparent PNG | — |
 | **Bottom right** | `X` | Enter LAB BENCH | Return to selected model |
 | | `F11` | Toggle fullscreen | Toggle fullscreen |
@@ -104,23 +104,26 @@ While a replacement loads, the current scene stays visible. The viewer reports r
 
 ### Bone rotation
 
-Pause with Space and press `F6` or click **Cycle bone rotation** under Special to compare the same pose. A notification names the new method. The choice carries between single view and LAB BENCH. F12 captures the current result.
+The viewer, LAB BENCH and Photographrwr default to **local transport at 150°–175°**. Use `--rotation shortest-arc` or `--rotation corrected-slerp` to start with an alternative.
+
+Launch the interactive viewer with `--show-rot-cycle` to enable `F6`, the **Cycle bone rotation** button under Special and its help entry. Pause with Space to compare the same pose. A notification names the new method. The choice carries between single view and LAB BENCH. F12 captures the current result.
 
 | `--rotation` | How it orients each limb |
 | --- | --- |
-| `shortest-arc` (default) | Rotates directly from the bind direction. A near half-turn can flip the forearm, as in vanilla clip 50. |
-| `local-transport` | Follows the limb across keyframes near a reversal. It smooths clip 50 but can introduce flips in clips 169 and 376. |
+| `shortest-arc` | Rotates directly from the bind direction. A near half-turn can flip the forearm, as in vanilla clip 50. |
+| `local-transport` (default) | Follows the limb across keyframes near a reversal. It smooths clip 50 but can introduce flips in clips 169 and 376. |
 | `corrected-slerp` | Interpolates the key rotations and realigns the limb to its sampled endpoints. Large swings can still cause rapid roll, as in clip 145. |
 
 Set the initial method and local transport range at startup. The range is measured in degrees from the bind direction. The default `150,175` uses shortest arc through 150°, blends smoothly, then uses full transport from 175°. Supply finite angles with `0 ≤ low < high ≤ 180`. F6 keeps that range through each cycle. Timed benchmarks lock the startup method.
 
 ```powershell
-cargo run --release -- --rotation local-transport --transport-range 145,170
+cargo dev -- --show-rot-cycle
+cargo run --release -- --transport-range 145,170
 cargo run --release -- --benchmark --standard --rotation corrected-slerp
 cargo run --release -- --render --model soldier_agent_female --animation 50 --time 0.3 --rotation local-transport --output pose.png
 ```
 
-Cycle back to **Shortest arc** or launch without either flag to restore the default.
+Omit `--rotation` and `--transport-range` to restore the defaults.
 
 ## LAB BENCH
 
@@ -242,7 +245,7 @@ Enable the `bevy` feature of `rwr_catalog` and configure the roots before `Defau
 
 ### Animation without the viewer
 
-The `bevy_voxel_anim` plugin reads the shared `RotationSettings` resource each update. For custom settings use `RotationMethod` and `TransportRange::new(low, high)`. Reuse `PoseSampler::new(settings)` for matching offline samples. The free `sample_paused_pose` function always uses shortest arc.
+The `bevy_voxel_anim` plugin reads the shared `RotationSettings` resource each update. For custom settings use `RotationMethod` and `TransportRange::new(low, high)`. Reuse `PoseSampler::new(settings)` for matching offline samples. The free `sample_paused_pose` function uses local transport at 150°–175°.
 
 `VoxelAnimPlugin` embeds its shader. One default-layer `Camera3d` renders voxels and outlines with a shared depth buffer. Supply your own model and animation assets and call `spawn_voxel_character` from a system with `Commands`.
 

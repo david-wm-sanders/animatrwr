@@ -10,9 +10,9 @@ use transport::Guide;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum RotationMethod {
     /// Minimum swing from the bind direction, independently at every sample.
-    #[default]
     ShortestArc,
     /// Gradually replace twist near reversal with key-to-key transport.
+    #[default]
     LocalTransport,
     /// Interpolate key orientations and swing the result onto the sampled direction.
     CorrectedSlerp,
@@ -58,7 +58,7 @@ impl TransportRange {
 /// Shared playback configuration. The range survives changes of method.
 #[derive(Resource, Clone, Copy, Debug, Default, PartialEq)]
 pub struct RotationSettings {
-    /// Active method, defaulting to production shortest arc.
+    /// Active method, defaulting to local transport at 150°–175°.
     pub method: RotationMethod,
     /// Used only for local transport.
     pub range: TransportRange,

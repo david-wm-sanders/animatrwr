@@ -20,6 +20,10 @@ pub use catalog::DemoCharacter;
 pub use i18n::ViewerLanguage;
 pub use stress_test::ToggleGrid;
 
+/// Opt in at startup to the F6 shortcut, rotation button and corresponding help.
+#[derive(Resource)]
+pub struct ShowRotationCycle;
+
 /// Viewer preferences for the controls panel and skeleton overlay.
 #[derive(Resource)]
 pub struct AnimationViewer {

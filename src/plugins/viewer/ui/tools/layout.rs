@@ -31,7 +31,7 @@ fn playback_button(id: Control) -> bool {
     )
 }
 
-pub(super) fn display_tools(icons: &Icons) -> impl Scene {
+pub(super) fn display_tools(icons: &Icons, show_rot_cycle: bool) -> impl Scene {
     bsn! {
         ToolPanel TabGroup Hovered
         Node {position_type:PositionType::Absolute,width:percent(100),height:percent(100)}
@@ -51,7 +51,7 @@ pub(super) fn display_tools(icons: &Icons) -> impl Scene {
                 ]
             ]
             --
-            @rail(icons)
+            @rail(icons, show_rot_cycle)
             --
             @playback(icons)
             --
@@ -75,7 +75,8 @@ pub(super) fn display_tools(icons: &Icons) -> impl Scene {
     }
 }
 
-fn rail(icons: &Icons) -> impl Scene {
+fn rail(icons: &Icons, show_rot_cycle: bool) -> impl Scene {
+    let rotation = show_rot_cycle.then(|| bsn_list! { @tool_button(icons, Control::Rotation) });
     bsn! {
         @part(Part::Rail)
         Node {position_type:PositionType::Absolute,right:px(12),top:px(96),bottom:px(96),justify_content:JustifyContent::Center,flex_direction:FlexDirection::Column}
@@ -137,7 +138,7 @@ fn rail(icons: &Icons) -> impl Scene {
                 @row() Children [
                     @tool_button(icons,Control::Hollow)
                     --
-                    @tool_button(icons,Control::Rotation)
+                    {rotation}
                     --
                     @tool_button(icons,Control::Photo)
                 ]

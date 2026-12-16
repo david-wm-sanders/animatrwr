@@ -14,8 +14,8 @@ use icons::Icons;
 use presentation::{Presentation, ToolState};
 
 use super::super::{
-    AnimationViewer, ViewerMode, benchmark::BenchmarkProgress, i18n::Controls, input::Control,
-    input::Dialog, ui::SearchState,
+    AnimationViewer, ShowRotationCycle, ViewerMode, benchmark::BenchmarkProgress, i18n::Controls,
+    input::Control, input::Dialog, ui::SearchState,
 };
 use bevy::{
     a11y::AccessibilityNode,
@@ -134,12 +134,13 @@ fn spawn_tools(
     mut commands: Commands,
     mut images: ResMut<Assets<Image>>,
     cached: Option<Res<Icons>>,
+    cycle: Option<Res<ShowRotationCycle>>,
 ) {
     if let Some(icons) = cached {
-        commands.spawn_scene(layout::display_tools(&icons));
+        commands.spawn_scene(layout::display_tools(&icons, cycle.is_some()));
     } else {
         let icons = Icons::new(&mut images);
-        commands.spawn_scene(layout::display_tools(&icons));
+        commands.spawn_scene(layout::display_tools(&icons, cycle.is_some()));
         commands.insert_resource(icons);
     }
 }

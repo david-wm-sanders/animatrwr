@@ -9,7 +9,14 @@ use bevy_enhanced_input::prelude::{Action, Bindings};
 use bevy_voxel_anim::{VoxelRenderSettings, components::AnimationPlayer};
 
 fn viewer() -> App {
+    viewer_with_cycle(false)
+}
+
+fn viewer_with_cycle(enabled: bool) -> App {
     let mut app = embedded_viewer_with(App::new(), |app| {
+        if enabled {
+            app.insert_resource(ShowRotationCycle);
+        }
         app.init_asset::<Image>()
             .add_plugins((InputDispatchPlugin, bevy::ui_widgets::ButtonPlugin));
         app.world_mut().spawn((Window::default(), PrimaryWindow));
@@ -311,14 +318,41 @@ fn tab_traversal_reverses_and_cancelled_quit_returns_space_to_playback() {
 }
 
 #[test]
+fn rotation_controls_are_absent_without_opt_in() {
+    use crate::plugins::viewer::input::registered_controls;
+    use bevy_voxel_anim::{RotationMethod, RotationSettings};
+    let mut app = viewer();
+    let world = app.world_mut();
+    assert!(!registered_controls(world).any(|c| c == Control::Rotation));
+    assert!(
+        !world
+            .query::<&Control>()
+            .iter(world)
+            .any(|&c| c == Control::Rotation)
+    );
+    for grid in [false, true] {
+        let (left, right) = menu::reference(world.resource::<Controls>(), grid, false);
+        assert!(!left.contains("F6") && !right.contains("F6"));
+    }
+    type_key(&mut app, KeyCode::F6, "");
+    assert_eq!(
+        app.world().resource::<RotationSettings>().method,
+        RotationMethod::LocalTransport
+    );
+}
+
+#[test]
 fn rotation_cycles_while_paused_without_losing_the_startup_range() {
     use bevy_voxel_anim::{RotationMethod, RotationSettings, TransportRange};
-    let mut app = viewer();
+    let mut app = viewer_with_cycle(true);
     let range = TransportRange::new(145., 171.).unwrap();
     app.insert_resource(crate::plugins::viewer::photo::Notice {
         result: Ok("screenshots/previous.png".into()),
     });
-    app.insert_resource(RotationSettings { range, ..default() });
+    app.insert_resource(RotationSettings {
+        range,
+        method: RotationMethod::ShortestArc,
+    });
     type_key(&mut app, KeyCode::Space, " ");
     assert!(!playing(app.world_mut()));
     type_key(&mut app, KeyCode::F6, "");
@@ -337,7 +371,10 @@ fn rotation_cycles_while_paused_without_losing_the_startup_range() {
     type_key(&mut app, KeyCode::F6, "");
     assert_eq!(
         *app.world().resource::<RotationSettings>(),
-        RotationSettings { range, ..default() }
+        RotationSettings {
+            range,
+            method: RotationMethod::ShortestArc
+        }
     );
     assert!(!playing(app.world_mut()));
     advance(&mut app, 1750);
@@ -476,7 +513,7 @@ fn physical_and_widget_bindings_agree_across_modes() {
     use bevy::input::ButtonState::{Pressed, Released};
     use bevy_voxel_anim::components::{AnimationSet, VoxelModelRef};
     use rwr_catalog::integration::LoadedCatalog;
-    let mut app = viewer();
+    let mut app = viewer_with_cycle(true);
     let world = app.world_mut();
     let (model, set) = world
         .query::<(&VoxelModelRef, &AnimationSet)>()
@@ -732,7 +769,11 @@ fn translated_help_distinguishes_shared_keys_and_disabled_controls() {
         );
         assert!(world.get::<InteractionDisabled>(model).is_some());
         for grid in [false, true] {
-            let (left, right) = menu::reference(messages, grid);
+            let (left, right) = menu::reference(
+                messages,
+                grid,
+                world.contains_resource::<ShowRotationCycle>(),
+            );
             let help = format!("{left}\n{right}");
             let (m, q, e) = if grid {
                 (
@@ -815,7 +856,7 @@ fn language_changes_retranslate_capture_feedback_without_resetting_the_fade() {
 #[test]
 fn every_registered_control_has_translated_help_in_its_view() {
     use crate::plugins::viewer::input::registered_controls;
-    let mut app = viewer();
+    let mut app = viewer_with_cycle(true);
     for expanded in [false, true] {
         if expanded {
             i18n::show_expanded_text(&mut app);
@@ -823,7 +864,11 @@ fn every_registered_control_has_translated_help_in_its_view() {
         let world = app.world();
         let messages = world.resource::<Controls>();
         for grid in [false, true] {
-            let (left, right) = menu::reference(messages, grid);
+            let (left, right) = menu::reference(
+                messages,
+                grid,
+                world.contains_resource::<ShowRotationCycle>(),
+            );
             let help = format!("{left}\n{right}");
             for id in registered_controls(world) {
                 let title = presentation::title(id, grid, messages);

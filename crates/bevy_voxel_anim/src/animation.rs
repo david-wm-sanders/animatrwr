@@ -97,7 +97,7 @@ pub(super) fn animate_skeletons(
     }
 }
 
-/// Evaluate a shortest-arc pose. Use [`PoseSampler`] for configurable rotation.
+/// Evaluate a pose with the default local transport range. Use [`PoseSampler`] for configurable rotation.
 pub fn sample_paused_pose(
     skeleton: &mut SkeletonData,
     model: &VoxelModelAsset,
@@ -471,7 +471,7 @@ mod tests {
         let clip = reversal();
         let mut sampler = PoseSampler::default();
         let baseline = sample_arm(&mut sampler, &clip, &model, 0.5);
-        for method in [LocalTransport, CorrectedSlerp, ShortestArc] {
+        for method in [ShortestArc, CorrectedSlerp, LocalTransport] {
             sampler.configure(RotationSettings {
                 method,
                 ..default()

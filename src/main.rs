@@ -70,6 +70,9 @@ fn main() -> AppExit {
     let benchmark = args.benchmark;
     let mut app = App::new();
     app.insert_resource(rotation);
+    if args.show_rot_cycle {
+        app.insert_resource(animatrwr::plugins::viewer::ShowRotationCycle);
+    }
     if let Some(language) = args.language {
         app.insert_resource(language);
     }
