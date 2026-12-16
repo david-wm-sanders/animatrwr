@@ -13,6 +13,7 @@ use bevy::{
         render_asset::RenderAssets,
         render_resource::{BlendState, PipelineCache, TextureFormat},
         storage::{GpuShaderBuffer, ShaderBuffer},
+        sync_world::RenderEntity,
         texture::GpuImage,
         view::{
             DebandDither, RetainedViewEntity, Tonemapping,
@@ -20,6 +21,7 @@ use bevy::{
         },
     },
 };
+use bevy_voxel_anim::BillboardCapture;
 
 // Ordinary scene meshes and diagnostic gizmos stay on the default layer (0).
 pub(in crate::plugins) const CAPTURE_LAYER: RenderLayers = RenderLayers::layer(1);
@@ -31,7 +33,6 @@ pub(in crate::plugins) struct PhotoDraws {
     pub size: UVec2,
     pub msaa: Msaa,
     pub entities: [Entity; 2],
-    pub mesh: AssetId<Mesh>,
     pub points: AssetId<ShaderBuffer>,
 }
 
@@ -70,15 +71,22 @@ impl CaptureStage {
     }
 }
 
+#[derive(bevy::ecs::system::SystemParam)]
+struct CaptureAssets<'w> {
+    images: Res<'w, RenderAssets<GpuImage>>,
+    meshes: Res<'w, RenderAssets<RenderMesh>>,
+    buffers: Res<'w, RenderAssets<GpuShaderBuffer>>,
+    materials: Res<'w, SpecializedMaterialPipelineCache>,
+    pipelines: Res<'w, PipelineCache>,
+}
+
 // At extraction the previous render schedule has completed. Require a full
-// additional frame with the same target and all visible draw pipelines available.
+// additional frame with the same target and all visible draws ready.
 fn observe_frame(
     mut main: ResMut<MainWorld>,
-    images: Res<RenderAssets<GpuImage>>,
-    meshes: Res<RenderAssets<RenderMesh>>,
-    buffers: Res<RenderAssets<GpuShaderBuffer>>,
-    materials: Res<SpecializedMaterialPipelineCache>,
-    pipelines: Res<PipelineCache>,
+    mut commands: Commands,
+    assets: CaptureAssets,
+    captures: Query<&BillboardCapture>,
 ) {
     let Some(view) = main.get_resource::<CaptureView>() else {
         return;
@@ -91,22 +99,32 @@ fn observe_frame(
     }
     let ready_for = |camera: Entity, entity: Entity| {
         let key = RetainedViewEntity::new(camera.into(), None, 0);
-        materials
+        let main_entity = bevy::render::sync_world::MainEntity::from(entity);
+        assets
+            .materials
             .get(&key)
-            .and_then(|ids| ids.get(&bevy::render::sync_world::MainEntity::from(entity)))
-            .is_some_and(|&id| pipelines.get_render_pipeline(id).is_some())
+            .and_then(|ids| ids.get(&main_entity).copied())
+            .is_some_and(|id| assets.pipelines.get_render_pipeline(id).is_some())
     };
     let skeleton = main.get_resource::<SkeletonDraw>();
-    let ready = images.get(&view.target).is_some()
-        && (skeleton.is_some_and(|s| s.only)
-            || (meshes.get(draws.mesh).is_some()
-                && buffers.get(draws.points).is_some()
-                && draws
-                    .entities
-                    .iter()
-                    .all(|&entity| ready_for(view.camera, entity))))
+    // Read the previous frame before deferred commands arm the next one.
+    // The camera can survive a catalogue change, so match both entity IDs.
+    let character_ready = skeleton.is_some_and(|s| s.only)
+        || main.get::<RenderEntity>(view.camera).is_some_and(|camera| {
+            let camera = camera.id();
+            commands
+                .entity(camera)
+                .insert(BillboardCapture::new(draws.entities));
+            assets.buffers.get(draws.points).is_some()
+                && captures
+                    .get(camera)
+                    .is_ok_and(|c| c.submitted(draws.entities))
+        });
+    let ready = assets.images.get(&view.target).is_some()
+        && character_ready
         && skeleton.is_none_or(|s| {
-            meshes.get(s.mesh).is_some() && ready_for(view.overlay.unwrap_or(view.camera), s.entity)
+            assets.meshes.get(s.mesh).is_some()
+                && ready_for(view.overlay.unwrap_or(view.camera), s.entity)
         });
     main.resource_mut::<CaptureStage>().observe_frame(ready);
 }

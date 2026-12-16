@@ -381,7 +381,7 @@ mod tests {
             move |_: Res<RenderDevice>,
                   windows: Query<&Window>,
                   cameras: Query<(&Camera, &RenderTarget, &Msaa, &Projection, &RenderLayers), With<Camera3d>>,
-                  draws: Query<&RenderLayers, With<Mesh3d>>,
+                  draws: Query<&RenderLayers, With<bevy_voxel_anim::BillboardDraw>>,
                   images: Res<Assets<Image>>,
                   captured: Option<Res<CapturedPhoto>>,
                   prepared: Option<Res<PreparedPhoto>>,

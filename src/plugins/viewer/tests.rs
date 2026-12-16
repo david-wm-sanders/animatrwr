@@ -9,7 +9,7 @@ use bevy_voxel_anim::{
     VoxelAnimPlugin, VoxelGeometryCache,
     components::{
         AnimationFinished, AnimationPlayer, AnimationSet, PendingVoxelCharacter, SkeletonData,
-        SkinnedMeshInstance, VoxelSpawnFailed,
+        SkinnedBillboard, VoxelSpawnFailed,
     },
     spawn_voxel_character,
 };
@@ -142,13 +142,10 @@ fn status_cells(world: &mut World) -> Vec<String> {
 
 fn assert_hud_voxels(world: &mut World, expected: usize) {
     // Count actual quads from both passes in the headless app.
-    let mut passes = world.query_filtered::<&Mesh3d, With<SkinnedMeshInstance>>();
-    let meshes = world.resource::<Assets<Mesh>>();
-    let vertices: usize = passes
-        .iter(world)
-        .map(|handle| meshes.get(&handle.0).unwrap().count_vertices())
-        .sum();
-    let gpu = vertices / 8;
+    let mut passes =
+        world.query_filtered::<&bevy_voxel_anim::BillboardDraw, With<SkinnedBillboard>>();
+    let quads: usize = passes.iter(world).map(|draw| draw.point_count).sum();
+    let gpu = quads / 2;
     let expected_line = match world.resource::<super::ViewerHollowing>().active {
         super::VoxelHollowing::Disabled => {
             assert_eq!(gpu, expected);
@@ -195,7 +192,7 @@ fn core_spawns_two_passes_and_reports_completion_once_without_viewer() {
     let world = app.world_mut();
     assert!(world.get::<PendingVoxelCharacter>(id).is_none());
     assert!(world.get::<SkeletonData>(id).is_some());
-    assert_eq!(count::<SkinnedMeshInstance>(world), 2);
+    assert_eq!(count::<SkinnedBillboard>(world), 2);
     assert!(!world.get::<AnimationPlayer>(id).unwrap().playing);
     let mut reader = world.resource::<Messages<AnimationFinished>>().get_cursor();
     let finished: Vec<_> = reader
@@ -294,7 +291,7 @@ fn configure_set_spawns_a_filtered_paused_pose_in_one_update() {
     app.update();
     let world = app.world_mut();
     assert_eq!(count::<PendingVoxelCharacter>(world), 0);
-    assert_eq!(count::<SkinnedMeshInstance>(world), 2);
+    assert_eq!(count::<SkinnedBillboard>(world), 2);
     let (pose, counts, bounds, world_transform) = world
         .query::<(&SkeletonData, &VoxelCounts, &BoneBounds, &GlobalTransform)>()
         .single(world)
@@ -589,7 +586,7 @@ fn hud_reports_a_failed_selection_and_model_switching_recovers() {
     world.remove_resource::<super::benchmark::BenchmarkProgress>();
     next(world);
     assert_eq!(count::<VoxelSpawnFailed>(world), 0);
-    assert_eq!(count::<SkinnedMeshInstance>(world), 2);
+    assert_eq!(count::<SkinnedBillboard>(world), 2);
 }
 
 #[test]
@@ -1317,7 +1314,7 @@ fn assert_viewer_camera(world: &mut World, grid_size: Option<usize>) {
         panic!("expected perspective")
     };
     assert_eq!(p.far, far);
-    let mut passes = world.query_filtered::<Option<&RenderLayers>, With<SkinnedMeshInstance>>();
+    let mut passes = world.query_filtered::<Option<&RenderLayers>, With<SkinnedBillboard>>();
     assert_eq!(passes.iter(world).count(), 2 * grid_size.unwrap_or(1));
     assert!(passes.iter(world).all(|layers| layers.is_none()));
 }
@@ -1356,7 +1353,7 @@ fn viewer_loads_fallback_and_round_trips_the_grid() {
         press_shortcut(world, KeyCode::KeyX);
         assert_viewer_camera(world, (expected == 2).then_some(expected));
         assert_eq!(count::<SkeletonData>(world), expected);
-        assert_eq!(count::<SkinnedMeshInstance>(world), expected * 2);
+        assert_eq!(count::<SkinnedBillboard>(world), expected * 2);
         assert_hud_voxels(world, expected * points_per_character);
         assert_eq!(world.resource::<ViewerSelection>().active, 1);
         assert_eq!(
@@ -1517,7 +1514,7 @@ fn exercise_catalogue(app: App) {
         press_shortcut(world, KeyCode::KeyX);
         assert_viewer_camera(world, grid.then_some(count_models));
         assert_eq!(count::<SkeletonData>(world), expected);
-        assert_eq!(count::<SkinnedMeshInstance>(world), expected * 2);
+        assert_eq!(count::<SkinnedBillboard>(world), expected * 2);
         assert_hud_voxels(world, if grid { grid_total } else { single_total });
         let cache = world.resource::<VoxelGeometryCache>();
         assert_eq!(
@@ -1603,7 +1600,7 @@ fn f12_respects_viewer_state_and_cleans_up_after_timeout() {
     let entities = draws.entities;
     world.run_schedule(Last);
     assert_eq!(world.resource::<PhotoDraws>().entities, entities);
-    assert_eq!(count::<Mesh3d>(world), 4);
+    assert_eq!(count::<bevy_voxel_anim::BillboardDraw>(world), 4);
     world.init_resource::<Assets<Image>>();
     type_key(&mut app, KeyCode::KeyF, "f");
     let world = app.world_mut();
@@ -1619,7 +1616,7 @@ fn f12_respects_viewer_state_and_cleans_up_after_timeout() {
             .diagnostic()
             .contains("timed out")
     );
-    assert_eq!(count::<Mesh3d>(world), 2);
+    assert_eq!(count::<bevy_voxel_anim::BillboardDraw>(world), 2);
     assert!(!world.contains_resource::<PhotoDraws>());
     assert!(!world.contains_resource::<Preparation>());
 }

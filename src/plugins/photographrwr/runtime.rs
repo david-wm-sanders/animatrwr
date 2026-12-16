@@ -270,7 +270,6 @@ struct CharacterAssets<'w, 's> {
     failures: Query<'w, 's, &'static VoxelSpawnFailed>,
     draws: VoxelDraws<'w, 's>,
     materials: Res<'w, Assets<SkinnedBillboardMaterial>>,
-    meshes: Res<'w, Assets<Mesh>>,
     buffers: Res<'w, Assets<ShaderBuffer>>,
 }
 
@@ -293,10 +292,9 @@ impl CharacterAssets<'_, '_> {
         }
         // Validate render-only assets on the spawn frame, before extraction.
         let snapshot = self.draws.snapshot(children, &self.materials)?;
-        let mesh = snapshot.mesh();
         let points = snapshot.points();
-        if !self.meshes.contains(mesh) || !self.buffers.contains(points) {
-            return Err("Missing billboard mesh or point buffer".into());
+        if snapshot.point_count() != counts.gpu || !self.buffers.contains(points) {
+            return Err("Missing or inconsistent billboard geometry or point buffer".into());
         }
         let (bounds, world) = self
             .bounds
@@ -349,7 +347,6 @@ impl CharacterAssets<'_, '_> {
             size: UVec2::new(self.request.width, self.request.height),
             msaa: Msaa::Sample4,
             entities: snapshot.entities(),
-            mesh,
             points,
         }))
     }

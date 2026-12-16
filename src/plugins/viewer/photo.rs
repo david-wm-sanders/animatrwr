@@ -209,7 +209,6 @@ impl Scene<'_, '_> {
             .draws
             .snapshot(children, &self.materials)
             .map_err(|reason| Failure::Technical(reason.to_owned()))?;
-        let mesh = snapshot.mesh();
         let points = snapshot.points();
         let entities = snapshot.spawn_frozen(commands, &mut self.materials, capture::CAPTURE_LAYER);
         let mut preparation = Preparation::default();
@@ -223,7 +222,6 @@ impl Scene<'_, '_> {
             size,
             msaa: *msaa,
             entities,
-            mesh,
             points,
         });
         Ok(())
@@ -356,7 +354,7 @@ mod tests {
     #[expect(
         clippy::float_cmp,
         clippy::too_many_lines,
-        reason = "One GPU lifecycle verifies two captures and that the playback clock changed at all"
+        reason = "One GPU lifecycle verifies three captures and that the playback clock changed at all"
     )]
     fn f12_preserves_pose_excludes_overlays_and_releases_draws() {
         let dir = tempfile::tempdir().unwrap();
@@ -397,49 +395,59 @@ mod tests {
         let start = Instant::now();
         let mut shots = 0;
         let mut initial_time = 0.;
-        let mut second_ready = false;
+        let mut pending = false;
         app.add_systems(PostUpdate, move |world: &mut World| {
             assert!(start.elapsed() < Duration::from_secs(40));
             let world_has_snapshot = world.contains_resource::<Snapshot>();
-            let Ok(mut player) = world
-                .query_filtered::<&mut AnimationPlayer, With<DemoCharacter>>()
+            if let Ok((entity, mut player)) = world
+                .query_filtered::<(Entity, &mut AnimationPlayer), With<DemoCharacter>>()
                 .single_mut(world)
-            else {
+            {
+                if shots == 0 {
+                    player.playing = false;
+                    initial_time = player.time;
+                } else if shots == 2 && world_has_snapshot {
+                    player.playing = true;
+                } else if shots == 3 && world_has_snapshot {
+                    // The frozen pair must finish without either live draw.
+                    world.despawn(entity);
+                }
+            } else if shots != 3 {
                 return;
-            };
-            if shots == 0 {
-                player.playing = false;
-                initial_time = player.time;
-            }
-            if shots == 2 && world_has_snapshot {
-                player.playing = true;
             }
             if let Some(notice) = world.remove_resource::<Notice>() {
                 assert!(notice.result.is_ok(), "{:?}", notice.result);
                 assert_eq!(world.query::<&Camera3d>().iter(world).count(), 1);
-                assert_eq!(world.query::<&Mesh3d>().iter(world).count(), 2);
-                if shots == 2 {
-                    assert_ne!(
-                        world
-                            .query::<&AnimationPlayer>()
-                            .single(world)
-                            .unwrap()
-                            .time,
-                        initial_time
-                    );
+                assert_eq!(
+                    world
+                        .query::<&bevy_voxel_anim::BillboardDraw>()
+                        .iter(world)
+                        .count(),
+                    if shots == 3 { 0 } else { 2 }
+                );
+                if shots == 3 {
                     world.write_message(AppExit::Success);
                     return;
+                }
+                if shots == 2 {
+                    let mut player = world
+                        .query::<&mut AnimationPlayer>()
+                        .single_mut(world)
+                        .unwrap();
+                    assert_ne!(player.time, initial_time);
+                    player.playing = false;
+                    player.time = initial_time;
                 }
                 *world.resource_mut::<AnimationViewer>() = AnimationViewer {
                     show_ui: false,
                     show_sticks: false,
                 };
-                second_ready = true;
+                pending = false;
                 return;
             }
             // A real key message is consumed on the following PreUpdate.
             // Wait for completion before queuing the next one.
-            if shots == 2 || (shots == 1 && !second_ready) {
+            if pending {
                 return;
             }
             if shots == 0
@@ -466,6 +474,7 @@ mod tests {
                 );
             }
             shots += 1;
+            pending = true;
         });
         assert_eq!(app.run(), AppExit::Success);
         let mut files = std::fs::read_dir(dir.path())
@@ -473,11 +482,15 @@ mod tests {
             .map(|file| file.unwrap().path())
             .collect::<Vec<_>>();
         files.sort();
-        assert_eq!(files.len(), 2);
-        assert_eq!(
-            std::fs::read(&files[0]).unwrap(),
-            std::fs::read(&files[1]).unwrap()
-        );
+        assert_eq!(files.len(), 3);
+        let expected = std::fs::read(&files[0]).unwrap();
+        for path in &files[1..] {
+            assert!(
+                std::fs::read(path).unwrap() == expected,
+                "{}",
+                path.display()
+            );
+        }
         let mut reader = png::Decoder::new(std::io::BufReader::new(
             std::fs::File::open(&files[0]).unwrap(),
         ))

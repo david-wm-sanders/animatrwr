@@ -12,12 +12,10 @@
 //!
 //! Each character owns one row in a shared skin matrix buffer. Both render children
 //! reserve their `MeshTag` for that row. Read the evaluated matrices from
-//! [`components::SkeletonData`] on the character root. The compact mesh has no
-//! position attribute. Billboards write depth in the main pass and skip Bevy's
+//! [`components::SkeletonData`] on the character root. Each model variant has a
+//! point buffer. All characters and cameras use one shared index buffer per
+//! render device. Billboards write depth in the main pass and skip Bevy's
 //! prepass and shadow maps, even when the host enables them.
-//!
-//! Run `cargo run -p bevy_voxel_anim --example playback` to exercise the bundled
-//! two-bone animation without a window, graphics adapter or game installation.
 #![warn(missing_docs)]
 #![deny(rustdoc::broken_intra_doc_links)]
 
@@ -26,9 +24,10 @@ mod bounds;
 mod cache;
 pub mod components;
 mod material;
-mod mesh;
+mod point_buffer;
 mod point_cloud;
 mod poses;
+mod render;
 mod rotation;
 mod snapshot;
 mod spawn;
@@ -40,10 +39,10 @@ pub use bounds::BoneBounds;
 pub use cache::{VoxelCounts, VoxelGeometryCache};
 use components::AnimationFinished;
 pub use material::{SkinnedBillboardMaterial, SkinnedUniforms, VoxelRenderSettings};
-pub use mesh::build_voxel_billboard_mesh;
 pub use point_cloud::{CharacterHollowing, VoxelHollowing, surface_points};
+pub use render::BillboardDraw;
 pub use rotation::{PoseSampler, RotationMethod, RotationSettings, TransportRange};
-pub use snapshot::{VoxelDraws, VoxelSnapshot};
+pub use snapshot::{BillboardCapture, VoxelDraws, VoxelSnapshot};
 pub use spawn::{spawn_voxel_character, spawn_voxel_character_with_playback};
 
 /// Common imports for spawning characters, controlling playback and observing completion.
@@ -104,6 +103,7 @@ impl Plugin for VoxelAnimPlugin {
         if !app.is_plugin_added::<RwrAssetPlugin>() {
             app.add_plugins(RwrAssetPlugin);
         }
+        render::register(app);
         app.add_plugins(MaterialPlugin::<SkinnedBillboardMaterial>::default())
             .init_resource::<poses::PoseTable>()
             .init_resource::<VoxelRenderSettings>()

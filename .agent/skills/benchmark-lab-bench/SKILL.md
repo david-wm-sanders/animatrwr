@@ -69,8 +69,8 @@ For a catalogue or cache change, first run `cargo test -p animatrwr --lib instal
 Compare median and nearest-rank P95 in milliseconds. Lower is faster. For both presets the transition P95 is the slowest observed transition in that direction. Keep cold entry separate. Frame intervals include renderer backpressure and cannot isolate GPU time or presentation latency.
 
 - **Material writes** count Bevy material modification events across both passes in the measured frames. Expect zero for a static paused grid. Investigate unexpected writes before inferring upload cost. Event counts do not measure GPU transfers.
-- **Cache reuse** — Compare `first_grid` and `last_grid` for cumulative hits, misses, meshes and buffers built, retained entries and payload bytes. Further hits are expected. Investigate new builds or misses after warmup with unchanged models and filters.
-- **Geometry** — Point totals and percentage removed cover the characters spawned at each snapshot, including off-screen ones. Cache entries can remain after returning to a single character. Compare like views. Payload bytes estimate one copy of vertex, index and point data. Measure process and GPU memory separately if needed.
+- **Cache reuse** — Compare `first_grid` and `last_grid` for cumulative hits, misses, point buffers built, retained entries and payload bytes. The legacy `meshes_built` field stays at zero with the shared index buffer. Further hits are expected. Investigate new builds or misses after warmup with unchanged models and filters.
+- **Geometry** — Point totals and percentage removed cover the characters spawned at each snapshot, including off-screen ones. Cache entries can remain after returning to a single character. Compare like views. Payload bytes include cached point records and the shared index buffer once. Check `shared_index_buffer_quads` and `shared_index_buffer_bytes` for retained capacity after larger draws. Measure process and GPU memory separately if needed.
 
 ## Report the result
 

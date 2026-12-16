@@ -1,6 +1,4 @@
 import bevy_pbr::render::mesh_view_bindings::view;
-import bevy_pbr::render::mesh_functions::get_world_from_local;
-import bevy_pbr::render::mesh_functions::get_tag;
 import bevy_pbr::render::view_transformations::position_world_to_clip;
 
 // Keep in sync with bevy_rwr_assets::MAX_BONES.
@@ -17,7 +15,7 @@ struct SkinnedUniforms {
     outline_depth_offset: f32,
 }
 
-// Binding 1 mirrors VoxelGpuPoint in mesh.rs.
+// Binding 1 mirrors VoxelGpuPoint in point_buffer.rs.
 // Each 32-byte record holds a rest center, packed RGBA (red in the low
 // byte), a zero-based bone index and eight bytes of trailing padding.
 struct VoxelPoint {
@@ -37,10 +35,16 @@ var<storage, read> voxel_points: array<VoxelPoint>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(2)
 var<storage, read> poses: array<array<mat4x4<f32>, MAX_BONES>>;
 
-// Batching can add a base-vertex offset. Keep the point index model-local.
+struct Character {
+    world_from_local: mat4x4<f32>,
+    pose_slot: u32,
+}
+
+@group(2) @binding(0) var<uniform> character: Character;
+
+// With a zero base vertex, the shared index buffer supplies the packed point index and corner.
 struct VertexInput {
-    @builtin(instance_index) instance_index: u32,
-    @location(1) packed_point_index_and_corner: u32,
+    @builtin(vertex_index) packed_point_index_and_corner: u32,
 }
 
 struct VertexOutput {
@@ -78,10 +82,11 @@ fn vertex(in: VertexInput) -> VertexOutput {
     let corner = in.packed_point_index_and_corner & 3u;
     let quad_corner = vec2<f32>(f32(corner & 1u), f32(corner >> 1u)) - vec2<f32>(0.5);
     let bone_idx = min(point.bone_index, MAX_BONES - 1u);
-    let bone = poses[get_tag(in.instance_index)][bone_idx];
+    let slot = character.pose_slot;
+    let bone = poses[slot][bone_idx];
     let skinned_local = bone * vec4<f32>(point.position.xyz, 1.0);
     // Apply the character transform after skinning so grid instances stay separate.
-    let world_from_local = get_world_from_local(in.instance_index);
+    let world_from_local = character.world_from_local;
     let center_world = (world_from_local * skinned_local).xyz;
 
     let cam_right = view.world_from_view[0].xyz;

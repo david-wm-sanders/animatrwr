@@ -37,7 +37,7 @@ The old `animatrwr::systems`, `components` and `parsing` modules have been remov
 | `plugins::voxel_anim`, runtime plugin, system sets and spawn helpers from the root or `systems` | `bevy_voxel_anim` |
 | Player, transition, skeleton, model and animation handles, spawn failure and completion message | `bevy_voxel_anim::components` |
 | Root and viewer `VoxelHollowing`, render settings and cache | `bevy_voxel_anim::{VoxelHollowing, VoxelRenderSettings, VoxelGeometryCache}` |
-| `systems::{SkinnedBillboardMaterial, SkinnedUniforms, build_voxel_billboard_mesh}` | Same names in `bevy_voxel_anim` |
+| `systems::{SkinnedBillboardMaterial, SkinnedUniforms}` | Same names in `bevy_voxel_anim` |
 | `components::AnimationViewer`, `systems::{DemoCharacter, setup_scene}` | `animatrwr::plugins::viewer` |
 | `ViewerPlugin`, `plugins::photographrwr` | Remain in `animatrwr` |
 
@@ -88,10 +88,24 @@ The spawning API is unchanged. Remove the experimental `compact-mesh` and `share
 | `SkinnedUniforms::bones` | Read `SkeletonData::skin_matrices` on the character root after `VoxelAnimSet::Animate`. Skinning bypass uploads identity matrices while leaving the evaluated skeleton available. |
 | Custom `SkinnedBillboardMaterial` literals | Supply `poses: Handle<ShaderBuffer>` at binding 2 alongside the point buffer at binding 1. Each row stores 17 model-space skin matrices. The two draws for one character must reference the same buffer and row. |
 | Custom render child tags | Reserve `MeshTag` on both billboard children for the row index. Put application identifiers on the root or use a separate component. Despawning a character frees its row for reuse. |
-| Reading `Mesh::ATTRIBUTE_POSITION` | Use the source model for rest positions and the plugin's animated bounds for culling. The only vertex attribute is a packed `u32` at location 1. The upper 30 bits select a point and the low two select a corner. |
+| Reading `Mesh::ATTRIBUTE_POSITION` | Use the source model for rest positions and the plugin's animated bounds for culling. The 0.2.0 compact mesh stored a packed attribute at location 1. The [shared index buffer](#shared-index-buffer) now supplies that value directly. |
 | Prepass or shadow consumers | The billboard material writes main-pass depth but skips prepass textures and shadow maps. Other materials keep their own pass settings. |
 
 Both passes share a character's matrices, including when several characters use the same model at different times. A change to any row uploads the populated range of the table. A fully unchanged pose table needs no upload. A frozen capture copies the selected row so playback and row reuse can continue independently.
+
+## Shared index buffer
+
+The standard build uses one [shared index buffer](../crates/bevy_voxel_anim/src/render/shared_index_buffer.rs) per render device. Remove the experimental `c3` feature from manifests and commands. Run `cargo dev` for the viewer. Standalone hosts still add `VoxelAnimPlugin` after `DefaultPlugins` and use the same character spawn helpers.
+
+| Previous API | How to migrate |
+| --- | --- |
+| `build_voxel_billboard_mesh`, `Mesh3d` or the experimental `BillboardMesh` on voxel children | Let the plugin prepare the draws. Query `bevy_voxel_anim::BillboardDraw` for each pass and read `point_count`. Use `VoxelCounts::gpu` on the root to count a character once. |
+| `components::SkinnedMeshInstance` | Use `components::SkinnedBillboard` for the live child’s skeleton and source model. The old name remains an alias. |
+| `VoxelGeometryCache::with_shared_meshes()` | Remove the explicit insertion. The plugin initialises the cache and shares the index buffer automatically. |
+| `VoxelGeometryCache::meshes_built()` or experimental `index_capacity()` | Read `shared_index_buffer_capacity()` in quads and `shared_index_buffer_bytes()` in bytes. Both are zero before allocation. `payload_bytes()` counts cached point records and the retained allocation once. |
+| `VoxelSnapshot::mesh()` or experimental `geometry()` and `BillboardGeometry` | Use `point_count()` for the draw size and `points()` for the point buffer ID. `spawn_frozen` keeps the selected pose independent of live playback. |
+
+The [opaque draw](../crates/bevy_voxel_anim/src/render.rs) binds the shared index buffer at offset zero and uses a zero base vertex. The shader takes the point number from the high bits of `vertex_index` and the corner from the low two bits. The buffer uses 16-bit indices through 16,384 quads, then grows to 32-bit indices and retains that capacity until device replacement. Host meshes and skeleton overlays keep their regular Bevy mesh pipelines.
 
 ## Schedule character systems
 

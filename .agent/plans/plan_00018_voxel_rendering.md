@@ -1,12 +1,12 @@
 # animatrwr — Voxel rendering and GPU draw strategies
 
-**Status** — A + D2 permanent and verified · C3 proposed first for Stage 3 · Bevy 0.20.1
+**Status** — Shared index buffer permanent · Stage 4 deferred · Stage 5 next · Bevy 0.20.1
 
 Can we render the existing voxel point buffers directly, keep the depth-aware outlines and sustain 60 FPS in a fully visible LAB BENCH grid? Investigate frame time, geometry memory and grid entry cost separately.
 
-**Decision** — Use compact meshes and a shared pose table together in `bevy_voxel_anim` 0.2.0. Run `cargo dev` with no extra features. The original baseline is `e992a54`. Revision `14580b2` preserves the four experimental configurations for comparisons. Use the permanent path as the reference for future work.
+**Decision** — Use the [shared index buffer](#c3--share-one-index-buffer-across-models) with D2's shared pose table and 32-byte point records as the reference for future rendering experiments. Stage 3 verified visual and playback parity and reduced cached geometry from 26.03 to 16.20 MiB. Frame times and grid entry costs for the shared index buffer remain unmeasured.
 
-**Next question** — Can a [shared index buffer (C3)](#c3--share-one-index-buffer-across-models) remove most of the remaining mesh memory while preserving independent playback and the current frame times? Start with the production renderer on `main` at `1b3cf23`. The 60 FPS target is already met. Measure whether further savings justify owning a custom draw.
+**Current builds** — The viewer, LAB BENCH, Photographrwr and standalone plugin use the shared index buffer by default. Use `cargo dev` with no renderer flags. Revision `569c0b0` preserves both paths for the deferred comparison. The original baseline is `e992a54`. Revision `14580b2` preserves the four earlier experimental configurations.
 
 ## Progress
 
@@ -14,16 +14,17 @@ Can we render the existing voxel point buffers directly, keep the depth-aware ou
 | --- | --- | --- |
 | 1 | [Profile the current renderer](#stage-1--profile-the-current-renderer) | Complete · D2 selected |
 | 2 | [Isolate material and mesh costs](#stage-2--isolate-material-and-mesh-costs) | A + D2 adopted · [Verification](#production-renderer--a--d2) |
-| 3 | [Prototype a custom opaque draw](#stage-3--prototype-a-custom-opaque-draw) | Proposed · C3 first |
-| 4 | [Compare billboard strategies](#stage-4--compare-billboard-strategies) | Pending · C3, C1, C2 and B against A + D2 |
-| 5 | [Compact point records](#stage-5--compact-point-records) | On hold until Checkpoint B |
+| 3 | [Prototype a custom opaque draw](#stage-3--prototype-a-custom-opaque-draw) | Complete · C3 selected at Checkpoint B |
+| 4 | [Compare billboard strategies](#stage-4--compare-billboard-strategies) | Deferred · C3 against A + D2 |
+| Pre-5 | [Make the shared index buffer permanent](#pre-stage-5--make-the-shared-index-buffer-permanent) | Complete |
+| 5 | [Compact point records](#stage-5--compact-point-records) | Next · Use the shared index buffer as the baseline |
 | 6 | [Evaluate shared buffers and indirect draws](#stage-6--evaluate-shared-buffers-and-indirect-draws) | Conditional · E |
 | 7 | [Evaluate compute skinning and culling](#stage-7--evaluate-compute-skinning-and-culling) | Conditional · F |
 | 8 | [Verify and decide](#stage-8--verify-and-decide) | Pending · Checkpoint C |
 
-## What we draw today
+## A + D2 production baseline
 
-The [geometry cache](../../crates/bevy_voxel_anim/src/cache.rs) filters points on a cache miss. The viewer shares [billboard meshes](../../crates/bevy_voxel_anim/src/mesh.rs) between variants with equal retained point counts. Each variant has its own immutable point buffer. Each character's two [materials](../../crates/bevy_voxel_anim/src/material.rs) read the same row of 17 skin matrices in the [pose table](../../crates/bevy_voxel_anim/src/poses.rs).
+The [geometry cache](../../crates/bevy_voxel_anim/src/cache.rs) filters points on a cache miss. In the A + D2 baseline the viewer shared billboard meshes between variants with equal retained point counts. Each variant has its own immutable point buffer. Each character's two [materials](../../crates/bevy_voxel_anim/src/material.rs) read the same row of 17 skin matrices in the [pose table](../../crates/bevy_voxel_anim/src/poses.rs).
 
 The [vertex shader](../../crates/bevy_voxel_anim/src/skinned_billboard.wesl) fetches the rest centre, colour and bone index from storage. It skins the centre, applies the character transform and expands a camera-facing square. The outline uses a larger square with a reverse-Z depth adjustment that preserves its projected size.
 
@@ -54,7 +55,7 @@ The [benchmark](../../src/plugins/viewer/benchmark.rs) counts modified material 
 
 ## Options
 
-A and D2 are in production. B and C1–C3 are alternative ways to submit the same voxel data. Keep the 32-byte point record, shared pose table and both billboard passes fixed throughout this comparison.
+Keep the 32-byte point record, shared pose table and both billboard passes fixed for A + D2 and C3. B, C1 and C2 remain documented for future consideration. Defer implementation and measurement of all three.
 
 ### A · Remove placeholder positions
 
@@ -119,7 +120,7 @@ Use `TriangleList` and `draw(0..6*n, 0..1)`. With first vertex zero, `vertex_ind
 
 Counts assume 522,838 visible voxels and two passes. They describe logical vertex work before culling and hardware reuse. All paths produce 2,091,352 triangles. None inherently reduces the number of character draws or point-buffer bindings.
 
-**Character lookup** — The [production shader](../../crates/bevy_voxel_anim/src/skinned_billboard.wesl) passes Bevy's instance index to both `get_world_from_local` and `get_tag`. A custom draw with `0..1` supplies zero for every character. Start with an explicit transform and pose slot per draw across all four candidates. C3 and C2 can later test Bevy's helpers if the draw supplies the correct per-view mesh instance index. A pose slot alone cannot substitute for that index. B and C1 already use the instance index to select the voxel.
+**Character lookup** — The [production shader](../../crates/bevy_voxel_anim/src/skinned_billboard.wesl) passes Bevy's instance index to both `get_world_from_local` and `get_tag`. A custom draw with `0..1` supplies zero for every character. Start C3 with an explicit transform and pose slot per draw. Bevy's helpers would require the correct per-view mesh instance index. A pose slot alone cannot substitute for that index.
 
 ### D · Share character pose data
 
@@ -166,16 +167,14 @@ Estimates use 524,847 cached points including the initial 2,009-point single cha
 
 ```mermaid
 flowchart TD
-    P[Profile the original renderer] --> M[A + D2 · Production reference]
+    P[Profile the original renderer] --> M[A + D2 · Production baseline]
     M --> C3[Stage 3 · Shared index buffer]
     C3 --> Q{Correct poses, outlines and captures?}
     Q -->|No| R[Diagnose or stop and review]
-    Q -->|Yes| C1[Stage 4 · Instanced strip]
-    C1 --> C2[Continuous triangle list]
-    C2 --> B[Instanced indexed quad]
-    B --> K{Checkpoint B · Which path earns its cost?}
-    M --> K
-    K -->|After review| S[Stage 5 · Compare point layouts on selected path]
+    Q -->|Yes| K[Checkpoint B · C3 selected as reference]
+    K -.-> T[Stage 4 · Deferred comparison with A + D2]
+    K --> D[Pre-Stage 5 · Make C3 permanent]
+    D --> S[Stage 5 · Compare point layouts on C3]
     S --> E[E · Indirect draws if submission is expensive]
     S --> F[F · Compute if repeated skinning is expensive]
     S --> V[Verify and decide]
@@ -329,7 +328,7 @@ Bevy 0.20.1 derives vertex count and stride from the mesh attributes. Its mesh p
 
 At `14580b2` the prototype used `cargo dev --features compact-mesh` for A alone and `cargo dev --features compact-mesh,shared-poses` for A with D2. The original layout was still available at that revision. See the [migration guide](../../docs/workspace-migration.md#upgrade-bevy_voxel_anim-to-020) for the permanent layout.
 
-The [mesh tests](../../crates/bevy_voxel_anim/src/mesh.rs) check the four packed words for a complete quad, the vertex stride, material pass settings and actual mesh byte counts for 16,384 and 16,385 voxels. The compact layout uses 60 bytes per voxel with 16-bit indices and 72 with 32-bit indices, including 32 bytes of point data. The [bounds tests](../../crates/bevy_voxel_anim/tests/playback.rs) continue to check the shader inputs across animation, cross-fades and skinning bypass.
+The mesh tests at `14580b2` checked the four packed words for a complete quad, the vertex stride, material pass settings and actual mesh byte counts for 16,384 and 16,385 voxels. The compact layout uses 60 bytes per voxel with 16-bit indices and 72 with 32-bit indices, including 32 bytes of point data. The [bounds tests](../../crates/bevy_voxel_anim/tests/playback.rs) continue to check the shader inputs across animation, cross-fades and skinning bypass.
 
 Each compact configuration matched all four Photographrwr references and all eight mixed-animation viewer views byte for byte. A second set of eight viewer views enabled depth and normal prepasses, a directional light with shadow maps, a floor and a cuboid using Bevy's standard material. Both compact configurations matched the original host captures byte for byte. The mixed grid had 152 of 534 billboard entities visible in the normal scene and 160 in the host scene across builds. These are Bevy visibility counts across views, including the light. This verifies coexistence with the host's passes. It does not establish that the original placeholder geometry produced useful voxel shadows.
 
@@ -382,42 +381,110 @@ Repeated the above Standard settings in fresh processes, alternating the retaine
 
 Full-grid playing p95 ranged from 9.108 to 9.589 ms for the prototype and 9.105 to 9.926 ms for 0.2.0. The latter median was 0.626 ms slower. The ranges overlap and the partial-grid ordering reversed. All runs met the 16.67 ms target, retained 27,293,760 bytes of cached geometry and reported zero playing and paused material writes. See [run order](../../target/voxel-rendering/14580b2/commands.txt), [individual results](../../target/voxel-rendering/14580b2/results.tsv) and [local evidence](../../target/voxel-rendering/14580b2/).
 
-**Next experiment proposed** — Prototype C3, then compare C1, C2 and B against it and the permanent renderer. Keep point-record compression separate until Checkpoint B.
+**Next experiment** — Prototype C3 only. Keep point-record compression separate until Checkpoint B.
 
 ### Stage 3 — Prototype a custom opaque draw
 
 #### 3.1 · Establish the draw and character lookup
 
-- [ ] Keep A + D2 as the ordinary build. Put C3 behind an experimental selection. Use Bevy's [custom phase item](https://bevy.org/examples/shaders/custom-phase-item/) and [instancing](https://bevy.org/examples/shaders/custom-shader-instancing/) examples to trace extraction, preparation, queuing and draw commands.
-- [ ] Reuse `Opaque3d`, the camera, depth target, MSAA, animated bounds and per-view culling. Preserve indirect drawing for unrelated objects. Check what currently depends on `Mesh3d` before replacing the billboard draws.
-- [ ] Share character selection, point and pose bindings, skinning, colour, outline and depth logic across candidates. Vary only the topology, draw command and point/corner lookup. Keep per-frame poses out of material assets.
+- [x] Trace extraction, preparation, queuing and draw commands in Bevy 0.20.1's [custom phase item](https://bevy.org/examples/shaders/custom-phase-item/) and [instancing](https://bevy.org/examples/shaders/custom-shader-instancing/) examples. Use the first example's per-view `NonMesh` queue and the second's view bindings. Leave camera-wide indirect drawing and frustum culling enabled.
+- [x] Keep A + D2 as the ordinary build. Select the experimental draw with `--features c3`.
+- [x] Identify the current mesh dependencies. [Spawn and F5](../../crates/bevy_voxel_anim/src/spawn.rs) assign meshes to both passes. [F12](../../crates/bevy_voxel_anim/src/snapshot.rs) validates the shared mesh and freezes a separate pose at slot zero. [Photographrwr](../../src/plugins/photographrwr/capture.rs) waits for the GPU mesh and both material pipelines. Skeleton overlays use a separate mesh and still need those checks.
+- [x] Reuse `Opaque3d`, the camera, depth target, MSAA, animated bounds and per-view culling. Preserve indirect drawing for unrelated objects.
+- [x] Preserve point and pose bindings, skinning, colour, outline and depth logic. Keep per-frame poses out of material assets.
+
+**3.1 · Draw contract** — The [C3 draw](../../crates/bevy_voxel_anim/src/render.rs) uses the existing mesh's index range with a zero base vertex. The shader reads the packed word from `vertex_index`. No vertex buffer is bound. The compact meshes still occupy cache space until 3.2. Group 2 supplies the render child's world transform and pose slot through a dynamic uniform. Group 3 keeps the existing material, point and pose bindings. Both paths share the [billboard shader](../../crates/bevy_voxel_anim/src/skinned_billboard.wesl).
+
+**Initial check** — Four [Photographrwr images](../../target/voxel-rendering/300dcb5/) matched the A + D2 references byte for byte. Used `cargo build --locked --features c3 --bin animatrwr`, vanilla `soldier_agent_female` and `soldier_cowboy_pink`, `running` at 0.35 s, 640 × 640, pitch 15°, yaw 0° and 45°. Capture checks the queued opaque pipeline for custom draws and still waits for the current mesh and point buffer.
+
+**Mixed scenes** — Eight [viewer captures](../../target/voxel-rendering/300dcb5/c3-shots/) and eight [host captures](../../target/voxel-rendering/300dcb5/c3-host-shots/) matched the production references byte for byte at 800 × 600 with 4× MSAA. Used the [Stage 2 fixture](../../target/voxel-rendering/dfb0f22/reference.rs) with 267 independently posed characters, overlapping pairs and moving cameras. The host includes standard materials, depth and normal prepasses and a shadow-casting light.
+
+The grid reported 152/534 visible draw children for both paths in the ordinary viewer. With the host light, A + D2 reported 160 and C3 reported 152. Bevy 0.20.1's directional light visibility query selects `Mesh3d` and marks entities visible across views (`bevy_light/src/lib.rs:368,506`). C3 uses a separate visibility class. The extra eight light-visible children have no effect on the camera image. Neither path submits voxel shadow draws.
+
+**Checks on the working tree based on `300dcb5`** — Formatting, strict workspace Clippy for all targets and locked workspace tests passed (219 default, 220 with C3). Five additional Photographrwr GPU tests and the F12 playback test passed with C3. The default headless capture smoke test also passed. At `569c0b0`, `cargo dev` selected A + D2 and `cargo dev --features c3` selected the direct draw. No performance claims at this stage. Include the per-draw uniform upload, even on paused frames, in Stage 4.
 
 #### 3.2 · Implement the C3 buffer and draw
 
-- [ ] Build one prefix-addressable index buffer per render device. Start at 16,384 quads with `u16`. Record capacity, bytes, allocations and any growth. Use the same allocation across characters, cameras and both passes.
-- [ ] Skip empty draws. Check `6 * n`, the largest vertex index and the device's buffer limit before allocation or submission. Bind from index zero and force base vertex zero. Test the first and last quad for 1, 16,383, 16,384 and 16,385 points. Verify 65,535 is usable in the indexed triangle list.
-- [ ] Grow to `u32` when necessary. Alternate small and large models in one frame and across despawns, F5 switches and catalogue changes. Check stale bindings, in-flight resources and unnecessary rebuilds.
+- [x] Remove per-model mesh construction from C3. Carry the retained count through the cache, render children, F5 and F12. Check that the default path still supplies its mesh ID to Photographrwr.
+- [x] Build one prefix-addressable index buffer per render device. Start at 16,384 quads with `u16`. Record capacity, bytes, allocations and any growth. Use the same allocation across characters, cameras and both passes.
+- [x] Skip empty draws. Check `6 * n`, the largest vertex index and the device's buffer limit before allocation or submission. Bind from index zero and force base vertex zero. Test the first and last quad for 1, 16,383, 16,384 and 16,385 points. Verify 65,535 is usable in the indexed triangle list.
+- [x] Grow to `u32` when necessary. Alternate small and large models in one frame and across despawns, F5 switches and catalogue changes. Check stale bindings, in-flight resources and unnecessary rebuilds.
+
+**3.2 · Allocation policy** — The [render device resource](../../crates/bevy_voxel_anim/src/render/shared_index_buffer.rs) allocates on the first non-empty draw. Preparation picks the largest required prefix across visible children before any camera renders. It rounds larger requests up to a power of two within the device and draw limits, retaining capacity until device replacement. Each draw binds the current buffer from byte zero and calls `draw_indexed(0..6*n, 0, 0..1)`. The old handle drops after the replacement is ready so wgpu can finish any in-flight work.
+
+| GPU test on the working tree based on `2de7419` | Format | Capacity in quads | Buffer bytes | Cumulative allocations |
+| --- | --- | ---: | ---: | ---: |
+| One-point character alongside 16,384 points | `u16` | 16,384 | 196,608 | 1 |
+| Replace the second character with 16,385 points | `u32` | 32,768 | 786,432 | 2 |
+| Switch to Faces, restore full detail, respawn at 16,384 | `u32` | 32,768 | 786,432 | 2 |
+
+The [windowless GPU test](../../tests/shared_index_buffer.rs) shows only the final quad of each character. Both complete 24 × 24 coloured squares survived all five captures, including the triangle using index 65,535. Run `cargo test --locked --test shared_index_buffer -- --ignored --nocapture`. The [allocation log](../../target/voxel-rendering/2de7419/growth-2.log) shows two uploads. The old and new index payloads together total 960 KiB during replacement. This excludes temporary CPU data and driver overhead.
+
+**Catalogue changes** — A [Photographrwr export](../../target/voxel-rendering/2de7419/sequence.log) visited synthetic models with 1, 16,383, 16,384, 16,385, 1, 16,385 and 16,384 points in that order. Only the last quad was in view. All [seven PNGs](../../target/voxel-rendering/2de7419/sequence/) were byte-identical and showed the complete outlined square. The cache held at most one geometry. The device grew its buffer once, on model four, and reused it for the remaining models.
+
+**Checks on the working tree based on `2de7419`** — Formatting, strict all-target workspace Clippy and locked workspace tests passed in both configurations (219 default, 222 with C3). The default headless capture smoke test and [ten additional C3 checks](../../target/voxel-rendering/2de7419/installed-c3.log) passed, including F12, Photographrwr, the installed grid and ten package switching cycles. Four 640 × 640 C3 captures of the female agent and pink cowboy running at 0.35 s, yaw 0° and 45°, pitch 15°, matched the reference PNGs byte for byte. Full parity checks remain in 3.3 and timings in Stage 4.
 
 #### 3.3 · Prove visual and playback parity
 
-- [ ] Start with one character, then two copies of the same model with different transforms, clocks and pose slots. Despawn one and reuse its slot. Verify both passes on each survivor. Include a non-zero pose slot and a deliberately different character draw order.
-- [ ] Compare fixed-pose and mixed-animation images with A + D2. Check winding, the shared diagonal, depth bias, bone colours, skinning bypass and per-view culling. Confirm that memory accounting excludes any retired mesh allocations and counts the shared buffer once.
-- [ ] Establish a GPU readiness signal for [Photographrwr](../../src/plugins/photographrwr/capture.rs). Preserve [F12 snapshots](../../crates/bevy_voxel_anim/src/snapshot.rs) while the live character continues playing or despawns.
+- [x] Start with one character, then two copies of the same model with different transforms, clocks and pose slots. Despawn one and reuse its slot. Verify both passes on each survivor. Include a non-zero pose slot and a deliberately different character draw order.
+- [x] Compare fixed-pose and mixed-animation images with A + D2. Check winding, the shared diagonal, depth bias, bone colours, skinning bypass and per-view culling. Confirm that memory accounting excludes any retired mesh allocations and counts the shared buffer once.
+- [x] Establish a GPU readiness signal for [Photographrwr](../../src/plugins/photographrwr/capture.rs). Preserve [F12 snapshots](../../crates/bevy_voxel_anim/src/snapshot.rs) while the live character continues playing or despawns.
 
-**Stage 3 exit** — Record the lookup contract, image comparisons, buffer sizes and any host compatibility limits. Resolve incorrect poses, missing draws or stale captures before comparing speed. Stop for review if the custom path cannot preserve the production behaviour.
+**Pose lookup** — The [two-camera fixture](../../target/voxel-rendering/f71b99b/verify_pose_pair.rs) used the bundled 29-point arm twice. The left arm at X = −4 started in slot 0 at 0 s. The right arm at X = 4 used slot 1 at 1 s. Removing the left arm and respawning it at 0.5 s reused slot 0. The right arm stayed pixel-identical throughout. Each active arm showed both solid colour and black outline.
+
+The fixture split the C3 opaque bin into individual draws immediately before submission, then restored the bin. Both [ascending](../../target/voxel-rendering/f71b99b/c3-pair.log) and [descending](../../target/voxel-rendering/f71b99b/reverse-pair.log) entity order matched all 16 [A + D2 PNGs](../../target/voxel-rendering/f71b99b/default-pair/) byte for byte. This exercises the render child's dynamic uniform offset independently of the slot, pass and submission order. The two pose clocks were held at fixed samples for comparison.
+
+**Per-view culling** — The [opaque phase trace](../../target/voxel-rendering/f71b99b/views.log) showed four draws in the wide camera and only the selected arm's two passes in the narrow camera. Moving the narrow camera left and back changed those IDs correctly. All eight narrow images matched the corresponding half of the wide image pixel for pixel, including the empty view, [bone colours](../../target/voxel-rendering/f71b99b/c3-pair/bone-0.png) and [skinning bypass](../../target/voxel-rendering/f71b99b/c3-pair/bypass-0.png). The filled squares and 3.2 boundary test showed both triangles with no diagonal gap.
+
+**Mixed scenes · working tree based on `f71b99b`** — Rebuilt the [viewer fixture](../../target/voxel-rendering/f71b99b/reference.rs) in both configurations. All eight [C3 viewer PNGs](../../target/voxel-rendering/f71b99b/final-shots/) and eight [C3 host PNGs](../../target/voxel-rendering/f71b99b/final-host-shots/) matched their respective [viewer](../../target/voxel-rendering/f71b99b/default-shots/) and [host](../../target/voxel-rendering/f71b99b/default-host-shots/) references byte for byte. These cover 267 independently posed players, a partial grid, both overlap orders and five camera angles or distances at 800 × 600 with 4× MSAA. The host still reports the eight extra light-visible A + D2 children described in 3.1.
+
+| Cache after grid entry | Variants | Retained points | Billboard meshes built | Shared index bytes | Geometry payload |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| [A + D2](../../target/voxel-rendering/f71b99b/default-check.log) | 268 | 524,847 | 191 | 0 | 27,293,760 B |
+| [C3](../../target/voxel-rendering/f71b99b/final-check.log) | 268 | 524,847 | 0 | 196,608 | 16,991,712 B |
+
+C3 accounts for exactly `524,847 × 32 + 16,384 × 6 × 2` bytes across both passes. This is cached geometry only. Pose and character uniforms, staging allocations and driver overhead are separate.
+
+**Capture readiness** — A queued C3 pass can still skip drawing if a binding is unavailable. [BillboardCapture](../../crates/bevy_voxel_anim/src/snapshot.rs) records each requested entity on the capture camera only after [draw_indexed](../../crates/bevy_voxel_anim/src/render.rs). Extraction checks that both passes ran in the same frame for the current pair and resets the record for the next frame. The extra ready frame and asynchronous readback still apply. This confirms command recording. GPU completion is established by readback. Ordinary mesh and skeleton draws retain their mesh and material pipeline checks.
+
+**Photographrwr** — With `game/vanilla` and local `running`, the four 640 × 640 stills from 3.1 matched again. All 17 frames of [the C3 sequence](../../target/voxel-rendering/f71b99b/c3-moving/) were distinct and byte-identical to their [A + D2 counterparts](../../target/voxel-rendering/f71b99b/default-moving/). Used `soldier_agent_female`, 384 × 384, yaw 45°, pitch 15° and 30 FPS. The [seven-model export](../../target/voxel-rendering/f71b99b/catalog.log) matched the 3.2 images across camera reuse and index growth.
+
+**F12** — The [extended test](../../src/plugins/viewer/photo.rs) took three 320 × 240 shots of the embedded character at the same pose. The reference had UI and sticks enabled. The live player resumed during the second capture and despawned during the third. Within each build all three transparent PNGs matched byte for byte and the frozen draws and camera were released.
+
+**Automated checks** — On the working tree based on `f71b99b`, locked workspace tests passed for [A + D2](../../target/voxel-rendering/f71b99b/workspace-default.log) (220) and [C3](../../target/voxel-rendering/f71b99b/workspace-c3.log) (223). Formatting and strict all-target workspace Clippy passed. Both builds passed five additional Photographrwr GPU tests and F12. C3 also passed the index growth test. These checks used Vulkan on the RTX 5070 Ti, driver 617.42. No GPU validation errors were observed.
+
+**Stage 3 exit** — All three checks passed on the tested adapter. The host visibility counter difference persists without a corresponding pixel difference. Both paths omit voxel shadow and prepass draws.
+
+**Checkpoint B · Decision recorded** — Adopt C3 as the reference renderer and proceed directly to making it permanent. Carry forward the [Stage 3 results](#stage-3--prototype-a-custom-opaque-draw) through `569c0b0`. Rerun only affected checks if a renderer change or regression calls those results into question.
 
 ### Stage 4 — Compare billboard strategies
 
-- [ ] Establish the cost of **C3 versus A + D2**. Verify the expected reduction from 26.03 to about 16.20 MiB. Report any extra character records, staging buffers or retained meshes separately.
-- [ ] Add **C1**, then **C2**, then **B** to the same experimental path. Compare C1 with B for strip versus indexed instancing. Compare C2 with C3 for six generated vertices versus four unique indexed corners. Use C1 versus C2 to assess the combined effects of instance size and vertex work.
-- [ ] Repeat the Stage 3 checks for every variant. Use identical point order, 32-byte records, pose upload policy, transforms, cameras, MSAA and passes. Include all 267 models, repeated models with independent playback, the mixed workload and partial-grid culling.
+**Deferred** — This comparison can be revisited independently of Stage 5. Build both configurations from `569c0b0` to isolate the draw strategy. Report whether C3 meets the 16.67 ms full-grid playing p95 target alongside the measured differences in cold entry and playback.
+
+- [ ] Use the measured cached geometry totals of 26.03 MiB for A + D2 and 16.20 MiB for C3. Account separately for character records, staging buffers and any other retained allocations.
+- [ ] Match the benchmark workloads across both builds. Keep point order, 32-byte records, pose upload policy, transforms, cameras, MSAA and passes identical. Include all 267 models, repeated models with independent playback, the mixed workload and partial-grid culling.
 - [ ] Measure actual vertex invocations, opaque GPU time, CPU preparation and submission, draw and bind group counts, allocations, cold entry, warm transitions and playing and paused median and p95. Separate diagnostic probes from normal timings. Compare fresh release processes in alternating order and record variation.
 
-**Checkpoint B** — Review the four candidates against A + D2. Require visual parity, independent playback and the full-grid 16.67 ms playing p95 target. Weigh measured geometry savings and cold entry against playback, capture compatibility and maintenance costs. Keep the material path if the gains are insufficient. Agree on the reference renderer before Stage 5.
+### Pre-Stage 5 — Make the shared index buffer permanent
+
+- [x] Make the shared indexed draw the standard path for the viewer, LAB BENCH, Photographrwr and standalone plugin users. Remove the experimental `c3` feature gates from the application and plugin.
+- [x] Retire the compact billboard mesh path and its shader branch. Audit public mesh helpers, cache statistics and snapshot APIs before removing or migrating them. Preserve ordinary meshes used by skeleton overlays and host scenes.
+- [x] Keep the 32-byte point layout, D2 pose slots, both billboard passes, per-view culling, index growth and capture readiness unchanged. Update the migration guide, build instructions and tests for the permanent path.
+- [x] Verify the ordinary build with formatting, locked workspace checks, tests and strict Clippy. Confirm `cargo dev` uses the shared buffer without renderer flags. Record the resulting revision as the Stage 5 reference.
+
+**Acceptance** — The standard build draws voxel characters from one shared index buffer per render device and creates no per-model billboard meshes. Point packing remains a separate change.
+
+**Stage 5 reference** — Use the commit introducing [render/shared_index_buffer.rs](../../crates/bevy_voxel_anim/src/render/shared_index_buffer.rs) on top of `d4b49fc`. It retains [32-byte point records](../../crates/bevy_voxel_anim/src/point_buffer.rs). The [migration guide](../../docs/workspace-migration.md#shared-index-buffer) covers the retired mesh APIs and cache counters.
+
+**Verification** — [Local logs](../../target/voxel-rendering/d4b49fc/) cover the following checks.
+
+- Formatting, locked all-target workspace and standalone plugin checks, strict workspace Clippy, documentation and 220 workspace tests passed.
+- The installed catalogue and grid test passed with 267 candidates. The GPU growth test verified the change from 16,384 quads with 16-bit indices (192 KiB) to 32,768 with 32-bit indices (768 KiB), including hollowing and respawn.
+- The F12 regression and five Photographrwr tests passed. A headless `cargo dev --locked -- --render` of `soldier_agent_female` running at 0.35 s, yaw 45° and pitch 15°, allocated one 192 KiB buffer. The [640 × 640 PNG](../../target/voxel-rendering/d4b49fc/agent-final.png) matched the [Stage 3 reference](../../target/voxel-rendering/f71b99b/c3-soldier_agent_female-45.png) byte for byte.
 
 ### Stage 5 — Compact point records
 
-- [ ] Compare 32-byte and 20-byte records on the selected path. Test stride, channel order, fractional and negative positions, bone limits and multiple consecutive records.
+- [ ] Compare 32-byte and 20-byte records using the same shared index buffer. Test stride, channel order, fractional and negative positions, bone limits and multiple consecutive records.
 - [ ] Evaluate 16 bytes only if justified. Record precision, supported ranges, additional shader work, image differences and behaviour for external packages.
 
 ### Stage 6 — Evaluate shared buffers and indirect draws
@@ -437,9 +504,11 @@ Full-grid playing p95 ranged from 9.108 to 9.589 ms for the prototype and 9.105 
 - [ ] Repeat matched Standard runs at least three times per finalist and baseline, alternating order. Report playing and paused median and p95, cold entry, warm transitions, memory and run-to-run variation. Use [headless timings](plan_00014_headless_benchmarking.md) only after calibration against the windowed workload.
 - [ ] Run workspace formatting, locked checks, tests and strict Clippy. Document API impacts on mesh construction, materials, cache statistics and capture readiness.
 
-**Checkpoint C** — Decide whether any further changes warrant replacing or extending A + D2. Record skipped experiments and reasons. Keep the production renderer unchanged until review.
+**Checkpoint C** — Decide whether any further changes warrant replacing or extending the shared index buffer renderer. Record skipped experiments and reasons. Keep subsequent experiments separate from production until review.
 
 ## Future research outside the initial comparison
+
+**Deferred billboard comparisons** — If revisited, compare C1 with B for strip versus indexed instancing, C2 with C3 for six generated vertices versus four unique indexed corners, and C1 with C2 for the combined effects of instance size and vertex work.
 
 | Direction | Why investigate it? | Constraint or first check |
 | --- | --- | --- |
@@ -455,6 +524,6 @@ Full-grid playing p95 ranged from 9.108 to 9.589 ms for the prototype and 9.105 
 | --- | --- | --- |
 | A · Profiling and priorities | `e992a54` · 7 Standard runs, 12 Quick probes, 4 reference PNGs | User selected D2 for prototyping on the feature branch. A remains separate. |
 | Stage 2 · Production decision | `14580b2` · 16 Standard runs and matched reference images | User approved making A + D2 permanent. Review the next experiment separately. |
-| Stage 3 · Planning | `1b3cf23` · A + D2 on main | C3 proposed first. Compare C1, C2 and B before changing point layout. No custom draw has been implemented. |
-| B · Material or custom draw | | |
+| Stage 3 · Scope | `06a908c` · A + D2 on main | User selected C3 as the sole candidate for this branch. Defer B, C1 and C2. |
+| B · Reference renderer | `569c0b0` · Stage 3 parity and 37.7% less cached geometry | User selected C3 for future comparisons. Defer Stage 4 timings and make C3 permanent before Stage 5. |
 | C · Production recommendation | | |

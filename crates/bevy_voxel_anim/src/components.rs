@@ -1,6 +1,6 @@
 //! Character components, pose data and playback messages.
-//! Each character owns its player and asset handles. Its two mesh children
-//! refer back to the same [`SkeletonData`] through [`SkinnedMeshInstance`].
+//! Each character owns its player and asset handles. Its two billboard children
+//! refer back to the same [`SkeletonData`] through [`SkinnedBillboard`].
 use bevy::prelude::*;
 
 use bevy_rwr_assets::{AnimationClip, MAX_BONES, VoxelAnimationAsset, VoxelModelAsset};
@@ -159,12 +159,15 @@ pub struct VoxelSpawnFailed {
 
 /// Connects a render child to the character driving its material.
 #[derive(Component)]
-pub struct SkinnedMeshInstance {
+pub struct SkinnedBillboard {
     /// Parent entity with [`SkeletonData`].
     pub skeleton: Entity,
-    /// Source model used to construct this mesh.
+    /// Source model used to build the point buffer.
     pub model: Handle<VoxelModelAsset>,
 }
+
+/// Compatibility name for the live billboard child component.
+pub use SkinnedBillboard as SkinnedMeshInstance;
 
 /// Emitted when playback stops at the forward or reverse boundary of a one-shot clip.
 #[derive(Message, Clone, Debug)]

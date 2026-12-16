@@ -126,16 +126,18 @@ fn report_geometry(
     let counts: VoxelCounts = characters.iter().copied().sum();
     let removed = counts.source - counts.gpu;
     let reduction = counts.reduction_percent();
+    // Keep meshes_built for existing log readers. Billboard draws allocate no meshes.
     println!(
-        "geometry_cache {phase} hits={} misses={} meshes_built={} buffers_built={} entries={} payload_bytes={} hollowing={hollowing:?} source_points={} gpu_points={} removed_points={removed} reduction_pct={reduction:.2}",
+        "geometry_cache {phase} hits={} misses={} meshes_built=0 buffers_built={} entries={} payload_bytes={} hollowing={hollowing:?} source_points={} gpu_points={} removed_points={removed} reduction_pct={reduction:.2} shared_index_buffer_quads={} shared_index_buffer_bytes={}",
         cache.hits(),
         cache.misses(),
-        cache.meshes_built(),
         cache.misses(),
         cache.len(),
         cache.payload_bytes(),
         counts.source,
         counts.gpu,
+        cache.shared_index_buffer_capacity(),
+        cache.shared_index_buffer_bytes(),
     );
 }
 

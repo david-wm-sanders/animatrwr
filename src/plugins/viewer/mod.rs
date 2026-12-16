@@ -14,7 +14,7 @@ mod ui;
 
 pub use benchmark::{BenchmarkPreset, LabBenchPlugin, PartialGrid};
 use bevy::prelude::*;
-use bevy_voxel_anim::{LoopMode, VoxelAnimSet, VoxelGeometryCache, VoxelHollowing};
+use bevy_voxel_anim::{LoopMode, VoxelAnimSet, VoxelHollowing};
 pub use camera::setup_scene;
 pub use catalog::DemoCharacter;
 pub use i18n::ViewerLanguage;
@@ -88,7 +88,6 @@ impl Plugin for ViewerPlugin {
                 active: VoxelHollowing::Disabled,
                 grid_default: self.hollowing,
             })
-            .insert_resource(VoxelGeometryCache::with_shared_meshes())
             .init_resource::<AnimationViewer>()
             .init_resource::<LoopMode>()
             .init_resource::<bevy_voxel_anim::RotationSettings>()

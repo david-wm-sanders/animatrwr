@@ -249,7 +249,7 @@ The `bevy_voxel_anim` plugin reads the shared `RotationSettings` resource each u
 
 `VoxelAnimPlugin` embeds its shader. One default-layer `Camera3d` renders voxels and outlines with a shared depth buffer. Supply your own model and animation assets and call `spawn_voxel_character` from a system with `Commands`.
 
-Since `bevy_voxel_anim` 0.2.0, compact meshes and a shared pose buffer are built in. Characters still play independent clips at independent times. The plugin reserves both render children's `MeshTag` for the character's pose. Voxel billboards write main-pass depth and skip Bevy's prepass and shadow maps. See the [renderer migration guide](docs/workspace-migration.md#upgrade-bevy_voxel_anim-to-020) if you access meshes or materials directly.
+The plugin uses one shared index buffer per render device for every character, camera and outline. Each character plays independently and has its own row in the shared pose buffer. The plugin reserves both render children's `MeshTag` for that row. Billboards write main-pass depth and skip Bevy's prepass and shadow maps. See the [renderer migration guide](docs/workspace-migration.md#shared-index-buffer) if you access the draws or materials directly.
 
 ```rust
 use bevy::prelude::*;
@@ -286,7 +286,7 @@ Failed loads, missing clips and empty models stop polling and attach a reason to
 
 `AnimationPlayer::play_clip` switches clips at runtime and accepts a blend duration in seconds. The plugin writes an `AnimationFinished` message when playback stops at a one-shot boundary.
 
-Use `spawn_voxel_character_with_playback` to set the initial player, transform and hollowing. Schedule per-character setup in `VoxelSpawnSet::Configure` so geometry and pose preparation can finish in the same update. Change `CharacterHollowing` on the character root to switch geometry during playback. Full detail is the default. To share meshes across equal-sized variants, insert `VoxelGeometryCache::with_shared_meshes()` before spawning characters.
+Use `spawn_voxel_character_with_playback` to set the initial player, transform and hollowing. Schedule per-character setup in `VoxelSpawnSet::Configure` so geometry and pose preparation can finish in the same update. Change `CharacterHollowing` on the character root to switch geometry during playback. Full detail is the default.
 
 <details>
 <summary>Rendering internals and migration notes</summary>
@@ -299,7 +299,7 @@ In `SkinnedUniforms`, `outline_offset` expands each side of the billboard by 0.2
 
 The renderer caches a rest-pose bounding box for each occupied bone. Each frame it transforms those boxes with the evaluated skin matrices and combines them once per character. Each render pass gets extra room for its camera-facing billboard corners in world units. Characters with singular or sheared transforms stay visible without frustum culling.
 
-Characters sharing a model and filter reuse its point buffer and mesh but keep independent materials and playback. Viewer variants with equal point counts can also share a mesh. The viewer caches variants on first use. After a model change or removal event, future spawns and filter switches rebuild affected geometry.
+Characters sharing a model and filter reuse its point buffer and keep independent materials and playback. Each `BillboardDraw` uses six indices per retained voxel from the start of the shared index buffer. The buffer uses 16-bit indices for up to 16,384 quads and grows to 32-bit indices when a larger draw needs them. After a model change or removal event, future spawns and filter switches rebuild affected geometry.
 
 </details>
 
@@ -309,7 +309,7 @@ See the [viewer development guide](docs/viewer-development.md) for input context
 
 Agent workflows cover [benchmark comparisons](.agent/skills/benchmark-lab-bench/SKILL.md) and [rendering and export checks](.agent/skills/photographrwr/SKILL.md).
 
-- `crates/bevy_voxel_anim/` handles spawning, clip evaluation, billboard meshes and materials. The update order is Controls → Spawn → Animate → UploadMaterials → DebugDraw.
+- `crates/bevy_voxel_anim/` handles spawning, clip evaluation, the shared index buffer and billboard materials. The update order is Controls → Spawn → Animate → UploadMaterials → DebugDraw.
 - `src/plugins/viewer/` manages selection, camera controllers, stress test, gizmos and UI. Input runs in mode, search and shortcut order.
 - `src/plugins/photographrwr/` handles headless exports and shares capture and PNG output with the viewer.
 - `crates/rwr_catalog/` discovers installations and indexes model paths without Bevy. Its optional `bevy` feature provides the shared asset source and catalogue loading for the viewer and Photographrwr.

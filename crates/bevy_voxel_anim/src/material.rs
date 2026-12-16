@@ -1,15 +1,10 @@
-//! CPU representation of the billboard shader's bind group and vertex inputs.
-use bevy::pbr::{MaterialPipeline, MaterialPipelineKey};
+//! Per-pass settings and bindings for the shared index buffer renderer.
 use bevy::prelude::*;
-use bevy::render::mesh::MeshVertexBufferLayoutRef;
-use bevy::render::render_resource::{
-    AsBindGroup, RenderPipelineDescriptor, ShaderType, SpecializedMeshPipelineError,
-};
+use bevy::render::render_resource::{AsBindGroup, ShaderType};
 use bevy::render::storage::ShaderBuffer;
 use bevy::shader::ShaderRef;
 
-use super::components::SkinnedMeshInstance;
-use super::mesh::ATTRIBUTE_VOXEL_PACKED_POINT_INDEX_AND_CORNER;
+use super::components::SkinnedBillboard;
 
 /// Global diagnostic overrides shared by the main and outline passes.
 #[derive(Resource, Default)]
@@ -76,7 +71,7 @@ pub struct SkinnedBillboardMaterial {
 }
 
 impl Material for SkinnedBillboardMaterial {
-    // Bevy's stock prepass and shadow vertex shaders expect a position.
+    // The shared index buffer renderer issues both draws in the opaque phase.
     fn enable_prepass() -> bool {
         false
     }
@@ -93,29 +88,15 @@ impl Material for SkinnedBillboardMaterial {
     fn fragment_shader() -> ShaderRef {
         Self::vertex_shader()
     }
-
-    fn specialize(
-        _pipeline: &MaterialPipeline,
-        descriptor: &mut RenderPipelineDescriptor,
-        layout: &MeshVertexBufferLayoutRef,
-        _key: MaterialPipelineKey<Self>,
-    ) -> Result<(), SpecializedMeshPipelineError> {
-        let vertex_layout = layout
-            .0
-            .get_layout(&[ATTRIBUTE_VOXEL_PACKED_POINT_INDEX_AND_CORNER.at_shader_location(1)])?;
-        descriptor.vertex.buffers = vec![vertex_layout];
-        descriptor.primitive.cull_mode = None;
-        Ok(())
-    }
 }
 
 pub(super) fn update_bone_colors(
     settings: Res<VoxelRenderSettings>,
     mut materials: ResMut<Assets<SkinnedBillboardMaterial>>,
-    meshes: Query<&MeshMaterial3d<SkinnedBillboardMaterial>, With<SkinnedMeshInstance>>,
+    draws: Query<&MeshMaterial3d<SkinnedBillboardMaterial>, With<SkinnedBillboard>>,
 ) {
     let color_mode = u32::from(settings.bone_colors);
-    for handle in &meshes {
+    for handle in &draws {
         if let Some(mut material) = materials.get_mut(&handle.0)
             && material.uniforms.bone_color_mode != color_mode
         {
@@ -141,6 +122,12 @@ mod tests {
         assert_eq!(bytes[offset..offset + 4], expected.to_le_bytes());
         let shader = include_str!("skinned_billboard.wesl");
         assert!(shader.contains("outline_depth_offset: f32,"));
+    }
+
+    #[test]
+    fn shared_index_buffer_draws_skip_stock_mesh_passes() {
+        assert!(!SkinnedBillboardMaterial::enable_prepass());
+        assert!(!SkinnedBillboardMaterial::enable_shadows());
     }
 
     // Reference calculation for the shader's clip-space depth replacement.

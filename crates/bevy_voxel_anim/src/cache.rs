@@ -1,8 +1,6 @@
 //! Immutable render assets shared by characters using the same source model.
 use super::bounds::BoneBounds;
-use super::mesh::{
-    build_voxel_billboard_mesh, build_voxel_point_buffer, geometry_bytes, point_buffer_bytes,
-};
+use super::point_buffer::{build_voxel_point_buffer, point_buffer_bytes};
 use super::point_cloud::{VoxelHollowing, surface_points};
 use bevy::{prelude::*, render::storage::ShaderBuffer};
 use bevy_rwr_assets::VoxelModelAsset;
@@ -39,15 +37,9 @@ impl std::iter::Sum for VoxelCounts {
 
 #[derive(Clone)]
 pub(super) struct CachedVoxelGeometry {
-    pub mesh: Handle<Mesh>,
     pub points: Handle<ShaderBuffer>,
     pub bounds: BoneBounds,
     pub counts: VoxelCounts,
-}
-
-struct SharedMesh {
-    handle: Handle<Mesh>,
-    variants: usize,
 }
 
 /// Only the derived assets are held strongly. Dropping the last source handle
@@ -55,30 +47,18 @@ struct SharedMesh {
 #[derive(Resource, Default)]
 pub struct VoxelGeometryCache {
     entries: HashMap<(AssetId<VoxelModelAsset>, VoxelHollowing), CachedVoxelGeometry>,
-    // Billboard meshes encode local quads independently of voxel positions. Each
-    // model's material supplies the actual positions, colours and bone indices.
-    shared_meshes: Option<HashMap<usize, SharedMesh>>,
-    meshes_built: usize,
+    pub(super) shared_index_buffer_capacity: usize,
+    pub(super) shared_index_buffer_bytes: usize,
     hits: usize,
     misses: usize,
 }
 
 impl VoxelGeometryCache {
-    /// Share immutable billboard meshes by point count across model variants.
-    /// The default cache instead creates a separate mesh per variant.
-    pub fn with_shared_meshes() -> Self {
-        Self {
-            shared_meshes: Some(HashMap::new()),
-            ..default()
-        }
-    }
-
     pub(super) fn get_or_create(
         &mut self,
         id: AssetId<VoxelModelAsset>,
         model: &VoxelModelAsset,
         filter: VoxelHollowing,
-        meshes: &mut Assets<Mesh>,
         buffers: &mut Assets<ShaderBuffer>,
     ) -> CachedVoxelGeometry {
         use std::collections::hash_map::Entry;
@@ -90,23 +70,8 @@ impl VoxelGeometryCache {
             Entry::Vacant(entry) => {
                 self.misses += 1;
                 let points = surface_points(&model.points, filter);
-                let mesh = if let Some(shared) = &mut self.shared_meshes {
-                    let mesh = shared.entry(points.len()).or_insert_with(|| {
-                        self.meshes_built += 1;
-                        SharedMesh {
-                            handle: meshes.add(build_voxel_billboard_mesh(&points)),
-                            variants: 0,
-                        }
-                    });
-                    mesh.variants += 1;
-                    mesh.handle.clone()
-                } else {
-                    self.meshes_built += 1;
-                    meshes.add(build_voxel_billboard_mesh(&points))
-                };
                 entry
                     .insert(CachedVoxelGeometry {
-                        mesh,
                         points: buffers.add(build_voxel_point_buffer(&points)),
                         bounds: BoneBounds::new(&model.points),
                         counts: VoxelCounts {
@@ -123,37 +88,36 @@ impl VoxelGeometryCache {
     pub fn hits(&self) -> usize {
         self.hits
     }
+
     /// Cumulative builds of new point buffers.
     pub fn misses(&self) -> usize {
         self.misses
     }
-    /// Cumulative billboard mesh builds, excluding shared reuse.
-    pub fn meshes_built(&self) -> usize {
-        self.meshes_built
+
+    /// Quads available in the shared index buffer at the last render extraction.
+    /// Zero before the first allocation or in apps without a render device.
+    pub fn shared_index_buffer_capacity(&self) -> usize {
+        self.shared_index_buffer_capacity
     }
+
+    /// Retained index bytes, including unused capacity after a smaller model loads.
+    pub fn shared_index_buffer_bytes(&self) -> usize {
+        self.shared_index_buffer_bytes
+    }
+
     /// Whether the cache holds no model variants.
     pub fn is_empty(&self) -> bool {
         self.entries.is_empty()
     }
+
     /// Number of retained model variants.
     pub fn len(&self) -> usize {
         self.entries.len()
     }
 
-    /// Estimated mesh and point payload in bytes, counting shared meshes once.
+    /// Cached point records plus the shared index buffer once per device.
     pub fn payload_bytes(&self) -> usize {
-        if let Some(shared) = &self.shared_meshes {
-            return shared
-                .iter()
-                .map(|(&points, mesh)| {
-                    geometry_bytes(points) + (mesh.variants - 1) * point_buffer_bytes(points)
-                })
-                .sum();
-        }
-        self.entries
-            .values()
-            .map(|geometry| geometry_bytes(geometry.counts.gpu))
-            .sum()
+        point_buffer_bytes(self.counts().gpu) + self.shared_index_buffer_bytes
     }
 
     /// Sum of all cached variants, including inactive ones.
@@ -164,19 +128,7 @@ impl VoxelGeometryCache {
     fn remove(&mut self, id: AssetId<VoxelModelAsset>) {
         use VoxelHollowing::{Disabled, Faces, Neighbours};
         for filter in [Disabled, Faces, Neighbours] {
-            let Some(geometry) = self.entries.remove(&(id, filter)) else {
-                continue;
-            };
-            let Some(shared) = &mut self.shared_meshes else {
-                continue;
-            };
-            let count = geometry.counts.gpu;
-            if let Some(mesh) = shared.get_mut(&count) {
-                mesh.variants -= 1;
-                if mesh.variants == 0 {
-                    shared.remove(&count);
-                }
-            }
+            self.entries.remove(&(id, filter));
         }
     }
 }
@@ -204,36 +156,50 @@ mod tests {
     use bevy_rwr_assets::parse_voxel_model;
 
     #[test]
-    fn equal_sized_models_share_only_the_mesh_until_the_last_eviction() {
-        let mut cache = VoxelGeometryCache::with_shared_meshes();
+    fn equal_sized_models_keep_independent_point_buffers_across_eviction() {
+        let mut cache = VoxelGeometryCache::default();
         let filter = VoxelHollowing::Neighbours;
         let models = Assets::<VoxelModelAsset>::default();
-        let mut meshes = Assets::<Mesh>::default();
         let mut buffers = Assets::<ShaderBuffer>::default();
         let mut model = parse_voxel_model(include_str!("../examples/assets/arm.model")).unwrap();
         let first = models.reserve_handle();
         let second = models.reserve_handle();
-        let a = cache.get_or_create(first.id(), &model, filter, &mut meshes, &mut buffers);
+        let a = cache.get_or_create(first.id(), &model, filter, &mut buffers);
         model.points[0].color = LinearRgba::BLACK;
-        let b = cache.get_or_create(second.id(), &model, filter, &mut meshes, &mut buffers);
-        assert_eq!(a.mesh, b.mesh);
+        let b = cache.get_or_create(second.id(), &model, filter, &mut buffers);
+        assert_eq!(a.counts.gpu, b.counts.gpu);
         assert_ne!(a.points, b.points);
-        assert_eq!((cache.meshes_built, cache.misses), (1, 2));
+        assert_eq!(cache.misses(), 2);
         let n = a.counts.gpu;
         assert!(n < model.points.len());
-        assert_eq!(
-            cache.payload_bytes(),
-            geometry_bytes(n) + point_buffer_bytes(n)
-        );
+        assert_eq!(cache.payload_bytes(), 2 * point_buffer_bytes(n));
 
         cache.remove(first.id());
-        assert_eq!(cache.payload_bytes(), geometry_bytes(n));
-        let reused = cache.get_or_create(second.id(), &model, filter, &mut meshes, &mut buffers);
-        assert_eq!(reused.mesh, b.mesh);
+        assert_eq!(cache.payload_bytes(), point_buffer_bytes(n));
+        let reused = cache.get_or_create(second.id(), &model, filter, &mut buffers);
         assert_eq!(reused.points, b.points);
         cache.remove(second.id());
         assert_eq!(cache.payload_bytes(), 0);
-        let rebuilt = cache.get_or_create(first.id(), &model, filter, &mut meshes, &mut buffers);
-        assert_ne!(rebuilt.mesh, a.mesh);
+        let rebuilt = cache.get_or_create(first.id(), &model, filter, &mut buffers);
+        assert_ne!(rebuilt.points, a.points);
+    }
+
+    #[test]
+    fn direct_draws_count_one_device_allocation_across_variants_and_evictions() {
+        let mut cache = VoxelGeometryCache::default();
+        let mut buffers = Assets::<ShaderBuffer>::default();
+        let model = parse_voxel_model(include_str!("../examples/assets/arm.model")).unwrap();
+        let id = AssetId::default();
+        let full = cache.get_or_create(id, &model, VoxelHollowing::Disabled, &mut buffers);
+        let faces = cache.get_or_create(id, &model, VoxelHollowing::Faces, &mut buffers);
+        assert_eq!(full.counts.gpu, model.points.len());
+        assert!(faces.counts.gpu < full.counts.gpu);
+        assert_ne!(full.points, faces.points);
+        let bytes = point_buffer_bytes(full.counts.gpu + faces.counts.gpu);
+        assert_eq!(cache.payload_bytes(), bytes);
+        cache.shared_index_buffer_bytes = 196_608;
+        assert_eq!(cache.payload_bytes(), bytes + 196_608);
+        cache.remove(id);
+        assert_eq!(cache.payload_bytes(), 196_608);
     }
 }

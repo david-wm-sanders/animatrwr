@@ -2,11 +2,11 @@
 //! The two render children share geometry and have distinct material uniforms.
 use super::components::{
     AnimationPlayer, AnimationSet, ClipTransition, PendingVoxelCharacter, SkeletonData,
-    SkinnedMeshInstance, VoxelModelRef, VoxelSpawnFailed,
+    SkinnedBillboard, VoxelModelRef, VoxelSpawnFailed,
 };
 use super::{
-    CharacterHollowing, SkinnedBillboardMaterial, SkinnedUniforms, VoxelGeometryCache,
-    VoxelHollowing,
+    BillboardDraw, CharacterHollowing, SkinnedBillboardMaterial, SkinnedUniforms,
+    VoxelGeometryCache, VoxelHollowing,
 };
 use bevy::asset::LoadState;
 use bevy::camera::visibility::NoAutoAabb;
@@ -147,7 +147,6 @@ impl SpawnAssets<'_> {
 #[derive(bevy::ecs::system::SystemParam)]
 pub(super) struct GeometryAssets<'w> {
     cache: ResMut<'w, VoxelGeometryCache>,
-    meshes: ResMut<'w, Assets<Mesh>>,
     buffers: ResMut<'w, Assets<ShaderBuffer>>,
     materials: ResMut<'w, Assets<SkinnedBillboardMaterial>>,
 }
@@ -162,27 +161,27 @@ pub(super) fn switch_geometry(
         Changed<CharacterHollowing>,
     >,
     mut passes: Query<
-        (&mut Mesh3d, &MeshMaterial3d<SkinnedBillboardMaterial>),
-        With<SkinnedMeshInstance>,
+        (
+            &mut BillboardDraw,
+            &MeshMaterial3d<SkinnedBillboardMaterial>,
+        ),
+        With<SkinnedBillboard>,
     >,
 ) {
     for (entity, model_ref, filter, children) in &characters {
         let Some(model) = models.get(&model_ref.0) else {
             continue;
         };
-        let geometry = assets.cache.get_or_create(
-            model_ref.0.id(),
-            model,
-            filter.0,
-            &mut assets.meshes,
-            &mut assets.buffers,
-        );
+        let geometry =
+            assets
+                .cache
+                .get_or_create(model_ref.0.id(), model, filter.0, &mut assets.buffers);
         for child in children.iter() {
-            let Ok((mut mesh, handle)) = passes.get_mut(child) else {
+            let Ok((mut draw, handle)) = passes.get_mut(child) else {
                 continue;
             };
             if let Some(mut material) = assets.materials.get_mut(&handle.0) {
-                mesh.0 = geometry.mesh.clone();
+                draw.point_count = geometry.counts.gpu;
                 material.points = geometry.points.clone();
             }
         }
@@ -220,7 +219,6 @@ pub(super) fn prepare_pending_characters(
             pending.model.id(),
             model,
             hollowing.map(|filter| filter.0).unwrap_or_default(),
-            &mut render.meshes,
             &mut render.buffers,
         );
         let (slot, buffer) = poses.allocate(&mut render.buffers);
@@ -259,29 +257,21 @@ pub(super) fn prepare_pending_characters(
             .entity(entity)
             .remove::<(PendingVoxelCharacter, VoxelSpawnFailed)>();
 
-        commands.spawn((
-            slot.tag(),
-            Mesh3d(geometry.mesh.clone()),
-            MeshMaterial3d(outline_material),
-            SkinnedMeshInstance {
-                skeleton: entity,
-                model: pending.model.clone(),
-            },
-            Transform::default(),
-            NoAutoAabb,
-            ChildOf(entity),
-        ));
-        commands.spawn((
-            slot.tag(),
-            Mesh3d(geometry.mesh),
-            MeshMaterial3d(main_material),
-            SkinnedMeshInstance {
-                skeleton: entity,
-                model: pending.model.clone(),
-            },
-            Transform::default(),
-            NoAutoAabb,
-            ChildOf(entity),
-        ));
+        for material in [outline_material, main_material] {
+            commands.spawn((
+                slot.tag(),
+                BillboardDraw {
+                    point_count: geometry.counts.gpu,
+                },
+                MeshMaterial3d(material),
+                SkinnedBillboard {
+                    skeleton: entity,
+                    model: pending.model.clone(),
+                },
+                Transform::default(),
+                NoAutoAabb,
+                ChildOf(entity),
+            ));
+        }
     }
 }

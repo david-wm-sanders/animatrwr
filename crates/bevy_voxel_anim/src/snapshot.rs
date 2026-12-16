@@ -1,14 +1,62 @@
 //! Read the evaluated pair of draws without exposing the geometry cache.
-use super::{SkinnedBillboardMaterial, SkinnedUniforms, components::SkinnedMeshInstance};
+use super::{
+    BillboardDraw, SkinnedBillboardMaterial, SkinnedUniforms, components::SkinnedBillboard,
+};
 use bevy::{
     camera::visibility::{NoAutoAabb, NoFrustumCulling, RenderLayers},
     mesh::MeshTag,
     prelude::*,
     render::storage::ShaderBuffer,
 };
+use std::sync::atomic::{AtomicU8, Ordering};
+
+/// One render-world camera's record of direct draws issued in a single frame.
+/// Attach a fresh value at extraction and read it at the next extraction.
+/// A queued pass can still be skipped if its material or buffers are missing.
+#[derive(Component)]
+pub struct BillboardCapture {
+    entities: [Entity; 2],
+    submitted: AtomicU8,
+}
+
+impl BillboardCapture {
+    /// Watch the main-world entities of the main and outline passes.
+    pub fn new(entities: [Entity; 2]) -> Self {
+        Self {
+            entities,
+            submitted: AtomicU8::new(0),
+        }
+    }
+
+    pub(super) fn record(&self, entity: Entity) {
+        if let Some(index) = self.entities.iter().position(|&id| id == entity) {
+            self.submitted.fetch_or(1 << index, Ordering::Relaxed);
+        }
+    }
+
+    /// Both requested passes issued draws on this camera. Readback is separate.
+    pub fn submitted(&self, entities: [Entity; 2]) -> bool {
+        self.entities == entities && self.submitted.load(Ordering::Relaxed) == 0b11
+    }
+}
+
+#[test]
+fn capture_requires_both_distinct_passes_for_the_requested_pair() {
+    let pair = [Entity::from_bits(1), Entity::from_bits(2)];
+    let other = Entity::from_bits(3);
+    let capture = BillboardCapture::new(pair);
+    capture.record(other);
+    capture.record(pair[1]);
+    capture.record(pair[1]);
+    assert!(!capture.submitted(pair));
+    capture.record(pair[0]);
+    assert!(capture.submitted(pair));
+    assert!(!capture.submitted([other, pair[1]]));
+    assert!(!BillboardCapture::new(pair).submitted(pair));
+}
 
 type DrawPass = (
-    &'static Mesh3d,
+    &'static BillboardDraw,
     &'static MeshMaterial3d<SkinnedBillboardMaterial>,
     &'static GlobalTransform,
     Option<&'static MeshTag>,
@@ -19,7 +67,7 @@ type DrawPass = (
 pub struct VoxelDraws<'w, 's> {
     buffers: Res<'w, Assets<ShaderBuffer>>,
     server: Res<'w, AssetServer>,
-    passes: Query<'w, 's, DrawPass, With<SkinnedMeshInstance>>,
+    passes: Query<'w, 's, DrawPass, With<SkinnedBillboard>>,
 }
 
 struct Pass {
@@ -30,7 +78,7 @@ struct Pass {
 
 /// A frozen pose with independent uniforms and strong handles to shared geometry.
 pub struct VoxelSnapshot {
-    mesh: Handle<Mesh>,
+    draw: BillboardDraw,
     passes: [Pass; 2],
     server: AssetServer,
     pose: super::poses::Pose,
@@ -44,10 +92,10 @@ impl VoxelDraws<'_, '_> {
         materials: &Assets<SkinnedBillboardMaterial>,
     ) -> Result<VoxelSnapshot, &'static str> {
         let mut passes = [None, None];
-        let mut geometry: Option<&Handle<Mesh>> = None;
+        let mut draw = None;
         let mut pose_slot = None;
         for child in children.iter() {
-            let Ok((mesh, handle, world, tag)) = self.passes.get(child) else {
+            let Ok((pass, handle, world, tag)) = self.passes.get(child) else {
                 continue;
             };
             let tag = tag.ok_or("Missing pose tag")?.value;
@@ -63,10 +111,9 @@ impl VoxelDraws<'_, '_> {
             if slot.is_some() {
                 return Err("Duplicate billboard pass");
             }
-            if geometry.is_some_and(|other| other != &mesh.0) {
-                return Err("Inconsistent billboard meshes");
+            if draw.replace(*pass).is_some_and(|other| other != *pass) {
+                return Err("Inconsistent billboard point counts");
             }
-            geometry = Some(&mesh.0);
             *slot = Some(Pass {
                 entity: child,
                 material: material.clone(),
@@ -90,7 +137,7 @@ impl VoxelDraws<'_, '_> {
             .and_then(|poses| poses.get(index))
             .ok_or("Missing billboard pose")?;
         Ok(VoxelSnapshot {
-            mesh: geometry.ok_or("Missing billboard mesh")?.clone(),
+            draw: draw.ok_or("Missing billboard draw")?,
             passes: [main, outline],
             server: self.server.clone(),
             pose,
@@ -103,9 +150,9 @@ impl VoxelSnapshot {
     pub fn entities(&self) -> [Entity; 2] {
         self.passes.each_ref().map(|p| p.entity)
     }
-    /// Shared billboard mesh identifier.
-    pub fn mesh(&self) -> AssetId<Mesh> {
-        self.mesh.id()
+    /// Number of quads each pass draws from the shared index buffer.
+    pub fn point_count(&self) -> usize {
+        self.draw.point_count
     }
     /// Shared point buffer identifier.
     pub fn points(&self) -> AssetId<ShaderBuffer> {
@@ -137,7 +184,7 @@ impl VoxelSnapshot {
             commands
                 .spawn((
                     MeshTag::new(0),
-                    Mesh3d(self.mesh.clone()),
+                    self.draw,
                     MeshMaterial3d(materials.add(pass.material)),
                     pass.transform,
                     layers.clone(),

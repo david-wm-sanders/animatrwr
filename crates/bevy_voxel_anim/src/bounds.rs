@@ -1,5 +1,5 @@
-//! Bound the points fetched from storage, since the mesh has no usable positions.
-use super::components::{SkeletonData, SkinnedMeshInstance};
+//! Bound the voxel centres fetched from storage and include the billboard extent.
+use super::components::{SkeletonData, SkinnedBillboard};
 use super::{SkinnedBillboardMaterial, VoxelRenderSettings};
 use bevy::{
     camera::primitives::Aabb,
@@ -129,7 +129,7 @@ pub(super) fn update_bounds(
     settings: Res<VoxelRenderSettings>,
     materials: Res<Assets<SkinnedBillboardMaterial>>,
     characters: Query<(&BoneBounds, &SkeletonData, &Children)>,
-    mut passes: Query<RenderPass, With<SkinnedMeshInstance>>,
+    mut passes: Query<RenderPass, With<SkinnedBillboard>>,
 ) {
     for (boxes, skeleton, children) in &characters {
         let centers = if settings.bypass_skinning {
