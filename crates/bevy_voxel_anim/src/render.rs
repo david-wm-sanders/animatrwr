@@ -104,6 +104,7 @@ pub(super) fn register(app: &mut App) {
         ExtractComponentPlugin::<BillboardDraw>::default(),
         UniformComponentPlugin::<Character>::default(),
     ));
+    super::point_pool::register(app.sub_app_mut(RenderApp));
     app.sub_app_mut(RenderApp)
         .init_gpu_resource::<shared_index_buffer::SharedIndexBuffer>()
         .add_systems(bevy::render::ExtractSchedule, shared_index_buffer::report)

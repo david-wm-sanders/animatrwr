@@ -177,6 +177,7 @@ pub(super) fn prepare_pending_characters(
         };
 
         let (slot, buffer) = poses.allocate(&mut render.buffers);
+        let point_count = geometry.points.point_count();
         let main_material = render.materials.add(SkinnedBillboardMaterial {
             uniforms: SkinnedUniforms::default(),
             points: geometry.points.clone(),
@@ -195,7 +196,7 @@ pub(super) fn prepare_pending_characters(
             slot,
             SkeletonData::default(),
             geometry.bounds,
-            VoxelCount(geometry.point_count),
+            VoxelCount(point_count),
             VoxelModelRef(pending.model.clone()),
             AnimationSet(pending.animations.clone()),
             AnimationPlayer {
@@ -215,9 +216,7 @@ pub(super) fn prepare_pending_characters(
         for material in [outline_material, main_material] {
             commands.spawn((
                 slot.tag(),
-                BillboardDraw {
-                    point_count: geometry.point_count,
-                },
+                BillboardDraw { point_count },
                 MeshMaterial3d(material),
                 SkinnedBillboard {
                     skeleton: entity,

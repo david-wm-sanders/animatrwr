@@ -1395,6 +1395,36 @@ pub(super) fn external_viewer(app: App) -> App {
     clippy::print_stdout,
     reason = "Report installed catalogue checks and measurements under --nocapture"
 )]
+fn assert_point_page(world: &World, models: usize, points: usize) {
+    // This app has no draw pipeline, so it can exercise non-zero offsets.
+    let materials = world.resource::<Assets<bevy_voxel_anim::SkinnedBillboardMaterial>>();
+    let mut ranges = materials
+        .iter()
+        .map(|(_, material)| &material.points)
+        .collect::<Vec<_>>();
+    ranges.sort_by_key(|range| range.point_offset());
+    ranges.dedup();
+    assert_eq!(ranges.len(), models);
+    let id = ranges[0].id();
+    let mut end = 0;
+    for range in ranges {
+        assert_eq!(range.id(), id);
+        assert_eq!(range.point_offset() as usize, end);
+        end += range.point_count();
+    }
+    assert_eq!(end, points);
+    let page = world.resource::<Assets<ShaderBuffer>>().get(id).unwrap();
+    assert!(page.buffer_size() >= (points as u64) * 8);
+    println!(
+        "One point page, {models} ranges, {} bytes reserved",
+        page.buffer_size()
+    );
+}
+
+#[expect(
+    clippy::print_stdout,
+    reason = "Report installed catalogue checks and measurements under --nocapture"
+)]
 fn exercise_catalogue(app: App) {
     let mut app = external_viewer(app);
     let candidates = app
@@ -1454,6 +1484,9 @@ fn exercise_catalogue(app: App) {
         assert_eq!(count::<SkeletonData>(world), expected);
         assert_eq!(count::<SkinnedBillboard>(world), expected * 2);
         assert_hud_voxels(world, if grid { grid_total } else { single_total });
+        if grid {
+            assert_point_page(world, count_models, grid_total);
+        }
         let cache = world.resource::<VoxelGeometryCache>();
         assert_eq!(
             cache.misses(),

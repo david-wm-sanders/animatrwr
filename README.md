@@ -130,7 +130,7 @@ Omit `--rotation` and `--transport-range` to restore the defaults.
 
 Press `X` to animate all compatible models together in a grid. Playback controls affect every character using its own animation asset. Press Space to hold a pose.
 
-Both views render all bound voxels. The count beside FPS and frame time includes every spawned character, even off screen. Two characters using the same model count twice and share one point buffer.
+Both views render all bound voxels. The count beside FPS and frame time includes every spawned character, even off screen. Two characters using the same model count twice and share one point allocation.
 
 ## Benchmark LAB BENCH
 
@@ -307,7 +307,7 @@ In `SkinnedUniforms`, `outline_offset` expands each side of the billboard by 0.2
 
 The renderer caches a rest-pose bounding box for each occupied bone. Each frame it transforms those boxes with the evaluated skin matrices and combines them once per character. Each render pass gets extra room for its camera-facing billboard corners in world units. Characters with singular or sheared transforms stay visible without frustum culling.
 
-Characters sharing a model reuse its point buffer and keep independent materials and playback. Each `BillboardDraw` uses six indices per bound voxel from the start of the shared index buffer. The buffer uses 16-bit indices for up to 16,384 quads and grows to 32-bit indices when a larger draw needs them. After a model change or removal event, the next spawn rebuilds the affected geometry. Existing characters and captures keep their original point buffers.
+Characters sharing a model reuse its point allocation and keep independent materials and playback. Each `BillboardDraw` uses six indices per bound voxel from the start of the shared index buffer. The buffer uses 16-bit indices for up to 16,384 quads and grows to 32-bit indices when a larger draw needs them. After a model change or removal event, the next spawn rebuilds the affected geometry. Existing characters and captures keep their original point ranges.
 
 </details>
 

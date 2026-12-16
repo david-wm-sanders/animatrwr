@@ -1,7 +1,5 @@
-//! Immutable point records. Bevy can release the CPU copy after extraction.
-use bevy::asset::RenderAssetUsages;
+//! Immutable point records in model-local order.
 use bevy::prelude::*;
-use bevy::render::storage::ShaderBuffer;
 use bevy_rwr_assets::{VoxelPoint, VoxelPosition};
 
 // Binding 1 has an 8-byte stride. Coordinates use nine bits each and the
@@ -11,7 +9,7 @@ const _: () = assert!(VoxelPosition::MIN == -256 && VoxelPosition::MAX == 255);
 
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
-struct VoxelGpuPoint {
+pub(super) struct VoxelGpuPoint {
     position_and_bone: u32,
     packed_color: u32,
 }
@@ -29,8 +27,8 @@ fn color_byte(channel: f32) -> u32 {
     (channel.clamp(0.0, 1.0) * 255.0).round() as u32
 }
 
-pub(super) fn build_voxel_point_buffer(points: &[VoxelPoint]) -> ShaderBuffer {
-    let gpu_points: Vec<VoxelGpuPoint> = points
+pub(super) fn pack_points(points: &[VoxelPoint]) -> Box<[VoxelGpuPoint]> {
+    points
         .iter()
         .map(|point| {
             let color = [
@@ -48,14 +46,12 @@ pub(super) fn build_voxel_point_buffer(points: &[VoxelPoint]) -> ShaderBuffer {
                 packed_color: color[0] | color[1] << 8 | color[2] << 16 | color[3] << 24,
             }
         })
-        .collect();
-    ShaderBuffer::new(gpu_points, RenderAssetUsages::RENDER_WORLD)
+        .collect()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use bevy::render::storage::ShaderBufferData;
 
     #[test]
     fn storage_records_match_shader_stride_and_color_order() {
@@ -66,12 +62,9 @@ mod tests {
                 bone_index: if x < 0 { 0 } else { 16 },
             })
             .collect();
-        let buffer = build_voxel_point_buffer(&points);
-        let ShaderBufferData::Initialized { data, buffer_size } = buffer.data else {
-            panic!("no points")
-        };
+        let packed = pack_points(&points);
+        let data: &[u8] = bytemuck::cast_slice(&packed);
         assert_eq!(size_of::<VoxelGpuPoint>(), 8);
-        assert_eq!(buffer_size, 512 * 8);
         assert_eq!(data.len(), points.len() * 8);
         for (point, record) in points.iter().zip(data.chunks_exact(8)) {
             let word = u32::from_le_bytes(record[..4].try_into().unwrap());

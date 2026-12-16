@@ -1,6 +1,6 @@
 # animatrwr — Voxel rendering and GPU draw strategies
 
-**Status** — 8-byte records adopted · Pre-6.4 complete · Stage 6 next · Pre-6.1 skipped by request · Bevy 0.20.1
+**Status** — 8-byte records adopted · Stage 6.1–6.2 complete · 6.3 next · Pre-6.1 skipped by request · Bevy 0.20.1
 
 Can we render the existing voxel point buffers directly, keep the depth-aware outlines and sustain 60 FPS in a fully visible LAB BENCH grid? Investigate frame time, geometry memory and grid entry cost separately.
 
@@ -19,7 +19,7 @@ Can we render the existing voxel point buffers directly, keep the depth-aware ou
 | Pre-5 | [Make the shared index buffer permanent](#pre-stage-5--make-the-shared-index-buffer-permanent) | Complete |
 | 5 | [Compact point records](#stage-5--compact-point-records) | Complete · [8-byte records adopted](#52-results) |
 | Pre-6 | [Retire runtime hollowing](#pre-stage-6--retire-runtime-hollowing) | Complete · Pre-6.1 skipped by request · [Reference](#pre-64--verify-and-establish-the-pooling-reference) |
-| 6 | [Pool immutable voxel points](#stage-6--pool-immutable-voxel-points) | Next · E1 · Keep direct indexed draws |
+| 6 | [Pool immutable voxel points](#stage-6--pool-immutable-voxel-points) | 6.1–6.2 complete · 6.3 next · E1 · Keep direct indexed draws |
 | 6B | [Compare draw submission options](#stage-6b--compare-draw-submission-options) | Optional · Decide after pooling |
 | 7 | [Evaluate compute skinning and culling](#stage-7--evaluate-compute-skinning-and-culling) | Conditional · F |
 | 8 | [Verify and decide](#stage-8--verify-and-decide) | Pending · Checkpoint C |
@@ -683,16 +683,54 @@ The [runner](../../target/voxel-rendering/8e98d58/bench.ps1) polled the process 
 
 #### 6.1 — Establish the baseline and ownership
 
-- [ ] Use the [verified Pre-6 build](#pre-64--verify-and-establish-the-pooling-reference) for both timing and image comparisons. Confirm the same 266 vanilla models and 562,442 full-detail points (4,499,536 bytes). Account for the shared index buffer separately.
-- [ ] Trace [cache ownership](../../crates/bevy_voxel_anim/src/cache.rs), [point packing](../../crates/bevy_voxel_anim/src/point_buffer.rs), [material bindings](../../crates/bevy_voxel_anim/src/material.rs) and [draw preparation](../../crates/bevy_voxel_anim/src/render.rs). Identify every holder of a point buffer, including live characters and capture snapshots. Document public API impacts.
-- [ ] Measure live GPU point buffers, allocated bytes, upload bytes, bind changes and direct draws per view. Separate cold entry, steady playback, pause and warm re-entry. Stage 1 measured a different renderer. Keep instrumentation outside timed comparisons.
+- [x] Use the [verified Pre-6 build](#pre-64--verify-and-establish-the-pooling-reference) for both timing and image comparisons. Confirm the same 266 vanilla models and 562,442 full-detail points (4,499,536 bytes). Account for the shared index buffer separately.
+- [x] Trace [cache ownership](../../crates/bevy_voxel_anim/src/cache.rs), [point packing](../../crates/bevy_voxel_anim/src/point_buffer.rs), [material bindings](../../crates/bevy_voxel_anim/src/material.rs) and [draw preparation](../../crates/bevy_voxel_anim/src/render.rs). Identify every holder of a point buffer, including live characters and capture snapshots. Document public API impacts.
+- [x] Measure live GPU point buffers, allocated bytes, upload bytes, bind changes and direct draws per view. Separate cold entry, steady playback, pause and warm re-entry. Stage 1 measured a different renderer. Keep instrumentation outside timed comparisons.
+
+**Ownership at `8e98d58`** — Only this plan changed between the [reference](#pre-64--verify-and-establish-the-pooling-reference) and `06c8544`. Rechecked the retained binary hash and all six Standard logs. The timing and image reference remains `8e98d58`. Its 4,499,536 B of points and 196,608 B of indices serve different purposes.
+
+- The model owns ordered source points. On a miss the cache validates bindings, builds bounds and packs two words per point. The cache keeps a strong `ShaderBuffer` handle keyed by model asset ID. Bevy extracts the packed bytes and creates the GPU buffer. The source model handle belongs to live characters and the catalogue.
+- Each live draw holds a material handle. Main and outline materials share points, with independent uniforms and a separate pose table. On reload the cache drops its entry, while the old materials can outlive it. [Snapshots](../../crates/bevy_voxel_anim/src/snapshot.rs) clone both materials. Frozen F12 draws replace only the pose buffer. Photographrwr checks point availability by asset ID, then waits for both draw acknowledgements.
+- Bevy prepares material bind group 3. Group 2 supplies the dynamic character offset. The draw uses the shared index prefix at base vertex zero. On pooling, a page ID alone cannot identify a model. Material clones and captures must pin the allocation, and readiness must distinguish a resident page from a valid range. Document the public `SkinnedBillboardMaterial::points` and `VoxelSnapshot::points()` semantics. Keep `VoxelCount`, `BillboardDraw::point_count` and the logical cache totals independent of reserved capacity.
+
+**6.1 diagnostics** — Instrumented an isolated [copy of `06c8544`](../../target/voxel-rendering/06c8544/probe/crates/bevy_voxel_anim/src/render.rs). Ran `--benchmark` with [full](../../target/voxel-rendering/06c8544/full.csv) and [partial](../../target/voxel-rendering/06c8544/partial.csv) views in separate Quick processes. Discard the instrumented timings. Counted labelled `GpuShaderBuffer` objects and their buffer sizes after preparation. Each new immutable buffer initialises exactly its byte length once via mapped creation. Upload figures measure that initial data, excluding poses, driver allocations and shared indices.
+
+| Per camera update | Live point buffers | Point bytes uploaded | Full draws | Partial draws | Full / partial point-buffer selections |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Initial agent | 1 | 16,072 | 2 | 2 | 1 / 1 |
+| First grid frame | 266 | 4,483,464 | 532 | 346 | 266 / 173 |
+| Playing, 250 frames | 266 | 0 | 532 | 342–346 | 266 / 171–173 |
+| Paused, 250 frames | 266 | 0 | 532 | 345 | 266 / 173 |
+| Warm single | 266 | 0 | 2 | 2 | 1 / 1 |
+| Warm grid, three entries | 266 | 0 | 532 | 345 | 433–499 / 288–337 |
+
+Both views retained **4,499,536 B** of point storage after first entry. Counted successful `draw_indexed` submissions and changes in group 3 bind group ID, group 2 dynamic offset and point buffer in draw order, including the first selection per view. Each draw changed both group 3 and the dynamic offset. The point buffer can stay the same across adjacent main and outline draws. Draw ordering changed on re-entry. The partial camera culls passes independently. Pooling alone need not reduce material binds or draw count.
 
 #### 6.2 — Allocate and upload immutable ranges
 
-- [ ] Give each cached model a stable allocation handle. Resolve it to a buffer page, point offset and point count. Count offsets in 8-byte records. Share one allocation across characters and both passes, preserving model-local order.
-- [ ] Start with one shared storage buffer. Define growth and reuse of freed ranges, respect device buffer and binding limits, and allow additional pages when needed. Test empty ranges, exact fits, oversize requests, checked arithmetic and fragmentation. Avoid a fixed allocation sized for the entire catalogue at single-view startup.
-- [ ] Upload newly packed ranges once. Preserve live data through growth and refresh affected bindings before drawing. Avoid rebuilding or uploading unchanged geometry on pose updates and cache hits. Record any growth copies and transient memory separately.
-- [ ] Keep old allocations alive while render children, in-flight frames or captures still reference them. Exercise eviction, source reload, package changes and device recreation. Ensure a stale handle cannot silently select a recycled range.
+- [x] Give each cached model a stable allocation handle. Resolve it to a buffer page, point offset and point count. Count offsets in 8-byte records. Share one allocation across characters and both passes, preserving model-local order.
+- [x] Start with one shared storage buffer. Define growth and reuse of freed ranges, respect device buffer and binding limits, and allow additional pages when needed. Test empty ranges, exact fits, oversize requests, checked arithmetic and fragmentation. Avoid a fixed allocation sized for the entire catalogue at single-view startup.
+- [x] Upload newly packed ranges once. Preserve live data through growth and refresh affected bindings before drawing. Avoid rebuilding or uploading unchanged geometry on pose updates and cache hits. Record any growth copies and transient memory separately.
+- [x] Keep old allocations alive while render children, in-flight frames or captures still reference them. Exercise eviction, source reload, package changes and device recreation. Ensure a stale handle cannot silently select a recycled range.
+
+**6.2 implementation** — [PointAllocation](../../crates/bevy_voxel_anim/src/point_pool.rs) identifies one immutable range. Characters, both materials, pending uploads and frozen snapshots hold strong references. The allocator tracks weak references. Once the last owner releases a range, a new allocation can reuse its space with a fresh identity. Earlier submitted GPU work precedes replacement writes on the same queue. See the [API migration notes](../../docs/workspace-migration.md).
+
+- First allocation reserves exactly its size. Search all existing pages for a contiguous hole, then grow a tail by 25% or enough to fit the request, subject to the smaller of the device buffer and storage binding limits. Otherwise add a page. Adjacent holes merge naturally. Live ranges retain their offsets.
+- Bevy prepares uninitialised storage pages with `copy_on_resize` and marks replacement buffers for binding refresh. A per-device upload cursor collects new allocations. Repeated extraction at the same revision skips the scan. Pending writes wait for sufficient capacity. The recovery copy costs **4,499,536 B of packed CPU data** for the vanilla grid, plus metadata. Evicted ranges still held by captures add to that total. Cache payload counters continue to count logical records and the shared index buffer once.
+- The [GPU readback test](../../crates/bevy_voxel_anim/src/point_pool/tests.rs) grew a 16 B page to 32 B. The resize copied 16 B on the GPU, with 48 B of old and new page storage during the change, excluding staging and driver overhead. Only the new 16 B range required a host write. Checked the replacement notification, deferred write, unchanged extraction, hole reuse and byte-identical reconstruction on a second device. This exercises resource recreation without inducing a driver fault.
+
+**Catalogue capacity** — The [renderless grid tests](../../src/plugins/viewer/tests.rs) checked contiguous ranges in both grid visits, with the same capacity on re-entry. These are page descriptors in the main world. Doubling reserved 8,228,864 B for vanilla. Growing by 25% reduced that to 5,313,120 B, leaving 813,584 B spare. Smaller steps may require more resize copies when loading models across separate frames. Measure that trade-off on the live renderer in 6.4.
+
+| Package | Ranges on one page | Logical point bytes | Reserved bytes |
+| --- | ---: | ---: | ---: |
+| Vanilla | 266 | 4,499,536 | 5,313,120 |
+| Winter | 23 | 378,856 | 444,456 |
+| WW2 base | 217 | 3,373,512 | 3,768,968 |
+| Workshop · Running from Exterminatus | 184 | 5,911,312 | 7,243,376 |
+
+**Checks based on `06c8544`** — Workspace formatting, locked all-target check, strict Clippy and 247 workspace tests passed. Separately ran the ignored GPU pool test, three installed catalogue and switching tests, F12, shared index growth and five Photographrwr tests. The five debug renderer PNGs matched the saved Pre-6 reference SHA-256 hashes. See [local logs and captures](../../target/voxel-rendering/06c8544/) under `verified-*`. These checks cover the current zero-offset draw path. Repeat with live shared pages after 6.3.
+
+**Boundary before 6.3** — The renderer still expects every draw to start at record zero. A temporary `require_zero_offset` constraint gives live draws an exact-sized page per model through the new upload path. Shared non-zero ranges are exercised by the catalogue harness and GPU readback. Remove that constraint together with the shader and uniform changes. Keep the device limit checks. Measure live pooled pages and binding refresh in 6.3–6.4.
 
 #### 6.3 — Draw from the pool
 
@@ -771,5 +809,6 @@ The [runner](../../target/voxel-rendering/8e98d58/bench.ps1) polled the process 
 | Pre-6.2 · Renderer and cache | `140e9d4` · [Results](#pre-62--simplify-the-renderer-and-cache) | One current buffer per model. Complete reporting and translation cleanup in Pre-6.3. |
 | Pre-6.3 · Counts and reporting | `8e98d58` · [Results](#pre-63--remove-viewer-controls-and-simplify-reporting) | One count per character. Compare scene and cache totals separately. |
 | Pre-6 · Full-detail reference | `8e98d58` · [Six Standard runs, captures and checks](#pre-64--verify-and-establish-the-pooling-reference) | Use 266 models and 562,442 points for pooling. Preserve direct indexed draws. Recheck warm-entry variation. |
+| 6.1–6.2 · Ownership and uploads | Based on `06c8544` · [Baseline](#61--establish-the-baseline-and-ownership) and [range tests](#62--allocate-and-upload-immutable-ranges) | One page per test catalogue. GPU growth, reuse and recreation verified. Live non-zero draws pending 6.3. |
 | Stage 6 · Pooling review | | |
 | C · Production recommendation | | |

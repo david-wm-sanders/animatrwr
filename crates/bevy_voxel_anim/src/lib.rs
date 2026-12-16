@@ -13,7 +13,7 @@
 //! Each character owns one row in a shared skin matrix buffer. Both render children
 //! reserve their `MeshTag` for that row. Read the evaluated matrices from
 //! [`components::SkeletonData`] on the character root. Each model has a
-//! point buffer. All characters and cameras use one shared index buffer per
+//! leased range of immutable points. All characters and cameras use one shared index buffer per
 //! render device. Billboards write depth in the main pass and skip Bevy's
 //! prepass and shadow maps, even when the host enables them.
 #![warn(missing_docs)]
@@ -25,6 +25,7 @@ mod cache;
 pub mod components;
 mod material;
 mod point_buffer;
+mod point_pool;
 mod poses;
 mod render;
 mod rotation;
@@ -39,6 +40,7 @@ pub use bounds::BoneBounds;
 pub use cache::{VoxelCount, VoxelGeometryCache};
 use components::AnimationFinished;
 pub use material::{SkinnedBillboardMaterial, SkinnedUniforms, VoxelRenderSettings};
+pub use point_pool::PointAllocation;
 pub use render::BillboardDraw;
 pub use rotation::{PoseSampler, RotationMethod, RotationSettings, TransportRange};
 pub use snapshot::{BillboardCapture, VoxelDraws, VoxelSnapshot};

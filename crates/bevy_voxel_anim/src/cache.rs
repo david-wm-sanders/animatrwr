@@ -1,6 +1,7 @@
 //! Immutable render assets shared by characters using the same source model.
 use super::bounds::BoneBounds;
-use super::point_buffer::{build_voxel_point_buffer, point_buffer_bytes};
+use super::point_buffer::point_buffer_bytes;
+use super::point_pool::{PointAllocation, PointPool};
 use bevy::{prelude::*, render::storage::ShaderBuffer};
 use bevy_rwr_assets::{MAX_BONES, VoxelModelAsset};
 use std::collections::HashMap;
@@ -12,15 +13,15 @@ pub struct VoxelCount(pub usize);
 
 #[derive(Clone)]
 pub(super) struct CachedVoxelGeometry {
-    pub points: Handle<ShaderBuffer>,
+    pub points: PointAllocation,
     pub bounds: BoneBounds,
-    pub point_count: usize,
 }
 
 /// Only the derived assets are held strongly. Dropping the last source handle
 /// lets Bevy unload the model and evict its geometry, even outside the viewer.
 #[derive(Resource, Default)]
 pub struct VoxelGeometryCache {
+    pub(super) pool: PointPool,
     entries: HashMap<AssetId<VoxelModelAsset>, CachedVoxelGeometry>,
     pub(super) shared_index_buffer_capacity: usize,
     pub(super) shared_index_buffer_bytes: usize,
@@ -55,12 +56,12 @@ impl VoxelGeometryCache {
                         point.bone_index
                     ));
                 }
+                let points = self.pool.allocate(&model.points, buffers)?;
                 self.misses += 1;
                 entry
                     .insert(CachedVoxelGeometry {
-                        points: buffers.add(build_voxel_point_buffer(&model.points)),
+                        points,
                         bounds: BoneBounds::new(&model.points),
-                        point_count: model.points.len(),
                     })
                     .clone()
             }
@@ -72,7 +73,7 @@ impl VoxelGeometryCache {
         self.hits
     }
 
-    /// Cumulative builds of new point buffers.
+    /// Cumulative builds of new point ranges.
     pub fn misses(&self) -> usize {
         self.misses
     }
@@ -107,7 +108,7 @@ impl VoxelGeometryCache {
     pub fn point_count(&self) -> usize {
         self.entries
             .values()
-            .map(|geometry| geometry.point_count)
+            .map(|geometry| geometry.points.point_count())
             .sum()
     }
 
@@ -120,7 +121,17 @@ impl VoxelGeometryCache {
 pub(super) fn invalidate_geometry(
     mut events: MessageReader<AssetEvent<VoxelModelAsset>>,
     mut cache: ResMut<VoxelGeometryCache>,
+    device: Option<Res<bevy::render::renderer::RenderDevice>>,
 ) {
+    if let Some(device) = device
+        && device.is_changed()
+    {
+        let limits = device.limits();
+        cache.pool.configure_renderer(
+            limits.max_buffer_size,
+            limits.max_storage_buffer_binding_size,
+        );
+    }
     for event in events.read() {
         match event {
             AssetEvent::Modified { id }
@@ -139,7 +150,7 @@ mod tests {
     use bevy_rwr_assets::parse_voxel_model;
 
     #[test]
-    fn equal_sized_models_keep_independent_point_buffers_across_eviction() {
+    fn equal_sized_models_keep_independent_point_ranges_across_eviction() {
         let mut cache = VoxelGeometryCache::default();
         let models = Assets::<VoxelModelAsset>::default();
         let mut buffers = Assets::<ShaderBuffer>::default();
@@ -153,10 +164,12 @@ mod tests {
         let b = cache
             .get_or_create(second.id(), &model, &mut buffers)
             .unwrap();
-        assert_eq!(a.point_count, b.point_count);
+        assert_eq!(a.points.point_count(), b.points.point_count());
+        assert_eq!(a.points.id(), b.points.id());
+        assert_eq!(b.points.point_offset() as usize, a.points.point_count());
         assert_ne!(a.points, b.points);
         assert_eq!(cache.misses(), 2);
-        let n = a.point_count;
+        let n = a.points.point_count();
         assert_eq!(n, model.points.len());
         assert_eq!(cache.payload_bytes(), 2 * point_buffer_bytes(n));
 

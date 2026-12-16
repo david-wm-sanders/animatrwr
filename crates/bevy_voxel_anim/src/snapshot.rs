@@ -154,9 +154,13 @@ impl VoxelSnapshot {
     pub fn point_count(&self) -> usize {
         self.draw.point_count
     }
-    /// Shared point buffer identifier.
+    /// Immutable range retained by both frozen passes.
+    pub fn allocation(&self) -> &super::PointAllocation {
+        &self.passes[0].material.points
+    }
+    /// Storage page identifier. Multiple allocations can share this page.
     pub fn points(&self) -> AssetId<ShaderBuffer> {
-        self.passes[0].material.points.id()
+        self.allocation().id()
     }
     /// Largest billboard half-width and outline depth bias in world units.
     pub fn billboard_extent(&self) -> Result<(f32, f32), String> {

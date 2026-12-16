@@ -62,9 +62,9 @@ pub struct SkinnedBillboardMaterial {
     /// Per-pass display settings.
     #[uniform(0)]
     pub uniforms: SkinnedUniforms,
-    /// Read-only storage containing one record per voxel.
+    /// Keeps the immutable point range alive for this pass.
     #[storage(1, read_only)]
-    pub points: Handle<ShaderBuffer>,
+    pub points: super::PointAllocation,
     /// One array of 17 skin matrices per slot, indexed by the render child's `MeshTag`.
     #[storage(2, read_only)]
     pub poses: Handle<ShaderBuffer>,

@@ -364,7 +364,7 @@ fn geometry_is_shared_across_characters_and_respawns_but_materials_are_independe
             .map(|(draw, material)| {
                 (
                     draw.point_count,
-                    materials.get(&material.0).unwrap().points.id(),
+                    materials.get(&material.0).unwrap().points.clone(),
                     material.0.id(),
                 )
             })
@@ -372,11 +372,11 @@ fn geometry_is_shared_across_characters_and_respawns_but_materials_are_independe
     };
     let passes = handles(world);
     assert_eq!(passes.len(), 4);
-    let (point_count, buffer, _) = passes[0];
+    let (point_count, buffer, _) = &passes[0];
     assert!(
         passes
             .iter()
-            .all(|&(n, b, _)| (n, b) == (point_count, buffer))
+            .all(|(n, b, _)| (n, b) == (point_count, buffer))
     );
     assert_eq!(
         passes
@@ -398,7 +398,7 @@ fn geometry_is_shared_across_characters_and_respawns_but_materials_are_independe
     assert!(
         passes
             .iter()
-            .all(|&(n, b, _)| (n, b) == (point_count, buffer))
+            .all(|(n, b, _)| (n, b) == (point_count, buffer))
     );
     let cache = app.world().resource::<VoxelGeometryCache>();
     assert_eq!((cache.misses(), cache.hits()), (1, 2));
@@ -439,8 +439,8 @@ fn model_events_evict_only_the_affected_geometry() {
         .unwrap();
     assert_eq!(app.world().resource::<VoxelGeometryCache>().len(), 2);
     assert!(app.world().resource::<Assets<Mesh>>().is_empty());
-    // Two point buffers and one shared pose table.
-    assert_eq!(app.world().resource::<Assets<ShaderBuffer>>().len(), 3);
+    // One point page and one shared pose table.
+    assert_eq!(app.world().resource::<Assets<ShaderBuffer>>().len(), 2);
     app.world_mut()
         .resource_mut::<Assets<VoxelModelAsset>>()
         .get_mut(&model)
@@ -461,15 +461,26 @@ fn model_events_evict_only_the_affected_geometry() {
         let children = app.world().get::<Children>(entity).unwrap();
         assert_eq!(children.len(), 2);
         for child in children.iter() {
-            let draw = app
-                .world()
-                .get::<bevy_voxel_anim::BillboardDraw>(child)
-                .unwrap();
+            let world = app.world();
+            let draw = world.get::<bevy_voxel_anim::BillboardDraw>(child).unwrap();
             assert_eq!(draw.point_count, expected);
+            let material = world
+                .get::<MeshMaterial3d<SkinnedBillboardMaterial>>(child)
+                .unwrap();
+            let points = &world
+                .resource::<Assets<SkinnedBillboardMaterial>>()
+                .get(&material.0)
+                .unwrap()
+                .points;
+            assert_eq!(points.id(), snapshot.points());
+            assert_eq!(points == snapshot.allocation(), entity == first);
+            if entity == replacement {
+                assert_eq!(points.point_offset() as usize, 2 * original);
+            }
         }
     }
     assert!(app.world().resource::<Assets<Mesh>>().is_empty());
-    assert_eq!(app.world().resource::<Assets<ShaderBuffer>>().len(), 4);
+    assert_eq!(app.world().resource::<Assets<ShaderBuffer>>().len(), 2);
     app.world_mut()
         .resource_mut::<Assets<VoxelModelAsset>>()
         .remove(model.id());

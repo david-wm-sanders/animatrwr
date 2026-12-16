@@ -88,7 +88,7 @@ The spawning API is unchanged. Remove the experimental `compact-mesh` and `share
 | Previous dependency | How to migrate |
 | --- | --- |
 | `SkinnedUniforms::bones` | Read `SkeletonData::skin_matrices` on the character root after `VoxelAnimSet::Animate`. Skinning bypass uploads identity matrices while leaving the evaluated skeleton available. |
-| Custom `SkinnedBillboardMaterial` literals | Supply `poses: Handle<ShaderBuffer>` at binding 2 alongside the point buffer at binding 1. Each row stores 17 model-space skin matrices. The two draws for one character must reference the same buffer and row. |
+| Custom `SkinnedBillboardMaterial` literals | Clone the model's `PointAllocation` into `points` at binding 1 and supply `poses: Handle<ShaderBuffer>` at binding 2. Each row stores 17 model-space skin matrices. The two draws for one character must reference the same buffer and row. |
 | Custom render child tags | Reserve `MeshTag` on both billboard children for the row index. Put application identifiers on the root or use a separate component. Despawning a character frees its row for reuse. |
 | Reading `Mesh::ATTRIBUTE_POSITION` | Use the source model for rest positions and the plugin's animated bounds for culling. The 0.2.0 compact mesh stored a packed attribute at location 1. The [shared index buffer](#shared-index-buffer) now supplies that value directly. |
 | Prepass or shadow consumers | The billboard material writes main-pass depth but skips prepass textures and shadow maps. Other materials keep their own pass settings. |
@@ -124,7 +124,7 @@ The standard build uses one [shared index buffer](../crates/bevy_voxel_anim/src/
 | `components::SkinnedMeshInstance` | Use `components::SkinnedBillboard` for the live child’s skeleton and source model. The old name remains an alias. |
 | `VoxelGeometryCache::with_shared_meshes()` | Remove the explicit insertion. The plugin initialises the cache and shares the index buffer automatically. |
 | `VoxelGeometryCache::meshes_built()` or experimental `index_capacity()` | Read `shared_index_buffer_capacity()` in quads and `shared_index_buffer_bytes()` in bytes. Both are zero before allocation. `payload_bytes()` counts cached point records and the retained allocation once. |
-| `VoxelSnapshot::mesh()` or experimental `geometry()` and `BillboardGeometry` | Use `point_count()` for the draw size and `points()` for the point buffer ID. `spawn_frozen` keeps the selected pose independent of live playback. |
+| `VoxelSnapshot::mesh()` or experimental `geometry()` and `BillboardGeometry` | Use `point_count()` for the draw size and `points()` for the storage page ID. Compare `allocation()` for model range identity. Its `point_offset()` counts eight-byte records. `spawn_frozen` keeps the selected pose independent of live playback. |
 
 The [opaque draw](../crates/bevy_voxel_anim/src/render.rs) binds the shared index buffer at offset zero and uses a zero base vertex. The shader takes the point number from the high bits of `vertex_index` and the corner from the low two bits. The buffer uses 16-bit indices through 16,384 quads, then grows to 32-bit indices and retains that capacity until device replacement. Host meshes and skeleton overlays keep their regular Bevy mesh pipelines.
 
@@ -140,7 +140,7 @@ The renderer packs every bound point in model order. Single view, LAB BENCH and 
 | `VoxelGeometryCache::counts()` | Call `cache.point_count()` for a `usize` total across cached models, counting each asset once. |
 | `surface_points` | Read the model's `points` directly. To optimise an XML copy offline, use [hollowrwr](../tools/hollowrwr/README.md) and load the result as a separate model. |
 
-The cache holds one current point buffer per `AssetId<VoxelModelAsset>`. Repeated instances share points and retain independent pose slots. Modifying or removing an asset evicts its cache entry. Existing draws and frozen captures keep their original buffers alive, and the next spawn uses the updated model.
+The cache holds one current point allocation per `AssetId<VoxelModelAsset>`. Repeated instances share points and retain independent pose slots. Modifying or removing an asset evicts its cache entry. Existing draws and frozen captures keep their original ranges alive, and the next spawn uses the updated model.
 
 ## Schedule character systems
 

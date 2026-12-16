@@ -1,0 +1,283 @@
+//! Immutable point ranges. Only consumers own the records and the page handle.
+//! The allocator keeps weak references so eviction cannot invalidate a live draw.
+#[cfg(test)]
+mod tests;
+
+use super::VoxelGeometryCache;
+use super::point_buffer::{VoxelGpuPoint, pack_points};
+use bevy::{
+    prelude::*,
+    render::{
+        Extract, ExtractSchedule, GpuResourceAppExt, Render, RenderSystems,
+        render_asset::RenderAssets,
+        renderer::RenderQueue,
+        storage::{GpuShaderBuffer, ShaderBuffer},
+    },
+};
+use bevy_rwr_assets::VoxelPoint;
+use std::{
+    collections::BTreeMap,
+    sync::{Arc, Weak},
+};
+
+const STRIDE: u64 = size_of::<VoxelGpuPoint>() as u64;
+
+/// Strong lease on a model's range. The page can grow without moving the range.
+/// Clones share an identity, even across cache eviction and snapshot capture.
+#[derive(Clone)]
+pub struct PointAllocation(Arc<Allocation>);
+
+struct Allocation {
+    page: Arc<Handle<ShaderBuffer>>,
+    offset: u32,
+    // Retain the packed bytes to repopulate a replacement render device.
+    records: Box<[VoxelGpuPoint]>,
+    revision: u64,
+}
+
+impl PointAllocation {
+    /// Offset from the beginning of the page, in eight-byte records.
+    pub fn point_offset(&self) -> u32 {
+        self.0.offset
+    }
+
+    /// Number of consecutive records in model order.
+    pub fn point_count(&self) -> usize {
+        self.0.records.len()
+    }
+}
+
+// AsBindGroup reads the page handle through this coercion.
+impl std::ops::Deref for PointAllocation {
+    type Target = Handle<ShaderBuffer>;
+    fn deref(&self) -> &Self::Target {
+        &self.0.page
+    }
+}
+
+impl PartialEq for PointAllocation {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+impl Eq for PointAllocation {}
+
+impl std::fmt::Debug for PointAllocation {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PointAllocation")
+            .field("page", &self.id())
+            .field("offset", &self.point_offset())
+            .field("count", &self.point_count())
+            .finish()
+    }
+}
+
+struct Page {
+    handle: Weak<Handle<ShaderBuffer>>,
+    capacity: u32,
+    slots: BTreeMap<u32, Slot>,
+}
+
+struct Slot {
+    end: u32,
+    owner: Weak<Allocation>,
+}
+
+impl Page {
+    // Scan in address order. Dropping neighbouring slots joins their holes.
+    fn first_fit(&self, count: u32, limit: u32) -> Option<u32> {
+        let mut start = 0u32;
+        for (&offset, slot) in &self.slots {
+            if start.checked_add(count)? <= offset {
+                return Some(start);
+            }
+            start = slot.end;
+        }
+        (start.checked_add(count)? <= limit).then_some(start)
+    }
+}
+
+pub(super) struct PointPool {
+    limit: u32,
+    pages: Vec<Page>,
+    revision: u64,
+    // The current draw path reads from record zero. Remove this placement
+    // constraint when the character uniform carries the point offset.
+    require_zero_offset: bool,
+}
+
+impl Default for PointPool {
+    fn default() -> Self {
+        Self {
+            limit: page_limit(u64::MAX, u64::MAX),
+            pages: Vec::new(),
+            revision: 0,
+            require_zero_offset: false,
+        }
+    }
+}
+
+fn page_limit(buffer_bytes: u64, binding_bytes: u64) -> u32 {
+    // Each record draws six indices. The packed CPU slice must fit in isize.
+    let bytes = buffer_bytes.min(binding_bytes).min(isize::MAX as u64);
+    u32::try_from((bytes / STRIDE).min(u64::from(u32::MAX / 6))).unwrap_or_default()
+}
+
+impl PointPool {
+    pub(super) fn configure_renderer(&mut self, buffer_bytes: u64, binding_bytes: u64) {
+        self.limit = page_limit(buffer_bytes, binding_bytes);
+        self.require_zero_offset = true;
+    }
+
+    pub(super) fn allocate(
+        &mut self,
+        points: &[VoxelPoint],
+        buffers: &mut Assets<ShaderBuffer>,
+    ) -> Result<PointAllocation, String> {
+        let limit = self.limit;
+        let count = u32::try_from(points.len())
+            .ok()
+            .filter(|n| (1..=limit).contains(n))
+            .ok_or_else(|| {
+                format!(
+                    "Cannot allocate {} voxel points on a page of up to {limit} records",
+                    points.len()
+                )
+            })?;
+        let revision = self
+            .revision
+            .checked_add(1)
+            .ok_or("Point allocation counter exhausted")?;
+        self.pages.retain_mut(|page| {
+            page.slots.retain(|_, slot| slot.owner.strong_count() != 0);
+            !page.slots.is_empty()
+        });
+        let (page, handle, offset) = self.place(count, buffers)?;
+        let end = offset.checked_add(count).ok_or("Point range overflow")?;
+        let allocation = Arc::new(Allocation {
+            page: handle,
+            offset,
+            records: pack_points(points),
+            revision,
+        });
+        page.slots.insert(
+            offset,
+            Slot {
+                end,
+                owner: Arc::downgrade(&allocation),
+            },
+        );
+        self.revision = revision;
+        Ok(PointAllocation(allocation))
+    }
+
+    fn place(
+        &mut self,
+        count: u32,
+        buffers: &mut Assets<ShaderBuffer>,
+    ) -> Result<(&mut Page, Arc<Handle<ShaderBuffer>>, u32), String> {
+        // Prefer free space on any page before growing a tail. Never compact
+        // live slots, since extracted frames can still refer to their offsets.
+        let limit = self.limit;
+        if !self.require_zero_offset {
+            for grow in [false, true] {
+                for (index, page) in self.pages.iter().enumerate() {
+                    let Some(offset) =
+                        page.first_fit(count, if grow { limit } else { page.capacity })
+                    else {
+                        continue;
+                    };
+                    let Some(handle) = page.handle.upgrade() else {
+                        continue;
+                    };
+                    let page = &mut self.pages[index];
+                    if grow {
+                        let required = offset.checked_add(count).ok_or("Point range overflow")?;
+                        // Keep at most 25% spare on growth. Bevy coalesces
+                        // same-frame resizes before preparing a page.
+                        let grown = page.capacity.saturating_add(page.capacity / 4);
+                        let capacity = required.max(grown).min(limit);
+                        buffers
+                            .get_mut(handle.as_ref())
+                            .ok_or("Missing point storage page")?
+                            .resize(u64::from(capacity) * STRIDE);
+                        page.capacity = capacity;
+                    }
+                    return Ok((page, handle, offset));
+                }
+            }
+        }
+
+        let mut buffer = ShaderBuffer::with_size(u64::from(count) * STRIDE, default());
+        buffer.label = "voxel point page".into();
+        buffer.copy_on_resize = true;
+        let handle = Arc::new(buffers.add(buffer));
+        let index = self.pages.len();
+        self.pages.push(Page {
+            handle: Arc::downgrade(&handle),
+            capacity: count,
+            slots: BTreeMap::new(),
+        });
+        Ok((&mut self.pages[index], handle, 0))
+    }
+}
+
+// Reset the upload cursor on each device, including after device loss.
+#[derive(Resource, Default)]
+struct Uploads {
+    revision: u64,
+    pending: Vec<PointAllocation>,
+}
+
+impl Uploads {
+    fn collect(&mut self, pool: &PointPool) {
+        if self.revision == pool.revision {
+            return;
+        }
+        for page in &pool.pages {
+            for slot in page.slots.values() {
+                if let Some(range) = slot.owner.upgrade()
+                    && range.revision > self.revision
+                {
+                    self.pending.push(PointAllocation(range));
+                }
+            }
+        }
+        self.revision = pool.revision;
+    }
+
+    fn write(&mut self, pages: &RenderAssets<GpuShaderBuffer>, queue: &RenderQueue) {
+        self.pending.retain(|range| {
+            let Some(page) = pages.get(range.id()) else {
+                return true;
+            };
+            let start = u64::from(range.point_offset()) * STRIDE;
+            let bytes = bytemuck::cast_slice(&range.0.records);
+            if start + bytes.len() as u64 > page.buffer.size() {
+                return true;
+            }
+            // ShaderBuffer prepares and submits any resize copy first. Queue
+            // ordering also protects earlier frames still reading recycled slots.
+            queue.write_buffer(&page.buffer, start, bytes);
+            false
+        });
+    }
+}
+
+fn extract(cache: Extract<Res<VoxelGeometryCache>>, mut uploads: ResMut<Uploads>) {
+    uploads.collect(&cache.pool);
+}
+
+fn upload(
+    mut uploads: ResMut<Uploads>,
+    pages: Res<RenderAssets<GpuShaderBuffer>>,
+    queue: Res<RenderQueue>,
+) {
+    uploads.write(&pages, &queue);
+}
+
+pub(super) fn register(app: &mut SubApp) {
+    app.init_gpu_resource::<Uploads>()
+        .add_systems(ExtractSchedule, extract)
+        .add_systems(Render, upload.in_set(RenderSystems::PrepareResources));
+}
