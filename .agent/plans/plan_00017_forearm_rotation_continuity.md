@@ -1,6 +1,6 @@
 # animatrwr — Forearm rotation continuity near a half-turn
 
-**Status** — Checkpoint A approved · Stage 3 complete · Stage 4 next
+**Status** — Checkpoint B reviewed · Stage 5 next
 
 Can we keep the forearm voxels moving smoothly when a stick points almost opposite its bind direction? In vanilla clip 50 the left forearm swings just **6.90°** while the attached points roll **175.74°** in one frame. Find out when that motion is visible and whether we can reduce it while keeping the sleeve aligned with the elbow and hand.
 
@@ -13,7 +13,7 @@ Keep the [shortest-arc playback restored in plan 00016](archive/plan_00016_inves
 | 1 | Reproduce the numerical and visual baseline | Complete · A approved |
 | 2 | Compare NLERP and SLERP between authored keys | Complete · Both models |
 | 3 | Try rotation-minimising transport | Complete · Both models |
-| 4 | Try a gradual correction near reversal | B · Choose candidates |
+| 4 | Try a gradual correction near reversal | Complete · B favours local transport at 150°–175° |
 | 5 | Verify motion, playback consistency and cost | |
 | 6 | Recommend an approach or retain shortest arc | C · Decide together |
 
@@ -158,13 +158,68 @@ The table covers the left forearm at 60 Hz through the exact endpoint. The reset
 
 ## Stage 4 — Blend in a correction near reversal
 
-- [ ] Keep the current shortest arc outside the suspect range. Inside it, compare against a deterministic orientation from Stage 2 or 3, aligned to the same direction. Blend only the signed twist between them. Unwrap angles across keys to avoid jumps at ±180°.
-- [ ] Start with a smooth transition from 160° to 175° from bind. Treat these as experiment settings. Vary one boundary at a time and inspect entry, exit and repeated crossings. Check whether the change shifts a spike to the edge of the range.
-- [ ] Separately compare the `glam` fallback, OGRE's generated axis and the existing [rest axis](../../crates/bevy_rwr_assets/src/skeleton.rs) at clip 398 and on a synthetic half-turn. Keep the same threshold when comparing axes. Test threshold changes independently.
+- [x] Keep the current shortest arc outside the suspect range. Inside it, compare against a deterministic orientation from Stage 2 or 3, aligned to the same direction. Blend only the signed twist between them. Unwrap angles across keys to avoid jumps at ±180°.
+- [x] Start with a smooth transition from 160° to 175° from bind. Treat these as experiment settings. Vary one boundary at a time and inspect entry, exit and repeated crossings. Check whether the change shifts a spike to the edge of the range.
+- [x] Separately compare the `glam` fallback, OGRE's generated axis and the existing [rest axis](../../crates/bevy_rwr_assets/src/skeleton.rs) at clip 398 and on a synthetic half-turn. Keep the same threshold when comparing axes. Test threshold changes independently.
 
-**Checkpoint B** — Compare synchronised previews and traces for each method against the same baseline. Shortlist only improvements that retain joint alignment and can reproduce a pose at an arbitrary time. Keep shortest arc if the trade-offs outweigh the visible benefit.
+### Stage 4 results · Isolated trials based on `26f0978`
+
+[Six-way comparison at 60 FPS](../../target/bone-rotation/plan-00017/stage4/compare-60.webp) · [One-sixth speed · archived WebP](ref/plan_00017_stage4_compare-10.webp) · [Agent frames 0018–0021](../../target/bone-rotation/plan-00017/stage4/exit.png)
+
+#### Clip 50 · Local corrections
+
+The [hybrid trial](../../experiments/plan-00017/audit/src/bin/hybrid.rs) measured each stick's angle from bind. Below the lower boundary it returned production shortest arc exactly. Above the upper boundary it returned corrected SLERP or closed transport. In between it applied a smoothstep fraction of the signed twist about the sampled stick. The trial sampled 256 subdivisions per key interval to unwrap twist across keys, following the branch from the zero-weight edge of each transition. It evaluated the rotation at the requested time independently of playback history.
+
+Both models share the same left forearm angles. The table covers one 60 Hz pass including the exact endpoint. The last column measures peak displacement due to roll alone among the agent's 87 forearm voxels, in model units.
+
+| Method | Roll 0018 → 0019 | Peak absolute step | Ends at frame | Total absolute roll | Agent displacement |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Production shortest arc | −175.74° | 175.74° | 0019 | 592.68° | 12.19 |
+| Corrected SLERP, full clip | +18.13° | 22.70° | 0016 | 360.35° | 2.40 |
+| Closed transport, full clip | −0.09° | 0.14° | 0030 | 3.08° | 0.02 |
+| Local SLERP, 160°–175° | +19.05° | 59.83° | 0020 | 388.59° | 6.09 |
+| Local transport, 160°–175° | +0.66° | 37.53° | 0020 | 299.39° | 3.93 |
+| Local SLERP, 150°–175° | +18.47° | 36.45° | 0020 | 362.91° | 3.82 |
+| Local transport, 150°–175° | +0.18° | **25.57°** | 0021 | **260.89°** | **2.70** |
+
+Both default blends removed the agent's upward flip at 0019. The largest step moved to **0020**, where the arm leaves full correction. On entry, the local SLERP and transport variants also rolled 47.93° and 33.74° respectively in a single step. The cowboy's sleeve shows a subtler change. At 160°–175° only the left forearm changed, and 26 of 34 PNGs per model matched production byte for byte.
+
+#### Changing one boundary at a time
+
+| Range | Peak local SLERP, 60 Hz | Peak local transport, 60 Hz | Peak local SLERP, 600 Hz | Peak local transport, 600 Hz |
+| --- | ---: | ---: | ---: | ---: |
+| 160°–175° | 59.83° | 37.53° | 6.83° | 4.78° |
+| 150°–175° | 36.45° | 25.57° | 4.19° | 2.63° |
+| 165°–175° | 88.39° | 63.72° | 10.47° | 7.71° |
+| 160°–170° | 62.65° | 56.10° | 8.84° | 7.39° |
+| 160°–176° | 60.32° | 38.32° | 6.54° | 4.42° |
+
+- **Wider range** — Starting at 150° reduced the exit spike but reached the right forearm around the loop seam. Local transport differed there from production by up to 2.11° at 600 Hz. The left forearm still moved faster on exit than with full-clip corrected SLERP.
+- **Repeated crossings** — At 600 Hz the arm crossed 176° four times. Two six-sample stretches of full correction surrounded five partially corrected samples. Unwrapping carried the SLERP twist past 216° without a branch flip. The largest step still occurred during the final exit.
+- **Verification** — All 13 methods reproduced their sampled rotations in reverse query order. All 17 sticks stayed within 0.001° of their sampled directions, with pivot error below 0.00001 units and zero measured reset roll. The Stage 3 Photographrwr build rendered 884 frames. All particles and camera-planning skin matrices matched the expected values. All 204 control PNGs matched the earlier shortest arc, corrected SLERP and closed transport runs. Both WebPs decoded to the 34 source comparison frames.
+
+[Summary by stick](../../target/bone-rotation/plan-00017/stage4/summary.csv) · [Sample traces](../../target/bone-rotation/plan-00017/stage4/measurements.tsv) · [Render checks](../../target/bone-rotation/plan-00017/stage4/checks.tsv) · [Capture commands](../../target/bone-rotation/plan-00017/stage4/commands.txt)
+
+#### Clip 398 · Fallback axis and threshold
+
+The [numerical trial](../../experiments/plan-00017/audit/src/bin/axis.rs) held the dot product and ordinary shortest arc fixed. It varied the half-turn axis at each of two thresholds, using `glam` 0.33.12's perpendicular, OGRE 1.7.4's generated axis (`OgreVector3.h` lines 666–681) and the chick's projected rest axis. The dense window matched the Stage 1 separate scan of 54,531 representable clip times around 1.65378 playback seconds.
+
+| Test | Peak step with glam axis | OGRE axis | Rest axis |
+| --- | ---: | ---: | ---: |
+| Clip 398, production threshold | 0.21° | 0.21° | 0.21° |
+| Clip 398, OGRE threshold | 90.83° | 134.49° | 129.39° |
+| Synthetic turn about rest axis, production threshold | 176.93° | 5.10° | <0.001° |
+| Synthetic turn about an axis 45° away, production threshold | 86.93° | 84.90° | 90.00° |
+
+These are adjacent **dense samples**, separate from the 60 Hz playback results. Production's `dot < −1 + 2 × f32::EPSILON` never triggered in clip 398. With `dot < −1 + 10⁻⁶`, 2,497 samples triggered and the branch switched 76 times as the rounded dot product crossed the threshold. The synthetic sweeps moved ±0.2° around an exact half-turn in 0.0001° increments. The rest axis worked best when the sweep followed that same axis. Changing the approach plane removed that advantage. [Fallback results](../../target/bone-rotation/plan-00017/stage4/fallback.tsv) · [Switch log](../../target/bone-rotation/plan-00017/stage4/switches.tsv)
+
+**Checkpoint B · Visual review** — The user observed a significant shoulder artefact with full-clip closed transport and preferred **local transport at 150°–175°**. The forearm roll measurements missed this defect. In the [slow-motion comparison](ref/plan_00017_stage4_compare-10.webp), compare the shoulder in the third column (full-clip closed transport) with the rightmost column (local transport at 150°–175°).
+
+Carry local transport at 150°–175° into wider verification. Retain production shortest arc as the control and corrected SLERP as the reference for preserving key orientations. Keep the existing fallback axis and threshold. The evidence covers one closed clip on one shared rig plus numerical boundary cases. Other clips, live playback and runtime cost remain open.
 
 ## Stage 5 — Verify the shortlist
+
+- [ ] Recheck both shoulders on the cowboy and agent against the [Stage 4 reference](ref/plan_00017_stage4_compare-10.webp). Inspect the shoulder silhouette throughout the loop alongside the forearm's entry into and exit from the correction range.
 
 - [ ] Recheck the flagged clips, then rescan the full library on all five rigs. Report cleared, persistent and new flags by clip and bone. Inspect peak roll, cumulative absolute roll over the same playback interval, voxel displacement and the complete loop. A smaller single-frame peak can hide the same unwanted twist spread over more frames.
 - [ ] Inspect vanilla `walking`, `running`, `salute`, `still` and `celebrating` plus the [approved invisible lasso](archive/plan_00016_investigate_bone_rotational_anomalies.md#reference-case--pink-cowboy) if its original inputs are available. Match camera, full geometry, outlines, rig, sample time and view scale across variants. Include both forearms and control bones outside the affected range.
@@ -185,5 +240,5 @@ The table covers the left forearm at 60 Hz through the exact endpoint. The reset
 | A · Reproduction | `3bcb3fb` · 42 flagged clips reproduced, 68 matching cowboy frames and three chick captures | Approved. Compare NLERP and SLERP on both the pink cowboy and female agent in clip 50. |
 | Stage 2 · Interpolation | `ef70cbc` · 340 frames across five variants and two models | Corrected SLERP had the lowest full-loop peak among the aligned variants on clip 50. Retain both corrected results for Checkpoint B. |
 | Stage 3 · Transport | `f92d03a` · 272 frames across four variants and two models, numerical drift and seek tests | Closed transport removed the seam and reduced peak roll. Review the changed orientation at authored keys alongside corrected SLERP at Checkpoint B. |
-| B · Candidate comparison | | |
+| B · Candidate comparison | `26f0978` · 884 frames, ten blends, three controls and separate fallback tests | User preferred local transport at 150°–175°. Full-clip closed transport caused a significant shoulder artefact. |
 | C · Recommendation | | |
