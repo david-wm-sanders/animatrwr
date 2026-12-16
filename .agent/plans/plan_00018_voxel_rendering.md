@@ -1,6 +1,6 @@
 # animatrwr — Voxel rendering and GPU draw strategies
 
-**Status** — 8-byte records adopted · Stage 6.1–6.2 complete · 6.3 next · Pre-6.1 skipped by request · Bevy 0.20.1
+**Status** — 8-byte records adopted · Stage 6.1–6.3 complete · 6.4 next · Pre-6.1 skipped by request · Bevy 0.20.1
 
 Can we render the existing voxel point buffers directly, keep the depth-aware outlines and sustain 60 FPS in a fully visible LAB BENCH grid? Investigate frame time, geometry memory and grid entry cost separately.
 
@@ -19,7 +19,7 @@ Can we render the existing voxel point buffers directly, keep the depth-aware ou
 | Pre-5 | [Make the shared index buffer permanent](#pre-stage-5--make-the-shared-index-buffer-permanent) | Complete |
 | 5 | [Compact point records](#stage-5--compact-point-records) | Complete · [8-byte records adopted](#52-results) |
 | Pre-6 | [Retire runtime hollowing](#pre-stage-6--retire-runtime-hollowing) | Complete · Pre-6.1 skipped by request · [Reference](#pre-64--verify-and-establish-the-pooling-reference) |
-| 6 | [Pool immutable voxel points](#stage-6--pool-immutable-voxel-points) | 6.1–6.2 complete · 6.3 next · E1 · Keep direct indexed draws |
+| 6 | [Pool immutable voxel points](#stage-6--pool-immutable-voxel-points) | 6.1–6.3 complete · 6.4 next · E1 · Keep direct indexed draws |
 | 6B | [Compare draw submission options](#stage-6b--compare-draw-submission-options) | Optional · Decide after pooling |
 | 7 | [Evaluate compute skinning and culling](#stage-7--evaluate-compute-skinning-and-culling) | Conditional · F |
 | 8 | [Verify and decide](#stage-8--verify-and-decide) | Pending · Checkpoint C |
@@ -730,13 +730,21 @@ Both views retained **4,499,536 B** of point storage after first entry. Counted 
 
 **Checks based on `06c8544`** — Workspace formatting, locked all-target check, strict Clippy and 247 workspace tests passed. Separately ran the ignored GPU pool test, three installed catalogue and switching tests, F12, shared index growth and five Photographrwr tests. The five debug renderer PNGs matched the saved Pre-6 reference SHA-256 hashes. See [local logs and captures](../../target/voxel-rendering/06c8544/) under `verified-*`. These checks cover the current zero-offset draw path. Repeat with live shared pages after 6.3.
 
-**Boundary before 6.3** — The renderer still expects every draw to start at record zero. A temporary `require_zero_offset` constraint gives live draws an exact-sized page per model through the new upload path. Shared non-zero ranges are exercised by the catalogue harness and GPU readback. Remove that constraint together with the shader and uniform changes. Keep the device limit checks. Measure live pooled pages and binding refresh in 6.3–6.4.
+**Boundary at `fe524dd`** — Stage 6.2 kept live draws on exact-sized pages at offset zero while testing non-zero ranges in isolation. Stage 6.3 removed that temporary constraint.
 
 #### 6.3 — Draw from the pool
 
-- [ ] Bind the page and pass the range offset alongside the existing character data. Start with the current dynamic character uniform. Preserve per-view CPU culling, independent pose slots, per-pass settings and capture acknowledgements.
-- [ ] In the [vertex shader](../../crates/bevy_voxel_anim/src/skinned_billboard.wesl), read `voxel_points[point_offset + (vertex_index >> 2u)]`. Keep `vertex_index & 3u` for the corner, base vertex zero and the shared index prefix for exactly `point_count` quads. Validate the range before submission.
-- [ ] Retain one `draw_indexed(0..point_count * 6, 0, 0..1)` per visible pass. Test adjacent allocations with distinct colours, equal-sized models, repeated models at different animation times and a non-zero offset after growth. Verify main and outline always select the same range.
+- [x] Bind the page and pass the range offset alongside the existing character data. Start with the current dynamic character uniform. Preserve per-view CPU culling, independent pose slots, per-pass settings and capture acknowledgements.
+- [x] In the [vertex shader](../../crates/bevy_voxel_anim/src/skinned_billboard.wesl), read `voxel_points[point_offset + (vertex_index >> 2u)]`. Keep `vertex_index & 3u` for the corner, base vertex zero and the shared index prefix for exactly `point_count` quads. Validate the range before submission.
+- [x] Retain one `draw_indexed(0..point_count * 6, 0, 0..1)` per visible pass. Test adjacent allocations with distinct colours, equal-sized models, repeated models at different animation times and a non-zero offset after growth. Verify main and outline always select the same range.
+
+**6.3 implementation based on `fe524dd`** — Live draws, F12 and Photographrwr now use pooled pages with the device limits from 6.2. [Extraction](../../crates/bevy_voxel_anim/src/render.rs) resolves each visible pass's material once and retains its allocation in the render world. Group 2 carries the world transform, pose slot and point offset. Group 3 binds the page. Main and outline keep their own display settings. The per-view queue and shared index prefix are unchanged.
+
+- A hidden pass, missing material or tag, or inconsistent count clears the extracted range. Submission requires a completed range upload, sufficient page capacity and a valid index prefix. Capture acknowledgement follows the indexed draw. Snapshot validation also checks that both passes agree on one allocation.
+- The [headless GPU test](../../tests/shared_index_buffer.rs) placed adjacent, equal-sized green and white models on one page. Two white instances shared an allocation at 0 and 1 seconds of `swing`. Verified their distinct positions and black outlines, plus the final visible point of a larger model at a non-zero offset. Replaced red with blue and back across 16,384 → 16,385 → 16,384 points. The first two ranges survived page growth and the transition from 16-bit to 32-bit indices. The final capture checked bind pose and bone colours.
+- [GPU readback](../../crates/bevy_voxel_anim/src/point_pool/tests.rs) also checked that an existing page cannot make a new or recycled range ready before its write. The previous range remained available during growth.
+
+**Checks** — Workspace formatting, locked all-target check, strict Clippy and 247 workspace tests passed. Separately ran the ignored GPU pool readback, shared index and pooled draw regression, F12 and five Photographrwr tests. [Local logs](../../target/voxel-rendering/fe524dd/) include the RTX 5070 Ti Vulkan run. Full-grid measurements and reference image comparisons remain in 6.4.
 
 #### 6.4 — Verify pooling independently
 
@@ -810,5 +818,6 @@ Both views retained **4,499,536 B** of point storage after first entry. Counted 
 | Pre-6.3 · Counts and reporting | `8e98d58` · [Results](#pre-63--remove-viewer-controls-and-simplify-reporting) | One count per character. Compare scene and cache totals separately. |
 | Pre-6 · Full-detail reference | `8e98d58` · [Six Standard runs, captures and checks](#pre-64--verify-and-establish-the-pooling-reference) | Use 266 models and 562,442 points for pooling. Preserve direct indexed draws. Recheck warm-entry variation. |
 | 6.1–6.2 · Ownership and uploads | Based on `06c8544` · [Baseline](#61--establish-the-baseline-and-ownership) and [range tests](#62--allocate-and-upload-immutable-ranges) | One page per test catalogue. GPU growth, reuse and recreation verified. Live non-zero draws pending 6.3. |
+| 6.3 · Pooled draws | Based on `fe524dd` · [Live range checks](#63--draw-from-the-pool) | Shared offsets enabled. Preserved direct draws, independent poses and capture acknowledgements. User confirmed `cargo dev` passed. Measure in 6.4. |
 | Stage 6 · Pooling review | | |
 | C · Production recommendation | | |

@@ -101,9 +101,6 @@ pub(super) struct PointPool {
     limit: u32,
     pages: Vec<Page>,
     revision: u64,
-    // The current draw path reads from record zero. Remove this placement
-    // constraint when the character uniform carries the point offset.
-    require_zero_offset: bool,
 }
 
 impl Default for PointPool {
@@ -112,7 +109,6 @@ impl Default for PointPool {
             limit: page_limit(u64::MAX, u64::MAX),
             pages: Vec::new(),
             revision: 0,
-            require_zero_offset: false,
         }
     }
 }
@@ -126,7 +122,6 @@ fn page_limit(buffer_bytes: u64, binding_bytes: u64) -> u32 {
 impl PointPool {
     pub(super) fn configure_renderer(&mut self, buffer_bytes: u64, binding_bytes: u64) {
         self.limit = page_limit(buffer_bytes, binding_bytes);
-        self.require_zero_offset = true;
     }
 
     pub(super) fn allocate(
@@ -179,32 +174,29 @@ impl PointPool {
         // Prefer free space on any page before growing a tail. Never compact
         // live slots, since extracted frames can still refer to their offsets.
         let limit = self.limit;
-        if !self.require_zero_offset {
-            for grow in [false, true] {
-                for (index, page) in self.pages.iter().enumerate() {
-                    let Some(offset) =
-                        page.first_fit(count, if grow { limit } else { page.capacity })
-                    else {
-                        continue;
-                    };
-                    let Some(handle) = page.handle.upgrade() else {
-                        continue;
-                    };
-                    let page = &mut self.pages[index];
-                    if grow {
-                        let required = offset.checked_add(count).ok_or("Point range overflow")?;
-                        // Keep at most 25% spare on growth. Bevy coalesces
-                        // same-frame resizes before preparing a page.
-                        let grown = page.capacity.saturating_add(page.capacity / 4);
-                        let capacity = required.max(grown).min(limit);
-                        buffers
-                            .get_mut(handle.as_ref())
-                            .ok_or("Missing point storage page")?
-                            .resize(u64::from(capacity) * STRIDE);
-                        page.capacity = capacity;
-                    }
-                    return Ok((page, handle, offset));
+        for grow in [false, true] {
+            for (index, page) in self.pages.iter().enumerate() {
+                let Some(offset) = page.first_fit(count, if grow { limit } else { page.capacity })
+                else {
+                    continue;
+                };
+                let Some(handle) = page.handle.upgrade() else {
+                    continue;
+                };
+                let page = &mut self.pages[index];
+                if grow {
+                    let required = offset.checked_add(count).ok_or("Point range overflow")?;
+                    // Keep at most 25% spare on growth. Bevy coalesces
+                    // same-frame resizes before preparing a page.
+                    let grown = page.capacity.saturating_add(page.capacity / 4);
+                    let capacity = required.max(grown).min(limit);
+                    buffers
+                        .get_mut(handle.as_ref())
+                        .ok_or("Missing point storage page")?
+                        .resize(u64::from(capacity) * STRIDE);
+                    page.capacity = capacity;
                 }
+                return Ok((page, handle, offset));
             }
         }
 
@@ -224,7 +216,7 @@ impl PointPool {
 
 // Reset the upload cursor on each device, including after device loss.
 #[derive(Resource, Default)]
-struct Uploads {
+pub(super) struct Uploads {
     revision: u64,
     pending: Vec<PointAllocation>,
 }
@@ -244,6 +236,21 @@ impl Uploads {
             }
         }
         self.revision = pool.revision;
+    }
+
+    // A resident page may still be waiting for growth or a recycled slot's
+    // first write. Only acknowledge a draw once the entire range is ready.
+    pub(super) fn ready(
+        &self,
+        range: &PointAllocation,
+        pages: &RenderAssets<GpuShaderBuffer>,
+    ) -> bool {
+        range.0.revision <= self.revision
+            && !self.pending.contains(range)
+            && pages.get(range.id()).is_some_and(|page| {
+                u64::from(range.point_offset()) + range.point_count() as u64
+                    <= page.buffer.size() / STRIDE
+            })
     }
 
     fn write(&mut self, pages: &RenderAssets<GpuShaderBuffer>, queue: &RenderQueue) {

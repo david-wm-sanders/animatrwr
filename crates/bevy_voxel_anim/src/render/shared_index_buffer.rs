@@ -1,6 +1,6 @@
 //! One immutable triangle list per device. A larger allocation replaces the
 //! whole list before rendering, so all views in a frame use the same format.
-use super::QuadCount;
+use super::DrawRange;
 use crate::VoxelGeometryCache;
 use bevy::{
     mesh::Indices,
@@ -110,12 +110,13 @@ impl SharedIndexBuffer {
 
 pub(super) fn prepare(
     mut indices: ResMut<SharedIndexBuffer>,
-    draws: Query<&QuadCount>,
+    draws: Query<&DrawRange>,
     device: Res<RenderDevice>,
 ) {
     let current = indices.allocation.as_ref().map_or(0, |a| a.capacity);
     let mut required = current;
-    for &QuadCount(points) in &draws {
+    for range in &draws {
+        let points = range.0.point_count();
         if points <= required as usize {
             continue;
         }

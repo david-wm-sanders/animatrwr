@@ -1396,7 +1396,6 @@ pub(super) fn external_viewer(app: App) -> App {
     reason = "Report installed catalogue checks and measurements under --nocapture"
 )]
 fn assert_point_page(world: &World, models: usize, points: usize) {
-    // This app has no draw pipeline, so it can exercise non-zero offsets.
     let materials = world.resource::<Assets<bevy_voxel_anim::SkinnedBillboardMaterial>>();
     let mut ranges = materials
         .iter()

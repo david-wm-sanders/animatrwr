@@ -36,6 +36,7 @@ var<storage, read> poses: array<array<mat4x4<f32>, MAX_BONES>>;
 struct Character {
     world_from_local: mat4x4<f32>,
     pose_slot: u32,
+    point_offset: u32,
 }
 
 @group(2) @binding(0) var<uniform> character: Character;
@@ -76,7 +77,7 @@ fn constraint_color(index: u32) -> vec4<f32> {
 fn vertex(in: VertexInput) -> VertexOutput {
     var out: VertexOutput;
 
-    let point = voxel_points[in.packed_point_index_and_corner >> 2u];
+    let point = voxel_points[character.point_offset + (in.packed_point_index_and_corner >> 2u)];
     let corner = in.packed_point_index_and_corner & 3u;
     let quad_corner = vec2<f32>(f32(corner & 1u), f32(corner >> 1u)) - vec2<f32>(0.5);
     let word = point.position_and_bone;

@@ -126,7 +126,9 @@ The standard build uses one [shared index buffer](../crates/bevy_voxel_anim/src/
 | `VoxelGeometryCache::meshes_built()` or experimental `index_capacity()` | Read `shared_index_buffer_capacity()` in quads and `shared_index_buffer_bytes()` in bytes. Both are zero before allocation. `payload_bytes()` counts cached point records and the retained allocation once. |
 | `VoxelSnapshot::mesh()` or experimental `geometry()` and `BillboardGeometry` | Use `point_count()` for the draw size and `points()` for the storage page ID. Compare `allocation()` for model range identity. Its `point_offset()` counts eight-byte records. `spawn_frozen` keeps the selected pose independent of live playback. |
 
-The [opaque draw](../crates/bevy_voxel_anim/src/render.rs) binds the shared index buffer at offset zero and uses a zero base vertex. The shader takes the point number from the high bits of `vertex_index` and the corner from the low two bits. The buffer uses 16-bit indices through 16,384 quads, then grows to 32-bit indices and retains that capacity until device replacement. Host meshes and skeleton overlays keep their regular Bevy mesh pipelines.
+`VoxelAnimPlugin` now extracts `BillboardDraw` with a dedicated system that reads the material assets. If you relied on its `ExtractComponent` implementation, use the plugin's extraction and read `SkinnedBillboardMaterial::points` to inspect the allocation.
+
+The [opaque draw](../crates/bevy_voxel_anim/src/render.rs) binds the shared index buffer at offset zero and uses a zero base vertex. The shader adds the model-local point number (`vertex_index >> 2`) to the allocation offset in the dynamic character uniform. The low two bits still select the corner. Both passes must use the same `PointAllocation` and draw exactly its `point_count()` quads. A missing upload or out-of-bounds range skips the draw and its capture acknowledgement. The buffer uses 16-bit indices through 16,384 quads, then grows to 32-bit indices and retains that capacity until device replacement. Host meshes and skeleton overlays keep their regular Bevy mesh pipelines.
 
 ## Migrate to full-detail rendering
 

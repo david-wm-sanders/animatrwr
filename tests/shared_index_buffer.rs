@@ -1,4 +1,4 @@
-//! Exercise real index fetches on both sides of the u16 boundary without a window.
+//! Exercise pooled point fetches and shared index growth without a window.
 
 use bevy::{
     app::ScheduleRunnerPlugin,
@@ -12,7 +12,9 @@ use bevy::{
     winit::WinitPlugin,
 };
 use bevy_rwr_assets::{VoxelPoint, parse_animation_asset, parse_voxel_model};
-use bevy_voxel_anim::{VoxelCount, VoxelGeometryCache, prelude::*};
+use bevy_voxel_anim::{
+    SkinnedBillboardMaterial, VoxelCount, VoxelDraws, VoxelGeometryCache, prelude::*,
+};
 use std::time::{Duration, Instant};
 
 const ARM: &str = include_str!("../crates/bevy_voxel_anim/examples/assets/arm.model");
@@ -48,6 +50,8 @@ fn model(points: u16, color: LinearRgba) -> std::io::Result<VoxelModelAsset> {
 struct Scene {
     target: Handle<Image>,
     animation: Handle<VoxelAnimationAsset>,
+    left: Entity,
+    twins: [Entity; 2],
     right: Entity,
     shot: usize,
     wait: Option<u8>,
@@ -82,13 +86,33 @@ fn setup(
         Msaa::Off,
     ));
     let animation = clips.add(parse_animation_asset(ANIMATION)?);
-    spawn_voxel_character(
+    let left = spawn_voxel_character(
         &mut commands,
         models.add(model(1, LinearRgba::GREEN)?),
         animation.clone(),
         "swing",
         Transform::from_xyz(-3., 0., 0.),
     );
+    // Adjacent to the green point, an equal-sized model swings its tip
+    // from (0, 3) to (1, 2). Both instances should stay on the centre line.
+    let mut tip = model(1, LinearRgba::WHITE)?;
+    tip.points[0].position = VoxelPosition::new(0, 3, 0)?;
+    tip.points[0].bone_index = 1;
+    let tip = models.add(tip);
+    let twins = [(0., 0., -1.75), (1., -1., -3.25)].map(|(time, x, y)| {
+        spawn_voxel_character_with_playback(
+            &mut commands,
+            tip.clone(),
+            animation.clone(),
+            Transform::from_xyz(x, y, 0.),
+            bevy_voxel_anim::components::AnimationPlayer {
+                clip_name: "swing".into(),
+                time,
+                playing: false,
+                speed: 1.,
+            },
+        )
+    });
     let right = spawn_voxel_character(
         &mut commands,
         models.add(model(16_384, LinearRgba::RED)?),
@@ -99,11 +123,56 @@ fn setup(
     commands.insert_resource(Scene {
         target,
         animation,
+        left,
+        twins,
         right,
         shot: 0,
         wait: Some(30),
     });
     Ok(())
+}
+
+fn check_ranges(
+    scene: Res<Scene>,
+    children: Query<&Children>,
+    draws: VoxelDraws,
+    materials: Res<Assets<SkinnedBillboardMaterial>>,
+) -> Result {
+    if scene.wait != Some(0) || scene.shot == 3 {
+        return Ok(());
+    }
+    // Taking a snapshot also verifies the main and outline agree on their range.
+    let range = |root| -> Result<bevy_voxel_anim::PointAllocation> {
+        Ok(draws
+            .snapshot(children.get(root)?, &materials)?
+            .allocation()
+            .clone())
+    };
+    let left = range(scene.left)?;
+    let [first, second] = scene.twins.map(range);
+    let tip = first?;
+    let right = range(scene.right)?;
+    assert_eq!(tip, second?);
+    assert_eq!(left.id(), tip.id());
+    assert_eq!(right.id(), tip.id());
+    assert_eq!(left.point_count(), tip.point_count());
+    assert_eq!(left.point_offset().abs_diff(tip.point_offset()), 1);
+    assert!(right.point_offset() > 0);
+    Ok(())
+}
+
+fn check_twins(pixels: &[[u8; 4]]) {
+    for y in [28, 68] {
+        let centre = 192 * y + 96;
+        assert_eq!(pixels[centre], [255; 4]);
+        for edge in [centre - 13, centre + 13] {
+            assert_eq!(pixels[edge], [0, 0, 0, 255]);
+        }
+    }
+    assert_eq!(
+        pixels.iter().filter(|&&p| p == [255; 4]).count(),
+        2 * 24 * 24
+    );
 }
 
 fn inspect(
@@ -137,6 +206,7 @@ fn inspect(
         exit.write(AppExit::Success);
         return Ok(());
     }
+    check_twins(pixels);
     assert_eq!(area([0, 255, 0, 255]), 24 * 24);
     let large = scene.shot == 1;
     let right = if large {
@@ -173,6 +243,9 @@ fn inspect(
         _ => {
             assert_eq!(points, 16_384);
             commands.entity(scene.right).despawn();
+            for twin in scene.twins {
+                commands.entity(twin).despawn();
+            }
             let mut second = model(1, LinearRgba::GREEN)?;
             second.points[0].bone_index = 1;
             commands.insert_resource(VoxelRenderSettings {
@@ -210,6 +283,7 @@ fn small_and_large_draws_survive_index_growth_and_respawn() {
         VoxelAnimPlugin,
     ))
     .add_systems(Startup, setup)
+    .add_systems(PostUpdate, check_ranges.after(TransformSystems::Propagate))
     .add_systems(
         Last,
         move |mut commands: Commands, mut scene: ResMut<Scene>| {

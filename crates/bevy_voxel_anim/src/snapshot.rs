@@ -111,7 +111,9 @@ impl VoxelDraws<'_, '_> {
             if slot.is_some() {
                 return Err("Duplicate billboard pass");
             }
-            if draw.replace(*pass).is_some_and(|other| other != *pass) {
+            if pass.point_count != material.points.point_count()
+                || draw.replace(*pass).is_some_and(|other| other != *pass)
+            {
                 return Err("Inconsistent billboard point counts");
             }
             *slot = Some(Pass {
@@ -124,7 +126,7 @@ impl VoxelDraws<'_, '_> {
             return Err("Missing main or outline pass");
         };
         if main.material.points != outline.material.points {
-            return Err("Inconsistent billboard point buffers");
+            return Err("Inconsistent billboard point ranges");
         }
         if main.material.poses != outline.material.poses {
             return Err("Inconsistent pose buffers");

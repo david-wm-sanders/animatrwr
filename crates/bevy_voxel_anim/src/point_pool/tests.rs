@@ -150,7 +150,7 @@ fn gpu_growth_reuse_and_device_recreation() {
     let mut uploads = Uploads::default();
     let gpu = new_device();
     let limits = gpu.0.limits();
-    pool.limit = page_limit(
+    pool.configure_renderer(
         limits.max_buffer_size,
         limits.max_storage_buffer_binding_size,
     );
@@ -159,18 +159,23 @@ fn gpu_growth_reuse_and_device_recreation() {
     prepare(&gpu, &mut pages, &buffers, id);
     uploads.collect(&pool);
     uploads.write(&pages, &gpu.1);
+    assert!(uploads.ready(&first, &pages));
     let initial = read(&gpu, pages.get(id).unwrap());
     assert_eq!(initial, bytemuck::cast_slice::<_, u8>(&first.0.records));
     let second = pool.allocate(&[point(3), point(4)], &mut buffers).unwrap();
     assert_eq!(id, second.id());
+    assert!(!uploads.ready(&second, &pages));
     uploads.collect(&pool);
     assert_eq!(uploads.pending, std::slice::from_ref(&second));
     uploads.write(&pages, &gpu.1);
     assert_eq!(uploads.pending.len(), 1); // Waiting for resize.
+    assert!(uploads.ready(&first, &pages));
+    assert!(!uploads.ready(&second, &pages));
     prepare(&gpu, &mut pages, &buffers, id);
     uploads.write(&pages, &gpu.1);
     uploads.collect(&pool);
     assert!(uploads.pending.is_empty());
+    assert!(uploads.ready(&second, &pages));
     let grown = read(&gpu, pages.get(id).unwrap());
     assert_eq!(grown.len(), 32);
     assert_eq!(&grown[..16], initial);
@@ -184,7 +189,10 @@ fn gpu_growth_reuse_and_device_recreation() {
     assert_eq!(third.point_offset(), 0);
     uploads.collect(&pool);
     assert_eq!(uploads.pending, std::slice::from_ref(&third));
+    assert!(!uploads.ready(&third, &pages));
+    assert!(uploads.ready(&second, &pages));
     uploads.write(&pages, &gpu.1);
+    assert!(uploads.ready(&third, &pages));
     let replaced = read(&gpu, pages.get(id).unwrap());
     assert_eq!(
         &replaced[..16],
