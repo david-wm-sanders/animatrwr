@@ -1,10 +1,12 @@
 # animatrwr — Voxel rendering and GPU draw strategies
 
-**Status** — A + D2 permanent and verified · Awaiting review before further experiments · Bevy 0.20.1
+**Status** — A + D2 permanent and verified · C3 proposed first for Stage 3 · Bevy 0.20.1
 
 Can we render the existing voxel point buffers directly, keep the depth-aware outlines and sustain 60 FPS in a fully visible LAB BENCH grid? Investigate frame time, geometry memory and grid entry cost separately.
 
 **Decision** — Use compact meshes and a shared pose table together in `bevy_voxel_anim` 0.2.0. Run `cargo dev` with no extra features. The original baseline is `e992a54`. Revision `14580b2` preserves the four experimental configurations for comparisons. Use the permanent path as the reference for future work.
+
+**Next question** — Can a [shared index buffer (C3)](#c3--share-one-index-buffer-across-models) remove most of the remaining mesh memory while preserving independent playback and the current frame times? Start with the production renderer on `main` at `1b3cf23`. The 60 FPS target is already met. Measure whether further savings justify owning a custom draw.
 
 ## Progress
 
@@ -12,9 +14,9 @@ Can we render the existing voxel point buffers directly, keep the depth-aware ou
 | --- | --- | --- |
 | 1 | [Profile the current renderer](#stage-1--profile-the-current-renderer) | Complete · D2 selected |
 | 2 | [Isolate material and mesh costs](#stage-2--isolate-material-and-mesh-costs) | A + D2 adopted · [Verification](#production-renderer--a--d2) |
-| 3 | [Prototype a custom opaque draw](#stage-3--prototype-a-custom-opaque-draw) | On hold · Supports B |
-| 4 | [Compare billboard strategies](#stage-4--compare-billboard-strategies) | Open · B may precede Stage 5 |
-| 5 | [Compact point records](#stage-5--compact-point-records) | On hold · Independent of B |
+| 3 | [Prototype a custom opaque draw](#stage-3--prototype-a-custom-opaque-draw) | Proposed · C3 first |
+| 4 | [Compare billboard strategies](#stage-4--compare-billboard-strategies) | Pending · C3, C1, C2 and B against A + D2 |
+| 5 | [Compact point records](#stage-5--compact-point-records) | On hold until Checkpoint B |
 | 6 | [Evaluate shared buffers and indirect draws](#stage-6--evaluate-shared-buffers-and-indirect-draws) | Conditional · E |
 | 7 | [Evaluate compute skinning and culling](#stage-7--evaluate-compute-skinning-and-culling) | Conditional · F |
 | 8 | [Verify and decide](#stage-8--verify-and-decide) | Pending · Checkpoint C |
@@ -52,7 +54,7 @@ The [benchmark](../../src/plugins/viewer/benchmark.rs) counts modified material 
 
 ## Options
 
-These are the original alternatives against `e992a54`. A and D2 are now implemented. The remaining options are candidates for later experiments.
+A and D2 are in production. B and C1–C3 are alternative ways to submit the same voxel data. Keep the 32-byte point record, shared pose table and both billboard passes fixed throughout this comparison.
 
 ### A · Remove placeholder positions
 
@@ -70,13 +72,54 @@ Bind one shared index buffer containing `[0, 1, 2, 2, 1, 3]`. Issue `draw_indexe
 
 **Risk** — The instance index now identifies a voxel. Supply the character transform and pose slot separately to replace `get_world_from_local(in.instance_index)`. Tiny instances may use GPU execution resources inefficiently. Draw count can stay unchanged.
 
-### C · Generate billboards procedurally
+### C · Generate billboards from built-in indices
 
-Use a triangle strip and `draw(0..4, 0..point_count)`. Generate corners from the low two bits of the vertex index. Compare a second variant using a non-instanced triangle list with `draw(0..point_count * 6, 0..1)`, deriving the point by division by six and the corner from the six-entry pattern.
+#### C3 · Share one index buffer across models
 
-**Benefit** — No vertex or index buffers. The strip preserves four logical corners. The list tests whether avoiding tiny instances is worthwhile.
+Build the triangle pattern once, adding four to the vertex numbers for each successive voxel. Bind the same index buffer for every model and draw only the prefix needed by that model. No per-model vertex or index buffer is required.
 
-**Risk** — The list invokes the vertex shader six times per voxel per pass. Check winding, the shared diagonal, draw-size overflow and local indexing. Use the same character data, colour and depth logic as B.
+```text
+voxel 0     voxel 1     voxel 2
+0 1 2       4 5 6       8 9 10
+2 1 3       6 5 7       10 9 11
+```
+
+For a model with `n` retained points, draw `draw_indexed(0..6*n, 0, 0..1)` with an explicit character binding. The shader receives the **value fetched from the index buffer** plus the base vertex. With a zero base vertex that value is exactly the packed word used by A today.
+
+```wesl
+let point_index = in.vertex_index >> 2u;
+let corner = in.vertex_index & 3u;
+```
+
+**Why start here** — C3 keeps four unique corners per voxel and one instance per character. It avoids C1's tiny instances and C2's duplicate vertices. The shared buffer costs 192 KiB at 16,384 quads with 16-bit indices. Actual vertex reuse and GPU timing need measurement.
+
+**Risks** — The draw must control the index range and base vertex. Bevy can offset vertices in shared mesh allocations. A non-zero base would address the wrong point. A shared buffer also needs a growth policy for larger packages. Test a 32-bit replacement above 16,384 quads, account for peak memory during replacement and keep in-flight draws valid.
+
+#### C1 · Instance a four-vertex triangle strip
+
+Use `TriangleStrip` and `draw(0..4, 0..n)`. The instance index selects a point and the vertex index selects corner 0–3. Each instance starts a new strip, yielding the same triangles and diagonal as B.
+
+**Trade-off** — No vertex or index allocation and four logical vertices per voxel. Like B, this needs a separate character lookup. Measure whether short instances reduce throughput on the target adapter. Do not assume a fixed number of idle GPU lanes per quad.
+
+#### C2 · Generate a continuous triangle list
+
+Use `TriangleList` and `draw(0..6*n, 0..1)`. With first vertex zero, `vertex_index / 6u` selects the point. Use `vertex_index % 6u` to select a corner from `[0, 1, 2, 2, 1, 3]`.
+
+**Trade-off** — No vertex or index allocation and no tiny instances. The vertex shader processes six vertices per voxel, repeating two skinning calculations per pass. Test whether the continuous stream offsets that extra work.
+
+#### What the comparison isolates
+
+| Path | Topology | Instance identifies | Logical corners across both passes | Extra geometry beyond points |
+| --- | --- | --- | ---: | --- |
+| A + D2 | Indexed list | Character | 4,182,704 | Packed vertices and indices per unique mesh |
+| C3 | Indexed list | Character | 4,182,704 | One shared index buffer |
+| C1 | Strip | Voxel | 4,182,704 | None |
+| C2 | List | Character | 6,274,056 | None |
+| B | Indexed list | Voxel | 4,182,704 | One six-index quad, 12 bytes with `u16` |
+
+Counts assume 522,838 visible voxels and two passes. They describe logical vertex work before culling and hardware reuse. All paths produce 2,091,352 triangles. None inherently reduces the number of character draws or point-buffer bindings.
+
+**Character lookup** — The [production shader](../../crates/bevy_voxel_anim/src/skinned_billboard.wesl) passes Bevy's instance index to both `get_world_from_local` and `get_tag`. A custom draw with `0..1` supplies zero for every character. Start with an explicit transform and pose slot per draw across all four candidates. C3 and C2 can later test Bevy's helpers if the draw supplies the correct per-view mesh instance index. A pose slot alone cannot substitute for that index. B and C1 already use the instance index to select the voxel.
 
 ### D · Share character pose data
 
@@ -88,7 +131,7 @@ Keep static point buffers separate from a persistent dynamic table. Give each ch
 
 ### E · Pool voxel data and submit indirect draws
 
-Allocate immutable model ranges in shared storage. Build per-view draw records that map every voxel instance to the correct character and model range, including multiple characters using the same model. Compare direct draws using the pooled layout with CPU-built indirect commands, then multi-draw. Match indexed commands to B and non-indexed commands to C.
+Allocate immutable model ranges in shared storage. Build per-view draw records that map every voxel to the correct character and model range, including multiple characters using the same model. Compare direct draws using the pooled layout with CPU-built indirect commands, then multi-draw. Use indexed commands for B and C3, non-indexed commands for C1 and C2.
 
 **Benefit** — Compatible draws can share bindings and reduce CPU submission work. Later a compute pass could select visible commands.
 
@@ -108,11 +151,14 @@ Start with five 32-bit scalar fields for X, Y, Z, packed RGBA and bone index. Ve
 
 | Geometry layout | Estimated cache payload |
 | --- | ---: |
-| Existing shared meshes and 32-byte points | 43.19 MiB |
-| A · Packed-only meshes and 32-byte points | 26.03 MiB |
-| B or C · 32-byte points | 16.02 MiB |
-| B or C · 20-byte points | 10.01 MiB |
-| B or C · 16-byte points | 8.01 MiB |
+| Original shared meshes and 32-byte points | 43.19 MiB |
+| Production A + D2 · Packed-only meshes and 32-byte points | 26.03 MiB |
+| C3 · 32-byte points and a 192 KiB index buffer | 16.20 MiB |
+| B, C1 or C2 · 32-byte points | 16.02 MiB |
+| C3 · 20-byte points and a 192 KiB index buffer | 10.20 MiB |
+| B, C1 or C2 · 20-byte points | 10.01 MiB |
+| C3 · 16-byte points and a 192 KiB index buffer | 8.20 MiB |
+| B, C1 or C2 · 16-byte points | 8.01 MiB |
 
 Estimates use 524,847 cached points including the initial 2,009-point single character, and 374,952 quads across unique 16-bit meshes. They exclude allocator overhead, pose data, indirect commands and compute scratch space. Measure actual timings separately, since a tighter stride may reduce throughput.
 
@@ -120,15 +166,16 @@ Estimates use 524,847 cached points including the initial 2,009-point single cha
 
 ```mermaid
 flowchart TD
-    P[Profile the existing renderer] --> D[D · Share pose data]
-    P --> A[A · Remove placeholder positions]
-    D --> R{Does a custom draw address a measured cost?}
-    A --> R
-    R -->|Yes| B[B · Indexed instancing]
-    B --> C[C · Procedural strip and list]
-    R -->|No| M[Keep the material path]
-    C --> S[Compare point layouts]
-    M --> S
+    P[Profile the original renderer] --> M[A + D2 · Production reference]
+    M --> C3[Stage 3 · Shared index buffer]
+    C3 --> Q{Correct poses, outlines and captures?}
+    Q -->|No| R[Diagnose or stop and review]
+    Q -->|Yes| C1[Stage 4 · Instanced strip]
+    C1 --> C2[Continuous triangle list]
+    C2 --> B[Instanced indexed quad]
+    B --> K{Checkpoint B · Which path earns its cost?}
+    M --> K
+    K -->|After review| S[Stage 5 · Compare point layouts on selected path]
     S --> E[E · Indirect draws if submission is expensive]
     S --> F[F · Compute if repeated skinning is expensive]
     S --> V[Verify and decide]
@@ -335,20 +382,38 @@ Repeated the above Standard settings in fresh processes, alternating the retaine
 
 Full-grid playing p95 ranged from 9.108 to 9.589 ms for the prototype and 9.105 to 9.926 ms for 0.2.0. The latter median was 0.626 ms slower. The ranges overlap and the partial-grid ordering reversed. All runs met the 16.67 ms target, retained 27,293,760 bytes of cached geometry and reported zero playing and paused material writes. See [run order](../../target/voxel-rendering/14580b2/commands.txt), [individual results](../../target/voxel-rendering/14580b2/results.tsv) and [local evidence](../../target/voxel-rendering/14580b2/).
 
-**Review before further experiments** — Choose whether to compare B (one indexed quad instanced per voxel) in Stage 4, using the Stage 3 prototype as needed, or investigate point records independently in Stage 5. Keep the 32-byte point record fixed for any initial B comparison.
+**Next experiment proposed** — Prototype C3, then compare C1, C2 and B against it and the permanent renderer. Keep point-record compression separate until Checkpoint B.
 
 ### Stage 3 — Prototype a custom opaque draw
 
-- [ ] Prototype B behind an experimental selection, with the original renderer available for comparison. Reuse Bevy's `Opaque3d` phase, camera, depth target, MSAA and visibility. Start with one character, then two differently transformed characters sharing geometry.
-- [ ] Use Bevy's [custom phase item](https://bevy.org/examples/shaders/custom-phase-item/) and [instancing](https://bevy.org/examples/shaders/custom-shader-instancing/) examples as references. Preserve per-view culling and avoid disabling indirect drawing globally.
-- [ ] Verify the same main and outline coverage, point order, depth bias and bone colours. Establish a GPU readiness signal for [Photographrwr](../../src/plugins/photographrwr/capture.rs) and preserve [F12 snapshots](../../crates/bevy_voxel_anim/src/snapshot.rs).
+#### 3.1 · Establish the draw and character lookup
+
+- [ ] Keep A + D2 as the ordinary build. Put C3 behind an experimental selection. Use Bevy's [custom phase item](https://bevy.org/examples/shaders/custom-phase-item/) and [instancing](https://bevy.org/examples/shaders/custom-shader-instancing/) examples to trace extraction, preparation, queuing and draw commands.
+- [ ] Reuse `Opaque3d`, the camera, depth target, MSAA, animated bounds and per-view culling. Preserve indirect drawing for unrelated objects. Check what currently depends on `Mesh3d` before replacing the billboard draws.
+- [ ] Share character selection, point and pose bindings, skinning, colour, outline and depth logic across candidates. Vary only the topology, draw command and point/corner lookup. Keep per-frame poses out of material assets.
+
+#### 3.2 · Implement the C3 buffer and draw
+
+- [ ] Build one prefix-addressable index buffer per render device. Start at 16,384 quads with `u16`. Record capacity, bytes, allocations and any growth. Use the same allocation across characters, cameras and both passes.
+- [ ] Skip empty draws. Check `6 * n`, the largest vertex index and the device's buffer limit before allocation or submission. Bind from index zero and force base vertex zero. Test the first and last quad for 1, 16,383, 16,384 and 16,385 points. Verify 65,535 is usable in the indexed triangle list.
+- [ ] Grow to `u32` when necessary. Alternate small and large models in one frame and across despawns, F5 switches and catalogue changes. Check stale bindings, in-flight resources and unnecessary rebuilds.
+
+#### 3.3 · Prove visual and playback parity
+
+- [ ] Start with one character, then two copies of the same model with different transforms, clocks and pose slots. Despawn one and reuse its slot. Verify both passes on each survivor. Include a non-zero pose slot and a deliberately different character draw order.
+- [ ] Compare fixed-pose and mixed-animation images with A + D2. Check winding, the shared diagonal, depth bias, bone colours, skinning bypass and per-view culling. Confirm that memory accounting excludes any retired mesh allocations and counts the shared buffer once.
+- [ ] Establish a GPU readiness signal for [Photographrwr](../../src/plugins/photographrwr/capture.rs). Preserve [F12 snapshots](../../crates/bevy_voxel_anim/src/snapshot.rs) while the live character continues playing or despawns.
+
+**Stage 3 exit** — Record the lookup contract, image comparisons, buffer sizes and any host compatibility limits. Resolve incorrect poses, missing draws or stale captures before comparing speed. Stop for review if the custom path cannot preserve the production behaviour.
 
 ### Stage 4 — Compare billboard strategies
 
-- [ ] Compare B, both C variants and the best material configuration using identical points, pose uploads, cameras and passes. Extend to all 267 models and repeated model instances.
-- [ ] Record geometry build cost, cache bytes, vertex workload, draw counts and frame times. Check base offsets, large synthetic models around 16,384 voxels and partial-grid culling.
+- [ ] Establish the cost of **C3 versus A + D2**. Verify the expected reduction from 26.03 to about 16.20 MiB. Report any extra character records, staging buffers or retained meshes separately.
+- [ ] Add **C1**, then **C2**, then **B** to the same experimental path. Compare C1 with B for strip versus indexed instancing. Compare C2 with C3 for six generated vertices versus four unique indexed corners. Use C1 versus C2 to assess the combined effects of instance size and vertex work.
+- [ ] Repeat the Stage 3 checks for every variant. Use identical point order, 32-byte records, pose upload policy, transforms, cameras, MSAA and passes. Include all 267 models, repeated models with independent playback, the mixed workload and partial-grid culling.
+- [ ] Measure actual vertex invocations, opaque GPU time, CPU preparation and submission, draw and bind group counts, allocations, cold entry, warm transitions and playing and paused median and p95. Separate diagnostic probes from normal timings. Compare fresh release processes in alternating order and record variation.
 
-**Checkpoint B** — Select the simplest path with a repeatable benefit. Keep the material path if custom drawing adds complexity without sufficient gains.
+**Checkpoint B** — Review the four candidates against A + D2. Require visual parity, independent playback and the full-grid 16.67 ms playing p95 target. Weigh measured geometry savings and cold entry against playback, capture compatibility and maintenance costs. Keep the material path if the gains are insufficient. Agree on the reference renderer before Stage 5.
 
 ### Stage 5 — Compact point records
 
@@ -374,11 +439,22 @@ Full-grid playing p95 ranged from 9.108 to 9.589 ms for the prototype and 9.105 
 
 **Checkpoint C** — Decide whether any further changes warrant replacing or extending A + D2. Record skipped experiments and reasons. Keep the production renderer unchanged until review.
 
+## Future research outside the initial comparison
+
+| Direction | Why investigate it? | Constraint or first check |
+| --- | --- | --- |
+| `PrimitiveTopology::PointList` | One vertex per voxel per pass. A possible distant-camera experiment. | [WebGPU point rasterisation](https://www.w3.org/TR/webgpu/#point-rasterization) selects a single pixel. Our portable shader path cannot size that footprint in world units or expand the outline. A fragment shader cannot reach adjacent uncovered pixels. Compare gaps, overcoverage and lost contours at distance before considering a separate level of detail. |
+| Native point sprites | A backend with programmable point sizes might approximate the original sprite technique. | Check Vulkan feature support, size limits, clipping, MSAA and portability. Keep a portable fallback. |
+| Compute pre-skinning | Reuse transformed centres across the main and outline passes. | Already covered by option F and Stage 7. Revisit if measured vertex work warrants the dispatch and scratch memory. |
+| Mesh shaders | Process groups of voxels and emit quad geometry after skinning each centre once. | Check experimental wgpu support, adapter coverage, Bevy integration and fallback costs. |
+| Compute point splatting | Project a variable footprint per voxel directly into an image. | Prototype depth resolution, occlusion, outlines, antialiasing, transparent capture and composition with the scene before comparing performance. |
+
 ## Review log
 
 | Checkpoint | Revision and evidence | Decision |
 | --- | --- | --- |
 | A · Profiling and priorities | `e992a54` · 7 Standard runs, 12 Quick probes, 4 reference PNGs | User selected D2 for prototyping on the feature branch. A remains separate. |
 | Stage 2 · Production decision | `14580b2` · 16 Standard runs and matched reference images | User approved making A + D2 permanent. Review the next experiment separately. |
+| Stage 3 · Planning | `1b3cf23` · A + D2 on main | C3 proposed first. Compare C1, C2 and B before changing point layout. No custom draw has been implemented. |
 | B · Material or custom draw | | |
 | C · Production recommendation | | |
