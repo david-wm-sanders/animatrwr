@@ -1,10 +1,10 @@
 # animatrwr — Voxel rendering and GPU draw strategies
 
-**Status** — 8-byte records adopted · Stage 6 next · Point-buffer pooling · Bevy 0.20.1
+**Status** — 8-byte records adopted · Pre-Stage 6 next · Retire runtime hollowing before pooling · Bevy 0.20.1
 
 Can we render the existing voxel point buffers directly, keep the depth-aware outlines and sustain 60 FPS in a fully visible LAB BENCH grid? Investigate frame time, geometry memory and grid entry cost separately.
 
-**Decision** — Keep the [shared index buffer](#c3--share-one-index-buffer-across-models), D2's shared pose table and [8-byte point records](#52-results) at `1256e24`. Pool immutable voxel points next, keeping direct indexed draws. Deliver pooling independently even if we defer every subsequent draw experiment. Stage 4 remains deferred.
+**Decision** — Keep the [shared index buffer](#c3--share-one-index-buffer-across-models), D2's shared pose table and [8-byte point records](#52-results) at `1256e24`. Retire runtime hollowing so each model has one full-detail geometry entry. Then pool those entries while keeping direct indexed draws. [hollowrwr](plan_00019_hollowrwr.md) will offer authors an independent, offline way to optimise a copy of a model. Neither that tool nor further draw experiments block pooling. Stage 4 remains deferred.
 
 **Current builds** — The viewer, LAB BENCH, Photographrwr and standalone plugin use the shared index buffer by default. Use `cargo dev` with no renderer flags. Revision `569c0b0` preserves both paths for the deferred comparison. The original baseline is `e992a54`. Revision `14580b2` preserves the four earlier experimental configurations.
 
@@ -18,7 +18,8 @@ Can we render the existing voxel point buffers directly, keep the depth-aware ou
 | 4 | [Compare billboard strategies](#stage-4--compare-billboard-strategies) | Deferred · C3 against A + D2 |
 | Pre-5 | [Make the shared index buffer permanent](#pre-stage-5--make-the-shared-index-buffer-permanent) | Complete |
 | 5 | [Compact point records](#stage-5--compact-point-records) | Complete · [8-byte records adopted](#52-results) |
-| 6 | [Pool immutable voxel points](#stage-6--pool-immutable-voxel-points) | Next · E1 · Keep direct indexed draws |
+| Pre-6 | [Retire runtime hollowing](#pre-stage-6--retire-runtime-hollowing) | Next · Establish a full-detail reference |
+| 6 | [Pool immutable voxel points](#stage-6--pool-immutable-voxel-points) | After Pre-6 · E1 · Keep direct indexed draws |
 | 6B | [Compare draw submission options](#stage-6b--compare-draw-submission-options) | Optional · Decide after pooling |
 | 7 | [Evaluate compute skinning and culling](#stage-7--evaluate-compute-skinning-and-culling) | Conditional · F |
 | 8 | [Verify and decide](#stage-8--verify-and-decide) | Pending · Checkpoint C |
@@ -133,7 +134,7 @@ Keep static point buffers separate from a persistent dynamic table. Give each ch
 
 ### E · Share point storage across models
 
-**E1 · Pooled direct draws** — Store each cached model and hollowing variant in a contiguous range of a shared GPU point buffer. Characters using that variant share the range. Each retains its own transform, pose slot, playback time and display settings. Both passes read the same points. Keep the shared index buffer and one direct indexed draw per visible character pass.
+**E1 · Pooled direct draws** — Store each cached model in a contiguous range of a shared GPU point buffer. Characters using that model share the range. Each retains its own transform, pose slot, playback time and display settings. Both passes read the same points. Keep the shared index buffer and one direct indexed draw per visible character pass.
 
 **Benefit** — Fewer GPU point allocations and a common way to address different models. The packed point payload stays the same. Pool capacity, gaps and temporary copies can increase allocated memory. The material still binds pass settings, so count actual binding changes separately.
 
@@ -143,7 +144,7 @@ Keep static point buffers separate from a persistent dynamic table. Give each ch
 
 Transform each visible character's retained voxel centres once per pose into a temporary GPU buffer. Let both vertex passes expand the same centres using the active camera. Compare this with skinning in the vertex shader. Test GPU visibility selection separately.
 
-**Benefit** — The full grid could skin 522,838 points once instead of repeating the calculation at each of 4,182,704 logical corners across both draws. Actual shader invocation counts depend on the hardware and draw path.
+**Benefit** — The 266-model full-detail grid could skin 562,442 points once per pose update. Both draws together use 4,499,536 logical corners. Actual shader invocation counts depend on the hardware and draw path.
 
 **Risk** — Extra dispatches, writes, reads and synchronisation may cost more than the saved arithmetic. Budget scratch space per posed character. Culling has little opportunity to help when the whole grid is visible.
 
@@ -173,7 +174,10 @@ flowchart TD
     K --> D[Pre-Stage 5 · Make C3 permanent]
     D --> A[5.1 · Audit voxel data]
     A --> S[5.2 · Adopt 8-byte records]
-    S --> P6[Stage 6 · Pool points with direct draws]
+    S --> R6[Pre-6 · Retire runtime hollowing]
+    R6 --> B6[Verify full detail and record baseline]
+    B6 --> P6[Stage 6 · Pool points with direct draws]
+    S -.-> O[Independent tool · hollowrwr]
     P6 --> H[Verify pooling and review results]
     H -->|Keep direct draws| V[Verify and decide]
     H -.-> E[6B · Optional draw experiments]
@@ -579,19 +583,60 @@ Cold entry improved in all six pairs (37.559–41.981 ms versus 29.215–36.904 
 
 The loader accepted [all locally paired models](../../target/voxel-rendering/c7132db/packages.log) and [six explicit pairings](../../target/voxel-rendering/c7132db/pairs.txt), totalling 821 installed characters. A [synthetic invalid model](../../target/voxel-rendering/c7132db/bad-position.log) failed with voxel 0, X = 256 and the allowed range. The [verification logs](../../target/voxel-rendering/c7132db/) cover formatting, locked all-target checks, workspace tests, strict Clippy, documentation, installed grids, F12 and five Photographrwr GPU tests.
 
+### Pre-Stage 6 — Retire runtime hollowing
+
+**Why now?** The [original investigation](archive/plan_00003_gpu_point_cloud_optimisation.md) found visible differences with six-face filtering in six of eight views. The conservative 26-neighbour filter matched those views but removed only 1.48% of points. Earlier timings did not establish a clear playback gain. Measure the current renderer separately.
+
+On the Stage 5.2 roster, Faces omits 39,605 points, saving 316,840 bytes (309 KiB) of grid point data. Returning to full detail increases submitted points by 7.58%. The cache increase is smaller because the initial full-detail character can reuse its grid entry.
+
+| Same 266 vanilla models | Stage 5.2 · Faces grid | Full detail · Expected |
+| --- | ---: | ---: |
+| Grid points | 522,837 | 562,442 |
+| Cached entries including the initial agent | 267 | 266 |
+| Cached points | 524,846 | 562,442 |
+| Point payload at 8 bytes each | 4,198,768 B | 4,499,536 B |
+| Geometry including 196,608 B of shared indices | 4.19 MiB | 4.48 MiB |
+
+**Full detail** means all bound points supplied by the existing model loader. Preserve validation, binding precedence, the renderer's skeleton limit and the vanilla placeholder exclusion. Keep raw XML data available for future editing. No Cargo feature should silently hollow a model during parsing, discovery, loading or rendering.
+
+#### Pre-6.1 — Measure before removal
+
+- [ ] Save matched release builds of `1256e24` with the viewer plugin's grid default set to `Faces` and `Disabled` respectively. Record the one-setting change. Timed runs suppress F5. Keep the same 266-model roster, clip, camera and renderer.
+- [ ] Follow the [Stage 8 protocol](#stage-8--verify-and-decide) for full and partial grids. Compare playback, pause, cold entry, warm transitions, cache entries and bytes. Record any repeatable cost against the 16.67 ms playing p95 target.
+- [ ] Save representative full-detail grid, F12 and Photographrwr references. Use the disabled build for visual parity after removal. Preserve the original filter and tests for [hollowrwr](plan_00019_hollowrwr.md) via Git at `1256e24:crates/bevy_voxel_anim/src/point_cloud.rs`.
+
+#### Pre-6.2 — Simplify the renderer and cache
+
+- [ ] Remove `VoxelHollowing`, `CharacterHollowing`, `surface_points`, filtered spawn APIs, exports and in-place geometry switching from `bevy_voxel_anim`. Pack the model's ordered points directly. Keep the current per-model GPU buffers until Stage 6.
+- [ ] Key [cached geometry](../../crates/bevy_voxel_anim/src/cache.rs) by `AssetId<VoxelModelAsset>` alone. Preserve validation, animated bounds, independent pose slots, both passes, asset invalidation and the lifetime of geometry held by existing characters or captures.
+- [ ] Replace variant tests with checks for repeated model instances, single/grid reuse, reload, eviction, respawn and index growth. Document breaking API changes in the [migration guide](../../docs/workspace-migration.md).
+
+#### Pre-6.3 — Remove viewer controls and simplify reporting
+
+- [ ] Remove the viewer plugin setting, mode defaults, catalogue propagation, F5 binding, Special button, icon, help, notifications and associated translations. Keep F5 unassigned. Update controls documentation and affected tests.
+- [ ] Display one voxel count in the viewer. Continue counting every spawned grid character, including off-screen and repeated models. Distinguish scene totals from unique cached points and actual GPU allocations.
+- [ ] Drop hollowing, removed-point and reduction fields from benchmark output. Check report consumers, fixtures, README and benchmark guidance. Record the workload change so historical Faces runs remain identifiable.
+
+#### Pre-6.4 — Verify and establish the pooling reference
+
+- [ ] Compare the simplified renderer against the saved full-detail build. Verify the expected counts above, visual parity, stable cache reuse across repeated grid transitions, package switching, F12, Photographrwr and standalone plugin use.
+- [ ] Repeat matched timings and workspace checks. Record the full-detail revision, commands, results and any regression in the review log. Keep measurements of removing hollowing separate from measurements of pooling.
+
+**Acceptance** — Every loaded model has one current cache entry when rendered. Single view and grid reuse that entry. Previously captured full-detail references match, and no runtime or loader option changes point membership through hollowing. Review unexpected costs before pooling. The offline tool can follow independently.
+
 ### Stage 6 — Pool immutable voxel points
 
-**Goal** — Replace one GPU point buffer per cached variant with shared storage. Keep the renderer usable as a finished direct-draw implementation. No draw-count reduction, indirect feature or evidence of a CPU submission bottleneck is required to proceed.
+**Goal** — Replace one GPU point buffer per cached model with shared storage. Keep the renderer usable as a finished direct-draw implementation. No draw-count reduction, indirect feature or evidence of a CPU submission bottleneck is required to proceed.
 
 #### 6.1 — Establish the baseline and ownership
 
-- [ ] Use `1256e24` as the reference. Reuse the [Stage 5.2 workload](#52-results) of 266 vanilla characters and the initial single character. The 267 cached variants contain 524,846 points (4,198,768 bytes). Account for the 196,608-byte shared index buffer separately.
+- [ ] Use the [verified Pre-6 build](#pre-64--verify-and-establish-the-pooling-reference) for both timing and image comparisons. Confirm the same 266 vanilla models and 562,442 full-detail points (4,499,536 bytes). Account for the shared index buffer separately.
 - [ ] Trace [cache ownership](../../crates/bevy_voxel_anim/src/cache.rs), [point packing](../../crates/bevy_voxel_anim/src/point_buffer.rs), [material bindings](../../crates/bevy_voxel_anim/src/material.rs) and [draw preparation](../../crates/bevy_voxel_anim/src/render.rs). Identify every holder of a point buffer, including live characters and capture snapshots. Document public API impacts.
 - [ ] Measure live GPU point buffers, allocated bytes, upload bytes, bind changes and direct draws per view. Separate cold entry, steady playback, pause and warm re-entry. Stage 1 measured a different renderer. Keep instrumentation outside timed comparisons.
 
 #### 6.2 — Allocate and upload immutable ranges
 
-- [ ] Give each cached `(model asset ID, hollowing mode)` variant a stable allocation handle. Resolve it to a buffer page, point offset and retained point count. Count offsets in 8-byte records. Share one allocation across characters and both passes, preserving model-local order.
+- [ ] Give each cached model a stable allocation handle. Resolve it to a buffer page, point offset and point count. Count offsets in 8-byte records. Share one allocation across characters and both passes, preserving model-local order.
 - [ ] Start with one shared storage buffer. Define growth and reuse of freed ranges, respect device buffer and binding limits, and allow additional pages when needed. Test empty ranges, exact fits, oversize requests, checked arithmetic and fragmentation. Avoid a fixed allocation sized for the entire catalogue at single-view startup.
 - [ ] Upload newly packed ranges once. Preserve live data through growth and refresh affected bindings before drawing. Avoid rebuilding or uploading unchanged geometry on pose updates and cache hits. Record any growth copies and transient memory separately.
 - [ ] Keep old allocations alive while render children, in-flight frames or captures still reference them. Exercise eviction, source reload, package changes and device recreation. Ensure a stale handle cannot silently select a recycled range.
@@ -604,11 +649,11 @@ The loader accepted [all locally paired models](../../target/voxel-rendering/c71
 
 #### 6.4 — Verify pooling independently
 
-- [ ] Compare the five Stage 5.2 PNG cases against `1256e24`. Exercise F12 during F5 changes, Photographrwr, multiple views, package switching, despawn and respawn, embedded assets and standalone plugin use. Check for missing draws, stale points, changed outlines and GPU validation errors.
+- [ ] Compare the five Stage 5.2 PNG cases against the Pre-6 reference. Exercise F12 across model changes, Photographrwr, multiple views, package switching, despawn and respawn, embedded assets and standalone plugin use. Check for missing draws, stale points, changed outlines and GPU validation errors.
 - [ ] Compare matched full and partial LAB BENCH runs using the [Stage 8 protocol](#stage-8--verify-and-decide). Report live ranges and pages, used and reserved bytes, peak growth overhead, upload traffic, binding changes, draw counts and timings. Repeat transitions to verify reuse. Keep logical cache payload distinct from GPU capacity.
 - [ ] Run workspace checks and document ownership, cache statistics and any migration steps. Record results and the revision in the review log.
 
-**Acceptance** — The vanilla grid uses fewer physical point buffers than cached variants. All retained points and both passes match the reference. Unchanged frames require no point uploads. Repeated transitions reuse storage safely. Explain any increase in reserved memory, frame time or transition cost.
+**Acceptance** — The vanilla grid uses fewer physical point buffers than cached models. All points and both passes match the full-detail reference. Unchanged frames require no point uploads. Repeated transitions reuse storage safely. Explain any increase in reserved memory, frame time or transition cost.
 
 **Pooling review** — Review E1 on its own merits. Once accepted, use pooled direct draws as the reference. We can proceed straight to final verification and leave all draw experiments for later.
 
@@ -618,7 +663,7 @@ The loader accepted [all locally paired models](../../target/voxel-rendering/c71
 
 | Option | Approach | Trade-off |
 | --- | --- | --- |
-| E2 · Same-model instancing | Draw compatible characters sharing a model and variant with one instance per character. | Useful for repeated characters with independent poses. Little grouping in a catalogue of unique models. |
+| E2 · Same-model instancing | Draw compatible characters sharing a model with one instance per character. | Useful for repeated characters with independent poses. Little grouping in a catalogue of unique models. |
 | E3 · Group by point count | Instance different models using the same index prefix and individual point offsets. | Exact counts limit grouping. Wider buckets require padding and safe tail handling. |
 | E4 · Fixed-size block instancing | Each direct instance maps to a character and a block of points. Start with 64 quads per block. | Can combine heterogeneous models per compatible page and pass. Adds a lookup and unused vertices in the final block. |
 | E5 · CPU-built multi-draw indirect | Write one indexed argument record per character or instanced group. Submit compatible commands together. | Exact point counts. Requires shared bindings and a reliable character index. Backend emulation may erase the CPU gain. |
@@ -638,7 +683,7 @@ The loader accepted [all locally paired models](../../target/voxel-rendering/c71
 ### Stage 8 — Verify and decide
 
 - [ ] Compare the [outline references](../../docs/outline-baseline/README.md), fixed-pose [Photographrwr](../skills/photographrwr/SKILL.md) PNGs and F12 captures. Inspect transparency, silhouettes, internal contours, joint motion and depth ordering. Explain any pixel differences.
-- [ ] Check the single viewer, full and partial grids, all hollowing and rotation methods, skinning bypass, bone colours, sticks, cross-fades, embedded fallback and independent plugin use. Verify resource cleanup and absence of GPU validation errors.
+- [ ] Check the single viewer, full and partial grids, all rotation methods, skinning bypass, bone colours, sticks, cross-fades, embedded fallback and independent plugin use. Verify resource cleanup and absence of GPU validation errors.
 - [ ] Repeat matched Standard runs at least three times per finalist and baseline, alternating order. Report playing and paused median and p95, cold entry, warm transitions, memory and run-to-run variation. Use [headless timings](plan_00014_headless_benchmarking.md) only after calibration against the windowed workload.
 - [ ] Run workspace formatting, locked checks, tests and strict Clippy. Document API impacts on mesh construction, materials, cache statistics and capture readiness.
 
@@ -668,5 +713,7 @@ The loader accepted [all locally paired models](../../target/voxel-rendering/c71
 | 5.1 · Compatibility | `6894fa1` · 822 installed candidates and four local or bundled models | User approved skipping the vanilla invisible placeholder during discovery. Use 266 vanilla characters for both Stage 5 builds. |
 | 5.2 · Point packing | `c7132db` vs `1256e24` · 12 Standard runs and five PNG pairs | User approved keeping 8-byte records. 12.01 MiB less cached geometry, 20.2% lower median cold entry and no consistent playback change. |
 | Stage 6 · Scope | `1256e24` · 8-byte direct renderer | User prioritised point-buffer pooling independently of further draw experiments. Review pooled direct draws before deciding on Stage 6B. |
+| Pre-6 · Scope | `20ecf6e` · Planning decision | Retire runtime hollowing before pooling. Preserve the algorithm for a separate offline Rust tool, [hollowrwr](plan_00019_hollowrwr.md). |
+| Pre-6 · Full-detail reference | | |
 | Stage 6 · Pooling review | | |
 | C · Production recommendation | | |
