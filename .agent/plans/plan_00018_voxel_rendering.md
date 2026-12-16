@@ -1,6 +1,6 @@
 # animatrwr — Voxel rendering and GPU draw strategies
 
-**Status** — Stage 5.1 complete · Review `soldier_invisible.xml` before 5.2 · Stage 4 deferred · Bevy 0.20.1
+**Status** — Stage 5.1 complete · Stage 5.2 next · Stage 4 deferred · Bevy 0.20.1
 
 Can we render the existing voxel point buffers directly, keep the depth-aware outlines and sustain 60 FPS in a fully visible LAB BENCH grid? Investigate frame time, geometry memory and grid entry cost separately.
 
@@ -17,7 +17,7 @@ Can we render the existing voxel point buffers directly, keep the depth-aware ou
 | 3 | [Prototype a custom opaque draw](#stage-3--prototype-a-custom-opaque-draw) | Complete · C3 selected at Checkpoint B |
 | 4 | [Compare billboard strategies](#stage-4--compare-billboard-strategies) | Deferred · C3 against A + D2 |
 | Pre-5 | [Make the shared index buffer permanent](#pre-stage-5--make-the-shared-index-buffer-permanent) | Complete |
-| 5 | [Compact point records](#stage-5--compact-point-records) | [5.1 Audit](#51--audit-voxel-data) complete · [5.2 Prototype 8-byte records](#52--prototype-8-byte-records) pending review |
+| 5 | [Compact point records](#stage-5--compact-point-records) | [5.1 Audit](#51--audit-voxel-data) complete · [5.2 Prototype 8-byte records](#52--prototype-8-byte-records) next |
 | 6 | [Evaluate shared buffers and indirect draws](#stage-6--evaluate-shared-buffers-and-indirect-draws) | Conditional · E |
 | 7 | [Evaluate compute skinning and culling](#stage-7--evaluate-compute-skinning-and-culling) | Conditional · F |
 | 8 | [Verify and decide](#stage-8--verify-and-decide) | Pending · Checkpoint C |
@@ -157,7 +157,7 @@ Stage 5 selects **point packing option D**. Store three signed 9-bit coordinates
 | Shared index buffer · 32-byte points and 192 KiB of indices | 16.20 MiB |
 | Shared index buffer · 8-byte points and 192 KiB of indices | 4.19 MiB |
 
-Estimates use 524,847 cached points including the initial 2,009-point single character, and 374,952 quads across unique 16-bit meshes. They exclude allocator overhead, pose data, indirect commands and compute scratch space. Measure actual timings separately, since a tighter stride may reduce throughput.
+Historical mesh figures used 524,847 cached points and 374,952 quads across unique 16-bit meshes. Stage 5 compares both shared index buffer layouts on the same 266-model roster, with 524,846 cached points including the initial 2,009-point single character. Estimates exclude allocator overhead, pose data, indirect commands and compute scratch space. Measure actual timings separately, since a tighter stride may reduce throughput.
 
 ## Delivery stages
 
@@ -471,7 +471,7 @@ C3 accounts for exactly `524,847 × 32 + 16,384 × 6 × 2` bytes across both pas
 
 **Acceptance** — The standard build draws voxel characters from one shared index buffer per render device and creates no per-model billboard meshes. Point packing remains a separate change.
 
-**Stage 5 reference** — Use `c9ea40c` on `main`, the squash merge of `0bfba6d`. It retains [32-byte point records](../../crates/bevy_voxel_anim/src/point_buffer.rs). The [migration guide](../../docs/workspace-migration.md#shared-index-buffer) covers the retired mesh APIs and cache counters.
+**Renderer reference** — `c9ea40c` on `main`, the squash merge of `0bfba6d`, introduced the permanent renderer. For Stage 5 use the [revised roster](#vanilla-placeholder-decision) with [32-byte point records](../../crates/bevy_voxel_anim/src/point_buffer.rs). The [migration guide](../../docs/workspace-migration.md#shared-index-buffer) covers the retired mesh APIs and cache counters.
 
 **Verification** — [Local logs](../../target/voxel-rendering/d4b49fc/) cover the following checks.
 
@@ -519,9 +519,13 @@ Built the workspace libraries with `cargo build --workspace --lib --locked`. A [
 | [Bounds](../../crates/bevy_voxel_anim/src/bounds.rs#L198) | Fractional Z of 2.5 | Use an integer rest point and retain fractional motion through transforms. |
 | [Hollowing](../../crates/bevy_voxel_anim/src/point_cloud.rs#L172) | Fractional X of 0.5, non-finite NaN and +∞, out-of-range integers 1,000,000 and 16,777,216 | Move rejection coverage to the input boundary. Retain a sparse but valid grid test for the allocation guard. |
 
-**Review before 5.2** — Strict rejection would leave 266 vanilla characters and turn a previously clean [package check](../../src/packages.rs) and [catalogue export](../../src/plugins/photographrwr/catalogue.rs) into partial failures. Simply removing the point leaves an [invalid empty model](../../crates/rwr_catalog/src/integration/compatibility.rs). Decide whether to accept that rejection or explicitly classify the invisible placeholder outside the renderable roster. Keep the strict range for ordinary models. Compare identical rosters on both builds if the selection changes.
-
 [Local evidence](../../target/voxel-rendering/6894fa1/audit/) includes [roots](../../target/voxel-rendering/6894fa1/audit/roots.txt), [scan counts](../../target/voxel-rendering/6894fa1/audit/packages.tsv), [model counts](../../target/voxel-rendering/6894fa1/audit/models.tsv), [extrema](../../target/voxel-rendering/6894fa1/audit/stats.tsv), [bone and alpha counts](../../target/voxel-rendering/6894fa1/audit/hist.tsv), [exceptions](../../target/voxel-rendering/6894fa1/audit/outside.tsv), [batch checks](../../target/voxel-rendering/6894fa1/audit/catalogue.txt) and [explicit pairings](../../target/voxel-rendering/6894fa1/audit/pairs.txt).
+
+##### Vanilla placeholder decision
+
+Exclude `game/vanilla/models/soldier_invisible.xml` during [discovery](../../crates/rwr_catalog/src/discovery.rs). Match the package and direct filename case-insensitively. Count the file in the XML total and report it as a skipped placeholder on stderr. This keeps package checks and catalogue exports free of a predictable load failure. Same-named files in other packages and nested folders remain eligible. Preserve the original file and direct XML parsing.
+
+**Verification on the working tree based on `6894fa1`** — [Package checks](../../target/voxel-rendering/6894fa1/discovery/catalogue.log) accepted all 266 vanilla candidates with zero rejections. Both installed grid tests passed. The [vanilla cache](../../target/voxel-rendering/6894fa1/discovery/installed.log) held 524,846 GPU points including the initial single character, or 16,795,072 bytes of point data before the device allocates its shared indices. A [direct Photographrwr request](../../target/voxel-rendering/6894fa1/discovery/invisible.log) for the placeholder exited 1 with no matching model and wrote no PNG. Formatting, standalone catalogue tests, 222 workspace tests and strict Clippy passed.
 
 #### 5.2 — Prototype 8-byte records
 
@@ -536,9 +540,9 @@ Built the workspace libraries with `cargo build --workspace --lib --locked`. A [
 - [ ] Pack two `u32` words in [point_buffer.rs](../../crates/bevy_voxel_anim/src/point_buffer.rs). Validate bone indices against the supported skeleton and ensure `MAX_BONES` fits five bits. Use one record format for all supported models, with no wider fallback.
 - [ ] Decode each coordinate in the [vertex shader](../../crates/bevy_voxel_anim/src/skinned_billboard.wesl) by masking nine bits and subtracting 256 after conversion to signed or floating point. Reconstruct the rest centre before skinning. Preserve point order, the shared index buffer, pose slots, both passes and all four colour channels.
 - [ ] Test every coordinate value on each axis, mixed signs, rejection of −257 and +256, bone indices 0 and 16, invalid bone indices, non-opaque alpha, channel order and consecutive 8-byte records. Verify cache accounting includes the shared index allocation once.
-- [ ] Compare matched Photographrwr captures and LAB BENCH workloads against `c9ea40c`. Check silhouettes, outlines, bone colours and alpha. Record actual bytes, upload costs and frame times separately. Keep the Stage 4 draw comparison deferred.
+- [ ] Compare matched Photographrwr captures and LAB BENCH workloads against the 32-byte build with the [same 266-model roster](#vanilla-placeholder-decision). Check silhouettes, outlines, bone colours and alpha. Record actual bytes, upload costs and frame times separately. Keep the Stage 4 draw comparison deferred.
 
-**Acceptance** — Supported positions round-trip exactly. Invalid inputs fail before upload. For the same 524,847 cached points, expect a 75% reduction in point storage and approximately 4.19 MiB of total geometry including the shared index buffer. Explain any visual differences or performance regressions before adoption.
+**Acceptance** — Supported positions round-trip exactly. Invalid inputs fail before upload. For the same 524,846 cached points, expect a 75% reduction in point storage and approximately 4.19 MiB of total geometry including the shared index buffer. Explain any visual differences or performance regressions before adoption.
 
 ### Stage 6 — Evaluate shared buffers and indirect draws
 
@@ -580,5 +584,5 @@ Built the workspace libraries with `cargo build --workspace --lib --locked`. A [
 | Stage 3 · Scope | `06a908c` · A + D2 on main | User selected C3 as the sole candidate for this branch. Defer B, C1 and C2. |
 | B · Reference renderer | `569c0b0` · Stage 3 parity and 37.7% less cached geometry | User selected C3 for future comparisons. Defer Stage 4 timings and make C3 permanent before Stage 5. |
 | Stage 5 · Scope | `c9ea40c` · Shared index buffer on main | Audit the catalogue, then prototype 8-byte records with mandatory signed integer rest positions. Skip the 20-byte and 16-byte alternatives. |
-| 5.1 · Compatibility | `6894fa1` · 822 installed candidates and four local or bundled models | Only `game/vanilla/soldier_invisible.xml` exceeds the range. Review its treatment before 5.2. |
+| 5.1 · Compatibility | `6894fa1` · 822 installed candidates and four local or bundled models | User approved skipping the vanilla invisible placeholder during discovery. Use 266 vanilla characters for both Stage 5 builds. |
 | C · Production recommendation | | |

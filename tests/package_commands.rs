@@ -139,6 +139,24 @@ fn inventory_uses_metadata_and_reports_named_and_workshop_roots() {
 }
 
 #[test]
+fn vanilla_placeholder_is_reported_as_skipped_without_rejecting_the_package() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    write(root, "vanilla/models/agent.xml", MODEL);
+    write(root, "vanilla/models/soldier_animations.xml", CLIPS);
+    write(root, "vanilla/models/soldier_invisible.xml", MODEL);
+
+    let (out, err) = run(root, &["--check-package", "--package", "game/vanilla"], 0);
+    assert!(
+        out.contains("1 candidates, 1 accepted, 0 rejected"),
+        "{out}"
+    );
+    assert!(
+        err.contains("Skipping invisible placeholder") && err.contains("soldier_invisible.xml")
+    );
+}
+
+#[test]
 fn checks_require_a_pair_but_batch_skips_empty_and_library_only_packages() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path();

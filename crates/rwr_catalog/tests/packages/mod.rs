@@ -150,6 +150,38 @@ fn only_explicit_pairing_crosses_roots() {
 }
 
 #[test]
+fn invisible_placeholder_is_excluded_only_at_the_vanilla_models_root() {
+    let tree = PackageTree::new();
+    let vanilla = tree.install.join("media/packages/vanilla/models");
+    write(&vanilla, "Soldier_Invisible.XML", MODEL);
+    write(&vanilla, "nested/soldier_invisible.xml", MODEL);
+    write(&vanilla, "soldier_invisible_alt.xml", MODEL);
+    write(&tree.manual, "vanilla/models/soldier_invisible.xml", MODEL);
+    write(
+        &tree.workshop,
+        "101/media/packages/vanilla/models/soldier_invisible.xml",
+        MODEL,
+    );
+    let index = index(options(&tree));
+    let resolved = index.resolve("game/vanilla", None).unwrap();
+    assert_eq!(resolved.counts.placeholders, 1);
+    assert_eq!(resolved.counts.xml, 6);
+    assert_eq!(resolved.models().len(), 4);
+    assert!(resolved.model("Soldier_Invisible.XML").is_err());
+    assert!(resolved.model("nested/soldier_invisible.xml").is_ok());
+    assert!(resolved.model("soldier_invisible_alt").is_ok());
+
+    let direct = rwr_catalog::discovery::discover_vanilla_models(&tree.install).unwrap();
+    let expected: Vec<_> = resolved.models().iter().map(|p| vanilla.join(p)).collect();
+    assert_eq!(direct, expected);
+    for key in ["Lab/vanilla", "workshop/101/vanilla"] {
+        let (catalog, counts) = index.package(key).unwrap().scan_models().unwrap();
+        assert_eq!(counts.placeholders, 0);
+        assert!(catalog.model_path("soldier_invisible").is_ok());
+    }
+}
+
+#[test]
 fn local_lookup_prefers_models_excludes_nested_packages_and_reports_ties() {
     let tree = PackageTree::new();
     let dir = tree.install.join("media/packages/vanilla.winter");

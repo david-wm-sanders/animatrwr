@@ -99,7 +99,7 @@ impl DiscoveredPackage {
         let root = self.checked_directory()?;
         let folder = root.join("models");
         let scan = discovery::child(&root, "models")
-            .and_then(discovery::scan_models)
+            .and_then(|dir| discovery::scan_models(&dir, self.key.as_str()))
             .map_err(|e| format!("Cannot scan models in '{}': {e}", self.key))?;
         Ok((Catalog::relative_to(&folder, scan.files, None), scan.counts))
     }

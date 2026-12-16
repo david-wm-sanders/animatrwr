@@ -8,6 +8,8 @@ mod roots;
 mod steam;
 pub use roots::{DiscoveredRoots, DiscoveryOptions, PackageDirectory, PackageOrigin};
 
+const VANILLA_PACKAGE: &str = "game/vanilla";
+
 /// Uses an explicit installation directory or, on Windows, searches Steam libraries.
 ///
 /// Returns `None` for an invalid override or when detection fails.
@@ -97,6 +99,7 @@ pub(crate) fn child(root: &Path, relative: &str) -> io::Result<PathBuf> {
 
 /// Lists sorted vanilla model XML candidates containing skeleton and stick tags.
 ///
+/// Excludes the vanilla `models/soldier_invisible.xml` placeholder.
 /// Full binding and particle validation happens during asset loading.
 ///
 /// # Errors
@@ -105,7 +108,7 @@ pub(crate) fn child(root: &Path, relative: &str) -> io::Result<PathBuf> {
 /// Unreadable individual XML files are counted and skipped.
 pub fn discover_vanilla_models(install_dir: &Path) -> std::io::Result<Vec<PathBuf>> {
     let models_dir = child(install_dir, "media/packages/vanilla/models")?;
-    Ok(scan_models(models_dir)?.files)
+    Ok(scan_models(&models_dir, VANILLA_PACKAGE)?.files)
 }
 
 /// Candidate scan totals, before asset validation.
@@ -116,6 +119,8 @@ pub struct ScanCounts {
     pub other_files: usize,
     pub other_roots: usize,
     pub without_sticks: usize,
+    /// Known non-renderable placeholders included in the XML total.
+    pub placeholders: usize,
     pub unreadable: usize,
 }
 
@@ -124,13 +129,14 @@ pub(crate) struct ModelScan {
     pub counts: ScanCounts,
 }
 
-pub(crate) fn scan_models(models_dir: PathBuf) -> io::Result<ModelScan> {
+pub(crate) fn scan_models(models_dir: &Path, package_key: &str) -> io::Result<ModelScan> {
     eprintln!(
         "[discovery] Scanning RWR model directory {}",
         models_dir.display()
     );
     let mut files = Vec::new();
-    let mut pending = vec![models_dir];
+    let vanilla = package_key.eq_ignore_ascii_case(VANILLA_PACKAGE);
+    let mut pending = vec![models_dir.to_owned()];
     let mut counts = ScanCounts::default();
     while let Some(dir) = pending.pop() {
         let entries = std::fs::read_dir(&dir).map_err(|error| {
@@ -160,6 +166,21 @@ pub(crate) fn scan_models(models_dir: PathBuf) -> io::Result<ModelScan> {
                 .is_some_and(|ext| ext.eq_ignore_ascii_case("xml"))
             {
                 counts.xml += 1;
+                // Vanilla parks one transparent voxel at Z=10,000. Other packages
+                // and nested folders may use the same name for real characters.
+                if vanilla
+                    && dir == models_dir
+                    && entry
+                        .file_name()
+                        .eq_ignore_ascii_case("soldier_invisible.xml")
+                {
+                    counts.placeholders += 1;
+                    eprintln!(
+                        "[discovery] Skipping invisible placeholder {}",
+                        path.display()
+                    );
+                    continue;
+                }
                 if let Ok(xml) = std::fs::read_to_string(&path) {
                     let root = rwr_data::xml_root_tag(&xml);
                     if root.as_deref() != Some("model") {
@@ -179,10 +200,11 @@ pub(crate) fn scan_models(models_dir: PathBuf) -> io::Result<ModelScan> {
     }
     files.sort();
     eprintln!(
-        "[discovery] Model scan: {} candidates; skipped: {} XML with non-model roots, {} models without skeleton sticks, {} unreadable XML, {} .mesh files, {} other files (scanned {} XML total)",
+        "[discovery] Model scan: {} candidates; skipped: {} XML with non-model roots, {} models without skeleton sticks, {} placeholders, {} unreadable XML, {} .mesh files, {} other files (scanned {} XML total)",
         files.len(),
         counts.other_roots,
         counts.without_sticks,
+        counts.placeholders,
         counts.unreadable,
         counts.meshes,
         counts.other_files,

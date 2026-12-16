@@ -49,6 +49,8 @@ An explicit installation limits automatic Workshop lookup to its containing Stea
 
 Copy a key from the list or use a unique folder name. Exact qualified keys win before case-insensitive matching. For ambiguous Workshop keys, narrow the Workshop roots or name the item's `media/packages` directory with `--asset-root`.
 
+Discovery skips the invisible placeholder at `game/vanilla/models/soldier_invisible.xml` and reports it on stderr. The viewer, LAB BENCH and Photographrwr share this catalogue. Other packages can use the same filename.
+
 ```powershell
 cargo run -- --package game/ww2_base
 cargo run -- --package game/vanilla.winter --animations-from game/vanilla
@@ -135,7 +137,7 @@ Press `X` to animate all compatible models together in a grid. Playback controls
 | Faces | Enclosed on all six faces by voxels on the same bone | LAB BENCH |
 | Neighbours | Surrounded by 26 voxels on the same bone | — |
 
-Switching views restores that view's default. Search and timed benchmarks disable `F5`. The voxel count beside FPS and frame time includes off-screen characters. Disabled shows only the GPU count. With filtering it also shows source voxels and the percentage removed, e.g. `Voxels: 522,838 gpu / 562,443 src (7.04%)`.
+Switching views restores that view's default. Search and timed benchmarks disable `F5`. The voxel count beside FPS and frame time includes off-screen characters. Disabled shows only the GPU count. With filtering it also shows source voxels and the percentage removed, e.g. `Voxels: 522,837 gpu / 562,442 src (7.04%)`.
 
 ## Benchmark LAB BENCH
 
