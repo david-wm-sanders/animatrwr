@@ -17,7 +17,7 @@ Can we render the existing voxel point buffers directly, keep the depth-aware ou
 | 3 | [Prototype a custom opaque draw](#stage-3--prototype-a-custom-opaque-draw) | Complete · C3 selected at Checkpoint B |
 | 4 | [Compare billboard strategies](#stage-4--compare-billboard-strategies) | Deferred · C3 against A + D2 |
 | Pre-5 | [Make the shared index buffer permanent](#pre-stage-5--make-the-shared-index-buffer-permanent) | Complete |
-| 5 | [Compact point records](#stage-5--compact-point-records) | Next · Use the shared index buffer as the baseline |
+| 5 | [Compact point records](#stage-5--compact-point-records) | Next · [5.1 Audit](#51--audit-voxel-data) → [5.2 Prototype 8-byte records](#52--prototype-8-byte-records) |
 | 6 | [Evaluate shared buffers and indirect draws](#stage-6--evaluate-shared-buffers-and-indirect-draws) | Conditional · E |
 | 7 | [Evaluate compute skinning and culling](#stage-7--evaluate-compute-skinning-and-culling) | Conditional · F |
 | 8 | [Verify and decide](#stage-8--verify-and-decide) | Pending · Checkpoint C |
@@ -148,18 +148,14 @@ Transform each visible character's retained voxel centres once per pose into a t
 
 ### Independent option · Compact the storage record
 
-Start with five 32-bit scalar fields for X, Y, Z, packed RGBA and bone index. Verify 20-byte array stride on both sides. A WGSL `vec3<f32>` changes alignment. Compare a 16-byte variant only after establishing a lossless encoding for supported input or agreeing a precision budget and fallback.
+Stage 5 selects **point packing option D**. Store three signed 9-bit coordinates and a 5-bit bone index in one word. Keep the existing RGBA bytes in a second word. This choice concerns the immutable rest points and is independent of [option D for pose sharing](#d--share-character-pose-data). Skip the 20-byte and 16-byte investigations. Compare the 8-byte prototype directly with the 32-byte shared index buffer baseline.
 
 | Geometry layout | Estimated cache payload |
 | --- | ---: |
 | Original shared meshes and 32-byte points | 43.19 MiB |
 | Production A + D2 · Packed-only meshes and 32-byte points | 26.03 MiB |
-| C3 · 32-byte points and a 192 KiB index buffer | 16.20 MiB |
-| B, C1 or C2 · 32-byte points | 16.02 MiB |
-| C3 · 20-byte points and a 192 KiB index buffer | 10.20 MiB |
-| B, C1 or C2 · 20-byte points | 10.01 MiB |
-| C3 · 16-byte points and a 192 KiB index buffer | 8.20 MiB |
-| B, C1 or C2 · 16-byte points | 8.01 MiB |
+| Shared index buffer · 32-byte points and 192 KiB of indices | 16.20 MiB |
+| Shared index buffer · 8-byte points and 192 KiB of indices | 4.19 MiB |
 
 Estimates use 524,847 cached points including the initial 2,009-point single character, and 374,952 quads across unique 16-bit meshes. They exclude allocator overhead, pose data, indirect commands and compute scratch space. Measure actual timings separately, since a tighter stride may reduce throughput.
 
@@ -174,7 +170,8 @@ flowchart TD
     Q -->|Yes| K[Checkpoint B · C3 selected as reference]
     K -.-> T[Stage 4 · Deferred comparison with A + D2]
     K --> D[Pre-Stage 5 · Make C3 permanent]
-    D --> S[Stage 5 · Compare point layouts on C3]
+    D --> A[5.1 · Audit voxel data]
+    A --> S[5.2 · Prototype 8-byte records]
     S --> E[E · Indirect draws if submission is expensive]
     S --> F[F · Compute if repeated skinning is expensive]
     S --> V[Verify and decide]
@@ -474,7 +471,7 @@ C3 accounts for exactly `524,847 × 32 + 16,384 × 6 × 2` bytes across both pas
 
 **Acceptance** — The standard build draws voxel characters from one shared index buffer per render device and creates no per-model billboard meshes. Point packing remains a separate change.
 
-**Stage 5 reference** — Use the commit introducing [render/shared_index_buffer.rs](../../crates/bevy_voxel_anim/src/render/shared_index_buffer.rs) on top of `d4b49fc`. It retains [32-byte point records](../../crates/bevy_voxel_anim/src/point_buffer.rs). The [migration guide](../../docs/workspace-migration.md#shared-index-buffer) covers the retired mesh APIs and cache counters.
+**Stage 5 reference** — Use `c9ea40c` on `main`, the squash merge of `0bfba6d`. It retains [32-byte point records](../../crates/bevy_voxel_anim/src/point_buffer.rs). The [migration guide](../../docs/workspace-migration.md#shared-index-buffer) covers the retired mesh APIs and cache counters.
 
 **Verification** — [Local logs](../../target/voxel-rendering/d4b49fc/) cover the following checks.
 
@@ -484,8 +481,32 @@ C3 accounts for exactly `524,847 × 32 + 16,384 × 6 × 2` bytes across both pas
 
 ### Stage 5 — Compact point records
 
-- [ ] Compare 32-byte and 20-byte records using the same shared index buffer. Test stride, channel order, fractional and negative positions, bone limits and multiple consecutive records.
-- [ ] Evaluate 16 bytes only if justified. Record precision, supported ranges, additional shader work, image differences and behaviour for external packages.
+**Coordinate contract** — Every rest-space voxel coordinate supplied to `bevy_voxel_anim` must be a signed integer in `-256..256` (−256 through +255 inclusive). Nine bits provide 512 values. Including +256 would require 513. This is an intentional breaking API change for callers constructing models directly. Keep skeleton particles, animation samples, skinning and world transforms in floating point.
+
+#### 5.1 — Audit voxel data
+
+- [ ] Scan vanilla, the embedded model and available game, Workshop and custom packages. Record the roots, package and model counts, skipped files and reasons. Distinguish raw [XML voxels](../../crates/rwr_data/src/xml.rs) from points retained by the [Bevy model loader](../../crates/bevy_rwr_assets/src/model.rs) before hollowing.
+- [ ] Report per-axis minima and maxima, counts outside `-256..256`, bone index ranges and alpha usage. List affected packages, models, voxel indices and example values. Identify whether any currently renderable model would be rejected.
+- [ ] Audit direct [`VoxelPoint`](../../crates/bevy_rwr_assets/src/lib.rs) construction in the workspace, including tests and examples. Identify fractional positions and out-of-range integers separately. XML coordinates already use `i32`.
+
+**Acceptance** — Record coverage and compatibility findings before changing the API. Review any affected content explicitly. Never silently clamp, round, wrap, recenter or drop offending points.
+
+#### 5.2 — Prototype 8-byte records
+
+| Word | Bits | Meaning |
+| --- | --- | --- |
+| 0 | 0–8, 9–17, 18–26 | X, Y, Z respectively, each encoded as `coordinate + 256` |
+| 0 | 27–31 | Zero-based bone index, currently 0–16 |
+| 1 | 0–31 | Existing packed linear RGBA, red in the low byte, alpha in the high byte |
+
+- [ ] Enforce the coordinate contract at the public API boundary. Define a checked position type with private storage and fallible construction from signed integers in `bevy_rwr_assets`, which owns `VoxelPoint`. Require it in `VoxelPoint.position` and expose it to `bevy_voxel_anim` callers. A public, unchecked `IVec3` field would still allow invalid values.
+- [ ] Validate retained XML coordinates before any float conversion. Return a model load error identifying the voxel, axis, value and allowed range. Preserve unrestricted source coordinates in `rwr_data`. Migrate direct callers, [hollowing](../../crates/bevy_voxel_anim/src/point_cloud.rs), [bounds](../../crates/bevy_voxel_anim/src/bounds.rs), fixtures and public examples. Document the breaking change and a checked construction example in the [migration guide](../../docs/workspace-migration.md).
+- [ ] Pack two `u32` words in [point_buffer.rs](../../crates/bevy_voxel_anim/src/point_buffer.rs). Validate bone indices against the supported skeleton and ensure `MAX_BONES` fits five bits. Use one record format for all supported models, with no wider fallback.
+- [ ] Decode each coordinate in the [vertex shader](../../crates/bevy_voxel_anim/src/skinned_billboard.wesl) by masking nine bits and subtracting 256 after conversion to signed or floating point. Reconstruct the rest centre before skinning. Preserve point order, the shared index buffer, pose slots, both passes and all four colour channels.
+- [ ] Test every coordinate value on each axis, mixed signs, rejection of −257 and +256, bone indices 0 and 16, invalid bone indices, non-opaque alpha, channel order and consecutive 8-byte records. Verify cache accounting includes the shared index allocation once.
+- [ ] Compare matched Photographrwr captures and LAB BENCH workloads against `c9ea40c`. Check silhouettes, outlines, bone colours and alpha. Record actual bytes, upload costs and frame times separately. Keep the Stage 4 draw comparison deferred.
+
+**Acceptance** — Supported positions round-trip exactly. Invalid inputs fail before upload. For the same 524,847 cached points, expect a 75% reduction in point storage and approximately 4.19 MiB of total geometry including the shared index buffer. Explain any visual differences or performance regressions before adoption.
 
 ### Stage 6 — Evaluate shared buffers and indirect draws
 
@@ -526,4 +547,5 @@ C3 accounts for exactly `524,847 × 32 + 16,384 × 6 × 2` bytes across both pas
 | Stage 2 · Production decision | `14580b2` · 16 Standard runs and matched reference images | User approved making A + D2 permanent. Review the next experiment separately. |
 | Stage 3 · Scope | `06a908c` · A + D2 on main | User selected C3 as the sole candidate for this branch. Defer B, C1 and C2. |
 | B · Reference renderer | `569c0b0` · Stage 3 parity and 37.7% less cached geometry | User selected C3 for future comparisons. Defer Stage 4 timings and make C3 permanent before Stage 5. |
+| Stage 5 · Scope | `c9ea40c` · Shared index buffer on main | Audit the catalogue, then prototype 8-byte records with mandatory signed integer rest positions. Skip the 20-byte and 16-byte alternatives. |
 | C · Production recommendation | | |
