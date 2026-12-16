@@ -1,10 +1,10 @@
 # animatrwr — Voxel rendering and GPU draw strategies
 
-**Status** — Stage 5.2 complete · 8-byte prototype awaiting review · Stage 4 deferred · Bevy 0.20.1
+**Status** — 8-byte records adopted · Stage 6 next · Point-buffer pooling · Bevy 0.20.1
 
 Can we render the existing voxel point buffers directly, keep the depth-aware outlines and sustain 60 FPS in a fully visible LAB BENCH grid? Investigate frame time, geometry memory and grid entry cost separately.
 
-**Decision** — Use the [shared index buffer](#c3--share-one-index-buffer-across-models) with D2's shared pose table and 32-byte point records as the Stage 5 reference. Stage 3 reduced cached geometry from 26.03 to 16.20 MiB. [Stage 5.2](#52-results) compares two point layouts on this renderer. The Stage 4 comparison with the older mesh renderer remains deferred.
+**Decision** — Keep the [shared index buffer](#c3--share-one-index-buffer-across-models), D2's shared pose table and [8-byte point records](#52-results) at `1256e24`. Pool immutable voxel points next, keeping direct indexed draws. Deliver pooling independently even if we defer every subsequent draw experiment. Stage 4 remains deferred.
 
 **Current builds** — The viewer, LAB BENCH, Photographrwr and standalone plugin use the shared index buffer by default. Use `cargo dev` with no renderer flags. Revision `569c0b0` preserves both paths for the deferred comparison. The original baseline is `e992a54`. Revision `14580b2` preserves the four earlier experimental configurations.
 
@@ -17,8 +17,9 @@ Can we render the existing voxel point buffers directly, keep the depth-aware ou
 | 3 | [Prototype a custom opaque draw](#stage-3--prototype-a-custom-opaque-draw) | Complete · C3 selected at Checkpoint B |
 | 4 | [Compare billboard strategies](#stage-4--compare-billboard-strategies) | Deferred · C3 against A + D2 |
 | Pre-5 | [Make the shared index buffer permanent](#pre-stage-5--make-the-shared-index-buffer-permanent) | Complete |
-| 5 | [Compact point records](#stage-5--compact-point-records) | [5.1 Audit](#51--audit-voxel-data) and [5.2 prototype](#52--prototype-8-byte-records) complete · [Review results](#52-results) |
-| 6 | [Evaluate shared buffers and indirect draws](#stage-6--evaluate-shared-buffers-and-indirect-draws) | Conditional · E |
+| 5 | [Compact point records](#stage-5--compact-point-records) | Complete · [8-byte records adopted](#52-results) |
+| 6 | [Pool immutable voxel points](#stage-6--pool-immutable-voxel-points) | Next · E1 · Keep direct indexed draws |
+| 6B | [Compare draw submission options](#stage-6b--compare-draw-submission-options) | Optional · Decide after pooling |
 | 7 | [Evaluate compute skinning and culling](#stage-7--evaluate-compute-skinning-and-culling) | Conditional · F |
 | 8 | [Verify and decide](#stage-8--verify-and-decide) | Pending · Checkpoint C |
 
@@ -130,13 +131,13 @@ Keep static point buffers separate from a persistent dynamic table. Give each ch
 
 **Risk** — A shared buffer can still be expensive if recreated or rewritten unnecessarily. Measure actual uploads. Handle slot reuse, despawns, buffer growth, paused frames and simultaneous views. Independent point bindings can still prevent batching.
 
-### E · Pool voxel data and submit indirect draws
+### E · Share point storage across models
 
-Allocate immutable model ranges in shared storage. Build per-view draw records that map every voxel to the correct character and model range, including multiple characters using the same model. Compare direct draws using the pooled layout with CPU-built indirect commands, then multi-draw. Use indexed commands for B and C3, non-indexed commands for C1 and C2.
+**E1 · Pooled direct draws** — Store each cached model and hollowing variant in a contiguous range of a shared GPU point buffer. Characters using that variant share the range. Each retains its own transform, pose slot, playback time and display settings. Both passes read the same points. Keep the shared index buffer and one direct indexed draw per visible character pass.
 
-**Benefit** — Compatible draws can share bindings and reduce CPU submission work. Later a compute pass could select visible commands.
+**Benefit** — Fewer GPU point allocations and a common way to address different models. The packed point payload stays the same. Pool capacity, gaps and temporary copies can increase allocated memory. The material still binds pass settings, so count actual binding changes separately.
 
-**Risk** — Indirect arguments do not select a bind group or supply an arbitrary character ID. Prove the mapping and check adapter support for non-zero first instances, multi-draw and count buffers. Provide a direct fallback. Account for fragmentation, eviction and in-flight frames during package changes.
+**Later options** — Bevy's current direct `draw_indexed` accepts an instance range for one index range. Multiple independent indexed commands in one multi-draw call use an indirect argument buffer, which the CPU can populate. [Stage 6B](#stage-6b--compare-draw-submission-options) preserves both routes for separate review.
 
 ### F · Pre-skin points with compute
 
@@ -171,10 +172,12 @@ flowchart TD
     K -.-> T[Stage 4 · Deferred comparison with A + D2]
     K --> D[Pre-Stage 5 · Make C3 permanent]
     D --> A[5.1 · Audit voxel data]
-    A --> S[5.2 · Prototype 8-byte records]
-    S --> E[E · Indirect draws if submission is expensive]
-    S --> F[F · Compute if repeated skinning is expensive]
-    S --> V[Verify and decide]
+    A --> S[5.2 · Adopt 8-byte records]
+    S --> P6[Stage 6 · Pool points with direct draws]
+    P6 --> H[Verify pooling and review results]
+    H -->|Keep direct draws| V[Verify and decide]
+    H -.-> E[6B · Optional draw experiments]
+    H -.-> F[Stage 7 · Compute if profiling warrants it]
     E --> V
     F --> V
 ```
@@ -546,7 +549,7 @@ Exclude `game/vanilla/models/soldier_invisible.xml` during [discovery](../../cra
 
 ##### 5.2 results
 
-**Recommendation** — Keep the 8-byte layout for its smaller cache and faster cold grid entry. Playback showed no consistent speed change. Review the [breaking API changes](../../docs/workspace-migration.md#checked-voxel-positions) before adoption. The working tree uses the prototype directly. The 32-byte reference remains available at `c7132db`.
+**Accepted** — Keep the 8-byte layout at `1256e24` for its smaller cache and faster cold grid entry. Playback showed no consistent speed change. The [migration guide](../../docs/workspace-migration.md#checked-voxel-positions) covers the breaking API changes. The 32-byte reference remains available at `c7132db`.
 
 **Geometry** — Each build cached 267 point buffers across 266 grid characters and the initial single view. All twelve runs reported 522,837 grid points from 562,442 source voxels and 2,670 cache hits at the last grid. No extra buffers were built after the first entry. Material writes stayed at zero during playing and paused samples.
 
@@ -576,10 +579,56 @@ Cold entry improved in all six pairs (37.559–41.981 ms versus 29.215–36.904 
 
 The loader accepted [all locally paired models](../../target/voxel-rendering/c7132db/packages.log) and [six explicit pairings](../../target/voxel-rendering/c7132db/pairs.txt), totalling 821 installed characters. A [synthetic invalid model](../../target/voxel-rendering/c7132db/bad-position.log) failed with voxel 0, X = 256 and the allowed range. The [verification logs](../../target/voxel-rendering/c7132db/) cover formatting, locked all-target checks, workspace tests, strict Clippy, documentation, installed grids, F12 and five Photographrwr GPU tests.
 
-### Stage 6 — Evaluate shared buffers and indirect draws
+### Stage 6 — Pool immutable voxel points
 
-- [ ] If CPU submission is significant, compare pooled direct, single indirect and multi-draw with identical visible sets. Verify actual command counts and CPU time saved.
-- [ ] Exercise repeated geometry, distinct poses, F5 variants, package switching, cache eviction, buffer growth and the direct fallback on limited adapters.
+**Goal** — Replace one GPU point buffer per cached variant with shared storage. Keep the renderer usable as a finished direct-draw implementation. No draw-count reduction, indirect feature or evidence of a CPU submission bottleneck is required to proceed.
+
+#### 6.1 — Establish the baseline and ownership
+
+- [ ] Use `1256e24` as the reference. Reuse the [Stage 5.2 workload](#52-results) of 266 vanilla characters and the initial single character. The 267 cached variants contain 524,846 points (4,198,768 bytes). Account for the 196,608-byte shared index buffer separately.
+- [ ] Trace [cache ownership](../../crates/bevy_voxel_anim/src/cache.rs), [point packing](../../crates/bevy_voxel_anim/src/point_buffer.rs), [material bindings](../../crates/bevy_voxel_anim/src/material.rs) and [draw preparation](../../crates/bevy_voxel_anim/src/render.rs). Identify every holder of a point buffer, including live characters and capture snapshots. Document public API impacts.
+- [ ] Measure live GPU point buffers, allocated bytes, upload bytes, bind changes and direct draws per view. Separate cold entry, steady playback, pause and warm re-entry. Stage 1 measured a different renderer. Keep instrumentation outside timed comparisons.
+
+#### 6.2 — Allocate and upload immutable ranges
+
+- [ ] Give each cached `(model asset ID, hollowing mode)` variant a stable allocation handle. Resolve it to a buffer page, point offset and retained point count. Count offsets in 8-byte records. Share one allocation across characters and both passes, preserving model-local order.
+- [ ] Start with one shared storage buffer. Define growth and reuse of freed ranges, respect device buffer and binding limits, and allow additional pages when needed. Test empty ranges, exact fits, oversize requests, checked arithmetic and fragmentation. Avoid a fixed allocation sized for the entire catalogue at single-view startup.
+- [ ] Upload newly packed ranges once. Preserve live data through growth and refresh affected bindings before drawing. Avoid rebuilding or uploading unchanged geometry on pose updates and cache hits. Record any growth copies and transient memory separately.
+- [ ] Keep old allocations alive while render children, in-flight frames or captures still reference them. Exercise eviction, source reload, package changes and device recreation. Ensure a stale handle cannot silently select a recycled range.
+
+#### 6.3 — Draw from the pool
+
+- [ ] Bind the page and pass the range offset alongside the existing character data. Start with the current dynamic character uniform. Preserve per-view CPU culling, independent pose slots, per-pass settings and capture acknowledgements.
+- [ ] In the [vertex shader](../../crates/bevy_voxel_anim/src/skinned_billboard.wesl), read `voxel_points[point_offset + (vertex_index >> 2u)]`. Keep `vertex_index & 3u` for the corner, base vertex zero and the shared index prefix for exactly `point_count` quads. Validate the range before submission.
+- [ ] Retain one `draw_indexed(0..point_count * 6, 0, 0..1)` per visible pass. Test adjacent allocations with distinct colours, equal-sized models, repeated models at different animation times and a non-zero offset after growth. Verify main and outline always select the same range.
+
+#### 6.4 — Verify pooling independently
+
+- [ ] Compare the five Stage 5.2 PNG cases against `1256e24`. Exercise F12 during F5 changes, Photographrwr, multiple views, package switching, despawn and respawn, embedded assets and standalone plugin use. Check for missing draws, stale points, changed outlines and GPU validation errors.
+- [ ] Compare matched full and partial LAB BENCH runs using the [Stage 8 protocol](#stage-8--verify-and-decide). Report live ranges and pages, used and reserved bytes, peak growth overhead, upload traffic, binding changes, draw counts and timings. Repeat transitions to verify reuse. Keep logical cache payload distinct from GPU capacity.
+- [ ] Run workspace checks and document ownership, cache statistics and any migration steps. Record results and the revision in the review log.
+
+**Acceptance** — The vanilla grid uses fewer physical point buffers than cached variants. All retained points and both passes match the reference. Unchanged frames require no point uploads. Repeated transitions reuse storage safely. Explain any increase in reserved memory, frame time or transition cost.
+
+**Pooling review** — Review E1 on its own merits. Once accepted, use pooled direct draws as the reference. We can proceed straight to final verification and leave all draw experiments for later.
+
+### Stage 6B — Compare draw submission options
+
+**Optional** — Revisit after the pooling review. Select experiments based on measured CPU submission cost, binding changes and the intended workload. Keep E1 available throughout.
+
+| Option | Approach | Trade-off |
+| --- | --- | --- |
+| E2 · Same-model instancing | Draw compatible characters sharing a model and variant with one instance per character. | Useful for repeated characters with independent poses. Little grouping in a catalogue of unique models. |
+| E3 · Group by point count | Instance different models using the same index prefix and individual point offsets. | Exact counts limit grouping. Wider buckets require padding and safe tail handling. |
+| E4 · Fixed-size block instancing | Each direct instance maps to a character and a block of points. Start with 64 quads per block. | Can combine heterogeneous models per compatible page and pass. Adds a lookup and unused vertices in the final block. |
+| E5 · CPU-built multi-draw indirect | Write one indexed argument record per character or instanced group. Submit compatible commands together. | Exact point counts. Requires shared bindings and a reliable character index. Backend emulation may erase the CPU gain. |
+| E6 · GPU-built indirect counts | Generate visible commands and counts in compute. | Consider alongside Stage 7 only if visibility work justifies extra dispatches. |
+| E7 · Render bundles | Replay recorded direct draws for stable scenes. | Buffer replacement, visibility changes and Bevy render state complicate reuse. |
+
+- [ ] For batched draws, move transforms, range metadata, pose slots and differing settings into shared tables or group by compatible state. Prove character lookup with `instance_index`. Measure this change separately while retaining direct draws.
+- [ ] For E4, calculate padding and metadata for 32, 64, 128 and 256 points per block. Clip unused tail quads before any out-of-range point fetch.
+- [ ] For E5, compare CPU-built single and multi-draw indirect submissions. Verify indirect execution, non-zero first-instance support and native versus emulated multi-draw on the adapter. Report API calls and underlying draw counts separately. Preserve a direct fallback.
+- [ ] Compare selected candidates against E1 with identical visible sets, both passes and per-entity capture tracking. Include full and partial grids, a repeated model and a mixed roster with independent clips and phases.
 
 ### Stage 7 — Evaluate compute skinning and culling
 
@@ -617,5 +666,7 @@ The loader accepted [all locally paired models](../../target/voxel-rendering/c71
 | B · Reference renderer | `569c0b0` · Stage 3 parity and 37.7% less cached geometry | User selected C3 for future comparisons. Defer Stage 4 timings and make C3 permanent before Stage 5. |
 | Stage 5 · Scope | `c9ea40c` · Shared index buffer on main | Audit the catalogue, then prototype 8-byte records with mandatory signed integer rest positions. Skip the 20-byte and 16-byte alternatives. |
 | 5.1 · Compatibility | `6894fa1` · 822 installed candidates and four local or bundled models | User approved skipping the vanilla invisible placeholder during discovery. Use 266 vanilla characters for both Stage 5 builds. |
-| 5.2 · Point packing | `c7132db` vs working tree · 12 Standard runs and five PNG pairs | 12.01 MiB less cached geometry, 20.2% lower median cold entry and no consistent playback change. Awaiting user review. |
+| 5.2 · Point packing | `c7132db` vs `1256e24` · 12 Standard runs and five PNG pairs | User approved keeping 8-byte records. 12.01 MiB less cached geometry, 20.2% lower median cold entry and no consistent playback change. |
+| Stage 6 · Scope | `1256e24` · 8-byte direct renderer | User prioritised point-buffer pooling independently of further draw experiments. Review pooled direct draws before deciding on Stage 6B. |
+| Stage 6 · Pooling review | | |
 | C · Production recommendation | | |
