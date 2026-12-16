@@ -1,6 +1,6 @@
 # animatrwr — Forearm rotation continuity near a half-turn
 
-**Status** — Checkpoint A approved · Stage 2 complete · Stage 3 next
+**Status** — Checkpoint A approved · Stage 3 complete · Stage 4 next
 
 Can we keep the forearm voxels moving smoothly when a stick points almost opposite its bind direction? In vanilla clip 50 the left forearm swings just **6.90°** while the attached points roll **175.74°** in one frame. Find out when that motion is visible and whether we can reduce it while keeping the sleeve aligned with the elbow and hand.
 
@@ -12,7 +12,7 @@ Keep the [shortest-arc playback restored in plan 00016](archive/plan_00016_inves
 | --- | --- | --- |
 | 1 | Reproduce the numerical and visual baseline | Complete · A approved |
 | 2 | Compare NLERP and SLERP between authored keys | Complete · Both models |
-| 3 | Try rotation-minimising transport | |
+| 3 | Try rotation-minimising transport | Complete · Both models |
 | 4 | Try a gradual correction near reversal | B · Choose candidates |
 | 5 | Verify motion, playback consistency and cost | |
 | 6 | Recommend an approach or retain shortest arc | C · Decide together |
@@ -117,9 +117,44 @@ Roll measures the twist left after accounting for the swing of the rendered stic
 
 ## Stage 3 — Transport the previous orientation
 
-- [ ] Start from the first key's shortest arc. At each step apply the smallest rotation that takes the previous direction onto the next. Keep the pivot anchored to the sampled first endpoint. Log any zero-length or opposite-direction fallback.
-- [ ] First measure sequential transport as a reference for low incidental twist. Quantify loop drift after one and ten cycles, reverse playback and differences between direct seeks and sequential samples.
-- [ ] If the motion improves, precompute transported orientations at authored keys. Reconstruct each sample from its preceding key and current direction. For a closed direction loop, test distributing residual seam twist over the clip by elapsed clip time. Keep open seams separate. Check whether the correction introduces visible roll elsewhere.
+- [x] Start from the first key's shortest arc. At each step apply the smallest rotation that takes the previous direction onto the next. Keep the pivot anchored to the sampled first endpoint. Log any zero-length or opposite-direction fallback.
+- [x] First measure sequential transport as a reference for low incidental twist. Quantify loop drift after one and ten cycles, reverse playback and differences between direct seeks and sequential samples.
+- [x] If the motion improves, precompute transported orientations at authored keys. Reconstruct each sample from its preceding key and current direction. For a closed direction loop, test distributing residual seam twist over the clip by elapsed clip time. Keep open seams separate. Check whether the correction introduces visible roll elsewhere.
+
+### Stage 3 results · Isolated build based on `f92d03a`
+
+[Four-way comparison at 60 FPS](../../target/bone-rotation/plan-00017/stage3/compare-60.webp) · [One-sixth speed](../../target/bone-rotation/plan-00017/stage3/compare-10.webp) · [Agent frames 0018–0019](../../target/bone-rotation/plan-00017/stage3/agent-18-19.png) · [Loop boundary](../../target/bone-rotation/plan-00017/stage3/seam.png)
+
+#### Why carrying the previous frame is insufficient
+
+The [sequential trial](../../experiments/plan-00017/audit/src/bin/seq.rs) started each stick at the first key's shortest arc and applied the smallest swing between successive sampled directions. On clip 50 the left forearm showed effectively zero twist within a pass. It returned to the same direction with a different roll. Both models share this rig and gave the same [drift measurements](../../target/bone-rotation/plan-00017/stage3/drift.tsv).
+
+| Playback rate | One loop | Ten continuous loops | One loop backwards | Largest direct seek difference |
+| --- | ---: | ---: | ---: | ---: |
+| 60 Hz | +2.98° | +29.83° | −2.98° | 42.87° |
+| 600 Hz | +3.09° | +30.87° | −3.09° | 43.44° |
+
+Each cycle included the exact end pose. Reverse playback started afresh at that endpoint. Reversing from the actual forward result and retracing the same samples returned within 0.001° of the start. A direct seek applied one swing from the opening orientation to the requested direction, skipping the intervening path. The preview repeats the first pass. The ten-loop test carried orientation across every boundary.
+
+#### Reconstructing a pose from time
+
+The [key transport trial](../../experiments/plan-00017/audit/src/bin/transport.rs) carried the first orientation through the authored directions once. Each seek used the preceding key's stored orientation and one swing to the sampled direction. **Closed transport** also applied the inverse of the accumulated start-to-end roll around the current stick axis, scaled by elapsed clip time divided by duration. All 17 directions closed exactly in this clip. Open seams were excluded. Sampling in reverse order reproduced the same quaternions exactly for both keyed variants.
+
+The table covers the left forearm at 60 Hz through the exact endpoint. The reset column measures the additional twist needed to replay the first pass. Displacement is peak movement due to roll alone in model units, excluding that reset.
+
+| Method | Roll 0018 → 0019 | Peak absolute step | Sum of absolute steps | Reset | Cowboy displacement | Agent displacement |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Corrected SLERP | +18.13° | 22.70° | 360.35° | 0° | 0.851 | 2.401 |
+| Sequential, first pass | 0° | <0.001° | <0.001° | −2.98° | <0.001 | <0.001 |
+| Key transport | 0° | 0.138° | 0.207° | −3.09° | 0.005 | 0.015 |
+| Closed transport | −0.091° | **0.143°** | **3.077°** | **0°** | **0.005** | **0.015** |
+
+- **Visible difference** — The agent's left forearm moves through 0018–0019 without the original flip. At [0012](../../target/bone-rotation/plan-00017/stage3/compare/0012.png) the agent's forearm silhouette lies flatter and the cowboy's hand sits lower against the shirt. At the nearby key (0.1875 playback seconds), closed transport differs by 79.00° from the shortest arc that corrected SLERP preserves. The XML specifies the joint positions and leaves this roll undetermined.
+- **Other sticks** — The right shin (stick 0) required the largest reset with key transport, 22.75°. Closing the loop spread that twist over the pass. The maximum step across all sticks was 0.71° at 60 Hz, on that shin. The [late poses](../../target/bone-rotation/plan-00017/stage3/compare/0029.png) show a change in boot angle, with no comparable abrupt flip in the reviewed frames. All 17 reset angles measured zero after correction.
+- **Checks** — No zero-length or opposite-direction fallback occurred. All methods kept the pivot within 0.00001 model units and stick axes within 0.001°. The forearm's 60 Hz tip gap remained 0.978 units from length variation. At 600 Hz, closed transport peaked at 0.010° on the forearm with 3.087° total absolute roll.
+- **Rendering** — The isolated Photographrwr build used precomputed 60 Hz rotations and the Stage 2 camera. All 68 corrected SLERP PNGs matched Stage 2 byte for byte. All 272 frames matched the original particles and the calculated camera-planning skin matrices. Both WebPs decoded to their 34 comparison frames. See the [summary](../../target/bone-rotation/plan-00017/stage3/summary.csv), [measurements](../../target/bone-rotation/plan-00017/stage3/measurements.tsv), [checks](../../target/bone-rotation/plan-00017/stage3/checks.tsv) and [commands](../../target/bone-rotation/plan-00017/stage3/commands.txt).
+
+**Recommendation** — Carry closed transport and corrected SLERP into Stage 4. Test whether a local correction can preserve the motion away from reversal without concentrating twist at the blend boundaries. Keep sequential transport as a measurement reference. These trials cover one closed clip on one rig. Live seeking, cross-fades and runtime cost still need verification. Production playback remains unchanged.
 
 ## Stage 4 — Blend in a correction near reversal
 
@@ -149,5 +184,6 @@ Roll measures the twist left after accounting for the swing of the rendered stic
 | --- | --- | --- |
 | A · Reproduction | `3bcb3fb` · 42 flagged clips reproduced, 68 matching cowboy frames and three chick captures | Approved. Compare NLERP and SLERP on both the pink cowboy and female agent in clip 50. |
 | Stage 2 · Interpolation | `ef70cbc` · 340 frames across five variants and two models | Corrected SLERP had the lowest full-loop peak among the aligned variants on clip 50. Retain both corrected results for Checkpoint B. |
+| Stage 3 · Transport | `f92d03a` · 272 frames across four variants and two models, numerical drift and seek tests | Closed transport removed the seam and reduced peak roll. Review the changed orientation at authored keys alongside corrected SLERP at Checkpoint B. |
 | B · Candidate comparison | | |
 | C · Recommendation | | |
