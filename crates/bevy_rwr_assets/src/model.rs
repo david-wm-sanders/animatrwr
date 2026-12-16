@@ -3,7 +3,7 @@ use bevy::prelude::*;
 use std::io::{Error, ErrorKind};
 
 use crate::VoxelModelAsset;
-use crate::{MAX_BONES, VoxelPoint};
+use crate::{MAX_BONES, VoxelPoint, VoxelPosition};
 use rwr_data::xml::ModelXml;
 
 /// Parses a voxel model, keeping the first constraint for each bound voxel.
@@ -13,7 +13,7 @@ use rwr_data::xml::ModelXml;
 /// # Errors
 ///
 /// Returns invalid data for malformed XML, duplicate particle IDs, unknown
-/// particle or voxel references, or a binding to a missing supported stick.
+/// particle or voxel references, a binding to a missing supported stick or an out-of-range retained position.
 pub fn parse_voxel_model(xml_data: &str) -> Result<VoxelModelAsset, Error> {
     parse_voxel_model_with_source(xml_data, "<input>")
 }
@@ -25,14 +25,16 @@ pub(crate) fn parse_voxel_model_with_source(
     let model = ModelXml::from_xml(xml_data)
         .and_then(|raw| raw.validate_constraints(MAX_BONES))
         .map_err(|error| Error::new(ErrorKind::InvalidData, error))?;
-    Ok(VoxelModelAsset::from_model(model, source))
+    VoxelModelAsset::from_model(model, source)
 }
 
 impl VoxelModelAsset {
     /// Consume resolved data. A voxel is rendered only if its first binding
     /// refers to a stick in the retained prefix.
     /// The source label identifies this model in diagnostics.
-    pub fn from_model(model: rwr_data::Model, source: &str) -> Self {
+    ///
+    /// Returns invalid data if a retained voxel lies outside the rest grid.
+    pub fn from_model(model: rwr_data::Model, source: &str) -> Result<Self, Error> {
         let particle_count = model.particles.len();
         let particle_positions: Vec<Vec3> = model
             .particles
@@ -82,23 +84,12 @@ impl VoxelModelAsset {
                 MAX_BONES - 1
             );
         }
-        let supported = |bone: u32| (bone as usize) < stick_particle_indices.len();
-        let point_count = model
-            .first_bindings
-            .iter()
-            .filter(|bone| bone.is_some_and(supported))
-            .count();
-        let mut points = Vec::with_capacity(point_count);
-        for (vox, binding) in model.voxels.into_iter().zip(model.first_bindings) {
-            let Some(bone_index) = binding.filter(|&bone| supported(bone)) else {
-                continue;
-            };
-            points.push(VoxelPoint {
-                position: IVec3::new(vox.x, vox.y, vox.z).as_vec3(),
-                color: LinearRgba::from(Color::srgba(vox.r, vox.g, vox.b, vox.a)),
-                bone_index,
-            });
-        }
+        let points = bound_points(
+            model.voxels,
+            model.first_bindings,
+            stick_particle_indices.len(),
+            source,
+        )?;
         if unbound_voxels > 0 {
             warn!(
                 "Model '{source}' contains {unbound_voxels} unbound voxels; they will not be rendered"
@@ -115,7 +106,7 @@ impl VoxelModelAsset {
         for position in particle_positions
             .iter()
             .copied()
-            .chain(points.iter().map(|p| p.position))
+            .chain(points.iter().map(|p| p.position.as_vec3()))
         {
             bounds_min = bounds_min.min(position);
             bounds_max = bounds_max.max(position);
@@ -126,7 +117,7 @@ impl VoxelModelAsset {
             Vec3::ZERO
         };
 
-        Self {
+        Ok(Self {
             point_count: points.len(),
             points,
             rest_pose_center,
@@ -137,8 +128,38 @@ impl VoxelModelAsset {
             bone_reference_indices,
             stick_particle_indices,
             particle_count,
-        }
+        })
     }
+}
+
+fn bound_points(
+    voxels: Vec<rwr_data::xml::VoxelXml>,
+    first_bindings: Vec<Option<u32>>,
+    stick_count: usize,
+    source: &str,
+) -> Result<Vec<VoxelPoint>, Error> {
+    let supported = |bone: u32| (bone as usize) < stick_count;
+    let point_count = first_bindings
+        .iter()
+        .filter(|bone| bone.is_some_and(supported))
+        .count();
+    let mut points = Vec::with_capacity(point_count);
+    for (index, (vox, binding)) in voxels.into_iter().zip(first_bindings).enumerate() {
+        let Some(bone_index) = binding.filter(|&bone| supported(bone)) else {
+            continue;
+        };
+        points.push(VoxelPoint {
+            position: VoxelPosition::new(vox.x, vox.y, vox.z).map_err(|error| {
+                Error::new(
+                    ErrorKind::InvalidData,
+                    format!("Model '{source}' voxel {index} has {error}"),
+                )
+            })?,
+            color: LinearRgba::from(Color::srgba(vox.r, vox.g, vox.b, vox.a)),
+            bone_index,
+        });
+    }
+    Ok(points)
 }
 
 #[cfg(test)]
@@ -184,19 +205,36 @@ mod tests {
         assert_eq!(model.point_count, model.points.len());
         assert_eq!(model.points.capacity(), model.points.len());
         let first = &model.points[0];
-        assert_eq!(first.position, Vec3::ZERO);
+        assert_eq!(first.position.as_vec3(), Vec3::ZERO);
         assert_eq!(
             first.color,
             LinearRgba::from(Color::srgba(0.2, 0.4, 0.6, 1.0))
         );
         assert_eq!(first.bone_index, 0);
         let second = &model.points[1];
-        assert_eq!(second.position, Vec3::new(2.0, 1.0, 0.0));
+        assert_eq!(second.position.as_vec3(), Vec3::new(2.0, 1.0, 0.0));
         assert_eq!(
             second.color,
             LinearRgba::from(Color::srgba(0.6, 0.4, 0.2, 0.5))
         );
         assert_eq!(second.bone_index, 1);
+    }
+
+    #[test]
+    fn validates_only_retained_coordinates_with_the_original_xml_index() {
+        let xml = MODEL_WITH_DUPLICATE_AND_UNBOUND_VOXELS
+            .replace(r#"x="1" y="0" z="0" r="#, r#"x="10000" y="0" z="0" r="#);
+        assert_eq!(parse_voxel_model(&xml).unwrap().point_count, 2);
+        let invalid = xml.replace(r#"x="2" y="1""#, r#"x="2" y="-257""#);
+        let error = parse_voxel_model(&invalid).err().unwrap();
+        assert_eq!(error.kind(), std::io::ErrorKind::InvalidData);
+        assert!(
+            error
+                .to_string()
+                .contains("voxel 2 has y=-257 outside the allowed range -256..=255")
+        );
+        let fractional = xml.replace(r#"x="2""#, r#"x="2.5""#);
+        assert!(parse_voxel_model(&fractional).is_err());
     }
 
     #[test]

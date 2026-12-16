@@ -17,11 +17,13 @@ use std::collections::HashMap;
 mod animation;
 mod loaders;
 mod model;
+mod position;
 mod skeleton;
 
 pub use animation::parse_animation_asset;
 pub use loaders::{RwrXmlLoader, VoxelAnimationLoader, VoxelModelLoader};
 pub use model::parse_voxel_model;
+pub use position::{VoxelPosition, VoxelPositionError};
 pub use skeleton::bone_rotation;
 
 /// Registers RWR assets and their standalone and root-dispatched XML loaders.
@@ -45,8 +47,8 @@ pub const MAX_BONES: usize = 17;
 /// A voxel in model rest space, rigidly attached to one stick.
 #[derive(Copy, Clone, Debug)]
 pub struct VoxelPoint {
-    /// Billboard center in model coordinates.
-    pub position: Vec3,
+    /// Checked billboard centre in model rest coordinates.
+    pub position: VoxelPosition,
     /// Linear RGBA before packing for the GPU.
     pub color: LinearRgba,
     /// Zero-based index into the supported sticks.

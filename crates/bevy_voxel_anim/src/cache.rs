@@ -3,7 +3,7 @@ use super::bounds::BoneBounds;
 use super::point_buffer::{build_voxel_point_buffer, point_buffer_bytes};
 use super::point_cloud::{VoxelHollowing, surface_points};
 use bevy::{prelude::*, render::storage::ShaderBuffer};
-use bevy_rwr_assets::VoxelModelAsset;
+use bevy_rwr_assets::{MAX_BONES, VoxelModelAsset};
 use std::collections::HashMap;
 
 /// Snapshot the counts with the render handles, including across source reloads.
@@ -60,14 +60,28 @@ impl VoxelGeometryCache {
         model: &VoxelModelAsset,
         filter: VoxelHollowing,
         buffers: &mut Assets<ShaderBuffer>,
-    ) -> CachedVoxelGeometry {
+    ) -> Result<CachedVoxelGeometry, String> {
         use std::collections::hash_map::Entry;
-        match self.entries.entry((id, filter)) {
+        Ok(match self.entries.entry((id, filter)) {
             Entry::Occupied(entry) => {
                 self.hits += 1;
                 entry.get().clone()
             }
             Entry::Vacant(entry) => {
+                // Directly constructed models can bypass the XML binding checks.
+                // Validate the full source once per variant, before hollowing.
+                let bones = model.stick_particle_indices.len().min(MAX_BONES);
+                if let Some((index, point)) = model
+                    .points
+                    .iter()
+                    .enumerate()
+                    .find(|(_, point)| point.bone_index as usize >= bones)
+                {
+                    return Err(format!(
+                        "Voxel {index} references bone {} but the model has {bones} supported sticks",
+                        point.bone_index
+                    ));
+                }
                 self.misses += 1;
                 let points = surface_points(&model.points, filter);
                 entry
@@ -81,7 +95,7 @@ impl VoxelGeometryCache {
                     })
                     .clone()
             }
-        }
+        })
     }
 
     /// Cumulative requests served by existing variants.
@@ -164,9 +178,13 @@ mod tests {
         let mut model = parse_voxel_model(include_str!("../examples/assets/arm.model")).unwrap();
         let first = models.reserve_handle();
         let second = models.reserve_handle();
-        let a = cache.get_or_create(first.id(), &model, filter, &mut buffers);
+        let a = cache
+            .get_or_create(first.id(), &model, filter, &mut buffers)
+            .unwrap();
         model.points[0].color = LinearRgba::BLACK;
-        let b = cache.get_or_create(second.id(), &model, filter, &mut buffers);
+        let b = cache
+            .get_or_create(second.id(), &model, filter, &mut buffers)
+            .unwrap();
         assert_eq!(a.counts.gpu, b.counts.gpu);
         assert_ne!(a.points, b.points);
         assert_eq!(cache.misses(), 2);
@@ -176,11 +194,15 @@ mod tests {
 
         cache.remove(first.id());
         assert_eq!(cache.payload_bytes(), point_buffer_bytes(n));
-        let reused = cache.get_or_create(second.id(), &model, filter, &mut buffers);
+        let reused = cache
+            .get_or_create(second.id(), &model, filter, &mut buffers)
+            .unwrap();
         assert_eq!(reused.points, b.points);
         cache.remove(second.id());
         assert_eq!(cache.payload_bytes(), 0);
-        let rebuilt = cache.get_or_create(first.id(), &model, filter, &mut buffers);
+        let rebuilt = cache
+            .get_or_create(first.id(), &model, filter, &mut buffers)
+            .unwrap();
         assert_ne!(rebuilt.points, a.points);
     }
 
@@ -190,8 +212,12 @@ mod tests {
         let mut buffers = Assets::<ShaderBuffer>::default();
         let model = parse_voxel_model(include_str!("../examples/assets/arm.model")).unwrap();
         let id = AssetId::default();
-        let full = cache.get_or_create(id, &model, VoxelHollowing::Disabled, &mut buffers);
-        let faces = cache.get_or_create(id, &model, VoxelHollowing::Faces, &mut buffers);
+        let full = cache
+            .get_or_create(id, &model, VoxelHollowing::Disabled, &mut buffers)
+            .unwrap();
+        let faces = cache
+            .get_or_create(id, &model, VoxelHollowing::Faces, &mut buffers)
+            .unwrap();
         assert_eq!(full.counts.gpu, model.points.len());
         assert!(faces.counts.gpu < full.counts.gpu);
         assert_ne!(full.points, faces.points);

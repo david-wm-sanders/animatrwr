@@ -327,7 +327,7 @@ fn assert_billboards_in_bounds(world: &mut World) {
         let scale = transform.compute_transform().scale.abs();
         let margin = Vec3::splat(size * std::f32::consts::FRAC_1_SQRT_2) / scale;
         for point in &models.get(&instance.model).unwrap().points {
-            let p = bones[point.bone_index as usize].transform_point3(point.position);
+            let p = bones[point.bone_index as usize].transform_point3(point.position.as_vec3());
             let offset = (p - Vec3::from(bounds.center)).abs();
             assert!((offset + margin).cmple(bounds.half_extents.into()).all());
         }
@@ -503,6 +503,36 @@ fn reserved_assets_can_arrive_in_different_frames() {
     assert!(world.get::<VoxelSpawnFailed>(id).is_none());
     assert!(world.get::<SkeletonData>(id).is_some());
     assert_eq!(count::<SkinnedBillboard>(world), 2);
+}
+
+#[test]
+fn invalid_binding_fails_before_creating_geometry() {
+    let mut app = core_app(App::new());
+    let world = app.world_mut();
+    let (_, animation) = assets(world);
+    let model = demo_model();
+    // The first missing stick still fits the packed field.
+    let missing = u32::try_from(model.stick_particle_indices.len()).unwrap();
+    assert!(missing < 17);
+    let entities = [missing, 17, 32, u32::MAX].map(|index| {
+        let mut model = demo_model();
+        model.points[0].bone_index = index;
+        let handle = world.resource_mut::<Assets<VoxelModelAsset>>().add(model);
+        spawn_voxel_character(
+            &mut world.commands(),
+            handle,
+            animation.clone(),
+            "swing",
+            Transform::IDENTITY,
+        )
+    });
+    world.flush();
+    app.update();
+    for entity in entities {
+        let reason = &app.world().get::<VoxelSpawnFailed>(entity).unwrap().reason;
+        assert!(reason.contains("Voxel 0 references bone"), "{reason}");
+    }
+    assert!(app.world().resource::<VoxelGeometryCache>().is_empty());
 }
 
 #[test]

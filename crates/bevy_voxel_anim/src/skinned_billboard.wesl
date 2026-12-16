@@ -16,13 +16,11 @@ struct SkinnedUniforms {
 }
 
 // Binding 1 mirrors VoxelGpuPoint in point_buffer.rs.
-// Each 32-byte record holds a rest center, packed RGBA (red in the low
-// byte), a zero-based bone index and eight bytes of trailing padding.
+// Each 8-byte record stores biased XYZ (9 bits each), a 5-bit bone
+// index and linear RGBA with red in the low byte.
 struct VoxelPoint {
-    position: vec4<f32>,
+    position_and_bone: u32,
     packed_color: u32,
-    bone_index: u32,
-    _padding: array<u32, 2>,
 }
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(0)
@@ -81,10 +79,13 @@ fn vertex(in: VertexInput) -> VertexOutput {
     let point = voxel_points[in.packed_point_index_and_corner >> 2u];
     let corner = in.packed_point_index_and_corner & 3u;
     let quad_corner = vec2<f32>(f32(corner & 1u), f32(corner >> 1u)) - vec2<f32>(0.5);
-    let bone_idx = min(point.bone_index, MAX_BONES - 1u);
+    let word = point.position_and_bone;
+    let xyz = vec3<u32>(word, word >> 9u, word >> 18u) & vec3<u32>(511u);
+    let position = vec3<f32>(xyz) - vec3<f32>(256.0);
+    let bone_idx = word >> 27u;
     let slot = character.pose_slot;
     let bone = poses[slot][bone_idx];
-    let skinned_local = bone * vec4<f32>(point.position.xyz, 1.0);
+    let skinned_local = bone * vec4<f32>(position, 1.0);
     // Apply the character transform after skinning so grid instances stay separate.
     let world_from_local = character.world_from_local;
     let center_world = (world_from_local * skinned_local).xyz;
@@ -122,7 +123,7 @@ fn vertex(in: VertexInput) -> VertexOutput {
     ) / 255.0;
     var debug_color = color;
     if uniforms.bone_color_mode != 0u {
-        debug_color = constraint_color(point.bone_index);
+        debug_color = constraint_color(bone_idx);
     }
     out.color = select(debug_color, uniforms.outline_color, is_outline);
     return out;

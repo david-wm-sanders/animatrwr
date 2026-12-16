@@ -69,7 +69,7 @@ fn loads_typed_files_and_dispatches_xml_without_a_renderer() {
             .iter()
             .all(|h| matches!(server.load_state(h.id()), LoadState::Failed(_)))
         {
-            assert_eq!(actor.points[0].position, Vec3::X);
+            assert_eq!(actor.points[0].position.as_vec3(), Vec3::X);
             assert_eq!(other.stick_particle_indices, [(0, 1)]);
             assert_eq!(clips.name_to_index["still"], 0);
             assert_eq!(

@@ -22,19 +22,21 @@ const ANIMATION: &str = include_str!("../crates/bevy_voxel_anim/examples/assets/
 // needs index 65,535 when the model has exactly 16,384 points.
 fn model(points: u16, color: LinearRgba) -> std::io::Result<VoxelModelAsset> {
     let mut model = parse_voxel_model(ARM)?;
-    model.points = (0..points - 1)
-        .map(|i| VoxelPoint {
-            position: Vec3::new(
-                f32::from(i % 32),
-                12. + f32::from(i / 32 % 32),
-                f32::from(i / 1024),
-            ),
+    model.points.clear();
+    for i in 0..points - 1 {
+        model.points.push(VoxelPoint {
+            position: VoxelPosition::new(
+                i32::from(i % 32),
+                12 + i32::from(i / 32 % 32),
+                i32::from(i / 1024),
+            )
+            .map_err(std::io::Error::other)?,
             color: LinearRgba::WHITE,
             bone_index: 0,
-        })
-        .collect();
+        });
+    }
     model.points.push(VoxelPoint {
-        position: Vec3::ZERO,
+        position: VoxelPosition::new(0, 0, 0).map_err(std::io::Error::other)?,
         color,
         bone_index: 0,
     });
@@ -121,6 +123,20 @@ fn inspect(
         .as_chunks::<4>()
         .0;
     let area = |color: [u8; 4]| pixels.iter().filter(|&&p| p == color).count();
+    if scene.shot == 5 {
+        // Bones 0 and 1 use linear (1, 0.2, 0.2) and (1, 0.55, 0.1).
+        // Allow a one-byte rounding difference on the sRGB target.
+        let near = |expected: [u8; 4]| {
+            pixels
+                .iter()
+                .filter(|pixel| pixel.iter().zip(expected).all(|(&a, b)| a.abs_diff(b) <= 1))
+                .count()
+        };
+        assert_eq!(near([255, 124, 124, 255]), 24 * 24);
+        assert_eq!(near([255, 196, 89, 255]), 24 * 24);
+        exit.write(AppExit::Success);
+        return Ok(());
+    }
     assert_eq!(area([0, 255, 0, 255]), 24 * 24);
     let large = (1..=3).contains(&scene.shot);
     let right = if large {
@@ -135,7 +151,7 @@ fn inspect(
     );
     let bytes = if scene.shot == 0 { 196_608 } else { 786_432 };
     assert_eq!(cache.shared_index_buffer_bytes(), bytes);
-    assert_eq!(cache.payload_bytes(), cache.counts().gpu * 32 + bytes);
+    assert_eq!(cache.payload_bytes(), cache.counts().gpu * 8 + bytes);
     let points = counts.get(scene.right)?.gpu;
     match scene.shot {
         0 | 3 => {
@@ -168,8 +184,20 @@ fn inspect(
         }
         _ => {
             assert_eq!(points, 16_384);
-            exit.write(AppExit::Success);
-            return Ok(());
+            commands.entity(scene.right).despawn();
+            let mut second = model(1, LinearRgba::GREEN)?;
+            second.points[0].bone_index = 1;
+            commands.insert_resource(VoxelRenderSettings {
+                bypass_skinning: true,
+                bone_colors: true,
+            });
+            scene.right = spawn_voxel_character(
+                &mut commands,
+                models.add(second),
+                scene.animation.clone(),
+                "swing",
+                Transform::from_xyz(3., 0., 0.),
+            );
         }
     }
     scene.shot += 1;

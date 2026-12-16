@@ -20,7 +20,7 @@ use bevy_rwr_assets::{VoxelAnimationAsset, VoxelModelAsset};
 /// model and the requested clip are available. It then receives an [`AnimationPlayer`]
 /// and two render children. Playback starts at time zero with speed one.
 ///
-/// Failed loads, empty models and missing clips replace the pending component
+/// Failed loads, empty models, invalid bone bindings and missing clips replace the pending component
 /// with [`VoxelSpawnFailed`] on the same entity, without creating render children.
 ///
 /// # Examples
@@ -173,9 +173,16 @@ pub(super) fn switch_geometry(
             continue;
         };
         let geometry =
-            assets
+            match assets
                 .cache
-                .get_or_create(model_ref.0.id(), model, filter.0, &mut assets.buffers);
+                .get_or_create(model_ref.0.id(), model, filter.0, &mut assets.buffers)
+            {
+                Ok(geometry) => geometry,
+                Err(reason) => {
+                    warn!("Cannot switch geometry for {entity}, keeping previous draws: {reason}");
+                    continue;
+                }
+            };
         for child in children.iter() {
             let Ok((mut draw, handle)) = passes.get_mut(child) else {
                 continue;
@@ -199,9 +206,18 @@ pub(super) fn prepare_pending_characters(
     mut poses: ResMut<super::poses::PoseTable>,
 ) {
     for (entity, pending, hollowing) in &pending {
-        let model = match assets.resolve(pending) {
-            Ok(Some(model)) => model,
+        let result = match assets.resolve(pending) {
             Ok(None) => continue,
+            Ok(Some(model)) => render.cache.get_or_create(
+                pending.model.id(),
+                model,
+                hollowing.map(|filter| filter.0).unwrap_or_default(),
+                &mut render.buffers,
+            ),
+            Err(reason) => Err(reason),
+        };
+        let geometry = match result {
+            Ok(geometry) => geometry,
             Err(reason) => {
                 warn!(
                     "Failed to spawn character {entity} (model {:?}, animations {:?}): {reason}",
@@ -215,12 +231,6 @@ pub(super) fn prepare_pending_characters(
             }
         };
 
-        let geometry = render.cache.get_or_create(
-            pending.model.id(),
-            model,
-            hollowing.map(|filter| filter.0).unwrap_or_default(),
-            &mut render.buffers,
-        );
         let (slot, buffer) = poses.allocate(&mut render.buffers);
         let main_material = render.materials.add(SkinnedBillboardMaterial {
             uniforms: SkinnedUniforms::default(),

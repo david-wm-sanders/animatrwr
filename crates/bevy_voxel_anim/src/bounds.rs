@@ -18,8 +18,9 @@ impl BoneBounds {
         let mut boxes = [(Vec3::INFINITY, Vec3::NEG_INFINITY); MAX_BONES];
         for point in points {
             let (min, max) = &mut boxes[(point.bone_index as usize).min(MAX_BONES - 1)];
-            *min = min.min(point.position);
-            *max = max.max(point.position);
+            let centre = point.position.as_vec3();
+            *min = min.min(centre);
+            *max = max.max(centre);
         }
         Self(
             boxes
@@ -166,9 +167,9 @@ pub(super) fn update_bounds(
 mod tests {
     use super::*;
 
-    fn voxel(bone_index: u32, position: Vec3) -> VoxelPoint {
+    fn voxel(bone_index: u32, position: IVec3) -> VoxelPoint {
         VoxelPoint {
-            position,
+            position: position.try_into().unwrap(),
             bone_index,
             color: LinearRgba::WHITE,
         }
@@ -177,9 +178,9 @@ mod tests {
     #[test]
     fn identity_preserves_single_voxel_and_flat_boxes() {
         let bounds = BoneBounds::new(&[
-            voxel(0, Vec3::Y),
-            voxel(3, Vec3::ZERO),
-            voxel(3, Vec3::new(2., 1., 0.)),
+            voxel(0, IVec3::Y),
+            voxel(3, IVec3::ZERO),
+            voxel(3, IVec3::new(2, 1, 0)),
         ]);
         let corners = bounds
             .world_corners(&[Mat4::IDENTITY; MAX_BONES], &GlobalTransform::IDENTITY)
@@ -193,10 +194,10 @@ mod tests {
     #[test]
     fn each_bone_encloses_its_voxels_after_skinning_then_world_transform() {
         let points = [
-            voxel(1, Vec3::new(-1., 2., 3.)),
-            voxel(1, Vec3::new(4., -3., 2.)),
-            voxel(1, Vec3::new(1., 0., 2.5)),
-            voxel(4, Vec3::X),
+            voxel(1, IVec3::new(-1, 2, 3)),
+            voxel(1, IVec3::new(4, -3, 2)),
+            voxel(1, IVec3::new(1, 0, 2)),
+            voxel(4, IVec3::X),
         ];
         let mut skin = [Mat4::IDENTITY; MAX_BONES];
         skin[1] = Mat4::from_rotation_translation(Quat::from_rotation_y(0.7), Vec3::Z);
@@ -213,7 +214,8 @@ mod tests {
             let min = group.iter().copied().reduce(Vec3::min).unwrap();
             let max = group.iter().copied().reduce(Vec3::max).unwrap();
             for point in points.iter().filter(|p| p.bone_index as usize == bone) {
-                let centre = world.transform_point(skin[bone].transform_point3(point.position));
+                let centre =
+                    world.transform_point(skin[bone].transform_point3(point.position.as_vec3()));
                 assert!(centre.cmpge(min - 1e-5).all() && centre.cmple(max + 1e-5).all());
             }
         }
@@ -224,7 +226,7 @@ mod tests {
         let mut skin = [Mat4::IDENTITY; MAX_BONES];
         let world = GlobalTransform::IDENTITY;
         assert!(BoneBounds::new(&[]).world_corners(&skin, &world).is_err());
-        let bounds = BoneBounds::new(&[voxel(0, Vec3::ZERO)]);
+        let bounds = BoneBounds::new(&[voxel(0, IVec3::ZERO)]);
         let invalid = GlobalTransform::from_translation(Vec3::splat(f32::INFINITY));
         assert!(bounds.world_corners(&skin, &invalid).is_err());
         skin[0].x_axis.x = f32::NAN;

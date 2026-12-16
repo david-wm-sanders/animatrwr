@@ -77,13 +77,8 @@ impl SelectionLoader<'_> {
                     format!("Model '{path}' has {actual} particles, animations require {count}")
                 }
             })?;
-        let Some(asset) = self.assets.models.get(&model) else {
+        if !self.assets.models.contains(&model) {
             return Err(format!("Model '{path}' is no longer available"));
-        };
-        if asset.points.iter().any(|point| !point.position.is_finite()) {
-            return Err(format!(
-                "Model '{path}' contains non-finite voxel positions"
-            ));
         }
         Ok(model)
     }

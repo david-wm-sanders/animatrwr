@@ -454,7 +454,7 @@ mod tests {
             .world_corners(&pose.skin_matrices, &GlobalTransform::IDENTITY)
             .unwrap();
         // This fixture has one off-axis voxel, so every corner is the posed voxel.
-        let point = pose.skin_matrices[0].transform_point3(model.points[0].position);
+        let point = pose.skin_matrices[0].transform_point3(model.points[0].position.as_vec3());
         assert!(corners.iter().all(|p| p.abs_diff_eq(point, 1e-5)));
         assert!(bone.is_finite());
         assert!(
@@ -557,7 +557,7 @@ mod tests {
             let origin = skin.transform_point3(model.rest_particle_positions[0]);
             assert!(origin.abs_diff_eq(pivot, 1e-5));
             // The quarter turn from +X to +Y carries the voxel's +Y offset to -X.
-            let voxel = skin.transform_point3(model.points[0].position);
+            let voxel = skin.transform_point3(model.points[0].position.as_vec3());
             assert!(voxel.abs_diff_eq(pivot - Vec3::X, 1e-5));
         }
     }

@@ -33,16 +33,10 @@ pub fn surface_points(points: &[VoxelPoint], filter: VoxelHollowing) -> Cow<'_, 
     let mut min = IVec3::MAX;
     let mut max = IVec3::MIN;
     for point in points {
-        let position = point.position;
-        // Beyond the exact integer range of f32, adjacent grid cells can alias.
-        if !position.is_finite()
-            || position.abs().max_element() >= 16_777_216.0
-            || position != position.trunc()
-            || point.bone_index >= u32::BITS
-        {
+        if point.bone_index >= u32::BITS {
             return Cow::Borrowed(points);
         }
-        let cell = position.as_ivec3();
+        let cell = point.position.as_ivec3();
         min = min.min(cell);
         max = max.max(cell);
     }
@@ -107,7 +101,7 @@ mod tests {
 
     fn point(cell: IVec3) -> VoxelPoint {
         VoxelPoint {
-            position: cell.as_vec3(),
+            position: cell.try_into().unwrap(),
             color: LinearRgba::WHITE,
             bone_index: 1,
         }
@@ -126,10 +120,6 @@ mod tests {
     }
 
     #[test]
-    #[expect(
-        clippy::float_cmp,
-        reason = "The cube consists of exact integer grid positions"
-    )]
     fn solid_cube_keeps_one_layer_in_source_order() {
         let mut points = cube(2);
         points[0].color = LinearRgba::BLACK;
@@ -137,7 +127,7 @@ mod tests {
         assert_eq!(surface.len(), 125 - 27);
         let expected = points
             .iter()
-            .filter(|p| p.position.abs().max_element() == 2.);
+            .filter(|p| p.position.as_ivec3().abs().max_element() == 2);
         for (actual, original) in surface.iter().zip(expected) {
             assert_eq!(actual.position, original.position);
             assert_eq!(actual.bone_index, original.bone_index);
@@ -146,17 +136,13 @@ mod tests {
     }
 
     #[test]
-    #[expect(
-        clippy::float_cmp,
-        reason = "The cube consists of exact integer grid positions"
-    )]
     fn exposed_faces_survive_including_cavities_and_thin_surfaces() {
         let mut points = cube(2);
-        points.retain(|p| p.position != Vec3::ZERO);
+        points.retain(|p| p.position.as_ivec3() != IVec3::ZERO);
         assert_eq!(surface_points(&points, Neighbours).len(), points.len());
-        points.retain(|p| p.position.abs().max_element() == 2.);
+        points.retain(|p| p.position.as_ivec3().abs().max_element() == 2);
         assert_eq!(surface_points(&points, Neighbours).len(), points.len());
-        points.retain(|p| p.position.x == 2.);
+        points.retain(|p| p.position.as_ivec3().x == 2);
         points.push(point(IVec3::splat(-10)));
         assert_eq!(surface_points(&points, Neighbours).len(), points.len());
     }
@@ -169,14 +155,13 @@ mod tests {
     }
 
     #[test]
-    fn unsupported_positions_preserve_the_entire_cloud() {
-        for x in [0.5, f32::NAN, f32::INFINITY, 16_777_216., 1_000_000.] {
-            let mut points = cube(1);
-            points[0].position.x = x;
-            assert!(matches!(
-                surface_points(&points, Neighbours),
-                Cow::Borrowed(_)
-            ));
-        }
+    fn sparse_grids_preserve_the_entire_cloud_without_a_large_allocation() {
+        let mut points = cube(1);
+        points.push(point(IVec3::splat(-256)));
+        points.push(point(IVec3::splat(255)));
+        assert!(matches!(
+            surface_points(&points, Neighbours),
+            Cow::Borrowed(_)
+        ));
     }
 }

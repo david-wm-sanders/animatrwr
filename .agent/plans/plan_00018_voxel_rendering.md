@@ -1,10 +1,10 @@
 # animatrwr — Voxel rendering and GPU draw strategies
 
-**Status** — Stage 5.1 complete · Stage 5.2 next · Stage 4 deferred · Bevy 0.20.1
+**Status** — Stage 5.2 complete · 8-byte prototype awaiting review · Stage 4 deferred · Bevy 0.20.1
 
 Can we render the existing voxel point buffers directly, keep the depth-aware outlines and sustain 60 FPS in a fully visible LAB BENCH grid? Investigate frame time, geometry memory and grid entry cost separately.
 
-**Decision** — Use the [shared index buffer](#c3--share-one-index-buffer-across-models) with D2's shared pose table and 32-byte point records as the reference for future rendering experiments. Stage 3 verified visual and playback parity and reduced cached geometry from 26.03 to 16.20 MiB. Frame times and grid entry costs for the shared index buffer remain unmeasured.
+**Decision** — Use the [shared index buffer](#c3--share-one-index-buffer-across-models) with D2's shared pose table and 32-byte point records as the Stage 5 reference. Stage 3 reduced cached geometry from 26.03 to 16.20 MiB. [Stage 5.2](#52-results) compares two point layouts on this renderer. The Stage 4 comparison with the older mesh renderer remains deferred.
 
 **Current builds** — The viewer, LAB BENCH, Photographrwr and standalone plugin use the shared index buffer by default. Use `cargo dev` with no renderer flags. Revision `569c0b0` preserves both paths for the deferred comparison. The original baseline is `e992a54`. Revision `14580b2` preserves the four earlier experimental configurations.
 
@@ -17,7 +17,7 @@ Can we render the existing voxel point buffers directly, keep the depth-aware ou
 | 3 | [Prototype a custom opaque draw](#stage-3--prototype-a-custom-opaque-draw) | Complete · C3 selected at Checkpoint B |
 | 4 | [Compare billboard strategies](#stage-4--compare-billboard-strategies) | Deferred · C3 against A + D2 |
 | Pre-5 | [Make the shared index buffer permanent](#pre-stage-5--make-the-shared-index-buffer-permanent) | Complete |
-| 5 | [Compact point records](#stage-5--compact-point-records) | [5.1 Audit](#51--audit-voxel-data) complete · [5.2 Prototype 8-byte records](#52--prototype-8-byte-records) next |
+| 5 | [Compact point records](#stage-5--compact-point-records) | [5.1 Audit](#51--audit-voxel-data) and [5.2 prototype](#52--prototype-8-byte-records) complete · [Review results](#52-results) |
 | 6 | [Evaluate shared buffers and indirect draws](#stage-6--evaluate-shared-buffers-and-indirect-draws) | Conditional · E |
 | 7 | [Evaluate compute skinning and culling](#stage-7--evaluate-compute-skinning-and-culling) | Conditional · F |
 | 8 | [Verify and decide](#stage-8--verify-and-decide) | Pending · Checkpoint C |
@@ -471,7 +471,7 @@ C3 accounts for exactly `524,847 × 32 + 16,384 × 6 × 2` bytes across both pas
 
 **Acceptance** — The standard build draws voxel characters from one shared index buffer per render device and creates no per-model billboard meshes. Point packing remains a separate change.
 
-**Renderer reference** — `c9ea40c` on `main`, the squash merge of `0bfba6d`, introduced the permanent renderer. For Stage 5 use the [revised roster](#vanilla-placeholder-decision) with [32-byte point records](../../crates/bevy_voxel_anim/src/point_buffer.rs). The [migration guide](../../docs/workspace-migration.md#shared-index-buffer) covers the retired mesh APIs and cache counters.
+**Renderer reference** — `c9ea40c` on `main`, the squash merge of `0bfba6d`, introduced the permanent renderer. For Stage 5 use `c7132db` with the [revised roster](#vanilla-placeholder-decision) with [32-byte point records](../../crates/bevy_voxel_anim/src/point_buffer.rs). The [migration guide](../../docs/workspace-migration.md#shared-index-buffer) covers the retired mesh APIs and cache counters.
 
 **Verification** — [Local logs](../../target/voxel-rendering/d4b49fc/) cover the following checks.
 
@@ -535,14 +535,46 @@ Exclude `game/vanilla/models/soldier_invisible.xml` during [discovery](../../cra
 | 0 | 27–31 | Zero-based bone index, currently 0–16 |
 | 1 | 0–31 | Existing packed linear RGBA, red in the low byte, alpha in the high byte |
 
-- [ ] Enforce the coordinate contract at the public API boundary. Define a checked position type with private storage and fallible construction from signed integers in `bevy_rwr_assets`, which owns `VoxelPoint`. Require it in `VoxelPoint.position` and expose it to `bevy_voxel_anim` callers. A public, unchecked `IVec3` field would still allow invalid values.
-- [ ] Validate retained XML coordinates before any float conversion. Return a model load error identifying the voxel, axis, value and allowed range. Preserve unrestricted source coordinates in `rwr_data`. Migrate direct callers, [hollowing](../../crates/bevy_voxel_anim/src/point_cloud.rs), [bounds](../../crates/bevy_voxel_anim/src/bounds.rs), fixtures and public examples. Document the breaking change and a checked construction example in the [migration guide](../../docs/workspace-migration.md).
-- [ ] Pack two `u32` words in [point_buffer.rs](../../crates/bevy_voxel_anim/src/point_buffer.rs). Validate bone indices against the supported skeleton and ensure `MAX_BONES` fits five bits. Use one record format for all supported models, with no wider fallback.
-- [ ] Decode each coordinate in the [vertex shader](../../crates/bevy_voxel_anim/src/skinned_billboard.wesl) by masking nine bits and subtracting 256 after conversion to signed or floating point. Reconstruct the rest centre before skinning. Preserve point order, the shared index buffer, pose slots, both passes and all four colour channels.
-- [ ] Test every coordinate value on each axis, mixed signs, rejection of −257 and +256, bone indices 0 and 16, invalid bone indices, non-opaque alpha, channel order and consecutive 8-byte records. Verify cache accounting includes the shared index allocation once.
-- [ ] Compare matched Photographrwr captures and LAB BENCH workloads against the 32-byte build with the [same 266-model roster](#vanilla-placeholder-decision). Check silhouettes, outlines, bone colours and alpha. Record actual bytes, upload costs and frame times separately. Keep the Stage 4 draw comparison deferred.
+- [x] Enforce the coordinate contract at the public API boundary. Define a checked position type with private storage and fallible construction from signed integers in `bevy_rwr_assets`, which owns `VoxelPoint`. Require it in `VoxelPoint.position` and expose it to `bevy_voxel_anim` callers. A public, unchecked `IVec3` field would still allow invalid values.
+- [x] Validate retained XML coordinates before any float conversion. Return a model load error identifying the voxel, axis, value and allowed range. Preserve unrestricted source coordinates in `rwr_data`. Migrate direct callers, [hollowing](../../crates/bevy_voxel_anim/src/point_cloud.rs), [bounds](../../crates/bevy_voxel_anim/src/bounds.rs), fixtures and public examples. Document the breaking change and a checked construction example in the [migration guide](../../docs/workspace-migration.md).
+- [x] Pack two `u32` words in [point_buffer.rs](../../crates/bevy_voxel_anim/src/point_buffer.rs). Validate bone indices against the supported skeleton and ensure `MAX_BONES` fits five bits. Use one record format for all supported models, with no wider fallback.
+- [x] Decode each coordinate in the [vertex shader](../../crates/bevy_voxel_anim/src/skinned_billboard.wesl) by masking nine bits and subtracting 256 after conversion to signed or floating point. Reconstruct the rest centre before skinning. Preserve point order, the shared index buffer, pose slots, both passes and all four colour channels.
+- [x] Test every coordinate value on each axis, mixed signs, rejection of −257 and +256, bone indices 0 and 16, invalid bone indices, non-opaque alpha, channel order and consecutive 8-byte records. Verify cache accounting includes the shared index allocation once.
+- [x] Compare matched Photographrwr captures and LAB BENCH workloads against the 32-byte build with the [same 266-model roster](#vanilla-placeholder-decision). Check silhouettes, outlines, bone colours and alpha. Record actual bytes, upload costs and frame times separately. Keep the Stage 4 draw comparison deferred.
 
 **Acceptance** — Supported positions round-trip exactly. Invalid inputs fail before upload. For the same 524,846 cached points, expect a 75% reduction in point storage and approximately 4.19 MiB of total geometry including the shared index buffer. Explain any visual differences or performance regressions before adoption.
+
+##### 5.2 results
+
+**Recommendation** — Keep the 8-byte layout for its smaller cache and faster cold grid entry. Playback showed no consistent speed change. Review the [breaking API changes](../../docs/workspace-migration.md#checked-voxel-positions) before adoption. The working tree uses the prototype directly. The 32-byte reference remains available at `c7132db`.
+
+**Geometry** — Each build cached 267 point buffers across 266 grid characters and the initial single view. All twelve runs reported 522,837 grid points from 562,442 source voxels and 2,670 cache hits at the last grid. No extra buffers were built after the first entry. Material writes stayed at zero during playing and paused samples.
+
+| Payload | 32 bytes | 8 bytes |
+| --- | ---: | ---: |
+| Cached point records (524,846) | 16,795,072 B | 4,198,768 B |
+| Shared index buffer | 196,608 B | 196,608 B |
+| Total geometry | 16,991,680 B · 16.20 MiB | 4,395,376 B · 4.19 MiB |
+
+Point storage fell 75% and total geometry fell 74.1%. These figures exclude host assets, pose data and driver overhead.
+
+**Initial upload** — A [local probe](../../target/voxel-rendering/c7132db/upload.rs) reproduced Bevy's mapped-at-creation storage allocation, copy and unmap with prefilled bytes at the actual 266 Faces buffer sizes. It alternated order, discarded four warm-up pairs and measured [20 pairs](../../target/voxel-rendering/c7132db/upload.csv) in the test profile. Median host time fell from 1.750 to 0.826 ms. Including queue submission and a device wait, medians were 2.305 and 1.180 ms. This isolates initial buffer preparation from XML loading, point packing and drawing. It cannot isolate GPU transfer time or explain the entire cold-entry difference.
+
+**LAB BENCH** — Built both executables with `cargo build --release --locked --bin animatrwr`. Ran each with `--benchmark --standard` in fresh processes, three pairs with the reference first, then three with the prototype first. NVIDIA RTX 5070 Ti, Vulkan, driver 617.42, 800 × 600, AutoNoVsync, full grid, vanilla `running`, local transport 150°–175°, Faces, sticks off. Both builds used the same 120-frame warm-up, 500 frames per state and ten grid cycles. Values are medians of the six [per-run summaries](../../target/voxel-rendering/c7132db/summary.csv) in milliseconds.
+
+| Scenario | 32-byte median / p95 | 8-byte median / p95 |
+| --- | ---: | ---: |
+| Playing | 1.967 / 2.904 | 2.009 / 2.925 |
+| Paused | 1.877 / 2.808 | 1.931 / 2.818 |
+| First entry, five frames (one per run) | 39.735 / — | 31.705 / — |
+| Warm entry, five frames | 14.864 / 16.345 | 14.658 / 15.270 |
+| Exit, five frames | 8.922 / 10.336 | 8.889 / 10.155 |
+
+Cold entry improved in all six pairs (37.559–41.981 ms versus 29.215–36.904 ms). Playing medians ranged from 1.883–2.155 ms and 1.900–2.214 ms respectively. Each build won three pairs. The small increase in aggregate playing median is within that variation. The slowest packed run also had the slowest paused p95 (3.560 ms) and remains in the comparison.
+
+**Correctness** — Five [matched 640 × 640 captures](../../target/voxel-rendering/c7132db/packed-requests.txt) matched [byte for byte](../../target/voxel-rendering/c7132db/compared.txt), including opaque black outlines, transparent backgrounds and partial alpha. Cases covered the running agent with and without sticks and markers, running panda, pink cowboy and Workshop `tau_crisisr02`. The [GPU regression](../../tests/shared_index_buffer.rs) verified two bone palette colours, 16-bit to 32-bit index growth, hollowing, respawn and cache byte totals.
+
+The loader accepted [all locally paired models](../../target/voxel-rendering/c7132db/packages.log) and [six explicit pairings](../../target/voxel-rendering/c7132db/pairs.txt), totalling 821 installed characters. A [synthetic invalid model](../../target/voxel-rendering/c7132db/bad-position.log) failed with voxel 0, X = 256 and the allowed range. The [verification logs](../../target/voxel-rendering/c7132db/) cover formatting, locked all-target checks, workspace tests, strict Clippy, documentation, installed grids, F12 and five Photographrwr GPU tests.
 
 ### Stage 6 — Evaluate shared buffers and indirect draws
 
@@ -585,4 +617,5 @@ Exclude `game/vanilla/models/soldier_invisible.xml` during [discovery](../../cra
 | B · Reference renderer | `569c0b0` · Stage 3 parity and 37.7% less cached geometry | User selected C3 for future comparisons. Defer Stage 4 timings and make C3 permanent before Stage 5. |
 | Stage 5 · Scope | `c9ea40c` · Shared index buffer on main | Audit the catalogue, then prototype 8-byte records with mandatory signed integer rest positions. Skip the 20-byte and 16-byte alternatives. |
 | 5.1 · Compatibility | `6894fa1` · 822 installed candidates and four local or bundled models | User approved skipping the vanilla invisible placeholder during discovery. Use 266 vanilla characters for both Stage 5 builds. |
+| 5.2 · Point packing | `c7132db` vs working tree · 12 Standard runs and five PNG pairs | 12.01 MiB less cached geometry, 20.2% lower median cold entry and no consistent playback change. Awaiting user review. |
 | C · Production recommendation | | |

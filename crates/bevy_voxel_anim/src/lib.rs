@@ -35,6 +35,7 @@ mod spawn;
 pub use animation::sample_paused_pose;
 use bevy::prelude::*;
 use bevy_rwr_assets::RwrAssetPlugin;
+pub use bevy_rwr_assets::{VoxelPoint, VoxelPosition, VoxelPositionError};
 pub use bounds::BoneBounds;
 pub use cache::{VoxelCounts, VoxelGeometryCache};
 use components::AnimationFinished;
@@ -59,7 +60,7 @@ pub mod prelude {
         },
         spawn_voxel_character, spawn_voxel_character_with_playback,
     };
-    pub use bevy_rwr_assets::{VoxelAnimationAsset, VoxelModelAsset};
+    pub use bevy_rwr_assets::{VoxelAnimationAsset, VoxelModelAsset, VoxelPoint, VoxelPosition};
 }
 
 /// Optional global override. Enabling it restarts completed one-shot clips.

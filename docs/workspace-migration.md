@@ -93,6 +93,25 @@ The spawning API is unchanged. Remove the experimental `compact-mesh` and `share
 
 Both passes share a character's matrices, including when several characters use the same model at different times. A change to any row uploads the populated range of the table. A fully unchanged pose table needs no upload. A frozen capture copies the selected row so playback and row reuse can continue independently.
 
+## Checked voxel positions
+
+`VoxelPoint.position` now requires a `VoxelPosition` with integer coordinates in `-256..=255`. The animation plugin re-exports the types from `bevy_rwr_assets`. Validate signed coordinates before any conversion to floating point. Use `position.as_ivec3()` for grid operations and `position.as_vec3()` for transforms. Skeleton particles and animated poses retain floating-point precision.
+
+```rust
+use bevy::prelude::LinearRgba;
+use bevy_voxel_anim::{VoxelPoint, VoxelPosition, VoxelPositionError};
+
+fn point(x: i32, y: i32, z: i32) -> Result<VoxelPoint, VoxelPositionError> {
+    Ok(VoxelPoint {
+        position: VoxelPosition::new(x, y, z)?,
+        color: LinearRgba::WHITE,
+        bone_index: 0,
+    })
+}
+```
+
+`VoxelModelAsset::from_model(model, source)?` now returns an I/O result. A retained coordinate outside the range fails loading with its source voxel index, axis and value. For unrestricted XML coordinates use `rwr_data`. Directly constructed points must reference an existing stick in the first 17. Invalid bindings fail character preparation before upload.
+
 ## Shared index buffer
 
 The standard build uses one [shared index buffer](../crates/bevy_voxel_anim/src/render/shared_index_buffer.rs) per render device. Remove the experimental `c3` feature from manifests and commands. Run `cargo dev` for the viewer. Standalone hosts still add `VoxelAnimPlugin` after `DefaultPlugins` and use the same character spawn helpers.
