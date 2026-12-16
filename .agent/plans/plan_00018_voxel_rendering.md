@@ -1,6 +1,6 @@
 # animatrwr — Voxel rendering and GPU draw strategies
 
-**Status** — Shared index buffer permanent · Stage 4 deferred · Stage 5 next · Bevy 0.20.1
+**Status** — Stage 5.1 complete · Review `soldier_invisible.xml` before 5.2 · Stage 4 deferred · Bevy 0.20.1
 
 Can we render the existing voxel point buffers directly, keep the depth-aware outlines and sustain 60 FPS in a fully visible LAB BENCH grid? Investigate frame time, geometry memory and grid entry cost separately.
 
@@ -17,7 +17,7 @@ Can we render the existing voxel point buffers directly, keep the depth-aware ou
 | 3 | [Prototype a custom opaque draw](#stage-3--prototype-a-custom-opaque-draw) | Complete · C3 selected at Checkpoint B |
 | 4 | [Compare billboard strategies](#stage-4--compare-billboard-strategies) | Deferred · C3 against A + D2 |
 | Pre-5 | [Make the shared index buffer permanent](#pre-stage-5--make-the-shared-index-buffer-permanent) | Complete |
-| 5 | [Compact point records](#stage-5--compact-point-records) | Next · [5.1 Audit](#51--audit-voxel-data) → [5.2 Prototype 8-byte records](#52--prototype-8-byte-records) |
+| 5 | [Compact point records](#stage-5--compact-point-records) | [5.1 Audit](#51--audit-voxel-data) complete · [5.2 Prototype 8-byte records](#52--prototype-8-byte-records) pending review |
 | 6 | [Evaluate shared buffers and indirect draws](#stage-6--evaluate-shared-buffers-and-indirect-draws) | Conditional · E |
 | 7 | [Evaluate compute skinning and culling](#stage-7--evaluate-compute-skinning-and-culling) | Conditional · F |
 | 8 | [Verify and decide](#stage-8--verify-and-decide) | Pending · Checkpoint C |
@@ -485,11 +485,43 @@ C3 accounts for exactly `524,847 × 32 + 16,384 × 6 × 2` bytes across both pas
 
 #### 5.1 — Audit voxel data
 
-- [ ] Scan vanilla, the embedded model and available game, Workshop and custom packages. Record the roots, package and model counts, skipped files and reasons. Distinguish raw [XML voxels](../../crates/rwr_data/src/xml.rs) from points retained by the [Bevy model loader](../../crates/bevy_rwr_assets/src/model.rs) before hollowing.
-- [ ] Report per-axis minima and maxima, counts outside `-256..256`, bone index ranges and alpha usage. List affected packages, models, voxel indices and example values. Identify whether any currently renderable model would be rejected.
-- [ ] Audit direct [`VoxelPoint`](../../crates/bevy_rwr_assets/src/lib.rs) construction in the workspace, including tests and examples. Identify fractional positions and out-of-range integers separately. XML coordinates already use `i32`.
+- [x] Scan vanilla, the embedded model and available game, Workshop and custom packages. Record the roots, package and model counts, skipped files and reasons. Distinguish raw [XML voxels](../../crates/rwr_data/src/xml.rs) from points retained by the [Bevy model loader](../../crates/bevy_rwr_assets/src/model.rs) before hollowing.
+- [x] Report per-axis minima and maxima, counts outside `-256..256`, bone index ranges and alpha usage. List affected packages, models, voxel indices and example values. Identify whether any currently renderable model would be rejected.
+- [x] Audit direct [`VoxelPoint`](../../crates/bevy_rwr_assets/src/lib.rs) construction in the workspace, including tests and examples. Identify fractional positions and out-of-range integers separately. XML coordinates already use `i32`.
 
 **Acceptance** — Record coverage and compatibility findings before changing the API. Review any affected content explicitly. Never silently clamp, round, wrap, recenter or drop offending points.
+
+##### Audit results · `6894fa1` · 16 December 2026
+
+**One model would fail the new contract.** Vanilla's `models/soldier_invisible.xml` has exactly one voxel. Source index 0 is at **(0, 0, 10000)**, bound to bone 16 with alpha 0. The loader retains it. Both hollowing filters preserve a single point. It is the only out-of-range coordinate and the only non-opaque voxel across all scanned model files.
+
+Built the workspace libraries with `cargo build --workspace --lib --locked`. A [local audit tool](../../target/voxel-rendering/6894fa1/audit/audit.rs) used `PackageIndex::scan_models`, `ModelXml` and `parse_voxel_model`. It checked every retained position, alpha, bone and point count against first bindings in source order before hollowing. All candidates parsed. The ranges below apply to both raw and retained points.
+
+| Source | Packages | Models | Raw voxels | Retained | X | Y | Z |
+| --- | ---: | ---: | ---: | ---: | --- | --- | --- |
+| Vanilla | 1 | 267 | 562,448 | 562,443 | −30…34 | 0…69 | −29…10,000 |
+| Other game packages | 23 | 371 | 760,970 | 760,970 | −32…30 | 0…63 | −11…8 |
+| Workshop | 2 | 184 | 738,914 | 738,914 | −58…82 | −2…111 | −44…20 |
+| **Installed** | **26** | **822** | **2,062,332** | **2,062,327** | **−58…82** | **−2…111** | **−44…10,000** |
+| Local authoring experiments | 9 | 1 | 2,071 | 2,071 | −24…32 | 0…55 | −14…14 |
+| Embedded Christmas agent | — | 1 | 2,009 | 2,009 | −24…34 | 0…57 | −4…4 |
+| Additional `agent.model` and example `arm.model` | — | 2 | 2,038 | 2,038 | −24…34 | 0…57 | −4…4 |
+
+- **Coverage** — Under `C:\Program Files (x86)\Steam\steamapps\`, scanned `common\RunningWithRifles\media\packages` and `workshop\content\270150`. Workshop item `2263465540` supplied all 184 characters. Item `784538402` supplied none. The eight local `packages/` roots under `experiments/animation-authoring/` supplied one model, `ranch/models/cowboy_lasso.xml`. No external custom roots were specified.
+- **Discovery** — Of 1,678 installed XML files, 846 lacked skeleton sticks and 10 had other roots. Discovery also skipped 1,167 meshes and four other files. Local roots added ten XML files, nine with other roots. There were no unreadable XML files. Counts cover character candidates, excluding static scenery and animation libraries.
+- **Bindings and ranges** — Raw binding indices and retained bones spanned 0–16. Five unbound vanilla voxels were omitted. No first bindings exceeded the bone limit. First assignments won over 142 duplicate references (two vanilla, 140 Workshop). Across all 826 model files, **2,068,444 of 2,068,445 retained points** fit. Excluding the single exception, Z spans −44…23. No X or Y value failed.
+- **Compatibility** — `--check-all-packages` accepted all 267 vanilla, 217 WW2 Base and 184 Running from Exterminatus characters. Seventeen packages had no characters. The six requiring a library passed `--check-package` with explicit pairings. Used `game/ww2_base` for `ww2_undead` and `game/vanilla` for the other five. All 822 installed candidates therefore have a working pairing today.
+
+**Direct callers** — The loader is the only production constructor in the workspace. Its public [`VoxelModelAsset::from_model`](../../crates/bevy_rwr_assets/src/model.rs#L35) currently returns `Self` and will need a fallible conversion. The [point buffer](../../crates/bevy_voxel_anim/src/point_buffer.rs#L59) and [shared index buffer](../../tests/shared_index_buffer.rs#L23) fixtures already fit. No example constructs fractional voxels directly.
+
+| Test location | Values outside the proposed contract | Proposed migration |
+| --- | --- | --- |
+| [Bounds](../../crates/bevy_voxel_anim/src/bounds.rs#L198) | Fractional Z of 2.5 | Use an integer rest point and retain fractional motion through transforms. |
+| [Hollowing](../../crates/bevy_voxel_anim/src/point_cloud.rs#L172) | Fractional X of 0.5, non-finite NaN and +∞, out-of-range integers 1,000,000 and 16,777,216 | Move rejection coverage to the input boundary. Retain a sparse but valid grid test for the allocation guard. |
+
+**Review before 5.2** — Strict rejection would leave 266 vanilla characters and turn a previously clean [package check](../../src/packages.rs) and [catalogue export](../../src/plugins/photographrwr/catalogue.rs) into partial failures. Simply removing the point leaves an [invalid empty model](../../crates/rwr_catalog/src/integration/compatibility.rs). Decide whether to accept that rejection or explicitly classify the invisible placeholder outside the renderable roster. Keep the strict range for ordinary models. Compare identical rosters on both builds if the selection changes.
+
+[Local evidence](../../target/voxel-rendering/6894fa1/audit/) includes [roots](../../target/voxel-rendering/6894fa1/audit/roots.txt), [scan counts](../../target/voxel-rendering/6894fa1/audit/packages.tsv), [model counts](../../target/voxel-rendering/6894fa1/audit/models.tsv), [extrema](../../target/voxel-rendering/6894fa1/audit/stats.tsv), [bone and alpha counts](../../target/voxel-rendering/6894fa1/audit/hist.tsv), [exceptions](../../target/voxel-rendering/6894fa1/audit/outside.tsv), [batch checks](../../target/voxel-rendering/6894fa1/audit/catalogue.txt) and [explicit pairings](../../target/voxel-rendering/6894fa1/audit/pairs.txt).
 
 #### 5.2 — Prototype 8-byte records
 
@@ -548,4 +580,5 @@ C3 accounts for exactly `524,847 × 32 + 16,384 × 6 × 2` bytes across both pas
 | Stage 3 · Scope | `06a908c` · A + D2 on main | User selected C3 as the sole candidate for this branch. Defer B, C1 and C2. |
 | B · Reference renderer | `569c0b0` · Stage 3 parity and 37.7% less cached geometry | User selected C3 for future comparisons. Defer Stage 4 timings and make C3 permanent before Stage 5. |
 | Stage 5 · Scope | `c9ea40c` · Shared index buffer on main | Audit the catalogue, then prototype 8-byte records with mandatory signed integer rest positions. Skip the 20-byte and 16-byte alternatives. |
+| 5.1 · Compatibility | `6894fa1` · 822 installed candidates and four local or bundled models | Only `game/vanilla/soldier_invisible.xml` exceeds the range. Review its treatment before 5.2. |
 | C · Production recommendation | | |
