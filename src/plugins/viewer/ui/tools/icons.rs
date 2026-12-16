@@ -5,7 +5,6 @@ use bevy::{
     prelude::*,
     render::render_resource::{Extent3d, TextureDimension, TextureFormat},
 };
-use bevy_voxel_anim::VoxelHollowing;
 
 pub(super) const SIZE: u32 = 16;
 type Pixel = [u8; 4];
@@ -25,9 +24,6 @@ pub(super) enum Icon {
     Play,
     Pause,
     Replay,
-    Solid,
-    Faces,
-    Neighbours,
     Left,
     Right,
     Search,
@@ -59,16 +55,6 @@ pub(super) enum Icon {
     Backward,
 }
 
-impl From<VoxelHollowing> for Icon {
-    fn from(value: VoxelHollowing) -> Self {
-        match value {
-            VoxelHollowing::Disabled => Self::Solid,
-            VoxelHollowing::Faces => Self::Faces,
-            VoxelHollowing::Neighbours => Self::Neighbours,
-        }
-    }
-}
-
 #[derive(Resource)]
 pub(super) struct Icons(Vec<Handle<Image>>);
 
@@ -81,9 +67,6 @@ impl Icons {
             Icon::Play,
             Icon::Pause,
             Icon::Replay,
-            Icon::Solid,
-            Icon::Faces,
-            Icon::Neighbours,
             Icon::Left,
             Icon::Right,
             Icon::Search,
@@ -212,33 +195,7 @@ impl Icon {
             Self::Plus => sprite(x, y, 0x0018_187e_7e18_1800, MINT),
             Self::Minus => sprite(x, y, 0x0000_007e_7e00_0000, CORAL),
             Self::Language => sprite(x, y, 0x3c5a_99ff_995a_3c00, BLUE),
-            Self::Solid | Self::Faces | Self::Neighbours => self.cube(x, y),
             _ => CLEAR,
-        }
-    }
-
-    fn cube(self, x: i32, y: i32) -> Pixel {
-        let side = (2 * x - 15).abs() / 2;
-        let top = side / 2;
-        let ridge = 6 - top;
-        if side > 6 || y < top || y > 14 - top {
-            return CLEAR;
-        }
-        if y <= ridge {
-            return LIGHT;
-        }
-        let row = y - ridge;
-        let hole = match self {
-            Self::Faces => (1..=5).contains(&side) && (2..=6).contains(&row),
-            Self::Neighbours => (2..=4).contains(&side) && (3..=5).contains(&row),
-            _ => false,
-        };
-        if hole {
-            INK
-        } else if x < 8 {
-            BLUE
-        } else {
-            MINT
         }
     }
 }

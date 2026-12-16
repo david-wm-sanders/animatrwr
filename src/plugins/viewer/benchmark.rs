@@ -1,6 +1,6 @@
 //! Automated LAB BENCH run. Measure wall time between consecutive Update
 //! boundaries, including renderer backpressure, without using the smoothed HUD.
-use super::{ViewerHollowing, ViewerMode, ViewerSet, catalog::CatalogSelection};
+use super::{ViewerMode, ViewerSet, catalog::CatalogSelection};
 use bevy::{prelude::*, winit::WinitSettings};
 use bevy_voxel_anim::{
     SkinnedBillboardMaterial, VoxelCounts, VoxelGeometryCache, components::AnimationPlayer,
@@ -108,7 +108,6 @@ fn report_geometry(
     run: Res<Run>,
     cache: Res<VoxelGeometryCache>,
     preset: Res<BenchmarkPreset>,
-    filters: Res<ViewerHollowing>,
     characters: Query<&VoxelCounts>,
 ) {
     let phase = match run.stage {
@@ -122,13 +121,12 @@ fn report_geometry(
         }
         _ => return,
     };
-    let hollowing = filters.active;
     let counts: VoxelCounts = characters.iter().copied().sum();
     let removed = counts.source - counts.gpu;
     let reduction = counts.reduction_percent();
     // Keep meshes_built for existing log readers. Billboard draws allocate no meshes.
     println!(
-        "geometry_cache {phase} hits={} misses={} meshes_built=0 buffers_built={} entries={} payload_bytes={} hollowing={hollowing:?} source_points={} gpu_points={} removed_points={removed} reduction_pct={reduction:.2} shared_index_buffer_quads={} shared_index_buffer_bytes={}",
+        "geometry_cache {phase} hits={} misses={} meshes_built=0 buffers_built={} entries={} payload_bytes={} hollowing=Disabled source_points={} gpu_points={} removed_points={removed} reduction_pct={reduction:.2} shared_index_buffer_quads={} shared_index_buffer_bytes={}",
         cache.hits(),
         cache.misses(),
         cache.misses(),

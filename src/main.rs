@@ -92,7 +92,7 @@ fn main() -> AppExit {
             ..default()
         }),
         VoxelAnimPlugin,
-        ViewerPlugin::default(),
+        ViewerPlugin,
     ));
     if benchmark {
         if args.standard {

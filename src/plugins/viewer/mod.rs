@@ -14,7 +14,7 @@ mod ui;
 
 pub use benchmark::{BenchmarkPreset, LabBenchPlugin, PartialGrid};
 use bevy::prelude::*;
-use bevy_voxel_anim::{LoopMode, VoxelAnimSet, VoxelHollowing};
+use bevy_voxel_anim::{LoopMode, VoxelAnimSet};
 pub use camera::setup_scene;
 pub use catalog::DemoCharacter;
 pub use i18n::ViewerLanguage;
@@ -49,12 +49,6 @@ enum ViewerMode {
     StressTest,
 }
 
-#[derive(Resource)]
-struct ViewerHollowing {
-    active: VoxelHollowing,
-    grid_default: VoxelHollowing,
-}
-
 // Preserve input priority across independently registered viewer systems.
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
 enum ViewerSet {
@@ -68,26 +62,12 @@ enum ViewerSet {
 /// Includes the fallback character, camera controllers, model catalog, controls,
 /// picker, HUD, skeleton overlay and stress test. Call [`rwr_catalog::integration::configure_rwr_source`]
 /// before `DefaultPlugins` to enable external game data.
-pub struct ViewerPlugin {
-    /// Initial filter on each LAB BENCH entry, including automated runs.
-    pub hollowing: VoxelHollowing,
-}
-
-impl Default for ViewerPlugin {
-    fn default() -> Self {
-        Self {
-            hollowing: VoxelHollowing::Faces,
-        }
-    }
-}
+#[derive(Default)]
+pub struct ViewerPlugin;
 
 impl Plugin for ViewerPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<ViewerMode>()
-            .insert_resource(ViewerHollowing {
-                active: VoxelHollowing::Disabled,
-                grid_default: self.hollowing,
-            })
             .init_resource::<AnimationViewer>()
             .init_resource::<LoopMode>()
             .init_resource::<bevy_voxel_anim::RotationSettings>()

@@ -540,7 +540,6 @@ fn physical_and_widget_bindings_agree_across_modes() {
             Control::Colours,
             Control::BindPose,
             Control::Skeleton,
-            Control::Hollow,
             Control::Rotation,
             Control::Hud,
             Control::Loop,
@@ -627,6 +626,15 @@ fn switching_views_releases_hidden_focus_and_cancels_a_camera_hold() {
     assert!(*app.world().resource::<ViewerMode>() == ViewerMode::StressTest);
     assert!(app.world().get::<Pressed>(left).is_none());
     assert_ne!(app.world().resource::<InputFocus>().get(), Some(photo));
+    // F12 is single-view only and rotation controls are opt-in.
+    let world = app.world_mut();
+    let special = world
+        .query::<(&layout::Part, &Node)>()
+        .iter(world)
+        .filter(|(part, _)| matches!(part, layout::Part::Special { .. }))
+        .map(|(_, node)| node.display)
+        .collect::<Vec<_>>();
+    assert_eq!(special, [Display::None; 2]);
     assert!(motion(&app).abs() < f32::EPSILON);
     let mut players = app.world_mut().query::<(Entity, &AnimationPlayer)>();
     let prior: Vec<_> = players

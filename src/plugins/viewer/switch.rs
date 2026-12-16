@@ -1,6 +1,6 @@
 //! One cancellable replacement. Only the current task can publish a catalogue.
 use super::{
-    ViewerHollowing, camera,
+    camera,
     catalog::{DemoCharacter, ViewerSelection, preferred_clip, preferred_model},
     i18n::Hud,
     ui::SearchState,
@@ -83,7 +83,6 @@ pub(super) struct Scene<'w, 's> {
     selection: ResMut<'w, ViewerSelection>,
     players: Query<'w, 's, (&'static AnimationPlayer, &'static AnimationSet)>,
     demo: Query<'w, 's, Entity, With<DemoCharacter>>,
-    hollowing: Res<'w, ViewerHollowing>,
 }
 
 pub(super) fn poll(
@@ -250,7 +249,6 @@ impl Scene<'_, '_> {
             animations.clone(),
             Transform::IDENTITY,
             playback,
-            self.hollowing.active,
         ));
         *self.catalog = next;
         commands.run_system_cached(camera::reset_orbit);

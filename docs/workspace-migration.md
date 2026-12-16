@@ -36,7 +36,7 @@ The old `animatrwr::systems`, `components` and `parsing` modules have been remov
 | `catalog`, viewer source configuration, `systems::DiscoveredRwrFiles`, Photographrwr's `PendingSelection` | `rwr_catalog::integration` with the `bevy` feature |
 | `plugins::voxel_anim`, runtime plugin, system sets and spawn helpers from the root or `systems` | `bevy_voxel_anim` |
 | Player, transition, skeleton, model and animation handles, spawn failure and completion message | `bevy_voxel_anim::components` |
-| Root and viewer `VoxelHollowing`, render settings and cache | `bevy_voxel_anim::{VoxelHollowing, VoxelRenderSettings, VoxelGeometryCache}` |
+| Root and viewer render settings and cache | `bevy_voxel_anim::{VoxelRenderSettings, VoxelGeometryCache}` |
 | `systems::{SkinnedBillboardMaterial, SkinnedUniforms}` | Same names in `bevy_voxel_anim` |
 | `components::AnimationViewer`, `systems::{DemoCharacter, setup_scene}` | `animatrwr::plugins::viewer` |
 | `ViewerPlugin`, `plugins::photographrwr` | Remain in `animatrwr` |
@@ -128,6 +128,18 @@ The standard build uses one [shared index buffer](../crates/bevy_voxel_anim/src/
 
 The [opaque draw](../crates/bevy_voxel_anim/src/render.rs) binds the shared index buffer at offset zero and uses a zero base vertex. The shader takes the point number from the high bits of `vertex_index` and the corner from the low two bits. The buffer uses 16-bit indices through 16,384 quads, then grows to 32-bit indices and retains that capacity until device replacement. Host meshes and skeleton overlays keep their regular Bevy mesh pipelines.
 
+## Migrate to full-detail rendering
+
+The renderer packs every bound point in model order. Single view, LAB BENCH and captures use the same geometry.
+
+| Previous API | How to migrate |
+| --- | --- |
+| `spawn_voxel_character_with_playback` with a final filter argument | Call `spawn_voxel_character_with_playback(&mut commands, model, animations, transform, playback)`. The simpler `spawn_voxel_character` call is unchanged. |
+| `VoxelHollowing`, `CharacterHollowing` and `ViewerPlugin { hollowing: ... }` | Remove filter imports, components and switching systems. Register the unit struct `ViewerPlugin` in viewer apps. |
+| `surface_points` | Read the model's `points` directly. To optimise an XML copy offline, use [hollowrwr](../tools/hollowrwr/README.md) and load the result as a separate model. |
+
+The cache holds one current point buffer per `AssetId<VoxelModelAsset>`. Repeated instances share points and retain independent pose slots. Modifying or removing an asset evicts its cache entry. Existing draws and frozen captures keep their original buffers alive, and the next spawn uses the updated model.
+
 ## Schedule character systems
 
 Add `ViewerPlugin` after `VoxelAnimPlugin` when using the viewer. It installs its own scene and camera controls. For independent playback, supply a camera and call `spawn_voxel_character`. The returned entity starts pending and receives playback components or `VoxelSpawnFailed`.
@@ -135,9 +147,9 @@ Add `ViewerPlugin` after `VoxelAnimPlugin` when using the viewer. It installs it
 Use public system sets in `Update` to order custom work.
 
 1. Apply input in `VoxelAnimSet::Controls`.
-2. Queue characters and configure `CharacterHollowing` in `VoxelSpawnSet::Configure`. The nested `Geometry` and `Prepare` sets run next inside `VoxelAnimSet::Spawn`.
+2. Queue characters in `VoxelSpawnSet::Configure`. The nested `Geometry` and `Prepare` sets run next inside `VoxelAnimSet::Spawn`.
 3. Read `AnimationFinished` after `VoxelAnimSet::Animate`. Inspect evaluated material data after `UploadMaterials`. Use `DebugDraw` for overlays.
 
-Bounds update in `PostUpdate` after transform propagation and before visibility checks. Keep the model handle alive to reuse cached geometry. Changes or removal invalidate the affected entries for future spawns.
+Bounds update in `PostUpdate` after transform propagation and before visibility checks. Keep the model handle alive to reuse cached geometry.
 
 See the [bundled playback example](../crates/bevy_voxel_anim/examples/playback.rs), [XML inspector](../crates/rwr_data/examples/inspect.rs) and [workspace commands](../README.md#development).

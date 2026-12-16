@@ -232,7 +232,6 @@ pub(super) fn prepare_subject(commands: &mut Commands, selection: &Selection, ti
         commands.insert_resource(PreparedPhoto::Catalogue);
         return;
     };
-    // The standalone spawn path defaults to disabled hollowing.
     let entity = spawn_voxel_character_with_playback(
         commands,
         model.clone(),
@@ -244,7 +243,6 @@ pub(super) fn prepare_subject(commands: &mut Commands, selection: &Selection, ti
             playing: false,
             speed: 1.0,
         },
-        default(),
     );
     commands.insert_resource(PreparingCharacter(entity));
 }

@@ -1,6 +1,6 @@
 //! Playback and selection actions shared by keyboard shortcuts and picker rows.
 use super::{
-    AnimationViewer, ViewerHollowing, ViewerMode, ViewerSet, VoxelHollowing,
+    AnimationViewer, ViewerMode, ViewerSet,
     benchmark::BenchmarkProgress,
     catalog::{CatalogSelection, activate_external_model},
     input::{Control, Frame},
@@ -14,7 +14,6 @@ use bevy_voxel_anim::prelude::{
 };
 
 pub(super) fn register(app: &mut App) {
-    app.add_systems(Update, select_hollowing.in_set(ViewerSet::Shortcuts));
     app.add_systems(
         Update,
         (
@@ -37,25 +36,6 @@ fn rotation_shortcut(frame: Res<Frame>, mut rotation: ResMut<bevy_voxel_anim::Ro
             RotationMethod::ShortestArc => RotationMethod::LocalTransport,
             RotationMethod::LocalTransport => RotationMethod::CorrectedSlerp,
             RotationMethod::CorrectedSlerp => RotationMethod::ShortestArc,
-        };
-    }
-}
-
-fn select_hollowing(
-    frame: Res<Frame>,
-    mode: Res<ViewerMode>,
-    mut hollowing: ResMut<ViewerHollowing>,
-) {
-    if mode.is_changed() {
-        hollowing.active = match *mode {
-            ViewerMode::SingleModel => VoxelHollowing::Disabled,
-            ViewerMode::StressTest => hollowing.grid_default,
-        };
-    } else if frame.has(Control::Hollow) {
-        hollowing.active = match hollowing.active {
-            VoxelHollowing::Disabled => VoxelHollowing::Faces,
-            VoxelHollowing::Faces => VoxelHollowing::Neighbours,
-            VoxelHollowing::Neighbours => VoxelHollowing::Disabled,
         };
     }
 }

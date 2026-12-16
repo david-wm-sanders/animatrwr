@@ -6,6 +6,7 @@ pub(super) enum Part {
     Corner,
     Rail,
     GridOnly,
+    Special { show_rot_cycle: bool },
     Dock,
     DockPanel,
     Caption(Control),
@@ -76,6 +77,7 @@ pub(super) fn display_tools(icons: &Icons, show_rot_cycle: bool) -> impl Scene {
 }
 
 fn rail(icons: &Icons, show_rot_cycle: bool) -> impl Scene {
+    let special = Part::Special { show_rot_cycle };
     let rotation = show_rot_cycle.then(|| bsn_list! { @tool_button(icons, Control::Rotation) });
     bsn! {
         @part(Part::Rail)
@@ -132,12 +134,10 @@ fn rail(icons: &Icons, show_rot_cycle: bool) -> impl Scene {
                     @tool_button(icons,Control::Sync)
                 ]
                 --
-                @label("") Localized::<Text,Controls>::new(|c|c.msg_special())
+                @label("") @part(special) Localized::<Text,Controls>::new(|c|c.msg_special())
                 ThemeTextColor(tokens::TEXT_DIM)
                 --
-                @row() Children [
-                    @tool_button(icons,Control::Hollow)
-                    --
+                @row() @part(special) Children [
                     {rotation}
                     --
                     @tool_button(icons,Control::Photo)
@@ -244,10 +244,11 @@ pub(super) fn arrange(
                     _ => width,
                 });
             }
-            Part::GridOnly => {}
+            Part::GridOnly | Part::Special { .. } => {}
         }
         let hide = match part {
             Part::GridOnly => !grid,
+            Part::Special { show_rot_cycle } => grid && !show_rot_cycle,
             Part::Button(Control::PrevModel | Control::NextModel | Control::Photo) => grid,
             Part::Button(_) => false,
             _ => continue,

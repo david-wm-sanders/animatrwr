@@ -175,7 +175,6 @@ impl StressTestState {
                 handle.clone(),
                 Transform::from_translation(grid.position(index)),
                 playback.clone(),
-                default(),
             );
             commands.entity(entity).insert(StressTestCharacter);
             self.characters.push(entity);
@@ -204,7 +203,6 @@ impl StressTestState {
                 handle.clone(),
                 Transform::IDENTITY,
                 playback,
-                default(),
             ));
         }
         info!("Stress test disabled");

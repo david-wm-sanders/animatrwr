@@ -17,7 +17,7 @@
 //!
 //! let mut app = App::new();
 //! configure_rwr_source(&mut app, None);
-//! app.add_plugins((DefaultPlugins, VoxelAnimPlugin, ViewerPlugin::default())).run();
+//! app.add_plugins((DefaultPlugins, VoxelAnimPlugin, ViewerPlugin)).run();
 //! ```
 //!
 //! # Custom applications

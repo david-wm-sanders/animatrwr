@@ -86,8 +86,7 @@ Hover over an icon or use **Tab** and **Shift+Tab** for three seconds of help. A
 | | `B` | Toggle bind pose | Toggle bind pose |
 | | `C` | Model / bone colours | Model / bone colours |
 | | `V` | Toggle VSync | Toggle VSync |
-| **Special** | `F5` | Cycle voxel hollowing | Cycle voxel hollowing |
-| | `F6` | Cycle bone rotation with `--show-rot-cycle` | Same |
+| **Special** | `F6` | Cycle bone rotation with `--show-rot-cycle` | Same |
 | | `F12` | Save a transparent PNG | — |
 | **Bottom right** | `X` | Enter LAB BENCH | Return to selected model |
 | | `F11` | Toggle fullscreen | Toggle fullscreen |
@@ -129,15 +128,9 @@ Omit `--rotation` and `--transport-range` to restore the defaults.
 
 ## LAB BENCH
 
-Press `X` to animate all compatible models together in a grid. Playback controls affect every character using its own animation asset. Press Space to hold a pose and `F5` to compare filters in either view.
+Press `X` to animate all compatible models together in a grid. Playback controls affect every character using its own animation asset. Press Space to hold a pose.
 
-| Filter in cycle order | Voxels removed | Default view |
-| --- | --- | --- |
-| Disabled | None | Single viewer |
-| Faces | Enclosed on all six faces by voxels on the same bone | LAB BENCH |
-| Neighbours | Surrounded by 26 voxels on the same bone | — |
-
-Switching views restores that view's default. Search and timed benchmarks disable `F5`. The voxel count beside FPS and frame time includes off-screen characters. Disabled shows only the GPU count. With filtering it also shows source voxels and the percentage removed, e.g. `Voxels: 522,837 gpu / 562,442 src (7.04%)`.
+Both views render all bound voxels. The count beside FPS and frame time includes every spawned character, even off screen. Two characters using the same model count twice and share one point buffer.
 
 ## Benchmark LAB BENCH
 
@@ -154,7 +147,7 @@ Compare median and P95 milliseconds under matching conditions. Lower is faster. 
 
 ## Export an animation with Photographrwr
 
-In single view, press `F12` to save the current pose to `screenshots/`. The PNG matches the camera, viewport resolution, colours and hollowing, with a transparent background and no UI or skeleton lines. Playback continues. Press Space first to hold a pose. Each shot gets a new number, including captures of the embedded character. A notification shows the path or error for 1.5 seconds before fading.
+In single view, press `F12` to save the current pose to `screenshots/`. The PNG matches the camera, viewport resolution and colours, with a transparent background and no UI or skeleton lines. Playback continues. Press Space first to hold a pose. Each shot gets a new number, including captures of the embedded character. A notification shows the path or error for 1.5 seconds before fading.
 
 F12 saves files such as `screenshots/costume_panda_running_0001.png`. Packages other than vanilla add a filename-safe package prefix, e.g. `game_vanilla_winter_soldier_a1_still_0001.png`. Embedded captures keep their original naming. F12 is disabled during search, package changes, LAB BENCH and automated runs. Wait for the save notification before taking another shot.
 
@@ -250,7 +243,7 @@ fn main() {
     if let Err(error) = PackageRequest::default().configure(&mut app) {
         eprintln!("{error}. Using the embedded character.");
     }
-    app.add_plugins((DefaultPlugins, VoxelAnimPlugin, ViewerPlugin::default())).run();
+    app.add_plugins((DefaultPlugins, VoxelAnimPlugin, ViewerPlugin)).run();
 }
 ```
 
@@ -299,7 +292,7 @@ Failed loads, missing clips and empty models stop polling and attach a reason to
 
 `AnimationPlayer::play_clip` switches clips at runtime and accepts a blend duration in seconds. The plugin writes an `AnimationFinished` message when playback stops at a one-shot boundary.
 
-Use `spawn_voxel_character_with_playback` to set the initial player, transform and hollowing. Schedule per-character setup in `VoxelSpawnSet::Configure` so geometry and pose preparation can finish in the same update. Change `CharacterHollowing` on the character root to switch geometry during playback. Full detail is the default.
+Use `spawn_voxel_character_with_playback` to set the initial player and transform. Schedule per-character setup in `VoxelSpawnSet::Configure` so geometry and pose preparation can finish in the same update.
 
 <details>
 <summary>Rendering internals and migration notes</summary>

@@ -369,7 +369,7 @@ mod tests {
                 .disable::<WinitPlugin>(),
             ScheduleRunnerPlugin::run_loop(Duration::from_millis(16)),
             VoxelAnimPlugin,
-            ViewerPlugin::default(),
+            ViewerPlugin,
         ))
         .insert_resource(AnimationViewer {
             show_ui: true,

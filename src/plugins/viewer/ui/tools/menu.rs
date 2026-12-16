@@ -208,7 +208,6 @@ pub(super) fn reference(c: &Controls, grid: bool, show_rot_cycle: bool) -> (Stri
             Control::BindPose,
             Control::Colours,
             Control::Sync,
-            Control::Hollow,
         ]
         .map(describe),
     );

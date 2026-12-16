@@ -1,10 +1,8 @@
 //! External XML requests resolve asynchronously while the embedded demo is visible.
 //! Replace the demo only after the entire catalog has been checked for compatibility.
-use super::{ViewerHollowing, stress_test::StressTestCharacter};
 use bevy::prelude::*;
 use bevy_rwr_assets::{VoxelAnimationAsset, VoxelModelAsset};
-use bevy_voxel_anim::components::PendingVoxelCharacter;
-use bevy_voxel_anim::{CharacterHollowing, VoxelSpawnSet, spawn_voxel_character};
+use bevy_voxel_anim::{VoxelSpawnSet, spawn_voxel_character};
 use rwr_catalog::integration::{CatalogAssets, DiscoveredRwrFiles, load_external_catalog};
 use rwr_catalog::integration::{CatalogLoading, LoadedCatalog};
 
@@ -36,38 +34,10 @@ pub(super) fn register(app: &mut App) {
         .add_systems(Startup, (load_external_catalog, setup_demo_character))
         .add_systems(
             Update,
-            (
-                finish_external_catalog,
-                super::switch::poll,
-                apply_hollowing,
-            )
+            (finish_external_catalog, super::switch::poll)
                 .chain()
                 .in_set(VoxelSpawnSet::Configure),
         );
-}
-
-fn apply_hollowing(
-    mut commands: Commands,
-    filters: Res<ViewerHollowing>,
-    selection: Res<ViewerSelection>,
-    pending: Query<
-        (Entity, Has<DemoCharacter>, Has<StressTestCharacter>),
-        Added<PendingVoxelCharacter>,
-    >,
-    mut characters: Query<&mut CharacterHollowing>,
-) {
-    if filters.is_changed() {
-        for mut filter in &mut characters {
-            filter.set_if_neq(CharacterHollowing(filters.active));
-        }
-    }
-    for (entity, demo, grid) in &pending {
-        if demo || grid || selection.character == Some(entity) {
-            commands
-                .entity(entity)
-                .insert(CharacterHollowing(filters.active));
-        }
-    }
 }
 
 fn setup_demo_character(mut commands: Commands, asset_server: Res<AssetServer>) {

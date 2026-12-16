@@ -139,7 +139,6 @@ fn shared_slots_survive_growth_and_recycle_without_aliasing() {
                 playing: false,
                 speed: 1.,
             },
-            VoxelHollowing::Disabled,
         );
         app.world_mut().flush();
         app.update();
@@ -429,6 +428,16 @@ fn model_events_evict_only_the_affected_geometry() {
     };
     let first = spawn(&mut app, &model);
     let second = spawn(&mut app, &other);
+    let mut draws =
+        bevy::ecs::system::SystemState::<bevy_voxel_anim::VoxelDraws>::new(app.world_mut());
+    let snapshot = draws
+        .get(app.world())
+        .unwrap()
+        .snapshot(
+            app.world().get::<Children>(first).unwrap(),
+            app.world().resource::<Assets<SkinnedBillboardMaterial>>(),
+        )
+        .unwrap();
     assert_eq!(app.world().resource::<VoxelGeometryCache>().len(), 2);
     assert!(app.world().resource::<Assets<Mesh>>().is_empty());
     // Two point buffers and one shared pose table.
@@ -446,7 +455,20 @@ fn model_events_evict_only_the_affected_geometry() {
     let replacement = spawn(&mut app, &model);
     let cache = app.world().resource::<VoxelGeometryCache>();
     assert_eq!((cache.len(), cache.misses()), (2, 3));
-    // The original character still holds its geometry.
+    let original = demo_model().points.len();
+    assert_eq!(cache.counts().gpu, 2 * original - 1);
+    // The live character keeps both draws while the new spawn uses the reloaded model.
+    for (entity, expected) in [(first, original), (replacement, original - 1)] {
+        let children = app.world().get::<Children>(entity).unwrap();
+        assert_eq!(children.len(), 2);
+        for child in children.iter() {
+            let draw = app
+                .world()
+                .get::<bevy_voxel_anim::BillboardDraw>(child)
+                .unwrap();
+            assert_eq!(draw.point_count, expected);
+        }
+    }
     assert!(app.world().resource::<Assets<Mesh>>().is_empty());
     assert_eq!(app.world().resource::<Assets<ShaderBuffer>>().len(), 4);
     app.world_mut()
@@ -464,6 +486,17 @@ fn model_events_evict_only_the_affected_geometry() {
     }
     assert_eq!(app.world().resource::<VoxelGeometryCache>().len(), 0);
     assert!(app.world().resource::<Assets<Mesh>>().is_empty());
+    // A pending capture is now the only owner of the original model's points.
+    assert_eq!(snapshot.point_count(), original);
+    assert!(
+        app.world()
+            .resource::<Assets<ShaderBuffer>>()
+            .contains(snapshot.points())
+    );
+    drop(snapshot);
+    for _ in 0..5 {
+        app.update();
+    }
     assert!(app.world().resource::<Assets<ShaderBuffer>>().is_empty());
 }
 

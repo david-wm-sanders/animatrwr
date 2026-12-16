@@ -123,7 +123,7 @@ fn inspect(
         .as_chunks::<4>()
         .0;
     let area = |color: [u8; 4]| pixels.iter().filter(|&&p| p == color).count();
-    if scene.shot == 5 {
+    if scene.shot == 3 {
         // Bones 0 and 1 use linear (1, 0.2, 0.2) and (1, 0.55, 0.1).
         // Allow a one-byte rounding difference on the sRGB target.
         let near = |expected: [u8; 4]| {
@@ -138,7 +138,7 @@ fn inspect(
         return Ok(());
     }
     assert_eq!(area([0, 255, 0, 255]), 24 * 24);
-    let large = (1..=3).contains(&scene.shot);
+    let large = scene.shot == 1;
     let right = if large {
         [0, 0, 255, 255]
     } else {
@@ -154,7 +154,7 @@ fn inspect(
     assert_eq!(cache.payload_bytes(), cache.counts().gpu * 8 + bytes);
     let points = counts.get(scene.right)?.gpu;
     match scene.shot {
-        0 | 3 => {
+        0 | 1 => {
             assert_eq!(points, if large { 16_385 } else { 16_384 });
             commands.entity(scene.right).despawn();
             let next = if large {
@@ -169,18 +169,6 @@ fn inspect(
                 "swing",
                 Transform::from_xyz(3., 0., 0.),
             );
-        }
-        1 => {
-            assert_eq!(points, 16_385);
-            commands
-                .entity(scene.right)
-                .insert(CharacterHollowing(VoxelHollowing::Faces));
-        }
-        2 => {
-            assert!(points < 16_384);
-            commands
-                .entity(scene.right)
-                .insert(CharacterHollowing(VoxelHollowing::Disabled));
         }
         _ => {
             assert_eq!(points, 16_384);
@@ -207,7 +195,7 @@ fn inspect(
 
 #[test]
 #[ignore = "requires a graphics adapter"]
-fn small_and_large_draws_survive_growth_hollowing_and_respawn() {
+fn small_and_large_draws_survive_index_growth_and_respawn() {
     let start = Instant::now();
     let mut app = App::new();
     app.add_plugins((

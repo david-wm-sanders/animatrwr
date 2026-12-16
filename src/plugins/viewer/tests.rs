@@ -145,18 +145,8 @@ fn assert_hud_voxels(world: &mut World, expected: usize) {
     let mut passes =
         world.query_filtered::<&bevy_voxel_anim::BillboardDraw, With<SkinnedBillboard>>();
     let quads: usize = passes.iter(world).map(|draw| draw.point_count).sum();
-    let gpu = quads / 2;
-    let expected_line = match world.resource::<super::ViewerHollowing>().active {
-        super::VoxelHollowing::Disabled => {
-            assert_eq!(gpu, expected);
-            format!("Voxels: {gpu} gpu")
-        }
-        super::VoxelHollowing::Faces | super::VoxelHollowing::Neighbours => {
-            let reduction = 100.0 * f64::from(u32::try_from(expected - gpu).unwrap())
-                / f64::from(u32::try_from(expected.max(1)).unwrap());
-            format!("Voxels: {gpu} gpu / {expected} src ({reduction:.2}%)")
-        }
-    };
+    assert_eq!(quads, 2 * expected);
+    let expected_line = format!("Voxels: {expected} gpu");
     let metrics = frame_stats(world);
     assert!(metrics.starts_with("FPS: "));
     assert!(
@@ -219,7 +209,7 @@ pub(super) fn embedded_viewer_with(app: App, configure: impl FnOnce(&mut App)) -
         .add_plugins((
             bevy::input::InputPlugin,
             bevy::gizmos::GizmoPlugin,
-            ViewerPlugin::default(),
+            ViewerPlugin,
         ));
     configure(&mut app);
     app.finish();
@@ -262,9 +252,9 @@ fn with_catalog(mut app: App) -> App {
 }
 
 #[test]
-fn configure_set_spawns_a_filtered_paused_pose_in_one_update() {
+fn configure_set_spawns_a_full_detail_paused_pose_in_one_update() {
     use bevy_voxel_anim::{BoneBounds, VoxelCounts, sample_paused_pose};
-    use bevy_voxel_anim::{VoxelHollowing, VoxelSpawnSet, spawn_voxel_character_with_playback};
+    use bevy_voxel_anim::{VoxelSpawnSet, spawn_voxel_character_with_playback};
     let mut app = core_app(App::new());
     app.add_plugins(TransformPlugin);
     let (model, clips) = assets(app.world_mut());
@@ -283,7 +273,6 @@ fn configure_set_spawns_a_filtered_paused_pose_in_one_update() {
                     playing: false,
                     speed: 1.,
                 },
-                VoxelHollowing::Faces,
             );
         })
         .in_set(VoxelSpawnSet::Configure),
@@ -296,7 +285,7 @@ fn configure_set_spawns_a_filtered_paused_pose_in_one_update() {
         .query::<(&SkeletonData, &VoxelCounts, &BoneBounds, &GlobalTransform)>()
         .single(world)
         .unwrap();
-    assert!(counts.gpu < counts.source);
+    assert_eq!(counts.gpu, demo_model().points.len());
     assert_eq!(world_transform.translation(), transform.translation);
     let mut expected = SkeletonData::default();
     sample_paused_pose(
@@ -335,73 +324,22 @@ fn f6_keeps_the_rotation_selection_between_views() {
 }
 
 #[test]
-#[expect(
-    clippy::float_cmp,
-    reason = "Switching geometry must leave the paused transition clock unchanged"
-)]
-fn f5_preserves_a_paused_blend_and_switches_the_entire_grid() {
-    use bevy_voxel_anim::{CharacterHollowing, VoxelCounts};
-    use bevy_voxel_anim::{VoxelHollowing::*, components::ClipTransition};
+fn repeated_models_reuse_one_buffer_across_single_and_grid_views() {
     let mut app = viewer_with_catalog();
     let world = app.world_mut();
-    let id = world.resource::<ViewerSelection>().character.unwrap();
-    let (mut player, mut transition) = world
-        .query::<(&mut AnimationPlayer, &mut ClipTransition)>()
-        .get_mut(world, id)
-        .unwrap();
-    player.playing = false;
-    player.time = 0.3;
-    player.play_clip(&mut transition, "0", 1.);
-    player.playing = false;
-    transition.outgoing.as_mut().unwrap().elapsed = 0.5;
-    // Hold the simulation clock fixed to isolate geometry changes.
-    world
-        .resource_mut::<Time>()
-        .advance_by(std::time::Duration::ZERO);
-    world.run_schedule(Update);
-    let pose = world.get::<SkeletonData>(id).unwrap().skin_matrices;
-    let children = world
-        .get::<Children>(id)
-        .unwrap()
-        .iter()
-        .collect::<Vec<_>>();
-    for (key, variant, n) in [
-        (KeyCode::F5, Faces, 1),
-        (KeyCode::F5, Neighbours, 1),
-        (KeyCode::F5, Disabled, 1),
-        (KeyCode::KeyX, Faces, 2),
-        (KeyCode::F5, Neighbours, 2),
-        (KeyCode::F5, Disabled, 2),
-    ] {
-        press_shortcut(world, key);
-        let mut query = world.query::<(&CharacterHollowing, &VoxelCounts)>();
-        assert_eq!(query.iter(world).count(), n);
-        for (filter, counts) in query.iter(world) {
-            assert_eq!(filter.0, variant);
-            assert_eq!(counts.gpu == counts.source, variant == Disabled);
-        }
-        if n == 1 {
-            assert_eq!(world.get::<SkeletonData>(id).unwrap().skin_matrices, pose);
-            assert_eq!(
-                world
-                    .get::<Children>(id)
-                    .unwrap()
-                    .iter()
-                    .collect::<Vec<_>>(),
-                children
-            );
-            assert!(!world.get::<AnimationPlayer>(id).unwrap().playing);
-            assert_eq!(
-                world
-                    .get::<ClipTransition>(id)
-                    .unwrap()
-                    .outgoing
-                    .as_ref()
-                    .unwrap()
-                    .elapsed,
-                0.5
-            );
-        }
+    // Both catalogue slots use the same model handle.
+    let points = demo_model().points.len();
+    press_shortcut(world, KeyCode::KeyX);
+    assert_hud_voxels(world, 2 * points);
+    let cache = world.resource::<VoxelGeometryCache>();
+    let (hits, misses, payload) = (cache.hits(), cache.misses(), cache.payload_bytes());
+    for (characters, extra_hits) in [(1, 1), (2, 3), (1, 4)] {
+        press_shortcut(world, KeyCode::KeyX);
+        assert_hud_voxels(world, characters * points);
+        let cache = world.resource::<VoxelGeometryCache>();
+        assert_eq!(cache.hits(), hits + extra_hits);
+        assert_eq!(cache.misses(), misses);
+        assert_eq!(cache.payload_bytes(), payload);
     }
 }
 
@@ -1426,7 +1364,7 @@ pub(super) fn external_viewer(app: App) -> App {
         .add_plugins((
             bevy::input::InputPlugin,
             bevy::gizmos::GizmoPlugin,
-            ViewerPlugin::default(),
+            ViewerPlugin,
         ));
     app.finish();
     app.cleanup();
@@ -1524,27 +1462,16 @@ fn exercise_catalogue(app: App) {
     }
     let payload = world.resource::<VoxelGeometryCache>().payload_bytes();
     let counts = world.resource::<VoxelGeometryCache>().counts();
-    // The Faces grid and the Disabled single-view model have separate cache entries.
-    assert_eq!(counts.source, grid_total + single_total);
-    assert!(counts.gpu <= counts.source);
-    println!(
-        "Grid and single-view cache: {} GPU / {} source",
-        counts.gpu, counts.source
-    );
-    println!("Grid and single-view geometry payload: {payload} bytes");
-    // First visit to the adjacent model builds its full-detail variant.
-    let mut adjacent_payload = None;
+    assert_eq!(world.resource::<VoxelGeometryCache>().len(), count_models);
+    assert_eq!(counts.source, grid_total);
+    assert_eq!(counts.gpu, grid_total);
+    println!("Grid and single-view cache: {grid_total} points, {payload} bytes");
+    // Every catalogue model was prepared during the first grid visit.
     for key in [KeyCode::KeyM, KeyCode::KeyK, KeyCode::KeyM, KeyCode::KeyK] {
         press_shortcut(world, key);
         let cache = world.resource::<VoxelGeometryCache>();
-        assert_eq!(
-            cache.misses(),
-            warmed.unwrap() + usize::from(count_models > 1)
-        );
-        assert_eq!(
-            cache.payload_bytes(),
-            *adjacent_payload.get_or_insert_with(|| cache.payload_bytes())
-        );
+        assert_eq!(Some(cache.misses()), warmed);
+        assert_eq!(cache.payload_bytes(), payload);
     }
     assert_eq!(world.resource::<ViewerSelection>().active, index);
 }
@@ -1619,59 +1546,6 @@ fn f12_respects_viewer_state_and_cleans_up_after_timeout() {
     assert_eq!(count::<bevy_voxel_anim::BillboardDraw>(world), 2);
     assert!(!world.contains_resource::<PhotoDraws>());
     assert!(!world.contains_resource::<Preparation>());
-}
-
-#[test]
-#[ignore = "requires installed RWR models"]
-#[expect(
-    clippy::print_stdout,
-    reason = "Report installed catalogue checks and measurements under --nocapture"
-)]
-fn measure_catalogue_interiors() {
-    use bevy_rwr_assets::VoxelPoint;
-    use bevy_voxel_anim::{VoxelHollowing::Neighbours, surface_points};
-    use rwr_catalog::discovery::{discover_vanilla_models, find_rwr_install_path};
-    let path = std::env::var_os("RWR_DIR").map(std::path::PathBuf::from);
-    let root = find_rwr_install_path(path.as_deref()).unwrap();
-    let clouds: Vec<_> = discover_vanilla_models(&root)
-        .unwrap()
-        .into_iter()
-        .map(|path| {
-            bevy_rwr_assets::parse_voxel_model(&std::fs::read_to_string(path).unwrap())
-                .unwrap()
-                .points
-        })
-        .collect();
-    let source: usize = clouds.iter().map(Vec::len).sum();
-    let start = std::time::Instant::now();
-    let surfaces: Vec<_> = clouds
-        .iter()
-        .map(|points| surface_points(points, Neighbours))
-        .collect();
-    let elapsed = start.elapsed();
-    let kept: usize = surfaces.iter().map(|points| points.len()).sum();
-    println!(
-        "{} models, {source} source, {kept} kept, {} removed in {elapsed:?}",
-        clouds.len(),
-        source - kept
-    );
-
-    let offsets: Vec<_> = (-1..=1)
-        .flat_map(|x| (-1..=1).flat_map(move |y| (-1..=1).map(move |z| IVec3::new(x, y, z))))
-        .collect();
-    for (points, surface) in clouds.iter().zip(surfaces) {
-        let occupied: std::collections::HashSet<_> = points
-            .iter()
-            .map(|p| (p.bone_index, p.position.as_ivec3()))
-            .collect();
-        let expected = points.iter().filter(|p| {
-            offsets
-                .iter()
-                .any(|offset| !occupied.contains(&(p.bone_index, p.position.as_ivec3() + *offset)))
-        });
-        let key = |p: &VoxelPoint| (p.position, p.bone_index, p.color);
-        assert!(surface.iter().map(key).eq(expected.map(key)));
-    }
 }
 
 #[test]

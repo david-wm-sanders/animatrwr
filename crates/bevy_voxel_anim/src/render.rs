@@ -227,7 +227,7 @@ fn queue_billboards(
             .variants
             .specialize(&pipelines.cache, &pipelines.pipeline, key);
         // Geometry and material are read at draw time, so missing assets don't
-        // require retry queues and F5 doesn't change the pipeline key.
+        // require retry queues.
         for (&entity, &main) in dirty.iter_to_queue(id, visible, &default(), &mut queued) {
             phase.remove(main);
             phase.add(

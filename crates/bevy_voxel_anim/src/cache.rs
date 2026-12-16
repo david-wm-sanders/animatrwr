@@ -1,7 +1,6 @@
 //! Immutable render assets shared by characters using the same source model.
 use super::bounds::BoneBounds;
 use super::point_buffer::{build_voxel_point_buffer, point_buffer_bytes};
-use super::point_cloud::{VoxelHollowing, surface_points};
 use bevy::{prelude::*, render::storage::ShaderBuffer};
 use bevy_rwr_assets::{MAX_BONES, VoxelModelAsset};
 use std::collections::HashMap;
@@ -46,7 +45,7 @@ pub(super) struct CachedVoxelGeometry {
 /// lets Bevy unload the model and evict its geometry, even outside the viewer.
 #[derive(Resource, Default)]
 pub struct VoxelGeometryCache {
-    entries: HashMap<(AssetId<VoxelModelAsset>, VoxelHollowing), CachedVoxelGeometry>,
+    entries: HashMap<AssetId<VoxelModelAsset>, CachedVoxelGeometry>,
     pub(super) shared_index_buffer_capacity: usize,
     pub(super) shared_index_buffer_bytes: usize,
     hits: usize,
@@ -58,18 +57,16 @@ impl VoxelGeometryCache {
         &mut self,
         id: AssetId<VoxelModelAsset>,
         model: &VoxelModelAsset,
-        filter: VoxelHollowing,
         buffers: &mut Assets<ShaderBuffer>,
     ) -> Result<CachedVoxelGeometry, String> {
         use std::collections::hash_map::Entry;
-        Ok(match self.entries.entry((id, filter)) {
+        Ok(match self.entries.entry(id) {
             Entry::Occupied(entry) => {
                 self.hits += 1;
                 entry.get().clone()
             }
             Entry::Vacant(entry) => {
                 // Directly constructed models can bypass the XML binding checks.
-                // Validate the full source once per variant, before hollowing.
                 let bones = model.stick_particle_indices.len().min(MAX_BONES);
                 if let Some((index, point)) = model
                     .points
@@ -83,14 +80,13 @@ impl VoxelGeometryCache {
                     ));
                 }
                 self.misses += 1;
-                let points = surface_points(&model.points, filter);
                 entry
                     .insert(CachedVoxelGeometry {
-                        points: buffers.add(build_voxel_point_buffer(&points)),
+                        points: buffers.add(build_voxel_point_buffer(&model.points)),
                         bounds: BoneBounds::new(&model.points),
                         counts: VoxelCounts {
                             source: model.points.len(),
-                            gpu: points.len(),
+                            gpu: model.points.len(),
                         },
                     })
                     .clone()
@@ -98,7 +94,7 @@ impl VoxelGeometryCache {
         })
     }
 
-    /// Cumulative requests served by existing variants.
+    /// Cumulative requests served by cached models.
     pub fn hits(&self) -> usize {
         self.hits
     }
@@ -119,12 +115,12 @@ impl VoxelGeometryCache {
         self.shared_index_buffer_bytes
     }
 
-    /// Whether the cache holds no model variants.
+    /// Whether the cache holds no models.
     pub fn is_empty(&self) -> bool {
         self.entries.is_empty()
     }
 
-    /// Number of retained model variants.
+    /// Number of retained models.
     pub fn len(&self) -> usize {
         self.entries.len()
     }
@@ -134,16 +130,13 @@ impl VoxelGeometryCache {
         point_buffer_bytes(self.counts().gpu) + self.shared_index_buffer_bytes
     }
 
-    /// Sum of all cached variants, including inactive ones.
+    /// Sum of all cached models, including inactive ones.
     pub fn counts(&self) -> VoxelCounts {
         self.entries.values().map(|geometry| geometry.counts).sum()
     }
 
     fn remove(&mut self, id: AssetId<VoxelModelAsset>) {
-        use VoxelHollowing::{Disabled, Faces, Neighbours};
-        for filter in [Disabled, Faces, Neighbours] {
-            self.entries.remove(&(id, filter));
-        }
+        self.entries.remove(&id);
     }
 }
 
@@ -172,56 +165,52 @@ mod tests {
     #[test]
     fn equal_sized_models_keep_independent_point_buffers_across_eviction() {
         let mut cache = VoxelGeometryCache::default();
-        let filter = VoxelHollowing::Neighbours;
         let models = Assets::<VoxelModelAsset>::default();
         let mut buffers = Assets::<ShaderBuffer>::default();
         let mut model = parse_voxel_model(include_str!("../examples/assets/arm.model")).unwrap();
         let first = models.reserve_handle();
         let second = models.reserve_handle();
         let a = cache
-            .get_or_create(first.id(), &model, filter, &mut buffers)
+            .get_or_create(first.id(), &model, &mut buffers)
             .unwrap();
         model.points[0].color = LinearRgba::BLACK;
         let b = cache
-            .get_or_create(second.id(), &model, filter, &mut buffers)
+            .get_or_create(second.id(), &model, &mut buffers)
             .unwrap();
         assert_eq!(a.counts.gpu, b.counts.gpu);
         assert_ne!(a.points, b.points);
         assert_eq!(cache.misses(), 2);
         let n = a.counts.gpu;
-        assert!(n < model.points.len());
+        assert_eq!(n, model.points.len());
         assert_eq!(cache.payload_bytes(), 2 * point_buffer_bytes(n));
 
         cache.remove(first.id());
         assert_eq!(cache.payload_bytes(), point_buffer_bytes(n));
         let reused = cache
-            .get_or_create(second.id(), &model, filter, &mut buffers)
+            .get_or_create(second.id(), &model, &mut buffers)
             .unwrap();
         assert_eq!(reused.points, b.points);
         cache.remove(second.id());
         assert_eq!(cache.payload_bytes(), 0);
         let rebuilt = cache
-            .get_or_create(first.id(), &model, filter, &mut buffers)
+            .get_or_create(first.id(), &model, &mut buffers)
             .unwrap();
         assert_ne!(rebuilt.points, a.points);
     }
 
     #[test]
-    fn direct_draws_count_one_device_allocation_across_variants_and_evictions() {
+    fn repeated_instances_share_all_points_and_count_the_index_buffer_once() {
         let mut cache = VoxelGeometryCache::default();
         let mut buffers = Assets::<ShaderBuffer>::default();
         let model = parse_voxel_model(include_str!("../examples/assets/arm.model")).unwrap();
         let id = AssetId::default();
-        let full = cache
-            .get_or_create(id, &model, VoxelHollowing::Disabled, &mut buffers)
-            .unwrap();
-        let faces = cache
-            .get_or_create(id, &model, VoxelHollowing::Faces, &mut buffers)
-            .unwrap();
-        assert_eq!(full.counts.gpu, model.points.len());
-        assert!(faces.counts.gpu < full.counts.gpu);
-        assert_ne!(full.points, faces.points);
-        let bytes = point_buffer_bytes(full.counts.gpu + faces.counts.gpu);
+        let first = cache.get_or_create(id, &model, &mut buffers).unwrap();
+        let second = cache.get_or_create(id, &model, &mut buffers).unwrap();
+        assert_eq!(first.points, second.points);
+        assert_eq!(cache.len(), 1);
+        assert_eq!((cache.misses(), cache.hits()), (1, 1));
+        assert_eq!(cache.counts().gpu, model.points.len());
+        let bytes = point_buffer_bytes(model.points.len());
         assert_eq!(cache.payload_bytes(), bytes);
         cache.shared_index_buffer_bytes = 196_608;
         assert_eq!(cache.payload_bytes(), bytes + 196_608);

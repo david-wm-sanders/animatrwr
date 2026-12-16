@@ -54,7 +54,7 @@ fn main() -> AppExit {
             ..default()
         }),
         VoxelAnimPlugin,
-        ViewerPlugin::default(),
+        ViewerPlugin,
     ))
     .insert_resource(AnimationViewer {
         show_ui: false,

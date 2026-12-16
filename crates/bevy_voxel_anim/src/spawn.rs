@@ -4,10 +4,7 @@ use super::components::{
     AnimationPlayer, AnimationSet, ClipTransition, PendingVoxelCharacter, SkeletonData,
     SkinnedBillboard, VoxelModelRef, VoxelSpawnFailed,
 };
-use super::{
-    BillboardDraw, CharacterHollowing, SkinnedBillboardMaterial, SkinnedUniforms,
-    VoxelGeometryCache, VoxelHollowing,
-};
+use super::{BillboardDraw, SkinnedBillboardMaterial, SkinnedUniforms, VoxelGeometryCache};
 use bevy::asset::LoadState;
 use bevy::camera::visibility::NoAutoAabb;
 use bevy::prelude::*;
@@ -68,33 +65,27 @@ pub fn spawn_voxel_character(
             playing: true,
             speed: 1.0,
         },
-        VoxelHollowing::Disabled,
     )
 }
 
-/// Queue a character with an explicit pose clock and initial geometry variant.
-/// Change [`CharacterHollowing`] on the returned root to swap geometry in place.
+/// Queue a full-detail character with an explicit pose clock.
 pub fn spawn_voxel_character_with_playback(
     commands: &mut Commands,
     model: Handle<VoxelModelAsset>,
     animations: Handle<VoxelAnimationAsset>,
     transform: Transform,
     playback: AnimationPlayer,
-    hollowing: VoxelHollowing,
 ) -> Entity {
     commands
-        .spawn((
-            CharacterHollowing(hollowing),
-            PendingVoxelCharacter {
-                model,
-                animations,
-                clip_name: playback.clip_name,
-                transform,
-                time: playback.time,
-                speed: playback.speed,
-                playing: playback.playing,
-            },
-        ))
+        .spawn(PendingVoxelCharacter {
+            model,
+            animations,
+            clip_name: playback.clip_name,
+            transform,
+            time: playback.time,
+            speed: playback.speed,
+            playing: playback.playing,
+        })
         .id()
 }
 
@@ -151,69 +142,21 @@ pub(super) struct GeometryAssets<'w> {
     materials: ResMut<'w, Assets<SkinnedBillboardMaterial>>,
 }
 
-// Replace both draws in place so even a paused cross-fade keeps its exact pose.
-pub(super) fn switch_geometry(
-    mut commands: Commands,
-    models: Res<Assets<VoxelModelAsset>>,
-    mut assets: GeometryAssets,
-    characters: Query<
-        (Entity, &VoxelModelRef, &CharacterHollowing, &Children),
-        Changed<CharacterHollowing>,
-    >,
-    mut passes: Query<
-        (
-            &mut BillboardDraw,
-            &MeshMaterial3d<SkinnedBillboardMaterial>,
-        ),
-        With<SkinnedBillboard>,
-    >,
-) {
-    for (entity, model_ref, filter, children) in &characters {
-        let Some(model) = models.get(&model_ref.0) else {
-            continue;
-        };
-        let geometry =
-            match assets
-                .cache
-                .get_or_create(model_ref.0.id(), model, filter.0, &mut assets.buffers)
-            {
-                Ok(geometry) => geometry,
-                Err(reason) => {
-                    warn!("Cannot switch geometry for {entity}, keeping previous draws: {reason}");
-                    continue;
-                }
-            };
-        for child in children.iter() {
-            let Ok((mut draw, handle)) = passes.get_mut(child) else {
-                continue;
-            };
-            if let Some(mut material) = assets.materials.get_mut(&handle.0) {
-                draw.point_count = geometry.counts.gpu;
-                material.points = geometry.points.clone();
-            }
-        }
-        commands
-            .entity(entity)
-            .insert((geometry.bounds, geometry.counts));
-    }
-}
-
 pub(super) fn prepare_pending_characters(
     mut commands: Commands,
-    pending: Query<(Entity, &PendingVoxelCharacter, Option<&CharacterHollowing>)>,
+    pending: Query<(Entity, &PendingVoxelCharacter)>,
     assets: SpawnAssets,
     mut render: GeometryAssets,
     mut poses: ResMut<super::poses::PoseTable>,
 ) {
-    for (entity, pending, hollowing) in &pending {
+    for (entity, pending) in &pending {
         let result = match assets.resolve(pending) {
             Ok(None) => continue,
-            Ok(Some(model)) => render.cache.get_or_create(
-                pending.model.id(),
-                model,
-                hollowing.map(|filter| filter.0).unwrap_or_default(),
-                &mut render.buffers,
-            ),
+            Ok(Some(model)) => {
+                render
+                    .cache
+                    .get_or_create(pending.model.id(), model, &mut render.buffers)
+            }
             Err(reason) => Err(reason),
         };
         let geometry = match result {

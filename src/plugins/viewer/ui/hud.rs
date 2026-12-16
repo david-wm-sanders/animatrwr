@@ -1,6 +1,6 @@
 //! Stable selection rows and timed benchmark progress for both camera modes.
 use super::super::{
-    AnimationViewer, ViewerHollowing, ViewerMode, VoxelHollowing,
+    AnimationViewer, ViewerMode,
     benchmark::{BenchmarkPreset, BenchmarkProgress, Phase},
     catalog::{DemoCharacter, ViewerSelection},
     i18n::Hud,
@@ -30,7 +30,7 @@ pub(super) fn register(app: &mut App) {
 #[derive(Component)]
 pub(in crate::plugins::viewer) struct FrameStats {
     average_delta: f32,
-    counts: Option<(usize, usize, VoxelHollowing)>,
+    counts: Option<usize>,
     count_label: String,
 }
 
@@ -336,7 +336,6 @@ fn update_frame_stats(
     time: Res<Time>,
     viewer: Res<AnimationViewer>,
     messages: Res<Hud>,
-    hollowing: Res<ViewerHollowing>,
     characters: Query<HudCharacter>,
     timing: Single<(&mut FrameStats, &mut Text, &mut Visibility)>,
 ) {
@@ -352,11 +351,10 @@ fn update_frame_stats(
     }
     visibility.set_if_neq(Visibility::Inherited);
     let delta = stats.average_delta.max(0.000_001);
-    let counts: VoxelCounts = characters.iter().map(|(.., counts)| *counts).sum();
-    let key = (counts.gpu, counts.source, hollowing.active);
-    if stats.counts != Some(key) || messages.is_changed() {
-        stats.count_label = count_text(&messages, counts, hollowing.active);
-        stats.counts = Some(key);
+    let count = characters.iter().map(|(.., counts)| counts.gpu).sum();
+    if stats.counts != Some(count) || messages.is_changed() {
+        stats.count_label = count_text(&messages, count);
+        stats.counts = Some(count);
     }
     let mut value = messages.msg_metrics(
         format!("{:.1}", delta.recip()),
@@ -430,15 +428,10 @@ fn benchmark_text(hud: &Hud, progress: &BenchmarkProgress) -> String {
     }
 }
 
-fn count_text(hud: &Hud, counts: VoxelCounts, hollowing: VoxelHollowing) -> String {
+fn count_text(hud: &Hud, count: usize) -> String {
     let mut gpu = String::new();
-    write_count(&mut gpu, counts.gpu);
-    if hollowing == VoxelHollowing::Disabled {
-        return hud.msg_full_count(gpu);
-    }
-    let mut source = String::new();
-    write_count(&mut source, counts.source);
-    hud.msg_filtered_count(gpu, source, format!("{:.2}", counts.reduction_percent()))
+    write_count(&mut gpu, count);
+    hud.msg_full_count(gpu)
 }
 
 fn selection_lines(
@@ -612,19 +605,12 @@ mod tests {
     }
 
     #[test]
-    fn full_grid_keeps_counts_and_percentage_precision() {
+    fn full_grid_groups_thousands_in_the_voxel_count() {
         let app = crate::plugins::viewer::tests::embedded_viewer(App::new());
-        let value = count_text(
-            app.world().resource::<Hud>(),
-            VoxelCounts {
-                source: 562_443,
-                gpu: 522_838,
-            },
-            VoxelHollowing::Faces,
-        );
+        let value = count_text(app.world().resource::<Hud>(), 562_442);
         assert_eq!(
             value.replace(['\u{2068}', '\u{2069}'], ""),
-            "Voxels: 522,838 gpu / 562,443 src (7.04%)"
+            "Voxels: 562,442 gpu"
         );
     }
 }

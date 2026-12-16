@@ -6,7 +6,7 @@ use rwr_catalog::{
 };
 use std::fs;
 
-use crate::plugins::viewer::{ViewerHollowing, catalog::ViewerSelection};
+use crate::plugins::viewer::catalog::ViewerSelection;
 use bevy_voxel_anim::{VoxelGeometryCache, VoxelRenderSettings};
 
 fn picker() -> (App, tempfile::TempDir) {
@@ -348,9 +348,6 @@ fn only_successfully_published_libraries_are_suggested_on_return() {
     app.world_mut()
         .resource_mut::<VoxelRenderSettings>()
         .bone_colors = true;
-    type_key(&mut app, KeyCode::F5, "");
-    let hollowing = app.world().resource::<ViewerHollowing>().active;
-    assert_ne!(hollowing, bevy_voxel_anim::VoxelHollowing::Disabled);
     type_key(&mut app, KeyCode::KeyF, "f");
     type_key(&mut app, KeyCode::Tab, "");
     type_key(&mut app, KeyCode::KeyL, "local");
@@ -363,23 +360,13 @@ fn only_successfully_published_libraries_are_suggested_on_return() {
     assert!(!player.playing);
     assert_eq!(player.speed, 0.5);
     assert!(app.world().resource::<VoxelRenderSettings>().bone_colors);
-    assert_eq!(app.world().resource::<ViewerHollowing>().active, hollowing);
-    assert_eq!(
-        app.world()
-            .get::<bevy_voxel_anim::CharacterHollowing>(entity)
-            .unwrap()
-            .0,
-        hollowing
-    );
     assert_eq!(app.world().resource::<VoxelGeometryCache>().len(), 1);
 }
 
 #[test]
 fn switched_grid_uses_only_the_new_roster_and_preserves_paused_playback() {
     use crate::plugins::viewer::AnimationViewer;
-    use bevy_voxel_anim::{
-        CharacterHollowing, LoopMode, VoxelHollowing, components::VoxelModelRef,
-    };
+    use bevy_voxel_anim::{LoopMode, components::VoxelModelRef};
     let (mut app, temp) = picker();
     fs::copy(
         temp.path().join("local/models/test.xml"),
@@ -407,25 +394,18 @@ fn switched_grid_uses_only_the_new_roster_and_preserves_paused_playback() {
         KeyCode::KeyB,
         KeyCode::KeyG,
         KeyCode::KeyX,
-        KeyCode::F5,
     ] {
         type_key(&mut app, key, "");
     }
     let world = app.world_mut();
     assert_eq!(expected.len(), 2);
-    for (model, set, player, hollowing) in world
-        .query::<(
-            &VoxelModelRef,
-            &AnimationSet,
-            &AnimationPlayer,
-            &CharacterHollowing,
-        )>()
+    for (model, set, player) in world
+        .query::<(&VoxelModelRef, &AnimationSet, &AnimationPlayer)>()
         .iter(world)
     {
         expected.swap_remove(expected.iter().position(|&id| id == model.0.id()).unwrap());
         assert_eq!(set.0.id(), library);
         assert!(!player.playing);
-        assert_eq!(hollowing.0, VoxelHollowing::Neighbours);
     }
     assert!(expected.is_empty());
     type_key(&mut app, KeyCode::KeyX, "");

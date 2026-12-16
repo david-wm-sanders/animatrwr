@@ -58,7 +58,6 @@ shortcuts!(
     ToggleFullscreen,
     ChangeView,
     ToggleColours,
-    CycleHollowing,
     CycleRotation,
     TakePhoto,
     TogglePlayback,
@@ -94,7 +93,6 @@ pub(super) enum Control {
     Grid,
     Fullscreen,
     Colours,
-    Hollow,
     Rotation,
     Play,
     Previous,
@@ -154,7 +152,6 @@ impl Control {
             Self::Grid => &[KeyCode::KeyX],
             Self::Fullscreen => &[KeyCode::F11],
             Self::Colours => &[KeyCode::KeyC],
-            Self::Hollow => &[KeyCode::F5],
             Self::Rotation => &[KeyCode::F6],
             Self::Play => &[KeyCode::Space],
             Self::Previous => &[KeyCode::KeyP, KeyCode::ArrowLeft],
@@ -436,8 +433,6 @@ fn spawn_controller(
             @shortcut::<ToggleFullscreen>(Control::Fullscreen, bind(Control::Fullscreen))
             --
             @shortcut::<ToggleColours>(Control::Colours, bind(Control::Colours))
-            --
-            @shortcut::<CycleHollowing>(Control::Hollow, bind(Control::Hollow))
             --
             {rotation}
             --
