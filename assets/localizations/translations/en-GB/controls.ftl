@@ -9,6 +9,13 @@ pause = Pause
 replay = Replay
 playback = Toggle playback
 hollow = Cycle hollowing
+rotation = Cycle bone rotation
+rotation-title = Bone rotation
+shortest-arc = Shortest arc
+corrected-slerp = Corrected SLERP
+# $low (String)
+# $high (String)
+local-transport = Local transport ({ $low }°–{ $high }°)
 solid = Full model
 faces = Faces
 neighbours = Neighbours

@@ -30,6 +30,15 @@ pub fn run_headless(root: Option<&Path>, request: PhotoRequest) -> AppExit {
 
 /// Run a package-scoped capture with the same discovery and GPU timeout as [`run_headless`].
 pub fn run_headless_package(package: PackageRequest, request: PhotoRequest) -> AppExit {
+    run_headless_package_with_rotation(package, request, default())
+}
+
+/// Run a package-scoped capture with an explicit bone rotation policy.
+pub fn run_headless_package_with_rotation(
+    package: PackageRequest,
+    request: PhotoRequest,
+    rotation: bevy_voxel_anim::RotationSettings,
+) -> AppExit {
     let (sender, receiver) = mpsc::channel();
     let mut preparation = Preparation {
         stage: DISCOVERY,
@@ -64,7 +73,9 @@ pub fn run_headless_package(package: PackageRequest, request: PhotoRequest) -> A
         eprintln!("Photographrwr: {}", timeout_message(DISCOVERY));
         return AppExit::error();
     }
-    app.insert_resource(preparation).insert_resource(request);
+    app.insert_resource(preparation)
+        .insert_resource(request)
+        .insert_resource(rotation);
     // Bevy 0.20 expects an adapter and unwraps request_device while building
     // RenderPlugin. Keep this boundary outside the application schedule.
     if let Err(error) = initialise(|| {

@@ -87,6 +87,7 @@ impl Plugin for ViewerPlugin {
             .insert_resource(VoxelGeometryCache::with_shared_meshes())
             .init_resource::<AnimationViewer>()
             .init_resource::<LoopMode>()
+            .init_resource::<bevy_voxel_anim::RotationSettings>()
             .configure_sets(
                 Update,
                 (ViewerSet::Mode, ViewerSet::Search, ViewerSet::Shortcuts)

@@ -119,6 +119,7 @@ struct Scene<'w, 's> {
     package: Option<Res<'w, ActivePackage>>,
     loading: Res<'w, CatalogLoading>,
     directory: Res<'w, ScreenshotDirectory>,
+    rotation: Res<'w, bevy_voxel_anim::RotationSettings>,
     selection: Res<'w, ViewerSelection>,
     catalog: Res<'w, LoadedCatalog>,
     camera: Query<
@@ -214,6 +215,7 @@ impl Scene<'_, '_> {
         let mut preparation = Preparation::default();
         preparation.advance("preparing the viewer photograph");
         commands.insert_resource(preparation);
+        info!("F12 rotation={}", *self.rotation);
         commands.insert_resource(Snapshot(self.directory.0.join(stem)));
         commands.insert_resource(PhotoDraws {
             transform: transform.compute_transform(),

@@ -137,6 +137,8 @@ fn rail(icons: &Icons) -> impl Scene {
                 @row() Children [
                     @tool_button(icons,Control::Hollow)
                     --
+                    @tool_button(icons,Control::Rotation)
+                    --
                     @tool_button(icons,Control::Photo)
                 ]
             ]

@@ -1,7 +1,10 @@
 //! Clip sampling and cross-fades in particle space, followed by rigid bone transforms.
-use super::LoopMode;
 use super::components::{
     AnimationFinished, AnimationPlayer, AnimationSet, ClipTransition, SkeletonData, VoxelModelRef,
+};
+use super::{
+    LoopMode, PoseSampler, RotationSettings,
+    rotation::{Sample, Stick},
 };
 use bevy::prelude::*;
 use bevy_rwr_assets::{AnimationClip, Keyframe, VoxelAnimationAsset, VoxelModelAsset};
@@ -11,6 +14,7 @@ pub(super) fn animate_skeletons(
     models: Res<Assets<VoxelModelAsset>>,
     animations: Res<Assets<VoxelAnimationAsset>>,
     loop_mode: Option<Res<LoopMode>>,
+    (rotation, mut sampler): (Option<Res<RotationSettings>>, Local<PoseSampler>),
     mut finished: MessageWriter<AnimationFinished>,
     mut query: Query<(
         Entity,
@@ -21,6 +25,7 @@ pub(super) fn animate_skeletons(
         &mut ClipTransition,
     )>,
 ) {
+    sampler.configure(rotation.as_deref().copied().unwrap_or_default());
     let force_loop = loop_mode.as_ref().is_some_and(|mode| mode.0);
     let loop_just_enabled = force_loop && loop_mode.is_some_and(|mode| mode.is_changed());
     for (entity, mut skeleton, mut player, animation_set, model_ref, mut transition) in &mut query {
@@ -60,9 +65,7 @@ pub(super) fn animate_skeletons(
             });
         }
 
-        let Some((frame0, frame1, fraction)) =
-            sample_clip(clip, player.time, player.playing, force_loop)
-        else {
+        let Some(pose) = sample(clip, player.time, player.playing, force_loop) else {
             continue;
         };
         if let Some(outgoing) = transition.outgoing.as_mut() {
@@ -77,17 +80,11 @@ pub(super) fn animate_skeletons(
                     time.delta_secs(),
                     force_loop,
                 );
-                if let Some((old0, old1, old_fraction)) =
-                    sample_clip(old_clip, outgoing.time, outgoing.playing, force_loop)
+                if let Some(old_pose) =
+                    sample(old_clip, outgoing.time, outgoing.playing, force_loop)
                 {
                     let amount = (outgoing.elapsed / outgoing.duration).clamp(0.0, 1.0);
-                    update_bones_blended(
-                        &mut skeleton,
-                        (old0, old1, old_fraction),
-                        (frame0, frame1, fraction),
-                        amount,
-                        model,
-                    );
+                    sampler.update_bones_blended(&mut skeleton, old_pose, pose, amount, model);
                     if amount >= 1.0 {
                         transition.outgoing = None;
                     }
@@ -96,21 +93,44 @@ pub(super) fn animate_skeletons(
             }
             transition.outgoing = None;
         }
-        let pose = (frame0, frame1, fraction);
-        update_bones_blended(&mut skeleton, pose, pose, 1.0, model);
+        sampler.update_bones_blended(&mut skeleton, pose, pose, 1.0, model);
     }
 }
 
-/// Evaluate a camera-planning sample without touching the live player.
+/// Evaluate a shortest-arc pose. Use [`PoseSampler`] for configurable rotation.
 pub fn sample_paused_pose(
     skeleton: &mut SkeletonData,
     model: &VoxelModelAsset,
     clip: &AnimationClip,
     time: f32,
 ) {
-    if let Some(pose) = sample_clip(clip, time, false, false) {
-        update_bones_blended(skeleton, pose, pose, 1., model);
+    PoseSampler::default().sample_paused_pose(skeleton, model, clip, time);
+}
+
+impl PoseSampler {
+    /// Evaluate a camera-planning sample without advancing a player.
+    pub fn sample_paused_pose(
+        &mut self,
+        skeleton: &mut SkeletonData,
+        model: &VoxelModelAsset,
+        clip: &AnimationClip,
+        time: f32,
+    ) {
+        if let Some(pose) = sample(clip, time, false, false) {
+            self.update_bones_blended(skeleton, pose, pose, 1., model);
+        }
     }
+}
+
+fn sample(clip: &AnimationClip, time: f32, playing: bool, force_loop: bool) -> Option<Sample<'_>> {
+    let looping = clip.looped
+        || (force_loop && clip.end_time > 0.0 && (playing || (time > 0.0 && time < clip.end_time)));
+    Some(Sample {
+        clip,
+        time,
+        looping,
+        frames: surrounding_frames(clip, time, looping)?,
+    })
 }
 
 /// Advance in clip seconds, wrapping in either direction. Return true on
@@ -149,21 +169,13 @@ fn advance_clip(
     }
 }
 
-/// Return the surrounding frames and interpolation fraction. Looping clips
-/// can interpolate across the seam when the first or last key leaves a gap.
-fn sample_clip(
+fn surrounding_frames(
     clip: &AnimationClip,
     time: f32,
-    playing: bool,
-    force_loop: bool,
+    looping: bool,
 ) -> Option<(&Keyframe, &Keyframe, f32)> {
     let frames = &clip.keyframes;
-    if frames.is_empty() {
-        return None;
-    }
-    // Hold the authored pose when a one-shot is paused at an endpoint.
-    let looping = clip.looped
-        || (force_loop && clip.end_time > 0.0 && (playing || (time > 0.0 && time < clip.end_time)));
+    frames.first()?;
     let after = frames.partition_point(|frame| frame.time <= time);
     Some(if frames.len() == 1 {
         (&frames[0], &frames[0], 0.0)
@@ -193,47 +205,58 @@ fn sample_clip(
     })
 }
 
-/// Interpolate particles first, then rotate each stick along the shortest arc
-/// from its bind direction to its blended direction, independent of its neighbors.
-fn update_bones_blended(
-    skeleton: &mut SkeletonData,
-    outgoing: (&Keyframe, &Keyframe, f32),
-    incoming: (&Keyframe, &Keyframe, f32),
-    amount: f32,
-    model: &VoxelModelAsset,
-) {
-    let (old0, old1, old_fraction) = outgoing;
-    let (new0, new1, new_fraction) = incoming;
-    if old0.positions.len() != model.particle_count
-        || old1.positions.len() != model.particle_count
-        || new0.positions.len() != model.particle_count
-        || new1.positions.len() != model.particle_count
-    {
-        error_once!("Animation frame positions do not match the model particle count");
-        return;
-    }
-    let positions = &mut skeleton.particle_positions;
-    positions.clear();
-    positions.extend((0..model.particle_count).map(|i| {
-        let old = old0.positions[i].lerp(old1.positions[i], old_fraction);
-        let new = new0.positions[i].lerp(new1.positions[i], new_fraction);
-        old.lerp(new, amount)
-    }));
-    for (bone, &(a, b)) in model.stick_particle_indices.iter().enumerate() {
-        let pos_a = positions[a];
-        let pos_b = positions[b];
-        let rest = model.bone_rest_dirs[bone];
-        let direction = (pos_b - pos_a).try_normalize().unwrap_or(rest);
-        let rotation = Quat::from_rotation_arc(rest, direction);
-        skeleton.bone_matrices[bone] = Mat4::from_translation(pos_a) * Mat4::from_quat(rotation);
-        skeleton.skin_matrices[bone] =
-            skeleton.bone_matrices[bone] * model.inverse_bind_poses[bone];
+impl PoseSampler {
+    fn update_bones_blended(
+        &mut self,
+        skeleton: &mut SkeletonData,
+        outgoing: Sample<'_>,
+        incoming: Sample<'_>,
+        amount: f32,
+        model: &VoxelModelAsset,
+    ) {
+        let (old0, old1, _) = outgoing.frames;
+        let (new0, new1, _) = incoming.frames;
+        if old0.positions.len() != model.particle_count
+            || old1.positions.len() != model.particle_count
+            || new0.positions.len() != model.particle_count
+            || new1.positions.len() != model.particle_count
+        {
+            error_once!("Animation frame positions do not match the model particle count");
+            return;
+        }
+        let positions = &mut skeleton.particle_positions;
+        positions.clear();
+        positions.extend(
+            (0..model.particle_count)
+                .map(|i| outgoing.position(i).lerp(incoming.position(i), amount)),
+        );
+        for (bone, &(a, b)) in model.stick_particle_indices.iter().enumerate() {
+            let pos_a = positions[a];
+            let pos_b = positions[b];
+            let rest = model.bone_rest_dirs[bone];
+            let direction = (pos_b - pos_a).try_normalize().unwrap_or(rest);
+            let rotation =
+                self.rotation(Stick { rest, a, b }, direction, outgoing, incoming, amount);
+            skeleton.bone_matrices[bone] =
+                Mat4::from_translation(pos_a) * Mat4::from_quat(rotation);
+            skeleton.skin_matrices[bone] =
+                skeleton.bone_matrices[bone] * model.inverse_bind_poses[bone];
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn single(frame: Keyframe) -> AnimationClip {
+        AnimationClip {
+            looped: false,
+            end_time: 0.,
+            speed: 1.,
+            keyframes: vec![frame],
+        }
+    }
 
     #[test]
     #[expect(
@@ -331,10 +354,10 @@ mod tests {
                 })
                 .into(),
         };
-        let (a, b, t) = sample_clip(&clip, 0., true, false).unwrap();
+        let (a, b, t) = sample(&clip, 0., true, false).unwrap().frames;
         assert_eq!((a.time, b.time, t), (0.75, 0.25, 0.5));
         clip.keyframes.pop();
-        let (a, b, t) = sample_clip(&clip, 0.9, true, false).unwrap();
+        let (a, b, t) = sample(&clip, 0.9, true, false).unwrap().frames;
         assert_eq!((a.time, b.time, t), (0.25, 0.25, 0.));
     }
 
@@ -351,11 +374,11 @@ mod tests {
                 })
                 .into(),
         };
-        let (a, b, t) = sample_clip(&clip, 0., true, true).unwrap();
+        let (a, b, t) = sample(&clip, 0., true, true).unwrap().frames;
         assert_eq!((a.time, b.time, t), (0.75, 0.25, 0.5));
-        let (a, b, t) = sample_clip(&clip, 0., false, true).unwrap();
+        let (a, b, t) = sample(&clip, 0., false, true).unwrap().frames;
         assert_eq!((a.time, b.time, t), (0.25, 0.25, 0.));
-        let (a, b, t) = sample_clip(&clip, 1., false, true).unwrap();
+        let (a, b, t) = sample(&clip, 1., false, true).unwrap().frames;
         assert_eq!((a.time, b.time, t), (0.75, 0.75, 0.));
     }
 
@@ -382,9 +405,8 @@ mod tests {
         assert!(transition.outgoing.is_none());
     }
 
-    #[test]
-    fn moving_a_neighbor_does_not_twist_the_shortest_arc() {
-        let model = bevy_rwr_assets::parse_voxel_model(
+    fn elbow() -> VoxelModelAsset {
+        bevy_rwr_assets::parse_voxel_model(
             r#"<model>
                 <voxels><voxel x="1" y="1" z="0" r="1" g="1" b="1"/></voxels>
                 <skeletonVoxelBindings>
@@ -399,7 +421,127 @@ mod tests {
                 </skeleton>
             </model>"#,
         )
-        .unwrap();
+        .unwrap()
+    }
+
+    fn reversal() -> AnimationClip {
+        let back = Vec3::new(-1., 0.02, 0.02);
+        AnimationClip {
+            end_time: 1.,
+            speed: 1.,
+            looped: true,
+            keyframes: [back, Vec3::Y, Vec3::NEG_X, Vec3::Z, back]
+                .into_iter()
+                .zip([0.05, 0.25, 0.5, 0.75, 0.95])
+                .map(|(tip, time)| Keyframe {
+                    time,
+                    positions: vec![Vec3::ZERO, tip, tip + Vec3::Y],
+                })
+                .collect(),
+        }
+    }
+
+    fn sample_arm(
+        sampler: &mut PoseSampler,
+        clip: &AnimationClip,
+        model: &VoxelModelAsset,
+        t: f32,
+    ) -> Mat4 {
+        let mut pose = SkeletonData::default();
+        sampler.sample_paused_pose(&mut pose, model, clip, t);
+        let bone = pose.bone_matrices[0];
+        let corners = crate::BoneBounds::new(&model.points)
+            .world_corners(&pose.skin_matrices, &GlobalTransform::IDENTITY)
+            .unwrap();
+        // This fixture has one off-axis voxel, so every corner is the posed voxel.
+        let point = pose.skin_matrices[0].transform_point3(model.points[0].position);
+        assert!(corners.iter().all(|p| p.abs_diff_eq(point, 1e-5)));
+        assert!(bone.is_finite());
+        assert!(
+            bone.transform_vector3(Vec3::X)
+                .abs_diff_eq(pose.particle_positions[1].normalize(), 0.001)
+        );
+        bone
+    }
+
+    #[test]
+    fn rotations_are_seekable_in_both_directions_across_reversals_and_loop_seam() {
+        use crate::RotationMethod::{CorrectedSlerp, LocalTransport, ShortestArc};
+        let model = elbow();
+        let clip = reversal();
+        let mut sampler = PoseSampler::default();
+        let baseline = sample_arm(&mut sampler, &clip, &model, 0.5);
+        for method in [LocalTransport, CorrectedSlerp, ShortestArc] {
+            sampler.configure(RotationSettings {
+                method,
+                ..default()
+            });
+            let times = [0., 0.05, 0.1, 0.25, 0.45, 0.49, 0.5, 0.51, 0.55, 0.95, 1.];
+            let poses = times.map(|t| sample_arm(&mut sampler, &clip, &model, t));
+            assert!(poses[0].abs_diff_eq(poses[10], 1e-5));
+            for (t, pose) in times.into_iter().zip(poses).rev() {
+                assert_eq!(sample_arm(&mut sampler, &clip, &model, t), pose);
+            }
+        }
+        assert_eq!(sample_arm(&mut sampler, &clip, &model, 0.5), baseline);
+    }
+
+    #[test]
+    fn local_transport_rebuilds_for_changed_keys_even_when_the_current_stick_did_not_move() {
+        let model = elbow();
+        let mut clip = reversal();
+        clip.looped = false;
+        let settings = RotationSettings {
+            method: crate::RotationMethod::LocalTransport,
+            ..default()
+        };
+        let mut sampler = PoseSampler::new(settings);
+        let before = sample_arm(&mut sampler, &clip, &model, 0.5);
+        clip.keyframes[1].positions[1] = Vec3::Z;
+        let after = sample_arm(&mut sampler, &clip, &model, 0.5);
+        assert!(!before.abs_diff_eq(after, 1e-3));
+        assert_eq!(
+            after,
+            sample_arm(&mut PoseSampler::new(settings), &clip, &model, 0.5)
+        );
+    }
+
+    #[test]
+    fn moving_cross_fades_keep_the_same_particles_and_align_the_bone() {
+        use crate::RotationMethod::{CorrectedSlerp, LocalTransport, ShortestArc};
+        let model = elbow();
+        let clip = reversal();
+        let mut other = reversal();
+        for key in &mut other.keyframes {
+            for p in &mut key.positions {
+                *p += Vec3::Y;
+            }
+        }
+        for method in [ShortestArc, LocalTransport, CorrectedSlerp] {
+            let mut sampler = PoseSampler::new(RotationSettings {
+                method,
+                ..default()
+            });
+            let mut pose = SkeletonData::default();
+            for amount in [0., 0.25, 0.5, 0.75, 1.] {
+                let old = sample(&clip, 0.42 + 0.08 * amount, true, false).unwrap();
+                let new = sample(&other, 0.5 + 0.08 * amount, true, false).unwrap();
+                sampler.update_bones_blended(&mut pose, old, new, amount, &model);
+                let bone = pose.bone_matrices[0];
+                let start = Vec3::Y * amount;
+                let tip = old.position(1).lerp(new.position(1), amount);
+                assert!(bone.transform_point3(Vec3::ZERO).abs_diff_eq(start, 1e-5));
+                assert!(
+                    bone.transform_vector3(Vec3::X)
+                        .abs_diff_eq((tip - start).normalize(), 0.001)
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn moving_a_neighbor_does_not_twist_the_shortest_arc() {
+        let model = elbow();
         let mut skeleton = SkeletonData::default();
         let pivot = Vec3::new(3., 4., 5.);
         let tip = pivot + Vec3::Y;
@@ -408,8 +550,7 @@ mod tests {
                 time: 0.,
                 positions: vec![pivot, tip, tip + neighbor],
             };
-            let pose = (&frame, &frame, 0.);
-            update_bones_blended(&mut skeleton, pose, pose, 1., &model);
+            sample_paused_pose(&mut skeleton, &model, &single(frame), 0.);
 
             assert_eq!(skeleton.particle_positions[..2], [pivot, tip]);
             let skin = skeleton.skin_matrices[0];
@@ -435,16 +576,25 @@ mod tests {
             positions: rest.positions.iter().map(|p| *p + 2. * Vec3::Y).collect(),
         };
         let mut skeleton = SkeletonData::default();
+        let rest = single(rest);
+        let shifted = single(shifted);
         for amount in [0., 0.5, 1.] {
-            update_bones_blended(
+            PoseSampler::default().update_bones_blended(
                 &mut skeleton,
-                (&rest, &rest, 0.),
-                (&shifted, &shifted, 0.),
+                sample(&rest, 0., false, false).unwrap(),
+                sample(&shifted, 0., false, false).unwrap(),
                 amount,
                 &model,
             );
-            assert_eq!(skeleton.particle_positions.len(), rest.positions.len());
-            for (&position, &origin) in skeleton.particle_positions.iter().zip(&rest.positions) {
+            assert_eq!(
+                skeleton.particle_positions.len(),
+                rest.keyframes[0].positions.len()
+            );
+            for (&position, &origin) in skeleton
+                .particle_positions
+                .iter()
+                .zip(&rest.keyframes[0].positions)
+            {
                 assert!(position.abs_diff_eq(origin + 2. * amount * Vec3::Y, 1e-5));
             }
             for matrix in &skeleton.skin_matrices[..model.stick_particle_indices.len()] {

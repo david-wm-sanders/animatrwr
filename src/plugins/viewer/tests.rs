@@ -315,6 +315,24 @@ fn configure_set_spawns_a_filtered_paused_pose_in_one_update() {
 }
 
 #[test]
+fn f6_keeps_the_rotation_selection_between_views() {
+    use bevy_voxel_anim::{RotationMethod::*, RotationSettings};
+    let mut app = viewer_with_catalog();
+    let world = app.world_mut();
+    for (key, expected, count) in [
+        (KeyCode::F6, LocalTransport, 1),
+        (KeyCode::KeyX, LocalTransport, 2),
+        (KeyCode::F6, CorrectedSlerp, 2),
+        (KeyCode::KeyX, CorrectedSlerp, 1),
+        (KeyCode::F6, ShortestArc, 1),
+    ] {
+        press_shortcut(world, key);
+        assert_eq!(world.resource::<RotationSettings>().method, expected);
+        assert_eq!(world.query::<&SkeletonData>().iter(world).count(), count);
+    }
+}
+
+#[test]
 #[expect(
     clippy::float_cmp,
     reason = "Switching geometry must leave the paused transition clock unchanged"

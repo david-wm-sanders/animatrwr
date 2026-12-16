@@ -311,6 +311,46 @@ fn tab_traversal_reverses_and_cancelled_quit_returns_space_to_playback() {
 }
 
 #[test]
+fn rotation_cycles_while_paused_without_losing_the_startup_range() {
+    use bevy_voxel_anim::{RotationMethod, RotationSettings, TransportRange};
+    let mut app = viewer();
+    let range = TransportRange::new(145., 171.).unwrap();
+    app.insert_resource(crate::plugins::viewer::photo::Notice {
+        result: Ok("screenshots/previous.png".into()),
+    });
+    app.insert_resource(RotationSettings { range, ..default() });
+    type_key(&mut app, KeyCode::Space, " ");
+    assert!(!playing(app.world_mut()));
+    type_key(&mut app, KeyCode::F6, "");
+    assert_eq!(text::<Description>(app.world_mut()), "Bone rotation");
+    assert_eq!(
+        text::<Detail>(app.world_mut()).replace(['\u{2068}', '\u{2069}'], ""),
+        "Local transport (145°–171°)"
+    );
+    let entity = tool_entity(app.world_mut(), Control::Rotation);
+    app.world_mut().trigger(Activate { entity });
+    app.update();
+    assert_eq!(
+        app.world().resource::<RotationSettings>().method,
+        RotationMethod::CorrectedSlerp
+    );
+    type_key(&mut app, KeyCode::F6, "");
+    assert_eq!(
+        *app.world().resource::<RotationSettings>(),
+        RotationSettings { range, ..default() }
+    );
+    assert!(!playing(app.world_mut()));
+    advance(&mut app, 1750);
+    assert_eq!(popup_alpha(&mut app), None);
+    type_key(&mut app, KeyCode::KeyF, "f");
+    type_key(&mut app, KeyCode::F6, "");
+    assert_eq!(
+        app.world().resource::<RotationSettings>().method,
+        RotationMethod::ShortestArc
+    );
+}
+
+#[test]
 fn loop_key_and_button_share_the_selected_state() {
     let mut app = viewer();
     let entity = tool_entity(app.world_mut(), Control::Loop);
@@ -464,6 +504,7 @@ fn physical_and_widget_bindings_agree_across_modes() {
             Control::BindPose,
             Control::Skeleton,
             Control::Hollow,
+            Control::Rotation,
             Control::Hud,
             Control::Loop,
             Control::Play,

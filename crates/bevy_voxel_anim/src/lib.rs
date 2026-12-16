@@ -22,6 +22,7 @@ pub mod components;
 mod material;
 mod mesh;
 mod point_cloud;
+mod rotation;
 mod snapshot;
 mod spawn;
 
@@ -34,6 +35,7 @@ use components::AnimationFinished;
 pub use material::{SkinnedBillboardMaterial, SkinnedUniforms, VoxelRenderSettings};
 pub use mesh::build_voxel_billboard_mesh;
 pub use point_cloud::{CharacterHollowing, VoxelHollowing, surface_points};
+pub use rotation::{PoseSampler, RotationMethod, RotationSettings, TransportRange};
 pub use snapshot::{VoxelDraws, VoxelSnapshot};
 pub use spawn::{spawn_voxel_character, spawn_voxel_character_with_playback};
 
@@ -42,8 +44,9 @@ pub use spawn::{spawn_voxel_character, spawn_voxel_character_with_playback};
 /// [`VoxelAnimSet::Animate`]. Rendering and cache internals are available at the crate root.
 pub mod prelude {
     pub use crate::{
-        CharacterHollowing, LoopMode, VoxelAnimPlugin, VoxelAnimSet, VoxelHollowing,
-        VoxelRenderSettings, VoxelSpawnSet,
+        CharacterHollowing, LoopMode, PoseSampler, RotationMethod, RotationSettings,
+        TransportRange, VoxelAnimPlugin, VoxelAnimSet, VoxelHollowing, VoxelRenderSettings,
+        VoxelSpawnSet,
         components::{
             AnimationFinished, AnimationPlayer, AnimationSet, ClipTransition,
             PendingVoxelCharacter, SkeletonData, VoxelModelRef, VoxelSpawnFailed,
@@ -96,6 +99,7 @@ impl Plugin for VoxelAnimPlugin {
         }
         app.add_plugins(MaterialPlugin::<SkinnedBillboardMaterial>::default())
             .init_resource::<VoxelRenderSettings>()
+            .init_resource::<RotationSettings>()
             .init_resource::<VoxelGeometryCache>()
             .add_message::<AnimationFinished>()
             .configure_sets(

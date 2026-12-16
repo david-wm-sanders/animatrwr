@@ -1,6 +1,6 @@
 # animatrwr — Forearm rotation continuity near a half-turn
 
-**Status** — Checkpoint C decided · Support three rotation methods · Implementation pending
+**Status** — Checkpoint C decided · Support three rotation methods · Implemented and verified · Interactive review pending
 
 Can we keep the forearm voxels moving smoothly when a stick points almost opposite its bind direction? In vanilla clip 50 the left forearm swings just **6.90°** while the attached points roll **175.74°** in one frame. Find out when that motion is visible and whether we can reduce it while keeping the sleeve aligned with the elbow and hand.
 
@@ -309,13 +309,13 @@ Playback ranges overlapped. Both local runs had higher entry p95, which is the s
 | --- | --- | --- |
 | **Shortest arc** · default | Rotate from the bind direction to the sampled stick. Preserves existing playback, including the 175.74° roll in clip 50. | Stateless. Keep the existing `glam` fallback axis and threshold. Baseline for timing and rendering. |
 | **Local transport** · configurable | Blend towards the transported orientation near reversal. At 150°–175° it preserved the clip 50 shoulders and the lasso, but introduced 43 flags including clips 376 and 169. | Reconstruct from authored keys for repeatable seeks. The prototype cached tables. Standard playback timings overlapped the baseline. |
-| **Corrected SLERP** · reference | Interpolate the shorter quaternion path between key orientations, then apply the smallest swing that aligns the result to the sampled stick. Preserves key orientations. Zero Stage 5 flags, though clip 145 still rolled 171.01° during a larger swing. | Evaluate from the surrounding keys and sample time. Live cross-fades and LAB BENCH cost remain unverified. |
+| **Corrected SLERP** · reference | Interpolate the shorter quaternion path between key orientations, then apply the smallest swing that aligns the result to the sampled stick. Preserves key orientations. Zero Stage 5 flags, though clip 145 still rolled 171.01° during a larger swing. | Evaluate from the surrounding keys and sample time. See the implementation results below for moving cross-fades and LAB BENCH timings. |
 
 The Stage 5 scan measured peak stick alignment error of 0.041° for shortest arc and local transport, and below 0.001° for corrected SLERP. Keep the same particle interpolation, pivot and inverse bind transform across methods.
 
 ### Local transport angle range
 
-Measure the angle between each stick's bind direction and its current sampled direction. Expose **low** and **high** in degrees. Start with the visually preferred **150° → 175°** as the proposed default range when local transport is selected.
+Measure the angle between each stick's bind direction and its current sampled direction. Expose **low** and **high** in degrees. Start with the visually preferred **150° → 175°** as the default range when local transport is selected.
 
 | Angle from bind | Rotation |
 | --- | --- |
@@ -325,13 +325,57 @@ Measure the angle between each stick's bind direction and its current sampled di
 
 Require finite values satisfying `0° ≤ low < high ≤ 180°`. The range applies only to local transport. Keep it independent of the near-opposite fallback threshold.
 
-### Proposed implementation and verification
+### Implementation and verification
 
-- [ ] Expose one shared rotation setting in `bevy_voxel_anim`. Default to shortest arc without preparing transport tables. Returning to shortest arc must restore the baseline at the same pose.
-- [ ] Use the same selection for viewer playback, LAB BENCH, Photographrwr camera planning and capture. Agree on viewer controls and CLI spelling before implementation. Record the method and any active range in benchmark and capture diagnostics.
-- [ ] Test invalid ranges, exact boundaries, repeated crossings, twist unwrapping, loop seams, seeking, reverse playback, moving cross-fades and cache invalidation after asset reload.
-- [ ] Compare all three methods at matched times on clip 50, the invisible lasso, clips 169 and 376, the larger swing in clip 145 and the near-half-turn in clip 398. Check shoulder silhouettes as well as forearm roll, joint alignment and animated bounds.
-- [ ] Verify unchanged defaults against production captures and run matched Standard benchmarks for all three methods. Document the options, known artefacts and how to return to shortest arc.
+**Agreed controls** — F6 and a Special button cycle shortest arc → local transport → corrected SLERP, with a notification. Set the initial method with `--rotation shortest-arc|local-transport|corrected-slerp` and the range with `--transport-range 150,175`. Remember the startup range when cycling. Timed benchmarks keep the requested method fixed.
+
+- [x] Expose one shared rotation setting in `bevy_voxel_anim`. Default to shortest arc without preparing transport tables. Returning to shortest arc must restore the baseline at the same pose.
+- [x] Use the same selection for viewer playback, LAB BENCH, Photographrwr camera planning and capture. Agree on viewer controls and CLI spelling before implementation. Record the method and any active range in benchmark and capture diagnostics.
+- [x] Test invalid ranges, exact boundaries, repeated crossings, twist unwrapping, loop seams, seeking, reverse playback, moving cross-fades and cache invalidation after asset reload.
+- [x] Compare all three methods at matched times on clip 50, the invisible lasso, clips 169 and 376, the larger swing in clip 145 and the near-half-turn in clip 398. Check shoulder silhouettes as well as forearm roll, joint alignment and animated bounds.
+- [x] Verify unchanged defaults against production captures and run matched Standard benchmarks for all three methods. Document the options, known artefacts and how to return to shortest arc.
+
+### Implementation results · based on `8a32cef`
+
+[Rotation settings and sampling](../../crates/bevy_voxel_anim/src/rotation.rs) are shared by playback and offline framing. The default calls the original shortest arc directly. [Local transport](../../crates/bevy_voxel_anim/src/rotation/transport.rs) lazily caches up to 32 guides per sampler. Each guide checks the bind direction, key times and endpoints, duration and effective looping. Changing the settings clears the live cache. During a moving cross-fade both orientations follow the blended particle direction before interpolating the remaining twist.
+
+The [viewer and CLI instructions](../../README.md#bone-rotation) cover F6, the Special button, startup options and restoring shortest arc. The notification shows the configured angles whenever local transport becomes active.
+
+#### Matched captures
+
+Release Photographrwr commands, PNGs, test reports and benchmark logs are under `target/bone-rotation/plan-00017/implementation/` locally. The first comparison used the Stage 4 and 5 cameras and rates. Clip 398 used automatic framing at 1.65353, 1.6537775 and 1.65403 seconds. All **1,608** images had visible content and at least 16 pixels of clearance from the nearest edge.
+
+| Case | Frames per method | Result |
+| --- | ---: | --- |
+| 50 · agent and pink cowboy | 68 | All 204 images matched the corresponding Stage 4 results pixel for pixel. The shoulder silhouettes held while the forearms differed. |
+| Invisible lasso · pink cowboy | 40 | Default and local transport matched the Stage 5 previews. The raised arm and hat were clear at frame 31. |
+| 169 · banana chick and 376 · agent | 160 | Default and local transport matched Stage 5, reproducing the known local transport regressions. |
+| 145 · agent | 265 | Compared the larger swing around frame 16. Retain the Stage 5 warning about rapid roll with corrected SLERP. |
+| 398 · banana chick | 3 | All three default captures matched Stage 1. At the middle sample the two alternatives gave a different forearm orientation from shortest arc. |
+
+After adjusting loop handling for clips whose first key is after zero and aligning both cross-fade orientations to the blended stick, the release build repeated all 204 clip 50 captures byte for byte. Using `--transport-range 125,167` changed 27 of 34 local transport PNGs on each model.
+
+#### Automated verification
+
+- `cargo fmt --all --check`, workspace all-target checks, strict Clippy and `cargo test --workspace --locked` passed (216 tests). The final workspace run included the popup change allowing a fresh F6 notification to replace an older capture result.
+- The sampler tests cover invalid ranges, exact thresholds, repeated transitions, signed twist unwrapping, loop seams, seeking in both directions, moving cross-fades, off-axis bounds, changed keys and restoration of the original matrices.
+- Viewer tests exercise F6, the Special button, the localised notification, pausing, search suppression and switching views. CLI tests cover all three launch modes and invalid combinations.
+- The ten additional installed-content and GPU tests passed with `cargo test -p animatrwr --locked --lib --bin animatrwr -- --ignored --test-threads=1`, including F12 and Photographrwr.
+
+#### Standard LAB BENCH
+
+Six fresh release processes ran `--benchmark --standard --package game/vanilla --rotation <method>` in the order below. As in Stage 5, the 267-model running grid used Faces, 522,838 GPU points, 800 × 600, AutoNoVsync and ten cycles on the RTX 5070 Ti. Each run reported 268 cache misses and 267,000 playing / zero paused material writes. Times are median / p95 milliseconds for 500 frames per playback state and ten five-frame transitions. Cold entry is a single five-frame measurement.
+
+| Run and method | Playing | Paused | Cold entry | Entry | Exit |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 1 · `shortest-arc` | 16.013 / 17.873 | 8.746 / 10.021 | 132.740 | 51.846 / 54.726 | 13.064 / 14.320 |
+| 2 · `local-transport` | 15.974 / 17.782 | 8.721 / 9.511 | 128.516 | 53.498 / 58.879 | 13.518 / 15.481 |
+| 3 · `corrected-slerp` | 16.853 / 18.344 | 9.534 / 11.083 | 140.605 | 56.252 / 61.165 | 13.514 / 14.948 |
+| 4 · `corrected-slerp` | 17.250 / 19.075 | 9.413 / 10.284 | 136.022 | 56.942 / 58.352 | 13.585 / 15.244 |
+| 5 · `local-transport` | 15.823 / 17.132 | 8.676 / 9.367 | 137.002 | 53.085 / 55.076 | 13.662 / 14.467 |
+| 6 · `shortest-arc` | 16.045 / 17.330 | 8.653 / 9.307 | 141.274 | 52.703 / 64.696 | 13.606 / 14.539 |
+
+Local transport at 150°–175° was within 0.23 ms of the default playback median. Corrected SLERP cost about 0.8–1.2 ms more per frame in these runs. No method kept p95 below 16.67 ms. This workload measures the running grid and does not establish the cost of every clip or custom range.
 
 ## Review log
 
@@ -343,3 +387,4 @@ Require finite values satisfying `0° ≤ low < high ≤ 180°`. The range appli
 | B · Candidate comparison | `26f0978` · 884 frames, ten blends, three controls and separate fallback tests | User preferred local transport at 150°–175°. Full-clip closed transport caused a significant shoulder artefact. |
 | Stage 5 · Verification | `24f76cb` · Five rigs, 556 clips, 2,072 accepted PNGs and four Standard runs | Local transport preserved the lasso and clip 50 shoulders but introduced 43 flags, including clips 376 and 169. |
 | C · Decision | `372ff2c` · Stage 5 results and user decision | Keep production shortest arc as the default. Support configurable local transport and corrected SLERP alongside it. |
+| Implementation | Based on `8a32cef` · 1,608 matched images, 272 repeat and custom-range images, six Standard runs | All automated checks above passed. Review F6 and the Special button interactively with `cargo dev`. |

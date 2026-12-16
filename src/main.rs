@@ -4,7 +4,7 @@ mod packages;
 
 use animatrwr::{
     ViewerPlugin,
-    plugins::photographrwr::run_headless_package,
+    plugins::photographrwr::run_headless_package_with_rotation,
     plugins::viewer::{AnimationViewer, BenchmarkPreset, LabBenchPlugin},
 };
 use bevy::prelude::*;
@@ -63,11 +63,13 @@ fn main() -> AppExit {
         package: args.packages.package.take(),
         animations_from: args.packages.animations_from.take(),
     };
+    let rotation = args.rotation_settings();
     if args.render {
-        return run_headless_package(request, args.into_request());
+        return run_headless_package_with_rotation(request, args.into_request(), rotation);
     }
     let benchmark = args.benchmark;
     let mut app = App::new();
+    app.insert_resource(rotation);
     if let Some(language) = args.language {
         app.insert_resource(language);
     }

@@ -7,7 +7,7 @@ use crate::plugins::viewer::{
 use bevy::prelude::*;
 use bevy_rwr_assets::VoxelAnimationAsset;
 use bevy_voxel_anim::{
-    VoxelHollowing, VoxelRenderSettings,
+    RotationMethod, RotationSettings, VoxelHollowing, VoxelRenderSettings,
     components::{AnimationPlayer, AnimationSet},
 };
 
@@ -18,10 +18,11 @@ enum Playback {
     Replay,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 enum Display {
     Colours(bool),
     Hollow(VoxelHollowing),
+    Rotation(RotationSettings),
     Playback(Playback),
     Photo,
     Command(Control, bool, bool),
@@ -37,6 +38,7 @@ pub(super) struct Presentation<'w, 's> {
     availability: Availability<'w, 's>,
     settings: Res<'w, VoxelRenderSettings>,
     hollowing: Res<'w, ViewerHollowing>,
+    rotation: Res<'w, RotationSettings>,
     players: Query<'w, 's, (&'static AnimationPlayer, &'static AnimationSet)>,
     clips: Res<'w, Assets<VoxelAnimationAsset>>,
 }
@@ -46,6 +48,7 @@ impl Presentation<'_, '_> {
         let display = match id {
             Control::Colours => Display::Colours(self.settings.bone_colors),
             Control::Hollow => Display::Hollow(self.hollowing.active),
+            Control::Rotation => Display::Rotation(*self.rotation),
             Control::Play => Display::Playback(self.playback()),
             Control::Photo => Display::Photo,
             _ => Display::Command(
@@ -101,7 +104,7 @@ impl Presentation<'_, '_> {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct ToolState {
     display: Display,
     pub disabled: Option<Unavailable>,
@@ -113,6 +116,7 @@ impl ToolState {
         match self.display {
             Display::Colours(_) => Icon::Bone,
             Display::Hollow(mode) => mode.into(),
+            Display::Rotation(_) => Icon::Rotation,
             Display::Playback(Playback::Play) => Icon::Play,
             Display::Playback(Playback::Pause) => Icon::Pause,
             Display::Playback(Playback::Replay) => Icon::Replay,
@@ -140,6 +144,7 @@ impl ToolState {
                     c.msg_model_colours()
                 },
             ),
+            Display::Rotation(settings) => (c.msg_rotation(), rotation_label(c, settings)),
             Display::Hollow(mode) => (
                 c.msg_hollow(),
                 match mode {
@@ -197,12 +202,24 @@ impl ToolState {
     }
 }
 
+pub(super) fn rotation_label(c: &Controls, settings: RotationSettings) -> String {
+    match settings.method {
+        RotationMethod::ShortestArc => c.msg_shortest_arc(),
+        RotationMethod::CorrectedSlerp => c.msg_corrected_slerp(),
+        RotationMethod::LocalTransport => {
+            let (low, high) = settings.range.degrees();
+            c.msg_local_transport(low.to_string(), high.to_string())
+        }
+    }
+}
+
 pub(super) fn icon(id: Control, grid: bool) -> Icon {
     match id {
         Control::Photo => Icon::Camera,
         Control::Play => Icon::Pause,
         Control::Colours => Icon::Bone,
         Control::Hollow => Icon::Solid,
+        Control::Rotation => Icon::Rotation,
         Control::Back => Icon::Back,
         Control::Step => Icon::Step,
         Control::Previous => Icon::Prev,
@@ -259,6 +276,7 @@ pub(super) fn title(id: Control, grid: bool, c: &Controls) -> String {
         Control::Fullscreen => c.msg_fullscreen(),
         Control::Colours => c.msg_toggle_colours(),
         Control::Hollow => c.msg_hollow(),
+        Control::Rotation => c.msg_rotation(),
         Control::Play => c.msg_play_help(),
         Control::Previous => c.msg_previous(),
         Control::Next => c.msg_next(),

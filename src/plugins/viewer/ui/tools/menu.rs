@@ -209,6 +209,7 @@ pub(super) fn reference(c: &Controls, grid: bool) -> (String, String) {
             Control::Colours,
             Control::Sync,
             Control::Hollow,
+            Control::Rotation,
         ]
         .map(describe),
     );

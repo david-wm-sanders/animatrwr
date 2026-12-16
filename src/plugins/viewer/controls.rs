@@ -17,12 +17,28 @@ pub(super) fn register(app: &mut App) {
     app.add_systems(Update, select_hollowing.in_set(ViewerSet::Shortcuts));
     app.add_systems(
         Update,
-        (display_shortcuts, model_shortcuts, playback_shortcuts)
+        (
+            display_shortcuts,
+            rotation_shortcut,
+            model_shortcuts,
+            playback_shortcuts,
+        )
             .in_set(ViewerSet::Shortcuts)
             .run_if(|search: Res<SearchState>, frame: Res<Frame>| {
                 frame.interactive && !search.open
             }),
     );
+}
+
+fn rotation_shortcut(frame: Res<Frame>, mut rotation: ResMut<bevy_voxel_anim::RotationSettings>) {
+    use bevy_voxel_anim::RotationMethod;
+    if frame.has(Control::Rotation) {
+        rotation.method = match rotation.method {
+            RotationMethod::ShortestArc => RotationMethod::LocalTransport,
+            RotationMethod::LocalTransport => RotationMethod::CorrectedSlerp,
+            RotationMethod::CorrectedSlerp => RotationMethod::ShortestArc,
+        };
+    }
 }
 
 fn select_hollowing(

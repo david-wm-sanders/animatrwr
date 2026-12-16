@@ -20,6 +20,7 @@ const CORAL: Pixel = [255, 117, 102, 255];
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Icon {
     Bone,
+    Rotation,
     Camera,
     Play,
     Pause,
@@ -75,6 +76,7 @@ impl Icons {
     pub fn new(images: &mut Assets<Image>) -> Self {
         let variants = [
             Icon::Bone,
+            Icon::Rotation,
             Icon::Camera,
             Icon::Play,
             Icon::Pause,
@@ -149,6 +151,12 @@ impl Icon {
         let radius = (x - 8).pow(2) + (y - 8).pow(2);
         match self {
             Self::Bone => bone(x, y),
+            Self::Rotation
+                if (5..=9).contains(&x) && (5..=9).contains(&y) && (x - y).abs() <= 1 =>
+            {
+                GOLD
+            }
+            Self::Rotation => sprite(x, y, 0x381c_2221_8142_3c00, MINT),
             Self::Play if (4..=13).contains(&x) && (2 * y - 15).abs() <= 17 - x => MINT,
             Self::Pause if (3..=12).contains(&y) && matches!(x,3..=6|9..=12) => GOLD,
             Self::Replay if (2..=7).contains(&x) && (2..=7).contains(&y) && y >= x => LIGHT,

@@ -61,6 +61,12 @@ impl Plugin for LabBenchPlugin {
             "LAB BENCH partial_grid={}",
             app.world().contains_resource::<PartialGrid>()
         );
+        let rotation = app
+            .world()
+            .get_resource::<bevy_voxel_anim::RotationSettings>()
+            .copied()
+            .unwrap_or_default();
+        println!("LAB BENCH rotation={rotation}");
         app.insert_resource(WinitSettings::continuous())
             .init_resource::<BenchmarkPreset>()
             .init_resource::<BenchmarkProgress>()

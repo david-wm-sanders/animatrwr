@@ -1,6 +1,7 @@
 //! Validate application modes before starting Bevy or discovering game assets.
 use animatrwr::plugins::photographrwr::{PhotoRequest, Sampling, SkeletonMode};
 use animatrwr::plugins::viewer::ViewerLanguage;
+use bevy_voxel_anim::{RotationMethod, RotationSettings, TransportRange};
 use clap::{Args, CommandFactory, Parser, error::ErrorKind};
 use std::path::{Path, PathBuf};
 
@@ -42,6 +43,17 @@ pub struct Cli {
     /// Viewer language tag. Defaults to the system language, falling back to en-GB.
     #[arg(long, value_name = "LOCALE", conflicts_with_all = ["render", "inventory"])]
     pub language: Option<ViewerLanguage>,
+
+    /// Bone rotation for the viewer, LAB BENCH and Photographrwr.
+    #[arg(long, value_parser = rotation_method,
+        value_name = "shortest-arc|local-transport|corrected-slerp",
+        default_value = "shortest-arc", conflicts_with = "inventory")]
+    rotation: RotationMethod,
+
+    /// Local transport transition in degrees from bind. Also applies when switching with F6.
+    #[arg(long, value_parser = transport_range, value_name = "LOW,HIGH",
+        default_value = "150,175", conflicts_with = "inventory")]
+    transport_range: TransportRange,
 
     /// Run the automated LAB BENCH benchmark.
     #[arg(long, conflicts_with = "render")]
@@ -213,7 +225,32 @@ struct Photographrwr {
     padding: f32,
 }
 
+fn rotation_method(s: &str) -> Result<RotationMethod, &'static str> {
+    match s {
+        "shortest-arc" => Ok(RotationMethod::ShortestArc),
+        "local-transport" => Ok(RotationMethod::LocalTransport),
+        "corrected-slerp" => Ok(RotationMethod::CorrectedSlerp),
+        _ => Err("choose shortest-arc, local-transport or corrected-slerp"),
+    }
+}
+
+fn transport_range(s: &str) -> Result<TransportRange, &'static str> {
+    let error = "expected LOW,HIGH in degrees, for example 150,175";
+    let (low, high) = s.split_once(',').ok_or(error)?;
+    TransportRange::new(
+        low.trim().parse().map_err(|_| error)?,
+        high.trim().parse().map_err(|_| error)?,
+    )
+}
+
 impl Cli {
+    pub fn rotation_settings(&self) -> RotationSettings {
+        RotationSettings {
+            method: self.rotation,
+            range: self.transport_range,
+        }
+    }
+
     #[expect(
         clippy::expect_used,
         reason = "Clap requires --output for --render before conversion"
@@ -374,6 +411,41 @@ impl Photographrwr {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rotation_options() {
+        let parse =
+            |s: &str| Cli::try_parse_from(std::iter::once("animatrwr").chain(s.split_whitespace()));
+        assert_eq!(
+            parse("").unwrap().rotation_settings(),
+            RotationSettings::default()
+        );
+        for mode in [
+            "",
+            "--benchmark",
+            "--render --model agent --output shot.png",
+        ] {
+            let opts = parse(&format!(
+                "{mode} --rotation local-transport --transport-range 145,171.5"
+            ))
+            .unwrap();
+            assert_eq!(opts.rotation, RotationMethod::LocalTransport);
+            assert_eq!(opts.transport_range.degrees(), (145., 171.5));
+            assert_eq!(
+                parse(&format!("{mode} --rotation corrected-slerp"))
+                    .unwrap()
+                    .rotation,
+                RotationMethod::CorrectedSlerp
+            );
+        }
+        for invalid in [
+            "0,0", "0,181", "175,150", "-1,90", "90", "1,2,3", "NaN,175", "120,inf",
+        ] {
+            assert!(parse(&format!("--transport-range={invalid}")).is_err());
+        }
+        assert!(parse("--rotation unknown").is_err());
+        assert!(parse("--list-packages --rotation shortest-arc").is_err());
+    }
 
     #[test]
     fn skeleton_options_respect_render_and_benchmark_modes() {

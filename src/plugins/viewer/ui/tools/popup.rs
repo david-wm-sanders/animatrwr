@@ -84,6 +84,7 @@ pub(super) struct State {
     prefer_hover: bool,
     elapsed: f32,
     showing: bool,
+    rotation_notice: bool,
 }
 
 struct Content {
@@ -213,7 +214,12 @@ impl View<'_, '_> {
 pub(super) fn update(
     mut commands: Commands,
     (time, mut state): (Res<Time<Real>>, Local<State>),
-    (notice, messages): (Option<Res<Notice>>, Res<Hud>),
+    (notice, messages, rotation, controls): (
+        Option<Res<Notice>>,
+        Res<Hud>,
+        Res<bevy_voxel_anim::RotationSettings>,
+        Res<Controls>,
+    ),
     focus: Res<InputFocus>,
     toolbar: Single<&Visibility, (With<ToolPanel>, Without<Popup>)>,
     buttons: Query<(Entity, &Control, Ref<Tool>, &Hovered)>,
@@ -243,7 +249,23 @@ pub(super) fn update(
     };
     state.elapsed += time.delta_secs();
     let mut title_colour = Color::WHITE;
+    // The newest notification wins. Keep a simultaneous capture result visible.
+    let switched = rotation.is_changed() && !rotation.is_added();
+    let notice = notice.filter(|photo| {
+        if switched && !photo.is_changed() {
+            commands.remove_resource::<Notice>();
+            return false;
+        }
+        true
+    });
+    if switched && notice.is_none() {
+        state.rotation_notice = true;
+        state.target = target;
+        state.elapsed = 0.;
+        state.showing = true;
+    }
     let duration = if let Some(notice) = &notice {
+        state.rotation_notice = false;
         if notice.is_changed() {
             // A completion supersedes the help for the button that launched it.
             state.target = target;
@@ -261,6 +283,18 @@ pub(super) fn update(
         if state.elapsed >= NOTICE + FADE {
             commands.remove_resource::<Notice>();
         }
+        NOTICE
+    } else if state.rotation_notice {
+        if switched || controls.is_changed() {
+            view.set(Content {
+                icon: Icon::Rotation,
+                title: controls.msg_rotation_title(),
+                detail: presentation::rotation_label(&controls, *rotation),
+                shortcut: String::new(),
+            });
+        }
+        title_colour = ACCENT;
+        state.rotation_notice = state.elapsed < NOTICE + FADE;
         NOTICE
     } else {
         let changed = state.target != target;

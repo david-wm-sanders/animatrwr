@@ -150,6 +150,7 @@ impl Plugin for PhotographrwrPlugin {
 fn start_loading(
     device: Res<bevy::render::renderer::RenderDevice>,
     request: Res<PhotoRequest>,
+    rotation: Res<bevy_voxel_anim::RotationSettings>,
     loader: SelectionLoader,
     mut commands: Commands,
     mut preparation: ResMut<Preparation>,
@@ -163,6 +164,7 @@ fn start_loading(
         return;
     }
 
+    println!("Photographrwr rotation={}", *rotation);
     preparation.advance("loading model and animation XML");
     if let Some(package) = loader.assets.package.as_deref() {
         println!("Photographrwr {package} clip={}", request.animation);
@@ -249,6 +251,7 @@ pub(super) fn prepare_subject(commands: &mut Commands, selection: &Selection, ti
 
 #[derive(bevy::ecs::system::SystemParam)]
 struct CharacterAssets<'w, 's> {
+    rotation: Res<'w, bevy_voxel_anim::RotationSettings>,
     frames: Res<'w, Frames>,
     selection: Res<'w, Selection>,
     models: Res<'w, Assets<VoxelModelAsset>>,
@@ -332,9 +335,10 @@ impl CharacterAssets<'_, '_> {
                 .get(&self.selection.animations)
                 .ok_or("Missing animation during framing")?;
             let clip = &animation.clips[animation.name_to_index[&self.selection.clip]];
+            let mut sampler = bevy_voxel_anim::PoseSampler::new(*self.rotation);
             let mut sample = skeleton.clone();
             for &time in &self.frames.times[1..] {
-                bevy_voxel_anim::sample_paused_pose(&mut sample, model, clip, time);
+                sampler.sample_paused_pose(&mut sample, model, clip, time);
                 include_pose(&sample)?;
             }
         }

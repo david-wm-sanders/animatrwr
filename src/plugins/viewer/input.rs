@@ -59,6 +59,7 @@ shortcuts!(
     ChangeView,
     ToggleColours,
     CycleHollowing,
+    CycleRotation,
     TakePhoto,
     TogglePlayback,
     PreviousClip,
@@ -94,6 +95,7 @@ pub(super) enum Control {
     Fullscreen,
     Colours,
     Hollow,
+    Rotation,
     Play,
     Previous,
     Next,
@@ -153,6 +155,7 @@ impl Control {
             Self::Fullscreen => &[KeyCode::F11],
             Self::Colours => &[KeyCode::KeyC],
             Self::Hollow => &[KeyCode::F5],
+            Self::Rotation => &[KeyCode::F6],
             Self::Play => &[KeyCode::Space],
             Self::Previous => &[KeyCode::KeyP, KeyCode::ArrowLeft],
             Self::Next => &[KeyCode::KeyN, KeyCode::ArrowRight],
@@ -426,6 +429,8 @@ fn spawn_controller(mut commands: Commands, mut inputs: ResMut<CustomInputs>) {
             @shortcut::<ToggleColours>(Control::Colours, bind(Control::Colours))
             --
             @shortcut::<CycleHollowing>(Control::Hollow, bind(Control::Hollow))
+            --
+            @shortcut::<CycleRotation>(Control::Rotation, bind(Control::Rotation))
             --
             @shortcut::<Find>(Control::Search, bind(Control::Search))
             --
