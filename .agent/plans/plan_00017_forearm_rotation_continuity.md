@@ -1,6 +1,6 @@
 # animatrwr — Forearm rotation continuity near a half-turn
 
-**Status** — Checkpoint B reviewed · Stage 5 next
+**Status** — Stage 5 complete · New regressions found · Stage 6 next
 
 Can we keep the forearm voxels moving smoothly when a stick points almost opposite its bind direction? In vanilla clip 50 the left forearm swings just **6.90°** while the attached points roll **175.74°** in one frame. Find out when that motion is visible and whether we can reduce it while keeping the sleeve aligned with the elbow and hand.
 
@@ -14,7 +14,7 @@ Keep the [shortest-arc playback restored in plan 00016](archive/plan_00016_inves
 | 2 | Compare NLERP and SLERP between authored keys | Complete · Both models |
 | 3 | Try rotation-minimising transport | Complete · Both models |
 | 4 | Try a gradual correction near reversal | Complete · B favours local transport at 150°–175° |
-| 5 | Verify motion, playback consistency and cost | |
+| 5 | Verify motion, playback consistency and cost | Complete · Local transport introduced new flips |
 | 6 | Recommend an approach or retain shortest arc | C · Decide together |
 
 ## Starting evidence · 15 December 2026
@@ -219,12 +219,64 @@ Carry local transport at 150°–175° into wider verification. Retain productio
 
 ## Stage 5 — Verify the shortlist
 
-- [ ] Recheck both shoulders on the cowboy and agent against the [Stage 4 reference](ref/plan_00017_stage4_compare-10.webp). Inspect the shoulder silhouette throughout the loop alongside the forearm's entry into and exit from the correction range.
+- [x] Recheck both shoulders on the cowboy and agent against the [Stage 4 reference](ref/plan_00017_stage4_compare-10.webp). Inspect the shoulder silhouette throughout the loop alongside the forearm's entry into and exit from the correction range.
+- [x] Recheck the flagged clips, then rescan the full library on all five rigs. Report cleared, persistent and new flags by clip and bone. Inspect peak roll, cumulative absolute roll over the same playback interval, voxel displacement and the complete loop. A smaller single-frame peak can hide the same unwanted twist spread over more frames.
+- [x] Inspect vanilla `walking`, `running`, `salute`, `still` and `celebrating` plus the [approved invisible lasso](archive/plan_00016_investigate_bone_rotational_anomalies.md#reference-case--pink-cowboy) if its original inputs are available. Match camera, full geometry, outlines, rig, sample time and view scale across variants. Include both forearms and control bones outside the affected range.
+- [x] Compare poses at identical timestamps across 30, 60 and 120 FPS, direct seeks, pauses, reverse playback, loops and cross-fades. Check finite matrices, bind identity, pivot placement, stick alignment, animated bounds and agreement between live playback and headless sampling.
+- [x] Run matched [LAB BENCH](../skills/benchmark-lab-bench/SKILL.md) comparisons for finalists. Report median and p95 frame times, preparation cost and any per-rig, per-clip or per-instance storage. Include cache invalidation on asset reload if a variant precomputes rotations.
 
-- [ ] Recheck the flagged clips, then rescan the full library on all five rigs. Report cleared, persistent and new flags by clip and bone. Inspect peak roll, cumulative absolute roll over the same playback interval, voxel displacement and the complete loop. A smaller single-frame peak can hide the same unwanted twist spread over more frames.
-- [ ] Inspect vanilla `walking`, `running`, `salute`, `still` and `celebrating` plus the [approved invisible lasso](archive/plan_00016_investigate_bone_rotational_anomalies.md#reference-case--pink-cowboy) if its original inputs are available. Match camera, full geometry, outlines, rig, sample time and view scale across variants. Include both forearms and control bones outside the affected range.
-- [ ] Compare poses at identical timestamps across 30, 60 and 120 FPS, direct seeks, pauses, reverse playback, loops and cross-fades. Check finite matrices, bind identity, pivot placement, stick alignment, animated bounds and agreement between live playback and headless sampling.
-- [ ] Run matched [LAB BENCH](../skills/benchmark-lab-bench/SKILL.md) comparisons for finalists. Report median and p95 frame times, preparation cost and any per-rig, per-clip or per-instance storage. Include cache invalidation on asset reload if a variant precomputes rotations.
+### Stage 5 results · Isolated trials based on `24f76cb`
+
+**Local transport at 150°–175° fixes the reported shoulder problem in clip 50, but introduces visible forearm flips elsewhere.** The [agent in clip 376](../../target/bone-rotation/plan-00017/stage5/flip-10.webp) is the clearest counterexample. Watch frames 0020 → 0021. Keep production shortest arc in place pending review.
+
+#### Catalogue scan
+
+The [scan](../../experiments/plan-00017/audit/src/bin/scan.rs) rechecked the flagged clips first, then the remaining clips. All 556 vanilla clips on five bind rigs yielded 4,765,015 stick samples per method at 60 Hz. Production reproduced every Stage 1 flag. One flag means a distinct **rig, clip and forearm** with at least one step over 90° absolute roll while swinging less than 10°. As in Stage 1, loop resets and the terminal sample of a loop are excluded from the flag test.
+
+| Forearm | Original flags | Cleared | Persistent | New | Local transport flags |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Left · 11 | 99 | 62 | 37 | 35 | 72 |
+| Right · 13 | 81 | 56 | 25 | 8 | 33 |
+| Both | 180 | 118 | 62 | 43 | 105 |
+
+Across **distinct clips**, 27 of the original 42 cleared completely, 15 remained flagged and 13 previously clear clips became flagged. The new clips were 56, 92, 93, 134, 169, 196, 207, 208, 385, 387, 392, 438 and 459. Clips 376 and 408 gained flags on additional rigs. The [per-rig and bone report](../../target/bone-rotation/plan-00017/stage5/flags.csv) gives the verdict and whole-pass peaks. The [individual events](../../target/bone-rotation/plan-00017/stage5/events.tsv) identify the exact qualifying steps, which can differ from the peaks.
+
+| Method | Median peak roll | Median total absolute roll | Median maximum voxel displacement |
+| --- | ---: | ---: | ---: |
+| Production | 129.34° | 721.29° | 5.01 |
+| Local transport | 81.06° | 523.17° | 3.57 |
+| Corrected SLERP reference | 16.92° | 355.79° | 0.87 |
+
+Medians cover the original 180 flagged combinations over matching playback intervals through the endpoint. Displacement measures roll alone in model units for each representative rig's bound voxels. Corrected SLERP produced **zero flags** under this definition. It still rolled 171.01° in clip 145 during a 29.05° swing. The [full scan](../../target/bone-rotation/plan-00017/stage5/scan.tsv) records loop resets separately. On the two chick rigs, clip 160's left forearm reset increased from 123.01° to 176.23° with local transport.
+
+#### Visual verification
+
+- [Shoulder comparison at one-sixth speed](../../target/bone-rotation/plan-00017/stage5/shoulders-10.webp) — The live calculation reproduced all 136 Stage 4 control and local frames on the agent and cowboy. Only forearm matrices changed across the 34 samples per model. Both shoulders kept their production shape through entry and exit. The centre column reuses Stage 4's full-clip transport for reference.
+- [Control poses](../../target/bone-rotation/plan-00017/stage5/controls.png) — On both models, walking, running and salute changed only the right forearm. The hand sits higher in the salute. Still matched exactly. Celebrating changed both forearms and brought the agent's attached voxels across the face at 0036. The right forearm peak increased from 59.71° to 77.91°. The original pink cowboy and lasso XML hashes matched plan 00016. All 40 lasso frames matched production pixel for pixel.
+- [New regressions](../../target/bone-rotation/plan-00017/stage5/regressions.png) — In clip 376, the agent's left forearm rolled **164.54°** during a 7.02° swing. Production rolled 19.43° on that step and corrected SLERP measured 5.06°. Local correction weight fell from 0.61 to 0.24. The banana chick in clip 169 rolled 136.85° at 0006 → 0007 while production rolled 0.92°. Both events occurred while leaving the correction range.
+
+Photographrwr rendered 2,072 accepted PNGs in 15 matched pairs with full geometry and outlines. Each pair had identical sampled particles and a fixed camera. The 512 × 512 vanilla sequences used 60 FPS, yaw 32°, pitch 18° and FOV 25°. The first two framings clipped raised limbs in celebrating, so both variants were recaptured at target `0.5,40,0.5` and distance 232. The lasso used its original 640 × 640 camera at 40 FPS. Both comparison WebPs decoded to their source frames. [Frame checks](../../target/bone-rotation/plan-00017/stage5/checks.csv) · [Commands](../../target/bone-rotation/plan-00017/stage5/commands.txt) · [Additional captures](../../target/bone-rotation/plan-00017/stage5/extra.txt)
+
+#### Playback and storage
+
+The [scratch Bevy build](../../experiments/plan-00017/verify/crates/bevy_voxel_anim/src/animation.rs) evaluated the candidate during playback. It transported through reachable keys, appended the sampled endpoint when necessary and spread residual twist only when the loop directions matched. For cross-fades it aligned both clip rotations to the blended stick and interpolated their signed twist. This is an experimental blend convention.
+
+- The ECS playback system and paused camera sampler agreed exactly on skin matrices for **7,614 poses per method** across six models, nine clips, direct seeks, paused poses and forward and reverse steps at 30, 60 and 120 Hz. Shared timestamps agreed across rates. Four fixed-pose transitions sampled at 61 weights on each model added 1,464 blend checks per method. Both endpoints matched. These probes cover fixed source poses during fades. Moving cross-fades still need review.
+- Bind identity, finite matrices, pivot and direction checks passed. Posed bounds enclosed all transformed voxel centres in the probes. Across the scan, production and local transport both peaked at 0.041° direction error and below 0.00001 units of pivot error. [Production probes](../../target/bone-rotation/plan-00017/stage5/probe-arc.txt) · [Candidate probes](../../target/bone-rotation/plan-00017/stage5/probe-local.txt)
+- The prototype lazily built a table for each active stick from its bind direction, clip timing and endpoint keys. Across 1,992 [cold preparations](../../target/bone-rotation/plan-00017/stage5/prep.tsv), median construction took 50 µs and the largest took 2.01 ms. Median storage was 12,964 bytes per table, maximum 190,552 bytes, excluding allocator overhead. Running needed one active stick per rig. Each worker retained up to 32 tables, with no new per-character state. Lookup checked source values on reuse. Changing an animation key in memory produced a new pose identical to a cold rebuild. Filesystem hot reload was not exercised.
+
+#### Standard LAB BENCH
+
+Four fresh release processes ran `--benchmark --standard --package game/vanilla` sequentially in the order below. The full grid used 267 models, local running, Faces, 522,838 GPU points, 800 × 600, AutoNoVsync, sticks off and Vulkan on an RTX 5070 Ti with driver 617.42. Each playback state used 120 warmup and 500 measured frames. Each run completed ten grid cycles. Values are median / p95 milliseconds except the single cold entry. Transitions cover five frames.
+
+| Run | Playing | Paused | Cold entry | Entry | Exit |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Production 1 | 16.328 / 17.709 | 8.910 / 9.627 | 136.220 | 52.299 / 57.008 | 13.708 / 15.113 |
+| Local 1 | 16.357 / 17.777 | 8.769 / 9.545 | 133.760 | 53.741 / 59.627 | 13.518 / 15.541 |
+| Local 2 | 16.298 / 17.888 | 8.687 / 9.412 | 137.507 | 53.030 / 70.219 | 13.587 / 16.405 |
+| Production 2 | 16.088 / 17.825 | 8.880 / 9.823 | 132.210 | 53.424 / 56.117 | 13.877 / 15.789 |
+
+Playback ranges overlapped. Both local runs had higher entry p95, which is the single slowest transition in ten cycles. Two runs per method cannot establish a repeatable cost. Every run recorded zero paused material writes, 267,000 playing writes and 2,680 geometry cache hits by the last grid. Misses stayed at 268 and mesh and buffer counts stayed at 191 and 268. [Benchmark CSV](../../target/bone-rotation/plan-00017/stage5/bench.csv)
 
 ## Stage 6 — Decide together
 
@@ -241,4 +293,5 @@ Carry local transport at 150°–175° into wider verification. Retain productio
 | Stage 2 · Interpolation | `ef70cbc` · 340 frames across five variants and two models | Corrected SLERP had the lowest full-loop peak among the aligned variants on clip 50. Retain both corrected results for Checkpoint B. |
 | Stage 3 · Transport | `f92d03a` · 272 frames across four variants and two models, numerical drift and seek tests | Closed transport removed the seam and reduced peak roll. Review the changed orientation at authored keys alongside corrected SLERP at Checkpoint B. |
 | B · Candidate comparison | `26f0978` · 884 frames, ten blends, three controls and separate fallback tests | User preferred local transport at 150°–175°. Full-clip closed transport caused a significant shoulder artefact. |
+| Stage 5 · Verification | `24f76cb` · Five rigs, 556 clips, 2,072 accepted PNGs and four Standard runs | Local transport preserved the lasso and clip 50 shoulders but introduced 43 flags. Review clips 376 and 169 before deciding. |
 | C · Recommendation | | |
