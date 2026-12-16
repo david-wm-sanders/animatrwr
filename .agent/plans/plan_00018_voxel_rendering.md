@@ -1,6 +1,6 @@
 # animatrwr — Voxel rendering and GPU draw strategies
 
-**Status** — 8-byte records adopted · Pre-6.2 complete · Pre-6.3 next · Pre-6.1 skipped by request · Bevy 0.20.1
+**Status** — 8-byte records adopted · Pre-6.3 complete · Pre-6.4 next · Pre-6.1 skipped by request · Bevy 0.20.1
 
 Can we render the existing voxel point buffers directly, keep the depth-aware outlines and sustain 60 FPS in a fully visible LAB BENCH grid? Investigate frame time, geometry memory and grid entry cost separately.
 
@@ -18,7 +18,7 @@ Can we render the existing voxel point buffers directly, keep the depth-aware ou
 | 4 | [Compare billboard strategies](#stage-4--compare-billboard-strategies) | Deferred · C3 against A + D2 |
 | Pre-5 | [Make the shared index buffer permanent](#pre-stage-5--make-the-shared-index-buffer-permanent) | Complete |
 | 5 | [Compact point records](#stage-5--compact-point-records) | Complete · [8-byte records adopted](#52-results) |
-| Pre-6 | [Retire runtime hollowing](#pre-stage-6--retire-runtime-hollowing) | Pre-6.1 skipped · Pre-6.2 complete · Pre-6.3 next |
+| Pre-6 | [Retire runtime hollowing](#pre-stage-6--retire-runtime-hollowing) | Pre-6.1 skipped · Pre-6.3 complete · Pre-6.4 next |
 | 6 | [Pool immutable voxel points](#stage-6--pool-immutable-voxel-points) | After Pre-6 · E1 · Keep direct indexed draws |
 | 6B | [Compare draw submission options](#stage-6b--compare-draw-submission-options) | Optional · Decide after pooling |
 | 7 | [Evaluate compute skinning and culling](#stage-7--evaluate-compute-skinning-and-culling) | Conditional · F |
@@ -613,7 +613,7 @@ On the Stage 5.2 roster, Faces omits 39,605 points, saving 316,840 bytes (309 Ki
 - [x] Key [cached geometry](../../crates/bevy_voxel_anim/src/cache.rs) by `AssetId<VoxelModelAsset>` alone. Preserve validation, animated bounds, independent pose slots, both passes, asset invalidation and the lifetime of geometry held by existing characters or captures.
 - [x] Replace variant tests with checks for repeated model instances, single/grid reuse, reload, eviction, respawn and index growth. Document breaking API changes in the [migration guide](../../docs/workspace-migration.md).
 
-**Pre-6.2 results** · Working tree based on `d10e4ae`
+**Pre-6.2 results** · `140e9d4`
 
 - The installed vanilla test loaded 266 models and 562,442 bound points. The first grid visit populated 266 cache entries with 4,499,536 bytes of point records. Returning to single view, selecting adjacent models and revisiting the grid caused no further builds. This headless catalogue test excludes the device index allocation.
 - Repeated model instances counted once per character on the HUD and once per asset in the cache. Reloading a model updated future spawns while both existing passes retained the old geometry. A frozen snapshot kept the original buffer alive after eviction and despawn, then released it on drop.
@@ -623,9 +623,16 @@ On the Stage 5.2 roster, Faces omits 39,605 points, saving 316,840 bytes (309 Ki
 #### Pre-6.3 — Remove viewer controls and simplify reporting
 
 - [x] Remove the viewer plugin setting, mode defaults, catalogue propagation, F5 binding, Special button, icon, help and notifications. Keep F5 unassigned. Update controls documentation and affected tests. Brought forward into Pre-6.2 because the viewer depended on the removed plugin API.
-- [ ] Retire unused hollowing and filtered-count translations and update the localisation contract tests.
+- [x] Retire unused hollowing and filtered-count translations and update the localisation contract tests.
 - [x] Display one voxel count in the viewer. Continue counting every spawned grid character, including off-screen and repeated models. Distinguish scene totals from unique cached points and actual GPU allocations.
-- [ ] Drop hollowing, removed-point and reduction fields from benchmark output. Check report consumers, fixtures, README and benchmark guidance. Record the workload change so historical Faces runs remain identifiable.
+- [x] Replace `VoxelCounts` with a single `VoxelCount` per character and expose `VoxelGeometryCache::point_count()` for cached points. Remove `reduction_percent()` and document the API change.
+- [x] Drop hollowing, removed-point and reduction fields from benchmark output. Check report consumers, fixtures, README and benchmark guidance. Record the workload change so historical Faces runs remain identifiable.
+
+**Pre-6.3 results** · Working tree based on `140e9d4`
+
+- Each root carries `VoxelCount(pub usize)` from its prepared geometry. The HUD keeps the existing `Voxels: X gpu` wording. Both locales now use one message. The [migration guide](../../docs/workspace-migration.md) covers the breaking API changes.
+- The `geometry_cache` report distinguishes `scene_points` from `cached_points`. A regression test checks two instances of one model. The CSV timing columns are unchanged. No tracked report parser or existing fixture depended on the removed fields. The [README](../../README.md#benchmark-lab-bench) and [benchmark skill](../skills/benchmark-lab-bench/SKILL.md) distinguish historical Faces runs (522,837 grid points) from full detail (562,442) on the same 266-model roster.
+- Formatting, workspace all-target checks, strict Clippy and `cargo test --workspace --locked` passed (244 passed, 14 ignored). Four ignored checks passed separately. The installed vanilla grid retained 562,442 points in 4,499,536 bytes of point records. The shared index buffer GPU test and Photographrwr windowless capture and catalogue failure recovery tests passed. Timed runs remain in Pre-6.4.
 
 #### Pre-6.4 — Verify and establish the pooling reference
 
@@ -725,7 +732,8 @@ On the Stage 5.2 roster, Faces omits 39,605 points, saving 316,840 bytes (309 Ki
 | Stage 6 · Scope | `1256e24` · 8-byte direct renderer | User prioritised point-buffer pooling independently of further draw experiments. Review pooled direct draws before deciding on Stage 6B. |
 | Pre-6 · Scope | `20ecf6e` · Planning decision | Retire runtime hollowing before pooling. Preserve the algorithm for a separate offline Rust tool, [hollowrwr](plan_00019_hollowrwr.md). |
 | Pre-6.1 · Measurements | Skipped by user request | Proceed directly to Pre-6.2. |
-| Pre-6.2 · Renderer and cache | Based on `d10e4ae` · [Results](#pre-62--simplify-the-renderer-and-cache) | One current buffer per model. Complete reporting and translation cleanup in Pre-6.3. |
+| Pre-6.2 · Renderer and cache | `140e9d4` · [Results](#pre-62--simplify-the-renderer-and-cache) | One current buffer per model. Complete reporting and translation cleanup in Pre-6.3. |
+| Pre-6.3 · Counts and reporting | Based on `140e9d4` · [Results](#pre-63--remove-viewer-controls-and-simplify-reporting) | One count per character. Compare scene and cache totals separately. |
 | Pre-6 · Full-detail reference | | |
 | Stage 6 · Pooling review | | |
 | C · Production recommendation | | |

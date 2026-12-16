@@ -402,8 +402,7 @@ fn geometry_is_shared_across_characters_and_respawns_but_materials_are_independe
     );
     let cache = app.world().resource::<VoxelGeometryCache>();
     assert_eq!((cache.misses(), cache.hits()), (1, 2));
-    assert_eq!(cache.counts().source, demo_model().point_count);
-    assert_eq!(cache.counts().gpu, cache.counts().source);
+    assert_eq!(cache.point_count(), demo_model().points.len());
 }
 
 #[test]
@@ -456,7 +455,7 @@ fn model_events_evict_only_the_affected_geometry() {
     let cache = app.world().resource::<VoxelGeometryCache>();
     assert_eq!((cache.len(), cache.misses()), (2, 3));
     let original = demo_model().points.len();
-    assert_eq!(cache.counts().gpu, 2 * original - 1);
+    assert_eq!(cache.point_count(), 2 * original - 1);
     // The live character keeps both draws while the new spawn uses the reloaded model.
     for (entity, expected) in [(first, original), (replacement, original - 1)] {
         let children = app.world().get::<Children>(entity).unwrap();

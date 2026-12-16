@@ -5,40 +5,16 @@ use bevy::{prelude::*, render::storage::ShaderBuffer};
 use bevy_rwr_assets::{MAX_BONES, VoxelModelAsset};
 use std::collections::HashMap;
 
-/// Snapshot the counts with the render handles, including across source reloads.
+/// Bound points drawn by one character, counted once across both passes.
+/// Stays with the character's point buffer even if the source model reloads.
 #[derive(Component, Clone, Copy, Default)]
-pub struct VoxelCounts {
-    /// Total bound source voxels.
-    pub source: usize,
-    /// Points retained for drawing.
-    pub gpu: usize,
-}
-
-impl VoxelCounts {
-    /// Percentage of source points omitted.
-    #[expect(
-        clippy::cast_precision_loss,
-        reason = "Only the displayed percentage uses floating point, counts remain exact"
-    )]
-    pub fn reduction_percent(self) -> f64 {
-        100.0 * (self.source - self.gpu) as f64 / self.source.max(1) as f64
-    }
-}
-
-impl std::iter::Sum for VoxelCounts {
-    fn sum<I: Iterator<Item = Self>>(iter: I) -> Self {
-        iter.fold(Self::default(), |total, counts| Self {
-            source: total.source + counts.source,
-            gpu: total.gpu + counts.gpu,
-        })
-    }
-}
+pub struct VoxelCount(pub usize);
 
 #[derive(Clone)]
 pub(super) struct CachedVoxelGeometry {
     pub points: Handle<ShaderBuffer>,
     pub bounds: BoneBounds,
-    pub counts: VoxelCounts,
+    pub point_count: usize,
 }
 
 /// Only the derived assets are held strongly. Dropping the last source handle
@@ -84,10 +60,7 @@ impl VoxelGeometryCache {
                     .insert(CachedVoxelGeometry {
                         points: buffers.add(build_voxel_point_buffer(&model.points)),
                         bounds: BoneBounds::new(&model.points),
-                        counts: VoxelCounts {
-                            source: model.points.len(),
-                            gpu: model.points.len(),
-                        },
+                        point_count: model.points.len(),
                     })
                     .clone()
             }
@@ -127,12 +100,15 @@ impl VoxelGeometryCache {
 
     /// Cached point records plus the shared index buffer once per device.
     pub fn payload_bytes(&self) -> usize {
-        point_buffer_bytes(self.counts().gpu) + self.shared_index_buffer_bytes
+        point_buffer_bytes(self.point_count()) + self.shared_index_buffer_bytes
     }
 
-    /// Sum of all cached models, including inactive ones.
-    pub fn counts(&self) -> VoxelCounts {
-        self.entries.values().map(|geometry| geometry.counts).sum()
+    /// Count each cached model once, including models with no current instances.
+    pub fn point_count(&self) -> usize {
+        self.entries
+            .values()
+            .map(|geometry| geometry.point_count)
+            .sum()
     }
 
     fn remove(&mut self, id: AssetId<VoxelModelAsset>) {
@@ -177,10 +153,10 @@ mod tests {
         let b = cache
             .get_or_create(second.id(), &model, &mut buffers)
             .unwrap();
-        assert_eq!(a.counts.gpu, b.counts.gpu);
+        assert_eq!(a.point_count, b.point_count);
         assert_ne!(a.points, b.points);
         assert_eq!(cache.misses(), 2);
-        let n = a.counts.gpu;
+        let n = a.point_count;
         assert_eq!(n, model.points.len());
         assert_eq!(cache.payload_bytes(), 2 * point_buffer_bytes(n));
 
@@ -209,7 +185,7 @@ mod tests {
         assert_eq!(first.points, second.points);
         assert_eq!(cache.len(), 1);
         assert_eq!((cache.misses(), cache.hits()), (1, 1));
-        assert_eq!(cache.counts().gpu, model.points.len());
+        assert_eq!(cache.point_count(), model.points.len());
         let bytes = point_buffer_bytes(model.points.len());
         assert_eq!(cache.payload_bytes(), bytes);
         cache.shared_index_buffer_bytes = 196_608;

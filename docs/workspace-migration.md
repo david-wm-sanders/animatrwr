@@ -120,7 +120,7 @@ The standard build uses one [shared index buffer](../crates/bevy_voxel_anim/src/
 
 | Previous API | How to migrate |
 | --- | --- |
-| `build_voxel_billboard_mesh`, `Mesh3d` or the experimental `BillboardMesh` on voxel children | Let the plugin prepare the draws. Query `bevy_voxel_anim::BillboardDraw` for each pass and read `point_count`. Use `VoxelCounts::gpu` on the root to count a character once. |
+| `build_voxel_billboard_mesh`, `Mesh3d` or the experimental `BillboardMesh` on voxel children | Let the plugin prepare the draws. Query `bevy_voxel_anim::BillboardDraw` for each pass and read `point_count`. Query `bevy_voxel_anim::VoxelCount` on the root to count a character once. |
 | `components::SkinnedMeshInstance` | Use `components::SkinnedBillboard` for the live child’s skeleton and source model. The old name remains an alias. |
 | `VoxelGeometryCache::with_shared_meshes()` | Remove the explicit insertion. The plugin initialises the cache and shares the index buffer automatically. |
 | `VoxelGeometryCache::meshes_built()` or experimental `index_capacity()` | Read `shared_index_buffer_capacity()` in quads and `shared_index_buffer_bytes()` in bytes. Both are zero before allocation. `payload_bytes()` counts cached point records and the retained allocation once. |
@@ -136,6 +136,8 @@ The renderer packs every bound point in model order. Single view, LAB BENCH and 
 | --- | --- |
 | `spawn_voxel_character_with_playback` with a final filter argument | Call `spawn_voxel_character_with_playback(&mut commands, model, animations, transform, playback)`. The simpler `spawn_voxel_character` call is unchanged. |
 | `VoxelHollowing`, `CharacterHollowing` and `ViewerPlugin { hollowing: ... }` | Remove filter imports, components and switching systems. Register the unit struct `ViewerPlugin` in viewer apps. |
+| `VoxelCounts::source`, `VoxelCounts::gpu` and `reduction_percent()` | Query `&bevy_voxel_anim::VoxelCount` on character roots. Sum the `usize` in `count.0` across these roots for a scene total. The renderer draws every bound point. |
+| `VoxelGeometryCache::counts()` | Call `cache.point_count()` for a `usize` total across cached models, counting each asset once. |
 | `surface_points` | Read the model's `points` directly. To optimise an XML copy offline, use [hollowrwr](../tools/hollowrwr/README.md) and load the result as a separate model. |
 
 The cache holds one current point buffer per `AssetId<VoxelModelAsset>`. Repeated instances share points and retain independent pose slots. Modifying or removing an asset evicts its cache entry. Existing draws and frozen captures keep their original buffers alive, and the next spawn uses the updated model.

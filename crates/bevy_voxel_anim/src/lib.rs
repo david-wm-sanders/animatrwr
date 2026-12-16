@@ -36,7 +36,7 @@ use bevy::prelude::*;
 use bevy_rwr_assets::RwrAssetPlugin;
 pub use bevy_rwr_assets::{VoxelPoint, VoxelPosition, VoxelPositionError};
 pub use bounds::BoneBounds;
-pub use cache::{VoxelCounts, VoxelGeometryCache};
+pub use cache::{VoxelCount, VoxelGeometryCache};
 use components::AnimationFinished;
 pub use material::{SkinnedBillboardMaterial, SkinnedUniforms, VoxelRenderSettings};
 pub use render::BillboardDraw;

@@ -42,12 +42,8 @@ discovery-failed = Package discovery failed: { $reason }
 # $fps (String)
 # $ms (String)
 metrics = FPS: { $fps } ({ $ms } ms)
-# $gpu (String)
-full-count = Voxels: { $gpu } gpu
-# $gpu (String)
-# $source (String)
-# $percent (String)
-filtered-count = Voxels: { $gpu } gpu / { $source } src ({ $percent }%)
+# $count (String)
+voxel-count = Voxels: { $count } gpu
 package-label = Package:
 animations-label = Animations:
 model-label = Model:

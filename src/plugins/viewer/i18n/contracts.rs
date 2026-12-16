@@ -33,10 +33,7 @@ fn every_locale_matches_the_generated_modules_and_source_types() {
         );
         let hud = catalogue.hud();
         assert!(hud.msg_files("game/vanilla", 3, 17).contains("17"));
-        assert!(
-            hud.msg_filtered_count("10", "20", "50.00")
-                .contains("50.00")
-        );
+        assert!(hud.msg_voxel_count("562,442").contains("562,442"));
         for n in [0, 1, 3] {
             assert!(hud.msg_grid_models(n).contains(&n.to_string()));
             assert!(hud.msg_skipped(n, "0", "0", "0").contains(&n.to_string()));

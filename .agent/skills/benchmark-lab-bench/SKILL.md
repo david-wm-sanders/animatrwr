@@ -55,7 +55,7 @@ For a catalogue or cache change, first run `cargo test -p animatrwr --lib instal
 
 1. Record the revision, local changes, GPU from the renderer log, driver, display settings and workload. Use the same machine, power settings and catalogue throughout.
 2. Launch a fresh process per run. Keep the window visible, avoid input and let the benchmark exit on its own. Watch the HUD for stage progress.
-3. Save the `LAB BENCH package=… animations=… origin=… models=… clip=…` line, `partial_grid`, `sticks`, `geometry_cache`, `material_writes` and CSV rows. Confirm both keys, local or explicit origin, model count, `running` clip, 800×600 window, `AutoNoVsync`, preset and active grid filter match the intended comparison.
+3. Save the `LAB BENCH package=… animations=… origin=… models=… clip=…` line, `partial_grid`, `sticks`, `geometry_cache`, `material_writes` and CSV rows. Confirm both keys, local or explicit origin, model count, `running` clip, 800×600 window, `AutoNoVsync`, preset and `first_grid` scene point count match the intended comparison.
 4. Repeat baseline and candidate runs under matching conditions. If a run fails, is interrupted or lacks a complete summary, record the problem and exclude it from comparisons.
 
 ## Interpret the measurements
@@ -69,14 +69,21 @@ For a catalogue or cache change, first run `cargo test -p animatrwr --lib instal
 Compare median and nearest-rank P95 in milliseconds. Lower is faster. For both presets the transition P95 is the slowest observed transition in that direction. Keep cold entry separate. Frame intervals include renderer backpressure and cannot isolate GPU time or presentation latency.
 
 - **Material writes** count Bevy material modification events across both passes in the measured frames. Expect zero for a static paused grid. Investigate unexpected writes before inferring upload cost. Event counts do not measure GPU transfers.
-- **Cache reuse** — Compare `first_grid` and `last_grid` for cumulative hits, misses, point buffers built, retained entries and payload bytes. The legacy `meshes_built` field stays at zero with the shared index buffer. Further hits are expected. Investigate new builds or misses after warmup with unchanged models and filters.
-- **Geometry** — Point totals and percentage removed cover the characters spawned at each snapshot, including off-screen ones. Cache entries can remain after returning to a single character. Compare like views. Payload bytes include cached point records and the shared index buffer once. Check `shared_index_buffer_quads` and `shared_index_buffer_bytes` for retained capacity after larger draws. Measure process and GPU memory separately if needed.
+- **Cache reuse** — Compare `first_grid` and `last_grid` for cumulative hits, misses, point buffers built, retained entries and payload bytes. The legacy `meshes_built` field stays at zero with the shared index buffer. Further hits are expected. Investigate new builds or misses after warmup with unchanged models.
+- **Scene and cache** — `scene_points` counts bound voxels once per spawned character, including repeats and off-screen characters. `cached_points` counts each cached model once, including inactive ones. Returning to single view can reduce the scene count while the cache stays warm.
+- **Geometry bytes** — `payload_bytes` covers cached point records and the shared index buffer once. Check `shared_index_buffer_quads` and `shared_index_buffer_bytes` for retained capacity after larger draws. Account for other allocations separately, including any evicted buffers still held by live draws or captures.
+
+### Historical runs
+
+The full-detail renderer draws all bound points. For the same 266-model vanilla roster, `first_grid` now reports `scene_points=562442`. Older `hollowing=Faces` runs reported `gpu_points=522837` and `source_points=562442`. Compare the old `gpu_points` with the new `scene_points` to identify workload differences. Use the recorded revision and filter when reviewing historical results. Keep timings from different point counts separate.
+
+The `geometry_cache` line no longer includes `hollowing`, `source_points`, `gpu_points`, `removed_points` or `reduction_pct`. Timing CSV columns are unchanged.
 
 ## Report the result
 
 Include the commands, package and library keys, conditions, repetitions and any exclusions. Treat different rosters or libraries as separate workloads. Use one row per scenario and configuration.
 
-| Revision | Preset / view / sticks | Models / filter | Scenario | Samples | Median ms | P95 ms |
+| Revision | Preset / view / sticks | Models / grid points | Scenario | Samples | Median ms | P95 ms |
 | --- | --- | --- | --- | ---: | ---: | ---: |
 | | | | | | | |
 

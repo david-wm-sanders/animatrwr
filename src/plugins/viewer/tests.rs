@@ -253,7 +253,7 @@ fn with_catalog(mut app: App) -> App {
 
 #[test]
 fn configure_set_spawns_a_full_detail_paused_pose_in_one_update() {
-    use bevy_voxel_anim::{BoneBounds, VoxelCounts, sample_paused_pose};
+    use bevy_voxel_anim::{BoneBounds, VoxelCount, sample_paused_pose};
     use bevy_voxel_anim::{VoxelSpawnSet, spawn_voxel_character_with_playback};
     let mut app = core_app(App::new());
     app.add_plugins(TransformPlugin);
@@ -281,11 +281,11 @@ fn configure_set_spawns_a_full_detail_paused_pose_in_one_update() {
     let world = app.world_mut();
     assert_eq!(count::<PendingVoxelCharacter>(world), 0);
     assert_eq!(count::<SkinnedBillboard>(world), 2);
-    let (pose, counts, bounds, world_transform) = world
-        .query::<(&SkeletonData, &VoxelCounts, &BoneBounds, &GlobalTransform)>()
+    let (pose, &VoxelCount(count), bounds, world_transform) = world
+        .query::<(&SkeletonData, &VoxelCount, &BoneBounds, &GlobalTransform)>()
         .single(world)
         .unwrap();
-    assert_eq!(counts.gpu, demo_model().points.len());
+    assert_eq!(count, demo_model().points.len());
     assert_eq!(world_transform.translation(), transform.translation);
     let mut expected = SkeletonData::default();
     sample_paused_pose(
@@ -1460,11 +1460,10 @@ fn exercise_catalogue(app: App) {
             *warmed.get_or_insert_with(|| cache.misses())
         );
     }
-    let payload = world.resource::<VoxelGeometryCache>().payload_bytes();
-    let counts = world.resource::<VoxelGeometryCache>().counts();
-    assert_eq!(world.resource::<VoxelGeometryCache>().len(), count_models);
-    assert_eq!(counts.source, grid_total);
-    assert_eq!(counts.gpu, grid_total);
+    let cache = world.resource::<VoxelGeometryCache>();
+    let payload = cache.payload_bytes();
+    assert_eq!(cache.len(), count_models);
+    assert_eq!(cache.point_count(), grid_total);
     println!("Grid and single-view cache: {grid_total} points, {payload} bytes");
     // Every catalogue model was prepared during the first grid visit.
     for key in [KeyCode::KeyM, KeyCode::KeyK, KeyCode::KeyM, KeyCode::KeyK] {

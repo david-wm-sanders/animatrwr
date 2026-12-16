@@ -7,7 +7,7 @@ use bevy::render::storage::ShaderBuffer;
 use bevy::{app::ScheduleRunnerPlugin, prelude::*, window::ExitCondition, winit::WinitPlugin};
 use bevy_rwr_assets::{VoxelAnimationAsset, VoxelModelAsset};
 use bevy_voxel_anim::{
-    BoneBounds, SkinnedBillboardMaterial, VoxelAnimPlugin, VoxelAnimSet, VoxelCounts, VoxelDraws,
+    BoneBounds, SkinnedBillboardMaterial, VoxelAnimPlugin, VoxelAnimSet, VoxelCount, VoxelDraws,
     components::{AnimationPlayer, SkeletonData, VoxelSpawnFailed},
     spawn_voxel_character_with_playback,
 };
@@ -261,7 +261,7 @@ struct CharacterAssets<'w, 's> {
         's,
         (
             &'static SkeletonData,
-            &'static VoxelCounts,
+            &'static VoxelCount,
             &'static Children,
         ),
     >,
@@ -276,22 +276,16 @@ impl CharacterAssets<'_, '_> {
         if let Ok(failure) = self.failures.get(entity) {
             return Err(failure.reason.clone());
         }
-        let Ok((skeleton, counts, children)) = self.characters.get(entity) else {
+        let Ok((skeleton, &VoxelCount(count), children)) = self.characters.get(entity) else {
             return Ok(None);
         };
         if skeleton.particle_positions.is_empty() {
             return Err("Selected clip produced no pose".into());
         }
-        if counts.gpu == 0 || counts.gpu != counts.source {
-            return Err(format!(
-                "Expected {} full-detail voxels, got {}",
-                counts.source, counts.gpu
-            ));
-        }
         // Validate render-only assets on the spawn frame, before extraction.
         let snapshot = self.draws.snapshot(children, &self.materials)?;
         let points = snapshot.points();
-        if snapshot.point_count() != counts.gpu || !self.buffers.contains(points) {
+        if count == 0 || snapshot.point_count() != count || !self.buffers.contains(points) {
             return Err("Missing or inconsistent billboard geometry or point buffer".into());
         }
         let (bounds, world) = self
@@ -417,7 +411,7 @@ fn finish_preparation(
     mut frames: Option<ResMut<Frames>>,
     mut players: Query<&mut AnimationPlayer>,
     selection: Option<Res<Selection>>,
-    counts: Query<&VoxelCounts>,
+    counts: Query<&VoxelCount>,
     completion: CaptureCompletion,
 ) {
     let CaptureCompletion {
@@ -480,8 +474,8 @@ fn finish_preparation(
         println!("Photographrwr");
         println!("Model: {}", request.model.as_deref().unwrap_or_default());
         println!("Animation: {}", selection.clip);
-        if let Ok(counts) = counts.get(*entity) {
-            println!("Voxels: {}", counts.gpu);
+        if let Ok(VoxelCount(count)) = counts.get(*entity) {
+            println!("Voxels: {count}");
         }
     }
     if let (Sampling::Sequence { .. }, Some(frames)) = (&request.sampling, frames) {

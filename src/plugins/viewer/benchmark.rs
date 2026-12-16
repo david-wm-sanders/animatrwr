@@ -3,7 +3,7 @@
 use super::{ViewerMode, ViewerSet, catalog::CatalogSelection};
 use bevy::{prelude::*, winit::WinitSettings};
 use bevy_voxel_anim::{
-    SkinnedBillboardMaterial, VoxelCounts, VoxelGeometryCache, components::AnimationPlayer,
+    SkinnedBillboardMaterial, VoxelCount, VoxelGeometryCache, components::AnimationPlayer,
 };
 use rwr_catalog::integration::{ActivePackage, CatalogLoading};
 use std::time::{Duration, Instant};
@@ -108,7 +108,7 @@ fn report_geometry(
     run: Res<Run>,
     cache: Res<VoxelGeometryCache>,
     preset: Res<BenchmarkPreset>,
-    characters: Query<&VoxelCounts>,
+    characters: Query<&VoxelCount>,
 ) {
     let phase = match run.stage {
         Stage::Single if run.frame == preset.warmup() / 2 => "single",
@@ -121,22 +121,27 @@ fn report_geometry(
         }
         _ => return,
     };
-    let counts: VoxelCounts = characters.iter().copied().sum();
-    let removed = counts.source - counts.gpu;
-    let reduction = counts.reduction_percent();
+    println!("{}", geometry_report(phase, &cache, characters.iter()));
+}
+
+fn geometry_report<'a>(
+    phase: &str,
+    cache: &VoxelGeometryCache,
+    characters: impl Iterator<Item = &'a VoxelCount>,
+) -> String {
+    let scene_points: usize = characters.map(|count| count.0).sum();
     // Keep meshes_built for existing log readers. Billboard draws allocate no meshes.
-    println!(
-        "geometry_cache {phase} hits={} misses={} meshes_built=0 buffers_built={} entries={} payload_bytes={} hollowing=Disabled source_points={} gpu_points={} removed_points={removed} reduction_pct={reduction:.2} shared_index_buffer_quads={} shared_index_buffer_bytes={}",
+    format!(
+        "geometry_cache {phase} hits={} misses={} meshes_built=0 buffers_built={} entries={} payload_bytes={} scene_points={scene_points} cached_points={} shared_index_buffer_quads={} shared_index_buffer_bytes={}",
         cache.hits(),
         cache.misses(),
         cache.misses(),
         cache.len(),
         cache.payload_bytes(),
-        counts.source,
-        counts.gpu,
+        cache.point_count(),
         cache.shared_index_buffer_capacity(),
         cache.shared_index_buffer_bytes(),
-    );
+    )
 }
 
 #[derive(Default, Clone, Copy)]
@@ -434,6 +439,24 @@ fn validate_workload(animation: &bevy_rwr_assets::VoxelAnimationAsset) -> Result
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn geometry_report_distinguishes_repeated_instances_from_cached_points() {
+        let app = super::super::tests::embedded_viewer(App::new());
+        let cache = app.world().resource::<VoxelGeometryCache>();
+        let points = cache.point_count();
+        assert!(points > 0);
+        let instances = [VoxelCount(points); 2];
+        let line = geometry_report("first_grid", cache, instances.iter());
+        assert_eq!(
+            line,
+            format!(
+                "geometry_cache first_grid hits=0 misses=1 meshes_built=0 buffers_built=1 entries=1 payload_bytes={} scene_points={} cached_points={points} shared_index_buffer_quads=0 shared_index_buffer_bytes=0",
+                cache.payload_bytes(),
+                points * 2
+            )
+        );
+    }
 
     #[test]
     fn timed_runs_require_the_authored_looping_running_clip() {

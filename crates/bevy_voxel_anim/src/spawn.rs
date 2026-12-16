@@ -4,7 +4,9 @@ use super::components::{
     AnimationPlayer, AnimationSet, ClipTransition, PendingVoxelCharacter, SkeletonData,
     SkinnedBillboard, VoxelModelRef, VoxelSpawnFailed,
 };
-use super::{BillboardDraw, SkinnedBillboardMaterial, SkinnedUniforms, VoxelGeometryCache};
+use super::{
+    BillboardDraw, SkinnedBillboardMaterial, SkinnedUniforms, VoxelCount, VoxelGeometryCache,
+};
 use bevy::asset::LoadState;
 use bevy::camera::visibility::NoAutoAabb;
 use bevy::prelude::*;
@@ -193,7 +195,7 @@ pub(super) fn prepare_pending_characters(
             slot,
             SkeletonData::default(),
             geometry.bounds,
-            geometry.counts,
+            VoxelCount(geometry.point_count),
             VoxelModelRef(pending.model.clone()),
             AnimationSet(pending.animations.clone()),
             AnimationPlayer {
@@ -214,7 +216,7 @@ pub(super) fn prepare_pending_characters(
             commands.spawn((
                 slot.tag(),
                 BillboardDraw {
-                    point_count: geometry.counts.gpu,
+                    point_count: geometry.point_count,
                 },
                 MeshMaterial3d(material),
                 SkinnedBillboard {

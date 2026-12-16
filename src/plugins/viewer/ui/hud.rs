@@ -13,7 +13,7 @@ use bevy::ui::UiSystems;
 use bevy::window::PrimaryWindow;
 use bevy_rwr_assets::VoxelAnimationAsset;
 use bevy_voxel_anim::{
-    VoxelAnimSet, VoxelCounts,
+    VoxelAnimSet, VoxelCount,
     components::{AnimationPlayer, AnimationSet, VoxelModelRef, VoxelSpawnFailed},
 };
 use rwr_catalog::integration::LoadedCatalog;
@@ -30,7 +30,7 @@ pub(super) fn register(app: &mut App) {
 #[derive(Component)]
 pub(in crate::plugins::viewer) struct FrameStats {
     average_delta: f32,
-    counts: Option<usize>,
+    count: Option<usize>,
     count_label: String,
 }
 
@@ -38,7 +38,7 @@ impl Default for FrameStats {
     fn default() -> Self {
         Self {
             average_delta: 1.0 / 60.0,
-            counts: None,
+            count: None,
             count_label: String::new(),
         }
     }
@@ -194,7 +194,7 @@ type HudCharacter<'a> = (
     Ref<'a, VoxelModelRef>,
     Ref<'a, AnimationSet>,
     &'a AnimationPlayer,
-    &'a VoxelCounts,
+    &'a VoxelCount,
 );
 
 fn update_viewer_hud(
@@ -345,16 +345,16 @@ fn update_frame_stats(
         stats.average_delta += (delta - stats.average_delta) * 0.08;
     }
     if !viewer.show_ui {
-        stats.counts = None;
+        stats.count = None;
         visibility.set_if_neq(Visibility::Hidden);
         return;
     }
     visibility.set_if_neq(Visibility::Inherited);
     let delta = stats.average_delta.max(0.000_001);
-    let count = characters.iter().map(|(.., counts)| counts.gpu).sum();
-    if stats.counts != Some(count) || messages.is_changed() {
+    let count = characters.iter().map(|(.., &VoxelCount(n))| n).sum();
+    if stats.count != Some(count) || messages.is_changed() {
         stats.count_label = count_text(&messages, count);
-        stats.counts = Some(count);
+        stats.count = Some(count);
     }
     let mut value = messages.msg_metrics(
         format!("{:.1}", delta.recip()),
@@ -429,9 +429,9 @@ fn benchmark_text(hud: &Hud, progress: &BenchmarkProgress) -> String {
 }
 
 fn count_text(hud: &Hud, count: usize) -> String {
-    let mut gpu = String::new();
-    write_count(&mut gpu, count);
-    hud.msg_full_count(gpu)
+    let mut formatted = String::new();
+    write_count(&mut formatted, count);
+    hud.msg_voxel_count(formatted)
 }
 
 fn selection_lines(

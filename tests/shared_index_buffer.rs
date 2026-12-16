@@ -12,7 +12,7 @@ use bevy::{
     winit::WinitPlugin,
 };
 use bevy_rwr_assets::{VoxelPoint, parse_animation_asset, parse_voxel_model};
-use bevy_voxel_anim::{VoxelCounts, VoxelGeometryCache, prelude::*};
+use bevy_voxel_anim::{VoxelCount, VoxelGeometryCache, prelude::*};
 use std::time::{Duration, Instant};
 
 const ARM: &str = include_str!("../crates/bevy_voxel_anim/examples/assets/arm.model");
@@ -112,7 +112,7 @@ fn inspect(
     mut commands: Commands,
     mut models: ResMut<Assets<VoxelModelAsset>>,
     cache: Res<VoxelGeometryCache>,
-    counts: Query<&VoxelCounts>,
+    counts: Query<&VoxelCount>,
     mut exit: MessageWriter<AppExit>,
 ) -> Result {
     let pixels = event
@@ -151,8 +151,8 @@ fn inspect(
     );
     let bytes = if scene.shot == 0 { 196_608 } else { 786_432 };
     assert_eq!(cache.shared_index_buffer_bytes(), bytes);
-    assert_eq!(cache.payload_bytes(), cache.counts().gpu * 8 + bytes);
-    let points = counts.get(scene.right)?.gpu;
+    assert_eq!(cache.payload_bytes(), cache.point_count() * 8 + bytes);
+    let &VoxelCount(points) = counts.get(scene.right)?;
     match scene.shot {
         0 | 1 => {
             assert_eq!(points, if large { 16_385 } else { 16_384 });
