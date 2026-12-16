@@ -305,6 +305,8 @@ When adding `ViewerPlugin`, remove separate registration of `setup_scene` and th
 
 When migrating from the two-camera setup, remove the outline camera, restore normal colour clearing and drop any layer 1 routing used for outlines. The character spawning API is unchanged.
 
+Edit `SkinnedUniforms` on each render child to customise its appearance. The main and outline passes share geometry and have independent settings. Apply `BoneColorOverride(true)` or `BoneColorOverride(false)` to override the global bone colour setting on a child. Remove the component to follow the global setting again.
+
 In `SkinnedUniforms`, `outline_offset` expands each side of the billboard by 0.2 world units. The separate `outline_depth_offset` moves only the outline depth 2.5 world units away from the camera. This keeps the silhouette width fixed while allowing deeper overlaps to show internal contours. Update old struct literals by replacing `_pad: 0` with `outline_depth_offset: 2.5`.
 
 The renderer caches a rest-pose bounding box for each occupied bone. Each frame it transforms those boxes with the evaluated skin matrices and combines them once per character. Each render pass gets extra room for its camera-facing billboard corners in world units. Characters with singular or sheared transforms stay visible without frustum culling.

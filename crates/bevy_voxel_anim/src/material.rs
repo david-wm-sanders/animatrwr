@@ -1,6 +1,6 @@
 //! Per-pass settings and bindings for the shared index buffer renderer.
 use bevy::prelude::*;
-use bevy::render::render_resource::{AsBindGroup, ShaderType};
+use bevy::render::render_resource::AsBindGroup;
 use bevy::render::storage::ShaderBuffer;
 use bevy::shader::ShaderRef;
 
@@ -15,8 +15,14 @@ pub struct VoxelRenderSettings {
     pub bone_colors: bool,
 }
 
-/// Binding 0 of `skinned_billboard.wesl`. Keep field order and types in sync.
-#[derive(Clone, ShaderType)]
+/// Override [`VoxelRenderSettings::bone_colors`] on a live render child.
+/// Remove this component to follow the global setting again.
+#[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BoneColorOverride(pub bool);
+
+/// Appearance of one main or outline draw. Frozen children retain a copy.
+/// The renderer packs these fields into the dynamic character uniform.
+#[derive(Component, Clone, Copy, Debug, PartialEq)]
 pub struct SkinnedUniforms {
     /// Linear RGBA used for the silhouette.
     pub outline_color: Vec4,
@@ -26,7 +32,8 @@ pub struct SkinnedUniforms {
     pub outline_offset: f32,
     /// One for the outline pass, zero for the main pass.
     pub outline_mode: u32,
-    /// One to color by bone index, zero to use packed model colors.
+    /// Effective bone palette flag after [`crate::VoxelAnimSet::UploadMaterials`].
+    /// Use [`BoneColorOverride`] to control this on a live child.
     pub bone_color_mode: u32,
     /// Distance away from the camera in world units, applied only to outline depth.
     pub outline_depth_offset: f32,
@@ -56,12 +63,9 @@ impl Default for SkinnedUniforms {
     }
 }
 
-/// Material for one pass of a character. Both passes share point and pose buffers.
+/// Storage bindings for a draw. Appearance lives on the child in [`SkinnedUniforms`].
 #[derive(Asset, AsBindGroup, TypePath, Clone)]
 pub struct SkinnedBillboardMaterial {
-    /// Per-pass display settings.
-    #[uniform(0)]
-    pub uniforms: SkinnedUniforms,
     /// Storage page only. The draw child owns the exact range through [`crate::BillboardBuffers`].
     #[storage(1, read_only)]
     pub points: Handle<ShaderBuffer>,
@@ -92,15 +96,13 @@ impl Material for SkinnedBillboardMaterial {
 
 pub(super) fn update_bone_colors(
     settings: Res<VoxelRenderSettings>,
-    mut materials: ResMut<Assets<SkinnedBillboardMaterial>>,
-    draws: Query<&MeshMaterial3d<SkinnedBillboardMaterial>, With<SkinnedBillboard>>,
+    mut draws: Query<(&mut SkinnedUniforms, Option<&BoneColorOverride>), With<SkinnedBillboard>>,
 ) {
-    let color_mode = u32::from(settings.bone_colors);
-    for handle in &draws {
-        if let Some(mut material) = materials.get_mut(&handle.0)
-            && material.uniforms.bone_color_mode != color_mode
-        {
-            material.uniforms.bone_color_mode = color_mode;
+    // Frozen draws have no SkinnedBillboard and keep the captured effective mode.
+    for (mut appearance, local) in &mut draws {
+        let mode = u32::from(local.map_or(settings.bone_colors, |value| value.0));
+        if appearance.bone_color_mode != mode {
+            appearance.bone_color_mode = mode;
         }
     }
 }
@@ -108,21 +110,6 @@ pub(super) fn update_bone_colors(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use bevy::render::render_resource::encase;
-
-    #[test]
-    fn outline_bias_uses_the_last_uniform_word_before_alignment_padding() {
-        let uniforms = SkinnedUniforms::default();
-        let expected: f32 = 2.5;
-        let mut buffer = encase::UniformBuffer::new(Vec::<u8>::new());
-        buffer.write(&uniforms).unwrap();
-        let bytes = buffer.into_inner();
-        let offset = 32;
-        assert_eq!(bytes.len(), offset + 16);
-        assert_eq!(bytes[offset..offset + 4], expected.to_le_bytes());
-        let shader = include_str!("skinned_billboard.wesl");
-        assert!(shader.contains("outline_depth_offset: f32,"));
-    }
 
     #[test]
     fn shared_index_buffer_draws_skip_stock_mesh_passes() {

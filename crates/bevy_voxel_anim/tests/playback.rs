@@ -1,8 +1,8 @@
 use bevy::{prelude::*, render::storage::ShaderBuffer};
 use bevy_rwr_assets::{parse_animation_asset, parse_voxel_model};
 use bevy_voxel_anim::{
-    BillboardBuffers, SkinnedBillboardMaterial, VoxelGeometryCache, components::SkinnedBillboard,
-    prelude::*,
+    BillboardBuffers, SkinnedBillboardMaterial, SkinnedUniforms, VoxelGeometryCache,
+    components::SkinnedBillboard, prelude::*,
 };
 
 fn core_app(mut app: App) -> App {
@@ -203,7 +203,7 @@ fn shared_slots_survive_growth_and_recycle_without_aliasing() {
 }
 
 #[test]
-fn poses_update_once_and_only_colour_changes_touch_both_materials() {
+fn poses_update_once_and_colour_changes_leave_materials_untouched() {
     type Event = AssetEvent<SkinnedBillboardMaterial>;
     let mut app = core_app(App::new());
     app.add_plugins(TransformPlugin);
@@ -238,7 +238,7 @@ fn poses_update_once_and_only_colour_changes_touch_both_materials() {
         .world()
         .resource::<Messages<AssetEvent<ShaderBuffer>>>()
         .get_cursor_current();
-    let mut check = |app: &mut App, pose_changed: bool, colour_changed: bool| {
+    let mut check = |app: &mut App, pose_changed: bool| {
         app.update();
         assert_billboards_in_bounds(app.world_mut());
         let world = app.world();
@@ -246,7 +246,7 @@ fn poses_update_once_and_only_colour_changes_touch_both_materials() {
             .read(world.resource::<Messages<Event>>())
             .filter(|event| matches!(event, Event::Modified { .. }))
             .count();
-        assert_eq!(writes, 2 * usize::from(colour_changed));
+        assert_eq!(writes, 0);
         let uploads = buffer_events
             .read(world.resource::<Messages<AssetEvent<ShaderBuffer>>>())
             .filter(|event| matches!(event, AssetEvent::Modified { .. }))
@@ -267,27 +267,27 @@ fn poses_update_once_and_only_colour_changes_touch_both_materials() {
             };
             assert_eq!(*draw_pose(world, child, material), expected);
             assert_eq!(
-                material.uniforms.bone_color_mode,
+                world.get::<SkinnedUniforms>(child).unwrap().bone_color_mode,
                 u32::from(settings.bone_colors)
             );
         }
     };
-    check(&mut app, false, false);
+    check(&mut app, false);
     app.world_mut().get_mut::<AnimationPlayer>(id).unwrap().time += 1. / 30.;
-    check(&mut app, true, false);
-    check(&mut app, false, false);
+    check(&mut app, true);
+    check(&mut app, false);
     app.world_mut()
         .resource_mut::<VoxelRenderSettings>()
         .bone_colors = true;
-    check(&mut app, false, true);
+    check(&mut app, false);
     app.world_mut()
         .resource_mut::<VoxelRenderSettings>()
         .bypass_skinning = true;
-    check(&mut app, true, false);
+    check(&mut app, true);
     app.world_mut().get_mut::<AnimationPlayer>(id).unwrap().time = 0.7;
-    check(&mut app, false, false);
+    check(&mut app, false);
     *app.world_mut().resource_mut::<VoxelRenderSettings>() = default();
-    check(&mut app, true, true);
+    check(&mut app, true);
     let world = app.world_mut();
     let (mut player, mut transition) = world
         .query::<(&mut AnimationPlayer, &mut ClipTransition)>()
@@ -296,9 +296,9 @@ fn poses_update_once_and_only_colour_changes_touch_both_materials() {
     player.play_clip(&mut transition, "restart", 0.2);
     player.playing = false;
     for _ in 0..4 {
-        check(&mut app, true, false);
+        check(&mut app, true);
     }
-    check(&mut app, false, false);
+    check(&mut app, false);
 }
 
 // Check actual shader inputs, including the half-diagonal of each world-space
@@ -323,7 +323,7 @@ fn assert_billboards_in_bounds(world: &mut World) {
     for (entity, instance, handle, transform, bounds, disabled) in passes.iter(world) {
         assert!(!disabled);
         let material = materials.get(&handle.0).unwrap();
-        let u = &material.uniforms;
+        let u = world.get::<SkinnedUniforms>(entity).unwrap();
         let bones = draw_pose(world, entity, material);
         let size = if u.outline_mode != 0 {
             u.point_size + 2. * u.outline_offset
@@ -410,6 +410,58 @@ fn geometry_is_shared_across_characters_and_respawns_but_materials_are_independe
     let cache = app.world().resource::<VoxelGeometryCache>();
     assert_eq!((cache.misses(), cache.hits()), (1, 2));
     assert_eq!(cache.point_count(), demo_model().points.len());
+}
+
+#[test]
+fn local_appearance_overrides_follow_the_live_pass_and_snapshot_extent_is_frozen() {
+    use bevy_voxel_anim::BoneColorOverride;
+    let mut app = core_app(App::new());
+    let (model, animation) = assets(app.world_mut());
+    let root = spawn_voxel_character(
+        &mut app.world_mut().commands(),
+        model,
+        animation,
+        "swing",
+        Transform::IDENTITY,
+    );
+    app.world_mut().flush();
+    app.update();
+    let world = app.world_mut();
+    let mut draws = bevy::ecs::system::SystemState::<bevy_voxel_anim::VoxelDraws>::new(world);
+    let mut capture = |world: &World| {
+        draws
+            .get(world)
+            .unwrap()
+            .snapshot(
+                world.get::<Children>(root).unwrap(),
+                world.resource::<Assets<SkinnedBillboardMaterial>>(),
+            )
+            .unwrap()
+    };
+    let [main, outline] = capture(world).entities();
+    world.resource_mut::<VoxelRenderSettings>().bone_colors = true;
+    world.entity_mut(main).insert(BoneColorOverride(false));
+    let mut settings = world.get_mut::<SkinnedUniforms>(outline).unwrap();
+    settings.point_size = 3.;
+    settings.outline_offset = 0.5;
+    settings.outline_depth_offset = 4.;
+    app.update();
+
+    let world = app.world_mut();
+    let mode = |world: &World, child| world.get::<SkinnedUniforms>(child).unwrap().bone_color_mode;
+    assert_eq!(mode(world, main), 0);
+    assert_eq!(mode(world, outline), 1);
+    let saved = capture(world);
+    world.entity_mut(main).remove::<BoneColorOverride>();
+    world
+        .get_mut::<SkinnedUniforms>(outline)
+        .unwrap()
+        .outline_depth_offset = 5.;
+    world.get_mut::<SkinnedUniforms>(main).unwrap().point_size = 6.;
+    app.update();
+    assert_eq!(mode(app.world(), main), 1);
+    assert_eq!(saved.billboard_extent().unwrap(), (2., 4.));
+    assert_eq!(capture(app.world()).billboard_extent().unwrap(), (3., 5.));
 }
 
 #[test]

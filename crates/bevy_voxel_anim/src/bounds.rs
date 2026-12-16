@@ -1,6 +1,6 @@
 //! Bound the voxel centres fetched from storage and include the billboard extent.
 use super::components::{SkeletonData, SkinnedBillboard};
-use super::{SkinnedBillboardMaterial, VoxelRenderSettings};
+use super::{SkinnedUniforms, VoxelRenderSettings};
 use bevy::{
     camera::primitives::Aabb,
     math::{Affine3A, Vec3A},
@@ -121,14 +121,13 @@ fn unsafe_transforms_leave_the_pass_unculled() {
 
 type RenderPass<'a> = (
     &'a GlobalTransform,
-    &'a MeshMaterial3d<SkinnedBillboardMaterial>,
+    &'a SkinnedUniforms,
     Option<&'a mut Aabb>,
 );
 
 pub(super) fn update_bounds(
     mut commands: Commands,
     settings: Res<VoxelRenderSettings>,
-    materials: Res<Assets<SkinnedBillboardMaterial>>,
     characters: Query<(&BoneBounds, &SkeletonData, &Children)>,
     mut passes: Query<RenderPass, With<SkinnedBillboard>>,
 ) {
@@ -139,13 +138,10 @@ pub(super) fn update_bounds(
             boxes.posed(&skeleton.skin_matrices)
         };
         for child in children.iter() {
-            let Ok((transform, handle, current)) = passes.get_mut(child) else {
+            let Ok((transform, appearance, current)) = passes.get_mut(child) else {
                 continue;
             };
-            let Some(material) = materials.get(&handle.0) else {
-                continue;
-            };
-            let size = material.uniforms.billboard_width();
+            let size = appearance.billboard_width();
             match (current, padded(centers, transform, size)) {
                 (Some(mut old), Some(new)) => {
                     old.set_if_neq(new);

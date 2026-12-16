@@ -1,5 +1,5 @@
 //! Deferred spawning keeps the entity ID stable while assets load.
-//! The two render children share geometry and have distinct material uniforms.
+//! The two render children share geometry and own independent appearance settings.
 use super::components::{
     AnimationPlayer, AnimationSet, ClipTransition, PendingVoxelCharacter, SkeletonData,
     SkinnedBillboard, VoxelModelRef, VoxelSpawnFailed,
@@ -206,13 +206,14 @@ pub(super) fn prepare_pending_characters(
             .remove::<(PendingVoxelCharacter, VoxelSpawnFailed)>();
 
         let children = [1, 0].map(|outline_mode| {
-            let material = render.materials.add(buffers.material(SkinnedUniforms {
-                outline_mode,
-                ..default()
-            }));
+            let material = render.materials.add(buffers.material());
             commands
                 .spawn((
                     slot.tag(),
+                    SkinnedUniforms {
+                        outline_mode,
+                        ..default()
+                    },
                     BillboardDraw { point_count },
                     buffers.clone(),
                     MeshMaterial3d(material),

@@ -1,6 +1,6 @@
 # animatrwr — Voxel rendering and GPU draw strategies
 
-**Status** — 8-byte records adopted · Pooling accepted · 6A.1 complete · 6A.2 next · Shared Bevy material, then custom bindings · Pre-6.1 skipped by request · Bevy 0.20.1
+**Status** — 8-byte records adopted · Pooling accepted · 6A.2 complete · 6A.3 next · Shared Bevy material, then custom bindings · Pre-6.1 skipped by request · Bevy 0.20.1
 
 Can we render the existing voxel point buffers directly, keep the depth-aware outlines and sustain 60 FPS in a fully visible LAB BENCH grid? Investigate frame time, geometry memory and grid entry cost separately.
 
@@ -20,7 +20,7 @@ Can we render the existing voxel point buffers directly, keep the depth-aware ou
 | 5 | [Compact point records](#stage-5--compact-point-records) | Complete · [8-byte records adopted](#52-results) |
 | Pre-6 | [Retire runtime hollowing](#pre-stage-6--retire-runtime-hollowing) | Complete · Pre-6.1 skipped by request · [Reference](#pre-64--verify-and-establish-the-pooling-reference) |
 | 6 | [Pool immutable voxel points](#stage-6--pool-immutable-voxel-points) | Complete · E1 accepted · [Results](#64-results--9181a3a) |
-| 6A | [Share material bindings](#stage-6a--share-material-bindings) | [6A.2 next](#6a2--move-appearance-into-the-character-uniform) · [B · Shared Bevy material](#6a1--separate-draw-ownership-from-materials) then [C · Custom bind groups](#6a5--replace-bevy-materials-with-custom-bind-groups) |
+| 6A | [Share material bindings](#stage-6a--share-material-bindings) | [6A.3 next](#6a3--share-the-bevy-material) · [B · Shared Bevy material](#6a1--separate-draw-ownership-from-materials) then [C · Custom bind groups](#6a5--replace-bevy-materials-with-custom-bind-groups) |
 | 6B | [Compare draw submission options](#stage-6b--compare-draw-submission-options) | Optional · Decide after the binding comparison |
 | 7 | [Evaluate compute skinning and culling](#stage-7--evaluate-compute-skinning-and-culling) | Conditional · F |
 | 8 | [Verify and decide](#stage-8--verify-and-decide) | Pending · Checkpoint C |
@@ -850,11 +850,11 @@ These targets assume consecutive compatible draws. Record interleaving with othe
 
 #### 6A.2 — Move appearance into the character uniform
 
-- [ ] Give each child its own appearance component. Start by reusing the fields and defaults of [`SkinnedUniforms`](../../crates/bevy_voxel_anim/src/material.rs). Preserve the public settings API where practical. Define one source for the main or outline role and derive its shader flag consistently.
-- [ ] Resolve bone colours and per-pass overrides before extraction. Keep skinning bypass in pose evaluation. Update [bounds](../../crates/bevy_voxel_anim/src/bounds.rs), snapshot extent and camera fitting to read the same effective sizes and depth bias. Freeze those values for F12 so later viewer changes cannot alter a pending image.
-- [ ] Update Rust `Character` and [WESL](../../crates/bevy_voxel_anim/src/skinned_billboard.wesl) together. Add the settings to group 2, remove the old settings uniform from group 3, and keep point and pose lookups unchanged. Keep individual buffer-only materials until 6A.3 to isolate layout errors.
+- [x] Give each child its own appearance component. Start by reusing the fields and defaults of [`SkinnedUniforms`](../../crates/bevy_voxel_anim/src/material.rs). Preserve the public settings API where practical. Define one source for the main or outline role and derive its shader flag consistently.
+- [x] Resolve bone colours and per-pass overrides before extraction. Keep skinning bypass in pose evaluation. Update [bounds](../../crates/bevy_voxel_anim/src/bounds.rs), snapshot extent and camera fitting to read the same effective sizes and depth bias. Freeze those values for F12 so later viewer changes cannot alter a pending image.
+- [x] Update Rust `Character` and [WESL](../../crates/bevy_voxel_anim/src/skinned_billboard.wesl) together. Add the settings to group 2, remove the old settings uniform from group 3, and keep point and pose lookups unchanged. Keep individual buffer-only materials until 6A.3 to isolate layout errors.
 
-Proposed flat field order for group 2, using the same order in Rust and WESL.
+Group 2 uses the same flat field order in Rust and WESL.
 
 ```rust
 #[derive(Component, Clone, ShaderType)]
@@ -871,10 +871,29 @@ struct Character {
 }
 ```
 
-- [ ] Check the expected 80 → 112 byte shader layout with `ShaderType`, encoded bytes and a GPU fixture. Record the adapter's minimum dynamic uniform offset alignment, actual stride, allocated capacity and bytes uploaded per frame. A 256-byte alignment could leave the stride unchanged. Check the actual writes separately.
-- [ ] Put two instances of the same model in one view with different clocks, outline colours, sizes and colour modes. Change one while the other remains paused. Inspect both passes, outlines at the frustum edge, and a frozen capture with the live settings subsequently changed. Adapt the [Photographrwr edge test](../../src/main.rs) to edit the child settings.
+- [x] Check the expected 80 → 112 byte shader layout with `ShaderType`, encoded bytes and a GPU fixture. Record the adapter's minimum dynamic uniform offset alignment, actual stride, allocated capacity and bytes uploaded per frame. A 256-byte alignment could leave the stride unchanged. Check the actual writes separately.
+- [x] Put two instances of the same model in one view with different clocks, outline colours, sizes and colour modes. Change one while the other remains paused. Inspect both passes, outlines at the frustum edge, and a frozen capture with the live settings subsequently changed. Adapt the [Photographrwr edge test](../../src/main.rs) to edit the child settings.
 
 **Exit** — Independent appearance, framing and culling work without a per-material settings buffer.
+
+##### 6A.2 results · Based on `f6edb41`
+
+**Appearance** — Each live or frozen render child owns its [`SkinnedUniforms`](../../crates/bevy_voxel_anim/src/material.rs). `outline_mode` selects the pass for bounds, snapshots and shader input. Live children use the global palette setting unless a `BoneColorOverride` is present. F12 copies the effective settings. Group 3 still has one material per child, with points and poses at bindings 1 and 2. Renumber those bindings together with sharing in 6A.3.
+
+**Group 2** — The [GPU writer fixture](../../crates/bevy_voxel_anim/src/render/uniform_tests.rs) used Bevy's `DynamicUniformBuffer::get_writer` for both layouts. The [RTX 5070 Ti log](../../target/voxel-rendering/f6edb41/stride.log) shows 64-byte adapter and device alignment. Both the 80-byte and 112-byte records had a 128-byte stride. Bevy 0.20.1's `prepare_uniform_components` calls the writer every frame. The writer requests the entire allocated buffer in `write_buffer_with`. Queue sizes below follow that request and the measured buffer capacity. Driver traffic was not measured.
+
+| Fixture frame | Draws | E1 record bytes × draws | New record bytes × draws | Capacity and requested write, either layout |
+| --- | ---: | ---: | ---: | ---: |
+| Single | 2 | 160 B | 224 B | 256 B |
+| Full grid | 532 | 42,560 B | 59,584 B | 68,096 B |
+| Same grid, unchanged | 532 | 42,560 B | 59,584 B | 68,096 B |
+| Back to single | 2 | 160 B | 224 B | 68,096 B |
+
+The extra fields fit existing padding on this adapter. The writer retains its largest allocation across the transition. Keep this in mind when comparing steady single-camera costs after visiting the grid in 6A.4.
+
+**Visual checks** — The [shared index GPU test](../../tests/shared_index_buffer.rs) checked two instances of the same model at different animation times. It moved the lower instance to another key and changed its size and palette while the upper instance stayed paused. A third instance had its centre outside the frustum. Four columns of cyan outline remained visible. The [F12 checks](../../target/voxel-rendering/f6edb41/f12.log) changed live settings and playback during capture, then removed live draws during a later capture. The saved images matched the paused control. Replayed the [five reference requests](../../target/voxel-rendering/f6edb41/requests.txt) with the [debug build](../../target/voxel-rendering/f6edb41/hash.txt). Each [640 × 640 PNG](../../target/voxel-rendering/f6edb41/images.txt) matched E1 byte for byte.
+
+**Verification** — [Workspace checks](../../target/voxel-rendering/f6edb41/verification.txt) and [final fixture checks](../../target/voxel-rendering/f6edb41/final-checks.txt) passed. Formatting, locked all-target checks, strict Clippy and plugin documentation passed. The workspace suite passed 250 tests with 17 ignored. Ran 13 of those separately, including the writer, index growth, F12, Photographrwr and installed-content checks. The standalone plugin passed 45 tests. Updated the [migration guide](../../docs/workspace-migration.md).
 
 #### 6A.3 — Share the Bevy material
 
@@ -997,6 +1016,7 @@ Apply this checklist at both measurement steps. Record the two results separatel
 | Stage 6 · Pooling review | `8e98d58` vs `9181a3a` · [Results](#64-results--9181a3a) · 24 Standard runs | One page for 266 models, stable reuse and identical reference images. No repeatable FPS improvement. User accepted E1 to keep future indirect and multi-draw indirect options open. |
 | 6A · Scope | `60dee4f` · [Binding plan](#stage-6a--share-material-bindings) | User chose B then C. Keep direct draws for both comparisons. |
 | 6A.1 · Draw ownership | Based on `20f44ab` · [Results](#6a1--separate-draw-ownership-from-materials) | Both passes own their buffers. Five E1 captures matched. Appearance and material sharing remain separate steps. |
+| 6A.2 · Per-draw appearance | Based on `f6edb41` · [Results](#6a2--move-appearance-into-the-character-uniform) | Independent appearance verified. Both layouts use a 128-byte stride on the tested device. Five E1 images matched. Material sharing comes next. |
 | 6A.4 · Shared Bevy material | | |
 | 6A.7 · Direct renderer selection | | |
 | C · Production recommendation | | |

@@ -88,6 +88,7 @@ The spawning API is unchanged. Remove the experimental `compact-mesh` and `share
 | Previous dependency | How to migrate |
 | --- | --- |
 | `SkinnedUniforms::bones` | Read `SkeletonData::skin_matrices` on the character root after `VoxelAnimSet::Animate`. Skinning bypass uploads identity matrices while leaving the evaluated skeleton available. |
+| `SkinnedBillboardMaterial::uniforms` | Query the `SkinnedUniforms` component directly on each live render child. Keep the assigned `outline_mode` (0 for main, 1 for outline). Add `BoneColorOverride(bool)` on a child to override global bone colours, or remove it to resume following the global flag. |
 | Custom `SkinnedBillboardMaterial` literals | Put the `PointAllocation` and pose table handle on each child in `BillboardBuffers`. Material bindings 1 and 2 now take page and pose handles (`points: (*buffers.points).clone()` and `poses: buffers.poses.clone()`). Each pose row stores 17 model-space skin matrices. |
 | Custom render child tags | Reserve `MeshTag` on both billboard children for the row index. Put application identifiers on the root or use a separate component. Despawning a character frees its row for reuse. |
 | Reading `Mesh::ATTRIBUTE_POSITION` | Use the source model for rest positions and the plugin's animated bounds for culling. The 0.2.0 compact mesh stored a packed attribute at location 1. The [shared index buffer](#shared-index-buffer) now supplies that value directly. |
@@ -128,7 +129,7 @@ The standard build uses one [shared index buffer](../crates/bevy_voxel_anim/src/
 
 Query `bevy_voxel_anim::BillboardBuffers` alongside `BillboardDraw` on live and frozen render children. Use `buffers.points` to compare allocations. `SkinnedBillboardMaterial::points` now identifies only the page, which can hold several models of the same size. Retaining a material no longer reserves its old range.
 
-`VoxelAnimPlugin` extracts a strong copy of the child's buffers. Replacing a material can change its appearance while keeping the same bindings. Extraction skips a draw if the material binds different buffers. The plugin also checks that both passes agree on allocation, count, pose buffer and `MeshTag` before drawing or freezing a pair.
+`VoxelAnimPlugin` extracts a strong copy of the child's buffers. Replacing a material preserves the child's appearance. Each pass supplies its settings in the group 2 dynamic character uniform. Group 3 contains only storage bindings. Extraction skips a draw if the material binds different buffers. The plugin also checks that both passes agree on allocation, count, pose buffer and `MeshTag` before drawing or freezing a pair.
 
 The [opaque draw](../crates/bevy_voxel_anim/src/render.rs) binds the shared index buffer at offset zero and uses a zero base vertex. The shader adds the model-local point number (`vertex_index >> 2`) to the allocation offset in the dynamic character uniform. The low two bits still select the corner. Both passes must use the same `PointAllocation` and draw exactly its `point_count()` quads. A missing upload or out-of-bounds range skips the draw and its capture acknowledgement. The buffer uses 16-bit indices through 16,384 quads, then grows to 32-bit indices and retains that capacity until device replacement. Host meshes and skeleton overlays keep their regular Bevy mesh pipelines.
 
@@ -158,7 +159,7 @@ Use public system sets in `Update` to order custom work.
 
 1. Apply input in `VoxelAnimSet::Controls`.
 2. Queue characters in `VoxelSpawnSet::Configure`. The nested `Geometry` and `Prepare` sets run next inside `VoxelAnimSet::Spawn`.
-3. Read `AnimationFinished` after `VoxelAnimSet::Animate`. Inspect evaluated material data after `UploadMaterials`. Use `DebugDraw` for overlays.
+3. Read `AnimationFinished` after `VoxelAnimSet::Animate`. Apply appearance overrides before `UploadMaterials` and inspect the effective `SkinnedUniforms` afterwards. Use `DebugDraw` for overlays.
 
 Bounds update in `PostUpdate` after transform propagation and before visibility checks. Keep the model handle alive to reuse cached geometry.
 

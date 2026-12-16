@@ -58,11 +58,12 @@ fn capture_requires_both_distinct_passes_for_the_requested_pair() {
 
 type DrawPass = (
     super::render::DrawSource,
+    &'static SkinnedUniforms,
     &'static MeshMaterial3d<SkinnedBillboardMaterial>,
     &'static GlobalTransform,
 );
 
-/// Query the active render children after material upload and transform propagation.
+/// Query the active render children after appearance updates and transform propagation.
 #[derive(bevy::ecs::system::SystemParam)]
 pub struct VoxelDraws<'w, 's> {
     buffers: Res<'w, Assets<ShaderBuffer>>,
@@ -95,7 +96,7 @@ impl VoxelDraws<'_, '_> {
         let mut passes = [None, None];
         let mut source = None;
         for child in children.iter() {
-            let Ok((current, handle, world)) = self.passes.get(child) else {
+            let Ok((current, appearance, handle, world)) = self.passes.get(child) else {
                 continue;
             };
             let (draw, buffers, _) = current;
@@ -112,7 +113,7 @@ impl VoxelDraws<'_, '_> {
                 return Err("Billboard material does not match draw buffers");
             }
             let slot = passes
-                .get_mut(material.uniforms.outline_mode as usize)
+                .get_mut(appearance.outline_mode as usize)
                 .ok_or("Invalid billboard pass")?;
             if slot.is_some() {
                 return Err("Duplicate billboard pass");
@@ -122,7 +123,7 @@ impl VoxelDraws<'_, '_> {
             }
             *slot = Some(Pass {
                 entity: child,
-                uniforms: material.uniforms.clone(),
+                uniforms: *appearance,
                 transform: world.compute_transform(),
             });
         }
@@ -194,7 +195,8 @@ impl VoxelSnapshot {
                     MeshTag::new(0),
                     self.draw,
                     buffers.clone(),
-                    MeshMaterial3d(materials.add(buffers.material(pass.uniforms))),
+                    pass.uniforms,
+                    MeshMaterial3d(materials.add(buffers.material())),
                     pass.transform,
                     layers.clone(),
                     NoAutoAabb,

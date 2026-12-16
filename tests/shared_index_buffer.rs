@@ -13,7 +13,8 @@ use bevy::{
 };
 use bevy_rwr_assets::{VoxelPoint, parse_animation_asset, parse_voxel_model};
 use bevy_voxel_anim::{
-    SkinnedBillboardMaterial, VoxelCount, VoxelDraws, VoxelGeometryCache, prelude::*,
+    BoneColorOverride, SkinnedBillboardMaterial, SkinnedUniforms, VoxelCount, VoxelDraws,
+    VoxelGeometryCache, prelude::*,
 };
 use std::time::{Duration, Instant};
 
@@ -52,6 +53,7 @@ struct Scene {
     animation: Handle<VoxelAnimationAsset>,
     left: Entity,
     twins: [Entity; 2],
+    edge: Entity,
     right: Entity,
     shot: usize,
     wait: Option<u8>,
@@ -94,25 +96,27 @@ fn setup(
         Transform::from_xyz(-3., 0., 0.),
     );
     // Adjacent to the green point, an equal-sized model swings its tip
-    // from (0, 3) to (1, 2). Both instances should stay on the centre line.
+    // from (0, 3) to (1, 2). Only the enlarged outline of the third
+    // instance can enter the right edge of the 12-unit-wide viewport.
     let mut tip = model(1, LinearRgba::WHITE)?;
     tip.points[0].position = VoxelPosition::new(0, 3, 0)?;
     tip.points[0].bone_index = 1;
     let tip = models.add(tip);
-    let twins = [(0., 0., -1.75), (1., -1., -3.25)].map(|(time, x, y)| {
-        spawn_voxel_character_with_playback(
-            &mut commands,
-            tip.clone(),
-            animation.clone(),
-            Transform::from_xyz(x, y, 0.),
-            bevy_voxel_anim::components::AnimationPlayer {
-                clip_name: "swing".into(),
-                time,
-                playing: false,
-                speed: 1.,
-            },
-        )
-    });
+    let [upper, lower, edge] =
+        [(0., 0., -1.75), (1., -1., -3.25), (0., 7.5, -3.)].map(|(time, x, y)| {
+            spawn_voxel_character_with_playback(
+                &mut commands,
+                tip.clone(),
+                animation.clone(),
+                Transform::from_xyz(x, y, 0.),
+                bevy_voxel_anim::components::AnimationPlayer {
+                    clip_name: "swing".into(),
+                    time,
+                    playing: false,
+                    speed: 1.,
+                },
+            )
+        });
     let right = spawn_voxel_character(
         &mut commands,
         models.add(model(16_384, LinearRgba::RED)?),
@@ -124,11 +128,56 @@ fn setup(
         target,
         animation,
         left,
-        twins,
+        twins: [upper, lower],
+        edge,
         right,
         shot: 0,
         wait: Some(30),
     });
+    Ok(())
+}
+
+// The upper twin stays paused throughout. After the first readback move
+// the lower twin to another key and change only its appearance.
+fn configure_instances(
+    mut commands: Commands,
+    scene: Res<Scene>,
+    children: Query<&Children>,
+    mut passes: Query<&mut SkinnedUniforms>,
+    mut players: Query<(
+        &mut bevy_voxel_anim::components::AnimationPlayer,
+        &mut Transform,
+    )>,
+    mut configured: Local<Option<usize>>,
+) -> Result {
+    if scene.shot > 1 || *configured == Some(scene.shot) {
+        return Ok(());
+    }
+    let [upper, lower] = scene.twins;
+    if scene.shot == 0 {
+        for child in children.get(upper)?.iter() {
+            passes.get_mut(child)?.outline_color = Vec4::new(1., 0., 1., 1.);
+        }
+        for child in children.get(scene.edge)?.iter() {
+            let mut appearance = passes.get_mut(child)?;
+            appearance.point_size = 1.;
+            appearance.outline_offset = 1.25;
+            appearance.outline_color = Vec4::new(0., 1., 1., 1.);
+        }
+    } else {
+        let (mut player, mut transform) = players.get_mut(lower)?;
+        player.time = 0.;
+        transform.translation.y = -4.25;
+    }
+    let first = scene.shot == 0;
+    for child in children.get(lower)?.iter() {
+        let mut appearance = passes.get_mut(child)?;
+        appearance.point_size = if first { 1. } else { 1.25 };
+        appearance.outline_offset = 0.25;
+        appearance.outline_color = Vec4::new(1., 1., 0., 1.);
+        commands.entity(child).insert(BoneColorOverride(first));
+    }
+    *configured = Some(scene.shot);
     Ok(())
 }
 
@@ -161,18 +210,34 @@ fn check_ranges(
     Ok(())
 }
 
-fn check_twins(pixels: &[[u8; 4]]) {
-    for y in [28, 68] {
-        let centre = 192 * y + 96;
-        assert_eq!(pixels[centre], [255; 4]);
-        for edge in [centre - 13, centre + 13] {
-            assert_eq!(pixels[edge], [0, 0, 0, 255]);
-        }
+fn check_twins(pixels: &[[u8; 4]], first: bool) {
+    let at = |x: usize, y: usize| pixels[192 * y + x];
+    // 16 pixels per world unit. Check the surface and outline boundaries.
+    assert_eq!(at(96, 28), [255; 4]);
+    for x in [83, 109] {
+        assert_eq!(at(x, 28), [255, 0, 255, 255]);
     }
-    assert_eq!(
-        pixels.iter().filter(|&&p| p == [255; 4]).count(),
-        2 * 24 * 24
-    );
+    let (x, half_width) = if first { (96, 8) } else { (80, 10) };
+    let surface = if first {
+        [255_u8, 196, 89, 255]
+    } else {
+        [255; 4]
+    };
+    for i in x - half_width..x + half_width {
+        assert!(
+            at(i, 68)
+                .into_iter()
+                .zip(surface)
+                .all(|(a, b)| a.abs_diff(b) <= 1)
+        );
+    }
+    for i in [x - half_width - 1, x + half_width] {
+        assert_eq!(at(i, 68), [255, 255, 0, 255]);
+    }
+    assert_eq!(at(187, 48), [0; 4]);
+    for i in 188..192 {
+        assert_eq!(at(i, 48), [0, 255, 255, 255]);
+    }
 }
 
 fn inspect(
@@ -206,7 +271,9 @@ fn inspect(
         exit.write(AppExit::Success);
         return Ok(());
     }
-    check_twins(pixels);
+    check_twins(pixels, scene.shot == 0);
+    let white = 24 * 24 + if scene.shot == 0 { 0 } else { 20 * 20 };
+    assert_eq!(area([255; 4]), white);
     assert_eq!(area([0, 255, 0, 255]), 24 * 24);
     let large = scene.shot == 1;
     let right = if large {
@@ -243,6 +310,7 @@ fn inspect(
         _ => {
             assert_eq!(points, 16_384);
             commands.entity(scene.right).despawn();
+            commands.entity(scene.edge).despawn();
             for twin in scene.twins {
                 commands.entity(twin).despawn();
             }
@@ -283,6 +351,12 @@ fn small_and_large_draws_survive_index_growth_and_respawn() {
         VoxelAnimPlugin,
     ))
     .add_systems(Startup, setup)
+    .add_systems(
+        Update,
+        configure_instances
+            .after(VoxelAnimSet::Spawn)
+            .before(VoxelAnimSet::Animate),
+    )
     .add_systems(PostUpdate, check_ranges.after(TransformSystems::Propagate))
     .add_systems(
         Last,

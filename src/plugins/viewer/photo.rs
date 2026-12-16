@@ -474,6 +474,26 @@ mod tests {
         assert_eq!(app.run(), AppExit::Success);
     }
 
+    // Change the live silhouette during the second photograph and restore it
+    // before requesting the third. The frozen image must match both controls.
+    fn change_live_appearance(world: &mut World, changed: bool) {
+        use bevy_voxel_anim::{SkinnedUniforms, components::SkinnedBillboard};
+        let mut passes = world.query_filtered::<&mut SkinnedUniforms, With<SkinnedBillboard>>();
+        assert_eq!(passes.iter(world).count(), 2);
+        for mut appearance in passes.iter_mut(world) {
+            *appearance = SkinnedUniforms {
+                outline_mode: appearance.outline_mode,
+                ..default()
+            };
+            if changed {
+                appearance.point_size = 3.;
+                appearance.outline_color = Vec4::new(1., 0., 1., 1.);
+                appearance.outline_offset = 1.;
+                appearance.outline_depth_offset = 0.5;
+            }
+        }
+    }
+
     #[test]
     #[ignore = "requires a graphics adapter"]
     #[expect(
@@ -500,6 +520,7 @@ mod tests {
                     initial_time = player.time;
                 } else if shots == 2 && world_has_snapshot {
                     player.playing = true;
+                    change_live_appearance(world, true);
                 } else if shots == 3 && world_has_snapshot {
                     // The frozen pair must finish without either live draw.
                     world.despawn(entity);
@@ -529,6 +550,7 @@ mod tests {
                     assert_ne!(player.time, initial_time);
                     player.playing = false;
                     player.time = initial_time;
+                    change_live_appearance(world, false);
                 }
                 *world.resource_mut::<AnimationViewer>() = AnimationViewer {
                     show_ui: false,

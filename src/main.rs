@@ -430,9 +430,9 @@ mod tests {
     }
 
     // Expose the red surface to the transparent background at the silhouette.
-    fn expose_edges(mut materials: ResMut<Assets<bevy_voxel_anim::SkinnedBillboardMaterial>>) {
-        for (_, material) in materials.iter_mut() {
-            material.uniforms.outline_offset = 0.0;
+    fn expose_edges(mut passes: Query<&mut bevy_voxel_anim::SkinnedUniforms>) {
+        for mut pass in &mut passes {
+            pass.outline_offset = 0.0;
         }
     }
 

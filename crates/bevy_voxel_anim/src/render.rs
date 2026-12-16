@@ -1,6 +1,8 @@
 //! Shared index buffer draws in the host camera's ordinary opaque phase.
 //! Each pass draws a prefix of one device-wide triangle list.
 mod shared_index_buffer;
+#[cfg(test)]
+mod uniform_tests;
 use crate::{
     BillboardCapture, PointAllocation, SkinnedBillboardMaterial, SkinnedUniforms,
     point_pool::Uploads,
@@ -66,9 +68,8 @@ pub struct BillboardBuffers {
 }
 
 impl BillboardBuffers {
-    pub(super) fn material(&self, uniforms: SkinnedUniforms) -> SkinnedBillboardMaterial {
+    pub(super) fn material(&self) -> SkinnedBillboardMaterial {
         SkinnedBillboardMaterial {
-            uniforms,
             points: (*self.points).clone(),
             poses: self.poses.clone(),
         }
@@ -79,12 +80,18 @@ impl BillboardBuffers {
     }
 }
 
-/// Group 2 selects a render child, a pose row and a range of eight-byte points.
+/// Group 2 mirrors `Character` in `skinned_billboard.wesl`, including per-pass appearance.
 #[derive(Component, Clone, ShaderType)]
 pub struct Character {
     world_from_local: Mat4,
+    outline_color: Vec4,
     pose_slot: u32,
     point_offset: u32,
+    point_size: f32,
+    outline_offset: f32,
+    outline_depth_offset: f32,
+    outline_mode: u32,
+    bone_color_mode: u32,
 }
 
 impl SyncComponent<RenderApp> for BillboardDraw {
@@ -111,6 +118,7 @@ pub(super) type DrawSource = (
 type PassQuery = (
     RenderEntity,
     Option<DrawSource>,
+    Option<Read<SkinnedUniforms>>,
     Read<GlobalTransform>,
     Read<ViewVisibility>,
     Option<Read<OtherPass>>,
@@ -125,16 +133,19 @@ fn extract_billboards(
     mut previous_len: Local<usize>,
 ) {
     let mut values = Vec::with_capacity(*previous_len);
-    for (entity, source, world, visible, peer, handle) in &draws {
+    for (entity, source, appearance, world, visible, peer, handle) in &draws {
         if visible.get()
             && let Some((draw, buffers, tag)) = source
+            && let Some(appearance) = appearance
+            && appearance.outline_mode <= 1
             && let Some(material) = handle.and_then(|handle| materials.get(&handle.0))
             && draw.point_count == buffers.points.point_count()
             && buffers.matches(material)
             && peer.is_none_or(|peer| {
-                draws
-                    .get(peer.0)
-                    .is_ok_and(|(_, other, ..)| other == source)
+                draws.get(peer.0).is_ok_and(|(_, other, settings, ..)| {
+                    other == source
+                        && settings.is_some_and(|s| s.outline_mode == 1 - appearance.outline_mode)
+                })
             })
         {
             values.push((
@@ -143,8 +154,14 @@ fn extract_billboards(
                     buffers.clone(),
                     Character {
                         world_from_local: world.to_matrix(),
+                        outline_color: appearance.outline_color,
                         pose_slot: tag.value,
                         point_offset: buffers.points.point_offset(),
+                        point_size: appearance.point_size,
+                        outline_offset: appearance.outline_offset,
+                        outline_depth_offset: appearance.outline_depth_offset,
+                        outline_mode: appearance.outline_mode,
+                        bone_color_mode: appearance.bone_color_mode,
                     },
                 ),
             ));
@@ -421,15 +438,20 @@ mod tests {
         assert_eq!(child.points.id(), neighbour.id());
         assert_ne!(child.points, neighbour);
         let entities = [render.spawn_empty().id(), render.spawn_empty().id()];
-        let children = entities.map(|entity| {
+        let children = [0, 1].map(|index| {
+            let entity = entities[index];
             main.spawn((
                 RenderEntity::from(entity),
                 BillboardDraw {
                     point_count: child.points.point_count(),
                 },
                 child.clone(),
+                SkinnedUniforms {
+                    outline_mode: u32::from(index == 1),
+                    ..default()
+                },
                 MeshTag::new(3),
-                MeshMaterial3d(materials.add(child.material(default()))),
+                MeshMaterial3d(materials.add(child.material())),
                 GlobalTransform::IDENTITY,
                 ViewVisibility::VISIBLE,
             ))
@@ -464,6 +486,19 @@ mod tests {
             .resource_mut::<MainWorld>()
             .entity_mut(children[0])
             .insert(MeshTag::new(3));
+        check(&mut render, true);
+        render
+            .resource_mut::<MainWorld>()
+            .entity_mut(children[0])
+            .insert(SkinnedUniforms {
+                outline_mode: 1,
+                ..default()
+            });
+        check(&mut render, false);
+        render
+            .resource_mut::<MainWorld>()
+            .entity_mut(children[0])
+            .insert(SkinnedUniforms::default());
         check(&mut render, true);
         render
             .resource_mut::<MainWorld>()
@@ -504,8 +539,9 @@ mod tests {
                 },
                 transform,
                 MeshTag::new(7),
+                SkinnedUniforms::default(),
                 bindings.clone(),
-                MeshMaterial3d(materials.add(bindings.material(default()))),
+                MeshMaterial3d(materials.add(bindings.material())),
                 ViewVisibility::VISIBLE,
             ))
             .id();
@@ -518,11 +554,7 @@ mod tests {
         assert_eq!(character.point_offset as usize, first.point_count());
         assert_eq!(render.get::<BillboardBuffers>(entity), Some(&bindings));
 
-        // Changing appearance leaves the child's allocation and row intact.
-        let mut changed = bindings.material(SkinnedUniforms {
-            point_size: 3.0,
-            ..default()
-        });
+        let mut changed = bindings.material();
         let replace = |render: &mut World, material| {
             let mut main = render.resource_mut::<MainWorld>();
             let handle = main
@@ -544,7 +576,7 @@ mod tests {
             assert!(render.get::<BillboardBuffers>(entity).is_none());
             assert!(render.get::<Character>(entity).is_none());
         }
-        replace(&mut render, bindings.material(default()));
+        replace(&mut render, bindings.material());
 
         // Neither a hidden pass nor an excessive count can retain the old range.
         for (visibility, count) in [

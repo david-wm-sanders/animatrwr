@@ -7,7 +7,7 @@
 //! If using an external source, register it before Bevy's asset plugin.
 //!
 //! Queue characters in [`VoxelSpawnSet::Configure`] and observe completion after
-//! [`VoxelAnimSet::Animate`]. Read both material passes after [`VoxelAnimSet::UploadMaterials`].
+//! [`VoxelAnimSet::Animate`]. Read both render passes after [`VoxelAnimSet::UploadMaterials`].
 //! World-space bounds update in `PostUpdate` after transform propagation.
 //!
 //! Each character owns one row in a shared skin matrix buffer. Both render children
@@ -39,7 +39,9 @@ pub use bevy_rwr_assets::{VoxelPoint, VoxelPosition, VoxelPositionError};
 pub use bounds::BoneBounds;
 pub use cache::{VoxelCount, VoxelGeometryCache};
 use components::AnimationFinished;
-pub use material::{SkinnedBillboardMaterial, SkinnedUniforms, VoxelRenderSettings};
+pub use material::{
+    BoneColorOverride, SkinnedBillboardMaterial, SkinnedUniforms, VoxelRenderSettings,
+};
 pub use point_pool::PointAllocation;
 pub use render::{BillboardBuffers, BillboardDraw};
 pub use rotation::{PoseSampler, RotationMethod, RotationSettings, TransportRange};
@@ -75,7 +77,7 @@ pub enum VoxelAnimSet {
     Spawn,
     /// Advance players and compute bone transforms.
     Animate,
-    /// Update the shared pose table and per-pass material settings.
+    /// Update the shared pose table and per-pass bone colours.
     UploadMaterials,
     /// Draw overlays using the evaluated pose.
     DebugDraw,

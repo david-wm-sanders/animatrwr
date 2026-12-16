@@ -4,17 +4,6 @@ import bevy_pbr::render::view_transformations::position_world_to_clip;
 // Keep in sync with bevy_rwr_assets::MAX_BONES.
 const MAX_BONES: u32 = 17u;
 
-// Binding 0 mirrors SkinnedUniforms in material.rs.
-// The two materials have distinct outline settings and the same skin matrices.
-struct SkinnedUniforms {
-    outline_color: vec4<f32>,
-    point_size: f32,
-    outline_offset: f32,
-    outline_mode: u32,
-    bone_color_mode: u32,
-    outline_depth_offset: f32,
-}
-
 // Binding 1 mirrors VoxelGpuPoint in point_buffer.rs.
 // Each 8-byte record stores biased XYZ (9 bits each), a 5-bit bone
 // index and linear RGBA with red in the low byte.
@@ -23,9 +12,6 @@ struct VoxelPoint {
     packed_color: u32,
 }
 
-@group(constants::MATERIAL_BIND_GROUP) @binding(0)
-var<uniform> uniforms: SkinnedUniforms;
-
 @group(constants::MATERIAL_BIND_GROUP) @binding(1)
 var<storage, read> voxel_points: array<VoxelPoint>;
 
@@ -33,10 +19,17 @@ var<storage, read> voxel_points: array<VoxelPoint>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(2)
 var<storage, read> poses: array<array<mat4x4<f32>, MAX_BONES>>;
 
+// Group 2 mirrors Character in render.rs.
 struct Character {
     world_from_local: mat4x4<f32>,
+    outline_color: vec4<f32>,
     pose_slot: u32,
     point_offset: u32,
+    point_size: f32,
+    outline_offset: f32,
+    outline_depth_offset: f32,
+    outline_mode: u32,
+    bone_color_mode: u32,
 }
 
 @group(2) @binding(0) var<uniform> character: Character;
@@ -93,10 +86,10 @@ fn vertex(in: VertexInput) -> VertexOutput {
 
     let cam_right = view.world_from_view[0].xyz;
     let cam_up = view.world_from_view[1].xyz;
-    let is_outline = uniforms.outline_mode != 0u;
+    let is_outline = character.outline_mode != 0u;
     let size = select(
-        uniforms.point_size,
-        uniforms.point_size + uniforms.outline_offset * 2.0,
+        character.point_size,
+        character.point_size + character.outline_offset * 2.0,
         is_outline,
     );
     let world_pos = center_world
@@ -106,7 +99,7 @@ fn vertex(in: VertexInput) -> VertexOutput {
     out.clip_position = clip;
     // Preserve the original silhouette and clipping. Moving the entire quad
     // would shrink it and shift it towards the centre of a perspective view.
-    let bias = max(uniforms.outline_depth_offset, 0.0);
+    let bias = max(character.outline_depth_offset, 0.0);
     if is_outline && bias > 0.0 && clip.w > 0.0 && clip.z >= 0.0 && clip.z <= clip.w {
         let forward = -view.world_from_view[2].xyz;
         let biased = position_world_to_clip(world_pos + forward * bias);
@@ -123,10 +116,10 @@ fn vertex(in: VertexInput) -> VertexOutput {
         f32((packed >> 24u) & 0xffu),
     ) / 255.0;
     var debug_color = color;
-    if uniforms.bone_color_mode != 0u {
+    if character.bone_color_mode != 0u {
         debug_color = constraint_color(bone_idx);
     }
-    out.color = select(debug_color, uniforms.outline_color, is_outline);
+    out.color = select(debug_color, character.outline_color, is_outline);
     return out;
 }
 

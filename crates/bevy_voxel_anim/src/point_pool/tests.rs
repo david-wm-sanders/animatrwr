@@ -73,7 +73,7 @@ fn queued_upload_and_capture_pin_a_range_until_the_last_owner_drops() {
         points: a.clone(),
         poses: default(),
     };
-    let retained_material = child.material(default());
+    let retained_material = child.material();
     let snapshot = child.points.clone();
     drop(child);
     uploads.collect(&pool);
