@@ -743,6 +743,154 @@ class RetiredTests(unittest.TestCase):
             )
 
 
+class RefreshTests(unittest.TestCase):
+    def test_disposable_refresh(self):
+        tmp = tempfile.TemporaryDirectory(prefix="refresh fixture ")
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name).resolve()
+        target = root / "target"
+
+        def run(*args, error=None):
+            result = subprocess.run(
+                args,
+                check=False,
+                cwd=root,
+                capture_output=True,
+                text=True,
+                env={**os.environ, "CARGO_TARGET_DIR": str(target)},
+            )
+            if error:
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(error, result.stderr)
+            else:
+                self.assertEqual(result.returncode, 0, result.stderr)
+            return result.stdout
+
+        def cli(*args, **kwargs):
+            return run(
+                sys.executable,
+                "-B",
+                str(Path(tool.__file__).resolve()),
+                *args,
+                **kwargs,
+            )
+
+        run("git", "init", "-q")
+        for name, folder, source in [
+            ("animatrwr", root, "main"),
+            ("bevy", root / "bevy", "lib"),
+        ]:
+            (folder / "src").mkdir(parents=True)
+            (folder / f"src/{source}.rs").write_text(
+                "fn main() {}" if source == "main" else ""
+            )
+            (folder / "Cargo.toml").write_text(
+                f'[package]\nname="{name}"\nversion="0.1.0"\nedition="2021"\n'
+                + (
+                    '[dependencies]\nbevy={path="bevy"}\n'
+                    if name == "animatrwr"
+                    else "[features]\ndynamic_linking=[]\n"
+                )
+            )
+        run("cargo", "generate-lockfile", "--offline")
+        run("cargo", "build", "--locked", "--offline")
+        old = variant(target, "some-old", 100000)
+        keep = [target / "release/keep", target / "study/render.png"]
+        for p in keep:
+            p.parent.mkdir(exist_ok=True)
+            p.write_bytes(b"keep")
+        review = ["review-refresh", "--save", "review.json"]
+        apply = ["apply-refresh", "review.json", "--confirm"]
+        unknown = target / "debug/notes.txt"
+        unknown.touch()
+        cli(*review, error="Unexpected debug")
+        unknown.unlink()
+        link = target / "release/alias"
+        os.link(old, link)
+        cli(*review, error="shares files")
+        link.unlink()
+        backup = target / tool.DebugRefresh.backup_name
+        backup.mkdir()
+        cli(*review, error="recovery copy")
+        backup.rmdir()
+        cli(*review)
+        token = tool.digest(json.loads((root / "review.json").read_text()))[:16]
+        cli(*apply, "incorrect", error="Confirmation")
+        old.write_bytes(b"drift")
+        cli(*apply, token, error="Inventory changed")
+        self.assertTrue(old.exists())
+        (root / "review.json").unlink()
+        cli(*review)
+        token = tool.digest(json.loads((root / "review.json").read_text()))[:16]
+        output = cli(*apply, token)
+        self.assertIn("freshness check", output)
+        self.assertFalse(old.exists())
+        self.assertFalse(backup.exists())
+        self.assertTrue(all(p.read_bytes() == b"keep" for p in keep))
+        self.assertTrue(
+            (
+                target / "debug" / ("animatrwr.exe" if os.name == "nt" else "animatrwr")
+            ).is_file()
+        )
+        cli(*apply, token, error="Inventory changed")
+
+    def test_failed_build_keeps_recovery(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name).resolve()
+        target = root / "target"
+        for name in ["deps", ".fingerprint"]:
+            (target / "debug" / name).mkdir(parents=True)
+        old = variant(target, "abc-def", 100000)
+        workspace = tool.Workspace(target, {"animatrwr": ["animatrwr"]}, {})
+        refresh = tool.DebugRefresh(workspace)
+        with (
+            patch.object(tool.Workspace, "guard"),
+            patch.object(
+                tool.Workspace, "run_builds", side_effect=ValueError("build failed")
+            ),
+        ):
+            review = refresh.review()
+            with self.assertRaisesRegex(ValueError, "build failed"):
+                refresh.apply(review)
+        self.assertEqual(
+            (refresh.backup / old.relative_to(refresh.debug)).read_bytes(), b"data"
+        )
+
+    def test_rebuilt_viewer_blocks_old_profile_removal(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        target = Path(tmp.name).resolve() / "target"
+        for name in ("deps", ".fingerprint"):
+            (target / "debug" / name).mkdir(parents=True)
+        old = variant(target, "abc-def", 100000)
+        workspace = tool.Workspace(target, {"animatrwr": ["animatrwr"]}, {})
+        refresh = tool.DebugRefresh(workspace)
+        built = [
+            {
+                "args": tool.DYNAMIC_BUILD,
+                "artifacts": [
+                    {"kind": ["bin"], "files": ["debug/animatrwr.exe"], "fresh": False}
+                ],
+                "duration_seconds": 1,
+            }
+        ]
+        with (
+            patch.object(tool.Workspace, "guard"),
+            patch.object(
+                tool.Workspace,
+                "run_builds",
+                return_value=[{**built[0], "args": args} for args in refresh.commands],
+            ),
+            redirect_stderr(io.StringIO()),
+            redirect_stdout(io.StringIO()),
+        ):
+            review = refresh.review()
+            with self.assertRaisesRegex(ValueError, "rebuilt"):
+                refresh.apply(review)
+        self.assertTrue((refresh.backup / old.relative_to(refresh.debug)).exists())
+
+
 class WorkflowTests(unittest.TestCase):
     def test_disposable_workspace(self):
         tmp = tempfile.TemporaryDirectory(prefix="cargo cleaning fixture ")

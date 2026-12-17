@@ -110,16 +110,14 @@ def linked(s):
 DYNAMIC_BUILD = ["build", "--features", "bevy/dynamic_linking"]
 
 
-def warn_if_not_fresh(builds):
+def freshness_issue(builds):
     """Only the final dynamic build tests whether the viewer is warm."""
     if not builds or builds[-1]["args"] != DYNAMIC_BUILD:
         return
     artifacts = builds[-1]["artifacts"]
     rebuilt = sum(not artifact["fresh"] for artifact in artifacts)
     if rebuilt:
-        problem = (
-            f"the final dynamic build rebuilt {rebuilt} of {len(artifacts)} targets"
-        )
+        return f"the final dynamic build rebuilt {rebuilt} of {len(artifacts)} targets"
     elif not any(
         "bin" in artifact["kind"]
         and any(
@@ -128,8 +126,12 @@ def warn_if_not_fresh(builds):
         )
         for artifact in artifacts
     ):
-        problem = "Cargo did not report the dynamic viewer executable"
-    else:
+        return "Cargo did not report the dynamic viewer executable"
+    return None
+
+
+def warn_if_not_fresh(builds):
+    if not (problem := freshness_issue(builds)):
         return
     print(
         f"WARNING: Viewer freshness unconfirmed because {problem}. "
@@ -262,9 +264,12 @@ class Workspace:
         """Opt-in only. These commands may compile or relink."""
         unsafe = scan(self.target)[1]
         require(not unsafe, f"Incomplete target inventory before builds: {unsafe[:3]}")
+        return self.run_builds(self.build_matrix(features))
+
+    def run_builds(self, commands):
         self.guard()
         results = []
-        for args in self.build_matrix(features):
+        for args in commands:
             print("Verifying cargo", *args, flush=True)
             start = time.time_ns()
             timer = time.perf_counter()
@@ -403,6 +408,21 @@ def measure(entries, paths):
         sum(i.length for i in unique.values()),
         sum(i.length for k, i in unique.items() if links[k] == i.links),
     )
+
+
+def config_hashes(root, manifests):
+    inputs = {
+        "Cargo.toml",
+        "Cargo.lock",
+        ".cargo/config.toml",
+        ".cargo/config",
+        *manifests,
+    }
+    return {
+        path: hashlib.sha256((root / path).read_bytes()).hexdigest()
+        for path in sorted(inputs)
+        if (root / path).is_file()
+    }
 
 
 def locked_names():
@@ -1035,23 +1055,11 @@ class CargoInventory:
         return totals
 
     def report(self, root, manifests=()):
-        inputs = {
-            "Cargo.toml",
-            "Cargo.lock",
-            ".cargo/config.toml",
-            ".cargo/config",
-            *manifests,
-        }
-        config = {
-            path: hashlib.sha256((root / path).read_bytes()).hexdigest()
-            for path in sorted(inputs)
-            if (root / path).is_file()
-        }
         return {
             "version": 3,
             **({"retired": self.retired} if self.retired else {}),
             "as_of": self.as_of,
-            "config": config,
+            "config": config_hashes(root, manifests),
             "packages": self.packages,
             "builds": self.builds,
             "candidates": self.rows,
@@ -1677,7 +1685,7 @@ def save(path, data, target):
     print("Saved", path)
 
 
-def remove(target, entries, selected, *, experiment=False):
+def remove(target, entries, selected, *, experiment=False, refresh=False):
     """Operate only on the scanner's fresh listing, children before parents."""
     removed_links = Counter()
     before = shutil.disk_usage(target).free
@@ -1747,8 +1755,187 @@ def remove(target, entries, selected, *, experiment=False):
         "Retained files checked.",
         "Recheck plan references and surviving evidence."
         if experiment
+        else "Dynamic viewer already verified."
+        if refresh
         else "Verify the dynamic build before other Cargo commands.",
     )
+
+
+def profile_entries(entries, name):
+    prefix = name + "/"
+    return {
+        path[len(prefix) :]: item
+        for path, item in entries.items()
+        if path == name or path.startswith(prefix)
+    }
+
+
+def retained_tree(entries):
+    # Cargo and rust-analyzer rewrite these logs while the new profile builds.
+    return signature(
+        {
+            p: item
+            for p, item in entries.items()
+            if p
+            and p.split("/", 1)[0] != "debug"
+            and p != ".rustc_info.json"
+            and not re.fullmatch(r"flycheck\d+(?:/stdout|/stderr)?", p)
+        }
+    )
+
+
+class DebugRefresh:
+    """Replace only the workspace debug profile, keeping recovery until warm."""
+
+    backup_name = ".previous-debug"
+
+    def __init__(self, workspace):
+        self.commands = [["build"], DYNAMIC_BUILD, DYNAMIC_BUILD]
+        self.workspace = workspace
+        self.target = workspace.target
+        self.debug = self.target / "debug"
+        self.backup = self.target / self.backup_name
+
+    def _scan(self):
+        self.workspace.guard()
+        entries, skipped = scan(self.target)
+        require(not skipped, f"Incomplete inventory: {skipped[:3]}")
+        return entries
+
+    @staticmethod
+    def _check_layout(profile):
+        require(
+            "" in profile
+            and stat.S_ISDIR(profile[""].mode)
+            and "deps" in profile
+            and ".fingerprint" in profile,
+            "Unrecognised debug profile",
+        )
+        folders = {".fingerprint", "build", "deps", "examples", "incremental"}
+        locks = {".cargo-lock", ".cargo-artifact-lock", ".cargo-build-lock"}
+        for path, item in profile.items():
+            if not path:
+                continue
+            top = path.split("/", 1)[0]
+            if top in folders:
+                if path == top:
+                    require(stat.S_ISDIR(item.mode), f"Unexpected debug file: {path}")
+                if top in {"build", ".fingerprint"} or stat.S_ISDIR(item.mode):
+                    continue
+            else:
+                require(
+                    "/" not in path and stat.S_ISREG(item.mode),
+                    f"Unexpected debug path: {path}",
+                )
+            suffix = Path(path).suffix.lower()
+            if (
+                path in locks
+                or suffix
+                in COMPILED
+                | {".exe", ".pdb", ".exp", ".d", ".bin", ".lock", ".dwp", ".debug"}
+                or re.fullmatch(r"deps/[\w-]+\.long-type-\d+\.txt", path)
+                or (os.name != "nt" and not suffix and item.mode & 0o111)
+            ):
+                continue
+            raise ValueError(f"Unexpected debug file, inspect first: {path}")
+
+    def review(self):
+        require(
+            "animatrwr" in self.workspace.packages,
+            "Refresh requires the animatrwr viewer",
+        )
+        require(
+            not os.path.lexists(self.backup),
+            f"Inspect the existing recovery copy: {self.backup}",
+        )
+        entries = self._scan()
+        profile = profile_entries(entries, "debug")
+        self._check_layout(profile)
+        sizes = measure(profile, profile)
+        require(sizes[1] == sizes[2], "Debug shares files with another directory")
+        return {
+            "kind": "debug-refresh-v1",
+            "root": str(self.target),
+            "commands": self.commands,
+            "config": config_hashes(self.target.parent, self.workspace.manifests),
+            "profile": signature(profile),
+            "retained": retained_tree(entries),
+            "before": measure(entries, entries),
+            "debug": sizes,
+            "entries": len(profile),
+        }
+
+    def apply(self, review):
+        require(
+            digest(review) == digest(self.review()), "Inventory changed. Review again"
+        )
+        self.workspace.guard()
+        require(
+            self.debug.resolve(strict=True) == self.debug
+            and not os.path.lexists(self.backup),
+            "Debug or recovery path changed",
+        )
+        free = shutil.disk_usage(self.target).free
+        self.debug.rename(self.backup)
+        print("Recovery path until verification succeeds:", self.backup, flush=True)
+        try:
+            self._finish(review, free)
+        except (Exception, KeyboardInterrupt):
+            if self.backup.exists():
+                print(
+                    "Refresh interrupted. Inspect both profiles before retrying. Recovery path:",
+                    self.backup,
+                    file=sys.stderr,
+                )
+            raise
+
+    def _finish(self, review, free):
+        results = self.workspace.run_builds(self.commands)
+        display_builds(results)
+        require(
+            [r["args"] for r in results] == self.commands, "Incomplete refresh builds"
+        )
+        if issue := freshness_issue(results):
+            raise ValueError(issue)
+        viewer = self.debug / ("animatrwr.exe" if os.name == "nt" else "animatrwr")
+        require(
+            viewer.is_file() and viewer.stat().st_size > 0,
+            "Missing viewer after rebuild",
+        )
+        entries = self._scan()
+        old = profile_entries(entries, self.backup_name)
+        require(signature(old) == review["profile"], "Previous profile changed")
+        retained = {
+            p: item
+            for p, item in entries.items()
+            if p.split("/", 1)[0] != self.backup_name
+        }
+        require(
+            retained_tree(retained) == review["retained"]
+            and config_hashes(self.target.parent, self.workspace.manifests)
+            == review["config"],
+            "Retained files or configuration changed",
+        )
+        require(
+            self.backup.resolve(strict=True) == self.backup
+            and self.debug.resolve(strict=True) == self.debug,
+            "Profile path changed",
+        )
+        require(
+            self.target.resolve(strict=True) == self.target
+            and not linked(self.backup.lstat()),
+            "Recovery path changed",
+        )
+        self.workspace.guard()
+        paths = [p for p in entries if p.split("/", 1)[0] == self.backup_name]
+        remove(self.target, entries, paths, refresh=True)
+        print(
+            "Target after refresh (logical / unique):",
+            *map(size, measure(retained, retained)[:2]),
+        )
+        print(
+            "Net free space change:", size(shutil.disk_usage(self.target).free - free)
+        )
 
 
 @dataclass
@@ -1919,6 +2106,36 @@ def evidence_map(items):
 
 def run(args):
     workspace = Workspace.discover()
+    if args.action in {"review-refresh", "apply-refresh"}:
+        refresh = DebugRefresh(workspace)
+        if args.action == "review-refresh":
+            review = refresh.review()
+            print(
+                "Replace",
+                refresh.debug,
+                f"({review['entries']} entries, including recent builds)",
+            )
+            print("Target before (logical / unique):", *map(size, review["before"][:2]))
+            print(
+                "Old debug profile (logical / unique):", *map(size, review["debug"][:2])
+            )
+            print(
+                "Free space for the rebuild:",
+                size(shutil.disk_usage(workspace.target).free),
+            )
+            print(
+                "Keep release and experiments. Rebuild default, dynamic and repeat dynamic offline."
+            )
+            save(args.save, review, workspace.target)
+            print("Review confirmation:", digest(review)[:16])
+        else:
+            review = json.loads(args.report.read_text(encoding="utf-8"))
+            require(
+                digest(review)[:16] == args.confirm,
+                "Confirmation does not match the review",
+            )
+            refresh.apply(review)
+        return
     experiments = args.action.endswith("experiments")
     if args.action in {"probe", "experiments"}:
         require(args.limit >= 0, "Limit must be non-negative")
@@ -1967,6 +2184,17 @@ def run(args):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     actions = parser.add_subparsers(dest="action", required=True)
+    review_refresh = actions.add_parser(
+        "review-refresh",
+        help="Preview replacing only target/debug and warming the viewer",
+    )
+    review_refresh.add_argument("--save", type=Path, required=True)
+    apply_refresh = actions.add_parser(
+        "apply-refresh",
+        help="Rebuild the reviewed debug profile before removing its backup",
+    )
+    apply_refresh.add_argument("report", type=Path)
+    apply_refresh.add_argument("--confirm", required=True)
     probe = actions.add_parser("probe", help="Inspect without building by default")
     probe.add_argument(
         "--limit", type=int, default=10, help="Rows per table, 0 for all"

@@ -1,6 +1,6 @@
 # animatrwr — Smart Cargo target cleaning
 
-**Status** — Implemented · Verified on Windows · Real workspace inspected read-only
+**Status** — Implemented · Debug profile refreshed on Windows · Dynamic viewer warm
 
 Extend the [cleaning skill](../skills/smart-cargo-target-dir-cleaning-strategy/SKILL.md) with a portable Python tool. Help an agent explain what grew, find old build variants and remove exactly what it reviewed. Preserve the fast edit cycle for `cargo dev`.
 
@@ -15,6 +15,7 @@ Extend the [cleaning skill](../skills/smart-cargo-target-dir-cleaning-strategy/S
 | 5 | [Historical experiments and plan references](#stage-5--historical-experiments-and-plan-references) | Complete on Windows |
 | 6 | [Verified object ownership](#stage-6--verified-object-ownership) | Complete on Windows |
 | 7 | [Retired debug outputs](#stage-7--retired-debug-outputs) | Complete on Windows |
+| 8 | [Preferred debug refresh](#stage-8--preferred-debug-refresh) | Complete on Windows |
 
 ## Stage 1 — Inventory
 
@@ -110,3 +111,24 @@ The embedded path convention remains toolchain-dependent. A sample of 30 files e
 **Verification · 17 December 2026** — All 32 tests passed on Windows, including a disposable CLI cleanup with four hard-linked paths, plan drift rejection and retained metadata checks. POSIX executable permissions were simulated. Native Linux and macOS checks remain open.
 
 The read-only scan matched the earlier inventory and found 15 groups totalling 18.06 GiB of unique data. With the saved build records and ages at this scan, eight groups totalling 9.35 GiB were available for review. Including matching aliases added the older `pool_audit` pair for a total of 10.67 GiB across nine groups. Six groups were under six hours old. These figures are estimates. No real outputs were removed.
+
+## Stage 8 — Preferred debug refresh
+
+- [x] Replace the debug profile at the user's request. Retain the previous profile until the replacement builds and the repeated dynamic build is fresh. Preserve release, experimental outputs and logs.
+- [x] Make [review-refresh and apply-refresh](../skills/smart-cargo-target-dir-cleaning-strategy/SKILL.md#preferred-fast-path--refresh-the-debug-profile) the preferred workflow for substantial cleanups. Keep the selective paths for other cases.
+- [x] Test an offline rebuild, review drift, unexpected files, links, recovery on build failure and refusal to remove the previous profile if Cargo still rebuilds the viewer.
+
+### Windows results · 17 December 2026 · based on `d791371`
+
+| Measurement | Before | After |
+| --- | ---: | ---: |
+| Whole target, logical | 203.69 GiB | 44.65 GiB |
+| Whole target, unique file data | 178.56 GiB | 40.79 GiB |
+| Debug, unique file data | 150.96 GiB | 13.19 GiB |
+| Release, unique file data | 6.62 GiB | 6.62 GiB |
+
+The final inventory measured 43.80 GB of unique data and 47.95 GB counting every path. The volume gained about 136 GiB of free space during the refresh. Concurrent disk activity and filesystem allocation affect this figure.
+
+The locked offline default build took 241.51 seconds. The dynamic build took 244.07 seconds including a wait for Rust Analyzer. The repeat took 0.64 seconds with 0 of 413 targets rebuilt. Rust Analyzer refreshed its two flycheck logs and wrote additional check artifacts. A follow-up inventory confirmed the retained area counts and sizes after accounting for the logs. The last two dynamic builds took 0.54 and 0.41 seconds with zero rebuilds. These are no-change builds without launching the UI.
+
+The live refresh used a temporary recovery directory under `experiments/` before the commands were implemented. The tool keeps recovery inside the ignored target directory to avoid moving generated source into the editor's project tree. Its review passed on the refreshed workspace. The full command workflow ran on disposable fixtures. All 35 tests passed on Windows.

@@ -1,13 +1,39 @@
 ---
 name: smart-cargo-target-dir-cleaning-strategy
-description: Inspect and selectively clean Cargo target directories on Windows, Linux and macOS. Review incremental caches, test binaries and archived experiments against project plans. Preserve benchmark evidence, reference images and fast cargo dev builds.
+description: Inspect Cargo disk use and recover space. Prefer a reviewed debug profile refresh for large animatrwr cleanups, then warm cargo dev. Also support selective cleanup of incremental caches, tests, retired binaries and archived experiments on Windows, Linux and macOS.
 ---
 
 # Smart Cargo target dir cleaning strategy
 
 Use [cargo_target.py](cargo_target.py) from the workspace root with Python 3.11+, Git and Cargo. It uses the standard library. Replace `python` with `python3` or `py -3.11` where appropriate. The commands below work in PowerShell and POSIX shells.
 
-**For inspection, run the relevant probe and stop.** Use steps 1–5 for Cargo caches, [retired debug outputs](#retired-debug-outputs) for old experimental programs and [step 6](#6-review-historical-experiments) for historical experiment directories. A cleanup request permits review within its stated scope. Only apply a selection after the agent has reviewed the evidence and the user has authorised that scope. Leave ambiguous builds alone.
+**For inspection, run the relevant probe and stop.** For a large cleanup, prefer the [debug refresh](#preferred-fast-path--refresh-the-debug-profile) below. For selective work, use steps 1–5 for Cargo caches, [retired debug outputs](#retired-debug-outputs) for old experimental programs and [step 6](#6-review-historical-experiments) for historical experiment directories. Only apply a cleanup after the agent has reviewed the evidence and the user has authorised that scope.
+
+## Preferred fast path — Refresh the debug profile
+
+Use this first for **substantial space recovery** when the user authorises replacing the entire debug profile and accepts a one-time rebuild. It saves investigation time by replacing all debug variants together. The cold build can take several minutes. Keep the selective workflow below for a small cleanup, limited disk headroom, other workspaces, or requests to preserve test, example or experimental build speed. For a size enquiry, run the inspection in step 1 only.
+
+**Scope.** The refresh covers the whole workspace `target/debug/`, including current and recent artifacts, dependency libraries, incremental sessions, all examples, tests and hard links within that directory. The age and per-ID rules below apply to selective cleanup only. Preserve release, historical experiment directories, logs outside debug and the rest of the workspace. Never use an unscoped `cargo clean` for this task.
+
+1. Inspect the profile and check for manually stored inputs or results. Inspect any nonstandard build-script outputs. Keep irreplaceable data out of the replacement scope. Check the [dev alias](../../../.cargo/config.toml), available space and offline dependencies. Stop builds, close the viewer and pause automatic editor checks where possible. Rust Analyzer can trigger a workspace check after the profile moves. Do not kill editor processes.
+2. Preview the exact directory and its measured footprint. Choose a **new** report filename outside `target/`. Ensure enough free space to build a second debug profile alongside the first. Include headroom for temporary files, linking and editor activity. The review token confirms the scope. It does not grant permission to replace the profile.
+
+```text
+python .agent/skills/smart-cargo-target-dir-cleaning-strategy/cargo_target.py review-refresh --save experiments/debug-refresh.json
+```
+
+3. After verifying the requested scope, use the printed token with the same report. The dedicated refresh commands apply to animatrwr. Review again if the target inventory or workspace configuration changes.
+
+```text
+python .agent/skills/smart-cargo-target-dir-cleaning-strategy/cargo_target.py apply-refresh experiments/debug-refresh.json --confirm TOKEN
+```
+
+4. The tool moves the old profile to `target/.previous-debug` on the same volume. It builds at the original path using locked offline Cargo. It runs the normal build once and the dynamic build twice. The final pass must report the viewer and zero rebuilt targets. No window opens. Only after matching the backup, retained files and manifests does it remove the reviewed old contents. It verifies survivors and reports timings and net space change.
+5. Record the before and after sizes, actual free-space change, cold timings, repeat timing, rebuild count and limitations. If needed, run the read-only size probe again. Finish with the dynamic viewer warm. Skip the full verification matrix on this path unless requested. The first subsequent tests, examples or other configurations can rebuild. A fresh no-change build does not measure edit-to-run time.
+
+**Space and timing reference.** The [first Windows refresh](../../plans/plan_00021_smart_cargo_target_cleaning.md#stage-8--preferred-debug-refresh) took about eight minutes for both builds. The new debug tree occupied 13.19 GiB of unique data, plus temporary space during compilation. A subsequent dynamic build took 0.41 seconds. Allow for changes in dependencies, linkers and hardware. Cargo can rewrite `.rustc_info.json` and Rust Analyzer can update `flycheck*/stdout` and `stderr` during builds. The tool leaves those files alone and excludes their changes from the retained-file comparison during the rebuild.
+
+**Recovery.** If interrupted, keep both directories. Inspect the error and compare the backup with the reviewed inventory. A failure during removal can leave a partial backup. Never overwrite a recovery copy, assume a partial copy is intact or automatically delete the new build. If the previous profile is intact and restoration is needed, stop Cargo, check the exact paths and identities, move the failed build to a fresh recovery location and rename the complete previous profile back to `debug`. Verify the dynamic build. If the new profile is good, resolve the failure and independently verify any remaining backup before authorising its removal.
 
 ## 1. Inspect without building
 
