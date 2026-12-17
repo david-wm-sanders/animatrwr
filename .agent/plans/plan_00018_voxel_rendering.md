@@ -1,6 +1,6 @@
 # animatrwr — Voxel rendering and GPU draw strategies
 
-**Status** — 6C.3b complete · 6C.3c next · Shared character storage table · Bevy 0.20.1
+**Status** — 6C.3c complete · 6C.3d next · Shared character storage table · Bevy 0.20.1
 
 Can we render the existing voxel point buffers directly, keep the depth-aware outlines and sustain 60 FPS in a fully visible LAB BENCH grid? Investigate frame time, geometry memory and grid entry cost separately.
 
@@ -24,7 +24,7 @@ Can we render the existing voxel point buffers directly, keep the depth-aware ou
 | 6 | [Pool immutable voxel points](#stage-6--pool-immutable-voxel-points) | Complete · E1 accepted · [Results](#64-results--9181a3a) |
 | 6A | [Share material bindings](#stage-6a--share-material-bindings) | [6A.5 · Custom bind groups](#6a5--replace-bevy-materials-with-custom-bind-groups) complete · 6A.6–7 deferred |
 | 6B | [Compare draw submission options](#stage-6b--compare-draw-submission-options) | [6B.2 · One draw](#6b2--submit-both-layers-in-one-draw) complete · Remaining 6B.3–4 checks deferred |
-| 6C | [Shared character storage table](#stage-6c--shared-character-storage-table) | 6C.3a complete · **6C.3c next** · Keep direct indexed draws |
+| 6C | [Shared character storage table](#stage-6c--shared-character-storage-table) | 6C.3a complete · **6C.3d next** · Keep direct indexed draws |
 | 6D | [CPU-built multi-draw indirect](#stage-6d--cpu-built-multi-draw-indirect) | Planned · E5 |
 | 7A | [GPU-built indirect commands and counts](#stage-7a--gpu-built-indirect-commands-and-counts) | Planned · E6 |
 | 7B | [Compute skinning](#stage-7b--compute-skinning) | Planned · F · Independent of E6 |
@@ -1237,10 +1237,16 @@ The GPU test also checked that shrinking the populated span to one changed row p
 
 ##### 6C.3c — Submit writes and preserve readiness
 
-- [ ] In `CharacterTable::upload`, reserve capacity before selecting writes. On first allocation, growth or device recovery, upload the entire populated span and bind the current buffer. A replacement buffer has no valid unchanged rows.
-- [ ] Use `RawBufferVec::write_buffer_range` for partial writes. Pass half-open **row indices** and check each range against `rows.len()`. Keep `write_buffer` for full uploads. On a range failure, restore the complete span or keep the table unavailable and retry a full upload.
-- [ ] On an unchanged frame, reuse the valid binding and restore draw readiness without a queue write. Keep empty tables unbound. Clear pending changes only when the current buffer is ready. Verify stale entities cannot draw or acknowledge a capture.
-- [ ] Read back GPU bytes after sparse updates, slot reuse and growth. Confirm untouched live rows survive, changed rows match their packed CPU records and the bind group stays stable while the buffer stays bound.
+- [x] In `CharacterTable::upload`, reserve capacity before selecting writes. On first allocation, growth or device recovery, upload the entire populated span and bind the current buffer. A replacement buffer has no valid unchanged rows.
+- [x] Use `RawBufferVec::write_buffer_range` for partial writes. Pass half-open **row indices** and check each range against `rows.len()`. Keep `write_buffer` for full uploads. On a range failure, restore the complete span or keep the table unavailable and retry a full upload.
+- [x] On an unchanged frame, reuse the valid binding and restore draw readiness without a queue write. Keep empty tables unbound. Clear pending changes only when the current buffer is ready. Verify stale entities cannot draw or acknowledge a capture.
+- [x] Read back GPU bytes after sparse updates, slot reuse and growth. Confirm untouched live rows survive, changed rows match their packed CPU records and the bind group stays stable while the buffer stays bound.
+
+**6C.3c results · based on `4b68f87`** — [`CharacterTable::upload`](../../crates/bevy_voxel_anim/src/render/characters.rs) reserves capacity first and checks the current buffer ID. A new binding requires a full write, including unchanged live rows after growth. Otherwise the renderer writes the planned ranges, skips the queue on clean frames and keeps the group. It checks partial ranges against the populated length. A failed or out-of-bounds range triggers a full write after any ranges already queued.
+
+GPU readback covered two disjoint ranges (`0..2` and `4..5`), a clean frame, slot reuse and growth on two independently initialised devices. The sparse test left a retired row between updates. Its GPU bytes stayed untouched until reassignment, while the old entity remained ineligible to draw. The [draw command](../../crates/bevy_voxel_anim/src/render.rs) skips unavailable rows before submission and capture acknowledgement. A forced range beyond the CPU slice but within GPU capacity verified full recovery.
+
+Formatting, workspace all-target checks, strict Clippy, 57 standalone plugin tests and four separate GPU tests passed. Logs are under `target/voxel-rendering/4b68f87/`. Actual viewer write counts and matched captures remain for 6C.3d.
 
 ##### 6C.3d — Verify uploads in the viewer and captures
 

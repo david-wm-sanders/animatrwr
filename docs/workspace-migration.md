@@ -102,7 +102,7 @@ Each character uses one of up to 65,536 pose rows. A smaller GPU buffer or stora
 
 ### Character storage table
 
-Group 2 binds one read-only [character table](../crates/bevy_voxel_anim/src/render/characters.rs) with a 64-byte stride. Each live or frozen render child has a slot shared across views. Slots survive temporary culling. The renderer uploads the populated span each frame. The vertex stage requires three storage bindings for characters, points and poses, plus one when Bevy stores visibility ranges in a storage buffer.
+Group 2 binds one read-only [character table](../crates/bevy_voxel_anim/src/render/characters.rs) with a 64-byte stride. Each live or frozen render child has a slot shared across views. Slots survive temporary culling. The renderer uploads the populated span when it creates or replaces the GPU buffer. With the same buffer, it writes adjacent changed rows together and skips character writes when the packed records are unchanged. Bone matrices update independently. The vertex stage requires three storage bindings for characters, points and poses, plus one when Bevy stores visibility ranges in a storage buffer.
 
 Three full-precision affine rows include translation and retain non-uniform scale, reflection and shear. The remaining four words hold the following data.
 

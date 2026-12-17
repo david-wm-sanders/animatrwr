@@ -186,24 +186,36 @@ impl CharacterTable {
             self.binding = None;
             return;
         }
-        if self.rows.len() > self.rows.capacity() {
-            self.rows
-                .reserve(self.rows.len().next_power_of_two().min(limit), device);
-        }
-        // Validate the proposed ranges against the populated span while still writing it in full.
-        debug_assert!(planned_writes(&self.dirty).all(|range| range.end <= self.rows.len()));
-        // Queue writes precede this frame's draws and follow previous submissions.
-        // On growth the old buffer stays alive for work already in flight.
-        self.rows.write_buffer(device, queue);
-        let Some(buffer) = self.rows.buffer() else {
-            self.binding = None;
-            return;
-        };
-        if self
-            .binding
-            .as_ref()
-            .is_none_or(|(id, _)| *id != buffer.id())
+        let len = self.rows.len();
+        self.rows
+            .reserve(len.next_power_of_two().min(limit), device);
+
+        if let Some((id, _)) = &self.binding
+            && self.rows.buffer().is_some_and(|buffer| buffer.id() == *id)
         {
+            // An empty plan leaves the current buffer and its binding ready for reuse.
+            for range in planned_writes(&self.dirty) {
+                if range == (0..len) {
+                    self.rows.write_buffer(device, queue);
+                    break;
+                }
+                // Bevy slices the populated CPU rows, which can be shorter than capacity.
+                if range.end > len || self.rows.write_buffer_range(queue, range).is_err() {
+                    // This later write supersedes any ranges already queued for this frame.
+                    warn_once!(
+                        "Could not upload a voxel character range, refreshing the full table"
+                    );
+                    self.rows.write_buffer(device, queue);
+                    break;
+                }
+            }
+        } else {
+            // A replacement buffer contains none of the previous frame's unchanged rows.
+            self.rows.write_buffer(device, queue);
+            let Some(buffer) = self.rows.buffer() else {
+                self.binding = None;
+                return;
+            };
             let group = device.create_bind_group(
                 "voxel characters",
                 layout,
@@ -621,6 +633,104 @@ mod tests {
 
     #[test]
     #[ignore = "requires a graphics adapter"]
+    fn gpu_character_table_sparse_writes_preserve_gaps_and_reinitialise_reused_slots() {
+        let gpu = new_device();
+        let layout = gpu
+            .0
+            .create_bind_group_layout("test characters", &layout().entries);
+        let mut world = World::new();
+        let mut table = CharacterTable::default();
+        let mut owners: [_; 6] = std::array::from_fn(|_| world.spawn_empty().id());
+        for owner in owners {
+            table.request(owner, record(1));
+        }
+        table.sync(6);
+        table.upload(&gpu.0, &gpu.1, &layout, 6);
+        owners.sort_unstable_by_key(|owner| table.slots[owner]);
+        let group = table.draw(owners[0]).unwrap().group.id();
+        let check = |table: &CharacterTable, expected: &[Character; 6]| {
+            assert_eq!(table.binding.as_ref().unwrap().1.id(), group);
+            assert_eq!(
+                read_buffer(&gpu, table.rows.buffer().unwrap()),
+                bytemuck::cast_slice::<_, u8>(expected)
+            );
+        };
+
+        // Write 0..2 and 4..5. Row 2 is retired, so its old GPU bytes distinguish
+        // sparse writes from an accidental full write of the cleared CPU row.
+        let mut expected = [record(1); 6];
+        expected[0] = record(2);
+        expected[1] = record(3);
+        expected[4] = record(4);
+        let retired = owners[2];
+        for &slot in &[5, 4, 3, 1, 0] {
+            table.request(owners[slot], expected[slot]);
+        }
+        table.sync(6);
+        assert_eq!(planned_cost(&table.dirty), (2, 192));
+        table.upload(&gpu.0, &gpu.1, &layout, 6);
+        check(&table, &expected);
+        assert!(table.draw(retired).is_none());
+
+        // A clean frame restores readiness without rewriting the hole.
+        for &slot in &[0, 1, 3, 4, 5] {
+            table.request(owners[slot], expected[slot]);
+        }
+        table.sync(6);
+        assert_eq!(planned_cost(&table.dirty), (0, 0));
+        assert!(table.draw(owners[1]).is_none());
+        table.upload(&gpu.0, &gpu.1, &layout, 6);
+        assert!(table.draw(owners[1]).is_some());
+        check(&table, &expected);
+
+        owners[2] = world.spawn_empty().id();
+        expected[2] = record(5);
+        for (owner, row) in owners.into_iter().zip(expected) {
+            table.request(owner, row);
+        }
+        table.sync(6);
+        assert!(table.draw(owners[2]).is_none());
+        table.upload(&gpu.0, &gpu.1, &layout, 6);
+        assert_eq!(table.draw(owners[2]).unwrap().instances, 4..6);
+        assert!(table.draw(retired).is_none());
+        check(&table, &expected);
+    }
+
+    #[test]
+    #[ignore = "requires a graphics adapter"]
+    fn gpu_character_table_invalid_range_restores_the_populated_span() {
+        let gpu = new_device();
+        let layout = gpu
+            .0
+            .create_bind_group_layout("test characters", &layout().entries);
+        let mut world = World::new();
+        let mut table = CharacterTable::default();
+        for _ in 0..3 {
+            table.request(world.spawn_empty().id(), record(1));
+        }
+        table.sync(4);
+        table.upload(&gpu.0, &gpu.1, &layout, 4);
+        let owners: Vec<_> = table.slots.keys().copied().collect();
+        for owner in owners {
+            if table.slots[&owner] != 1 {
+                table.request(owner, record(2));
+            }
+        }
+        table.sync(4);
+        // Force a bad second range (2..4) inside capacity but outside the CPU slice.
+        table.dirty.push(true);
+        assert_eq!(table.dirty, [true, false, true, true]);
+        table.upload(&gpu.0, &gpu.1, &layout, 4);
+        let bytes = read_buffer(&gpu, table.rows.buffer().unwrap());
+        assert_eq!(
+            &bytes[..3 * size_of::<Character>()],
+            bytemuck::cast_slice::<_, u8>(&[record(2), Character::default(), record(2)])
+        );
+        assert!(table.ready);
+    }
+
+    #[test]
+    #[ignore = "requires a graphics adapter"]
     fn gpu_character_table_upload_growth_and_recovery() {
         let mut world = World::new();
         let live = world.spawn_empty().id();
@@ -640,16 +750,18 @@ mod tests {
             };
             table.request(live, sample());
             upload(&mut table, &[true]);
+            let (old_buffer, old_group) = table.binding.clone().unwrap();
             table.request(live, sample());
             upload(&mut table, &[false]);
-            let (old_buffer, old_group) = table.binding.clone().unwrap();
+            assert_eq!(table.draw(live).unwrap().group.id(), old_group.id());
             table.request(live, record(7));
             upload(&mut table, &[true]);
             assert_eq!(old_group.id(), table.binding.as_ref().unwrap().1.id());
             let first = table.rows.buffer().unwrap().clone();
-            table.request(live, record(8));
+            // Growth must copy the unchanged live row to the new buffer too.
+            table.request(live, record(7));
             table.request(frozen, record(9));
-            upload(&mut table, &[true, true]);
+            upload(&mut table, &[false, true]);
             let (id, group) = table.binding.as_ref().unwrap();
             assert_ne!(*id, old_buffer);
             assert_ne!(group.id(), old_group.id());
@@ -658,14 +770,14 @@ mod tests {
             assert_eq!(*id, buffer.id());
             assert_eq!(
                 read_buffer(&gpu, buffer),
-                bytemuck::cast_slice::<_, u8>(&[record(8), record(9)])
+                bytemuck::cast_slice::<_, u8>(&[record(7), record(9)])
             );
-            table.request(live, record(8));
+            table.request(live, record(7));
             table.request(frozen, record(10));
             upload(&mut table, &[false, true]);
             assert_eq!(
                 read_buffer(&gpu, table.rows.buffer().unwrap()),
-                bytemuck::cast_slice::<_, u8>(&[record(8), record(10)])
+                bytemuck::cast_slice::<_, u8>(&[record(7), record(10)])
             );
             // Shrink the populated span without shrinking the retained GPU buffer.
             table.request(live, record(11));
@@ -676,6 +788,8 @@ mod tests {
             table.upload(&gpu.0, &gpu.1, &layout, 3);
             upload(&mut table, &[]);
             assert!(table.binding.is_none());
+            assert!(table.draw(live).is_none());
+            assert!(table.draw(frozen).is_none());
         }
     }
 }
