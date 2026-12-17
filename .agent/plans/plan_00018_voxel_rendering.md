@@ -6,7 +6,7 @@ Can we render the existing voxel point buffers directly, keep the depth-aware ou
 
 **Decision** — Keep the [shared index buffer](#c3--share-one-index-buffer-across-models), D2's shared pose table and [8-byte point records](#52-results) at `1256e24`. Use [`8e98d58`](#pre-64--verify-and-establish-the-pooling-reference) as the full-detail reference for pooling. Keep direct indexed draws. [hollowrwr](archive/plan_00019_hollowrwr.md) lets authors optimise a copy of a model offline. Neither that tool nor further draw experiments block pooling. Stage 4 remains deferred.
 
-**Next** — [6D Step 2](#stage-6d--cpu-built-multi-draw-indirect) groups consecutive compatible draws per camera. Keep [7B.2 compute skinning](#7b2--skin-once-and-reuse-both-layers) in the direct and indirect comparisons. Then move character culling and command generation to the GPU in [7A](#stage-7a--gpu-built-indirect-commands-and-counts). The production default stays unchanged.
+**Next** — [6D Step 3](#stage-6d--cpu-built-multi-draw-indirect) writes indexed arguments for the ordered per-camera groups. Keep [7B.2 compute skinning](#7b2--skin-once-and-reuse-both-layers) in the direct and indirect comparisons. Then move character culling and command generation to the GPU in [7A](#stage-7a--gpu-built-indirect-commands-and-counts). The production default stays unchanged.
 
 **Research order** — Continue with 6D → 7A → [7C.1](#7c1--measure-which-voxels-contribute). Share that visibility audit with [Plan 00025](plan_00025_compute_rasterisation.md#relationship-to-plan-00018). Build the staged compute rasteriser before testing fusion. Keep conventional billboards viable for devices and workloads where compute rasterisation is unavailable or slower.
 
@@ -1611,7 +1611,7 @@ flowchart LR
 ```
 
 - [x] Check [indirect first instance](https://docs.rs/wgpu/30.0.2/wgpu/struct.Features.html#associatedconstant.INDIRECT_FIRST_INSTANCE) and native versus emulated multi-draw. Require ready compute output and a compatible posed pipeline before submitting indirect draws.
-- [ ] Group commands per camera by compatible pipeline, shared index buffer and format, character table and actual posed draw bindings (point page, centres and slot offsets). Keep skinning jobs grouped by point page and pose buffer. Preserve frozen and live pose identities, depth-tie order and boundaries where other draws intervene.
+- [x] Group commands per camera by compatible pipeline, shared index buffer and format, character table and actual posed draw bindings (point page, centres and slot offsets). Keep skinning jobs grouped by point page and pose buffer. Preserve frozen and live pose identities, depth-tie order and boundaries where other draws intervene.
 - [ ] Write one 20-byte indexed argument per visible character. Set `index_count = 6 * point_count`, `instance_count = 2`, `first_index = 0`, `base_vertex = 0` and `first_instance = 2 * character_slot`. The slot selects both the character row and its centre offset. Never substitute the command's position in the batch. Validate ranges and overflow. The full grid needs 5,320 bytes of arguments.
 - [ ] Submit `multi_draw_indexed_indirect` with a CPU count. Save ordered slot IDs and arguments per view and group for 7A. Compare images, membership and centre reuse with direct 7B.2, including sparse slots, paused camera motion, multiple views and F12. Only acknowledge a capture when its intended draw was submitted.
 - [ ] Compare argument construction, upload bytes, API calls, underlying draws and frame time against 7B.2 under matched conditions. Confirm both runs used compute skinning. Defer command caching and CPU tuning.
@@ -1646,6 +1646,20 @@ $env:RUST_LOG = 'info,bevy_voxel_anim::render=trace'
 cargo run --locked --features $feature --bin animatrwr -- --render --package game/vanilla --model soldier_agent_female --animation running --time 0.35 --width 640 --height 640 --pitch 15 --output target/voxel-rendering/41263bf/6d1/agent.png
 $env:RUST_LOG = $previousLog
 ```
+
+#### 6D.2 — Group consecutive posed draws
+
+The [group planner](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/groups.rs) runs at the start of Bevy’s render graph, after pipeline compilation has been polled. It follows the same non-mesh bins and entity iteration as Bevy 0.20.1’s `BinnedRenderPhase::render_non_meshes`. Equal depths use `GreaterEqual`, so sorting by page or character slot could change which surface wins.
+
+- Each run has one camera, compiled posed pipeline, shared index buffer and format, character binding and posed draw binding. A bin boundary, missing member or direct-only draw ends a run. Camera opt-outs and unready posed variants stay out of the candidate list.
+- [Dispatch](../../crates/bevy_voxel_anim/src/render/skinning/dispatch.rs) still groups jobs by point page and pose buffer. Each rebuild creates one draw binding per point page because the centre and offset buffers are common to that rebuild. Frozen and live poses can share this binding while keeping independent slots.
+- Members retain the main entity for capture, the actual character slot and the checked index count. Step 3 can use the recorded ranges. Submission remains direct.
+
+**Evidence · based on `548bf32`** — Unit tests cover sparse, unsorted slots, intervening draws, bin boundaries, different views and each binding change. The GPU fixture verified distinct compute groups and a shared draw binding for live and frozen poses. On the RTX 5070 Ti (Vulkan 617.42), the Step 1 Photographrwr command with output `target/voxel-rendering/548bf32/6d2/agent.png` traced slot 0 and 12,054 indices for 2,009 points, including centre reuse. The 640 × 640 PNG matched Step 1 byte for byte. No indirect arguments, indirect calls or timings yet.
+
+**Verification** — Repeated the three test commands in [6D.1](#6d1--check-indirect-draw-eligibility). All 74 plugin checks, five Photographrwr tests and two F12 tests passed. With `RUST_LOG=warn,bevy_voxel_anim::render::skinning::dispatch::groups=trace`, the `f12_preserves_pose` test showed separate live and capture views using slots 0 and 1 with the same posed binding. Multi-member runs were checked with synthetic inputs. Full-grid submission comparisons remain in Steps 4–5. The existing repeated logger registration message appeared in the headless suite.
+
+Workspace formatting, the locked all-target workspace check, both standard Clippy checks and `cargo clippy --locked -p bevy_voxel_anim --all-targets --features experimental-compute-skinning -- -D warnings` passed.
 
 ### Stage 7A — GPU-built indirect commands and counts
 

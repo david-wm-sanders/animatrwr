@@ -6,7 +6,7 @@ use bevy::{
     render::{
         GpuResourceAppExt, Render, RenderSystems,
         render_resource::{Buffer, BufferDescriptor, BufferUsages, DownlevelFlags, WgpuLimits},
-        renderer::{RenderAdapter, RenderDevice},
+        renderer::{RenderAdapter, RenderDevice, RenderGraph, RenderGraphSystems},
     },
 };
 use core::ops::Range;
@@ -18,6 +18,12 @@ pub(super) fn register(app: &mut SubApp) {
     app.init_gpu_resource::<SkinningScratch>()
         .init_gpu_resource::<Pipelines>()
         .init_gpu_resource::<dispatch::Prepared>()
+        .init_resource::<dispatch::groups::DrawGroups>()
+        // PipelineCache processes its queue just before the graph starts.
+        .add_systems(
+            RenderGraph,
+            dispatch::groups::prepare.in_set(RenderGraphSystems::Begin),
+        )
         .add_systems(
             Render,
             (prepare, dispatch::run)

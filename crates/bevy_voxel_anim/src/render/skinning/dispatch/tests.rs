@@ -75,6 +75,25 @@ fn read_centres(world: &World, gpu: &RenderResources, entity: Entity) -> Vec<Vec
         .collect()
 }
 
+fn check_draw_bindings(
+    prepared: &Prepared,
+    [first, second, photo]: [Entity; 3],
+    pair: Pair,
+    frozen_pair: Pair,
+) {
+    let batches = &prepared.batches;
+    assert_ne!(
+        batches[&pair].compute.id(),
+        batches[&frozen_pair].compute.id()
+    );
+    assert_eq!(batches[&pair].draw.id(), batches[&frozen_pair].draw.id());
+    for (entity, expected_pair) in [(first, pair), (second, pair), (photo, frozen_pair)] {
+        let input = &prepared.inputs[prepared.by_entity[&entity]];
+        assert_eq!(input.entity, entity);
+        assert_eq!(input.pair, expected_pair);
+    }
+}
+
 // Simulate an in-place upload with Bevy's extraction signal. The GPU buffer
 // identity and therefore the bind group must remain stable.
 fn update_pose(world: &mut World, gpu: &RenderResources, live: &Handle<ShaderBuffer>, pose: &Pose) {
@@ -156,7 +175,9 @@ fn gpu_skinning_tracks_shared_models_frozen_poses_and_in_place_updates() {
     let pages = world.resource::<RenderAssets<GpuShaderBuffer>>();
     let buffer = &pages.get(&live).unwrap().buffer;
     let pair = (pages.get(points.id()).unwrap().buffer.id(), buffer.id());
+    let frozen_pair = (pair.0, pages.get(&frozen).unwrap().buffer.id());
     let group = batches[&pair].compute.id();
+    check_draw_bindings(world.resource(), [first, second, photo], pair, frozen_pair);
     update_pose(&mut world, &gpu, &live, &identity);
     expected[128].y = 0.;
     assert_eq!(read_centres(&world, &gpu, second), expected);
@@ -196,4 +217,5 @@ fn gpu_skinning_tracks_shared_models_frozen_poses_and_in_place_updates() {
         .remove(frozen.id());
     world.run_system_once(run).unwrap();
     assert!(world.resource::<Prepared>().batches.is_empty());
+    assert!(world.resource::<Prepared>().by_entity.is_empty());
 }

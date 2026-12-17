@@ -1,5 +1,6 @@
 //! Group visible characters by the GPU buffers they actually address. A frame
 //! can use the posed pipeline only after all its groups have been submitted.
+pub(super) mod groups;
 #[cfg(test)]
 mod tests;
 
@@ -12,7 +13,7 @@ use crate::{
 };
 use bevy::{
     core_pipeline::core_3d::Opaque3d,
-    ecs::system::SystemParam,
+    ecs::{entity::EntityHashMap, system::SystemParam},
     pbr::MeshPipelineKey,
     platform::collections::HashMap,
     prelude::*,
@@ -23,7 +24,7 @@ use bevy::{
             BindGroup, BindGroupEntries, BindGroupLayoutDescriptor, BindGroupLayoutEntries, Buffer,
             BufferId, BufferInitDescriptor, BufferUsages, CachedComputePipelineId,
             CachedRenderPipelineId, ComputePipelineDescriptor, ComputePipelineId, DownlevelFlags,
-            PipelineCache, ShaderStages, SpecializedRenderPipeline,
+            PipelineCache, RenderPipeline, ShaderStages, SpecializedRenderPipeline,
             binding_types::{storage_buffer, storage_buffer_read_only},
         },
         renderer::{RenderAdapter, RenderDevice, RenderQueue},
@@ -140,6 +141,14 @@ impl Pipelines {
         }
     }
 
+    fn posed_pipeline<'a>(
+        &self,
+        cache: &'a PipelineCache,
+        direct: CachedRenderPipelineId,
+    ) -> Option<&'a RenderPipeline> {
+        cache.get_render_pipeline(*self.variants.get(&direct)?)
+    }
+
     pub(in crate::render) fn specialize(
         &mut self,
         cache: &PipelineCache,
@@ -180,8 +189,7 @@ impl<'w> DrawState<'w> {
         // Only a submitted or reused batch and the matching view variant
         // can address posed centres. Keep warm-up and fallback draws direct.
         if let Some(batch) = self.prepared.into_inner().batches.get(&pair)
-            && let Some(&variant) = self.pipelines.variants.get(&id)
-            && let Some(pipeline) = cache.get_render_pipeline(variant)
+            && let Some(pipeline) = self.pipelines.posed_pipeline(cache, id)
         {
             pass.set_render_pipeline(pipeline);
             trace!("Drawing posed voxel centres");
@@ -213,6 +221,7 @@ struct Batch {
 #[derive(Resource, Default)]
 pub(super) struct Prepared {
     inputs: Vec<Input>,
+    by_entity: EntityHashMap<usize>,
     output: Option<BufferId>,
     kernel: Option<ComputePipelineId>,
     batches: HashMap<Pair, Batch>,
@@ -303,9 +312,12 @@ impl Gpu<'_> {
         let compute = self
             .cache
             .get_bind_group_layout(&self.pipelines.compute_layout);
-        let draw = self
+        let draw_layout = self
             .cache
             .get_bind_group_layout(&self.pipelines.draw_layout);
+        // Centres and offsets are common to this rebuild. Only the point page
+        // varies in the posed draw binding, even for a separate frozen pose.
+        let mut draws = HashMap::<BufferId, BindGroup>::default();
         let mut batches = HashMap::default();
         for input in inputs {
             let Some(list) = jobs.remove(&input.pair) else {
@@ -328,20 +340,22 @@ impl Gpu<'_> {
                     output.as_entire_binding(),
                 )),
             );
-            let draw = self.device.create_bind_group(
-                "draw voxel centres",
-                &draw,
-                &BindGroupEntries::sequential((
-                    points.as_entire_binding(),
-                    output.as_entire_binding(),
-                    offsets.as_entire_binding(),
-                )),
-            );
+            let draw = draws.entry(points.id()).or_insert_with(|| {
+                self.device.create_bind_group(
+                    "draw voxel centres",
+                    &draw_layout,
+                    &BindGroupEntries::sequential((
+                        points.as_entire_binding(),
+                        output.as_entire_binding(),
+                        offsets.as_entire_binding(),
+                    )),
+                )
+            });
             batches.insert(
                 input.pair,
                 Batch {
                     compute,
-                    draw,
+                    draw: draw.clone(),
                     count: u32::try_from(list.len()).ok()?,
                 },
             );
@@ -380,6 +394,13 @@ pub(super) fn run(
             *prepared = Prepared::default();
             return;
         };
+        prepared.by_entity.clear();
+        prepared.by_entity.extend(
+            current
+                .iter()
+                .enumerate()
+                .map(|(i, input)| (input.entity, i)),
+        );
         prepared.batches = batches;
         prepared.output = Some(output.id());
         std::mem::swap(&mut prepared.inputs, &mut current);
