@@ -1,5 +1,5 @@
-//! Experimental posed-centre storage. Draws still use vertex skinning until
-//! compute dispatch and its consumers are wired up together.
+//! Experimentally skin the visible union once before all cameras draw.
+mod dispatch;
 use super::{BillboardBuffers, characters};
 use bevy::{
     prelude::*,
@@ -10,23 +10,29 @@ use bevy::{
     },
 };
 use core::ops::Range;
+pub(super) use dispatch::{DrawState, Pipelines};
 
 const CENTRE_BYTES: u64 = size_of::<Vec4>() as u64;
 
 pub(super) fn register(app: &mut SubApp) {
-    app.init_gpu_resource::<SkinningScratch>().add_systems(
-        Render,
-        prepare
-            .after(characters::prepare)
-            .in_set(RenderSystems::PrepareBindGroups),
-    );
+    app.init_gpu_resource::<SkinningScratch>()
+        .init_gpu_resource::<Pipelines>()
+        .init_gpu_resource::<dispatch::Prepared>()
+        .add_systems(
+            Render,
+            (prepare, dispatch::run)
+                .chain()
+                .after(characters::prepare)
+                .after(super::bindings::prepare)
+                .in_set(RenderSystems::PrepareBindGroups),
+        );
 }
 
 fn centre_limit(limits: &WgpuLimits, compute: bool) -> u32 {
-    // Allow a work list, characters, points, poses and writable centres.
+    // Vertex stage uses characters, points, centres, offsets and Bevy visibility.
     if !compute
-        || limits.max_compute_workgroup_size_x == 0
-        || limits.max_compute_invocations_per_workgroup == 0
+        || limits.max_compute_workgroup_size_x < 128
+        || limits.max_compute_invocations_per_workgroup < 128
         || limits.max_compute_workgroups_per_dimension == 0
         || limits.max_storage_buffers_per_shader_stage < 5
     {
@@ -47,17 +53,22 @@ struct SkinningScratch {
     buffer: Option<Buffer>,
 }
 
+fn device_limit(world: &World) -> u32 {
+    let limits = world.resource::<RenderDevice>().limits();
+    let compute = world
+        .resource::<RenderAdapter>()
+        .get_downlevel_capabilities()
+        .flags
+        .contains(DownlevelFlags::COMPUTE_SHADERS);
+    centre_limit(&limits, compute)
+}
+
 impl FromWorld for SkinningScratch {
     fn from_world(world: &mut World) -> Self {
         let limits = world.resource::<RenderDevice>().limits();
-        let compute = world
-            .resource::<RenderAdapter>()
-            .get_downlevel_capabilities()
-            .flags
-            .contains(DownlevelFlags::COMPUTE_SHADERS);
-        let limit = centre_limit(&limits, compute);
+        let limit = device_limit(world);
         info!(
-            "Voxel skinning compute={compute} storage_buffers={} max_binding_bytes={} max_buffer_bytes={} workgroup_x={} invocations={} groups_per_dimension={} max_centres={limit}",
+            "Voxel skinning storage_buffers={} max_binding_bytes={} max_buffer_bytes={} workgroup_x={} invocations={} groups_per_dimension={} max_centres={limit}",
             limits.max_storage_buffers_per_shader_stage,
             limits.max_storage_buffer_binding_size,
             limits.max_buffer_size,
@@ -125,10 +136,14 @@ impl SkinningScratch {
         let next = u64::from(required)
             .max(capacity + capacity / 2)
             .min(u64::from(self.limit));
+        let mut usage = BufferUsages::STORAGE;
+        if cfg!(test) {
+            usage |= BufferUsages::COPY_SRC;
+        }
         self.buffer = Some(device.create_buffer(&BufferDescriptor {
             label: Some("voxel posed centres"),
             size: next * CENTRE_BYTES,
-            usage: BufferUsages::STORAGE,
+            usage,
             mapped_at_creation: false,
         }));
         debug!("Voxel skinning scratch required={required} capacity={next} previous={capacity}");

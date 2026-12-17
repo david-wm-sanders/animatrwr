@@ -1,6 +1,6 @@
 # animatrwr — Voxel rendering and GPU draw strategies
 
-**Status** — 7B.1 verified · 7B.2 next · Compute skinning with direct indexed draws · Bevy 0.20.1
+**Status** — 7B.2 verified · 7B.3 next · Compute skinning with direct indexed draws · Bevy 0.20.1
 
 Can we render the existing voxel point buffers directly, keep the depth-aware outlines and sustain 60 FPS in a fully visible LAB BENCH grid? Investigate frame time, geometry memory and grid entry cost separately.
 
@@ -25,7 +25,7 @@ Can we render the existing voxel point buffers directly, keep the depth-aware ou
 | 6A | [Share material bindings](#stage-6a--share-material-bindings) | [6A.5 · Custom bind groups](#6a5--replace-bevy-materials-with-custom-bind-groups) complete · 6A.6–7 deferred |
 | 6B | [Compare draw submission options](#stage-6b--compare-draw-submission-options) | [6B.2 · One draw](#6b2--submit-both-layers-in-one-draw) complete · Remaining 6B.3–4 checks deferred |
 | 6C | [Shared character storage table](#stage-6c--shared-character-storage-table) | [Complete](#6c4d--compare-and-decide) · Direct indexed draws with `G = 1, B = 8` |
-| 7B | [Compute skinning](#stage-7b--compute-skinning) | [7B.1](#7b1--map-visible-points-to-scratch-storage) complete · [7B.2](#7b2--skin-once-and-reuse-both-layers) next |
+| 7B | [Compute skinning](#stage-7b--compute-skinning) | [7B.2](#7b2--skin-once-and-reuse-both-layers) complete · [7B.3](#7b3--measure-and-review) next |
 | 6D | [CPU-built multi-draw indirect](#stage-6d--cpu-built-multi-draw-indirect) | After 7B review · E5 · Minimal reference for 7A |
 | 7A | [GPU-built indirect commands and counts](#stage-7a--gpu-built-indirect-commands-and-counts) | After 6D · E6 · Vertex skinning |
 | 7A + 7B | [Combine GPU culling and compute skinning](#combine-gpu-culling-and-compute-skinning) | Conditional on both results |
@@ -1548,9 +1548,36 @@ cargo test --locked -p animatrwr --features bevy_voxel_anim/experimental-compute
 
 #### 7B.2 — Skin once and reuse both layers
 
-- [ ] Dispatch after point and pose uploads and before the first consuming draw. Confirm each source page and pose buffer is ready, and rebuild any scratch bindings after replacement. Write model-space centres to scratch. Use vertex skinning when the compute path is unavailable. Keep camera-facing expansion, outline width and depth adjustment in the vertex shader.
-- [ ] Compare matched direct-draw images with 6C. Check skinning bypass, cross-fades, movement, independent poses, pose-slot recycling, model reloads, simultaneous cameras and frozen captures. Share results across views only when source and pose match.
-- [ ] Start by recomputing visible centres each frame. Test paused reuse separately and invalidate on pose, source or allocation changes.
+- [x] Dispatch after point and pose uploads and before the first consuming draw. Confirm each source page and pose buffer is ready, and rebuild any scratch bindings after replacement. Write model-space centres to scratch. Use vertex skinning when the compute path is unavailable. Keep camera-facing expansion, outline width and depth adjustment in the vertex shader.
+- [x] Compare matched direct-draw images with 6C. Check skinning bypass, cross-fades, movement, independent poses, pose-slot recycling, model reloads, simultaneous cameras and frozen captures. Share results across views only when source and pose match.
+- [x] Start by recomputing visible centres each frame. Test paused reuse separately and invalidate on pose, source or allocation changes.
+
+**7B.2 implementation · based on `24ad2ff`** — [Dispatch](../../crates/bevy_voxel_anim/src/render/skinning/dispatch.rs) runs after point, pose and character preparation. The [compute shader](../../crates/bevy_voxel_anim/src/skin_centres.wesl) uses one 128-thread workgroup per visible character. Each lane strides over that character's points. One dispatch per point-page and pose-buffer pair writes independent model-space ranges. One queue submission precedes all consuming camera passes.
+
+The compute stage reads points, poses and a 16-byte job per character and writes centres. The [specialised vertex shader](../../crates/bevy_voxel_anim/src/skinned_billboard.wesl) uses a 4-byte offset per character slot, retaining the source colours and bone indices. It still applies the world transform, expands both layers and adjusts outline depth. The original pipeline remains available during compilation, on unsupported devices and for invalid or oversized batches.
+
+Reuse is conservative across the visible union. An in-place upload to any participating pose buffer triggers another dispatch for all groups. Changes to point allocations, entities, slots, ranges or GPU buffers rebuild jobs and bindings. Camera and appearance changes alone require no dispatch when visible inputs stay the same. A fully paused scene can skip compute submission, while a mixed scene can redo unchanged work. Measure this trade-off in 7B.3.
+
+**7B.2 verification** — On the RTX 5070 Ti, Vulkan 617.42, all 21 PNGs matched the original direct renderer at `24ad2ff` byte for byte with both the revised default and the feature enabled. All had transparent, partially covered and fully opaque pixels and opaque black outlines. These dev builds establish correctness only.
+
+| Vanilla model and clip | Camera and sampling | Evidence |
+| --- | --- | --- |
+| Agent, pink cowboy and panda · `running` | 640 × 640 · pitch 15° · yaw 0°, 45°, −35° · times 0.35, 0.125, 0.52 s respectively | Three matching stills |
+| Agent · `salute` | 640 × 640 · yaw 20° · pitch 15° · 0.38 s · sticks and joint markers | Matching overlay |
+| Agent · `running` | 384 × 384 · yaw 35° · pitch 15° · 30 FPS | 17 matching frames. One initial direct draw during pipeline warm-up, then 17 compute submissions and 69 reuses across 86 posed draws. |
+
+[Local evidence](../../target/voxel-rendering/24ad2ff/) contains the original `direct`, revised default `control` and experimental `final` builds, images and logs. All used `game/vanilla` with local animations and local transport 150°–175°. Enable `RUST_LOG=info,bevy_voxel_anim::render::skinning=trace` for path checks. Disable tracing for timings.
+
+- The [GPU readback test](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/tests.rs) checked two independent live poses and a frozen buffer sharing 129 points at a nonzero offset, including bone 16. It verified in-place pose writes, skipped submission on an unchanged frame, replacement points at the same offset and invalidation when a source disappears.
+- Playback tests covered bypass, cross-fades, bounds and pose-slot recycling. Both F12 tests passed with simultaneous live and frozen draws, including model switches. Five headless capture tests passed. No GPU validation errors were observed.
+- All 71 plugin tests including GPU and doc tests passed with the feature enabled. Workspace formatting, default locked all-target checks, strict workspace Clippy and strict feature-enabled plugin Clippy passed.
+
+```powershell
+$feature = 'bevy_voxel_anim/experimental-compute-skinning'
+cargo dev --features $feature
+cargo test --locked -p animatrwr --features $feature --lib f12_preserves -- --ignored --test-threads=1
+cargo test --locked -p animatrwr --features $feature --bin animatrwr photographrwr_ -- --ignored --test-threads=1
+```
 
 #### 7B.3 — Measure and review
 
@@ -1692,7 +1719,7 @@ flowchart TD
 | 6C.2 · [Instance selection](#6c2--select-the-character-with-the-instance-index) | Based on `97901f2` · Five identical PNGs · Workspace 258 passed, 20 ignored · 12 selected GPU and capture tests passed separately, plus the mixed-page experiment | Full uploads remain the control for 6C.3. No timing claims. |
 | 6C.3 · [Changed rows](#6c3--upload-only-changed-records) | `d4446f9` · Zero settled character writes in both views · Five matching release images · Seven F12 captures | Carry exact ranges into 6C.4 as the control for adaptive gap merging. |
 | 6C.4 · [Upload policy comparison](#6c4d--compare-and-decide) | `1607dde` · 72 Standard sessions · 23 matching images per build · 266 matching catalogue portraits | Approved · 6C closed. Keep `04270cd` with `G = 1, B = 8` as the E5 baseline. |
-| 7B · Compute skinning | | |
+| 7B · Compute skinning | [7B.2](#7b2--skin-once-and-reuse-both-layers) · 21 matching PNGs and GPU readback | Opt-in prototype. Timing comparison pending in 7B.3. |
 | 6D · E5 CPU reference | | |
 | 7A · E6 GPU visibility | | |
 | 7A + 7B · Combined experiment | | |

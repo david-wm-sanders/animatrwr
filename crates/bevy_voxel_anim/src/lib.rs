@@ -101,6 +101,8 @@ pub struct VoxelAnimPlugin;
 impl Plugin for VoxelAnimPlugin {
     fn build(&self, app: &mut App) {
         bevy::asset::embedded_asset!(app, "skinned_billboard.wesl");
+        #[cfg(feature = "experimental-compute-skinning")]
+        bevy::asset::embedded_asset!(app, "skin_centres.wesl");
         if !app.is_plugin_added::<RwrAssetPlugin>() {
             app.add_plugins(RwrAssetPlugin);
         }

@@ -79,7 +79,7 @@ impl VoxelBindGroups {
         Some(&self.groups.get(&(points, poses))?.group)
     }
 
-    fn refresh(
+    pub(super) fn refresh(
         &mut self,
         assets: &RenderAssets<GpuShaderBuffer>,
         device: &RenderDevice,

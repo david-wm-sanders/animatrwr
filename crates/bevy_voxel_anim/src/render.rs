@@ -33,8 +33,7 @@ use bevy::{
         render_asset::RenderAssets,
         render_phase::{
             AddRenderCommand, BinnedRenderPhaseType, DrawFunctions, InputUniformIndex, PhaseItem,
-            RenderCommand, RenderCommandResult, SetItemPipeline, TrackedRenderPass,
-            ViewBinnedRenderPhases,
+            RenderCommand, RenderCommandResult, TrackedRenderPass, ViewBinnedRenderPhases,
         },
         render_resource::{
             BindGroupLayoutDescriptor, CompareFunction, DepthStencilState, FragmentState,
@@ -266,6 +265,8 @@ impl SpecializedRenderPipeline for BillboardPipeline {
 
 #[derive(SystemParam)]
 struct ViewPipelines<'w> {
+    #[cfg(feature = "experimental-compute-skinning")]
+    skinning: ResMut<'w, skinning::Pipelines>,
     keys: Res<'w, ViewKeyCache>,
     cache: Res<'w, PipelineCache>,
     pipeline: Res<'w, BillboardPipeline>,
@@ -301,6 +302,10 @@ fn queue_billboards(
         let pipeline = pipelines
             .variants
             .specialize(&pipelines.cache, &pipelines.pipeline, key);
+        #[cfg(feature = "experimental-compute-skinning")]
+        pipelines
+            .skinning
+            .specialize(&pipelines.cache, pipeline, &pipelines.pipeline, key);
         // Geometry and bindings are read at draw time, so missing assets don't
         // require retry queues.
         for (&entity, &main) in dirty.iter_to_queue(id, visible, &default(), &mut queued) {
@@ -325,8 +330,15 @@ fn queue_billboards(
     }
 }
 
+#[cfg(not(feature = "experimental-compute-skinning"))]
 type DrawBillboard = (
-    SetItemPipeline,
+    bevy::render::render_phase::SetItemPipeline,
+    BillboardCommands,
+);
+#[cfg(feature = "experimental-compute-skinning")]
+type DrawBillboard = BillboardCommands;
+
+type BillboardCommands = (
     SetMeshViewBindGroup<0>,
     SetMeshViewBindingArrayBindGroup<1>,
     DrawCharacter,
@@ -334,12 +346,19 @@ type DrawBillboard = (
 
 struct DrawCharacter;
 
+#[derive(SystemParam)]
+struct DrawBindings<'w> {
+    direct: Res<'w, VoxelBindGroups>,
+    #[cfg(feature = "experimental-compute-skinning")]
+    skinning: skinning::DrawState<'w>,
+}
+
 impl RenderCommand<Opaque3d> for DrawCharacter {
     type Param = (
         SRes<characters::CharacterTable>,
         SRes<shared_index_buffer::SharedIndexBuffer>,
         SRes<Uploads>,
-        SRes<VoxelBindGroups>,
+        DrawBindings<'static>,
         SRes<RenderAssets<GpuShaderBuffer>>,
     );
     type ViewQuery = Option<Read<BillboardCapture>>;
@@ -374,7 +393,14 @@ impl RenderCommand<Opaque3d> for DrawCharacter {
         else {
             return RenderCommandResult::Skip;
         };
-        let Some(group) = groups.into_inner().get(page, poses.buffer.id()) else {
+        let Some(group) = groups.direct.into_inner().get(page, poses.buffer.id()) else {
+            return RenderCommandResult::Skip;
+        };
+        #[cfg(feature = "experimental-compute-skinning")]
+        let Some(group) = groups
+            .skinning
+            .select(draw, pass, (page, poses.buffer.id()), group)
+        else {
             return RenderCommandResult::Skip;
         };
         pass.set_bind_group(3, group, &[]);

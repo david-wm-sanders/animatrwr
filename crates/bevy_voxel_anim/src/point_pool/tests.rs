@@ -103,6 +103,18 @@ pub(crate) fn new_device() -> RenderResources {
     ))
 }
 
+#[cfg(feature = "experimental-compute-skinning")]
+pub(crate) fn upload_points(
+    pool: &PointPool,
+    pages: &RenderAssets<GpuShaderBuffer>,
+    queue: &RenderQueue,
+) -> Uploads {
+    let mut uploads = Uploads::default();
+    uploads.collect(pool);
+    uploads.write(pages, queue);
+    uploads
+}
+
 pub(crate) fn prepare(
     gpu: &RenderResources,
     pages: &mut RenderAssets<GpuShaderBuffer>,

@@ -15,9 +15,14 @@ struct VoxelPoint {
 @group(3) @binding(0)
 var<storage, read> voxel_points: array<VoxelPoint>;
 
-// Both layers use the pose row selected by their character record.
+@if(!POSED_CENTRES)
 @group(3) @binding(1)
 var<storage, read> poses: array<array<mat4x4<f32>, MAX_BONES>>;
+
+@if(POSED_CENTRES)
+@group(3) @binding(1) var<storage, read> centres: array<vec4<f32>>;
+@if(POSED_CENTRES)
+@group(3) @binding(2) var<storage, read> offsets: array<u32>;
 
 const POSE_SLOT_MASK: u32 = 0xffffu;
 const FLAG_BONE_COLOR: u32 = 1u << 16u;
@@ -78,13 +83,12 @@ fn vertex(in: VertexInput) -> VertexOutput {
     let corner = in.packed_point_index_and_corner & 3u;
     let quad_corner = vec2<f32>(f32(corner & 1u), f32(corner >> 1u)) - vec2<f32>(0.5);
     let word = point.position_and_bone;
-    let xyz = vec3<u32>(word, word >> 9u, word >> 18u) & vec3<u32>(511u);
-    let position = vec3<f32>(xyz) - vec3<f32>(256.0);
     let bone_idx = word >> 27u;
     let packed_pose = character.packed_pose_palette_bias;
-    let slot = packed_pose & POSE_SLOT_MASK;
-    let bone = poses[slot][bone_idx];
-    let skinned_local = bone * vec4<f32>(position, 1.0);
+    @if(!POSED_CENTRES)
+    let skinned_local = skin(word, packed_pose & POSE_SLOT_MASK);
+    @if(POSED_CENTRES)
+    let skinned_local = centres[offsets[in.instance_index >> 1u] + (in.packed_point_index_and_corner >> 2u)];
     // Apply the character transform after skinning so grid instances stay separate.
     // Each column stores one affine row. The homogeneous w carries translation.
     let center_world = skinned_local * character.world_from_local;
@@ -123,6 +127,13 @@ fn vertex(in: VertexInput) -> VertexOutput {
         out.color = constraint_color(bone_idx);
     }
     return out;
+}
+
+@if(!POSED_CENTRES)
+fn skin(word: u32, slot: u32) -> vec4<f32> {
+    let xyz = vec3<u32>(word, word >> 9u, word >> 18u) & vec3<u32>(511u);
+    let position = vec3<f32>(xyz) - vec3<f32>(256.0);
+    return poses[slot][word >> 27u] * vec4<f32>(position, 1.0);
 }
 
 @fragment
