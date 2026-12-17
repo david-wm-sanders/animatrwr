@@ -330,6 +330,7 @@ fn assert_billboards_in_bounds(world: &mut World) {
         } else {
             u.point_size
         };
+        let size = half::f16::from_f32(size * 10.).to_f32() * 0.1;
         let scale = transform.compute_transform().scale.abs();
         let margin = Vec3::splat(size * std::f32::consts::FRAC_1_SQRT_2) / scale;
         for point in &models.get(&instance.model).unwrap().points {

@@ -3,6 +3,7 @@ use bevy::prelude::*;
 use bevy::render::render_resource::AsBindGroup;
 use bevy::render::storage::ShaderBuffer;
 use bevy::shader::ShaderRef;
+use half::f16;
 
 use super::components::SkinnedBillboard;
 
@@ -21,7 +22,10 @@ pub struct VoxelRenderSettings {
 pub struct BoneColorOverride(pub bool);
 
 /// Appearance of one main or outline draw. Frozen children retain a copy.
-/// The renderer packs these fields into the dynamic character uniform.
+/// The renderer rounds the final width (in tenths of a world unit) and depth
+/// bias (in world units) to binary16. Width saturates to the positive normal
+/// range and bias to `0..=65_504`. A non-positive width or non-finite dimension
+/// invalidates the draw.
 #[derive(Component, Clone, Copy, Debug, PartialEq)]
 pub struct SkinnedUniforms {
     /// Linear RGBA used for the silhouette. Extraction clamps each channel to
@@ -40,13 +44,45 @@ pub struct SkinnedUniforms {
     pub outline_depth_offset: f32,
 }
 
+// Use the same rounded dimensions for extraction, culling and camera fitting.
+pub(super) struct BillboardDimensions {
+    width_tenths: f16,
+    pub bias: f16,
+}
+
+impl BillboardDimensions {
+    // Match the shader. Both default widths (15 and 19 tenths) pack exactly.
+    pub fn width(&self) -> f32 {
+        self.width_tenths.to_f32() * 0.1
+    }
+
+    pub fn packed(&self) -> u32 {
+        u32::from(self.width_tenths.to_bits()) | (u32::from(self.bias.to_bits()) << 16)
+    }
+}
+
 impl SkinnedUniforms {
-    pub(crate) fn billboard_width(&self) -> f32 {
-        if self.outline_mode == 0 {
-            self.point_size
+    pub(super) fn dimensions(&self) -> Result<BillboardDimensions, &'static str> {
+        let (width, bias) = if self.outline_mode == 0 {
+            (self.point_size, 0.)
         } else {
-            self.point_size + 2. * self.outline_offset
+            (
+                self.point_size + 2. * self.outline_offset,
+                self.outline_depth_offset,
+            )
+        };
+        if !width.is_finite() || width <= 0. {
+            return Err("Invalid billboard width");
         }
+        if !bias.is_finite() {
+            return Err("Non-finite outline depth offset");
+        }
+        Ok(BillboardDimensions {
+            width_tenths: f16::from_f32(
+                (width * 10.).clamp(f16::MIN_POSITIVE.to_f32(), f16::MAX.to_f32()),
+            ),
+            bias: f16::from_f32(bias.clamp(0., f16::MAX.to_f32())),
+        })
     }
 }
 

@@ -11,3 +11,4 @@ workspace = true
 bevy = { workspace = true, features = ["bevy_asset", "bevy_render", "bevy_core_pipeline", "bevy_pbr"] }
 bevy_rwr_assets = { path = "../bevy_rwr_assets" }
 bytemuck = { version = "1.25.2", features = ["derive"] }
+half = "2.7.1"

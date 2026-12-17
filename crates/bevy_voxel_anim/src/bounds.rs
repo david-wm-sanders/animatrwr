@@ -141,8 +141,11 @@ pub(super) fn update_bounds(
             let Ok((transform, appearance, current)) = passes.get_mut(child) else {
                 continue;
             };
-            let size = appearance.billboard_width();
-            match (current, padded(centers, transform, size)) {
+            let bounds = appearance
+                .dimensions()
+                .ok()
+                .and_then(|d| padded(centers, transform, d.width()));
+            match (current, bounds) {
                 (Some(mut old), Some(new)) => {
                     old.set_if_neq(new);
                 }

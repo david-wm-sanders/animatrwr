@@ -25,12 +25,11 @@ const FLAG_BONE_COLOR: u32 = 1u << 17u;
 
 // Group 2 mirrors Character in render.rs.
 struct Character {
-    world_from_local: mat4x4<f32>,
+    world_from_local: mat3x4<f32>,
     packed_outline_color: u32,
     packed_pose_and_flags: u32,
     point_offset: u32,
-    billboard_width: f32,
-    outline_depth_offset: f32,
+    packed_width_and_bias: u32,
 }
 
 @group(2) @binding(0) var<uniform> character: Character;
@@ -83,20 +82,23 @@ fn vertex(in: VertexInput) -> VertexOutput {
     let bone = poses[slot][bone_idx];
     let skinned_local = bone * vec4<f32>(position, 1.0);
     // Apply the character transform after skinning so grid instances stay separate.
-    let world_from_local = character.world_from_local;
-    let center_world = (world_from_local * skinned_local).xyz;
+    // Each column stores one affine row. The homogeneous w carries translation.
+    let center_world = skinned_local * character.world_from_local;
 
     let cam_right = view.world_from_view[0].xyz;
     let cam_up = view.world_from_view[1].xyz;
     let is_outline = (packed_pose & FLAG_OUTLINE) != 0u;
+    let dimensions = unpack2x16float(character.packed_width_and_bias);
+    // Width in tenths preserves the default 1.5 and 1.9 after unpacking.
+    let width = dimensions.x * 0.1;
     let world_pos = center_world
-        + (cam_right * quad_corner.x + cam_up * quad_corner.y) * character.billboard_width;
+        + (cam_right * quad_corner.x + cam_up * quad_corner.y) * width;
 
     let clip = position_world_to_clip(world_pos);
     out.clip_position = clip;
     // Preserve the original silhouette and clipping. Moving the entire quad
     // would shrink it and shift it towards the centre of a perspective view.
-    let bias = max(character.outline_depth_offset, 0.0);
+    let bias = dimensions.y;
     if is_outline && bias > 0.0 && clip.w > 0.0 && clip.z >= 0.0 && clip.z <= clip.w {
         let forward = -view.world_from_view[2].xyz;
         let biased = position_world_to_clip(world_pos + forward * bias);

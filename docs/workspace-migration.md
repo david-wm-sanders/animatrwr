@@ -100,6 +100,14 @@ Each character uses one of up to 65,536 pose rows. A smaller GPU buffer or stora
 
 `SkinnedUniforms::outline_color` remains a linear RGBA `Vec4`. The GPU receives the same RGBA8 encoding as voxel colours. Each channel is clamped to 0 through 1 and rounded to the nearest multiple of 1/255. Default opaque black stays exact. Use byte-aligned values for predictable custom colours, including alpha.
 
+### Character uniform
+
+Each group 2 draw uses a 64-byte record. Three full-precision affine rows include translation and retain non-uniform scale, reflection and shear. Four more words hold outline colour, pose and flags, the point offset, and the packed dimensions. The device determines the alignment between records.
+
+Keep supplying world units as `f32` in `SkinnedUniforms`. The renderer computes the pass width first, then stores it in tenths of a world unit in the low half of a `u32`. The high half stores depth bias in world units. Both halves use IEEE binary16. Widths can still include fractional tenths. The default widths of 1.5 and 1.9 and the default depth bias of 2.5 round-trip exactly. Custom values may round. Culling and camera fitting use the decoded values.
+
+Positive widths saturate to approximately 0.0000061 through 6,550.4 world units. Outline bias saturates to 0 through 65,504. The main pass ignores both outline offsets. A non-positive width or non-finite effective dimension skips that draw and causes snapshot capture to return an error.
+
 ## Checked voxel positions
 
 `VoxelPoint.position` now requires a `VoxelPosition` with integer coordinates in `-256..=255`. The animation plugin re-exports the types from `bevy_rwr_assets`. Validate signed coordinates before any conversion to floating point. Use `position.as_ivec3()` for grid operations and `position.as_vec3()` for transforms. Skeleton particles and animated poses retain floating-point precision.

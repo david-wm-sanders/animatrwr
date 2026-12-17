@@ -121,6 +121,7 @@ impl VoxelDraws<'_, '_> {
             if draw.point_count != buffers.points.point_count() {
                 return Err("Inconsistent billboard point counts");
             }
+            appearance.dimensions()?;
             *slot = Some(Pass {
                 entity: child,
                 uniforms: *appearance,
@@ -167,10 +168,7 @@ impl VoxelSnapshot {
     /// Largest billboard half-width and outline depth bias in world units.
     pub fn billboard_extent(&self) -> Result<(f32, f32), String> {
         let [main, outline] = self.passes.each_ref().map(|pass| &pass.uniforms);
-        Ok((
-            billboard_half_width(main, outline)?,
-            outline.outline_depth_offset,
-        ))
+        billboard_extent(main, outline).map_err(String::from)
     }
 
     /// Spawn independent frozen draws on the requested layers. Despawn both after capture.
@@ -209,26 +207,35 @@ impl VoxelSnapshot {
     }
 }
 
-fn billboard_half_width(main: &SkinnedUniforms, outline: &SkinnedUniforms) -> Result<f32, String> {
-    let mut largest = 0.0_f32;
-    for (pass, uniforms) in [("main", main), ("outline", outline)] {
-        let width = uniforms.billboard_width();
-        if !width.is_finite() || width <= 0.0 {
-            return Err(format!("Invalid {pass} billboard width: {width}"));
-        }
-        largest = largest.max(width);
-    }
-    if !outline.outline_depth_offset.is_finite() {
-        return Err("Non-finite outline depth offset".into());
-    }
-    Ok(largest * 0.5)
+fn billboard_extent(
+    main: &SkinnedUniforms,
+    outline: &SkinnedUniforms,
+) -> Result<(f32, f32), &'static str> {
+    let main = main.dimensions()?;
+    let outline = outline.dimensions()?;
+    let width = main.width().max(outline.width());
+    Ok((width * 0.5, outline.bias.to_f32()))
 }
 
 #[test]
 #[expect(
     clippy::float_cmp,
-    reason = "The fixture uses exactly representable half widths"
+    reason = "Compare the exact values decoded by the shader"
 )]
+fn framing_matches_packed_defaults_and_rounded_custom_dimensions() {
+    let main = SkinnedUniforms::default();
+    let mut outline = SkinnedUniforms {
+        outline_mode: 1,
+        ..default()
+    };
+    assert_eq!(main.dimensions().unwrap().width(), 1.5);
+    assert_eq!(billboard_extent(&main, &outline).unwrap(), (0.95, 2.5));
+    outline.point_size = 2.0001;
+    outline.outline_depth_offset = 2.5001;
+    assert_eq!(billboard_extent(&main, &outline).unwrap(), (1.2, 2.5));
+}
+
+#[test]
 fn framing_uses_largest_actual_billboard_and_rejects_invalid_sizes() {
     let mut main = SkinnedUniforms {
         point_size: 4.,
@@ -240,12 +247,12 @@ fn framing_uses_largest_actual_billboard_and_rejects_invalid_sizes() {
         outline_offset: 0.5,
         ..default()
     };
-    assert_eq!(billboard_half_width(&main, &outline).unwrap(), 2.);
+    assert_eq!(billboard_extent(&main, &outline).unwrap(), (2., 2.5));
     outline.outline_offset = 1.5;
-    assert_eq!(billboard_half_width(&main, &outline).unwrap(), 2.5);
+    assert_eq!(billboard_extent(&main, &outline).unwrap(), (2.5, 2.5));
     outline.outline_offset = f32::NAN;
-    assert!(billboard_half_width(&main, &outline).is_err());
+    assert!(billboard_extent(&main, &outline).is_err());
     outline.outline_offset = 0.;
     main.point_size = 0.;
-    assert!(billboard_half_width(&main, &outline).is_err());
+    assert!(billboard_extent(&main, &outline).is_err());
 }

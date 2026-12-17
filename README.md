@@ -307,7 +307,7 @@ When migrating from the two-camera setup, remove the outline camera, restore nor
 
 Edit `SkinnedUniforms` on each render child to customise its appearance. The main and outline passes share geometry and have independent settings. Apply `BoneColorOverride(true)` or `BoneColorOverride(false)` to override the global bone colour setting on a child. Remove the component to follow the global setting again.
 
-The renderer packs `outline_color` to linear RGBA8 just like voxel colours. Custom channels are clamped to 0 through 1 and rounded to the nearest byte.
+The renderer packs `outline_color` to linear RGBA8 just like voxel colours. Custom channels are clamped to 0 through 1 and rounded to the nearest byte. The [64-byte character uniform](docs/workspace-migration.md#character-uniform) stores the final width and depth bias in half precision. Default sizes stay exact.
 
 In `SkinnedUniforms`, `outline_offset` expands each side of the billboard by 0.2 world units. The separate `outline_depth_offset` moves only the outline depth 2.5 world units away from the camera. This keeps the silhouette width fixed while allowing deeper overlaps to show internal contours. Update old struct literals by replacing `_pad: 0` with `outline_depth_offset: 2.5`.
 

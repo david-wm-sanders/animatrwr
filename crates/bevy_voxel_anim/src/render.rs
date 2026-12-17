@@ -14,6 +14,7 @@ use bevy::{
         SystemParam, SystemParamItem,
         lifetimeless::{Read, SRes},
     },
+    math::{Affine3, Affine3Ext},
     mesh::MeshTag,
     pbr::{
         MeshPipeline, MeshPipelineKey, MeshPipelineSystems, SetMaterialBindGroup,
@@ -102,12 +103,12 @@ fn pack_pose_and_flags(slot: u32, appearance: &SkinnedUniforms) -> Option<u32> {
 /// Group 2 mirrors `Character` in `skinned_billboard.wesl`, including per-pass appearance.
 #[derive(Component, Clone, ShaderType)]
 pub struct Character {
-    world_from_local: Mat4,
+    // First three rows of the affine transform, including translation.
+    world_from_local: [Vec4; 3],
     packed_outline_color: u32,
     packed_pose_and_flags: u32,
     point_offset: u32,
-    billboard_width: f32,
-    outline_depth_offset: f32,
+    packed_width_and_bias: u32,
 }
 
 impl SyncComponent<RenderApp> for BillboardDraw {
@@ -154,6 +155,7 @@ fn extract_billboards(
             && let Some((draw, buffers, tag)) = source
             && let Some(appearance) = appearance
             && let Some(packed_pose_and_flags) = pack_pose_and_flags(tag.value, appearance)
+            && let Ok(dimensions) = appearance.dimensions()
             && let Some(material) = handle.and_then(|handle| materials.get(&handle.0))
             && draw.point_count == buffers.points.point_count()
             && buffers.matches(material)
@@ -169,12 +171,11 @@ fn extract_billboards(
                 (
                     buffers.clone(),
                     Character {
-                        world_from_local: world.to_matrix(),
+                        world_from_local: Affine3::from(world.affine()).to_transpose(),
                         packed_outline_color: pack_color(appearance.outline_color.to_array()),
                         packed_pose_and_flags,
                         point_offset: buffers.points.point_offset(),
-                        billboard_width: appearance.billboard_width(),
-                        outline_depth_offset: appearance.outline_depth_offset,
+                        packed_width_and_bias: dimensions.packed(),
                     },
                 ),
             ));
@@ -562,7 +563,10 @@ mod tests {
         render.insert_resource(main);
         render.run_system_once(extract_billboards).unwrap();
         let character = render.get::<Character>(entity).unwrap();
-        assert_eq!(character.world_from_local, transform.to_matrix());
+        assert_eq!(
+            Affine3::from_transpose(character.world_from_local),
+            Affine3::from(transform.affine())
+        );
         assert_eq!(character.packed_pose_and_flags, 7);
         assert_eq!(character.point_offset as usize, first.point_count());
         assert_eq!(render.get::<BillboardBuffers>(entity), Some(&bindings));

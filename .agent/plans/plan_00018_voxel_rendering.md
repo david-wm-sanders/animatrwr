@@ -1,6 +1,6 @@
 # animatrwr — Voxel rendering and GPU draw strategies
 
-**Status** — 8-byte records adopted · Pooling accepted · Pre-6A.3 complete · 6A.3 next · Shared Bevy material, then custom bindings · Pre-6.1 skipped by request · Bevy 0.20.1
+**Status** — 8-byte records adopted · Pooling accepted · 64-byte character uniform complete · 6A.3 next · Shared Bevy material, then custom bindings · Pre-6.1 skipped by request · Bevy 0.20.1
 
 Can we render the existing voxel point buffers directly, keep the depth-aware outlines and sustain 60 FPS in a fully visible LAB BENCH grid? Investigate frame time, geometry memory and grid entry cost separately.
 
@@ -184,7 +184,8 @@ flowchart TD
     P6 --> H[E1 · Pooled direct draws accepted]
     H --> AP[6A.1–2 · Move ownership and appearance to draws]
     AP --> CP[Pre-6A.3 · Compact the character uniform]
-    CP --> MB[6A.3–4 · Share one Bevy material per buffer pair]
+    CP --> AF[64-byte character uniform]
+    AF --> MB[6A.3–4 · Share one Bevy material per buffer pair]
     MB --> RB{Shared material verified and measured?}
     RB -->|No| R
     RB -->|Yes| MC[6A.5–6 · Custom bind groups and matched comparison]
@@ -812,7 +813,7 @@ Values are medians of six per-run medians / p95s in ms per build and view. Trans
 
 **Decision** — Implement **B · Shared Bevy material** first. Measure and preserve it, then implement **C · Custom bind groups** on top of the same per-draw data. Here B and C refer to the two binding approaches. The earlier geometry options retain their original names and [Stage 4](#stage-4--compare-billboard-strategies) stays deferred.
 
-**Question** — How much work can we remove by sharing the material? Once shared, what further benefit comes from managing group 3 ourselves? Compare E1 → B to measure the combined effect of moving settings, packing the character uniform and sharing materials. Compare Pre-6A.3 → B to isolate material sharing. Compare B → C to isolate the change in binding ownership. Keep each verified revision and its release binary so the comparisons remain reproducible without permanent feature flags.
+**Question** — How much work can we remove by sharing the material? Once shared, what further benefit comes from managing group 3 ourselves? Compare E1 → B to measure the combined effect of moving settings, packing the character uniform and sharing materials. Compare the 64-byte control → B to isolate material sharing. Compare B → C to isolate the change in binding ownership. Keep each verified revision and its release binary so the comparisons remain reproducible without permanent feature flags.
 
 #### What stays fixed
 
@@ -916,7 +917,7 @@ Start from `7e90dab`. Make the following changes in order, updating [Rust extrac
 - [x] Verify the final field order in both languages. The matrix starts at byte 0, followed by `packed_outline_color` at 64, `packed_pose_and_flags` at 68, `point_offset` at 72, `billboard_width` at 76 and `outline_depth_offset` at 80. Extend the [uniform tests](../../crates/bevy_voxel_anim/src/render/uniform_tests.rs) to check encoded bytes, shader size, stride, capacity and queue writes across grid entry and exit.
 - [x] Repeat the two-instance GPU fixture, frustum-edge and framing checks, F12 and the five E1 captures. Require exact parity for the default palette. Record custom-colour differences separately. Retain the verified revision as the control for material sharing.
 
-**Exit** — Both passes render correctly with the compact record. Expect the same dynamic stride on the tested adapter. Measure timing separately in 6A.4. Defer [affine transforms and half precision](#future-research-outside-the-initial-comparison).
+**Exit** — Both passes render correctly with the compact record. Expect the same dynamic stride on the tested adapter. Measure timing separately in 6A.4. Continue with the [64-byte character uniform](#64-byte-character-uniform).
 
 ##### Pre-6A.3 results · Based on `e26a644`
 
@@ -927,6 +928,33 @@ Start from `7e90dab`. Make the following changes in order, updating [Rust extrac
 **Limits and colours** — [Slot tests](../../target/voxel-rendering/e26a644/flags/tests.log) covered all 65,536 allocations, exhaustion, tag overflow, flag combinations, a three-row binding limit, reuse and reset. The [GPU fixture](../../target/voxel-rendering/e26a644/indices.log) checked separate poses, colours, widths and a four-pixel outline at the frustum edge. The custom linear outline `(0.0019, 0.25, 0.5, 0.75)` encodes to RGBA8 `[0, 64, 128, 191]`. Its red channel rounds to zero. The sRGB target matched `[0, 137, 188, 191]` within one byte per channel. See the [migration notes](../../docs/workspace-migration.md) for custom colours and pose limits.
 
 **Verification** — [Commands and exit codes](../../target/voxel-rendering/e26a644/checks.txt) cover formatting, locked all-target checks, strict Clippy, plugin documentation, 49 standalone tests and 254 workspace tests. Ran 13 of the 17 ignored workspace tests separately, including the GPU writer, index growth, both F12 checks, Photographrwr and installed-content checks. All passed. Material assets remain separate until 6A.3.
+
+#### 64-byte character uniform
+
+Complete this follow-up before sharing materials. Use the same five Photographrwr comparisons at each step.
+
+- [x] Store three full-precision affine rows including translation. Check identity, rotation, negative and non-uniform scale, shear and translation against the full matrix.
+- [x] Pack the effective billboard width and outline depth bias as two IEEE binary16 values. Use [`unpack2x16float`](https://www.w3.org/TR/WGSL/#unpack2x16float) for full-precision shader arithmetic. Keep CPU bounds and framing consistent with the decoded values.
+- [x] Check rounding, invalid values, edge coverage, depth ordering, capture and actual dynamic stride. Record any image differences and keep alignment-dependent byte savings separate from timing results.
+
+##### Results based on `8a5c623`
+
+**Transform** — [All five affine captures](../../target/voxel-rendering/8a5c623/affine/images.txt) matched E1 byte for byte. Bevy’s transposed affine representation supplies three full-precision rows. The shader multiplies the skinned homogeneous position by these rows to preserve translation without storing the constant fourth row.
+
+**Dimensions** — [Direct binary16 encoding](../../target/voxel-rendering/8a5c623/half/images.txt) rounded the default outline width from 1.9 to 1.900390625. The [RGBA comparison](../../target/voxel-rendering/8a5c623/half/difference.txt) found 47 changed pixels on the agent, 52 on the panda, 70 on the cowboy, 239 on the skeleton overlay and 48 on the Workshop model at 640 × 640. Store width in tenths instead. The low half holds 15 or 19 for the default passes, and the high half holds depth bias in world units. The [migration notes](../../docs/workspace-migration.md#character-uniform) cover rounding, saturation and invalid settings.
+
+**Visual result** — With width in tenths, [all five final PNGs](../../target/voxel-rendering/8a5c623/tenths/images.txt) matched E1 byte for byte. Keep the [render commands](../../target/voxel-rendering/8a5c623/tenths/requests.txt) and [debug binary hash](../../target/voxel-rendering/8a5c623/tenths/hash.txt) for comparison.
+
+**Layout** — The [offset tests](../../crates/bevy_voxel_anim/src/render/uniform_tests.rs) cover affine rows starting at byte 0, outline colour at 48, pose and flags at 52, point offset at 56 and dimensions at 60. [Bevy’s GPU writer](../../target/voxel-rendering/8a5c623/stride.log) on the RTX 5070 Ti reported 64-byte alignment.
+
+| Character layout | Shader bytes | Stride | Fresh pair | 532 draws |
+| --- | ---: | ---: | ---: | ---: |
+| Full matrix and full-precision dimensions | 96 | 128 | 256 B | 68,096 B |
+| Affine and half-precision dimensions | 64 | 64 | 128 B | 34,048 B |
+
+The writer retained the grid capacity for the unchanged grid and on return to one character. Queue requests halved for this uniform buffer. Larger alignment requirements can erase that saving. Driver traffic and frame times remain unmeasured.
+
+**Verification** — [Checks and exit codes](../../target/voxel-rendering/8a5c623/checks.txt) cover formatting, locked all-target checks, strict Clippy, plugin documentation, 52 standalone tests and 257 workspace tests. Fixed a documentation warning and a stale lint expectation, then reran strict Clippy successfully. Of 17 ignored workspace tests, 13 passed separately, covering the uniform writer, pooled storage, the GPU drawing and frustum-edge fixture, F12, Photographrwr and installed content. Leave material sharing for 6A.3.
 
 #### 6A.3 — Share the Bevy material
 
@@ -939,7 +967,7 @@ Start from `7e90dab`. Make the following changes in order, updating [Rust extrac
 
 #### 6A.4 — Measure B against E1
 
-- [ ] Run the [comparison protocol](#binding-comparison-protocol) with E1 and B. Include the [Pre-6A.3 control](#pre-6a3--compact-the-character-uniform) so the impact of packing stays separate from material reuse. Record the actual number of material assets, bind group creations, group 3 selections and dynamic offsets. Confirm whether the group stays bound across adjacent draws. Identify any unexpected binding churn before moving on.
+- [ ] Run the [comparison protocol](#binding-comparison-protocol) with E1 and B. Include the [64-byte control](#64-byte-character-uniform) so the impact of packing stays separate from material reuse. Record the actual number of material assets, bind group creations, group 3 selections and dynamic offsets. Confirm whether the group stays bound across adjacent draws. Identify any unexpected binding churn before moving on.
 - [ ] Check spawning, transitions and extraction separately from steady playback. Record extra character upload cost, including paused frames. Keep a revision, binary, captures and summary for B as the direct control for C.
 
 **Review after B** — Inspect correctness and results together before replacing the Bevy material path. Resolve unintended differences first. A neutral FPS result still supplies the comparison needed for C.
@@ -1017,11 +1045,7 @@ Apply this checklist at both measurement steps. Record the two results separatel
 
 ## Future research outside the initial comparison
 
-**A possible 64-byte character record** — Investigate these separately after the binding comparison. Start from the [compact layout](#pre-6a3--compact-the-character-uniform).
-
-- **Affine transform.** Store three `vec4<f32>` rows including translation. The fourth row is always `(0, 0, 0, 1)` for affine transforms. Test row extraction from the column-major matrix, rotation, non-uniform and negative scale, shear and translations. This would reduce the field total to 68 bytes, padded to 80, still a 128-byte stride on the measured adapter.
-- **Half precision.** Convert billboard width and outline depth bias to two 16-bit floating-point values (IEEE binary16). Store their bits in the low and high halves of one `u32`. [WGSL `unpack2x16float`](https://www.w3.org/TR/WGSL/#unpack2x16float) returns two `f32` values for shader arithmetic. The conversion rounds the original values. For example, 2.5 survives exactly while a width of 1.9 becomes 1.900390625. Check near-edge coverage, depth ordering, camera fit and out-of-range values before adoption.
-- Together these changes could reach 64 bytes and halve the stride on the tested adapter. Check devices with larger alignment requirements and compare the extra shader work against measured savings.
+**Stencil outlines** — Explore a stencil mask in place of the current depth-biased outline pass. Check Bevy’s depth/stencil attachments and MSAA support, occlusion between characters, internal contours where limbs overlap, and transparent capture in Photographrwr and F12. A silhouette mask can lose internal contours. Compare visual quality and pass costs before deciding whether to retire the depth bias.
 
 **Deferred billboard comparisons** — If revisited, compare C1 with B for strip versus indexed instancing, C2 with C3 for six generated vertices versus four unique indexed corners, and C1 with C2 for the combined effects of instance size and vertex work.
 
@@ -1056,7 +1080,8 @@ Apply this checklist at both measurement steps. Record the two results separatel
 | 6A · Scope | `60dee4f` · [Binding plan](#stage-6a--share-material-bindings) | User chose B then C. Keep direct draws for both comparisons. |
 | 6A.1 · Draw ownership | Based on `20f44ab` · [Results](#6a1--separate-draw-ownership-from-materials) | Both passes own their buffers. Five E1 captures matched. Appearance and material sharing remain separate steps. |
 | 6A.2 · Per-draw appearance | Based on `f6edb41` · [Results](#6a2--move-appearance-into-the-character-uniform) | Independent appearance verified. Both layouts use a 128-byte stride on the tested device. Five E1 images matched. Compact the character uniform before sharing materials. |
-| Pre-6A.3 · Compact character uniform | Based on `e26a644` · [Results](#pre-6a3--compact-the-character-uniform) | 96-byte record with unchanged 128-byte stride. All 15 reference comparisons matched. Keep this layout for material sharing. |
+| Pre-6A.3 · Compact character uniform | Based on `e26a644` · [Results](#pre-6a3--compact-the-character-uniform) | 96-byte record with unchanged 128-byte stride. All 15 reference comparisons matched. Proceed to affine and half-precision packing. |
+| Pre-6A.3 · Affine and half precision | Based on `8a5c623` · [Results](#64-byte-character-uniform) | 64-byte record and stride on the tested adapter. Use this layout as the control for material sharing. |
 | 6A.4 · Shared Bevy material | | |
 | 6A.7 · Direct renderer selection | | |
 | C · Production recommendation | | |
