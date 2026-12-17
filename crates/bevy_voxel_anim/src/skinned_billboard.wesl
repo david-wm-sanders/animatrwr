@@ -15,7 +15,7 @@ struct VoxelPoint {
 @group(3) @binding(0)
 var<storage, read> voxel_points: array<VoxelPoint>;
 
-// Binding 1 is shared by both instances. Each character has its own row.
+// Both layers use the pose row selected by their character record.
 @group(3) @binding(1)
 var<storage, read> poses: array<array<mat4x4<f32>, MAX_BONES>>;
 
@@ -32,12 +32,12 @@ struct Character {
     packed_widths: u32,
 }
 
-@group(2) @binding(0) var<uniform> character: Character;
+@group(2) @binding(0) var<storage, read> characters: array<Character>;
 
 // With a zero base vertex, the shared index buffer supplies the packed point index and corner.
 struct VertexInput {
     @builtin(vertex_index) packed_point_index_and_corner: u32,
-    @builtin(instance_index) layer: u32,
+    @builtin(instance_index) instance_index: u32,
 }
 
 struct VertexOutput {
@@ -71,6 +71,9 @@ fn constraint_color(index: u32) -> vec4<f32> {
 fn vertex(in: VertexInput) -> VertexOutput {
     var out: VertexOutput;
 
+    // The low bit selects the layer within the character's two-instance draw.
+    let character = characters[in.instance_index >> 1u];
+    let is_outline = (in.instance_index & 1u) != 0u;
     let point = voxel_points[character.point_offset + (in.packed_point_index_and_corner >> 2u)];
     let corner = in.packed_point_index_and_corner & 3u;
     let quad_corner = vec2<f32>(f32(corner & 1u), f32(corner >> 1u)) - vec2<f32>(0.5);
@@ -88,7 +91,6 @@ fn vertex(in: VertexInput) -> VertexOutput {
 
     let cam_right = view.world_from_view[0].xyz;
     let cam_up = view.world_from_view[1].xyz;
-    let is_outline = in.layer == 1u;
     let widths = unpack2x16float(character.packed_widths);
     // Width in tenths preserves the default 1.5 and 1.9 after unpacking.
     let width = select(widths.x, widths.y, is_outline) * 0.1;

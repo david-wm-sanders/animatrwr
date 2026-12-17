@@ -1,6 +1,6 @@
 # animatrwr — Voxel rendering and GPU draw strategies
 
-**Status** — 6C.1 complete · 6C.2 next · Shared character storage table · Bevy 0.20.1
+**Status** — 6C.2 complete · 6C.3 next · Shared character storage table · Bevy 0.20.1
 
 Can we render the existing voxel point buffers directly, keep the depth-aware outlines and sustain 60 FPS in a fully visible LAB BENCH grid? Investigate frame time, geometry memory and grid entry cost separately.
 
@@ -24,7 +24,7 @@ Can we render the existing voxel point buffers directly, keep the depth-aware ou
 | 6 | [Pool immutable voxel points](#stage-6--pool-immutable-voxel-points) | Complete · E1 accepted · [Results](#64-results--9181a3a) |
 | 6A | [Share material bindings](#stage-6a--share-material-bindings) | [6A.5 · Custom bind groups](#6a5--replace-bevy-materials-with-custom-bind-groups) complete · 6A.6–7 deferred |
 | 6B | [Compare draw submission options](#stage-6b--compare-draw-submission-options) | [6B.2 · One draw](#6b2--submit-both-layers-in-one-draw) complete · Remaining 6B.3–4 checks deferred |
-| 6C | [Shared character storage table](#stage-6c--shared-character-storage-table) | 6C.1 complete · **6C.2 next** · Keep direct indexed draws |
+| 6C | [Shared character storage table](#stage-6c--shared-character-storage-table) | 6C.2 complete · **6C.3 next** · Keep direct indexed draws |
 | 6D | [CPU-built multi-draw indirect](#stage-6d--cpu-built-multi-draw-indirect) | Planned · E5 |
 | 7A | [GPU-built indirect commands and counts](#stage-7a--gpu-built-indirect-commands-and-counts) | Planned · E6 |
 | 7B | [Compute skinning](#stage-7b--compute-skinning) | Planned · F · Independent of E6 |
@@ -1191,9 +1191,17 @@ let character = characters[in.instance_index >> 1u];
 let is_outline = (in.instance_index & 1u) != 0u;
 ```
 
-- [ ] Rename the `@builtin(instance_index)` input from `layer` to `instance_index` to reflect both roles. Keep the existing `vertex_index` calculation and zero base vertex for the shared index prefix.
-- [ ] For slot `s`, draw `2*s..2*s+2` with the existing `6 * point_count` indices. Slot 3 uses instances 6 and 7 even when it is the first visible character. Keep one submission and capture acknowledgement per visible character per view.
-- [ ] Test non-consecutive slots, swapped draw order, mixed point pages, independent clocks, mirrored transforms, bone colours, F12 and Photographrwr. Reject stale or uninitialised rows before drawing. Compare against the uniform control before changing upload frequency.
+- [x] Rename the `@builtin(instance_index)` input from `layer` to `instance_index` to reflect both roles. Keep the existing `vertex_index` calculation and zero base vertex for the shared index prefix.
+- [x] For slot `s`, draw `2*s..2*s+2` with the existing `6 * point_count` indices. Slot 3 uses instances 6 and 7 even when it is the first visible character. Keep one submission and capture acknowledgement per visible character per view.
+- [x] Test non-consecutive slots, swapped draw order, mixed point pages, independent clocks, mirrored transforms, bone colours, F12 and Photographrwr. Reject stale or uninitialised rows before drawing. Compare against the uniform control before changing upload frequency.
+
+**Draw selection · based on `97901f2`** — Both builds now use the shared table for group 2. The render command resolves the full render entity against the uploaded rows, checks the pose slot and point allocation, then submits the indexed pair and acknowledges capture once. A missing entity, invalid range or pending table skips the draw. The table supplies the CPU pose slot check too, so the dynamic uniform plugin, offsets and duplicate extracted character component are gone. Full uploads continue each frame.
+
+**Comparison** — The five release captures in `target/voxel-rendering/97901f2/table/` match the saved `e336454` PNGs byte for byte on the same RTX 5070 Ti Vulkan adapter. Requests, logs and hashes are alongside the images. A GPU test resolved slots 3 and 1 in both orders with holes at 0 and 2, then checked entity generation reuse and rejected rows before upload. The shared index image test now mirrors one of the independently sampled twins and checks its surface, bone colours and outline.
+
+A separate copy under `target/voxel-rendering/97901f2/mixed/` capped pages at 16,385 records to force the large model onto another page. The same pixel checks passed through growth, despawn and respawn with two simultaneous GPU binding pairs (`mixed.log`). The production page limit is unchanged.
+
+**Checks** — Release build, formatting, workspace all-target check, strict Clippy, workspace tests, standalone plugin tests and docs passed. The additional tests covered both table cases, group 3, shared indices, pool growth, two F12 cases and five Photographrwr cases. See `target/voxel-rendering/97901f2/checks.txt` and the corresponding logs.
 
 #### 6C.3 — Upload only changed records
 
@@ -1354,6 +1362,7 @@ flowchart TD
 | 6B.1 · [Packed widths](#6b1--combine-main-and-outline-data) | Based on `bf026b4` · 64-byte stride and five identical PNGs | Retain two submissions until 6B.2. |
 | 6B.2 · [One draw](#6b2--submit-both-layers-in-one-draw) | `e336454` · User confirmed `cargo dev` · 266 records occupy 17,024 bytes in the GPU test | Use this revision as the 6C control. Remaining 6B.3–4 checks are open. |
 | 6C.1 · [Table and slot lifetime](#6c1--establish-the-table-and-slot-lifetime) | Based on `481ca22` · Workspace 258 passed, 19 ignored · 12 selected GPU and capture tests passed separately | Keep uniforms for the control. Switch draw selection in 6C.2 before measuring upload changes in 6C.3. |
+| 6C.2 · [Instance selection](#6c2--select-the-character-with-the-instance-index) | Based on `97901f2` · Five identical PNGs · Workspace 258 passed, 20 ignored · 12 selected GPU and capture tests passed separately, plus the mixed-page experiment | Full uploads remain the control for 6C.3. No timing claims. |
 | 6D · E5 CPU submission | | |
 | 7A · E6 GPU visibility | | |
 | 7B · Compute skinning | | |

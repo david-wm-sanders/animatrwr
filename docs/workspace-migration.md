@@ -100,9 +100,11 @@ Each character uses one of up to 65,536 pose rows. A smaller GPU buffer or stora
 
 `SkinnedUniforms::outline_color` remains a linear RGBA `Vec4`. The GPU receives the same RGBA8 encoding as voxel colours. Each channel is clamped to 0 through 1 and rounded to the nearest multiple of 1/255. Default opaque black stays exact. Use byte-aligned values for predictable custom colours, including alpha.
 
-### Character uniform
+### Character storage table
 
-Each group 2 draw uses a 64-byte record. Three full-precision affine rows include translation and retain non-uniform scale, reflection and shear. The remaining four words hold the following data. The device determines the alignment between records.
+Group 2 binds one read-only [character table](../crates/bevy_voxel_anim/src/render/characters.rs) with a 64-byte stride. Each live or frozen render child has a slot shared across views. Slots survive temporary culling. The renderer uploads the populated span each frame. The vertex stage requires three storage bindings for characters, points and poses, plus one when Bevy stores visibility ranges in a storage buffer.
+
+Three full-precision affine rows include translation and retain non-uniform scale, reflection and shear. The remaining four words hold the following data.
 
 | Byte offset | Contents |
 | --- | --- |
@@ -111,7 +113,7 @@ Each group 2 draw uses a 64-byte record. Three full-precision affine rows includ
 | 56 | Point offset within the page |
 | 60 | Main width in the low 16 bits and outline width in the high 16 bits |
 
-Keep supplying world units as `f32` in `SkinnedUniforms`. The renderer computes `point_size` and `point_size + 2 * outline_offset` and stores each in tenths of a world unit using IEEE binary16. To migrate separate main and outline widths, set `point_size` to the main width and `outline_offset` to `(outline_width - point_size) / 2`. One draw selects main and outline with instance indices 0 and 1 respectively. The depth bias stays in world units. Widths can still include fractional tenths. The default widths of 1.5 and 1.9 and the default depth bias of 2.5 round-trip exactly. Custom values may round. Culling and camera fitting use the decoded values.
+Keep supplying world units as `f32` in `SkinnedUniforms`. The renderer computes `point_size` and `point_size + 2 * outline_offset` and stores each in tenths of a world unit using IEEE binary16. To migrate separate main and outline widths, set `point_size` to the main width and `outline_offset` to `(outline_width - point_size) / 2`. The depth bias stays in world units. Widths can still include fractional tenths. The default widths of 1.5 and 1.9 and the default depth bias of 2.5 round-trip exactly. Custom values may round. Culling and camera fitting use the decoded values.
 
 Positive widths saturate to approximately 0.0000061 through 6,550.4 world units. Outline bias saturates to 0 through 65,504. Culling and framing use the larger of the two rounded widths. A non-positive width or non-finite effective dimension skips the draw and snapshot capture returns an error.
 
@@ -148,9 +150,9 @@ The standard build uses one [shared index buffer](../crates/bevy_voxel_anim/src/
 
 Query `bevy_voxel_anim::BillboardBuffers` alongside `BillboardDraw` on live and frozen render children. Use `buffers.points` to compare allocations. The page ID alone can refer to multiple ranges of the same size.
 
-`VoxelAnimPlugin` extracts a strong copy of the child's buffers. Both instances use a single group 2 dynamic character uniform, point allocation, transform and pose slot.
+`VoxelAnimPlugin` extracts a strong copy of the child's buffers. For character slot `s`, one indexed draw uses instances `2*s` and `2*s+1`. The shader reads the character row with `instance_index >> 1`. The low bit selects the main layer (0) or outline (1). Both layers use the same point allocation, transform and pose slot.
 
-The [opaque draw](../crates/bevy_voxel_anim/src/render.rs) binds the shared index buffer at offset zero and uses a zero base vertex. The shader adds the model-local point number (`vertex_index >> 2`) to the allocation offset in the dynamic character uniform. The low two bits still select the corner. Each instance draws exactly `point_count()` quads from that allocation. A missing upload or out-of-bounds range skips the draw and its capture acknowledgement. The buffer uses 16-bit indices through 16,384 quads, then grows to 32-bit indices and retains that capacity until device replacement. Host meshes and skeleton overlays keep their regular Bevy mesh pipelines.
+The [opaque draw](../crates/bevy_voxel_anim/src/render.rs) binds the shared index buffer at offset zero and uses a zero base vertex. The shader adds the model-local point number (`vertex_index >> 2`) to the allocation offset in the character record. The low two bits still select the corner. Each instance draws exactly `point_count()` quads from that allocation. A missing upload or out-of-bounds range skips the draw and its capture acknowledgement. The buffer uses 16-bit indices through 16,384 quads, then grows to 32-bit indices and retains that capacity until device replacement. Host meshes and skeleton overlays keep their regular Bevy mesh pipelines.
 
 ### Custom voxel bind groups
 

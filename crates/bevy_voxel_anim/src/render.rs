@@ -28,7 +28,6 @@ use bevy::{
         Extract, ExtractSchedule, GpuResourceAppExt, Render, RenderApp, RenderStartup,
         RenderSystems,
         camera::DirtySpecializations,
-        extract_component::{ComponentUniforms, DynamicUniformIndex, UniformComponentPlugin},
         render_asset::RenderAssets,
         render_phase::{
             AddRenderCommand, BinnedRenderPhaseType, DrawFunctions, InputUniformIndex, PhaseItem,
@@ -36,11 +35,9 @@ use bevy::{
             ViewBinnedRenderPhases,
         },
         render_resource::{
-            BindGroup, BindGroupEntries, BindGroupLayoutDescriptor, BindGroupLayoutEntries,
-            BufferId, CompareFunction, DepthStencilState, FragmentState, MultisampleState,
-            PipelineCache, RenderPipelineDescriptor, ShaderStages, ShaderType,
+            BindGroupLayoutDescriptor, CompareFunction, DepthStencilState, FragmentState,
+            MultisampleState, PipelineCache, RenderPipelineDescriptor, ShaderType,
             SpecializedRenderPipeline, SpecializedRenderPipelines, VertexState,
-            binding_types::uniform_buffer,
         },
         renderer::RenderDevice,
         storage::{GpuShaderBuffer, ShaderBuffer},
@@ -76,8 +73,8 @@ const BIAS_SHIFT: u32 = 17;
 
 /// Group 2 mirrors `Character` in `skinned_billboard.wesl` and describes both layers.
 #[repr(C)]
-#[derive(Component, Clone, Copy, Default, ShaderType, bytemuck::Pod, bytemuck::Zeroable)]
-pub struct Character {
+#[derive(Clone, Copy, Default, ShaderType, bytemuck::Pod, bytemuck::Zeroable)]
+struct Character {
     // First three rows of the affine transform, including translation.
     world_from_local: [Vec4; 3],
     packed_outline_color: u32,
@@ -115,7 +112,7 @@ impl Character {
 }
 
 impl SyncComponent<RenderApp> for BillboardDraw {
-    type Target = (BillboardBuffers, Character);
+    type Target = BillboardBuffers;
 }
 
 pub(super) type DrawSource = (
@@ -138,7 +135,7 @@ fn extract_billboards(
     draws: Extract<Query<DrawQuery, With<BillboardDraw>>>,
     assets: Extract<Res<Assets<ShaderBuffer>>>,
     mut groups: ResMut<VoxelBindGroups>,
-    mut table: Option<ResMut<characters::CharacterTable>>,
+    mut table: ResMut<characters::CharacterTable>,
     mut previous_len: Local<usize>,
 ) {
     let mut values = Vec::with_capacity(*previous_len);
@@ -154,18 +151,14 @@ fn extract_billboards(
                 Character::new(world, tag.value, buffers.points.point_offset(), appearance)
         {
             // Reserve a single row across all views, even when temporarily culled.
-            if let Some(table) = table.as_deref_mut() {
-                table.request(entity, character);
-            }
+            table.request(entity, character);
             groups.request(buffers, visible.get());
             if visible.get() {
-                values.push((entity, (buffers.clone(), character)));
+                values.push((entity, buffers.clone()));
                 continue;
             }
         }
-        commands
-            .entity(entity)
-            .remove::<(BillboardBuffers, Character)>();
+        commands.entity(entity).remove::<BillboardBuffers>();
     }
     *previous_len = values.len();
     commands.try_insert_batch(values);
@@ -175,21 +168,10 @@ pub(super) fn register(app: &mut App) {
     if app.get_sub_app(RenderApp).is_none() {
         return;
     }
-    app.add_plugins((
-        SyncComponentPlugin::<BillboardDraw>::default(),
-        UniformComponentPlugin::<Character>::default(),
-    ));
+    app.add_plugins(SyncComponentPlugin::<BillboardDraw>::default());
     super::point_pool::register(app.sub_app_mut(RenderApp));
-    // Exercise storage uploads alongside the uniform control until group 2 switches.
-    if cfg!(debug_assertions) {
-        app.sub_app_mut(RenderApp)
-            .init_gpu_resource::<characters::CharacterTable>()
-            .add_systems(
-                Render,
-                characters::prepare.in_set(RenderSystems::PrepareBindGroups),
-            );
-    }
     app.sub_app_mut(RenderApp)
+        .init_gpu_resource::<characters::CharacterTable>()
         .init_gpu_resource::<shared_index_buffer::SharedIndexBuffer>()
         .init_gpu_resource::<VoxelBindGroups>()
         .add_systems(
@@ -206,7 +188,7 @@ pub(super) fn register(app: &mut App) {
                 queue_billboards
                     .in_set(RenderSystems::Queue)
                     .after(RenderSystems::QueueMeshes),
-                (prepare_characters, bindings::prepare).in_set(RenderSystems::PrepareBindGroups),
+                (characters::prepare, bindings::prepare).in_set(RenderSystems::PrepareBindGroups),
             ),
         );
 }
@@ -216,22 +198,26 @@ struct BillboardPipeline {
     mesh: MeshPipeline,
     shader: Handle<Shader>,
     character: BindGroupLayoutDescriptor,
+    character_limit: usize,
     storage: BindGroupLayoutDescriptor,
 }
 
-fn init_pipeline(mut commands: Commands, mesh: Res<MeshPipeline>, server: Res<AssetServer>) {
+fn init_pipeline(
+    mut commands: Commands,
+    mesh: Res<MeshPipeline>,
+    server: Res<AssetServer>,
+    device: Res<RenderDevice>,
+) {
     let path = bevy::asset::embedded_path!("skinned_billboard.wesl");
-    commands.remove_resource::<CharacterBinding>();
+    let character_limit = characters::capacity(&device);
+    if character_limit == 0 {
+        error!("Insufficient vertex storage bindings or buffer space for voxel characters");
+    }
     commands.insert_resource(BillboardPipeline {
         mesh: mesh.clone(),
         shader: server.load(bevy::asset::AssetPath::from(path).with_source("embedded")),
-        character: BindGroupLayoutDescriptor::new(
-            "voxel character",
-            &BindGroupLayoutEntries::single(
-                ShaderStages::VERTEX,
-                uniform_buffer::<Character>(true),
-            ),
-        ),
+        character: characters::layout(),
+        character_limit,
         storage: bindings::layout(),
     });
 }
@@ -290,6 +276,9 @@ fn queue_billboards(
     dirty: Res<DirtySpecializations>,
     mut queued: Local<MainEntityHashSet>,
 ) {
+    if pipelines.pipeline.character_limit == 0 {
+        return;
+    }
     let draw_function = draws.read().id::<DrawBillboard>();
     for (view, entities) in &views {
         let id = view.retained_view_entity;
@@ -332,37 +321,6 @@ fn queue_billboards(
     }
 }
 
-#[derive(Resource)]
-struct CharacterBinding {
-    buffer: BufferId,
-    group: BindGroup,
-}
-
-fn prepare_characters(
-    mut commands: Commands,
-    device: Res<RenderDevice>,
-    cache: Res<PipelineCache>,
-    pipeline: Res<BillboardPipeline>,
-    uniforms: Res<ComponentUniforms<Character>>,
-    current: Option<Res<CharacterBinding>>,
-) {
-    let (Some(buffer), Some(binding)) = (uniforms.buffer(), uniforms.binding()) else {
-        commands.remove_resource::<CharacterBinding>();
-        return;
-    };
-    if current.is_some_and(|current| current.buffer == buffer.id()) {
-        return;
-    }
-    commands.insert_resource(CharacterBinding {
-        buffer: buffer.id(),
-        group: device.create_bind_group(
-            "voxel character",
-            &cache.get_bind_group_layout(&pipeline.character),
-            &BindGroupEntries::single(binding),
-        ),
-    });
-}
-
 type DrawBillboard = (
     SetItemPipeline,
     SetMeshViewBindGroup<0>,
@@ -374,34 +332,26 @@ struct DrawCharacter;
 
 impl RenderCommand<Opaque3d> for DrawCharacter {
     type Param = (
-        Option<SRes<CharacterBinding>>,
+        SRes<characters::CharacterTable>,
         SRes<shared_index_buffer::SharedIndexBuffer>,
         SRes<Uploads>,
         SRes<VoxelBindGroups>,
         SRes<RenderAssets<GpuShaderBuffer>>,
     );
     type ViewQuery = Option<Read<BillboardCapture>>;
-    type ItemQuery = (
-        Read<BillboardBuffers>,
-        Read<Character>,
-        Read<DynamicUniformIndex<Character>>,
-    );
+    type ItemQuery = Read<BillboardBuffers>;
 
     fn render<'w>(
         draw: &Opaque3d,
         capture: Option<&BillboardCapture>,
-        item: Option<(
-            &'w BillboardBuffers,
-            &'w Character,
-            &'w DynamicUniformIndex<Character>,
-        )>,
+        item: Option<&'w BillboardBuffers>,
         (characters, indices, uploads, groups, pages): SystemParamItem<'w, '_, Self::Param>,
         pass: &mut TrackedRenderPass<'w>,
     ) -> RenderCommandResult {
-        let Some((buffers, character, offset)) = item else {
+        let Some(buffers) = item else {
             return RenderCommandResult::Skip;
         };
-        let Some(characters) = characters else {
+        let Some(character) = characters.into_inner().draw(draw.entity()) else {
             return RenderCommandResult::Skip;
         };
         let Some(page) = uploads.ready_page(&buffers.points, &pages) else {
@@ -410,8 +360,9 @@ impl RenderCommand<Opaque3d> for DrawCharacter {
         let Some(poses) = pages.get(&buffers.poses) else {
             return RenderCommandResult::Skip;
         };
-        let slot = character.packed_pose_palette_bias & POSE_SLOT_MASK;
-        if u64::from(slot) >= poses.buffer.size() / size_of::<crate::poses::Pose>() as u64 {
+        if u64::from(character.pose_slot)
+            >= poses.buffer.size() / size_of::<crate::poses::Pose>() as u64
+        {
             return RenderCommandResult::Skip;
         }
         let Some((buffer, format, count)) =
@@ -423,10 +374,9 @@ impl RenderCommand<Opaque3d> for DrawCharacter {
             return RenderCommandResult::Skip;
         };
         pass.set_bind_group(3, group, &[]);
-        pass.set_bind_group(2, &characters.into_inner().group, &[offset.index()]);
+        pass.set_bind_group(2, character.group, &[]);
         pass.set_index_buffer(buffer.slice(..), format);
-        // The vertex shader selects main (0) and outline (1) from the same record.
-        pass.draw_indexed(0..count, 0, 0..2);
+        pass.draw_indexed(0..count, 0, character.instances);
         if let Some(capture) = capture {
             capture.record(draw.main_entity().id());
         }
@@ -442,10 +392,9 @@ mod tests {
         use bevy::ecs::system::RunSystemOnce;
         render.run_system_once(extract_billboards).unwrap();
         assert_eq!(render.get::<BillboardBuffers>(entity).is_some(), visible);
-        assert_eq!(render.get::<Character>(entity).is_some(), visible);
         let mut table = render.resource_mut::<characters::CharacterTable>();
         table.sync(1);
-        assert_eq!(table.slots.contains_key(&entity), valid);
+        assert_eq!(table.row(entity).is_some(), valid);
     }
 
     #[test]
@@ -492,7 +441,10 @@ mod tests {
         main.insert_resource(buffers);
         render.insert_resource(main);
         check_extraction(&mut render, entity, true, true);
-        let character = render.get::<Character>(entity).unwrap();
+        let (_, character) = render
+            .resource::<characters::CharacterTable>()
+            .row(entity)
+            .unwrap();
         assert_eq!(
             Affine3::from_transpose(character.world_from_local),
             Affine3::from(transform.affine())

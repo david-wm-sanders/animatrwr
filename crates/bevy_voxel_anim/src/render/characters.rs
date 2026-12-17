@@ -1,5 +1,5 @@
 //! One storage row per render entity, independent of the view and pose buffer.
-use super::Character;
+use super::{BillboardPipeline, Character, POSE_SLOT_MASK};
 use bevy::{
     ecs::entity::EntityHashMap,
     prelude::*,
@@ -31,13 +31,38 @@ fn row_limit(max_size: u64, max_binding: u64, vertex_buffers: u32) -> usize {
     usize::try_from(rows.min(u64::from(u32::MAX / 2))).unwrap_or(0)
 }
 
+pub(super) fn capacity(device: &RenderDevice) -> usize {
+    let limits = device.limits();
+    row_limit(
+        limits.max_buffer_size,
+        limits.max_storage_buffer_binding_size,
+        limits.max_storage_buffers_per_shader_stage,
+    )
+}
+
+pub(super) fn layout() -> BindGroupLayoutDescriptor {
+    BindGroupLayoutDescriptor::new(
+        "voxel characters",
+        &BindGroupLayoutEntries::single(
+            ShaderStages::VERTEX,
+            storage_buffer_read_only::<Character>(false),
+        ),
+    )
+}
+
+pub(super) struct CharacterDraw<'a> {
+    pub group: &'a BindGroup,
+    pub instances: Range<u32>,
+    pub pose_slot: u32,
+}
+
 #[derive(Resource)]
 pub(super) struct CharacterTable {
     requested: EntityHashMap<Character>,
-    pub(super) slots: EntityHashMap<u32>,
+    slots: EntityHashMap<u32>,
     free: Vec<u32>,
     rows: RawBufferVec<Character>,
-    layout: BindGroupLayoutDescriptor,
+    ready: bool,
     binding: Option<(BufferId, BindGroup)>,
 }
 
@@ -54,13 +79,7 @@ impl Default for CharacterTable {
             slots: default(),
             free: default(),
             rows,
-            layout: BindGroupLayoutDescriptor::new(
-                "voxel characters",
-                &BindGroupLayoutEntries::single(
-                    ShaderStages::VERTEX,
-                    storage_buffer_read_only::<Character>(false),
-                ),
-            ),
+            ready: false,
             binding: None,
         }
     }
@@ -68,12 +87,33 @@ impl Default for CharacterTable {
 
 impl CharacterTable {
     pub(super) fn request(&mut self, entity: Entity, character: Character) {
+        self.ready = false;
         self.requested.insert(entity, character);
+    }
+
+    pub(super) fn row(&self, entity: Entity) -> Option<(u32, &Character)> {
+        let slot = *self.slots.get(&entity)?;
+        Some((slot, self.rows.values().get(slot as usize)?))
+    }
+
+    // Resolve at submission time. A phase item may outlive its original row.
+    pub(super) fn draw(&self, entity: Entity) -> Option<CharacterDraw<'_>> {
+        if !self.ready {
+            return None;
+        }
+        let (_, group) = self.binding.as_ref()?;
+        let (slot, character) = self.row(entity)?;
+        Some(CharacterDraw {
+            group,
+            instances: instances(slot)?,
+            pose_slot: character.packed_pose_palette_bias & POSE_SLOT_MASK,
+        })
     }
 
     // Reconcile the complete extraction before reusing slots. A recycled entity
     // index with a new generation cannot resolve the old owner's draw.
     pub(super) fn sync(&mut self, limit: usize) {
+        self.ready = false;
         let mut end = 0;
         self.slots.retain(|entity, slot| {
             if self.requested.contains_key(entity) {
@@ -145,6 +185,7 @@ impl CharacterTable {
             );
             self.binding = Some((buffer.id(), group));
         }
+        self.ready = true;
     }
 }
 
@@ -153,16 +194,12 @@ pub(super) fn prepare(
     device: Res<RenderDevice>,
     queue: Res<RenderQueue>,
     cache: Res<PipelineCache>,
+    pipeline: Res<BillboardPipeline>,
 ) {
-    let limits = device.limits();
-    let limit = row_limit(
-        limits.max_buffer_size,
-        limits.max_storage_buffer_binding_size,
-        limits.max_storage_buffers_per_shader_stage,
-    );
+    let limit = pipeline.character_limit;
     table.sync(limit);
     if limit > 0 {
-        let layout = cache.get_bind_group_layout(&table.layout);
+        let layout = cache.get_bind_group_layout(&pipeline.character);
         table.upload(&device, &queue, &layout, limit);
     }
 }
@@ -288,14 +325,72 @@ mod tests {
             fields.split_whitespace().collect::<String>(),
             "world_from_local:mat3x4<f32>,packed_outline_color:u32,packed_pose_palette_bias:u32,point_offset:u32,packed_widths:u32,"
         );
-        let table = CharacterTable::default();
-        let entry = &table.layout.entries[0];
+        let layout = layout();
+        let entry = &layout.entries[0];
         assert_eq!(entry.binding, 0);
         assert_eq!(entry.visibility, ShaderStages::VERTEX);
         assert!(matches!(entry.ty, BindingType::Buffer {
             ty: BufferBindingType::Storage {read_only:true},has_dynamic_offset:false,
             min_binding_size:Some(size)
         } if size.get()==64));
+    }
+
+    #[test]
+    #[ignore = "requires a graphics adapter"]
+    fn gpu_character_table_draws_use_current_slots_in_any_order() {
+        let gpu = new_device();
+        let layout = gpu
+            .0
+            .create_bind_group_layout("test characters", &layout().entries);
+        let mut world = World::new();
+        let mut table = CharacterTable::default();
+        for _ in 0..4 {
+            table.request(world.spawn_empty().id(), record(0));
+        }
+        table.sync(4);
+        let owner = |index| {
+            *table
+                .slots
+                .iter()
+                .find(|(_, slot)| **slot == index)
+                .unwrap()
+                .0
+        };
+        let first = owner(1);
+        let last = owner(3);
+        let retired = owner(2);
+        table.upload(&gpu.0, &gpu.1, &layout, 4);
+        assert!(table.draw(retired).is_some());
+
+        // Leave holes in rows 0 and 2. The retained binding must not expose last frame's rows.
+        table.request(first, record(5));
+        table.request(last, sample());
+        assert!(table.draw(first).is_none());
+        table.sync(4);
+        assert!(table.draw(last).is_none());
+        table.upload(&gpu.0, &gpu.1, &layout, 4);
+        assert!(table.draw(retired).is_none());
+        let group = table.binding.as_ref().unwrap().1.id();
+        for (entity, range, pose) in [
+            (last, 6..8, 7),
+            (first, 2..4, 0),
+            (first, 2..4, 0),
+            (last, 6..8, 7),
+        ] {
+            let draw = table.draw(entity).unwrap();
+            assert_eq!(draw.group.id(), group);
+            assert_eq!(draw.instances, range);
+            assert_eq!(draw.pose_slot, pose);
+        }
+
+        let replacement =
+            Entity::from_index_and_generation(last.index(), last.generation().after_versions(1));
+        table.request(replacement, record(0));
+        table.sync(4);
+        assert!(table.draw(replacement).is_none());
+        table.upload(&gpu.0, &gpu.1, &layout, 4);
+        assert!(table.draw(last).is_none());
+        assert_eq!(table.draw(replacement).unwrap().instances, 0..2);
     }
 
     #[test]
@@ -310,7 +405,7 @@ mod tests {
             let mut table = CharacterTable::default();
             let layout = gpu
                 .0
-                .create_bind_group_layout("test characters", &table.layout.entries);
+                .create_bind_group_layout("test characters", &layout().entries);
             let upload = |table: &mut CharacterTable| {
                 table.sync(3);
                 table.upload(&gpu.0, &gpu.1, &layout, 3);

@@ -173,9 +173,16 @@ fn configure_instances(
     } else {
         let (mut player, mut transform) = players.get_mut(lower)?;
         player.time = 0.;
-        transform.translation.y = -4.25;
+        transform.translation = Vec3::new(-1., -4.25, 0.);
     }
     let first = scene.shot == 0;
+    if first {
+        // Reflect the off-axis tip at x=1 about the lower character's origin.
+        // Its projected centre must still line up with the upper tip at x=0.
+        let (_, mut transform) = players.get_mut(lower)?;
+        transform.scale.x = -1.;
+        transform.translation.x = 1.;
+    }
     for child in children.get(lower)?.iter() {
         let mut appearance = appearances.get_mut(child)?;
         appearance.point_size = if first { 1. } else { 1.25 };
