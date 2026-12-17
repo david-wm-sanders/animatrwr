@@ -1,5 +1,5 @@
 //! Shared index buffer draws in the host camera's ordinary opaque phase.
-//! Each pass draws a prefix of one device-wide triangle list.
+//! Each character draws a shared index prefix twice in one instanced submission.
 mod bindings;
 pub use bindings::VoxelBindGroups;
 mod shared_index_buffer;
@@ -49,7 +49,7 @@ use bevy::{
     },
 };
 
-/// One main or outline pass over the shared index buffer.
+/// One indexed draw for both the main and outline layers.
 /// A separate visibility class keeps these draws out of the stock mesh queue.
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
 #[require(Transform, Visibility, VisibilityClass)]
@@ -89,90 +89,57 @@ impl Character {
         world: &GlobalTransform,
         slot: u32,
         point_offset: u32,
-        main: &SkinnedUniforms,
-        outline: &SkinnedUniforms,
+        appearance: &SkinnedUniforms,
     ) -> Option<Self> {
         // A host can replace MeshTag. Never let an invalid row spill into the palette bit.
         if slot > POSE_SLOT_MASK {
             return None;
         }
-        let body = main.dimensions().ok()?;
-        let edge = outline.dimensions().ok()?;
-        let palette = if main.bone_color_mode == 0 {
+        let dimensions = appearance.dimensions().ok()?;
+        let palette = if appearance.bone_color_mode == 0 {
             0
         } else {
             FLAG_BONE_COLOR
         };
-        let bias = u32::from(edge.bias.to_bits()) << BIAS_SHIFT;
+        let bias = u32::from(dimensions.bias.to_bits()) << BIAS_SHIFT;
         Some(Self {
             world_from_local: Affine3::from(world.affine()).to_transpose(),
-            packed_outline_color: pack_color(outline.outline_color.to_array()),
+            packed_outline_color: pack_color(appearance.outline_color.to_array()),
             packed_pose_palette_bias: slot | palette | bias,
             point_offset,
-            packed_widths: body.packed_widths(&edge),
+            packed_widths: dimensions.packed_widths(),
         })
     }
 }
 
-/// Each child selects one of the two shader instances until submission is combined.
-#[derive(Component)]
-pub struct BillboardLayer(u32);
-
 impl SyncComponent<RenderApp> for BillboardDraw {
-    type Target = (BillboardBuffers, Character, BillboardLayer);
+    type Target = (BillboardBuffers, Character);
 }
 
-// Keep plugin-created pairs consistent even if a consumer replaces one child's
-// buffers or tag. A frozen pair has no character parent to look up.
-#[derive(Component)]
-struct OtherPass(#[entities] Entity);
-
-pub(super) fn link_passes(commands: &mut Commands, [a, b]: [Entity; 2]) {
-    commands.entity(a).insert(OtherPass(b));
-    commands.entity(b).insert(OtherPass(a));
-}
-
-/// Both passes must agree on the count, allocation identity, pose table and row.
 pub(super) type DrawSource = (
     &'static BillboardDraw,
     &'static BillboardBuffers,
     &'static MeshTag,
 );
 
-type PassQuery = (
+type DrawQuery = (
     RenderEntity,
     Option<DrawSource>,
     Option<Read<SkinnedUniforms>>,
     Read<GlobalTransform>,
     Read<ViewVisibility>,
-    Option<Read<OtherPass>>,
 );
 
 // A missing or mismatched binding must clear the previous frame's extracted draw.
 fn extract_billboards(
     mut commands: Commands,
-    draws: Extract<Query<PassQuery, With<BillboardDraw>>>,
+    draws: Extract<Query<DrawQuery, With<BillboardDraw>>>,
     assets: Extract<Res<Assets<ShaderBuffer>>>,
     mut groups: ResMut<VoxelBindGroups>,
     mut previous_len: Local<usize>,
 ) {
     let mut values = Vec::with_capacity(*previous_len);
-    for (entity, source, appearance, world, visible, peer) in &draws {
-        // Resolve the existing two-child API in main/outline order from either side.
-        let layers = || {
-            let current = appearance?;
-            let Some(peer) = peer else {
-                // A standalone draw only consumes its own half of the width word.
-                return (current.outline_mode <= 1).then_some((current, current));
-            };
-            let (_, other, settings, ..) = draws.get(peer.0).ok()?;
-            let settings = settings.filter(|_| other == source)?;
-            match (current.outline_mode, settings.outline_mode) {
-                (0, 1) => Some((current, settings)),
-                (1, 0) => Some((settings, current)),
-                _ => None,
-            }
-        };
+    for (entity, source, appearance, world, visible) in &draws {
         if let Some((draw, buffers, tag)) = source
             && let Some(poses) = assets
                 .get(&buffers.poses)
@@ -180,31 +147,18 @@ fn extract_billboards(
             && (tag.value as usize) < poses.len()
             && let Some(appearance) = appearance
             && draw.point_count == buffers.points.point_count()
-            && let Some((main, outline)) = layers()
-            && let Some(character) = Character::new(
-                world,
-                tag.value,
-                buffers.points.point_offset(),
-                main,
-                outline,
-            )
+            && let Some(character) =
+                Character::new(world, tag.value, buffers.points.point_offset(), appearance)
         {
             groups.request(buffers, visible.get());
             if visible.get() {
-                values.push((
-                    entity,
-                    (
-                        buffers.clone(),
-                        character,
-                        BillboardLayer(appearance.outline_mode),
-                    ),
-                ));
+                values.push((entity, (buffers.clone(), character)));
                 continue;
             }
         }
         commands
             .entity(entity)
-            .remove::<(BillboardBuffers, Character, BillboardLayer)>();
+            .remove::<(BillboardBuffers, Character)>();
     }
     *previous_len = values.len();
     commands.try_insert_batch(values);
@@ -414,7 +368,6 @@ impl RenderCommand<Opaque3d> for DrawCharacter {
     type ItemQuery = (
         Read<BillboardBuffers>,
         Read<Character>,
-        Read<BillboardLayer>,
         Read<DynamicUniformIndex<Character>>,
     );
 
@@ -424,13 +377,12 @@ impl RenderCommand<Opaque3d> for DrawCharacter {
         item: Option<(
             &'w BillboardBuffers,
             &'w Character,
-            &'w BillboardLayer,
             &'w DynamicUniformIndex<Character>,
         )>,
         (characters, indices, uploads, groups, pages): SystemParamItem<'w, '_, Self::Param>,
         pass: &mut TrackedRenderPass<'w>,
     ) -> RenderCommandResult {
-        let Some((buffers, character, layer, offset)) = item else {
+        let Some((buffers, character, offset)) = item else {
             return RenderCommandResult::Skip;
         };
         let Some(characters) = characters else {
@@ -457,7 +409,8 @@ impl RenderCommand<Opaque3d> for DrawCharacter {
         pass.set_bind_group(3, group, &[]);
         pass.set_bind_group(2, &characters.into_inner().group, &[offset.index()]);
         pass.set_index_buffer(buffer.slice(..), format);
-        pass.draw_indexed(0..count, 0, layer.0..layer.0 + 1);
+        // The vertex shader selects main (0) and outline (1) from the same record.
+        pass.draw_indexed(0..count, 0, 0..2);
         if let Some(capture) = capture {
             capture.record(draw.main_entity().id());
         }
@@ -468,104 +421,6 @@ impl RenderCommand<Opaque3d> for DrawCharacter {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn extraction_rejects_both_passes_if_a_neighbour_range_or_pose_slot_is_substituted() {
-        use bevy::ecs::system::RunSystemOnce;
-        use bevy::render::MainWorld;
-        let mut main = MainWorld::default();
-        let mut render = World::new();
-        render.init_resource::<VoxelBindGroups>();
-        let mut pool = crate::point_pool::PointPool::default();
-        let mut buffers = Assets::default();
-        let model =
-            bevy_rwr_assets::parse_voxel_model(include_str!("../examples/assets/arm.model"))
-                .unwrap();
-        let child = BillboardBuffers {
-            points: pool.allocate(&model.points, &mut buffers).unwrap(),
-            poses: buffers.add(ShaderBuffer::from(vec![
-                [Mat4::IDENTITY;
-                    bevy_rwr_assets::MAX_BONES];
-                8
-            ])),
-        };
-        let neighbour = pool.allocate(&model.points, &mut buffers).unwrap();
-        assert_eq!(child.points.id(), neighbour.id());
-        assert_ne!(child.points, neighbour);
-        let entities = [render.spawn_empty().id(), render.spawn_empty().id()];
-        let children = [0, 1].map(|index| {
-            let entity = entities[index];
-            main.spawn((
-                RenderEntity::from(entity),
-                BillboardDraw {
-                    point_count: child.points.point_count(),
-                },
-                child.clone(),
-                SkinnedUniforms {
-                    outline_mode: u32::from(index == 1),
-                    ..default()
-                },
-                MeshTag::new(3),
-                GlobalTransform::IDENTITY,
-                ViewVisibility::VISIBLE,
-            ))
-            .id()
-        });
-        link_passes(&mut main.commands(), children);
-        main.flush();
-        main.insert_resource(buffers);
-        render.insert_resource(main);
-        let check = |render: &mut World, valid| {
-            render.run_system_once(extract_billboards).unwrap();
-            for entity in entities {
-                assert_eq!(render.get::<BillboardBuffers>(entity).is_some(), valid);
-                assert_eq!(render.get::<Character>(entity).is_some(), valid);
-            }
-        };
-        check(&mut render, true);
-        for (layer, entity) in [0, 1].into_iter().zip(entities) {
-            let data = render.get::<Character>(entity).unwrap();
-            assert_eq!(render.get::<BillboardLayer>(entity).unwrap().0, layer);
-            assert_eq!(data.packed_widths, 0x4cc0_4b80); // 19 and 15 tenths
-            assert_eq!(data.packed_pose_palette_bias, 0x8200_0003);
-        }
-        render
-            .resource_mut::<MainWorld>()
-            .entity_mut(children[0])
-            .insert(BillboardBuffers {
-                points: neighbour,
-                ..child.clone()
-            });
-        check(&mut render, false);
-        render
-            .resource_mut::<MainWorld>()
-            .entity_mut(children[0])
-            .insert((child, MeshTag::new(4)));
-        check(&mut render, false);
-        render
-            .resource_mut::<MainWorld>()
-            .entity_mut(children[0])
-            .insert(MeshTag::new(3));
-        check(&mut render, true);
-        render
-            .resource_mut::<MainWorld>()
-            .entity_mut(children[0])
-            .insert(SkinnedUniforms {
-                outline_mode: 1,
-                ..default()
-            });
-        check(&mut render, false);
-        render
-            .resource_mut::<MainWorld>()
-            .entity_mut(children[0])
-            .insert(SkinnedUniforms::default());
-        check(&mut render, true);
-        render
-            .resource_mut::<MainWorld>()
-            .entity_mut(children[0])
-            .remove::<BillboardBuffers>();
-        check(&mut render, false);
-    }
 
     #[test]
     fn extraction_rejects_invalid_tags_and_clears_stale_draws() {
@@ -616,25 +471,40 @@ mod tests {
             Affine3::from_transpose(character.world_from_local),
             Affine3::from(transform.affine())
         );
-        assert_eq!(character.packed_pose_palette_bias, 7);
+        assert_eq!(character.packed_pose_palette_bias, 0x8200_0007);
+        assert_eq!(character.packed_widths, 0x4cc0_4b80); // 19 and 15 tenths
         assert_eq!(character.point_offset as usize, first.point_count());
         assert_eq!(render.get::<BillboardBuffers>(entity), Some(&bindings));
 
-        // Reject both a row beyond the source data and a flag-bit overflow.
+        // Each failure starts with a valid extraction and must release the previous range.
+        let check = |render: &mut World, ready| {
+            render.run_system_once(extract_billboards).unwrap();
+            assert_eq!(render.get::<BillboardBuffers>(entity).is_some(), ready);
+            assert_eq!(render.get::<Character>(entity).is_some(), ready);
+        };
         for slot in [8, 65_536] {
             render
                 .resource_mut::<MainWorld>()
                 .entity_mut(source)
                 .insert(MeshTag::new(slot));
-            render.run_system_once(extract_billboards).unwrap();
-            assert!(render.get::<Character>(entity).is_none());
+            check(&mut render, false);
+            render
+                .resource_mut::<MainWorld>()
+                .entity_mut(source)
+                .insert(MeshTag::new(7));
+            check(&mut render, true);
         }
         render
             .resource_mut::<MainWorld>()
             .entity_mut(source)
-            .insert(MeshTag::new(7));
+            .remove::<BillboardBuffers>();
+        check(&mut render, false);
+        render
+            .resource_mut::<MainWorld>()
+            .entity_mut(source)
+            .insert(bindings);
+        check(&mut render, true);
 
-        // Neither a hidden pass nor an excessive count can retain the old range.
         for (visibility, count) in [
             (ViewVisibility::HIDDEN, points.point_count()),
             (ViewVisibility::VISIBLE, points.point_count() + 1),
@@ -643,9 +513,17 @@ mod tests {
                 .resource_mut::<MainWorld>()
                 .entity_mut(source)
                 .insert((visibility, BillboardDraw { point_count: count }));
-            render.run_system_once(extract_billboards).unwrap();
-            assert!(render.get::<BillboardBuffers>(entity).is_none());
-            assert!(render.get::<Character>(entity).is_none());
+            check(&mut render, false);
+            render
+                .resource_mut::<MainWorld>()
+                .entity_mut(source)
+                .insert((
+                    ViewVisibility::VISIBLE,
+                    BillboardDraw {
+                        point_count: points.point_count(),
+                    },
+                ));
+            check(&mut render, true);
         }
     }
 }

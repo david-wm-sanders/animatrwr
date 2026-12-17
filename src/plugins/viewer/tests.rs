@@ -141,11 +141,16 @@ fn status_cells(world: &mut World) -> Vec<String> {
 }
 
 fn assert_hud_voxels(world: &mut World, expected: usize) {
-    // Count actual quads from both passes in the headless app.
-    let mut passes =
+    // Each draw reads its source range once per layer. The HUD counts voxels once.
+    let mut draws =
         world.query_filtered::<&bevy_voxel_anim::BillboardDraw, With<SkinnedBillboard>>();
-    let quads: usize = passes.iter(world).map(|draw| draw.point_count).sum();
-    assert_eq!(quads, 2 * expected);
+    assert_eq!(
+        draws
+            .iter(world)
+            .map(|draw| draw.point_count)
+            .sum::<usize>(),
+        expected
+    );
     let expected_line = format!("Voxels: {expected} gpu");
     let metrics = frame_stats(world);
     assert!(metrics.starts_with("FPS: "));
@@ -158,7 +163,7 @@ fn assert_hud_voxels(world: &mut World, expected: usize) {
 }
 
 #[test]
-fn core_spawns_two_passes_and_reports_completion_once_without_viewer() {
+fn core_spawns_one_draw_and_reports_completion_once_without_viewer() {
     let mut app = core_app(App::new());
     let world = app.world_mut();
     assert!(!world.contains_resource::<AnimationViewer>());
@@ -182,7 +187,7 @@ fn core_spawns_two_passes_and_reports_completion_once_without_viewer() {
     let world = app.world_mut();
     assert!(world.get::<PendingVoxelCharacter>(id).is_none());
     assert!(world.get::<SkeletonData>(id).is_some());
-    assert_eq!(count::<SkinnedBillboard>(world), 2);
+    assert_eq!(count::<SkinnedBillboard>(world), 1);
     assert!(!world.get::<AnimationPlayer>(id).unwrap().playing);
     let mut reader = world.resource::<Messages<AnimationFinished>>().get_cursor();
     let finished: Vec<_> = reader
@@ -280,7 +285,7 @@ fn configure_set_spawns_a_full_detail_paused_pose_in_one_update() {
     app.update();
     let world = app.world_mut();
     assert_eq!(count::<PendingVoxelCharacter>(world), 0);
-    assert_eq!(count::<SkinnedBillboard>(world), 2);
+    assert_eq!(count::<SkinnedBillboard>(world), 1);
     let (pose, &VoxelCount(count), bounds, world_transform) = world
         .query::<(&SkeletonData, &VoxelCount, &BoneBounds, &GlobalTransform)>()
         .single(world)
@@ -524,7 +529,7 @@ fn hud_reports_a_failed_selection_and_model_switching_recovers() {
     world.remove_resource::<super::benchmark::BenchmarkProgress>();
     next(world);
     assert_eq!(count::<VoxelSpawnFailed>(world), 0);
-    assert_eq!(count::<SkinnedBillboard>(world), 2);
+    assert_eq!(count::<SkinnedBillboard>(world), 1);
 }
 
 #[test]
@@ -1245,16 +1250,16 @@ fn assert_viewer_camera(world: &mut World, grid_size: Option<usize>) {
     let (camera, projection, layers) = world
         .query_filtered::<(&Camera, &Projection, Option<&RenderLayers>), With<Camera3d>>()
         .single(world)
-        .expect("one scene camera for both voxel draws");
+        .expect("one scene camera for voxel draws");
     assert!(matches!(camera.clear_color, ClearColorConfig::Default));
     assert!(layers.is_none());
     let Projection::Perspective(p) = projection else {
         panic!("expected perspective")
     };
     assert_eq!(p.far, far);
-    let mut passes = world.query_filtered::<Option<&RenderLayers>, With<SkinnedBillboard>>();
-    assert_eq!(passes.iter(world).count(), 2 * grid_size.unwrap_or(1));
-    assert!(passes.iter(world).all(|layers| layers.is_none()));
+    let mut draws = world.query_filtered::<Option<&RenderLayers>, With<SkinnedBillboard>>();
+    assert_eq!(draws.iter(world).count(), grid_size.unwrap_or(1));
+    assert!(draws.iter(world).all(|layers| layers.is_none()));
 }
 
 #[test]
@@ -1291,7 +1296,7 @@ fn viewer_loads_fallback_and_round_trips_the_grid() {
         press_shortcut(world, KeyCode::KeyX);
         assert_viewer_camera(world, (expected == 2).then_some(expected));
         assert_eq!(count::<SkeletonData>(world), expected);
-        assert_eq!(count::<SkinnedBillboard>(world), expected * 2);
+        assert_eq!(count::<SkinnedBillboard>(world), expected);
         assert_hud_voxels(world, expected * points_per_character);
         assert_eq!(world.resource::<ViewerSelection>().active, 1);
         assert_eq!(
@@ -1405,9 +1410,7 @@ fn assert_point_page(world: &mut World, models: usize, points: usize) {
             &draw.points
         })
         .collect::<Vec<_>>();
-    assert_eq!(ranges.len(), models * 2);
     ranges.sort_by_key(|range| range.point_offset());
-    ranges.dedup();
     assert_eq!(ranges.len(), models);
     let id = ranges[0].id();
     let mut end = 0;
@@ -1486,7 +1489,7 @@ fn exercise_catalogue(app: App) {
         press_shortcut(world, KeyCode::KeyX);
         assert_viewer_camera(world, grid.then_some(count_models));
         assert_eq!(count::<SkeletonData>(world), expected);
-        assert_eq!(count::<SkinnedBillboard>(world), expected * 2);
+        assert_eq!(count::<SkinnedBillboard>(world), expected);
         assert_hud_voxels(world, if grid { grid_total } else { single_total });
         if grid {
             assert_point_page(world, count_models, grid_total);
@@ -1560,10 +1563,10 @@ fn f12_respects_viewer_state_and_cleans_up_after_timeout() {
     photograph(world);
     let draws = world.resource::<PhotoDraws>();
     assert_eq!(draws.size, UVec2::new(640, 360));
-    let entities = draws.entities;
+    let billboard = draws.billboard;
     world.run_schedule(Last);
-    assert_eq!(world.resource::<PhotoDraws>().entities, entities);
-    assert_eq!(count::<bevy_voxel_anim::BillboardDraw>(world), 4);
+    assert_eq!(world.resource::<PhotoDraws>().billboard, billboard);
+    assert_eq!(count::<bevy_voxel_anim::BillboardDraw>(world), 2);
     world.init_resource::<Assets<Image>>();
     type_key(&mut app, KeyCode::KeyF, "f");
     let world = app.world_mut();
@@ -1579,7 +1582,7 @@ fn f12_respects_viewer_state_and_cleans_up_after_timeout() {
             .diagnostic()
             .contains("timed out")
     );
-    assert_eq!(count::<bevy_voxel_anim::BillboardDraw>(world), 2);
+    assert_eq!(count::<bevy_voxel_anim::BillboardDraw>(world), 1);
     assert!(!world.contains_resource::<PhotoDraws>());
     assert!(!world.contains_resource::<Preparation>());
 }

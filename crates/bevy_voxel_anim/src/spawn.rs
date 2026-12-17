@@ -1,5 +1,5 @@
 //! Deferred spawning keeps the entity ID stable while assets load.
-//! The two render children share geometry and own independent appearance settings.
+//! One render child draws both billboard layers.
 use super::components::{
     AnimationPlayer, AnimationSet, ClipTransition, PendingVoxelCharacter, SkeletonData,
     SkinnedBillboard, VoxelModelRef, VoxelSpawnFailed,
@@ -15,10 +15,10 @@ use bevy_rwr_assets::{VoxelAnimationAsset, VoxelModelAsset};
 ///
 /// The entity carries [`PendingVoxelCharacter`] until both assets, a nonempty
 /// model and the requested clip are available. It then receives an [`AnimationPlayer`]
-/// and two render children. Playback starts at time zero with speed one.
+/// and one render child. Playback starts at time zero with speed one.
 ///
 /// Failed loads, invalid models, missing clips or a full pose table replace the pending component
-/// with [`VoxelSpawnFailed`] on the same entity, without creating render children.
+/// with [`VoxelSpawnFailed`] on the same entity, without creating a render child.
 ///
 /// # Examples
 ///
@@ -214,26 +214,18 @@ pub(super) fn prepare_pending_characters(
             .entity(entity)
             .remove::<(PendingVoxelCharacter, VoxelSpawnFailed)>();
 
-        let children = [1, 0].map(|outline_mode| {
-            commands
-                .spawn((
-                    slot.tag(),
-                    SkinnedUniforms {
-                        outline_mode,
-                        ..default()
-                    },
-                    BillboardDraw { point_count },
-                    buffers.clone(),
-                    SkinnedBillboard {
-                        skeleton: entity,
-                        model: pending.model.clone(),
-                    },
-                    Transform::default(),
-                    NoAutoAabb,
-                    ChildOf(entity),
-                ))
-                .id()
-        });
-        super::render::link_passes(&mut commands, children);
+        commands.spawn((
+            slot.tag(),
+            SkinnedUniforms::default(),
+            BillboardDraw { point_count },
+            buffers,
+            SkinnedBillboard {
+                skeleton: entity,
+                model: pending.model.clone(),
+            },
+            Transform::default(),
+            NoAutoAabb,
+            ChildOf(entity),
+        ));
     }
 }

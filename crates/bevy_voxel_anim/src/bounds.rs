@@ -110,7 +110,7 @@ fn padded(mut bounds: Aabb, transform: &GlobalTransform, size: f32) -> Option<Aa
 }
 
 #[test]
-fn unsafe_transforms_leave_the_pass_unculled() {
+fn unsafe_transforms_leave_the_draw_unculled() {
     let collapsed = GlobalTransform::from_scale(Vec3::new(1., 0., 1.));
     let sheared = GlobalTransform::from_scale(Vec3::new(2., 1., 1.))
         * Transform::from_rotation(Quat::from_rotation_z(0.5));
@@ -119,7 +119,7 @@ fn unsafe_transforms_leave_the_pass_unculled() {
     }
 }
 
-type RenderPass<'a> = (
+type RenderChild<'a> = (
     &'a GlobalTransform,
     &'a SkinnedUniforms,
     Option<&'a mut Aabb>,
@@ -129,7 +129,7 @@ pub(super) fn update_bounds(
     mut commands: Commands,
     settings: Res<VoxelRenderSettings>,
     characters: Query<(&BoneBounds, &SkeletonData, &Children)>,
-    mut passes: Query<RenderPass, With<SkinnedBillboard>>,
+    mut draws: Query<RenderChild, With<SkinnedBillboard>>,
 ) {
     for (boxes, skeleton, children) in &characters {
         let centers = if settings.bypass_skinning {
@@ -138,13 +138,13 @@ pub(super) fn update_bounds(
             boxes.posed(&skeleton.skin_matrices)
         };
         for child in children.iter() {
-            let Ok((transform, appearance, current)) = passes.get_mut(child) else {
+            let Ok((transform, appearance, current)) = draws.get_mut(child) else {
                 continue;
             };
             let bounds = appearance
                 .dimensions()
                 .ok()
-                .and_then(|d| padded(centers, transform, d.width()));
+                .and_then(|d| padded(centers, transform, d.max_width()));
             match (current, bounds) {
                 (Some(mut old), Some(new)) => {
                     old.set_if_neq(new);

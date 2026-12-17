@@ -6,7 +6,7 @@ use bevy::{prelude::*, render::storage::ShaderBuffer};
 use bevy_rwr_assets::{MAX_BONES, VoxelModelAsset};
 use std::collections::HashMap;
 
-/// Bound points drawn by one character, counted once across both passes.
+/// Bound points drawn by one character, counted once across both instances.
 /// Stays with the character's point buffer even if the source model reloads.
 #[derive(Component, Clone, Copy, Default)]
 pub struct VoxelCount(pub usize);

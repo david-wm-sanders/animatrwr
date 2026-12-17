@@ -79,7 +79,7 @@ pub struct PhotoRequest {
 /// Main-world preparation is complete. GPU extraction and capture follow separately.
 #[derive(Resource)]
 pub enum PreparedPhoto {
-    /// Paused character with full-detail geometry for both passes.
+    /// Paused character with full-detail geometry for both layers.
     Character(Entity),
     /// Shared animation validated, with model paths retained in the selection.
     Catalogue,
@@ -197,7 +197,7 @@ fn wait_for_assets(
     match result {
         Ok(selection) => {
             if matches!(selection.subject, Subject::Model(_)) {
-                preparation.advance("preparing the skeleton and billboard passes");
+                preparation.advance("preparing the skeleton and billboard draw");
             }
             if preparation.stopped() {
                 return;
@@ -337,7 +337,7 @@ impl CharacterAssets<'_, '_> {
             projection: Projection::Perspective(projection),
             size: UVec2::new(self.request.width, self.request.height),
             msaa: Msaa::Sample4,
-            entities: snapshot.entities(),
+            billboard: snapshot.entity(),
             points,
         }))
     }
@@ -356,9 +356,9 @@ fn check_character(
         Ok(None) => return,
         Ok(Some(draws)) => {
             if assets.request.skeleton != SkeletonMode::Only {
-                for draw in draws.entities {
-                    commands.entity(draw).insert(capture::CAPTURE_LAYER);
-                }
+                commands
+                    .entity(draws.billboard)
+                    .insert(capture::CAPTURE_LAYER);
             }
             commands.insert_resource(draws);
             commands.insert_resource(PreparedPhoto::Character(preparing.0));

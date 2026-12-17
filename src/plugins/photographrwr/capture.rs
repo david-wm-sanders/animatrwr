@@ -32,7 +32,7 @@ pub(in crate::plugins) struct PhotoDraws {
     pub projection: Projection,
     pub size: UVec2,
     pub msaa: Msaa,
-    pub entities: [Entity; 2],
+    pub billboard: Entity,
     pub points: AssetId<ShaderBuffer>,
 }
 
@@ -97,8 +97,8 @@ fn observe_frame(
     if !main.contains_resource::<CaptureStage>() {
         return;
     }
-    // Only skeleton overlays use stock material pipelines. Voxel draws
-    // acknowledge both passes through BillboardCapture after submission.
+    // Only skeleton overlays use stock material pipelines. The voxel draw
+    // acknowledges both instances through BillboardCapture after submission.
     let ready_for = |camera: Entity, entity: Entity| {
         let key = RetainedViewEntity::new(camera.into(), None, 0);
         let main_entity = bevy::render::sync_world::MainEntity::from(entity);
@@ -110,17 +110,17 @@ fn observe_frame(
     };
     let skeleton = main.get_resource::<SkeletonDraw>();
     // Read the previous frame before deferred commands arm the next one.
-    // The camera can survive a catalogue change, so match both entity IDs.
+    // The camera can survive a catalogue change, so check the current billboard ID.
     let character_ready = skeleton.is_some_and(|s| s.only)
         || main.get::<RenderEntity>(view.camera).is_some_and(|camera| {
             let camera = camera.id();
             commands
                 .entity(camera)
-                .insert(BillboardCapture::new(draws.entities));
+                .insert(BillboardCapture::new(draws.billboard));
             assets.buffers.get(draws.points).is_some()
                 && captures
                     .get(camera)
-                    .is_ok_and(|c| c.submitted(draws.entities))
+                    .is_ok_and(|c| c.submitted(draws.billboard))
         });
     let ready = assets.images.get(&view.target).is_some()
         && character_ready

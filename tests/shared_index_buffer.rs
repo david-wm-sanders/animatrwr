@@ -149,7 +149,7 @@ fn configure_instances(
     mut commands: Commands,
     scene: Res<Scene>,
     children: Query<&Children>,
-    mut passes: Query<&mut SkinnedUniforms>,
+    mut appearances: Query<&mut SkinnedUniforms>,
     mut players: Query<(
         &mut bevy_voxel_anim::components::AnimationPlayer,
         &mut Transform,
@@ -162,10 +162,10 @@ fn configure_instances(
     let [upper, lower] = scene.twins;
     if scene.shot == 0 {
         for child in children.get(upper)?.iter() {
-            passes.get_mut(child)?.outline_color = Vec4::new(1., 0., 1., 1.);
+            appearances.get_mut(child)?.outline_color = Vec4::new(1., 0., 1., 1.);
         }
         for child in children.get(scene.edge)?.iter() {
-            let mut appearance = passes.get_mut(child)?;
+            let mut appearance = appearances.get_mut(child)?;
             appearance.point_size = 1.;
             appearance.outline_offset = 1.25;
             appearance.outline_color = Vec4::new(0., 1., 1., 1.);
@@ -177,7 +177,7 @@ fn configure_instances(
     }
     let first = scene.shot == 0;
     for child in children.get(lower)?.iter() {
-        let mut appearance = passes.get_mut(child)?;
+        let mut appearance = appearances.get_mut(child)?;
         appearance.point_size = if first { 1. } else { 1.25 };
         appearance.outline_offset = 0.25;
         appearance.outline_color = if first {
@@ -198,7 +198,7 @@ fn check_ranges(scene: Res<Scene>, children: Query<&Children>, draws: VoxelDraws
     if scene.shot >= 3 {
         return Ok(());
     }
-    // Taking a snapshot also verifies the main and outline agree on their range.
+    // A single snapshot must identify the shared range for both instances.
     let range = |root| -> Result<bevy_voxel_anim::PointAllocation> {
         Ok(draws.snapshot(children.get(root)?)?.allocation().clone())
     };

@@ -1,4 +1,4 @@
-//! Freeze the evaluated viewer draws for a transparent offscreen photograph.
+//! Freeze the evaluated viewer draw for a transparent offscreen photograph.
 use super::{
     ViewerMode,
     benchmark::BenchmarkProgress,
@@ -209,7 +209,7 @@ impl Scene<'_, '_> {
             .snapshot(children)
             .map_err(|reason| Failure::Technical(reason.to_owned()))?;
         let points = snapshot.points();
-        let entities = snapshot.spawn_frozen(commands, capture::CAPTURE_LAYER);
+        let billboard = snapshot.spawn_frozen(commands, capture::CAPTURE_LAYER);
         let mut preparation = Preparation::default();
         preparation.advance("preparing the viewer photograph");
         commands.insert_resource(preparation);
@@ -220,7 +220,7 @@ impl Scene<'_, '_> {
             projection: projection.clone(),
             size,
             msaa: *msaa,
-            entities,
+            billboard,
             points,
         });
         Ok(())
@@ -239,9 +239,7 @@ fn finish(
     if captured.is_none() && !preparation.stopped() {
         return;
     }
-    for entity in draws.entities {
-        commands.entity(entity).try_despawn();
-    }
+    commands.entity(draws.billboard).try_despawn();
     if let Some(view) = view {
         commands.entity(view.camera).try_despawn();
     }
@@ -402,11 +400,10 @@ mod tests {
                 .get::<bevy_voxel_anim::BillboardBuffers>(child)
                 .unwrap()
         };
-        let [a, b] = world.resource::<PhotoDraws>().entities.map(buffers);
-        assert_eq!(a, b);
+        let frozen = buffers(world.resource::<PhotoDraws>().billboard);
         let live = buffers(world.get::<Children>(root).unwrap()[0]);
-        assert_eq!(a.points, live.points);
-        assert_ne!(a.poses, live.poses);
+        assert_eq!(frozen.points, live.points);
+        assert_ne!(frozen.poses, live.poses);
     }
 
     #[test]
@@ -499,7 +496,7 @@ mod tests {
         assert_eq!(app.run(), AppExit::Success);
         let mut history: Vec<_> = counts.try_iter().collect();
         history.dedup();
-        // Each capture adds a frozen pair and retires it after readback.
+        // Each capture adds a frozen draw and retires it after readback.
         assert_eq!(
             history.iter().filter(|&&n| n == 2).count(),
             4,
@@ -513,19 +510,14 @@ mod tests {
     // before requesting the third. The frozen image must match both controls.
     fn change_live_appearance(world: &mut World, changed: bool) {
         use bevy_voxel_anim::{SkinnedUniforms, components::SkinnedBillboard};
-        let mut passes = world.query_filtered::<&mut SkinnedUniforms, With<SkinnedBillboard>>();
-        assert_eq!(passes.iter(world).count(), 2);
-        for mut appearance in passes.iter_mut(world) {
-            *appearance = SkinnedUniforms {
-                outline_mode: appearance.outline_mode,
-                ..default()
-            };
-            if changed {
-                appearance.point_size = 3.;
-                appearance.outline_color = Vec4::new(1., 0., 1., 1.);
-                appearance.outline_offset = 1.;
-                appearance.outline_depth_offset = 0.5;
-            }
+        let mut draws = world.query_filtered::<&mut SkinnedUniforms, With<SkinnedBillboard>>();
+        let mut appearance = draws.single_mut(world).unwrap();
+        *appearance = SkinnedUniforms::default();
+        if changed {
+            appearance.point_size = 3.;
+            appearance.outline_color = Vec4::new(1., 0., 1., 1.);
+            appearance.outline_offset = 1.;
+            appearance.outline_depth_offset = 0.5;
         }
     }
 
@@ -557,7 +549,7 @@ mod tests {
                     player.playing = true;
                     change_live_appearance(world, true);
                 } else if shots == 3 && world_has_snapshot {
-                    // The frozen pair must finish without either live draw.
+                    // The frozen draw must finish without the live character.
                     world.despawn(entity);
                 }
             } else if shots != 3 {
@@ -571,7 +563,7 @@ mod tests {
                         .query::<&bevy_voxel_anim::BillboardDraw>()
                         .iter(world)
                         .count(),
-                    if shots == 3 { 0 } else { 2 }
+                    usize::from(shots != 3)
                 );
                 if shots == 3 {
                     world.write_message(AppExit::Success);

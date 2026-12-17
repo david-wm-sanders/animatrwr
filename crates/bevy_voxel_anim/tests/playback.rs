@@ -129,22 +129,18 @@ fn shared_slots_survive_growth_and_recycle_without_aliasing() {
     };
     let check = |world: &World, root: Entity| {
         let expected = &world.get::<SkeletonData>(root).unwrap().skin_matrices;
-        let mut pair = Vec::new();
-        for child in world.get::<Children>(root).unwrap().iter() {
-            let tag = world.get::<MeshTag>(child).unwrap().value;
-            assert_eq!(draw_pose(world, child), expected);
-            assert_eq!(
-                world.get::<GlobalTransform>(root),
-                world.get::<GlobalTransform>(child)
-            );
-            pair.push((
-                tag,
-                world.get::<BillboardBuffers>(child).unwrap().poses.id(),
-            ));
-        }
-        assert_eq!(pair.len(), 2);
-        assert_eq!(pair[0], pair[1]);
-        pair[0]
+        let children = world.get::<Children>(root).unwrap();
+        assert_eq!(children.len(), 1);
+        let child = children[0];
+        assert_eq!(draw_pose(world, child), expected);
+        assert_eq!(
+            world.get::<GlobalTransform>(root),
+            world.get::<GlobalTransform>(child)
+        );
+        (
+            world.get::<MeshTag>(child).unwrap().value,
+            world.get::<BillboardBuffers>(child).unwrap().poses.id(),
+        )
     };
     let a = spawn(&mut app, 0., 0.);
     let first = check(app.world(), a);
@@ -208,7 +204,7 @@ fn poses_update_once_and_colour_changes_leave_buffers_untouched() {
         .resource::<Messages<AssetEvent<ShaderBuffer>>>()
         .get_cursor_current();
     // Compare change ticks independently of ShaderBuffer events. Toggling
-    // the palette changes both passes without touching the pose table.
+    // the palette changes the draw without touching the pose table.
     let mut previous_palette = false;
     let mut check = |app: &mut App, pose_changed: bool| {
         let tick = |world: &World, child: Entity| {
@@ -218,13 +214,8 @@ fn poses_update_once_and_colour_changes_leave_buffers_untouched() {
                 .unwrap()
                 .last_changed()
         };
-        let passes: Vec<_> = app
-            .world()
-            .get::<Children>(id)
-            .unwrap()
-            .iter()
-            .map(|child| (child, tick(app.world(), child)))
-            .collect();
+        let child = app.world().get::<Children>(id).unwrap()[0];
+        let previous = tick(app.world(), child);
         app.update();
         assert_billboards_in_bounds(app.world_mut());
         let world = app.world();
@@ -234,22 +225,20 @@ fn poses_update_once_and_colour_changes_leave_buffers_untouched() {
             .count();
         assert_eq!(buffer_changes, usize::from(pose_changed));
         let settings = world.resource::<VoxelRenderSettings>();
-        for (child, previous) in passes {
-            assert_eq!(
-                tick(world, child) != previous,
-                previous_palette != settings.bone_colors
-            );
-            let expected = if settings.bypass_skinning {
-                [Mat4::IDENTITY; bevy_rwr_assets::MAX_BONES]
-            } else {
-                world.get::<SkeletonData>(id).unwrap().skin_matrices
-            };
-            assert_eq!(*draw_pose(world, child), expected);
-            assert_eq!(
-                world.get::<SkinnedUniforms>(child).unwrap().bone_color_mode,
-                u32::from(settings.bone_colors)
-            );
-        }
+        assert_eq!(
+            tick(world, child) != previous,
+            previous_palette != settings.bone_colors
+        );
+        let expected = if settings.bypass_skinning {
+            [Mat4::IDENTITY; bevy_rwr_assets::MAX_BONES]
+        } else {
+            world.get::<SkeletonData>(id).unwrap().skin_matrices
+        };
+        assert_eq!(*draw_pose(world, child), expected);
+        assert_eq!(
+            world.get::<SkinnedUniforms>(child).unwrap().bone_color_mode,
+            u32::from(settings.bone_colors)
+        );
         previous_palette = settings.bone_colors;
     };
     check(&mut app, false);
@@ -285,11 +274,11 @@ fn poses_update_once_and_colour_changes_leave_buffers_untouched() {
 // square, on the initial pose, frame steps, bind pose and each cross-fade frame.
 #[expect(
     clippy::unwrap_used,
-    reason = "Every prepared render pass must have both assets"
+    reason = "Every prepared billboard needs its model and pose"
 )]
 fn assert_billboards_in_bounds(world: &mut World) {
     use bevy::camera::{primitives::Aabb, visibility::NoFrustumCulling};
-    let mut passes = world.query::<(
+    let mut draws = world.query::<(
         Entity,
         &SkinnedBillboard,
         &GlobalTransform,
@@ -297,16 +286,12 @@ fn assert_billboards_in_bounds(world: &mut World) {
         Has<NoFrustumCulling>,
     )>();
     let models = world.resource::<Assets<VoxelModelAsset>>();
-    assert_eq!(passes.iter(world).count(), 2);
-    for (entity, instance, transform, bounds, disabled) in passes.iter(world) {
+    assert_eq!(draws.iter(world).count(), 1);
+    for (entity, instance, transform, bounds, disabled) in draws.iter(world) {
         assert!(!disabled);
         let u = world.get::<SkinnedUniforms>(entity).unwrap();
         let bones = draw_pose(world, entity);
-        let size = if u.outline_mode != 0 {
-            u.point_size + 2. * u.outline_offset
-        } else {
-            u.point_size
-        };
+        let size = u.point_size.max(u.point_size + 2. * u.outline_offset);
         let size = half::f16::from_f32(size * 10.).to_f32() * 0.1;
         let scale = transform.compute_transform().scale.abs();
         let margin = Vec3::splat(size * std::f32::consts::FRAC_1_SQRT_2) / scale;
@@ -319,7 +304,7 @@ fn assert_billboards_in_bounds(world: &mut World) {
 }
 
 #[test]
-fn characters_share_a_pose_buffer_until_the_last_pair_despawns() {
+fn characters_share_a_pose_buffer_until_the_last_character_despawns() {
     let mut app = core_app(App::new());
     let (model, animation) = assets(app.world_mut());
     let spawn = |world: &mut World| {
@@ -345,13 +330,13 @@ fn characters_share_a_pose_buffer_until_the_last_pair_despawns() {
             .map(|(draw, buffers)| (draw.point_count, buffers.points.clone(), buffers.poses.id()))
             .collect::<Vec<_>>()
     };
-    let passes = handles(world);
-    assert_eq!(passes.len(), 4);
-    let (point_count, buffer, poses) = &passes[0];
-    assert!(passes.iter().all(|pass| pass == &passes[0]));
+    let draws = handles(world);
+    assert_eq!(draws.len(), 2);
+    let (point_count, buffer, poses) = &draws[0];
+    assert!(draws.iter().all(|pass| pass == &draws[0]));
     world.despawn(first);
     app.update();
-    assert_eq!(handles(app.world_mut()), passes[..2]);
+    assert_eq!(handles(app.world_mut()), draws[..1]);
     app.world_mut().despawn(second);
     app.update();
     app.update();
@@ -363,12 +348,11 @@ fn characters_share_a_pose_buffer_until_the_last_pair_despawns() {
     spawn(app.world_mut());
     app.world_mut().flush();
     app.update();
-    let passes = handles(app.world_mut());
-    assert_eq!(passes.len(), 2);
-    assert_ne!(passes[0].2, *poses);
-    assert_eq!(passes[0], passes[1]);
+    let draws = handles(app.world_mut());
+    assert_eq!(draws.len(), 1);
+    assert_ne!(draws[0].2, *poses);
     assert!(
-        passes
+        draws
             .iter()
             .all(|(n, b, _)| (n, b) == (point_count, buffer))
     );
@@ -378,7 +362,7 @@ fn characters_share_a_pose_buffer_until_the_last_pair_despawns() {
 }
 
 #[test]
-fn local_appearance_overrides_follow_the_live_pass_and_snapshot_extent_is_frozen() {
+fn local_appearance_overrides_follow_the_live_draw_and_snapshot_extent_is_frozen() {
     use bevy_voxel_anim::BoneColorOverride;
     let mut app = core_app(App::new());
     let (model, animation) = assets(app.world_mut());
@@ -400,10 +384,10 @@ fn local_appearance_overrides_follow_the_live_pass_and_snapshot_extent_is_frozen
             .snapshot(world.get::<Children>(root).unwrap())
             .unwrap()
     };
-    let [main, outline] = capture(world).entities();
+    let main = capture(world).entity();
     world.resource_mut::<VoxelRenderSettings>().bone_colors = true;
     world.entity_mut(main).insert(BoneColorOverride(false));
-    let mut settings = world.get_mut::<SkinnedUniforms>(outline).unwrap();
+    let mut settings = world.get_mut::<SkinnedUniforms>(main).unwrap();
     settings.point_size = 3.;
     settings.outline_offset = 0.5;
     settings.outline_depth_offset = 4.;
@@ -412,22 +396,21 @@ fn local_appearance_overrides_follow_the_live_pass_and_snapshot_extent_is_frozen
     let world = app.world_mut();
     let mode = |world: &World, child| world.get::<SkinnedUniforms>(child).unwrap().bone_color_mode;
     assert_eq!(mode(world, main), 0);
-    assert_eq!(mode(world, outline), 1);
     let saved = capture(world);
     world.entity_mut(main).remove::<BoneColorOverride>();
-    world
-        .get_mut::<SkinnedUniforms>(outline)
-        .unwrap()
-        .outline_depth_offset = 5.;
-    world.get_mut::<SkinnedUniforms>(main).unwrap().point_size = 6.;
+    let mut appearance = world.get_mut::<SkinnedUniforms>(main).unwrap();
+    appearance.outline_depth_offset = 5.;
+    appearance.point_size = 6.;
+    appearance.outline_offset = -1.;
     app.update();
     assert_eq!(mode(app.world(), main), 1);
     assert_eq!(saved.billboard_extent().unwrap(), (2., 4.));
     assert_eq!(capture(app.world()).billboard_extent().unwrap(), (3., 5.));
+    assert_billboards_in_bounds(app.world_mut());
 }
 
 #[test]
-fn snapshots_reject_mixed_draw_sources_even_on_the_same_page() {
+fn snapshots_reject_missing_or_ambiguous_draws_and_invalid_slots() {
     use bevy::mesh::MeshTag;
     let mut app = core_app(App::new());
     let (first, animation) = assets(app.world_mut());
@@ -462,12 +445,16 @@ fn snapshots_reject_mixed_draw_sources_even_on_the_same_page() {
             .snapshot(world.get::<Children>(roots[0]).unwrap())
     };
     let saved = snapshot(world).unwrap();
-    world.entity_mut(child).insert(neighbour);
+    // A capture never guesses between two draws, even on the same page.
+    world.entity_mut(other).insert(ChildOf(roots[0]));
+    assert!(snapshot(world).is_err());
+    world.entity_mut(other).insert(ChildOf(roots[1]));
+    world.entity_mut(child).remove::<BillboardBuffers>();
     assert!(snapshot(world).is_err());
     world.entity_mut(child).insert(original.clone());
     assert_eq!(snapshot(world).unwrap().allocation(), saved.allocation());
     let tag = world.get::<MeshTag>(child).unwrap().clone();
-    world.entity_mut(child).insert(MeshTag::new(tag.value + 1));
+    world.entity_mut(child).insert(MeshTag::new(65_536));
     assert!(snapshot(world).is_err());
     world.entity_mut(child).insert((
         tag,
@@ -527,10 +514,10 @@ fn model_events_evict_only_the_affected_geometry() {
     assert_eq!((cache.len(), cache.misses()), (2, 3));
     let original = demo_model().points.len();
     assert_eq!(cache.point_count(), 2 * original - 1);
-    // The live character keeps both draws while the new spawn uses the reloaded model.
+    // The live draw keeps the original range while the new spawn uses the reloaded model.
     for (entity, expected) in [(first, original), (replacement, original - 1)] {
         let children = app.world().get::<Children>(entity).unwrap();
-        assert_eq!(children.len(), 2);
+        assert_eq!(children.len(), 1);
         for child in children.iter() {
             let world = app.world();
             let draw = world.get::<bevy_voxel_anim::BillboardDraw>(child).unwrap();
@@ -609,7 +596,7 @@ fn reserved_assets_can_arrive_in_different_frames() {
     assert!(world.get::<PendingVoxelCharacter>(id).is_none());
     assert!(world.get::<VoxelSpawnFailed>(id).is_none());
     assert!(world.get::<SkeletonData>(id).is_some());
-    assert_eq!(count::<SkinnedBillboard>(world), 2);
+    assert_eq!(count::<SkinnedBillboard>(world), 1);
 }
 
 #[test]

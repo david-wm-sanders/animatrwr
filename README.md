@@ -261,7 +261,7 @@ The `bevy_voxel_anim` plugin reads the shared `RotationSettings` resource each u
 
 `VoxelAnimPlugin` embeds its shader. One default-layer `Camera3d` renders voxels and outlines with a shared depth buffer. Supply your own model and animation assets and call `spawn_voxel_character` from a system with `Commands`.
 
-The plugin uses one shared index buffer per render device for every character, camera and outline. Each character plays independently and has its own row in the shared pose buffer. The plugin reserves both render children's `MeshTag` for that row. Billboards write main-pass depth and skip Bevy's prepass and shadow maps. See the [renderer migration guide](docs/workspace-migration.md#shared-index-buffer) if you access render children or buffers directly.
+The plugin uses one shared index buffer per render device for every character, camera and outline. Each character plays independently and has its own row in the shared pose buffer. The plugin reserves the single render child's `MeshTag` for that row. Billboards write main-pass depth and skip Bevy's prepass and shadow maps. See the [renderer migration guide](docs/workspace-migration.md#shared-index-buffer) if you access render children or buffers directly.
 
 ```rust
 use bevy::prelude::*;
@@ -292,7 +292,7 @@ fn spawn_character(mut commands: Commands, asset_server: Res<AssetServer>) {
 }
 ```
 
-Each call returns an entity immediately. The plugin builds its skeleton and render passes when both assets load. Characters can use different models, clips and transforms.
+Each call returns an entity immediately. The plugin builds its skeleton and render child when both assets load. Characters can use different models, clips and transforms.
 
 Failed loads, missing clips and empty models stop polling and attach a reason to the entity. Use `Query<(Entity, &VoxelSpawnFailed), Added<VoxelSpawnFailed>>` to handle failures once and despawn unwanted entities.
 
@@ -307,15 +307,15 @@ When adding `ViewerPlugin`, remove separate registration of `setup_scene` and th
 
 When migrating from the two-camera setup, remove the outline camera, restore normal colour clearing and drop any layer 1 routing used for outlines. The character spawning API is unchanged.
 
-Edit `SkinnedUniforms` on each render child to customise its appearance. The main and outline passes share geometry and have independent settings. Apply `BoneColorOverride(true)` or `BoneColorOverride(false)` to override the global bone colour setting on a child. Remove the component to follow the global setting again.
+Edit `SkinnedUniforms` on the character's render child to customise both layers. One indexed draw renders the coloured voxels as instance 0 and the depth-biased outline as instance 1. Apply `BoneColorOverride(true)` or `BoneColorOverride(false)` to override the global bone colour setting on a child. Remove the component to follow the global setting again.
 
 The renderer packs `outline_color` to linear RGBA8 just like voxel colours. Custom channels are clamped to 0 through 1 and rounded to the nearest byte. The [64-byte character uniform](docs/workspace-migration.md#character-uniform) stores the final width and depth bias in half precision. Default sizes stay exact.
 
 In `SkinnedUniforms`, `outline_offset` expands each side of the billboard by 0.2 world units. The separate `outline_depth_offset` moves only the outline depth 2.5 world units away from the camera. This keeps the silhouette width fixed while allowing deeper overlaps to show internal contours. Update old struct literals by replacing `_pad: 0` with `outline_depth_offset: 2.5`.
 
-The renderer caches a rest-pose bounding box for each occupied bone. Each frame it transforms those boxes with the evaluated skin matrices and combines them once per character. Each render pass gets extra room for its camera-facing billboard corners in world units. Characters with singular or sheared transforms stay visible without frustum culling.
+The renderer caches a rest-pose bounding box for each occupied bone. Each frame it transforms those boxes with the evaluated skin matrices and combines them once per character. The shared bounds include room for the larger of the two camera-facing billboards in world units. Characters with singular or sheared transforms stay visible without frustum culling.
 
-Models share GPU storage pages. Both passes read the same range of eight-byte points. Characters sharing a model reuse its allocation. All draws using the same point page and pose buffer share one GPU bind group. Playback, transforms and appearance remain independent. Each `BillboardDraw` uses six indices per bound voxel from the start of the shared index buffer. The buffer uses 16-bit indices for up to 16,384 quads and grows to 32-bit indices when a larger draw needs them. After a model change or removal event, the next spawn rebuilds the affected geometry. Existing characters and captures keep their original point ranges.
+Models share GPU storage pages. Both instances read the same range of eight-byte points. Characters sharing a model reuse its allocation. All draws using the same point page and pose buffer share one GPU bind group. Playback, transforms and appearance remain independent. Each `BillboardDraw` uses six indices per bound voxel from the start of the shared index buffer. The buffer uses 16-bit indices for up to 16,384 quads and grows to 32-bit indices when a larger draw needs them. After a model change or removal event, the next spawn rebuilds the affected geometry. Existing characters and captures keep their original point ranges.
 
 </details>
 

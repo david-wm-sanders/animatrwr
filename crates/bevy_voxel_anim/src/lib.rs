@@ -7,11 +7,11 @@
 //! If using an external source, register it before Bevy's asset plugin.
 //!
 //! Queue characters in [`VoxelSpawnSet::Configure`] and observe completion after
-//! [`VoxelAnimSet::Animate`]. Read both render passes after [`VoxelAnimSet::UploadMaterials`].
+//! [`VoxelAnimSet::Animate`]. Read the billboard settings after [`VoxelAnimSet::UploadMaterials`].
 //! World-space bounds update in `PostUpdate` after transform propagation.
 //!
-//! Each character owns one row in a shared skin matrix buffer. Both render children
-//! reserve their `MeshTag` for that row. Read the evaluated matrices from
+//! Each character owns one row in a shared skin matrix buffer. Its render child
+//! reserves its `MeshTag` for that row. Read the evaluated matrices from
 //! [`components::SkeletonData`] on the character root. Each model has a
 //! leased range of immutable points. All characters and cameras use one shared index buffer per
 //! render device. Billboards write depth in the main pass and skip Bevy's
@@ -75,7 +75,7 @@ pub enum VoxelAnimSet {
     Spawn,
     /// Advance players and compute bone transforms.
     Animate,
-    /// Update the shared pose table and per-pass bone colours.
+    /// Update the shared pose table and bone colours.
     /// The original set name preserves scheduling for existing hosts.
     UploadMaterials,
     /// Draw overlays using the evaluated pose.

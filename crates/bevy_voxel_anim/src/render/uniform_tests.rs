@@ -50,10 +50,6 @@ fn sample() -> Character {
         91,
         &SkinnedUniforms {
             bone_color_mode: 1,
-            ..default()
-        },
-        &SkinnedUniforms {
-            outline_mode: 1,
             outline_color: Vec4::new(0.25, 0.5, 0.75, 1.0),
             outline_offset: 0.25,
             ..default()
@@ -107,26 +103,25 @@ fn affine_rows_preserve_translation_reflection_and_hierarchy_shear() {
 }
 
 #[test]
-fn dimensions_stay_finite_and_ignore_unused_main_pass_settings() {
+fn dimensions_reject_invalid_layer_settings_and_saturate_finite_values() {
     let mut appearance = SkinnedUniforms {
-        outline_depth_offset: f32::NAN,
+        outline_depth_offset: 0.,
         outline_offset: f32::NAN,
         ..default()
     };
-    assert_eq!(appearance.dimensions().unwrap().bias.to_bits(), 0);
-    appearance.outline_mode = 1;
     assert!(appearance.dimensions().is_err());
     appearance.outline_offset = 0.;
+    appearance.outline_depth_offset = f32::NAN;
     assert!(appearance.dimensions().is_err());
     appearance.outline_depth_offset = -1.;
     appearance.point_size = f32::MIN_POSITIVE;
     let minimum = appearance.dimensions().unwrap();
-    assert_eq!(minimum.packed_widths(&minimum), 0x0400_0400);
+    assert_eq!(minimum.packed_widths(), 0x0400_0400);
     assert_eq!(minimum.bias.to_bits(), 0);
     appearance.point_size = f32::MAX;
     appearance.outline_depth_offset = f32::MAX;
     let maximum = appearance.dimensions().unwrap();
-    assert_eq!(maximum.packed_widths(&maximum), 0x7bff_7bff);
+    assert_eq!(maximum.packed_widths(), 0x7bff_7bff);
     assert_eq!(maximum.bias, f16::MAX);
     for width in [0., -1., f32::NAN, f32::INFINITY] {
         appearance.point_size = width;
@@ -136,30 +131,27 @@ fn dimensions_stay_finite_and_ignore_unused_main_pass_settings() {
 
 #[test]
 fn packed_layers_match_individual_widths_and_preserve_all_pose_bits() {
-    for (size, edge_size, offset) in [(1.5, 1.5, 0.2), (4., 2., 0.5), (0.333, 1.876, 0.123)] {
+    for (size, offset) in [(1.5, 0.2), (4., -0.5), (0.333, 0.123)] {
         for palette in [0, 1] {
-            let main = SkinnedUniforms {
+            let settings = SkinnedUniforms {
                 point_size: size,
                 bone_color_mode: palette,
-                ..default()
-            };
-            let outline = SkinnedUniforms {
-                outline_mode: 1,
-                point_size: edge_size,
                 outline_offset: offset,
                 ..default()
             };
-            let pack = |slot| Character::new(&GlobalTransform::IDENTITY, slot, 0, &main, &outline);
+            let pack = |slot| Character::new(&GlobalTransform::IDENTITY, slot, 0, &settings);
             for slot in [0, 65_535] {
                 let data = pack(slot).unwrap();
                 assert_eq!(data.packed_pose_palette_bias & 0xffff, slot);
                 assert_eq!((data.packed_pose_palette_bias >> 16) & 1, palette);
                 let bits = data.packed_widths.to_le_bytes();
-                for (layer, bytes) in [main, outline].iter().zip(bits.chunks_exact(2)) {
-                    let decoded = f16::from_le_bytes(bytes.try_into().unwrap()).to_f32() * 0.1;
+                for (width, bytes) in [size, size + 2. * offset]
+                    .into_iter()
+                    .zip(bits.chunks_exact(2))
+                {
                     assert_eq!(
-                        decoded.to_bits(),
-                        layer.dimensions().unwrap().width().to_bits()
+                        f16::from_le_bytes(bytes.try_into().unwrap()),
+                        f16::from_f32(width * 10.)
                     );
                 }
             }
@@ -170,17 +162,13 @@ fn packed_layers_match_individual_widths_and_preserve_all_pose_bits() {
 
 #[test]
 fn bias_round_trips_without_the_sign_bit() {
-    let main = SkinnedUniforms {
-        bone_color_mode: 1,
-        ..default()
-    };
     let pack = |outline_depth_offset| {
-        let outline = SkinnedUniforms {
-            outline_mode: 1,
+        let settings = SkinnedUniforms {
+            bone_color_mode: 1,
             outline_depth_offset,
             ..default()
         };
-        Character::new(&GlobalTransform::IDENTITY, 65_535, 0, &main, &outline)
+        Character::new(&GlobalTransform::IDENTITY, 65_535, 0, &settings)
             .map(|data| data.packed_pose_palette_bias)
     };
     for bits in 0..=f16::MAX.to_bits() {
@@ -209,18 +197,17 @@ fn measure<T: ShaderType + encase::internal::WriteInto>(gpu: &RenderResources, d
     let mut buffer = DynamicUniformBuffer::<T>::default();
     let mut capacity = 0;
     // Single character, 266-character grid, unchanged grid, back to one.
-    for count in [2_usize, 532, 532, 2] {
+    for count in [1_usize, 266, 266, 1] {
         let stride = {
             let mut writer = buffer.get_writer(count, &gpu.0, &gpu.1).unwrap();
             assert_eq!(writer.write(data), 0);
-            let stride = u64::from(writer.write(data));
-            for i in 2..count {
+            let stride = size.next_multiple_of(alignment);
+            for i in 1..count {
                 assert_eq!(u64::from(writer.write(data)), i as u64 * stride);
             }
             stride
         };
         gpu.1.submit([]);
-        assert_eq!(stride, size.next_multiple_of(alignment));
         capacity = capacity.max(count as u64 * stride);
         let bytes = buffer.buffer().unwrap().size();
         assert_eq!(bytes, capacity);

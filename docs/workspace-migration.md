@@ -88,13 +88,13 @@ The spawning API is unchanged. Remove the experimental `compact-mesh` and `share
 | Previous dependency | How to migrate |
 | --- | --- |
 | `SkinnedUniforms::bones` | Read `SkeletonData::skin_matrices` on the character root after `VoxelAnimSet::Animate`. Skinning bypass uploads identity matrices while leaving the evaluated skeleton available. |
-| `SkinnedBillboardMaterial::uniforms` | Query the `SkinnedUniforms` component directly on each live render child. Keep the assigned `outline_mode` (0 for main, 1 for outline). Add `BoneColorOverride(bool)` on a child to override global bone colours, or remove it to resume following the global flag. |
+| `SkinnedBillboardMaterial::uniforms` | Query `SkinnedUniforms` on the character's single render child. Remove `outline_mode` from struct literals. Add `BoneColorOverride(bool)` on that child to override global bone colours, or remove it to resume following the global flag. |
 | Custom `SkinnedBillboardMaterial` literals | Supply `BillboardBuffers` with a `PointAllocation` and pose table handle on each child. Group 3 reads the point page at binding 0 and pose table at binding 1. Each pose row stores 17 model-space skin matrices. |
-| Custom render child tags | Reserve `MeshTag` on both billboard children for the row index. Put application identifiers on the root or use a separate component. Despawning a character frees its row for reuse. |
+| Custom render child tags | Reserve `MeshTag` on the billboard child for the row index. Put application identifiers on the root or use a separate component. Despawning a character frees its row for reuse. |
 | Reading `Mesh::ATTRIBUTE_POSITION` | Use the source model for rest positions and the plugin's animated bounds for culling. The 0.2.0 compact mesh stored a packed attribute at location 1. The [shared index buffer](#shared-index-buffer) now supplies that value directly. |
 | Prepass or shadow consumers | The billboard draw writes main-pass depth but skips prepass textures and shadow maps. Other materials keep their own pass settings. |
 
-Both passes share a character's matrices, including when several characters use the same model at different times. A change to any row uploads the populated range of the table. A fully unchanged pose table needs no upload. A frozen capture copies the selected row so playback and row reuse can continue independently.
+Both instances share a character's matrices, including when several characters use the same model at different times. A change to any row uploads the populated range of the table. A fully unchanged pose table needs no upload. A frozen capture copies the selected row so playback and row reuse can continue independently.
 
 Each character uses one of up to 65,536 pose rows. A smaller GPU buffer or storage binding limit reduces that capacity. A full table reports `VoxelSpawnFailed` on the pending root. Released rows can be reused. `MeshTag` still holds the plain row number. Extraction rejects values above 65,535 before combining the row with the bone colour flag and outline depth bias. The point offset remains a full 32-bit index.
 
@@ -111,9 +111,9 @@ Each group 2 draw uses a 64-byte record. Three full-precision affine rows includ
 | 56 | Point offset within the page |
 | 60 | Main width in the low 16 bits and outline width in the high 16 bits |
 
-Keep supplying world units as `f32` in `SkinnedUniforms`. The renderer precomputes both widths from the respective children's settings and stores each in tenths of a world unit using IEEE binary16. The two draws select main and outline with instance indices 0 and 1 respectively. The depth bias stays in world units. Widths can still include fractional tenths. The default widths of 1.5 and 1.9 and the default depth bias of 2.5 round-trip exactly. Custom values may round. Culling and camera fitting use the decoded values.
+Keep supplying world units as `f32` in `SkinnedUniforms`. The renderer computes `point_size` and `point_size + 2 * outline_offset` and stores each in tenths of a world unit using IEEE binary16. To migrate separate main and outline widths, set `point_size` to the main width and `outline_offset` to `(outline_width - point_size) / 2`. One draw selects main and outline with instance indices 0 and 1 respectively. The depth bias stays in world units. Widths can still include fractional tenths. The default widths of 1.5 and 1.9 and the default depth bias of 2.5 round-trip exactly. Custom values may round. Culling and camera fitting use the decoded values.
 
-Positive widths saturate to approximately 0.0000061 through 6,550.4 world units. Outline bias saturates to 0 through 65,504. The main pass ignores both outline offsets. A non-positive width or non-finite effective dimension invalidates the combined record, so both linked draws are skipped and snapshot capture returns an error.
+Positive widths saturate to approximately 0.0000061 through 6,550.4 world units. Outline bias saturates to 0 through 65,504. Culling and framing use the larger of the two rounded widths. A non-positive width or non-finite effective dimension skips the draw and snapshot capture returns an error.
 
 ## Checked voxel positions
 
@@ -140,7 +140,7 @@ The standard build uses one [shared index buffer](../crates/bevy_voxel_anim/src/
 
 | Previous API | How to migrate |
 | --- | --- |
-| `build_voxel_billboard_mesh`, `Mesh3d` or the experimental `BillboardMesh` on voxel children | Let the plugin prepare the draws. Query `bevy_voxel_anim::BillboardDraw` for each pass and read `point_count`. Query `bevy_voxel_anim::VoxelCount` on the root to count a character once. |
+| `build_voxel_billboard_mesh`, `Mesh3d` or the experimental `BillboardMesh` on voxel children | Let the plugin prepare the draws. Query `bevy_voxel_anim::BillboardDraw` once per character and read `point_count`. Query `bevy_voxel_anim::VoxelCount` on the root to count a character once. |
 | `components::SkinnedMeshInstance` | Use `components::SkinnedBillboard` for the live child’s skeleton and source model. The old name remains an alias. |
 | `VoxelGeometryCache::with_shared_meshes()` | Remove the explicit insertion. The plugin initialises the cache and shares the index buffer automatically. |
 | `VoxelGeometryCache::meshes_built()` or experimental `index_capacity()` | Read `shared_index_buffer_capacity()` in quads and `shared_index_buffer_bytes()` in bytes. Both are zero before allocation. `payload_bytes()` counts cached point records and the retained allocation once. |
@@ -148,17 +148,17 @@ The standard build uses one [shared index buffer](../crates/bevy_voxel_anim/src/
 
 Query `bevy_voxel_anim::BillboardBuffers` alongside `BillboardDraw` on live and frozen render children. Use `buffers.points` to compare allocations. The page ID alone can refer to multiple ranges of the same size.
 
-`VoxelAnimPlugin` extracts a strong copy of the child's buffers. Each pass supplies its settings in the group 2 dynamic character uniform. The plugin checks that both passes agree on allocation, count, pose buffer and `MeshTag` before drawing or freezing a pair.
+`VoxelAnimPlugin` extracts a strong copy of the child's buffers. Both instances use a single group 2 dynamic character uniform, point allocation, transform and pose slot.
 
-The [opaque draw](../crates/bevy_voxel_anim/src/render.rs) binds the shared index buffer at offset zero and uses a zero base vertex. The shader adds the model-local point number (`vertex_index >> 2`) to the allocation offset in the dynamic character uniform. The low two bits still select the corner. Both passes must use the same `PointAllocation` and draw exactly its `point_count()` quads. A missing upload or out-of-bounds range skips the draw and its capture acknowledgement. The buffer uses 16-bit indices through 16,384 quads, then grows to 32-bit indices and retains that capacity until device replacement. Host meshes and skeleton overlays keep their regular Bevy mesh pipelines.
+The [opaque draw](../crates/bevy_voxel_anim/src/render.rs) binds the shared index buffer at offset zero and uses a zero base vertex. The shader adds the model-local point number (`vertex_index >> 2`) to the allocation offset in the dynamic character uniform. The low two bits still select the corner. Each instance draws exactly `point_count()` quads from that allocation. A missing upload or out-of-bounds range skips the draw and its capture acknowledgement. The buffer uses 16-bit indices through 16,384 quads, then grows to 32-bit indices and retains that capacity until device replacement. Host meshes and skeleton overlays keep their regular Bevy mesh pipelines.
 
 ### Custom voxel bind groups
 
 Remove queries for `MeshMaterial3d<SkinnedBillboardMaterial>` and resources for the old material assets. The plugin prepares group 3 directly from `BillboardBuffers`. Edit each child's `SkinnedUniforms` or `BoneColorOverride` for appearance. The existing `VoxelAnimSet::UploadMaterials` schedule label still orders pose uploads and appearance updates.
 
-Both passes and all visible characters using the same GPU point page and pose table share one group. Temporarily hidden draws retain their existing groups. The renderer drops unused groups and replaces bindings when either GPU buffer changes, even if its asset ID stays the same. Query `VoxelBindGroups` in the render world for the current group count and cumulative creations on that device.
+All visible characters using the same GPU point page and pose table share one group. Temporarily hidden draws retain their existing groups. The renderer drops unused groups and replaces bindings when either GPU buffer changes, even if its asset ID stays the same. Query `VoxelBindGroups` in the render world for the current group count and cumulative creations on that device.
 
-For a snapshot call `draws.snapshot(children)` on `VoxelDraws`, then `snapshot.spawn_frozen(commands, layers)`. A frozen pair shares its own one-row pose buffer and keeps the original point allocation alive. Wait for both entities via `BillboardCapture`. The skeleton overlay still uses Bevy materials.
+Call `draws.snapshot(children)` on `VoxelDraws`. Use `snapshot.entity()` in place of `snapshot.entities()` for the live billboard ID. `snapshot.spawn_frozen(commands, layers)` returns a single frozen entity with its own one-row pose buffer and the original point allocation. Attach `BillboardCapture::new(entity)` to the intended render-world camera and check `submitted(entity)` on the following extraction. Despawn the frozen entity after readback. The skeleton overlay still uses Bevy materials.
 
 ## Migrate to full-detail rendering
 

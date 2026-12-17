@@ -1,6 +1,6 @@
 # animatrwr — Voxel rendering and GPU draw strategies
 
-**Status** — 6A.5 complete · 6B.1 complete · 6B.2 next · One render entity and one two-instance indexed draw per character · Bevy 0.20.1
+**Status** — 6A.5 complete · 6B.2 complete · 6B.3 next · One render entity and one two-instance indexed draw per character · Bevy 0.20.1
 
 Can we render the existing voxel point buffers directly, keep the depth-aware outlines and sustain 60 FPS in a fully visible LAB BENCH grid? Investigate frame time, geometry memory and grid entry cost separately.
 
@@ -21,7 +21,7 @@ Can we render the existing voxel point buffers directly, keep the depth-aware ou
 | Pre-6 | [Retire runtime hollowing](#pre-stage-6--retire-runtime-hollowing) | Complete · Pre-6.1 skipped by request · [Reference](#pre-64--verify-and-establish-the-pooling-reference) |
 | 6 | [Pool immutable voxel points](#stage-6--pool-immutable-voxel-points) | Complete · E1 accepted · [Results](#64-results--9181a3a) |
 | 6A | [Share material bindings](#stage-6a--share-material-bindings) | [6A.5 · Custom bind groups](#6a5--replace-bevy-materials-with-custom-bind-groups) complete · 6A.6–7 deferred |
-| 6B | [Compare draw submission options](#stage-6b--compare-draw-submission-options) | [6B.1 · Combine main and outline data](#6b1--combine-main-and-outline-data) complete · [6B.2 · One draw](#6b2--submit-both-layers-in-one-draw) next |
+| 6B | [Compare draw submission options](#stage-6b--compare-draw-submission-options) | [6B.2 · One draw](#6b2--submit-both-layers-in-one-draw) complete · [6B.3 · Visual checks](#6b3--verify-visual-parity-and-visibility) next |
 | 7 | [Evaluate compute skinning and culling](#stage-7--evaluate-compute-skinning-and-culling) | Conditional · F |
 | 8 | [Verify and decide](#stage-8--verify-and-decide) | Pending · Checkpoint C |
 
@@ -1075,11 +1075,17 @@ The expected saving is CPU work in extraction, culling, queueing and submission.
 
 #### 6B.2 — Submit both layers in one draw
 
-- [ ] Update [live spawns](../../crates/bevy_voxel_anim/src/spawn.rs) and [frozen snapshots](../../crates/bevy_voxel_anim/src/snapshot.rs) together. Share one transform, point allocation, pose slot and appearance record. Remove peer links and extract and queue one opaque item per visible character per view.
-- [ ] Compute one conservative [animated bound](../../crates/bevy_voxel_anim/src/bounds.rs) and camera fit using the larger rounded width and existing depth allowance. Cover custom settings where the main billboard is larger.
-- [ ] In [DrawCharacter](../../crates/bevy_voxel_anim/src/render.rs), validate the group, point range, pose, uniform and index prefix once. Bind groups 2 and 3 once and issue `pass.draw_indexed(0..count, 0, 0..2)`. Keep the six-index prefix per voxel and base vertex zero.
-- [ ] Read `@builtin(instance_index)` in the [vertex shader](../../crates/bevy_voxel_anim/src/skinned_billboard.wesl). Instance 0 uses main width and voxel or bone colour. Instance 1 uses outline width, colour and the existing reverse-Z adjustment. Keep model-local point and corner lookup unchanged.
-- [ ] Change `BillboardCapture`, F12 and Photographrwr to track the intended single entity per view. Acknowledge only after submitting both instances in one call. Test wrong views, stale entities, missing resources and frozen pose cleanup. Keep skeleton overlay readiness independent.
+- [x] Update [live spawns](../../crates/bevy_voxel_anim/src/spawn.rs) and [frozen snapshots](../../crates/bevy_voxel_anim/src/snapshot.rs) together. Share one transform, point allocation, pose slot and appearance record. Remove peer links and extract and queue one opaque item per visible character per view.
+- [x] Compute one conservative [animated bound](../../crates/bevy_voxel_anim/src/bounds.rs) and camera fit using the larger rounded width and existing depth allowance. Cover custom settings where the main billboard is larger.
+- [x] In [DrawCharacter](../../crates/bevy_voxel_anim/src/render.rs), validate the group, point range, pose, uniform and index prefix once. Bind groups 2 and 3 once and issue `pass.draw_indexed(0..count, 0, 0..2)`. Keep the six-index prefix per voxel and base vertex zero.
+- [x] Read `@builtin(instance_index)` in the [vertex shader](../../crates/bevy_voxel_anim/src/skinned_billboard.wesl). Instance 0 uses main width and voxel or bone colour. Instance 1 uses outline width, colour and the existing reverse-Z adjustment. Keep model-local point and corner lookup unchanged.
+- [x] Change `BillboardCapture`, F12 and Photographrwr to track the intended single entity per view. Acknowledge only after submitting both instances in one call. Test wrong views, stale entities, missing resources and frozen pose cleanup. Keep skeleton overlay readiness independent.
+
+**6B.2 implementation · Based on `474660b`** — Live and frozen characters each use one billboard entity, one `SkinnedUniforms` and one 64-byte record. The shader already selected the two layers by instance index in 6B.1. The [draw command](../../crates/bevy_voxel_anim/src/render.rs) now issues `0..2` together. Culling and camera fitting use the larger decoded width. Framing retains the outline depth allowance. [API migration](../../docs/workspace-migration.md#character-uniform) removes `outline_mode` and replaces the paired capture IDs with one entity per view.
+
+**Uniform capacity** — The [GPU writer test](../../target/voxel-rendering/474660b/stride2.log) used 17,024 bytes at 266 records on the RTX 5070 Ti, down from 34,048 at 532 records. Capacity remained at 17,024 bytes on return to one record. This test exercises Bevy's buffer writer. Measure live draw counts and timing in 6B.4.
+
+**[6B.2 verification](../../target/voxel-rendering/474660b/checks.txt)** — Formatting, all-target workspace check, strict Clippy, plugin docs, 255 workspace tests and 50 standalone tests passed. The log includes the initial Clippy finding in an F12 test and the successful reruns. Ran 13 of 18 ignored tests separately, including GPU bindings, uniform stride, indexed draws, installed grids, F12 and Photographrwr. All passed. The full visual comparison against `b9eacfe` remains for 6B.3.
 
 #### 6B.3 — Verify visual parity and visibility
 
@@ -1173,4 +1179,5 @@ The expected saving is CPU work in extraction, culling, queueing and submission.
 | 6A.7 · Direct renderer selection | | |
 | 6B · [Two-instance draw](#6b1--combine-main-and-outline-data) | User selected this experiment next | Combine main and outline submission before considering batching across characters. |
 | 6B.1 · [Packed widths](#6b1--combine-main-and-outline-data) | Based on `bf026b4` · 64-byte stride and five identical PNGs | Retain two submissions until 6B.2. |
+| 6B.2 · [One draw](#6b2--submit-both-layers-in-one-draw) | Based on `474660b` · 266 uniform records occupy 17,024 bytes in the GPU test | Ready for manual review before 6B.3. |
 | C · Production recommendation | | |

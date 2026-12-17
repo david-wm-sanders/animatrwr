@@ -407,10 +407,8 @@ mod tests {
                     assert_eq!(image.texture_descriptor.format, TextureFormat::Rgba8UnormSrgb);
                     assert_eq!(image.texture_descriptor.sample_count, 1);
                     let (player, children) = players.get(*entity).unwrap();
-                    assert_eq!(children.len(), 2);
-                    for child in children.iter() {
-                        assert_eq!(draws.get(child).unwrap(), layers);
-                    }
+                    assert_eq!(children.len(), 1);
+                    assert_eq!(draws.get(children[0]).unwrap(), layers);
                     assert_eq!(player.clip_name, selection.unwrap().clip);
                     assert_eq!(player.time, 0.0);
                     assert!(!player.playing);
@@ -430,9 +428,9 @@ mod tests {
     }
 
     // Expose the red surface to the transparent background at the silhouette.
-    fn expose_edges(mut passes: Query<&mut bevy_voxel_anim::SkinnedUniforms>) {
-        for mut pass in &mut passes {
-            pass.outline_offset = 0.0;
+    fn expose_edges(mut draws: Query<&mut bevy_voxel_anim::SkinnedUniforms>) {
+        for mut draw in &mut draws {
+            draw.outline_offset = 0.0;
         }
     }
 

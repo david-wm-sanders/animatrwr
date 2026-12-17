@@ -1,4 +1,4 @@
-//! Read the evaluated pair of draws without exposing the geometry cache.
+//! Read the evaluated character draw without exposing the geometry cache.
 use super::{BillboardBuffers, BillboardDraw, SkinnedUniforms, components::SkinnedBillboard};
 use bevy::{
     camera::visibility::{NoAutoAabb, NoFrustumCulling, RenderLayers},
@@ -6,118 +6,93 @@ use bevy::{
     prelude::*,
     render::storage::ShaderBuffer,
 };
-use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 
-/// One render-world camera's record of direct draws issued in a single frame.
+/// One render-world camera's record of an instanced draw issued in a single frame.
 /// Attach a fresh value at extraction and read it at the next extraction.
-/// A queued pass can still be skipped if its buffers or bindings are missing.
+/// A queued draw can still be skipped if its buffers or bindings are missing.
 #[derive(Component)]
 pub struct BillboardCapture {
-    entities: [Entity; 2],
-    submitted: AtomicU8,
+    entity: Entity,
+    submitted: AtomicBool,
 }
 
 impl BillboardCapture {
-    /// Watch the main-world entities of the main and outline passes.
-    pub fn new(entities: [Entity; 2]) -> Self {
+    /// Watch the main-world billboard entity on this camera.
+    pub fn new(entity: Entity) -> Self {
         Self {
-            entities,
-            submitted: AtomicU8::new(0),
+            entity,
+            submitted: AtomicBool::new(false),
         }
     }
 
     pub(super) fn record(&self, entity: Entity) {
-        if let Some(index) = self.entities.iter().position(|&id| id == entity) {
-            self.submitted.fetch_or(1 << index, Ordering::Relaxed);
+        if self.entity == entity {
+            self.submitted.store(true, Ordering::Relaxed);
         }
     }
 
-    /// Both requested passes issued draws on this camera. Readback is separate.
-    pub fn submitted(&self, entities: [Entity; 2]) -> bool {
-        self.entities == entities && self.submitted.load(Ordering::Relaxed) == 0b11
+    /// The requested entity submitted both layers in one draw. Readback is separate.
+    pub fn submitted(&self, entity: Entity) -> bool {
+        self.entity == entity && self.submitted.load(Ordering::Relaxed)
     }
 }
 
 #[test]
-fn capture_requires_both_distinct_passes_for_the_requested_pair() {
-    let pair = [Entity::from_bits(1), Entity::from_bits(2)];
-    let other = Entity::from_bits(3);
-    let capture = BillboardCapture::new(pair);
-    capture.record(other);
-    capture.record(pair[1]);
-    capture.record(pair[1]);
-    assert!(!capture.submitted(pair));
-    capture.record(pair[0]);
-    assert!(capture.submitted(pair));
-    assert!(!capture.submitted([other, pair[1]]));
-    assert!(!BillboardCapture::new(pair).submitted(pair));
+fn capture_is_specific_to_the_camera_entity_and_frame() {
+    let entity = Entity::from_bits(1);
+    let other = Entity::from_bits(2);
+    let live = BillboardCapture::new(entity);
+    let photo = BillboardCapture::new(entity);
+    live.record(entity);
+    photo.record(other);
+    assert!(!photo.submitted(entity));
+    photo.record(entity);
+    assert!(photo.submitted(entity));
+    assert!(!photo.submitted(other));
+    assert!(!BillboardCapture::new(entity).submitted(entity));
 }
 
-type DrawPass = (
+type LiveDraw = (
     super::render::DrawSource,
     &'static SkinnedUniforms,
     &'static GlobalTransform,
 );
 
-/// Query the active render children after appearance updates and transform propagation.
+/// Query live billboard children after appearance updates and transform propagation.
 #[derive(bevy::ecs::system::SystemParam)]
 pub struct VoxelDraws<'w, 's> {
     buffers: Res<'w, Assets<ShaderBuffer>>,
     server: Res<'w, AssetServer>,
-    passes: Query<'w, 's, DrawPass, With<SkinnedBillboard>>,
-}
-
-struct Pass {
-    entity: Entity,
-    uniforms: SkinnedUniforms,
-    transform: Transform,
+    draws: Query<'w, 's, LiveDraw, With<SkinnedBillboard>>,
 }
 
 /// A frozen pose with independent uniforms and strong handles to shared geometry.
 pub struct VoxelSnapshot {
     draw: BillboardDraw,
     points: super::PointAllocation,
-    passes: [Pass; 2],
+    entity: Entity,
+    uniforms: SkinnedUniforms,
+    transform: Transform,
     server: AssetServer,
     pose: super::poses::Pose,
 }
 
 impl VoxelDraws<'_, '_> {
-    /// Capture the main and outline passes of one character, ignoring unrelated children.
+    /// Capture one live billboard, ignoring unrelated children.
     pub fn snapshot(&self, children: &Children) -> Result<VoxelSnapshot, &'static str> {
-        let mut passes = [None, None];
-        let mut source = None;
-        for child in children.iter() {
-            let Ok((current, appearance, world)) = self.passes.get(child) else {
-                continue;
-            };
-            let (draw, buffers, _) = current;
-            if source
-                .replace(current)
-                .is_some_and(|other| other != current)
-            {
-                return Err("Inconsistent billboard point range, count, pose buffer or slot");
-            }
-            let slot = passes
-                .get_mut(appearance.outline_mode as usize)
-                .ok_or("Invalid billboard pass")?;
-            if slot.is_some() {
-                return Err("Duplicate billboard pass");
-            }
-            if draw.point_count != buffers.points.point_count() {
-                return Err("Inconsistent billboard point counts");
-            }
-            appearance.dimensions()?;
-            *slot = Some(Pass {
-                entity: child,
-                uniforms: *appearance,
-                transform: world.compute_transform(),
-            });
+        let mut draws = children
+            .iter()
+            .filter_map(|child| self.draws.get(child).ok().map(|draw| (child, draw)));
+        let (entity, ((draw, buffers, tag), appearance, world)) =
+            draws.next().ok_or("Missing billboard draw")?;
+        if draws.next().is_some() {
+            return Err("Duplicate billboard draw");
         }
-        let [Some(main), Some(outline)] = passes else {
-            return Err("Missing main or outline pass");
-        };
-        let (draw, buffers, tag) = source.ok_or("Missing billboard draw")?;
+        if draw.point_count != buffers.points.point_count() {
+            return Err("Inconsistent billboard point counts");
+        }
+        appearance.dimensions()?;
         let pose = *self
             .buffers
             .get(&buffers.poses)
@@ -126,7 +101,9 @@ impl VoxelDraws<'_, '_> {
             .ok_or("Missing billboard pose")?;
         Ok(VoxelSnapshot {
             draw: *draw,
-            passes: [main, outline],
+            entity,
+            uniforms: *appearance,
+            transform: world.compute_transform(),
             points: buffers.points.clone(),
             server: self.server.clone(),
             pose,
@@ -135,15 +112,15 @@ impl VoxelDraws<'_, '_> {
 }
 
 impl VoxelSnapshot {
-    /// Live render children in main, outline order.
-    pub fn entities(&self) -> [Entity; 2] {
-        self.passes.each_ref().map(|p| p.entity)
+    /// Live billboard entity that supplied this snapshot.
+    pub fn entity(&self) -> Entity {
+        self.entity
     }
-    /// Number of quads each pass draws from the shared index buffer.
+    /// Number of quads drawn per instance.
     pub fn point_count(&self) -> usize {
         self.draw.point_count
     }
-    /// Immutable range retained by both frozen passes.
+    /// Immutable range retained by the frozen draw.
     pub fn allocation(&self) -> &super::PointAllocation {
         &self.points
     }
@@ -153,84 +130,52 @@ impl VoxelSnapshot {
     }
     /// Largest billboard half-width and outline depth bias in world units.
     pub fn billboard_extent(&self) -> Result<(f32, f32), String> {
-        let [main, outline] = self.passes.each_ref().map(|pass| &pass.uniforms);
-        billboard_extent(main, outline).map_err(String::from)
+        billboard_extent(&self.uniforms).map_err(String::from)
     }
 
-    /// Spawn independent frozen draws on the requested layers. Despawn both after capture.
-    pub fn spawn_frozen(self, commands: &mut Commands, layers: RenderLayers) -> [Entity; 2] {
+    /// Spawn an independent frozen draw on the requested layers. Despawn after capture.
+    pub fn spawn_frozen(self, commands: &mut Commands, layers: RenderLayers) -> Entity {
         // Keep the captured row independent of live playback and slot reuse.
-        // Retain the single row for re-extraction after device recovery.
+        // Retain it for re-extraction after device recovery.
         let frozen = self.server.add(ShaderBuffer::from(vec![self.pose]));
-        let buffers = BillboardBuffers {
-            points: self.points,
-            poses: frozen,
-        };
-        let entities = self.passes.map(|pass| {
-            commands
-                .spawn((
-                    MeshTag::new(0),
-                    self.draw,
-                    buffers.clone(),
-                    pass.uniforms,
-                    pass.transform,
-                    layers.clone(),
-                    NoAutoAabb,
-                    NoFrustumCulling,
-                ))
-                .id()
-        });
-        super::render::link_passes(commands, entities);
-        entities
+        commands
+            .spawn((
+                MeshTag::new(0),
+                self.draw,
+                BillboardBuffers {
+                    points: self.points,
+                    poses: frozen,
+                },
+                self.uniforms,
+                self.transform,
+                layers,
+                NoAutoAabb,
+                NoFrustumCulling,
+            ))
+            .id()
     }
 }
 
-fn billboard_extent(
-    main: &SkinnedUniforms,
-    outline: &SkinnedUniforms,
-) -> Result<(f32, f32), &'static str> {
-    let main = main.dimensions()?;
-    let outline = outline.dimensions()?;
-    let width = main.width().max(outline.width());
-    Ok((width * 0.5, outline.bias.to_f32()))
+fn billboard_extent(settings: &SkinnedUniforms) -> Result<(f32, f32), &'static str> {
+    let dimensions = settings.dimensions()?;
+    Ok((dimensions.max_width() * 0.5, dimensions.bias.to_f32()))
 }
 
 #[test]
-#[expect(
-    clippy::float_cmp,
-    reason = "Compare the exact values decoded by the shader"
-)]
-fn framing_matches_packed_defaults_and_rounded_custom_dimensions() {
-    let main = SkinnedUniforms::default();
-    let mut outline = SkinnedUniforms {
-        outline_mode: 1,
-        ..default()
-    };
-    assert_eq!(main.dimensions().unwrap().width(), 1.5);
-    assert_eq!(billboard_extent(&main, &outline).unwrap(), (0.95, 2.5));
-    outline.point_size = 2.0001;
-    outline.outline_depth_offset = 2.5001;
-    assert_eq!(billboard_extent(&main, &outline).unwrap(), (1.2, 2.5));
-}
-
-#[test]
-fn framing_uses_largest_actual_billboard_and_rejects_invalid_sizes() {
-    let mut main = SkinnedUniforms {
-        point_size: 4.,
-        ..default()
-    };
-    let mut outline = SkinnedUniforms {
-        outline_mode: 1,
-        point_size: 2.,
-        outline_offset: 0.5,
-        ..default()
-    };
-    assert_eq!(billboard_extent(&main, &outline).unwrap(), (2., 2.5));
-    outline.outline_offset = 1.5;
-    assert_eq!(billboard_extent(&main, &outline).unwrap(), (2.5, 2.5));
-    outline.outline_offset = f32::NAN;
-    assert!(billboard_extent(&main, &outline).is_err());
-    outline.outline_offset = 0.;
-    main.point_size = 0.;
-    assert!(billboard_extent(&main, &outline).is_err());
+fn framing_uses_larger_rounded_width_and_preserves_depth_allowance() {
+    let mut settings = SkinnedUniforms::default();
+    assert_eq!(billboard_extent(&settings).unwrap(), (0.95, 2.5));
+    settings.point_size = 2.0001;
+    settings.outline_depth_offset = 2.5001;
+    assert_eq!(billboard_extent(&settings).unwrap(), (1.2, 2.5));
+    settings.point_size = 4.;
+    settings.outline_offset = -0.5;
+    assert_eq!(billboard_extent(&settings).unwrap(), (2., 2.5));
+    settings.outline_offset = -2.;
+    assert!(billboard_extent(&settings).is_err());
+    settings.outline_offset = f32::NAN;
+    assert!(billboard_extent(&settings).is_err());
+    settings.outline_offset = 1.;
+    settings.point_size = 0.;
+    assert!(billboard_extent(&settings).is_err());
 }

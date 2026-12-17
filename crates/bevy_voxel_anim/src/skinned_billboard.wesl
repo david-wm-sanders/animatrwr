@@ -15,7 +15,7 @@ struct VoxelPoint {
 @group(3) @binding(0)
 var<storage, read> voxel_points: array<VoxelPoint>;
 
-// Binding 1 is shared by both passes. Each character has its own row.
+// Binding 1 is shared by both instances. Each character has its own row.
 @group(3) @binding(1)
 var<storage, read> poses: array<array<mat4x4<f32>, MAX_BONES>>;
 
