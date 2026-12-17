@@ -1,0 +1,165 @@
+# animatrwr — Make Fluent messages easier to find and edit
+
+**Status** — Proposed · Camera pilot first · Baseline `c928587`
+
+An editor looking for “Orbit left” should be able to open the controls file, find the camera section and see the related actions together. Someone reading `msg_camera_orbit_left()` in Rust should be able to find the same message by searching for `camera-orbit-left`.
+
+Keep the three existing modules and all displayed text. Change how messages are named, grouped and explained. Preserve the viewer, LAB BENCH, embedded translations, language selection and keyboard shortcuts.
+
+## Progress
+
+| Stage | Deliverable | Status |
+| --- | --- | --- |
+| 1 | [Inventory and naming map](#stage-1--inventory-and-naming-map) | Pending |
+| 2 | [Camera pilot](#stage-2--camera-pilot) | Pending · Checkpoint A |
+| 3 | [Remaining messages](#stage-3--remaining-messages) | Pending |
+| 4 | [Editing guide and verification](#stage-4--editing-guide-and-verification) | Pending · Checkpoint B |
+
+## What an editor would see
+
+Proposed extract from [English controls](../../assets/localizations/translations/en-GB/controls.ftl). Keep the short labels as they appear in the viewer. Use the comments to explain where they appear.
+
+```ftl
+### Viewer controls, button labels and keyboard help.
+
+## Camera — Single view
+## Orbit moves the camera around the selected character.
+
+camera-orbit-left = Orbit left
+camera-orbit-right = Orbit right
+camera-orbit-up = Orbit up
+camera-orbit-down = Orbit down
+camera-zoom-in = Zoom in
+camera-zoom-out = Zoom out
+
+# The wheel binding is displayed separately in the help panel.
+camera-wheel-zoom = Zoom in / out
+
+## Camera — LAB BENCH
+## The camera moves freely through the grid.
+
+camera-strafe-left = Strafe left
+camera-strafe-right = Strafe right
+camera-move-forward = Move forward
+camera-move-backward = Move backward
+camera-move-up = Move up
+camera-move-down = Move down
+camera-wheel-speed = Change movement speed
+```
+
+The two wheel messages are a useful test of the design. A translator can see why the same input has two different descriptions. In [keyboard help](../../src/plugins/viewer/ui/tools/menu.rs), the generated calls would become `c.msg_camera_wheel_zoom()` and `c.msg_camera_wheel_speed()`.
+
+## Editing conventions
+
+| Element | Convention |
+| --- | --- |
+| File | One `###` line saying what the file covers. Keep `controls.ftl`, `hud.ftl` and `picker.ftl` as the generated module boundaries. |
+| Section | Start with `##` and a short heading. Leave a blank line between groups and after the heading. Use a second `##` line when the whole group needs context. |
+| Message | Use lowercase kebab-case. Lead with the feature or object, then the action or meaning. Add a role such as `-title`, `-hint`, `-badge` or `-failed` where it distinguishes uses. |
+| Order | Follow the UI and the task. Put opposite directions, previous/next, play/pause/replay and success/failure messages together. Avoid padding keys to align equals signs. |
+| Translator note | Use `#` immediately above the message for constraints, hidden context or an ambiguous word. Skip comments that just repeat the label. |
+| Arguments | In `en-GB`, keep each `# $name (Type)` line attached to its message, after any prose note, with no intervening blank line. Preserve names, types and order. |
+| Locales | Mirror IDs, section boundaries and message order in `en-XA`. Keep headings readable and retain the expanded pseudo-localised values. Keep type declarations in English only. |
+
+Prefer a short, specific name. `camera-orbit-left` is enough to identify the action. Adding `controls-`, a widget location or the current key binding would make the ID harder to read and less stable. Keep existing names such as `language-name` when they already explain the meaning. A section heading provides context without forcing another prefix onto every ID.
+
+### Keep argument comments useful
+
+These examples from [the HUD](../../assets/localizations/translations/en-GB/hud.ftl) both use `$count`. The translator needs to know which value can select a plural.
+
+```ftl
+## LAB BENCH — Model total
+
+# Counts every spawned character in the grid, including off-screen characters.
+# $count (Number)
+grid-model-count = { $count ->
+    [one] LAB BENCH ({ $count } model)
+   *[other] LAB BENCH ({ $count } models)
+    }
+
+## Performance — Bottom left
+
+# The viewer has already formatted the voxel total with digit separators.
+# $count (String)
+voxel-count = Voxels: { $count } gpu
+```
+
+## Stage 1 — Inventory and naming map
+
+The [configuration](../../assets/localizations/localization.toml) uses British English as the source and default. [build.rs](../../build.rs) generates typed Rust accessors and [i18n.rs](../../src/plugins/viewer/i18n.rs) embeds the translations. A message rename therefore includes its Rust callers in the same change.
+
+| Module | Messages per locale | English argument declarations | Main consumers |
+| --- | ---: | ---: | --- |
+| [controls.ftl](../../assets/localizations/translations/en-GB/controls.ftl) | 85 | 4 | [Control presentation](../../src/plugins/viewer/ui/tools/presentation.rs), [tool layout](../../src/plugins/viewer/ui/tools/layout.rs) and help |
+| [hud.ftl](../../assets/localizations/translations/en-GB/hud.ftl) | 36 | 20 | [HUD](../../src/plugins/viewer/ui/hud.rs), [package switching](../../src/plugins/viewer/switch.rs) and [notifications](../../src/plugins/viewer/ui/tools/popup.rs) |
+| [picker.ftl](../../assets/localizations/translations/en-GB/picker.ftl) | 27 | 3 | [Search dialog](../../src/plugins/viewer/ui/search.rs) and [package rows](../../src/plugins/viewer/ui/search/packages.rs) |
+| **Total** | **148** | **27** | Two locales, six files |
+
+- [ ] Record a temporary map of module, old ID, proposed ID, section and usage. Include unchanged IDs. Check for duplicate destinations and generated Rust name collisions within each module.
+- [ ] Capture each locale's original message patterns, variables, selectors and default branches for comparison after renaming. Preserve multiline expressions, spacing, punctuation, accents and shortcut text.
+- [ ] Trace ambiguous IDs through the UI, including `Localized` closures, tests and string-based fixtures. The initial search found no literal generated calls for `hide`, `search-hint` or `control-hint`. Retain them for this migration and record any confirmed unused messages separately.
+- [ ] Review these examples before applying the mapping. Always qualify a rename by module. Two IDs currently occur in more than one module.
+
+| Module | Current ID | Proposed ID | Meaning |
+| --- | --- | --- | --- |
+| Controls | `orbit-left` | `camera-orbit-left` | Single-view camera action |
+| Controls | `fast` / `faster` | `camera-move-faster` / `camera-increase-speed` | Temporary movement modifier versus a speed adjustment |
+| Controls | `previous` | `playback-previous-clip` | Select the preceding animation |
+| Picker | `previous` | `library-previous-choice-badge` | Mark a previously chosen animation library |
+| Controls | `find-clip` | `search-open-clip-picker` | Action that opens search in LAB BENCH |
+| Picker | `find-clip` | `clip-search-title` | Title inside the open dialog |
+| Controls | `photo` / `ready` | `photo-save` / `photo-ready` | F12 action and availability |
+| HUD | `saved` / `photo-pixels` | `photo-saved` / `photo-missing-pixels` | Capture result and specific failure |
+| HUD | `files` | `package-loading-progress` | Package name and ready/total file counts |
+| HUD | `playing` | `benchmark-phase-playing` | Timed benchmark phase |
+| Picker | `models` / `model` | `tab-models-and-clips` / `result-model-label` | Tab caption versus result type |
+| Picker | `only` | `library-animations-only` | Package provides animations only |
+
+**Acceptance** — Every source message has one destination within its existing module. No merges, deletions or wording changes are bundled into the rename.
+
+## Stage 2 — Camera pilot
+
+- [ ] Start with the two camera sections above. Include drag, look, snap, reverse snap and speed controls. Keep the shared Camera heading easy to find.
+- [ ] Add the same sections in [expanded controls](../../assets/localizations/translations/en-XA/controls.ftl). Update both locales, generated method callers and their tests together. Leave generated Rust files untouched.
+- [ ] Confirm that file, section and message comments work with the pinned code generator. Run the localisation and tool tests below. Compare the migrated message patterns to Stage 1.
+- [ ] Open help in both views. Check orbit versus strafe, wheel zoom versus movement speed, and the distinction between holding Shift and adjusting speed.
+
+**Checkpoint A — Read the files together.** Can an editor locate the right wheel label without opening Rust? Are the IDs comfortable to read in both Fluent and Rust? Agree on prefix length and comment density before migrating the rest.
+
+## Stage 3 — Remaining messages
+
+Work one module at a time. Keep both locales and the corresponding Rust code buildable at each step.
+
+- [ ] **Controls** — Group selection and playback, camera, display and bone rotation, photography, window and view switching, language selection, keyboard help, shared button states and quit confirmation. Keep the action, status and help for a control adjacent where practical.
+- [ ] **HUD** — Group character selection, performance, package loading and rejection counts, LAB BENCH totals, benchmark presets and phases, then photograph results. Keep errors next to the operation that produces them.
+- [ ] **Picker** — Group tabs and navigation, dialog titles, search field hints, result types and empty states, package columns, origins, library availability and selection badges.
+- [ ] Update [contract tests](../../src/plugins/viewer/i18n/contracts.rs) alongside each module. In particular, replace the literal `saved =` mutation with an exact match for the new ID and assert that the fixture was actually changed. Preserve coverage for unknown variables and malformed syntax.
+- [ ] Compare old and new message patterns by the module-qualified map after each batch. Require one-to-one parity for all 148 messages in each locale, including the English argument declarations and their generated signatures.
+
+**Acceptance** — Both catalogues load, all typed callers compile and each message still produces its original output for the same inputs. Shared English wording can retain distinct IDs where the contexts differ.
+
+## Stage 4 — Editing guide and verification
+
+- [ ] Add a short example to the [viewer development guide](../../docs/viewer-development.md#add-messages-or-a-language). Explain how to locate a group, translate a value, add a message and rename an ID safely. Update examples such as `grid-models` and document that IDs should stay stable after migration.
+- [ ] Run the checks below. Exercise zero, one and several models, formatted voxel totals, file progress, rotation ranges, keyboard shortcuts and the native language name.
+- [ ] Use `cargo dev` to switch languages live. Inspect single view, LAB BENCH, the three search tabs, language and quit dialogs, tooltips, disabled controls and F12 notices. Check the expanded locale at 800×600 and English at normal size.
+- [ ] Record the revision, automated results and manual review below. Keep terminal messages, CLI flags, input behaviour, display layout and release language availability unchanged.
+
+```powershell
+cargo fmt --all --check
+cargo check --locked -p animatrwr
+cargo test --locked --lib i18n
+cargo test --locked --lib ui::tools
+cargo test --locked --lib ui::search
+cargo test --locked --lib ui::hud
+cargo dev --locked -- --window-size 800x600 --language en-XA
+```
+
+**Checkpoint B — Sign-off.** An editor can find a control, distinguish it from a status or dialog title and change a translation using the comments alone. Both locales retain the same content and behaviour.
+
+## Review log
+
+| Checkpoint | Revision and evidence | Decision |
+| --- | --- | --- |
+| A · Camera pilot | | |
+| B · Catalogue and editing guide | | |
