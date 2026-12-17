@@ -132,6 +132,64 @@ class InventoryTests(unittest.TestCase):
                 tool.idle()
 
 
+class ExperimentTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name).resolve()
+        self.target = self.root / "target"
+        self.plans = self.root / ".agent/plans"
+        (self.plans / "archive").mkdir(parents=True)
+
+    def inventory(self, *paths):
+        for name in paths:
+            path = self.target / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.touch()
+        entries, skipped = tool.scan(self.target)
+        self.assertFalse(skipped)
+        report, _ = tool.experiment_inventory(self.target, entries)
+        return report
+
+    def test_active_overlap_and_unknown_folders(self):
+        (self.plans / "archive/old.md").write_text(
+            "[old](../../../target/lab/ab/)\n" + r"target\lab\abc")
+        (self.plans / "current.md").write_text("target/lab/abc/keep.log\n")
+        report = self.inventory("lab/ab/model.exe", "lab/abc/model.exe", "lab/other/b.exe",
+                                "debug/foo/b.exe", "release/test.exe", "lab/no-plan.exe")
+        self.assertEqual({k: r["status"] for k, r in report["runs"].items()},
+                         {"lab/ab": "archived", "lab/abc": "mixed",
+                          "lab/other": "unknown", "lab": "unknown"})
+        self.assertEqual([r["run"] for r in report["candidates"].values() if not r["hold"]],
+                         ["lab/ab"])
+        (self.plans / "current.md").write_text("target/lab/")
+        self.assertTrue(all(row["hold"] for row in self.inventory()["candidates"].values()))
+
+    def test_protect_referenced_files_and_separate_frames(self):
+        plan = self.plans / "archive/old.md"
+        plan.write_text("[image](../../target/lab/run/0001.png)\n" + r"target\lab\run\probe.exe")
+        report = self.inventory("lab/run/probe.exe", "lab/run/0001.png", "lab/run/0002.png",
+                                "lab/run/hero.png", "lab/run/final.webp", "lab/run/src/tool.exe",
+                                "lab/run/crates/demo/0001.png", "lab/run/original.rs",
+                                "lab/run/keep.log", "lab/run/metrics.csv", "lab/run/notes.md")
+        rows = report["candidates"]
+        self.assertEqual({r["hold"] for r in rows.values()}, {"referenced file"})
+        self.assertEqual(sum(r["files"] for r in rows.values()), 3)
+        plan.write_text("<!-- experiment: lab/run -->\nResults retained here.")
+        self.assertEqual({r["kind"] for r in self.inventory()["candidates"].values()
+                          if not r["hold"]}, {"frames", "build"})
+
+    def test_nested_build_and_source_protection(self):
+        (self.plans / "archive/history.md").write_text("target/suite/run/")
+        profile = "suite/run/build/release"
+        report = self.inventory(f"{profile}/.fingerprint/pkg/marker", f"{profile}/deps/x.rlib",
+                                f"{profile}/deps/x.rmeta", "suite/run/Cargo.toml",
+                                "suite/run/Cargo.lock", "suite/run/helper.exe",
+                                "suite/run/library.rlib", "suite/run/0001.png")
+        self.assertEqual([r["paths"] for r in report["candidates"].values()],
+                         [[f"{profile}/deps/x.rlib", f"{profile}/deps/x.rmeta"]])
+
+
 class WorkflowTests(unittest.TestCase):
     def test_disposable_workspace(self):
         tmp = tempfile.TemporaryDirectory(prefix="cargo cleaning fixture ")
@@ -212,3 +270,30 @@ class WorkflowTests(unittest.TestCase):
         self.assertTrue(sentinel.exists())
         cli("apply", "final-review.json", "--confirm", tool.digest(final)[:16],
             error="Inventory changed")
+
+        # Experiment reviews have their own scope and need no live builds.
+        plan = root / ".agent/plans/archive/old.md"
+        plan.parent.mkdir(parents=True)
+        plan.write_text("Benchmark target/lab/retired/")
+        run = target / "lab/retired"
+        run.mkdir(parents=True)
+        keep = ["probe.rs", "bench.log", "data.tsv", "0001.png", "0002.png", "final.webp"]
+        for name in [*keep, "probe.exe", "probe.pdb"]:
+            (run / name).touch()
+        cli("experiments", "--save", "runs.json")
+        report = json.loads((root / "runs.json").read_text())
+        build = next(k for k, row in report["candidates"].items() if row["kind"] == "build")
+        choice = ["--select", build + "=archived results recorded", "--save", "cleanup.json"]
+        cli("review", "runs.json", *choice, error="--verify-builds")
+        cli("review-experiments", "runs.json", *choice)
+        review = json.loads((root / "cleanup.json").read_text())
+        args = ["apply-experiments", "cleanup.json", "--confirm", tool.digest(review)[:16]]
+        active = plan.parent.parent / "active.md"
+        active.write_text("target/lab/retired/")
+        cli(*args, error="Inventory changed")
+        self.assertTrue((run / "probe.exe").exists())
+        active.unlink()
+        cli(*args)
+        self.assertEqual(sorted(p.name for p in run.iterdir()), sorted(keep))
+        self.assertTrue(kept.exists())
+        self.assertTrue(sentinel.exists())

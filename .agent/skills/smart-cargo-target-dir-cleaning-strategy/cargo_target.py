@@ -16,6 +16,7 @@ import subprocess
 import sys
 import time
 import tomllib
+from urllib.parse import unquote
 
 
 def require(ok, message):
@@ -319,6 +320,144 @@ def signature(entries):
     return h.hexdigest()
 
 
+PLAN_DIRS = (".agent/plans", ".agents/plans", "plans", "docs/plans")
+RESERVED = {"debug", "release", "doc", "tmp", "test", "bench", "package", "profiles"}
+SOURCE_DIRS = {"src", "source", "crates", "assets", "vendor", ".git", "fixtures", "tests"}
+COMPILED = {".rlib", ".rmeta", ".o", ".obj", ".bc", ".dll", ".lib", ".a", ".so", ".dylib"}
+
+
+def plan_index(root):
+    """Literal paths and optional historical IDs. Never interpret a plan as a filesystem path."""
+    hashes, references = {}, defaultdict(list)
+    pattern = re.compile(r"(?<![\w.-])(?:target/|<!--\s*experiment:\s*)([\w./%*-]+)")
+    for folder in PLAN_DIRS:
+        base = root / folder
+        if not base.exists():
+            continue
+        require(base.resolve() == base and not linked(base.parent.lstat()), f"Linked plans: {base}")
+        files, skipped = scan(base)
+        require(not skipped, f"Incomplete plan scan: {skipped[:3]}")
+        for name, entry in sorted(files.items()):
+            if not stat.S_ISREG(entry.mode) or not name.lower().endswith(".md"):
+                continue
+            path = f"{folder}/{name}"
+            content = (base / name).read_bytes()
+            hashes[path] = hashlib.sha256(content).hexdigest()
+            archived = "archive" in name.casefold().split("/")[:-1]
+            for number, line in enumerate(content.decode("utf-8-sig").splitlines(), 1):
+                line = line.replace("\\", "/").casefold()
+                for match in pattern.finditer(line):
+                    ref = unquote(match[1]).casefold().rstrip("./")
+                    if "*" in ref:
+                        # A pattern only identifies the containing directory.
+                        ref = ref.split("*", 1)[0].rpartition("/")[0]
+                    references[ref.partition("/")[0]].append((ref, archived, f"{path}:{number}"))
+    return hashes, references
+
+
+def experiment_files(entries):
+    """Group each experiment's direct files separately from its individual runs."""
+    runs = defaultdict(list)
+    for path, item in entries.items():
+        if "/" not in path or not stat.S_ISREG(item.mode):
+            continue
+        parts = path.split("/")
+        top = parts[0].casefold()
+        if (top in RESERVED or top.startswith((".", "flycheck")) or
+                any(f"{parts[0]}/{profile}/.fingerprint" in entries for profile in ("debug", "release"))
+                or f"{parts[0]}/.fingerprint" in entries):
+            continue
+        run = "/".join(parts[:2]) if len(parts) > 2 else parts[0]
+        runs[run].append(path)
+    return runs
+
+
+def experiment_kind(path, entries):
+    parts = path.split("/")
+    if any(p.casefold() in SOURCE_DIRS or p.endswith("-working") for p in parts[:-1]):
+        return None
+    suffix = Path(path).suffix.casefold()
+    # Restrict libraries, objects and extensionless executables to nested Cargo output.
+    for i, part in enumerate(parts[1:-1], 1):
+        if part not in {"release", "debug"}:
+            continue
+        profile = "/".join(parts[:i + 1])
+        if f"{profile}/.fingerprint" in entries and f"{profile}/deps" in entries:
+            if suffix in COMPILED | {".exe", ".pdb"} or (not suffix and entries[path].mode & 0o111):
+                return "build"
+    if any("/".join(parts[:i]) + "/Cargo.toml" in entries for i in range(1, len(parts))):
+        return None
+    if re.fullmatch(r"\d{4,}\.png", parts[-1], re.IGNORECASE):
+        return "frames"
+    if suffix in {".exe", ".pdb"}:
+        return "build"
+    return None
+
+
+def experiment_inventory(target, entries):
+    hashes, refs = plan_index(target.parent)
+    rows, members, runs = {}, {}, {}
+    for run, files in sorted(experiment_files(entries).items()):
+        name = run.casefold()
+        top = name.partition("/")[0]
+        # Direct files under an experiment are a separate group from sibling runs.
+        direct = {p.casefold() for p in files} if name == top else set()
+        hits = [(ref, archived, source) for ref, archived, source in refs[top]
+                if ref in {name, top} or ref in direct or (name != top and ref.startswith(name + "/"))]
+        active = sorted({s for _, archived, s in hits if not archived})
+        archived = sorted({s for _, archived, s in hits if archived})
+        if active:
+            status = "mixed" if archived else "active"
+        else:
+            status = "archived" if archived else "unknown"
+        matches = {ref for ref, _, _ in hits}
+        buckets = defaultdict(list)
+        for path in files:
+            kind = experiment_kind(path, entries)
+            if kind:
+                buckets[kind, path.rpartition("/")[0] if kind == "frames" else run].append(path)
+        runs[run] = dict(status=status, active=active, archived=archived, sizes=measure(entries, files),
+                         newest=max(entries[p].modified for p in files),
+                         by_kind={kind: measure(entries, [p for (k, _), paths in buckets.items()
+                                                        if k == kind for p in paths])
+                                  for kind in ("build", "frames")})
+        for (kind, folder), paths in sorted(buckets.items()):
+            paths.sort()
+            key = digest([kind, paths])[:12]
+            require(key not in rows, "ID collision")
+            hold = ""
+            if status != "archived":
+                hold = f"{status} plans"
+            elif any(p.casefold() in matches for p in paths):
+                hold = "referenced file"
+            elif kind == "frames" and len(paths) < 2:
+                hold = "single frame"
+            rows[key] = dict(kind=kind, path=folder, run=run, hold=hold, files=len(paths),
+                             sizes=measure(entries, paths), newest=max(entries[p].modified for p in paths),
+                             evidence=sorted({s.rsplit(":", 1)[0] for _, _, s in hits}), paths=paths)
+            members[key] = paths
+    return dict(plans=hashes, runs=runs, candidates=rows), members
+
+
+def display_experiments(report, limit):
+    runs = report["runs"]
+    rows = report["candidates"]
+    order = {"archived": 0, "unknown": 1, "mixed": 2, "active": 3}
+    names = sorted(runs, key=lambda n: (order[runs[n]["status"]], -runs[n]["sizes"][0], n))
+    table("Experiments by plan status", ["Plans", "Newest UTC", "Total MiB", "Build MiB",
+                                        "Frames MiB", "Run", "Plan matches"],
+          [[runs[n]["status"], stamp(runs[n]["newest"]), size(runs[n]["sizes"][0]),
+            size(runs[n]["by_kind"]["build"][0]), size(runs[n]["by_kind"]["frames"][0]), n,
+            ", ".join(sorted({Path(s.rsplit(":", 1)[0]).stem for s in
+                             runs[n]["active"] + runs[n]["archived"]})) or "-"] for n in names[:limit]])
+    ids = sorted(rows, key=lambda k: (bool(rows[k]["hold"]), order[runs[rows[k]["run"]]["status"]],
+                                     -rows[k]["sizes"][2], k))
+    table("Archived candidates first", ["ID", "Kind", "Files", "MiB", "Last link MiB", "Status", "Folder"],
+          [[k, r["kind"], str(r["files"]), size(r["sizes"][0]), size(r["sizes"][2]),
+            r["hold"] or "review", r["path"]] for k in ids[:limit] for r in [rows[k]]])
+    print("Check plans and retain benchmark results before review. See saved JSON for lines and files.")
+
+
 def guard(target):
     require(not command("git", "ls-files", "-z", "--", "target"), "Tracked target files")
     require(command("git", "worktree", "list", "--porcelain").count("worktree ") == 1,
@@ -357,6 +496,8 @@ def selection(reasons, rows, members, entries):
         if row["kind"] == "test":
             for sibling in members[key][1:]:
                 print("  +", sibling)
+        if row["kind"] in {"build", "frames"}:
+            print(f"  {row['files']} {row['kind']} files. Exact paths in candidates.{key}.paths")
         print("  ", *row["evidence"])
     require(len(selected) == len(set(selected)), "Overlapping selections")
     amounts = measure(entries, selected)
@@ -365,7 +506,7 @@ def selection(reasons, rows, members, entries):
     return selected
 
 
-def remove(target, entries, selected):
+def remove(target, entries, selected, *, experiment=False):
     """Operate only on the scanner's fresh listing, children before parents."""
     removed_links = Counter()
     before = shutil.disk_usage(target).free
@@ -409,11 +550,24 @@ def remove(target, entries, selected):
                      (item.length == old.length and item.modified == old.modified
                       and item.links == old.links - removed_links[old.identity])),
                 f"Retained entry changed: {path}")
-    print("Retained files checked. Verify the dynamic build before other Cargo commands.")
+    print("Retained files checked.", "Recheck plan references and surviving evidence." if experiment
+          else "Verify the dynamic build before other Cargo commands.")
 
 
 def run(args):
     target, packages = workspace()
+    experiment = args.action.endswith("experiments")
+    action = args.action.removesuffix("-experiments")
+    if args.action == "experiments":
+        require(args.limit >= 0, "Limit must be non-negative")
+        entries, skipped = scan(target)
+        report, _ = experiment_inventory(target, entries)
+        display_experiments(report, args.limit or None)
+        if skipped:
+            print("Incomplete inventory. Skipped:", len(skipped), *skipped[:10], sep="\n")
+        if args.save:
+            save(args.save, dict(report, root=str(target), tree=signature(entries), skipped=skipped), target)
+        return
     if args.action == "probe":
         require(args.limit >= 0, "Limit must be non-negative")
         require(not args.features or args.verify_builds, "Features require --verify-builds")
@@ -436,19 +590,28 @@ def run(args):
         return
 
     data = json.loads(args.report.read_text(encoding="utf-8"))
-    if args.action == "apply":
+    if action == "apply":
         require(digest(data)[:16] == args.confirm, "Confirmation does not match the review")
         original = data["probe"]
     else:
         original = data
-    require(original["root"] == str(target) and original["builds"] and not original["skipped"],
-            "Need a complete --verify-builds probe for this workspace")
+    require(original["root"] == str(target) and not original["skipped"],
+            "Need a complete probe for this workspace")
+    if experiment:
+        require("plans" in original, "Need an experiments report")
+    else:
+        require(original.get("builds"), "Need a complete --verify-builds probe for this workspace")
     guard(target)
     entries, skipped = scan(target)
-    groups, rows, members = inventory(entries, packages, original["builds"], locked_names())
-    fresh = snapshot(target, packages, original["builds"], entries, rows, skipped, summary(entries, groups))
+    if experiment:
+        fresh, members = experiment_inventory(target, entries)
+        fresh.update(root=str(target), tree=signature(entries), skipped=skipped)
+        rows = fresh["candidates"]
+    else:
+        groups, rows, members = inventory(entries, packages, original["builds"], locked_names())
+        fresh = snapshot(target, packages, original["builds"], entries, rows, skipped, summary(entries, groups))
     require(digest(original) == digest(fresh), "Inventory changed. Probe again")
-    if args.action == "review":
+    if action == "review":
         reasons = {}
         for arg in args.select:
             key, _, reason = arg.partition("=")
@@ -461,7 +624,7 @@ def run(args):
     else:
         selected = selection(data["reasons"], rows, members, entries)
         guard(target)
-        remove(target, entries, selected)
+        remove(target, entries, selected, experiment=experiment)
 
 
 def main():
@@ -472,13 +635,17 @@ def main():
     probe.add_argument("--save", type=Path, help="New JSON file outside target")
     probe.add_argument("--verify-builds", action="store_true", help="Run live Cargo builds first")
     probe.add_argument("--features", action="append", default=[], help="Additional build, repeatable")
-    review = actions.add_parser("review", help="Preview an exact set from a verified probe")
-    review.add_argument("report", type=Path)
-    review.add_argument("--select", action="append", required=True, metavar="ID=EVIDENCE")
-    review.add_argument("--save", type=Path, required=True)
-    apply = actions.add_parser("apply", help="Delete a confirmed review")
-    apply.add_argument("report", type=Path)
-    apply.add_argument("--confirm", required=True)
+    experiments = actions.add_parser("experiments", help="Inspect experiment runs and project plans")
+    experiments.add_argument("--limit", type=int, default=20, help="Rows per table, 0 for all")
+    experiments.add_argument("--save", type=Path, help="New JSON file outside target")
+    for suffix, scope in (("", "verified Cargo"), ("-experiments", "archived experiment")):
+        review = actions.add_parser("review" + suffix, help=f"Preview selected {scope} outputs")
+        review.add_argument("report", type=Path)
+        review.add_argument("--select", action="append", required=True, metavar="ID=EVIDENCE")
+        review.add_argument("--save", type=Path, required=True)
+        apply = actions.add_parser("apply" + suffix, help=f"Remove reviewed {scope} outputs")
+        apply.add_argument("report", type=Path)
+        apply.add_argument("--confirm", required=True)
     args = parser.parse_args()
     try:
         run(args)

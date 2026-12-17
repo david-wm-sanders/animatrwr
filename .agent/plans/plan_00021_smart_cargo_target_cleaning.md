@@ -12,6 +12,7 @@ Extend the [cleaning skill](../skills/smart-cargo-target-dir-cleaning-strategy/S
 | 2 | [Read-only probe](#stage-2--read-only-probe) | Complete |
 | 3 | [Selection and deletion](#stage-3--selection-and-deletion) | Complete |
 | 4 | [Verification and handover](#stage-4--verification-and-handover) | Complete on Windows |
+| 5 | [Historical experiments and plan references](#stage-5--historical-experiments-and-plan-references) | Complete on Windows |
 
 ## Stage 1 — Inventory
 
@@ -76,3 +77,12 @@ python -B -m unittest discover -s .agent/skills/smart-cargo-target-dir-cleaning-
 ```
 
 **Follow-up** — Run the same fixtures on Linux and macOS before claiming native verification there. Use trusted local reports and a quiescent workspace. Process snapshots and metadata checks cannot exclude all concurrent writers. A fresh build cannot identify every reusable incremental variant. Require independent evidence for each ID. The first authorised real cleanup should record actual free-space change and dynamic viewer freshness using the skill.
+
+## Stage 5 — Historical experiments and plan references
+
+- [x] Add a separate `experiments` probe. Match runs against project plans, prioritise archived work and protect active, mixed and unidentified runs. Include source line numbers and exact candidate files in the report.
+- [x] Keep experiment builds and numbered PNG sequences separately selectable. Preserve source, crates, scripts, logs, raw measurements, named captures and final previews. Keep ordinary Cargo profiles outside this workflow.
+- [x] Require the agent to check indirect references and summarise test outcomes, benchmark measurements and decisions where removal would invalidate the evidence. Replace obsolete links before deletion and check the resulting documents afterwards.
+- [x] Revalidate plan contents and target inventory during `review-experiments` and `apply-experiments`. Reject directly referenced files and changed reports. Use the [skill workflow](../skills/smart-cargo-target-dir-cleaning-strategy/SKILL.md#6-review-historical-experiments) for future cleanups.
+
+**Verification · 17 December 2026** — All 11 tests passed on Windows. In a disposable workspace, adding an active plan invalidated an approved experiment review. Removing the conflict allowed the selected binary and symbols to be deleted while the source, logs, measurements, frames and final preview survived. The real read-only probe identified the archived package discovery run, held the rotation run shared by Plans 00016 and 00017, and found no selectable files in the point cloud baseline. No real experiment was cleaned or historical reference removed.

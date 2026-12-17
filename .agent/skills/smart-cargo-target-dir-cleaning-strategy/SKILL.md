@@ -1,13 +1,13 @@
 ---
 name: smart-cargo-target-dir-cleaning-strategy
-description: Inspect and selectively clean Cargo target directories on Windows, Linux and macOS. Use for disk usage reports, old incremental caches including dependencies, and superseded test binaries and symbols. Preserve fast cargo dev builds.
+description: Inspect and selectively clean Cargo target directories on Windows, Linux and macOS. Review incremental caches, test binaries and archived experiments against project plans. Preserve benchmark evidence, reference images and fast cargo dev builds.
 ---
 
 # Smart Cargo target dir cleaning strategy
 
 Use [cargo_target.py](cargo_target.py) from the workspace root with Python 3.11+, Git and Cargo. It uses the standard library. Replace `python` with `python3` or `py -3.11` where appropriate. The commands below work in PowerShell and POSIX shells.
 
-**For inspection, run step 1 and stop.** A cleanup request permits review within its stated scope. Only apply a selection after the agent has reviewed the evidence and the user has authorised that scope. Leave ambiguous builds alone.
+**For inspection, run the relevant probe and stop.** Use steps 1–5 for Cargo caches and [step 6](#6-review-historical-experiments) for historical experiments. A cleanup request permits review within its stated scope. Only apply a selection after the agent has reviewed the evidence and the user has authorised that scope. Leave ambiguous builds alone.
 
 ## 1. Inspect without building
 
@@ -20,7 +20,7 @@ The probe asks Cargo for offline metadata and scans the workspace's dedicated `t
 - Show the user sorted tables of the largest areas, dependency extensions and incremental groups. Include oldest and largest variants, the data behind your recommendations and what you would keep. Use `--limit 0` for every row. Add `--save experiments/target-inspection.json` for a complete inventory of candidates, holds and session names. Use a fresh filename in an existing private directory outside `target/`.
 - **Logical** counts every path. **Unique** counts each device and file ID once within that row. **Last link** estimates bytes whose final link would disappear. Recalculate this across the selection. Summing individual estimates misses links shared across candidates. Sparse files, compression and other disk activity can change actual savings.
 - **Review** marks a candidate for investigation. Dates are UTC and use the newest modification anywhere within the variant. A frequently reused cache can be old. A no-change build may leave all its timestamps untouched.
-- Check [active plans](../../plans/) before recommending removal of experiment binaries, benchmark references or captures. The tool reports these areas but leaves them intact.
+- Check [active](../../plans/) and [archived plans](../../plans/archive/) before recommending removal of experiment binaries, benchmark references or captures. The ordinary Cargo workflow leaves these areas intact.
 
 ## 2. Establish live outputs for an authorised cleanup
 
@@ -44,7 +44,7 @@ The verified probe runs locked offline workspace no-run tests, examples, standal
 
 Cargo artifact hashes and incremental suffixes differ. Never infer a mapping from similar names or dates alone. Keep distinct library, binary, example, test, check, Clippy, default, dynamic and experimental caches. Protect `bevy_dylib`, its import library and third-party outputs. The tool holds working sessions, unrecognised layouts, variants touched during verification and at least the newest remaining complete variant per name. These are minimum protections. Keep any other potentially live variants even when selectable.
 
-The tool accepts only whole recognised incremental variants and hashed test outputs. Never prune sessions inside a retained variant. Leave dependency libraries, unversioned executables, release builds, fingerprints, locks, examples and research artifacts outside this selection. For retired probes, inspect `.d` source paths, current targets and plans and propose a separate scoped cleanup if needed. Avoid blanket `cargo clean`.
+The Cargo workflow accepts only whole recognised incremental variants and hashed test outputs. Never prune sessions inside a retained variant. Leave dependency libraries, unversioned executables, release builds, fingerprints, locks, examples and research artifacts outside this selection. For retired probes, inspect `.d` source paths, current targets and plans and propose a separate scoped cleanup if needed. Avoid blanket `cargo clean`.
 
 ## 4. Preview and apply
 
@@ -66,6 +66,42 @@ cargo build --locked --offline --features bevy/dynamic_linking
 ```
 
 Then repeat step 2 with a fresh report filename. Compare the build records and timings. Finish with the dynamic viewer warm and its second build fresh. Report reclaimed space, the largest remaining groups, skipped items, missing sessions and unexpected recompilation or relinking. A warm no-change build measures freshness. Only an actual edit can establish edit-to-run time. Never touch tracked sources to force a rebuild.
+
+## 6. Review historical experiments
+
+Start with the project's planning directories. Read the status, decisions, review log and outstanding comparisons for each relevant plan. **Prioritise experiments owned by archived plans**, then rank by recoverable bytes and age. Archiving alone does not establish that an experiment is disposable. Check whether a later investigation still uses its baseline.
+
+```text
+python .agent/skills/smart-cargo-target-dir-cleaning-strategy/cargo_target.py experiments --limit 0 --save experiments/runs.json
+```
+
+This read-only probe requires no live builds. It searches Markdown under `.agent/plans/`, `.agents/plans/`, `plans/` and `docs/plans/`, including their `archive/` subdirectories. It groups direct files separately from child runs. An active reference to a parent directory can protect multiple runs. The report lists plan locations and line numbers under `runs`, and exact file lists under `candidates[ID].paths`.
+
+| Status | Agent action |
+| --- | --- |
+| Archived | Review first. Verify the run is retired and the results will survive. |
+| Active or mixed | Keep. Check whether an active plan depends on an archived comparison. |
+| Unknown | Keep. Search for the experiment name, revision, script, filename and related work before deciding ownership. |
+
+Search other project planning locations, skills, README files and scripts too. The scanner follows literal paths and historical IDs. It can miss indirect links through another plan, variables, aliases or prose. Hold a candidate whenever the evidence conflicts. Never edit a live reference merely to make a run selectable.
+
+### Preserve evidence before deletion
+
+1. Read the relevant logs, CSVs, timing reports and comparisons. Keep source trees, crates, manifests, scripts, source archives, settings, logs and raw measurements. Identify any irreplaceable files under `target/` and recommend a durable home.
+2. For every plan that points at selected files, check whether the results already stand on their own. Where needed, summarise the revision, command or settings, hardware, test counts and outcome, benchmark baseline and comparison with units, visual findings, decision and caveats. Use measured figures only. If important evidence cannot be recovered, retain the files.
+3. Replace links and prose that would point at removed files with the verified summary or a durable reference. Preserve valid links and reproduction commands. Keep key visual comparisons in the project's reference directory when appropriate. If the last path disappears from a plan, an optional Markdown comment such as `<!-- experiment: study/revision -->` records historical ownership without a dangling link. Use the actual run ID, with no target prefix.
+4. **Run the probe again after any plan edit**, using a fresh report name. A changed plan invalidates earlier reports and reviews. Inspect the refreshed file list. The tool holds groups containing directly referenced files. The agent writes and checks the summaries.
+
+### Select and verify
+
+Review build outputs first. A build ID covers executable and symbol files for one run, plus recognised compiled artifacts inside nested Cargo profiles. A separate frames ID covers a directory's numbered PNG sequence. Select frames only when the scope includes old media and you have verified they are disposable intermediates. Preserve approved baselines, named captures, final animations and unresolved pixel comparisons. If even one file in a group needs to stay, skip that group.
+
+```text
+python .agent/skills/smart-cargo-target-dir-cleaning-strategy/cargo_target.py review-experiments experiments/runs.json --select "ID=Archived plan NUMBER, results retained under SECTION" --save experiments/runs-review.json
+python .agent/skills/smart-cargo-target-dir-cleaning-strategy/cargo_target.py apply-experiments experiments/runs-review.json --confirm TOKEN
+```
+
+Use the same authorisation, trusted reports and idle-workspace checks as step 4. After applying, check the actual removed paths against every affected document, including archived plans. Verify links, inspect the documentation diff and confirm the retained source and evidence still exist. If interrupted, reconcile the summaries with the actual files. Report recovered space, skipped runs and plan updates. Experiment-only cleanup leaves the primary Cargo profiles alone.
 
 ## Test the tool
 
