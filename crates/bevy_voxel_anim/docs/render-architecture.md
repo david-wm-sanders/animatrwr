@@ -1,0 +1,25 @@
+# bevy_voxel_anim — Render architecture
+
+Each voxel is a coloured point attached to a bone. Skinning moves the point's centre with the limb. The camera supplies the right and up axes of the square drawn around that centre. This lets the limb rotate while each square continues to face the camera.
+
+## What is shared?
+
+| Scope | Data |
+| --- | --- |
+| Model | The [geometry cache](../src/cache.rs) holds immutable packed points in a [pooled buffer](../src/point_pool.rs) and bind-pose bounds for each bone. Characters using the same model reuse both. |
+| Character | The root owns playback and the evaluated skeleton. Its render child selects a [pose row](../src/poses.rs). A separate [character row](../src/render/characters.rs) records the world transform, appearance and where to find the pose and points. |
+| Render device | One [shared index buffer](../src/render/shared_index_buffer.rs) supplies the repeating quad pattern. Each draw uses the prefix needed for its point count. |
+
+Two characters can share a model and play different clips at different times. Sharing a buffer saves allocations while separate rows keep their poses independent.
+
+## From pose to pixels
+
+1. In the main world, [animation](../src/animation.rs) samples and blends particle positions on the CPU, then derives bone matrices. [Bounds](../src/bounds.rs) follow the posed bones and include the billboard extent so Bevy can cull the character per camera.
+2. The [renderer](../src/render.rs) extracts draw data and queues visible characters in Bevy's opaque 3D phase. One indexed draw per character per view uses two instances for the surface and its wider, depth-biased outline.
+3. The [billboard shader](../src/skinned_billboard.wesl) derives the point and corner from the vertex index and the character and layer from the instance index. It transforms the posed centre into world space before expanding the square. Both layers write scene depth in the main pass.
+
+## Where skinning runs
+
+By default the vertex shader applies the bone matrix to each point. The optional `experimental-compute-skinning` feature can [precompute posed centres](../src/render/skinning.rs) for reuse across corners, layers and cameras. This trades extra buffer space for fewer repeated transforms. Both paths use the same CPU pose and billboard draw.
+
+See [the plugin entry point](../src/lib.rs) for scheduling and the [workspace overview](../../../docs/architecture.md) for how the viewer and exporter use the plugin.

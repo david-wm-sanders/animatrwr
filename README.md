@@ -321,16 +321,11 @@ Models share GPU storage pages. Both instances read the same range of eight-byte
 
 ## Development
 
-See the [viewer development guide](docs/viewer-development.md) for input contexts, new actions, Feathers widgets, Fluent catalogues and translation tests.
+See the [workspace architecture](docs/architecture.md) for crate responsibilities, the [render architecture](crates/bevy_voxel_anim/docs/render-architecture.md) for voxel drawing and the [viewer guide](docs/viewer-development.md) for controls, UI and localisation.
 
 Agent workflows cover [benchmark comparisons](.agent/skills/benchmark-lab-bench/SKILL.md) and [rendering and export checks](.agent/skills/photographrwr/SKILL.md).
 
-- `crates/bevy_voxel_anim/` handles spawning, clip evaluation, the shared index buffer and voxel bind groups. The update order is Controls → Spawn → Animate → UploadMaterials → DebugDraw.
-- `src/plugins/viewer/` manages selection, camera controllers, stress test, gizmos and UI. Input runs in mode, search and shortcut order.
-- `src/plugins/photographrwr/` handles headless exports and shares capture and PNG output with the viewer.
-- `crates/rwr_catalog/` discovers installations and indexes model paths without Bevy. Its optional `bevy` feature provides the shared asset source and catalogue loading for the viewer and Photographrwr.
-- `crates/rwr_data/` reads XML and validates references without Bevy.
-- `crates/bevy_rwr_assets/` prepares typed assets and skeleton frames. Add `RwrAssetPlugin` after Bevy's asset support to load files without rendering. `VoxelAnimPlugin` installs it automatically if absent.
+For loading without rendering, add `RwrAssetPlugin` after Bevy's asset support. `VoxelAnimPlugin` installs it automatically if absent. See [character scheduling](docs/workspace-migration.md#schedule-character-systems) for the update order and extension points.
 
 From the repository root, `cargo dev` runs the viewer with dynamic linking and `cargo rel` runs the release build. Pass application arguments after `--`. Run `cargo doc --workspace --no-deps --open` to browse the crate documentation and `cargo test --workspace` for tests and Rustdoc examples across all packages.
 
