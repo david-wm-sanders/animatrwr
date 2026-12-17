@@ -8,6 +8,8 @@ Can we render the existing voxel point buffers directly, keep the depth-aware ou
 
 **Next** — Carry [7B.2 compute skinning](#7b2--skin-once-and-reuse-both-layers) into [6D](#stage-6d--cpu-built-multi-draw-indirect) and [7A](#stage-7a--gpu-built-indirect-commands-and-counts). Compare CPU-built indirect commands with direct draws using the same posed centres. Then move character culling and command generation to the GPU. This sets the experimental path. The production default stays unchanged.
 
+**Research order** — Continue with 6D → 7A → [7C.1](#7c1--measure-which-voxels-contribute). Share that visibility audit with [Plan 00025](plan_00025_compute_rasterisation.md#relationship-to-plan-00018). Build the staged compute rasteriser before testing fusion. Keep conventional billboards viable for devices and workloads where compute rasterisation is unavailable or slower.
+
 **Surface opacity** — [7C](#stage-7c--voxel-visibility-and-surface-opacity) will investigate per-voxel visibility. Use the winning surface voxel’s opacity once per sample, including for a bottom-to-top reveal.
 
 **Current builds** — The viewer, LAB BENCH, Photographrwr and standalone plugin use pooled points, the shared pose table and the shared index buffer by default. Use `cargo dev` with no renderer flags. Revision `569c0b0` preserves both paths for the deferred comparison. The original baseline is `e992a54`. Revision `14580b2` preserves the four earlier experimental configurations.
@@ -1494,11 +1496,20 @@ Keep CPU pose evaluation, the read-only 6C character table, pooled point pages, 
 
 | Path | Character visibility | Skinning | Submission | Additional requirements |
 | --- | --- | --- | --- | --- |
+| 6C · Production | CPU per view | Vertex | Direct indexed draws | Vertex-stage storage access and sufficient binding limits |
 | 7B.2 · Direct reference | CPU per view | Compute over visible union | Direct indexed draws | Compute and scratch storage |
 | 6D · E5 | CPU per view | Same as 7B.2 | CPU-built arguments and CPU count | Indirect execution and non-zero indirect first instance |
 | 7A · E6 | GPU per view | Compute over GPU-selected union | GPU-built arguments and GPU count | Writable visibility, argument and count buffers, indirect count support |
 
 The local RTX 5070 Ti reported `multiDrawIndirect`, `drawIndirectFirstInstance` and `drawIndirectCount` in `vulkaninfo`. Check Bevy's enabled device features and limits. If indirect submission is unavailable, retain CPU visibility and direct 7B.2 draws. Preserve the existing 6C vertex fallback when compute itself is unavailable or unready. Record the path actually used and exclude fallback frames from experimental comparisons.
+
+#### Hardware coverage and fallback
+
+Treat the rows above as candidate paths. Device features determine eligibility. Matched measurements determine which eligible path is worth maintaining. [Compute rasterisation](plan_00025_compute_rasterisation.md#stage-6--fuse-skinning-and-rasterisation) is a separate option with its own storage and atomic requirements. It can work without indirect drawing.
+
+- [ ] Exercise missing indirect count support, missing indirect first instance, insufficient centre storage and unavailable compute. Try 6D when only GPU counts are unavailable, 7B.2 when indirect drawing is unavailable and 6C when compute cannot run. Use only verified paths included in the build. Check the base storage requirements before offering 6C.
+- [ ] Compare full and partial grids on a lower-spec or integrated GPU when available. Include native versus emulated multi-draw, memory pressure, frame p95 and capture parity. Forced feature limits can verify fallback logic. Record hardware coverage gaps separately.
+- [ ] At Stage 8, recommend the smallest set of supported paths. Keep automatic selection provisional until measurements justify it. Share packed points, poses, character records, camera conventions and visibility inputs across backends.
 
 ### Stage 7B — Compute skinning
 
