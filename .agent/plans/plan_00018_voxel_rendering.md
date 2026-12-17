@@ -1,6 +1,6 @@
 # animatrwr — Voxel rendering and GPU draw strategies
 
-**Status** — 8-byte records adopted · Pooling accepted · 6A.3 complete · 6A.4 next · Measure shared Bevy materials before custom bindings · Pre-6.1 skipped by request · Bevy 0.20.1
+**Status** — 8-byte records adopted · Pooling accepted · 6A.4 complete · 6A.5 next · Custom bind groups · Pre-6.1 skipped by request · Bevy 0.20.1
 
 Can we render the existing voxel point buffers directly, keep the depth-aware outlines and sustain 60 FPS in a fully visible LAB BENCH grid? Investigate frame time, geometry memory and grid entry cost separately.
 
@@ -20,7 +20,7 @@ Can we render the existing voxel point buffers directly, keep the depth-aware ou
 | 5 | [Compact point records](#stage-5--compact-point-records) | Complete · [8-byte records adopted](#52-results) |
 | Pre-6 | [Retire runtime hollowing](#pre-stage-6--retire-runtime-hollowing) | Complete · Pre-6.1 skipped by request · [Reference](#pre-64--verify-and-establish-the-pooling-reference) |
 | 6 | [Pool immutable voxel points](#stage-6--pool-immutable-voxel-points) | Complete · E1 accepted · [Results](#64-results--9181a3a) |
-| 6A | [Share material bindings](#stage-6a--share-material-bindings) | [6A.3 next](#6a3--share-the-bevy-material) · [B · Shared Bevy material](#6a1--separate-draw-ownership-from-materials) then [C · Custom bind groups](#6a5--replace-bevy-materials-with-custom-bind-groups) |
+| 6A | [Share material bindings](#stage-6a--share-material-bindings) | [6A.4 · Quick baseline](#6a4--record-a-quick-baseline) complete · [6A.5 · Custom bind groups](#6a5--replace-bevy-materials-with-custom-bind-groups) next |
 | 6B | [Compare draw submission options](#stage-6b--compare-draw-submission-options) | Optional · Decide after the binding comparison |
 | 7 | [Evaluate compute skinning and culling](#stage-7--evaluate-compute-skinning-and-culling) | Conditional · F |
 | 8 | [Verify and decide](#stage-8--verify-and-decide) | Pending · Checkpoint C |
@@ -186,7 +186,7 @@ flowchart TD
     AP --> CP[Pre-6A.3 · Compact the character uniform]
     CP --> AF[64-byte character uniform]
     AF --> MB[6A.3–4 · Share one Bevy material per buffer pair]
-    MB --> RB{Shared material verified and measured?}
+    MB --> RB{Quick baseline recorded?}
     RB -->|No| R
     RB -->|Yes| MC[6A.5–6 · Custom bind groups and matched comparison]
     MC --> D6[6A.7 · Choose direct renderer]
@@ -813,7 +813,7 @@ Values are medians of six per-run medians / p95s in ms per build and view. Trans
 
 **Decision** — Implement **B · Shared Bevy material** first. Measure and preserve it, then implement **C · Custom bind groups** on top of the same per-draw data. Here B and C refer to the two binding approaches. The earlier geometry options retain their original names and [Stage 4](#stage-4--compare-billboard-strategies) stays deferred.
 
-**Question** — How much work can we remove by sharing the material? Once shared, what further benefit comes from managing group 3 ourselves? Compare E1 → B to measure the combined effect of moving settings, packing the character uniform and sharing materials. Compare the 64-byte control → B to isolate material sharing. Compare B → C to isolate the change in binding ownership. Keep each verified revision and its release binary so the comparisons remain reproducible without permanent feature flags.
+**Question** — What does managing group 3 ourselves add beyond sharing one Bevy material per buffer pair? Use B (`981866d`) as the baseline for C. Compare B and C under matched conditions in 6A.6, with E1 as the earlier pooled reference.
 
 #### What stays fixed
 
@@ -847,7 +847,7 @@ These targets assume consecutive compatible draws. Record interleaving with othe
 
 **Checks** — Replacement materials preserved draw ownership. Substituting an equal-sized neighbour on the same page or a different pose slot invalidated the pair. The [GPU test](../../crates/bevy_voxel_anim/src/point_pool/tests.rs) checked missing pages, pending writes, slot reuse and device recreation. The [draw command](../../crates/bevy_voxel_anim/src/render.rs) checks readiness before issuing the draw and records capture submission only afterwards. [Installed tests](../../target/voxel-rendering/20f44ab/installed.log) covered package switches and one page each for 266, 23, 217 and 184 models. Both [F12 checks](../../target/voxel-rendering/20f44ab/f12.log) passed, including model changes during capture.
 
-**Image comparison** — Replayed the [five 640 × 640 requests](../../target/voxel-rendering/20f44ab/requests.txt) with the [debug binary](../../target/voxel-rendering/20f44ab/hash.txt). All [PNG hashes](../../target/voxel-rendering/20f44ab/images.txt) matched E1 for the agent, panda, pink cowboy, stick overlay and Workshop model. Performance measurements belong to 6A.4.
+**Image comparison** — Replayed the [five 640 × 640 requests](../../target/voxel-rendering/20f44ab/requests.txt) with the [debug binary](../../target/voxel-rendering/20f44ab/hash.txt). All [PNG hashes](../../target/voxel-rendering/20f44ab/images.txt) matched E1 for the agent, panda, pink cowboy, stick overlay and Workshop model.
 
 **Verification** — [Commands and exit codes](../../target/voxel-rendering/20f44ab/checks.txt) cover formatting, locked workspace checks, strict Clippy, 44 standalone tests and 249 workspace tests (16 ignored). Ran 12 of the ignored GPU and installed-content checks separately. All passed. [Plugin documentation](../../target/voxel-rendering/20f44ab/docs.log) built successfully.
 
@@ -892,7 +892,7 @@ struct Character {
 | Same grid, unchanged | 532 | 42,560 B | 59,584 B | 68,096 B |
 | Back to single | 2 | 160 B | 224 B | 68,096 B |
 
-The extra fields fit existing padding on this adapter. The writer retains its largest allocation across the transition. Keep this in mind when comparing steady single-camera costs after visiting the grid in 6A.4.
+The extra fields fit existing padding on this adapter. The writer retains its largest allocation across the transition. Account for retained capacity when comparing B and C.
 
 **Visual checks** — The [shared index GPU test](../../tests/shared_index_buffer.rs) checked two instances of the same model at different animation times. It moved the lower instance to another key and changed its size and palette while the upper instance stayed paused. A third instance had its centre outside the frustum. Four columns of cyan outline remained visible. The [F12 checks](../../target/voxel-rendering/f6edb41/f12.log) changed live settings and playback during capture, then removed live draws during a later capture. The saved images matched the paused control. Replayed the [five reference requests](../../target/voxel-rendering/f6edb41/requests.txt) with the [debug build](../../target/voxel-rendering/f6edb41/hash.txt). Each [640 × 640 PNG](../../target/voxel-rendering/f6edb41/images.txt) matched E1 byte for byte.
 
@@ -917,11 +917,11 @@ Start from `7e90dab`. Make the following changes in order, updating [Rust extrac
 - [x] Verify the final field order in both languages. The matrix starts at byte 0, followed by `packed_outline_color` at 64, `packed_pose_and_flags` at 68, `point_offset` at 72, `billboard_width` at 76 and `outline_depth_offset` at 80. Extend the [uniform tests](../../crates/bevy_voxel_anim/src/render/uniform_tests.rs) to check encoded bytes, shader size, stride, capacity and queue writes across grid entry and exit.
 - [x] Repeat the two-instance GPU fixture, frustum-edge and framing checks, F12 and the five E1 captures. Require exact parity for the default palette. Record custom-colour differences separately. Retain the verified revision as the control for material sharing.
 
-**Exit** — Both passes render correctly with the compact record. Expect the same dynamic stride on the tested adapter. Measure timing separately in 6A.4. Continue with the [64-byte character uniform](#64-byte-character-uniform).
+**Exit** — Both passes render correctly with the compact record. Expect the same dynamic stride on the tested adapter. Continue with the [64-byte character uniform](#64-byte-character-uniform).
 
 ##### Pre-6A.3 results · Based on `e26a644`
 
-**Matched renders** — Replayed the [five E1 requests](../../target/voxel-rendering/e26a644/colour/requests.txt) after each step. The agent, panda, cowboy, skeleton overlay and Workshop PNGs matched E1 byte for byte after [width](../../target/voxel-rendering/e26a644/width/images.txt), [pose and flags](../../target/voxel-rendering/e26a644/flags/images.txt) and [outline colour](../../target/voxel-rendering/e26a644/colour/images.txt) packing. The final [debug binary hash](../../target/voxel-rendering/e26a644/colour/hash.txt) identifies the visual control. Use a release build of the committed revision for timing in 6A.4.
+**Matched renders** — Replayed the [five E1 requests](../../target/voxel-rendering/e26a644/colour/requests.txt) after each step. The agent, panda, cowboy, skeleton overlay and Workshop PNGs matched E1 byte for byte after [width](../../target/voxel-rendering/e26a644/width/images.txt), [pose and flags](../../target/voxel-rendering/e26a644/flags/images.txt) and [outline colour](../../target/voxel-rendering/e26a644/colour/images.txt) packing. The final [debug binary hash](../../target/voxel-rendering/e26a644/colour/hash.txt) identifies the visual control.
 
 **Layout** — [Encoded bytes](../../crates/bevy_voxel_anim/src/render/uniform_tests.rs) confirmed offsets 0, 64, 68, 72, 76 and 80. The shader record fell from 112 to 96 bytes. The [GPU writer fixture](../../target/voxel-rendering/e26a644/stride.log) found the same 128-byte stride at 64-byte alignment for both records on the RTX 5070 Ti. Each requested 256 bytes for a fresh pair, then 68,096 bytes for 532 draws, an unchanged grid and the return to one character. The writer retains its capacity. These are queue requests, with no timing or driver traffic claim.
 
@@ -975,14 +975,16 @@ The writer retained the grid capacity for the unchanged grid and on return to on
 
 **Capture** — [F12 tests](../../target/voxel-rendering/96752b5/f12.log) verified that the frozen pair shared one material with the same point page and a distinct pose buffer before switching live models. The four installed captures each returned to one material. The [five Photographrwr reference images](../../target/voxel-rendering/96752b5/shared/images.txt) matched E1 byte for byte. [Commands](../../target/voxel-rendering/96752b5/shared/requests.txt) and [debug binary hash](../../target/voxel-rendering/96752b5/shared/hash.txt) are retained locally.
 
-**Verification** — [Commands and exit codes](../../target/voxel-rendering/96752b5/checks.txt) cover formatting, all-target checks, strict Clippy, plugin documentation, 53 standalone tests and 258 workspace tests. Ran 12 of the 17 ignored tests separately, including installed packages, rendering, capture and buffer growth. All passed. The material count measures sharing across live children. Group 3 selections and performance remain for 6A.4.
+**Verification** — [Commands and exit codes](../../target/voxel-rendering/96752b5/checks.txt) cover formatting, all-target checks, strict Clippy, plugin documentation, 53 standalone tests and 258 workspace tests. Ran 12 of the 17 ignored tests separately, including installed packages, rendering, capture and buffer growth. All passed. The material count measures sharing across live children. Group 3 selections remain for 6A.6.
 
-#### 6A.4 — Measure B against E1
+#### 6A.4 — Record a Quick baseline
 
-- [ ] Run the [comparison protocol](#binding-comparison-protocol) with E1 and B. Include the [64-byte control](#64-byte-character-uniform) so the impact of packing stays separate from material reuse. Record the actual number of material assets, bind group creations, group 3 selections and dynamic offsets. Confirm whether the group stays bound across adjacent draws. Identify any unexpected binding churn before moving on.
-- [ ] Check spawning, transitions and extraction separately from steady playback. Record extra character upload cost, including paused frames. Keep a revision, binary, captures and summary for B as the direct control for C.
+- [x] Run one full-grid vanilla Quick benchmark on B (`981866d`) with `cargo run --release --locked -- --benchmark --package game/vanilla`.
+- [x] Save the release binary and record playing and paused median and p95 frame times. Flag any obvious regression before 6A.5.
 
-**Review after B** — Inspect correctness and results together before replacing the Bevy material path. Resolve unintended differences first. A neutral FPS result still supplies the comparison needed for C.
+**[Quick results](../../target/voxel-rendering/981866d/quick.csv)** — One run, 250 samples per state. Median / p95 frame times were **1.997 / 2.521 ms playing** and **1.930 / 2.409 ms paused**. Zero material writes in both states. Cache misses held at 266 across three cycles. No obvious regression against the [earlier Standard results](#64-results--9181a3a). Reserve matched comparisons for 6A.6.
+
+**[Run conditions](../../target/voxel-rendering/981866d/quick.log)** — RTX 5070 Ti, Vulkan 617.42, 800 × 600, AutoNoVsync, 266 vanilla models, 562,442 points, local `running`, local transport 150°–175°, sticks off. [Release binary](../../target/voxel-rendering/981866d/animatrwr-release.exe) and [verified SHA-256](../../target/voxel-rendering/981866d/hash.txt) retained locally.
 
 #### 6A.5 — Replace Bevy materials with custom bind groups
 
@@ -1012,7 +1014,7 @@ The writer retained the grid capacity for the unchanged grid and on return to on
 
 #### Binding comparison protocol
 
-Apply this checklist at both measurement steps. Record the two results separately in the review log.
+Use this checklist in 6A.6 for the matched comparison.
 
 | Check | Evidence required for each build |
 | --- | --- |
@@ -1094,7 +1096,7 @@ Apply this checklist at both measurement steps. Record the two results separatel
 | 6A.2 · Per-draw appearance | Based on `f6edb41` · [Results](#6a2--move-appearance-into-the-character-uniform) | Independent appearance verified. Both layouts use a 128-byte stride on the tested device. Five E1 images matched. Compact the character uniform before sharing materials. |
 | Pre-6A.3 · Compact character uniform | Based on `e26a644` · [Results](#pre-6a3--compact-the-character-uniform) | 96-byte record with unchanged 128-byte stride. All 15 reference comparisons matched. Proceed to affine and half-precision packing. |
 | Pre-6A.3 · Affine and half precision | Based on `8a5c623` · [Results](#64-byte-character-uniform) | 64-byte record and stride on the tested adapter. Use this layout as the control for material sharing. |
-| 6A.3 · Shared material ownership | Based on `96752b5` · [Results](#6a3--share-the-bevy-material) | One live material shared by 532 vanilla draws. Keep direct drawing. Measure binding selections and timing separately in 6A.4. |
-| 6A.4 · Shared Bevy material | | |
+| 6A.3 · Shared material ownership | `981866d` · [Results](#6a3--share-the-bevy-material) | User confirmed `cargo dev` passed. One material serves 532 vanilla draws. Use B as the baseline for custom bindings. |
+| 6A.4 · [Quick baseline](#6a4--record-a-quick-baseline) | `981866d` · One full-grid run | Retain B for comparison with custom bindings in 6A.6. |
 | 6A.7 · Direct renderer selection | | |
 | C · Production recommendation | | |
