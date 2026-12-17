@@ -14,6 +14,7 @@ Extend the [cleaning skill](../skills/smart-cargo-target-dir-cleaning-strategy/S
 | 4 | [Verification and handover](#stage-4--verification-and-handover) | Complete on Windows |
 | 5 | [Historical experiments and plan references](#stage-5--historical-experiments-and-plan-references) | Complete on Windows |
 | 6 | [Verified object ownership](#stage-6--verified-object-ownership) | Complete on Windows |
+| 7 | [Retired debug outputs](#stage-7--retired-debug-outputs) | Complete on Windows |
 
 ## Stage 1 — Inventory
 
@@ -99,3 +100,13 @@ python -B -m unittest discover -s .agent/skills/smart-cargo-target-dir-cleaning-
 The other 100 groups comprised 63 incremental variants and 37 test pairs. They included the 96 earlier review leads and four additional `hollowrwr` groups from before `tempfile` became a required dependency in `d10e4ae`. Together they accounted for an estimated **58.45 GiB** of last-link bytes. No real files were selected or removed. Generate a fresh verified report before cleanup.
 
 The embedded path convention remains toolchain-dependent. A sample of 30 files each from `dep-graph.bin`, `query-cache.bin`, `work-products.bin` and `metadata.rmeta` yielded no matching hashed output paths. Keep objectless variants unresolved pending independent evidence.
+
+## Stage 7 — Retired debug outputs
+
+- [x] Add a separate [retired program inventory](../skills/smart-cargo-target-dir-cleaning-strategy/SKILL.md#retired-debug-outputs) for experimental tests, binaries and examples. Check Cargo targets, fingerprints, dep-info, source presence, plan references and verified live outputs.
+- [x] Group executable and PDB companions. Protect top-level debug aliases by default. Support explicit review of matching hard links together with the original pair.
+- [x] Require two independent reasons, preserve the six-hour minimum age and revalidate the complete selection before removal.
+
+**Verification · 17 December 2026** — All 32 tests passed on Windows, including a disposable CLI cleanup with four hard-linked paths, plan drift rejection and retained metadata checks. POSIX executable permissions were simulated. Native Linux and macOS checks remain open.
+
+The read-only scan matched the earlier inventory and found 15 groups totalling 18.06 GiB of unique data. With the saved build records and ages at this scan, eight groups totalling 9.35 GiB were available for review. Including matching aliases added the older `pool_audit` pair for a total of 10.67 GiB across nine groups. Six groups were under six hours old. These figures are estimates. No real outputs were removed.

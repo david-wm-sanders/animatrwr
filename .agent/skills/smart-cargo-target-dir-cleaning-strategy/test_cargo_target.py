@@ -9,6 +9,7 @@ import sys
 import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
+from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
 
@@ -607,6 +608,141 @@ class ExperimentTests(unittest.TestCase):
         )
 
 
+def retired_program(target, name="old", kind="example", hashed=False):
+    area = "examples" if kind == "example" else "deps"
+    suffix = "abcdef0123456789"
+    stem = f"{name}-{suffix}" if hashed else name
+    program = target / f"debug/{area}/{stem}.exe"
+    program.parent.mkdir(parents=True, exist_ok=True)
+    symbols = program.with_suffix(".pdb")
+    for f in (program, symbols):
+        f.write_bytes(b"fixture")
+        os.utime(f, (100000, 100000))
+    fp = target / f"debug/.fingerprint/fixture-{suffix}/{kind}-{name}.json"
+    fp.parent.mkdir(parents=True, exist_ok=True)
+    fp.write_text(
+        json.dumps(
+            {
+                "rustc": 1,
+                "target": 2,
+                "profile": 3,
+                "path": 4,
+                "config": 5,
+                "compile_kind": 0,
+                "rustflags": [],
+                "declared_features": "[]",
+                "deps": [],
+            }
+        )
+    )
+    entry = {
+        "example": f"examples/{name}.rs",
+        "test-integration-test": f"tests/{name}.rs",
+    }.get(kind, "src/main.rs")
+    program.with_suffix(".d").write_text(
+        f"{program}: {entry}\n# env-dep:CARGO_PKG_NAME=fixture\n", encoding="utf-8"
+    )
+    return program, symbols, fp
+
+
+class RetiredTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory(prefix="retired fixture ")
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name).resolve()
+        self.target = self.root / "target"
+        self.workspace = tool.Workspace(
+            self.target, {"fixture": ["fixture"]}, {}, ("Cargo.toml",)
+        )
+
+    def rows(self, aliases=False, live=(), locked=(), executable=None):
+        entries, skipped = tool.scan(self.target)
+        self.assertFalse(skipped)
+        if executable:
+            key = executable.relative_to(self.target).as_posix()
+            entries[key] = replace(entries[key], mode=entries[key].mode | 0o111)
+        inv = tool.CargoInventory(
+            entries,
+            self.workspace.packages,
+            [{"artifacts": [{"files": live}], "start": tool.time.time_ns()}],
+            locked,
+            retired_workspace=self.workspace,
+            include_aliases=aliases,
+        )
+        return {r["name"]: r for r in inv.rows.values()}
+
+    def test_removed_target_needs_exact_dep_info_and_valid_fingerprint(self):
+        exe, pdb, fp = retired_program(
+            self.target, "old", "test-integration-test", True
+        )
+        self.assertFalse(self.rows()["old"]["hold"])
+        self.assertFalse(self.rows(locked={"old"}))
+        self.assertEqual(
+            self.rows(live=[exe.relative_to(self.target).as_posix()])["old"]["hold"],
+            "live build",
+        )
+        source = self.root / "tests/old.rs"
+        source.parent.mkdir()
+        source.touch()
+        self.assertEqual(self.rows()["old"]["hold"], "source still present")
+        source.unlink()
+        fp.write_text("broken")
+        self.assertEqual(self.rows()["old"]["hold"], "unverified fingerprint")
+        exe.with_suffix(".d").write_text(f"{exe}.other: tests/old.rs")
+        self.assertEqual(self.rows()["old"]["hold"], "unverified dep-info")
+        self.workspace.packages["fixture"].append("old")
+        self.assertFalse(self.rows())
+        self.assertTrue(pdb.exists())
+
+    def test_protect_incomplete_companions_other_links_and_foreign_outputs(self):
+        exe, pdb, fp = retired_program(self.target)
+        os.link(exe, self.root / "external")
+        self.assertEqual(self.rows(True)["old"]["hold"], "unrecognised links")
+        pdb.unlink()
+        self.assertEqual(self.rows()["old"]["hold"], "missing PDB")
+        fp.unlink()
+        self.assertFalse(self.rows())
+
+    def test_aliases_require_identity_name_and_all_links(self):
+        exe, pdb, _ = retired_program(self.target, "old_audit", "bin")
+        alias = self.target / "debug/old-audit.exe"
+        os.link(exe, alias)
+        self.assertEqual(self.rows(True)["old_audit"]["hold"], "partial aliases")
+        os.link(pdb, self.target / "debug/old_audit.pdb")
+        self.assertEqual(self.rows()["old_audit"]["hold"], "debug aliases excluded")
+        row = self.rows(True)["old_audit"]
+        self.assertEqual(len(row["paths"]), 4)
+        self.assertFalse(row["hold"])
+        self.assertEqual(row["sizes"], (28, 14, 14))
+        self.assertEqual(
+            self.rows(True, ["debug/old-audit.exe"])["old_audit"]["hold"], "live build"
+        )
+        alias.rename(alias.with_name("unrelated.exe"))
+        self.assertEqual(self.rows(True)["old_audit"]["hold"], "unrecognised links")
+
+    def test_recent_symbol_and_direct_plan_reference(self):
+        exe, pdb, _ = retired_program(self.target)
+        os.utime(pdb, None)
+        self.assertEqual(self.rows()["old"]["hold"], "under 6h")
+        plan = self.root / ".agent/plans/archive/test.md"
+        plan.parent.mkdir(parents=True)
+        plan.write_text("See target/debug/examples/old.exe")
+        self.assertEqual(self.rows()["old"]["hold"], "referenced by plan")
+        self.assertTrue(exe.exists())
+
+    def test_extensionless_posix_and_split_symbols(self):
+        exe, pdb, _ = retired_program(self.target)
+        exe.with_suffix(".d").write_text(f"{exe.with_suffix('')}: examples/old.rs")
+        pdb.unlink()
+        exe = exe.rename(exe.with_suffix(""))
+        with patch.object(tool.RetiredOutputs, "extensionless", True):
+            self.assertFalse(self.rows(executable=exe)["old"]["hold"])
+            exe.with_suffix(".dSYM").mkdir()
+            self.assertEqual(
+                self.rows(executable=exe)["old"]["hold"], "separate symbols or library"
+            )
+
+
 class WorkflowTests(unittest.TestCase):
     def test_disposable_workspace(self):
         tmp = tempfile.TemporaryDirectory(prefix="cargo cleaning fixture ")
@@ -766,6 +902,58 @@ class WorkflowTests(unittest.TestCase):
             "--confirm",
             tool.digest(final)[:16],
             error="Inventory changed",
+        )
+
+        # Retired binaries use verified Cargo evidence and exact companion paths.
+        exe, pdb, fp = retired_program(target, "old_audit", "bin")
+        alias = target / "debug/old-audit.exe"
+        symbol = target / "debug/old_audit.pdb"
+        os.link(exe, alias)
+        os.link(pdb, symbol)
+        cli("probe", "--include-debug-aliases", error="requires --retired")
+        cli("probe", "--retired", "--save", "inspect.json")
+        cli(
+            "review",
+            "inspect.json",
+            "--save",
+            "unchecked.json",
+            "--select",
+            "bad=test",
+            error="--verify-builds",
+        )
+        cli(
+            "probe",
+            "--retired",
+            "--include-debug-aliases",
+            "--verify-builds",
+            "--save",
+            "retired.json",
+        )
+        retired = json.loads((root / "retired.json").read_text())
+        (key,) = retired["candidates"]
+        args = [
+            "review",
+            "retired.json",
+            "--save",
+            "retired-review.json",
+            "--select",
+            key + "=temporary audit target removed",
+        ]
+        cli(*args, error="--corroborate")
+        preview = cli(*args, "--corroborate", key + "=historical test recorded")
+        for f in (exe, pdb, alias, symbol):
+            self.assertIn(f.relative_to(target).as_posix(), preview)
+        reviewed = json.loads((root / "retired-review.json").read_text())
+        args = ["apply", "retired-review.json", "--confirm", tool.digest(reviewed)[:16]]
+        warning = root / "plans/review.md"
+        warning.parent.mkdir()
+        warning.write_text("Still needed at target/debug/old-audit.exe")
+        cli(*args, error="Inventory changed")
+        warning.unlink()
+        cli(*args)
+        self.assertFalse(any(f.exists() for f in (exe, pdb, alias, symbol)))
+        self.assertTrue(
+            fp.exists() and exe.with_suffix(".d").exists() and sentinel.exists()
         )
 
         # Experiment reviews have their own scope and need no live builds.

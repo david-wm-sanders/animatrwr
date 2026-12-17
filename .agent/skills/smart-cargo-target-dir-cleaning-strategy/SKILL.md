@@ -7,7 +7,7 @@ description: Inspect and selectively clean Cargo target directories on Windows, 
 
 Use [cargo_target.py](cargo_target.py) from the workspace root with Python 3.11+, Git and Cargo. It uses the standard library. Replace `python` with `python3` or `py -3.11` where appropriate. The commands below work in PowerShell and POSIX shells.
 
-**For inspection, run the relevant probe and stop.** Use steps 1–5 for Cargo caches and [step 6](#6-review-historical-experiments) for historical experiments. A cleanup request permits review within its stated scope. Only apply a selection after the agent has reviewed the evidence and the user has authorised that scope. Leave ambiguous builds alone.
+**For inspection, run the relevant probe and stop.** Use steps 1–5 for Cargo caches, [retired debug outputs](#retired-debug-outputs) for old experimental programs and [step 6](#6-review-historical-experiments) for historical experiment directories. A cleanup request permits review within its stated scope. Only apply a selection after the agent has reviewed the evidence and the user has authorised that scope. Leave ambiguous builds alone.
 
 ## 1. Inspect without building
 
@@ -89,7 +89,28 @@ Check that the two reasons actually establish different facts. The script reject
 
 Cargo artifact hashes and incremental suffixes differ. Never infer a mapping from similar names or dates alone. Keep distinct library, binary, example, test, check, Clippy, default, dynamic and experimental caches. Protect `bevy_dylib`, its import library and third-party outputs. The tool holds working sessions, unrecognised layouts, variants touched during verification and at least the newest remaining complete variant per name. These are minimum protections. Keep any other potentially live variants even when selectable.
 
-The Cargo workflow accepts only whole recognised incremental variants and hashed test outputs. Never prune sessions inside a retained variant. Leave dependency libraries, unversioned executables, release builds, fingerprints, locks, examples and research artifacts outside this selection. For retired probes, inspect `.d` source paths, current targets and plans and propose a separate scoped cleanup if needed. Avoid blanket `cargo clean`.
+The ordinary Cargo workflow accepts only whole recognised incremental variants and hashed test outputs. Never prune sessions inside a retained variant. Leave dependency libraries, unversioned executables, release builds, fingerprints, locks, examples and research artifacts outside this selection. Avoid blanket `cargo clean`.
+
+### Retired debug outputs
+
+Use a separate report for old experimental tests, binaries and examples in `debug/deps` and `debug/examples`. This covers programs such as temporary renderer probes that disappeared from Cargo's target list. Start with a read-only inventory.
+
+```text
+python .agent/skills/smart-cargo-target-dir-cleaning-strategy/cargo_target.py probe --retired --age-window all --limit 0 --save experiments/retired-inspection.json
+```
+
+1. Inspect `candidates[ID].paths`, `evidence`, `hold` and last-link estimates. The tool excludes current targets and locked dependency names. It checks Cargo fingerprint ownership, the exact output rule in the matching `.d` file and the Rust entry point. Missing fingerprints or ambiguous ownership can exclude a file entirely. An unlisted file stays untouched.
+2. Check Git history, manifests, scripts, source trees and plans for the target and package names. Verify the probe is retired and its measurements survive. An absent target can belong to another active checkout, feature combination or ongoing experiment. For a renamed binary sharing `src/main.rs`, verify the old package and build command explicitly. The script checks the recorded Cargo package name. It cannot establish retirement from that name alone.
+3. On Windows review the executable and PDB together. On POSIX check executable permissions and separate symbols. Keep partial groups, surprising links, live outputs and files referenced by plans. If a reference must change, follow [the evidence preservation steps](#preserve-evidence-before-deletion) and probe again. Keep sources, fingerprints, `.d` files, libraries and benchmark evidence.
+4. **Top-level debug hard links are protected by default.** If the approved scope includes aliases, add `--include-debug-aliases` to the retired probe. This only admits an unhashed binary's matching top-level links with the same file identities, allowing Cargo's hyphen/underscore spelling. A Windows pair must have both aliases. Count each file once and review every path. Unrelated top-level files are never candidates.
+5. For an authorised cleanup, run the verified probe using the active configurations from step 2. It checks live output identities and skips incremental object scans in this mode. Every retired group requires **two independent reasons** at any selectable age. The six-hour protection still applies.
+
+```text
+python .agent/skills/smart-cargo-target-dir-cleaning-strategy/cargo_target.py probe --retired --verify-builds --features bevy_voxel_anim/experimental-compute-skinning --save experiments/retired-live.json
+python .agent/skills/smart-cargo-target-dir-cleaning-strategy/cargo_target.py review experiments/retired-live.json --select "ID=Temporary test removed in REV" --corroborate "ID=Verified replacement and retained results in PLAN" --save experiments/retired-review.json
+```
+
+Use actual IDs and evidence. Follow steps 4–5 with `retired-review.json` and its token. Review and apply recheck the plan hashes, target list, files and aliases. Any cleanup changes the inventory, so regenerate other reports before continuing.
 
 ## 4. Preview and apply
 
