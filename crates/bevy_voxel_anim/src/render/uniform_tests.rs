@@ -1,4 +1,4 @@
-use super::Character;
+use super::{Character, SkinnedUniforms, pack_pose_and_flags};
 use bevy::{
     prelude::*,
     render::{
@@ -16,38 +16,64 @@ struct TransformAndIndices {
     point_offset: u32,
 }
 
+// The 6A.2 layout includes both independent widths and two full flag words.
+#[derive(Default, ShaderType)]
+struct UnpackedCharacter {
+    world_from_local: Mat4,
+    outline_color: Vec4,
+    pose_slot: u32,
+    point_offset: u32,
+    point_size: f32,
+    outline_offset: f32,
+    outline_depth_offset: f32,
+    outline_mode: u32,
+    bone_color_mode: u32,
+}
+
 fn sample() -> Character {
     Character {
         world_from_local: Mat4::IDENTITY,
-        outline_color: Vec4::new(0.25, 0.5, 0.75, 1.0),
-        pose_slot: 7,
+        packed_outline_color: super::pack_color([0.25, 0.5, 0.75, 1.0]),
+        packed_pose_and_flags: 7 | super::FLAG_OUTLINE,
         point_offset: 91,
-        point_size: 1.5,
-        outline_offset: 0.25,
+        billboard_width: 2.,
         outline_depth_offset: 2.5,
-        outline_mode: 1,
-        bone_color_mode: 0,
     }
 }
 
 #[test]
 fn character_layout_matches_shader_offsets() {
     assert_eq!(TransformAndIndices::min_size().get(), 80);
-    assert_eq!(Character::min_size().get(), 112);
+    assert_eq!(UnpackedCharacter::min_size().get(), 112);
+    assert_eq!(Character::min_size().get(), 96);
     let mut buffer = encase::UniformBuffer::new(Vec::<u8>::new());
     let data = sample();
     buffer.write(&data).unwrap();
     let bytes = buffer.into_inner();
-    assert_eq!(bytes.len(), 112);
+    assert_eq!(bytes.len(), 96);
     assert_eq!(&bytes[..64], bytemuck::bytes_of(&data.world_from_local));
-    assert_eq!(&bytes[64..80], bytemuck::bytes_of(&data.outline_color));
-    assert_eq!(&bytes[80..84], &7u32.to_le_bytes());
-    assert_eq!(&bytes[84..88], &91u32.to_le_bytes());
-    assert_eq!(&bytes[88..92], &1.5f32.to_le_bytes());
-    assert_eq!(&bytes[92..96], &0.25f32.to_le_bytes());
-    assert_eq!(&bytes[96..100], &2.5f32.to_le_bytes());
-    assert_eq!(&bytes[100..104], &1u32.to_le_bytes());
-    assert_eq!(&bytes[104..108], &0u32.to_le_bytes());
+    assert_eq!(&bytes[64..68], &[64, 128, 191, 255]);
+    assert_eq!(&bytes[68..72], &0x0001_0007u32.to_le_bytes());
+    assert_eq!(&bytes[72..76], &91u32.to_le_bytes());
+    assert_eq!(&bytes[76..80], &2f32.to_le_bytes());
+    assert_eq!(&bytes[80..84], &2.5f32.to_le_bytes());
+}
+
+#[test]
+fn flags_leave_all_sixteen_pose_bits_independent() {
+    for (outline_mode, bone_color_mode, flags) in
+        [(0, 0, 0), (1, 0, 0x10000), (0, 1, 0x20000), (1, 1, 0x30000)]
+    {
+        let appearance = SkinnedUniforms {
+            outline_mode,
+            bone_color_mode,
+            ..default()
+        };
+        for slot in [0, 65_535] {
+            assert_eq!(pack_pose_and_flags(slot, &appearance), Some(slot | flags));
+        }
+        assert_eq!(pack_pose_and_flags(65_536, &appearance), None);
+    }
 }
 
 // Use the same writer as Bevy's UniformComponentPlugin. In 0.20.1 it requests
@@ -103,5 +129,6 @@ fn character_uniform_gpu_stride_and_capacity() {
         gpu.0.limits().min_uniform_buffer_offset_alignment
     );
     measure(&gpu, &TransformAndIndices::default());
+    measure(&gpu, &UnpackedCharacter::default());
     measure(&gpu, &sample());
 }

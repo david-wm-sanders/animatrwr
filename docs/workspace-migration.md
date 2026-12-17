@@ -96,6 +96,10 @@ The spawning API is unchanged. Remove the experimental `compact-mesh` and `share
 
 Both passes share a character's matrices, including when several characters use the same model at different times. A change to any row uploads the populated range of the table. A fully unchanged pose table needs no upload. A frozen capture copies the selected row so playback and row reuse can continue independently.
 
+Each character uses one of up to 65,536 pose rows. A smaller GPU buffer or storage binding limit reduces that capacity. A full table reports `VoxelSpawnFailed` on the pending root. Released rows can be reused. `MeshTag` still holds the plain row number. Extraction rejects values above 65,535 before combining the row with the outline and bone colour flags. The point offset remains a full 32-bit index.
+
+`SkinnedUniforms::outline_color` remains a linear RGBA `Vec4`. The GPU receives the same RGBA8 encoding as voxel colours. Each channel is clamped to 0 through 1 and rounded to the nearest multiple of 1/255. Default opaque black stays exact. Use byte-aligned values for predictable custom colours, including alpha.
+
 ## Checked voxel positions
 
 `VoxelPoint.position` now requires a `VoxelPosition` with integer coordinates in `-256..=255`. The animation plugin re-exports the types from `bevy_rwr_assets`. Validate signed coordinates before any conversion to floating point. Use `position.as_ivec3()` for grid operations and `position.as_vec3()` for transforms. Skeleton particles and animated poses retain floating-point precision.

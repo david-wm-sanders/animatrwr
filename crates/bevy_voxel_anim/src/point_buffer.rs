@@ -23,27 +23,20 @@ pub(super) fn point_buffer_bytes(points: usize) -> usize {
     clippy::cast_sign_loss,
     reason = "Clamping and rounding quantise each channel to a byte"
 )]
-fn color_byte(channel: f32) -> u32 {
-    (channel.clamp(0.0, 1.0) * 255.0).round() as u32
+pub(super) fn pack_color(rgba: [f32; 4]) -> u32 {
+    u32::from_le_bytes(rgba.map(|channel| (channel.clamp(0.0, 1.0) * 255.0).round() as u8))
 }
 
 pub(super) fn pack_points(points: &[VoxelPoint]) -> Box<[VoxelGpuPoint]> {
     points
         .iter()
         .map(|point| {
-            let color = [
-                point.color.red,
-                point.color.green,
-                point.color.blue,
-                point.color.alpha,
-            ]
-            .map(color_byte);
             let [x, y, z] = (point.position.as_ivec3() - IVec3::splat(VoxelPosition::MIN))
                 .as_uvec3()
                 .to_array();
             VoxelGpuPoint {
                 position_and_bone: x | y << 9 | z << 18 | point.bone_index << 27,
-                packed_color: color[0] | color[1] << 8 | color[2] << 16 | color[3] << 24,
+                packed_color: pack_color(point.color.to_f32_array()),
             }
         })
         .collect()
@@ -52,6 +45,18 @@ pub(super) fn pack_points(points: &[VoxelPoint]) -> Box<[VoxelGpuPoint]> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn linear_rgba_rounds_and_clamps_each_channel() {
+        for (color, bytes) in [
+            ([0., 0., 0., 1.], [0, 0, 0, 255]),
+            ([1., 0., 1., 0.], [255, 0, 255, 0]),
+            ([0.0019, 0.25, 0.5, 0.75], [0, 64, 128, 191]),
+            ([-0.25, 2., 0.1, 1.25], [0, 255, 26, 255]),
+        ] {
+            assert_eq!(pack_color(color).to_le_bytes(), bytes);
+        }
+    }
 
     #[test]
     fn storage_records_match_shader_stride_and_color_order() {

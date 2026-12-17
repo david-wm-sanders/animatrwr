@@ -5,7 +5,7 @@ mod shared_index_buffer;
 mod uniform_tests;
 use crate::{
     BillboardCapture, PointAllocation, SkinnedBillboardMaterial, SkinnedUniforms,
-    point_pool::Uploads,
+    point_buffer::pack_color, point_pool::Uploads,
 };
 use bevy::{
     camera::visibility::{self, VisibilityClass},
@@ -80,18 +80,34 @@ impl BillboardBuffers {
     }
 }
 
+const POSE_SLOT_MASK: u32 = crate::poses::MAX_POSE_SLOTS - 1;
+const FLAG_OUTLINE: u32 = 1 << 16;
+const FLAG_BONE_COLOR: u32 = 1 << 17;
+
+fn pack_pose_and_flags(slot: u32, appearance: &SkinnedUniforms) -> Option<u32> {
+    // A host can replace MeshTag. Never let an out-of-range row turn into a flag.
+    if slot > POSE_SLOT_MASK || appearance.outline_mode > 1 {
+        return None;
+    }
+    let mut packed = slot;
+    if appearance.outline_mode == 1 {
+        packed |= FLAG_OUTLINE;
+    }
+    if appearance.bone_color_mode != 0 {
+        packed |= FLAG_BONE_COLOR;
+    }
+    Some(packed)
+}
+
 /// Group 2 mirrors `Character` in `skinned_billboard.wesl`, including per-pass appearance.
 #[derive(Component, Clone, ShaderType)]
 pub struct Character {
     world_from_local: Mat4,
-    outline_color: Vec4,
-    pose_slot: u32,
+    packed_outline_color: u32,
+    packed_pose_and_flags: u32,
     point_offset: u32,
-    point_size: f32,
-    outline_offset: f32,
+    billboard_width: f32,
     outline_depth_offset: f32,
-    outline_mode: u32,
-    bone_color_mode: u32,
 }
 
 impl SyncComponent<RenderApp> for BillboardDraw {
@@ -137,7 +153,7 @@ fn extract_billboards(
         if visible.get()
             && let Some((draw, buffers, tag)) = source
             && let Some(appearance) = appearance
-            && appearance.outline_mode <= 1
+            && let Some(packed_pose_and_flags) = pack_pose_and_flags(tag.value, appearance)
             && let Some(material) = handle.and_then(|handle| materials.get(&handle.0))
             && draw.point_count == buffers.points.point_count()
             && buffers.matches(material)
@@ -154,14 +170,11 @@ fn extract_billboards(
                     buffers.clone(),
                     Character {
                         world_from_local: world.to_matrix(),
-                        outline_color: appearance.outline_color,
-                        pose_slot: tag.value,
+                        packed_outline_color: pack_color(appearance.outline_color.to_array()),
+                        packed_pose_and_flags,
                         point_offset: buffers.points.point_offset(),
-                        point_size: appearance.point_size,
-                        outline_offset: appearance.outline_offset,
+                        billboard_width: appearance.billboard_width(),
                         outline_depth_offset: appearance.outline_depth_offset,
-                        outline_mode: appearance.outline_mode,
-                        bone_color_mode: appearance.bone_color_mode,
                     },
                 ),
             ));
@@ -550,7 +563,7 @@ mod tests {
         render.run_system_once(extract_billboards).unwrap();
         let character = render.get::<Character>(entity).unwrap();
         assert_eq!(character.world_from_local, transform.to_matrix());
-        assert_eq!(character.pose_slot, 7);
+        assert_eq!(character.packed_pose_and_flags, 7);
         assert_eq!(character.point_offset as usize, first.point_count());
         assert_eq!(render.get::<BillboardBuffers>(entity), Some(&bindings));
 
@@ -565,7 +578,13 @@ mod tests {
         replace(&mut render, changed.clone());
         render.run_system_once(extract_billboards).unwrap();
         assert_eq!(render.get::<BillboardBuffers>(entity), Some(&bindings));
-        assert_eq!(render.get::<Character>(entity).unwrap().pose_slot, 7);
+        assert_eq!(
+            render
+                .get::<Character>(entity)
+                .unwrap()
+                .packed_pose_and_flags,
+            7
+        );
 
         let mut wrong_page = changed.clone();
         wrong_page.points = default();
@@ -577,6 +596,18 @@ mod tests {
             assert!(render.get::<Character>(entity).is_none());
         }
         replace(&mut render, bindings.material());
+
+        // A caller-supplied tag must not spill into the outline flag.
+        render
+            .resource_mut::<MainWorld>()
+            .entity_mut(source)
+            .insert(MeshTag::new(65_536));
+        render.run_system_once(extract_billboards).unwrap();
+        assert!(render.get::<Character>(entity).is_none());
+        render
+            .resource_mut::<MainWorld>()
+            .entity_mut(source)
+            .insert(MeshTag::new(7));
 
         // Neither a hidden pass nor an excessive count can retain the old range.
         for (visibility, count) in [

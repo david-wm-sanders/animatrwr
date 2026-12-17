@@ -174,7 +174,11 @@ fn configure_instances(
         let mut appearance = passes.get_mut(child)?;
         appearance.point_size = if first { 1. } else { 1.25 };
         appearance.outline_offset = 0.25;
-        appearance.outline_color = Vec4::new(1., 1., 0., 1.);
+        appearance.outline_color = if first {
+            Vec4::new(1., 1., 0., 1.)
+        } else {
+            Vec4::new(0.0019, 0.25, 0.5, 0.75)
+        };
         commands.entity(child).insert(BoneColorOverride(first));
     }
     *configured = Some(scene.shot);
@@ -232,7 +236,20 @@ fn check_twins(pixels: &[[u8; 4]], first: bool) {
         );
     }
     for i in [x - half_width - 1, x + half_width] {
-        assert_eq!(at(i, 68), [255, 255, 0, 255]);
+        // Linear [0, 64, 128, 191] becomes [0, 137, 188, 191] on the sRGB target.
+        let expected = if first {
+            [255, 255, 0, 255]
+        } else {
+            [0, 137, 188, 191]
+        };
+        let pixel = at(i, 68);
+        assert!(
+            pixel
+                .into_iter()
+                .zip(expected)
+                .all(|(a, b)| a.abs_diff(b) <= 1),
+            "{pixel:?}"
+        );
     }
     assert_eq!(at(187, 48), [0; 4]);
     for i in 188..192 {

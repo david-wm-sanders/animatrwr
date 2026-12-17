@@ -19,17 +19,18 @@ var<storage, read> voxel_points: array<VoxelPoint>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(2)
 var<storage, read> poses: array<array<mat4x4<f32>, MAX_BONES>>;
 
+const POSE_SLOT_MASK: u32 = 0xffffu;
+const FLAG_OUTLINE: u32 = 1u << 16u;
+const FLAG_BONE_COLOR: u32 = 1u << 17u;
+
 // Group 2 mirrors Character in render.rs.
 struct Character {
     world_from_local: mat4x4<f32>,
-    outline_color: vec4<f32>,
-    pose_slot: u32,
+    packed_outline_color: u32,
+    packed_pose_and_flags: u32,
     point_offset: u32,
-    point_size: f32,
-    outline_offset: f32,
+    billboard_width: f32,
     outline_depth_offset: f32,
-    outline_mode: u32,
-    bone_color_mode: u32,
 }
 
 @group(2) @binding(0) var<uniform> character: Character;
@@ -77,7 +78,8 @@ fn vertex(in: VertexInput) -> VertexOutput {
     let xyz = vec3<u32>(word, word >> 9u, word >> 18u) & vec3<u32>(511u);
     let position = vec3<f32>(xyz) - vec3<f32>(256.0);
     let bone_idx = word >> 27u;
-    let slot = character.pose_slot;
+    let packed_pose = character.packed_pose_and_flags;
+    let slot = packed_pose & POSE_SLOT_MASK;
     let bone = poses[slot][bone_idx];
     let skinned_local = bone * vec4<f32>(position, 1.0);
     // Apply the character transform after skinning so grid instances stay separate.
@@ -86,14 +88,9 @@ fn vertex(in: VertexInput) -> VertexOutput {
 
     let cam_right = view.world_from_view[0].xyz;
     let cam_up = view.world_from_view[1].xyz;
-    let is_outline = character.outline_mode != 0u;
-    let size = select(
-        character.point_size,
-        character.point_size + character.outline_offset * 2.0,
-        is_outline,
-    );
+    let is_outline = (packed_pose & FLAG_OUTLINE) != 0u;
     let world_pos = center_world
-        + (cam_right * quad_corner.x + cam_up * quad_corner.y) * size;
+        + (cam_right * quad_corner.x + cam_up * quad_corner.y) * character.billboard_width;
 
     let clip = position_world_to_clip(world_pos);
     out.clip_position = clip;
@@ -108,18 +105,17 @@ fn vertex(in: VertexInput) -> VertexOutput {
             out.clip_position.z = clamp((biased.z / biased.w) * clip.w, 0.0, clip.z);
         }
     }
-    let packed = point.packed_color;
-    let color = vec4<f32>(
+    // Points and outlines use the same linear RGBA8 encoding.
+    let packed = select(point.packed_color, character.packed_outline_color, is_outline);
+    out.color = vec4<f32>(
         f32(packed & 0xffu),
         f32((packed >> 8u) & 0xffu),
         f32((packed >> 16u) & 0xffu),
         f32((packed >> 24u) & 0xffu),
     ) / 255.0;
-    var debug_color = color;
-    if character.bone_color_mode != 0u {
-        debug_color = constraint_color(bone_idx);
+    if !is_outline && (packed_pose & FLAG_BONE_COLOR) != 0u {
+        out.color = constraint_color(bone_idx);
     }
-    out.color = select(debug_color, character.outline_color, is_outline);
     return out;
 }
 

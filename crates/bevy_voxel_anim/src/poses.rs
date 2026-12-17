@@ -12,40 +12,65 @@ use bevy_rwr_assets::MAX_BONES;
 
 pub(super) type Pose = [Mat4; MAX_BONES];
 
-#[derive(Resource, Default)]
+pub(super) const MAX_POSE_SLOTS: u32 = 1 << 16;
+const POSE_BYTES: u64 = size_of::<Pose>() as u64;
+
+#[derive(Resource)]
 pub(super) struct PoseTable {
+    limit: u32,
     buffer: Option<Handle<ShaderBuffer>>,
-    free: Vec<u32>,
+    free: Vec<u16>,
     next: u32,
+}
+
+impl Default for PoseTable {
+    fn default() -> Self {
+        Self {
+            limit: MAX_POSE_SLOTS,
+            buffer: None,
+            free: Vec::new(),
+            next: 0,
+        }
+    }
 }
 
 // A slot belongs to the character root, never to an individual draw or mesh.
 #[derive(Component, Clone, Copy)]
 #[component(on_discard = release, clone_behavior = Ignore)]
-pub(super) struct PoseSlot(u32);
+pub(super) struct PoseSlot(u16);
 
 impl PoseSlot {
     pub(super) fn tag(self) -> MeshTag {
-        MeshTag::new(self.0)
+        MeshTag::new(u32::from(self.0))
     }
 }
 
 impl PoseTable {
+    pub(super) fn configure_renderer(&mut self, buffer_bytes: u64, binding_bytes: u64) {
+        let rows = buffer_bytes.min(binding_bytes) / POSE_BYTES;
+        self.limit = u32::try_from(rows).unwrap_or(u32::MAX).min(MAX_POSE_SLOTS);
+    }
+
     pub(super) fn allocate(
         &mut self,
         buffers: &mut Assets<ShaderBuffer>,
-    ) -> (PoseSlot, Handle<ShaderBuffer>) {
+    ) -> Result<(PoseSlot, Handle<ShaderBuffer>), String> {
+        let index = if let Some(index) = self.free.pop() {
+            index
+        } else {
+            if self.next >= self.limit {
+                return Err(format!("Pose table full ({} character slots)", self.limit));
+            }
+            let index = u16::try_from(self.next).map_err(|_| "Pose slot exceeds 16 bits")?;
+            self.next += 1;
+            index
+        };
         let handle = self.buffer.get_or_insert_with(|| {
             let mut buffer = ShaderBuffer::from(Vec::<Pose>::new());
             buffer.label = "voxel poses".into();
             buffers.add(buffer)
         });
-        let index = self.free.pop().unwrap_or_else(|| {
-            let i = self.next;
-            self.next += 1;
-            i
-        });
-        (PoseSlot(index), handle.clone())
+        Ok((PoseSlot(index), handle.clone()))
     }
 }
 
@@ -57,7 +82,10 @@ fn release(mut world: DeferredWorld, context: HookContext) {
     table.free.push(index);
     if table.free.len() == table.next as usize {
         // Drop the high-water allocation when the last character goes away.
-        *table = PoseTable::default();
+        *table = PoseTable {
+            limit: table.limit,
+            ..default()
+        };
     }
 }
 
@@ -76,9 +104,10 @@ pub(super) fn upload(
         .cast_slice::<Pose>()
         .is_none_or(|poses| poses.len() < count)
     {
-        let stride = size_of::<Pose>() as u64;
-        buffer.resize(count as u64 * stride);
-        buffer.resize_buffer(count.next_power_of_two() as u64 * stride);
+        // Geometric growth must also fit non-power-of-two binding limits.
+        let capacity = table.next.next_power_of_two().min(table.limit);
+        buffer.resize(u64::from(table.next) * POSE_BYTES);
+        buffer.resize_buffer(u64::from(capacity) * POSE_BYTES);
     }
 
     // AssetMut reports a modification on mutable dereference. Compare first
@@ -89,7 +118,7 @@ pub(super) fn upload(
         } else {
             &skeleton.skin_matrices
         };
-        let index = slot.0 as usize;
+        let index = usize::from(slot.0);
         let Some(poses) = buffer.cast_slice::<Pose>() else {
             return;
         };
@@ -98,5 +127,87 @@ pub(super) fn upload(
         {
             poses[index] = *bones;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::prelude::*;
+    use bevy_rwr_assets::{parse_animation_asset, parse_voxel_model};
+
+    #[test]
+    fn last_pose_slot_does_not_wrap_into_the_first() {
+        let mut table = PoseTable::default();
+        table.configure_renderer(u64::MAX, u64::MAX);
+        let mut buffers = Assets::default();
+        // Only lease rows. No large buffer or world is needed for this boundary.
+        for index in 0..=u16::MAX {
+            let (slot, _) = table.allocate(&mut buffers).unwrap();
+            assert_eq!(slot.tag().value, u32::from(index));
+        }
+        assert!(table.allocate(&mut buffers).is_err());
+        assert_eq!(table.next, 65_536);
+        assert_eq!(buffers.len(), 1);
+    }
+
+    #[test]
+    fn smaller_device_limit_caps_growth_and_allows_reuse_after_spawn_failure() {
+        let mut app = App::new();
+        app.add_plugins((
+            MinimalPlugins,
+            AssetPlugin::default(),
+            bevy::mesh::MeshPlugin,
+        ))
+        .init_asset::<ShaderBuffer>()
+        .add_plugins(VoxelAnimPlugin);
+        let world = app.world_mut();
+        let mut table = world.resource_mut::<PoseTable>();
+        table.configure_renderer(POSE_BYTES - 1, u64::MAX);
+        assert_eq!(table.limit, 0);
+        table.configure_renderer(u64::MAX, 3 * POSE_BYTES + 1);
+        let model = world
+            .resource_mut::<Assets<VoxelModelAsset>>()
+            .add(parse_voxel_model(include_str!("../examples/assets/arm.model")).unwrap());
+        let animation = world
+            .resource_mut::<Assets<VoxelAnimationAsset>>()
+            .add(parse_animation_asset(include_str!("../examples/assets/arm.animations")).unwrap());
+        let spawn = |app: &mut App| {
+            let id = spawn_voxel_character(
+                &mut app.world_mut().commands(),
+                model.clone(),
+                animation.clone(),
+                "swing",
+                Transform::IDENTITY,
+            );
+            app.world_mut().flush();
+            app.update();
+            id
+        };
+        let [first, second, third, failed] = std::array::from_fn(|_| spawn(&mut app));
+        let world = app.world_mut();
+        let handle = world.resource::<PoseTable>().buffer.as_ref().unwrap();
+        assert_eq!(
+            world
+                .resource::<Assets<ShaderBuffer>>()
+                .get(handle)
+                .unwrap()
+                .buffer_size(),
+            3 * POSE_BYTES
+        );
+        let failure = world.get::<VoxelSpawnFailed>(failed).unwrap();
+        assert!(failure.reason.contains("Pose table full"));
+        assert!(world.get::<PendingVoxelCharacter>(failed).is_none());
+        assert!(world.get::<PoseSlot>(failed).is_none());
+        assert!(world.get::<Children>(failed).is_none());
+        world.despawn(second);
+        let replacement = spawn(&mut app);
+        for (id, slot) in [(first, 0), (replacement, 1), (third, 2)] {
+            assert_eq!(app.world().get::<PoseSlot>(id).unwrap().0, slot);
+            app.world_mut().despawn(id);
+        }
+        let reset = app.world().resource::<PoseTable>();
+        assert_eq!(reset.next, 0);
+        assert_eq!(reset.limit, 3);
     }
 }

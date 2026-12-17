@@ -24,7 +24,8 @@ pub struct BoneColorOverride(pub bool);
 /// The renderer packs these fields into the dynamic character uniform.
 #[derive(Component, Clone, Copy, Debug, PartialEq)]
 pub struct SkinnedUniforms {
-    /// Linear RGBA used for the silhouette.
+    /// Linear RGBA used for the silhouette. Extraction clamps each channel to
+    /// the 0..=1 range and rounds it to the nearest 8-bit value.
     pub outline_color: Vec4,
     /// Billboard width and height in world units.
     pub point_size: f32,

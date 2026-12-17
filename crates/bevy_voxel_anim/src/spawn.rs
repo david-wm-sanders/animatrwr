@@ -20,7 +20,7 @@ use bevy_rwr_assets::{VoxelAnimationAsset, VoxelModelAsset};
 /// model and the requested clip are available. It then receives an [`AnimationPlayer`]
 /// and two render children. Playback starts at time zero with speed one.
 ///
-/// Failed loads, empty models, invalid bone bindings and missing clips replace the pending component
+/// Failed loads, invalid models, missing clips or a full pose table replace the pending component
 /// with [`VoxelSpawnFailed`] on the same entity, without creating render children.
 ///
 /// # Examples
@@ -151,7 +151,17 @@ pub(super) fn prepare_pending_characters(
     assets: SpawnAssets,
     mut render: GeometryAssets,
     mut poses: ResMut<super::poses::PoseTable>,
+    device: Option<Res<bevy::render::renderer::RenderDevice>>,
 ) {
+    if let Some(device) = device
+        && device.is_changed()
+    {
+        let limits = device.limits();
+        poses.configure_renderer(
+            limits.max_buffer_size,
+            limits.max_storage_buffer_binding_size,
+        );
+    }
     for (entity, pending) in &pending {
         let result = match assets.resolve(pending) {
             Ok(None) => continue,
@@ -162,8 +172,12 @@ pub(super) fn prepare_pending_characters(
             }
             Err(reason) => Err(reason),
         };
-        let geometry = match result {
-            Ok(geometry) => geometry,
+        let prepared = result.and_then(|geometry| {
+            let (slot, buffer) = poses.allocate(&mut render.buffers)?;
+            Ok((geometry, slot, buffer))
+        });
+        let (geometry, slot, buffer) = match prepared {
+            Ok(prepared) => prepared,
             Err(reason) => {
                 warn!(
                     "Failed to spawn character {entity} (model {:?}, animations {:?}): {reason}",
@@ -177,7 +191,6 @@ pub(super) fn prepare_pending_characters(
             }
         };
 
-        let (slot, buffer) = poses.allocate(&mut render.buffers);
         let point_count = geometry.points.point_count();
         let buffers = BillboardBuffers {
             points: geometry.points,
