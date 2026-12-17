@@ -4,7 +4,7 @@
 
 Can we render the existing voxel point buffers directly, keep the depth-aware outlines and sustain 60 FPS in a fully visible LAB BENCH grid? Investigate frame time, geometry memory and grid entry cost separately.
 
-**Decision** — Keep the [shared index buffer](#c3--share-one-index-buffer-across-models), D2's shared pose table and [8-byte point records](#52-results) at `1256e24`. Use [`8e98d58`](#pre-64--verify-and-establish-the-pooling-reference) as the full-detail reference for pooling. Keep direct indexed draws. [hollowrwr](plan_00019_hollowrwr.md) lets authors optimise a copy of a model offline. Neither that tool nor further draw experiments block pooling. Stage 4 remains deferred.
+**Decision** — Keep the [shared index buffer](#c3--share-one-index-buffer-across-models), D2's shared pose table and [8-byte point records](#52-results) at `1256e24`. Use [`8e98d58`](#pre-64--verify-and-establish-the-pooling-reference) as the full-detail reference for pooling. Keep direct indexed draws. [hollowrwr](archive/plan_00019_hollowrwr.md) lets authors optimise a copy of a model offline. Neither that tool nor further draw experiments block pooling. Stage 4 remains deferred.
 
 **Next decision** — Does [compute skinning](#stage-7b--compute-skinning) save enough vertex work to justify writing and reading posed centres? Keep [6C](#6c4d--compare-and-decide) at `04270cd` as the reference and fallback. Test skinning with direct draws first. Then build just enough [CPU indirect submission](#stage-6d--cpu-built-multi-draw-indirect) to validate [GPU culling](#stage-7a--gpu-built-indirect-commands-and-counts). The stage numbers stay stable across this change of order.
 
@@ -48,7 +48,7 @@ The [vertex shader](../../crates/bevy_voxel_anim/src/skinned_billboard.wesl) fet
 
 ## Starting evidence
 
-The [previous Standard runs](plan_00017_forearm_rotation_continuity.md#standard-lab-bench) used Vulkan on an RTX 5070 Ti, 800 × 600, AutoNoVsync, vanilla `running`, Faces hollowing and local transport at 150°–175°. These are historical figures to reproduce before comparing changes.
+The [previous Standard runs](archive/plan_00017_forearm_rotation_continuity.md#standard-lab-bench) used Vulkan on an RTX 5070 Ti, 800 × 600, AutoNoVsync, vanilla `running`, Faces hollowing and local transport at 150°–175°. These are historical figures to reproduce before comparing changes.
 
 | Measure | Reference |
 | --- | ---: |
@@ -629,7 +629,7 @@ On the Stage 5.2 roster, Faces omits 39,605 points, saving 316,840 bytes (309 Ki
 
 - [ ] Save matched release builds of `1256e24` with the viewer plugin's grid default set to `Faces` and `Disabled` respectively. Record the one-setting change. Timed runs suppress F5. Keep the same 266-model roster, clip, camera and renderer.
 - [ ] Follow the [Stage 8 protocol](#stage-8--verify-and-decide) for full and partial grids. Compare playback, pause, cold entry, warm transitions, cache entries and bytes. Record any repeatable cost against the 16.67 ms playing p95 target.
-- [ ] Save representative full-detail grid, F12 and Photographrwr references. Use the disabled build for visual parity after removal. Preserve the original filter and tests for [hollowrwr](plan_00019_hollowrwr.md) via Git at `1256e24:crates/bevy_voxel_anim/src/point_cloud.rs`.
+- [ ] Save representative full-detail grid, F12 and Photographrwr references. Use the disabled build for visual parity after removal. Preserve the original filter and tests for [hollowrwr](archive/plan_00019_hollowrwr.md) via Git at `1256e24:crates/bevy_voxel_anim/src/point_cloud.rs`.
 
 #### Pre-6.2 — Simplify the renderer and cache
 
@@ -1695,7 +1695,7 @@ flowchart TD
 | 5.1 · Compatibility | `6894fa1` · 822 installed candidates and four local or bundled models | User approved skipping the vanilla invisible placeholder during discovery. Use 266 vanilla characters for both Stage 5 builds. |
 | 5.2 · Point packing | `c7132db` vs `1256e24` · 12 Standard runs and five PNG pairs | User approved keeping 8-byte records. 12.01 MiB less cached geometry, 20.2% lower median cold entry and no consistent playback change. |
 | Stage 6 · Scope | `1256e24` · 8-byte direct renderer | User prioritised point-buffer pooling independently of further draw experiments. Review pooled direct draws before deciding on Stage 6B. |
-| Pre-6 · Scope | `20ecf6e` · Planning decision | Retire runtime hollowing before pooling. Preserve the algorithm for a separate offline Rust tool, [hollowrwr](plan_00019_hollowrwr.md). |
+| Pre-6 · Scope | `20ecf6e` · Planning decision | Retire runtime hollowing before pooling. Preserve the algorithm for a separate offline Rust tool, [hollowrwr](archive/plan_00019_hollowrwr.md). |
 | Pre-6.1 · Measurements | Skipped by user request | Proceed directly to Pre-6.2. |
 | Pre-6.2 · Renderer and cache | `140e9d4` · [Results](#pre-62--simplify-the-renderer-and-cache) | One current buffer per model. Complete reporting and translation cleanup in Pre-6.3. |
 | Pre-6.3 · Counts and reporting | `8e98d58` · [Results](#pre-63--remove-viewer-controls-and-simplify-reporting) | One count per character. Compare scene and cache totals separately. |

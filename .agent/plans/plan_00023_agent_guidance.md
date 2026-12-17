@@ -36,8 +36,8 @@ Compare a short table in the [README development section](../../README.md#develo
 | --- | --- |
 | Why share an index buffer and pack voxel points into eight bytes? | [Shared index buffer](plan_00018_voxel_rendering.md#pre-stage-5--make-the-shared-index-buffer-permanent) and [point records](plan_00018_voxel_rendering.md#stage-5--compact-point-records) |
 | How does a shared GPU pose buffer accommodate independently animated characters? | [Pose storage](plan_00018_voxel_rendering.md#d2--one-shared-pose-buffer) and [character table](plan_00018_voxel_rendering.md#6c4d--compare-and-decide) |
-| Why optimise a copy of a model outside the viewer? | [hollowrwr ownership](plan_00019_hollowrwr.md#scope-and-ownership) |
-| Why does local transport use a 150°–175° range by default? | [Rotation decision](plan_00017_forearm_rotation_continuity.md#local-transport-angle-range) |
+| Why optimise a copy of a model outside the viewer? | [hollowrwr ownership](archive/plan_00019_hollowrwr.md#scope-and-ownership) |
+| Why does local transport use a 150°–175° range by default? | [Rotation decision](archive/plan_00017_forearm_rotation_continuity.md#local-transport-angle-range) |
 | How could larger rigs retain the existing point format? | [Deferred 17- and 32-matrix tables](plan_00020_extended_voxel_rigs.md) |
 
 **Acceptance** — A reader can trace an adopted choice to evidence and distinguish it from an unimplemented proposal. Each entry explains when the decision might change.
