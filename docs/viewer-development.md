@@ -35,10 +35,34 @@ Follow `Control::Colours` for a discrete toggle.
 
 [localization.toml](../assets/localizations/localization.toml) sets the source and default to `en-GB`. [build.rs](../build.rs) generates typed accessors. [i18n.rs](../src/plugins/viewer/i18n.rs) embeds the catalogue, so rebuild after any FTL edit.
 
-- Add a complete Fluent message to the relevant [English file](../assets/localizations/translations/en-GB/) and every matching locale file. Use `controls.ftl` for buttons and help, `hud.ftl` for status and notices, and `picker.ftl` for selection. Keep IDs and argument names stable. Preserve paths, names, keys and technical diagnostics as data.
-- Declare each argument immediately above the English message, for example `# $count (Number)` or `# $name (String)`. Fluent takes types from the default locale only. Pass a number for plural selection and a string for preformatted values. Follow `grid-models` for a select expression. Include the target language’s plural categories, a default branch and tests for zero, one and several.
-- Use the generated `msg_*` method or a typed `Localized` binding. Refresh existing text when the locale changes. Retain the selected IDs, inputs, camera, animation and notification deadline.
-- Update [en-XA](../assets/localizations/translations/en-XA/) with longer accented text and visible delimiters. Keep variables and formatting expressions intact. Check 800×600, 1280×720, fullscreen and high DPI with long Workshop keys, search, help, disabled controls, F12 and LAB BENCH. The bundled Fira Sans and Fira Mono fonts cover the current samples. Check glyphs, clipping, shaping, direction and font redistribution rights before shipping another script.
+### Find and translate a message
+
+Start with [controls.ftl](../assets/localizations/translations/en-GB/controls.ftl) for buttons and help, [hud.ftl](../assets/localizations/translations/en-GB/hud.ftl) for status and notices, or [picker.ftl](../assets/localizations/translations/en-GB/picker.ftl) for search and selection. Each file opens with a `###` description. Search for a `##` heading or the message ID. For example, the LAB BENCH total in `hud.ftl` appears under this heading.
+
+```ftl
+## LAB BENCH — Model total
+
+# Counts every spawned character in the grid, including off-screen characters.
+# $count (Number)
+grid-model-count = { $count ->
+    [one] LAB BENCH ({ $count } model)
+   *[other] LAB BENCH ({ $count } models)
+    }
+```
+
+Translate the wording in the matching locale file. Keep `grid-model-count` and `$count` stable. Use the language’s plural categories, mark one default branch with `*` and test zero, one and several. Keep paths, names, shortcut keys and technical diagnostics as data.
+
+### Add or rename a message
+
+1. Add the message under the same heading in every locale. Use a short, lowercase kebab-case ID that names the feature and action, such as `camera-orbit-left`. Put a `#` note immediately above the message when the context is easy to miss.
+2. In `en-GB` only, put each argument declaration after the note with no blank line before the message. Use `Number` for plural selection and `String` for preformatted values such as the digit-separated `voxel-count`.
+3. Call the generated method or use a typed `Localized` binding. For example, `grid-model-count` becomes `msg_grid_model_count(count)`. Refresh existing text on language changes while preserving the selection, inputs, camera, animation and notification deadline.
+
+Keep IDs stable when the wording changes. If a rename is necessary, search for both the Fluent ID and its Rust method, including tests and string fixtures. Check which module each caller uses. Update all locales and callers together, then rebuild and [verify the change](#verify-changes). The build regenerates the methods.
+
+### Check the layout and add a language
+
+Update [en-XA](../assets/localizations/translations/en-XA/) with longer accented text and visible delimiters. Keep variables and formatting expressions intact. Check 800×600, 1280×720, fullscreen and high DPI with long Workshop keys, search, help, disabled controls, F12 and LAB BENCH. The bundled Fira Sans and Fira Mono fonts cover the current samples. Check glyphs, clipping, shaping, direction and font redistribution rights before shipping another script.
 
 For a real language, copy the three English modules into a sibling directory named with a canonical BCP 47 tag. Translate the prose, omit English type annotations and set `language-name` to the native name. Rebuild and add the generated locale variant to `native_name` in [i18n.rs](../src/plugins/viewer/i18n.rs). Update language-list and matching tests for the new public locale. Review the result with a fluent speaker.
 

@@ -1,6 +1,6 @@
 # animatrwr — Make Fluent messages easier to find and edit
 
-**Status** — Stage 3 complete · Editing guide and verification next · Baseline `c928587`
+**Status** — Stage 4 in progress · Editing guide updated · Baseline `c928587`
 
 An editor looking for “Orbit left” should be able to open the controls file, find the camera section and see the related actions together. Someone reading `msg_camera_orbit_left()` in Rust should be able to find the same message by searching for `camera-orbit-left`.
 
@@ -13,7 +13,7 @@ Keep the three existing modules and all displayed text. Change how messages are 
 | 1 | [Inventory and naming map](#stage-1--inventory-and-naming-map) | Complete |
 | 2 | [Camera pilot](#stage-2--camera-pilot) | Complete · Checkpoint A |
 | 3 | [Remaining messages](#stage-3--remaining-messages) | Complete |
-| 4 | [Editing guide and verification](#stage-4--editing-guide-and-verification) | Next · Checkpoint B |
+| 4 | [Editing guide and verification](#stage-4--editing-guide-and-verification) | In progress · Checkpoint B |
 
 ## What an editor would see
 
@@ -179,7 +179,7 @@ The combined batch renamed **113 IDs** in both locales (55 controls, 31 HUD and 
 
 ## Stage 4 — Editing guide and verification
 
-- [ ] Add a short example to the [viewer development guide](../../docs/viewer-development.md#add-messages-or-a-language). Explain how to locate a group, translate a value, add a message and rename an ID safely. Update examples such as `grid-models` and document that IDs should stay stable after migration.
+- [x] Add a short example to the [viewer development guide](../../docs/viewer-development.md#add-messages-or-a-language). Explain how to locate a group, translate a value, add a message and rename an ID safely. Update examples such as `grid-models` and document that IDs should stay stable after migration.
 - [ ] Run the checks below. Exercise zero, one and several models, formatted voxel totals, file progress, rotation ranges, keyboard shortcuts and the native language name.
 - [ ] Use `cargo dev` to switch languages live. Inspect single view, LAB BENCH, the three search tabs, language and quit dialogs, tooltips, disabled controls and F12 notices. Check the expanded locale at 800×600 and English at normal size.
 - [ ] Record the revision, automated results and manual review below. Keep terminal messages, CLI flags, input behaviour, display layout and release language availability unchanged.
@@ -201,4 +201,4 @@ cargo dev --locked -- --window-size 800x600 --language en-XA
 | Checkpoint | Revision and evidence | Decision |
 | --- | --- | --- |
 | A · Camera pilot | `543961a` · 26 IDs migrated · 25 tests passed | Carry the pilot conventions forward and migrate the remaining modules together. |
-| B · Catalogue and editing guide | | |
+| B · Catalogue and editing guide | User reported `cargo dev` working at `e5f9249`. | Stage 4 verification and sign-off pending. |
