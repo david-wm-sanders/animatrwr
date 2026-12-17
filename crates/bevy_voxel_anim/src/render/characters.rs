@@ -62,6 +62,8 @@ pub(super) struct CharacterTable {
     slots: EntityHashMap<u32>,
     free: Vec<u32>,
     rows: RawBufferVec<Character>,
+    // One flag per slot keeps pending changes in row order across extractions.
+    dirty: Vec<bool>,
     ready: bool,
     binding: Option<(BufferId, BindGroup)>,
 }
@@ -79,6 +81,7 @@ impl Default for CharacterTable {
             slots: default(),
             free: default(),
             rows,
+            dirty: Vec::new(),
             ready: false,
             binding: None,
         }
@@ -121,20 +124,29 @@ impl CharacterTable {
                 true
             } else {
                 self.rows.set(*slot, Character::default());
+                self.dirty[*slot as usize] = false;
                 self.free.push(*slot);
                 false
             }
         });
         self.rows.truncate(end);
+        self.dirty.truncate(end);
         self.free.retain(|&slot| (slot as usize) < end);
 
         for (entity, record) in self.requested.drain() {
             if let Some(&slot) = self.slots.get(&entity) {
-                self.rows.set(slot, record);
+                // Compare the exact packed GPU bytes, including quantised appearance.
+                let index = slot as usize;
+                let previous = &mut self.rows.values_mut()[index];
+                if bytemuck::bytes_of(previous) != bytemuck::bytes_of(&record) {
+                    *previous = record;
+                    self.dirty[index] = true;
+                }
                 continue;
             }
             let slot = if let Some(slot) = self.free.pop() {
                 self.rows.set(slot, record);
+                self.dirty[slot as usize] = true;
                 slot
             } else {
                 let Ok(slot) = u32::try_from(self.rows.len()) else {
@@ -145,6 +157,7 @@ impl CharacterTable {
                     continue;
                 }
                 self.rows.push(record);
+                self.dirty.push(true);
                 slot
             };
             self.slots.insert(entity, slot);
@@ -185,6 +198,7 @@ impl CharacterTable {
             );
             self.binding = Some((buffer.id(), group));
         }
+        self.dirty.fill(false);
         self.ready = true;
     }
 }
@@ -220,6 +234,64 @@ mod tests {
     }
 
     #[test]
+    fn dirty_rows_follow_the_packed_character_bytes() {
+        use crate::SkinnedUniforms;
+
+        let mut table = CharacterTable::default();
+        let entity = World::new().spawn_empty().id();
+        let pack =
+            |appearance| Character::new(&GlobalTransform::IDENTITY, 0, 0, &appearance).unwrap();
+        let base = pack(SkinnedUniforms::default());
+        let mut changed = |record| {
+            table.request(entity, record);
+            table.sync(1);
+            // Simulate consumption between independent edits.
+            std::mem::take(&mut table.dirty[0])
+        };
+        assert!(changed(base));
+        assert!(!changed(base));
+
+        // Exercise every word in the 64-byte record independently.
+        for word in 0..16 {
+            let mut edited = base;
+            bytemuck::bytes_of_mut(&mut edited)[word * 4] ^= 1;
+            assert!(changed(edited), "word {word}");
+            assert!(changed(base));
+        }
+        for appearance in [
+            SkinnedUniforms {
+                outline_color: Vec4::new(0.001, 0., 0., 1.),
+                ..default()
+            },
+            SkinnedUniforms {
+                point_size: 1.500_01,
+                ..default()
+            },
+        ] {
+            assert!(!changed(pack(appearance)));
+        }
+        for edited in [
+            Character::new(&GlobalTransform::IDENTITY, 1, 0, &default()).unwrap(),
+            Character::new(&GlobalTransform::IDENTITY, 0, 1, &default()).unwrap(),
+            pack(SkinnedUniforms {
+                bone_color_mode: 1,
+                ..default()
+            }),
+            pack(SkinnedUniforms {
+                outline_depth_offset: 3.,
+                ..default()
+            }),
+            pack(SkinnedUniforms {
+                outline_offset: 0.4,
+                ..default()
+            }),
+        ] {
+            assert!(changed(edited));
+            assert!(changed(base));
+        }
+    }
+
+    #[test]
     fn character_slots_follow_render_entities_across_views_and_captures() {
         let mut world = World::new();
         let live = world.spawn_empty().id();
@@ -230,12 +302,15 @@ mod tests {
         table.request(live, record(1));
         table.sync(3);
         assert_eq!(table.rows.len(), 1);
+        assert_eq!(table.dirty, [true]);
+        table.dirty.fill(false);
         for (entity, offset) in [(live, 1), (photo, 2), (other_photo, 3)] {
             table.request(entity, record(offset));
         }
         table.sync(3);
         assert_eq!(table.slots[&live], 0);
         assert_eq!(table.rows.len(), 3);
+        assert_eq!(table.dirty, [false, true, true]);
         // Retire the interior row while the other photograph remains live.
         let (retired, kept) = if table.slots[&photo] == 1 {
             (photo, other_photo)
@@ -248,6 +323,8 @@ mod tests {
         table.sync(3);
         assert_eq!(table.slots[&kept], 2);
         assert_eq!(table.rows.values()[1].point_offset, 0);
+        assert_eq!(table.dirty, [false, false, true]);
+        table.dirty.fill(false);
         // Simulate immediate reuse without depending on Bevy's allocation order.
         let next = Entity::from_index_and_generation(
             retired.index(),
@@ -260,19 +337,106 @@ mod tests {
         assert!(!table.slots.contains_key(&retired));
         assert_eq!(table.slots[&next], 1);
         assert_eq!(table.rows.values()[1].point_offset, 5);
+        assert_eq!(table.dirty, [false, true, false]);
+        table.dirty.fill(false);
+        // The new owner needs an initial write even with identical packed bytes.
         let replacement =
             Entity::from_index_and_generation(next.index(), next.generation().after_versions(1));
         table.request(live, record(1));
-        table.request(replacement, record(6));
+        table.request(replacement, record(5));
         table.sync(3);
         assert!(!table.slots.contains_key(&next));
         assert_eq!(table.slots[&replacement], 1);
-        assert_eq!(table.rows.values()[1].point_offset, 6);
+        assert_eq!(table.rows.values()[1].point_offset, 5);
+        assert_eq!(table.dirty, [false, true]);
         table.request(live, record(1));
         table.sync(3);
         assert_eq!(table.rows.len(), 1);
+        assert_eq!(table.dirty, [false]);
         table.sync(3);
+        assert!(table.dirty.is_empty());
         assert!(table.slots.is_empty() && table.rows.is_empty() && table.free.is_empty());
+    }
+
+    #[test]
+    fn visibility_and_draw_metadata_do_not_dirty_the_character() {
+        use crate::{
+            BillboardBuffers, BillboardDraw, VoxelBindGroups,
+            point_pool::{PointPool, tests::point},
+            render::extract_billboards,
+        };
+        use bevy::{
+            ecs::system::RunSystemOnce,
+            mesh::MeshTag,
+            render::{MainWorld, storage::ShaderBuffer, sync_world::RenderEntity},
+        };
+
+        let mut render = World::new();
+        render.init_resource::<CharacterTable>();
+        render.init_resource::<VoxelBindGroups>();
+        let entity = render.spawn_empty().id();
+        let mut main = MainWorld::default();
+        let source = main
+            .spawn((
+                RenderEntity::from(entity),
+                MeshTag::new(0),
+                crate::SkinnedUniforms::default(),
+                GlobalTransform::IDENTITY,
+            ))
+            .id();
+
+        // Force separate pages at offset zero, including a different point count.
+        let mut pool = PointPool::default();
+        pool.configure_renderer(16, 16);
+        let mut buffers = Assets::default();
+        let one = pool.allocate(&[point(0)], &mut buffers).unwrap();
+        let two = pool.allocate(&[point(1); 2], &mut buffers).unwrap();
+        let other = pool.allocate(&[point(2); 2], &mut buffers).unwrap();
+        assert_ne!(two.id(), other.id());
+        let mut poses = |matrix| {
+            buffers.add(ShaderBuffer::from(vec![
+                [matrix; bevy_rwr_assets::MAX_BONES],
+            ]))
+        };
+        let live = poses(Mat4::IDENTITY);
+        let frozen = poses(Mat4::from_translation(Vec3::X));
+        main.insert_resource(buffers);
+        render.insert_resource(main);
+
+        let mut extract = |points: &crate::PointAllocation,
+                           poses: &Handle<ShaderBuffer>,
+                           visibility: ViewVisibility| {
+            assert_eq!(points.point_offset(), 0);
+            let draw = BillboardBuffers {
+                points: points.clone(),
+                poses: poses.clone(),
+            };
+            render
+                .resource_mut::<MainWorld>()
+                .entity_mut(source)
+                .insert((
+                    BillboardDraw {
+                        point_count: points.point_count(),
+                    },
+                    draw.clone(),
+                    visibility,
+                ));
+            render.run_system_once(extract_billboards).unwrap();
+            assert_eq!(
+                render.get::<BillboardBuffers>(entity),
+                visibility.get().then_some(&draw)
+            );
+            let mut table = render.resource_mut::<CharacterTable>();
+            table.sync(1);
+            assert_eq!(table.row(entity).unwrap().0, 0);
+            std::mem::take(&mut table.dirty[0])
+        };
+        assert!(extract(&one, &live, ViewVisibility::VISIBLE));
+        assert!(!extract(&one, &live, ViewVisibility::HIDDEN));
+        assert!(!extract(&one, &live, ViewVisibility::VISIBLE));
+        assert!(!extract(&two, &live, ViewVisibility::VISIBLE));
+        assert!(!extract(&other, &live, ViewVisibility::VISIBLE));
+        assert!(!extract(&other, &frozen, ViewVisibility::VISIBLE));
     }
 
     #[test]
@@ -406,20 +570,24 @@ mod tests {
             let layout = gpu
                 .0
                 .create_bind_group_layout("test characters", &layout().entries);
-            let upload = |table: &mut CharacterTable| {
+            let upload = |table: &mut CharacterTable, expected: &[bool]| {
                 table.sync(3);
+                assert_eq!(table.dirty, expected);
                 table.upload(&gpu.0, &gpu.1, &layout, 3);
+                assert!(table.dirty.iter().all(|dirty| !dirty));
             };
             table.request(live, sample());
-            upload(&mut table);
+            upload(&mut table, &[true]);
+            table.request(live, sample());
+            upload(&mut table, &[false]);
             let (old_buffer, old_group) = table.binding.clone().unwrap();
             table.request(live, record(7));
-            upload(&mut table);
+            upload(&mut table, &[true]);
             assert_eq!(old_group.id(), table.binding.as_ref().unwrap().1.id());
             let first = table.rows.buffer().unwrap().clone();
             table.request(live, record(8));
             table.request(frozen, record(9));
-            upload(&mut table);
+            upload(&mut table, &[true, true]);
             let (id, group) = table.binding.as_ref().unwrap();
             assert_ne!(*id, old_buffer);
             assert_ne!(group.id(), old_group.id());
@@ -430,7 +598,14 @@ mod tests {
                 read_buffer(&gpu, buffer),
                 bytemuck::cast_slice::<_, u8>(&[record(8), record(9)])
             );
-            upload(&mut table);
+            table.request(live, record(8));
+            table.request(frozen, record(10));
+            upload(&mut table, &[false, true]);
+            assert_eq!(
+                read_buffer(&gpu, table.rows.buffer().unwrap()),
+                bytemuck::cast_slice::<_, u8>(&[record(8), record(10)])
+            );
+            upload(&mut table, &[]);
             assert!(table.binding.is_none());
         }
     }

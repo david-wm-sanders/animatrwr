@@ -1,6 +1,6 @@
 # animatrwr — Voxel rendering and GPU draw strategies
 
-**Status** — 6C.2 complete · 6C.3 next · Shared character storage table · Bevy 0.20.1
+**Status** — 6C.3a complete · 6C.3b next · Shared character storage table · Bevy 0.20.1
 
 Can we render the existing voxel point buffers directly, keep the depth-aware outlines and sustain 60 FPS in a fully visible LAB BENCH grid? Investigate frame time, geometry memory and grid entry cost separately.
 
@@ -24,7 +24,7 @@ Can we render the existing voxel point buffers directly, keep the depth-aware ou
 | 6 | [Pool immutable voxel points](#stage-6--pool-immutable-voxel-points) | Complete · E1 accepted · [Results](#64-results--9181a3a) |
 | 6A | [Share material bindings](#stage-6a--share-material-bindings) | [6A.5 · Custom bind groups](#6a5--replace-bevy-materials-with-custom-bind-groups) complete · 6A.6–7 deferred |
 | 6B | [Compare draw submission options](#stage-6b--compare-draw-submission-options) | [6B.2 · One draw](#6b2--submit-both-layers-in-one-draw) complete · Remaining 6B.3–4 checks deferred |
-| 6C | [Shared character storage table](#stage-6c--shared-character-storage-table) | 6C.2 complete · **6C.3 next** · Keep direct indexed draws |
+| 6C | [Shared character storage table](#stage-6c--shared-character-storage-table) | 6C.3a complete · **6C.3b next** · Keep direct indexed draws |
 | 6D | [CPU-built multi-draw indirect](#stage-6d--cpu-built-multi-draw-indirect) | Planned · E5 |
 | 7A | [GPU-built indirect commands and counts](#stage-7a--gpu-built-indirect-commands-and-counts) | Planned · E6 |
 | 7B | [Compute skinning](#stage-7b--compute-skinning) | Planned · F · Independent of E6 |
@@ -1205,9 +1205,47 @@ A separate copy under `target/voxel-rendering/97901f2/mixed/` capped pages at 16
 
 #### 6C.3 — Upload only changed records
 
-- [ ] Keep a CPU copy of the packed records and compare the actual GPU values. Bevy extraction can mark unchanged components as changed. Coalesce adjacent dirty rows and measure write count as well as bytes. Compare sparse writes against a full upload when many rows change.
-- [ ] Changes to transforms, appearance, point offset or pose slot can require a row upload. Camera movement and ordinary animation within a fixed pose slot should not. Continue updating bone matrices independently. Invalidate indirect metadata separately if a page, point count or group changes.
-- [ ] Check initial grid entry, steady playing and paused frames, camera-only movement, moving characters, single-character changes and warm re-entry. Re-upload required rows after growth or recovery and initialise recycled slots before use.
+**Goal** — A stationary grid should need zero group 2 writes while its characters animate. Keep `64e82d3` as the full-upload control. Preserve the 64-byte layout, slot ownership, shader and direct draws from [6C.2](#6c2--select-the-character-with-the-instance-index).
+
+##### 6C.3a — Detect changed rows
+
+- [x] In [`CharacterTable::sync`](../../crates/bevy_voxel_anim/src/render/characters.rs), reuse the CPU records in `RawBufferVec<Character>`. Compare the previous 64 bytes with the newly packed record before replacing it. Bevy change ticks alone can flag identical values.
+- [x] Track dirty slots in reusable scratch space. Always initialise new and recycled slots, even when their bytes match the previous occupant. Remove retired slots from pending writes and discard indices beyond the trimmed table length.
+- [x] Test each field independently, including a colour or width edit that rounds to the same packed value. A changed point offset or pose slot affects the record. A page change at the same offset, a new point count or a different group 3 binding belongs to draw metadata. Keep future indirect command invalidation separate.
+- [x] Initially retain full writes and check that the predicted dirty set matches the expected slots across insertion, culling, removal and reuse.
+
+**6C.3a results · based on `64e82d3`** — A reusable flag per slot records pending changes in row order. The renderer still writes the full populated span. Tests changed each of the 16 words independently and verified that rounding-equivalent colour and width edits, culling and changes to page, point count or pose buffer at fixed offsets leave the row clean. A recycled slot requires a write even with identical bytes. GPU readback confirmed both rows when only the frozen character changed.
+
+Formatting, workspace all-target checks and strict Clippy passed. The standalone plugin suite passed 55 tests with five ignored. Both character-table GPU tests passed separately. Logs are under `target/voxel-rendering/64e82d3/`.
+
+##### 6C.3b — Plan contiguous writes
+
+- [ ] Build a small, testable planner that returns no writes, contiguous row ranges or one full write. Process slots in ascending order regardless of extraction order. Merge adjacent rows and avoid duplicate writes.
+- [ ] Test empty, unchanged, single, adjacent, scattered and all-changed inputs. For example, slots `[7, 3, 4, 3]` give `3..5` and `7..8`, two writes totalling 192 bytes.
+- [ ] Compare the range count and bytes with a full write of `rows.len() * 64`. Retained GPU capacity can be larger. Start with exact ranges for partial changes, then use the measurements in 6C.4 to decide whether fragmented updates warrant an earlier switch to a full write.
+
+##### 6C.3c — Submit writes and preserve readiness
+
+- [ ] In `CharacterTable::upload`, reserve capacity before selecting writes. On first allocation, growth or device recovery, upload the entire populated span and bind the current buffer. A replacement buffer has no valid unchanged rows.
+- [ ] Use `RawBufferVec::write_buffer_range` for partial writes. Pass half-open **row indices** and check each range against `rows.len()`. Keep `write_buffer` for full uploads. On a range failure, restore the complete span or keep the table unavailable and retry a full upload.
+- [ ] On an unchanged frame, reuse the valid binding and restore draw readiness without a queue write. Keep empty tables unbound. Clear pending changes only when the current buffer is ready. Verify stale entities cannot draw or acknowledge a capture.
+- [ ] Read back GPU bytes after sparse updates, slot reuse and growth. Confirm untouched live rows survive, changed rows match their packed CPU records and the bind group stays stable while the buffer stays bound.
+
+##### 6C.3d — Verify uploads in the viewer and captures
+
+- [ ] In untimed runs, record live rows, populated span, dirty rows, actual queue calls, bytes written and the reason for any full write. Count character, pose and point uploads separately. Check the following cases.
+
+| Scenario | Expected group 2 behaviour |
+| --- | --- |
+| First full grid entry | Initialise every live row. A dense 266-row table occupies 17,024 bytes. |
+| Settled playback, pause, camera movement or temporary culling | Zero writes while packed records stay fixed. Verify poses keep advancing during playback. |
+| One changed transform or appearance | One 64-byte write when the packed value changes and the buffer is stable. |
+| Several moving characters | Adjacent slots coalesce. Compare scattered writes with the cost of one full upload. |
+| Grid exit, warm re-entry and F12 | Initialise returning or frozen characters before drawing. Check that releasing a capture leaves the live rows intact. |
+
+- [ ] Repeat the [shared index image test](../../tests/shared_index_buffer.rs), F12 tests and five matched Photographrwr captures. Compare with the [6C.2 evidence](#6c2--select-the-character-with-the-instance-index) and run the build checks in the [comparison protocol](#binding-comparison-protocol).
+
+**Acceptance** — Record the write counts and bytes, confirm zero character uploads during settled stationary playback and verify image parity. Keep the timing comparison and adoption decision in 6C.4.
 
 #### 6C.4 — Measure and review
 
