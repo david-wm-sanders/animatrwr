@@ -8,6 +8,8 @@ Can we render the existing voxel point buffers directly, keep the depth-aware ou
 
 **Next decision** — Does [compute skinning](#stage-7b--compute-skinning) save enough vertex work to justify writing and reading posed centres? Keep [6C](#6c4d--compare-and-decide) at `04270cd` as the reference and fallback. Test skinning with direct draws first. Then build just enough [CPU indirect submission](#stage-6d--cpu-built-multi-draw-indirect) to validate [GPU culling](#stage-7a--gpu-built-indirect-commands-and-counts). The stage numbers stay stable across this change of order.
 
+**Surface opacity** — [7C](#stage-7c--voxel-visibility-and-surface-opacity) will investigate per-voxel visibility. Use the winning surface voxel’s opacity once per sample, including for a bottom-to-top reveal.
+
 **Current builds** — The viewer, LAB BENCH, Photographrwr and standalone plugin use pooled points, the shared pose table and the shared index buffer by default. Use `cargo dev` with no renderer flags. Revision `569c0b0` preserves both paths for the deferred comparison. The original baseline is `e992a54`. Revision `14580b2` preserves the four earlier experimental configurations.
 
 ## Progress
@@ -29,6 +31,7 @@ Can we render the existing voxel point buffers directly, keep the depth-aware ou
 | 6D | [CPU-built multi-draw indirect](#stage-6d--cpu-built-multi-draw-indirect) | After 7B review · E5 · Minimal reference for 7A |
 | 7A | [GPU-built indirect commands and counts](#stage-7a--gpu-built-indirect-commands-and-counts) | After 6D · E6 · Vertex skinning |
 | 7A + 7B | [Combine GPU culling and compute skinning](#combine-gpu-culling-and-compute-skinning) | Conditional on both results |
+| 7C | [Voxel visibility and surface opacity](#stage-7c--voxel-visibility-and-surface-opacity) | Proposed · [Visibility audit](#7c1--measure-which-voxels-contribute) and [surface fade](#7c3--fade-the-winning-surface) |
 | 8 | [Verify and decide](#stage-8--verify-and-decide) | Pending · Checkpoint C |
 
 ## A + D2 production baseline
@@ -1637,7 +1640,7 @@ flowchart LR
 
 ### Combine GPU culling and compute skinning
 
-Proceed only if both independent reviews justify a combined trial. Otherwise take the viable options directly to Stage 8.
+Proceed only if both independent reviews justify a combined trial. Otherwise carry viable options into Stage 8 independently of 7C.
 
 - [ ] Generate visibility and commands per view, skin the union of required characters once, then submit each view with its own counts. Keep frozen snapshots separate from live poses.
 - [ ] Compare the combined result with 6C, 7B alone and 7A alone. Check per-view images, duplicate work across cameras, synchronisation costs and total frame time.
@@ -1656,6 +1659,48 @@ flowchart TD
     T --> D
     D --> R[Per-view billboards and outlines]
 ```
+
+### Stage 7C — Voxel visibility and surface opacity
+
+**Question** — How many of the 562,442 full-grid voxels contribute to the final image? A character can be fully in view while its chest hides its back. [7A](#stage-7a--gpu-built-indirect-commands-and-counts) selects whole characters. This experiment measures visibility within those characters, including self-occlusion during animation. Keep [7B.3](#7b3--measure-and-review) next. The diagnostic can run independently of indirect submission or compute skinning.
+
+**Preferred behaviour** — Only the winning surface voxel determines opacity at each covered sample of a character. Resolve visibility before applying a fade. At 50% opacity a solid torso should look as translucent as a thin sleeve. Blending eight overlapping 50% voxels would instead produce 99.6% opacity. The same rule should let a character appear gradually from boots to hat.
+
+#### 7C.1 — Measure which voxels contribute
+
+- [ ] Add a diagnostic variant of the [indexed renderer](../../crates/bevy_voxel_anim/src/render.rs). Write an integer ID for each posed voxel and layer, reserving zero for the background. Distinguish instances sharing a model. Preserve the [billboard footprints and depth bias](../../crates/bevy_voxel_anim/src/skinned_billboard.wesl), reverse-Z depth ties, draw order, clipping and MSAA. Read individual samples before resolve. Averaging IDs destroys ownership.
+- [ ] Scan the final IDs into separate main and outline bitsets. Count main only, outline only, both and neither. Measure coverage before depth rejection separately so off-screen and subpixel points with no covered samples do not inflate the fully occluded count. Cross-check a torso in isolation and behind another character.
+- [ ] Compare single view, full and partial grids at 800 × 600 and a larger viewport. Inspect near and distant poses, orbiting, playback and pause. Record how often winners change between frames. Report unique contributing voxels, submitted quads and draw calls separately.
+
+**Review** — Estimate how much work could be avoided before expanding billboards. The diagnostic already draws the entire model. Its counts establish an opportunity, not a speedup. Decide whether to prototype 7C.2. The opacity experiment can proceed with a rasterised surface even if compute offers little benefit.
+
+#### 7C.2 — Compare compute visibility paths
+
+```mermaid
+flowchart TD
+    A[Posed centres] --> B[Project both footprints per view]
+    B --> C[Resolve nearest depth and ID per sample]
+    C --> D[Compact winning voxel indices]
+    D --> E[Indirect indexed billboards]
+    C --> F[Look up winning colours directly]
+    F --> G[Composite colour and integrate scene depth]
+```
+
+- [ ] Reuse [7B.2](#7b2--skin-once-and-reuse-both-layers) posed centres for the prototype. Resolve the entire projected square, including outline coverage. Check atomic support, depth precision and deterministic ties. Compare per-sample owners with 7C.1 before timing.
+- [ ] **Hybrid** — Compact the union of main and outline winners per character in source order. Draw through an index remap and GPU-written arguments without reading counts back to the CPU. Check that the second rasterisation earns its cost.
+- [ ] **Compute rasterisation** — Fetch colours from winning IDs and composite directly. Compare eliminating billboard geometry against the cost of competing writes, large close-up footprints, MSAA and integrating other scene geometry. See [Rendering Point Clouds with Compute Shaders](https://arxiv.org/abs/1908.02681).
+- [ ] Compare both paths with 6C using matched opaque captures, total GPU time, frame median and p95, scratch memory and synchronization costs. Keep diagnostics outside timed samples. Consider hierarchical depth tests for bones or clusters and screen-space point reduction for distant grids only if the measurements justify them.
+
+#### 7C.3 — Fade the winning surface
+
+The [5.1 audit](#51--audit-voxel-data) found one non-opaque voxel across 822 installed models, in the excluded `soldier_invisible`. The installed vanilla `materials/soldier_skin.cg` sets `outColor.a = 1.0` in the active `soldier_skin_vp`. Its alpha flag for outlines is in a commented alternative. Treat surface opacity as an animatrwr effect. The current opaque pipeline already carries RGBA but does not blend it with the scene.
+
+- [ ] Prototype one character against a known background. Resolve its surface with normal depth testing in an isolated target, then composite the winning colour once per sample using its authored alpha times an effect mask. At zero opacity reveal the scene behind the character. Keep deeper voxels of that character hidden, including the back of a fading torso. Keep the fade out of the opaque scene depth buffer.
+- [ ] **Paint from boots to hat** — Move a horizontal boundary upwards through posed character-local Y. Fully reveal voxels below the soft transition band, fade across it and hide those above it. Use stable height limits across the clip. Reverse progress to fade out. Compare a bind-space mask if the paint should stay attached to moving limbs. Drive the mask from time without rewriting pooled points.
+- [ ] Fade outlines with the owning voxel, including outline-only samples. Inspect hands crossing the torso, hat brims and boots for black remnants. Verify 0%, 50% and 100% on thin and thick regions, then animate the sweep. Apply opacity before MSAA resolve with premultiplied colour and verify [straight-alpha PNG export](../../src/plugins/photographrwr/output.rs) over light and dark backgrounds.
+- [ ] Test an opaque foreground obstacle and a second character behind the fading one. A single scene-wide winning ID loses the background needed for blending. Review per-character layers or ordered composition before supporting overlapping translucent characters. Keep the opaque fast path unchanged.
+
+**Review** — Decide separately whether visibility reduces rendering cost and whether the surface effect looks right. Require the fully visible opaque reference to match, the invisible endpoint to leave the background intact and intermediate opacity to be independent of voxel thickness. Review captures before choosing production controls or a public API.
 
 ### Stage 8 — Verify and decide
 
@@ -1681,7 +1726,6 @@ flowchart TD
 | `PrimitiveTopology::PointList` | One vertex per voxel per pass. A possible distant-camera experiment. | [WebGPU point rasterisation](https://www.w3.org/TR/webgpu/#point-rasterization) selects a single pixel. Our portable shader path cannot size that footprint in world units or expand the outline. A fragment shader cannot reach adjacent uncovered pixels. Compare gaps, overcoverage and lost contours at distance before considering a separate level of detail. |
 | Native point sprites | A backend with programmable point sizes might approximate the original sprite technique. | Check Vulkan feature support, size limits, clipping, MSAA and portability. Keep a portable fallback. |
 | Mesh shaders | Process groups of voxels and emit quad geometry after skinning each centre once. | Check experimental wgpu support, adapter coverage, Bevy integration and fallback costs. |
-| Compute point splatting | Project a variable footprint per voxel directly into an image. | Prototype depth resolution, occlusion, outlines, antialiasing, transparent capture and composition with the scene before comparing performance. |
 
 ## Review log
 
@@ -1723,4 +1767,6 @@ flowchart TD
 | 6D · E5 CPU reference | | |
 | 7A · E6 GPU visibility | | |
 | 7A + 7B · Combined experiment | | |
+| 7C · Per-voxel visibility | [7C.1](#7c1--measure-which-voxels-contribute) pending | Review the opportunity before prototyping compute rasterisation. |
+| 7C · Surface opacity | User preference · [7C.3](#7c3--fade-the-winning-surface) | Apply opacity once to the frontmost surface of each character. Try a bottom-to-top reveal. |
 | C · Production recommendation | | |
