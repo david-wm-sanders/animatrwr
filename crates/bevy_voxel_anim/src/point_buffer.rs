@@ -2,7 +2,7 @@
 use bevy::prelude::*;
 use bevy_rwr_assets::{VoxelPoint, VoxelPosition};
 
-// Binding 1 has an 8-byte stride. Coordinates use nine bits each and the
+// Binding 0 has an 8-byte stride. Coordinates use nine bits each and the
 // remaining five bits of the first word select a validated stick.
 const _: () = assert!(bevy_rwr_assets::MAX_BONES <= 1 << 5);
 const _: () = assert!(VoxelPosition::MIN == -256 && VoxelPosition::MAX == 255);

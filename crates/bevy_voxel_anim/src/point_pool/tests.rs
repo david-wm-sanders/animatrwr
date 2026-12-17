@@ -63,6 +63,40 @@ fn holes_coalesce_without_moving_live_ranges() {
 }
 
 #[test]
+fn material_sharing_depends_only_on_page_and_pose_buffer() {
+    let mut pool = PointPool {
+        limit: 2,
+        ..default()
+    };
+    let mut buffers = Assets::default();
+    let mut materials = Assets::default();
+    let poses = buffers.add(ShaderBuffer::default());
+    let mut draw = crate::BillboardBuffers {
+        points: pool.allocate(&[point(1)], &mut buffers).unwrap(),
+        poses: poses.clone(),
+    };
+    let first = draw.acquire_material(&mut materials);
+    let original = draw.points.clone();
+    draw.points = pool.allocate(&[point(2)], &mut buffers).unwrap();
+    assert_ne!(draw.points.point_offset(), original.point_offset());
+    assert_eq!(draw.acquire_material(&mut materials), first);
+    let other = pool.allocate(&[point(3)], &mut buffers).unwrap();
+    assert_ne!(other.id(), original.id());
+    draw.points = other;
+    let second = draw.acquire_material(&mut materials);
+    assert_ne!(second, first);
+    assert_eq!(draw.acquire_material(&mut materials), second);
+    draw.points = original;
+    draw.poses = buffers.add(ShaderBuffer::default());
+    let frozen = draw.acquire_material(&mut materials);
+    assert_ne!(frozen, first);
+    assert_ne!(frozen, second);
+    draw.poses = poses;
+    assert_eq!(draw.acquire_material(&mut materials), first);
+    assert_eq!(materials.len(), 3);
+}
+
+#[test]
 fn queued_upload_and_capture_pin_a_range_until_the_last_owner_drops() {
     let mut pool = PointPool::default();
     let mut buffers = Assets::default();

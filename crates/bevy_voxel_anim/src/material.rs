@@ -100,14 +100,16 @@ impl Default for SkinnedUniforms {
     }
 }
 
-/// Storage bindings for a draw. Appearance lives on the child in [`SkinnedUniforms`].
+/// Shared read-only bindings for one point page and pose buffer pair.
+/// Edit [`SkinnedUniforms`] on a render child to customise a single pass.
+/// Mutating this asset affects every character sharing the pair.
 #[derive(Asset, AsBindGroup, TypePath, Clone)]
 pub struct SkinnedBillboardMaterial {
     /// Storage page only. The draw child owns the exact range through [`crate::BillboardBuffers`].
-    #[storage(1, read_only)]
+    #[storage(0, read_only)]
     pub points: Handle<ShaderBuffer>,
     /// One array of 17 skin matrices per slot, indexed by the render child's `MeshTag`.
-    #[storage(2, read_only)]
+    #[storage(1, read_only)]
     pub poses: Handle<ShaderBuffer>,
 }
 

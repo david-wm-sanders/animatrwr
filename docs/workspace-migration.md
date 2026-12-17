@@ -89,7 +89,7 @@ The spawning API is unchanged. Remove the experimental `compact-mesh` and `share
 | --- | --- |
 | `SkinnedUniforms::bones` | Read `SkeletonData::skin_matrices` on the character root after `VoxelAnimSet::Animate`. Skinning bypass uploads identity matrices while leaving the evaluated skeleton available. |
 | `SkinnedBillboardMaterial::uniforms` | Query the `SkinnedUniforms` component directly on each live render child. Keep the assigned `outline_mode` (0 for main, 1 for outline). Add `BoneColorOverride(bool)` on a child to override global bone colours, or remove it to resume following the global flag. |
-| Custom `SkinnedBillboardMaterial` literals | Put the `PointAllocation` and pose table handle on each child in `BillboardBuffers`. Material bindings 1 and 2 now take page and pose handles (`points: (*buffers.points).clone()` and `poses: buffers.poses.clone()`). Each pose row stores 17 model-space skin matrices. |
+| Custom `SkinnedBillboardMaterial` literals | Put the `PointAllocation` and pose table handle on each child in `BillboardBuffers`. Group 3 bindings 0 and 1 now take page and pose handles respectively (`points: (*buffers.points).clone()` and `poses: buffers.poses.clone()`). Each pose row stores 17 model-space skin matrices. |
 | Custom render child tags | Reserve `MeshTag` on both billboard children for the row index. Put application identifiers on the root or use a separate component. Despawning a character frees its row for reuse. |
 | Reading `Mesh::ATTRIBUTE_POSITION` | Use the source model for rest positions and the plugin's animated bounds for culling. The 0.2.0 compact mesh stored a packed attribute at location 1. The [shared index buffer](#shared-index-buffer) now supplies that value directly. |
 | Prepass or shadow consumers | The billboard material writes main-pass depth but skips prepass textures and shadow maps. Other materials keep their own pass settings. |
@@ -144,6 +144,12 @@ Query `bevy_voxel_anim::BillboardBuffers` alongside `BillboardDraw` on live and 
 `VoxelAnimPlugin` extracts a strong copy of the child's buffers. Replacing a material preserves the child's appearance. Each pass supplies its settings in the group 2 dynamic character uniform. Group 3 contains only storage bindings. Extraction skips a draw if the material binds different buffers. The plugin also checks that both passes agree on allocation, count, pose buffer and `MeshTag` before drawing or freezing a pair.
 
 The [opaque draw](../crates/bevy_voxel_anim/src/render.rs) binds the shared index buffer at offset zero and uses a zero base vertex. The shader adds the model-local point number (`vertex_index >> 2`) to the allocation offset in the dynamic character uniform. The low two bits still select the corner. Both passes must use the same `PointAllocation` and draw exactly its `point_count()` quads. A missing upload or out-of-bounds range skips the draw and its capture acknowledgement. The buffer uses 16-bit indices through 16,384 quads, then grows to 32-bit indices and retains that capacity until device replacement. Host meshes and skeleton overlays keep their regular Bevy mesh pipelines.
+
+### Shared billboard materials
+
+Live and frozen spawns look up a material once per pair of point page and pose buffer IDs. Both passes and all compatible characters share the handle. A frozen photograph uses its own pose buffer, so its two passes share a separate material. Bevy releases unused material assets when their last strong handle drops.
+
+Treat shared materials as read-only. Edit each child's `SkinnedUniforms` or `BoneColorOverride` for appearance changes. A material ID can cover multiple models, allocations, poses and passes. Use `BillboardBuffers` and `MeshTag` to identify the draw's range and pose row.
 
 ## Migrate to full-detail rendering
 

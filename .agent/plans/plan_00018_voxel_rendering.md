@@ -1,6 +1,6 @@
 # animatrwr — Voxel rendering and GPU draw strategies
 
-**Status** — 8-byte records adopted · Pooling accepted · 64-byte character uniform complete · 6A.3 next · Shared Bevy material, then custom bindings · Pre-6.1 skipped by request · Bevy 0.20.1
+**Status** — 8-byte records adopted · Pooling accepted · 6A.3 complete · 6A.4 next · Measure shared Bevy materials before custom bindings · Pre-6.1 skipped by request · Bevy 0.20.1
 
 Can we render the existing voxel point buffers directly, keep the depth-aware outlines and sustain 60 FPS in a fully visible LAB BENCH grid? Investigate frame time, geometry memory and grid entry cost separately.
 
@@ -958,12 +958,24 @@ The writer retained the grid capacity for the unchanged grid and on return to on
 
 #### 6A.3 — Share the Bevy material
 
-- [ ] Reduce `SkinnedBillboardMaterial` to two read-only `Handle<ShaderBuffer>` fields. Use group 3 binding 0 for points and binding 1 for poses. Keep `MaterialPlugin`, `MeshMaterial3d` and `SetMaterialBindGroup<3>` for B. Both live and frozen spawns acquire a material through the same helper.
-- [ ] Cache by the pair of logical asset IDs **(point page, pose buffer)**. Offsets, model IDs, pose slots, colour settings and pass roles belong to the draws. Reuse the same material for both passes and all compatible characters. Scope the cache to the app and release unused entries so it cannot keep old pages or frozen poses alive.
-- [ ] Let Bevy refresh material bindings when a backing GPU buffer changes under the same asset ID. Test point page growth and pose table growth independently. Force a second point page with a small test limit. Verify that a frozen pose on the same page gets a separate material and that repeated captures return to the original live count.
-- [ ] Update tests that currently expect distinct material assets. Assert shared handles for compatible draws and independent appearance, transforms and playback. Check the render-world material binding against the child's current page and pose buffer after replacement.
+- [x] Reduce `SkinnedBillboardMaterial` to two read-only `Handle<ShaderBuffer>` fields. Use group 3 binding 0 for points and binding 1 for poses. Keep `MaterialPlugin`, `MeshMaterial3d` and `SetMaterialBindGroup<3>` for B. Both live and frozen spawns acquire a material through the same helper.
+- [x] Cache by the pair of logical asset IDs **(point page, pose buffer)**. Offsets, model IDs, pose slots, colour settings and pass roles belong to the draws. Reuse the same material for both passes and all compatible characters. Scope the cache to the app and release unused entries so it cannot keep old pages or frozen poses alive.
+- [x] Let Bevy refresh material bindings when a backing GPU buffer changes under the same asset ID. Test point page growth and pose table growth independently. Force a second point page with a small test limit. Verify that a frozen pose on the same page gets a separate material and that repeated captures return to the original live count.
+- [x] Update tests that currently expect distinct material assets. Assert shared handles for compatible draws and independent appearance, transforms and playback. Check the render-world material binding against the child's current page and pose buffer after replacement.
 
 **Exit** — The vanilla grid uses one live voxel material for one compatible pair. A single character can change its appearance without modifying that material or another character.
+
+##### 6A.3 results · Based on `96752b5`
+
+**Grid** — [Installed catalogue checks](../../target/voxel-rendering/96752b5/installed.log) found a single material ID across all 532 vanilla draw children (266 models). The same check passed on both grid entries for winter (23 models), WW2 (217) and the Workshop catalogue (184). Each draw’s point page and pose buffer matched its material. The [small-page fixture](../../crates/bevy_voxel_anim/src/point_pool/tests.rs) used a two-point limit to force a second material, verified reuse at different offsets and isolated a new pose buffer on the original page.
+
+**Ownership** — [Live spawns](../../crates/bevy_voxel_anim/src/spawn.rs) and [frozen snapshots](../../crates/bevy_voxel_anim/src/snapshot.rs) call [`BillboardBuffers::acquire_material`](../../crates/bevy_voxel_anim/src/render.rs) once per pair of draws. The app’s `Assets<SkinnedBillboardMaterial>` collection acts as the cache. A linear search compares both buffer IDs only at spawn. Normally there is one live pair and one extra pair per concurrent photograph. Bevy upgrades the matching indexed asset ID to a strong handle. The cache holds no extra handles. If the number of distinct pages or simultaneous captures grows substantially, revisit lookup cost.
+
+**Bindings** — Group 3 now binds the point page at 0 and the pose buffer at 1. The 64-byte group 2 record, direct draw path and appearance components are unchanged. The [GPU fixture](../../tests/shared_index_buffer.rs) tracked the material ID, GPU buffer IDs and prepared bind group ID. The material survived independent replacements of the page and pose table, with a fresh bind group for each. Pixel checks covered the new point range, a ninth character beyond the original eight-row capacity, different poses, colour overrides, custom widths and frustum-edge outlines.
+
+**Capture** — [F12 tests](../../target/voxel-rendering/96752b5/f12.log) verified that the frozen pair shared one material with the same point page and a distinct pose buffer before switching live models. The four installed captures each returned to one material. The [five Photographrwr reference images](../../target/voxel-rendering/96752b5/shared/images.txt) matched E1 byte for byte. [Commands](../../target/voxel-rendering/96752b5/shared/requests.txt) and [debug binary hash](../../target/voxel-rendering/96752b5/shared/hash.txt) are retained locally.
+
+**Verification** — [Commands and exit codes](../../target/voxel-rendering/96752b5/checks.txt) cover formatting, all-target checks, strict Clippy, plugin documentation, 53 standalone tests and 258 workspace tests. Ran 12 of the 17 ignored tests separately, including installed packages, rendering, capture and buffer growth. All passed. The material count measures sharing across live children. Group 3 selections and performance remain for 6A.4.
 
 #### 6A.4 — Measure B against E1
 
@@ -1082,6 +1094,7 @@ Apply this checklist at both measurement steps. Record the two results separatel
 | 6A.2 · Per-draw appearance | Based on `f6edb41` · [Results](#6a2--move-appearance-into-the-character-uniform) | Independent appearance verified. Both layouts use a 128-byte stride on the tested device. Five E1 images matched. Compact the character uniform before sharing materials. |
 | Pre-6A.3 · Compact character uniform | Based on `e26a644` · [Results](#pre-6a3--compact-the-character-uniform) | 96-byte record with unchanged 128-byte stride. All 15 reference comparisons matched. Proceed to affine and half-precision packing. |
 | Pre-6A.3 · Affine and half precision | Based on `8a5c623` · [Results](#64-byte-character-uniform) | 64-byte record and stride on the tested adapter. Use this layout as the control for material sharing. |
+| 6A.3 · Shared material ownership | Based on `96752b5` · [Results](#6a3--share-the-bevy-material) | One live material shared by 532 vanilla draws. Keep direct drawing. Measure binding selections and timing separately in 6A.4. |
 | 6A.4 · Shared Bevy material | | |
 | 6A.7 · Direct renderer selection | | |
 | C · Production recommendation | | |

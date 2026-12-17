@@ -187,6 +187,7 @@ impl VoxelSnapshot {
             points: self.points,
             poses: frozen,
         };
+        let material = buffers.acquire_material(materials);
         let entities = self.passes.map(|pass| {
             commands
                 .spawn((
@@ -194,7 +195,7 @@ impl VoxelSnapshot {
                     self.draw,
                     buffers.clone(),
                     pass.uniforms,
-                    MeshMaterial3d(materials.add(buffers.material())),
+                    MeshMaterial3d(material.clone()),
                     pass.transform,
                     layers.clone(),
                     NoAutoAabb,

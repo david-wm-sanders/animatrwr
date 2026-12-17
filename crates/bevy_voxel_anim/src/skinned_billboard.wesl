@@ -4,7 +4,7 @@ import bevy_pbr::render::view_transformations::position_world_to_clip;
 // Keep in sync with bevy_rwr_assets::MAX_BONES.
 const MAX_BONES: u32 = 17u;
 
-// Binding 1 mirrors VoxelGpuPoint in point_buffer.rs.
+// Binding 0 mirrors VoxelGpuPoint in point_buffer.rs.
 // Each 8-byte record stores biased XYZ (9 bits each), a 5-bit bone
 // index and linear RGBA with red in the low byte.
 struct VoxelPoint {
@@ -12,11 +12,11 @@ struct VoxelPoint {
     packed_color: u32,
 }
 
-@group(constants::MATERIAL_BIND_GROUP) @binding(1)
+@group(constants::MATERIAL_BIND_GROUP) @binding(0)
 var<storage, read> voxel_points: array<VoxelPoint>;
 
-// Binding 2 is shared by both passes. Each character has its own row.
-@group(constants::MATERIAL_BIND_GROUP) @binding(2)
+// Binding 1 is shared by both passes. Each character has its own row.
+@group(constants::MATERIAL_BIND_GROUP) @binding(1)
 var<storage, read> poses: array<array<mat4x4<f32>, MAX_BONES>>;
 
 const POSE_SLOT_MASK: u32 = 0xffffu;

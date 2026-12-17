@@ -254,7 +254,7 @@ fn poses_update_once_and_colour_changes_leave_materials_untouched() {
         assert_eq!(uploads, usize::from(pose_changed));
         let settings = world.resource::<VoxelRenderSettings>();
         let materials = world.resource::<Assets<SkinnedBillboardMaterial>>();
-        assert_eq!(materials.len(), 2);
+        assert_eq!(materials.len(), 1);
         for child in world.get::<Children>(id).unwrap().iter() {
             let handle = world
                 .get::<MeshMaterial3d<SkinnedBillboardMaterial>>(child)
@@ -342,7 +342,7 @@ fn assert_billboards_in_bounds(world: &mut World) {
 }
 
 #[test]
-fn geometry_is_shared_across_characters_and_respawns_but_materials_are_independent() {
+fn characters_share_one_material_until_the_last_pair_despawns() {
     let mut app = core_app(App::new());
     let (model, animation) = assets(app.world_mut());
     let spawn = |world: &mut World| {
@@ -380,29 +380,26 @@ fn geometry_is_shared_across_characters_and_respawns_but_materials_are_independe
     };
     let passes = handles(world);
     assert_eq!(passes.len(), 4);
-    let (point_count, buffer, _) = &passes[0];
-    assert!(
-        passes
-            .iter()
-            .all(|(n, b, _)| (n, b) == (point_count, buffer))
-    );
-    assert_eq!(
-        passes
-            .iter()
-            .map(|p| p.2)
-            .collect::<std::collections::HashSet<_>>()
-            .len(),
-        4
-    );
+    let (point_count, buffer, material) = &passes[0];
+    assert!(passes.iter().all(|pass| pass == &passes[0]));
     world.despawn(first);
-    world.despawn(second);
+    app.update();
+    assert_eq!(handles(app.world_mut()), passes[..2]);
+    app.world_mut().despawn(second);
     app.update();
     app.update();
+    assert!(
+        app.world()
+            .resource::<Assets<SkinnedBillboardMaterial>>()
+            .is_empty()
+    );
     spawn(app.world_mut());
     app.world_mut().flush();
     app.update();
     let passes = handles(app.world_mut());
     assert_eq!(passes.len(), 2);
+    assert_ne!(passes[0].2, *material);
+    assert_eq!(passes[0], passes[1]);
     assert!(
         passes
             .iter()

@@ -76,6 +76,22 @@ impl BillboardBuffers {
         }
     }
 
+    // The app's typed asset collection doubles as a small cache: normally
+    // one live pair, plus a separate pose buffer per in-flight photograph.
+    // Search only at spawn. The children own the handles, so the last drop
+    // releases the material and its buffers without a separate eviction pass.
+    pub(super) fn acquire_material(
+        &self,
+        materials: &mut Assets<SkinnedBillboardMaterial>,
+    ) -> Handle<SkinnedBillboardMaterial> {
+        let existing = materials.iter().find_map(|(id, material)| {
+            (matches!(id, AssetId::Index { .. }) && self.matches(material)).then_some(id)
+        });
+        existing
+            .and_then(|id| materials.get_strong_handle(id))
+            .unwrap_or_else(|| materials.add(self.material()))
+    }
+
     pub(super) fn matches(&self, material: &SkinnedBillboardMaterial) -> bool {
         self.points.id() == material.points.id() && self.poses == material.poses
     }

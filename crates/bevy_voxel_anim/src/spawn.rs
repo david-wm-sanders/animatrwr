@@ -218,8 +218,8 @@ pub(super) fn prepare_pending_characters(
             .entity(entity)
             .remove::<(PendingVoxelCharacter, VoxelSpawnFailed)>();
 
+        let material = buffers.acquire_material(&mut render.materials);
         let children = [1, 0].map(|outline_mode| {
-            let material = render.materials.add(buffers.material());
             commands
                 .spawn((
                     slot.tag(),
@@ -229,7 +229,7 @@ pub(super) fn prepare_pending_characters(
                     },
                     BillboardDraw { point_count },
                     buffers.clone(),
-                    MeshMaterial3d(material),
+                    MeshMaterial3d(material.clone()),
                     SkinnedBillboard {
                         skeleton: entity,
                         model: pending.model.clone(),

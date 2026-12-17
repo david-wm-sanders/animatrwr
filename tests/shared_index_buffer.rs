@@ -3,9 +3,15 @@
 use bevy::{
     app::ScheduleRunnerPlugin,
     camera::{RenderTarget, ScalingMode},
+    pbr::RenderMaterialInstances,
     prelude::*,
     render::{
-        render_resource::TextureFormat,
+        Render, RenderApp, RenderSystems,
+        material_bind_groups::{MaterialBindGroupAllocators, RenderMaterialBindings},
+        render_asset::RenderAssets,
+        render_resource::{BindGroupId, BufferId, TextureFormat},
+        storage::GpuShaderBuffer,
+        sync_world::MainEntity,
         view::screenshot::{Screenshot, ScreenshotCaptured},
     },
     window::ExitCondition,
@@ -13,8 +19,8 @@ use bevy::{
 };
 use bevy_rwr_assets::{VoxelPoint, parse_animation_asset, parse_voxel_model};
 use bevy_voxel_anim::{
-    BoneColorOverride, SkinnedBillboardMaterial, SkinnedUniforms, VoxelCount, VoxelDraws,
-    VoxelGeometryCache, prelude::*,
+    BillboardBuffers, BoneColorOverride, SkinnedBillboardMaterial, SkinnedUniforms, VoxelCount,
+    VoxelDraws, VoxelGeometryCache, prelude::*,
 };
 use std::time::{Duration, Instant};
 
@@ -51,6 +57,7 @@ fn model(points: u16, color: LinearRgba) -> std::io::Result<VoxelModelAsset> {
 struct Scene {
     target: Handle<Image>,
     animation: Handle<VoxelAnimationAsset>,
+    green: Handle<VoxelModelAsset>,
     left: Entity,
     twins: [Entity; 2],
     edge: Entity,
@@ -88,9 +95,10 @@ fn setup(
         Msaa::Off,
     ));
     let animation = clips.add(parse_animation_asset(ANIMATION)?);
+    let green = models.add(model(1, LinearRgba::GREEN)?);
     let left = spawn_voxel_character(
         &mut commands,
-        models.add(model(1, LinearRgba::GREEN)?),
+        green.clone(),
         animation.clone(),
         "swing",
         Transform::from_xyz(-3., 0., 0.),
@@ -127,6 +135,7 @@ fn setup(
     commands.insert_resource(Scene {
         target,
         animation,
+        green,
         left,
         twins: [upper, lower],
         edge,
@@ -191,7 +200,11 @@ fn check_ranges(
     draws: VoxelDraws,
     materials: Res<Assets<SkinnedBillboardMaterial>>,
 ) -> Result {
-    if scene.wait != Some(0) || scene.shot == 3 {
+    if scene.wait != Some(0) {
+        return Ok(());
+    }
+    assert_eq!(materials.len(), 1);
+    if scene.shot >= 3 {
         return Ok(());
     }
     // Taking a snapshot also verifies the main and outline agree on their range.
@@ -274,7 +287,7 @@ fn inspect(
         .as_chunks::<4>()
         .0;
     let area = |color: [u8; 4]| pixels.iter().filter(|&&p| p == color).count();
-    if scene.shot == 3 {
+    if scene.shot >= 3 {
         // Bones 0 and 1 use linear (1, 0.2, 0.2) and (1, 0.55, 0.1).
         // Allow a one-byte rounding difference on the sRGB target.
         let near = |expected: [u8; 4]| {
@@ -283,9 +296,26 @@ fn inspect(
                 .filter(|pixel| pixel.iter().zip(expected).all(|(&a, b)| a.abs_diff(b) <= 1))
                 .count()
         };
-        assert_eq!(near([255, 124, 124, 255]), 24 * 24);
         assert_eq!(near([255, 196, 89, 255]), 24 * 24);
-        exit.write(AppExit::Success);
+        if scene.shot == 4 {
+            assert_eq!(near([255, 124, 124, 255]), 8 * 24 * 24);
+            exit.write(AppExit::Success);
+            return Ok(());
+        }
+        assert_eq!(near([255, 124, 124, 255]), 24 * 24);
+        // Grow only the pose table from eight rows to sixteen. The ninth
+        // character must read a new row while still using the original page.
+        for x in -3_i16..=3 {
+            spawn_voxel_character(
+                &mut commands,
+                scene.green.clone(),
+                scene.animation.clone(),
+                "swing",
+                Transform::from_xyz(f32::from(x) * 1.625, 2., 0.),
+            );
+        }
+        scene.shot += 1;
+        scene.wait = Some(8);
         return Ok(());
     }
     check_twins(pixels, scene.shot == 0);
@@ -351,6 +381,35 @@ fn inspect(
     Ok(())
 }
 
+#[derive(Debug, PartialEq, Eq)]
+struct Binding {
+    material: bevy::asset::UntypedAssetId,
+    page: BufferId,
+    poses: BufferId,
+    group: BindGroupId,
+}
+
+// Follow the same lookup as SetMaterialBindGroup<3>. Capture the actual GPU
+// identities after preparation, independently of the main-world handles.
+fn observe_binding(
+    draws: Query<(&MainEntity, &BillboardBuffers)>,
+    instances: Res<RenderMaterialInstances>,
+    bindings: Res<RenderMaterialBindings>,
+    allocators: Res<MaterialBindGroupAllocators>,
+    buffers: Res<RenderAssets<GpuShaderBuffer>>,
+) -> Option<Binding> {
+    let (entity, pair) = draws.iter().next()?;
+    let material = instances.instances.get(entity)?.asset_id;
+    let allocator = allocators.get(&material.type_id())?;
+    let slab = allocator.get(bindings.get(&material)?.group)?;
+    Some(Binding {
+        material,
+        page: buffers.get(pair.points.id())?.buffer.id(),
+        poses: buffers.get(&pair.poses)?.buffer.id(),
+        group: slab.bind_group()?.id(),
+    })
+}
+
 #[test]
 #[ignore = "requires a graphics adapter"]
 fn small_and_large_draws_survive_index_growth_and_respawn() {
@@ -389,5 +448,28 @@ fn small_and_large_draws_survive_index_growth_and_respawn() {
             }
         },
     );
+    let (sender, receiver) = std::sync::mpsc::channel();
+    app.sub_app_mut(RenderApp).add_systems(
+        Render,
+        observe_binding
+            .pipe(move |In(sample): In<Option<Binding>>| {
+                if let Some(binding) = sample {
+                    sender.send(binding).unwrap();
+                }
+            })
+            .in_set(RenderSystems::Cleanup),
+    );
     assert_eq!(app.run(), AppExit::Success);
+    let mut history: Vec<_> = receiver.try_iter().collect();
+    history.dedup();
+    let mut page_grew = false;
+    let mut poses_grew = false;
+    for pair in history.windows(2) {
+        let [before, after] = [&pair[0], &pair[1]];
+        assert_eq!(before.material, after.material);
+        assert_ne!(before.group, after.group);
+        page_grew |= before.page != after.page && before.poses == after.poses;
+        poses_grew |= before.poses != after.poses && before.page == after.page;
+    }
+    assert!(page_grew && poses_grew, "{history:?}");
 }

@@ -394,6 +394,25 @@ mod tests {
         }
     }
 
+    fn assert_frozen_material(world: &World, root: Entity) {
+        let material = |child| {
+            world
+                .get::<MeshMaterial3d<SkinnedBillboardMaterial>>(child)
+                .unwrap()
+                .0
+                .id()
+        };
+        let [a, b] = world.resource::<PhotoDraws>().entities.map(material);
+        assert_eq!(a, b);
+        let live = material(world.get::<Children>(root).unwrap()[0]);
+        assert_ne!(live, a);
+        let materials = world.resource::<Assets<SkinnedBillboardMaterial>>();
+        let frozen = materials.get(a).unwrap();
+        let current = materials.get(live).unwrap();
+        assert_eq!(frozen.points, current.points);
+        assert_ne!(frozen.poses, current.poses);
+    }
+
     #[test]
     #[ignore = "requires a graphics adapter and an installed vanilla catalogue"]
     fn f12_preserves_frozen_ranges_across_model_switches() {
@@ -438,10 +457,15 @@ mod tests {
             if world.contains_resource::<Snapshot>()
                 && let Some(key) = switch.take()
             {
+                assert_frozen_material(world, entity);
                 tap(world, key);
             }
             if let Some(notice) = world.remove_resource::<Notice>() {
                 let file = notice.result.unwrap();
+                assert_eq!(
+                    world.resource::<Assets<SkinnedBillboardMaterial>>().len(),
+                    1
+                );
                 shots.push(std::fs::read(file).unwrap());
                 assert!(switch.is_none());
                 match shots.len() {
