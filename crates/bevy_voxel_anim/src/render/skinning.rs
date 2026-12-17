@@ -18,11 +18,13 @@ pub(super) fn register(app: &mut SubApp) {
     app.init_gpu_resource::<SkinningScratch>()
         .init_gpu_resource::<Pipelines>()
         .init_gpu_resource::<dispatch::Prepared>()
-        .init_resource::<dispatch::groups::DrawGroups>()
+        .init_gpu_resource::<dispatch::groups::DrawGroups>()
         // PipelineCache processes its queue just before the graph starts.
         .add_systems(
             RenderGraph,
-            dispatch::groups::prepare.in_set(RenderGraphSystems::Begin),
+            (dispatch::groups::prepare, dispatch::groups::upload)
+                .chain()
+                .in_set(RenderGraphSystems::Begin),
         )
         .add_systems(
             Render,

@@ -73,7 +73,7 @@ fn budgeted_writes<const B: usize>(
     })
 }
 
-fn instances(slot: u32) -> Option<Range<u32>> {
+pub(super) fn instances(slot: u32) -> Option<Range<u32>> {
     let start = slot.checked_mul(2)?;
     Some(start..start.checked_add(2)?)
 }

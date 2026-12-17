@@ -2,14 +2,20 @@
 //! Keep the direct render command authoritative until indirect submission is enabled.
 use super::{DrawState, MultiDrawSupport};
 use crate::render::{
-    DrawBillboard, characters::CharacterTable, shared_index_buffer::SharedIndexBuffer,
+    DrawBillboard,
+    characters::{self, CharacterTable},
+    shared_index_buffer::SharedIndexBuffer,
 };
 use bevy::{
     core_pipeline::core_3d::Opaque3d,
     prelude::*,
     render::{
         render_phase::{DrawFunctions, ViewBinnedRenderPhases},
-        render_resource::{BindGroupId, BufferId, IndexFormat, RenderPipelineId},
+        render_resource::{
+            BindGroupId, BufferId, BufferUsages, DrawIndexedIndirectArgs, IndexFormat,
+            RawBufferVec, RenderPipelineId,
+        },
+        renderer::{RenderDevice, RenderQueue},
         sync_world::MainEntity,
         view::{ExtractedView, NoIndirectDrawing},
     },
@@ -34,13 +40,86 @@ struct Member {
     index_count: u32,
 }
 
-#[derive(Resource, Default)]
+#[derive(Resource)]
 pub(in crate::render::skinning) struct DrawGroups {
     runs: Vec<(DrawKey, Range<usize>)>,
     members: Vec<Member>,
+    arguments: RawBufferVec<DrawIndexedIndirectArgs>,
+}
+
+const ARGUMENT_BYTES: usize = size_of::<DrawIndexedIndirectArgs>();
+const _: () = assert!(ARGUMENT_BYTES == 20);
+
+impl Default for DrawGroups {
+    fn default() -> Self {
+        let mut usage = BufferUsages::INDIRECT;
+        if cfg!(test) {
+            usage |= BufferUsages::COPY_SRC;
+        }
+        let mut arguments = RawBufferVec::new(usage);
+        arguments.set_label(Some("voxel indexed draw arguments"));
+        Self {
+            runs: Vec::new(),
+            members: Vec::new(),
+            arguments,
+        }
+    }
+}
+
+impl Member {
+    fn argument(&self) -> Option<DrawIndexedIndirectArgs> {
+        // SharedIndexBuffer::prefix checked the six indices per point against
+        // the current allocation. Use the same layer range as draw_indexed.
+        let layers = characters::instances(self.slot)?;
+        Some(DrawIndexedIndirectArgs {
+            index_count: self.index_count,
+            instance_count: layers.end - layers.start,
+            first_index: 0,
+            base_vertex: 0,
+            first_instance: layers.start,
+        })
+    }
 }
 
 impl DrawGroups {
+    // Each run addresses the same half-open range in members and arguments.
+    // GPU capacity can exceed this frame's length after a view disappears.
+    fn encode(&mut self, max_bytes: u64) -> Option<usize> {
+        self.arguments.clear();
+        let bytes = self.members.len().checked_mul(ARGUMENT_BYTES)?;
+        if bytes as u64 > max_bytes {
+            return None;
+        }
+        for (key, range) in &self.runs {
+            let members = self.members.get(range.clone())?;
+            if members.is_empty() || range.start != self.arguments.len() {
+                return None;
+            }
+            let count = u32::try_from(members.len()).ok()?;
+            let offset = range.start * ARGUMENT_BYTES;
+            for member in members {
+                self.arguments.push(member.argument()?);
+            }
+            trace!("Voxel draw group {key:?} offset={offset} count={count} members={members:?}");
+        }
+        (self.arguments.len() == self.members.len()).then_some(bytes)
+    }
+
+    fn upload(&mut self, device: &RenderDevice, queue: &RenderQueue) {
+        let Some(bytes) = self.encode(device.limits().max_buffer_size) else {
+            // A partial list must never suppress a direct draw.
+            self.arguments.clear();
+            self.runs.clear();
+            self.members.clear();
+            warn_once!("Invalid or oversized voxel draw arguments, retaining direct draws");
+            return;
+        };
+        if bytes > 0 {
+            self.arguments.write_buffer(device, queue);
+            trace!("Uploaded {bytes} bytes of voxel indexed draw arguments");
+        }
+    }
+
     // Never join across bins, even if a different draw function between them
     // uses none of our resources. A missing or direct-only item also ends a run.
     fn append_bin(&mut self, items: impl Iterator<Item = Option<(DrawKey, Member)>>) {
@@ -87,7 +166,6 @@ pub(in crate::render::skinning) fn prepare(
         let Some(phase) = phases.get(&camera.retained_view_entity) else {
             continue;
         };
-        let start = groups.runs.len();
         // Mirror BinnedRenderPhase::render_non_meshes. Visibility, dispatch
         // and slot order can all differ from the depth-tie order here.
         for ((batch, _), bin) in &phase.non_mesh_items {
@@ -122,13 +200,15 @@ pub(in crate::render::skinning) fn prepare(
                 ))
             }));
         }
-        for (key, range) in &groups.runs[start..] {
-            trace!(
-                "Voxel draw group {key:?} members={:?}",
-                &groups.members[range.clone()]
-            );
-        }
     }
+}
+
+pub(in crate::render::skinning) fn upload(
+    mut groups: ResMut<DrawGroups>,
+    device: Res<RenderDevice>,
+    queue: Res<RenderQueue>,
+) {
+    groups.upload(&device, &queue);
 }
 
 #[cfg(test)]
@@ -152,6 +232,86 @@ mod tests {
             slot,
             index_count: 6 * (slot + 1),
         }
+    }
+
+    #[test]
+    fn sparse_slots_and_repeated_views_address_the_same_character_rows() {
+        let mut groups = DrawGroups::default();
+        let a = key();
+        let b = DrawKey {
+            view: Entity::from_bits(2),
+            ..a
+        };
+        groups.append_bin([Some((a, member(9))), Some((a, member(2)))].into_iter());
+        groups.append_bin(std::iter::once(Some((b, member(9)))));
+        assert_eq!(groups.encode(60), Some(60));
+        // Read the five words as the backend sees them, including the second
+        // camera's first command at byte 40. Slot 9 must select instances 18,19.
+        let words: &[u32] = bytemuck::cast_slice(groups.arguments.values());
+        assert_eq!(words, &[60, 2, 0, 0, 18, 18, 2, 0, 0, 4, 60, 2, 0, 0, 18]);
+    }
+
+    #[test]
+    fn argument_limits_reject_oversize_frames_bad_runs_and_slot_overflow() {
+        let mut groups = DrawGroups::default();
+        let a = key();
+        groups.append_bin((0..266).map(|slot| Some((a, member(slot)))));
+        assert_eq!(groups.encode(5_320), Some(5_320));
+        assert_eq!(groups.encode(5_319), None);
+        for invalid in [0..0, 1..266, 0..265, 0..267] {
+            groups.runs[0].1 = invalid;
+            assert_eq!(groups.encode(5_320), None);
+        }
+        let mut last = member(0);
+        last.slot = u32::MAX / 2 - 1;
+        assert_eq!(last.argument().unwrap().first_instance, u32::MAX - 3);
+        last.slot += 1;
+        assert!(last.argument().is_none());
+        last.slot = u32::MAX;
+        assert!(last.argument().is_none());
+    }
+
+    #[test]
+    #[ignore = "requires an indirect-capable graphics adapter"]
+    fn gpu_arguments_preserve_order_across_growth_and_clear_invalid_frames() {
+        use crate::point_pool::tests::{new_device, read_buffer};
+
+        let gpu = new_device();
+        let mut groups = DrawGroups::default();
+        let a = key();
+        groups.upload(&gpu.0, &gpu.1);
+        assert!(groups.arguments.buffer().is_none());
+        groups.append_bin(std::iter::once(Some((a, member(3)))));
+        groups.upload(&gpu.0, &gpu.1);
+        let first = groups.arguments.buffer().unwrap().id();
+        groups.append_bin([Some((a, member(7))), Some((a, member(1)))].into_iter());
+        groups.upload(&gpu.0, &gpu.1);
+        let buffer = groups.arguments.buffer().unwrap();
+        assert_ne!(first, buffer.id());
+        assert!(buffer.usage().contains(BufferUsages::INDIRECT));
+        let expected: [u32; 15] = [24, 2, 0, 0, 6, 48, 2, 0, 0, 14, 12, 2, 0, 0, 2];
+        assert_eq!(read_buffer(&gpu, buffer), bytemuck::bytes_of(&expected));
+
+        // Only the live prefix can be submitted after shrinking.
+        let allocation = buffer.id();
+        groups.members.truncate(1);
+        groups.runs.truncate(1);
+        groups.members[0] = member(2);
+        groups.upload(&gpu.0, &gpu.1);
+        let buffer = groups.arguments.buffer().unwrap();
+        assert_eq!(allocation, buffer.id());
+        assert_eq!(groups.arguments.len(), 1);
+        assert_eq!(
+            &read_buffer(&gpu, buffer)[..20],
+            bytemuck::bytes_of(&[18u32, 2, 0, 0, 4])
+        );
+
+        groups.append_bin(std::iter::once(Some((a, member(1)))));
+        groups.members[1].slot = u32::MAX;
+        groups.upload(&gpu.0, &gpu.1);
+        assert!(groups.arguments.is_empty());
+        assert!(groups.runs.is_empty());
+        assert!(groups.members.is_empty());
     }
 
     #[test]

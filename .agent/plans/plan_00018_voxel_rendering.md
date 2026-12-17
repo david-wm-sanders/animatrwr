@@ -6,7 +6,7 @@ Can we render the existing voxel point buffers directly, keep the depth-aware ou
 
 **Decision** — Keep the [shared index buffer](#c3--share-one-index-buffer-across-models), D2's shared pose table and [8-byte point records](#52-results) at `1256e24`. Use [`8e98d58`](#pre-64--verify-and-establish-the-pooling-reference) as the full-detail reference for pooling. Keep direct indexed draws. [hollowrwr](archive/plan_00019_hollowrwr.md) lets authors optimise a copy of a model offline. Neither that tool nor further draw experiments block pooling. Stage 4 remains deferred.
 
-**Next** — [6D Step 3](#stage-6d--cpu-built-multi-draw-indirect) writes indexed arguments for the ordered per-camera groups. Keep [7B.2 compute skinning](#7b2--skin-once-and-reuse-both-layers) in the direct and indirect comparisons. Then move character culling and command generation to the GPU in [7A](#stage-7a--gpu-built-indirect-commands-and-counts). The production default stays unchanged.
+**Next** — [6D Step 4](#stage-6d--cpu-built-multi-draw-indirect) submits the ordered groups with a CPU count and checks parity with direct draws. Keep [7B.2 compute skinning](#7b2--skin-once-and-reuse-both-layers) in the direct and indirect comparisons. Then move character culling and command generation to the GPU in [7A](#stage-7a--gpu-built-indirect-commands-and-counts). The production default stays unchanged.
 
 **Research order** — Continue with 6D → 7A → [7C.1](#7c1--measure-which-voxels-contribute). Share that visibility audit with [Plan 00025](plan_00025_compute_rasterisation.md#relationship-to-plan-00018). Build the staged compute rasteriser before testing fusion. Keep conventional billboards viable for devices and workloads where compute rasterisation is unavailable or slower.
 
@@ -1612,7 +1612,7 @@ flowchart LR
 
 - [x] Check [indirect first instance](https://docs.rs/wgpu/30.0.2/wgpu/struct.Features.html#associatedconstant.INDIRECT_FIRST_INSTANCE) and native versus emulated multi-draw. Require ready compute output and a compatible posed pipeline before submitting indirect draws.
 - [x] Group commands per camera by compatible pipeline, shared index buffer and format, character table and actual posed draw bindings (point page, centres and slot offsets). Keep skinning jobs grouped by point page and pose buffer. Preserve frozen and live pose identities, depth-tie order and boundaries where other draws intervene.
-- [ ] Write one 20-byte indexed argument per visible character. Set `index_count = 6 * point_count`, `instance_count = 2`, `first_index = 0`, `base_vertex = 0` and `first_instance = 2 * character_slot`. The slot selects both the character row and its centre offset. Never substitute the command's position in the batch. Validate ranges and overflow. The full grid needs 5,320 bytes of arguments.
+- [x] Write one 20-byte indexed argument per visible character. Set `index_count = 6 * point_count`, `instance_count = 2`, `first_index = 0`, `base_vertex = 0` and `first_instance = 2 * character_slot`. The slot selects both the character row and its centre offset. Never substitute the command's position in the batch. Validate ranges and overflow. The full grid needs 5,320 bytes of arguments.
 - [ ] Submit `multi_draw_indexed_indirect` with a CPU count. Save ordered slot IDs and arguments per view and group for 7A. Compare images, membership and centre reuse with direct 7B.2, including sparse slots, paused camera motion, multiple views and F12. Only acknowledge a capture when its intended draw was submitted.
 - [ ] Compare argument construction, upload bytes, API calls, underlying draws and frame time against 7B.2 under matched conditions. Confirm both runs used compute skinning. Defer command caching and CPU tuning.
 
@@ -1660,6 +1660,16 @@ The [group planner](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/gr
 **Verification** — Repeated the three test commands in [6D.1](#6d1--check-indirect-draw-eligibility). All 74 plugin checks, five Photographrwr tests and two F12 tests passed. With `RUST_LOG=warn,bevy_voxel_anim::render::skinning::dispatch::groups=trace`, the `f12_preserves_pose` test showed separate live and capture views using slots 0 and 1 with the same posed binding. Multi-member runs were checked with synthetic inputs. Full-grid submission comparisons remain in Steps 4–5. The existing repeated logger registration message appeared in the headless suite.
 
 Workspace formatting, the locked all-target workspace check, both standard Clippy checks and `cargo clippy --locked -p bevy_voxel_anim --all-targets --features experimental-compute-skinning -- -D warnings` passed.
+
+#### 6D.3 — Write and upload indexed arguments
+
+The [group planner](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/groups.rs) writes one 20-byte `DrawIndexedIndirectArgs` per eligible character per view in phase order. All groups share one reusable indirect buffer. A run starts at `range.start × 20` bytes and covers `range.len()` commands. Each non-empty frame uploads the active prefix once. Step 4 must use the current ranges even when the retained allocation is larger.
+
+The [shared index prefix](../../crates/bevy_voxel_anim/src/render/shared_index_buffer.rs) checks the six indices per point. The [direct draw’s instance range](../../crates/bevy_voxel_anim/src/render/characters.rs) selects both layers from the actual character slot. Invalid ranges, overflow or exceeding the device buffer limit discard the whole candidate list for that frame. All draws still submit directly.
+
+**Evidence · based on `e1f5e07`** — A synthetic grid of 266 commands fits exactly 5,320 bytes and fails at a 5,319-byte limit. Two views with slots 9, 2 and 9 produced first instances 18, 4 and 18. GPU readback verified the five words in each record across buffer growth and reuse. An invalid final slot cleared the partial list. All 77 compute-enabled plugin checks passed, including 11 adapter tests.
+
+**Verification** — Repeated the [6D.1 commands](#6d1--check-indirect-draw-eligibility) on the RTX 5070 Ti (Vulkan 617.42). The 640 × 640 agent capture at `target/voxel-rendering/e1f5e07/6d3/agent.png` matched Step 2 byte for byte. The trace showed one 20-byte upload for 12,054 indices. Five Photographrwr tests and both F12 tests passed. With the [6D.2 trace filter](#6d2--group-consecutive-posed-draws) and `--nocapture`, simultaneous live and frozen views used offsets 0 and 20 in a single 40-byte upload. Formatting, the locked workspace all-target check, both standard Clippy checks and strict compute-enabled plugin Clippy passed. These checks verify argument preparation. Actual indirect submission and performance remain in Steps 4 and 5.
 
 ### Stage 7A — GPU-built indirect commands and counts
 
