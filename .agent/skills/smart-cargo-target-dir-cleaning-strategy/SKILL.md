@@ -38,7 +38,38 @@ The verified probe runs locked offline workspace no-run tests, examples, standal
 
 The first dynamic build can relink the viewer. The repeated build should report the viewer executable and zero rebuilt targets. If the tool warns about an unexpected rebuild or missing viewer, investigate and repeat the verified probe before cleanup. The warning also appears when reviewing or applying that report. It does not block the command.
 
+The verified probe also reads object files and compares Cargo fingerprints. Allow extra time for large caches. The plain probe skips these reads. Use a fresh **version 3** verified report for cleanup. Earlier reports lack object-owner protection and cannot be reviewed or applied. Review and apply repeat the checks against the saved build records and compare all workspace manifests, including tools outside `crates/`.
+
 ## 3. Review the evidence
+
+### Interpret verified matches
+
+Start with the **Verified evidence** table. It covers the groups left after the ordinary protections, across all ages. Last-link bytes are recalculated per finding. Always measure the exact selection again during preview.
+
+| Finding | What to do |
+| --- | --- |
+| `live` | Keep the whole variant. At least one object points to a verified output, even if Cargo left the timestamps untouched. |
+| `conflict` | Keep the whole variant. Object owners disagree with each other or with the variant name. Both this and a live match block selection. |
+| `review change` | Inspect the old and verified fingerprints. Confirm the change against manifests, Git history and active configurations before proposing removal. |
+| `inconclusive` | An equivalent target exists, but the comparison found no decisive feature or dependency change. Preserve potentially useful variants. |
+| `no verified equivalent` | Check separate builds, removed targets and historical plans. Require independent evidence. |
+| `unresolved` | Ownership or fingerprint data is missing, incomplete or unsupported. Keep the group unless separate evidence establishes retirement. |
+
+Inspect `candidates[ID].comparison` in the verified JSON. This example reads one finding without running Cargo again.
+
+```powershell
+$report = Get-Content -Raw experiments/target-live.json | ConvertFrom-Json
+$id = 'replace-with-id'
+$report.candidates.$id.comparison | ConvertTo-Json -Depth 8
+```
+
+**Object ownership.** For each otherwise selectable incremental variant the script searches every session's `.o` and `.obj` files for a rustc path under this workspace's `target/debug/deps` or `target/debug/examples`. The path must include the hashed target, the same object stem and the `.rcgu.o` ending. Reads are chunked and hard-linked copies share a scan. One live match protects the whole cache. A change finding requires a single consistent owner, matched objects throughout and no objectless sessions. This string pattern was observed on Windows. Other toolchains can omit it. Never treat a missing string as proof of disuse.
+
+**Fingerprint comparison.** Match the package, target kind and name, toolchain, source path, profile, configuration, compile kind and Rust flags. Compare declared features against all matching verified builds. A disabled feature can still be declared. Check for unconditional dependencies required by current Cargo metadata and present in every matching build but missing from the old fingerprint. The script also follows one workspace library dependency when Cargo's little-endian fingerprint marker identifies it uniquely. These private Cargo formats may change.
+
+Use `fingerprint`, `replacements` and `changes` to explain the finding. Each change records the source, verified alternatives, retired feature names and new required dependencies. Check enabled features, standalone builds and custom build matrices yourself. A flagged change never selects a group or supplies either required rationale automatically.
+
+### Apply the age and evidence rules
 
 Use the newest write anywhere in each Cargo group. The probe freezes ages at its recorded UTC time through review and apply. Generate a new verified probe to reassess older work. Existing protections always take precedence. Historical experiments use the separate plan-based policy in step 6.
 

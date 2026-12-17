@@ -13,6 +13,7 @@ Extend the [cleaning skill](../skills/smart-cargo-target-dir-cleaning-strategy/S
 | 3 | [Selection and deletion](#stage-3--selection-and-deletion) | Complete |
 | 4 | [Verification and handover](#stage-4--verification-and-handover) | Complete on Windows |
 | 5 | [Historical experiments and plan references](#stage-5--historical-experiments-and-plan-references) | Complete on Windows |
+| 6 | [Verified object ownership](#stage-6--verified-object-ownership) | Complete on Windows |
 
 ## Stage 1 — Inventory
 
@@ -86,3 +87,15 @@ python -B -m unittest discover -s .agent/skills/smart-cargo-target-dir-cleaning-
 - [x] Revalidate plan contents and target inventory during `review-experiments` and `apply-experiments`. Reject directly referenced files and changed reports. Use the [skill workflow](../skills/smart-cargo-target-dir-cleaning-strategy/SKILL.md#6-review-historical-experiments) for future cleanups.
 
 **Verification · 17 December 2026** — All 11 tests passed on Windows. In a disposable workspace, adding an active plan invalidated an approved experiment review. Removing the conflict allowed the selected binary and symbols to be deleted while the source, logs, measurements, frames and final preview survived. The real read-only probe identified the archived package discovery run, held the rotation run shared by Plans 00016 and 00017, and found no selectable files in the point cloud baseline. No real experiment was cleaned or historical reference removed.
+
+## Stage 6 — Verified object ownership
+
+- [x] Match embedded rustc output paths across incremental sessions. Protect any live match and hold conflicting owners. Keep ordinary inspection free of object scans.
+- [x] Compare workspace fingerprints with equivalent verified targets. Report retired feature declarations and newly required dependencies, including one matched workspace library dependency. Preserve per-ID review and corroboration.
+- [x] Recompute evidence during review and apply. Require version 3 Cargo reports and include every workspace member manifest in drift checks.
+
+**Verification · 17 December 2026** — All 27 tests passed on Windows. Ruff checks and formatting passed. A read-only replay used the saved build records and frozen age reference from the earlier verified inventory. All 501 groups matched the original tree. Of 342 initially reviewable groups, four incremental caches matched live outputs, 213 lacked complete ownership evidence, 24 remained inconclusive and one lacked a verified equivalent.
+
+The other 100 groups comprised 63 incremental variants and 37 test pairs. They included the 96 earlier review leads and four additional `hollowrwr` groups from before `tempfile` became a required dependency in `d10e4ae`. Together they accounted for an estimated **58.45 GiB** of last-link bytes. No real files were selected or removed. Generate a fresh verified report before cleanup.
+
+The embedded path convention remains toolchain-dependent. A sample of 30 files each from `dep-graph.bin`, `query-cache.bin`, `work-products.bin` and `metadata.rmeta` yielded no matching hashed output paths. Keep objectless variants unresolved pending independent evidence.

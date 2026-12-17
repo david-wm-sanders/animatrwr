@@ -286,6 +286,184 @@ class InventoryTests(unittest.TestCase):
                 tool.idle()
 
 
+class EvidenceTests(unittest.TestCase):
+    OLD = "0123456789abcdef"
+    LIVE = "fedcba9876543210"
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory(prefix="cargo evidence ")
+        self.addCleanup(tmp.cleanup)
+        self.target = Path(tmp.name).resolve() / "target"
+        self.workspace = tool.Workspace(
+            self.target,
+            {"app": ["app"], "rig": ["rig"]},
+            {"app": set(), "rig": {"half"}},
+        )
+        self.obj = variant(self.target, "app-old", 100000)
+        variant(self.target, "app-new", 200000)
+        self.live = [f"debug/deps/app-{self.LIVE}.exe"]
+
+    def embedded(self, suffix, stem="example", name="app", root=None):
+        path = (
+            (root or self.target) / "debug/deps" / f"{name}-{suffix}.{stem}.abc.rcgu.o"
+        )
+        return os.fsencode(path) + b"\x00"
+
+    def write(self, path, data):
+        path.write_bytes(data)
+        os.utime(path, (100000, 100000))
+        os.utime(path.parent, (100000, 100000))
+
+    def fingerprint(self, suffix, name="app", kind="test-bin", **attrs):
+        path = self.target / f"debug/.fingerprint/{name}-{suffix}/{kind}-{name}.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        data = {
+            "rustc": 1,
+            "path": 2,
+            "target": 3,
+            "profile": 4,
+            "config": 5,
+            "compile_kind": 0,
+            "rustflags": [],
+            "declared_features": "[]",
+            "deps": [],
+            **attrs,
+        }
+        path.write_text(json.dumps(data))
+        return path
+
+    def probe(self):
+        entries, skipped = tool.scan(self.target)
+        self.assertFalse(skipped)
+        builds = [{"artifacts": [{"files": self.live}]}]
+        inv = tool.CargoInventory(entries, self.workspace.packages, builds)
+        evidence = tool.BuildEvidence(self.workspace, inv)
+        evidence.annotate()
+        self.scanned = len(evidence.objects.cache)
+        self.probe_result = tool.Probe(
+            entries, inv.report(self.target.parent), inv.members
+        )
+        self.key = next(k for k, r in inv.rows.items() if r["path"].endswith("app-old"))
+        return inv.rows[self.key]
+
+    def test_live_match_across_chunk_boundary_overrides_mixed_sessions(self):
+        self.write(self.obj, b"X" * (1024 * 1024 - 7) + self.embedded(self.LIVE))
+        folder = self.obj.parent.parent
+        session = folder / "s-old-abc-123"
+        session.mkdir()
+        (folder / "s-old-abc.lock").touch()
+        self.write(session / "example.o", self.embedded(self.OLD))
+        for path in (folder / "s-old-abc.lock", folder):
+            os.utime(path, (100000, 100000))
+        row = self.probe()
+        self.assertEqual(row["hold"], "live object owner")
+        self.assertEqual(len(row["comparison"]["outputs"]), 2)
+        with self.assertRaisesRegex(ValueError, "live object owner"):
+            self.probe_result.select({self.key: "old session"})
+
+    def test_exact_workspace_stem_and_unambiguous_owner_required(self):
+        self.write(
+            self.obj,
+            self.embedded(self.LIVE, root=self.target.parent / "other")
+            + self.embedded(self.LIVE, stem="wrong"),
+        )
+        self.assertEqual(self.probe()["comparison"]["status"], "unresolved")
+        self.write(self.obj, self.embedded(self.OLD) + self.embedded("f" * 16))
+        self.assertEqual(self.probe()["hold"], "conflicting object owners")
+        self.obj.rename(self.obj.with_suffix(".bin"))
+        os.utime(self.obj.parent, (100000, 100000))
+        result = self.probe()["comparison"]
+        self.assertEqual(result["status"], "unresolved")
+        self.assertEqual(result["sessions_without_objects"], [self.obj.parent.name])
+
+    def test_live_library_alias_and_deduplicated_physical_reads(self):
+        deps = self.target / "debug/deps"
+        deps.mkdir()
+        lib = deps / f"libapp-{self.LIVE}.rlib"
+        lib.touch()
+        os.link(lib, deps.parent / "libapp.rlib")
+        self.live = ["debug/libapp.rlib"]
+        os.link(self.obj, self.obj.parent / "different.o")
+        self.write(self.obj, self.embedded(self.LIVE))
+        row = self.probe()
+        self.assertEqual(row["hold"], "live object owner")
+        self.assertEqual(self.scanned, 1)
+        self.assertEqual(row["comparison"]["unmatched_objects"], 1)
+
+    def test_removed_feature_needs_verified_equivalent_and_complete_objects(self):
+        self.write(self.obj, self.embedded(self.OLD))
+        old = self.fingerprint(self.OLD, declared_features='["compact"]')
+        self.fingerprint(self.LIVE, profile=99)
+        self.assertEqual(self.probe()["comparison"]["status"], "no verified equivalent")
+        self.fingerprint(self.LIVE)
+        row = self.probe()
+        self.assertFalse(row["hold"])
+        self.assertEqual(
+            row["comparison"]["changes"][0]["retired_features"], ["compact"]
+        )
+        output = io.StringIO()
+        with redirect_stdout(output):
+            tool.display_comparisons(self.probe_result, 10)
+        self.assertIn("retired features compact", output.getvalue())
+        old.write_text("broken")
+        self.assertEqual(self.probe()["comparison"]["status"], "unresolved")
+        self.fingerprint(self.OLD, declared_features='["compact"]')
+        self.write(self.obj.parent / "second.o", b"missing")
+        self.assertEqual(self.probe()["comparison"]["status"], "unresolved")
+        self.assertEqual(self.probe()["comparison"]["unmatched_objects"], 1)
+
+    def test_dependency_changes_require_exact_workspace_edge_and_required_dep(self):
+        self.write(self.obj, self.embedded(self.OLD))
+        for suffix, value in ((self.OLD, 101), (self.LIVE, 102)):
+            self.fingerprint(suffix, deps=[[1, "rig", False, value]])
+            lib = self.fingerprint(
+                suffix,
+                "rig",
+                "lib",
+                deps=[]
+                if value == 101
+                else [[2, "half", False, 3], [3, "optional", False, 4]],
+            )
+            lib.with_suffix("").write_text(value.to_bytes(8, "little").hex())
+        deps = self.target / "debug/deps"
+        deps.mkdir()
+        for ext in (".exe", ".pdb"):
+            self.write(deps / f"app-{self.OLD}{ext}", b"test")
+        row = self.probe()
+        self.assertEqual(
+            row["comparison"]["changes"][0]["new_required_dependencies"], ["half"]
+        )
+        test = next(
+            r
+            for r in self.probe_result.report["candidates"].values()
+            if r["kind"] == "test"
+        )
+        self.assertEqual(test["comparison"]["changes"], row["comparison"]["changes"])
+        self.fingerprint(self.LIVE, deps=[[1, "rig", False, 900]])
+        self.assertEqual(self.probe()["comparison"]["status"], "inconclusive")
+
+    def test_all_verified_alternatives_must_agree(self):
+        self.write(self.obj, self.embedded(self.OLD))
+        self.fingerprint(self.OLD, declared_features='["audit"]')
+        self.fingerprint(self.LIVE)
+        other = "a" * 16
+        self.live.append(f"debug/deps/app-{other}.exe")
+        self.fingerprint(other, declared_features='["audit"]')
+        result = self.probe()["comparison"]
+        self.assertEqual(len(result["replacements"]), 2)
+        self.assertEqual(result["status"], "inconclusive")
+
+    def test_workspace_tool_manifest_participates_in_drift_checks(self):
+        root = self.target.parent
+        manifest = "tools/sample/Cargo.toml"
+        (root / manifest).parent.mkdir(parents=True)
+        (root / manifest).write_text("[package]")
+        inv = tool.CargoInventory({}, {}, ())
+        before = inv.report(root, [manifest])
+        (root / manifest).write_text("[package]\n# changed")
+        self.assertNotEqual(before["config"], inv.report(root, [manifest])["config"])
+
+
 class ExperimentTests(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -497,6 +675,8 @@ class WorkflowTests(unittest.TestCase):
         )
         probe = json.loads((root / "probe.json").read_text())
         self.assertIn("Build verification", output)
+        self.assertIn("Verified evidence", output)
+        self.assertEqual(probe["version"], 3)
         self.assertTrue(probe["builds"])
         for build in probe["builds"]:
             self.assertGreater(build["duration_seconds"], 0)
@@ -506,6 +686,17 @@ class WorkflowTests(unittest.TestCase):
             any(v["hold"] == "live build" for v in probe["candidates"].values())
         )
         review = ["review", "probe.json", "--save", "review.json", "--select"]
+        legacy = {**probe, "version": 2}
+        (root / "legacy.json").write_text(json.dumps(legacy))
+        cli(
+            "review",
+            "legacy.json",
+            "--save",
+            "bad.json",
+            "--select",
+            "bad=test",
+            error="new verified probe",
+        )
         cli(*review, ids["other-warm"] + "=superseded", error="under 6h")
         cli(*review, ids["other-check"] + "=superseded", error="--corroborate")
         cli(
