@@ -1,6 +1,6 @@
 # animatrwr — Make Fluent messages easier to find and edit
 
-**Status** — Stage 4 in progress · Editing guide updated · Baseline `c928587`
+**Status** — Automated verification passed · Checkpoint B visual review and sign-off pending · Baseline `c928587`
 
 An editor looking for “Orbit left” should be able to open the controls file, find the camera section and see the related actions together. Someone reading `msg_camera_orbit_left()` in Rust should be able to find the same message by searching for `camera-orbit-left`.
 
@@ -13,7 +13,7 @@ Keep the three existing modules and all displayed text. Change how messages are 
 | 1 | [Inventory and naming map](#stage-1--inventory-and-naming-map) | Complete |
 | 2 | [Camera pilot](#stage-2--camera-pilot) | Complete · Checkpoint A |
 | 3 | [Remaining messages](#stage-3--remaining-messages) | Complete |
-| 4 | [Editing guide and verification](#stage-4--editing-guide-and-verification) | In progress · Checkpoint B |
+| 4 | [Editing guide and verification](#stage-4--editing-guide-and-verification) | Awaiting visual review · Checkpoint B |
 
 ## What an editor would see
 
@@ -180,9 +180,9 @@ The combined batch renamed **113 IDs** in both locales (55 controls, 31 HUD and 
 ## Stage 4 — Editing guide and verification
 
 - [x] Add a short example to the [viewer development guide](../../docs/viewer-development.md#add-messages-or-a-language). Explain how to locate a group, translate a value, add a message and rename an ID safely. Update examples such as `grid-models` and document that IDs should stay stable after migration.
-- [ ] Run the checks below. Exercise zero, one and several models, formatted voxel totals, file progress, rotation ranges, keyboard shortcuts and the native language name.
+- [x] Run the checks below. Exercise zero, one and several models, formatted voxel totals, file progress, rotation ranges, keyboard shortcuts and the native language name.
 - [ ] Use `cargo dev` to switch languages live. Inspect single view, LAB BENCH, the three search tabs, language and quit dialogs, tooltips, disabled controls and F12 notices. Check the expanded locale at 800×600 and English at normal size.
-- [ ] Record the revision, automated results and manual review below. Keep terminal messages, CLI flags, input behaviour, display layout and release language availability unchanged.
+- [x] Record the revision, automated results and existing user feedback below. Keep terminal messages, CLI flags, input behaviour, display layout and release language availability unchanged.
 
 ```powershell
 cargo fmt --all --check
@@ -194,6 +194,16 @@ cargo test --locked --lib ui::hud
 cargo dev --locked -- --window-size 800x600 --language en-XA
 ```
 
+### Stage 4 results · Based on `cc9701d`
+
+- Compared each file with `git show c928587:assets/localizations/translations/<locale>/<module>.ftl` using the [module-qualified map](ref/plan_00022_fluent_map.md). All 296 message patterns and 27 English argument declarations match. Both locales use the same ID order within each module.
+- The four focused suites passed 44 tests across localisation (6), tools (19), search (17) and HUD (2). The normally ignored picker test passed separately with `cargo test --locked --lib ui::search::picker_tests::installed_switch_cycles -- --ignored --nocapture`. It completed ten cycles through vanilla.winter, ww2_base and vanilla.
+- Strengthened the [catalogue contract](../../src/plugins/viewer/i18n/contracts.rs) to check the package name, `3/17` progress and `145°–171°` range in both locales. Existing checks cover zero, one and several models, `562,442` voxels, shortcuts and native language names.
+- Formatting, the application check and [both strict Clippy checks](../../README.md#rust-and-clippy-checks) passed. After strengthening the assertions, `cargo test --locked --lib` passed 124 tests with five ignored by default, including the picker test run separately. The other four installed-content and GPU tests were outside this pass.
+- `cargo test --locked --bin animatrwr language_is_for_interactive_and_timed_viewers_only` and `cargo build --release --locked --bin animatrwr` passed. Running the release binary with `--language en-GB --help` exited successfully. With `--language en-XA --help` it exited with code 2 and listed only `en-GB`.
+
+**Visual review.** The user reported `cargo dev` working at `e5f9249`. The application source and translations were unchanged from that revision through `cc9701d`. Windowless tests switched languages while paused, preserved picker state and retranslated capture notices without restarting the fade. Confirm the two layouts above for clipping, missing glyphs and stale text before signing off.
+
 **Checkpoint B — Sign-off.** An editor can find a control, distinguish it from a status or dialog title and change a translation using the comments alone. Both locales retain the same content and behaviour.
 
 ## Review log
@@ -201,4 +211,4 @@ cargo dev --locked -- --window-size 800x600 --language en-XA
 | Checkpoint | Revision and evidence | Decision |
 | --- | --- | --- |
 | A · Camera pilot | `543961a` · 26 IDs migrated · 25 tests passed | Carry the pilot conventions forward and migrate the remaining modules together. |
-| B · Catalogue and editing guide | User reported `cargo dev` working at `e5f9249`. | Stage 4 verification and sign-off pending. |
+| B · Catalogue and editing guide | [Automated results](#stage-4-results--based-on-cc9701d) · User smoke check at `e5f9249` | Awaiting confirmation of English at normal size and expanded text at 800×600. |

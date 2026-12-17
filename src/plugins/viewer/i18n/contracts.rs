@@ -25,6 +25,10 @@ fn every_locale_matches_the_generated_modules_and_source_types() {
         let controls = catalogue.controls();
         assert_eq!(controls.msg_language_name(), native_name(*locale));
         assert!(controls.msg_shortcut_label("Test", "F12").contains("F12"));
+        let rotation = controls
+            .msg_rotation_local_transport("145", "171")
+            .replace(['\u{2068}', '\u{2069}'], "");
+        assert!(rotation.contains("145°–171°"), "{locale}: {rotation}");
         assert!(
             catalogue
                 .picker()
@@ -32,10 +36,11 @@ fn every_locale_matches_the_generated_modules_and_source_types() {
                 .contains("game/vanilla")
         );
         let hud = catalogue.hud();
-        assert!(
-            hud.msg_package_loading_progress("game/vanilla", 3, 17)
-                .contains("17")
-        );
+        let progress = hud
+            .msg_package_loading_progress("game/vanilla", 3, 17)
+            .replace(['\u{2068}', '\u{2069}'], "");
+        assert!(progress.contains("game/vanilla"), "{locale}: {progress}");
+        assert!(progress.contains("3/17"), "{locale}: {progress}");
         assert!(hud.msg_voxel_count("562,442").contains("562,442"));
         for n in [0, 1, 3] {
             assert!(hud.msg_grid_model_count(n).contains(&n.to_string()));
