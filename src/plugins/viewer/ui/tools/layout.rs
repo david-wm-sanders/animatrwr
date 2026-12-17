@@ -88,7 +88,7 @@ fn rail(icons: &Icons, show_rot_cycle: bool) -> impl Scene {
             Pickable::default()
             Node {row_gap:px(6),flex_shrink:0.}
             Children [
-                @label("") Localized::<Text,Controls>::new(|c|c.msg_camera())
+                @label("") Localized::<Text,Controls>::new(|c|c.msg_camera_heading())
                 ThemeTextColor(tokens::TEXT_DIM)
                 --
                 @row() Children [

@@ -217,13 +217,13 @@ pub(super) fn reference(c: &Controls, grid: bool, show_rot_cycle: bool) -> (Stri
     if !grid {
         left.push(describe(Control::Photo));
     }
-    right.push(c.msg_camera());
+    right.push(c.msg_camera_heading());
     right.push(entry(
         "RMB",
         if grid {
-            c.msg_mouse_look()
+            c.msg_camera_mouse_look()
         } else {
-            c.msg_mouse_orbit()
+            c.msg_camera_drag_orbit()
         },
     ));
     right.extend(
@@ -238,13 +238,14 @@ pub(super) fn reference(c: &Controls, grid: bool, show_rot_cycle: bool) -> (Stri
         .map(describe),
     );
     right.push(describe(Control::Fast));
+    let wheel = c.msg_camera_wheel_label();
     if grid {
-        right.push(entry("M", c.msg_capture_help()));
-        right.push(entry(&c.msg_wheel(), c.msg_speed()));
-        right.push(entry("Num 1 / 3 / 7", c.msg_snap()));
-        right.push(entry("Ctrl", c.msg_reverse()));
+        right.push(entry("M", c.msg_camera_capture_help()));
+        right.push(entry(&wheel, c.msg_camera_wheel_speed()));
+        right.push(entry("Num 1 / 3 / 7", c.msg_camera_snap_views()));
+        right.push(entry("Ctrl", c.msg_camera_reverse_snap()));
     } else {
-        right.push(entry(&c.msg_wheel(), c.msg_wheel_zoom()));
+        right.push(entry(&wheel, c.msg_camera_wheel_zoom()));
     }
     right.push(String::new());
     right.push(c.msg_tools());

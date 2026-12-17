@@ -238,7 +238,7 @@ fn viewer_with_catalog() -> App {
     with_catalog(embedded_viewer(App::new()))
 }
 
-fn with_catalog(mut app: App) -> App {
+pub(super) fn with_catalog(mut app: App) -> App {
     let world = app.world_mut();
     let id = world
         .query_filtered::<Entity, With<DemoCharacter>>()

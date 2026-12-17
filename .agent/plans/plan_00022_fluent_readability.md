@@ -1,6 +1,6 @@
 # animatrwr — Make Fluent messages easier to find and edit
 
-**Status** — Stage 1 complete · Camera pilot next · Baseline `c928587`
+**Status** — Stage 2 complete · Awaiting Checkpoint A review · Baseline `c928587`
 
 An editor looking for “Orbit left” should be able to open the controls file, find the camera section and see the related actions together. Someone reading `msg_camera_orbit_left()` in Rust should be able to find the same message by searching for `camera-orbit-left`.
 
@@ -11,7 +11,7 @@ Keep the three existing modules and all displayed text. Change how messages are 
 | Stage | Deliverable | Status |
 | --- | --- | --- |
 | 1 | [Inventory and naming map](#stage-1--inventory-and-naming-map) | Complete |
-| 2 | [Camera pilot](#stage-2--camera-pilot) | Next · Checkpoint A |
+| 2 | [Camera pilot](#stage-2--camera-pilot) | Complete · Checkpoint A pending review |
 | 3 | [Remaining messages](#stage-3--remaining-messages) | Pending |
 | 4 | [Editing guide and verification](#stage-4--editing-guide-and-verification) | Pending · Checkpoint B |
 
@@ -139,10 +139,18 @@ The six files still match `c928587`. The [complete naming map](ref/plan_00022_fl
 
 ## Stage 2 — Camera pilot
 
-- [ ] Start with the shared Camera heading and wheel input label, then the two view-specific sections above. Include drag, look, snap, reverse snap and speed controls.
-- [ ] Add the same sections in [expanded controls](../../assets/localizations/translations/en-XA/controls.ftl). Update both locales, generated method callers and their tests together. Leave generated Rust files untouched.
-- [ ] Confirm that file, section and message comments work with the pinned code generator. Run the localisation and tool tests below. Compare the migrated message patterns to Stage 1.
-- [ ] Open help in both views. Check orbit versus strafe, wheel zoom versus movement speed, and the distinction between holding Shift and adjusting speed.
+- [x] Start with the shared Camera heading and wheel input label, then the two view-specific sections above. Include drag, look, snap, reverse snap and speed controls.
+- [x] Add the same sections in [expanded controls](../../assets/localizations/translations/en-XA/controls.ftl). Update both locales, generated method callers and their tests together. Leave generated Rust files untouched.
+- [x] Confirm that file, section and message comments work with the pinned code generator. Run the localisation and tool tests below. Compare the migrated message patterns to Stage 1.
+- [x] Open help in both views. Check orbit versus strafe, wheel zoom versus movement speed, and the distinction between holding Shift and adjusting speed.
+
+### Stage 2 results · Based on `abd3104`
+
+Both [English](../../assets/localizations/translations/en-GB/controls.ftl#L67) and [expanded controls](../../assets/localizations/translations/en-XA/controls.ftl#L63) now group 26 camera messages under Shared, Single view and LAB BENCH. Search for `camera-wheel-` to find the input label and both actions. The other 122 IDs retain their original names. Comparing all six files with `c928587` confirmed that all 296 message patterns and 27 type declarations are unchanged. All 148 generated signatures match the Stage 1 snapshot after mapping the names.
+
+The [camera help test](../../src/plugins/viewer/ui/tools/tests.rs#L511) opens the dialog through its button, switches views with X and checks the displayed text in both locales. It verifies that A, RMB, Shift and the wheel each show only the action for the active view. This exercises the Bevy UI without a window. Visual layout review remains in Stage 4.
+
+Formatting, `cargo check --locked -p animatrwr`, strict Clippy for the application library and tests, six localisation tests and 19 tool tests passed.
 
 **Checkpoint A — Read the files together.** Can an editor locate the right wheel label without opening Rust? Are the IDs comfortable to read in both Fluent and Rust? Agree on prefix length and comment density before migrating the rest.
 
@@ -181,5 +189,5 @@ cargo dev --locked -- --window-size 800x600 --language en-XA
 
 | Checkpoint | Revision and evidence | Decision |
 | --- | --- | --- |
-| A · Camera pilot | | |
+| A · Camera pilot | Based on `abd3104` · 26 IDs migrated · 25 tests passed | Awaiting review of the camera prefix and translator notes. |
 | B · Catalogue and editing guide | | |

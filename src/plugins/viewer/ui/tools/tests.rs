@@ -2,7 +2,7 @@ use super::*;
 use crate::plugins::viewer::input::ToggleColours;
 use crate::plugins::viewer::{
     i18n,
-    tests::{embedded_viewer_with, type_key},
+    tests::{embedded_viewer_with, type_key, with_catalog},
 };
 use bevy::{ecs::system::RunSystemOnce, input_focus::InputDispatchPlugin};
 use bevy_enhanced_input::prelude::{Action, Bindings};
@@ -508,6 +508,59 @@ fn help_opens_by_widget_and_only_owns_input_while_visible() {
 }
 
 #[test]
+fn camera_help_matches_the_active_view_in_both_locales() {
+    for expanded in [false, true] {
+        let mut app = with_catalog(viewer());
+        if expanded {
+            i18n::show_expanded_text(&mut app);
+        }
+        for grid in [false, true] {
+            if grid {
+                type_key(&mut app, KeyCode::KeyX, "x");
+                app.update();
+            }
+            let entity = tool_entity(app.world_mut(), Control::Help);
+            app.world_mut().trigger(Activate { entity });
+            app.update();
+
+            let world = app.world_mut();
+            let mut texts = world.query::<&Text>();
+            let c = world.resource::<Controls>();
+            let heading = c.msg_camera_heading();
+            let help = texts
+                .iter(world)
+                .find(|text| text.lines().next() == Some(&heading) && text.contains("RMB"))
+                .unwrap();
+            let wheel = c.msg_camera_wheel_label();
+            for (key, single, bench) in [
+                ("A", c.msg_camera_orbit_left(), c.msg_camera_strafe_left()),
+                ("RMB", c.msg_camera_drag_orbit(), c.msg_camera_mouse_look()),
+                (
+                    "Shift",
+                    c.msg_camera_boost_orbit_zoom(),
+                    c.msg_camera_move_faster(),
+                ),
+                (
+                    &wheel,
+                    c.msg_camera_wheel_zoom(),
+                    c.msg_camera_wheel_speed(),
+                ),
+            ] {
+                for (label, expected) in [(single, !grid), (bench, grid)] {
+                    let shortcut = c.msg_shortcut(label, key);
+                    assert_eq!(
+                        help.lines().any(|line| line == shortcut),
+                        expected,
+                        "{shortcut}"
+                    );
+                }
+            }
+            type_key(&mut app, KeyCode::Escape, "");
+        }
+    }
+}
+
+#[test]
 fn physical_and_widget_bindings_agree_across_modes() {
     use crate::plugins::viewer::{input::Frame, tests::send_world_key};
     use bevy::input::ButtonState::{Pressed, Released};
@@ -785,15 +838,15 @@ fn translated_help_distinguishes_shared_keys_and_disabled_controls() {
             let help = format!("{left}\n{right}");
             let (m, q, e) = if grid {
                 (
-                    messages.msg_capture_help(),
-                    messages.msg_move_down(),
-                    messages.msg_move_up(),
+                    messages.msg_camera_capture_help(),
+                    messages.msg_camera_move_down(),
+                    messages.msg_camera_move_up(),
                 )
             } else {
                 (
                     messages.msg_next_model(),
-                    messages.msg_orbit_up(),
-                    messages.msg_orbit_down(),
+                    messages.msg_camera_orbit_up(),
+                    messages.msg_camera_orbit_down(),
                 )
             };
             for (key, label) in [
@@ -899,11 +952,12 @@ fn every_registered_control_has_translated_help_in_its_view() {
                     Control::Front | Control::Side | Control::Top => {
                         messages.msg_shortcut(title, "Num 1 / 3 / 7")
                     }
-                    Control::Faster | Control::Slower => {
-                        messages.msg_shortcut(messages.msg_speed(), messages.msg_wheel())
-                    }
+                    Control::Faster | Control::Slower => messages.msg_shortcut(
+                        messages.msg_camera_wheel_speed(),
+                        messages.msg_camera_wheel_label(),
+                    ),
                     Control::Capture => {
-                        messages.msg_shortcut(messages.msg_capture_help(), id.shortcut())
+                        messages.msg_shortcut(messages.msg_camera_capture_help(), id.shortcut())
                     }
                     _ => messages.msg_shortcut(title, id.shortcut()),
                 };
