@@ -70,37 +70,56 @@ pub struct BillboardBuffers {
 }
 
 const POSE_SLOT_MASK: u32 = crate::poses::MAX_POSE_SLOTS - 1;
-const FLAG_OUTLINE: u32 = 1 << 16;
-const FLAG_BONE_COLOR: u32 = 1 << 17;
+const FLAG_BONE_COLOR: u32 = 1 << 16;
+const BIAS_SHIFT: u32 = 17;
 
-fn pack_pose_and_flags(slot: u32, appearance: &SkinnedUniforms) -> Option<u32> {
-    // A host can replace MeshTag. Never let an out-of-range row turn into a flag.
-    if slot > POSE_SLOT_MASK || appearance.outline_mode > 1 {
-        return None;
-    }
-    let mut packed = slot;
-    if appearance.outline_mode == 1 {
-        packed |= FLAG_OUTLINE;
-    }
-    if appearance.bone_color_mode != 0 {
-        packed |= FLAG_BONE_COLOR;
-    }
-    Some(packed)
-}
-
-/// Group 2 mirrors `Character` in `skinned_billboard.wesl`, including per-pass appearance.
+/// Group 2 mirrors `Character` in `skinned_billboard.wesl` and describes both layers.
 #[derive(Component, Clone, ShaderType)]
 pub struct Character {
     // First three rows of the affine transform, including translation.
     world_from_local: [Vec4; 3],
     packed_outline_color: u32,
-    packed_pose_and_flags: u32,
+    packed_pose_palette_bias: u32,
     point_offset: u32,
-    packed_width_and_bias: u32,
+    packed_widths: u32,
 }
 
+impl Character {
+    fn new(
+        world: &GlobalTransform,
+        slot: u32,
+        point_offset: u32,
+        main: &SkinnedUniforms,
+        outline: &SkinnedUniforms,
+    ) -> Option<Self> {
+        // A host can replace MeshTag. Never let an invalid row spill into the palette bit.
+        if slot > POSE_SLOT_MASK {
+            return None;
+        }
+        let body = main.dimensions().ok()?;
+        let edge = outline.dimensions().ok()?;
+        let palette = if main.bone_color_mode == 0 {
+            0
+        } else {
+            FLAG_BONE_COLOR
+        };
+        let bias = u32::from(edge.bias.to_bits()) << BIAS_SHIFT;
+        Some(Self {
+            world_from_local: Affine3::from(world.affine()).to_transpose(),
+            packed_outline_color: pack_color(outline.outline_color.to_array()),
+            packed_pose_palette_bias: slot | palette | bias,
+            point_offset,
+            packed_widths: body.packed_widths(&edge),
+        })
+    }
+}
+
+/// Each child selects one of the two shader instances until submission is combined.
+#[derive(Component)]
+pub struct BillboardLayer(u32);
+
 impl SyncComponent<RenderApp> for BillboardDraw {
-    type Target = (BillboardBuffers, Character);
+    type Target = (BillboardBuffers, Character, BillboardLayer);
 }
 
 // Keep plugin-created pairs consistent even if a consumer replaces one child's
@@ -139,21 +158,36 @@ fn extract_billboards(
 ) {
     let mut values = Vec::with_capacity(*previous_len);
     for (entity, source, appearance, world, visible, peer) in &draws {
+        // Resolve the existing two-child API in main/outline order from either side.
+        let layers = || {
+            let current = appearance?;
+            let Some(peer) = peer else {
+                // A standalone draw only consumes its own half of the width word.
+                return (current.outline_mode <= 1).then_some((current, current));
+            };
+            let (_, other, settings, ..) = draws.get(peer.0).ok()?;
+            let settings = settings.filter(|_| other == source)?;
+            match (current.outline_mode, settings.outline_mode) {
+                (0, 1) => Some((current, settings)),
+                (1, 0) => Some((settings, current)),
+                _ => None,
+            }
+        };
         if let Some((draw, buffers, tag)) = source
             && let Some(poses) = assets
                 .get(&buffers.poses)
                 .and_then(ShaderBuffer::cast_slice::<crate::poses::Pose>)
             && (tag.value as usize) < poses.len()
             && let Some(appearance) = appearance
-            && let Some(packed_pose_and_flags) = pack_pose_and_flags(tag.value, appearance)
-            && let Ok(dimensions) = appearance.dimensions()
             && draw.point_count == buffers.points.point_count()
-            && peer.is_none_or(|peer| {
-                draws.get(peer.0).is_ok_and(|(_, other, settings, ..)| {
-                    other == source
-                        && settings.is_some_and(|s| s.outline_mode == 1 - appearance.outline_mode)
-                })
-            })
+            && let Some((main, outline)) = layers()
+            && let Some(character) = Character::new(
+                world,
+                tag.value,
+                buffers.points.point_offset(),
+                main,
+                outline,
+            )
         {
             groups.request(buffers, visible.get());
             if visible.get() {
@@ -161,13 +195,8 @@ fn extract_billboards(
                     entity,
                     (
                         buffers.clone(),
-                        Character {
-                            world_from_local: Affine3::from(world.affine()).to_transpose(),
-                            packed_outline_color: pack_color(appearance.outline_color.to_array()),
-                            packed_pose_and_flags,
-                            point_offset: buffers.points.point_offset(),
-                            packed_width_and_bias: dimensions.packed(),
-                        },
+                        character,
+                        BillboardLayer(appearance.outline_mode),
                     ),
                 ));
                 continue;
@@ -175,7 +204,7 @@ fn extract_billboards(
         }
         commands
             .entity(entity)
-            .remove::<(BillboardBuffers, Character)>();
+            .remove::<(BillboardBuffers, Character, BillboardLayer)>();
     }
     *previous_len = values.len();
     commands.try_insert_batch(values);
@@ -385,6 +414,7 @@ impl RenderCommand<Opaque3d> for DrawCharacter {
     type ItemQuery = (
         Read<BillboardBuffers>,
         Read<Character>,
+        Read<BillboardLayer>,
         Read<DynamicUniformIndex<Character>>,
     );
 
@@ -394,12 +424,13 @@ impl RenderCommand<Opaque3d> for DrawCharacter {
         item: Option<(
             &'w BillboardBuffers,
             &'w Character,
+            &'w BillboardLayer,
             &'w DynamicUniformIndex<Character>,
         )>,
         (characters, indices, uploads, groups, pages): SystemParamItem<'w, '_, Self::Param>,
         pass: &mut TrackedRenderPass<'w>,
     ) -> RenderCommandResult {
-        let Some((buffers, character, offset)) = item else {
+        let Some((buffers, character, layer, offset)) = item else {
             return RenderCommandResult::Skip;
         };
         let Some(characters) = characters else {
@@ -411,7 +442,7 @@ impl RenderCommand<Opaque3d> for DrawCharacter {
         let Some(poses) = pages.get(&buffers.poses) else {
             return RenderCommandResult::Skip;
         };
-        let slot = character.packed_pose_and_flags & POSE_SLOT_MASK;
+        let slot = character.packed_pose_palette_bias & POSE_SLOT_MASK;
         if u64::from(slot) >= poses.buffer.size() / size_of::<crate::poses::Pose>() as u64 {
             return RenderCommandResult::Skip;
         }
@@ -426,7 +457,7 @@ impl RenderCommand<Opaque3d> for DrawCharacter {
         pass.set_bind_group(3, group, &[]);
         pass.set_bind_group(2, &characters.into_inner().group, &[offset.index()]);
         pass.set_index_buffer(buffer.slice(..), format);
-        pass.draw_indexed(0..count, 0, 0..1);
+        pass.draw_indexed(0..count, 0, layer.0..layer.0 + 1);
         if let Some(capture) = capture {
             capture.record(draw.main_entity().id());
         }
@@ -492,6 +523,12 @@ mod tests {
             }
         };
         check(&mut render, true);
+        for (layer, entity) in [0, 1].into_iter().zip(entities) {
+            let data = render.get::<Character>(entity).unwrap();
+            assert_eq!(render.get::<BillboardLayer>(entity).unwrap().0, layer);
+            assert_eq!(data.packed_widths, 0x4cc0_4b80); // 19 and 15 tenths
+            assert_eq!(data.packed_pose_palette_bias, 0x8200_0003);
+        }
         render
             .resource_mut::<MainWorld>()
             .entity_mut(children[0])
@@ -579,7 +616,7 @@ mod tests {
             Affine3::from_transpose(character.world_from_local),
             Affine3::from(transform.affine())
         );
-        assert_eq!(character.packed_pose_and_flags, 7);
+        assert_eq!(character.packed_pose_palette_bias, 7);
         assert_eq!(character.point_offset as usize, first.point_count());
         assert_eq!(render.get::<BillboardBuffers>(entity), Some(&bindings));
 

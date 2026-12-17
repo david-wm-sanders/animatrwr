@@ -96,17 +96,24 @@ The spawning API is unchanged. Remove the experimental `compact-mesh` and `share
 
 Both passes share a character's matrices, including when several characters use the same model at different times. A change to any row uploads the populated range of the table. A fully unchanged pose table needs no upload. A frozen capture copies the selected row so playback and row reuse can continue independently.
 
-Each character uses one of up to 65,536 pose rows. A smaller GPU buffer or storage binding limit reduces that capacity. A full table reports `VoxelSpawnFailed` on the pending root. Released rows can be reused. `MeshTag` still holds the plain row number. Extraction rejects values above 65,535 before combining the row with the outline and bone colour flags. The point offset remains a full 32-bit index.
+Each character uses one of up to 65,536 pose rows. A smaller GPU buffer or storage binding limit reduces that capacity. A full table reports `VoxelSpawnFailed` on the pending root. Released rows can be reused. `MeshTag` still holds the plain row number. Extraction rejects values above 65,535 before combining the row with the bone colour flag and outline depth bias. The point offset remains a full 32-bit index.
 
 `SkinnedUniforms::outline_color` remains a linear RGBA `Vec4`. The GPU receives the same RGBA8 encoding as voxel colours. Each channel is clamped to 0 through 1 and rounded to the nearest multiple of 1/255. Default opaque black stays exact. Use byte-aligned values for predictable custom colours, including alpha.
 
 ### Character uniform
 
-Each group 2 draw uses a 64-byte record. Three full-precision affine rows include translation and retain non-uniform scale, reflection and shear. Four more words hold outline colour, pose and flags, the point offset, and the packed dimensions. The device determines the alignment between records.
+Each group 2 draw uses a 64-byte record. Three full-precision affine rows include translation and retain non-uniform scale, reflection and shear. The remaining four words hold the following data. The device determines the alignment between records.
 
-Keep supplying world units as `f32` in `SkinnedUniforms`. The renderer computes the pass width first, then stores it in tenths of a world unit in the low half of a `u32`. The high half stores depth bias in world units. Both halves use IEEE binary16. Widths can still include fractional tenths. The default widths of 1.5 and 1.9 and the default depth bias of 2.5 round-trip exactly. Custom values may round. Culling and camera fitting use the decoded values.
+| Byte offset | Contents |
+| --- | --- |
+| 48 | Outline colour in linear RGBA8 |
+| 52 | Pose slot in bits 0–15, bone colours in bit 16 and non-negative binary16 outline depth bias in bits 17–31. The shader restores a zero sign bit. |
+| 56 | Point offset within the page |
+| 60 | Main width in the low 16 bits and outline width in the high 16 bits |
 
-Positive widths saturate to approximately 0.0000061 through 6,550.4 world units. Outline bias saturates to 0 through 65,504. The main pass ignores both outline offsets. A non-positive width or non-finite effective dimension skips that draw and causes snapshot capture to return an error.
+Keep supplying world units as `f32` in `SkinnedUniforms`. The renderer precomputes both widths from the respective children's settings and stores each in tenths of a world unit using IEEE binary16. The two draws select main and outline with instance indices 0 and 1 respectively. The depth bias stays in world units. Widths can still include fractional tenths. The default widths of 1.5 and 1.9 and the default depth bias of 2.5 round-trip exactly. Custom values may round. Culling and camera fitting use the decoded values.
+
+Positive widths saturate to approximately 0.0000061 through 6,550.4 world units. Outline bias saturates to 0 through 65,504. The main pass ignores both outline offsets. A non-positive width or non-finite effective dimension invalidates the combined record, so both linked draws are skipped and snapshot capture returns an error.
 
 ## Checked voxel positions
 

@@ -1,4 +1,4 @@
-use super::{Character, SkinnedUniforms, pack_pose_and_flags};
+use super::{Character, SkinnedUniforms};
 use bevy::{
     math::{Affine3, Affine3Ext},
     prelude::*,
@@ -8,6 +8,7 @@ use bevy::{
         settings::{RenderResources, WgpuSettings},
     },
 };
+use half::f16;
 
 // Previous group 2 layout, for comparison with the combined record.
 #[derive(Default, ShaderType)]
@@ -43,20 +44,22 @@ struct FullMatrixCharacter {
 }
 
 fn sample() -> Character {
-    Character {
-        world_from_local: Affine3::from_translation(Vec3::new(-3., 2., 7.)).to_transpose(),
-        packed_outline_color: super::pack_color([0.25, 0.5, 0.75, 1.0]),
-        packed_pose_and_flags: 7 | super::FLAG_OUTLINE,
-        point_offset: 91,
-        packed_width_and_bias: SkinnedUniforms {
+    Character::new(
+        &GlobalTransform::from_translation(Vec3::new(-3., 2., 7.)),
+        7,
+        91,
+        &SkinnedUniforms {
+            bone_color_mode: 1,
+            ..default()
+        },
+        &SkinnedUniforms {
             outline_mode: 1,
+            outline_color: Vec4::new(0.25, 0.5, 0.75, 1.0),
             outline_offset: 0.25,
             ..default()
-        }
-        .dimensions()
-        .unwrap()
-        .packed(),
-    }
+        },
+    )
+    .unwrap()
 }
 
 #[test]
@@ -72,9 +75,9 @@ fn character_layout_matches_shader_offsets() {
     assert_eq!(bytes.len(), 64);
     assert_eq!(&bytes[..48], bytemuck::bytes_of(&data.world_from_local));
     assert_eq!(&bytes[48..52], &[64, 128, 191, 255]);
-    assert_eq!(&bytes[52..56], &0x0001_0007u32.to_le_bytes());
+    assert_eq!(&bytes[52..56], &0x8201_0007u32.to_le_bytes());
     assert_eq!(&bytes[56..60], &91u32.to_le_bytes());
-    assert_eq!(&bytes[60..64], &0x4100_4d00u32.to_le_bytes());
+    assert_eq!(&bytes[60..64], &0x4d00_4b80u32.to_le_bytes());
 }
 
 #[test]
@@ -117,10 +120,14 @@ fn dimensions_stay_finite_and_ignore_unused_main_pass_settings() {
     assert!(appearance.dimensions().is_err());
     appearance.outline_depth_offset = -1.;
     appearance.point_size = f32::MIN_POSITIVE;
-    assert_eq!(appearance.dimensions().unwrap().packed(), 0x0400);
+    let minimum = appearance.dimensions().unwrap();
+    assert_eq!(minimum.packed_widths(&minimum), 0x0400_0400);
+    assert_eq!(minimum.bias.to_bits(), 0);
     appearance.point_size = f32::MAX;
     appearance.outline_depth_offset = f32::MAX;
-    assert_eq!(appearance.dimensions().unwrap().packed(), 0x7bff_7bff);
+    let maximum = appearance.dimensions().unwrap();
+    assert_eq!(maximum.packed_widths(&maximum), 0x7bff_7bff);
+    assert_eq!(maximum.bias, f16::MAX);
     for width in [0., -1., f32::NAN, f32::INFINITY] {
         appearance.point_size = width;
         assert!(appearance.dimensions().is_err());
@@ -128,19 +135,65 @@ fn dimensions_stay_finite_and_ignore_unused_main_pass_settings() {
 }
 
 #[test]
-fn flags_leave_all_sixteen_pose_bits_independent() {
-    for (outline_mode, bone_color_mode, flags) in
-        [(0, 0, 0), (1, 0, 0x10000), (0, 1, 0x20000), (1, 1, 0x30000)]
-    {
-        let appearance = SkinnedUniforms {
-            outline_mode,
-            bone_color_mode,
+fn packed_layers_match_individual_widths_and_preserve_all_pose_bits() {
+    for (size, edge_size, offset) in [(1.5, 1.5, 0.2), (4., 2., 0.5), (0.333, 1.876, 0.123)] {
+        for palette in [0, 1] {
+            let main = SkinnedUniforms {
+                point_size: size,
+                bone_color_mode: palette,
+                ..default()
+            };
+            let outline = SkinnedUniforms {
+                outline_mode: 1,
+                point_size: edge_size,
+                outline_offset: offset,
+                ..default()
+            };
+            let pack = |slot| Character::new(&GlobalTransform::IDENTITY, slot, 0, &main, &outline);
+            for slot in [0, 65_535] {
+                let data = pack(slot).unwrap();
+                assert_eq!(data.packed_pose_palette_bias & 0xffff, slot);
+                assert_eq!((data.packed_pose_palette_bias >> 16) & 1, palette);
+                let bits = data.packed_widths.to_le_bytes();
+                for (layer, bytes) in [main, outline].iter().zip(bits.chunks_exact(2)) {
+                    let decoded = f16::from_le_bytes(bytes.try_into().unwrap()).to_f32() * 0.1;
+                    assert_eq!(
+                        decoded.to_bits(),
+                        layer.dimensions().unwrap().width().to_bits()
+                    );
+                }
+            }
+            assert!(pack(65_536).is_none());
+        }
+    }
+}
+
+#[test]
+fn bias_round_trips_without_the_sign_bit() {
+    let main = SkinnedUniforms {
+        bone_color_mode: 1,
+        ..default()
+    };
+    let pack = |outline_depth_offset| {
+        let outline = SkinnedUniforms {
+            outline_mode: 1,
+            outline_depth_offset,
             ..default()
         };
-        for slot in [0, 65_535] {
-            assert_eq!(pack_pose_and_flags(slot, &appearance), Some(slot | flags));
-        }
-        assert_eq!(pack_pose_and_flags(65_536, &appearance), None);
+        Character::new(&GlobalTransform::IDENTITY, 65_535, 0, &main, &outline)
+            .map(|data| data.packed_pose_palette_bias)
+    };
+    for bits in 0..=f16::MAX.to_bits() {
+        let word = pack(f16::from_bits(bits).to_f32()).unwrap();
+        assert_eq!(word & 0x1_ffff, 0x1_ffff);
+        assert_eq!(word >> 17, u32::from(bits));
+    }
+    for bias in [-0.0, 0.0, -2.5] {
+        assert_eq!(pack(bias), Some(0x1_ffff));
+    }
+    assert_eq!(pack(f32::MAX), pack(65_504.));
+    for bias in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+        assert!(pack(bias).is_none());
     }
 }
 

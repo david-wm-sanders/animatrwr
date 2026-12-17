@@ -1,6 +1,6 @@
 # animatrwr — Voxel rendering and GPU draw strategies
 
-**Status** — 6A.5 complete · 6B.1 next · One render entity and one two-instance indexed draw per character · Bevy 0.20.1
+**Status** — 6A.5 complete · 6B.1 complete · 6B.2 next · One render entity and one two-instance indexed draw per character · Bevy 0.20.1
 
 Can we render the existing voxel point buffers directly, keep the depth-aware outlines and sustain 60 FPS in a fully visible LAB BENCH grid? Investigate frame time, geometry memory and grid entry cost separately.
 
@@ -21,7 +21,7 @@ Can we render the existing voxel point buffers directly, keep the depth-aware ou
 | Pre-6 | [Retire runtime hollowing](#pre-stage-6--retire-runtime-hollowing) | Complete · Pre-6.1 skipped by request · [Reference](#pre-64--verify-and-establish-the-pooling-reference) |
 | 6 | [Pool immutable voxel points](#stage-6--pool-immutable-voxel-points) | Complete · E1 accepted · [Results](#64-results--9181a3a) |
 | 6A | [Share material bindings](#stage-6a--share-material-bindings) | [6A.5 · Custom bind groups](#6a5--replace-bevy-materials-with-custom-bind-groups) complete · 6A.6–7 deferred |
-| 6B | [Compare draw submission options](#stage-6b--compare-draw-submission-options) | [6B.1 · Combine main and outline data](#6b1--combine-main-and-outline-data) next · [Batching across characters](#optional-batching-across-characters) deferred |
+| 6B | [Compare draw submission options](#stage-6b--compare-draw-submission-options) | [6B.1 · Combine main and outline data](#6b1--combine-main-and-outline-data) complete · [6B.2 · One draw](#6b2--submit-both-layers-in-one-draw) next |
 | 7 | [Evaluate compute skinning and culling](#stage-7--evaluate-compute-skinning-and-culling) | Conditional · F |
 | 8 | [Verify and decide](#stage-8--verify-and-decide) | Pending · Checkpoint C |
 
@@ -1060,10 +1060,18 @@ The expected saving is CPU work in extraction, culling, queueing and submission.
 
 #### 6B.1 — Combine main and outline data
 
-- [ ] Preserve a release build and reference captures from `b9eacfe`. Record the existing draw counts and effective uniform stride. Use this revision for all comparisons below.
-- [ ] Define one [appearance component](../../crates/bevy_voxel_anim/src/appearance.rs) for both layers. Preserve independently configurable widths, outline colour, depth bias and bone colour overrides. Inventory callers that select children by `outline_mode` or expect two entity IDs.
-- [ ] Prototype a 64-byte [character uniform](../../crates/bevy_voxel_anim/src/render.rs). Keep the 48-byte affine transform, RGBA8 colour and 32-bit point offset. Pack both widths in tenths as two binary16 values. Try the remaining word as 16 pose bits, one palette bit and 15 bits for the non-negative binary16 depth bias. Canonicalise signed zero and strip the sign only after validation. Derive the layer from the instance index.
-- [ ] Test Rust and WESL decoding against the current rounding, invalid inputs, zero and maximum bias, default widths 1.5 and 1.9, custom widths and pose slot 65,535. Check actual dynamic alignment. If packing compromises correctness, measure a wider record before deciding.
+- [x] Preserve a release build and reference captures from `b9eacfe`. Record the existing draw counts and effective uniform stride. Use this revision for all comparisons below.
+- [x] Define one [appearance component](../../crates/bevy_voxel_anim/src/appearance.rs) for both layers. Preserve independently configurable widths, outline colour, depth bias and bone colour overrides. Inventory callers that select children by `outline_mode` or expect two entity IDs.
+- [x] Prototype a 64-byte [character uniform](../../crates/bevy_voxel_anim/src/render.rs). Keep the 48-byte affine transform, RGBA8 colour and 32-bit point offset. Pack both widths in tenths as two binary16 values. Try the remaining word as 16 pose bits, one palette bit and 15 bits for the non-negative binary16 depth bias. Canonicalise signed zero and strip the sign only after validation. Derive the layer from the instance index.
+- [x] Test Rust and WESL decoding against the current rounding, invalid inputs, zero and maximum bias, default widths 1.5 and 1.9, custom widths and pose slot 65,535. Check actual dynamic alignment. If packing compromises correctness, measure a wider record before deciding.
+
+**6B.1 baseline** — Only the plan changed between `b9eacfe` and `bf026b4`. Saved the [release binary hash](../../target/voxel-rendering/b9eacfe/baseline/hash.txt), [five matching reference PNGs](../../target/voxel-rendering/b9eacfe/baseline/images.txt) and [stride test](../../target/voxel-rendering/b9eacfe/baseline/stride.log). The RTX 5070 Ti used 64-byte records at 64-byte offsets. The current two draws per fully visible character imply 532 calls and 34,048 uniform bytes for the vanilla grid. Confirm live draw counts in 6B.4.
+
+**Combined appearance** — [`Character`](../../crates/bevy_voxel_anim/src/render.rs) now carries both layers in each 64-byte group 2 record. The main child supplies its own width and palette. The outline child supplies its independently computed width, colour and depth bias. Both draws select the layer with `instance_index` using ranges `0..1` and `1..2`. This isolates the [new packing](../../docs/workspace-migration.md#character-uniform) from any reduction in draw count. A malformed dimension invalidates the linked pair.
+
+**Callers for 6B.2** — Replace the two [spawned children](../../crates/bevy_voxel_anim/src/spawn.rs), per-child [bounds](../../crates/bevy_voxel_anim/src/bounds.rs), `OtherPass` lookup and temporary `BillboardLayer` selector together. Migrate [snapshot and capture tracking](../../crates/bevy_voxel_anim/src/snapshot.rs), [Photographrwr preparation](../../src/plugins/photographrwr/runtime.rs), [submission checks](../../src/plugins/photographrwr/capture.rs) and [F12](../../src/plugins/viewer/photo.rs) from two IDs to one. Review [playback](../../crates/bevy_voxel_anim/tests/playback.rs), [viewer counts](../../src/plugins/viewer/tests.rs), [edge settings](../../src/main.rs) and [GPU fixtures](../../tests/shared_index_buffer.rs) when replacing the public per-child settings.
+
+**6B.1 verification** — The [updated stride test](../../target/voxel-rendering/b9eacfe/stride1.log) confirmed 64 bytes. [Rust tests](../../crates/bevy_voxel_anim/src/render/uniform_tests.rs) checked the exact byte layout, independent rounded widths, pose slots 0 and 65,535, overflow, palette selection, signed zero, saturation and all 31,744 non-negative finite binary16 bias encodings. All [five release PNGs](../../target/voxel-rendering/b9eacfe/release/images.txt) matched the saved baseline byte for byte. [Checks](../../target/voxel-rendering/b9eacfe/checks.txt) passed for formatting, workspace all-target checks, strict Clippy, 257 workspace tests and 52 standalone plugin tests. Nine of 18 ignored tests passed separately, including GPU stride, shared indices, F12 and Photographrwr.
 
 #### 6B.2 — Submit both layers in one draw
 
@@ -1164,4 +1172,5 @@ The expected saving is CPU work in extraction, culling, queueing and submission.
 | 6A.5 · [Custom bind groups](#6a5--replace-bevy-materials-with-custom-bind-groups) | `b9eacfe` · Five matching PNGs and GPU lifecycle checks | Preserve C as the two-child baseline. Defer 6A.6–7. |
 | 6A.7 · Direct renderer selection | | |
 | 6B · [Two-instance draw](#6b1--combine-main-and-outline-data) | User selected this experiment next | Combine main and outline submission before considering batching across characters. |
+| 6B.1 · [Packed widths](#6b1--combine-main-and-outline-data) | Based on `bf026b4` · 64-byte stride and five identical PNGs | Retain two submissions until 6B.2. |
 | C · Production recommendation | | |

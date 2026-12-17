@@ -53,8 +53,8 @@ impl BillboardDimensions {
         self.width_tenths.to_f32() * 0.1
     }
 
-    pub fn packed(&self) -> u32 {
-        u32::from(self.width_tenths.to_bits()) | (u32::from(self.bias.to_bits()) << 16)
+    pub fn packed_widths(&self, outline: &Self) -> u32 {
+        u32::from(self.width_tenths.to_bits()) | (u32::from(outline.width_tenths.to_bits()) << 16)
     }
 }
 
@@ -78,7 +78,12 @@ impl SkinnedUniforms {
             width_tenths: f16::from_f32(
                 (width * 10.).clamp(f16::MIN_POSITIVE.to_f32(), f16::MAX.to_f32()),
             ),
-            bias: f16::from_f32(bias.clamp(0., f16::MAX.to_f32())),
+            // Canonicalise negative zero too. Only the 15 magnitude bits are stored.
+            bias: if bias > 0. {
+                f16::from_f32(bias.min(f16::MAX.to_f32()))
+            } else {
+                f16::ZERO
+            },
         })
     }
 }

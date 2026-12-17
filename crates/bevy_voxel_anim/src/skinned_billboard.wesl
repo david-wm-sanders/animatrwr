@@ -20,16 +20,16 @@ var<storage, read> voxel_points: array<VoxelPoint>;
 var<storage, read> poses: array<array<mat4x4<f32>, MAX_BONES>>;
 
 const POSE_SLOT_MASK: u32 = 0xffffu;
-const FLAG_OUTLINE: u32 = 1u << 16u;
-const FLAG_BONE_COLOR: u32 = 1u << 17u;
+const FLAG_BONE_COLOR: u32 = 1u << 16u;
+const BIAS_SHIFT: u32 = 17u;
 
 // Group 2 mirrors Character in render.rs.
 struct Character {
     world_from_local: mat3x4<f32>,
     packed_outline_color: u32,
-    packed_pose_and_flags: u32,
+    packed_pose_palette_bias: u32,
     point_offset: u32,
-    packed_width_and_bias: u32,
+    packed_widths: u32,
 }
 
 @group(2) @binding(0) var<uniform> character: Character;
@@ -37,6 +37,7 @@ struct Character {
 // With a zero base vertex, the shared index buffer supplies the packed point index and corner.
 struct VertexInput {
     @builtin(vertex_index) packed_point_index_and_corner: u32,
+    @builtin(instance_index) layer: u32,
 }
 
 struct VertexOutput {
@@ -77,7 +78,7 @@ fn vertex(in: VertexInput) -> VertexOutput {
     let xyz = vec3<u32>(word, word >> 9u, word >> 18u) & vec3<u32>(511u);
     let position = vec3<f32>(xyz) - vec3<f32>(256.0);
     let bone_idx = word >> 27u;
-    let packed_pose = character.packed_pose_and_flags;
+    let packed_pose = character.packed_pose_palette_bias;
     let slot = packed_pose & POSE_SLOT_MASK;
     let bone = poses[slot][bone_idx];
     let skinned_local = bone * vec4<f32>(position, 1.0);
@@ -87,10 +88,10 @@ fn vertex(in: VertexInput) -> VertexOutput {
 
     let cam_right = view.world_from_view[0].xyz;
     let cam_up = view.world_from_view[1].xyz;
-    let is_outline = (packed_pose & FLAG_OUTLINE) != 0u;
-    let dimensions = unpack2x16float(character.packed_width_and_bias);
+    let is_outline = in.layer == 1u;
+    let widths = unpack2x16float(character.packed_widths);
     // Width in tenths preserves the default 1.5 and 1.9 after unpacking.
-    let width = dimensions.x * 0.1;
+    let width = select(widths.x, widths.y, is_outline) * 0.1;
     let world_pos = center_world
         + (cam_right * quad_corner.x + cam_up * quad_corner.y) * width;
 
@@ -98,7 +99,8 @@ fn vertex(in: VertexInput) -> VertexOutput {
     out.clip_position = clip;
     // Preserve the original silhouette and clipping. Moving the entire quad
     // would shrink it and shift it towards the centre of a perspective view.
-    let bias = dimensions.y;
+    // The logical shift restores the zero sign bit of the non-negative binary16 bias.
+    let bias = unpack2x16float(packed_pose >> BIAS_SHIFT).x;
     if is_outline && bias > 0.0 && clip.w > 0.0 && clip.z >= 0.0 && clip.z <= clip.w {
         let forward = -view.world_from_view[2].xyz;
         let biased = position_world_to_clip(world_pos + forward * bias);
