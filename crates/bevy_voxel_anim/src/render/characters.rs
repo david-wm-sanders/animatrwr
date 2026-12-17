@@ -26,6 +26,50 @@ fn planned_writes(dirty: &[bool]) -> impl Iterator<Item = Range<usize>> {
     })
 }
 
+// Keep exact writes in the renderer until the merged ranges pass GPU readback.
+#[cfg(test)]
+fn budgeted_writes<const B: usize>(
+    dirty: &[bool],
+    max_gap: usize,
+) -> impl Iterator<Item = Range<usize>> {
+    const { assert!(B >= 1) };
+
+    let mut runs = planned_writes(dirty);
+    let mut gaps = [const { 0..0 }; B];
+    let mut count = 0;
+    let mut start = 0;
+    if let Some(first) = runs.next() {
+        start = first.start;
+        let mut end = first.end;
+        for run in runs {
+            let gap = end..run.start;
+            end = run.end;
+            if gap.len() <= max_gap {
+                continue;
+            }
+
+            // Each skipped gap saves its length in rows. Keep the largest B - 1,
+            // placing ties after earlier gaps so the earlier slots win.
+            let index = gaps[..count].partition_point(|kept| kept.len() >= gap.len());
+            if index < B - 1 {
+                count = (count + 1).min(B - 1);
+                gaps[index..count].rotate_right(1);
+                gaps[index] = gap;
+            }
+        }
+        gaps[..count].sort_unstable_by_key(|gap| gap.start);
+        // The final boundary closes the last write at the last dirty row.
+        gaps[count] = end..end;
+        count += 1;
+    }
+
+    gaps.into_iter().take(count).map(move |gap| {
+        let write = start..gap.start;
+        start = gap.end;
+        write
+    })
+}
+
 fn instances(slot: u32) -> Option<Range<u32>> {
     let start = slot.checked_mul(2)?;
     Some(start..start.checked_add(2)?)
@@ -305,6 +349,88 @@ mod tests {
         assert_eq!(planned_cost(&dirty), (133, full_bytes / 2));
         dirty.fill(true);
         assert_eq!(planned_cost(&dirty), (1, full_bytes));
+    }
+
+    #[test]
+    fn budgeted_writes_merge_short_gaps_then_keep_the_largest_in_slot_order() {
+        use std::iter::once;
+
+        assert!(budgeted_writes::<8>(&[], 1).next().is_none());
+        assert!(budgeted_writes::<8>(&[false; 8], 1).next().is_none());
+        assert!(budgeted_writes::<8>(&[false, true, false], 1).eq(once(1..2)));
+        assert!(budgeted_writes::<8>(&[true; 8], 1).eq(once(0..8)));
+
+        let alternating: [bool; 266] = std::array::from_fn(|slot| slot % 2 == 0);
+        assert!(budgeted_writes::<8>(&alternating, 1).eq(once(0..265)));
+        assert!(budgeted_writes::<1>(&alternating, 0).eq(once(0..265)));
+        // Eight runs fit exactly. With a ninth, bridge the last of eight equal gaps.
+        let first_eight = (0..8).map(|i| 2 * i..2 * i + 1);
+        assert!(budgeted_writes::<8>(&alternating[..16], 0).eq(first_eight.clone()));
+        assert!(
+            budgeted_writes::<8>(&alternating[..18], 0).eq(first_eight.take(7).chain(once(14..17)))
+        );
+
+        // Gaps of 5, 6 and 15. A three-write budget costs five extra rows.
+        let mut dirty = [false; 35];
+        for slot in [1, 2, 8, 15, 31, 32] {
+            dirty[slot] = true;
+        }
+        assert!(budgeted_writes::<3>(&dirty, 1).eq([1..9, 15..16, 31..33]));
+        assert!(budgeted_writes::<3>(&dirty, 6).eq([1..16, 31..33]));
+        assert!(budgeted_writes::<1>(&dirty, 1).eq(once(1..33)));
+    }
+
+    // Try every legal split between dirty slots, independently of the run planner.
+    fn minimum_rows(slots: &[usize], max_gap: usize, budget: usize) -> usize {
+        let Some((&first, &last)) = slots.first().zip(slots.last()) else {
+            return 0;
+        };
+        let mut best = last - first + 1;
+        if budget > 1 {
+            for i in 1..slots.len() {
+                if slots[i] - slots[i - 1] - 1 > max_gap {
+                    let left = slots[i - 1] - first + 1;
+                    best = best.min(left + minimum_rows(&slots[i..], max_gap, budget - 1));
+                }
+            }
+        }
+        best
+    }
+
+    #[test]
+    fn budgeted_writes_minimise_rows_across_all_small_partitions() {
+        fn check<const B: usize>(dirty: &[bool], slots: &[usize], max_gap: usize) {
+            let writes: Vec<_> = budgeted_writes::<B>(dirty, max_gap).collect();
+            assert!(writes.len() <= B);
+            assert!(
+                writes
+                    .iter()
+                    .all(|r| !r.is_empty() && dirty[r.start] && dirty[r.end - 1])
+            );
+            assert!(writes.windows(2).all(|w| w[0].end + max_gap < w[1].start));
+            assert!(
+                slots
+                    .iter()
+                    .all(|slot| writes.iter().any(|r| r.contains(slot)))
+            );
+            assert_eq!(
+                writes.iter().map(ExactSizeIterator::len).sum::<usize>(),
+                minimum_rows(slots, max_gap, B),
+                "slots {slots:?}, gap {max_gap}, budget {B}, writes {writes:?}"
+            );
+        }
+
+        for mask in 0..(1 << 10) {
+            let dirty: [bool; 10] = std::array::from_fn(|slot| mask & (1 << slot) != 0);
+            let slots: Vec<_> = (0..dirty.len()).filter(|&i| dirty[i]).collect();
+            for gap in [0, 8, 4, 2, 6, 1, 3, 5, 7] {
+                check::<1>(&dirty, &slots, gap);
+                check::<2>(&dirty, &slots, gap);
+                check::<3>(&dirty, &slots, gap);
+                check::<4>(&dirty, &slots, gap);
+                check::<8>(&dirty, &slots, gap);
+            }
+        }
     }
 
     #[test]

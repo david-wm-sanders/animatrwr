@@ -1,6 +1,6 @@
 # animatrwr — Voxel rendering and GPU draw strategies
 
-**Status** — 6C.3 complete · 6C.4a next · Adaptive gap merging · Bevy 0.20.1
+**Status** — 6C.4a complete · 6C.4b next · Adaptive gap merging · Bevy 0.20.1
 
 Can we render the existing voxel point buffers directly, keep the depth-aware outlines and sustain 60 FPS in a fully visible LAB BENCH grid? Investigate frame time, geometry memory and grid entry cost separately.
 
@@ -24,7 +24,7 @@ Can we render the existing voxel point buffers directly, keep the depth-aware ou
 | 6 | [Pool immutable voxel points](#stage-6--pool-immutable-voxel-points) | Complete · E1 accepted · [Results](#64-results--9181a3a) |
 | 6A | [Share material bindings](#stage-6a--share-material-bindings) | [6A.5 · Custom bind groups](#6a5--replace-bevy-materials-with-custom-bind-groups) complete · 6A.6–7 deferred |
 | 6B | [Compare draw submission options](#stage-6b--compare-draw-submission-options) | [6B.2 · One draw](#6b2--submit-both-layers-in-one-draw) complete · Remaining 6B.3–4 checks deferred |
-| 6C | [Shared character storage table](#stage-6c--shared-character-storage-table) | 6C.3 complete · [**6C.4a next**](#6c4a--plan-the-cheapest-merges) · Keep direct indexed draws |
+| 6C | [Shared character storage table](#stage-6c--shared-character-storage-table) | 6C.4a complete · [**6C.4b next**](#6c4b--integrate-and-verify-the-writes) · Keep direct indexed draws |
 | 6D | [CPU-built multi-draw indirect](#stage-6d--cpu-built-multi-draw-indirect) | Planned · E5 |
 | 7A | [GPU-built indirect commands and counts](#stage-7a--gpu-built-indirect-commands-and-counts) | Planned · E6 |
 | 7B | [Compute skinning](#stage-7b--compute-skinning) | Planned · F · Independent of E6 |
@@ -1301,12 +1301,16 @@ Start with a configurable maximum of `B` writes per character table per frame. T
 
 ##### 6C.4a — Plan the cheapest merges
 
-- [ ] Extend [`planned_writes`](../../crates/bevy_voxel_anim/src/render/characters.rs) from the exact ranges in `d4446f9`. Keep zero writes for a clean table. Merge across clean gaps of at most `G` rows first. Start with `G = 1` so alternating rows coalesce. Use `G = 0` to isolate the effect of the budget.
-- [ ] If more than `B` ranges remain, merge across the shortest remaining gaps until the plan fits. Equivalently, preserve the largest `B − 1` gaps. Each crossed gap costs `64 × clean rows` extra bytes and removes one call. Break ties consistently by slot order.
-- [ ] Plan the entire update before issuing writes. Keep only the first and last dirty positions and the largest gaps in bounded, reusable scratch space. Emit ascending, non-overlapping half-open ranges. Exclude clean leading and trailing rows. Require `B ≥ 1`.
-- [ ] Test zero changes, one row, all rows, alternating rows, equal gaps, separated clusters, `B = 1`, exactly `B` ranges and `B + 1` ranges. For small masks, compare with exhaustive partitions to verify minimum extra bytes under the budget after the initial gap rule.
+- [x] Extend [`planned_writes`](../../crates/bevy_voxel_anim/src/render/characters.rs) from the exact ranges in `d4446f9`. Keep zero writes for a clean table. Merge across clean gaps of at most `G` rows first. Start with `G = 1` so alternating rows coalesce. Use `G = 0` to isolate the effect of the budget.
+- [x] If more than `B` ranges remain, merge across the shortest remaining gaps until the plan fits. Equivalently, preserve the largest `B − 1` gaps. Each crossed gap costs `64 × clean rows` extra bytes and removes one call. Break ties consistently by slot order.
+- [x] Plan the entire update before issuing writes. Keep only the first and last dirty positions and the largest gaps in bounded, reusable scratch space. Emit ascending, non-overlapping half-open ranges. Exclude clean leading and trailing rows. Require `B ≥ 1`.
+- [x] Test zero changes, one row, all rows, alternating rows, equal gaps, separated clusters, `B = 1`, exactly `B` ranges and `B + 1` ranges. For small masks, compare with exhaustive partitions to verify minimum extra bytes under the budget after the initial gap rule.
 
 **Worked example** — Four changed runs have gaps of 5, 6 and 15 clean rows. With `G = 1` and `B = 3`, bridge the five-row gap for 320 extra bytes. Preserve the two larger gaps. The ninth range under an eight-write budget should likewise require only one additional merge.
+
+**6C.4a results · based on `7c5fb6f`** — `budgeted_writes` consumes the exact runs once, retains up to `B − 1` gaps in a fixed stack array and emits the writes in slot order. Earlier gaps win ties. The planner is test-only until integration in 6C.4b. For the 266-row alternating mask, `G = 1` and `B = 8` predict one write of 16,960 bytes. The last clean row stays outside the write.
+
+The planner matched the minimum row count from exhaustive legal partitions in all 46,080 cases (1,024 ten-row masks × nine gap sizes × five budgets). Formatting, workspace all-target checks and strict Clippy passed. The standalone plugin passed 59 tests with seven GPU tests ignored. GPU readback and timing remain for 6C.4b and 6C.4c respectively.
 
 ##### 6C.4b — Integrate and verify the writes
 
@@ -1316,7 +1320,8 @@ Start with a configurable maximum of `B` writes per character table per frame. T
 
 ##### 6C.4c — Choose the gap and write thresholds
 
-- [ ] Replay identical dirty masks against exact ranges, gap merging alone and budgeted merging. Start with `G = 0, 1, 4, 8` and `B = 1, 2, 4, 8, 16, 32`. Include a full populated-span write on any change as a reference. Use the sweep to shortlist candidates before running full benchmarks.
+- [ ] Replay identical dirty masks against exact ranges, gap merging alone, budgeted merging and a full populated-span write on any change. Compare budgets `B = 1, 2, 4, 8, 16, 32`. At `B = 1` every non-empty plan spans the first through last dirty rows, so measure it once per workload.
+- [ ] **Search gap sizes low, high, then midpoint.** Hold the budget and workload fixed. Start with `G = 0, 8, 4` clean rows. Bisect the more promising interval next (`2` or `6`), then refine around the best candidate. Skip equivalent range plans for upload timings. If the high end still improves, expand the bracket. Repeat close measurements and check the other half when results are noisy or show multiple minima. Confirm neighbouring settings before shortlisting. Timing need not vary monotonically with gap size.
 - [ ] Repeat the 266-row motion cases from 6C.3d. Include workloads with more than `B` separated clusters **after** the gap rule. Alternating rows alone cannot distinguish budgets once one-row gaps merge.
 - [ ] Stress larger synthetic tables with clustered and widely scattered changes. Nine edits at slots `0, 1000, …, 8000` cost 576 bytes in nine exact writes. An eight-write cap forces at least 63,936 extra bytes. Check whether a larger budget for large sparse spans is justified.
 - [ ] Measure planner CPU time, queue submission cost, median and p95 frame times, write calls and bytes separately. Prefer the simplest policy with repeatable gains over gap merging alone. Where timings tie within run-to-run variation, prefer fewer redundant bytes. Record the selected `G` and `B`, or the evidence for scaling the budget, before adoption.
