@@ -90,6 +90,8 @@ flowchart TD
 
 ### Stage 4 — Automate matched A/B comparisons
 
+**Future workload · [Pose evaluation](plan_00018_voxel_rendering.md#parallel-cpu-and-gpu-pose-evaluation)** — Keep Quick and Standard unchanged. For a separate crowd comparison, record the clip and clock distribution, paused fraction, character and point counts, enabled Bevy features, worker count and actual pose and skinning paths. Match those inputs across runs except for the variable under test. Separate CPU-only sampling throughput from calibrated end-to-end frame times.
+
 - [ ] Add a PowerShell comparison script accepting two prebuilt executable paths, a shared workload, run count and fresh output directory. Use a separate reference comparison mode for prebuilt capture examples. Record executable hashes, source revisions when known, build settings, resolved content and hardware. Avoid switching branches or rebuilding during sampling.
 - [ ] Default to three matched pairs of headless Quick runs. Launch fresh processes sequentially and alternate A/B then B/A. Use identical settings except for the declared variable. Save arguments, stdout, stderr, exit codes and raw results per run. Reject mixed targets, unexpected workload differences, partial output and missing scenarios.
 - [ ] Summarise per-run medians and P95s, paired deltas in milliseconds and percent, ranges and direction consistency. Keep cold entry, warm entry, exit, playing and paused separate. Record invalid runs and reasons. Establish noise with identical binaries first. Treat overlapping results as inconclusive and repeat with Standard before claiming a regression.

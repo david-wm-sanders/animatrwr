@@ -87,4 +87,6 @@ A single 32-matrix table would add 960 bytes per vanilla pose. Separate tables p
 
 ## Future possibilities
 
+If [GPU pose evaluation](plan_00018_voxel_rendering.md#compare-gpu-pose-evaluation-and-fusion) proceeds, check that its output targets the correct 17- or 32-matrix table and slot. Size particle work separately from the stick count. Test both strides with mixed rigs before comparing fused workgroup storage. Keep the CPU reference available for bounds and plugin callers.
+
 Defer rigs above 32 bones. A 64-bone rig would require six bone bits, taking the full coordinate and RGBA8 payload to 65 bits. Revisit a separate high-bit array or wider records only if a concrete use case justifies changing point storage.

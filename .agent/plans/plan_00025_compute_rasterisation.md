@@ -108,6 +108,8 @@ Repeated characters can share source bytes. Each independently posed instance cu
 
 ### 6.3 — Compare dispatch strategies
 
+**Separate the two fusion experiments.** Stage 6 starts with CPU-evaluated matrices and tests eliminating the posed centre buffer. [Plan 00018's GPU pose experiment](plan_00018_voxel_rendering.md#compare-gpu-pose-evaluation-and-fusion) tests constructing matrices alongside skinning. If both prove useful, measure their combination separately. Count repeated pose evaluation per view, tile or depth pass and preserve access to matrices when shading winners needs another transform.
+
 | Strategy | Likely advantage | Cost to measure |
 | --- | --- | --- |
 | Staged | Reuse posed centres across views, paused camera movement and depth passes | Storage, writes, reads and synchronisation |
@@ -130,6 +132,7 @@ Repeated characters can share source bytes. Each independently posed instance cu
 
 ## Stage 8 — Scale to millions of points
 
+- [ ] At a fixed point budget, vary the number of independent skeletons. Compare a few dense characters with many smaller ones at similar screen coverage. Use the [pose evaluation workloads](plan_00018_voxel_rendering.md#establish-the-cpu-reference) to separate animation cost from rasterisation throughput. Record the evaluator used even when it remains on the CPU.
 - [ ] Increase through 1, 5 and 10 million points. Attempt 25, 50 and 100 million only as resources permit. Check device limits, binding sizes, dispatch dimensions, ID capacity and memory budgets before allocation. Split work into bounded pages and stop cleanly at the first unsupported tier.
 - [ ] Separate repeated models with independent clip times, synchronised LAB BENCH playback and unique point data. Test both fixed resolution and fixed projected density. Record character count, pose count, size on screen, coverage and overlap so an empty or subpixel scene cannot appear to meet the target.
 - [ ] Follow [LAB BENCH](../skills/benchmark-lab-bench/SKILL.md) for matched release runs. Alternate at least three pairs, report median and p95 frame intervals, CPU pose time, GPU stages, peak memory and variability. Keep readbacks outside timing. Use [headless measurements](plan_00014_headless_benchmarking.md) for performance claims only after calibration.

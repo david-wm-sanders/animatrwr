@@ -34,6 +34,7 @@ Can we render the existing voxel point buffers directly, keep the depth-aware ou
 | 7A | [GPU-built indirect commands and counts](#stage-7a--gpu-built-indirect-commands-and-counts) | After 6D · E6 · Cull before compute skinning |
 | 7C | [Voxel visibility and surface opacity](#stage-7c--voxel-visibility-and-surface-opacity) | Proposed · [Visibility audit](#7c1--measure-which-voxels-contribute) and [surface fade](#7c3--fade-the-winning-surface) |
 | 8 | [Verify and decide](#stage-8--verify-and-decide) | Pending · Checkpoint C |
+| Future | [Parallel CPU and GPU pose evaluation](#parallel-cpu-and-gpu-pose-evaluation) | Unscheduled · Keep CPU poses fixed in 6D and 7A |
 
 ## A + D2 production baseline
 
@@ -1735,6 +1736,45 @@ The [5.1 audit](#51--audit-voxel-data) found one non-opaque voxel across 822 ins
 ## Future research outside the initial comparison
 
 **C + D + E · Gap merging with a bounding-range fallback** — Deferred. Merge small gaps (C), enforce a maximum write count (E) and, if still over budget, issue one write from the first through the last dirty row (D). This simpler alternative can resend large clean regions when one extra range crosses the threshold. Compare it against 6C.4 on clustered and widely separated edits if planner overhead warrants revisiting it. These letters refer to character upload strategies, separate from the renderer options above.
+
+### Parallel CPU and GPU pose evaluation
+
+**Question** — At what number of independently animated characters would moving keyframe interpolation and bone matrix construction to compute beat an optimised CPU implementation? Keep this separate from 6D and 7A. [7B.2](#7b2--skin-once-and-reuse-both-layers) already applies matrices to voxel centres on the GPU. The [CPU sampler](../../crates/bevy_voxel_anim/src/animation.rs) still constructs those matrices.
+
+**Evidence at `cdfb357`** — `cargo tree --locked -p animatrwr -e features -i bevy_ecs` and the same check for `bevy_tasks` showed no `multi_threaded` feature, including with `--features bevy_voxel_anim/experimental-compute-skinning`. [Bevy 0.20.1's parallel query implementation](https://github.com/bevyengine/bevy/blob/v0.20.1/crates/bevy_ecs/src/query/par_iter.rs#L78-L155) iterates sequentially in that configuration. The [original CPU profile](#cpu-and-frozen-pose-controls) measured 137–145 µs playing and 129–130 µs paused for 267 skeletons. Those timings predate the renderer changes. Paused players still reach pose evaluation even when the [pose table](../../crates/bevy_voxel_anim/src/poses.rs) skips the upload.
+
+#### Establish the CPU reference
+
+- [ ] Profile a release build, then enable only `bevy/multi_threaded` in the host and repeat with the same serial animation loop. Record actual worker counts, system timings and frame median and p95. Bevy scheduling and rendering can change independently of animation.
+- [ ] Compare one character, the synchronised 266-model grid and independent populations of 266, 1,000 and 10,000 where feasible. Reuse the [staggered clip and speed workload](#d2-results--based-on-e992a54). Hold total point count roughly constant in a separate series to isolate skeleton count. Include paused, mixed and cross-fading scenes. Track guide builds, evaluation, bounds, pose uploads and GPU skinning separately using [matched runs](plan_00014_headless_benchmarking.md#stage-4--automate-matched-ab-comparisons).
+- [ ] Measure skipping unchanged poses and a single-sample path outside cross-fades separately. Invalidate on first use, asset reload, clip, time, loop state, transition or rotation changes. Preserve seeking, reverse playback, completion events and transitions that advance while paused.
+- [ ] Compare the current mutable [transport guide cache](../../crates/bevy_voxel_anim/src/rotation/transport.rs) with immutable guides shared by matching stick paths, bind directions, loop settings and angle ranges. Measure cold preparation, retained bytes and churn with many clips. Rebuild affected guides on reload.
+- [ ] Try Bevy `par_iter_mut()` across characters. Keep worker scratch independent, avoid locking the sampler per character and collect `AnimationFinished` messages for deterministic publication. Retain the serial path for small workloads if it wins. Consider Rayon separately only if contiguous processing outside ECS justifies another worker pool.
+
+**Review** — Stop if pose evaluation and uploads are already negligible at the target scale. Otherwise use the best verified CPU path as the reference for the following prototypes.
+
+#### Compare GPU pose evaluation and fusion
+
+Keep clocks, clip selection and completion events on the CPU. Upload immutable particle keys, stick endpoints, rest directions, inverse bind poses and prepared transport guides. Send the two clip IDs and times, blend weight, rig ID, pose slot and flags as a candidate 32-byte record. For 266 changing characters that is 8.31 KiB versus 282.63 KiB of 17-matrix rows. Measure resident data, actual writes and frame time separately.
+
+```mermaid
+flowchart LR
+    A[CPU playback state] --> B[Interpolate particles and blend clips]
+    G[Keys, rigs and transport guides] --> B
+    B --> C[Derive stick rotations and skin matrices]
+    C -->|Separate dispatch| D[Shared GPU pose table]
+    D --> E[Skin voxel centres]
+    C -->|Fused workgroup| E
+    E --> F[Existing billboard draw]
+```
+
+- [ ] Start with one workgroup per character. Sample particle positions in model space, synchronise, then derive each stick independently. Write the existing pose layout to a GPU-writable table consumed by [compute skinning](../../crates/bevy_voxel_anim/src/skin_centres.wesl). Preserve particle-space cross-fades and twist blending. Avoid interpolating matrix elements.
+- [ ] Compare a fused workgroup that keeps particles and matrices in shared memory before skinning. For 15 padded positions and 17 matrices this takes 1,328 B before other scratch space. Measure idle lanes, barriers, occupancy, duplicated work for large models and reuse across views. Keep [skinning plus rasterisation](plan_00025_compute_rasterisation.md#stage-6--fuse-skinning-and-rasterisation) a separate variable.
+- [ ] Resolve the dependency on [animated bounds](../../crates/bevy_voxel_anim/src/bounds.rs). Compare pose-first bounds with conservative clip bounds that allow culling before evaluation. Cover motion between keys, blends, outlines and newly visible characters. Keep uncertain bounds visible and advance clocks and events even while culled.
+- [ ] Preserve CPU access for plugin consumers, overlays, camera fitting and frozen F12 snapshots. Compare selective CPU sampling with retaining the full CPU path. Avoid synchronous GPU readback in playback. Include the cost of any duplicate evaluation.
+- [ ] Compare positions, rotations, skin matrices, bounds and matched images against the CPU reference. Test all rotation methods, the 150°–175° transition, [near reversals and mirrored limbs](plan_00024_forearm_transport_symmetry.md), loop seams, seeks, reloads and independent clocks. Check precision near thresholds where the CPU uses `f64`. Include [extended rigs](plan_00020_extended_voxel_rigs.md) when available.
+
+**Decision** — Record the break-even workload, memory cost and numerical differences. Retain a CPU fallback. Recommend a GPU path only if it improves end-to-end playback repeatably while preserving the required pose consumers.
 
 ### Other rendering experiments
 
