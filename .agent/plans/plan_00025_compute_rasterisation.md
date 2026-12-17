@@ -117,9 +117,83 @@ Repeated characters can share source bytes. Each independently posed instance cu
 
 ## Stage 9 — Integrate with Bevy
 
-- [ ] Establish per-view scheduling, colour and depth composition with opaque meshes, foreground occluders, transparent objects, gizmos and UI. Verify resize, viewport offsets, separate cameras and render layers. Keep views isolated and bound resource lifetimes.
-- [ ] Verify the viewer, LAB BENCH, [Photographrwr](../skills/photographrwr/SKILL.md), F12, embedded fallback and standalone plugin. Check capture readiness, resource replacement, unsupported adapters and fallback during pipeline compilation.
-- [ ] Repeat production comparisons after integration. Run workspace formatting, locked checks, tests and strict Clippy with the prototype enabled and disabled. Leave interactive `cargo dev` review to the user.
+**Preferred architecture** — Run the voxel rasteriser between Bevy’s opaque and transparent passes. Read the current view’s completed opaque depth so walls and other solid meshes can reject hidden work. Composite opaque voxel colour and depth into the same view before Bevy draws transparent objects. Keep the [Stage 5 fade](#stage-5--restore-outlines-and-surface-opacity) in the transparent phase.
+
+**Control and fallback** — Keep a simpler route that computes winners without reading scene depth and queues opaque composition in `Opaque3d`. Use it for comparisons, devices without suitable depth access and isolated Photographrwr views with no external occluders. Both routes depth-test the final composition.
+
+The [billboard renderer](../../crates/bevy_voxel_anim/src/render.rs) currently queues `DrawBillboard` in `Opaque3d`. In Bevy 0.20.1, `main_opaque_pass_3d` runs before `main_transparent_pass_3d` in `Core3dSystems::MainPass`. These passes consume separate render phases. Queueing an item in `Transparent3d` gives it a place in the sort order. The pipeline still needs explicit blend and depth settings.
+
+```mermaid
+flowchart TD
+    A[Bevy opaque pass] --> B[Current view depth]
+    B --> C[Conservative character and cluster tests]
+    C --> D[Skin and project surviving points]
+    B --> E[Reject hidden samples before resolving winners]
+    D --> E
+    E --> F[Composite opaque voxel colour and depth]
+    A -->|Load existing scene attachments| F
+    E --> G[Separate surfaces for fading characters]
+    F --> H[Bevy transparent pass]
+    G -->|Sorted with other transparent objects| H
+    H --> I[Post-processing and camera output]
+```
+
+| Composition | Preferred route | Scene depth | Colour |
+| --- | --- | --- | --- |
+| Opaque | One fullscreen triangle per view in a dedicated graphics pass after compute | Test `GreaterEqual` and write the winning sample’s depth | Replace covered samples |
+| Fading | One bounded draw per character in `Transparent3d` | Test `GreaterEqual` against opaque depth, disable writes | Blend premultiplied colour once per covered sample |
+
+### 9.1 — Establish per-view ownership and scheduling
+
+- [ ] Connect the Stage 8 candidate to one offscreen camera first. Prepare point, pose and character inputs. Schedule depth access, voxel compute and opaque composition in order after `main_opaque_pass_3d` and before `main_transparent_pass_3d`. Keep compute outside active graphics passes.
+- [ ] Verify depth texture usage, format and sample access. Prefer a read-only view of the completed depth attachment. Evaluate a compatible copy if necessary. End compute reads before loading the colour and depth attachments for writing. Check which earlier depth consumers cannot see the later voxel depth.
+- [ ] Establish a matched control by dispatching before the opaque pass and composing in `Opaque3d`. Choose the route before queueing draws. Record the active route and any fallback reason per view.
+- [ ] Key visibility, depth and optional colour resources by view. Respect render layers, physical viewport origin, dimensions, target format and sample count. Test two cameras with different poses and viewport offsets, an empty view, resize and camera removal.
+- [ ] Select exactly one renderer per view and frame. Keep billboards available while pipelines compile or resources are unavailable. Never composite stale winners or submit both paths for the same character.
+
+### 9.2 — Reject hidden samples and compose opaque surfaces
+
+- [ ] Start with sample rejection alone. Compare each projected main or outline sample against the matching opaque scene sample before competing for voxel ownership. With reverse-Z and `GreaterEqual`, reject only strictly smaller depth values. Apply the outline bias first. Keep uncovered samples and ties eligible.
+- [ ] Use the same external occluders for fading characters. Keep the opaque voxel result available behind them and test their final composition against the updated scene depth. Resolve voxel self-occlusion separately from scene rejection.
+
+- [ ] Read the winning ID, colour and reverse-Z depth for each covered sample. Output the voxel depth through `@builtin(frag_depth)`. Discard uncovered samples so the fullscreen triangle cannot obscure the background. Preserve the winning outline’s adjusted depth.
+- [ ] At 4× MSAA, match each winner to its corresponding scene sample before resolve. Compare with single-sample rendering. Test an opaque wall crossing a character, a mesh behind it and transparent geometry passing in front and behind. Check silhouettes, internal contours, skybox and equal-depth ties.
+- [ ] Compare direct colour lookup from the winning ID with a pre-shaded texture if point pages complicate composition. Measure fullscreen cost in sparse and empty views. Skip composition when there are no candidates.
+
+### 9.3 — Blend one fading character
+
+- [ ] Route the whole fading character, including outlines, into its own surface layer. Leave it out of the opaque winner buffer so a character behind it remains visible. Resolve self-occlusion before applying the effect. Start with a separate target, then restrict storage and drawing to conservative screen bounds.
+- [ ] Sort the composition item using the character’s position. Apply authored alpha and the height mask once in linear colour space. Test boots-to-hat reveal and reverse fade at 0%, 50% and 100%, including a hand crossing the torso. Check the transition back to opaque rendering for popping and leftover depth.
+- [ ] Verify that a foreground wall still hides the fading character and a rear character shows through it. Compare thin and thick regions against the isolated Stage 5 result. Confirm fully transparent samples leave scene colour and depth untouched.
+
+### 9.4 — Investigate overlapping transparency
+
+- [ ] Reverse the camera around two fading characters and intersect them with a transparent Bevy mesh. Record where back-to-front item sorting fails because the nearest surface changes across the image. A single fullscreen transparent item has only one sort position.
+- [ ] Compare bounded character layers, a limited number of depth layers per sample and Bevy’s order-independent transparency support. Check custom shader integration, MSAA compatibility, overflow, memory and ordering with non-voxel objects. Feed only each character’s winning surface into blending to avoid opacity accumulation through the body.
+- [ ] Document the supported overlap cases and fallback before extending the experiment beyond a single fading character.
+
+### 9.5 — Cull whole characters and clusters before skinning
+
+Sample rejection saves depth competitions after projection. To save skinning work, test the [Stage 7 bounds](#stage-7--cull-and-cluster-points) before transforming individual points.
+
+| Level | Test | Work potentially avoided |
+| --- | --- | --- |
+| Character | Entire animated bound hidden by opaque geometry | All voxel transforms and rasterisation for that character in this view |
+| Bone or spatial cluster | Conservative posed bound hidden, including outline expansion | Transforms and rasterisation for a hidden limb or group of points |
+| Sample | Projected depth behind the corresponding opaque sample | Contention and winner updates for that sample |
+
+- [ ] Build a conservative depth pyramid from the current opaque pass. For reverse-Z take the minimum across samples and child texels, including clear values. Cull only when the nearest possible bound depth is strictly behind every covered region. Keep uncertain, near-plane-crossing and partially exposed bounds.
+- [ ] For fused skinning, reject work per view before dispatching or processing a group. For shared staged centres, skip skinning only when every consuming view rejects the group. Include capture cameras. Measure whether waiting for multiple views’ depths costs more than sharing centres saves.
+- [ ] Build a repeatable scene with solid walls, building corners, narrow doorways and moving characters. Include full concealment, a hand or outline peeking out, camera motion revealing a paused character and different visibility in two cameras. Compare colour and depth against the control at 1× and 4× MSAA.
+- [ ] Compare the control, sample rejection alone, then character and cluster rejection incrementally. Record rejected samples, points actually skinned, pyramid construction, copies, synchronisation, composition, peak VRAM and frame p95. Repeat on unobstructed LAB BENCH to quantify overhead. Use the results to decide when to enable each level.
+
+### 9.6 — Verify integration and fallback
+
+- [ ] Verify the viewer, LAB BENCH, embedded fallback and standalone plugin. Check gizmos, UI, simultaneous cameras, resource replacement, unsupported adapters and capture during pipeline warm-up. Release per-view allocations on removal and record peak and retained VRAM.
+- [ ] Compare [Photographrwr](../skills/photographrwr/SKILL.md) and frozen [F12 captures](../../src/plugins/viewer/photo.rs) with matched reference poses. Acknowledge capture only after the intended frame has been composed. Verify transparent clearing, excluded overlays and [straight-alpha export](../../src/plugins/photographrwr/output.rs) without applying coverage twice.
+- [ ] Repeat Stage 8 comparisons with composition included. Report opaque-only cost separately from fades. Run workspace formatting, locked checks, tests and strict Clippy with the prototype enabled and disabled. Leave interactive `cargo dev` review to the user.
+
+**Stage 9 outcome** — Record the selected scheduling route, image and depth comparisons, transparency limits, fallback behaviour and end-to-end costs for Checkpoint E. Keep any unresolved overlap or MSAA differences visible in the recommendation.
 
 ## Stage 10 — Evaluate a reusable renderer
 
