@@ -1,6 +1,6 @@
 # animatrwr — Voxel rendering and GPU draw strategies
 
-**Status** — 8-byte records adopted · Pooling accepted · 6A.5 complete · 6A.6 next · Custom bind groups · Pre-6.1 skipped by request · Bevy 0.20.1
+**Status** — 6A.5 complete · 6B.1 next · One render entity and one two-instance indexed draw per character · Bevy 0.20.1
 
 Can we render the existing voxel point buffers directly, keep the depth-aware outlines and sustain 60 FPS in a fully visible LAB BENCH grid? Investigate frame time, geometry memory and grid entry cost separately.
 
@@ -20,8 +20,8 @@ Can we render the existing voxel point buffers directly, keep the depth-aware ou
 | 5 | [Compact point records](#stage-5--compact-point-records) | Complete · [8-byte records adopted](#52-results) |
 | Pre-6 | [Retire runtime hollowing](#pre-stage-6--retire-runtime-hollowing) | Complete · Pre-6.1 skipped by request · [Reference](#pre-64--verify-and-establish-the-pooling-reference) |
 | 6 | [Pool immutable voxel points](#stage-6--pool-immutable-voxel-points) | Complete · E1 accepted · [Results](#64-results--9181a3a) |
-| 6A | [Share material bindings](#stage-6a--share-material-bindings) | [6A.5 · Custom bind groups](#6a5--replace-bevy-materials-with-custom-bind-groups) complete · [6A.6 · Matched comparison](#6a6--measure-c-against-b-and-e1) next |
-| 6B | [Compare draw submission options](#stage-6b--compare-draw-submission-options) | Optional · Decide after the binding comparison |
+| 6A | [Share material bindings](#stage-6a--share-material-bindings) | [6A.5 · Custom bind groups](#6a5--replace-bevy-materials-with-custom-bind-groups) complete · 6A.6–7 deferred |
+| 6B | [Compare draw submission options](#stage-6b--compare-draw-submission-options) | [6B.1 · Combine main and outline data](#6b1--combine-main-and-outline-data) next · [Batching across characters](#optional-batching-across-characters) deferred |
 | 7 | [Evaluate compute skinning and culling](#stage-7--evaluate-compute-skinning-and-culling) | Conditional · F |
 | 8 | [Verify and decide](#stage-8--verify-and-decide) | Pending · Checkpoint C |
 
@@ -188,11 +188,15 @@ flowchart TD
     AF --> MB[6A.3–4 · Share one Bevy material per buffer pair]
     MB --> RB{Quick baseline recorded?}
     RB -->|No| R
-    RB -->|Yes| MC[6A.5–6 · Custom bind groups and matched comparison]
-    MC --> D6[6A.7 · Choose direct renderer]
-    D6 --> V[Stage 8 · Verify and decide]
-    D6 -.-> E[6B · Optional draw experiments]
-    D6 -.-> F[Stage 7 · Compute if profiling warrants it]
+    RB -->|Yes| MC[6A.5 · Custom bind groups]
+    MC -.-> D6[6A.6–7 · Deferred binding comparison]
+    MC --> I[6B.1–2 · One render child and one two-instance draw]
+    I --> IC{6B.3 · Images, culling and captures correct?}
+    IC -->|No| R
+    IC -->|Yes| ID[6B.4 · Measure against b9eacfe and review]
+    ID --> V[Stage 8 · Verify and decide]
+    ID -.-> E[Optional batching across characters]
+    ID -.-> F[Stage 7 · Compute if profiling warrants it]
     E --> V
     F --> V
 ```
@@ -815,7 +819,7 @@ Values are medians of six per-run medians / p95s in ms per build and view. Trans
 
 **Question** — What does managing group 3 ourselves add beyond sharing one Bevy material per buffer pair? Use B (`981866d`) as the baseline for C. Compare B and C under matched conditions in 6A.6, with E1 as the earlier pooled reference.
 
-#### What stays fixed
+#### What stays fixed for the binding comparison
 
 - Keep the 8-byte point format, pooled page growth, pose evaluation and independent clocks, two render children per character, animated bounds, per-view CPU culling, opaque phase, draw order policy and depth-aware outlines. Keep one direct indexed draw per visible pass with base vertex zero. Defer storage tables for character data, instancing, indirect commands and compute work.
 - Groups 0 and 1 remain Bevy's view bindings. Group 2 stays a dynamic uniform selected per render child. Group 3 binds one point page and one pose buffer. An F12 snapshot normally pairs a live point page with its own frozen pose buffer at slot zero. Additional pages, concurrent captures and device replacement must work.
@@ -1013,6 +1017,8 @@ The [group 3 cache](../../crates/bevy_voxel_anim/src/render/bindings.rs) prepare
 
 #### 6A.6 — Measure C against B and E1
 
+**Deferred with 6A.7** — Proceed directly to [6B.1](#6b1--combine-main-and-outline-data). If revisited, use the original two-child C revision `b9eacfe` against B and E1. Keep the effect of changing draw count separate from binding ownership.
+
 - [ ] Repeat the [comparison protocol](#binding-comparison-protocol) with B and C. Compare C to E1 under matching conditions. Keep the B and C appearance layout, draw count and workload identical. Attribute differences to measured preparation, extraction or submission costs only where the evidence supports it.
 - [ ] Stress simultaneous viewer and capture cameras, alternating pages, frozen and live poses, growth under stable asset IDs, repeated captures, device recreation and missing resources. Record groups built and retired and any excess memory retained after returning to one character. Compare the complexity of cleanup and public API changes with B.
 
@@ -1023,7 +1029,7 @@ The [group 3 cache](../../crates/bevy_voxel_anim/src/render/bindings.rs) prepare
 - [ ] Summarise E1, B and C in one table. Include visual parity, resource ownership, measured changes, uncertainty, migration cost and suitability for later indexed or indirect submission. Keep B available if C adds maintenance costs without a useful benefit. Retain E1 as the fallback if either approach breaks the required behaviour.
 - [ ] Record the choice in the review log. For the chosen approach, update the [README](../../README.md), [migration guide](../../docs/workspace-migration.md) and test instructions. Include how to customise one character, read bounds and poses, and freeze a capture. Remove superseded paths only after review.
 
-**Review after C** — Agree on the direct renderer before choosing any [Stage 6B](#stage-6b--compare-draw-submission-options) work. A future character storage table indexed by `instance_index` is a separate experiment. It would need explicit character selection across both passes and capability checks for indirect first-instance support.
+**Scope** — This decision covers binding ownership only. C is the working baseline for Stage 6B. Its performance relative to B remains unmeasured under matched conditions.
 
 #### Binding comparison protocol
 
@@ -1040,7 +1046,49 @@ Use this checklist in 6A.6 for the matched comparison.
 
 ### Stage 6B — Compare draw submission options
 
-**Optional** — Revisit after [6A.7](#6a7--choose-the-direct-renderer). Use the selected direct renderer as the immediate control and keep the E1 binary for historical comparisons. Choose experiments using measured submission costs, binding changes and the intended workload.
+**Next experiment** — Keep the character root and give it one render child. Submit the main voxels and depth-aware outline together in Bevy's existing opaque pass. Use the first instance for the main image and the second for the outline. Keep C's custom bind groups, shared index buffer, pooled points and independent pose slots.
+
+| Fully visible vanilla grid · one view | C at `b9eacfe` | Target |
+| --- | ---: | ---: |
+| Render children and queued voxel items | 532 | 266 |
+| Dynamic character uniforms | 532 | 266 |
+| Indexed draw calls | 532 | 266 |
+| Instances per call | 1 | 2 |
+| Billboard quads across both layers | 1,124,884 | 1,124,884 |
+
+The expected saving is CPU work in extraction, culling, queueing and submission. Both instances still skin and expand every visible point. Measure the GPU cost separately, especially where a larger combined bound admits extra work at the edge of a view.
+
+#### 6B.1 — Combine main and outline data
+
+- [ ] Preserve a release build and reference captures from `b9eacfe`. Record the existing draw counts and effective uniform stride. Use this revision for all comparisons below.
+- [ ] Define one [appearance component](../../crates/bevy_voxel_anim/src/appearance.rs) for both layers. Preserve independently configurable widths, outline colour, depth bias and bone colour overrides. Inventory callers that select children by `outline_mode` or expect two entity IDs.
+- [ ] Prototype a 64-byte [character uniform](../../crates/bevy_voxel_anim/src/render.rs). Keep the 48-byte affine transform, RGBA8 colour and 32-bit point offset. Pack both widths in tenths as two binary16 values. Try the remaining word as 16 pose bits, one palette bit and 15 bits for the non-negative binary16 depth bias. Canonicalise signed zero and strip the sign only after validation. Derive the layer from the instance index.
+- [ ] Test Rust and WESL decoding against the current rounding, invalid inputs, zero and maximum bias, default widths 1.5 and 1.9, custom widths and pose slot 65,535. Check actual dynamic alignment. If packing compromises correctness, measure a wider record before deciding.
+
+#### 6B.2 — Submit both layers in one draw
+
+- [ ] Update [live spawns](../../crates/bevy_voxel_anim/src/spawn.rs) and [frozen snapshots](../../crates/bevy_voxel_anim/src/snapshot.rs) together. Share one transform, point allocation, pose slot and appearance record. Remove peer links and extract and queue one opaque item per visible character per view.
+- [ ] Compute one conservative [animated bound](../../crates/bevy_voxel_anim/src/bounds.rs) and camera fit using the larger rounded width and existing depth allowance. Cover custom settings where the main billboard is larger.
+- [ ] In [DrawCharacter](../../crates/bevy_voxel_anim/src/render.rs), validate the group, point range, pose, uniform and index prefix once. Bind groups 2 and 3 once and issue `pass.draw_indexed(0..count, 0, 0..2)`. Keep the six-index prefix per voxel and base vertex zero.
+- [ ] Read `@builtin(instance_index)` in the [vertex shader](../../crates/bevy_voxel_anim/src/skinned_billboard.wesl). Instance 0 uses main width and voxel or bone colour. Instance 1 uses outline width, colour and the existing reverse-Z adjustment. Keep model-local point and corner lookup unchanged.
+- [ ] Change `BillboardCapture`, F12 and Photographrwr to track the intended single entity per view. Acknowledge only after submitting both instances in one call. Test wrong views, stale entities, missing resources and frozen pose cleanup. Keep skeleton overlay readiness independent.
+
+#### 6B.3 — Verify visual parity and visibility
+
+- [ ] Match the five reference PNGs, moving sequence and [outline references](../../docs/outline-baseline/README.md) against `b9eacfe`. Inspect internal contours, overlapping characters, equal-depth ties, zero bias, MSAA and transparent edges. Investigate any pixel changes from drawing both layers consecutively.
+- [ ] Check partial views where only an outline intersects the frustum. Exercise mixed models, independent animation clocks, colour overrides, page and pose growth, the 16,384-quad boundary, repeated F12 during playback and simultaneous live and capture cameras.
+- [ ] Update standalone plugin tests, examples and migration notes for one child and the capture API. Run the [build quality checks](#binding-comparison-protocol) and review `cargo dev` before timing. If ordering causes a regression, isolate it with two draws from one entity before considering a fallback.
+
+#### 6B.4 — Measure and review
+
+- [ ] Compare C and the prototype using the [matched runs](#binding-comparison-protocol) on full and partial grids. Count render children, queued items, draw calls, instances, group selections, actual uniform bytes and extra edge work in untimed runs. Keep model and voxel totals unchanged.
+- [ ] Compare extraction, culling, queue and submission time, GPU time where available, playing and paused median and p95, and grid transitions. Record variability and any changes to the standalone API.
+
+**Review** — Confirm 266 indexed draws with two instances each in the full grid, with matching images and reliable captures. Decide together whether the measured benefit and simpler ownership justify adoption. Keep `b9eacfe` available if the experiment regresses rendering or performance.
+
+#### Optional batching across characters
+
+**Deferred** — Revisit after [6B.4](#6b4--measure-and-review). If the two-instance draw is retained, reserve the low bit of a zero-based instance index for the layer and test `instance_index >> 1` for the character or block. Account for any non-zero first instance explicitly.
 
 | Option | Approach | Trade-off |
 | --- | --- | --- |
@@ -1054,7 +1102,7 @@ Use this checklist in 6A.6 for the matched comparison.
 - [ ] For batched draws, move transforms, range metadata, pose slots and differing settings into shared tables or group by compatible state. Prove character lookup with `instance_index`. Measure this change separately while retaining direct draws.
 - [ ] For E4, calculate padding and metadata for 32, 64, 128 and 256 points per block. Clip unused tail quads before any out-of-range point fetch.
 - [ ] For E5, compare CPU-built single and multi-draw indirect submissions. Verify indirect execution, non-zero first-instance support and native versus emulated multi-draw on the adapter. Report API calls and underlying draw counts separately. Preserve a direct fallback.
-- [ ] Compare selected candidates against the direct renderer selected in 6A.7 with identical visible sets, both passes and per-entity capture tracking. Include full and partial grids, a repeated model and a mixed roster with independent clips and phases.
+- [ ] Compare selected candidates against the direct renderer retained after 6B.4 with identical visible sets, both layers and per-entity capture tracking. Include full and partial grids, a repeated model and a mixed roster with independent clips and phases.
 
 ### Stage 7 — Evaluate compute skinning and culling
 
@@ -1071,14 +1119,6 @@ Use this checklist in 6A.6 for the matched comparison.
 **Checkpoint C** — Decide whether any further changes warrant replacing or extending the shared index buffer renderer. Record skipped experiments and reasons. Keep subsequent experiments separate from production until review.
 
 ## Future research outside the initial comparison
-
-### Reconsider the two-child architecture
-
-Keep both render children through [6A.7](#6a7--choose-the-direct-renderer) to isolate the binding comparison. Then consider a separate experiment using one render entity per character to issue both indexed draws.
-
-- [ ] Share the transform, point range and pose slot. Preserve independent main and outline settings, draw order and animated bounds that cover the larger billboard.
-- [ ] Check per-view culling at the frustum edge. Verify that F12 and Photographrwr can confirm both passes were submitted when they share an entity ID.
-- [ ] Compare extraction time, uniform uploads and frame times against the chosen two-child renderer. The vanilla grid would drop from 532 render children to 266. Both passes still require 532 draws when fully visible.
 
 ### Other rendering experiments
 
@@ -1121,6 +1161,7 @@ Keep both render children through [6A.7](#6a7--choose-the-direct-renderer) to is
 | Pre-6A.3 · Affine and half precision | Based on `8a5c623` · [Results](#64-byte-character-uniform) | 64-byte record and stride on the tested adapter. Use this layout as the control for material sharing. |
 | 6A.3 · Shared material ownership | `981866d` · [Results](#6a3--share-the-bevy-material) | User confirmed `cargo dev` passed. One material serves 532 vanilla draws. Use B as the baseline for custom bindings. |
 | 6A.4 · [Quick baseline](#6a4--record-a-quick-baseline) | `981866d` · One full-grid run | Retain B for comparison with custom bindings in 6A.6. |
-| 6A.5 · [Custom bind groups](#6a5--replace-bevy-materials-with-custom-bind-groups) | Based on `5738eae` · Five matching PNGs and GPU lifecycle checks | C ready for review before matched comparisons. |
+| 6A.5 · [Custom bind groups](#6a5--replace-bevy-materials-with-custom-bind-groups) | `b9eacfe` · Five matching PNGs and GPU lifecycle checks | Preserve C as the two-child baseline. Defer 6A.6–7. |
 | 6A.7 · Direct renderer selection | | |
+| 6B · [Two-instance draw](#6b1--combine-main-and-outline-data) | User selected this experiment next | Combine main and outline submission before considering batching across characters. |
 | C · Production recommendation | | |
