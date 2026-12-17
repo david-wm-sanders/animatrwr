@@ -1,6 +1,6 @@
 # Fluent message map for Plan 00022
 
-[Back to the plan](../plan_00022_fluent_readability.md) · [Controls](#controls) · [HUD](#hud) · [Picker](#picker)
+[Back to the plan](../archive/plan_00022_fluent_readability.md) · [Controls](#controls) · [HUD](#hud) · [Picker](#picker)
 
 Use this temporary map during the migration. Read each row within its module. A repeated ID in both columns means the name stays as it is. The section headings give the proposed order for both locales. The usage column is for review. Only add a translator note when the context would otherwise be unclear.
 

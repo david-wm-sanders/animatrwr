@@ -6,7 +6,6 @@ This Rust and Bevy workspace previews and renders Running With Rifles voxel char
 
 | Area | Where to resume |
 | --- | --- |
-| Current | [00022 · Stage 4](.agent/plans/plan_00022_fluent_readability.md#stage-4--editing-guide-and-verification) — Finish Fluent verification. |
 | Rendering | [00018 · 6D](.agent/plans/plan_00018_voxel_rendering.md#stage-6d--cpu-built-multi-draw-indirect) — Compare direct and indirect draws with compute skinning. |
 | Proposed | [00014 · Stage 1](.agent/plans/plan_00014_headless_benchmarking.md#stage-1--establish-controls-and-share-windowless-startup) — Share windowless startup for benchmarks. |
 | Agent workflow | [00023 · Stage 1](.agent/plans/plan_00023_agent_guidance.md#stage-1--map-existing-guidance) — Review guidance and handovers. |
