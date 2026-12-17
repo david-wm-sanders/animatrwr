@@ -1,6 +1,6 @@
 # animatrwr — Voxel rendering and GPU draw strategies
 
-**Status** — 6C.3c complete · 6C.3d next · Shared character storage table · Bevy 0.20.1
+**Status** — 6C.3 complete · 6C.4 next · Shared character storage table · Bevy 0.20.1
 
 Can we render the existing voxel point buffers directly, keep the depth-aware outlines and sustain 60 FPS in a fully visible LAB BENCH grid? Investigate frame time, geometry memory and grid entry cost separately.
 
@@ -24,7 +24,7 @@ Can we render the existing voxel point buffers directly, keep the depth-aware ou
 | 6 | [Pool immutable voxel points](#stage-6--pool-immutable-voxel-points) | Complete · E1 accepted · [Results](#64-results--9181a3a) |
 | 6A | [Share material bindings](#stage-6a--share-material-bindings) | [6A.5 · Custom bind groups](#6a5--replace-bevy-materials-with-custom-bind-groups) complete · 6A.6–7 deferred |
 | 6B | [Compare draw submission options](#stage-6b--compare-draw-submission-options) | [6B.2 · One draw](#6b2--submit-both-layers-in-one-draw) complete · Remaining 6B.3–4 checks deferred |
-| 6C | [Shared character storage table](#stage-6c--shared-character-storage-table) | 6C.3a complete · **6C.3d next** · Keep direct indexed draws |
+| 6C | [Shared character storage table](#stage-6c--shared-character-storage-table) | 6C.3 complete · **6C.4 next** · Keep direct indexed draws |
 | 6D | [CPU-built multi-draw indirect](#stage-6d--cpu-built-multi-draw-indirect) | Planned · E5 |
 | 7A | [GPU-built indirect commands and counts](#stage-7a--gpu-built-indirect-commands-and-counts) | Planned · E6 |
 | 7B | [Compute skinning](#stage-7b--compute-skinning) | Planned · F · Independent of E6 |
@@ -1197,7 +1197,7 @@ let is_outline = (in.instance_index & 1u) != 0u;
 
 **Draw selection · based on `97901f2`** — Both builds now use the shared table for group 2. The render command resolves the full render entity against the uploaded rows, checks the pose slot and point allocation, then submits the indexed pair and acknowledges capture once. A missing entity, invalid range or pending table skips the draw. The table supplies the CPU pose slot check too, so the dynamic uniform plugin, offsets and duplicate extracted character component are gone. Full uploads continue each frame.
 
-**Comparison** — The five release captures in `target/voxel-rendering/97901f2/table/` match the saved `e336454` PNGs byte for byte on the same RTX 5070 Ti Vulkan adapter. Requests, logs and hashes are alongside the images. A GPU test resolved slots 3 and 1 in both orders with holes at 0 and 2, then checked entity generation reuse and rejected rows before upload. The shared index image test now mirrors one of the independently sampled twins and checks its surface, bone colours and outline.
+**Comparison · corrected in 6C.3d** — The original `97901f2/table/` executable reused the earlier uniform probe through Cargo’s shared build cache. Use the rebuilt `64e82d3` full-upload control under `target/voxel-rendering/d4446f9/control-images/`. Its five release PNGs match the saved `e336454` images byte for byte on the same RTX 5070 Ti Vulkan adapter. A GPU test resolved slots 3 and 1 in both orders with holes at 0 and 2, then checked entity generation reuse and rejected rows before upload. The shared index image test now mirrors one of the independently sampled twins and checks its surface, bone colours and outline.
 
 A separate copy under `target/voxel-rendering/97901f2/mixed/` capped pages at 16,385 records to force the large model onto another page. The same pixel checks passed through growth, despawn and respawn with two simultaneous GPU binding pairs (`mixed.log`). The production page limit is unchanged.
 
@@ -1250,7 +1250,7 @@ Formatting, workspace all-target checks, strict Clippy, 57 standalone plugin tes
 
 ##### 6C.3d — Verify uploads in the viewer and captures
 
-- [ ] In untimed runs, record live rows, populated span, dirty rows, actual queue calls, bytes written and the reason for any full write. Count character, pose and point uploads separately. Check the following cases.
+- [x] In untimed runs, record live rows, populated span, dirty rows, actual queue calls, bytes written and the reason for any full write. Count character, pose and point uploads separately. Check the following cases.
 
 | Scenario | Expected group 2 behaviour |
 | --- | --- |
@@ -1260,9 +1260,38 @@ Formatting, workspace all-target checks, strict Clippy, 57 standalone plugin tes
 | Several moving characters | Adjacent slots coalesce. Compare scattered writes with the cost of one full upload. |
 | Grid exit, warm re-entry and F12 | Initialise returning or frozen characters before drawing. Check that releasing a capture leaves the live rows intact. |
 
-- [ ] Repeat the [shared index image test](../../tests/shared_index_buffer.rs), F12 tests and five matched Photographrwr captures. Compare with the [6C.2 evidence](#6c2--select-the-character-with-the-instance-index) and run the build checks in the [comparison protocol](#binding-comparison-protocol).
+- [x] Repeat the [shared index image test](../../tests/shared_index_buffer.rs), F12 tests and five matched Photographrwr captures. Compare with the [6C.2 evidence](#6c2--select-the-character-with-the-instance-index) and run the build checks in the [comparison protocol](#binding-comparison-protocol).
 
 **Acceptance** — Record the write counts and bytes, confirm zero character uploads during settled stationary playback and verify image parity. Keep the timing comparison and adoption decision in 6C.4.
+
+##### 6C.3d results · `d4446f9`
+
+**Settled playback met the target.** Both full and partial grids made zero character writes in all 250 playing and 250 paused samples per view. Each playing frame still updated 266 poses. The full grid issued 266 draws per frame and the partial view issued 171–173 while playing. Both retained 266 live character rows in a span of 266, with room for 512.
+
+The isolated diagnostic build ran Quick at 800 × 600 with AutoNoVsync, vanilla `running`, 562,442 points, local transport 150–175°, sticks off and RTX 5070 Ti Vulkan 617.42. A third run scripted camera and character motion during pause. Use these runs for upload counts only. Sizes below are bytes per frame or event.
+
+| Scenario | Live / span | Dirty | Character writes × bytes | Pose bytes | Point bytes |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Initial single | 1 / 1 | 1 | 1 × 64, first binding | 1,088 mapped | 16,072 |
+| First grid | 266 / 266 | 266 | 1 × 17,024, growth | 289,408 mapped | 4,483,464 |
+| Settled playback | 266 / 266 | 0 | 0 | 289,408 queued | 0 |
+| Paused, including 40 camera-only frames | 266 / 266 | 0 | 0 | 0 | 0 |
+| Move one character | 266 / 266 | 1 | 1 × 64 | 0 | 0 |
+| Move five adjacent slots | 266 / 266 | 5 | 1 × 320 | 0 | 0 |
+| Move alternating slots | 266 / 266 | 133 | 133 × 64 | 0 | 0 |
+| Move every character | 266 / 266 | 266 | 1 × 17,024, all changed | 0 | 0 |
+| Each of three exits | 1 / 1 | 1 | 1 × 64, new owner | 1,088 mapped | 0 |
+| Each of three warm entries | 266 / 266 | 266 | 1 × 17,024, new owners | 289,408 mapped | 0 |
+
+Counters recorded successful character and point writes at the call sites. One initial point upload and 265 on first grid entry account for all 4,499,536 point bytes. Pose bytes come from extracted data lengths. Bevy 0.20.1's `GpuShaderBuffer::prepare_asset` maps new allocations and queues one write when the prepared buffer ID stays the same. No range fallback occurred.
+
+**F12** — Seven captures across both tests each initialised a frozen 1,088-byte pose. The first capture per test grew the character buffer and wrote 128 bytes. Later captures wrote 64 bytes for a single new row or 128 when both rows changed. All seven cleanup frames made zero character writes. The live character remained drawable in six cases and the deliberate live despawn left no draws in the seventh.
+
+**Build provenance and parity** — The first shared-index run found two pages. Cargo's cached dependency paths pointed to the earlier forced two-page experiment in debug and the uniform draw probe in release. Retired the affected cache fingerprints, rebuilt the workspace plugin and confirmed the new binary contains the changed-row path. Rebuilt `64e82d3` from its archive using distinct package names. The five release PNGs match byte for byte across `e336454`, rebuilt `64e82d3` and `d4446f9`. For 6C.4 isolate build outputs by revision or use distinct package identities and verify each executable before measurement.
+
+Local evidence under `target/voxel-rendering/d4446f9/` includes `full.csv`, `partial.csv`, `motion.csv`, `audit-f12.csv`, `report.py`, `verify.py`, `verified.txt` and the release builds in `control-images/` and `table/`. Disregard `discarded-probe/` and the superseded initial runs. Alternating rows saved half the bytes but needed 133 calls. Leave the trade-off for 6C.4.
+
+**Verification** — Formatting, workspace all-target checks and strict Clippy passed. Workspace tests passed 262 with 22 ignored. The standalone plugin passed 57 with seven ignored. Separate runs passed the shared-index image test, two F12 tests, five Photographrwr tests and four character-table GPU tests. See `checks.txt` and the `verified` and `final` logs.
 
 #### 6C.4 — Measure and review
 
@@ -1418,6 +1447,7 @@ flowchart TD
 | 6B.2 · [One draw](#6b2--submit-both-layers-in-one-draw) | `e336454` · User confirmed `cargo dev` · 266 records occupy 17,024 bytes in the GPU test | Use this revision as the 6C control. Remaining 6B.3–4 checks are open. |
 | 6C.1 · [Table and slot lifetime](#6c1--establish-the-table-and-slot-lifetime) | Based on `481ca22` · Workspace 258 passed, 19 ignored · 12 selected GPU and capture tests passed separately | Keep uniforms for the control. Switch draw selection in 6C.2 before measuring upload changes in 6C.3. |
 | 6C.2 · [Instance selection](#6c2--select-the-character-with-the-instance-index) | Based on `97901f2` · Five identical PNGs · Workspace 258 passed, 20 ignored · 12 selected GPU and capture tests passed separately, plus the mixed-page experiment | Full uploads remain the control for 6C.3. No timing claims. |
+| 6C.3 · [Changed rows](#6c3--upload-only-changed-records) | `d4446f9` · Zero settled character writes in both views · Five matching release images · Seven F12 captures | Compare exact ranges with full writes in 6C.4, especially the 133-call case. |
 | 6D · E5 CPU submission | | |
 | 7A · E6 GPU visibility | | |
 | 7B · Compute skinning | | |
