@@ -1,6 +1,6 @@
 # animatrwr — Voxel rendering and GPU draw strategies
 
-**Status** — 6C.4a complete · 6C.4b next · Adaptive gap merging · Bevy 0.20.1
+**Status** — 6C.4b complete · 6C.4c next · Adaptive gap merging · Bevy 0.20.1
 
 Can we render the existing voxel point buffers directly, keep the depth-aware outlines and sustain 60 FPS in a fully visible LAB BENCH grid? Investigate frame time, geometry memory and grid entry cost separately.
 
@@ -24,7 +24,7 @@ Can we render the existing voxel point buffers directly, keep the depth-aware ou
 | 6 | [Pool immutable voxel points](#stage-6--pool-immutable-voxel-points) | Complete · E1 accepted · [Results](#64-results--9181a3a) |
 | 6A | [Share material bindings](#stage-6a--share-material-bindings) | [6A.5 · Custom bind groups](#6a5--replace-bevy-materials-with-custom-bind-groups) complete · 6A.6–7 deferred |
 | 6B | [Compare draw submission options](#stage-6b--compare-draw-submission-options) | [6B.2 · One draw](#6b2--submit-both-layers-in-one-draw) complete · Remaining 6B.3–4 checks deferred |
-| 6C | [Shared character storage table](#stage-6c--shared-character-storage-table) | 6C.4a complete · [**6C.4b next**](#6c4b--integrate-and-verify-the-writes) · Keep direct indexed draws |
+| 6C | [Shared character storage table](#stage-6c--shared-character-storage-table) | 6C.4b complete · [**6C.4c next**](#6c4c--choose-the-gap-and-write-thresholds) · Keep direct indexed draws |
 | 6D | [CPU-built multi-draw indirect](#stage-6d--cpu-built-multi-draw-indirect) | Planned · E5 |
 | 7A | [GPU-built indirect commands and counts](#stage-7a--gpu-built-indirect-commands-and-counts) | Planned · E6 |
 | 7B | [Compute skinning](#stage-7b--compute-skinning) | Planned · F · Independent of E6 |
@@ -1314,9 +1314,28 @@ The planner matched the minimum row count from exhaustive legal partitions in al
 
 ##### 6C.4b — Integrate and verify the writes
 
-- [ ] Feed the planned ranges into the existing upload path. A merged range can include clean live rows and unowned holes. Copy current CPU bytes and preserve slot ownership, readiness and capture checks. Keep full initialisation on allocation, buffer replacement or device recovery and full recovery after a failed range write.
-- [ ] Extend GPU readback tests across merged gaps, retirement, reuse, growth and unchanged frames. Confirm the image, binding identity and untouched live rows remain correct.
-- [ ] In untimed runs, record dirty rows, exact and merged range counts, calls issued, bytes transferred and extra clean bytes. Separate normal merges from full writes caused by growth or recovery. Keep diagnostics out of timed samples.
+- [x] Feed the planned ranges into the existing upload path. A merged range can include clean live rows and unowned holes. Copy current CPU bytes and preserve slot ownership, readiness and capture checks. Keep full initialisation on allocation, buffer replacement or device recovery and full recovery after a failed range write.
+- [x] Extend GPU readback tests across merged gaps, retirement, reuse, growth and unchanged frames. Confirm the image, binding identity and untouched live rows remain correct.
+- [x] In untimed runs, record dirty rows, exact and merged range counts, calls issued, bytes transferred and extra clean bytes. Separate normal merges from full writes caused by growth or recovery. Keep diagnostics out of timed samples.
+
+**6C.4b results · based on `f4f4cae`** — Existing buffers now use the trial settings `G = 1` and `B = 8`. The isolated diagnostic build counted successful queue writes in three Quick runs under the [6C.3d conditions](#6c3d-results--d4446f9). Each scripted edit and its reversal produced the same counts. Bytes are per update.
+
+| Change | Dirty rows | Exact ranges | Merged ranges | Calls issued | Bytes | Extra clean bytes |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Stationary or camera only | 0 | 0 | 0 | 0 | 0 | 0 |
+| One character | 1 | 1 | 1 | 1 | 64 | 0 |
+| Five adjacent | 5 | 1 | 1 | 1 | 320 | 0 |
+| Nine spaced three slots apart | 9 | 9 | 8 | 8 | 704 | 128 |
+| Alternating | 133 | 133 | 1 | 1 | 16,960 | 8,448 |
+| Every character | 266 | 1 | 1 | 1 | 17,024 | 0 |
+
+Full and partial views each made zero character writes over 250 settled playing and 250 paused frames. Pose updates continued at 289,408 bytes per playing frame. Full playback issued 266 draws and partial playback issued 171–173. Initial allocation wrote 64 bytes and first grid growth wrote 17,024 bytes. Each of three exits and warm entries rewrote the new owners in one call. No recovery occurred during these runs.
+
+**Readback** — Five GPU tests passed. Merged ranges preserved clean live rows and cleared crossed holes. Skipped holes retained old GPU bytes and remained undrawable. Reuse, growth, device recreation and binding identity passed. Forcing an invalid second range after a successful merge triggered a full refresh of all five populated rows. Seven F12 captures each froze a pose and made zero character writes on cleanup. The first per test grew the table and copied 128 bytes with only one dirty row.
+
+**Evidence** — See `target/voxel-rendering/f4f4cae/` for the distinct `audit4b` build, `motion.csv`, `full.csv`, `partial.csv`, `audit-f12.csv`, `diagnostic-images/`, `workspace-images/`, `verify.py`, `verified.txt` and `checks.txt`. All five PNGs from both diagnostic and ordinary debug builds match the `d4446f9` release references byte for byte. Keep timing and threshold selection for 6C.4c.
+
+**Verification** — Formatting, workspace all-target checks and strict Clippy passed. Workspace tests passed 264 with 23 ignored. The standalone plugin passed 59 with eight ignored. Separate runs passed all five character-table GPU tests, the shared-index image test, two F12 tests and five Photographrwr tests.
 
 ##### 6C.4c — Choose the gap and write thresholds
 

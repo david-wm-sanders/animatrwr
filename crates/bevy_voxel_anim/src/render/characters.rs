@@ -26,8 +26,11 @@ fn planned_writes(dirty: &[bool]) -> impl Iterator<Item = Range<usize>> {
     })
 }
 
-// Keep exact writes in the renderer until the merged ranges pass GPU readback.
-#[cfg(test)]
+// Trial limits for updates to an existing buffer. Replacement buffers always
+// need the entire populated span, regardless of which rows changed.
+const WRITE_BUDGET: usize = 8;
+const MAX_GAP_ROWS: usize = 1;
+
 fn budgeted_writes<const B: usize>(
     dirty: &[bool],
     max_gap: usize,
@@ -238,7 +241,9 @@ impl CharacterTable {
             && self.rows.buffer().is_some_and(|buffer| buffer.id() == *id)
         {
             // An empty plan leaves the current buffer and its binding ready for reuse.
-            for range in planned_writes(&self.dirty) {
+            // A merged range resends the CPU copy of clean rows and cleared holes.
+            // Only live owners can resolve a draw, even after a hole is rewritten.
+            for range in budgeted_writes::<WRITE_BUDGET>(&self.dirty, MAX_GAP_ROWS) {
                 if range == (0..len) {
                     self.rows.write_buffer(device, queue);
                     break;
@@ -759,7 +764,7 @@ mod tests {
 
     #[test]
     #[ignore = "requires a graphics adapter"]
-    fn gpu_character_table_sparse_writes_preserve_gaps_and_reinitialise_reused_slots() {
+    fn gpu_character_table_merges_across_live_and_retired_rows_before_reuse() {
         let gpu = new_device();
         let layout = gpu
             .0
@@ -809,6 +814,25 @@ mod tests {
         assert!(table.draw(owners[1]).is_some());
         check(&table, &expected);
 
+        // Now merge 1..6 across both the retired slot and an unchanged live row.
+        // The cleared hole must reach the GPU without making its old owner drawable.
+        expected[1] = record(6);
+        expected[2] = Character::default();
+        expected[3] = record(7);
+        expected[5] = record(8);
+        for &slot in &[0, 1, 3, 4, 5] {
+            table.request(owners[slot], expected[slot]);
+        }
+        table.sync(6);
+        assert_eq!(planned_cost(&table.dirty), (3, 192));
+        assert!(
+            budgeted_writes::<WRITE_BUDGET>(&table.dirty, MAX_GAP_ROWS).eq(std::iter::once(1..6))
+        );
+        table.upload(&gpu.0, &gpu.1, &layout, 6);
+        check(&table, &expected);
+        assert!(table.draw(retired).is_none());
+        assert_eq!(table.draw(owners[4]).unwrap().instances, 8..10);
+
         owners[2] = world.spawn_empty().id();
         expected[2] = record(5);
         for (owner, row) in owners.into_iter().zip(expected) {
@@ -824,6 +848,51 @@ mod tests {
 
     #[test]
     #[ignore = "requires a graphics adapter"]
+    fn gpu_character_table_budget_bridges_only_the_last_equal_gap() {
+        // One more run than the budget, with gaps too wide for automatic merging.
+        const STRIDE: usize = MAX_GAP_ROWS + 2;
+        const LEN: usize = WRITE_BUDGET * STRIDE + 1;
+        let gpu = new_device();
+        let layout = gpu
+            .0
+            .create_bind_group_layout("test characters", &layout().entries);
+        let mut world = World::new();
+        let mut table = CharacterTable::default();
+        let mut owners: [_; LEN] = std::array::from_fn(|_| world.spawn_empty().id());
+        for owner in owners {
+            table.request(owner, record(1));
+        }
+        table.sync(LEN);
+        table.upload(&gpu.0, &gpu.1, &layout, LEN);
+        let group = table.binding.as_ref().unwrap().1.id();
+        owners.sort_unstable_by_key(|owner| table.slots[owner]);
+
+        // Retire a slot in each gap. Only the last hole should be overwritten.
+        let mut expected = [record(1); LEN];
+        for (slot, owner) in owners.into_iter().enumerate() {
+            match slot % STRIDE {
+                0 => expected[slot] = record(2),
+                1 => continue,
+                _ => {}
+            }
+            table.request(owner, expected[slot]);
+        }
+        table.sync(LEN);
+        assert_eq!(planned_writes(&table.dirty).count(), WRITE_BUDGET + 1);
+        table.upload(&gpu.0, &gpu.1, &layout, LEN);
+        expected[LEN - STRIDE] = Character::default();
+        assert_eq!(
+            read_buffer(&gpu, table.rows.buffer().unwrap()),
+            bytemuck::cast_slice::<_, u8>(&expected)
+        );
+        assert_eq!(table.binding.as_ref().unwrap().1.id(), group);
+        for (slot, owner) in owners.into_iter().enumerate() {
+            assert_eq!(table.draw(owner).is_some(), slot % STRIDE != 1);
+        }
+    }
+
+    #[test]
+    #[ignore = "requires a graphics adapter"]
     fn gpu_character_table_invalid_range_restores_the_populated_span() {
         let gpu = new_device();
         let layout = gpu
@@ -831,26 +900,30 @@ mod tests {
             .create_bind_group_layout("test characters", &layout().entries);
         let mut world = World::new();
         let mut table = CharacterTable::default();
-        for _ in 0..3 {
+        for _ in 0..5 {
             table.request(world.spawn_empty().id(), record(1));
         }
-        table.sync(4);
-        table.upload(&gpu.0, &gpu.1, &layout, 4);
+        table.sync(8);
+        table.upload(&gpu.0, &gpu.1, &layout, 8);
         let owners: Vec<_> = table.slots.keys().copied().collect();
         for owner in owners {
-            if table.slots[&owner] != 1 {
-                table.request(owner, record(2));
+            match table.slots[&owner] {
+                0 | 2 => table.request(owner, record(2)),
+                4 => table.request(owner, record(1)),
+                _ => {}
             }
         }
-        table.sync(4);
-        // Force a bad second range (2..4) inside capacity but outside the CPU slice.
+        table.sync(8);
+        // After the merged 0..3 write, force an invalid range inside GPU capacity.
+        // Only full recovery can clear the retired row at slot 3.
         table.dirty.push(true);
-        assert_eq!(table.dirty, [true, false, true, true]);
-        table.upload(&gpu.0, &gpu.1, &layout, 4);
+        assert!(budgeted_writes::<WRITE_BUDGET>(&table.dirty, MAX_GAP_ROWS).eq([0..3, 5..6]));
+        table.upload(&gpu.0, &gpu.1, &layout, 8);
         let bytes = read_buffer(&gpu, table.rows.buffer().unwrap());
+        let hole = Character::default();
         assert_eq!(
-            &bytes[..3 * size_of::<Character>()],
-            bytemuck::cast_slice::<_, u8>(&[record(2), Character::default(), record(2)])
+            &bytes[..5 * size_of::<Character>()],
+            bytemuck::cast_slice::<_, u8>(&[record(2), hole, record(2), hole, record(1)])
         );
         assert!(table.ready);
     }
