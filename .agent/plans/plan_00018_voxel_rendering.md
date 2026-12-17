@@ -1,6 +1,6 @@
 # animatrwr — Voxel rendering and GPU draw strategies
 
-**Status** — 6C.4c complete · 6C.4d next · Adaptive gap merging · Bevy 0.20.1
+**Status** — 6C complete · 6D next · CPU-built multi-draw indirect (E5) · Bevy 0.20.1
 
 Can we render the existing voxel point buffers directly, keep the depth-aware outlines and sustain 60 FPS in a fully visible LAB BENCH grid? Investigate frame time, geometry memory and grid entry cost separately.
 
@@ -24,8 +24,8 @@ Can we render the existing voxel point buffers directly, keep the depth-aware ou
 | 6 | [Pool immutable voxel points](#stage-6--pool-immutable-voxel-points) | Complete · E1 accepted · [Results](#64-results--9181a3a) |
 | 6A | [Share material bindings](#stage-6a--share-material-bindings) | [6A.5 · Custom bind groups](#6a5--replace-bevy-materials-with-custom-bind-groups) complete · 6A.6–7 deferred |
 | 6B | [Compare draw submission options](#stage-6b--compare-draw-submission-options) | [6B.2 · One draw](#6b2--submit-both-layers-in-one-draw) complete · Remaining 6B.3–4 checks deferred |
-| 6C | [Shared character storage table](#stage-6c--shared-character-storage-table) | 6C.4c complete · [**6C.4d next**](#6c4d--compare-and-decide) · Keep direct indexed draws |
-| 6D | [CPU-built multi-draw indirect](#stage-6d--cpu-built-multi-draw-indirect) | Planned · E5 |
+| 6C | [Shared character storage table](#stage-6c--shared-character-storage-table) | [Complete](#6c4d--compare-and-decide) · Direct indexed draws with `G = 1, B = 8` |
+| 6D | [CPU-built multi-draw indirect](#stage-6d--cpu-built-multi-draw-indirect) | **Next** · E5 |
 | 7A | [GPU-built indirect commands and counts](#stage-7a--gpu-built-indirect-commands-and-counts) | Planned · E6 |
 | 7B | [Compute skinning](#stage-7b--compute-skinning) | Planned · F · Independent of E6 |
 | 8 | [Verify and decide](#stage-8--verify-and-decide) | Pending · Checkpoint C |
@@ -1389,11 +1389,98 @@ Alternating playback improved in all four pairs by 0.158–0.284 ms at the media
 
 ##### 6C.4d — Compare and decide
 
-- [ ] Compare `e336454` uniforms, rebuilt `64e82d3` full uploads, `d4446f9` exact ranges, `04270cd` with `G = 1, B = 8` and the gap-only `G = 128` candidate. Isolate each build and verify its identity. Follow the [comparison protocol](#binding-comparison-protocol) for images, workloads, checks and timings. Record effective group selections, CPU and GPU time, retained capacity and transition costs.
-- [ ] Repeat the alternating and 22-edit motion cases with separate release builds and balanced run order. Investigate the mixed playing regression before adopting a threshold. Keep the trial if the wider gap gives no repeatable benefit in the target workload.
-- [ ] Require image parity, zero character writes during settled stationary playback, continuing pose updates and 266 direct draws for the full grid. Verify moving characters remain independent and check cold entry, warm re-entry, partial views and F12.
+- [x] Compare `e336454` uniforms, rebuilt `64e82d3` full uploads, `d4446f9` exact ranges, `04270cd` with `G = 1, B = 8` and the gap-only `G = 128` candidate. Isolate each build and verify its identity. Follow the [comparison protocol](#binding-comparison-protocol) for images, workloads, checks and timings. Record effective group selections, CPU and GPU time, retained capacity and transition costs.
+- [x] Repeat the alternating and 22-edit motion cases with separate release builds and balanced run order. Investigate the mixed playing regression before adopting a threshold. Keep the trial if the wider gap gives no repeatable benefit in the target workload.
+- [x] Require image parity, zero character writes during settled stationary playback, continuing pose updates and 266 direct draws for the full grid. Verify moving characters remain independent and check cold entry, warm re-entry, partial views and F12.
 
-**Review** — Agree on the upload policy and thresholds together. Document regressions or inconclusive results and retain the measured direct table build as the control for E5. Keep the [bounding-range fallback](#future-research-outside-the-initial-comparison) for a separate investigation.
+**Verification record · based on `1607dde`**
+
+- [x] Isolate the two contenders from `04270cd` as `trial4d` and `gap4d` with distinct Cargo package identities. Check the three archived executable hashes against `d4446f9/verified.txt`. Both contenders support the same scripted motion switch. Their upload loops are compiled separately.
+- [x] Validate the five E1 captures, a side view of the still agent and 17 frames of `running` at 30 FPS. All 23 PNGs per build are byte-identical to the uniform control.
+- [x] Check the workspace. Formatting, all-target checks and strict Clippy passed. Workspace tests passed 264 with 23 ignored. Standalone plugin tests passed 59 with eight ignored. Eighteen additional tests passed separately, including five table readbacks, point-pool recovery, group 3, shared indices, two F12 cases, five headless cases and three installed-content checks.
+- [x] Record Standard frame and transition timings, peak working set, CPU and 3D engine samples.
+- [x] Verify the candidate's storage and lifecycle behaviour in separate untimed diagnostics.
+
+##### 6C.4d results · `1607dde`
+
+**Builds and controls.** Uniforms are the pre-table `e336454` renderer, Full upload is the rebuilt `64e82d3` storage table, Exact is `d4446f9` and Trial is the current `04270cd` planner with one-row gaps and up to eight writes. Gap 128 merges across up to 128 clean rows without a cap. Only the two contenders include the optional motion switch, which is off for the stationary comparison. Separate release binaries remove the runtime policy selector from 6C.4c.
+
+| Build | SHA-256 prefix | Reserved character bytes at 266 rows | Writes in settled playback |
+| --- | --- | ---: | ---: |
+| Uniforms | `d703abb1639e` | 17,024 B | 1 × 17,024 B |
+| Full upload | `26a416f39f62` | 32,768 B | 1 × 17,024 B |
+| Exact | `e641bcc322bf` | 32,768 B | 0 |
+| Trial | `d2e35a7fe089` | 32,768 B | 0 |
+| Gap 128 | `29e3f2454109` | 32,768 B | 0 |
+
+The measured dynamic uniform stride here was **64 bytes** ([writer test](../../target/voxel-rendering/e336454/stride2.log)). A storage table reserves 512 rows at 64 bytes, retaining 15,744 bytes more than the uniform control. The uniform writer still transfers 17,024 bytes after returning to one character. The full-table path writes only the populated span. The three dirty-row paths skip clean frames. A camera change alone does not change the packed rows.
+
+**Standard runs.** Four rounds in each view, reversing the order within pairs and rotating the starting build halfway through. Each of the 56 fresh processes used vanilla `running`, 266 models, 562,442 points, 800 × 600, AutoNoVsync, sticks off and local transport 150–175° on RTX 5070 Ti Vulkan 617.42. Playing and paused each use 120 warmup and 500 sampled frames. Alternating shifts the 133 even slots and Mixed shifts 22 slots separated by 1–21 clean rows on alternate frames, including during pause. No counters in the timed renderer.
+
+Each cell reports the median of four run summaries. Timing pairs are median / p95 in ms. Cold entry is one five-frame measurement per run. Warm entry and exit each cover ten five-frame transitions. Peak is process lifetime working set. CPU is cumulative process user plus kernel time from launch to exit, including startup, across threads.
+
+| View / edits | Policy | Playing | Paused | Cold entry | Warm entry | Exit | Peak MiB | CPU s |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Full | Uniforms | 1.565 / 2.104 | 1.524 / 2.079 | 20.557 | 9.180 / 9.964 | 6.951 / 8.200 | 374.8 | 4.188 |
+| Full | Full upload | 1.505 / 2.040 | 1.478 / 1.962 | 19.701 | 8.441 / 9.767 | 6.864 / 7.909 | 378.7 | 4.094 |
+| Full | Exact | 1.524 / 2.077 | 1.470 / 2.022 | 20.377 | 8.465 / 9.898 | 6.997 / 8.080 | 371.1 | 4.180 |
+| Full | Trial | 1.543 / 2.098 | 1.489 / 2.036 | 19.847 | 8.474 / 9.319 | 6.864 / 8.250 | 371.3 | 4.234 |
+| Full | Gap 128 | 1.532 / 2.110 | 1.511 / 2.052 | 20.739 | 8.545 / 9.805 | 7.137 / 8.212 | 371.0 | 4.180 |
+| Partial | Uniforms | 1.540 / 2.103 | 1.486 / 2.037 | 20.943 | 9.072 / 9.799 | 6.698 / 8.082 | 371.6 | 4.242 |
+| Partial | Full upload | 1.548 / 2.220 | 1.453 / 1.987 | 19.947 | 8.549 / 9.255 | 6.966 / 7.849 | 371.2 | 4.117 |
+| Partial | Exact | 1.516 / 2.079 | 1.473 / 2.016 | 20.296 | 9.036 / 9.877 | 6.912 / 8.052 | 370.7 | 4.234 |
+| Partial | Trial | 1.511 / 2.057 | 1.476 / 2.006 | 20.395 | 8.605 / 9.666 | 6.893 / 7.982 | 371.4 | 4.164 |
+| Partial | Gap 128 | 1.503 / 2.059 | 1.478 / 2.051 | 20.242 | 9.010 / 10.046 | 7.094 / 7.880 | 371.3 | 4.172 |
+| Alternating | Trial | 1.535 / 2.066 | 1.480 / 2.016 | 19.931 | 8.430 / 10.021 | 6.675 / 8.130 | 372.0 | 4.180 |
+| Alternating | Gap 128 | 1.536 / 2.100 | 1.493 / 2.034 | 20.037 | 8.445 / 9.366 | 7.072 / 8.329 | 371.2 | 4.141 |
+| Mixed | Trial | 1.542 / 2.102 | 1.518 / 2.035 | 20.861 | 8.508 / 9.705 | 6.938 / 8.371 | 371.6 | 4.250 |
+| Mixed | Gap 128 | 1.621 / 2.272 | 1.522 / 2.064 | 21.136 | 8.507 / 9.419 | 7.007 / 7.893 | 372.1 | 4.305 |
+
+Paired deltas are median [minimum, maximum] in µs within each round. Negative favours the first named policy.
+
+| View / edits | Difference | Playing median | Playing p95 | Paused p95 | Cold entry |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Full | Trial − Uniforms | -22 [-48, 60] | -4.5 [-115, 58] | -5.5 [-76, 56] | -434 [-2049, 263] |
+| Full | Trial − Exact | 36.5 [-15, 78] | 23 [-58, 101] | 77 [-4, 147] | -529.5 [-1831, 715] |
+| Full | Gap 128 − Trial | -19.5 [-42, 20] | 22 [-62, 99] | 16 [-59, 183] | 892.5 [627, 1156] |
+| Partial | Trial − Uniforms | -31 [-54, 68] | -33.5 [-119, -1] | -30 [-59, 16] | -483.5 [-1265, 642] |
+| Partial | Trial − Exact | -13 [-97, 1] | -32 [-94, 5] | -17 [-89, 115] | -77 [-2719, 630] |
+| Partial | Gap 128 − Trial | -8 [-85, 63] | 33 [-132, 55] | 28.5 [-5, 161] | -154 [-1547, 1187] |
+| Alternating | Gap 128 − Trial | 3.5 [-25, 33] | 51 [-45, 125] | 5 [-484, 55] | -33 [-935, 1604] |
+| Mixed | Gap 128 − Trial | 90.5 [-109, 151] | 225 [-206, 385] | -13.5 [-454, 72] | 274.5 [-559, 1941] |
+
+**GPU sampling.** PresentMon produced no trace. Used the Windows per-process 3D engine running-time counter in a separate full-grid Standard session per build after compilation stopped. Last cumulative readings before exit were 1,001 / 995 / 977 / 981 / 979 ms respectively in the build order above. The sampling window misses the final fraction of a second. These readings include application setup and transitions. They cannot isolate the voxel pass or distinguish small per-frame GPU differences. Discard the preliminary traces that overlapped compilation.
+
+**Binding and upload checks.** A separate untimed `audit4d` build recorded the Gap 128 path. During all 250 playing and 250 paused samples per view the stationary grid issued zero character writes. Playing still queued 289,408 pose bytes per frame, paused queued none. Full view drew 266 characters. Partial playback drew 171–173 with all 266 rows resident. Alternating motion wrote 16,960 bytes once per frame. Mixed motion wrote 16,192 once, compared with eight writes totalling 8,128 in the trial.
+
+- Each visible voxel draw calls both group setters. All 266 full-view draws used the same group 2 and group 3 IDs, with no dynamic offsets. This gives one effective selection per group in the contiguous voxel draws, using Bevy's tracked-pass equality rule. The uniform control requires a different offset for each character. These are logical selections, not hardware command counts. All five builds report zero voxel material assets.
+- The candidate retained one live page/pose pair, with two group 3 creations through cold entry and eight after three exit/re-entry cycles. The old pair retired at each switch. The point page reserved 5,313,120 bytes. Pose storage reserved 557,056 in the grid and 1,088 after exit. The shared index buffer retained 196,608. Point uploads were 16,072 bytes initially and 4,483,464 on first grid entry, then zero across warm switches.
+- Gap 128 GPU readback rewrote a 128-row gap and skipped a 129-row gap. Both retired slots stayed undrawable and were safely reused. Shared-index images passed with normal allocation and a forced 16,385-point limit that split the test onto two pages. Six F12 captures drew both live and frozen views. One deliberately removed the live character. All seven cleanup frames released the temporary group with zero character writes.
+- Both release contenders exported 266 vanilla `still` portraits at 128 × 128 with a peak of one cached geometry. All 266 matched byte for byte. Historical builds used their archived checks plus fresh release image comparisons. The current workspace and the separate candidate received the new lifecycle checks.
+
+**Initial interpretation.** The trial eliminated steady character uploads while retaining direct draws. Full and partial playing median differences versus uniforms were small and changed sign between rounds. Full uploads had the lowest full-grid playing median, but also the highest partial playing p95. No consistent whole-renderer speedup emerged. Partial cold entry and paused p95 varied in both directions. The mixed-motion playing median and p95 were higher for Gap 128 in three of four pairs. Full-grid cold entry was slower for Gap 128 in all four stationary pairs, even though new buffers use the same full initialisation path.
+
+**Reverse-order check.** Another 16 Standard sessions brought the two full-grid comparisons below to eight pairs each, 72 timed processes in all. These figures combine all eight rounds. Values are ms. The paired column uses Gap 128 minus Trial within each round, so it can differ from subtracting the two run medians.
+
+| Case | Trial | Gap 128 | Paired median [range] |
+| --- | ---: | ---: | ---: |
+| Mixed playing median | 1.540 | 1.540 | +0.012 [−0.109, +0.151] |
+| Mixed playing p95 | 2.086 | 2.115 | +0.053 [−0.206, +0.385] |
+| Mixed paused median | 1.516 | 1.485 | −0.021 [−0.230, +0.043] |
+| Full playing median | 1.532 | 1.551 | +0.008 [−0.042, +0.040] |
+| Full paused p95 | 2.038 | 2.031 | +0.005 [−0.118, +0.183] |
+| Full cold entry | 19.914 | 21.061 | +1.140 [+0.100, +1.912] |
+| Full warm entry median | 8.501 | 8.985 | +0.292 [−0.850, +1.073] |
+
+The mixed playing slowdown from 6C.4c did **not** repeat consistently. Each policy won four pairs. The candidate issued fewer calls but sent nearly twice as many bytes per mixed frame. Its paused median improved in six pairs. The alternating case produced identical ranges with very similar playing medians.
+
+The clearest adverse result was cold entry in the stationary full view. Gap 128 took longer in all eight pairs. This measures five frames including initialisation. Only the existing-buffer branch changed between the contenders, and a replacement buffer always takes the full upload path. Neither partial view nor scripted motion repeated the effect consistently. The cause remains unresolved. A per-frame breakdown of allocation, upload, pipeline readiness and waiting would be needed to attribute it.
+
+**Decision · 6C approved.** Retain the read-only character table and direct indexed draws from `04270cd` as the E5 baseline. Merge gaps of at most one clean row and limit updates to eight writes per table per frame (`G = 1, B = 8`). The table removes per-character dynamic offsets, and stationary playback needs no character uploads. The wider gap did not show a repeatable playing advantage here. Retain the large sparse-table concern from 6C.4c for future work. Reconsider the hard cap if those workloads become a priority. No production code or API changed in this comparison.
+
+**Evidence.** Local `target/voxel-rendering/1607dde/` holds the per-process logs and JSON under `frames/`, the first four rounds in `summary.csv` and `paired.log`, and the combined eight-pair results in `reverse.log`. See `pm/isolated-*.csv`, `images/`, `catalogue-hashes.json`, `checks.txt`, `verified.txt`, `boundary.log`, `forced.log`, `audit-f12.log` and `cand-*.log`. The candidate also passed both F12, five headless and three installed-content tests. These local artefacts are ignored.
+
+The [bounding-range fallback](#future-research-outside-the-initial-comparison) remains deferred.
 
 ### Stage 6D — CPU-built multi-draw indirect
 
@@ -1545,6 +1632,7 @@ flowchart TD
 | 6C.1 · [Table and slot lifetime](#6c1--establish-the-table-and-slot-lifetime) | Based on `481ca22` · Workspace 258 passed, 19 ignored · 12 selected GPU and capture tests passed separately | Keep uniforms for the control. Switch draw selection in 6C.2 before measuring upload changes in 6C.3. |
 | 6C.2 · [Instance selection](#6c2--select-the-character-with-the-instance-index) | Based on `97901f2` · Five identical PNGs · Workspace 258 passed, 20 ignored · 12 selected GPU and capture tests passed separately, plus the mixed-page experiment | Full uploads remain the control for 6C.3. No timing claims. |
 | 6C.3 · [Changed rows](#6c3--upload-only-changed-records) | `d4446f9` · Zero settled character writes in both views · Five matching release images · Seven F12 captures | Carry exact ranges into 6C.4 as the control for adaptive gap merging. |
+| 6C.4 · [Upload policy comparison](#6c4d--compare-and-decide) | `1607dde` · 72 Standard sessions · 23 matching images per build · 266 matching catalogue portraits | Approved · 6C closed. Keep `04270cd` with `G = 1, B = 8` as the E5 baseline. |
 | 6D · E5 CPU submission | | |
 | 7A · E6 GPU visibility | | |
 | 7B · Compute skinning | | |
