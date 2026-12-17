@@ -1,0 +1,65 @@
+# animatrwr — Smart Cargo target cleaning
+
+**Status** — In progress · Real workspace inspection only · Test deletion in disposable workspaces
+
+Extend the [cleaning skill](../skills/smart-cargo-target-dir-cleaning-strategy/SKILL.md) with a portable Python tool. Help an agent explain what grew, find old build variants and remove exactly what it reviewed. Preserve the fast edit cycle for `cargo dev`.
+
+## Progress
+
+| Stage | Deliverable | Status |
+| --- | --- | --- |
+| 1 | [Inventory](#stage-1--inventory) | Complete |
+| 2 | [Read-only probe](#stage-2--read-only-probe) | Complete |
+| 3 | [Selection and deletion](#stage-3--selection-and-deletion) | Next |
+| 4 | [Verification and handover](#stage-4--verification-and-handover) | Pending |
+
+## Stage 1 — Inventory
+
+- [x] Check Cargo metadata, aliases, worktrees, workspace targets and current experiments.
+- [x] Measure logical sizes, file identities, link counts and the newest write anywhere in each incremental variant.
+
+Read-only survey on Windows at `619790f`, 17 December 2026. One worktree, six packages, shared target and build directory at `./target`. The [dev alias](../../.cargo/config.toml) runs with `bevy/dynamic_linking`. The [compute skinning comparison](plan_00018_voxel_rendering.md) needs both renderer configurations and its saved evidence.
+
+| Area | Logical GiB | Finding |
+| --- | ---: | --- |
+| All of target | 205.53 | 133,417 files, 179.24 GiB counting each file identity once |
+| debug/deps | 88.05 | PDBs alone account for 61.19 GiB. A file in deps may belong to a workspace test |
+| debug/incremental | 69.32 | 421 variants across 31 name groups, three working sessions |
+| bone-rotation | 11.94 | Review separately with the research owner |
+| debug/examples | 9.77 | Both current examples and retired probes |
+| release | 7.68 | Preserve |
+| voxel-rendering | 6.06 | Active investigation, preserve |
+
+`animatrwr` accounted for 47.98 GiB across 97 incremental variants and `bevy_voxel_anim` for 13.56 GiB across 68. Of all incremental paths, 31.64 GiB had multiple links. Neither logical nor unique bytes predict physical savings. Every observed variant's latest write fell within about 28 hours. A fixed number of days would miss the growth.
+
+## Stage 2 — Read-only probe
+
+- [x] Put a standard-library Python CLI and tests beside the skill. Discover the root via Cargo, check Git and inventory without building by default.
+- [x] Print sorted summaries for directories, dependency extensions, incremental groups, oldest variants and large binaries. Include stable IDs, sizes, UTC dates, protection reasons and machine-readable evidence.
+- [x] Group whole incremental variants by stripping only the final suffix. Distinguish workspace names, possible dependencies and retired targets. Check the newest descendant. Treat age as a ranking signal only.
+- [x] Count hard links once per device and file ID. Estimate which bytes would lose their last link across the entire selection. Report unknowns and skipped links.
+
+## Stage 3 — Selection and deletion
+
+```mermaid
+flowchart LR
+    A[Probe] --> B[Inspect sizes and old variants]
+    B --> C[Verify live builds and save fresh inventory]
+    C --> D[Agent selects exact IDs with evidence]
+    D --> E[Review paths and estimated savings]
+    E --> F{Approved and unchanged?}
+    F -->|No| A
+    F -->|Yes| G[Apply reviewed set]
+    G --> H[Measure and verify warm builds]
+```
+
+- [ ] Collect live Cargo outputs explicitly. Protect current binaries, their symbols and linked copies. Keep release, metadata, fingerprints, build scripts, arbitrary evidence and dependency libraries out of scope.
+- [ ] Allow reviewed obsolete incremental variants, including dependencies with independent evidence. Never infer ownership from hash similarity. Protect recent representatives, working sessions and uncertain layouts.
+- [ ] Require per-ID rationale, preview the exact selection, bind confirmation to that review and reconstruct it from the filesystem. Reject drift, busy builds, tracked paths, shared roots and traversal through links.
+- [ ] Remove only enumerated entries, report partial failure and measure free space before further builds. Verify retained caches before checking Cargo freshness.
+
+## Stage 4 — Verification and handover
+
+- [ ] Test success and refusal paths on temporary fixtures. Use the real checkout for read-only validation only.
+- [ ] Rewrite the skill around the CLI, including dependency review, active renderer configurations and post-cleanup checks.
+- [ ] Record findings, portability limits and any follow-up. No live cleanup is part of this implementation.
