@@ -1,5 +1,6 @@
 """Run from the skill directory with python -B -m unittest -v."""
 
+import io
 import json
 import os
 import shutil
@@ -7,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from contextlib import redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
 
@@ -25,6 +27,60 @@ def variant(target, name, time, working=False):
     return obj
 
 
+class ReportingTests(unittest.TestCase):
+    def test_size_and_relative_age(self):
+        self.assertEqual(tool.size(2**30), "1.00 GiB")
+        self.assertEqual(tool.size(-(2**20)), "-1.00 MiB")
+        self.assertEqual(tool.size(100), "100 B")
+        self.assertEqual(tool.relative_age(0, 6 * tool.HOUR_NS), "6h 00m")
+        self.assertEqual(tool.relative_age(1, 0), "future")
+
+    def test_inclusive_hours_and_all(self):
+        window = tool.AgeWindow.parse("6,12")
+        now = 24 * tool.HOUR_NS
+        low, high = 6 * tool.HOUR_NS, 12 * tool.HOUR_NS
+        self.assertEqual(
+            [window.band(now - age, now) for age in (low - 1, low, high, high + 1)],
+            [0, 1, 1, 2],
+        )
+        self.assertIsNone(tool.AgeWindow.parse("all"))
+        for value in ("-1,12", "12,6", "6,6", "6", "bad"):
+            with self.assertRaises(tool.argparse.ArgumentTypeError):
+                tool.AgeWindow.parse(value)
+
+    def test_details_filter_preserves_totals_and_holds(self):
+        now = 24 * tool.HOUR_NS
+        rows = {
+            key: {
+                "name": "example",
+                "kind": "test",
+                "evidence": ["pkg"],
+                "path": key,
+                "newest": now - hours * tool.HOUR_NS,
+                "sizes": [2**30] * 3,
+                "hold": reason,
+                "tier": "corroborate",
+            }
+            for key, hours, reason in (
+                ("recent.exe", 3, "live build"),
+                ("within.exe", 7, ""),
+                ("old.exe", 18, "unresolved test"),
+            )
+        }
+        totals = {"target": {"all": [3 * 2**30] * 3}}
+        before = tool.digest(rows)
+        output = io.StringIO()
+        with redirect_stdout(output):
+            tool.display(totals, rows, None, now, tool.AgeWindow())
+        text = " ".join(output.getvalue().split())
+        self.assertIn("pkg example 3 1 3.00 GiB", text)
+        self.assertIn("test All 3 1 0 1 1 1.00 GiB", text)
+        self.assertIn("within.exe", text)
+        self.assertNotIn("old.exe", text)
+        self.assertNotIn("recent.exe", text)
+        self.assertEqual(before, tool.digest(rows))
+
+
 class InventoryTests(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -36,6 +92,37 @@ class InventoryTests(unittest.TestCase):
         self.assertFalse(skipped)
         inventory = tool.CargoInventory(entries, {"my-package": ["my_test"]}, builds)
         return {r["path"].split("/")[-1]: r for r in inventory.rows.values()}
+
+    def test_age_policy_respects_boundaries_and_holds(self):
+        reference = 1_700_000_000
+        for name, age in (
+            ("newest", 1),
+            ("recent", 2),
+            ("low", 6),
+            ("high", 12),
+            ("old", 13),
+        ):
+            variant(self.target, "dep-" + name, reference - age * 3600)
+        entries, _ = tool.scan(self.target)
+        inv = tool.CargoInventory(entries, {}, [], as_of=reference * 10**9)
+        probe = tool.Probe(entries, inv.report(self.target), inv.members)
+        keys = {row["path"].split("-")[-1]: key for key, row in inv.rows.items()}
+        self.assertEqual(inv.rows[keys["newest"]]["hold"], "newest complete")
+        with self.assertRaisesRegex(ValueError, "under 6h"):
+            probe.select({keys["recent"]: "reason"})
+        for name in ("low", "high"):
+            key = keys[name]
+            self.assertEqual(inv.rows[key]["tier"], "corroborate")
+            for extra in ({}, {key: "  REASON "}):
+                with self.assertRaisesRegex(ValueError, "--corroborate"):
+                    probe.select({key: "reason"}, extra)
+            with redirect_stdout(io.StringIO()):
+                self.assertEqual(
+                    probe.select({key: "reason"}, {key: "replacement verified"}),
+                    inv.members[key],
+                )
+        self.assertEqual(inv.rows[keys["old"]]["tier"], "priority")
+        self.assertFalse(inv.rows[keys["old"]]["hold"])
 
     def test_age_uses_nested_files_and_preserves_newest_and_working(self):
         child = variant(self.target, "dep-name-abc", 100000)
@@ -79,9 +166,12 @@ class InventoryTests(unittest.TestCase):
         (fp / "test-integration-test-my_test.json").write_text("{}")
         exe = deps / (stem + (".exe" if os.name == "nt" else ""))
         exe.touch()
+        os.utime(exe, (100000, 100000))
         exe.chmod(0o755)
         if os.name == "nt":
-            (deps / (stem + ".pdb")).touch()
+            pdb = deps / (stem + ".pdb")
+            pdb.touch()
+            os.utime(pdb, (100000, 100000))
         entries, _ = tool.scan(self.target)
         inventory = tool.CargoInventory(entries, {"my-package": ["my_test"]}, [])
         self.assertEqual(len(inventory.rows), 1)
@@ -130,7 +220,7 @@ class InventoryTests(unittest.TestCase):
         exe.touch()
         self.assertNotIn(exe.name, self.rows())
         (deps / (stem + ".pdb")).touch()
-        self.assertFalse(self.rows()[exe.name]["hold"])
+        self.assertEqual(self.rows()[exe.name]["hold"], "under 6h")
         builds = [{"artifacts": [{"files": [f"debug/deps/{exe.name}"]}]}]
         self.assertEqual(self.rows(builds)[exe.name]["hold"], "live build")
         self.assertEqual(self.rows()["my_test-old"]["hold"], "unknown contents")
@@ -332,6 +422,9 @@ class WorkflowTests(unittest.TestCase):
         )
         call("cargo", "generate-lockfile", "--offline")
         old = variant(target, "dep-old", 100000)
+        variant(target, "other-check", int(tool.time.time()) - 8 * 3600)
+        variant(target, "other-warm", int(tool.time.time()) - 2 * 3600)
+        variant(target, "other-latest", int(tool.time.time()) - 3600)
         kept = variant(target, "dep-new", 300000)
         shared = kept.parent / "shared.o"
         shared.write_bytes(b"linked")
@@ -352,13 +445,29 @@ class WorkflowTests(unittest.TestCase):
             "bad.json",
             error="--verify-builds",
         )
-        cli("probe", "--verify-builds", "--save", "probe.json")
+        cli("probe", "--verify-builds", "--age-window", "all", "--save", "probe.json")
         probe = json.loads((root / "probe.json").read_text())
         ids = {v["path"].split("/")[-1]: k for k, v in probe["candidates"].items()}
         self.assertTrue(
             any(v["hold"] == "live build" for v in probe["candidates"].values())
         )
         review = ["review", "probe.json", "--save", "review.json", "--select"]
+        cli(*review, ids["other-warm"] + "=superseded", error="under 6h")
+        cli(*review, ids["other-check"] + "=superseded", error="--corroborate")
+        cli(
+            "review",
+            "probe.json",
+            "--select",
+            ids["other-check"] + "=superseded",
+            "--corroborate",
+            ids["other-check"] + "=confirmed replacement",
+            "--save",
+            "middle.json",
+        )
+        middle = json.loads((root / "middle.json").read_text())
+        self.assertEqual(
+            middle["corroboration"][ids["other-check"]], "confirmed replacement"
+        )
         cli(*review, "../release=bad", error="Unknown ID")
         cli(*review, ids["dep-new"] + "=bad", error="protected")
         cli(*review, ids["dep-old"], error="Missing evidence")

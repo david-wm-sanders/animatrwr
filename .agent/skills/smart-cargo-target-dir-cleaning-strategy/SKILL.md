@@ -17,7 +17,9 @@ python .agent/skills/smart-cargo-target-dir-cleaning-strategy/cargo_target.py pr
 
 The probe asks Cargo for offline metadata and scans the workspace's dedicated `target/`. It requires matching target and build roots. It skips links, reparse points, detected mounts and unreadable paths. An incomplete inventory cannot be applied. Inspect overrides, other checkouts and build activity if the layout is unexpected.
 
-- Show the user sorted tables of the largest areas, dependency extensions and incremental groups. Include oldest and largest variants, the data behind your recommendations and what you would keep. Use `--limit 0` for every row. Add `--save experiments/target-inspection.json` for a complete inventory of candidates, holds and session names. Use a fresh filename in an existing private directory outside `target/`.
+- Show the user the largest areas, dependency extensions, incremental groups and test binaries grouped by package and target. Sizes use GiB for large groups and smaller units as needed. Candidate counts separate protected, working, unresolved and reviewable groups. Review size is the logical total for reviewable groups only.
+- The probe lists priority candidates first and defaults to `--age-window 6,12` for the additional detail tables. Use `--age-window all --limit 0` for every detail row. This filter cannot change the policy below.
+- Add `--save experiments/target-inspection.json` for a complete inventory of candidates, holds and session names across all ages. Use a fresh filename in an existing private directory outside `target/`.
 - **Logical** counts every path. **Unique** counts each device and file ID once within that row. **Last link** estimates bytes whose final link would disappear. Recalculate this across the selection. Summing individual estimates misses links shared across candidates. Sparse files, compression and other disk activity can change actual savings.
 - **Review** marks a candidate for investigation. Dates are UTC and use the newest modification anywhere within the variant. A frequently reused cache can be old. A no-change build may leave all its timestamps untouched.
 - Check [active](../../plans/) and [archived plans](../../plans/archive/) before recommending removal of experiment binaries, benchmark references or captures. The ordinary Cargo workflow leaves these areas intact.
@@ -35,6 +37,16 @@ Use the compute feature while the [renderer experiment](../../plans/plan_00018_v
 The verified probe runs locked offline workspace no-run tests, examples, standalone and Bevy-enabled catalogue tests, extra builds, the default build and two dynamic viewer builds. Check the last run for freshness. Inspect `builds` in the JSON for each command's targets, features, profiles, filenames and freshness. Keep all active configurations, even if they share a top-level executable.
 
 ## 3. Review the evidence
+
+Use the newest write anywhere in each Cargo group. The probe freezes ages at its recorded UTC time through review and apply. Generate a new verified probe to reassess older work. Existing protections always take precedence. Historical experiments use the separate plan-based policy in step 6.
+
+| Age at probe | Policy |
+| --- | --- |
+| Under 6 hours, including future timestamps | Protected. The tool rejects selection. |
+| 6 through 12 hours inclusive | Require two independent checks per ID. Use `--select` for the reason the build is obsolete and `--corroborate` for separate evidence, such as the verified replacement. |
+| Over 12 hours | Prioritise review by estimated last-link bytes. Still require evidence for each ID. |
+
+Check that the two reasons actually establish different facts. The script rejects missing and repeated explanations but cannot judge their substance. Age alone never establishes obsolescence.
 
 | Selection | Required evidence |
 | --- | --- |
@@ -54,6 +66,8 @@ Use IDs from the verified probe. Replace the example ID and rationale with speci
 python .agent/skills/smart-cargo-target-dir-cleaning-strategy/cargo_target.py review experiments/target-live.json --select "ID=Retired probe, verified removed at revision REV" --save experiments/target-review.json
 python .agent/skills/smart-cargo-target-dir-cleaning-strategy/cargo_target.py apply experiments/target-review.json --confirm TOKEN
 ```
+
+For a 6–12 hour group, include both `--select "ID=Probe removed in REV"` and `--corroborate "ID=Verified replacement TARGET in the live build report"` in the same review command. Replace placeholders with actual evidence. Both explanations are bound to the confirmation token.
 
 Use only your own unmodified reports. The token identifies the reviewed data. It cannot authenticate a report from another person. Keep the workspace idle throughout. The tool checks for busy processes, tracked target files, multiple worktrees and metadata changes. It reconstructs paths from the scan and checks parents and identities again during deletion. These checks cannot prevent a concurrent writer racing the tool. If anything changes, stop and start over with a fresh probe. Deletion is permanent and a failure may leave partial progress.
 

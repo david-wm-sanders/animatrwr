@@ -37,7 +37,60 @@ def stamp(ns):
 
 
 def size(n):
-    return f"{n / 2**20:,.1f}"
+    for scale, unit in ((2**30, "GiB"), (2**20, "MiB"), (2**10, "KiB")):
+        if abs(n) >= scale:
+            return f"{n / scale:,.2f} {unit}"
+    return f"{n:,} B"
+
+
+HOUR_NS = 3_600_000_000_000
+
+
+def relative_age(timestamp, now):
+    if timestamp > now:
+        return "future"
+    minutes = (now - timestamp) // 60_000_000_000
+    hours, minutes = divmod(minutes, 60)
+    if hours >= 48:
+        return f"{hours // 24}d {hours % 24}h"
+    if hours:
+        return f"{hours}h {minutes:02}m"
+    return f"{minutes}m" if minutes else "<1m"
+
+
+@dataclass(frozen=True)
+class AgeWindow:
+    """Inclusive hour range. CLI display filters cannot change the cleanup policy."""
+
+    low: int = 6
+    high: int = 12
+
+    @classmethod
+    def parse(cls, value):
+        if value == "all":
+            return None
+        try:
+            low, high = map(int, value.split(","))
+            if 0 <= low < high:
+                return cls(low, high)
+        except ValueError:
+            pass
+        raise argparse.ArgumentTypeError("Use all or increasing whole hours, e.g. 6,12")
+
+    @property
+    def labels(self):
+        return (f"<{self.low}h", f"{self.low}-{self.high}h", f">{self.high}h")
+
+    def band(self, timestamp, now):
+        age = now - timestamp
+        if age < self.low * HOUR_NS:
+            return 0
+        if age > self.high * HOUR_NS:
+            return 2
+        return 1
+
+
+CARGO_AGES = AgeWindow(6, 12)
 
 
 def table(title, headers, rows):
@@ -288,7 +341,8 @@ def locked_names():
 class CargoInventory:
     """Classify Cargo outputs and keep candidate IDs tied to scanned paths."""
 
-    def __init__(self, entries, packages, builds, dependencies=()):
+    def __init__(self, entries, packages, builds, dependencies=(), *, as_of=None):
+        self.as_of = time.time_ns() if as_of is None else as_of
         self.entries = entries
         self.packages = packages
         self.builds = builds
@@ -309,6 +363,12 @@ class CargoInventory:
         variants, fingerprints = self._index()
         self._incremental(variants)
         self._tests(fingerprints)
+        # Preserve existing holds and the newest complete variant per name.
+        for row in self.rows.values():
+            band = CARGO_AGES.band(row["newest"], self.as_of)
+            row["tier"] = ("recent", "corroborate", "priority")[band]
+            if band == 0 and not row["hold"]:
+                row["hold"] = "under 6h"
 
     def _index(self):
         variants = defaultdict(list)
@@ -471,7 +531,8 @@ class CargoInventory:
             if (root / path).is_file()
         }
         return {
-            "version": 1,
+            "version": 2,
+            "as_of": self.as_of,
             "config": config,
             "packages": self.packages,
             "builds": self.builds,
@@ -480,9 +541,81 @@ class CargoInventory:
         }
 
 
-def display(totals, rows, limit):
+def candidate_summary(rows, now, window):
+    """Count each group once, including all holds even when details are limited."""
+    summary = []
+    for kind in sorted({r["kind"] for r in rows.values()}):
+        group = [r for r in rows.values() if r["kind"] == kind]
+        bands = [("All", group)]
+        if window:
+            bands.extend(
+                (label, [r for r in group if window.band(r["newest"], now) == i])
+                for i, label in enumerate(window.labels)
+            )
+        for label, candidates in bands:
+            holds = Counter(r["hold"] for r in candidates)
+            working = holds["working session"]
+            unresolved = holds["unresolved test"] + holds["unknown plans"]
+            protected = len(candidates) - holds[""] - working - unresolved
+            review_bytes = sum(r["sizes"][0] for r in candidates if not r["hold"])
+            summary.append(
+                [
+                    kind,
+                    label,
+                    str(len(candidates)),
+                    str(protected),
+                    str(working),
+                    str(unresolved),
+                    str(holds[""]),
+                    size(review_bytes),
+                ]
+            )
+    table(
+        f"Candidate groups at {stamp(now)} UTC (review sizes are logical)",
+        [
+            "Kind",
+            "Age",
+            "Total",
+            "Protected",
+            "Working",
+            "Unresolved",
+            "Review",
+            "Review size",
+        ],
+        summary,
+    )
+
+
+def test_targets(rows, limit):
+    groups = defaultdict(list)
+    for row in rows.values():
+        if row["kind"] == "test":
+            groups[row["evidence"][0], row["name"]].append(row)
+    totals = [
+        (
+            sum(r["sizes"][0] for r in tests),
+            package,
+            target,
+            len(tests),
+            sum(not r["hold"] for r in tests),
+        )
+        for (package, target), tests in groups.items()
+    ]
+    table(
+        "Test binaries and companion symbols by target (all ages)",
+        ["Package", "Target", "Groups", "Review", "Logical"],
+        [
+            [package, target, str(count), str(review), size(total)]
+            for total, package, target, count, review in sorted(totals, reverse=True)[
+                :limit
+            ]
+        ],
+    )
+
+
+def display(totals, rows, limit, now, window):
     print(
-        "Target MiB (logical / unique file IDs):",
+        "Target (logical / unique file IDs):",
         *map(size, totals["target"]["all"][:2]),
     )
     counts = Counter(r["name"] for r in rows.values() if r["kind"] == "incremental")
@@ -492,7 +625,7 @@ def display(totals, rows, limit):
     for group in ("root", "debug", "deps", "incremental"):
         areas = [(values, name) for name, values in totals.get(group, {}).items()]
         inc = group == "incremental"
-        headers = ["Group", "Logical MiB", "Unique MiB"] + (
+        headers = ["Group", "Logical", "Unique"] + (
             ["Variants", "Name match"] if inc else []
         )
         table(
@@ -504,6 +637,36 @@ def display(totals, rows, limit):
                 for s, name in sorted(areas, reverse=True)[:limit]
             ],
         )
+    test_targets(rows, limit)
+    candidate_summary(rows, now, CARGO_AGES)
+    priority = sorted(
+        (
+            (key, row)
+            for key, row in rows.items()
+            if not row["hold"] and row["tier"] == "priority"
+        ),
+        key=lambda pair: (-pair[1]["sizes"][2], pair[1]["newest"], pair[0]),
+    )
+    table(
+        f"Priority review over 12h ({len(priority)} groups, largest last-link sizes first)",
+        ["ID", "Kind", "Newest UTC", "Age", "Last link", "Path"],
+        [
+            [
+                key,
+                row["kind"],
+                stamp(row["newest"]),
+                relative_age(row["newest"], now),
+                size(row["sizes"][2]),
+                row["path"],
+            ]
+            for key, row in priority[:limit]
+        ],
+    )
+    if window:
+        print(
+            f"Detail tables below show {window.labels[1]} only. Use --age-window all for every age."
+        )
+        rows = {k: r for k, r in rows.items() if window.band(r["newest"], now) == 1}
     for kind, order in (
         ("incremental", "oldest"),
         ("incremental", "largest"),
@@ -518,14 +681,23 @@ def display(totals, rows, limit):
         )
         table(
             f"{kind} - {order} ({len(subset)} total)",
-            ["ID", "Newest UTC", "MiB", "Last link MiB", "Review / hold", "Path"],
+            [
+                "ID",
+                "Newest UTC",
+                "Age",
+                "Logical",
+                "Last link",
+                "Review / hold",
+                "Path",
+            ],
             [
                 [
                     k,
                     stamp(r["newest"]),
+                    relative_age(r["newest"], now),
                     size(r["sizes"][0]),
                     size(r["sizes"][2]),
-                    r["hold"] or "review",
+                    r["hold"] or r["tier"],
                     r["path"],
                 ]
                 for k, r in subset[:limit]
@@ -793,7 +965,7 @@ def experiment_inventory(target, entries):
     return {"plans": plans.hashes, "runs": runs, "candidates": rows}, members
 
 
-def display_experiments(report, limit):
+def display_experiments(report, limit, now):
     runs = report["runs"]
     rows = report["candidates"]
     order = {"archived": 0, "unknown": 1, "mixed": 2, "active": 3}
@@ -805,9 +977,10 @@ def display_experiments(report, limit):
         [
             "Plans",
             "Newest UTC",
-            "Total MiB",
-            "Build MiB",
-            "Frames MiB",
+            "Age",
+            "Total",
+            "Build",
+            "Frames",
             "Run",
             "Plan matches",
         ],
@@ -815,6 +988,7 @@ def display_experiments(report, limit):
             [
                 runs[n]["status"],
                 stamp(runs[n]["newest"]),
+                relative_age(runs[n]["newest"], now),
                 size(runs[n]["sizes"][0]),
                 size(runs[n]["by_kind"]["build"][0]),
                 size(runs[n]["by_kind"]["frames"][0]),
@@ -832,6 +1006,7 @@ def display_experiments(report, limit):
             for n in names[:limit]
         ],
     )
+    candidate_summary(rows, now, None)
     ids = sorted(
         rows,
         key=lambda k: (
@@ -843,7 +1018,7 @@ def display_experiments(report, limit):
     )
     table(
         "Archived candidates first",
-        ["ID", "Kind", "Files", "MiB", "Last link MiB", "Status", "Folder"],
+        ["ID", "Kind", "Files", "Logical", "Last link", "Status", "Folder"],
         [
             [
                 k,
@@ -915,7 +1090,7 @@ def remove(target, entries, selected, *, experiment=False):
     finally:
         delta = shutil.disk_usage(target).free - before
         print(
-            f"Removed {removed}/{len(selected)} entries. Free space change: {size(delta)} MiB"
+            f"Removed {removed}/{len(selected)} entries. Free space change: {size(delta)}"
         )
     remaining, skipped = scan(target)
     require(
@@ -954,21 +1129,24 @@ class Probe:
     members: dict[str, list[str]]
 
     @classmethod
-    def collect(cls, workspace: Workspace, *, experiments=False, builds=()):
+    def collect(cls, workspace: Workspace, *, experiments=False, builds=(), as_of=None):
         target = workspace.target
         entries, skipped = scan(target)
         if experiments:
             report, members = experiment_inventory(target, entries)
         else:
-            cargo = CargoInventory(entries, workspace.packages, builds, locked_names())
+            cargo = CargoInventory(
+                entries, workspace.packages, builds, locked_names(), as_of=as_of
+            )
             report = cargo.report(target.parent)
             members = cargo.members
         report.update(root=str(target), tree=signature(entries), skipped=skipped)
         return cls(entries, report, members)
 
-    def show(self, limit):
+    def show(self, limit, window=None):
+        now = time.time_ns()
         if "plans" in self.report:
-            display_experiments(self.report, limit)
+            display_experiments(self.report, limit, now)
         else:
             print(
                 self.report["root"],
@@ -976,7 +1154,13 @@ class Probe:
                 if self.report["builds"]
                 else "inspection only, live builds unknown",
             )
-            display(self.report["summary_bytes"], self.report["candidates"], limit)
+            display(
+                self.report["summary_bytes"],
+                self.report["candidates"],
+                limit,
+                self.report["as_of"],
+                window,
+            )
         if skipped := self.report["skipped"]:
             print(
                 "Incomplete inventory. Skipped:", len(skipped), *skipped[:10], sep="\n"
@@ -995,24 +1179,47 @@ class Probe:
                 original.get("builds"),
                 "Need a complete --verify-builds probe for this workspace",
             )
+            require(
+                original.get("version") == 2
+                and 0 < original["as_of"] <= time.time_ns(),
+                "Need a new verified probe with a valid age reference",
+            )
         workspace.guard()
+        # Waiting between probe, review and apply must never relax protection.
         probe = cls.collect(
-            workspace, experiments=experiments, builds=original.get("builds", ())
+            workspace,
+            experiments=experiments,
+            builds=original.get("builds", ()),
+            as_of=original.get("as_of"),
         )
         require(
             digest(original) == digest(probe.report), "Inventory changed. Probe again"
         )
         return probe
 
-    def select(self, reasons):
+    def select(self, reasons, corroboration=None):
         rows = self.report["candidates"]
         require(reasons, "Select exact IDs with evidence")
+        corroboration = corroboration or {}
+        require(
+            corroboration.keys() <= reasons.keys(),
+            "Extra evidence for an unselected ID",
+        )
         selected = []
         for key, why in reasons.items():
             require(key in rows, f"Unknown ID: {key}")
             row = rows[key]
             require(not row["hold"], f"{key} is protected: {row['hold']}")
             require(isinstance(why, str) and why.strip(), f"Missing evidence for {key}")
+            if row.get("tier") == "corroborate" or key in corroboration:
+                extra = corroboration.get(key, "")
+                require(
+                    isinstance(extra, str)
+                    and extra.strip()
+                    and extra.strip().casefold() != why.strip().casefold(),
+                    f"Supply independent evidence with --corroborate {key}=EVIDENCE",
+                )
+                print("Corroboration:", key, extra)
             selected.extend(self.members[key])
             print(key, row["path"], "-", why)
             if row["kind"] == "test":
@@ -1026,8 +1233,17 @@ class Probe:
         require(len(selected) == len(set(selected)), "Overlapping selections")
         amounts = measure(self.entries, selected)
         print(f"{len(reasons)} selections, {len(selected)} entries.")
-        print("MiB (logical / unique / last link):", *map(size, amounts))
+        print("Sizes (logical / unique / last link):", *map(size, amounts))
         return selected
+
+
+def evidence_map(items):
+    reasons = {}
+    for arg in items:
+        key, _, reason = arg.partition("=")
+        require(key not in reasons, f"Duplicate ID: {key}")
+        reasons[key] = reason
+    return reasons
 
 
 def run(args):
@@ -1044,7 +1260,7 @@ def run(args):
             if args.verify_builds:
                 builds = workspace.verify_builds(args.features)
         probe = Probe.collect(workspace, experiments=experiments, builds=builds)
-        probe.show(args.limit or None)
+        probe.show(args.limit or None, None if experiments else args.age_window)
         if args.save:
             save(args.save, probe.report, workspace.target)
         return
@@ -1055,19 +1271,18 @@ def run(args):
             digest(data)[:16] == args.confirm, "Confirmation does not match the review"
         )
         probe = Probe.revalidate(workspace, data["probe"], experiments=experiments)
-        selected = probe.select(data["reasons"])
+        selected = probe.select(data["reasons"], data.get("corroboration"))
         workspace.guard()
         remove(workspace.target, probe.entries, selected, experiment=experiments)
         return
 
     probe = Probe.revalidate(workspace, data, experiments=experiments)
-    reasons = {}
-    for arg in args.select:
-        key, _, reason = arg.partition("=")
-        require(key not in reasons, f"Duplicate ID: {key}")
-        reasons[key] = reason
-    probe.select(reasons)
+    reasons = evidence_map(args.select)
+    corroboration = evidence_map(getattr(args, "corroborate", ()))
+    probe.select(reasons, corroboration)
     review = {"probe": probe.report, "reasons": reasons}
+    if corroboration:
+        review["corroboration"] = corroboration
     save(args.save, review, workspace.target)
     print("Review confirmation:", digest(review)[:16])
 
@@ -1080,6 +1295,13 @@ def main():
         "--limit", type=int, default=10, help="Rows per table, 0 for all"
     )
     probe.add_argument("--save", type=Path, help="New JSON file outside target")
+    probe.add_argument(
+        "--age-window",
+        type=AgeWindow.parse,
+        default=AgeWindow(),
+        metavar="LOW,HIGH|all",
+        help="Limit detail tables to this age in hours (default 6,12). All ages remain in JSON.",
+    )
     probe.add_argument(
         "--verify-builds", action="store_true", help="Run live Cargo builds first"
     )
@@ -1104,6 +1326,14 @@ def main():
         review.add_argument(
             "--select", action="append", required=True, metavar="ID=EVIDENCE"
         )
+        if not suffix:
+            review.add_argument(
+                "--corroborate",
+                action="append",
+                default=[],
+                metavar="ID=EVIDENCE",
+                help="Second independent reason required for each 6-12h group",
+            )
         review.add_argument("--save", type=Path, required=True)
         apply = actions.add_parser(
             "apply" + suffix, help=f"Remove reviewed {scope} outputs"
