@@ -1,86 +1,76 @@
 ---
 name: smart-cargo-target-dir-cleaning-strategy
-description: Audit and selectively clean animatrwr's Cargo target directory on Windows. Use for disk usage, obsolete incremental caches, test executables, symbols and retired probes while keeping cargo dev fast.
+description: Inspect and selectively clean Cargo target directories on Windows, Linux and macOS. Use for disk usage reports, old incremental caches including dependencies, and superseded test binaries and symbols. Preserve fast cargo dev builds.
 ---
 
 # Smart Cargo target dir cleaning strategy
 
-Keep the viewer ready for the next edit. Preserve the dynamic Bevy build, ordinary debug and release builds, workspace tests, current examples and standalone catalogue variants. Never use a full or profile-wide `cargo clean` for routine housekeeping.
+Use [cargo_target.py](cargo_target.py) from the workspace root with Python 3.11+, Git and Cargo. It uses the standard library. Replace `python` with `python3` or `py -3.11` where appropriate. The commands below work in PowerShell and POSIX shells.
 
-## 1. Establish scope and measure
+**For inspection, run step 1 and stop.** A cleanup request permits review within its stated scope. Only apply a selection after the agent has reviewed the evidence and the user has authorised that scope. Leave ambiguous builds alone.
 
-For an inspection request, report candidates and stop before builds or deletion. Run PowerShell from the workspace root.
+## 1. Inspect without building
 
-```powershell
-$meta = cargo metadata --locked --offline --no-deps --format-version 1 | ConvertFrom-Json
-if ($LASTEXITCODE -ne 0) { throw 'Cannot identify Cargo directories' }
-$meta | Select-Object workspace_root, target_directory, build_directory
-git worktree list
-Get-Content -LiteralPath .cargo/config.toml
-Get-Process -Name cargo,rustc,rustdoc,clippy-driver,link,rust-lld,animatrwr -ErrorAction SilentlyContinue
+```text
+python .agent/skills/smart-cargo-target-dir-cleaning-strategy/cargo_target.py probe --limit 12
 ```
 
-- Resolve the checkout, target and build directories. Confirm each cleanup root is a dedicated directory inside this checkout. Check overrides, worktrees and active plans before selecting paths. Exclude tracked files, linked directories and shared caches. Inspect reparse points **before** descending, including nested junctions.
-- Inventory `debug/deps` by extension, `debug/incremental` by crate and variant, `debug/examples`, top-level experiments and nested builds. Check saved A/B binaries, logs, reference captures and recent user review outputs against [active plans](../../plans/).
-- Report logical sizes separately from physical savings. Cargo and rustc hard-link binaries, metadata and incremental products. Count file IDs once per volume for unique file bytes. Measure free space on the target volume immediately before and after removal, separately from builds. Other processes can affect free space.
+The probe asks Cargo for offline metadata and scans the workspace's dedicated `target/`. It requires matching target and build roots. It skips links, reparse points, detected mounts and unreadable paths. An incomplete inventory cannot be applied. Inspect overrides, other checkouts and build activity if the layout is unexpected.
 
-## 2. Establish the live builds
+- Show the user sorted tables of the largest areas, dependency extensions and incremental groups. Include oldest and largest variants, the data behind your recommendations and what you would keep. Use `--limit 0` for every row. Add `--save experiments/target-inspection.json` for a complete inventory of candidates, holds and session names. Use a fresh filename in an existing private directory outside `target/`.
+- **Logical** counts every path. **Unique** counts each device and file ID once within that row. **Last link** estimates bytes whose final link would disappear. Recalculate this across the selection. Summing individual estimates misses links shared across candidates. Sparse files, compression and other disk activity can change actual savings.
+- **Review** marks a candidate for investigation. Dates are UTC and use the newest modification anywhere within the variant. A frequently reused cache can be old. A no-change build may leave all its timestamps untouched.
+- Check [active plans](../../plans/) before recommending removal of experiment binaries, benchmark references or captures. The tool reports these areas but leaves them intact.
 
-For an authorised cleanup, inspect the current `dev` alias and manifests. Capture the union of Cargo's reported files for relevant configurations. These commands can compile or relink. For a small logs-only cleanup, leave Cargo alone.
+## 2. Establish live outputs for an authorised cleanup
 
-```powershell
-function Get-AnimatrwrBuildRecords([string[]]$CargoArguments) {
-    $lines = & cargo @CargoArguments --locked --offline --message-format=json
-    if ($LASTEXITCODE -ne 0) { throw "Could not verify cargo $CargoArguments" }
-    $lines | ForEach-Object { $_ | ConvertFrom-Json } |
-        Where-Object { $_.reason -eq 'compiler-artifact' }
-}
-$live = @(
-    Get-AnimatrwrBuildRecords @('test','--workspace','--no-run')
-    Get-AnimatrwrBuildRecords @('test','-p','rwr_catalog','--no-default-features','--no-run')
-    Get-AnimatrwrBuildRecords @('test','-p','rwr_catalog','--features','bevy','--no-run')
-    Get-AnimatrwrBuildRecords @('build')
-    Get-AnimatrwrBuildRecords @('build','--features','bevy/dynamic_linking')
-)
-$protected = @($live.filenames + $live.executable) | Where-Object { $_ } | Sort-Object -Unique
+Check [Cargo aliases](../../../.cargo/config.toml), profiles, active feature sets and `git worktree list`. Pause background builds and close the viewer. Use a trusted local checkout. Cargo builds can run build scripts, compile and relink. Avoid this step for a size enquiry.
+
+```text
+python .agent/skills/smart-cargo-target-dir-cleaning-strategy/cargo_target.py probe --verify-builds --features bevy_voxel_anim/experimental-compute-skinning --save experiments/target-live.json
 ```
 
-Include other actively used feature sets. Save target kind, package, features, profile, filenames and freshness per run. Preserve every live file, its companion symbols, hard links and unversioned outputs. The default and dynamic builds can replace the same top-level executable. Keep `bevy_dylib` and its import library, dependencies, fingerprints, build scripts, Cargo locks and metadata intact.
+Use the compute feature while the [renderer experiment](../../plans/plan_00018_voxel_rendering.md) is active. Repeat `--features` for other build configurations, using commas for features enabled together. Check feature names against current manifests.
 
-## 3. Review incremental caches by build variant
+The verified probe runs locked offline workspace no-run tests, examples, standalone and Bevy-enabled catalogue tests, extra builds, the default build and two dynamic viewer builds. Check the last run for freshness. Inspect `builds` in the JSON for each command's targets, features, profiles, filenames and freshness. Keep all active configurations, even if they share a top-level executable.
 
-When cleaning the full target or incremental data, review **whole obsolete variant directories** directly under `debug/incremental`. A narrow request for logs or binaries does not include these caches.
+## 3. Review the evidence
 
-1. Group direct children by crate or target name after removing only the final hash suffix. For each variant, record its absolute path, session names, newest write across the entire tree, file count and bytes. Note `s-…-working` sessions. Check for unexpected files and links before recursion.
-2. Identify the current variants using build observations, fingerprint dependencies and manifest history. Protect both library and binary caches for `cargo dev`, default builds, tests, examples, check, Clippy and standalone packages. A fresh Cargo run may touch **no** incremental files. A cache suffix differs from Cargo's artifact hash. Age alone, a single newest folder or a fixed number per crate cannot identify the live set.
-3. Look for a verified change in the build graph. For example, enabling Bevy's `system_clipboard` superseded earlier full viewer builds. Confirm the dependency change in `debug/.fingerprint` and correlate it with the build sessions. A standalone catalogue can still use Bevy without viewer features. Keep all uncertain variants and any directory containing a current session. Never reuse a previous cleanup's timestamps or hashes.
-4. For an old `-working` session, require independent proof that the entire variant is obsolete, no compiler or linker activity, unchanged contents and successful exclusive access checks on existing session locks. A lock file can remain after completion. Skip ambiguous or busy directories. Leave individual sessions and their linked object files in place within retained variants.
-5. A no-op build alone cannot prove that edit-time caches survived. Record protected directory names and their completed session files before removal and verify them immediately afterwards, before any further builds. Avoid touching tracked sources to force recompilation.
-
-## 4. Review other large artifacts
-
-| Candidate | Evidence required |
+| Selection | Required evidence |
 | --- | --- |
-| Old workspace test executables and PDBs | Match direct `debug/deps` siblings by `<target>-<16 hex digits>` and require both files. Resolve integration test names to their owning package. Inspect `.fingerprint/<package>-<hash>/test-*.json` for target, profile, features and dependencies. Require a superseded build and exclude the live set. |
-| Old application libraries | Limit to hashed `libanimatrwr-*.rlib` outputs with a matching obsolete `lib-animatrwr.json` and a verified replacement. Keep dependency libraries and shared metadata. |
-| Retired probes and temporary examples | Check the matching `.d` source path, current Cargo targets and plans. Select only the exact outputs of removed probes. Preserve current examples, debugging evidence and user files. |
-| Experiments and historical builds | Check active investigations and benchmark baselines first. Keep needed binaries, logs and captures together. |
+| Whole `debug/incremental/<name>-<variant>` | Identify which build became obsolete using session history, changed manifests, feature sets, fingerprint dependencies or removal of a probe. Verify the replacement and exclude **all** current uses. |
+| Dependency incremental cache | Check the package, version, source and features in the lockfile, dependency tree and fingerprints. Confirm a superseded graph or removed dependency. Check standalone builds too. A name match alone cannot distinguish a dependency, workspace target or retired example. |
+| Hashed workspace tests in `debug/deps` | Open the listed `.fingerprint/<package>-<hash>/test-*.json`. Match package, target kind, features, profile and dependencies against a verified replacement. Review the executable and matching PDB together on Windows. Check any separate debug information on other platforms. |
 
-Check each standalone candidate with `fsutil hardlink list <absolute-file-path>`. Skip additional links or failed checks. Within a verified obsolete incremental directory, shared links may reduce the space reclaimed. Never follow them to delete another path.
+Cargo artifact hashes and incremental suffixes differ. Never infer a mapping from similar names or dates alone. Keep distinct library, binary, example, test, check, Clippy, default, dynamic and experimental caches. Protect `bevy_dylib`, its import library and third-party outputs. The tool holds working sessions, unrecognised layouts, variants touched during verification and at least the newest remaining complete variant per name. These are minimum protections. Keep any other potentially live variants even when selectable.
 
-## 5. Remove the reviewed set and verify
+The tool accepts only whole recognised incremental variants and hashed test outputs. Never prune sessions inside a retained variant. Leave dependency libraries, unversioned executables, release builds, fingerprints, locks, examples and research artifacts outside this selection. For retired probes, inspect `.d` source paths, current targets and plans and propose a separate scoped cleanup if needed. Avoid blanket `cargo clean`.
 
-- Preview exact paths locally. Report counts, estimated size, protected builds and potential rebuilds. A historical configuration may require compilation or relinking if revisited.
-- Recheck active processes, including builds triggered by rust-analyzer. Revalidate the reviewed paths, file sizes, timestamps, session lists and reparse points. Stop on drift. Require each resolved absolute path to have the intended parent inside the verified target tree.
-- Use PowerShell end to end. Use `Remove-Item -LiteralPath` for each verified file. Use `-Recurse` only for individually verified disposable directories. Never pass enumerated paths to another shell for deletion. Avoid wildcards and blanket deletion of `incremental`, `deps` or `.fingerprint`.
-- Measure space before rebuilding. Confirm the selected paths are gone and the protected paths remain. Check the dynamic build first to detect unexpected recompilation. Repeat relevant no-run queries and compare live outputs. Record whether switching configurations relinked the application.
-- **Finish with the dynamic viewer build** after any tests or other profiles. Run it again to verify freshness without opening a window.
+## 4. Preview and apply
 
-```powershell
-cargo build --locked --offline --features bevy/dynamic_linking
-if ($LASTEXITCODE -ne 0) { throw 'Dynamic viewer build failed' }
-$warm = Get-AnimatrwrBuildRecords @('build','--features','bevy/dynamic_linking')
-$warm | Where-Object { -not $_.fresh } | Select-Object package_id, target
+Use IDs from the verified probe. Replace the example ID and rationale with specific evidence. Repeat `--select "ID=reason"` for every candidate. Read the preview, including companion files, session names, totals and potential rebuilds. Report the proposed set to the user and respect any requested approval checkpoint.
+
+```text
+python .agent/skills/smart-cargo-target-dir-cleaning-strategy/cargo_target.py review experiments/target-live.json --select "ID=Retired probe, verified removed at revision REV" --save experiments/target-review.json
+python .agent/skills/smart-cargo-target-dir-cleaning-strategy/cargo_target.py apply experiments/target-review.json --confirm TOKEN
 ```
 
-Report the reclaimed space, largest remaining caches, any skipped candidates, final build duration and unexpected rebuilds. Distinguish the no-change build check from actual edit-to-run latency.
+Use only your own unmodified reports. The token identifies the reviewed data. It cannot authenticate a report from another person. Keep the workspace idle throughout. The tool checks for busy processes, tracked target files, multiple worktrees and metadata changes. It reconstructs paths from the scan and checks parents and identities again during deletion. These checks cannot prevent a concurrent writer racing the tool. If anything changes, stop and start over with a fresh probe. Deletion is permanent and a failure may leave partial progress.
+
+## 5. Check retained builds
+
+Read the removal count, measured free-space change and retained-file verification **before** rebuilding. On any mismatch inspect the survivors first. After a successful cleanup, check the dynamic viewer first.
+
+```text
+cargo build --locked --offline --features bevy/dynamic_linking
+```
+
+Then repeat step 2 with a fresh report filename. Compare the build records and timings. Finish with the dynamic viewer warm and its second build fresh. Report reclaimed space, the largest remaining groups, skipped items, missing sessions and unexpected recompilation or relinking. A warm no-change build measures freshness. Only an actual edit can establish edit-to-run time. Never touch tracked sources to force a rebuild.
+
+## Test the tool
+
+Run [the tests](test_cargo_target.py) with builds idle. They create disposable files and a temporary Git and Cargo workspace with no third-party dependencies. The real workspace is never a deletion fixture.
+
+```text
+python -B -m unittest discover -s .agent/skills/smart-cargo-target-dir-cleaning-strategy -v
+```

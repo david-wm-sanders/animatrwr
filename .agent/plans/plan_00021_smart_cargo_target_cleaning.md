@@ -1,6 +1,6 @@
 # animatrwr — Smart Cargo target cleaning
 
-**Status** — In progress · Real workspace inspection only · Test deletion in disposable workspaces
+**Status** — Implemented · Verified on Windows · Real workspace inspected read-only
 
 Extend the [cleaning skill](../skills/smart-cargo-target-dir-cleaning-strategy/SKILL.md) with a portable Python tool. Help an agent explain what grew, find old build variants and remove exactly what it reviewed. Preserve the fast edit cycle for `cargo dev`.
 
@@ -10,8 +10,8 @@ Extend the [cleaning skill](../skills/smart-cargo-target-dir-cleaning-strategy/S
 | --- | --- | --- |
 | 1 | [Inventory](#stage-1--inventory) | Complete |
 | 2 | [Read-only probe](#stage-2--read-only-probe) | Complete |
-| 3 | [Selection and deletion](#stage-3--selection-and-deletion) | Next |
-| 4 | [Verification and handover](#stage-4--verification-and-handover) | Pending |
+| 3 | [Selection and deletion](#stage-3--selection-and-deletion) | Complete |
+| 4 | [Verification and handover](#stage-4--verification-and-handover) | Complete on Windows |
 
 ## Stage 1 — Inventory
 
@@ -53,13 +53,26 @@ flowchart LR
     G --> H[Measure and verify warm builds]
 ```
 
-- [ ] Collect live Cargo outputs explicitly. Protect current binaries, their symbols and linked copies. Keep release, metadata, fingerprints, build scripts, arbitrary evidence and dependency libraries out of scope.
-- [ ] Allow reviewed obsolete incremental variants, including dependencies with independent evidence. Never infer ownership from hash similarity. Protect recent representatives, working sessions and uncertain layouts.
-- [ ] Require per-ID rationale, preview the exact selection, bind confirmation to that review and reconstruct it from the filesystem. Reject drift, busy builds, tracked paths, shared roots and traversal through links.
-- [ ] Remove only enumerated entries, report partial failure and measure free space before further builds. Verify retained caches before checking Cargo freshness.
+- [x] Collect live Cargo outputs explicitly. Protect current binaries, their symbols and linked copies. Keep release, metadata, fingerprints, build scripts, arbitrary evidence and dependency libraries out of scope.
+- [x] Allow reviewed obsolete incremental variants, including dependencies with independent evidence. Never infer ownership from hash similarity. Protect recent representatives, working sessions and uncertain layouts.
+- [x] Require per-ID rationale, preview the exact selection, bind confirmation to that review and reconstruct it from the filesystem. Reject drift, busy builds, tracked paths, shared roots and traversal through links.
+- [x] Remove only enumerated entries, report partial failure and measure free space before further builds. Verify retained caches before checking Cargo freshness.
 
 ## Stage 4 — Verification and handover
 
-- [ ] Test success and refusal paths on temporary fixtures. Use the real checkout for read-only validation only.
-- [ ] Rewrite the skill around the CLI, including dependency review, active renderer configurations and post-cleanup checks.
-- [ ] Record findings, portability limits and any follow-up. No live cleanup is part of this implementation.
+- [x] Test success and refusal paths on temporary fixtures. Use the real checkout for read-only validation only.
+- [x] Rewrite the skill around the CLI, including dependency review, active renderer configurations and post-cleanup checks.
+- [x] Record findings, portability limits and any follow-up. No live cleanup is part of this implementation.
+
+### Results · 17 December 2026
+
+[The tool](../skills/smart-cargo-target-dir-cleaning-strategy/cargo_target.py) requires Python 3.11 or later. The default probe matched the independent survey above. It identified 75 hashed test executable and PDB pairs with workspace fingerprints. Four lacked a matching current target name. Preserve those pending separate investigation. No live builds were run, so the counts establish no deletion budget.
+
+All eight [tests](../skills/smart-cargo-target-dir-cleaning-strategy/test_cargo_target.py) passed on Windows with Python 3.14.2. The end-to-end test compiled a disposable Cargo package offline, protected its live test executable, removed a selected obsolete dependency cache and verified retained links. Other checks covered test symbols, unexpected files, busy processes, directory links, missing locks, stale metadata, changed manifests, tracked files, invalid IDs, replay and confirmation.
+
+```text
+python .agent/skills/smart-cargo-target-dir-cleaning-strategy/cargo_target.py probe --limit 10
+python -B -m unittest discover -s .agent/skills/smart-cargo-target-dir-cleaning-strategy -v
+```
+
+**Follow-up** — Run the same fixtures on Linux and macOS before claiming native verification there. Use trusted local reports and a quiescent workspace. Process snapshots and metadata checks cannot exclude all concurrent writers. A fresh build cannot identify every reusable incremental variant. Require independent evidence for each ID. The first authorised real cleanup should record actual free-space change and dynamic viewer freshness using the skill.

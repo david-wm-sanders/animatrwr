@@ -1,0 +1,214 @@
+"""Run from the skill directory with python -B -m unittest -v."""
+
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+import cargo_target as tool
+
+
+def variant(target, name, time, working=False):
+    folder = target / "debug/incremental" / name
+    session = folder / ("s-abc-def-working" if working else "s-abc-def-123")
+    session.mkdir(parents=True)
+    obj = session / "example.o"
+    obj.write_bytes(b"data")
+    (folder / "s-abc-def.lock").touch()
+    for path in [*folder.rglob("*"), folder]:
+        os.utime(path, (time, time))
+    return obj
+
+
+class InventoryTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.target = Path(tmp.name).resolve()
+
+    def rows(self, builds=()):
+        entries, skipped = tool.scan(self.target)
+        self.assertFalse(skipped)
+        _, rows, _ = tool.inventory(entries, {"my-package": ["my_test"]}, builds)
+        return {r["path"].split("/")[-1]: r for r in rows.values()}
+
+    def test_age_uses_nested_files_and_preserves_newest_and_working(self):
+        child = variant(self.target, "dep-name-abc", 100000)
+        variant(self.target, "dep-name-def", 200000)
+        variant(self.target, "dep-name-ghi", 400000, working=True)
+        os.utime(child, (300000, 300000))
+        rows = self.rows()
+        self.assertEqual(rows["dep-name-abc"]["hold"], "newest complete")
+        self.assertEqual(rows["dep-name-abc"]["name"], "dep-name")
+        self.assertFalse(rows["dep-name-def"]["hold"])
+        self.assertEqual(rows["dep-name-ghi"]["hold"], "working session")
+
+    def test_link_accounting_across_selections(self):
+        a = self.target / "first"
+        a.write_bytes(b"1234")
+        os.link(a, self.target / "other")
+        entries, _ = tool.scan(self.target)
+        self.assertEqual(tool.measure(entries, ["first"]), (4, 4, 0))
+        self.assertEqual(tool.measure(entries, entries), (8, 4, 4))
+
+    def test_touched_dependency_and_missing_lock(self):
+        old = variant(self.target, "my_dep-old", 100000)
+        variant(self.target, "my_dep-cur", 200000)
+        variant(self.target, "my_dep-new", 300000)
+        (old.parent.parent / "s-abc-def.lock").unlink()
+        entries, _ = tool.scan(self.target)
+        builds = [{"artifacts": [], "start": 250000 * 10**9}]
+        _, rows, _ = tool.inventory(entries, {}, builds, {"my_dep"})
+        self.assertEqual({r["hold"] for r in rows.values()},
+                         {"touched during builds", "newest complete", "missing session lock"})
+        self.assertTrue(all(r["evidence"][0] == "locked name" for r in rows.values()))
+
+    def test_posix_test_and_real_symbol_pair_removal(self):
+        deps = self.target / "debug/deps"
+        deps.mkdir(parents=True)
+        stem = "my_test-1234567890abcdef"
+        fp = self.target / "debug/.fingerprint/my-package-1234567890abcdef"
+        fp.mkdir(parents=True)
+        (fp / "test-integration-test-my_test.json").write_text("{}")
+        exe = deps / (stem + (".exe" if os.name == "nt" else ""))
+        exe.touch()
+        exe.chmod(0o755)
+        if os.name == "nt":
+            (deps / (stem + ".pdb")).touch()
+        entries, _ = tool.scan(self.target)
+        _, rows, members = tool.inventory(entries, {"my-package": ["my_test"]}, [])
+        self.assertEqual(len(rows), 1)
+        key = next(iter(rows))
+        self.assertFalse(rows[key]["hold"])
+        tool.remove(self.target, entries, members[key])
+        self.assertFalse(list(deps.iterdir()))
+        self.assertTrue(fp.is_dir())
+
+    def test_no_traversal(self):
+        sentinel = self.target / "keep"
+        sentinel.mkdir()
+        (sentinel / "data").touch()
+        try:
+            (self.target / "linked").symlink_to(sentinel, target_is_directory=True)
+        except OSError:
+            if os.name != "nt":
+                raise
+            # A junction works without the Windows symlink privilege.
+            subprocess.run(["powershell.exe", "-NoProfile", "-Command",
+                            "New-Item -ItemType Junction -Path linked -Target keep"],
+                           cwd=self.target, check=True, stdout=subprocess.DEVNULL)
+        entries, skipped = tool.scan(self.target)
+        self.assertTrue(skipped)
+        self.assertNotIn("linked/data", entries)
+        self.assertIn("keep/data", entries)
+
+    def test_unexpected_contents_and_live_test_pairs(self):
+        obj = variant(self.target, "my_test-old", 100000)
+        (obj.parent / "notes.txt").touch()
+        deps = self.target / "debug/deps"
+        deps.mkdir()
+        stem = "my_test-1234567890abcdef"
+        fp = self.target / "debug/.fingerprint/my-package-1234567890abcdef"
+        fp.mkdir(parents=True)
+        (fp / "test-integration-test-my_test.json").write_text("{}")
+        exe = deps / (stem + ".exe")
+        exe.touch()
+        self.assertNotIn(exe.name, self.rows())
+        (deps / (stem + ".pdb")).touch()
+        self.assertFalse(self.rows()[exe.name]["hold"])
+        builds = [{"artifacts": [{"files": [f"debug/deps/{exe.name}"]}]}]
+        self.assertEqual(self.rows(builds)[exe.name]["hold"], "live build")
+        self.assertEqual(self.rows()["my_test-old"]["hold"], "unknown contents")
+        os.link(exe, self.target / "outside")
+        self.assertEqual(self.rows()[exe.name]["hold"], "linked output")
+
+    def test_busy_and_unavailable_process_list(self):
+        for listing in ('"cargo.exe","1","a","b","c"' if os.name == "nt" else "rustc", ""):
+            with patch.object(tool, "command", return_value=listing), self.assertRaises(ValueError):
+                tool.idle()
+
+
+class WorkflowTests(unittest.TestCase):
+    def test_disposable_workspace(self):
+        tmp = tempfile.TemporaryDirectory(prefix="cargo cleaning fixture ")
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name).resolve()
+        target = root / "target"
+
+        def call(*args, error=None):
+            result = subprocess.run(args, cwd=root, env=dict(os.environ, CARGO_TARGET_DIR=str(target)),
+                                    text=True, capture_output=True)
+            if error:
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(error, result.stderr)
+            else:
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            return result.stdout
+
+        def cli(*args, **kwargs):
+            return call(sys.executable, "-B", str(Path(tool.__file__).resolve()), *args, **kwargs)
+
+        call("git", "init", "--quiet")
+        (root / "src").mkdir()
+        (root / "src/lib.rs").write_text("pub fn fixture() {}")
+        (root / "Cargo.toml").write_text('[package]\nname="fixture"\nversion="0.1.0"\nedition="2021"\n')
+        call("cargo", "generate-lockfile", "--offline")
+        old = variant(target, "dep-old", 100000)
+        kept = variant(target, "dep-new", 300000)
+        shared = kept.parent / "shared.o"
+        shared.write_bytes(b"linked")
+        os.utime(shared, (100000, 100000))
+        os.link(shared, old.parent / "shared.o")
+        os.link(old, old.parent / "same.o")
+        os.utime(old.parent, (100000, 100000))
+        sentinel = target / "release/keep"
+        sentinel.parent.mkdir()
+        sentinel.touch()
+        cli("probe", "--save", "cold.json")
+        cli("review", "cold.json", "--select", "bad=test", "--save", "bad.json",
+            error="--verify-builds")
+        cli("probe", "--verify-builds", "--save", "probe.json")
+        probe = json.loads((root / "probe.json").read_text())
+        ids = {v["path"].split("/")[-1]: k for k, v in probe["candidates"].items()}
+        self.assertTrue(any(v["hold"] == "live build" for v in probe["candidates"].values()))
+        review = ["review", "probe.json", "--save", "review.json", "--select"]
+        cli(*review, "../release=bad", error="Unknown ID")
+        cli(*review, ids["dep-new"] + "=bad", error="protected")
+        cli(*review, ids["dep-old"], error="Missing evidence")
+        cli(*review, ids["dep-old"] + "=retired fixture build")
+        self.assertTrue(old.exists())
+        data = json.loads((root / "review.json").read_text())
+        apply = ["apply", "review.json", "--confirm"]
+        token = tool.digest(data)[:16]
+        cli(*apply, "wrong", error="Confirmation")
+        manifest = root / "Cargo.toml"
+        saved = manifest.read_bytes()
+        manifest.write_bytes(saved + b"# drift")
+        cli(*apply, token, error="Inventory changed")
+        manifest.write_bytes(saved)
+        call("git", "add", "-f", "--", "target/release/keep")
+        cli(*apply, token, error="Tracked target")
+        call("git", "rm", "--cached", "--", "target/release/keep")
+        old.write_bytes(b"changes")
+        cli(*apply, token, error="Inventory changed")
+        self.assertTrue(old.exists())
+        cli("probe", "--verify-builds", "--save", "again.json")
+        # Editing the old variant promoted it to newest. Restore its old age and re-probe.
+        cli("review", "again.json", "--save", "bad.json", "--select",
+            ids["dep-old"] + "=stale", error="protected")
+        os.utime(old, (100000, 100000))
+        cli("probe", "--verify-builds", "--save", "final.json")
+        cli("review", "final.json", "--save", "final-review.json", "--select",
+            ids["dep-old"] + "=obsolete dependency variant")
+        final = json.loads((root / "final-review.json").read_text())
+        cli("apply", "final-review.json", "--confirm", tool.digest(final)[:16])
+        self.assertFalse(old.parent.parent.exists())
+        self.assertEqual(kept.read_bytes(), b"data")
+        self.assertEqual(shared.read_bytes(), b"linked")
+        self.assertTrue(sentinel.exists())
+        cli("apply", "final-review.json", "--confirm", tool.digest(final)[:16],
+            error="Inventory changed")
