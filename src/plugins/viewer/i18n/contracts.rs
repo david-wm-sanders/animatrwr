@@ -24,19 +24,25 @@ fn every_locale_matches_the_generated_modules_and_source_types() {
             .unwrap_or_else(|err| panic!("{locale}: {err}"));
         let controls = catalogue.controls();
         assert_eq!(controls.msg_language_name(), native_name(*locale));
-        assert!(controls.msg_shortcut("Test", "F12").contains("F12"));
+        assert!(controls.msg_shortcut_label("Test", "F12").contains("F12"));
         assert!(
             catalogue
                 .picker()
-                .msg_choose_library("game/vanilla")
+                .msg_library_choose_for_package("game/vanilla")
                 .contains("game/vanilla")
         );
         let hud = catalogue.hud();
-        assert!(hud.msg_files("game/vanilla", 3, 17).contains("17"));
+        assert!(
+            hud.msg_package_loading_progress("game/vanilla", 3, 17)
+                .contains("17")
+        );
         assert!(hud.msg_voxel_count("562,442").contains("562,442"));
         for n in [0, 1, 3] {
-            assert!(hud.msg_grid_models(n).contains(&n.to_string()));
-            assert!(hud.msg_skipped(n, "0", "0", "0").contains(&n.to_string()));
+            assert!(hud.msg_grid_model_count(n).contains(&n.to_string()));
+            assert!(
+                hud.msg_package_skipped_models(n, "0", "0", "0")
+                    .contains(&n.to_string())
+            );
         }
     }
 }
@@ -47,10 +53,11 @@ fn incomplete_or_incompatible_translations_are_rejected() {
     Hud::validate(hud.as_bytes()).unwrap();
     assert!(Translations::validate_modules(&[(Hud::PATH, hud)]).is_err());
     for bad in [
-        hud.replacen("saved =", "unexpected-key =", 1),
+        hud.replacen("\nphoto-saved =", "\nunexpected-key =", 1),
         hud.replace("{ $shortcut }", "{ $unknown }"),
         format!("{hud}\nbroken = {{"),
     ] {
+        assert_ne!(bad, hud, "the invalid fixture must change the source");
         assert!(Hud::validate(bad.as_bytes()).is_err());
     }
 }

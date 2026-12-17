@@ -356,7 +356,7 @@ fn update_frame_stats(
         stats.count_label = count_text(&messages, count);
         stats.count = Some(count);
     }
-    let mut value = messages.msg_metrics(
+    let mut value = messages.msg_performance_frame_stats(
         format!("{:.1}", delta.recip()),
         format!("{:.2}", delta * 1000.),
     );
@@ -384,9 +384,9 @@ fn model_label(
         .and_then(|entity| characters.get(entity).ok())
         .and_then(|_| catalog.models.get(selection.active));
     if **mode == ViewerMode::StressTest {
-        data.messages.msg_grid_models(catalog.models.len())
+        data.messages.msg_grid_model_count(catalog.models.len())
     } else if let Some((name, _)) = external_model {
-        data.messages.msg_indexed_name(
+        data.messages.msg_selection_indexed_name(
             format!("{}/{}", selection.active + 1, catalog.models.len()),
             name,
         )
@@ -399,24 +399,24 @@ fn model_label(
                     .and_then(|name| name.to_str())
                     .map(str::to_owned)
             })
-            .unwrap_or_else(|| data.messages.msg_embedded());
-        data.messages.msg_indexed_name("1/1", name)
+            .unwrap_or_else(|| data.messages.msg_character_embedded());
+        data.messages.msg_selection_indexed_name("1/1", name)
     }
 }
 
 fn benchmark_text(hud: &Hud, progress: &BenchmarkProgress) -> String {
     let label = match progress.phase {
-        Phase::Catalogue => hud.msg_catalogue(),
-        Phase::SingleWarmup => hud.msg_single_warmup(),
-        Phase::PlayingWarmup => hud.msg_playing_warmup(),
-        Phase::PausedWarmup => hud.msg_paused_warmup(),
-        Phase::Playing => hud.msg_playing(),
-        Phase::Paused => hud.msg_paused(),
-        Phase::Transitions => hud.msg_transitions(),
+        Phase::Catalogue => hud.msg_benchmark_phase_catalogue(),
+        Phase::SingleWarmup => hud.msg_benchmark_phase_single_warmup(),
+        Phase::PlayingWarmup => hud.msg_benchmark_phase_playing_warmup(),
+        Phase::PausedWarmup => hud.msg_benchmark_phase_paused_warmup(),
+        Phase::Playing => hud.msg_benchmark_phase_playing(),
+        Phase::Paused => hud.msg_benchmark_phase_paused(),
+        Phase::Transitions => hud.msg_benchmark_phase_grid_transitions(),
     };
-    let title = hud.msg_benchmark(match progress.preset {
-        BenchmarkPreset::Quick => hud.msg_quick(),
-        BenchmarkPreset::Standard => hud.msg_standard(),
+    let title = hud.msg_benchmark_title(match progress.preset {
+        BenchmarkPreset::Quick => hud.msg_benchmark_preset_quick(),
+        BenchmarkPreset::Standard => hud.msg_benchmark_preset_standard(),
     });
     if progress.total == 0 {
         format!("{title}\n{label}\n")
@@ -457,13 +457,16 @@ fn selection_lines(
         cache.character = None;
         cache.failed = failed;
         let value = if let Some((_, failure, _)) = failure {
-            let name = catalog
-                .models
-                .get(selection.active)
-                .map_or_else(|| messages.msg_embedded(), |(name, _)| name.clone());
-            format!("{name} · {}", messages.msg_spawn_failed(&failure.reason))
+            let name = catalog.models.get(selection.active).map_or_else(
+                || messages.msg_character_embedded(),
+                |(name, _)| name.clone(),
+            );
+            format!(
+                "{name} · {}",
+                messages.msg_character_spawn_failed(&failure.reason)
+            )
         } else {
-            messages.msg_loading_character()
+            messages.msg_character_loading()
         };
         return Some((value, String::new()));
     };
@@ -487,7 +490,8 @@ fn selection_lines(
         .and_then(|a| a.name_to_index.get(&player.clip_name))
         .map_or(0, |&i| i + 1);
     let total = animation.map_or(0, |a| a.clips.len());
-    let clip = messages.msg_indexed_name(format!("{position}/{total}"), &player.clip_name);
+    let clip =
+        messages.msg_selection_indexed_name(format!("{position}/{total}"), &player.clip_name);
     Some((model, clip))
 }
 
@@ -495,7 +499,7 @@ pub(super) fn rejection_summary(
     messages: &Hud,
     rejected: &rwr_catalog::integration::Rejections,
 ) -> String {
-    messages.msg_skipped(
+    messages.msg_package_skipped_models(
         rejected.total(),
         rejected.incompatible.to_string(),
         rejected.failed.to_string(),
@@ -520,7 +524,7 @@ fn catalogue_line(field: Field, heading: bool, data: &HudData, force: bool) -> O
                 match (field, heading) {
                     (Field::Package, true) => messages.msg_package_label(),
                     (Field::Package, false) => package.package.to_string(),
-                    (_, true) => messages.msg_animations_label(),
+                    (_, true) => messages.msg_animation_library_label(),
                     (_, false) => package.library.to_string(),
                 }
             } else {

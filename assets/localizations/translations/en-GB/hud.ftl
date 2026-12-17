@@ -1,62 +1,91 @@
-loading-character = Loading character…
-# $count (Number)
-grid-models = { $count ->
-    [one] LAB BENCH ({ $count } model)
-   *[other] LAB BENCH ({ $count } models)
-    }
-saved = Screenshot saved
-photo-failed = Photograph failed
-photo-camera = No viewer camera
-photo-viewport = No visible viewport
-photo-character = Character is not ready
-photo-model = No selected model
-photo-pixels = Missing screenshot pixels
+### Character details, performance figures, progress and notifications.
+
+## Character and selection
+
+character-loading = Loading character…
 # $reason (String)
-spawn-failed = Spawn failed: { $reason }
-# $reason (String)
-switch-failed = Switch failed: { $reason }
-waiting = Waiting for startup catalogue
+character-spawn-failed = Spawn failed: { $reason }
+# The built-in character appears when no installed catalogue is available.
+character-embedded = Embedded character
+package-label = Package:
+animation-library-label = Animations:
+model-label = Model:
+clip-label = Clip:
+# The viewer supplies the position and total together, for example 5/12.
+# $position (String)
+# $name (String)
+selection-indexed-name = [{ $position }] { $name }
+
+## Performance — Bottom left
+
+# Both values are formatted numbers. Frame time is in milliseconds.
+# $fps (String)
+# $ms (String)
+performance-frame-stats = FPS: { $fps } ({ $ms } ms)
+# The viewer has already formatted the voxel total with digit separators.
+# $count (String)
+voxel-count = Voxels: { $count } gpu
+
+## Package switching
+
+package-waiting-for-catalogue = Waiting for startup catalogue
 # $package (String)
-scanning = Scanning { $package }
+package-scanning = Scanning { $package }
 # $package (String)
-loading = Loading { $package }
+package-loading = Loading { $package }
 # $package (String)
 # $ready (Number)
 # $total (Number)
-files = Loading { $package }   |   { $ready }/{ $total } files
+package-loading-progress = Loading { $package }   |   { $ready }/{ $total } files
 # $shortcut (String)
-cancel-hint = { $shortcut } to cancel
-# $preset (String)
-benchmark = Benchmark: { $preset }
-quick = Quick
-standard = Standard
-catalogue = Loading catalogue...
-single-warmup = Single warmup
-playing-warmup = Playing warmup
-paused-warmup = Paused warmup
-playing = Playing
-paused = Paused
-transitions = Grid transitions
+package-cancel-hint = { $shortcut } to cancel
 # $reason (String)
-discovery-failed = Package discovery failed: { $reason }
-# $fps (String)
-# $ms (String)
-metrics = FPS: { $fps } ({ $ms } ms)
-# $count (String)
-voxel-count = Voxels: { $count } gpu
-package-label = Package:
-animations-label = Animations:
-model-label = Model:
-clip-label = Clip:
-# $position (String)
-# $name (String)
-indexed-name = [{ $position }] { $name }
-embedded = Embedded character
+package-discovery-failed = Package discovery failed: { $reason }
+# $reason (String)
+package-switch-failed = Switch failed: { $reason }
+# Use the total for the plural. The three counts that follow are already formatted.
 # $total (Number)
 # $incompatible (String)
 # $failed (String)
 # $wrong (String)
-skipped = { $total ->
+package-skipped-models = { $total ->
     [one] Skipped { $total } model
    *[other] Skipped { $total } models
     } · { $incompatible } incompatible, { $failed } invalid or empty, { $wrong } wrong type
+
+## LAB BENCH — Model total
+
+# Counts every spawned character in the grid, including off-screen characters.
+# $count (Number)
+grid-model-count = { $count ->
+    [one] LAB BENCH ({ $count } model)
+   *[other] LAB BENCH ({ $count } models)
+    }
+
+## Benchmark — Presets
+
+# $preset (String)
+benchmark-title = Benchmark: { $preset }
+benchmark-preset-quick = Quick
+benchmark-preset-standard = Standard
+
+## Benchmark — Phases
+
+benchmark-phase-catalogue = Loading catalogue...
+benchmark-phase-single-warmup = Single warmup
+benchmark-phase-playing-warmup = Playing warmup
+benchmark-phase-playing = Playing
+benchmark-phase-paused-warmup = Paused warmup
+benchmark-phase-paused = Paused
+benchmark-phase-grid-transitions = Grid transitions
+
+## Photograph results
+
+# The notification shows the file path separately.
+photo-saved = Screenshot saved
+photo-failed = Photograph failed
+photo-missing-camera = No viewer camera
+photo-missing-viewport = No visible viewport
+photo-character-not-ready = Character is not ready
+photo-missing-model = No selected model
+photo-missing-pixels = Missing screenshot pixels

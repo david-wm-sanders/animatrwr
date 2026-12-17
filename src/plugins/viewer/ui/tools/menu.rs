@@ -45,9 +45,9 @@ fn show_menu(
     }
     let title = match *dialog {
         Dialog::Closed => return,
-        Dialog::Help => controls.msg_help(),
-        Dialog::Languages => controls.msg_language(),
-        Dialog::ConfirmQuit => controls.msg_confirm_quit(),
+        Dialog::Help => controls.msg_help_keyboard_shortcuts(),
+        Dialog::Languages => controls.msg_language_picker(),
+        Dialog::ConfirmQuit => controls.msg_quit_confirm_title(),
     };
     focus.clear();
     let grid = *mode == ViewerMode::StressTest;
@@ -98,14 +98,14 @@ fn show_menu(
                 .insert(ChildOf(body));
         }
         if change.failed {
-            let message = controls.msg_language_failed();
+            let message = controls.msg_language_switch_failed();
             commands.spawn_scene(bsn! { ChildOf(body) @label(message) });
         }
     }
     commands
         .spawn_scene(button(
             Choice::Close,
-            controls.msg_shortcut(controls.msg_close(), "Esc"),
+            controls.msg_shortcut_label(controls.msg_dialog_close(), "Esc"),
         ))
         .insert(ChildOf(body));
 }
@@ -182,9 +182,9 @@ fn apply_choice(
 pub(super) fn reference(c: &Controls, grid: bool, show_rot_cycle: bool) -> (String, String) {
     let mut left = Vec::new();
     let mut right = Vec::new();
-    let entry = |key: &str, text: String| c.msg_shortcut(text, key);
+    let entry = |key: &str, text: String| c.msg_shortcut_label(text, key);
     let describe = |id: Control| entry(&id.shortcut(), presentation::title(id, grid, c));
-    left.push(c.msg_selection_playback());
+    left.push(c.msg_help_selection_playback_heading());
     left.push(describe(Control::Search));
     if !grid {
         left.extend([Control::PrevModel, Control::NextModel].map(describe));
@@ -201,7 +201,7 @@ pub(super) fn reference(c: &Controls, grid: bool, show_rot_cycle: bool) -> (Stri
         .map(describe),
     );
     left.push(String::new());
-    left.push(c.msg_display());
+    left.push(c.msg_display_heading());
     left.extend(
         [
             Control::Skeleton,
@@ -248,7 +248,7 @@ pub(super) fn reference(c: &Controls, grid: bool, show_rot_cycle: bool) -> (Stri
         right.push(entry(&wheel, c.msg_camera_wheel_zoom()));
     }
     right.push(String::new());
-    right.push(c.msg_tools());
+    right.push(c.msg_help_tools_heading());
     right.extend(
         [
             Control::Grid,
@@ -258,8 +258,8 @@ pub(super) fn reference(c: &Controls, grid: bool, show_rot_cycle: bool) -> (Stri
         ]
         .map(describe),
     );
-    right.push(entry("Tab / Shift+Tab", c.msg_tab_focus()));
-    right.push(entry("Enter / Space", c.msg_activate()));
-    right.push(entry("Esc", c.msg_escape()));
+    right.push(entry("Tab / Shift+Tab", c.msg_focus_move()));
+    right.push(entry("Enter / Space", c.msg_focus_activate()));
+    right.push(entry("Esc", c.msg_dialog_escape_help()));
     (left.join("\n"), right.join("\n"))
 }

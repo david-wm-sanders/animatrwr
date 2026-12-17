@@ -131,23 +131,23 @@ impl ToolState {
     pub fn labels(self, c: &Controls) -> (String, String) {
         let (action, state) = match self.display {
             Display::Colours(bones) => (
-                c.msg_toggle_colours(),
+                c.msg_display_toggle_colours(),
                 if bones {
-                    c.msg_bone_colours()
+                    c.msg_display_bone_colours()
                 } else {
-                    c.msg_model_colours()
+                    c.msg_display_model_colours()
                 },
             ),
-            Display::Rotation(settings) => (c.msg_rotation(), rotation_label(c, settings)),
+            Display::Rotation(settings) => (c.msg_rotation_cycle(), rotation_label(c, settings)),
             Display::Playback(playback) => (
-                c.msg_playback(),
+                c.msg_playback_toggle(),
                 match playback {
-                    Playback::Pause => c.msg_pause(),
-                    Playback::Play => c.msg_play(),
-                    Playback::Replay => c.msg_replay(),
+                    Playback::Pause => c.msg_playback_pause(),
+                    Playback::Play => c.msg_playback_play(),
+                    Playback::Replay => c.msg_playback_replay(),
                 },
             ),
-            Display::Photo => (c.msg_photo(), c.msg_ready()),
+            Display::Photo => (c.msg_photo_save(), c.msg_photo_ready()),
             Display::Command(id, grid, enabled) => (
                 title(id, grid, c),
                 match id {
@@ -157,7 +157,7 @@ impl ToolState {
                     | Control::Down
                     | Control::Forward
                     | Control::Backward
-                    | Control::Fast => c.msg_hold(),
+                    | Control::Fast => c.msg_button_tap_or_hold(),
                     Control::Skeleton
                     | Control::BindPose
                     | Control::Loop
@@ -165,9 +165,9 @@ impl ToolState {
                     | Control::Fullscreen
                     | Control::Capture => {
                         if enabled {
-                            c.msg_enabled()
+                            c.msg_toggle_enabled()
                         } else {
-                            c.msg_disabled()
+                            c.msg_toggle_disabled()
                         }
                     }
                     Control::Language => c.msg_language_name(),
@@ -176,12 +176,12 @@ impl ToolState {
             ),
         };
         let state = match self.disabled {
-            Some(Unavailable::NoAlternatives) => c.msg_no_alternatives(),
-            Some(Unavailable::NoLanguages) => c.msg_no_languages(),
-            Some(Unavailable::Loading) => c.msg_not_ready(),
-            Some(Unavailable::SingleOnly) => c.msg_single_only(),
-            Some(Unavailable::Busy) => c.msg_saving(),
-            None if self.pressed => c.msg_pressed(),
+            Some(Unavailable::NoAlternatives) => c.msg_model_no_alternatives(),
+            Some(Unavailable::NoLanguages) => c.msg_language_no_alternatives(),
+            Some(Unavailable::Loading) => c.msg_button_character_loading(),
+            Some(Unavailable::SingleOnly) => c.msg_button_single_view_only(),
+            Some(Unavailable::Busy) => c.msg_photo_saving(),
+            None if self.pressed => c.msg_button_pressed(),
             None => state,
         };
         (action, state)
@@ -190,11 +190,11 @@ impl ToolState {
 
 pub(super) fn rotation_label(c: &Controls, settings: RotationSettings) -> String {
     match settings.method {
-        RotationMethod::ShortestArc => c.msg_shortest_arc(),
-        RotationMethod::CorrectedSlerp => c.msg_corrected_slerp(),
+        RotationMethod::ShortestArc => c.msg_rotation_shortest_arc(),
+        RotationMethod::CorrectedSlerp => c.msg_rotation_corrected_slerp(),
         RotationMethod::LocalTransport => {
             let (low, high) = settings.range.degrees();
-            c.msg_local_transport(low.to_string(), high.to_string())
+            c.msg_rotation_local_transport(low.to_string(), high.to_string())
         }
     }
 }
@@ -242,45 +242,45 @@ pub(super) fn icon(id: Control, grid: bool) -> Icon {
 
 pub(super) fn title(id: Control, grid: bool, c: &Controls) -> String {
     match id {
-        Control::Search if grid => c.msg_find_clip(),
-        Control::Grid if grid => c.msg_exit_grid(),
+        Control::Search if grid => c.msg_search_open_clip_picker(),
+        Control::Grid if grid => c.msg_view_exit_grid(),
         Control::Left if grid => c.msg_camera_strafe_left(),
         Control::Right if grid => c.msg_camera_strafe_right(),
         Control::Up if grid => c.msg_camera_move_down(),
         Control::Down if grid => c.msg_camera_move_up(),
         Control::Forward if grid => c.msg_camera_move_forward(),
         Control::Backward if grid => c.msg_camera_move_backward(),
-        Control::Search => c.msg_find(),
-        Control::Grid => c.msg_enter_grid(),
+        Control::Search => c.msg_search_open_picker(),
+        Control::Grid => c.msg_view_enter_grid(),
         Control::Left => c.msg_camera_orbit_left(),
         Control::Right => c.msg_camera_orbit_right(),
         Control::Up => c.msg_camera_orbit_up(),
         Control::Down => c.msg_camera_orbit_down(),
         Control::Forward => c.msg_camera_zoom_in(),
         Control::Backward => c.msg_camera_zoom_out(),
-        Control::Fullscreen => c.msg_fullscreen(),
-        Control::Colours => c.msg_toggle_colours(),
-        Control::Rotation => c.msg_rotation(),
-        Control::Play => c.msg_play_help(),
-        Control::Previous => c.msg_previous(),
-        Control::Next => c.msg_next(),
-        Control::Photo => c.msg_photo(),
-        Control::Help => c.msg_help(),
-        Control::Hud => c.msg_show_hud(),
-        Control::Skeleton => c.msg_skeleton(),
-        Control::BindPose => c.msg_bind(),
-        Control::Sync => c.msg_sync(),
-        Control::Loop => c.msg_loop_mode(),
-        Control::Back => c.msg_step_back(),
-        Control::Step => c.msg_step_next(),
-        Control::PrevModel => c.msg_prev_model(),
-        Control::NextModel => c.msg_next_model(),
+        Control::Fullscreen => c.msg_window_fullscreen(),
+        Control::Colours => c.msg_display_toggle_colours(),
+        Control::Rotation => c.msg_rotation_cycle(),
+        Control::Play => c.msg_playback_toggle_help(),
+        Control::Previous => c.msg_playback_previous_clip(),
+        Control::Next => c.msg_playback_next_clip(),
+        Control::Photo => c.msg_photo_save(),
+        Control::Help => c.msg_help_keyboard_shortcuts(),
+        Control::Hud => c.msg_view_toggle_controls(),
+        Control::Skeleton => c.msg_display_show_skeleton(),
+        Control::BindPose => c.msg_display_bypass_skinning(),
+        Control::Sync => c.msg_display_vsync(),
+        Control::Loop => c.msg_playback_loop_one_shots(),
+        Control::Back => c.msg_playback_step_back(),
+        Control::Step => c.msg_playback_step_forward(),
+        Control::PrevModel => c.msg_model_previous(),
+        Control::NextModel => c.msg_model_next(),
         Control::Capture => c.msg_camera_capture_pointer(),
         Control::Fast if !grid => c.msg_camera_boost_orbit_zoom(),
         Control::Fast => c.msg_camera_move_faster(),
         Control::Faster => c.msg_camera_increase_speed(),
         Control::Slower => c.msg_camera_decrease_speed(),
-        Control::Language => c.msg_language(),
+        Control::Language => c.msg_language_picker(),
         Control::Front | Control::Top | Control::Side => c.msg_camera_snap_views(),
     }
 }

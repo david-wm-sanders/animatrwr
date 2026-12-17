@@ -111,15 +111,18 @@ impl Content {
 
     fn photo(messages: &Hud, notice: &Notice) -> Self {
         let (title, detail) = match &notice.result {
-            Ok(path) => (messages.msg_saved(), path.to_string_lossy().into_owned()),
+            Ok(path) => (
+                messages.msg_photo_saved(),
+                path.to_string_lossy().into_owned(),
+            ),
             Err(reason) => (
                 messages.msg_photo_failed(),
                 match reason {
-                    Failure::Camera => messages.msg_photo_camera(),
-                    Failure::Viewport => messages.msg_photo_viewport(),
-                    Failure::Character => messages.msg_photo_character(),
-                    Failure::Model => messages.msg_photo_model(),
-                    Failure::Pixels => messages.msg_photo_pixels(),
+                    Failure::Camera => messages.msg_photo_missing_camera(),
+                    Failure::Viewport => messages.msg_photo_missing_viewport(),
+                    Failure::Character => messages.msg_photo_character_not_ready(),
+                    Failure::Model => messages.msg_photo_missing_model(),
+                    Failure::Pixels => messages.msg_photo_missing_pixels(),
                     Failure::Technical(detail) => detail.clone(),
                 },
             ),

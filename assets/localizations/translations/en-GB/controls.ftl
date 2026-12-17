@@ -1,68 +1,27 @@
 ### Viewer controls, button labels and keyboard help.
 
-toggle-colours = Switch between model and bone colours
-model-colours = Model colours
-bone-colours = Bone colours
-# $action (String)
-# $key (String)
-shortcut = { $action } ({ $key })
-play = Play
-pause = Pause
-replay = Replay
-playback = Toggle playback
-rotation = Cycle bone rotation
-rotation-title = Bone rotation
-shortest-arc = Shortest arc
-corrected-slerp = Corrected SLERP
-# $low (String)
-# $high (String)
-local-transport = Local transport ({ $low }°–{ $high }°)
-photo = Save photograph
-saving = Photograph in progress
-single-only = Single view only
-not-ready = Character loading
-ready = Ready
-hold = Tap or hold
-pressed = Pressed
-tools = Tools
-display = Display
-special = Special
-help = Keyboard shortcuts
-find = Find a model, clip or package
-find-clip = Find an animation
-skeleton = Show skeleton
-bind = Bypass skinning
-sync = Vertical sync
-loop-mode = Loop one-shot clips
-step-back = Step back one frame
-step-next = Step forward one frame
-previous = Previous clip
-next = Next clip
-prev-model = Previous model
-next-model = Next model
-hide = Hide controls
-fullscreen = Fullscreen
-enter-grid = Enter LAB BENCH
-exit-grid = Return to single view
-enabled = On
-disabled = Off
-no-alternatives = Only one model available
-language = Language
-language-name = English (UK)
-no-languages = No other languages installed
-language-failed = Could not load the language
-close = Close
-show-hud = Hide or restore controls
-tab-focus = Move focus
-activate = Activate focused button
-escape = Close dialog or confirm quit
-confirm-quit = Confirm quit?
-quit-yes = [Y]es
-quit-no = No
-play-help = Pause, resume or replay
-search-hint = Search, then confirm with Enter
-control-hint = Select a tool or use its shortcut
-selection-playback = Selection and playback
+## Selection
+
+search-open-picker = Find a model, clip or package
+# In LAB BENCH the picker searches animations only.
+search-open-clip-picker = Find an animation
+model-previous = Previous model
+model-next = Next model
+model-no-alternatives = Only one model available
+
+## Playback
+
+playback-previous-clip = Previous clip
+playback-next-clip = Next clip
+playback-step-back = Step back one frame
+playback-step-forward = Step forward one frame
+# The button keeps this title as its action changes between play, pause and replay.
+playback-toggle = Toggle playback
+playback-play = Play
+playback-pause = Pause
+playback-replay = Replay
+playback-toggle-help = Pause, resume or replay
+playback-loop-one-shots = Loop one-shot clips
 
 ## Camera — Shared
 
@@ -107,3 +66,83 @@ camera-wheel-speed = Change movement speed
 camera-snap-views = Front, side, top
 # Hold Ctrl to snap to the opposite side.
 camera-reverse-snap = Reverse snap
+
+## Display
+
+display-heading = Display
+display-show-skeleton = Show skeleton
+# Shows the character in its original bind pose.
+display-bypass-skinning = Bypass skinning
+display-toggle-colours = Switch between model and bone colours
+display-model-colours = Model colours
+display-bone-colours = Bone colours
+display-vsync = Vertical sync
+
+## Bone rotation
+
+rotation-cycle = Cycle bone rotation
+rotation-title = Bone rotation
+rotation-shortest-arc = Shortest arc
+rotation-corrected-slerp = Corrected SLERP
+# The lower and upper angles come without degree symbols.
+# $low (String)
+# $high (String)
+rotation-local-transport = Local transport ({ $low }°–{ $high }°)
+
+## Photography
+
+photo-save = Save photograph
+photo-ready = Ready
+photo-saving = Photograph in progress
+
+## Window and view
+
+special-heading = Special
+view-enter-grid = Enter LAB BENCH
+view-exit-grid = Return to single view
+window-fullscreen = Fullscreen
+view-toggle-controls = Hide or restore controls
+
+## Language
+
+language-picker = Language
+# Write the language name in its own language, as shown in the language picker.
+language-name = English (UK)
+language-no-alternatives = No other languages installed
+language-switch-failed = Could not load the language
+
+## Keyboard help
+
+help-keyboard-shortcuts = Keyboard shortcuts
+help-tools-heading = Tools
+help-selection-playback-heading = Selection and playback
+# Used in help, tooltips and dialog buttons. The viewer supplies the key or key combination.
+# $action (String)
+# $key (String)
+shortcut-label = { $action } ({ $key })
+focus-move = Move focus
+focus-activate = Activate focused button
+dialog-escape-help = Close dialog or confirm quit
+dialog-close = Close
+
+## Shared button states
+
+button-tap-or-hold = Tap or hold
+button-pressed = Pressed
+toggle-enabled = On
+toggle-disabled = Off
+button-single-view-only = Single view only
+button-character-loading = Character loading
+
+## Quit confirmation
+
+quit-confirm-title = Confirm quit?
+# Y is the only key that confirms quitting. Keep the binding visible.
+quit-yes = [Y]es
+quit-no = No
+
+## Retained messages without direct callers
+
+view-hide-controls = Hide controls
+search-confirm-hint = Search, then confirm with Enter
+tool-shortcut-hint = Select a tool or use its shortcut

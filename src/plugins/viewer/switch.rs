@@ -110,12 +110,14 @@ pub(super) fn poll(
             if phase.set_if_neq(next) || starting || hud.is_changed() {
                 let key = request.package.as_str();
                 let label = match **phase {
-                    Progress::Waiting => hud.msg_waiting(),
-                    Progress::Scanning => hud.msg_scanning(key),
-                    Progress::Loading => hud.msg_loading(key),
-                    Progress::Files(ready, total) => hud.msg_files(key, ready, total),
+                    Progress::Waiting => hud.msg_package_waiting_for_catalogue(),
+                    Progress::Scanning => hud.msg_package_scanning(key),
+                    Progress::Loading => hud.msg_package_loading(key),
+                    Progress::Files(ready, total) => {
+                        hud.msg_package_loading_progress(key, ready, total)
+                    }
                 };
-                text.0 = format!("{label}   |   {}", hud.msg_cancel_hint("Esc"));
+                text.0 = format!("{label}   |   {}", hud.msg_package_cancel_hint("Esc"));
             }
             return;
         }

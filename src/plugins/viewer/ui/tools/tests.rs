@@ -547,7 +547,7 @@ fn camera_help_matches_the_active_view_in_both_locales() {
                 ),
             ] {
                 for (label, expected) in [(single, !grid), (bench, grid)] {
-                    let shortcut = c.msg_shortcut(label, key);
+                    let shortcut = c.msg_shortcut_label(label, key);
                     assert_eq!(
                         help.lines().any(|line| line == shortcut),
                         expected,
@@ -826,7 +826,7 @@ fn translated_help_distinguishes_shared_keys_and_disabled_controls() {
         let messages = world.resource::<Controls>();
         assert_eq!(
             world.get::<Tool>(model).unwrap().detail,
-            messages.msg_no_alternatives()
+            messages.msg_model_no_alternatives()
         );
         assert!(world.get::<InteractionDisabled>(model).is_some());
         for grid in [false, true] {
@@ -844,7 +844,7 @@ fn translated_help_distinguishes_shared_keys_and_disabled_controls() {
                 )
             } else {
                 (
-                    messages.msg_next_model(),
+                    messages.msg_model_next(),
                     messages.msg_camera_orbit_up(),
                     messages.msg_camera_orbit_down(),
                 )
@@ -853,10 +853,13 @@ fn translated_help_distinguishes_shared_keys_and_disabled_controls() {
                 ("M", m),
                 ("Q", q),
                 ("E", e),
-                ("P / ArrowLeft", messages.msg_previous()),
-                ("N / ArrowRight", messages.msg_next()),
+                ("P / ArrowLeft", messages.msg_playback_previous_clip()),
+                ("N / ArrowRight", messages.msg_playback_next_clip()),
             ] {
-                assert!(help.contains(&messages.msg_shortcut(label, key)), "{help}");
+                assert!(
+                    help.contains(&messages.msg_shortcut_label(label, key)),
+                    "{help}"
+                );
             }
             assert_eq!(help.contains("Num 1 / 3 / 7"), grid);
             assert_eq!(help.contains("F12"), !grid);
@@ -950,16 +953,15 @@ fn every_registered_control_has_translated_help_in_its_view() {
                         continue;
                     }
                     Control::Front | Control::Side | Control::Top => {
-                        messages.msg_shortcut(title, "Num 1 / 3 / 7")
+                        messages.msg_shortcut_label(title, "Num 1 / 3 / 7")
                     }
-                    Control::Faster | Control::Slower => messages.msg_shortcut(
+                    Control::Faster | Control::Slower => messages.msg_shortcut_label(
                         messages.msg_camera_wheel_speed(),
                         messages.msg_camera_wheel_label(),
                     ),
-                    Control::Capture => {
-                        messages.msg_shortcut(messages.msg_camera_capture_help(), id.shortcut())
-                    }
-                    _ => messages.msg_shortcut(title, id.shortcut()),
+                    Control::Capture => messages
+                        .msg_shortcut_label(messages.msg_camera_capture_help(), id.shortcut()),
+                    _ => messages.msg_shortcut_label(title, id.shortcut()),
                 };
                 assert!(help.lines().any(|row| row == line), "{id:?} missing {line}");
             }

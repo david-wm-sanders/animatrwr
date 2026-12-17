@@ -1,64 +1,27 @@
 ### Viewer controls, button labels and keyboard help.
 
-toggle-colours = [Šŵïţçĥ ƀéţŵééñ ɱöðéļ çöļöûŕš åñð ƀöñé çöļöûŕš]
-model-colours = [Öŕïĝïñåļ ɱöðéļ çöļöûŕš]
-bone-colours = [Šķéļéţåļ ƀöñé çöļöûŕš]
-shortcut = { $action } ({ $key })
-play = [Plåy·]
-pause = [Påûsé·]
-replay = [Réplåy··]
-playback = [Tögglé·· plåybåck··]
-rotation = [Cyclé· böné· rötåtïön···]
-rotation-title = [Böné· rötåtïön···]
-shortest-arc = [Shörtést·· årc·]
-corrected-slerp = [Cörréctéd··· SLERP]
-local-transport = [Löcål· trånspört··· ({ $low }°–{ $high }°)]
-photo = [Såvé· phötögråph···]
-saving = [Phötögråph··· ïn prögréss··]
-single-only = [Sïnglé·· vïéw· önly·]
-not-ready = [Chåråctér··· löådïng··]
-ready = [Réådy·]
-hold = [Tåp· ör höld·]
-pressed = [Présséd··]
-tools = [Tööls·]
-display = [· Display ··]
-special = [· Special ··]
-help = [· Keyboard shortcuts ··]
-find = [· Find a model, clip or package ··]
-find-clip = [· Find an animation ··]
-skeleton = [· Show skeleton ··]
-bind = [· Bypass skinning ··]
-sync = [· Vertical sync ··]
-loop-mode = [· Loop one-shot clips ··]
-step-back = [· Step back one frame ··]
-step-next = [· Step forward one frame ··]
-previous = [· Previous clip ··]
-next = [· Next clip ··]
-prev-model = [· Previous model ··]
-next-model = [· Next model ··]
-hide = [· Hide controls ··]
-fullscreen = [· Fullscreen ··]
-enter-grid = [· Enter LAB BENCH ··]
-exit-grid = [· Return to single view ··]
-enabled = [· On ··]
-disabled = [· Off ··]
-no-alternatives = [· Only one model available ··]
-language = [· Language ··]
-language-name = Ëñğļïšĥ XA
-no-languages = [· No other languages installed ··]
-language-failed = [· Could not load the language ··]
-close = [· Close ··]
-show-hud = [· Hide or restore controls ··]
-tab-focus = [· Move focus ··]
-activate = [· Activate focused button ··]
-escape = [· Close dialog or confirm quit ··]
-confirm-quit = [· Confirm quit? ··]
-quit-yes = [· [Y]es ··]
-quit-no = [· No ··]
-play-help = [· Pause, resume or replay ··]
-search-hint = [· Search, then confirm with Enter ··]
-control-hint = [· Select a tool or use its shortcut ··]
-selection-playback = [Šëlëçţïön åñð plåybåçķ··]
+## Selection
+
+search-open-picker = [· Find a model, clip or package ··]
+# In LAB BENCH the picker searches animations only.
+search-open-clip-picker = [· Find an animation ··]
+model-previous = [· Previous model ··]
+model-next = [· Next model ··]
+model-no-alternatives = [· Only one model available ··]
+
+## Playback
+
+playback-previous-clip = [· Previous clip ··]
+playback-next-clip = [· Next clip ··]
+playback-step-back = [· Step back one frame ··]
+playback-step-forward = [· Step forward one frame ··]
+# The button keeps this title as its action changes between play, pause and replay.
+playback-toggle = [Tögglé·· plåybåck··]
+playback-play = [Plåy·]
+playback-pause = [Påûsé·]
+playback-replay = [Réplåy··]
+playback-toggle-help = [· Pause, resume or replay ··]
+playback-loop-one-shots = [· Loop one-shot clips ··]
 
 ## Camera — Shared
 
@@ -103,3 +66,79 @@ camera-wheel-speed = [· Change movement speed ··]
 camera-snap-views = [· Front, side, top ··]
 # Hold Ctrl to snap to the opposite side.
 camera-reverse-snap = [· Reverse snap ··]
+
+## Display
+
+display-heading = [· Display ··]
+display-show-skeleton = [· Show skeleton ··]
+# Shows the character in its original bind pose.
+display-bypass-skinning = [· Bypass skinning ··]
+display-toggle-colours = [Šŵïţçĥ ƀéţŵééñ ɱöðéļ çöļöûŕš åñð ƀöñé çöļöûŕš]
+display-model-colours = [Öŕïĝïñåļ ɱöðéļ çöļöûŕš]
+display-bone-colours = [Šķéļéţåļ ƀöñé çöļöûŕš]
+display-vsync = [· Vertical sync ··]
+
+## Bone rotation
+
+rotation-cycle = [Cyclé· böné· rötåtïön···]
+rotation-title = [Böné· rötåtïön···]
+rotation-shortest-arc = [Shörtést·· årc·]
+rotation-corrected-slerp = [Cörréctéd··· SLERP]
+# The lower and upper angles come without degree symbols.
+rotation-local-transport = [Löcål· trånspört··· ({ $low }°–{ $high }°)]
+
+## Photography
+
+photo-save = [Såvé· phötögråph···]
+photo-ready = [Réådy·]
+photo-saving = [Phötögråph··· ïn prögréss··]
+
+## Window and view
+
+special-heading = [· Special ··]
+view-enter-grid = [· Enter LAB BENCH ··]
+view-exit-grid = [· Return to single view ··]
+window-fullscreen = [· Fullscreen ··]
+view-toggle-controls = [· Hide or restore controls ··]
+
+## Language
+
+language-picker = [· Language ··]
+# Write the language name in its own language, as shown in the language picker.
+language-name = Ëñğļïšĥ XA
+language-no-alternatives = [· No other languages installed ··]
+language-switch-failed = [· Could not load the language ··]
+
+## Keyboard help
+
+help-keyboard-shortcuts = [· Keyboard shortcuts ··]
+help-tools-heading = [Tööls·]
+help-selection-playback-heading = [Šëlëçţïön åñð plåybåçķ··]
+# Used in help, tooltips and dialog buttons. The viewer supplies the key or key combination.
+shortcut-label = { $action } ({ $key })
+focus-move = [· Move focus ··]
+focus-activate = [· Activate focused button ··]
+dialog-escape-help = [· Close dialog or confirm quit ··]
+dialog-close = [· Close ··]
+
+## Shared button states
+
+button-tap-or-hold = [Tåp· ör höld·]
+button-pressed = [Présséd··]
+toggle-enabled = [· On ··]
+toggle-disabled = [· Off ··]
+button-single-view-only = [Sïnglé·· vïéw· önly·]
+button-character-loading = [Chåråctér··· löådïng··]
+
+## Quit confirmation
+
+quit-confirm-title = [· Confirm quit? ··]
+# Y is the only key that confirms quitting. Keep the binding visible.
+quit-yes = [· [Y]es ··]
+quit-no = [· No ··]
+
+## Retained messages without direct callers
+
+view-hide-controls = [· Hide controls ··]
+search-confirm-hint = [· Search, then confirm with Enter ··]
+tool-shortcut-hint = [· Select a tool or use its shortcut ··]

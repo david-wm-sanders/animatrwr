@@ -545,13 +545,13 @@ fn update_panel(
     let grid = *mode == ViewerMode::StressTest;
     for mut title in &mut titles {
         **title = if grid {
-            picker.msg_find_clip()
+            picker.msg_clip_search_title()
         } else if let Some(error) = &search.error {
             match error {
-                SwitchFailure::Discovery(reason) => hud.msg_discovery_failed(reason),
-                SwitchFailure::Loading(reason) => hud.msg_switch_failed(reason),
+                SwitchFailure::Discovery(reason) => hud.msg_package_discovery_failed(reason),
+                SwitchFailure::Loading(reason) => hud.msg_package_switch_failed(reason),
                 SwitchFailure::Rejected(counts) => {
-                    hud.msg_switch_failed(super::hud::rejection_summary(&hud, counts))
+                    hud.msg_package_switch_failed(super::hud::rejection_summary(&hud, counts))
                 }
             }
         } else {
@@ -561,15 +561,15 @@ fn update_panel(
                     .as_ref()
                     .or_else(|| pairs.active.as_ref().map(|p| &p.package))
                     .map_or_else(
-                        || picker.msg_choose_package(),
-                        |key| picker.msg_choose_library(key.as_str()),
+                        || picker.msg_library_choose_package_first(),
+                        |key| picker.msg_library_choose_for_package(key.as_str()),
                     ),
                 _ => pairs.active.as_ref().map_or_else(
-                    || hud.msg_embedded(),
-                    |p| picker.msg_active_pair(p.package.as_str(), p.library.as_str()),
+                    || hud.msg_character_embedded(),
+                    |p| picker.msg_package_active_pair(p.package.as_str(), p.library.as_str()),
                 ),
             };
-            format!("{context}   |   {}", picker.msg_switch_tabs())
+            format!("{context}   |   {}", picker.msg_tab_switch_hint())
         };
     }
     for mut visibility in &mut panels {
@@ -581,12 +581,12 @@ fn update_panel(
     }
     for mut text in &mut query_text {
         let content = if search.query.is_empty() && grid {
-            picker.msg_hint_clip()
+            picker.msg_search_clips_hint()
         } else if search.query.is_empty() {
             match search.tab {
-                SearchTab::Models => picker.msg_hint_model(),
-                SearchTab::Packages => picker.msg_hint_package(),
-                SearchTab::Libraries => picker.msg_hint_library(),
+                SearchTab::Models => picker.msg_search_models_and_clips_hint(),
+                SearchTab::Packages => picker.msg_search_packages_hint(),
+                SearchTab::Libraries => picker.msg_search_libraries_hint(),
             }
         } else {
             String::new()
@@ -624,14 +624,14 @@ fn refresh_captions(
             continue;
         }
         **text = match &*caption {
-            Caption::Tab(SearchTab::Models) => picker.msg_models(),
-            Caption::Tab(SearchTab::Packages) => picker.msg_packages(),
-            Caption::Tab(SearchTab::Libraries) => picker.msg_libraries(),
-            Caption::Guide => picker.msg_guide(),
-            Caption::Close => controls.msg_shortcut(controls.msg_close(), "Esc"),
-            Caption::Empty => picker.msg_no_results(),
-            Caption::Model(name) => format!("{}  -  {name}", picker.msg_model()),
-            Caption::Clip(name) => format!("{}  -  {name}", picker.msg_clip()),
+            Caption::Tab(SearchTab::Models) => picker.msg_tab_models_and_clips(),
+            Caption::Tab(SearchTab::Packages) => picker.msg_tab_packages(),
+            Caption::Tab(SearchTab::Libraries) => picker.msg_tab_libraries(),
+            Caption::Guide => picker.msg_results_navigation_hint(),
+            Caption::Close => controls.msg_shortcut_label(controls.msg_dialog_close(), "Esc"),
+            Caption::Empty => picker.msg_results_no_matches(),
+            Caption::Model(name) => format!("{}  -  {name}", picker.msg_result_model_label()),
+            Caption::Clip(name) => format!("{}  -  {name}", picker.msg_result_clip_label()),
         };
     }
 }
@@ -997,7 +997,7 @@ mod tests {
         let world = app.world_mut();
         assert!(world.query::<&SearchPanel>().iter(world).next().is_none());
         assert!(world.query::<&SearchEditor>().iter(world).next().is_none());
-        let label = world.resource::<Hud>().msg_catalogue();
+        let label = world.resource::<Hud>().msg_benchmark_phase_catalogue();
         let lines = world.query::<&Text>().iter(world).collect::<Vec<_>>();
         assert!(lines.iter().any(|text| text.contains(&label)), "{lines:?}");
     }

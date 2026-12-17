@@ -349,7 +349,7 @@ fn refresh_tools(
         let (title, detail) = state.labels(&controls);
         accessible.set_label(format!(
             "{} — {detail}",
-            controls.msg_shortcut(&title, id.shortcut())
+            controls.msg_shortcut_label(&title, id.shortcut())
         ));
         *tool = Tool {
             state: Some(state),

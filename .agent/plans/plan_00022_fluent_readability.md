@@ -1,6 +1,6 @@
 # animatrwr — Make Fluent messages easier to find and edit
 
-**Status** — Stage 2 complete · Awaiting Checkpoint A review · Baseline `c928587`
+**Status** — Stage 3 complete · Editing guide and verification next · Baseline `c928587`
 
 An editor looking for “Orbit left” should be able to open the controls file, find the camera section and see the related actions together. Someone reading `msg_camera_orbit_left()` in Rust should be able to find the same message by searching for `camera-orbit-left`.
 
@@ -11,9 +11,9 @@ Keep the three existing modules and all displayed text. Change how messages are 
 | Stage | Deliverable | Status |
 | --- | --- | --- |
 | 1 | [Inventory and naming map](#stage-1--inventory-and-naming-map) | Complete |
-| 2 | [Camera pilot](#stage-2--camera-pilot) | Complete · Checkpoint A pending review |
-| 3 | [Remaining messages](#stage-3--remaining-messages) | Pending |
-| 4 | [Editing guide and verification](#stage-4--editing-guide-and-verification) | Pending · Checkpoint B |
+| 2 | [Camera pilot](#stage-2--camera-pilot) | Complete · Checkpoint A |
+| 3 | [Remaining messages](#stage-3--remaining-messages) | Complete |
+| 4 | [Editing guide and verification](#stage-4--editing-guide-and-verification) | Next · Checkpoint B |
 
 ## What an editor would see
 
@@ -156,15 +156,26 @@ Formatting, `cargo check --locked -p animatrwr`, strict Clippy for the applicati
 
 ## Stage 3 — Remaining messages
 
-Work one module at a time. Keep both locales and the corresponding Rust code buildable at each step.
+Migrate controls, HUD and picker together in one batch. Use the [message map](ref/plan_00022_fluent_map.md) to order both locales. Preserve the camera pilot and the nine stable IDs.
 
-- [ ] **Controls** — Group selection and playback, camera, display and bone rotation, photography, window and view switching, language selection, keyboard help, shared button states and quit confirmation. Keep the action, status and help for a control adjacent where practical.
-- [ ] **HUD** — Group character selection, performance, package loading and rejection counts, LAB BENCH totals, benchmark presets and phases, then photograph results. Keep errors next to the operation that produces them.
-- [ ] **Picker** — Group tabs and navigation, dialog titles, search field hints, result types and empty states, package columns, origins, library availability and selection badges.
-- [ ] Update [contract tests](../../src/plugins/viewer/i18n/contracts.rs) alongside each module. In particular, replace the literal `saved =` mutation with an exact match for the new ID and assert that the fixture was actually changed. Preserve coverage for unknown variables and malformed syntax.
-- [ ] Compare old and new message patterns by the module-qualified map after each batch. Require one-to-one parity for all 148 messages in each locale, including the English argument declarations and their generated signatures.
+- [x] Have Python read the current FTL keys, match them to the map within each module and derive both Rust names with `"msg_" + key.replace("-", "_")`. Call ripgrep once to locate Rust callers across the workspace, including tests and closures. Preview whole-token replacements and resolve `msg_previous` and `msg_find_clip` by the caller's module.
+- [x] Apply the six FTL files and all matching Rust edits together. Replace each original token once and let the build regenerate the typed accessors.
+
+- [x] **Controls** — Group selection and playback, camera, display and bone rotation, photography, window and view switching, language selection, keyboard help, shared button states and quit confirmation. Keep the action, status and help for a control adjacent where practical.
+- [x] **HUD** — Group character selection, performance, package loading and rejection counts, LAB BENCH totals, benchmark presets and phases, then photograph results. Keep errors next to the operation that produces them.
+- [x] **Picker** — Group tabs and navigation, dialog titles, search field hints, result types and empty states, package columns, origins, library availability and selection badges.
+- [x] Update [contract tests](../../src/plugins/viewer/i18n/contracts.rs) in the same batch. Replace the literal `saved =` mutation with an exact match for the new ID and assert that the fixture was actually changed. Preserve coverage for unknown variables and malformed syntax.
+- [x] Compare the combined migration against Stage 1 by module and ID. Require one-to-one parity for all 148 messages in each locale, including the English argument declarations and generated signatures. Check for stale callers and run the localisation, tools, search and HUD tests.
 
 **Acceptance** — Both catalogues load, all typed callers compile and each message still produces its original output for the same inputs. Shared English wording can retain distinct IDs where the contexts differ.
+
+### Stage 3 results · Based on `543961a`
+
+The combined batch renamed **113 IDs** in both locales (55 controls, 31 HUD and 27 picker). Python called ripgrep to locate the Rust callers and updated 144 references across 12 files. Five uses of `msg_previous` and `msg_find_clip` needed the controls or picker context. The three messages without direct callers remain in the final controls section.
+
+- Both catalogues match the Stage 1 baseline for all 296 message patterns and 27 argument declarations, including plural branches, spacing and shortcut text. All 148 generated signatures match after allowing for renamed methods, line wrapping and trailing commas.
+- The final scan found 202 accessor references and no stale names. The negative contract test changes the complete `photo-saved` ID at a line boundary and checks that each invalid fixture differs from the source.
+- `cargo test --locked --lib` passed 124 tests with five ignored. Formatting, `cargo check --locked -p animatrwr` and strict Clippy for the application library and tests passed. Stage 4 covers the editing guide and live viewer checks.
 
 ## Stage 4 — Editing guide and verification
 
@@ -189,5 +200,5 @@ cargo dev --locked -- --window-size 800x600 --language en-XA
 
 | Checkpoint | Revision and evidence | Decision |
 | --- | --- | --- |
-| A · Camera pilot | Based on `abd3104` · 26 IDs migrated · 25 tests passed | Awaiting review of the camera prefix and translator notes. |
+| A · Camera pilot | `543961a` · 26 IDs migrated · 25 tests passed | Carry the pilot conventions forward and migrate the remaining modules together. |
 | B · Catalogue and editing guide | | |

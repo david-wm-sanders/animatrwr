@@ -119,7 +119,7 @@ fn rail(icons: &Icons, show_rot_cycle: bool) -> impl Scene {
                     @tool_button(icons,Control::Faster)
                 ]
                 --
-                @label("") Localized::<Text,Controls>::new(|c|c.msg_display())
+                @label("") Localized::<Text,Controls>::new(|c|c.msg_display_heading())
                 ThemeTextColor(tokens::TEXT_DIM)
                 --
                 @row() Children [
@@ -134,7 +134,7 @@ fn rail(icons: &Icons, show_rot_cycle: bool) -> impl Scene {
                     @tool_button(icons,Control::Sync)
                 ]
                 --
-                @label("") @part(special) Localized::<Text,Controls>::new(|c|c.msg_special())
+                @label("") @part(special) Localized::<Text,Controls>::new(|c|c.msg_special_heading())
                 ThemeTextColor(tokens::TEXT_DIM)
                 --
                 @row() @part(special) Children [

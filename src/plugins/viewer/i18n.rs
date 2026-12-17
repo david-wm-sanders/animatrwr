@@ -210,7 +210,7 @@ mod tests {
         while !app.world().resource::<LanguageSwitch>().failed {
             app.update();
             assert_eq!(
-                app.world().resource::<Hud>().msg_saved(),
+                app.world().resource::<Hud>().msg_photo_saved(),
                 "Screenshot saved"
             );
             assert!(std::time::Instant::now() < deadline);
@@ -226,7 +226,7 @@ mod tests {
         let hud = app.world().resource::<Hud>();
         for (count, expected) in [(0, "0 models"), (1, "1 model"), (12, "12 models")] {
             assert_eq!(
-                hud.msg_grid_models(count)
+                hud.msg_grid_model_count(count)
                     .replace(['\u{2068}', '\u{2069}'], ""),
                 format!("LAB BENCH ({expected})")
             );
@@ -245,7 +245,7 @@ mod tests {
         app.update();
 
         let world = app.world_mut();
-        let message = world.resource::<Hud>().msg_loading_character();
+        let message = world.resource::<Hud>().msg_character_loading();
         assert_eq!(message, "Loading character…");
         assert!(
             world

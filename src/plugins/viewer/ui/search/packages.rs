@@ -217,13 +217,13 @@ pub(super) fn header() -> impl Scene {
         Children [
             @columns()
             Children [
-                @heading(|p| p.msg_package_header())
+                @heading(|p| p.msg_package_column_heading())
                 --
                 @divided_cell()
-                Children [ @heading(|p| p.msg_origin_header()) ]
+                Children [ @heading(|p| p.msg_origin_column_heading()) ]
                 --
                 @divided_cell()
-                Children [ @heading(|p| p.msg_library_header()) ]
+                Children [ @heading(|p| p.msg_library_column_heading()) ]
             ]
         ]
     }
@@ -245,16 +245,16 @@ fn badge(visible: bool, message: fn(&Picker) -> String) -> impl Scene {
 pub(super) fn row(data: PackageLabel, display: Display) -> impl Scene {
     let entry = data.entry;
     let origin: fn(&Picker) -> String = match entry.origin {
-        Origin::Game => |p| p.msg_game(),
-        Origin::Workshop => |p| p.msg_workshop(),
-        Origin::Custom => |p| p.msg_custom(),
+        Origin::Game => |p| p.msg_origin_game(),
+        Origin::Workshop => |p| p.msg_origin_workshop(),
+        Origin::Custom => |p| p.msg_origin_custom(),
     };
     let status: fn(&Picker) -> String = if !entry.local {
-        |p| p.msg_required()
+        |p| p.msg_library_required()
     } else if entry.models {
-        |p| p.msg_local()
+        |p| p.msg_library_local_animations()
     } else {
-        |p| p.msg_only()
+        |p| p.msg_library_animations_only()
     };
     let key = format!(" ({})", entry.key);
     let title = entry.title;
@@ -288,9 +288,9 @@ pub(super) fn row(data: PackageLabel, display: Display) -> impl Scene {
                 Children [
                     @translated(status)
                     --
-                    @badge(selected, |p| p.msg_active())
+                    @badge(selected, |p| p.msg_selection_active_badge())
                     --
-                    @badge(previous, |p| p.msg_previous())
+                    @badge(previous, |p| p.msg_library_previous_choice_badge())
                 ]
             ]
         ]
