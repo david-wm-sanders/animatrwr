@@ -7,7 +7,7 @@ This Rust 2024 and Bevy 0.20 workspace previews, animates and renders Running Wi
 | Priority | Where to resume |
 | --- | --- |
 | Current | [00022 · Stage 4](.agent/plans/plan_00022_fluent_readability.md#stage-4--editing-guide-and-verification) — Finish Fluent verification. The editing guide is complete. |
-| Next rendering task | [00018 · 7B.3](.agent/plans/plan_00018_voxel_rendering.md#7b3--measure-and-review) — Compare opt-in compute skinning with direct vertex skinning. |
+| Next rendering task | [00018 · 6D](.agent/plans/plan_00018_voxel_rendering.md#stage-6d--cpu-built-multi-draw-indirect) — Compare CPU-built multi-draw indirect with direct draws, keeping compute skinning in both. |
 | Proposed | [00014 · Stage 1](.agent/plans/plan_00014_headless_benchmarking.md#stage-1--establish-controls-and-share-windowless-startup) — Establish benchmark controls and share windowless startup. |
 | Agent workflow | [00023 · Stage 1](.agent/plans/plan_00023_agent_guidance.md#stage-1--map-existing-guidance) — Explore a decision index, verification matrix and handover convention. |
 

@@ -66,7 +66,7 @@ Compare a compact routing table in the root guide with a linked section in the R
 
 Start with the [suggested tasks table](../../AGENTS.md#suggested-next-tasks). Compare maintaining the table alone with adding a short handover block inside the active plan. A central table is easy to scan. A plan-local block can capture a pending decision without frequent edits to the root guide.
 
-- [ ] Trial the following fields against [Fluent Stage 4](plan_00022_fluent_readability.md#stage-4--editing-guide-and-verification) and [compute skinning 7B.3](plan_00018_voxel_rendering.md#7b3--measure-and-review).
+- [ ] Trial the following fields against [Fluent Stage 4](plan_00022_fluent_readability.md#stage-4--editing-guide-and-verification) and [CPU-built multi-draw indirect 6D](plan_00018_voxel_rendering.md#stage-6d--cpu-built-multi-draw-indirect).
 
 | Field | What the next agent needs |
 | --- | --- |
