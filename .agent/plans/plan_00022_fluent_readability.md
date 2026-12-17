@@ -1,6 +1,6 @@
 # animatrwr — Make Fluent messages easier to find and edit
 
-**Status** — Proposed · Camera pilot first · Baseline `c928587`
+**Status** — Stage 1 complete · Camera pilot next · Baseline `c928587`
 
 An editor looking for “Orbit left” should be able to open the controls file, find the camera section and see the related actions together. Someone reading `msg_camera_orbit_left()` in Rust should be able to find the same message by searching for `camera-orbit-left`.
 
@@ -10,8 +10,8 @@ Keep the three existing modules and all displayed text. Change how messages are 
 
 | Stage | Deliverable | Status |
 | --- | --- | --- |
-| 1 | [Inventory and naming map](#stage-1--inventory-and-naming-map) | Pending |
-| 2 | [Camera pilot](#stage-2--camera-pilot) | Pending · Checkpoint A |
+| 1 | [Inventory and naming map](#stage-1--inventory-and-naming-map) | Complete |
+| 2 | [Camera pilot](#stage-2--camera-pilot) | Next · Checkpoint A |
 | 3 | [Remaining messages](#stage-3--remaining-messages) | Pending |
 | 4 | [Editing guide and verification](#stage-4--editing-guide-and-verification) | Pending · Checkpoint B |
 
@@ -95,10 +95,10 @@ The [configuration](../../assets/localizations/localization.toml) uses British E
 | [picker.ftl](../../assets/localizations/translations/en-GB/picker.ftl) | 27 | 3 | [Search dialog](../../src/plugins/viewer/ui/search.rs) and [package rows](../../src/plugins/viewer/ui/search/packages.rs) |
 | **Total** | **148** | **27** | Two locales, six files |
 
-- [ ] Record a temporary map of module, old ID, proposed ID, section and usage. Include unchanged IDs. Check for duplicate destinations and generated Rust name collisions within each module.
-- [ ] Capture each locale's original message patterns, variables, selectors and default branches for comparison after renaming. Preserve multiline expressions, spacing, punctuation, accents and shortcut text.
-- [ ] Trace ambiguous IDs through the UI, including `Localized` closures, tests and string-based fixtures. The initial search found no literal generated calls for `hide`, `search-hint` or `control-hint`. Retain them for this migration and record any confirmed unused messages separately.
-- [ ] Review these examples before applying the mapping. Always qualify a rename by module. Two IDs currently occur in more than one module.
+- [x] Record a temporary [map of module, old ID, proposed ID, section and usage](ref/plan_00022_fluent_map.md). Include unchanged IDs. Check for duplicate destinations and generated Rust name collisions within each module.
+- [x] Capture each locale's original message patterns, variables, selectors and default branches for comparison after renaming. Preserve multiline expressions, spacing, punctuation, accents and shortcut text.
+- [x] Trace ambiguous IDs through the UI, including `Localized` closures, tests and string-based fixtures. Retain messages without identified callers for this migration.
+- [x] Review these examples before applying the mapping. Always qualify a rename by module. Two IDs currently occur in more than one module.
 
 | Module | Current ID | Proposed ID | Meaning |
 | --- | --- | --- | --- |
@@ -117,9 +117,29 @@ The [configuration](../../assets/localizations/localization.toml) uses British E
 
 **Acceptance** — Every source message has one destination within its existing module. No merges, deletions or wording changes are bundled into the rename.
 
+### Stage 1 results · `cfc1969`
+
+The six files still match `c928587`. The [complete naming map](ref/plan_00022_fluent_map.md) proposes **139 renames and nine unchanged IDs**. Applying the map in memory and reversing it recovered all 296 locale-specific message patterns, including their whitespace, variables and branches. There were no duplicate destinations or collisions after converting kebab-case IDs to `msg_snake_case`. Both existing debug code generation outputs matched all 148 original accessor names and their argument types.
+
+| Module | Rename | Keep | Unchanged IDs |
+| --- | ---: | ---: | --- |
+| [Controls](ref/plan_00022_fluent_map.md#controls) | 81 | 4 | `rotation-title`, `language-name`, `quit-yes`, `quit-no` |
+| [HUD](ref/plan_00022_fluent_map.md#hud) | 31 | 5 | `package-label`, `model-label`, `clip-label`, `voxel-count`, `photo-failed` |
+| [Picker](ref/plan_00022_fluent_map.md#picker) | 27 | 0 | — |
+
+**Callers.** The Rust inventory found 192 accessor references in 12 files, covering 145 module-qualified messages. Keep `hide`, `search-hint` and `control-hint` in both locales. All three have generated methods but no direct source references. The current visibility toggle uses `show-hud`.
+
+- The [control titles](../../src/plugins/viewer/ui/tools/presentation.rs) use `previous` for clip navigation and `find-clip` for opening search. The [help test](../../src/plugins/viewer/ui/tools/tests.rs) also calls `msg_previous()`. In the picker, `previous` marks the remembered library for a pending package and `find-clip` titles the LAB BENCH dialog.
+- Include the `Localized` closures in [tool layout](../../src/plugins/viewer/ui/tools/layout.rs), [button badges](../../src/plugins/viewer/ui/tools.rs) and [package rows](../../src/plugins/viewer/ui/search/packages.rs). Keep `language-name` aligned with `native_name`.
+- The [negative test](../../src/plugins/viewer/i18n/contracts.rs) searches for `saved =`. That substring also matches `photo-saved =` and would leave the old prefix behind. Mutate the complete ID at the start of a line. Keep the separate `{ $shortcut }` variable mutation intact.
+
+**Comparison baseline.** Local snapshots in `experiments/fluent-readability/c928587/` contain `baseline.json` (patterns, argument declarations, selectors, branches, defaults, generated signatures and source hashes), `usage.json` (file and line references) and `map.json` (proposed destinations). The directory is ignored. On another checkout recover the original values with `git show c928587:assets/localizations/translations/<locale>/<module>.ftl` and use the linked map. The English contract has 23 String and four Number declarations. The two selectors in each locale are `grid-models` on `$count` and `skipped` on `$total`, both with `[one]` and default `*[other]`.
+
+**Pilot scope.** Start with the [three camera groups](ref/plan_00022_fluent_map.md#camera--shared) only. They contain two shared messages, nine single-view messages and 15 LAB BENCH messages. The other 122 IDs stay in place until Checkpoint A. No FTL or Rust files changed during the inventory.
+
 ## Stage 2 — Camera pilot
 
-- [ ] Start with the two camera sections above. Include drag, look, snap, reverse snap and speed controls. Keep the shared Camera heading easy to find.
+- [ ] Start with the shared Camera heading and wheel input label, then the two view-specific sections above. Include drag, look, snap, reverse snap and speed controls.
 - [ ] Add the same sections in [expanded controls](../../assets/localizations/translations/en-XA/controls.ftl). Update both locales, generated method callers and their tests together. Leave generated Rust files untouched.
 - [ ] Confirm that file, section and message comments work with the pinned code generator. Run the localisation and tool tests below. Compare the migrated message patterns to Stage 1.
 - [ ] Open help in both views. Check orbit versus strafe, wheel zoom versus movement speed, and the distinction between holding Shift and adjusting speed.
