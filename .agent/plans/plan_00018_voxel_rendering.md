@@ -1,6 +1,6 @@
 # animatrwr — Voxel rendering and GPU draw strategies
 
-**Status** — 6C.4b complete · 6C.4c next · Adaptive gap merging · Bevy 0.20.1
+**Status** — 6C.4c complete · 6C.4d next · Adaptive gap merging · Bevy 0.20.1
 
 Can we render the existing voxel point buffers directly, keep the depth-aware outlines and sustain 60 FPS in a fully visible LAB BENCH grid? Investigate frame time, geometry memory and grid entry cost separately.
 
@@ -24,7 +24,7 @@ Can we render the existing voxel point buffers directly, keep the depth-aware ou
 | 6 | [Pool immutable voxel points](#stage-6--pool-immutable-voxel-points) | Complete · E1 accepted · [Results](#64-results--9181a3a) |
 | 6A | [Share material bindings](#stage-6a--share-material-bindings) | [6A.5 · Custom bind groups](#6a5--replace-bevy-materials-with-custom-bind-groups) complete · 6A.6–7 deferred |
 | 6B | [Compare draw submission options](#stage-6b--compare-draw-submission-options) | [6B.2 · One draw](#6b2--submit-both-layers-in-one-draw) complete · Remaining 6B.3–4 checks deferred |
-| 6C | [Shared character storage table](#stage-6c--shared-character-storage-table) | 6C.4b complete · [**6C.4c next**](#6c4c--choose-the-gap-and-write-thresholds) · Keep direct indexed draws |
+| 6C | [Shared character storage table](#stage-6c--shared-character-storage-table) | 6C.4c complete · [**6C.4d next**](#6c4d--compare-and-decide) · Keep direct indexed draws |
 | 6D | [CPU-built multi-draw indirect](#stage-6d--cpu-built-multi-draw-indirect) | Planned · E5 |
 | 7A | [GPU-built indirect commands and counts](#stage-7a--gpu-built-indirect-commands-and-counts) | Planned · E6 |
 | 7B | [Compute skinning](#stage-7b--compute-skinning) | Planned · F · Independent of E6 |
@@ -1339,15 +1339,58 @@ Full and partial views each made zero character writes over 250 settled playing 
 
 ##### 6C.4c — Choose the gap and write thresholds
 
-- [ ] Replay identical dirty masks against exact ranges, gap merging alone, budgeted merging and a full populated-span write on any change. Compare budgets `B = 1, 2, 4, 8, 16, 32`. At `B = 1` every non-empty plan spans the first through last dirty rows, so measure it once per workload.
-- [ ] **Search gap sizes low, high, then midpoint.** Hold the budget and workload fixed. Start with `G = 0, 8, 4` clean rows. Bisect the more promising interval next (`2` or `6`), then refine around the best candidate. Skip equivalent range plans for upload timings. If the high end still improves, expand the bracket. Repeat close measurements and check the other half when results are noisy or show multiple minima. Confirm neighbouring settings before shortlisting. Timing need not vary monotonically with gap size.
-- [ ] Repeat the 266-row motion cases from 6C.3d. Include workloads with more than `B` separated clusters **after** the gap rule. Alternating rows alone cannot distinguish budgets once one-row gaps merge.
-- [ ] Stress larger synthetic tables with clustered and widely scattered changes. Nine edits at slots `0, 1000, …, 8000` cost 576 bytes in nine exact writes. An eight-write cap forces at least 63,936 extra bytes. Check whether a larger budget for large sparse spans is justified.
-- [ ] Measure planner CPU time, queue submission cost, median and p95 frame times, write calls and bytes separately. Prefer the simplest policy with repeatable gains over gap merging alone. Where timings tie within run-to-run variation, prefer fewer redundant bytes. Record the selected `G` and `B`, or the evidence for scaling the budget, before adoption.
+- [x] Replay identical dirty masks against exact ranges, gap merging alone, budgeted merging and a full populated-span write on any change. Compare budgets `B = 1, 2, 4, 8, 16, 32`. At `B = 1` every non-empty plan spans the first through last dirty rows, so measure it once per workload.
+- [x] **Search gap sizes low, high, then midpoint.** Hold the budget and workload fixed. Start with `G = 0, 8, 4` clean rows. Bisect the more promising interval next (`2` or `6`), then refine around the best candidate. Skip equivalent range plans for upload timings. If the high end still improves, expand the bracket. Repeat close measurements and check the other half when results are noisy or show multiple minima. Confirm neighbouring settings before shortlisting. Timing need not vary monotonically with gap size.
+- [x] Repeat the 266-row motion cases from 6C.3d. Include workloads with more than `B` separated clusters **after** the gap rule. Alternating rows alone cannot distinguish budgets once one-row gaps merge.
+- [x] Stress larger synthetic tables with clustered and widely scattered changes. Nine edits at slots `0, 1000, …, 8000` cost 576 bytes in nine exact writes. An eight-write cap forces at least 63,936 extra bytes. Check whether a larger budget for large sparse spans is justified.
+- [x] Measure planner CPU time, queue submission cost, median and p95 frame times, write calls and bytes separately. Prefer the simplest policy with repeatable gains over gap merging alone. Where timings tie within run-to-run variation, prefer fewer redundant bytes. Record the selected `G` and `B`, or the evidence for scaling the budget, before adoption.
+
+##### 6C.4c results · `04270cd`
+
+**Shortlist gap merging alone with `G = 128` for 6C.4d.** Keep the existing `G = 1, B = 8` trial as a control. No production setting changed in this stage. Each gap crossed at 128 costs at most 8 KiB. The total can be larger when a write crosses multiple gaps. Four separate runs would need at least four dirty rows and three gaps of 129 clean rows, so the 266-row grid already needs at most three writes. A fixed cap can still force costly merges on larger tables.
+
+**Search and measurement.** An isolated optimised replay used the planner from this revision and Bevy 0.20.1 `RawBufferVec` on the RTX 5070 Ti, Vulkan 617.42. Compare exact runs, full span on any change, gaps alone and budgets 1, 2, 4, 8, 16 and 32. Budget 1 covers the first through last dirty rows. The full-span control includes clean ends.
+
+- Tried 0, 8, 4 clean rows first, bisected promising intervals, checked the other half and extended the bracket where wider gaps mattered. Rechecked 127/128/129 and 255/256/257. Repeated the search on 35 additional seeded layouts across seven size and density combinations. Tested every 6C.3d row pattern, including stationary and all-dirty masks.
+- For each mask, timed each distinct upload plan once per repetition and measured planner cost separately for equivalent plans. The first search used five repetitions, the expanded comparison seven and confirmation five. Independent checks verified calls and bytes for 8,243 mask and policy combinations across the three runs.
+- The table gives medians from the expanded comparison in microseconds. Plan is CPU time to enumerate the ranges. Write is CPU time to stage the precomputed ranges. Submit times a separate queue submission with no draws. These are isolated CPU costs. The viewer shares submission with other work. Exclude device waits and avoid adding these medians to estimate frame time.
+
+| Changed rows / span | Policy | Calls | Bytes | Plan µs | Write µs | Submit µs |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| 133 alternating / 266 | Exact | 133 | 8,512 | 0.12 | 119.8 | 22.7 |
+| Same | Trial | 1 | 16,960 | 0.15 | 2.7 | 8.9 |
+| 22 increasing gaps / 266 | Exact | 22 | 1,408 | 0.09 | 17.8 | 28.7 |
+| Same | Trial | 8 | 8,128 | 0.25 | 7.3 | 8.9 |
+| Same | Gap 128 alone | 1 | 16,192 | 0.09 | 2.2 | 8.7 |
+| Nine at 0, 1000, …, 8000 / 8,001 | Trial | 8 | 64,512 | 1.16 | 9.8 | 11.0 |
+| Same | Gap 128 alone | 9 | 576 | 1.39 | 8.4 | 9.1 |
+| 16 clusters of eight / 8,192 | Trial | 8 | 266,240 | 1.29 | 35.8 | 10.9 |
+| Same | Gap 128 alone | 16 | 8,192 | 1.63 | 15.5 | 14.1 |
+| 64 evenly spaced / 32,768 | Trial | 8 | 1,835,520 | 5.01 | 85.1 | 12.2 |
+| Same | Gap 128, budget 32 | 32 | 1,050,624 | 5.13 | 77.5 | 13.5 |
+| Same | Gap 128 alone | 64 | 4,096 | 6.10 | 68.7 | 15.9 |
+
+**Where the choice changes.** For two edits separated by 128 clean rows, merging reduced planning plus staging from 3.87 to 3.25 µs in confirmation. At 384 the two results were within 0.01 µs and at 512 merging cost more. For 96 random edits in 8,192 rows, gap 256 beat gap 128 across the five layouts by median planning plus staging (41.66 versus 49.44 µs), sending a median 401,408 versus 229,120 bytes. Keep 256 as a throughput alternative for larger scattered workloads. The best cutoff depends on the distribution and hardware. If retaining a cap, allow at least 16 writes for the clustered case above and 64 for the widest evenly spaced case. Neither a universal eight-write limit nor a scaling rule showed a consistent advantage over gaps alone.
+
+**Frame check.** The isolated `tune4c` release build shifted selected character rows one unit along X on alternate frames. The scripted changes continued during pause. Each Quick run used a fresh process, full vanilla grid, 266 models, 562,442 points, `running`, 800 × 600, AutoNoVsync, local transport 150–175° and sticks off. The table shows medians of per-run median and p95 frame intervals in ms. The first 24 runs varied order. Another 18 repeated the three mixed-motion candidates. No upload counters ran during frame samples.
+
+| Motion | Policy | Runs | Playing median / p95 | Paused median / p95 |
+| --- | --- | ---: | ---: | ---: |
+| Alternating slots | Exact | 4 | 1.751 / 2.379 | 1.658 / 2.198 |
+| Alternating slots | Trial | 4 | 1.545 / 2.170 | 1.542 / 2.021 |
+| 22 edits, gaps 1–21 | Exact | 4 | 1.546 / 2.135 | 1.524 / 2.048 |
+| Same | Trial | 10 | 1.549 / 2.157 | 1.529 / 2.071 |
+| Same | Gap 128, budget 8 | 10 | 1.578 / 2.189 | 1.503 / 2.064 |
+| Same | Gap 128 alone | 10 | 1.693 / 2.277 | 1.490 / 2.086 |
+
+Alternating playback improved in all four pairs by 0.158–0.284 ms at the median. The one-row gap rule alone accounts for that merge. In mixed motion, gap 128 alone was slower than the trial in seven of ten playing pairs and faster in nine of ten paused pairs. Both 128 variants submitted the same range. The size and direction of the frame difference varied, so treat the playing regression as an open issue. Repeat this case in 6C.4d before adopting a change. Ordinary stationary playback cannot distinguish these write policies.
+
+**Local evidence** — `target/voxel-rendering/04270cd/` contains the isolated `tune4c` workspace, release executable (SHA-256 prefix `2ADE7BED951E`), `planner.rs`, `replay.rs`, `search.py`, `expanded.py`, `confirm.py`, the three replay CSVs, `verify.py`, `verified.txt`, `frames/`, `repeat/` and `aggregate.txt`. Replay budget codes 0, 100 and 999 mean exact, gap-only and full span respectively.
 
 ##### 6C.4d — Compare and decide
 
-- [ ] Compare `e336454` uniforms, rebuilt `64e82d3` full uploads, `d4446f9` exact ranges and the shortlisted adaptive policy. Isolate each build and verify its identity. Follow the [comparison protocol](#binding-comparison-protocol) for images, workloads, checks and timings. Record effective group selections, CPU and GPU time, retained capacity and transition costs.
+- [ ] Compare `e336454` uniforms, rebuilt `64e82d3` full uploads, `d4446f9` exact ranges, `04270cd` with `G = 1, B = 8` and the gap-only `G = 128` candidate. Isolate each build and verify its identity. Follow the [comparison protocol](#binding-comparison-protocol) for images, workloads, checks and timings. Record effective group selections, CPU and GPU time, retained capacity and transition costs.
+- [ ] Repeat the alternating and 22-edit motion cases with separate release builds and balanced run order. Investigate the mixed playing regression before adopting a threshold. Keep the trial if the wider gap gives no repeatable benefit in the target workload.
 - [ ] Require image parity, zero character writes during settled stationary playback, continuing pose updates and 266 direct draws for the full grid. Verify moving characters remain independent and check cold entry, warm re-entry, partial views and F12.
 
 **Review** — Agree on the upload policy and thresholds together. Document regressions or inconclusive results and retain the measured direct table build as the control for E5. Keep the [bounding-range fallback](#future-research-outside-the-initial-comparison) for a separate investigation.
