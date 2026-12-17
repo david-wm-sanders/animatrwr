@@ -15,6 +15,17 @@ use bevy::{
 };
 use core::ops::Range;
 
+// Half-open row ranges, independent of extraction order and GPU capacity.
+// No ranges means no writes. One range spanning every row means a full write.
+fn planned_writes(dirty: &[bool]) -> impl Iterator<Item = Range<usize>> {
+    let mut end = 0;
+    dirty.chunk_by(|a, b| a == b).filter_map(move |run| {
+        let start = end;
+        end += run.len();
+        run[0].then_some(start..end)
+    })
+}
+
 fn instances(slot: u32) -> Option<Range<u32>> {
     let start = slot.checked_mul(2)?;
     Some(start..start.checked_add(2)?)
@@ -179,6 +190,8 @@ impl CharacterTable {
             self.rows
                 .reserve(self.rows.len().next_power_of_two().min(limit), device);
         }
+        // Validate the proposed ranges against the populated span while still writing it in full.
+        debug_assert!(planned_writes(&self.dirty).all(|range| range.end <= self.rows.len()));
         // Queue writes precede this frame's draws and follow previous submissions.
         // On growth the old buffer stays alive for work already in flight.
         self.rows.write_buffer(device, queue);
@@ -231,6 +244,55 @@ mod tests {
             packed_pose_palette_bias: 0,
             ..sample()
         }
+    }
+
+    #[test]
+    fn planned_writes_cover_each_dirty_run_once() {
+        use std::iter::once;
+
+        fn check(len: usize, edits: &[usize], expected: impl IntoIterator<Item = Range<usize>>) {
+            let mut dirty = vec![false; len];
+            for &slot in edits {
+                dirty[slot] = true;
+            }
+            assert!(
+                planned_writes(&dirty).eq(expected),
+                "edits {edits:?} in {len} rows"
+            );
+        }
+
+        check(0, &[], []);
+        check(8, &[], []);
+        check(8, &[2], once(2..3));
+        check(8, &[3, 1, 2], once(1..4));
+        check(8, &[7, 3, 4, 3], [3..5, 7..8]);
+        check(8, &[0, 2, 4, 6], [0..1, 2..3, 4..5, 6..7]);
+        check(1, &[0], once(0..1));
+        check(4, &[2, 1, 0, 3], once(0..4));
+    }
+
+    fn planned_cost(dirty: &[bool]) -> (usize, usize) {
+        planned_writes(dirty).fold((0, 0), |(calls, bytes), range| {
+            (calls + 1, bytes + range.len() * size_of::<Character>())
+        })
+    }
+
+    #[test]
+    fn planned_writes_trade_calls_for_bytes_on_the_full_grid() {
+        let mut dirty = [false; 266];
+        let full_bytes = dirty.len() * size_of::<Character>();
+        assert_eq!(full_bytes, 17_024);
+        assert_eq!(planned_cost(&dirty), (0, 0));
+        for slot in [7, 3, 4, 3] {
+            dirty[slot] = true;
+        }
+        assert_eq!(planned_cost(&dirty), (2, 192));
+        for (slot, flag) in dirty.iter_mut().enumerate() {
+            *flag = slot % 2 == 0;
+        }
+        assert_eq!(planned_cost(&dirty), (133, full_bytes / 2));
+        dirty.fill(true);
+        assert_eq!(planned_cost(&dirty), (1, full_bytes));
     }
 
     #[test]
@@ -605,6 +667,13 @@ mod tests {
                 read_buffer(&gpu, table.rows.buffer().unwrap()),
                 bytemuck::cast_slice::<_, u8>(&[record(8), record(10)])
             );
+            // Shrink the populated span without shrinking the retained GPU buffer.
+            table.request(live, record(11));
+            table.sync(3);
+            assert!(table.rows.capacity() > table.rows.len());
+            let full_bytes = table.rows.len() * size_of::<Character>();
+            assert_eq!(planned_cost(&table.dirty), (1, full_bytes));
+            table.upload(&gpu.0, &gpu.1, &layout, 3);
             upload(&mut table, &[]);
             assert!(table.binding.is_none());
         }

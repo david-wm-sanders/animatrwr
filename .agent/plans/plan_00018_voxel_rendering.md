@@ -1,6 +1,6 @@
 # animatrwr — Voxel rendering and GPU draw strategies
 
-**Status** — 6C.3a complete · 6C.3b next · Shared character storage table · Bevy 0.20.1
+**Status** — 6C.3b complete · 6C.3c next · Shared character storage table · Bevy 0.20.1
 
 Can we render the existing voxel point buffers directly, keep the depth-aware outlines and sustain 60 FPS in a fully visible LAB BENCH grid? Investigate frame time, geometry memory and grid entry cost separately.
 
@@ -24,7 +24,7 @@ Can we render the existing voxel point buffers directly, keep the depth-aware ou
 | 6 | [Pool immutable voxel points](#stage-6--pool-immutable-voxel-points) | Complete · E1 accepted · [Results](#64-results--9181a3a) |
 | 6A | [Share material bindings](#stage-6a--share-material-bindings) | [6A.5 · Custom bind groups](#6a5--replace-bevy-materials-with-custom-bind-groups) complete · 6A.6–7 deferred |
 | 6B | [Compare draw submission options](#stage-6b--compare-draw-submission-options) | [6B.2 · One draw](#6b2--submit-both-layers-in-one-draw) complete · Remaining 6B.3–4 checks deferred |
-| 6C | [Shared character storage table](#stage-6c--shared-character-storage-table) | 6C.3a complete · **6C.3b next** · Keep direct indexed draws |
+| 6C | [Shared character storage table](#stage-6c--shared-character-storage-table) | 6C.3a complete · **6C.3c next** · Keep direct indexed draws |
 | 6D | [CPU-built multi-draw indirect](#stage-6d--cpu-built-multi-draw-indirect) | Planned · E5 |
 | 7A | [GPU-built indirect commands and counts](#stage-7a--gpu-built-indirect-commands-and-counts) | Planned · E6 |
 | 7B | [Compute skinning](#stage-7b--compute-skinning) | Planned · F · Independent of E6 |
@@ -1220,9 +1220,20 @@ Formatting, workspace all-target checks and strict Clippy passed. The standalone
 
 ##### 6C.3b — Plan contiguous writes
 
-- [ ] Build a small, testable planner that returns no writes, contiguous row ranges or one full write. Process slots in ascending order regardless of extraction order. Merge adjacent rows and avoid duplicate writes.
-- [ ] Test empty, unchanged, single, adjacent, scattered and all-changed inputs. For example, slots `[7, 3, 4, 3]` give `3..5` and `7..8`, two writes totalling 192 bytes.
-- [ ] Compare the range count and bytes with a full write of `rows.len() * 64`. Retained GPU capacity can be larger. Start with exact ranges for partial changes, then use the measurements in 6C.4 to decide whether fragmented updates warrant an earlier switch to a full write.
+- [x] Build a small, testable planner that returns no writes, contiguous row ranges or one full write. Process slots in ascending order regardless of extraction order. Merge adjacent rows and avoid duplicate writes.
+- [x] Test empty, unchanged, single, adjacent, scattered and all-changed inputs. For example, slots `[7, 3, 4, 3]` give `3..5` and `7..8`, two writes totalling 192 bytes.
+- [x] Compare the range count and bytes with a full write of `rows.len() * 64`. Retained GPU capacity can be larger. Start with exact ranges for partial changes, then use the measurements in 6C.4 to decide whether fragmented updates warrant an earlier switch to a full write.
+
+**6C.3b results · based on `9926ffc`** — [`planned_writes`](../../crates/bevy_voxel_anim/src/render/characters.rs) walks the dirty flags in slot order and yields a half-open range for each contiguous run. It needs no sorting or additional allocation. These are predicted writes for an existing 266-row buffer. The renderer still submits one full write of 17,024 bytes.
+
+| Changes | Planned writes | Planned bytes |
+| --- | ---: | ---: |
+| None | 0 | 0 |
+| Slots `[7, 3, 4, 3]` | 2 | 192 |
+| Every other row | 133 | 8,512 |
+| All rows | 1 | 17,024 |
+
+The GPU test also checked that shrinking the populated span to one changed row plans just 64 bytes despite retained capacity. Keep exact ranges until 6C.4 measures the cost of fragmented writes. Formatting, workspace all-target checks, strict Clippy, 57 standalone plugin tests and two separate GPU tests passed. Logs are under `target/voxel-rendering/9926ffc/`.
 
 ##### 6C.3c — Submit writes and preserve readiness
 
