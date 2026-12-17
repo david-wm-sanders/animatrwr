@@ -107,6 +107,62 @@ def linked(s):
     )
 
 
+DYNAMIC_BUILD = ["build", "--features", "bevy/dynamic_linking"]
+
+
+def warn_if_not_fresh(builds):
+    """Only the final dynamic build tests whether the viewer is warm."""
+    if not builds or builds[-1]["args"] != DYNAMIC_BUILD:
+        return
+    artifacts = builds[-1]["artifacts"]
+    rebuilt = sum(not artifact["fresh"] for artifact in artifacts)
+    if rebuilt:
+        problem = (
+            f"the final dynamic build rebuilt {rebuilt} of {len(artifacts)} targets"
+        )
+    elif not any(
+        "bin" in artifact["kind"]
+        and any(
+            Path(path).name in {"animatrwr", "animatrwr.exe"}
+            for path in artifact["files"]
+        )
+        for artifact in artifacts
+    ):
+        problem = "Cargo did not report the dynamic viewer executable"
+    else:
+        return
+    print(
+        f"WARNING: Viewer freshness unconfirmed because {problem}. "
+        "Check the build and repeat the verified probe before cleanup.",
+        file=sys.stderr,
+    )
+
+
+def display_builds(builds):
+    rows = []
+    for number, build in enumerate(builds, 1):
+        artifacts = build["artifacts"]
+        duration = build.get("duration_seconds")
+        command_line = "cargo " + " ".join(build["args"])
+        if build["args"] == DYNAMIC_BUILD and number == len(builds):
+            command_line += " (freshness check)"
+        rows.append(
+            [
+                str(number),
+                command_line,
+                str(len(artifacts)),
+                str(sum(not artifact["fresh"] for artifact in artifacts)),
+                f"{duration:.2f}s" if duration is not None else "n/a",
+            ]
+        )
+    table(
+        "Build verification",
+        ["#", "Configuration", "Targets", "Rebuilt", "Duration"],
+        rows,
+    )
+    warn_if_not_fresh(builds)
+
+
 @dataclass(frozen=True)
 class Workspace:
     """A validated checkout and the build configurations to protect."""
@@ -185,7 +241,7 @@ class Workspace:
         builds += [["build", "--features", feature] for feature in features]
         builds += [["build"]]
         if "animatrwr" in self.packages:
-            builds += [["build", "--features", "bevy/dynamic_linking"]] * 2
+            builds += [DYNAMIC_BUILD] * 2
         return builds
 
     def verify_builds(self, features):
@@ -195,8 +251,9 @@ class Workspace:
         self.guard()
         results = []
         for args in self.build_matrix(features):
+            print("Verifying cargo", *args, flush=True)
             start = time.time_ns()
-            artifacts = []
+            timer = time.perf_counter()
             lines = command(
                 "cargo",
                 *args,
@@ -204,6 +261,8 @@ class Workspace:
                 "--offline",
                 "--message-format=json-render-diagnostics",
             )
+            duration = time.perf_counter() - timer
+            artifacts = []
             for line in lines.splitlines():
                 data = json.loads(line)
                 if data["reason"] != "compiler-artifact":
@@ -223,15 +282,14 @@ class Workspace:
                         ],
                     }
                 )
-            elapsed = (time.time_ns() - start) / 1e9
-            print(
-                "cargo",
-                *args,
-                "rebuilt",
-                sum(not a["fresh"] for a in artifacts),
-                f"targets in {elapsed:.2f}s",
+            results.append(
+                {
+                    "args": args,
+                    "artifacts": artifacts,
+                    "start": start,
+                    "duration_seconds": duration,
+                }
             )
-            results.append({"args": args, "artifacts": artifacts, "start": start})
         require(
             any(a["files"] for r in results for a in r["artifacts"]), "No live outputs"
         )
@@ -1161,6 +1219,8 @@ class Probe:
                 self.report["as_of"],
                 window,
             )
+            if self.report["builds"]:
+                display_builds(self.report["builds"])
         if skipped := self.report["skipped"]:
             print(
                 "Incomplete inventory. Skipped:", len(skipped), *skipped[:10], sep="\n"
@@ -1195,6 +1255,7 @@ class Probe:
         require(
             digest(original) == digest(probe.report), "Inventory changed. Probe again"
         )
+        warn_if_not_fresh(original.get("builds"))
         return probe
 
     def select(self, reasons, corroboration=None):

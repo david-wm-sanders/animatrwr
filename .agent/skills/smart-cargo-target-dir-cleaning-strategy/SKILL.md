@@ -34,7 +34,9 @@ python .agent/skills/smart-cargo-target-dir-cleaning-strategy/cargo_target.py pr
 
 Use the compute feature while the [renderer experiment](../../plans/plan_00018_voxel_rendering.md) is active. Repeat `--features` for other build configurations, using commas for features enabled together. Check feature names against current manifests.
 
-The verified probe runs locked offline workspace no-run tests, examples, standalone and Bevy-enabled catalogue tests, extra builds, the default build and two dynamic viewer builds. Check the last run for freshness. Inspect `builds` in the JSON for each command's targets, features, profiles, filenames and freshness. Keep all active configurations, even if they share a top-level executable.
+The verified probe runs locked offline workspace no-run tests, examples, standalone and Bevy-enabled catalogue tests, extra builds, the default build and two dynamic viewer builds. Its **Build verification** table lists each command, total targets, rebuilt targets and elapsed time. Each JSON `builds` record includes `duration_seconds` measured with a monotonic clock. Older reports show `n/a` for missing timings. Inspect the artifact records for target kinds, features, profiles, filenames and freshness. Keep all active configurations, even if they share a top-level executable.
+
+The first dynamic build can relink the viewer. The repeated build should report the viewer executable and zero rebuilt targets. If the tool warns about an unexpected rebuild or missing viewer, investigate and repeat the verified probe before cleanup. The warning also appears when reviewing or applying that report. It does not block the command.
 
 ## 3. Review the evidence
 

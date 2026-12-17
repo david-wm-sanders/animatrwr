@@ -8,7 +8,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
 
@@ -28,6 +28,53 @@ def variant(target, name, time, working=False):
 
 
 class ReportingTests(unittest.TestCase):
+    def test_dynamic_freshness_only_checks_last_build(self):
+        viewer = {"kind": ["bin"], "files": ["debug/animatrwr.exe"], "fresh": True}
+        first = {
+            "args": tool.DYNAMIC_BUILD,
+            "artifacts": [{**viewer, "fresh": False}],
+            "duration_seconds": 10.125,
+        }
+        final = {
+            "args": tool.DYNAMIC_BUILD,
+            "artifacts": [viewer],
+            "duration_seconds": 0.47,
+        }
+        output = io.StringIO()
+        errors = io.StringIO()
+        with redirect_stdout(output), redirect_stderr(errors):
+            tool.display_builds([first, final])
+        text = " ".join(output.getvalue().split())
+        self.assertIn("bevy/dynamic_linking 1 1 10.12s", text)
+        self.assertIn("bevy/dynamic_linking (freshness check) 1 0 0.47s", text)
+        self.assertEqual(errors.getvalue(), "")
+
+    def test_dynamic_warning_covers_rebuilt_dependencies_and_missing_viewer(self):
+        viewer = {"kind": ["bin"], "files": ["debug/animatrwr"], "fresh": True}
+        for artifacts, message in (
+            ([viewer, {"fresh": False}], "rebuilt 1 of 2 targets"),
+            ([], "did not report"),
+            ([{**viewer, "files": ["debug/other"]}], "did not report"),
+        ):
+            with (
+                self.subTest(artifacts=artifacts),
+                redirect_stderr(io.StringIO()) as errors,
+            ):
+                tool.warn_if_not_fresh(
+                    [{"args": tool.DYNAMIC_BUILD, "artifacts": artifacts}]
+                )
+                self.assertIn("WARNING", errors.getvalue())
+                self.assertIn(message, errors.getvalue())
+
+    def test_legacy_timings_and_non_viewer_builds(self):
+        with (
+            redirect_stdout(io.StringIO()) as output,
+            redirect_stderr(io.StringIO()) as errors,
+        ):
+            tool.display_builds([{"args": ["build"], "artifacts": [{"fresh": False}]}])
+        self.assertIn("n/a", output.getvalue())
+        self.assertEqual(errors.getvalue(), "")
+
     def test_size_and_relative_age(self):
         self.assertEqual(tool.size(2**30), "1.00 GiB")
         self.assertEqual(tool.size(-(2**20)), "-1.00 MiB")
@@ -445,8 +492,15 @@ class WorkflowTests(unittest.TestCase):
             "bad.json",
             error="--verify-builds",
         )
-        cli("probe", "--verify-builds", "--age-window", "all", "--save", "probe.json")
+        output = cli(
+            "probe", "--verify-builds", "--age-window", "all", "--save", "probe.json"
+        )
         probe = json.loads((root / "probe.json").read_text())
+        self.assertIn("Build verification", output)
+        self.assertTrue(probe["builds"])
+        for build in probe["builds"]:
+            self.assertGreater(build["duration_seconds"], 0)
+            self.assertIn(f"{build['duration_seconds']:.2f}s", output)
         ids = {v["path"].split("/")[-1]: k for k, v in probe["candidates"].items()}
         self.assertTrue(
             any(v["hold"] == "live build" for v in probe["candidates"].values())
