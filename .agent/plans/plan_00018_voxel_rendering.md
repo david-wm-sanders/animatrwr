@@ -1,12 +1,12 @@
 # animatrwr — Voxel rendering and GPU draw strategies
 
-**Status** — 6C.3 complete · 6C.4 next · Shared character storage table · Bevy 0.20.1
+**Status** — 6C.3 complete · 6C.4a next · Adaptive gap merging · Bevy 0.20.1
 
 Can we render the existing voxel point buffers directly, keep the depth-aware outlines and sustain 60 FPS in a fully visible LAB BENCH grid? Investigate frame time, geometry memory and grid entry cost separately.
 
 **Decision** — Keep the [shared index buffer](#c3--share-one-index-buffer-across-models), D2's shared pose table and [8-byte point records](#52-results) at `1256e24`. Use [`8e98d58`](#pre-64--verify-and-establish-the-pooling-reference) as the full-detail reference for pooling. Keep direct indexed draws. [hollowrwr](plan_00019_hollowrwr.md) lets authors optimise a copy of a model offline. Neither that tool nor further draw experiments block pooling. Stage 4 remains deferred.
 
-**Next decision** — Use `e336454` as the one-draw control. The user confirmed `cargo dev` works. Move directly to [6C](#stage-6c--shared-character-storage-table), then explore E5, E6 and compute skinning separately. Keep the remaining 6B.3 visual comparisons and 6B.4 timings open. They compare two children with one, while 6C compares two ways to supply the same character data.
+**Next decision** — [Adapt character writes to the gaps between changed rows](#6c4a--plan-the-cheapest-merges). Use `d4446f9` as the exact-range control and measure how many writes to allow before adopting a budget. Keep `e336454` as the one-draw uniform control and the remaining 6B.3 visual comparisons and 6B.4 timings open. Explore E5, E6 and compute skinning separately after 6C.
 
 **Current builds** — The viewer, LAB BENCH, Photographrwr and standalone plugin use pooled points, the shared pose table and the shared index buffer by default. Use `cargo dev` with no renderer flags. Revision `569c0b0` preserves both paths for the deferred comparison. The original baseline is `e992a54`. Revision `14580b2` preserves the four earlier experimental configurations.
 
@@ -24,7 +24,7 @@ Can we render the existing voxel point buffers directly, keep the depth-aware ou
 | 6 | [Pool immutable voxel points](#stage-6--pool-immutable-voxel-points) | Complete · E1 accepted · [Results](#64-results--9181a3a) |
 | 6A | [Share material bindings](#stage-6a--share-material-bindings) | [6A.5 · Custom bind groups](#6a5--replace-bevy-materials-with-custom-bind-groups) complete · 6A.6–7 deferred |
 | 6B | [Compare draw submission options](#stage-6b--compare-draw-submission-options) | [6B.2 · One draw](#6b2--submit-both-layers-in-one-draw) complete · Remaining 6B.3–4 checks deferred |
-| 6C | [Shared character storage table](#stage-6c--shared-character-storage-table) | 6C.3 complete · **6C.4 next** · Keep direct indexed draws |
+| 6C | [Shared character storage table](#stage-6c--shared-character-storage-table) | 6C.3 complete · [**6C.4a next**](#6c4a--plan-the-cheapest-merges) · Keep direct indexed draws |
 | 6D | [CPU-built multi-draw indirect](#stage-6d--cpu-built-multi-draw-indirect) | Planned · E5 |
 | 7A | [GPU-built indirect commands and counts](#stage-7a--gpu-built-indirect-commands-and-counts) | Planned · E6 |
 | 7B | [Compute skinning](#stage-7b--compute-skinning) | Planned · F · Independent of E6 |
@@ -1293,12 +1293,40 @@ Local evidence under `target/voxel-rendering/d4446f9/` includes `full.csv`, `par
 
 **Verification** — Formatting, workspace all-target checks and strict Clippy passed. Workspace tests passed 262 with 22 ignored. The standalone plugin passed 57 with seven ignored. Separate runs passed the shared-index image test, two F12 tests, five Photographrwr tests and four character-table GPU tests. See `checks.txt` and the `verified` and `final` logs.
 
-#### 6C.4 — Measure and review
+#### 6C.4 — Gap merging with an adaptive write budget
 
-- [ ] Compare `e336454`, direct table draws with full uploads, and direct table draws with dirty uploads. Use the [comparison protocol](#binding-comparison-protocol) for images, workloads, automated checks and timings. Record effective group selections, bytes written per buffer, write calls, CPU time, GPU time, retained capacity and transition costs separately.
-- [ ] Target zero character-row uploads for a settled, stationary grid during playback. Verify pose updates continue and moving characters remain independent. Expect 266 direct draws for the full grid. Keep the measured direct table build as the control for E5.
+**Question** — How many character-buffer writes should we allow per frame before it becomes cheaper to resend some clean rows? In [6C.3d](#6c3d-results--d4446f9), alternating changes cost 133 calls for 8,512 bytes. A single write from the first through the last changed row would cost 16,960 bytes. Stationary playback already costs zero character writes.
 
-**Review** — Decide whether to retain dirty uploads. A full-upload table can still support the later experiments. Record regressions and keep the uniform revision available.
+Start with a configurable maximum of `B` writes per character table per frame. The planner adapts which gaps it crosses to the distribution of changes. Treat **eight writes as a trial value**. Measure whether one budget suits the viewer and larger plugin workloads. These limits apply to group 2 queue writes. Draw counts, point uploads and pose uploads stay independent.
+
+##### 6C.4a — Plan the cheapest merges
+
+- [ ] Extend [`planned_writes`](../../crates/bevy_voxel_anim/src/render/characters.rs) from the exact ranges in `d4446f9`. Keep zero writes for a clean table. Merge across clean gaps of at most `G` rows first. Start with `G = 1` so alternating rows coalesce. Use `G = 0` to isolate the effect of the budget.
+- [ ] If more than `B` ranges remain, merge across the shortest remaining gaps until the plan fits. Equivalently, preserve the largest `B − 1` gaps. Each crossed gap costs `64 × clean rows` extra bytes and removes one call. Break ties consistently by slot order.
+- [ ] Plan the entire update before issuing writes. Keep only the first and last dirty positions and the largest gaps in bounded, reusable scratch space. Emit ascending, non-overlapping half-open ranges. Exclude clean leading and trailing rows. Require `B ≥ 1`.
+- [ ] Test zero changes, one row, all rows, alternating rows, equal gaps, separated clusters, `B = 1`, exactly `B` ranges and `B + 1` ranges. For small masks, compare with exhaustive partitions to verify minimum extra bytes under the budget after the initial gap rule.
+
+**Worked example** — Four changed runs have gaps of 5, 6 and 15 clean rows. With `G = 1` and `B = 3`, bridge the five-row gap for 320 extra bytes. Preserve the two larger gaps. The ninth range under an eight-write budget should likewise require only one additional merge.
+
+##### 6C.4b — Integrate and verify the writes
+
+- [ ] Feed the planned ranges into the existing upload path. A merged range can include clean live rows and unowned holes. Copy current CPU bytes and preserve slot ownership, readiness and capture checks. Keep full initialisation on allocation, buffer replacement or device recovery and full recovery after a failed range write.
+- [ ] Extend GPU readback tests across merged gaps, retirement, reuse, growth and unchanged frames. Confirm the image, binding identity and untouched live rows remain correct.
+- [ ] In untimed runs, record dirty rows, exact and merged range counts, calls issued, bytes transferred and extra clean bytes. Separate normal merges from full writes caused by growth or recovery. Keep diagnostics out of timed samples.
+
+##### 6C.4c — Choose the gap and write thresholds
+
+- [ ] Replay identical dirty masks against exact ranges, gap merging alone and budgeted merging. Start with `G = 0, 1, 4, 8` and `B = 1, 2, 4, 8, 16, 32`. Include a full populated-span write on any change as a reference. Use the sweep to shortlist candidates before running full benchmarks.
+- [ ] Repeat the 266-row motion cases from 6C.3d. Include workloads with more than `B` separated clusters **after** the gap rule. Alternating rows alone cannot distinguish budgets once one-row gaps merge.
+- [ ] Stress larger synthetic tables with clustered and widely scattered changes. Nine edits at slots `0, 1000, …, 8000` cost 576 bytes in nine exact writes. An eight-write cap forces at least 63,936 extra bytes. Check whether a larger budget for large sparse spans is justified.
+- [ ] Measure planner CPU time, queue submission cost, median and p95 frame times, write calls and bytes separately. Prefer the simplest policy with repeatable gains over gap merging alone. Where timings tie within run-to-run variation, prefer fewer redundant bytes. Record the selected `G` and `B`, or the evidence for scaling the budget, before adoption.
+
+##### 6C.4d — Compare and decide
+
+- [ ] Compare `e336454` uniforms, rebuilt `64e82d3` full uploads, `d4446f9` exact ranges and the shortlisted adaptive policy. Isolate each build and verify its identity. Follow the [comparison protocol](#binding-comparison-protocol) for images, workloads, checks and timings. Record effective group selections, CPU and GPU time, retained capacity and transition costs.
+- [ ] Require image parity, zero character writes during settled stationary playback, continuing pose updates and 266 direct draws for the full grid. Verify moving characters remain independent and check cold entry, warm re-entry, partial views and F12.
+
+**Review** — Agree on the upload policy and thresholds together. Document regressions or inconclusive results and retain the measured direct table build as the control for E5. Keep the [bounding-range fallback](#future-research-outside-the-initial-comparison) for a separate investigation.
 
 ### Stage 6D — CPU-built multi-draw indirect
 
@@ -1400,6 +1428,8 @@ flowchart TD
 
 ## Future research outside the initial comparison
 
+**C + D + E · Gap merging with a bounding-range fallback** — Deferred. Merge small gaps (C), enforce a maximum write count (E) and, if still over budget, issue one write from the first through the last dirty row (D). This simpler alternative can resend large clean regions when one extra range crosses the threshold. Compare it against 6C.4 on clustered and widely separated edits if planner overhead warrants revisiting it. These letters refer to character upload strategies, separate from the renderer options above.
+
 ### Other rendering experiments
 
 **Stencil outlines** — Explore a stencil mask in place of the current depth-biased outline pass. Check Bevy’s depth/stencil attachments and MSAA support, occlusion between characters, internal contours where limbs overlap, and transparent capture in Photographrwr and F12. A silhouette mask can lose internal contours. Compare visual quality and pass costs before deciding whether to retire the depth bias.
@@ -1447,7 +1477,7 @@ flowchart TD
 | 6B.2 · [One draw](#6b2--submit-both-layers-in-one-draw) | `e336454` · User confirmed `cargo dev` · 266 records occupy 17,024 bytes in the GPU test | Use this revision as the 6C control. Remaining 6B.3–4 checks are open. |
 | 6C.1 · [Table and slot lifetime](#6c1--establish-the-table-and-slot-lifetime) | Based on `481ca22` · Workspace 258 passed, 19 ignored · 12 selected GPU and capture tests passed separately | Keep uniforms for the control. Switch draw selection in 6C.2 before measuring upload changes in 6C.3. |
 | 6C.2 · [Instance selection](#6c2--select-the-character-with-the-instance-index) | Based on `97901f2` · Five identical PNGs · Workspace 258 passed, 20 ignored · 12 selected GPU and capture tests passed separately, plus the mixed-page experiment | Full uploads remain the control for 6C.3. No timing claims. |
-| 6C.3 · [Changed rows](#6c3--upload-only-changed-records) | `d4446f9` · Zero settled character writes in both views · Five matching release images · Seven F12 captures | Compare exact ranges with full writes in 6C.4, especially the 133-call case. |
+| 6C.3 · [Changed rows](#6c3--upload-only-changed-records) | `d4446f9` · Zero settled character writes in both views · Five matching release images · Seven F12 captures | Carry exact ranges into 6C.4 as the control for adaptive gap merging. |
 | 6D · E5 CPU submission | | |
 | 7A · E6 GPU visibility | | |
 | 7B · Compute skinning | | |
