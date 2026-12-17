@@ -22,4 +22,6 @@ Two characters can share a model and play different clips at different times. Sh
 
 By default the vertex shader applies the bone matrix to each point. The optional `experimental-compute-skinning` feature can [precompute posed centres](../src/render/skinning.rs) for reuse across corners, layers and cameras. This trades extra buffer space for fewer repeated transforms. Both paths use the same CPU pose and billboard draw.
 
+The optional `experimental-multi-draw` feature enables compute skinning and [groups consecutive compatible draws](../src/render/skinning/dispatch/groups.rs) per camera. The CPU supplies the command count. Unsupported devices and cameras with `NoIndirectDrawing` keep direct draws.
+
 See [the plugin entry point](../src/lib.rs) for scheduling and the [workspace overview](../../../docs/architecture.md) for how the viewer and exporter use the plugin.

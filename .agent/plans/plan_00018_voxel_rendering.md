@@ -6,7 +6,7 @@ Can we render the existing voxel point buffers directly, keep the depth-aware ou
 
 **Decision** — Keep the [shared index buffer](#c3--share-one-index-buffer-across-models), D2's shared pose table and [8-byte point records](#52-results) at `1256e24`. Use [`8e98d58`](#pre-64--verify-and-establish-the-pooling-reference) as the full-detail reference for pooling. Keep direct indexed draws. [hollowrwr](archive/plan_00019_hollowrwr.md) lets authors optimise a copy of a model offline. Neither that tool nor further draw experiments block pooling. Stage 4 remains deferred.
 
-**Next** — [6D Step 4](#stage-6d--cpu-built-multi-draw-indirect) submits the ordered groups with a CPU count and checks parity with direct draws. Keep [7B.2 compute skinning](#7b2--skin-once-and-reuse-both-layers) in the direct and indirect comparisons. Then move character culling and command generation to the GPU in [7A](#stage-7a--gpu-built-indirect-commands-and-counts). The production default stays unchanged.
+**Next** — [6D Step 5](#stage-6d--cpu-built-multi-draw-indirect) compares submission costs and frame times under matched conditions. Keep [7B.2 compute skinning](#7b2--skin-once-and-reuse-both-layers) in the direct and indirect comparisons. Then move character culling and command generation to the GPU in [7A](#stage-7a--gpu-built-indirect-commands-and-counts). The production default stays unchanged.
 
 **Research order** — Continue with 6D → 7A → [7C.1](#7c1--measure-which-voxels-contribute). Share that visibility audit with [Plan 00025](plan_00025_compute_rasterisation.md#relationship-to-plan-00018). Build the staged compute rasteriser before testing fusion. Keep conventional billboards viable for devices and workloads where compute rasterisation is unavailable or slower.
 
@@ -1613,7 +1613,7 @@ flowchart LR
 - [x] Check [indirect first instance](https://docs.rs/wgpu/30.0.2/wgpu/struct.Features.html#associatedconstant.INDIRECT_FIRST_INSTANCE) and native versus emulated multi-draw. Require ready compute output and a compatible posed pipeline before submitting indirect draws.
 - [x] Group commands per camera by compatible pipeline, shared index buffer and format, character table and actual posed draw bindings (point page, centres and slot offsets). Keep skinning jobs grouped by point page and pose buffer. Preserve frozen and live pose identities, depth-tie order and boundaries where other draws intervene.
 - [x] Write one 20-byte indexed argument per visible character. Set `index_count = 6 * point_count`, `instance_count = 2`, `first_index = 0`, `base_vertex = 0` and `first_instance = 2 * character_slot`. The slot selects both the character row and its centre offset. Never substitute the command's position in the batch. Validate ranges and overflow. The full grid needs 5,320 bytes of arguments.
-- [ ] Submit `multi_draw_indexed_indirect` with a CPU count. Save ordered slot IDs and arguments per view and group for 7A. Compare images, membership and centre reuse with direct 7B.2, including sparse slots, paused camera motion, multiple views and F12. Only acknowledge a capture when its intended draw was submitted.
+- [x] Submit `multi_draw_indexed_indirect` with a CPU count. Save ordered slot IDs and arguments per view and group for 7A. Compare images, membership and centre reuse with direct 7B.2, including sparse slots, paused camera motion, multiple views and F12. Only acknowledge a capture when its intended draw was submitted.
 - [ ] Compare argument construction, upload bytes, API calls, underlying draws and frame time against 7B.2 under matched conditions. Confirm both runs used compute skinning. Defer command caching and CPU tuning.
 
 **Review** — Require matching draws and images before moving command generation to compute. Keep E5 as a correctness reference even if batching alone saves little time.
@@ -1670,6 +1670,35 @@ The [shared index prefix](../../crates/bevy_voxel_anim/src/render/shared_index_b
 **Evidence · based on `e1f5e07`** — A synthetic grid of 266 commands fits exactly 5,320 bytes and fails at a 5,319-byte limit. Two views with slots 9, 2 and 9 produced first instances 18, 4 and 18. GPU readback verified the five words in each record across buffer growth and reuse. An invalid final slot cleared the partial list. All 77 compute-enabled plugin checks passed, including 11 adapter tests.
 
 **Verification** — Repeated the [6D.1 commands](#6d1--check-indirect-draw-eligibility) on the RTX 5070 Ti (Vulkan 617.42). The 640 × 640 agent capture at `target/voxel-rendering/e1f5e07/6d3/agent.png` matched Step 2 byte for byte. The trace showed one 20-byte upload for 12,054 indices. Five Photographrwr tests and both F12 tests passed. With the [6D.2 trace filter](#6d2--group-consecutive-posed-draws) and `--nocapture`, simultaneous live and frozen views used offsets 0 and 20 in a single 40-byte upload. Formatting, the locked workspace all-target check, both standard Clippy checks and strict compute-enabled plugin Clippy passed. These checks verify argument preparation. Actual indirect submission and performance remain in Steps 4 and 5.
+
+#### 6D.4 — Submit CPU-counted multi-draws
+
+Enable `bevy_voxel_anim/experimental-multi-draw` to include compute skinning and [submit compatible runs](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/groups.rs). The first item checks its live bindings and submits the run’s offset and CPU count. Later items skip their direct draw only after submission in that view and frame. A [capture](../../crates/bevy_voxel_anim/src/snapshot.rs) checks its requested entity against the submitted members, including followers. Missing support, a camera opt-out, invalid arguments or unavailable posed data retain the direct path. Compute-only builds skip grouping and argument uploads. Default builds still use vertex skinning.
+
+**Evidence · based on `6fa9688`** — RTX 5070 Ti, Vulkan 617.42. The [headless grid test](../../tests/voxel_submission.rs) toggled `NoIndirectDrawing` on the same camera with playback paused. All three 800 × 600 image pairs matched pixel for pixel. The traces matched direct entity order, slot and index count for every member and verified all five indirect words.
+
+| View | Visible characters | Multi-draw calls per frame | Argument bytes | Skinning |
+| --- | ---: | ---: | ---: | --- |
+| Full grid | 266 | 1 | 5,320 | Compute once, then reuse |
+| Moved camera, full grid | 266 | 1 | 5,320 | Reuse |
+| Partial grid | 119 | 1 | 2,380 | Recompute once for the changed set, then reuse |
+
+The partial view used sparse slots from 3 through 259. Local `target/voxel-rendering/6fa9688/6d4/ordered-draws.json` retains the three ordered lists and the per-view groups for F12, index growth and the running sequence for 7A. Entity and binding IDs are specific to a run.
+
+All 21 [7B.2](#7b2--skin-once-and-reuse-both-layers) Photographrwr PNGs matched byte for byte. The 17-frame running sequence matched the original 17 compute dispatches and 69 reuses. Five headless capture tests, both F12 tests and the shared index growth test passed. Live and frozen cameras submitted separate groups at offsets 0 and 20. The growth test exercised both index widths.
+
+Repeat the [6D.1 tests](#6d1--check-indirect-draw-eligibility) using `experimental-multi-draw` in place of `experimental-compute-skinning`. For the grid and shared index checks, use a fresh PowerShell session with the installed vanilla catalogue.
+
+```powershell
+$feature = 'bevy_voxel_anim/experimental-multi-draw'
+$env:RUST_LOG = 'warn,bevy_voxel_anim::render=trace,voxel_submission=info'
+cargo test --locked -p animatrwr --features $feature --test voxel_submission -- --ignored --nocapture
+cargo test --locked -p animatrwr --features $feature --test shared_index_buffer -- --ignored --nocapture
+```
+
+**Verification** — Both feature builds passed all 79 plugin checks and the grid test. Each grid run recorded two compute dispatches (266 and 119 characters) and 91 reuses. The compute-only control recorded no indirect groups, argument uploads or multi-draws. The default locked workspace suite passed with 265 tests and 24 ignored. Formatting, the locked workspace all-target check, both standard Clippy checks and strict Clippy for both plugin builds and the new test passed. The headless suites logged the expected missing-asset test and the existing repeated logger registration messages.
+
+Check the trace for `Submitted voxel multi-draw` as unsupported devices can pass the pixel test using direct draws. Emulated multi-draw remains unverified. Step 5 will compare release timings and distinguish API calls from underlying GPU draws.
 
 ### Stage 7A — GPU-built indirect commands and counts
 
@@ -1849,7 +1878,7 @@ flowchart LR
 | 6C.3 · [Changed rows](#6c3--upload-only-changed-records) | `d4446f9` · Zero settled character writes in both views · Five matching release images · Seven F12 captures | Carry exact ranges into 6C.4 as the control for adaptive gap merging. |
 | 6C.4 · [Upload policy comparison](#6c4d--compare-and-decide) | `1607dde` · 72 Standard sessions · 23 matching images per build · 266 matching catalogue portraits | Approved · 6C closed. Keep `04270cd` with `G = 1, B = 8` as the 6C reference. |
 | 7B · Compute skinning | [7B.2](#7b2--skin-once-and-reuse-both-layers) · 21 matching PNGs and GPU readback | 7B.3 skipped by request. Carry compute skinning through 6D and 7A. No standalone timing claim. |
-| 6D · E5 CPU reference | [Step 1](#6d1--check-indirect-draw-eligibility) · Native support on RTX 5070 Ti | Direct submission retained. Per-view grouping next. |
+| 6D · E5 CPU reference | [Step 4](#6d4--submit-cpu-counted-multi-draws) · Grid, capture and argument parity on RTX 5070 Ti | Opt-in submission verified. Matched timings next. |
 | 7A · E6 GPU visibility | | |
 | 7C · Per-voxel visibility | [7C.1](#7c1--measure-which-voxels-contribute) pending | Review the opportunity before prototyping compute rasterisation. |
 | 7C · Surface opacity | User preference · [7C.3](#7c3--fade-the-winning-surface) | Apply opacity once to the frontmost surface of each character. Try a bottom-to-top reveal. |

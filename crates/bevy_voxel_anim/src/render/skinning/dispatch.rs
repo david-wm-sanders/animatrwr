@@ -24,7 +24,8 @@ use bevy::{
             BindGroup, BindGroupEntries, BindGroupLayoutDescriptor, BindGroupLayoutEntries, Buffer,
             BufferId, BufferInitDescriptor, BufferUsages, CachedComputePipelineId,
             CachedRenderPipelineId, ComputePipelineDescriptor, ComputePipelineId, DownlevelFlags,
-            PipelineCache, RenderPipeline, ShaderStages, SpecializedRenderPipeline,
+            PipelineCache, RenderPipeline, RenderPipelineId, ShaderStages,
+            SpecializedRenderPipeline,
             binding_types::{storage_buffer, storage_buffer_read_only},
         },
         renderer::{RenderAdapter, RenderDevice, RenderQueue},
@@ -183,7 +184,7 @@ impl<'w> DrawState<'w> {
         pair: Pair,
         direct: &'w BindGroup,
         no_indirect: bool,
-    ) -> Option<(&'w BindGroup, MultiDrawSupport)> {
+    ) -> Option<(&'w BindGroup, Option<RenderPipelineId>)> {
         let cache = self.cache.into_inner();
         let id = draw.cached_pipeline();
         // Only a submitted or reused batch and the matching view variant
@@ -193,11 +194,13 @@ impl<'w> DrawState<'w> {
         {
             pass.set_render_pipeline(pipeline);
             trace!("Drawing posed voxel centres");
-            return Some((&batch.draw, self.pipelines.multi_draw.for_view(no_indirect)));
+            let eligible =
+                self.pipelines.multi_draw.for_view(no_indirect) != MultiDrawSupport::DirectOnly;
+            return Some((&batch.draw, eligible.then_some(pipeline.id())));
         }
         pass.set_render_pipeline(cache.get_render_pipeline(id)?);
         trace!("Drawing with vertex skinning");
-        Some((direct, MultiDrawSupport::DirectOnly))
+        Some((direct, None))
     }
 }
 
@@ -394,13 +397,15 @@ pub(super) fn run(
             *prepared = Prepared::default();
             return;
         };
-        prepared.by_entity.clear();
-        prepared.by_entity.extend(
-            current
-                .iter()
-                .enumerate()
-                .map(|(i, input)| (input.entity, i)),
-        );
+        if cfg!(feature = "experimental-multi-draw") {
+            prepared.by_entity.clear();
+            prepared.by_entity.extend(
+                current
+                    .iter()
+                    .enumerate()
+                    .map(|(i, input)| (input.entity, i)),
+            );
+        }
         prepared.batches = batches;
         prepared.output = Some(output.id());
         std::mem::swap(&mut prepared.inputs, &mut current);

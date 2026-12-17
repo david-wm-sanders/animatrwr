@@ -10,6 +10,8 @@ workspace = true
 [features]
 # Stage 7B prototype. Direct vertex skinning remains the default.
 experimental-compute-skinning = []
+# Stage 6D. Retain compute-only builds as the direct submission control.
+experimental-multi-draw = ["experimental-compute-skinning"]
 
 [dependencies]
 bevy = { workspace = true, features = ["bevy_asset", "bevy_render", "bevy_core_pipeline", "bevy_pbr"] }

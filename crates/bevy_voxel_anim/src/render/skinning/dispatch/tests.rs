@@ -87,6 +87,10 @@ fn check_draw_bindings(
         batches[&frozen_pair].compute.id()
     );
     assert_eq!(batches[&pair].draw.id(), batches[&frozen_pair].draw.id());
+    if !cfg!(feature = "experimental-multi-draw") {
+        assert!(prepared.by_entity.is_empty());
+        return;
+    }
     for (entity, expected_pair) in [(first, pair), (second, pair), (photo, frozen_pair)] {
         let input = &prepared.inputs[prepared.by_entity[&entity]];
         assert_eq!(input.entity, entity);

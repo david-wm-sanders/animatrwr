@@ -351,10 +351,14 @@ struct DrawBindings<'w> {
     direct: Res<'w, VoxelBindGroups>,
     #[cfg(feature = "experimental-compute-skinning")]
     skinning: skinning::DrawState<'w>,
+    #[cfg(feature = "experimental-compute-skinning")]
+    indirect: Res<'w, skinning::DrawGroups>,
 }
 
 #[derive(bevy::ecs::query::QueryData)]
 struct DrawView {
+    #[cfg(feature = "experimental-compute-skinning")]
+    entity: Entity,
     capture: Option<Read<BillboardCapture>>,
     #[cfg(feature = "experimental-compute-skinning")]
     no_indirect: Has<bevy::render::view::NoIndirectDrawing>,
@@ -378,6 +382,21 @@ impl RenderCommand<Opaque3d> for DrawCharacter {
         (characters, indices, uploads, groups, pages): SystemParamItem<'w, '_, Self::Param>,
         pass: &mut TrackedRenderPass<'w>,
     ) -> RenderCommandResult {
+        #[cfg(feature = "experimental-compute-skinning")]
+        let candidate = if cfg!(feature = "experimental-multi-draw") {
+            let run = groups
+                .indirect
+                .into_inner()
+                .lookup(view.entity, draw.main_entity());
+            if let Some(group) = &run
+                && group.covered()
+            {
+                return RenderCommandResult::Success;
+            }
+            run
+        } else {
+            None
+        };
         let Some(buffers) = item else {
             return RenderCommandResult::Skip;
         };
@@ -404,7 +423,7 @@ impl RenderCommand<Opaque3d> for DrawCharacter {
             return RenderCommandResult::Skip;
         };
         #[cfg(feature = "experimental-compute-skinning")]
-        let Some((group, multi_draw)) = groups.skinning.select(
+        let Some((group, posed_pipeline)) = groups.skinning.select(
             draw,
             pass,
             (page, poses.buffer.id()),
@@ -413,11 +432,30 @@ impl RenderCommand<Opaque3d> for DrawCharacter {
         ) else {
             return RenderCommandResult::Skip;
         };
-        #[cfg(feature = "experimental-compute-skinning")]
-        trace!("Drawing indexed directly, multi-draw eligibility={multi_draw:?}");
         pass.set_bind_group(3, group, &[]);
         pass.set_bind_group(2, character.group, &[]);
         pass.set_index_buffer(buffer.slice(..), format);
+        #[cfg(feature = "experimental-compute-skinning")]
+        if let (Some(run), Some(pipeline)) = (candidate, posed_pipeline) {
+            let key = skinning::DrawKey {
+                view: view.entity,
+                pipeline,
+                indices: buffer.id(),
+                format,
+                characters: character.group.id(),
+                posed: group.id(),
+            };
+            if run.submit(pass, draw.main_entity(), key, view.capture) {
+                return RenderCommandResult::Success;
+            }
+        }
+        #[cfg(feature = "experimental-compute-skinning")]
+        trace!(
+            "Direct voxel draw view={:?} main={:?} slot={} index_count={count}",
+            view.entity,
+            draw.main_entity(),
+            character.instances.start / 2
+        );
         pass.draw_indexed(0..count, 0, character.instances);
         if let Some(capture) = view.capture {
             capture.record(draw.main_entity().id());

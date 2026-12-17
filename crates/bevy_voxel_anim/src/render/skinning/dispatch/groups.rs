@@ -1,6 +1,7 @@
 //! Candidate multi-draw runs in the exact order of Bevy's opaque non-mesh draws.
-//! Keep the direct render command authoritative until indirect submission is enabled.
+//! Only the first item submits a run. The remaining phase items check its result.
 use super::{DrawState, MultiDrawSupport};
+use crate::BillboardCapture;
 use crate::render::{
     DrawBillboard,
     characters::{self, CharacterTable},
@@ -8,11 +9,12 @@ use crate::render::{
 };
 use bevy::{
     core_pipeline::core_3d::Opaque3d,
+    platform::collections::HashMap,
     prelude::*,
     render::{
-        render_phase::{DrawFunctions, ViewBinnedRenderPhases},
+        render_phase::{DrawFunctions, TrackedRenderPass, ViewBinnedRenderPhases},
         render_resource::{
-            BindGroupId, BufferId, BufferUsages, DrawIndexedIndirectArgs, IndexFormat,
+            BindGroupId, Buffer, BufferId, BufferUsages, DrawIndexedIndirectArgs, IndexFormat,
             RawBufferVec, RenderPipelineId,
         },
         renderer::{RenderDevice, RenderQueue},
@@ -20,17 +22,20 @@ use bevy::{
         view::{ExtractedView, NoIndirectDrawing},
     },
 };
-use core::ops::Range;
+use core::{
+    ops::Range,
+    sync::atomic::{AtomicBool, Ordering},
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct DrawKey {
-    view: Entity,
-    pipeline: RenderPipelineId,
-    indices: BufferId,
-    format: IndexFormat,
-    characters: BindGroupId,
+pub(in crate::render) struct DrawKey {
+    pub(in crate::render) view: Entity,
+    pub(in crate::render) pipeline: RenderPipelineId,
+    pub(in crate::render) indices: BufferId,
+    pub(in crate::render) format: IndexFormat,
+    pub(in crate::render) characters: BindGroupId,
     // Canonical binding for the point page, posed centres and slot offsets.
-    posed: BindGroupId,
+    pub(in crate::render) posed: BindGroupId,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -40,9 +45,60 @@ struct Member {
     index_count: u32,
 }
 
+// A render command only has shared access to its resources. Record success
+// per run so a skipped leader cannot suppress the remaining direct draws.
+struct Run {
+    key: DrawKey,
+    range: Range<usize>,
+    submitted: AtomicBool,
+}
+
+pub(in crate::render) struct Group<'a> {
+    run: &'a Run,
+    members: &'a [Member],
+    buffer: &'a Buffer,
+    count: u32,
+}
+
+impl<'a> Group<'a> {
+    pub(in crate::render) fn covered(&self) -> bool {
+        self.run.submitted.load(Ordering::Relaxed)
+    }
+
+    pub(in crate::render) fn submit(
+        &self,
+        pass: &mut TrackedRenderPass<'a>,
+        main: MainEntity,
+        key: DrawKey,
+        capture: Option<&BillboardCapture>,
+    ) -> bool {
+        if self.run.key != key || self.members[0].main != main {
+            return false;
+        }
+        let offset = (self.run.range.start * ARGUMENT_BYTES) as u64;
+        pass.multi_draw_indexed_indirect(self.buffer, offset, self.count);
+        self.record_submission(capture);
+        trace!(
+            "Submitted voxel multi-draw view={:?} offset={offset} count={}",
+            key.view, self.count
+        );
+        true
+    }
+
+    fn record_submission(&self, capture: Option<&BillboardCapture>) {
+        self.run.submitted.store(true, Ordering::Relaxed);
+        if let Some(capture) = capture {
+            for member in self.members {
+                capture.record(member.main.id());
+            }
+        }
+    }
+}
+
 #[derive(Resource)]
-pub(in crate::render::skinning) struct DrawGroups {
-    runs: Vec<(DrawKey, Range<usize>)>,
+pub(in crate::render) struct DrawGroups {
+    runs: Vec<Run>,
+    by_draw: HashMap<(Entity, MainEntity), usize>,
     members: Vec<Member>,
     arguments: RawBufferVec<DrawIndexedIndirectArgs>,
 }
@@ -60,6 +116,7 @@ impl Default for DrawGroups {
         arguments.set_label(Some("voxel indexed draw arguments"));
         Self {
             runs: Vec::new(),
+            by_draw: HashMap::default(),
             members: Vec::new(),
             arguments,
         }
@@ -82,15 +139,30 @@ impl Member {
 }
 
 impl DrawGroups {
+    pub(in crate::render) fn lookup(&self, view: Entity, main: MainEntity) -> Option<Group<'_>> {
+        let run = self.runs.get(*self.by_draw.get(&(view, main))?)?;
+        let members = self.members.get(run.range.clone())?;
+        Some(Group {
+            run,
+            members,
+            buffer: self.arguments.buffer()?,
+            count: u32::try_from(members.len()).ok()?,
+        })
+    }
+
     // Each run addresses the same half-open range in members and arguments.
     // GPU capacity can exceed this frame's length after a view disappears.
     fn encode(&mut self, max_bytes: u64) -> Option<usize> {
         self.arguments.clear();
+        self.by_draw.clear();
         let bytes = self.members.len().checked_mul(ARGUMENT_BYTES)?;
         if bytes as u64 > max_bytes {
             return None;
         }
-        for (key, range) in &self.runs {
+        for (index, run) in self.runs.iter_mut().enumerate() {
+            *run.submitted.get_mut() = false;
+            let key = &run.key;
+            let range = &run.range;
             let members = self.members.get(range.clone())?;
             if members.is_empty() || range.start != self.arguments.len() {
                 return None;
@@ -98,9 +170,19 @@ impl DrawGroups {
             let count = u32::try_from(members.len()).ok()?;
             let offset = range.start * ARGUMENT_BYTES;
             for member in members {
+                if self
+                    .by_draw
+                    .insert((key.view, member.main), index)
+                    .is_some()
+                {
+                    return None;
+                }
                 self.arguments.push(member.argument()?);
             }
-            trace!("Voxel draw group {key:?} offset={offset} count={count} members={members:?}");
+            trace!(
+                "Voxel draw group {key:?} offset={offset} count={count} members={members:?} arguments={:?}",
+                &self.arguments.values()[range.clone()]
+            );
         }
         (self.arguments.len() == self.members.len()).then_some(bytes)
     }
@@ -109,6 +191,7 @@ impl DrawGroups {
         let Some(bytes) = self.encode(device.limits().max_buffer_size) else {
             // A partial list must never suppress a direct draw.
             self.arguments.clear();
+            self.by_draw.clear();
             self.runs.clear();
             self.members.clear();
             warn_once!("Invalid or oversized voxel draw arguments, retaining direct draws");
@@ -123,22 +206,27 @@ impl DrawGroups {
     // Never join across bins, even if a different draw function between them
     // uses none of our resources. A missing or direct-only item also ends a run.
     fn append_bin(&mut self, items: impl Iterator<Item = Option<(DrawKey, Member)>>) {
-        let mut previous = None;
+        let mut contiguous = false;
         for item in items {
             let Some((key, member)) = item else {
-                previous = None;
+                contiguous = false;
                 continue;
             };
             let index = self.members.len();
             self.members.push(member);
-            if previous == Some(key)
-                && let Some((_, range)) = self.runs.last_mut()
+            if contiguous
+                && let Some(run) = self.runs.last_mut()
+                && run.key == key
             {
-                range.end += 1;
+                run.range.end += 1;
             } else {
-                self.runs.push((key, index..index + 1));
+                self.runs.push(Run {
+                    key,
+                    range: index..index + 1,
+                    submitted: AtomicBool::new(false),
+                });
             }
-            previous = Some(key);
+            contiguous = true;
         }
     }
 }
@@ -215,6 +303,14 @@ pub(in crate::render::skinning) fn upload(
 mod tests {
     use super::*;
 
+    fn ranges(groups: &DrawGroups) -> Vec<(DrawKey, Range<usize>)> {
+        groups
+            .runs
+            .iter()
+            .map(|run| (run.key, run.range.clone()))
+            .collect()
+    }
+
     fn key() -> DrawKey {
         DrawKey {
             view: Entity::from_bits(1),
@@ -252,6 +348,48 @@ mod tests {
     }
 
     #[test]
+    fn duplicate_draw_in_one_view_cannot_suppress_a_direct_draw() {
+        let mut groups = DrawGroups::default();
+        let a = key();
+        groups.append_bin([Some((a, member(9))), None, Some((a, member(9)))].into_iter());
+        assert_eq!(groups.encode(40), None);
+    }
+
+    #[test]
+    #[ignore = "requires an indirect-capable graphics adapter"]
+    fn submission_covers_followers_and_the_requested_capture_only_in_its_view_and_frame() {
+        let gpu = crate::point_pool::tests::new_device();
+        let mut groups = DrawGroups::default();
+        let a = key();
+        let b = DrawKey {
+            view: Entity::from_bits(2),
+            ..a
+        };
+        let leader = member(9).main;
+        let follower = member(2).main;
+        let capture = BillboardCapture::new(follower.id());
+        groups.append_bin([Some((a, member(9))), Some((a, member(2)))].into_iter());
+        groups.append_bin(std::iter::once(Some((b, member(9)))));
+        groups.upload(&gpu.0, &gpu.1);
+
+        groups
+            .lookup(b.view, leader)
+            .unwrap()
+            .record_submission(Some(&capture));
+        assert!(!capture.submitted(follower.id()));
+        assert!(!groups.lookup(a.view, follower).unwrap().covered());
+        groups
+            .lookup(a.view, leader)
+            .unwrap()
+            .record_submission(Some(&capture));
+        assert!(capture.submitted(follower.id()));
+        assert!(groups.lookup(a.view, follower).unwrap().covered());
+
+        groups.upload(&gpu.0, &gpu.1);
+        assert!(!groups.lookup(a.view, follower).unwrap().covered());
+    }
+
+    #[test]
     fn argument_limits_reject_oversize_frames_bad_runs_and_slot_overflow() {
         let mut groups = DrawGroups::default();
         let a = key();
@@ -259,7 +397,7 @@ mod tests {
         assert_eq!(groups.encode(5_320), Some(5_320));
         assert_eq!(groups.encode(5_319), None);
         for invalid in [0..0, 1..266, 0..265, 0..267] {
-            groups.runs[0].1 = invalid;
+            groups.runs[0].range = invalid;
             assert_eq!(groups.encode(5_320), None);
         }
         let mut last = member(0);
@@ -336,7 +474,7 @@ mod tests {
         // An intervening non-voxel bin cannot be folded into either run.
         groups.append_bin(std::iter::once(Some((a, member(6)))));
         assert_eq!(
-            groups.runs,
+            ranges(&groups),
             [(a, 0..2), (b, 2..3), (a, 3..4), (a, 4..5), (a, 5..6)]
         );
         assert_eq!(groups.members, [9, 2, 5, 3, 8, 6].map(member));
@@ -373,7 +511,7 @@ mod tests {
         ] {
             let mut groups = DrawGroups::default();
             groups.append_bin([Some((a, member(4))), Some((b, member(7)))].into_iter());
-            assert_eq!(groups.runs, [(a, 0..1), (b, 1..2)]);
+            assert_eq!(ranges(&groups), [(a, 0..1), (b, 1..2)]);
         }
     }
 }
