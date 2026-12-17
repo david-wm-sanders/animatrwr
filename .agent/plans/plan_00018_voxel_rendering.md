@@ -1,12 +1,12 @@
 # animatrwr — Voxel rendering and GPU draw strategies
 
-**Status** — 6C complete · 6D next · CPU-built multi-draw indirect (E5) · Bevy 0.20.1
+**Status** — 6C complete · 7B next · Compute skinning with direct indexed draws · Bevy 0.20.1
 
 Can we render the existing voxel point buffers directly, keep the depth-aware outlines and sustain 60 FPS in a fully visible LAB BENCH grid? Investigate frame time, geometry memory and grid entry cost separately.
 
 **Decision** — Keep the [shared index buffer](#c3--share-one-index-buffer-across-models), D2's shared pose table and [8-byte point records](#52-results) at `1256e24`. Use [`8e98d58`](#pre-64--verify-and-establish-the-pooling-reference) as the full-detail reference for pooling. Keep direct indexed draws. [hollowrwr](plan_00019_hollowrwr.md) lets authors optimise a copy of a model offline. Neither that tool nor further draw experiments block pooling. Stage 4 remains deferred.
 
-**Next decision** — [Adapt character writes to the gaps between changed rows](#6c4a--plan-the-cheapest-merges). Use `d4446f9` as the exact-range control and measure how many writes to allow before adopting a budget. Keep `e336454` as the one-draw uniform control and the remaining 6B.3 visual comparisons and 6B.4 timings open. Explore E5, E6 and compute skinning separately after 6C.
+**Next decision** — Does [compute skinning](#stage-7b--compute-skinning) save enough vertex work to justify writing and reading posed centres? Keep [6C](#6c4d--compare-and-decide) at `04270cd` as the reference and fallback. Test skinning with direct draws first. Then build just enough [CPU indirect submission](#stage-6d--cpu-built-multi-draw-indirect) to validate [GPU culling](#stage-7a--gpu-built-indirect-commands-and-counts). The stage numbers stay stable across this change of order.
 
 **Current builds** — The viewer, LAB BENCH, Photographrwr and standalone plugin use pooled points, the shared pose table and the shared index buffer by default. Use `cargo dev` with no renderer flags. Revision `569c0b0` preserves both paths for the deferred comparison. The original baseline is `e992a54`. Revision `14580b2` preserves the four earlier experimental configurations.
 
@@ -25,9 +25,10 @@ Can we render the existing voxel point buffers directly, keep the depth-aware ou
 | 6A | [Share material bindings](#stage-6a--share-material-bindings) | [6A.5 · Custom bind groups](#6a5--replace-bevy-materials-with-custom-bind-groups) complete · 6A.6–7 deferred |
 | 6B | [Compare draw submission options](#stage-6b--compare-draw-submission-options) | [6B.2 · One draw](#6b2--submit-both-layers-in-one-draw) complete · Remaining 6B.3–4 checks deferred |
 | 6C | [Shared character storage table](#stage-6c--shared-character-storage-table) | [Complete](#6c4d--compare-and-decide) · Direct indexed draws with `G = 1, B = 8` |
-| 6D | [CPU-built multi-draw indirect](#stage-6d--cpu-built-multi-draw-indirect) | **Next** · E5 |
-| 7A | [GPU-built indirect commands and counts](#stage-7a--gpu-built-indirect-commands-and-counts) | Planned · E6 |
-| 7B | [Compute skinning](#stage-7b--compute-skinning) | Planned · F · Independent of E6 |
+| 7B | [Compute skinning](#stage-7b--compute-skinning) | **Next** · F · CPU visibility and 6C direct draws |
+| 6D | [CPU-built multi-draw indirect](#stage-6d--cpu-built-multi-draw-indirect) | After 7B review · E5 · Minimal reference for 7A |
+| 7A | [GPU-built indirect commands and counts](#stage-7a--gpu-built-indirect-commands-and-counts) | After 6D · E6 · Vertex skinning |
+| 7A + 7B | [Combine GPU culling and compute skinning](#combine-gpu-culling-and-compute-skinning) | Conditional on both results |
 | 8 | [Verify and decide](#stage-8--verify-and-decide) | Pending · Checkpoint C |
 
 ## A + D2 production baseline
@@ -198,10 +199,14 @@ flowchart TD
     MC --> I[6B.1–2 · One render child and one two-instance draw]
     I -.-> IC[6B.3–4 · Outstanding visual and timing comparisons]
     I --> CT[6C · Shared character table with direct draws]
-    CT --> MDI[6D · E5 CPU-built indirect commands]
-    MDI --> GPU[7A · E6 GPU-built commands and counts]
-    GPU --> SK[7B · Compute skinning as a separate experiment]
-    SK --> V[Stage 8 · Verify and decide]
+    CT --> SK[7B · Compute skinning with direct draws]
+    SK -->|Review then restore vertex skinning| MDI[6D · CPU indirect reference]
+    MDI -->|Reuse argument layout and groups| GPU[7A · GPU culling and indirect counts]
+    GPU --> BOTH{Both experiments promising?}
+    BOTH -->|Yes| COMB[Combine culling and compute skinning]
+    BOTH -->|No| V[Stage 8 · Verify and decide]
+    COMB --> V
+    SK -.->|Direct draws remain available| V
     IC -.-> V
 ```
 
@@ -1108,7 +1113,7 @@ The expected saving is CPU work in extraction, culling, queueing and submission.
 
 #### Batching across characters
 
-6B.2 combines two layers of **one** character. Batching across characters lets several characters share a submission while keeping different models, transforms, clips, playback times and colours. [6C](#stage-6c--shared-character-storage-table) prepares the data. E5 and E6 are the next submission experiments. Keep E2–E4 and E7 as alternatives.
+6B.2 combines two layers of **one** character. Batching across characters lets several characters share a submission while keeping different models, transforms, clips, playback times and colours. [6C](#stage-6c--shared-character-storage-table) prepares the data. After the independent 7B skinning test, use E5 as a small reference for E6. Keep E2–E4 and E7 as alternatives.
 
 | Option | Approach | Trade-off |
 | --- | --- | --- |
@@ -1482,9 +1487,57 @@ The clearest adverse result was cold entry in the stationary full view. Gap 128 
 
 The [bounding-range fallback](#future-research-outside-the-initial-comparison) remains deferred.
 
+### Stage 7 — Evaluate compute skinning and culling
+
+Use the same 6C character table, pooled point pages, pose table and shared index buffer throughout. Keep the table read-only in shaders and leave CPU animation evaluation unchanged. The experiments answer two separate questions. Does skinning once per voxel help? Does moving visibility and draw preparation onto the GPU help?
+
+| Experiment | Visibility | Skinning | Submission | Required capability beyond 6C |
+| --- | --- | --- | --- | --- |
+| 7B · F | CPU | Compute | Direct | Compute and enough writable storage for posed centres |
+| 6D · E5 | CPU | Vertex | CPU-built arguments and CPU count | Indirect execution and non-zero indirect first instance. Check whether multi-draw is native or emulated |
+| 7A · E6 | GPU | Vertex | GPU-built arguments and GPU count | E5 capabilities plus compute, writable argument and count buffers and indirect count support |
+
+The local RTX 5070 Ti reported `multiDrawIndirect`, `drawIndirectFirstInstance` and `drawIndirectCount` in `vulkaninfo`. Confirm the features and limits enabled on Bevy's actual render device before each experiment. Keep 6C available on unsupported devices. A missing indirect feature leaves 7B viable.
+
+### Stage 7B — Compute skinning
+
+**F** — Transform each visible voxel centre once per posed character. Reuse it across four corners and both layers. Keep CPU culling and one direct two-instance indexed draw per visible character. This test can run independently of both indirect experiments.
+
+```mermaid
+flowchart LR
+    A[CPU pose evaluation] --> B[Pose table]
+    B --> C[Compute skinning]
+    P[Packed point pages] --> C
+    T[Read-only character table] --> C
+    V[Visible characters] --> C
+    C --> S[Writable posed centres]
+    S --> M[Main instance]
+    S --> O[Outline instance]
+    K[Per-view camera] --> M
+    K --> O
+```
+
+#### 7B.1 — Map visible points to scratch storage
+
+- [ ] Record compute limits, available storage bindings and scratch capacity. Start with the union of CPU-visible characters across views. Map each character's point range to an independent output range. Two characters sharing a model can have different poses.
+- [ ] Budget 16 bytes per posed centre, about 8.58 MiB for 562,442 full-grid voxels. Check growth, empty ranges and buffer replacement. Keep immutable points, colours and bone assignments intact.
+
+#### 7B.2 — Skin once and reuse both layers
+
+- [ ] Dispatch after point and pose uploads and before the first consuming draw. Write model-space centres to scratch. Keep camera-facing expansion, outline width and depth adjustment in the vertex shader.
+- [ ] Compare matched direct-draw images with 6C. Check skinning bypass, cross-fades, movement, independent poses, pose-slot recycling, model reloads, simultaneous cameras and frozen captures. Share results across views only when source and pose match.
+- [ ] Start by recomputing visible centres each frame. Test paused reuse separately and invalidate on pose, source or allocation changes.
+
+#### 7B.3 — Measure and review
+
+- [ ] Compare the single viewer and full and partial grids, playing and paused. The full grid has 562,442 centres across 266 models and 4,499,536 logical billboard corners. Measure actual shader work where possible. Each voxel uses just one bone.
+- [ ] Record dispatch, barriers, scratch capacity, storage traffic, vertex time and total frame time. Separate the cost of preparing the visible ranges from the GPU work.
+
+**Review** — Decide whether to retain compute skinning for a combined trial. Carry the results forward and restore 6C vertex skinning for 6D and 7A regardless of the outcome.
+
 ### Stage 6D — CPU-built multi-draw indirect
 
-**E5** — Keep CPU culling and vertex skinning. Change how visible draws reach the GPU. A multi-draw call can submit many logical draws with different index counts, including a catalogue of unique models.
+**E5** — After 7B review, build the smallest CPU reference that can validate 7A. Keep CPU culling and vertex skinning. Reuse the group definitions, argument layout and submission checks in the GPU prototype.
 
 ```mermaid
 flowchart LR
@@ -1500,18 +1553,16 @@ flowchart LR
 - [ ] Check device support for indirect execution, [non-zero indirect first instance](https://docs.rs/wgpu/30.0.2/wgpu/struct.Features.html#associatedconstant.INDIRECT_FIRST_INSTANCE) and native versus emulated multi-draw. Keep the direct table path for unsupported adapters and as a reference.
 - [ ] Build commands per camera and compatible pipeline, index buffer and format, character table, point page and pose buffer. Preserve ordering and split batches where other draws intervene. Keep frozen and live pose bindings distinct.
 - [ ] Use one 20-byte indexed argument per character. Set `index_count = 6 * point_count`, `instance_count = 2`, `first_index = 0`, `base_vertex = 0` and `first_instance = 2 * character_slot`. Validate ranges and overflow before emitting a command. For 266 characters this is 5,320 bytes of arguments.
-- [ ] Compare direct draws, single indexed indirect and `multi_draw_indexed_indirect` with the CPU supplying the command count. Acknowledge only entities included in a submitted batch on the intended view. Verify missing draws cannot produce a successful capture.
-- [ ] Then test command reuse. Invalidate on visible membership, ordering, binding, slot, count or index format changes. Animation alone can leave commands unchanged when visibility is stable. Measure rebuilds, uploaded bytes, API calls, underlying draws and timing separately.
+- [ ] Submit `multi_draw_indexed_indirect` with a CPU count. Save the ordered visible IDs and arguments per group for 7A. Compare images and draw membership with 6C. Acknowledge only entities submitted on the intended view. Verify missing draws cannot produce a successful capture.
+- [ ] Record a short timing comparison with 6C, including argument construction, upload bytes, API calls and underlying draws. Use single indexed indirect only to isolate a discrepancy.
 
-**Review** — Compare against 6C with matching visible sets. Retain a reproducible CPU-built list for validating E6 even if native multi-draw gives little benefit.
+**Review** — Confirm E5 reproduces the direct result before moving command generation to compute. Its value as a reference remains even if submission time does not improve.
 
-### Stage 7 — Evaluate compute skinning and culling
+**Deferred** — Revisit command caching, CPU tuning and extensive standalone benchmarks only if E5 becomes a production candidate. Cached commands must be invalidated when visible membership, ordering, bindings, slots, counts or index formats change.
 
-Run E6 first with the existing vertex shader. Then evaluate skinning independently with a fixed submission path. Either experiment can succeed without the other.
+### Stage 7A — GPU-built indirect commands and counts
 
-#### Stage 7A — GPU-built indirect commands and counts
-
-**E6** — Move visibility selection and command construction into compute. Keep CPU animation evaluation and vertex skinning unchanged for the first comparison.
+**E6** — Move visibility selection and command construction into compute. Use the 6D argument layout and group boundaries with vertex skinning. Compare against E5 to isolate GPU visibility and command construction, and against 6C to see the overall cost.
 
 ```mermaid
 flowchart LR
@@ -1528,33 +1579,17 @@ flowchart LR
 
 - [ ] Check [indirect count support](https://docs.rs/wgpu/30.0.2/wgpu/struct.Features.html#associatedconstant.MULTI_DRAW_INDIRECT_COUNT). Use separate per-view, per-group writable argument and count buffers with storage and indirect usage. Reset counts before dispatch, bound all writes, clamp the maximum command count and test zero visible characters.
 - [ ] Supply all eligible candidates, including those excluded by CPU frustum culling. Preserve render layers and explicit visibility. Start with existing [animated bounds](../../crates/bevy_voxel_anim/src/bounds.rs) and separate point-count and group metadata. Keep the character table read-only.
-- [ ] Preserve draw order where needed for depth ties. Compare visible IDs, counts and images against E5 in full, partial, empty and moving views. Check frustum edges, slot reuse and camera changes. Keep capture cameras on a confirmed direct path until GPU-selected membership can be verified without false acknowledgements.
+- [ ] Preserve draw order where needed for depth ties. Compare ordered visible IDs, arguments, counts and images against E5 in full, partial, empty and moving views. Check frustum edges, slot reuse and camera changes. Keep capture cameras on a confirmed direct path until GPU-selected membership can be verified without false acknowledgements.
 - [ ] Submit `multi_draw_indexed_indirect_count` without a synchronous CPU count readback. Measure candidate preparation, bounds uploads, compute dispatch, compaction, GPU time and CPU submission separately. The full grid is the control for added overhead when nothing is culled.
 
-#### Stage 7B — Compute skinning
+**Review** — Report full-grid overhead separately from savings in partial, empty and moving views. Decide whether GPU culling merits further work even if compute skinning was set aside.
 
-**F** — Transform each visible voxel centre once per posed character. Reuse it across four corners and both layers. Hold visibility and command generation fixed for the first A/B test.
+### Combine GPU culling and compute skinning
 
-```mermaid
-flowchart LR
-    A[CPU pose evaluation] --> B[Pose table]
-    B --> C[Compute skinning]
-    P[Packed point pages] --> C
-    T[Read-only character table] --> C
-    V[Visible characters] --> C
-    C --> S[Writable posed centres]
-    S --> M[Main instance]
-    S --> O[Outline instance]
-    K[Per-view camera] --> M
-    K --> O
-```
+Proceed only if both independent reviews justify a combined trial. Otherwise take the viable options directly to Stage 8.
 
-- [ ] Start with 6C direct draws or a verified E5 build. Map work to each character's point range. Write model-space posed centres into separate scratch ranges. Keep immutable points, colours and bone assignments intact. Two characters sharing a model can have different poses.
-- [ ] Keep camera-facing expansion, outline width and depth adjustment in the vertex shader. Compare 562,442 centre calculations with 4,499,536 logical billboard corners in the full grid. Measure actual shader work. A 16-byte scratch record costs about 8.58 MiB for that grid.
-- [ ] Check paused reuse, skinning bypass, cross-fades, movement, pose-slot recycling, model reloads, simultaneous cameras and frozen captures. Track invalidation by pose and source identity. Share computed centres between views only when the pose and source match.
-- [ ] Compare dispatch, barriers, storage traffic, scratch capacity, vertex time and total frame time. A single bone per voxel makes the current arithmetic inexpensive. Combine with E6 only after recording each result separately.
-
-**Combined experiment** — If both paths are useful, generate visibility and commands per view, skin the union of required characters, then submit each view with its own counts. Preserve the direct path for comparisons and unsupported adapters.
+- [ ] Generate visibility and commands per view, skin the union of required characters once, then submit each view with its own counts. Keep frozen snapshots separate from live poses.
+- [ ] Compare the combined result with 6C, 7B alone and 7A alone. Check per-view images, duplicate work across cameras, synchronisation costs and total frame time.
 
 ```mermaid
 flowchart TD
@@ -1633,7 +1668,8 @@ flowchart TD
 | 6C.2 · [Instance selection](#6c2--select-the-character-with-the-instance-index) | Based on `97901f2` · Five identical PNGs · Workspace 258 passed, 20 ignored · 12 selected GPU and capture tests passed separately, plus the mixed-page experiment | Full uploads remain the control for 6C.3. No timing claims. |
 | 6C.3 · [Changed rows](#6c3--upload-only-changed-records) | `d4446f9` · Zero settled character writes in both views · Five matching release images · Seven F12 captures | Carry exact ranges into 6C.4 as the control for adaptive gap merging. |
 | 6C.4 · [Upload policy comparison](#6c4d--compare-and-decide) | `1607dde` · 72 Standard sessions · 23 matching images per build · 266 matching catalogue portraits | Approved · 6C closed. Keep `04270cd` with `G = 1, B = 8` as the E5 baseline. |
-| 6D · E5 CPU submission | | |
-| 7A · E6 GPU visibility | | |
 | 7B · Compute skinning | | |
+| 6D · E5 CPU reference | | |
+| 7A · E6 GPU visibility | | |
+| 7A + 7B · Combined experiment | | |
 | C · Production recommendation | | |
