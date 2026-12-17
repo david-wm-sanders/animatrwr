@@ -1,8 +1,8 @@
 # animatrwr — Smart Cargo target cleaning
 
-**Status** — Implemented · Debug profile refreshed on Windows · Dynamic viewer warm
+**Status** — Archived 17 December 2026 · Implemented and verified on Windows · Native Linux and macOS checks remain open
 
-Extend the [cleaning skill](../skills/smart-cargo-target-dir-cleaning-strategy/SKILL.md) with a portable Python tool. Help an agent explain what grew, find old build variants and remove exactly what it reviewed. Preserve the fast edit cycle for `cargo dev`.
+Extend the [cleaning skill](../../skills/smart-cargo-target-dir-cleaning-strategy/SKILL.md) with a portable Python tool. Help an agent explain what grew, find old build variants and remove exactly what it reviewed. Preserve the fast edit cycle for `cargo dev`.
 
 ## Progress
 
@@ -22,7 +22,7 @@ Extend the [cleaning skill](../skills/smart-cargo-target-dir-cleaning-strategy/S
 - [x] Check Cargo metadata, aliases, worktrees, workspace targets and current experiments.
 - [x] Measure logical sizes, file identities, link counts and the newest write anywhere in each incremental variant.
 
-Read-only survey on Windows at `619790f`, 17 December 2026. One worktree, six packages, shared target and build directory at `./target`. The [dev alias](../../.cargo/config.toml) runs with `bevy/dynamic_linking`. The [compute skinning comparison](plan_00018_voxel_rendering.md) needs both renderer configurations and its saved evidence.
+Read-only survey on Windows at `619790f`, 17 December 2026. One worktree, six packages, shared target and build directory at `./target`. The [dev alias](../../../.cargo/config.toml) runs with `bevy/dynamic_linking`. The [compute skinning comparison](../plan_00018_voxel_rendering.md) needs both renderer configurations and its saved evidence.
 
 | Area | Logical GiB | Finding |
 | --- | ---: | --- |
@@ -70,9 +70,9 @@ flowchart LR
 
 ### Results · 17 December 2026
 
-[The tool](../skills/smart-cargo-target-dir-cleaning-strategy/cargo_target.py) requires Python 3.11 or later. The default probe matched the independent survey above. It identified 75 hashed test executable and PDB pairs with workspace fingerprints. Four lacked a matching current target name. Preserve those pending separate investigation. No live builds were run, so the counts establish no deletion budget.
+[The tool](../../skills/smart-cargo-target-dir-cleaning-strategy/cargo_target.py) requires Python 3.11 or later. The default probe matched the independent survey above. It identified 75 hashed test executable and PDB pairs with workspace fingerprints. Four lacked a matching current target name. Preserve those pending separate investigation. No live builds were run, so the counts establish no deletion budget.
 
-All eight [tests](../skills/smart-cargo-target-dir-cleaning-strategy/test_cargo_target.py) passed on Windows with Python 3.14.2. The end-to-end test compiled a disposable Cargo package offline, protected its live test executable, removed a selected obsolete dependency cache and verified retained links. Other checks covered test symbols, unexpected files, busy processes, directory links, missing locks, stale metadata, changed manifests, tracked files, invalid IDs, replay and confirmation.
+All eight [tests](../../skills/smart-cargo-target-dir-cleaning-strategy/test_cargo_target.py) passed on Windows with Python 3.14.2. The end-to-end test compiled a disposable Cargo package offline, protected its live test executable, removed a selected obsolete dependency cache and verified retained links. Other checks covered test symbols, unexpected files, busy processes, directory links, missing locks, stale metadata, changed manifests, tracked files, invalid IDs, replay and confirmation.
 
 ```text
 python .agent/skills/smart-cargo-target-dir-cleaning-strategy/cargo_target.py probe --limit 10
@@ -86,7 +86,7 @@ python -B -m unittest discover -s .agent/skills/smart-cargo-target-dir-cleaning-
 - [x] Add a separate `experiments` probe. Match runs against project plans, prioritise archived work and protect active, mixed and unidentified runs. Include source line numbers and exact candidate files in the report.
 - [x] Keep experiment builds and numbered PNG sequences separately selectable. Preserve source, crates, scripts, logs, raw measurements, named captures and final previews. Keep ordinary Cargo profiles outside this workflow.
 - [x] Require the agent to check indirect references and summarise test outcomes, benchmark measurements and decisions where removal would invalidate the evidence. Replace obsolete links before deletion and check the resulting documents afterwards.
-- [x] Revalidate plan contents and target inventory during `review-experiments` and `apply-experiments`. Reject directly referenced files and changed reports. Use the [skill workflow](../skills/smart-cargo-target-dir-cleaning-strategy/SKILL.md#6-review-historical-experiments) for future cleanups.
+- [x] Revalidate plan contents and target inventory during `review-experiments` and `apply-experiments`. Reject directly referenced files and changed reports. Use the [skill workflow](../../skills/smart-cargo-target-dir-cleaning-strategy/SKILL.md#6-review-historical-experiments) for future cleanups.
 
 **Verification · 17 December 2026** — All 11 tests passed on Windows. In a disposable workspace, adding an active plan invalidated an approved experiment review. Removing the conflict allowed the selected binary and symbols to be deleted while the source, logs, measurements, frames and final preview survived. The real read-only probe identified the archived package discovery run, held the rotation run shared by Plans 00016 and 00017, and found no selectable files in the point cloud baseline. No real experiment was cleaned or historical reference removed.
 
@@ -104,7 +104,7 @@ The embedded path convention remains toolchain-dependent. A sample of 30 files e
 
 ## Stage 7 — Retired debug outputs
 
-- [x] Add a separate [retired program inventory](../skills/smart-cargo-target-dir-cleaning-strategy/SKILL.md#retired-debug-outputs) for experimental tests, binaries and examples. Check Cargo targets, fingerprints, dep-info, source presence, plan references and verified live outputs.
+- [x] Add a separate [retired program inventory](../../skills/smart-cargo-target-dir-cleaning-strategy/SKILL.md#retired-debug-outputs) for experimental tests, binaries and examples. Check Cargo targets, fingerprints, dep-info, source presence, plan references and verified live outputs.
 - [x] Group executable and PDB companions. Protect top-level debug aliases by default. Support explicit review of matching hard links together with the original pair.
 - [x] Require two independent reasons, preserve the six-hour minimum age and revalidate the complete selection before removal.
 
@@ -115,7 +115,7 @@ The read-only scan matched the earlier inventory and found 15 groups totalling 1
 ## Stage 8 — Preferred debug refresh
 
 - [x] Replace the debug profile at the user's request. Retain the previous profile until the replacement builds and the repeated dynamic build is fresh. Preserve release, experimental outputs and logs.
-- [x] Make [review-refresh and apply-refresh](../skills/smart-cargo-target-dir-cleaning-strategy/SKILL.md#preferred-fast-path--refresh-the-debug-profile) the preferred workflow for substantial cleanups. Keep the selective paths for other cases.
+- [x] Make [review-refresh and apply-refresh](../../skills/smart-cargo-target-dir-cleaning-strategy/SKILL.md#preferred-fast-path--refresh-the-debug-profile) the preferred workflow for substantial cleanups. Keep the selective paths for other cases.
 - [x] Test an offline rebuild, review drift, unexpected files, links, recovery on build failure and refusal to remove the previous profile if Cargo still rebuilds the viewer.
 
 ### Windows results · 17 December 2026 · based on `d791371`
