@@ -132,15 +132,22 @@ pub(crate) fn prepare(
 }
 
 fn read(gpu: &RenderResources, page: &GpuShaderBuffer) -> Vec<u8> {
-    let size = page.buffer.size();
+    read_buffer(gpu, &page.buffer)
+}
+
+pub(crate) fn read_buffer(
+    gpu: &RenderResources,
+    buffer: &bevy::render::render_resource::Buffer,
+) -> Vec<u8> {
+    let size = buffer.size();
     let staging = gpu.0.create_buffer(&BufferDescriptor {
-        label: Some("point page readback"),
+        label: Some("storage buffer readback"),
         size,
         usage: BufferUsages::COPY_DST | BufferUsages::MAP_READ,
         mapped_at_creation: false,
     });
     let mut encoder = gpu.0.create_command_encoder(&default());
-    encoder.copy_buffer_to_buffer(&page.buffer, 0, &staging, 0, size);
+    encoder.copy_buffer_to_buffer(buffer, 0, &staging, 0, size);
     gpu.1.submit([encoder.finish()]);
     let slice = staging.slice(..);
     slice.map_async(MapMode::Read, |result| result.unwrap());

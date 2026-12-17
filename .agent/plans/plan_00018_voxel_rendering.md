@@ -1,6 +1,6 @@
 # animatrwr — Voxel rendering and GPU draw strategies
 
-**Status** — 6B.2 complete · 6C next · Shared character storage table · Bevy 0.20.1
+**Status** — 6C.1 complete · 6C.2 next · Shared character storage table · Bevy 0.20.1
 
 Can we render the existing voxel point buffers directly, keep the depth-aware outlines and sustain 60 FPS in a fully visible LAB BENCH grid? Investigate frame time, geometry memory and grid entry cost separately.
 
@@ -24,7 +24,7 @@ Can we render the existing voxel point buffers directly, keep the depth-aware ou
 | 6 | [Pool immutable voxel points](#stage-6--pool-immutable-voxel-points) | Complete · E1 accepted · [Results](#64-results--9181a3a) |
 | 6A | [Share material bindings](#stage-6a--share-material-bindings) | [6A.5 · Custom bind groups](#6a5--replace-bevy-materials-with-custom-bind-groups) complete · 6A.6–7 deferred |
 | 6B | [Compare draw submission options](#stage-6b--compare-draw-submission-options) | [6B.2 · One draw](#6b2--submit-both-layers-in-one-draw) complete · Remaining 6B.3–4 checks deferred |
-| 6C | [Shared character storage table](#stage-6c--shared-character-storage-table) | **Next** · Keep direct indexed draws |
+| 6C | [Shared character storage table](#stage-6c--shared-character-storage-table) | 6C.1 complete · **6C.2 next** · Keep direct indexed draws |
 | 6D | [CPU-built multi-draw indirect](#stage-6d--cpu-built-multi-draw-indirect) | Planned · E5 |
 | 7A | [GPU-built indirect commands and counts](#stage-7a--gpu-built-indirect-commands-and-counts) | Planned · E6 |
 | 7B | [Compute skinning](#stage-7b--compute-skinning) | Planned · F · Independent of E6 |
@@ -1155,10 +1155,30 @@ flowchart LR
 
 #### 6C.1 — Establish the table and slot lifetime
 
-- [ ] Preserve a release build and matched captures from `e336454`. Record the current group 2 layout, extraction and upload path, visible draws and buffer capacity. Keep the comparison on the same adapter and settings.
-- [ ] Define a render-world slot per live or frozen billboard entity. Keep character slots independent of pose rows. Multiple frozen photographs can each use pose row zero in different buffers. The same character seen by two cameras should reuse its row.
-- [ ] Verify Rust and [WESL](../../crates/bevy_voxel_anim/src/skinned_billboard.wesl) storage layout, 64-byte array stride, vertex storage binding limits and checked instance arithmetic. Keep point counts and page identity in draw metadata. The record already contains the point offset and pose slot.
-- [ ] Protect slots from stale entity generations and queued work. Handle first insertion, temporary culling, capture cleanup, despawn, slot reuse, growth and device recovery. Rebuild the group when its backing buffer changes. Start with full uploads to isolate the binding change.
+- [x] Preserve a release build and matched captures from `e336454`. Record the current group 2 layout, extraction and upload path, visible draws and buffer capacity. Keep the comparison on the same adapter and settings.
+- [x] Define a render-world slot per live or frozen billboard entity. Keep character slots independent of pose rows. Multiple frozen photographs can each use pose row zero in different buffers. The same character seen by two cameras should reuse its row.
+- [x] Verify Rust and [WESL](../../crates/bevy_voxel_anim/src/skinned_billboard.wesl) storage layout, 64-byte array stride, vertex storage binding limits and checked instance arithmetic. Keep point counts and page identity in draw metadata. The record already contains the point offset and pose slot.
+- [x] Protect slots from stale entity generations and queued work. Handle first insertion, temporary culling, capture cleanup, despawn, slot reuse, growth and device recovery. Rebuild the group when its backing buffer changes. Start with full uploads to isolate the binding change.
+
+**Uniform baseline · `e336454`** — Saved the release executable, commands, hashes and five 640 × 640 PNGs under `target/voxel-rendering/e336454/baseline/`. Only the plan changed by `481ca22`. The agent, panda, pink cowboy, sticks and Workshop captures match the earlier references byte for byte. Extraction copies validated visible characters into render components. Bevy's `UniformComponentPlugin` uploads them each frame. Group 2 binding 0 is a vertex uniform with a per-draw dynamic offset.
+
+A separate instrumented build from `git archive e336454` counted successful indexed submissions and actual uniform allocations. Quick, 800 × 600, running, AutoNoVsync, RTX 5070 Ti Vulkan. Logs are in `target/voxel-rendering/e336454/{full,partial}.log`. Use these runs for counts only.
+
+| View | Draws per settled frame | Group 2 capacity | After exit |
+| --- | ---: | ---: | ---: |
+| Initial single | 1 | 64 B | — |
+| Full grid | 266 | 17,024 B | 17,024 B |
+| Partial grid | 171–173 | 11,072 B | 11,072 B |
+
+**Table and layout** — [CharacterTable](../../crates/bevy_voxel_anim/src/render/characters.rs) keys rows by the complete render entity, including generation. Extraction requests each valid row before checking visibility. Cameras share the same row, and separate captures keep independent rows even when each pose buffer uses row zero. Draw metadata retains the point count and page identity.
+
+The two-record storage test checks Rust bytes against `encase` and the field order and types in WESL. Three affine vectors and four packed words occupy 64 bytes per row. The read-only vertex binding has no dynamic offset. Capacity respects the device buffer and binding sizes, addressable memory and the exclusive end of `2*s..2*s+2`. The vertex stage needs two storage bindings for points and poses, one for characters and a fourth when Bevy stores visibility ranges in a storage buffer.
+
+**Lifecycle** — Debug builds prepare the storage table alongside the uniform renderer. Release builds skip the extra table and uploads. Both still draw from uniforms until 6C.2. Each frame reconciles the extracted set before reusing vacant rows, clears interior holes and trims trailing rows. Full writes follow previous queue submissions. GPU capacity grows geometrically within device limits. A replacement buffer gets a new bind group. Empty tables drop the binding and retain buffer capacity. Bevy recreates the resource on render startup.
+
+Tests cover duplicate requests, distinct captures, culling, invalid input, removal, generation reuse and exhaustion. GPU readback checked full records, binding reuse, growth and the previous allocation on two independently initialised devices. F12 capture and cleanup passed. Device recreation was tested without forcing a driver loss.
+
+**Verification** — Formatting, workspace all-target checks, strict Clippy, workspace tests and standalone plugin tests and docs passed. The additional GPU checks covered character storage, uniform stride, point pool growth, group 3 bindings, shared indices, two F12 cases and five Photographrwr cases. See `target/voxel-rendering/e336454/checks.txt` and the final run logs ending in `2.log`. The uniform test also confirmed a 17,024-byte write after returning to one character. No timing comparison yet.
 
 #### 6C.2 — Select the character with the instance index
 
@@ -1333,7 +1353,7 @@ flowchart TD
 | 6B · [Two-instance draw](#6b1--combine-main-and-outline-data) | User selected this experiment next | Combine main and outline submission before considering batching across characters. |
 | 6B.1 · [Packed widths](#6b1--combine-main-and-outline-data) | Based on `bf026b4` · 64-byte stride and five identical PNGs | Retain two submissions until 6B.2. |
 | 6B.2 · [One draw](#6b2--submit-both-layers-in-one-draw) | `e336454` · User confirmed `cargo dev` · 266 records occupy 17,024 bytes in the GPU test | Use this revision as the 6C control. Remaining 6B.3–4 checks are open. |
-| 6C · Character table | | |
+| 6C.1 · [Table and slot lifetime](#6c1--establish-the-table-and-slot-lifetime) | Based on `481ca22` · Workspace 258 passed, 19 ignored · 12 selected GPU and capture tests passed separately | Keep uniforms for the control. Switch draw selection in 6C.2 before measuring upload changes in 6C.3. |
 | 6D · E5 CPU submission | | |
 | 7A · E6 GPU visibility | | |
 | 7B · Compute skinning | | |

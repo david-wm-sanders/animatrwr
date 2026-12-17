@@ -43,7 +43,7 @@ struct FullMatrixCharacter {
     outline_depth_offset: f32,
 }
 
-fn sample() -> Character {
+pub(super) fn sample() -> Character {
     Character::new(
         &GlobalTransform::from_translation(Vec3::new(-3., 2., 7.)),
         7,

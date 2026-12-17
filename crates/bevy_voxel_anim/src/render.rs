@@ -1,6 +1,7 @@
 //! Shared index buffer draws in the host camera's ordinary opaque phase.
 //! Each character draws a shared index prefix twice in one instanced submission.
 mod bindings;
+mod characters;
 pub use bindings::VoxelBindGroups;
 mod shared_index_buffer;
 #[cfg(test)]
@@ -74,7 +75,8 @@ const FLAG_BONE_COLOR: u32 = 1 << 16;
 const BIAS_SHIFT: u32 = 17;
 
 /// Group 2 mirrors `Character` in `skinned_billboard.wesl` and describes both layers.
-#[derive(Component, Clone, ShaderType)]
+#[repr(C)]
+#[derive(Component, Clone, Copy, Default, ShaderType, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct Character {
     // First three rows of the affine transform, including translation.
     world_from_local: [Vec4; 3],
@@ -136,6 +138,7 @@ fn extract_billboards(
     draws: Extract<Query<DrawQuery, With<BillboardDraw>>>,
     assets: Extract<Res<Assets<ShaderBuffer>>>,
     mut groups: ResMut<VoxelBindGroups>,
+    mut table: Option<ResMut<characters::CharacterTable>>,
     mut previous_len: Local<usize>,
 ) {
     let mut values = Vec::with_capacity(*previous_len);
@@ -150,6 +153,10 @@ fn extract_billboards(
             && let Some(character) =
                 Character::new(world, tag.value, buffers.points.point_offset(), appearance)
         {
+            // Reserve a single row across all views, even when temporarily culled.
+            if let Some(table) = table.as_deref_mut() {
+                table.request(entity, character);
+            }
             groups.request(buffers, visible.get());
             if visible.get() {
                 values.push((entity, (buffers.clone(), character)));
@@ -173,6 +180,15 @@ pub(super) fn register(app: &mut App) {
         UniformComponentPlugin::<Character>::default(),
     ));
     super::point_pool::register(app.sub_app_mut(RenderApp));
+    // Exercise storage uploads alongside the uniform control until group 2 switches.
+    if cfg!(debug_assertions) {
+        app.sub_app_mut(RenderApp)
+            .init_gpu_resource::<characters::CharacterTable>()
+            .add_systems(
+                Render,
+                characters::prepare.in_set(RenderSystems::PrepareBindGroups),
+            );
+    }
     app.sub_app_mut(RenderApp)
         .init_gpu_resource::<shared_index_buffer::SharedIndexBuffer>()
         .init_gpu_resource::<VoxelBindGroups>()
@@ -422,13 +438,23 @@ impl RenderCommand<Opaque3d> for DrawCharacter {
 mod tests {
     use super::*;
 
+    fn check_extraction(render: &mut World, entity: Entity, visible: bool, valid: bool) {
+        use bevy::ecs::system::RunSystemOnce;
+        render.run_system_once(extract_billboards).unwrap();
+        assert_eq!(render.get::<BillboardBuffers>(entity).is_some(), visible);
+        assert_eq!(render.get::<Character>(entity).is_some(), visible);
+        let mut table = render.resource_mut::<characters::CharacterTable>();
+        table.sync(1);
+        assert_eq!(table.slots.contains_key(&entity), valid);
+    }
+
     #[test]
     fn extraction_rejects_invalid_tags_and_clears_stale_draws() {
-        use bevy::ecs::system::RunSystemOnce;
         use bevy::render::MainWorld;
         let mut main = MainWorld::default();
         let mut render = World::new();
         render.init_resource::<VoxelBindGroups>();
+        render.init_resource::<characters::CharacterTable>();
         let mut pool = crate::point_pool::PointPool::default();
         let mut buffers = Assets::default();
         let model =
@@ -465,7 +491,7 @@ mod tests {
             .id();
         main.insert_resource(buffers);
         render.insert_resource(main);
-        render.run_system_once(extract_billboards).unwrap();
+        check_extraction(&mut render, entity, true, true);
         let character = render.get::<Character>(entity).unwrap();
         assert_eq!(
             Affine3::from_transpose(character.world_from_local),
@@ -477,33 +503,28 @@ mod tests {
         assert_eq!(render.get::<BillboardBuffers>(entity), Some(&bindings));
 
         // Each failure starts with a valid extraction and must release the previous range.
-        let check = |render: &mut World, ready| {
-            render.run_system_once(extract_billboards).unwrap();
-            assert_eq!(render.get::<BillboardBuffers>(entity).is_some(), ready);
-            assert_eq!(render.get::<Character>(entity).is_some(), ready);
-        };
         for slot in [8, 65_536] {
             render
                 .resource_mut::<MainWorld>()
                 .entity_mut(source)
                 .insert(MeshTag::new(slot));
-            check(&mut render, false);
+            check_extraction(&mut render, entity, false, false);
             render
                 .resource_mut::<MainWorld>()
                 .entity_mut(source)
                 .insert(MeshTag::new(7));
-            check(&mut render, true);
+            check_extraction(&mut render, entity, true, true);
         }
         render
             .resource_mut::<MainWorld>()
             .entity_mut(source)
             .remove::<BillboardBuffers>();
-        check(&mut render, false);
+        check_extraction(&mut render, entity, false, false);
         render
             .resource_mut::<MainWorld>()
             .entity_mut(source)
             .insert(bindings);
-        check(&mut render, true);
+        check_extraction(&mut render, entity, true, true);
 
         for (visibility, count) in [
             (ViewVisibility::HIDDEN, points.point_count()),
@@ -513,7 +534,8 @@ mod tests {
                 .resource_mut::<MainWorld>()
                 .entity_mut(source)
                 .insert((visibility, BillboardDraw { point_count: count }));
-            check(&mut render, false);
+            let valid = visibility == ViewVisibility::HIDDEN;
+            check_extraction(&mut render, entity, false, valid);
             render
                 .resource_mut::<MainWorld>()
                 .entity_mut(source)
@@ -523,7 +545,7 @@ mod tests {
                         point_count: points.point_count(),
                     },
                 ));
-            check(&mut render, true);
+            check_extraction(&mut render, entity, true, true);
         }
     }
 }
