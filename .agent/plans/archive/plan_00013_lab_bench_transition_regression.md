@@ -1,12 +1,14 @@
 # animatrwr — LAB BENCH grid transition regression
 
-**Status** — Planned · Investigation deferred after Stage G sign-off · 15 December 2026
+**Status** — Archived · 17 December 2026 · No noticeable delay during interactive grid switches
 
-Find where the extra **5.180 ms across five frames** goes when returning to a warm LAB BENCH grid. Check the smaller exit regression alongside it. Establish whether the delay also affects interactive X switches before proposing a fix.
+The user reports that switching into and out of LAB BENCH with X no longer produces any noticeable delay since the [voxel rendering pipeline overhaul](../plan_00018_voxel_rendering.md). Close the investigation unless the symptom returns.
+
+The original **+5.180 ms across five frames** on warm entry remains a historical measurement. No matched benchmark was rerun for closure, so the current timing difference and the original cause remain unknown. The unchecked stages below preserve the original investigation proposal.
 
 ## Evidence from Stage G
 
-The [archived release comparison](archive/plan_00009_viewer_ui.md#release-comparison) records the original measurements. These are medians of three run medians per build, in milliseconds. Each transition covers five frames. Playing and paused values cover one frame.
+The [archived release comparison](plan_00009_viewer_ui.md#release-comparison) records the original measurements. These are medians of three run medians per build, in milliseconds. Each transition covers five frames. Playing and paused values cover one frame.
 
 | Scenario | Baseline `252031d` | Before picker change `7da1dd6` | Final `4eaef68` | Final minus baseline |
 | --- | ---: | ---: | ---: | ---: |
@@ -25,7 +27,7 @@ All three final warm-entry medians exceeded all three baseline medians. The medi
 
 ## Stage 1 — Reproduce the cost
 
-- [ ] Follow the [benchmark workflow](../skills/benchmark-lab-bench/SKILL.md). Build the baseline and final revisions separately with `cargo build --release --locked`. Include the current branch as a third build if it has moved on. Record exact revisions, Rust version, GPU, driver, display scale and power settings.
+- [ ] Follow the [benchmark workflow](../../skills/benchmark-lab-bench/SKILL.md). Build the baseline and final revisions separately with `cargo build --release --locked`. Include the current branch as a third build if it has moved on. Record exact revisions, Rust version, GPU, driver, display scale and power settings.
 - [ ] Use fresh processes, the same installation and a visible, unobstructed window. Finish builds before measuring. Alternate the launch order across at least three matched pairs. Keep interrupted runs in the log and exclude them from the comparison.
 - [ ] Match the original full-grid workload below. Check package, library, clip, counts, cache builds, material writes and CSV shape. Keep partial-grid, skeleton and alternate filter experiments separate.
 - [ ] Repeat with Standard for ten cycles per process. Keep results separate by preset. Compare per-run medians, P95s, ranges and paired differences, including cold entry, warm entry, exit and steady playback.
@@ -50,7 +52,7 @@ cargo run --release --locked -- --benchmark --standard
 
 ## Stage 2 — Locate the slow frames
 
-- [ ] Inspect [benchmark timing](../../src/plugins/viewer/benchmark.rs) and [grid switching](../../src/plugins/viewer/stress_test.rs) on both revisions. The baseline synthesised X. The final build writes `ToggleGrid`. Verify the request, mode change, deferred commands and first complete grid fall in equivalent frames.
+- [ ] Inspect [benchmark timing](../../../src/plugins/viewer/benchmark.rs) and [grid switching](../../../src/plugins/viewer/stress_test.rs) on both revisions. The baseline synthesised X. The final build writes `ToggleGrid`. Verify the request, mode change, deferred commands and first complete grid fall in equivalent frames.
 - [ ] Record each of the five consecutive intervals measured by `drive`, keyed by direction, cycle and frame. Capture adjacent settling frames separately to spot work moving across the boundary. Confirm the five intervals sum to the reported total.
 - [ ] Keep the first playing entry separate. Repeated transitions follow the paused measurement. Check the inherited player state, time, active character count and visible draw count before comparing frames.
 - [ ] Use identical opt-in tracing on both builds. Buffer samples and write them after timing. Compare enabled and disabled runs to estimate instrumentation overhead. Preserve the standard CSV.
@@ -66,9 +68,9 @@ cargo run --release --locked -- --benchmark --standard
 
 | Signal | Next measurement or experiment |
 | --- | --- |
-| Request or mode change arrives later | Compare schedule ordering around [input collection](../../src/plugins/viewer/input.rs), `ViewerSet::Mode`, deferred command application and camera switching. |
-| Entry or exit spends longer on the CPU | Separate queuing from applying spawn and despawn commands. Count entities, hierarchy changes, materials and [geometry lookups](../../crates/bevy_voxel_anim/src/cache.rs). Inspect [character preparation](../../crates/bevy_voxel_anim/src/spawn.rs) and the first pose update. |
-| HUD or input work spikes on the toggle | Trace [HUD refresh](../../src/plugins/viewer/ui/hud.rs), changed text, layout, focus and inactive contexts. Compare a diagnostic run with just the suspected update suppressed. Keep the grid workload identical. |
+| Request or mode change arrives later | Compare schedule ordering around [input collection](../../../src/plugins/viewer/input.rs), `ViewerSet::Mode`, deferred command application and camera switching. |
+| Entry or exit spends longer on the CPU | Separate queuing from applying spawn and despawn commands. Count entities, hierarchy changes, materials and [geometry lookups](../../../crates/bevy_voxel_anim/src/cache.rs). Inspect [character preparation](../../../crates/bevy_voxel_anim/src/spawn.rs) and the first pose update. |
+| HUD or input work spikes on the toggle | Trace [HUD refresh](../../../src/plugins/viewer/ui/hud.rs), changed text, layout, focus and inactive contexts. Compare a diagnostic run with just the suspected update suppressed. Keep the grid workload identical. |
 | Main thread waits while render work grows | Correlate extraction, preparation, queue submission, GPU execution and presentation with frame IDs. Compare draw counts, uploads and wait durations. Avoid adding forced GPU synchronisation to the timed path. |
 | No individual spike accounts for the gap | Compare per-frame costs across all five intervals. Narrow the revision range with matched builds, checking equivalent behaviour at each midpoint. |
 
@@ -87,4 +89,4 @@ cargo run --release --locked -- --benchmark --standard
 
 | Revision and conditions | Preset and runs | Warm entry median / P95 (ms) | Exit median / P95 (ms) | Evidence and decision |
 | --- | --- | --- | --- | --- |
-| | | | | |
+| 17 December 2026 · Interactive LAB BENCH | User observation | Unmeasured | Unmeasured | Grid transitions feel smooth after the renderer changes. Archived at the user’s request. |

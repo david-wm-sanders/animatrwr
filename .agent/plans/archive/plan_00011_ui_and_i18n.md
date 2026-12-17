@@ -1,6 +1,6 @@
 # animatrwr — Viewer UI, Enhanced Input and i18n at a glance
 
-**Complete · Stage G approved 15 December 2026** — Archived with all three implementation plans. The [release comparison](plan_00009_viewer_ui.md#release-comparison) informs the separate LAB BENCH [transition investigation](../plan_00013_lab_bench_transition_regression.md).
+**Complete · Stage G approved 15 December 2026** — Archived with all three implementation plans. The [release comparison](plan_00009_viewer_ui.md#release-comparison) informs the separate LAB BENCH [transition investigation](plan_00013_lab_bench_transition_regression.md).
 
 [Enhanced Input (E)](plan_00012_enhanced_input.md) owns bindings and contexts. [Feathers UI (U)](plan_00009_viewer_ui.md) displays and activates those actions. [Fluent (I)](plan_00010_i18n.md) supplies their descriptions. The diagram records the delivery order.
 

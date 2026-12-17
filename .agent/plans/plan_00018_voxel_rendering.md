@@ -215,7 +215,7 @@ flowchart TD
 - [x] Follow the [LAB BENCH skill](../skills/benchmark-lab-bench/SKILL.md). Record revision, adapter, backend, driver, viewport, MSAA, camera, clip, rotation, hollowing and visibility. Run full and partial grids in fresh release processes.
 - [x] Measure CPU animation, bounds, material changes, extraction, preparation, queueing and submission. Capture GPU pass times, draw types, instances, binding changes and vertex and fragment work where counters permit.
 - [x] Compare playing, paused and a controlled frozen-pose upload test. Vary resolution and temporarily suppress outlines as separate diagnostic controls to identify fill and overdraw costs. Keep both passes enabled for acceptance.
-- [x] Save commands, raw timings, traces and fixed-pose reference images under `target/voxel-rendering/<revision>/`. Distinguish instrumented captures from normal timings. Track [grid transition costs](plan_00013_lab_bench_transition_regression.md) separately.
+- [x] Save commands, raw timings, traces and fixed-pose reference images under `target/voxel-rendering/<revision>/`. Distinguish instrumented captures from normal timings. Track [grid transition costs](archive/plan_00013_lab_bench_transition_regression.md) separately.
 
 #### Stage 1 evidence · 16 December 2026
 
