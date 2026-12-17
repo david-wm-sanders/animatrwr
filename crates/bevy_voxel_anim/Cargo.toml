@@ -7,6 +7,10 @@ publish = false
 [lints]
 workspace = true
 
+[features]
+# Stage 7B prototype. Direct vertex skinning remains the default.
+experimental-compute-skinning = []
+
 [dependencies]
 bevy = { workspace = true, features = ["bevy_asset", "bevy_render", "bevy_core_pipeline", "bevy_pbr"] }
 bevy_rwr_assets = { path = "../bevy_rwr_assets" }

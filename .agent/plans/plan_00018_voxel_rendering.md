@@ -1,6 +1,6 @@
 # animatrwr — Voxel rendering and GPU draw strategies
 
-**Status** — 6C complete · 7B next · Compute skinning with direct indexed draws · Bevy 0.20.1
+**Status** — 7B.1 verified · 7B.2 next · Compute skinning with direct indexed draws · Bevy 0.20.1
 
 Can we render the existing voxel point buffers directly, keep the depth-aware outlines and sustain 60 FPS in a fully visible LAB BENCH grid? Investigate frame time, geometry memory and grid entry cost separately.
 
@@ -25,7 +25,7 @@ Can we render the existing voxel point buffers directly, keep the depth-aware ou
 | 6A | [Share material bindings](#stage-6a--share-material-bindings) | [6A.5 · Custom bind groups](#6a5--replace-bevy-materials-with-custom-bind-groups) complete · 6A.6–7 deferred |
 | 6B | [Compare draw submission options](#stage-6b--compare-draw-submission-options) | [6B.2 · One draw](#6b2--submit-both-layers-in-one-draw) complete · Remaining 6B.3–4 checks deferred |
 | 6C | [Shared character storage table](#stage-6c--shared-character-storage-table) | [Complete](#6c4d--compare-and-decide) · Direct indexed draws with `G = 1, B = 8` |
-| 7B | [Compute skinning](#stage-7b--compute-skinning) | **Next** · F · CPU visibility and 6C direct draws |
+| 7B | [Compute skinning](#stage-7b--compute-skinning) | [7B.1](#7b1--map-visible-points-to-scratch-storage) complete · [7B.2](#7b2--skin-once-and-reuse-both-layers) next |
 | 6D | [CPU-built multi-draw indirect](#stage-6d--cpu-built-multi-draw-indirect) | After 7B review · E5 · Minimal reference for 7A |
 | 7A | [GPU-built indirect commands and counts](#stage-7a--gpu-built-indirect-commands-and-counts) | After 6D · E6 · Vertex skinning |
 | 7A + 7B | [Combine GPU culling and compute skinning](#combine-gpu-culling-and-compute-skinning) | Conditional on both results |
@@ -1519,12 +1519,36 @@ flowchart LR
 
 #### 7B.1 — Map visible points to scratch storage
 
-- [ ] Record compute limits, available storage bindings and scratch capacity. Start with the union of CPU-visible characters across views. Map each character's point range to an independent output range. Two characters sharing a model can have different poses.
-- [ ] Budget 16 bytes per posed centre, about 8.58 MiB for 562,442 full-grid voxels. Check growth, empty ranges and buffer replacement. Keep immutable points, colours and bone assignments intact.
+- [x] Record compute limits, available storage bindings and scratch capacity. Start with the union of CPU-visible characters across views. Map each character's point range to an independent output range. Two characters sharing a model can have different poses.
+- [x] Budget 16 bytes per posed centre, about 8.58 MiB for 562,442 full-grid voxels. Check growth, empty ranges and buffer replacement. Keep immutable points, colours and bone assignments intact.
+
+**7B.1 results · based on `1dc413e`** — The opt-in `bevy_voxel_anim/experimental-compute-skinning` feature prepares [scratch storage](../../crates/bevy_voxel_anim/src/render/skinning.rs) after character table preparation. Both configurations still draw with vertex skinning. The default build excludes the prototype.
+
+[Extraction](../../crates/bevy_voxel_anim/src/render.rs) supplies one visible render entity per character across views. A prefix sum in character slot order assigns disjoint half-open ranges. Hidden rows and holes consume no centres. Two characters can share a point allocation or use pose slot zero in separate snapshots without sharing output. The CPU rebuilds the mapping each frame. The GPU buffer grows on demand and is retained through smaller or empty frames. Unsupported devices and oversized frames have no usable mapping.
+
+| RTX 5070 Ti · Vulkan · Bevy test device | Reported limit |
+| --- | ---: |
+| Compute shaders | Supported |
+| Storage buffers per shader stage | 524,288 |
+| Compute invocations per workgroup | 1,024 |
+| Workgroup X × Y × Z limits | 1,024 × 1,024 × 64 |
+| Workgroups per dimension | 65,535 |
+| Workgroup storage | 49,152 B |
+| Maximum buffer / storage binding | 4,294,967,295 B / 2,147,483,644 B |
+| Addressable centres per binding at 16 B each | 134,217,727 |
+
+The capacity test allocated **8,999,072 bytes (8.58 MiB)** for a synthetic range matching the full grid. It checked empty input, reuse, replacement at a simulated limit, overflow, resource reinitialisation and independent ranges for two visible characters sharing a model. The binding limit describes addressability. Available memory may be lower. Five storage bindings are provisionally budgeted for the compute stage covering characters, work list, points, poses and output. Check final pipeline layouts in 7B.2.
+
+**Verification** — Workspace formatting and the default locked all-target check passed. With the feature enabled, strict plugin Clippy, 56 unit tests including GPU checks, 12 playback tests and two doctests passed. The F12 test saved three embedded-character captures on the RTX 5070 Ti with Vulkan driver 617.42. No compute dispatch or performance comparison was attempted.
+
+```powershell
+cargo test --locked -p bevy_voxel_anim --features experimental-compute-skinning -- --include-ignored --test-threads=1
+cargo test --locked -p animatrwr --features bevy_voxel_anim/experimental-compute-skinning --lib f12_preserves_pose_excludes_overlays_and_releases_draws -- --ignored
+```
 
 #### 7B.2 — Skin once and reuse both layers
 
-- [ ] Dispatch after point and pose uploads and before the first consuming draw. Write model-space centres to scratch. Keep camera-facing expansion, outline width and depth adjustment in the vertex shader.
+- [ ] Dispatch after point and pose uploads and before the first consuming draw. Confirm each source page and pose buffer is ready, and rebuild any scratch bindings after replacement. Write model-space centres to scratch. Use vertex skinning when the compute path is unavailable. Keep camera-facing expansion, outline width and depth adjustment in the vertex shader.
 - [ ] Compare matched direct-draw images with 6C. Check skinning bypass, cross-fades, movement, independent poses, pose-slot recycling, model reloads, simultaneous cameras and frozen captures. Share results across views only when source and pose match.
 - [ ] Start by recomputing visible centres each frame. Test paused reuse separately and invalidate on pose, source or allocation changes.
 
