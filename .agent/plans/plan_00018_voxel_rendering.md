@@ -1059,6 +1059,16 @@ Use this checklist in 6A.6 for the matched comparison.
 
 ## Future research outside the initial comparison
 
+### Reconsider the two-child architecture
+
+Keep both render children through [6A.7](#6a7--choose-the-direct-renderer) to isolate the binding comparison. Then consider a separate experiment using one render entity per character to issue both indexed draws.
+
+- [ ] Share the transform, point range and pose slot. Preserve independent main and outline settings, draw order and animated bounds that cover the larger billboard.
+- [ ] Check per-view culling at the frustum edge. Verify that F12 and Photographrwr can confirm both passes were submitted when they share an entity ID.
+- [ ] Compare extraction time, uniform uploads and frame times against the chosen two-child renderer. The vanilla grid would drop from 532 render children to 266. Both passes still require 532 draws when fully visible.
+
+### Other rendering experiments
+
 **Stencil outlines** — Explore a stencil mask in place of the current depth-biased outline pass. Check Bevy’s depth/stencil attachments and MSAA support, occlusion between characters, internal contours where limbs overlap, and transparent capture in Photographrwr and F12. A silhouette mask can lose internal contours. Compare visual quality and pass costs before deciding whether to retire the depth bias.
 
 **Deferred billboard comparisons** — If revisited, compare C1 with B for strip versus indexed instancing, C2 with C3 for six generated vertices versus four unique indexed corners, and C1 with C2 for the combined effects of instance size and vertex work.
