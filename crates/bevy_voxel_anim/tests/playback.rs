@@ -1,8 +1,7 @@
 use bevy::{prelude::*, render::storage::ShaderBuffer};
 use bevy_rwr_assets::{parse_animation_asset, parse_voxel_model};
 use bevy_voxel_anim::{
-    BillboardBuffers, SkinnedBillboardMaterial, SkinnedUniforms, VoxelGeometryCache,
-    components::SkinnedBillboard, prelude::*,
+    BillboardBuffers, SkinnedUniforms, VoxelGeometryCache, components::SkinnedBillboard, prelude::*,
 };
 
 fn core_app(mut app: App) -> App {
@@ -34,33 +33,19 @@ fn animation_plugin_reuses_explicit_asset_registration() {
 }
 
 #[test]
-fn vertex_and_fragment_stages_load_the_same_bundled_shader() {
-    use bevy::shader::{ShaderLoader, ShaderRef};
+fn plugin_embeds_the_billboard_shader() {
+    use bevy::shader::ShaderLoader;
     use std::time::{Duration, Instant};
 
     let mut app = core_app(App::new());
     app.init_asset::<Shader>()
         .register_asset_loader(ShaderLoader);
     let server = app.world().resource::<AssetServer>();
-    let shaders = [
-        SkinnedBillboardMaterial::vertex_shader(),
-        SkinnedBillboardMaterial::fragment_shader(),
-    ]
-    .map(|shader| {
-        let ShaderRef::Path(path) = shader else {
-            panic!("Expected embedded shader")
-        };
-        server.load::<Shader>(path)
-    });
-    assert_eq!(shaders[0], shaders[1]);
+    let shader: Handle<Shader> = server.load("embedded://bevy_voxel_anim/skinned_billboard.wesl");
     let start = Instant::now();
     loop {
         app.update();
-        if app
-            .world()
-            .resource::<Assets<Shader>>()
-            .contains(&shaders[0])
-        {
+        if app.world().resource::<Assets<Shader>>().contains(&shader) {
             break;
         }
         assert!(
@@ -108,14 +93,8 @@ type Pose = [Mat4; bevy_rwr_assets::MAX_BONES];
     clippy::unwrap_used,
     reason = "Prepared billboards must have a valid tag and pose buffer"
 )]
-fn draw_pose<'a>(
-    world: &'a World,
-    entity: Entity,
-    material: &SkinnedBillboardMaterial,
-) -> &'a Pose {
+fn draw_pose(world: &World, entity: Entity) -> &Pose {
     let child = world.get::<BillboardBuffers>(entity).unwrap();
-    assert_eq!(child.poses, material.poses);
-    assert_eq!(child.points.id(), material.points.id());
     let index = world.get::<bevy::mesh::MeshTag>(entity).unwrap().value as usize;
     &world
         .resource::<Assets<ShaderBuffer>>()
@@ -149,16 +128,11 @@ fn shared_slots_survive_growth_and_recycle_without_aliasing() {
         root
     };
     let check = |world: &World, root: Entity| {
-        let materials = world.resource::<Assets<SkinnedBillboardMaterial>>();
         let expected = &world.get::<SkeletonData>(root).unwrap().skin_matrices;
         let mut pair = Vec::new();
         for child in world.get::<Children>(root).unwrap().iter() {
-            let handle = world
-                .get::<MeshMaterial3d<SkinnedBillboardMaterial>>(child)
-                .unwrap();
-            let material = materials.get(&handle.0).unwrap();
             let tag = world.get::<MeshTag>(child).unwrap().value;
-            assert_eq!(draw_pose(world, child, material), expected);
+            assert_eq!(draw_pose(world, child), expected);
             assert_eq!(
                 world.get::<GlobalTransform>(root),
                 world.get::<GlobalTransform>(child)
@@ -203,8 +177,7 @@ fn shared_slots_survive_growth_and_recycle_without_aliasing() {
 }
 
 #[test]
-fn poses_update_once_and_colour_changes_leave_materials_untouched() {
-    type Event = AssetEvent<SkinnedBillboardMaterial>;
+fn poses_update_once_and_colour_changes_leave_buffers_untouched() {
     let mut app = core_app(App::new());
     app.add_plugins(TransformPlugin);
     app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
@@ -230,47 +203,54 @@ fn poses_update_once_and_colour_changes_leave_materials_untouched() {
     world.flush();
     world.get_mut::<PendingVoxelCharacter>(id).unwrap().playing = false;
     app.update();
-    let mut reader = app
-        .world()
-        .resource::<Messages<Event>>()
-        .get_cursor_current();
     let mut buffer_events = app
         .world()
         .resource::<Messages<AssetEvent<ShaderBuffer>>>()
         .get_cursor_current();
+    // Compare change ticks independently of ShaderBuffer events. Toggling
+    // the palette changes both passes without touching the pose table.
+    let mut previous_palette = false;
     let mut check = |app: &mut App, pose_changed: bool| {
+        let tick = |world: &World, child: Entity| {
+            world
+                .entity(child)
+                .get_ref::<SkinnedUniforms>()
+                .unwrap()
+                .last_changed()
+        };
+        let passes: Vec<_> = app
+            .world()
+            .get::<Children>(id)
+            .unwrap()
+            .iter()
+            .map(|child| (child, tick(app.world(), child)))
+            .collect();
         app.update();
         assert_billboards_in_bounds(app.world_mut());
         let world = app.world();
-        let writes = reader
-            .read(world.resource::<Messages<Event>>())
-            .filter(|event| matches!(event, Event::Modified { .. }))
-            .count();
-        assert_eq!(writes, 0);
-        let uploads = buffer_events
+        let buffer_changes = buffer_events
             .read(world.resource::<Messages<AssetEvent<ShaderBuffer>>>())
             .filter(|event| matches!(event, AssetEvent::Modified { .. }))
             .count();
-        assert_eq!(uploads, usize::from(pose_changed));
+        assert_eq!(buffer_changes, usize::from(pose_changed));
         let settings = world.resource::<VoxelRenderSettings>();
-        let materials = world.resource::<Assets<SkinnedBillboardMaterial>>();
-        assert_eq!(materials.len(), 1);
-        for child in world.get::<Children>(id).unwrap().iter() {
-            let handle = world
-                .get::<MeshMaterial3d<SkinnedBillboardMaterial>>(child)
-                .unwrap();
-            let material = materials.get(&handle.0).unwrap();
+        for (child, previous) in passes {
+            assert_eq!(
+                tick(world, child) != previous,
+                previous_palette != settings.bone_colors
+            );
             let expected = if settings.bypass_skinning {
                 [Mat4::IDENTITY; bevy_rwr_assets::MAX_BONES]
             } else {
                 world.get::<SkeletonData>(id).unwrap().skin_matrices
             };
-            assert_eq!(*draw_pose(world, child, material), expected);
+            assert_eq!(*draw_pose(world, child), expected);
             assert_eq!(
                 world.get::<SkinnedUniforms>(child).unwrap().bone_color_mode,
                 u32::from(settings.bone_colors)
             );
         }
+        previous_palette = settings.bone_colors;
     };
     check(&mut app, false);
     app.world_mut().get_mut::<AnimationPlayer>(id).unwrap().time += 1. / 30.;
@@ -312,19 +292,16 @@ fn assert_billboards_in_bounds(world: &mut World) {
     let mut passes = world.query::<(
         Entity,
         &SkinnedBillboard,
-        &MeshMaterial3d<SkinnedBillboardMaterial>,
         &GlobalTransform,
         &Aabb,
         Has<NoFrustumCulling>,
     )>();
     let models = world.resource::<Assets<VoxelModelAsset>>();
-    let materials = world.resource::<Assets<SkinnedBillboardMaterial>>();
     assert_eq!(passes.iter(world).count(), 2);
-    for (entity, instance, handle, transform, bounds, disabled) in passes.iter(world) {
+    for (entity, instance, transform, bounds, disabled) in passes.iter(world) {
         assert!(!disabled);
-        let material = materials.get(&handle.0).unwrap();
         let u = world.get::<SkinnedUniforms>(entity).unwrap();
-        let bones = draw_pose(world, entity, material);
+        let bones = draw_pose(world, entity);
         let size = if u.outline_mode != 0 {
             u.point_size + 2. * u.outline_offset
         } else {
@@ -342,7 +319,7 @@ fn assert_billboards_in_bounds(world: &mut World) {
 }
 
 #[test]
-fn characters_share_one_material_until_the_last_pair_despawns() {
+fn characters_share_a_pose_buffer_until_the_last_pair_despawns() {
     let mut app = core_app(App::new());
     let (model, animation) = assets(app.world_mut());
     let spawn = |world: &mut World| {
@@ -362,25 +339,15 @@ fn characters_share_one_material_until_the_last_pair_despawns() {
     world.get_mut::<AnimationPlayer>(first).unwrap().playing = false;
     assert!(world.get::<AnimationPlayer>(second).unwrap().playing);
     let handles = |world: &mut World| {
-        let mut query = world.query::<(
-            &bevy_voxel_anim::BillboardDraw,
-            &BillboardBuffers,
-            &MeshMaterial3d<SkinnedBillboardMaterial>,
-        )>();
-        let materials = world.resource::<Assets<SkinnedBillboardMaterial>>();
+        let mut query = world.query::<(&bevy_voxel_anim::BillboardDraw, &BillboardBuffers)>();
         query
             .iter(world)
-            .map(|(draw, buffers, handle)| {
-                let material = materials.get(&handle.0).unwrap();
-                assert_eq!(buffers.points.id(), material.points.id());
-                assert_eq!(buffers.poses, material.poses);
-                (draw.point_count, buffers.points.clone(), handle.0.id())
-            })
+            .map(|(draw, buffers)| (draw.point_count, buffers.points.clone(), buffers.poses.id()))
             .collect::<Vec<_>>()
     };
     let passes = handles(world);
     assert_eq!(passes.len(), 4);
-    let (point_count, buffer, material) = &passes[0];
+    let (point_count, buffer, poses) = &passes[0];
     assert!(passes.iter().all(|pass| pass == &passes[0]));
     world.despawn(first);
     app.update();
@@ -389,16 +356,16 @@ fn characters_share_one_material_until_the_last_pair_despawns() {
     app.update();
     app.update();
     assert!(
-        app.world()
-            .resource::<Assets<SkinnedBillboardMaterial>>()
-            .is_empty()
+        !app.world()
+            .resource::<Assets<ShaderBuffer>>()
+            .contains(*poses)
     );
     spawn(app.world_mut());
     app.world_mut().flush();
     app.update();
     let passes = handles(app.world_mut());
     assert_eq!(passes.len(), 2);
-    assert_ne!(passes[0].2, *material);
+    assert_ne!(passes[0].2, *poses);
     assert_eq!(passes[0], passes[1]);
     assert!(
         passes
@@ -430,10 +397,7 @@ fn local_appearance_overrides_follow_the_live_pass_and_snapshot_extent_is_frozen
         draws
             .get(world)
             .unwrap()
-            .snapshot(
-                world.get::<Children>(root).unwrap(),
-                world.resource::<Assets<SkinnedBillboardMaterial>>(),
-            )
+            .snapshot(world.get::<Children>(root).unwrap())
             .unwrap()
     };
     let [main, outline] = capture(world).entities();
@@ -492,10 +456,10 @@ fn snapshots_reject_mixed_draw_sources_even_on_the_same_page() {
 
     let mut draws = bevy::ecs::system::SystemState::<bevy_voxel_anim::VoxelDraws>::new(world);
     let mut snapshot = |world: &World| {
-        draws.get(world).unwrap().snapshot(
-            world.get::<Children>(roots[0]).unwrap(),
-            world.resource::<Assets<SkinnedBillboardMaterial>>(),
-        )
+        draws
+            .get(world)
+            .unwrap()
+            .snapshot(world.get::<Children>(roots[0]).unwrap())
     };
     let saved = snapshot(world).unwrap();
     world.entity_mut(child).insert(neighbour);
@@ -542,10 +506,7 @@ fn model_events_evict_only_the_affected_geometry() {
     let snapshot = draws
         .get(app.world())
         .unwrap()
-        .snapshot(
-            app.world().get::<Children>(first).unwrap(),
-            app.world().resource::<Assets<SkinnedBillboardMaterial>>(),
-        )
+        .snapshot(app.world().get::<Children>(first).unwrap())
         .unwrap();
     assert_eq!(app.world().resource::<VoxelGeometryCache>().len(), 2);
     assert!(app.world().resource::<Assets<Mesh>>().is_empty());

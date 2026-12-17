@@ -4,10 +4,7 @@ use super::components::{
     AnimationPlayer, AnimationSet, ClipTransition, PendingVoxelCharacter, SkeletonData,
     SkinnedBillboard, VoxelModelRef, VoxelSpawnFailed,
 };
-use super::{
-    BillboardBuffers, BillboardDraw, SkinnedBillboardMaterial, SkinnedUniforms, VoxelCount,
-    VoxelGeometryCache,
-};
+use super::{BillboardBuffers, BillboardDraw, SkinnedUniforms, VoxelCount, VoxelGeometryCache};
 use bevy::asset::LoadState;
 use bevy::camera::visibility::NoAutoAabb;
 use bevy::prelude::*;
@@ -142,7 +139,6 @@ impl SpawnAssets<'_> {
 pub(super) struct GeometryAssets<'w> {
     cache: ResMut<'w, VoxelGeometryCache>,
     buffers: ResMut<'w, Assets<ShaderBuffer>>,
-    materials: ResMut<'w, Assets<SkinnedBillboardMaterial>>,
 }
 
 pub(super) fn prepare_pending_characters(
@@ -218,7 +214,6 @@ pub(super) fn prepare_pending_characters(
             .entity(entity)
             .remove::<(PendingVoxelCharacter, VoxelSpawnFailed)>();
 
-        let material = buffers.acquire_material(&mut render.materials);
         let children = [1, 0].map(|outline_mode| {
             commands
                 .spawn((
@@ -229,7 +224,6 @@ pub(super) fn prepare_pending_characters(
                     },
                     BillboardDraw { point_count },
                     buffers.clone(),
-                    MeshMaterial3d(material.clone()),
                     SkinnedBillboard {
                         skeleton: entity,
                         model: pending.model.clone(),

@@ -37,7 +37,7 @@ The old `animatrwr::systems`, `components` and `parsing` modules have been remov
 | `plugins::voxel_anim`, runtime plugin, system sets and spawn helpers from the root or `systems` | `bevy_voxel_anim` |
 | Player, transition, skeleton, model and animation handles, spawn failure and completion message | `bevy_voxel_anim::components` |
 | Root and viewer render settings and cache | `bevy_voxel_anim::{VoxelRenderSettings, VoxelGeometryCache}` |
-| `systems::{SkinnedBillboardMaterial, SkinnedUniforms}` | Same names in `bevy_voxel_anim` |
+| `systems::{SkinnedBillboardMaterial, SkinnedUniforms}` | `bevy_voxel_anim::{BillboardBuffers, SkinnedUniforms}` on render children. See [custom voxel bind groups](#custom-voxel-bind-groups). |
 | `components::AnimationViewer`, `systems::{DemoCharacter, setup_scene}` | `animatrwr::plugins::viewer` |
 | `ViewerPlugin`, `plugins::photographrwr` | Remain in `animatrwr` |
 
@@ -89,10 +89,10 @@ The spawning API is unchanged. Remove the experimental `compact-mesh` and `share
 | --- | --- |
 | `SkinnedUniforms::bones` | Read `SkeletonData::skin_matrices` on the character root after `VoxelAnimSet::Animate`. Skinning bypass uploads identity matrices while leaving the evaluated skeleton available. |
 | `SkinnedBillboardMaterial::uniforms` | Query the `SkinnedUniforms` component directly on each live render child. Keep the assigned `outline_mode` (0 for main, 1 for outline). Add `BoneColorOverride(bool)` on a child to override global bone colours, or remove it to resume following the global flag. |
-| Custom `SkinnedBillboardMaterial` literals | Put the `PointAllocation` and pose table handle on each child in `BillboardBuffers`. Group 3 bindings 0 and 1 now take page and pose handles respectively (`points: (*buffers.points).clone()` and `poses: buffers.poses.clone()`). Each pose row stores 17 model-space skin matrices. |
+| Custom `SkinnedBillboardMaterial` literals | Supply `BillboardBuffers` with a `PointAllocation` and pose table handle on each child. Group 3 reads the point page at binding 0 and pose table at binding 1. Each pose row stores 17 model-space skin matrices. |
 | Custom render child tags | Reserve `MeshTag` on both billboard children for the row index. Put application identifiers on the root or use a separate component. Despawning a character frees its row for reuse. |
 | Reading `Mesh::ATTRIBUTE_POSITION` | Use the source model for rest positions and the plugin's animated bounds for culling. The 0.2.0 compact mesh stored a packed attribute at location 1. The [shared index buffer](#shared-index-buffer) now supplies that value directly. |
-| Prepass or shadow consumers | The billboard material writes main-pass depth but skips prepass textures and shadow maps. Other materials keep their own pass settings. |
+| Prepass or shadow consumers | The billboard draw writes main-pass depth but skips prepass textures and shadow maps. Other materials keep their own pass settings. |
 
 Both passes share a character's matrices, including when several characters use the same model at different times. A change to any row uploads the populated range of the table. A fully unchanged pose table needs no upload. A frozen capture copies the selected row so playback and row reuse can continue independently.
 
@@ -139,17 +139,19 @@ The standard build uses one [shared index buffer](../crates/bevy_voxel_anim/src/
 | `VoxelGeometryCache::meshes_built()` or experimental `index_capacity()` | Read `shared_index_buffer_capacity()` in quads and `shared_index_buffer_bytes()` in bytes. Both are zero before allocation. `payload_bytes()` counts cached point records and the retained allocation once. |
 | `VoxelSnapshot::mesh()` or experimental `geometry()` and `BillboardGeometry` | Use `point_count()` for the draw size and `points()` for the storage page ID. Compare `allocation()` for model range identity. Its `point_offset()` counts eight-byte records. `spawn_frozen` keeps the selected pose independent of live playback. |
 
-Query `bevy_voxel_anim::BillboardBuffers` alongside `BillboardDraw` on live and frozen render children. Use `buffers.points` to compare allocations. `SkinnedBillboardMaterial::points` now identifies only the page, which can hold several models of the same size. Retaining a material no longer reserves its old range.
+Query `bevy_voxel_anim::BillboardBuffers` alongside `BillboardDraw` on live and frozen render children. Use `buffers.points` to compare allocations. The page ID alone can refer to multiple ranges of the same size.
 
-`VoxelAnimPlugin` extracts a strong copy of the child's buffers. Replacing a material preserves the child's appearance. Each pass supplies its settings in the group 2 dynamic character uniform. Group 3 contains only storage bindings. Extraction skips a draw if the material binds different buffers. The plugin also checks that both passes agree on allocation, count, pose buffer and `MeshTag` before drawing or freezing a pair.
+`VoxelAnimPlugin` extracts a strong copy of the child's buffers. Each pass supplies its settings in the group 2 dynamic character uniform. The plugin checks that both passes agree on allocation, count, pose buffer and `MeshTag` before drawing or freezing a pair.
 
 The [opaque draw](../crates/bevy_voxel_anim/src/render.rs) binds the shared index buffer at offset zero and uses a zero base vertex. The shader adds the model-local point number (`vertex_index >> 2`) to the allocation offset in the dynamic character uniform. The low two bits still select the corner. Both passes must use the same `PointAllocation` and draw exactly its `point_count()` quads. A missing upload or out-of-bounds range skips the draw and its capture acknowledgement. The buffer uses 16-bit indices through 16,384 quads, then grows to 32-bit indices and retains that capacity until device replacement. Host meshes and skeleton overlays keep their regular Bevy mesh pipelines.
 
-### Shared billboard materials
+### Custom voxel bind groups
 
-Live and frozen spawns look up a material once per pair of point page and pose buffer IDs. Both passes and all compatible characters share the handle. A frozen photograph uses its own pose buffer, so its two passes share a separate material. Bevy releases unused material assets when their last strong handle drops.
+Remove queries for `MeshMaterial3d<SkinnedBillboardMaterial>` and resources for the old material assets. The plugin prepares group 3 directly from `BillboardBuffers`. Edit each child's `SkinnedUniforms` or `BoneColorOverride` for appearance. The existing `VoxelAnimSet::UploadMaterials` schedule label still orders pose uploads and appearance updates.
 
-Treat shared materials as read-only. Edit each child's `SkinnedUniforms` or `BoneColorOverride` for appearance changes. A material ID can cover multiple models, allocations, poses and passes. Use `BillboardBuffers` and `MeshTag` to identify the draw's range and pose row.
+Both passes and all visible characters using the same GPU point page and pose table share one group. Temporarily hidden draws retain their existing groups. The renderer drops unused groups and replaces bindings when either GPU buffer changes, even if its asset ID stays the same. Query `VoxelBindGroups` in the render world for the current group count and cumulative creations on that device.
+
+For a snapshot call `draws.snapshot(children)` on `VoxelDraws`, then `snapshot.spawn_frozen(commands, layers)`. A frozen pair shares its own one-row pose buffer and keeps the original point allocation alive. Wait for both entities via `BillboardCapture`. The skeleton overlay still uses Bevy materials.
 
 ## Migrate to full-detail rendering
 
@@ -165,7 +167,7 @@ The renderer packs every bound point in model order. Single view, LAB BENCH and 
 
 The cache holds one current point allocation per `AssetId<VoxelModelAsset>`. Repeated instances share points and retain independent pose slots. Modifying or removing an asset evicts its cache entry. Existing draws and frozen captures keep their original ranges alive, and the next spawn uses the updated model.
 
-Keep the `PointAllocation` alive for as long as a draw or capture needs its points. A cloned page handle alone allows the range to be recycled. The pool keeps the packed eight-byte records for device recovery. On page growth, existing ranges retain their offsets and Bevy refreshes the material bindings. The renderer waits for range uploads and validates the full range against the prepared page before acknowledging a capture.
+Keep the `PointAllocation` alive for as long as a draw or capture needs its points. A cloned page handle alone allows the range to be recycled. The pool keeps the packed eight-byte records for device recovery. On page growth, existing ranges retain their offsets and the renderer rebuilds the affected bind groups. The renderer waits for range uploads and validates the full range against the prepared page before acknowledging a capture.
 
 `VoxelGeometryCache::payload_bytes()` reports the logical payload of current cache entries plus the shared index allocation. It excludes spare page capacity, retired ranges, the CPU recovery copy and transient buffers during growth. The LAB BENCH `buffers_built` field still tracks cumulative cache misses. Multiple misses can share one physical page.
 

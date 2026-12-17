@@ -20,10 +20,10 @@
 #![deny(rustdoc::broken_intra_doc_links)]
 
 mod animation;
+mod appearance;
 mod bounds;
 mod cache;
 pub mod components;
-mod material;
 mod point_buffer;
 mod point_pool;
 mod poses;
@@ -33,17 +33,15 @@ mod snapshot;
 mod spawn;
 
 pub use animation::sample_paused_pose;
+pub use appearance::{BoneColorOverride, SkinnedUniforms, VoxelRenderSettings};
 use bevy::prelude::*;
 use bevy_rwr_assets::RwrAssetPlugin;
 pub use bevy_rwr_assets::{VoxelPoint, VoxelPosition, VoxelPositionError};
 pub use bounds::BoneBounds;
 pub use cache::{VoxelCount, VoxelGeometryCache};
 use components::AnimationFinished;
-pub use material::{
-    BoneColorOverride, SkinnedBillboardMaterial, SkinnedUniforms, VoxelRenderSettings,
-};
 pub use point_pool::PointAllocation;
-pub use render::{BillboardBuffers, BillboardDraw};
+pub use render::{BillboardBuffers, BillboardDraw, VoxelBindGroups};
 pub use rotation::{PoseSampler, RotationMethod, RotationSettings, TransportRange};
 pub use snapshot::{BillboardCapture, VoxelDraws, VoxelSnapshot};
 pub use spawn::{spawn_voxel_character, spawn_voxel_character_with_playback};
@@ -78,6 +76,7 @@ pub enum VoxelAnimSet {
     /// Advance players and compute bone transforms.
     Animate,
     /// Update the shared pose table and per-pass bone colours.
+    /// The original set name preserves scheduling for existing hosts.
     UploadMaterials,
     /// Draw overlays using the evaluated pose.
     DebugDraw,
@@ -106,8 +105,7 @@ impl Plugin for VoxelAnimPlugin {
             app.add_plugins(RwrAssetPlugin);
         }
         render::register(app);
-        app.add_plugins(MaterialPlugin::<SkinnedBillboardMaterial>::default())
-            .init_resource::<poses::PoseTable>()
+        app.init_resource::<poses::PoseTable>()
             .init_resource::<VoxelRenderSettings>()
             .init_resource::<RotationSettings>()
             .init_resource::<VoxelGeometryCache>()
@@ -147,7 +145,8 @@ impl Plugin for VoxelAnimPlugin {
             )
             .add_systems(
                 Update,
-                (poses::upload, material::update_bone_colors).in_set(VoxelAnimSet::UploadMaterials),
+                (poses::upload, appearance::update_bone_colors)
+                    .in_set(VoxelAnimSet::UploadMaterials),
             )
             .add_systems(
                 PostUpdate,

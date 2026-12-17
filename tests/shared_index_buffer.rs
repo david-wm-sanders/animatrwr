@@ -3,15 +3,12 @@
 use bevy::{
     app::ScheduleRunnerPlugin,
     camera::{RenderTarget, ScalingMode},
-    pbr::RenderMaterialInstances,
     prelude::*,
     render::{
         Render, RenderApp, RenderSystems,
-        material_bind_groups::{MaterialBindGroupAllocators, RenderMaterialBindings},
         render_asset::RenderAssets,
         render_resource::{BindGroupId, BufferId, TextureFormat},
         storage::GpuShaderBuffer,
-        sync_world::MainEntity,
         view::screenshot::{Screenshot, ScreenshotCaptured},
     },
     window::ExitCondition,
@@ -19,8 +16,8 @@ use bevy::{
 };
 use bevy_rwr_assets::{VoxelPoint, parse_animation_asset, parse_voxel_model};
 use bevy_voxel_anim::{
-    BillboardBuffers, BoneColorOverride, SkinnedBillboardMaterial, SkinnedUniforms, VoxelCount,
-    VoxelDraws, VoxelGeometryCache, prelude::*,
+    BillboardBuffers, BoneColorOverride, SkinnedUniforms, VoxelBindGroups, VoxelCount, VoxelDraws,
+    VoxelGeometryCache, prelude::*,
 };
 use std::time::{Duration, Instant};
 
@@ -194,25 +191,16 @@ fn configure_instances(
     Ok(())
 }
 
-fn check_ranges(
-    scene: Res<Scene>,
-    children: Query<&Children>,
-    draws: VoxelDraws,
-    materials: Res<Assets<SkinnedBillboardMaterial>>,
-) -> Result {
+fn check_ranges(scene: Res<Scene>, children: Query<&Children>, draws: VoxelDraws) -> Result {
     if scene.wait != Some(0) {
         return Ok(());
     }
-    assert_eq!(materials.len(), 1);
     if scene.shot >= 3 {
         return Ok(());
     }
     // Taking a snapshot also verifies the main and outline agree on their range.
     let range = |root| -> Result<bevy_voxel_anim::PointAllocation> {
-        Ok(draws
-            .snapshot(children.get(root)?, &materials)?
-            .allocation()
-            .clone())
+        Ok(draws.snapshot(children.get(root)?)?.allocation().clone())
     };
     let left = range(scene.left)?;
     let [first, second] = scene.twins.map(range);
@@ -383,30 +371,25 @@ fn inspect(
 
 #[derive(Debug, PartialEq, Eq)]
 struct Binding {
-    material: bevy::asset::UntypedAssetId,
     page: BufferId,
     poses: BufferId,
     group: BindGroupId,
 }
 
-// Follow the same lookup as SetMaterialBindGroup<3>. Capture the actual GPU
-// identities after preparation, independently of the main-world handles.
+// Inspect the group for the actual GPU buffers after preparation.
 fn observe_binding(
-    draws: Query<(&MainEntity, &BillboardBuffers)>,
-    instances: Res<RenderMaterialInstances>,
-    bindings: Res<RenderMaterialBindings>,
-    allocators: Res<MaterialBindGroupAllocators>,
+    draws: Query<&BillboardBuffers>,
+    groups: Res<VoxelBindGroups>,
     buffers: Res<RenderAssets<GpuShaderBuffer>>,
 ) -> Option<Binding> {
-    let (entity, pair) = draws.iter().next()?;
-    let material = instances.instances.get(entity)?.asset_id;
-    let allocator = allocators.get(&material.type_id())?;
-    let slab = allocator.get(bindings.get(&material)?.group)?;
+    let pair = draws.iter().next()?;
+    let page = buffers.get(pair.points.id())?.buffer.id();
+    let poses = buffers.get(&pair.poses)?.buffer.id();
+    assert_eq!(groups.len(), 1);
     Some(Binding {
-        material,
-        page: buffers.get(pair.points.id())?.buffer.id(),
-        poses: buffers.get(&pair.poses)?.buffer.id(),
-        group: slab.bind_group()?.id(),
+        page,
+        poses,
+        group: groups.binding_id(page, poses)?,
     })
 }
 
@@ -466,7 +449,7 @@ fn small_and_large_draws_survive_index_growth_and_respawn() {
     let mut poses_grew = false;
     for pair in history.windows(2) {
         let [before, after] = [&pair[0], &pair[1]];
-        assert_eq!(before.material, after.material);
+        assert_ne!((before.page, before.poses), (after.page, after.poses));
         assert_ne!(before.group, after.group);
         page_grew |= before.page != after.page && before.poses == after.poses;
         poses_grew |= before.poses != after.poses && before.page == after.page;

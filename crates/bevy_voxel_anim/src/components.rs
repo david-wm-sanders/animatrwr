@@ -157,7 +157,7 @@ pub struct VoxelSpawnFailed {
     pub reason: String,
 }
 
-/// Connects a render child to the character driving its material.
+/// Connects a live render child to the character driving its pose.
 #[derive(Component)]
 pub struct SkinnedBillboard {
     /// Parent entity with [`SkeletonData`].

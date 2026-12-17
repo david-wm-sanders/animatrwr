@@ -1,6 +1,6 @@
 # animatrwr — Voxel rendering and GPU draw strategies
 
-**Status** — 8-byte records adopted · Pooling accepted · 6A.4 complete · 6A.5 next · Custom bind groups · Pre-6.1 skipped by request · Bevy 0.20.1
+**Status** — 8-byte records adopted · Pooling accepted · 6A.5 complete · 6A.6 next · Custom bind groups · Pre-6.1 skipped by request · Bevy 0.20.1
 
 Can we render the existing voxel point buffers directly, keep the depth-aware outlines and sustain 60 FPS in a fully visible LAB BENCH grid? Investigate frame time, geometry memory and grid entry cost separately.
 
@@ -20,14 +20,14 @@ Can we render the existing voxel point buffers directly, keep the depth-aware ou
 | 5 | [Compact point records](#stage-5--compact-point-records) | Complete · [8-byte records adopted](#52-results) |
 | Pre-6 | [Retire runtime hollowing](#pre-stage-6--retire-runtime-hollowing) | Complete · Pre-6.1 skipped by request · [Reference](#pre-64--verify-and-establish-the-pooling-reference) |
 | 6 | [Pool immutable voxel points](#stage-6--pool-immutable-voxel-points) | Complete · E1 accepted · [Results](#64-results--9181a3a) |
-| 6A | [Share material bindings](#stage-6a--share-material-bindings) | [6A.4 · Quick baseline](#6a4--record-a-quick-baseline) complete · [6A.5 · Custom bind groups](#6a5--replace-bevy-materials-with-custom-bind-groups) next |
+| 6A | [Share material bindings](#stage-6a--share-material-bindings) | [6A.5 · Custom bind groups](#6a5--replace-bevy-materials-with-custom-bind-groups) complete · [6A.6 · Matched comparison](#6a6--measure-c-against-b-and-e1) next |
 | 6B | [Compare draw submission options](#stage-6b--compare-draw-submission-options) | Optional · Decide after the binding comparison |
 | 7 | [Evaluate compute skinning and culling](#stage-7--evaluate-compute-skinning-and-culling) | Conditional · F |
 | 8 | [Verify and decide](#stage-8--verify-and-decide) | Pending · Checkpoint C |
 
 ## A + D2 production baseline
 
-The [geometry cache](../../crates/bevy_voxel_anim/src/cache.rs) filters points on a cache miss. In the A + D2 baseline the viewer shared billboard meshes between variants with equal retained point counts. Each variant has its own immutable point buffer. Each character's two [materials](../../crates/bevy_voxel_anim/src/material.rs) read the same row of 17 skin matrices in the [pose table](../../crates/bevy_voxel_anim/src/poses.rs).
+The [geometry cache](../../crates/bevy_voxel_anim/src/cache.rs) filters points on a cache miss. In the A + D2 baseline the viewer shared billboard meshes between variants with equal retained point counts. Each variant has its own immutable point buffer. Each character's two [materials](../../crates/bevy_voxel_anim/src/appearance.rs) read the same row of 17 skin matrices in the [pose table](../../crates/bevy_voxel_anim/src/poses.rs).
 
 The [vertex shader](../../crates/bevy_voxel_anim/src/skinned_billboard.wesl) fetches the rest centre, colour and bone index from storage. It skins the centre, applies the character transform and expands a camera-facing square. The outline uses a larger square with a reverse-Z depth adjustment that preserves its projected size.
 
@@ -695,7 +695,7 @@ The [runner](../../target/voxel-rendering/8e98d58/bench.ps1) polled the process 
 #### 6.1 — Establish the baseline and ownership
 
 - [x] Use the [verified Pre-6 build](#pre-64--verify-and-establish-the-pooling-reference) for both timing and image comparisons. Confirm the same 266 vanilla models and 562,442 full-detail points (4,499,536 bytes). Account for the shared index buffer separately.
-- [x] Trace [cache ownership](../../crates/bevy_voxel_anim/src/cache.rs), [point packing](../../crates/bevy_voxel_anim/src/point_buffer.rs), [material bindings](../../crates/bevy_voxel_anim/src/material.rs) and [draw preparation](../../crates/bevy_voxel_anim/src/render.rs). Identify every holder of a point buffer, including live characters and capture snapshots. Document public API impacts.
+- [x] Trace [cache ownership](../../crates/bevy_voxel_anim/src/cache.rs), [point packing](../../crates/bevy_voxel_anim/src/point_buffer.rs), [material bindings](../../crates/bevy_voxel_anim/src/appearance.rs) and [draw preparation](../../crates/bevy_voxel_anim/src/render.rs). Identify every holder of a point buffer, including live characters and capture snapshots. Document public API impacts.
 - [x] Measure live GPU point buffers, allocated bytes, upload bytes, bind changes and direct draws per view. Separate cold entry, steady playback, pause and warm re-entry. Stage 1 measured a different renderer. Keep instrumentation outside timed comparisons.
 
 **Ownership at `8e98d58`** — Only this plan changed between the [reference](#pre-64--verify-and-establish-the-pooling-reference) and `06c8544`. Rechecked the retained binary hash and all six Standard logs. The timing and image reference remains `8e98d58`. Its 4,499,536 B of points and 196,608 B of indices serve different purposes.
@@ -853,7 +853,7 @@ These targets assume consecutive compatible draws. Record interleaving with othe
 
 #### 6A.2 — Move appearance into the character uniform
 
-- [x] Give each child its own appearance component. Start by reusing the fields and defaults of [`SkinnedUniforms`](../../crates/bevy_voxel_anim/src/material.rs). Preserve the public settings API where practical. Define one source for the main or outline role and derive its shader flag consistently.
+- [x] Give each child its own appearance component. Start by reusing the fields and defaults of [`SkinnedUniforms`](../../crates/bevy_voxel_anim/src/appearance.rs). Preserve the public settings API where practical. Define one source for the main or outline role and derive its shader flag consistently.
 - [x] Resolve bone colours and per-pass overrides before extraction. Keep skinning bypass in pose evaluation. Update [bounds](../../crates/bevy_voxel_anim/src/bounds.rs), snapshot extent and camera fitting to read the same effective sizes and depth bias. Freeze those values for F12 so later viewer changes cannot alter a pending image.
 - [x] Update Rust `Character` and [WESL](../../crates/bevy_voxel_anim/src/skinned_billboard.wesl) together. Add the settings to group 2, remove the old settings uniform from group 3, and keep point and pose lookups unchanged. Keep individual buffer-only materials until 6A.3 to isolate layout errors.
 
@@ -881,7 +881,7 @@ struct Character {
 
 ##### 6A.2 results · Based on `f6edb41`
 
-**Appearance** — Each live or frozen render child owns its [`SkinnedUniforms`](../../crates/bevy_voxel_anim/src/material.rs). `outline_mode` selects the pass for bounds, snapshots and shader input. Live children use the global palette setting unless a `BoneColorOverride` is present. F12 copies the effective settings. Group 3 still has one material per child, with points and poses at bindings 1 and 2. Renumber those bindings together with sharing in 6A.3.
+**Appearance** — Each live or frozen render child owns its [`SkinnedUniforms`](../../crates/bevy_voxel_anim/src/appearance.rs). `outline_mode` selects the pass for bounds, snapshots and shader input. Live children use the global palette setting unless a `BoneColorOverride` is present. F12 copies the effective settings. Group 3 still has one material per child, with points and poses at bindings 1 and 2. Renumber those bindings together with sharing in 6A.3.
 
 **Group 2** — The [GPU writer fixture](../../crates/bevy_voxel_anim/src/render/uniform_tests.rs) used Bevy's `DynamicUniformBuffer::get_writer` for both layouts. The [RTX 5070 Ti log](../../target/voxel-rendering/f6edb41/stride.log) shows 64-byte adapter and device alignment. Both the 80-byte and 112-byte records had a 128-byte stride. Bevy 0.20.1's `prepare_uniform_components` calls the writer every frame. The writer requests the entire allocated buffer in `write_buffer_with`. Queue sizes below follow that request and the measured buffer capacity. Driver traffic was not measured.
 
@@ -902,7 +902,7 @@ The extra fields fit existing padding on this adapter. The writer retains its la
 
 Start from `7e90dab`. Make the following changes in order, updating [Rust extraction](../../crates/bevy_voxel_anim/src/render.rs) and [WESL](../../crates/bevy_voxel_anim/src/skinned_billboard.wesl) together at each step. Keep the public child settings, full `Mat4`, separate materials and existing group 3 bindings through this stage. Check the layout and images after each change so a regression can be traced to one decision.
 
-1. [x] **Precompute billboard width.** Call [`SkinnedUniforms::billboard_width()`](../../crates/bevy_voxel_anim/src/material.rs) once per extracted draw. Send one `billboard_width: f32` in place of `point_size` and `outline_offset`. The main pass uses the point size and the outline adds twice the offset. Use this same calculation for bounds, frozen snapshots and camera fitting. Keep the separate depth bias in full precision.
+1. [x] **Precompute billboard width.** Call [`SkinnedUniforms::billboard_width()`](../../crates/bevy_voxel_anim/src/appearance.rs) once per extracted draw. Send one `billboard_width: f32` in place of `point_size` and `outline_offset`. The main pass uses the point size and the outline adds twice the offset. Use this same calculation for bounds, frozen snapshots and camera fitting. Keep the separate depth bias in full precision.
 2. [x] **Pack the pose slot and flags.** Store the zero-based slot in bits 0–15 of `packed_pose_and_flags: u32`, outline in bit 16 and bone colours in bit 17. Zero bits 18–31. Use named masks in Rust and WESL. Keep `MeshTag` as the independent row identifier and `point_offset` as a full `u32`. Both passes share the same slot. Frozen captures use row zero in their own buffer.
    - [x] Enforce the 65,536-row ceiling in the [pose allocator](../../crates/bevy_voxel_anim/src/poses.rs), respecting any lower device limit. Reuse free rows before reporting exhaustion through [`VoxelSpawnFailed`](../../crates/bevy_voxel_anim/src/spawn.rs). Check externally supplied tags before packing. Reject overflow without truncation, wrapping or aliasing. Test slots 0 and 65,535 with all four flag combinations, rejection of 65,536 and successful reuse after release.
 3. [x] **Pack outline colour.** Share the [voxel colour encoder](../../crates/bevy_voxel_anim/src/point_buffer.rs). Clamp linear RGBA channels to 0–1, round to bytes and pack red into the low byte and alpha into the high byte. Decode both colours consistently in the shader. Keep the CPU-facing colour as `Vec4`. Document quantisation and clamping for custom colours. Test opaque black, saturated colours, partial alpha and non-byte-aligned inputs against the expected RGBA8 result.
@@ -988,15 +988,28 @@ The writer retained the grid capacity for the unchanged grid and on return to on
 
 #### 6A.5 — Replace Bevy materials with custom bind groups
 
-- [ ] Carry forward the B child components, `Character` layout, WESL bindings, shared points, pose table and indexed draw command. Keep Bevy's `ShaderBuffer` assets, GPU preparation, resize copies and recovery path. Leave ordinary Bevy meshes, skeleton overlays, UI and view bindings alone.
-- [ ] In [the voxel renderer](../../crates/bevy_voxel_anim/src/render.rs), define group 3 explicitly with the same two read-only vertex storage bindings as B. Initialise its layout and cache per render device. Extract both buffer references alongside the range, pose slot and character data.
-- [ ] Prepare groups in `RenderSystems::PrepareBindGroups` after GPU asset preparation and point and pose uploads. Resolve the actual `GpuShaderBuffer` values each frame. Cache by the pair of GPU `BufferId` values for this layout. Use a frame-local lookup or component so draws reuse the prepared group. Avoid creating groups inside the draw command.
-- [ ] Replace `SetMaterialBindGroup<3>` with a voxel render command. Require a current group, a ready point range, a valid pose row, a character uniform and an index prefix. Clear stale state on missing or replaced buffers. Skip incomplete draws and record `BillboardCapture` only after a successful submission. Retain per-view visibility and distinct entity acknowledgements.
-- [ ] Invalidate affected groups on point or pose growth even if asset IDs remain unchanged. Refresh after device recreation. Retire groups whose resources are no longer in use without rebuilding paused or temporarily culled scenes every frame. Verify old GPU buffers and frozen pose tables can be released.
-- [ ] Remove the voxel-specific `MaterialPlugin`, material cache, asset and component dependencies once both spawn paths use the new command. Audit [plugin exports and scheduling](../../crates/bevy_voxel_anim/src/lib.rs), [viewer capture](../../src/plugins/viewer/photo.rs), [headless preparation](../../src/plugins/photographrwr/runtime.rs), [capture readiness](../../src/plugins/photographrwr/capture.rs), tests and examples. Keep the pose upload ordering contract. Retain any stock material checks needed for skeleton overlays.
-- [ ] Update [LAB BENCH](../../src/plugins/viewer/benchmark.rs) so the removed material event type is no longer required. Preserve timing CSV and cache counter meanings. Document how C reports the absence of voxel material assets. Measure component changes, group preparations and uploads independently.
+- [x] Carry forward the B child components, `Character` layout, WESL bindings, shared points, pose table and indexed draw command. Keep Bevy's `ShaderBuffer` assets, GPU preparation, resize copies and recovery path. Leave ordinary Bevy meshes, skeleton overlays, UI and view bindings alone.
+- [x] In [the voxel renderer](../../crates/bevy_voxel_anim/src/render.rs), define group 3 explicitly with the same two read-only vertex storage bindings as B. Initialise its layout and cache per render device. Extract both buffer references alongside the range, pose slot and character data.
+- [x] Prepare groups in `RenderSystems::PrepareBindGroups` after GPU asset preparation and point and pose uploads. Resolve the actual `GpuShaderBuffer` values each frame. Cache by the pair of GPU `BufferId` values for this layout. Use a frame-local lookup or component so draws reuse the prepared group. Avoid creating groups inside the draw command.
+- [x] Replace `SetMaterialBindGroup<3>` with a voxel render command. Require a current group, a ready point range, a valid pose row, a character uniform and an index prefix. Clear stale state on missing or replaced buffers. Skip incomplete draws and record `BillboardCapture` only after a successful submission. Retain per-view visibility and distinct entity acknowledgements.
+- [x] Invalidate affected groups on point or pose growth even if asset IDs remain unchanged. Refresh after device recreation. Retire groups whose resources are no longer in use without rebuilding paused or temporarily culled scenes every frame. Verify old GPU buffers and frozen pose tables can be released.
+- [x] Remove the voxel-specific `MaterialPlugin`, material cache, asset and component dependencies once both spawn paths use the new command. Audit [plugin exports and scheduling](../../crates/bevy_voxel_anim/src/lib.rs), [viewer capture](../../src/plugins/viewer/photo.rs), [headless preparation](../../src/plugins/photographrwr/runtime.rs), [capture readiness](../../src/plugins/photographrwr/capture.rs), tests and examples. Keep the pose upload ordering contract. Retain any stock material checks needed for skeleton overlays.
+- [x] Update [LAB BENCH](../../src/plugins/viewer/benchmark.rs) so the removed material event type is no longer required. Preserve timing CSV and cache counter meanings. Document how C reports the absence of voxel material assets. Measure component changes, group preparations and uploads independently.
 
 **Exit** — The voxel path uses zero Bevy material assets. All compatible draws share a prepared group. Growth, resource loss or capture cleanup cannot leave a stale group available for submission.
+
+##### 6A.5 results · Based on `5738eae`
+
+The [group 3 cache](../../crates/bevy_voxel_anim/src/render/bindings.rs) prepares one group per visible GPU point page and pose table pair. Both render children still use the same 64-byte character layout and submit separately. Live and frozen draws use `BillboardBuffers` directly. The [migration guide](../../docs/workspace-migration.md#custom-voxel-bind-groups) covers the removed material API and unchanged `UploadMaterials` scheduling label.
+
+| Check | Evidence |
+| --- | --- |
+| Sharing and retirement | On each of [two fresh devices](../../target/voxel-rendering/5738eae/groups2.log), four requests across two pages and a frozen pose produced three groups. Dropping the spill page and capture left one. Culling and restoring the live pair reused its group. Removing either GPU buffer or all requests cleared the group. This exercised fresh device setup without forcing a live driver failure. |
+| Growth and uploads | The [indexed draw test](../../tests/shared_index_buffer.rs) checked pixels and group identity across independent point and pose buffer replacements under stable asset IDs. The [pool test](../../crates/bevy_voxel_anim/src/point_pool/tests.rs) read back page contents after growth, recycling and recovery. |
+| Capture | [Five PNGs](../../target/voxel-rendering/5738eae/custom/images.txt) matched E1 byte for byte. Both F12 tests passed. Four repeated captures each added one temporary group and released it after readback. Frozen draws retain one 1,088-byte CPU pose row for validation and device recovery until cleanup. |
+| Diagnostics | [Playback tests](../../crates/bevy_voxel_anim/tests/playback.rs) separated changes to both appearance components from pose buffer events. A palette toggle changed both components and zero buffers. A pose change modified one buffer and neither component. LAB BENCH reports `voxel_bindings mode=custom material_assets=0` in place of material events. Timing CSV and cache counters are unchanged. Measure per-frame GPU upload bytes and binding changes separately in 6A.6. |
+
+**[Verification](../../target/voxel-rendering/5738eae/checks.txt)** — Final formatting, all-target workspace check, strict Clippy and plugin documentation passed. All 256 workspace and 51 standalone plugin tests passed. Of 18 ignored workspace tests, 13 ran separately and passed, covering GPU resources, installed packages and capture. The log retains earlier development failures and successful reruns. No matched performance comparison yet.
 
 #### 6A.6 — Measure C against B and E1
 
@@ -1108,5 +1121,6 @@ Keep both render children through [6A.7](#6a7--choose-the-direct-renderer) to is
 | Pre-6A.3 · Affine and half precision | Based on `8a5c623` · [Results](#64-byte-character-uniform) | 64-byte record and stride on the tested adapter. Use this layout as the control for material sharing. |
 | 6A.3 · Shared material ownership | `981866d` · [Results](#6a3--share-the-bevy-material) | User confirmed `cargo dev` passed. One material serves 532 vanilla draws. Use B as the baseline for custom bindings. |
 | 6A.4 · [Quick baseline](#6a4--record-a-quick-baseline) | `981866d` · One full-grid run | Retain B for comparison with custom bindings in 6A.6. |
+| 6A.5 · [Custom bind groups](#6a5--replace-bevy-materials-with-custom-bind-groups) | Based on `5738eae` · Five matching PNGs and GPU lifecycle checks | C ready for review before matched comparisons. |
 | 6A.7 · Direct renderer selection | | |
 | C · Production recommendation | | |

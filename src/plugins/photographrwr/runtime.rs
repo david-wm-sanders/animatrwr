@@ -7,7 +7,7 @@ use bevy::render::storage::ShaderBuffer;
 use bevy::{app::ScheduleRunnerPlugin, prelude::*, window::ExitCondition, winit::WinitPlugin};
 use bevy_rwr_assets::{VoxelAnimationAsset, VoxelModelAsset};
 use bevy_voxel_anim::{
-    BoneBounds, SkinnedBillboardMaterial, VoxelAnimPlugin, VoxelAnimSet, VoxelCount, VoxelDraws,
+    BoneBounds, VoxelAnimPlugin, VoxelAnimSet, VoxelCount, VoxelDraws,
     components::{AnimationPlayer, SkeletonData, VoxelSpawnFailed},
     spawn_voxel_character_with_playback,
 };
@@ -267,7 +267,6 @@ struct CharacterAssets<'w, 's> {
     >,
     failures: Query<'w, 's, &'static VoxelSpawnFailed>,
     draws: VoxelDraws<'w, 's>,
-    materials: Res<'w, Assets<SkinnedBillboardMaterial>>,
     buffers: Res<'w, Assets<ShaderBuffer>>,
 }
 
@@ -283,7 +282,7 @@ impl CharacterAssets<'_, '_> {
             return Err("Selected clip produced no pose".into());
         }
         // Validate render-only assets on the spawn frame, before extraction.
-        let snapshot = self.draws.snapshot(children, &self.materials)?;
+        let snapshot = self.draws.snapshot(children)?;
         let points = snapshot.points();
         if count == 0 || snapshot.point_count() != count || !self.buffers.contains(points) {
             return Err("Missing or inconsistent billboard geometry or point buffer".into());

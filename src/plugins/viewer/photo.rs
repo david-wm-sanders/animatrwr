@@ -17,7 +17,7 @@ use bevy::{
     tasks::{AsyncComputeTaskPool, Task, block_on, poll_once},
 };
 use bevy_voxel_anim::{
-    SkinnedBillboardMaterial, VoxelDraws,
+    VoxelDraws,
     components::{AnimationPlayer, VoxelModelRef},
 };
 use rwr_catalog::integration::{ActivePackage, CatalogLoading, LoadedCatalog};
@@ -73,7 +73,7 @@ fn notify(commands: &mut Commands, result: Result<PathBuf, Failure>) {
 pub(super) fn register(app: &mut App) {
     capture::register(app);
     app.insert_resource(ScreenshotDirectory("screenshots".into()));
-    // Last sees this frame's final camera, propagated transforms and material uniforms.
+    // Last sees this frame's final camera, propagated transforms and appearance.
     app.add_systems(
         Last,
         (
@@ -145,7 +145,6 @@ struct Scene<'w, 's> {
         ),
     >,
     draws: VoxelDraws<'w, 's>,
-    materials: ResMut<'w, Assets<SkinnedBillboardMaterial>>,
 }
 
 fn snapshot(
@@ -153,7 +152,7 @@ fn snapshot(
     mut commands: Commands,
     mode: Res<ViewerMode>,
     search: Res<SearchState>,
-    mut scene: Scene,
+    scene: Scene,
 ) {
     if !frame.take_photo()
         || *mode != ViewerMode::SingleModel
@@ -168,7 +167,7 @@ fn snapshot(
 }
 
 impl Scene<'_, '_> {
-    fn freeze(&mut self, commands: &mut Commands) -> Result<(), Failure> {
+    fn freeze(&self, commands: &mut Commands) -> Result<(), Failure> {
         let (camera, projection, transform, msaa) =
             self.camera.single().map_err(|_| Failure::Camera)?;
         let size = camera
@@ -207,10 +206,10 @@ impl Scene<'_, '_> {
 
         let snapshot = self
             .draws
-            .snapshot(children, &self.materials)
+            .snapshot(children)
             .map_err(|reason| Failure::Technical(reason.to_owned()))?;
         let points = snapshot.points();
-        let entities = snapshot.spawn_frozen(commands, &mut self.materials, capture::CAPTURE_LAYER);
+        let entities = snapshot.spawn_frozen(commands, capture::CAPTURE_LAYER);
         let mut preparation = Preparation::default();
         preparation.advance("preparing the viewer photograph");
         commands.insert_resource(preparation);
@@ -303,8 +302,11 @@ mod tests {
     use super::*;
     use crate::{ViewerPlugin, plugins::viewer::AnimationViewer};
     use bevy::{
-        app::ScheduleRunnerPlugin, camera::RenderTarget, render::render_resource::TextureFormat,
-        window::ExitCondition, winit::WinitPlugin,
+        app::ScheduleRunnerPlugin,
+        camera::RenderTarget,
+        render::{Render, RenderApp, RenderSystems, render_resource::TextureFormat},
+        window::ExitCondition,
+        winit::WinitPlugin,
     };
     use bevy_voxel_anim::VoxelAnimPlugin;
     use std::time::{Duration, Instant};
@@ -394,23 +396,17 @@ mod tests {
         }
     }
 
-    fn assert_frozen_material(world: &World, root: Entity) {
-        let material = |child| {
+    fn assert_frozen_buffers(world: &World, root: Entity) {
+        let buffers = |child| {
             world
-                .get::<MeshMaterial3d<SkinnedBillboardMaterial>>(child)
+                .get::<bevy_voxel_anim::BillboardBuffers>(child)
                 .unwrap()
-                .0
-                .id()
         };
-        let [a, b] = world.resource::<PhotoDraws>().entities.map(material);
+        let [a, b] = world.resource::<PhotoDraws>().entities.map(buffers);
         assert_eq!(a, b);
-        let live = material(world.get::<Children>(root).unwrap()[0]);
-        assert_ne!(live, a);
-        let materials = world.resource::<Assets<SkinnedBillboardMaterial>>();
-        let frozen = materials.get(a).unwrap();
-        let current = materials.get(live).unwrap();
-        assert_eq!(frozen.points, current.points);
-        assert_ne!(frozen.poses, current.poses);
+        let live = buffers(world.get::<Children>(root).unwrap()[0]);
+        assert_eq!(a.points, live.points);
+        assert_ne!(a.poses, live.poses);
     }
 
     #[test]
@@ -421,6 +417,15 @@ mod tests {
         let root = std::env::var_os("RWR_DIR").map(PathBuf::from);
         rwr_catalog::integration::configure_rwr_source(&mut app, root.as_deref());
         setup_capture(&mut app, dir.path());
+
+        let (send, counts) = std::sync::mpsc::channel();
+        app.sub_app_mut(RenderApp).add_systems(
+            Render,
+            (move |groups: Res<bevy_voxel_anim::VoxelBindGroups>| {
+                send.send(groups.len()).unwrap();
+            })
+            .in_set(RenderSystems::Cleanup),
+        );
 
         // Capture A twice and B twice. Switch live models during the second
         // capture in each pair, while the offscreen camera still needs it.
@@ -457,15 +462,11 @@ mod tests {
             if world.contains_resource::<Snapshot>()
                 && let Some(key) = switch.take()
             {
-                assert_frozen_material(world, entity);
+                assert_frozen_buffers(world, entity);
                 tap(world, key);
             }
             if let Some(notice) = world.remove_resource::<Notice>() {
                 let file = notice.result.unwrap();
-                assert_eq!(
-                    world.resource::<Assets<SkinnedBillboardMaterial>>().len(),
-                    1
-                );
                 shots.push(std::fs::read(file).unwrap());
                 assert!(switch.is_none());
                 match shots.len() {
@@ -496,6 +497,16 @@ mod tests {
             }
         });
         assert_eq!(app.run(), AppExit::Success);
+        let mut history: Vec<_> = counts.try_iter().collect();
+        history.dedup();
+        // Each capture adds a frozen pair and retires it after readback.
+        assert_eq!(
+            history.iter().filter(|&&n| n == 2).count(),
+            4,
+            "{history:?}"
+        );
+        assert_eq!(history.iter().max(), Some(&2));
+        assert_eq!(history.last(), Some(&1));
     }
 
     // Change the live silhouette during the second photograph and restore it

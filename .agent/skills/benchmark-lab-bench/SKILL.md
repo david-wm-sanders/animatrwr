@@ -55,7 +55,7 @@ For a catalogue or cache change, first run `cargo test -p animatrwr --lib instal
 
 1. Record the revision, local changes, GPU from the renderer log, driver, display settings and workload. Use the same machine, power settings and catalogue throughout.
 2. Launch a fresh process per run. Keep the window visible, avoid input and let the benchmark exit on its own. Watch the HUD for stage progress.
-3. Save the `LAB BENCH package=… animations=… origin=… models=… clip=…` line, `partial_grid`, `sticks`, `geometry_cache`, `material_writes` and CSV rows. Confirm both keys, local or explicit origin, model count, `running` clip, 800×600 window, `AutoNoVsync`, preset and `first_grid` scene point count match the intended comparison.
+3. Save the `LAB BENCH package=… animations=… origin=… models=… clip=…` line, `partial_grid`, `sticks`, `geometry_cache`, `voxel_bindings` and CSV rows. For older builds save `material_writes` when available. Confirm both keys, local or explicit origin, model count, `running` clip, 800×600 window, `AutoNoVsync`, preset and `first_grid` scene point count match the intended comparison.
 4. Repeat baseline and candidate runs under matching conditions. If a run fails, is interrupted or lacks a complete summary, record the problem and exclude it from comparisons.
 
 ## Interpret the measurements
@@ -68,7 +68,7 @@ For a catalogue or cache change, first run `cargo test -p animatrwr --lib instal
 
 Compare median and nearest-rank P95 in milliseconds. Lower is faster. For both presets the transition P95 is the slowest observed transition in that direction. Keep cold entry separate. Frame intervals include renderer backpressure and cannot isolate GPU time or presentation latency.
 
-- **Material writes** count Bevy material modification events across both passes in the measured frames. Expect zero for a static paused grid. Investigate unexpected writes before inferring upload cost. Event counts do not measure GPU transfers.
+- **Voxel bindings** identify the renderer. `voxel_bindings mode=custom material_assets=0` means voxel draws use custom bind groups. Inspect render-world `VoxelBindGroups::len()` and `created()` for resident groups and cumulative creations per device. Track appearance component changes and GPU uploads separately. Older builds report `material_writes` as Bevy asset modification events. Event counts do not measure GPU transfers.
 - **Cache reuse** — Compare `first_grid` and `last_grid` for cumulative hits, misses, retained entries and payload bytes. The legacy `buffers_built` field counts model ranges built on misses. Several ranges can share a single GPU page. The legacy `meshes_built` field stays at zero with the shared index buffer. Further hits are expected. Investigate new builds or misses after warmup with unchanged models.
 - **Scene and cache** — `scene_points` counts bound voxels once per spawned character, including repeats and off-screen characters. `cached_points` counts each cached model once, including inactive ones. Returning to single view can reduce the scene count while the cache stays warm.
 - **Geometry bytes** — `payload_bytes` covers cached point records and the shared index buffer once. Check `shared_index_buffer_quads` and `shared_index_buffer_bytes` for retained capacity after larger draws. Account for unused page capacity, temporary resize copies, CPU recovery records and evicted ranges held by draws or captures separately. Use an untimed diagnostic run to measure physical page counts, growth and upload traffic.

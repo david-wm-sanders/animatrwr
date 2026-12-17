@@ -1,8 +1,5 @@
 //! Read the evaluated pair of draws without exposing the geometry cache.
-use super::{
-    BillboardBuffers, BillboardDraw, SkinnedBillboardMaterial, SkinnedUniforms,
-    components::SkinnedBillboard,
-};
+use super::{BillboardBuffers, BillboardDraw, SkinnedUniforms, components::SkinnedBillboard};
 use bevy::{
     camera::visibility::{NoAutoAabb, NoFrustumCulling, RenderLayers},
     mesh::MeshTag,
@@ -13,7 +10,7 @@ use std::sync::atomic::{AtomicU8, Ordering};
 
 /// One render-world camera's record of direct draws issued in a single frame.
 /// Attach a fresh value at extraction and read it at the next extraction.
-/// A queued pass can still be skipped if its material or buffers are missing.
+/// A queued pass can still be skipped if its buffers or bindings are missing.
 #[derive(Component)]
 pub struct BillboardCapture {
     entities: [Entity; 2],
@@ -59,7 +56,6 @@ fn capture_requires_both_distinct_passes_for_the_requested_pair() {
 type DrawPass = (
     super::render::DrawSource,
     &'static SkinnedUniforms,
-    &'static MeshMaterial3d<SkinnedBillboardMaterial>,
     &'static GlobalTransform,
 );
 
@@ -88,15 +84,11 @@ pub struct VoxelSnapshot {
 
 impl VoxelDraws<'_, '_> {
     /// Capture the main and outline passes of one character, ignoring unrelated children.
-    pub fn snapshot(
-        &self,
-        children: &Children,
-        materials: &Assets<SkinnedBillboardMaterial>,
-    ) -> Result<VoxelSnapshot, &'static str> {
+    pub fn snapshot(&self, children: &Children) -> Result<VoxelSnapshot, &'static str> {
         let mut passes = [None, None];
         let mut source = None;
         for child in children.iter() {
-            let Ok((current, appearance, handle, world)) = self.passes.get(child) else {
+            let Ok((current, appearance, world)) = self.passes.get(child) else {
                 continue;
             };
             let (draw, buffers, _) = current;
@@ -105,12 +97,6 @@ impl VoxelDraws<'_, '_> {
                 .is_some_and(|other| other != current)
             {
                 return Err("Inconsistent billboard point range, count, pose buffer or slot");
-            }
-            let material = materials
-                .get(&handle.0)
-                .ok_or("Missing billboard material")?;
-            if !buffers.matches(material) {
-                return Err("Billboard material does not match draw buffers");
             }
             let slot = passes
                 .get_mut(appearance.outline_mode as usize)
@@ -172,22 +158,14 @@ impl VoxelSnapshot {
     }
 
     /// Spawn independent frozen draws on the requested layers. Despawn both after capture.
-    pub fn spawn_frozen(
-        self,
-        commands: &mut Commands,
-        materials: &mut Assets<SkinnedBillboardMaterial>,
-        layers: RenderLayers,
-    ) -> [Entity; 2] {
+    pub fn spawn_frozen(self, commands: &mut Commands, layers: RenderLayers) -> [Entity; 2] {
         // Keep the captured row independent of live playback and slot reuse.
-        let frozen = self.server.add(ShaderBuffer::new(
-            vec![self.pose],
-            bevy::asset::RenderAssetUsages::RENDER_WORLD,
-        ));
+        // Retain the single row for re-extraction after device recovery.
+        let frozen = self.server.add(ShaderBuffer::from(vec![self.pose]));
         let buffers = BillboardBuffers {
             points: self.points,
             poses: frozen,
         };
-        let material = buffers.acquire_material(materials);
         let entities = self.passes.map(|pass| {
             commands
                 .spawn((
@@ -195,7 +173,6 @@ impl VoxelSnapshot {
                     self.draw,
                     buffers.clone(),
                     pass.uniforms,
-                    MeshMaterial3d(material.clone()),
                     pass.transform,
                     layers.clone(),
                     NoAutoAabb,

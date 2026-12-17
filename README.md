@@ -145,6 +145,8 @@ Both run `running` at 800×600 with VSync off. Append `--partial-grid` for a clo
 
 Check the `geometry_cache` lines before comparing runs. `scene_points` counts every spawned character and `cached_points` counts each cached model once, including inactive models. The legacy `buffers_built` counter counts model allocations, including ranges that share a GPU page. `payload_bytes` adds eight bytes per cached point to the shared index buffer capacity. It excludes spare page capacity, CPU recovery data and any evicted ranges still in use.
 
+`voxel_bindings mode=custom material_assets=0` identifies the renderer. This replaces the old `material_writes` diagnostic. The timing CSV is unchanged. Inspect `VoxelBindGroups` in the render world for group counts. GPU uploads require separate measurement.
+
 LAB BENCH renders full detail. For the same 266 vanilla models, older `hollowing=Faces` runs drew 522,837 points and full detail draws 562,442. Treat these as separate workloads.
 
 Compare median and P95 milliseconds under matching conditions. Lower is faster. Playback rows measure individual updates. Entry and exit rows total five frames each. See the [benchmark skill](.agent/skills/benchmark-lab-bench/SKILL.md) for repeatable comparisons and cache diagnostics.
@@ -259,7 +261,7 @@ The `bevy_voxel_anim` plugin reads the shared `RotationSettings` resource each u
 
 `VoxelAnimPlugin` embeds its shader. One default-layer `Camera3d` renders voxels and outlines with a shared depth buffer. Supply your own model and animation assets and call `spawn_voxel_character` from a system with `Commands`.
 
-The plugin uses one shared index buffer per render device for every character, camera and outline. Each character plays independently and has its own row in the shared pose buffer. The plugin reserves both render children's `MeshTag` for that row. Billboards write main-pass depth and skip Bevy's prepass and shadow maps. See the [renderer migration guide](docs/workspace-migration.md#shared-index-buffer) if you access the draws or materials directly.
+The plugin uses one shared index buffer per render device for every character, camera and outline. Each character plays independently and has its own row in the shared pose buffer. The plugin reserves both render children's `MeshTag` for that row. Billboards write main-pass depth and skip Bevy's prepass and shadow maps. See the [renderer migration guide](docs/workspace-migration.md#shared-index-buffer) if you access render children or buffers directly.
 
 ```rust
 use bevy::prelude::*;
@@ -313,7 +315,7 @@ In `SkinnedUniforms`, `outline_offset` expands each side of the billboard by 0.2
 
 The renderer caches a rest-pose bounding box for each occupied bone. Each frame it transforms those boxes with the evaluated skin matrices and combines them once per character. Each render pass gets extra room for its camera-facing billboard corners in world units. Characters with singular or sheared transforms stay visible without frustum culling.
 
-Models share GPU storage pages. Both passes read the same range of eight-byte points. Characters sharing a model reuse its allocation. All draws using the same point page and pose buffer share one material. Playback, transforms and appearance remain independent. Each `BillboardDraw` uses six indices per bound voxel from the start of the shared index buffer. The buffer uses 16-bit indices for up to 16,384 quads and grows to 32-bit indices when a larger draw needs them. After a model change or removal event, the next spawn rebuilds the affected geometry. Existing characters and captures keep their original point ranges.
+Models share GPU storage pages. Both passes read the same range of eight-byte points. Characters sharing a model reuse its allocation. All draws using the same point page and pose buffer share one GPU bind group. Playback, transforms and appearance remain independent. Each `BillboardDraw` uses six indices per bound voxel from the start of the shared index buffer. The buffer uses 16-bit indices for up to 16,384 quads and grows to 32-bit indices when a larger draw needs them. After a model change or removal event, the next spawn rebuilds the affected geometry. Existing characters and captures keep their original point ranges.
 
 </details>
 
@@ -323,7 +325,7 @@ See the [viewer development guide](docs/viewer-development.md) for input context
 
 Agent workflows cover [benchmark comparisons](.agent/skills/benchmark-lab-bench/SKILL.md) and [rendering and export checks](.agent/skills/photographrwr/SKILL.md).
 
-- `crates/bevy_voxel_anim/` handles spawning, clip evaluation, the shared index buffer and billboard materials. The update order is Controls → Spawn → Animate → UploadMaterials → DebugDraw.
+- `crates/bevy_voxel_anim/` handles spawning, clip evaluation, the shared index buffer and voxel bind groups. The update order is Controls → Spawn → Animate → UploadMaterials → DebugDraw.
 - `src/plugins/viewer/` manages selection, camera controllers, stress test, gizmos and UI. Input runs in mode, search and shortcut order.
 - `src/plugins/photographrwr/` handles headless exports and shares capture and PNG output with the viewer.
 - `crates/rwr_catalog/` discovers installations and indexes model paths without Bevy. Its optional `bevy` feature provides the shared asset source and catalogue loading for the viewer and Photographrwr.

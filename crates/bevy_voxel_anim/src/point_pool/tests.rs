@@ -9,7 +9,7 @@ use bevy::render::{
 };
 use bevy_rwr_assets::VoxelPosition;
 
-fn point(x: i32) -> VoxelPoint {
+pub(crate) fn point(x: i32) -> VoxelPoint {
     VoxelPoint {
         position: VoxelPosition::new(x, 0, 0).unwrap(),
         color: LinearRgba::WHITE,
@@ -63,40 +63,6 @@ fn holes_coalesce_without_moving_live_ranges() {
 }
 
 #[test]
-fn material_sharing_depends_only_on_page_and_pose_buffer() {
-    let mut pool = PointPool {
-        limit: 2,
-        ..default()
-    };
-    let mut buffers = Assets::default();
-    let mut materials = Assets::default();
-    let poses = buffers.add(ShaderBuffer::default());
-    let mut draw = crate::BillboardBuffers {
-        points: pool.allocate(&[point(1)], &mut buffers).unwrap(),
-        poses: poses.clone(),
-    };
-    let first = draw.acquire_material(&mut materials);
-    let original = draw.points.clone();
-    draw.points = pool.allocate(&[point(2)], &mut buffers).unwrap();
-    assert_ne!(draw.points.point_offset(), original.point_offset());
-    assert_eq!(draw.acquire_material(&mut materials), first);
-    let other = pool.allocate(&[point(3)], &mut buffers).unwrap();
-    assert_ne!(other.id(), original.id());
-    draw.points = other;
-    let second = draw.acquire_material(&mut materials);
-    assert_ne!(second, first);
-    assert_eq!(draw.acquire_material(&mut materials), second);
-    draw.points = original;
-    draw.poses = buffers.add(ShaderBuffer::default());
-    let frozen = draw.acquire_material(&mut materials);
-    assert_ne!(frozen, first);
-    assert_ne!(frozen, second);
-    draw.poses = poses;
-    assert_eq!(draw.acquire_material(&mut materials), first);
-    assert_eq!(materials.len(), 3);
-}
-
-#[test]
 fn queued_upload_and_capture_pin_a_range_until_the_last_owner_drops() {
     let mut pool = PointPool::default();
     let mut buffers = Assets::default();
@@ -107,7 +73,7 @@ fn queued_upload_and_capture_pin_a_range_until_the_last_owner_drops() {
         points: a.clone(),
         poses: default(),
     };
-    let retained_material = child.material();
+    let retained_page = (*child.points).clone();
     let snapshot = child.points.clone();
     drop(child);
     uploads.collect(&pool);
@@ -122,13 +88,13 @@ fn queued_upload_and_capture_pin_a_range_until_the_last_owner_drops() {
     assert_eq!(d.point_offset(), 0);
     assert_eq!(d.id(), c.id());
     assert!(old.upgrade().is_none());
-    assert_eq!(retained_material.points.id(), d.id());
+    assert_eq!(retained_page.id(), d.id());
     uploads.collect(&pool);
     uploads.collect(&pool);
     assert_eq!(uploads.pending, [d, b, c]);
 }
 
-fn new_device() -> RenderResources {
+pub(crate) fn new_device() -> RenderResources {
     let settings = WgpuSettings::default();
     bevy::tasks::block_on(initialize_renderer(
         settings.backends.unwrap(),
@@ -137,7 +103,7 @@ fn new_device() -> RenderResources {
     ))
 }
 
-fn prepare(
+pub(crate) fn prepare(
     gpu: &RenderResources,
     pages: &mut RenderAssets<GpuShaderBuffer>,
     buffers: &Assets<ShaderBuffer>,
@@ -198,27 +164,31 @@ fn gpu_growth_reuse_and_device_recreation() {
     let first = pool.allocate(&[point(1), point(2)], &mut buffers).unwrap();
     let id = first.id();
     uploads.collect(&pool);
-    assert!(!uploads.ready(&first, &pages));
+    assert!(uploads.ready_page(&first, &pages).is_none());
     prepare(&gpu, &mut pages, &buffers, id);
     uploads.write(&pages, &gpu.1);
-    assert!(uploads.ready(&first, &pages));
-    assert!(!uploads.ready(&first, &RenderAssets::default()));
+    assert!(uploads.ready_page(&first, &pages).is_some());
+    assert!(
+        uploads
+            .ready_page(&first, &RenderAssets::default())
+            .is_none()
+    );
     let initial = read(&gpu, pages.get(id).unwrap());
     assert_eq!(initial, bytemuck::cast_slice::<_, u8>(&first.0.records));
     let second = pool.allocate(&[point(3), point(4)], &mut buffers).unwrap();
     assert_eq!(id, second.id());
-    assert!(!uploads.ready(&second, &pages));
+    assert!(uploads.ready_page(&second, &pages).is_none());
     uploads.collect(&pool);
     assert_eq!(uploads.pending, std::slice::from_ref(&second));
     uploads.write(&pages, &gpu.1);
     assert_eq!(uploads.pending.len(), 1); // Waiting for resize.
-    assert!(uploads.ready(&first, &pages));
-    assert!(!uploads.ready(&second, &pages));
+    assert!(uploads.ready_page(&first, &pages).is_some());
+    assert!(uploads.ready_page(&second, &pages).is_none());
     prepare(&gpu, &mut pages, &buffers, id);
     uploads.write(&pages, &gpu.1);
     uploads.collect(&pool);
     assert!(uploads.pending.is_empty());
-    assert!(uploads.ready(&second, &pages));
+    assert!(uploads.ready_page(&second, &pages).is_some());
     let grown = read(&gpu, pages.get(id).unwrap());
     assert_eq!(grown.len(), 32);
     assert_eq!(&grown[..16], initial);
@@ -230,13 +200,13 @@ fn gpu_growth_reuse_and_device_recreation() {
     drop(first);
     let third = pool.allocate(&[point(5), point(6)], &mut buffers).unwrap();
     assert_eq!(third.point_offset(), 0);
-    assert!(!uploads.ready(&third, &pages));
+    assert!(uploads.ready_page(&third, &pages).is_none());
     uploads.collect(&pool);
     assert_eq!(uploads.pending, std::slice::from_ref(&third));
-    assert!(!uploads.ready(&third, &pages));
-    assert!(uploads.ready(&second, &pages));
+    assert!(uploads.ready_page(&third, &pages).is_none());
+    assert!(uploads.ready_page(&second, &pages).is_some());
     uploads.write(&pages, &gpu.1);
-    assert!(uploads.ready(&third, &pages));
+    assert!(uploads.ready_page(&third, &pages).is_some());
     let replaced = read(&gpu, pages.get(id).unwrap());
     assert_eq!(
         &replaced[..16],

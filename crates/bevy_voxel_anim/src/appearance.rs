@@ -1,8 +1,5 @@
-//! Per-pass settings and bindings for the shared index buffer renderer.
+//! Per-pass settings for the shared index buffer renderer.
 use bevy::prelude::*;
-use bevy::render::render_resource::AsBindGroup;
-use bevy::render::storage::ShaderBuffer;
-use bevy::shader::ShaderRef;
 use half::f16;
 
 use super::components::SkinnedBillboard;
@@ -100,39 +97,6 @@ impl Default for SkinnedUniforms {
     }
 }
 
-/// Shared read-only bindings for one point page and pose buffer pair.
-/// Edit [`SkinnedUniforms`] on a render child to customise a single pass.
-/// Mutating this asset affects every character sharing the pair.
-#[derive(Asset, AsBindGroup, TypePath, Clone)]
-pub struct SkinnedBillboardMaterial {
-    /// Storage page only. The draw child owns the exact range through [`crate::BillboardBuffers`].
-    #[storage(0, read_only)]
-    pub points: Handle<ShaderBuffer>,
-    /// One array of 17 skin matrices per slot, indexed by the render child's `MeshTag`.
-    #[storage(1, read_only)]
-    pub poses: Handle<ShaderBuffer>,
-}
-
-impl Material for SkinnedBillboardMaterial {
-    // The shared index buffer renderer issues both draws in the opaque phase.
-    fn enable_prepass() -> bool {
-        false
-    }
-
-    fn enable_shadows() -> bool {
-        false
-    }
-
-    fn vertex_shader() -> ShaderRef {
-        let path = bevy::asset::embedded_path!("skinned_billboard.wesl");
-        ShaderRef::Path(bevy::asset::AssetPath::from(path).with_source("embedded"))
-    }
-
-    fn fragment_shader() -> ShaderRef {
-        Self::vertex_shader()
-    }
-}
-
 pub(super) fn update_bone_colors(
     settings: Res<VoxelRenderSettings>,
     mut draws: Query<(&mut SkinnedUniforms, Option<&BoneColorOverride>), With<SkinnedBillboard>>,
@@ -149,12 +113,6 @@ pub(super) fn update_bone_colors(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn shared_index_buffer_draws_skip_stock_mesh_passes() {
-        assert!(!SkinnedBillboardMaterial::enable_prepass());
-        assert!(!SkinnedBillboardMaterial::enable_shadows());
-    }
 
     // Reference calculation for the shader's clip-space depth replacement.
     #[test]

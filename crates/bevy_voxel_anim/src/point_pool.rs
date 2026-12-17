@@ -1,7 +1,7 @@
 //! Immutable point ranges. Only consumers own the records and the page handle.
 //! The allocator keeps weak references so eviction cannot invalidate a live draw.
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 use super::VoxelGeometryCache;
 use super::point_buffer::{VoxelGpuPoint, pack_points};
@@ -240,17 +240,17 @@ impl Uploads {
 
     // A resident page may still be waiting for growth or a recycled slot's
     // first write. Only acknowledge a draw once the entire range is ready.
-    pub(super) fn ready(
+    pub(super) fn ready_page(
         &self,
         range: &PointAllocation,
         pages: &RenderAssets<GpuShaderBuffer>,
-    ) -> bool {
-        range.0.revision <= self.revision
-            && !self.pending.contains(range)
-            && pages.get(range.id()).is_some_and(|page| {
-                u64::from(range.point_offset()) + range.point_count() as u64
-                    <= page.buffer.size() / STRIDE
-            })
+    ) -> Option<bevy::render::render_resource::BufferId> {
+        if range.0.revision > self.revision || self.pending.contains(range) {
+            return None;
+        }
+        let page = &pages.get(range.id())?.buffer;
+        let end = u64::from(range.point_offset()) + range.point_count() as u64;
+        (end <= page.size() / STRIDE).then(|| page.id())
     }
 
     fn write(&mut self, pages: &RenderAssets<GpuShaderBuffer>, queue: &RenderQueue) {

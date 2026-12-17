@@ -1396,17 +1396,12 @@ pub(super) fn external_viewer(app: App) -> App {
     reason = "Report installed catalogue checks and measurements under --nocapture"
 )]
 fn assert_point_page(world: &mut World, models: usize, points: usize) {
-    use bevy_voxel_anim::{BillboardBuffers, SkinnedBillboardMaterial};
-    let mut draws = world.query::<(&BillboardBuffers, &MeshMaterial3d<SkinnedBillboardMaterial>)>();
-    let materials = world.resource::<Assets<SkinnedBillboardMaterial>>();
-    let shared = &draws.iter(world).next().unwrap().1.0;
-    let material = materials.get(shared).unwrap();
+    let mut draws = world.query::<&bevy_voxel_anim::BillboardBuffers>();
+    let poses = draws.iter(world).next().unwrap().poses.id();
     let mut ranges = draws
         .iter(world)
-        .map(|(draw, handle)| {
-            assert_eq!(&handle.0, shared);
-            assert_eq!(draw.points.id(), material.points.id());
-            assert_eq!(draw.poses, material.poses);
+        .map(|draw| {
+            assert_eq!(draw.poses.id(), poses);
             &draw.points
         })
         .collect::<Vec<_>>();
@@ -1425,7 +1420,7 @@ fn assert_point_page(world: &mut World, models: usize, points: usize) {
     let page = world.resource::<Assets<ShaderBuffer>>().get(id).unwrap();
     assert!(page.buffer_size() >= (points as u64) * 8);
     println!(
-        "One material, one point page, {models} ranges, {} bytes reserved",
+        "One pose buffer, one point page, {models} ranges, {} bytes reserved",
         page.buffer_size()
     );
 }

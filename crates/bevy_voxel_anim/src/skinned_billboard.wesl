@@ -12,11 +12,11 @@ struct VoxelPoint {
     packed_color: u32,
 }
 
-@group(constants::MATERIAL_BIND_GROUP) @binding(0)
+@group(3) @binding(0)
 var<storage, read> voxel_points: array<VoxelPoint>;
 
 // Binding 1 is shared by both passes. Each character has its own row.
-@group(constants::MATERIAL_BIND_GROUP) @binding(1)
+@group(3) @binding(1)
 var<storage, read> poses: array<array<mat4x4<f32>, MAX_BONES>>;
 
 const POSE_SLOT_MASK: u32 = 0xffffu;

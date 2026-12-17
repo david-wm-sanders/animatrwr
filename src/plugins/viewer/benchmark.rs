@@ -2,9 +2,7 @@
 //! boundaries, including renderer backpressure, without using the smoothed HUD.
 use super::{ViewerMode, ViewerSet, catalog::CatalogSelection};
 use bevy::{prelude::*, winit::WinitSettings};
-use bevy_voxel_anim::{
-    SkinnedBillboardMaterial, VoxelCount, VoxelGeometryCache, components::AnimationPlayer,
-};
+use bevy_voxel_anim::{VoxelCount, VoxelGeometryCache, components::AnimationPlayer};
 use rwr_catalog::integration::{ActivePackage, CatalogLoading};
 use std::time::{Duration, Instant};
 
@@ -75,27 +73,7 @@ impl Plugin for LabBenchPlugin {
                 Update,
                 (drive, update_progress).chain().before(ViewerSet::Mode),
             )
-            .add_systems(Last, (report_geometry, count_material_writes));
-    }
-}
-
-// Asset events arrive in PostUpdate. Each frame's interval ends at the
-// following Update, so include the frame that starts the first sample.
-fn count_material_writes(
-    preset: Res<BenchmarkPreset>,
-    mut events: MessageReader<AssetEvent<SkinnedBillboardMaterial>>,
-    mut run: ResMut<Run>,
-) {
-    let writes = events
-        .read()
-        .filter(|event| matches!(event, AssetEvent::Modified { .. }))
-        .count();
-    if run.frame >= preset.warmup() {
-        match run.stage {
-            Stage::Playing => run.playing_writes += writes,
-            Stage::Paused => run.paused_writes += writes,
-            _ => {}
-        }
+            .add_systems(Last, report_geometry);
     }
 }
 
@@ -161,8 +139,6 @@ struct Run {
     frame: usize,
     previous: Option<Instant>,
     elapsed: Duration,
-    playing_writes: usize,
-    paused_writes: usize,
     first_entry: Duration,
     playing: Vec<Duration>,
     paused: Vec<Duration>,
@@ -189,10 +165,7 @@ impl Run {
             "LAB BENCH | {models} models | {CLIP} | 800x600 | AutoNoVsync | preset={preset:?} | warmup={warmup} | \
              frames={frames} | cycles={cycles} | transition={TRANSITION} | settle={SETTLE} | sticks={sticks}"
         );
-        println!(
-            "material_writes frames={frames} playing={} paused={}",
-            self.playing_writes, self.paused_writes
-        );
+        println!("voxel_bindings mode=custom material_assets=0");
         println!("scenario,samples,median_ms,p95_ms");
         let first_ms = self.first_entry.as_secs_f64() * 1000.;
         println!("first_entry_5_frames,1,{first_ms:.3},{first_ms:.3}");

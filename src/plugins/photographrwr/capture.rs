@@ -97,6 +97,8 @@ fn observe_frame(
     if !main.contains_resource::<CaptureStage>() {
         return;
     }
+    // Only skeleton overlays use stock material pipelines. Voxel draws
+    // acknowledge both passes through BillboardCapture after submission.
     let ready_for = |camera: Entity, entity: Entity| {
         let key = RetainedViewEntity::new(camera.into(), None, 0);
         let main_entity = bevy::render::sync_world::MainEntity::from(entity);
