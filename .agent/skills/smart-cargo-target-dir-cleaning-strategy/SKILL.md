@@ -77,6 +77,8 @@ python .agent/skills/smart-cargo-target-dir-cleaning-strategy/cargo_target.py ex
 
 This read-only probe requires no live builds. It searches Markdown under `.agent/plans/`, `.agents/plans/`, `plans/` and `docs/plans/`, including their `archive/` subdirectories. It groups direct files separately from child runs. An active reference to a parent directory can protect multiple runs. The report lists plan locations and line numbers under `runs`, and exact file lists under `candidates[ID].paths`.
 
+The tool detects ripgrep (`rg`) on PATH and uses it to search the scanned Markdown files, including ignored plans. If ripgrep is missing or its output is incomplete, Python searches all plans. Python always hashes the full documents so edits outside matching lines also invalidate a review. File identity, link checks and deletion use Python throughout.
+
 | Status | Agent action |
 | --- | --- |
 | Archived | Review first. Verify the run is retired and the results will survive. |

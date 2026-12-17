@@ -2,11 +2,12 @@
 
 import json
 import os
-from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 import cargo_target as tool
@@ -33,8 +34,8 @@ class InventoryTests(unittest.TestCase):
     def rows(self, builds=()):
         entries, skipped = tool.scan(self.target)
         self.assertFalse(skipped)
-        _, rows, _ = tool.inventory(entries, {"my-package": ["my_test"]}, builds)
-        return {r["path"].split("/")[-1]: r for r in rows.values()}
+        inventory = tool.CargoInventory(entries, {"my-package": ["my_test"]}, builds)
+        return {r["path"].split("/")[-1]: r for r in inventory.rows.values()}
 
     def test_age_uses_nested_files_and_preserves_newest_and_working(self):
         child = variant(self.target, "dep-name-abc", 100000)
@@ -62,9 +63,11 @@ class InventoryTests(unittest.TestCase):
         (old.parent.parent / "s-abc-def.lock").unlink()
         entries, _ = tool.scan(self.target)
         builds = [{"artifacts": [], "start": 250000 * 10**9}]
-        _, rows, _ = tool.inventory(entries, {}, builds, {"my_dep"})
-        self.assertEqual({r["hold"] for r in rows.values()},
-                         {"touched during builds", "newest complete", "missing session lock"})
+        rows = tool.CargoInventory(entries, {}, builds, {"my_dep"}).rows
+        self.assertEqual(
+            {r["hold"] for r in rows.values()},
+            {"touched during builds", "newest complete", "missing session lock"},
+        )
         self.assertTrue(all(r["evidence"][0] == "locked name" for r in rows.values()))
 
     def test_posix_test_and_real_symbol_pair_removal(self):
@@ -80,11 +83,11 @@ class InventoryTests(unittest.TestCase):
         if os.name == "nt":
             (deps / (stem + ".pdb")).touch()
         entries, _ = tool.scan(self.target)
-        _, rows, members = tool.inventory(entries, {"my-package": ["my_test"]}, [])
-        self.assertEqual(len(rows), 1)
-        key = next(iter(rows))
-        self.assertFalse(rows[key]["hold"])
-        tool.remove(self.target, entries, members[key])
+        inventory = tool.CargoInventory(entries, {"my-package": ["my_test"]}, [])
+        self.assertEqual(len(inventory.rows), 1)
+        key = next(iter(inventory.rows))
+        self.assertFalse(inventory.rows[key]["hold"])
+        tool.remove(self.target, entries, inventory.members[key])
         self.assertFalse(list(deps.iterdir()))
         self.assertTrue(fp.is_dir())
 
@@ -98,9 +101,17 @@ class InventoryTests(unittest.TestCase):
             if os.name != "nt":
                 raise
             # A junction works without the Windows symlink privilege.
-            subprocess.run(["powershell.exe", "-NoProfile", "-Command",
-                            "New-Item -ItemType Junction -Path linked -Target keep"],
-                           cwd=self.target, check=True, stdout=subprocess.DEVNULL)
+            subprocess.run(
+                [
+                    "powershell.exe",
+                    "-NoProfile",
+                    "-Command",
+                    "New-Item -ItemType Junction -Path linked -Target keep",
+                ],
+                cwd=self.target,
+                check=True,
+                stdout=subprocess.DEVNULL,
+            )
         entries, skipped = tool.scan(self.target)
         self.assertTrue(skipped)
         self.assertNotIn("linked/data", entries)
@@ -127,8 +138,14 @@ class InventoryTests(unittest.TestCase):
         self.assertEqual(self.rows()[exe.name]["hold"], "linked output")
 
     def test_busy_and_unavailable_process_list(self):
-        for listing in ('"cargo.exe","1","a","b","c"' if os.name == "nt" else "rustc", ""):
-            with patch.object(tool, "command", return_value=listing), self.assertRaises(ValueError):
+        for listing in (
+            '"cargo.exe","1","a","b","c"' if os.name == "nt" else "rustc",
+            "",
+        ):
+            with (
+                patch.object(tool, "command", return_value=listing),
+                self.assertRaises(ValueError),
+            ):
                 tool.idle()
 
 
@@ -151,43 +168,128 @@ class ExperimentTests(unittest.TestCase):
         report, _ = tool.experiment_inventory(self.target, entries)
         return report
 
+    @unittest.skipUnless(shutil.which("rg"), "ripgrep not installed")
+    def test_ripgrep_and_python_produce_identical_reports(self):
+        (self.root / ".ignore").write_text(".agent/\n")
+        (self.plans / "archive/a plan.md").write_bytes(
+            b"\xef\xbb\xbf# Results\r\n<!-- EXPERIMENT: lab/run -->\r\n[shot](../target/lab/run/0001.png)"
+        )
+        (self.plans / "current.md").write_text(r"TARGET\LAB\other\*.log")
+        (self.plans / "notes.md").write_text("No references")
+        with patch.object(tool.shutil, "which", return_value=None):
+            expected = self.inventory(
+                "lab/run/0001.png", "lab/run/0002.png", "lab/other/app.exe"
+            )
+        with patch.object(tool.subprocess, "run", wraps=subprocess.run) as search:
+            with patch.object(tool.sys, "stderr") as errors:
+                actual = self.inventory()
+            search.assert_called_once()
+            errors.write.assert_not_called()
+        self.assertEqual(actual, expected)
+        self.assertEqual(
+            actual["runs"]["lab/run"]["archived"],
+            [".agent/plans/archive/a plan.md:2", ".agent/plans/archive/a plan.md:3"],
+        )
+        self.assertEqual(actual["runs"]["lab/other"]["status"], "active")
+
+    def test_incomplete_search_falls_back_to_all_plans(self):
+        (self.plans / "archive/old.md").write_text("target/lab/run/")
+        (self.plans / "current.md").write_text("target/lab/run/")
+        for failure in (
+            subprocess.CompletedProcess(["rg"], 2, b"partial", b"error"),
+            subprocess.CompletedProcess(["rg"], 0, b'{"type":"begin"}', b""),
+        ):
+            with (
+                self.subTest(status=failure.returncode),
+                patch.object(tool.shutil, "which", return_value="rg"),
+                patch.object(tool.subprocess, "run", return_value=failure),
+                patch.object(tool.sys, "stderr"),
+            ):
+                report = self.inventory("lab/run/app.exe")
+                self.assertEqual(report["runs"]["lab/run"]["status"], "mixed")
+                self.assertEqual(
+                    next(iter(report["candidates"].values()))["hold"], "mixed plans"
+                )
+
     def test_active_overlap_and_unknown_folders(self):
         (self.plans / "archive/old.md").write_text(
-            "[old](../../../target/lab/ab/)\n" + r"target\lab\abc")
+            "[old](../../../target/lab/ab/)\n" + r"target\lab\abc"
+        )
         (self.plans / "current.md").write_text("target/lab/abc/keep.log\n")
-        report = self.inventory("lab/ab/model.exe", "lab/abc/model.exe", "lab/other/b.exe",
-                                "debug/foo/b.exe", "release/test.exe", "lab/no-plan.exe")
-        self.assertEqual({k: r["status"] for k, r in report["runs"].items()},
-                         {"lab/ab": "archived", "lab/abc": "mixed",
-                          "lab/other": "unknown", "lab": "unknown"})
-        self.assertEqual([r["run"] for r in report["candidates"].values() if not r["hold"]],
-                         ["lab/ab"])
+        report = self.inventory(
+            "lab/ab/model.exe",
+            "lab/abc/model.exe",
+            "lab/other/b.exe",
+            "debug/foo/b.exe",
+            "release/test.exe",
+            "lab/no-plan.exe",
+        )
+        self.assertEqual(
+            {k: r["status"] for k, r in report["runs"].items()},
+            {
+                "lab/ab": "archived",
+                "lab/abc": "mixed",
+                "lab/other": "unknown",
+                "lab": "unknown",
+            },
+        )
+        self.assertEqual(
+            [r["run"] for r in report["candidates"].values() if not r["hold"]],
+            ["lab/ab"],
+        )
         (self.plans / "current.md").write_text("target/lab/")
-        self.assertTrue(all(row["hold"] for row in self.inventory()["candidates"].values()))
+        self.assertTrue(
+            all(row["hold"] for row in self.inventory()["candidates"].values())
+        )
 
     def test_protect_referenced_files_and_separate_frames(self):
         plan = self.plans / "archive/old.md"
-        plan.write_text("[image](../../target/lab/run/0001.png)\n" + r"target\lab\run\probe.exe")
-        report = self.inventory("lab/run/probe.exe", "lab/run/0001.png", "lab/run/0002.png",
-                                "lab/run/hero.png", "lab/run/final.webp", "lab/run/src/tool.exe",
-                                "lab/run/crates/demo/0001.png", "lab/run/original.rs",
-                                "lab/run/keep.log", "lab/run/metrics.csv", "lab/run/notes.md")
+        plan.write_text(
+            "[image](../../target/lab/run/0001.png)\n" + r"target\lab\run\probe.exe"
+        )
+        report = self.inventory(
+            "lab/run/probe.exe",
+            "lab/run/0001.png",
+            "lab/run/0002.png",
+            "lab/run/hero.png",
+            "lab/run/final.webp",
+            "lab/run/src/tool.exe",
+            "lab/run/crates/demo/0001.png",
+            "lab/run/original.rs",
+            "lab/run/keep.log",
+            "lab/run/metrics.csv",
+            "lab/run/notes.md",
+        )
         rows = report["candidates"]
         self.assertEqual({r["hold"] for r in rows.values()}, {"referenced file"})
         self.assertEqual(sum(r["files"] for r in rows.values()), 3)
         plan.write_text("<!-- experiment: lab/run -->\nResults retained here.")
-        self.assertEqual({r["kind"] for r in self.inventory()["candidates"].values()
-                          if not r["hold"]}, {"frames", "build"})
+        self.assertEqual(
+            {
+                r["kind"]
+                for r in self.inventory()["candidates"].values()
+                if not r["hold"]
+            },
+            {"frames", "build"},
+        )
 
     def test_nested_build_and_source_protection(self):
         (self.plans / "archive/history.md").write_text("target/suite/run/")
         profile = "suite/run/build/release"
-        report = self.inventory(f"{profile}/.fingerprint/pkg/marker", f"{profile}/deps/x.rlib",
-                                f"{profile}/deps/x.rmeta", "suite/run/Cargo.toml",
-                                "suite/run/Cargo.lock", "suite/run/helper.exe",
-                                "suite/run/library.rlib", "suite/run/0001.png")
-        self.assertEqual([r["paths"] for r in report["candidates"].values()],
-                         [[f"{profile}/deps/x.rlib", f"{profile}/deps/x.rmeta"]])
+        report = self.inventory(
+            f"{profile}/.fingerprint/pkg/marker",
+            f"{profile}/deps/x.rlib",
+            f"{profile}/deps/x.rmeta",
+            "suite/run/Cargo.toml",
+            "suite/run/Cargo.lock",
+            "suite/run/helper.exe",
+            "suite/run/library.rlib",
+            "suite/run/0001.png",
+        )
+        self.assertEqual(
+            [r["paths"] for r in report["candidates"].values()],
+            [[f"{profile}/deps/x.rlib", f"{profile}/deps/x.rmeta"]],
+        )
 
 
 class WorkflowTests(unittest.TestCase):
@@ -198,8 +300,14 @@ class WorkflowTests(unittest.TestCase):
         target = root / "target"
 
         def call(*args, error=None):
-            result = subprocess.run(args, cwd=root, env=dict(os.environ, CARGO_TARGET_DIR=str(target)),
-                                    text=True, capture_output=True)
+            result = subprocess.run(
+                args,
+                check=False,
+                cwd=root,
+                env={**os.environ, "CARGO_TARGET_DIR": str(target)},
+                text=True,
+                capture_output=True,
+            )
             if error:
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn(error, result.stderr)
@@ -208,12 +316,20 @@ class WorkflowTests(unittest.TestCase):
             return result.stdout
 
         def cli(*args, **kwargs):
-            return call(sys.executable, "-B", str(Path(tool.__file__).resolve()), *args, **kwargs)
+            return call(
+                sys.executable,
+                "-B",
+                str(Path(tool.__file__).resolve()),
+                *args,
+                **kwargs,
+            )
 
         call("git", "init", "--quiet")
         (root / "src").mkdir()
         (root / "src/lib.rs").write_text("pub fn fixture() {}")
-        (root / "Cargo.toml").write_text('[package]\nname="fixture"\nversion="0.1.0"\nedition="2021"\n')
+        (root / "Cargo.toml").write_text(
+            '[package]\nname="fixture"\nversion="0.1.0"\nedition="2021"\n'
+        )
         call("cargo", "generate-lockfile", "--offline")
         old = variant(target, "dep-old", 100000)
         kept = variant(target, "dep-new", 300000)
@@ -227,12 +343,21 @@ class WorkflowTests(unittest.TestCase):
         sentinel.parent.mkdir()
         sentinel.touch()
         cli("probe", "--save", "cold.json")
-        cli("review", "cold.json", "--select", "bad=test", "--save", "bad.json",
-            error="--verify-builds")
+        cli(
+            "review",
+            "cold.json",
+            "--select",
+            "bad=test",
+            "--save",
+            "bad.json",
+            error="--verify-builds",
+        )
         cli("probe", "--verify-builds", "--save", "probe.json")
         probe = json.loads((root / "probe.json").read_text())
         ids = {v["path"].split("/")[-1]: k for k, v in probe["candidates"].items()}
-        self.assertTrue(any(v["hold"] == "live build" for v in probe["candidates"].values()))
+        self.assertTrue(
+            any(v["hold"] == "live build" for v in probe["candidates"].values())
+        )
         review = ["review", "probe.json", "--save", "review.json", "--select"]
         cli(*review, "../release=bad", error="Unknown ID")
         cli(*review, ids["dep-new"] + "=bad", error="protected")
@@ -256,20 +381,38 @@ class WorkflowTests(unittest.TestCase):
         self.assertTrue(old.exists())
         cli("probe", "--verify-builds", "--save", "again.json")
         # Editing the old variant promoted it to newest. Restore its old age and re-probe.
-        cli("review", "again.json", "--save", "bad.json", "--select",
-            ids["dep-old"] + "=stale", error="protected")
+        cli(
+            "review",
+            "again.json",
+            "--save",
+            "bad.json",
+            "--select",
+            ids["dep-old"] + "=stale",
+            error="protected",
+        )
         os.utime(old, (100000, 100000))
         cli("probe", "--verify-builds", "--save", "final.json")
-        cli("review", "final.json", "--save", "final-review.json", "--select",
-            ids["dep-old"] + "=obsolete dependency variant")
+        cli(
+            "review",
+            "final.json",
+            "--save",
+            "final-review.json",
+            "--select",
+            ids["dep-old"] + "=obsolete dependency variant",
+        )
         final = json.loads((root / "final-review.json").read_text())
         cli("apply", "final-review.json", "--confirm", tool.digest(final)[:16])
         self.assertFalse(old.parent.parent.exists())
         self.assertEqual(kept.read_bytes(), b"data")
         self.assertEqual(shared.read_bytes(), b"linked")
         self.assertTrue(sentinel.exists())
-        cli("apply", "final-review.json", "--confirm", tool.digest(final)[:16],
-            error="Inventory changed")
+        cli(
+            "apply",
+            "final-review.json",
+            "--confirm",
+            tool.digest(final)[:16],
+            error="Inventory changed",
+        )
 
         # Experiment reviews have their own scope and need no live builds.
         plan = root / ".agent/plans/archive/old.md"
@@ -277,17 +420,36 @@ class WorkflowTests(unittest.TestCase):
         plan.write_text("Benchmark target/lab/retired/")
         run = target / "lab/retired"
         run.mkdir(parents=True)
-        keep = ["probe.rs", "bench.log", "data.tsv", "0001.png", "0002.png", "final.webp"]
+        keep = [
+            "probe.rs",
+            "bench.log",
+            "data.tsv",
+            "0001.png",
+            "0002.png",
+            "final.webp",
+        ]
         for name in [*keep, "probe.exe", "probe.pdb"]:
             (run / name).touch()
         cli("experiments", "--save", "runs.json")
         report = json.loads((root / "runs.json").read_text())
-        build = next(k for k, row in report["candidates"].items() if row["kind"] == "build")
-        choice = ["--select", build + "=archived results recorded", "--save", "cleanup.json"]
+        build = next(
+            k for k, row in report["candidates"].items() if row["kind"] == "build"
+        )
+        choice = [
+            "--select",
+            build + "=archived results recorded",
+            "--save",
+            "cleanup.json",
+        ]
         cli("review", "runs.json", *choice, error="--verify-builds")
         cli("review-experiments", "runs.json", *choice)
         review = json.loads((root / "cleanup.json").read_text())
-        args = ["apply-experiments", "cleanup.json", "--confirm", tool.digest(review)[:16]]
+        args = [
+            "apply-experiments",
+            "cleanup.json",
+            "--confirm",
+            tool.digest(review)[:16],
+        ]
         active = plan.parent.parent / "active.md"
         active.write_text("target/lab/retired/")
         cli(*args, error="Inventory changed")

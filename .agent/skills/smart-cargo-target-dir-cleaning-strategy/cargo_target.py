@@ -1,14 +1,10 @@
 """Inspect Cargo outputs and apply a locally reviewed selection. Python 3.11+."""
 
 import argparse
-from collections import Counter, defaultdict
 import csv
-from dataclasses import dataclass
-from datetime import datetime, timezone
 import hashlib
 import json
 import os
-from pathlib import Path
 import re
 import shutil
 import stat
@@ -16,6 +12,10 @@ import subprocess
 import sys
 import time
 import tomllib
+from collections import Counter, defaultdict
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from pathlib import Path
 from urllib.parse import unquote
 
 
@@ -33,7 +33,7 @@ def command(*args):
 
 
 def stamp(ns):
-    return datetime.fromtimestamp(ns / 1e9, timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+    return datetime.fromtimestamp(ns / 1e9, UTC).strftime("%Y-%m-%d %H:%M:%S")
 
 
 def size(n):
@@ -54,67 +54,161 @@ def linked(s):
     )
 
 
-def workspace():
-    meta = json.loads(command("cargo", "metadata", "--locked", "--offline",
-                              "--no-deps", "--format-version", "1"))
-    root = Path.cwd().resolve()
-    target = root / "target"
-    require(root == Path(meta["workspace_root"]).resolve(), "Run from the Cargo workspace root")
-    require(root == Path(command("git", "rev-parse", "--show-toplevel").strip()).resolve(),
-            "Expected a dedicated Git workspace")
-    for key in ("target_directory", "build_directory"):
-        require(Path(meta.get(key) or meta["target_directory"]) == target,
-                f"Shared or relocated {key} is outside this tool's scope")
-    require(not linked(target.lstat()) and target.resolve(strict=True) == target
-            and target.is_dir() and not os.path.ismount(target), "Unsafe target directory")
-    packages = {p["name"]: [t["name"].replace("-", "_") for t in p["targets"]]
-                for p in meta["packages"]}
-    return target, packages
+@dataclass(frozen=True)
+class Workspace:
+    """A validated checkout and the build configurations to protect."""
+
+    target: Path
+    packages: dict[str, list[str]]
+
+    @classmethod
+    def discover(cls):
+        meta = json.loads(
+            command(
+                "cargo",
+                "metadata",
+                "--locked",
+                "--offline",
+                "--no-deps",
+                "--format-version",
+                "1",
+            )
+        )
+        root = Path.cwd().resolve()
+        target = root / "target"
+        require(
+            root == Path(meta["workspace_root"]).resolve(),
+            "Run from the Cargo workspace root",
+        )
+        require(
+            root
+            == Path(command("git", "rev-parse", "--show-toplevel").strip()).resolve(),
+            "Expected a dedicated Git workspace",
+        )
+        for key in ("target_directory", "build_directory"):
+            require(
+                Path(meta.get(key) or meta["target_directory"]) == target,
+                f"Shared or relocated {key} is outside this tool's scope",
+            )
+        require(
+            not linked(target.lstat())
+            and target.resolve(strict=True) == target
+            and target.is_dir()
+            and not os.path.ismount(target),
+            "Unsafe target directory",
+        )
+        packages = {
+            p["name"]: [t["name"].replace("-", "_") for t in p["targets"]]
+            for p in meta["packages"]
+        }
+        return cls(target, packages)
+
+    def guard(self):
+        target = self.target
+        require(
+            not command("git", "ls-files", "-z", "--", "target"), "Tracked target files"
+        )
+        require(
+            command("git", "worktree", "list", "--porcelain").count("worktree ") == 1,
+            "Review shared worktrees manually",
+        )
+        require(
+            not linked(target.lstat()) and target.resolve(strict=True) == target,
+            "Root changed",
+        )
+        idle()
+
+    def build_matrix(self, features):
+        """Finish with two dynamic builds to check viewer freshness."""
+        builds = [
+            ["test", "--workspace", "--no-run"],
+            ["build", "--workspace", "--examples"],
+        ]
+        if "rwr_catalog" in self.packages:
+            builds += [
+                ["test", "-p", "rwr_catalog", "--no-run", *flags]
+                for flags in (["--no-default-features"], ["--features", "bevy"])
+            ]
+        builds += [["build", "--features", feature] for feature in features]
+        builds += [["build"]]
+        if "animatrwr" in self.packages:
+            builds += [["build", "--features", "bevy/dynamic_linking"]] * 2
+        return builds
+
+    def verify_builds(self, features):
+        """Opt-in only. These commands may compile or relink."""
+        unsafe = scan(self.target)[1]
+        require(not unsafe, f"Incomplete target inventory before builds: {unsafe[:3]}")
+        self.guard()
+        results = []
+        for args in self.build_matrix(features):
+            start = time.time_ns()
+            artifacts = []
+            lines = command(
+                "cargo",
+                *args,
+                "--locked",
+                "--offline",
+                "--message-format=json-render-diagnostics",
+            )
+            for line in lines.splitlines():
+                data = json.loads(line)
+                if data["reason"] != "compiler-artifact":
+                    continue
+                paths = [Path(p) for p in [*data["filenames"], data["executable"]] if p]
+                artifacts.append(
+                    {
+                        "package": data["package_id"],
+                        "kind": data["target"]["kind"],
+                        "features": data["features"],
+                        "profile": data["profile"],
+                        "fresh": data["fresh"],
+                        "files": [
+                            p.relative_to(self.target).as_posix()
+                            for p in paths
+                            if p.is_relative_to(self.target)
+                        ],
+                    }
+                )
+            elapsed = (time.time_ns() - start) / 1e9
+            print(
+                "cargo",
+                *args,
+                "rebuilt",
+                sum(not a["fresh"] for a in artifacts),
+                f"targets in {elapsed:.2f}s",
+            )
+            results.append({"args": args, "artifacts": artifacts, "start": start})
+        require(
+            any(a["files"] for r in results for a in r["artifacts"]), "No live outputs"
+        )
+        self.guard()
+        return results
 
 
 def idle():
     if os.name == "nt":
-        names = [row[0] for row in csv.reader(command("tasklist", "/FO", "CSV", "/NH").splitlines())
-                 if len(row) >= 5]
+        names = [
+            row[0]
+            for row in csv.reader(command("tasklist", "/FO", "CSV", "/NH").splitlines())
+            if len(row) >= 5
+        ]
     else:
         names = command("ps", "-A", "-o", "comm=").splitlines()
     require(names, "Cannot check running processes")
-    busy = {"cargo", "rustc", "rustdoc", "clippy-driver", "rust-lld", "link", "ld",
-            "ld.lld", "animatrwr"}
+    busy = {
+        "cargo",
+        "rustc",
+        "rustdoc",
+        "clippy-driver",
+        "rust-lld",
+        "link",
+        "ld",
+        "ld.lld",
+        "animatrwr",
+    }
     found = {Path(n.strip()).name.lower().removesuffix(".exe") for n in names} & busy
     require(not found, f"Busy processes: {sorted(found)}")
-
-
-def live_outputs(target, packages, features):
-    """Opt-in only. These commands may compile. Finish with two dynamic builds."""
-    builds = [["test", "--workspace", "--no-run"], ["build", "--workspace", "--examples"]]
-    if "rwr_catalog" in packages:
-        builds += [["test", "-p", "rwr_catalog", "--no-run", *flags]
-                   for flags in (["--no-default-features"], ["--features", "bevy"])]
-    builds += [["build", "--features", feature] for feature in features]
-    builds += [["build"]]
-    if "animatrwr" in packages:
-        builds += [["build", "--features", "bevy/dynamic_linking"]] * 2
-    results = []
-    for args in builds:
-        start = time.time_ns()
-        artifacts = []
-        lines = command("cargo", *args, "--locked", "--offline", "--message-format=json-render-diagnostics")
-        for line in lines.splitlines():
-            data = json.loads(line)
-            if data["reason"] != "compiler-artifact":
-                continue
-            paths = [Path(p) for p in [*data["filenames"], data["executable"]] if p]
-            artifacts.append(dict(package=data["package_id"], kind=data["target"]["kind"],
-                                  features=data["features"], profile=data["profile"],
-                                  fresh=data["fresh"], files=[p.relative_to(target).as_posix()
-                                  for p in paths if p.is_relative_to(target)]))
-        elapsed = (time.time_ns() - start) / 1e9
-        print("cargo", *args, "rebuilt", sum(not a["fresh"] for a in artifacts),
-              f"targets in {elapsed:.2f}s")
-        results.append(dict(args=args, artifacts=artifacts, start=start))
-    require(any(a["files"] for r in results for a in r["artifacts"]), "No live outputs")
-    return results
 
 
 @dataclass(frozen=True)
@@ -128,11 +222,18 @@ class Entry:
     @classmethod
     def read(cls, path):
         s = path.lstat()
-        require(not linked(s) and (stat.S_ISDIR(s.st_mode) or stat.S_ISREG(s.st_mode)),
-                f"Unsupported path: {path}")
+        require(
+            not linked(s) and (stat.S_ISDIR(s.st_mode) or stat.S_ISREG(s.st_mode)),
+            f"Unsupported path: {path}",
+        )
         require(s.st_ino and s.st_nlink, f"Missing file identity: {path}")
-        return cls((s.st_dev, s.st_ino), s.st_nlink, s.st_mode,
-                   0 if stat.S_ISDIR(s.st_mode) else s.st_size, s.st_mtime_ns)
+        return cls(
+            (s.st_dev, s.st_ino),
+            s.st_nlink,
+            s.st_mode,
+            0 if stat.S_ISDIR(s.st_mode) else s.st_size,
+            s.st_mtime_ns,
+        )
 
 
 def scan(root):
@@ -141,15 +242,20 @@ def scan(root):
     def visit(path, rel):
         try:
             item = Entry.read(path)
-            if rel and (item.identity[0] != entries[""].identity[0] or
-                        (stat.S_ISDIR(item.mode) and os.path.ismount(path))):
+            if rel and (
+                item.identity[0] != entries[""].identity[0]
+                or (stat.S_ISDIR(item.mode) and os.path.ismount(path))
+            ):
                 skipped.append(rel)
                 return
             entries[rel] = item
             if stat.S_ISDIR(item.mode):
                 with os.scandir(path) as children:
                     for child in children:
-                        visit(path / child.name, f"{rel}/{child.name}" if rel else child.name)
+                        visit(
+                            path / child.name,
+                            f"{rel}/{child.name}" if rel else child.name,
+                        )
         except (OSError, ValueError) as exc:
             skipped.append(f"{rel}: {exc}")
 
@@ -167,8 +273,11 @@ def measure(entries, paths):
             logical += item.length
             links[item.identity] += 1
             unique[item.identity] = item
-    return (logical, sum(i.length for i in unique.values()),
-            sum(i.length for k, i in unique.items() if links[k] == i.links))
+    return (
+        logical,
+        sum(i.length for i in unique.values()),
+        sum(i.length for k, i in unique.items() if links[k] == i.links),
+    )
 
 
 def locked_names():
@@ -176,50 +285,83 @@ def locked_names():
         return {p["name"].replace("-", "_") for p in tomllib.load(f)["package"]}
 
 
-def inventory(entries, packages, builds, dependencies=()):
-    """Use discovered paths exclusively. No user-provided paths become candidates."""
-    groups = defaultdict(list)
-    current = {t for targets in packages.values() for t in targets}
-    live = {os.path.normcase(p) for b in builds for a in b["artifacts"] for p in a["files"]}
-    live_ids = {item.identity for p, item in entries.items() if os.path.normcase(p) in live}
-    variants = defaultdict(list)
-    fingerprints = {}
-    for path, item in entries.items():
-        parts = path.split("/")
-        if parts[:2] == ["debug", "incremental"] and len(parts) >= 3:
-            variants[parts[2]].append(path)
-        if parts[:2] == ["debug", ".fingerprint"] and len(parts) == 4:
-            if parts[3].startswith("test-") and parts[3].endswith(".json"):
+class CargoInventory:
+    """Classify Cargo outputs and keep candidate IDs tied to scanned paths."""
+
+    def __init__(self, entries, packages, builds, dependencies=()):
+        self.entries = entries
+        self.packages = packages
+        self.builds = builds
+        self.dependencies = dependencies
+        self.current = {t for targets in packages.values() for t in targets}
+        live = {
+            os.path.normcase(p)
+            for b in builds
+            for a in b["artifacts"]
+            for p in a["files"]
+        }
+        self.live_ids = {
+            item.identity for p, item in entries.items() if os.path.normcase(p) in live
+        }
+        self.groups = defaultdict(list)
+        self.rows = {}
+        self.members = {}
+        variants, fingerprints = self._index()
+        self._incremental(variants)
+        self._tests(fingerprints)
+
+    def _index(self):
+        variants = defaultdict(list)
+        fingerprints = {}
+        for path, item in self.entries.items():
+            parts = path.split("/")
+            if parts[:2] == ["debug", "incremental"] and len(parts) >= 3:
+                variants[parts[2]].append(path)
+            if (
+                parts[:2] == ["debug", ".fingerprint"]
+                and len(parts) == 4
+                and parts[3].startswith("test-")
+                and parts[3].endswith(".json")
+            ):
                 package, _, suffix = parts[2].rpartition("-")
-                if package in packages:
+                if package in self.packages:
                     fingerprints[suffix] = (package, path)
-        if stat.S_ISREG(item.mode):
-            groups["root", parts[0] if len(parts) > 1 else "(files)"].append(path)
-            if parts[0] == "debug":
-                groups["debug", parts[1] if len(parts) > 2 else "(files)"].append(path)
-            if parts[:2] == ["debug", "deps"]:
-                groups["deps", Path(path).suffix.lower() or "(no extension)"].append(path)
+            if stat.S_ISREG(item.mode):
+                self.groups["root", parts[0] if len(parts) > 1 else "(files)"].append(
+                    path
+                )
+                if parts[0] == "debug":
+                    self.groups[
+                        "debug", parts[1] if len(parts) > 2 else "(files)"
+                    ].append(path)
+                if parts[:2] == ["debug", "deps"]:
+                    self.groups[
+                        "deps", Path(path).suffix.lower() or "(no extension)"
+                    ].append(path)
+        return variants, fingerprints
 
-    rows = {}
-    members = {}
-
-    def add(kind, name, paths, evidence, reason=""):
+    def _add(self, kind, name, paths, evidence, reason=""):
         paths = sorted(paths)
         key = digest(paths)[:12]
-        require(key not in rows, "ID collision")
-        if any(entries[p].identity in live_ids for p in paths):
+        require(key not in self.rows, "ID collision")
+        if any(self.entries[p].identity in self.live_ids for p in paths):
             reason = "live build"
-        if kind != "incremental" and any(entries[p].links != 1 for p in paths):
+        if kind != "incremental" and any(self.entries[p].links != 1 for p in paths):
             reason = "linked output"
-        rows[key] = dict(kind=kind, name=name, path=paths[0], evidence=evidence,
-                         newest=max(entries[p].modified for p in paths),
-                         files=sum(stat.S_ISREG(entries[p].mode) for p in paths),
-                         sizes=measure(entries, paths), hold=reason)
-        members[key] = paths
+        self.rows[key] = {
+            "kind": kind,
+            "name": name,
+            "path": paths[0],
+            "evidence": evidence,
+            "newest": max(self.entries[p].modified for p in paths),
+            "files": sum(stat.S_ISREG(self.entries[p].mode) for p in paths),
+            "sizes": measure(self.entries, paths),
+            "hold": reason,
+        }
+        self.members[key] = paths
         return key
 
-    by_name = defaultdict(list)
-    for variant, paths in variants.items():
+    def _variant(self, variant, paths):
         name, _, suffix = variant.rpartition("-")
         why = ""
         sessions = []
@@ -228,89 +370,167 @@ def inventory(entries, packages, builds, dependencies=()):
         for path in paths:
             parts = path.split("/")[3:]
             if not parts:
-                if not stat.S_ISDIR(entries[path].mode):
+                if not stat.S_ISDIR(self.entries[path].mode):
                     why = "unexpected file"
             elif len(parts) == 1 and re.fullmatch(r"s-[\w-]+\.lock", parts[0]):
-                if not stat.S_ISREG(entries[path].mode):
+                if not stat.S_ISREG(self.entries[path].mode):
                     why = "unexpected lock"
-            elif len(parts) == 1 and stat.S_ISDIR(entries[path].mode):
+            elif len(parts) == 1 and stat.S_ISDIR(self.entries[path].mode):
                 sessions.append(parts[0])
                 if not re.fullmatch("s-[a-z0-9]+-[a-z0-9]+-[a-z0-9]+", parts[0]):
                     why = "unknown session"
-            elif (len(parts) != 2 or not stat.S_ISREG(entries[path].mode)
-                  or Path(path).suffix not in {".o", ".obj", ".bc", ".bin", ".rmeta"}):
+            elif (
+                len(parts) != 2
+                or not stat.S_ISREG(self.entries[path].mode)
+                or Path(path).suffix not in {".o", ".obj", ".bc", ".bin", ".rmeta"}
+            ):
                 why = "unknown contents"
         if not sessions:
             why = "no sessions"
-        elif any(f"debug/incremental/{variant}/{s.rsplit('-', 1)[0]}.lock" not in entries
-                 for s in sessions):
+        elif any(
+            f"debug/incremental/{variant}/{s.rsplit('-', 1)[0]}.lock"
+            not in self.entries
+            for s in sessions
+        ):
             why = "missing session lock"
         if any(s.endswith("-working") for s in sessions):
             why = "working session"
-        if name in current:
+        if name in self.current:
             label = "workspace"
-        elif name in dependencies:
+        elif name in self.dependencies:
             label = "locked name"
         else:
             label = "unknown/retired"
-        key = add("incremental", name, paths, [label, *sorted(sessions)], why)
-        if (not rows[key]["hold"] and builds and
-                rows[key]["newest"] >= builds[0].get("start", sys.maxsize)):
-            rows[key]["hold"] = "touched during builds"
-        by_name[name].append(key)
-        groups["incremental", name].extend(paths)
-    for ids in by_name.values():
-        latest = max((rows[i]["newest"] for i in ids if not rows[i]["hold"]), default=None)
-        for i in ids:
-            if rows[i]["newest"] == latest and not rows[i]["hold"]:
-                rows[i]["hold"] = "newest complete"
+        return name, label, sessions, why
 
-    for path, item in entries.items():
-        match = re.fullmatch(r"debug/deps/([\w-]+)-([0-9a-f]{16})(?:\.exe)?", path)
-        if not match or not stat.S_ISREG(item.mode):
-            continue
-        name, suffix = match.groups()
-        if suffix not in fingerprints:
-            continue
-        package, fingerprint = fingerprints[suffix]
-        paths = [path]
-        if path.endswith(".exe"):
-            pdb = path[:-4] + ".pdb"
-            if pdb not in entries or not stat.S_ISREG(entries[pdb].mode):
+    def _incremental(self, variants):
+        by_name = defaultdict(list)
+        for variant, paths in variants.items():
+            name, label, sessions, why = self._variant(variant, paths)
+            key = self._add("incremental", name, paths, [label, *sorted(sessions)], why)
+            if (
+                not self.rows[key]["hold"]
+                and self.builds
+                and self.rows[key]["newest"] >= self.builds[0].get("start", sys.maxsize)
+            ):
+                self.rows[key]["hold"] = "touched during builds"
+            by_name[name].append(key)
+            self.groups["incremental", name].extend(paths)
+        for ids in by_name.values():
+            latest = max(
+                (self.rows[i]["newest"] for i in ids if not self.rows[i]["hold"]),
+                default=None,
+            )
+            for i in ids:
+                if self.rows[i]["newest"] == latest and not self.rows[i]["hold"]:
+                    self.rows[i]["hold"] = "newest complete"
+
+    def _tests(self, fingerprints):
+        for path, item in self.entries.items():
+            match = re.fullmatch(r"debug/deps/([\w-]+)-([0-9a-f]{16})(?:\.exe)?", path)
+            if not match or not stat.S_ISREG(item.mode):
                 continue
-            paths.append(pdb)
-        elif os.name == "nt" or not item.mode & 0o111:
-            continue
-        add("test", name, paths, [package, fingerprint],
-            "" if name.replace("-", "_") in packages[package] else "unresolved test")
-    return groups, rows, members
+            name, suffix = match.groups()
+            if suffix not in fingerprints:
+                continue
+            package, fingerprint = fingerprints[suffix]
+            paths = [path]
+            if path.endswith(".exe"):
+                pdb = path[:-4] + ".pdb"
+                if pdb not in self.entries or not stat.S_ISREG(self.entries[pdb].mode):
+                    continue
+                paths.append(pdb)
+            elif os.name == "nt" or not item.mode & 0o111:
+                continue
+            self._add(
+                "test",
+                name,
+                paths,
+                [package, fingerprint],
+                ""
+                if name.replace("-", "_") in self.packages[package]
+                else "unresolved test",
+            )
 
+    def summary(self):
+        entries = self.entries
+        totals = {"target": {"all": measure(entries, entries)}}
+        for (group, name), paths in self.groups.items():
+            totals.setdefault(group, {})[name] = measure(entries, paths)
+        return totals
 
-def summary(entries, groups):
-    totals = {"target": {"all": measure(entries, entries)}}
-    for (group, name), paths in groups.items():
-        totals.setdefault(group, {})[name] = measure(entries, paths)
-    return totals
+    def report(self, root):
+        inputs = ["Cargo.toml", "Cargo.lock", ".cargo/config.toml", ".cargo/config"]
+        inputs.extend(
+            p.relative_to(root).as_posix()
+            for p in (root / "crates").glob("*/Cargo.toml")
+        )
+        config = {
+            path: hashlib.sha256((root / path).read_bytes()).hexdigest()
+            for path in inputs
+            if (root / path).is_file()
+        }
+        return {
+            "version": 1,
+            "config": config,
+            "packages": self.packages,
+            "builds": self.builds,
+            "candidates": self.rows,
+            "summary_bytes": self.summary(),
+        }
 
 
 def display(totals, rows, limit):
-    print("Target MiB (logical / unique file IDs):", *map(size, totals["target"]["all"][:2]))
+    print(
+        "Target MiB (logical / unique file IDs):",
+        *map(size, totals["target"]["all"][:2]),
+    )
     counts = Counter(r["name"] for r in rows.values() if r["kind"] == "incremental")
-    labels = {r["name"]: r["evidence"][0] for r in rows.values() if r["kind"] == "incremental"}
+    labels = {
+        r["name"]: r["evidence"][0] for r in rows.values() if r["kind"] == "incremental"
+    }
     for group in ("root", "debug", "deps", "incremental"):
         areas = [(values, name) for name, values in totals.get(group, {}).items()]
         inc = group == "incremental"
-        headers = ["Group", "Logical MiB", "Unique MiB"] + (["Variants", "Name match"] if inc else [])
-        table(group, headers, [[name, size(s[0]), size(s[1])] +
-              ([str(counts[name]), labels[name]] if inc else [])
-              for s, name in sorted(areas, reverse=True)[:limit]])
-    for kind, order in (("incremental", "oldest"), ("incremental", "largest"), ("test", "largest")):
+        headers = ["Group", "Logical MiB", "Unique MiB"] + (
+            ["Variants", "Name match"] if inc else []
+        )
+        table(
+            group,
+            headers,
+            [
+                [name, size(s[0]), size(s[1])]
+                + ([str(counts[name]), labels[name]] if inc else [])
+                for s, name in sorted(areas, reverse=True)[:limit]
+            ],
+        )
+    for kind, order in (
+        ("incremental", "oldest"),
+        ("incremental", "largest"),
+        ("test", "largest"),
+    ):
         subset = [(k, r) for k, r in rows.items() if r["kind"] == kind]
-        subset.sort(key=lambda x: (x[1]["newest"] if order == "oldest" else -x[1]["sizes"][0], x[0]))
-        table(f"{kind} - {order} ({len(subset)} total)",
-              ["ID", "Newest UTC", "MiB", "Last link MiB", "Review / hold", "Path"],
-              [[k, stamp(r["newest"]), size(r["sizes"][0]), size(r["sizes"][2]),
-                r["hold"] or "review", r["path"]] for k, r in subset[:limit]])
+        subset.sort(
+            key=lambda x: (
+                x[1]["newest"] if order == "oldest" else -x[1]["sizes"][0],
+                x[0],
+            )
+        )
+        table(
+            f"{kind} - {order} ({len(subset)} total)",
+            ["ID", "Newest UTC", "MiB", "Last link MiB", "Review / hold", "Path"],
+            [
+                [
+                    k,
+                    stamp(r["newest"]),
+                    size(r["sizes"][0]),
+                    size(r["sizes"][2]),
+                    r["hold"] or "review",
+                    r["path"],
+                ]
+                for k, r in subset[:limit]
+            ],
+        )
 
 
 def signature(entries):
@@ -322,37 +542,139 @@ def signature(entries):
 
 PLAN_DIRS = (".agent/plans", ".agents/plans", "plans", "docs/plans")
 RESERVED = {"debug", "release", "doc", "tmp", "test", "bench", "package", "profiles"}
-SOURCE_DIRS = {"src", "source", "crates", "assets", "vendor", ".git", "fixtures", "tests"}
-COMPILED = {".rlib", ".rmeta", ".o", ".obj", ".bc", ".dll", ".lib", ".a", ".so", ".dylib"}
+SOURCE_DIRS = {
+    "src",
+    "source",
+    "crates",
+    "assets",
+    "vendor",
+    ".git",
+    "fixtures",
+    "tests",
+}
+COMPILED = {
+    ".rlib",
+    ".rmeta",
+    ".o",
+    ".obj",
+    ".bc",
+    ".dll",
+    ".lib",
+    ".a",
+    ".so",
+    ".dylib",
+}
 
 
-def plan_index(root):
-    """Literal paths and optional historical IDs. Never interpret a plan as a filesystem path."""
-    hashes, references = {}, defaultdict(list)
+class PlanIndex:
+    """Index plan references without trusting search output as a source of paths."""
+
     pattern = re.compile(r"(?<![\w.-])(?:target/|<!--\s*experiment:\s*)([\w./%*-]+)")
-    for folder in PLAN_DIRS:
-        base = root / folder
-        if not base.exists():
-            continue
-        require(base.resolve() == base and not linked(base.parent.lstat()), f"Linked plans: {base}")
-        files, skipped = scan(base)
-        require(not skipped, f"Incomplete plan scan: {skipped[:3]}")
-        for name, entry in sorted(files.items()):
-            if not stat.S_ISREG(entry.mode) or not name.lower().endswith(".md"):
+
+    def __init__(self, root: Path):
+        self.hashes = {}
+        self.references = defaultdict(list)
+        paths = list(self._plans(root))
+        rg = shutil.which("rg")
+        matches = self._search(rg, root, paths) if rg and paths else None
+        for path in paths:
+            content = (root / path).read_bytes()
+            self.hashes[path] = hashlib.sha256(content).hexdigest()
+            text = content.decode("utf-8-sig")
+            # Preserve Python's line numbering for CR-only and Unicode line breaks.
+            if matches is None or re.search(
+                r"\r(?!\n)|[\v\f\x1c-\x1e\x85\u2028\u2029]", text
+            ):
+                lines = enumerate(text.splitlines(), 1)
+            else:
+                lines = matches[path]
+            self._index(path, lines)
+
+    @staticmethod
+    def _plans(root):
+        for folder in PLAN_DIRS:
+            base = root / folder
+            if not base.exists():
                 continue
-            path = f"{folder}/{name}"
-            content = (base / name).read_bytes()
-            hashes[path] = hashlib.sha256(content).hexdigest()
-            archived = "archive" in name.casefold().split("/")[:-1]
-            for number, line in enumerate(content.decode("utf-8-sig").splitlines(), 1):
-                line = line.replace("\\", "/").casefold()
-                for match in pattern.finditer(line):
-                    ref = unquote(match[1]).casefold().rstrip("./")
-                    if "*" in ref:
-                        # A pattern only identifies the containing directory.
-                        ref = ref.split("*", 1)[0].rpartition("/")[0]
-                    references[ref.partition("/")[0]].append((ref, archived, f"{path}:{number}"))
-    return hashes, references
+            require(
+                base.resolve() == base and not linked(base.parent.lstat()),
+                f"Linked plans: {base}",
+            )
+            files, skipped = scan(base)
+            require(not skipped, f"Incomplete plan scan: {skipped[:3]}")
+            for name, entry in sorted(files.items()):
+                if stat.S_ISREG(entry.mode) and name.lower().endswith(".md"):
+                    yield f"{folder}/{name}"
+
+    @staticmethod
+    def _search(rg, root, paths):
+        # Explicit files include ignored plans. A failed search must never yield partial evidence.
+        args = [
+            rg,
+            "--no-config",
+            "--json",
+            "--text",
+            "--encoding",
+            "none",
+            "-i",
+            "-F",
+            "-e",
+            "target",
+            "-e",
+            "experiment",
+            "--",
+            *paths,
+        ]
+        try:
+            result = subprocess.run(args, check=False, cwd=root, capture_output=True)
+            require(result.returncode in (0, 1) and not result.stderr, "Search failed")
+            matches = {path: [] for path in paths}
+            stats = {}
+            for record in result.stdout.splitlines():
+                event = json.loads(record)
+                if event["type"] == "summary":
+                    stats = event["data"]["stats"]
+                if event["type"] == "match":
+                    data = event["data"]
+                    path = Path(data["path"]["text"]).as_posix()
+                    matches[path].append((data["line_number"], data["lines"]["text"]))
+            require(
+                stats["searches"] == len(paths)
+                and stats["matched_lines"] == sum(map(len, matches.values())),
+                "Incomplete plan search",
+            )
+            return matches
+        except (OSError, ValueError, KeyError, TypeError):
+            print(
+                "ripgrep search incomplete. Reading plans with Python.", file=sys.stderr
+            )
+            return None
+
+    def _index(self, path, lines):
+        archived = "archive" in path.casefold().split("/")[:-1]
+        for number, line in lines:
+            line = line.replace("\\", "/").casefold()
+            for match in self.pattern.finditer(line):
+                ref = unquote(match[1]).casefold().rstrip("./")
+                if "*" in ref:
+                    # A pattern only identifies the containing directory.
+                    ref = ref.split("*", 1)[0].rpartition("/")[0]
+                self.references[ref.partition("/")[0]].append(
+                    (ref, archived, f"{path}:{number}")
+                )
+
+    def for_run(self, run, files):
+        name = run.casefold()
+        top = name.partition("/")[0]
+        # Direct files under an experiment are separate from sibling runs.
+        direct = {p.casefold() for p in files} if name == top else set()
+        return [
+            (ref, archived, source)
+            for ref, archived, source in self.references[top]
+            if ref in {name, top}
+            or ref in direct
+            or (name != top and ref.startswith(name + "/"))
+        ]
 
 
 def experiment_files(entries):
@@ -363,9 +685,15 @@ def experiment_files(entries):
             continue
         parts = path.split("/")
         top = parts[0].casefold()
-        if (top in RESERVED or top.startswith((".", "flycheck")) or
-                any(f"{parts[0]}/{profile}/.fingerprint" in entries for profile in ("debug", "release"))
-                or f"{parts[0]}/.fingerprint" in entries):
+        if (
+            top in RESERVED
+            or top.startswith((".", "flycheck"))
+            or any(
+                f"{parts[0]}/{profile}/.fingerprint" in entries
+                for profile in ("debug", "release")
+            )
+            or f"{parts[0]}/.fingerprint" in entries
+        ):
             continue
         run = "/".join(parts[:2]) if len(parts) > 2 else parts[0]
         runs[run].append(path)
@@ -381,11 +709,18 @@ def experiment_kind(path, entries):
     for i, part in enumerate(parts[1:-1], 1):
         if part not in {"release", "debug"}:
             continue
-        profile = "/".join(parts[:i + 1])
-        if f"{profile}/.fingerprint" in entries and f"{profile}/deps" in entries:
-            if suffix in COMPILED | {".exe", ".pdb"} or (not suffix and entries[path].mode & 0o111):
-                return "build"
-    if any("/".join(parts[:i]) + "/Cargo.toml" in entries for i in range(1, len(parts))):
+        profile = "/".join(parts[: i + 1])
+        cargo_output = (
+            f"{profile}/.fingerprint" in entries and f"{profile}/deps" in entries
+        )
+        if cargo_output and (
+            suffix in COMPILED | {".exe", ".pdb"}
+            or (not suffix and entries[path].mode & 0o111)
+        ):
+            return "build"
+    if any(
+        "/".join(parts[:i]) + "/Cargo.toml" in entries for i in range(1, len(parts))
+    ):
         return None
     if re.fullmatch(r"\d{4,}\.png", parts[-1], re.IGNORECASE):
         return "frames"
@@ -395,15 +730,10 @@ def experiment_kind(path, entries):
 
 
 def experiment_inventory(target, entries):
-    hashes, refs = plan_index(target.parent)
+    plans = PlanIndex(target.parent)
     rows, members, runs = {}, {}, {}
     for run, files in sorted(experiment_files(entries).items()):
-        name = run.casefold()
-        top = name.partition("/")[0]
-        # Direct files under an experiment are a separate group from sibling runs.
-        direct = {p.casefold() for p in files} if name == top else set()
-        hits = [(ref, archived, source) for ref, archived, source in refs[top]
-                if ref in {name, top} or ref in direct or (name != top and ref.startswith(name + "/"))]
+        hits = plans.for_run(run, files)
         active = sorted({s for _, archived, s in hits if not archived})
         archived = sorted({s for _, archived, s in hits if archived})
         if active:
@@ -415,12 +745,28 @@ def experiment_inventory(target, entries):
         for path in files:
             kind = experiment_kind(path, entries)
             if kind:
-                buckets[kind, path.rpartition("/")[0] if kind == "frames" else run].append(path)
-        runs[run] = dict(status=status, active=active, archived=archived, sizes=measure(entries, files),
-                         newest=max(entries[p].modified for p in files),
-                         by_kind={kind: measure(entries, [p for (k, _), paths in buckets.items()
-                                                        if k == kind for p in paths])
-                                  for kind in ("build", "frames")})
+                buckets[
+                    kind, path.rpartition("/")[0] if kind == "frames" else run
+                ].append(path)
+        runs[run] = {
+            "status": status,
+            "active": active,
+            "archived": archived,
+            "sizes": measure(entries, files),
+            "newest": max(entries[p].modified for p in files),
+            "by_kind": {
+                kind: measure(
+                    entries,
+                    [
+                        p
+                        for (k, _), paths in buckets.items()
+                        if k == kind
+                        for p in paths
+                    ],
+                )
+                for kind in ("build", "frames")
+            },
+        }
         for (kind, folder), paths in sorted(buckets.items()):
             paths.sort()
             key = digest([kind, paths])[:12]
@@ -432,47 +778,89 @@ def experiment_inventory(target, entries):
                 hold = "referenced file"
             elif kind == "frames" and len(paths) < 2:
                 hold = "single frame"
-            rows[key] = dict(kind=kind, path=folder, run=run, hold=hold, files=len(paths),
-                             sizes=measure(entries, paths), newest=max(entries[p].modified for p in paths),
-                             evidence=sorted({s.rsplit(":", 1)[0] for _, _, s in hits}), paths=paths)
+            rows[key] = {
+                "kind": kind,
+                "path": folder,
+                "run": run,
+                "hold": hold,
+                "files": len(paths),
+                "sizes": measure(entries, paths),
+                "newest": max(entries[p].modified for p in paths),
+                "evidence": sorted({s.rsplit(":", 1)[0] for _, _, s in hits}),
+                "paths": paths,
+            }
             members[key] = paths
-    return dict(plans=hashes, runs=runs, candidates=rows), members
+    return {"plans": plans.hashes, "runs": runs, "candidates": rows}, members
 
 
 def display_experiments(report, limit):
     runs = report["runs"]
     rows = report["candidates"]
     order = {"archived": 0, "unknown": 1, "mixed": 2, "active": 3}
-    names = sorted(runs, key=lambda n: (order[runs[n]["status"]], -runs[n]["sizes"][0], n))
-    table("Experiments by plan status", ["Plans", "Newest UTC", "Total MiB", "Build MiB",
-                                        "Frames MiB", "Run", "Plan matches"],
-          [[runs[n]["status"], stamp(runs[n]["newest"]), size(runs[n]["sizes"][0]),
-            size(runs[n]["by_kind"]["build"][0]), size(runs[n]["by_kind"]["frames"][0]), n,
-            ", ".join(sorted({Path(s.rsplit(":", 1)[0]).stem for s in
-                             runs[n]["active"] + runs[n]["archived"]})) or "-"] for n in names[:limit]])
-    ids = sorted(rows, key=lambda k: (bool(rows[k]["hold"]), order[runs[rows[k]["run"]]["status"]],
-                                     -rows[k]["sizes"][2], k))
-    table("Archived candidates first", ["ID", "Kind", "Files", "MiB", "Last link MiB", "Status", "Folder"],
-          [[k, r["kind"], str(r["files"]), size(r["sizes"][0]), size(r["sizes"][2]),
-            r["hold"] or "review", r["path"]] for k in ids[:limit] for r in [rows[k]]])
-    print("Check plans and retain benchmark results before review. See saved JSON for lines and files.")
-
-
-def guard(target):
-    require(not command("git", "ls-files", "-z", "--", "target"), "Tracked target files")
-    require(command("git", "worktree", "list", "--porcelain").count("worktree ") == 1,
-            "Review shared worktrees manually")
-    require(not linked(target.lstat()) and target.resolve(strict=True) == target, "Root changed")
-    idle()
-
-
-def snapshot(target, packages, builds, entries, rows, skipped, totals):
-    inputs = ["Cargo.toml", "Cargo.lock", ".cargo/config.toml", ".cargo/config"]
-    inputs.extend(p.as_posix() for p in Path("crates").glob("*/Cargo.toml"))
-    config = {path: hashlib.sha256(Path(path).read_bytes()).hexdigest()
-              for path in inputs if Path(path).is_file()}
-    return dict(version=1, root=str(target), config=config, packages=packages, builds=builds, skipped=skipped,
-                tree=signature(entries), candidates=rows, summary_bytes=totals)
+    names = sorted(
+        runs, key=lambda n: (order[runs[n]["status"]], -runs[n]["sizes"][0], n)
+    )
+    table(
+        "Experiments by plan status",
+        [
+            "Plans",
+            "Newest UTC",
+            "Total MiB",
+            "Build MiB",
+            "Frames MiB",
+            "Run",
+            "Plan matches",
+        ],
+        [
+            [
+                runs[n]["status"],
+                stamp(runs[n]["newest"]),
+                size(runs[n]["sizes"][0]),
+                size(runs[n]["by_kind"]["build"][0]),
+                size(runs[n]["by_kind"]["frames"][0]),
+                n,
+                ", ".join(
+                    sorted(
+                        {
+                            Path(s.rsplit(":", 1)[0]).stem
+                            for s in runs[n]["active"] + runs[n]["archived"]
+                        }
+                    )
+                )
+                or "-",
+            ]
+            for n in names[:limit]
+        ],
+    )
+    ids = sorted(
+        rows,
+        key=lambda k: (
+            bool(rows[k]["hold"]),
+            order[runs[rows[k]["run"]]["status"]],
+            -rows[k]["sizes"][2],
+            k,
+        ),
+    )
+    table(
+        "Archived candidates first",
+        ["ID", "Kind", "Files", "MiB", "Last link MiB", "Status", "Folder"],
+        [
+            [
+                k,
+                r["kind"],
+                str(r["files"]),
+                size(r["sizes"][0]),
+                size(r["sizes"][2]),
+                r["hold"] or "review",
+                r["path"],
+            ]
+            for k in ids[:limit]
+            for r in [rows[k]]
+        ],
+    )
+    print(
+        "Check plans and retain benchmark results before review. See saved JSON for lines and files."
+    )
 
 
 def save(path, data, target):
@@ -481,29 +869,6 @@ def save(path, data, target):
     with path.open("x", encoding="utf-8") as f:
         json.dump(data, f, indent=2, sort_keys=True)
     print("Saved", path)
-
-
-def selection(reasons, rows, members, entries):
-    require(reasons, "Select exact IDs with evidence")
-    selected = []
-    for key, why in reasons.items():
-        require(key in rows, f"Unknown ID: {key}")
-        row = rows[key]
-        require(not row["hold"], f"{key} is protected: {row['hold']}")
-        require(isinstance(why, str) and why.strip(), f"Missing evidence for {key}")
-        selected.extend(members[key])
-        print(key, row["path"], "-", why)
-        if row["kind"] == "test":
-            for sibling in members[key][1:]:
-                print("  +", sibling)
-        if row["kind"] in {"build", "frames"}:
-            print(f"  {row['files']} {row['kind']} files. Exact paths in candidates.{key}.paths")
-        print("  ", *row["evidence"])
-    require(len(selected) == len(set(selected)), "Overlapping selections")
-    amounts = measure(entries, selected)
-    print(f"{len(reasons)} selections, {len(selected)} entries.")
-    print("MiB (logical / unique / last link):", *map(size, amounts))
-    return selected
 
 
 def remove(target, entries, selected, *, experiment=False):
@@ -518,138 +883,243 @@ def remove(target, entries, selected, *, experiment=False):
             for part in ("", *Path(rel).parts[:-1]):
                 parent = parent / part
                 key = "" if parent == target else parent.relative_to(target).as_posix()
-                require(Entry.read(parent).identity == entries[key].identity,
-                        f"Parent changed: {parent}")
-            require(path.resolve(strict=True) == path and path.is_relative_to(target),
-                    f"Path changed: {path}")
+                require(
+                    Entry.read(parent).identity == entries[key].identity,
+                    f"Parent changed: {parent}",
+                )
+            require(
+                path.resolve(strict=True) == path and path.is_relative_to(target),
+                f"Path changed: {path}",
+            )
             previous = entries[rel]
             now = Entry.read(path)
             if stat.S_ISDIR(previous.mode):
                 # Removing children changes directory times and sometimes link counts.
-                require(now.identity == previous.identity and now.mode == previous.mode,
-                        f"Directory changed: {path}")
+                require(
+                    now.identity == previous.identity and now.mode == previous.mode,
+                    f"Directory changed: {path}",
+                )
                 path.rmdir()
             else:
-                require(now.identity == previous.identity and now.length == previous.length
-                        and now.modified == previous.modified and now.mode == previous.mode
-                        and now.links == previous.links - removed_links[now.identity],
-                        f"File changed: {path}")
+                require(
+                    now.identity == previous.identity
+                    and now.length == previous.length
+                    and now.modified == previous.modified
+                    and now.mode == previous.mode
+                    and now.links == previous.links - removed_links[now.identity],
+                    f"File changed: {path}",
+                )
                 path.unlink()
                 removed_links[now.identity] += 1
             removed += 1
     finally:
         delta = shutil.disk_usage(target).free - before
-        print(f"Removed {removed}/{len(selected)} entries. Free space change: {size(delta)} MiB")
+        print(
+            f"Removed {removed}/{len(selected)} entries. Free space change: {size(delta)} MiB"
+        )
     remaining, skipped = scan(target)
-    require(not skipped and set(remaining) == set(entries).difference(selected),
-            "Unexpected paths after removal. Inspect before building")
+    require(
+        not skipped and set(remaining) == set(entries).difference(selected),
+        "Unexpected paths after removal. Inspect before building",
+    )
     for path, item in remaining.items():
         old = entries[path]
-        require(item.identity == old.identity and item.mode == old.mode
-                and (stat.S_ISDIR(item.mode) or
-                     (item.length == old.length and item.modified == old.modified
-                      and item.links == old.links - removed_links[old.identity])),
-                f"Retained entry changed: {path}")
-    print("Retained files checked.", "Recheck plan references and surviving evidence." if experiment
-          else "Verify the dynamic build before other Cargo commands.")
+        require(
+            item.identity == old.identity
+            and item.mode == old.mode
+            and (
+                stat.S_ISDIR(item.mode)
+                or (
+                    item.length == old.length
+                    and item.modified == old.modified
+                    and item.links == old.links - removed_links[old.identity]
+                )
+            ),
+            f"Retained entry changed: {path}",
+        )
+    print(
+        "Retained files checked.",
+        "Recheck plan references and surviving evidence."
+        if experiment
+        else "Verify the dynamic build before other Cargo commands.",
+    )
+
+
+@dataclass
+class Probe:
+    """Bind a serialisable report to the fresh file identities used for selection."""
+
+    entries: dict[str, Entry]
+    report: dict
+    members: dict[str, list[str]]
+
+    @classmethod
+    def collect(cls, workspace: Workspace, *, experiments=False, builds=()):
+        target = workspace.target
+        entries, skipped = scan(target)
+        if experiments:
+            report, members = experiment_inventory(target, entries)
+        else:
+            cargo = CargoInventory(entries, workspace.packages, builds, locked_names())
+            report = cargo.report(target.parent)
+            members = cargo.members
+        report.update(root=str(target), tree=signature(entries), skipped=skipped)
+        return cls(entries, report, members)
+
+    def show(self, limit):
+        if "plans" in self.report:
+            display_experiments(self.report, limit)
+        else:
+            print(
+                self.report["root"],
+                "with live builds"
+                if self.report["builds"]
+                else "inspection only, live builds unknown",
+            )
+            display(self.report["summary_bytes"], self.report["candidates"], limit)
+        if skipped := self.report["skipped"]:
+            print(
+                "Incomplete inventory. Skipped:", len(skipped), *skipped[:10], sep="\n"
+            )
+
+    @classmethod
+    def revalidate(cls, workspace, original, *, experiments):
+        require(
+            original["root"] == str(workspace.target) and not original["skipped"],
+            "Need a complete probe for this workspace",
+        )
+        if experiments:
+            require("plans" in original, "Need an experiments report")
+        else:
+            require(
+                original.get("builds"),
+                "Need a complete --verify-builds probe for this workspace",
+            )
+        workspace.guard()
+        probe = cls.collect(
+            workspace, experiments=experiments, builds=original.get("builds", ())
+        )
+        require(
+            digest(original) == digest(probe.report), "Inventory changed. Probe again"
+        )
+        return probe
+
+    def select(self, reasons):
+        rows = self.report["candidates"]
+        require(reasons, "Select exact IDs with evidence")
+        selected = []
+        for key, why in reasons.items():
+            require(key in rows, f"Unknown ID: {key}")
+            row = rows[key]
+            require(not row["hold"], f"{key} is protected: {row['hold']}")
+            require(isinstance(why, str) and why.strip(), f"Missing evidence for {key}")
+            selected.extend(self.members[key])
+            print(key, row["path"], "-", why)
+            if row["kind"] == "test":
+                for sibling in self.members[key][1:]:
+                    print("  +", sibling)
+            if row["kind"] in {"build", "frames"}:
+                print(
+                    f"  {row['files']} {row['kind']} files. Exact paths in candidates.{key}.paths"
+                )
+            print("  ", *row["evidence"])
+        require(len(selected) == len(set(selected)), "Overlapping selections")
+        amounts = measure(self.entries, selected)
+        print(f"{len(reasons)} selections, {len(selected)} entries.")
+        print("MiB (logical / unique / last link):", *map(size, amounts))
+        return selected
 
 
 def run(args):
-    target, packages = workspace()
-    experiment = args.action.endswith("experiments")
-    action = args.action.removesuffix("-experiments")
-    if args.action == "experiments":
+    workspace = Workspace.discover()
+    experiments = args.action.endswith("experiments")
+    if args.action in {"probe", "experiments"}:
         require(args.limit >= 0, "Limit must be non-negative")
-        entries, skipped = scan(target)
-        report, _ = experiment_inventory(target, entries)
-        display_experiments(report, args.limit or None)
-        if skipped:
-            print("Incomplete inventory. Skipped:", len(skipped), *skipped[:10], sep="\n")
-        if args.save:
-            save(args.save, dict(report, root=str(target), tree=signature(entries), skipped=skipped), target)
-        return
-    if args.action == "probe":
-        require(args.limit >= 0, "Limit must be non-negative")
-        require(not args.features or args.verify_builds, "Features require --verify-builds")
         builds = []
-        if args.verify_builds:
-            unsafe = scan(target)[1]
-            require(not unsafe, f"Incomplete target inventory before builds: {unsafe[:3]}")
-            guard(target)
-            builds = live_outputs(target, packages, args.features)
-            guard(target)
-        entries, skipped = scan(target)
-        groups, rows, _ = inventory(entries, packages, builds, locked_names())
-        print(target, "with live builds" if builds else "inspection only, live builds unknown")
-        totals = summary(entries, groups)
-        display(totals, rows, args.limit or None)
-        if skipped:
-            print("Incomplete inventory. Skipped:", len(skipped), *skipped[:10], sep="\n")
+        if not experiments:
+            require(
+                not args.features or args.verify_builds,
+                "Features require --verify-builds",
+            )
+            if args.verify_builds:
+                builds = workspace.verify_builds(args.features)
+        probe = Probe.collect(workspace, experiments=experiments, builds=builds)
+        probe.show(args.limit or None)
         if args.save:
-            save(args.save, snapshot(target, packages, builds, entries, rows, skipped, totals), target)
+            save(args.save, probe.report, workspace.target)
         return
 
     data = json.loads(args.report.read_text(encoding="utf-8"))
-    if action == "apply":
-        require(digest(data)[:16] == args.confirm, "Confirmation does not match the review")
-        original = data["probe"]
-    else:
-        original = data
-    require(original["root"] == str(target) and not original["skipped"],
-            "Need a complete probe for this workspace")
-    if experiment:
-        require("plans" in original, "Need an experiments report")
-    else:
-        require(original.get("builds"), "Need a complete --verify-builds probe for this workspace")
-    guard(target)
-    entries, skipped = scan(target)
-    if experiment:
-        fresh, members = experiment_inventory(target, entries)
-        fresh.update(root=str(target), tree=signature(entries), skipped=skipped)
-        rows = fresh["candidates"]
-    else:
-        groups, rows, members = inventory(entries, packages, original["builds"], locked_names())
-        fresh = snapshot(target, packages, original["builds"], entries, rows, skipped, summary(entries, groups))
-    require(digest(original) == digest(fresh), "Inventory changed. Probe again")
-    if action == "review":
-        reasons = {}
-        for arg in args.select:
-            key, _, reason = arg.partition("=")
-            require(key not in reasons, f"Duplicate ID: {key}")
-            reasons[key] = reason
-        selection(reasons, rows, members, entries)
-        review = dict(probe=fresh, reasons=reasons)
-        save(args.save, review, target)
-        print("Review confirmation:", digest(review)[:16])
-    else:
-        selected = selection(data["reasons"], rows, members, entries)
-        guard(target)
-        remove(target, entries, selected, experiment=experiment)
+    if args.action.startswith("apply"):
+        require(
+            digest(data)[:16] == args.confirm, "Confirmation does not match the review"
+        )
+        probe = Probe.revalidate(workspace, data["probe"], experiments=experiments)
+        selected = probe.select(data["reasons"])
+        workspace.guard()
+        remove(workspace.target, probe.entries, selected, experiment=experiments)
+        return
+
+    probe = Probe.revalidate(workspace, data, experiments=experiments)
+    reasons = {}
+    for arg in args.select:
+        key, _, reason = arg.partition("=")
+        require(key not in reasons, f"Duplicate ID: {key}")
+        reasons[key] = reason
+    probe.select(reasons)
+    review = {"probe": probe.report, "reasons": reasons}
+    save(args.save, review, workspace.target)
+    print("Review confirmation:", digest(review)[:16])
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     actions = parser.add_subparsers(dest="action", required=True)
     probe = actions.add_parser("probe", help="Inspect without building by default")
-    probe.add_argument("--limit", type=int, default=10, help="Rows per table, 0 for all")
+    probe.add_argument(
+        "--limit", type=int, default=10, help="Rows per table, 0 for all"
+    )
     probe.add_argument("--save", type=Path, help="New JSON file outside target")
-    probe.add_argument("--verify-builds", action="store_true", help="Run live Cargo builds first")
-    probe.add_argument("--features", action="append", default=[], help="Additional build, repeatable")
-    experiments = actions.add_parser("experiments", help="Inspect experiment runs and project plans")
-    experiments.add_argument("--limit", type=int, default=20, help="Rows per table, 0 for all")
+    probe.add_argument(
+        "--verify-builds", action="store_true", help="Run live Cargo builds first"
+    )
+    probe.add_argument(
+        "--features", action="append", default=[], help="Additional build, repeatable"
+    )
+    experiments = actions.add_parser(
+        "experiments", help="Inspect experiment runs and project plans"
+    )
+    experiments.add_argument(
+        "--limit", type=int, default=20, help="Rows per table, 0 for all"
+    )
     experiments.add_argument("--save", type=Path, help="New JSON file outside target")
-    for suffix, scope in (("", "verified Cargo"), ("-experiments", "archived experiment")):
-        review = actions.add_parser("review" + suffix, help=f"Preview selected {scope} outputs")
+    for suffix, scope in (
+        ("", "verified Cargo"),
+        ("-experiments", "archived experiment"),
+    ):
+        review = actions.add_parser(
+            "review" + suffix, help=f"Preview selected {scope} outputs"
+        )
         review.add_argument("report", type=Path)
-        review.add_argument("--select", action="append", required=True, metavar="ID=EVIDENCE")
+        review.add_argument(
+            "--select", action="append", required=True, metavar="ID=EVIDENCE"
+        )
         review.add_argument("--save", type=Path, required=True)
-        apply = actions.add_parser("apply" + suffix, help=f"Remove reviewed {scope} outputs")
+        apply = actions.add_parser(
+            "apply" + suffix, help=f"Remove reviewed {scope} outputs"
+        )
         apply.add_argument("report", type=Path)
         apply.add_argument("--confirm", required=True)
     args = parser.parse_args()
     try:
         run(args)
-    except (OSError, ValueError, KeyError, TypeError, subprocess.CalledProcessError) as exc:
+    except (
+        OSError,
+        ValueError,
+        KeyError,
+        TypeError,
+        subprocess.CalledProcessError,
+    ) as exc:
         parser.exit(1, f"Stopped: {exc}\n")
 
 
