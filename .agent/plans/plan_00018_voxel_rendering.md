@@ -1,12 +1,12 @@
 # animatrwr — Voxel rendering and GPU draw strategies
 
-**Status** — 7B.2 verified · 7B.3 skipped · 6D next with compute skinning · Bevy 0.20.1
+**Status** — 7B.2 verified · 7B.3 skipped · 6D in progress with compute skinning · Bevy 0.20.1
 
 Can we render the existing voxel point buffers directly, keep the depth-aware outlines and sustain 60 FPS in a fully visible LAB BENCH grid? Investigate frame time, geometry memory and grid entry cost separately.
 
 **Decision** — Keep the [shared index buffer](#c3--share-one-index-buffer-across-models), D2's shared pose table and [8-byte point records](#52-results) at `1256e24`. Use [`8e98d58`](#pre-64--verify-and-establish-the-pooling-reference) as the full-detail reference for pooling. Keep direct indexed draws. [hollowrwr](archive/plan_00019_hollowrwr.md) lets authors optimise a copy of a model offline. Neither that tool nor further draw experiments block pooling. Stage 4 remains deferred.
 
-**Next** — Carry [7B.2 compute skinning](#7b2--skin-once-and-reuse-both-layers) into [6D](#stage-6d--cpu-built-multi-draw-indirect) and [7A](#stage-7a--gpu-built-indirect-commands-and-counts). Compare CPU-built indirect commands with direct draws using the same posed centres. Then move character culling and command generation to the GPU. This sets the experimental path. The production default stays unchanged.
+**Next** — [6D Step 2](#stage-6d--cpu-built-multi-draw-indirect) groups consecutive compatible draws per camera. Keep [7B.2 compute skinning](#7b2--skin-once-and-reuse-both-layers) in the direct and indirect comparisons. Then move character culling and command generation to the GPU in [7A](#stage-7a--gpu-built-indirect-commands-and-counts). The production default stays unchanged.
 
 **Research order** — Continue with 6D → 7A → [7C.1](#7c1--measure-which-voxels-contribute). Share that visibility audit with [Plan 00025](plan_00025_compute_rasterisation.md#relationship-to-plan-00018). Build the staged compute rasteriser before testing fusion. Keep conventional billboards viable for devices and workloads where compute rasterisation is unavailable or slower.
 
@@ -30,7 +30,7 @@ Can we render the existing voxel point buffers directly, keep the depth-aware ou
 | 6B | [Compare draw submission options](#stage-6b--compare-draw-submission-options) | [6B.2 · One draw](#6b2--submit-both-layers-in-one-draw) complete · Remaining 6B.3–4 checks deferred |
 | 6C | [Shared character storage table](#stage-6c--shared-character-storage-table) | [Complete](#6c4d--compare-and-decide) · Direct indexed draws with `G = 1, B = 8` |
 | 7B | [Compute skinning](#stage-7b--compute-skinning) | [7B.2](#7b2--skin-once-and-reuse-both-layers) complete · [7B.3](#7b3--measure-and-review) skipped by request |
-| 6D | [CPU-built multi-draw indirect](#stage-6d--cpu-built-multi-draw-indirect) | Next · E5 · Compute skinning with CPU culling |
+| 6D | [CPU-built multi-draw indirect](#stage-6d--cpu-built-multi-draw-indirect) | In progress · E5 · Compute skinning with CPU culling |
 | 7A | [GPU-built indirect commands and counts](#stage-7a--gpu-built-indirect-commands-and-counts) | After 6D · E6 · Cull before compute skinning |
 | 7C | [Voxel visibility and surface opacity](#stage-7c--voxel-visibility-and-surface-opacity) | Proposed · [Visibility audit](#7c1--measure-which-voxels-contribute) and [surface fade](#7c3--fade-the-winning-surface) |
 | 8 | [Verify and decide](#stage-8--verify-and-decide) | Pending · Checkpoint C |
@@ -1609,13 +1609,42 @@ flowchart LR
     E --> F[Main and outline read the same centres]
 ```
 
-- [ ] Check [indirect first instance](https://docs.rs/wgpu/30.0.2/wgpu/struct.Features.html#associatedconstant.INDIRECT_FIRST_INSTANCE) and native versus emulated multi-draw. Require ready compute output and a compatible posed pipeline before submitting indirect draws.
+- [x] Check [indirect first instance](https://docs.rs/wgpu/30.0.2/wgpu/struct.Features.html#associatedconstant.INDIRECT_FIRST_INSTANCE) and native versus emulated multi-draw. Require ready compute output and a compatible posed pipeline before submitting indirect draws.
 - [ ] Group commands per camera by compatible pipeline, shared index buffer and format, character table and actual posed draw bindings (point page, centres and slot offsets). Keep skinning jobs grouped by point page and pose buffer. Preserve frozen and live pose identities, depth-tie order and boundaries where other draws intervene.
 - [ ] Write one 20-byte indexed argument per visible character. Set `index_count = 6 * point_count`, `instance_count = 2`, `first_index = 0`, `base_vertex = 0` and `first_instance = 2 * character_slot`. The slot selects both the character row and its centre offset. Never substitute the command's position in the batch. Validate ranges and overflow. The full grid needs 5,320 bytes of arguments.
 - [ ] Submit `multi_draw_indexed_indirect` with a CPU count. Save ordered slot IDs and arguments per view and group for 7A. Compare images, membership and centre reuse with direct 7B.2, including sparse slots, paused camera motion, multiple views and F12. Only acknowledge a capture when its intended draw was submitted.
 - [ ] Compare argument construction, upload bytes, API calls, underlying draws and frame time against 7B.2 under matched conditions. Confirm both runs used compute skinning. Defer command caching and CPU tuning.
 
 **Review** — Require matching draws and images before moving command generation to compute. Keep E5 as a correctness reference even if batching alone saves little time.
+
+#### 6D.1 — Check indirect draw eligibility
+
+The [compute path](../../crates/bevy_voxel_anim/src/render/skinning/dispatch.rs) distinguishes device support from readiness for a particular draw. The [render command](../../crates/bevy_voxel_anim/src/render.rs) still submits directly in every case. These checks prepare the next experiment without changing the reference draw.
+
+| Condition | Eligibility |
+| --- | --- |
+| Missing adapter `INDIRECT_EXECUTION` or device [`INDIRECT_FIRST_INSTANCE`](https://docs.rs/wgpu/30.0.2/wgpu/struct.Features.html#associatedconstant.INDIRECT_FIRST_INSTANCE) | Direct only. The shader needs non-zero first instances to select character rows beyond slot zero. |
+| Both available, GPU count feature disabled | CPU-counted multi-draw remains eligible. The backend may emulate it. |
+| Both available and [`MULTI_DRAW_INDIRECT_COUNT`](https://docs.rs/wgpu/30.0.2/wgpu/struct.Features.html#associatedconstant.MULTI_DRAW_INDIRECT_COUNT) enabled | wgpu guarantees native multi-draw support. The CPU still supplies the count in 6D. |
+| Render view carries `NoIndirectDrawing` | Keep direct submission even on capable hardware. Bevy can set this during camera extraction. |
+| No submitted or reused centres for the point page and pose buffer, or no compiled posed variant for the view pipeline | Use direct vertex skinning when ready. Skip if neither pipeline is ready. |
+
+**Results · based on `41263bf`** — On the RTX 5070 Ti, Vulkan driver 617.42, `vulkaninfo` reported a maximum indirect count of 4,294,967,295. Bevy reported indirect execution, first instance and indirect count enabled. Photographrwr traced one `DirectOnly` vertex draw during warm-up, followed by `Native` eligibility after compute dispatch and on reuse. The 640 × 640 PNG matched the [7B.2](#7b2--skin-once-and-reuse-both-layers) agent reference byte for byte. No indirect commands were issued or timed.
+
+The [capability test](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/tests.rs) simulated missing execution, first instance and GPU counts, and the camera opt-out. Actual emulation on other hardware remains unverified. In Step 2, keep direct-only draws as breaks between eligible groups.
+
+**Verification** — With compute skinning enabled, all 72 plugin tests (including GPU checks and doctests), five headless capture tests and two F12 tests passed. Workspace formatting, default locked all-target checks, both workspace lint checks and strict feature-enabled plugin Clippy passed. The headless test process reported repeated global logger registration when creating multiple Bevy apps.
+
+```powershell
+$feature = 'bevy_voxel_anim/experimental-compute-skinning'
+cargo test --locked -p bevy_voxel_anim --features experimental-compute-skinning -- --include-ignored --test-threads=1
+cargo test --locked -p animatrwr --features $feature --bin animatrwr photographrwr_ -- --ignored --test-threads=1
+cargo test --locked -p animatrwr --features $feature --lib f12_preserves -- --ignored --test-threads=1
+$previousLog = $env:RUST_LOG
+$env:RUST_LOG = 'info,bevy_voxel_anim::render=trace'
+cargo run --locked --features $feature --bin animatrwr -- --render --package game/vanilla --model soldier_agent_female --animation running --time 0.35 --width 640 --height 640 --pitch 15 --output target/voxel-rendering/41263bf/6d1/agent.png
+$env:RUST_LOG = $previousLog
+```
 
 ### Stage 7A — GPU-built indirect commands and counts
 
@@ -1756,7 +1785,7 @@ The [5.1 audit](#51--audit-voxel-data) found one non-opaque voxel across 822 ins
 | 6C.3 · [Changed rows](#6c3--upload-only-changed-records) | `d4446f9` · Zero settled character writes in both views · Five matching release images · Seven F12 captures | Carry exact ranges into 6C.4 as the control for adaptive gap merging. |
 | 6C.4 · [Upload policy comparison](#6c4d--compare-and-decide) | `1607dde` · 72 Standard sessions · 23 matching images per build · 266 matching catalogue portraits | Approved · 6C closed. Keep `04270cd` with `G = 1, B = 8` as the 6C reference. |
 | 7B · Compute skinning | [7B.2](#7b2--skin-once-and-reuse-both-layers) · 21 matching PNGs and GPU readback | 7B.3 skipped by request. Carry compute skinning through 6D and 7A. No standalone timing claim. |
-| 6D · E5 CPU reference | | |
+| 6D · E5 CPU reference | [Step 1](#6d1--check-indirect-draw-eligibility) · Native support on RTX 5070 Ti | Direct submission retained. Per-view grouping next. |
 | 7A · E6 GPU visibility | | |
 | 7C · Per-voxel visibility | [7C.1](#7c1--measure-which-voxels-contribute) pending | Review the opportunity before prototyping compute rasterisation. |
 | 7C · Surface opacity | User preference · [7C.3](#7c3--fade-the-winning-surface) | Apply opacity once to the frontmost surface of each character. Try a bottom-to-top reveal. |

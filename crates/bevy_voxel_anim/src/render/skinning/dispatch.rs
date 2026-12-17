@@ -22,19 +22,49 @@ use bevy::{
         render_resource::{
             BindGroup, BindGroupEntries, BindGroupLayoutDescriptor, BindGroupLayoutEntries, Buffer,
             BufferId, BufferInitDescriptor, BufferUsages, CachedComputePipelineId,
-            CachedRenderPipelineId, ComputePipelineDescriptor, ComputePipelineId, PipelineCache,
-            ShaderStages, SpecializedRenderPipeline,
+            CachedRenderPipelineId, ComputePipelineDescriptor, ComputePipelineId, DownlevelFlags,
+            PipelineCache, ShaderStages, SpecializedRenderPipeline,
             binding_types::{storage_buffer, storage_buffer_read_only},
         },
-        renderer::{RenderDevice, RenderQueue},
+        renderer::{RenderAdapter, RenderDevice, RenderQueue},
+        settings::WgpuFeatures,
         storage::{GpuShaderBuffer, ShaderBuffer},
     },
 };
 
 type Pair = (BufferId, BufferId);
 
+/// CPU-counted multi-draw can work without GPU count support. In that case
+/// wgpu may lower a batch to individual indirect calls.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::render) enum MultiDrawSupport {
+    DirectOnly,
+    MayEmulate,
+    Native,
+}
+
+impl MultiDrawSupport {
+    fn detect(flags: DownlevelFlags, enabled: WgpuFeatures) -> Self {
+        // A non-zero first instance selects the character row and its centre offset.
+        if !flags.contains(DownlevelFlags::INDIRECT_EXECUTION)
+            || !enabled.contains(WgpuFeatures::INDIRECT_FIRST_INSTANCE)
+        {
+            Self::DirectOnly
+        } else if enabled.contains(WgpuFeatures::MULTI_DRAW_INDIRECT_COUNT) {
+            Self::Native
+        } else {
+            Self::MayEmulate
+        }
+    }
+
+    const fn for_view(self, no_indirect: bool) -> Self {
+        if no_indirect { Self::DirectOnly } else { self }
+    }
+}
+
 #[derive(Resource)]
 pub(in crate::render) struct Pipelines {
+    multi_draw: MultiDrawSupport,
     compute: Option<CachedComputePipelineId>,
     compute_layout: BindGroupLayoutDescriptor,
     draw_layout: BindGroupLayoutDescriptor,
@@ -48,12 +78,28 @@ impl FromWorld for Pipelines {
                 .resource::<AssetServer>()
                 .load("embedded://bevy_voxel_anim/skin_centres.wesl")
         });
-        Self::new(world.resource::<PipelineCache>(), shader)
+        let flags = world
+            .resource::<RenderAdapter>()
+            .get_downlevel_capabilities()
+            .flags;
+        let enabled = world.resource::<RenderDevice>().features();
+        let multi_draw = MultiDrawSupport::detect(flags, enabled);
+        info!(
+            "Voxel multi-draw support={multi_draw:?} indirect_execution={} first_instance={} indirect_count={}",
+            flags.contains(DownlevelFlags::INDIRECT_EXECUTION),
+            enabled.contains(WgpuFeatures::INDIRECT_FIRST_INSTANCE),
+            enabled.contains(WgpuFeatures::MULTI_DRAW_INDIRECT_COUNT),
+        );
+        Self::new(world.resource::<PipelineCache>(), shader, multi_draw)
     }
 }
 
 impl Pipelines {
-    fn new(cache: &PipelineCache, shader: Option<Handle<Shader>>) -> Self {
+    fn new(
+        cache: &PipelineCache,
+        shader: Option<Handle<Shader>>,
+        multi_draw: MultiDrawSupport,
+    ) -> Self {
         let compute_layout = BindGroupLayoutDescriptor::new(
             "voxel centre skinning",
             &BindGroupLayoutEntries::sequential(
@@ -86,6 +132,7 @@ impl Pipelines {
             })
         });
         Self {
+            multi_draw,
             compute,
             compute_layout,
             draw_layout,
@@ -126,20 +173,23 @@ impl<'w> DrawState<'w> {
         pass: &mut TrackedRenderPass<'w>,
         pair: Pair,
         direct: &'w BindGroup,
-    ) -> Option<&'w BindGroup> {
+        no_indirect: bool,
+    ) -> Option<(&'w BindGroup, MultiDrawSupport)> {
         let cache = self.cache.into_inner();
         let id = draw.cached_pipeline();
+        // Only a submitted or reused batch and the matching view variant
+        // can address posed centres. Keep warm-up and fallback draws direct.
         if let Some(batch) = self.prepared.into_inner().batches.get(&pair)
             && let Some(&variant) = self.pipelines.variants.get(&id)
             && let Some(pipeline) = cache.get_render_pipeline(variant)
         {
             pass.set_render_pipeline(pipeline);
             trace!("Drawing posed voxel centres");
-            return Some(&batch.draw);
+            return Some((&batch.draw, self.pipelines.multi_draw.for_view(no_indirect)));
         }
         pass.set_render_pipeline(cache.get_render_pipeline(id)?);
         trace!("Drawing with vertex skinning");
-        Some(direct)
+        Some((direct, MultiDrawSupport::DirectOnly))
     }
 }
 

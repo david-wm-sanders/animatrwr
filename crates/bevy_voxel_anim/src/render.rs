@@ -353,6 +353,13 @@ struct DrawBindings<'w> {
     skinning: skinning::DrawState<'w>,
 }
 
+#[derive(bevy::ecs::query::QueryData)]
+struct DrawView {
+    capture: Option<Read<BillboardCapture>>,
+    #[cfg(feature = "experimental-compute-skinning")]
+    no_indirect: Has<bevy::render::view::NoIndirectDrawing>,
+}
+
 impl RenderCommand<Opaque3d> for DrawCharacter {
     type Param = (
         SRes<characters::CharacterTable>,
@@ -361,12 +368,12 @@ impl RenderCommand<Opaque3d> for DrawCharacter {
         DrawBindings<'static>,
         SRes<RenderAssets<GpuShaderBuffer>>,
     );
-    type ViewQuery = Option<Read<BillboardCapture>>;
+    type ViewQuery = DrawView;
     type ItemQuery = Read<BillboardBuffers>;
 
     fn render<'w>(
         draw: &Opaque3d,
-        capture: Option<&BillboardCapture>,
+        view: DrawViewItem<'w, '_>,
         item: Option<&'w BillboardBuffers>,
         (characters, indices, uploads, groups, pages): SystemParamItem<'w, '_, Self::Param>,
         pass: &mut TrackedRenderPass<'w>,
@@ -397,17 +404,22 @@ impl RenderCommand<Opaque3d> for DrawCharacter {
             return RenderCommandResult::Skip;
         };
         #[cfg(feature = "experimental-compute-skinning")]
-        let Some(group) = groups
-            .skinning
-            .select(draw, pass, (page, poses.buffer.id()), group)
-        else {
+        let Some((group, multi_draw)) = groups.skinning.select(
+            draw,
+            pass,
+            (page, poses.buffer.id()),
+            group,
+            view.no_indirect,
+        ) else {
             return RenderCommandResult::Skip;
         };
+        #[cfg(feature = "experimental-compute-skinning")]
+        trace!("Drawing indexed directly, multi-draw eligibility={multi_draw:?}");
         pass.set_bind_group(3, group, &[]);
         pass.set_bind_group(2, character.group, &[]);
         pass.set_index_buffer(buffer.slice(..), format);
         pass.draw_indexed(0..count, 0, character.instances);
-        if let Some(capture) = capture {
+        if let Some(capture) = view.capture {
             capture.record(draw.main_entity().id());
         }
         RenderCommandResult::Success
