@@ -1,8 +1,13 @@
-# animatrwr — Forearm twist and mirror symmetry
+# animatrwr — Forearm twist, paw orientation and mirror symmetry
 
 **Status** — Proposed · Stage 1 next · Reference revision `8275ba6`
 
-The user noticed an abrupt twist on what appears to be the left arm, having previously seen it on the other side. Does the same movement produce different results when mirrored? Is the forearm releasing too much twist as local transport fades out? Could the renderer be showing the wrong pose?
+The user reported an abrupt arm twist during playback and later spotted a dog's front paws pointing outwards in a seated pose. Investigate two questions independently. A pose can be perfectly symmetric and stable while both paws face the wrong way.
+
+| Question | What to measure | Reference case |
+| --- | --- | --- |
+| **Static orientation** — Which way should the attached voxels face? | Paw heading relative to the body at one instant, checked against visible landmarks | Vanilla dog standing and sitting |
+| **Temporal continuity** — Does roll change smoothly as the stick moves? | Signed roll, swing and off-axis voxel displacement between samples | Reported arm twist and vanilla clips 169 and 376 |
 
 Identify the failing step before changing the rotation method. Keep local transport at **150°–175°** as the reference. This plan starts with diagnosis. Any production change needs a separate decision.
 
@@ -10,13 +15,30 @@ Identify the failing step before changing the rotation method. Keep local transp
 
 | Stage | Deliverable | Status |
 | --- | --- | --- |
-| 1 | [Identify the motion and rendering path](#stage-1--identify-the-motion-and-rendering-path) | Next |
+| 1 | [Identify the motion and rendering path](#stage-1--identify-the-motion-and-rendering-path) · [Check paw orientation](#stage-1a--check-paw-orientation) | Next |
 | 2 | [Test mirror symmetry](#stage-2--test-mirror-symmetry) | Pending |
 | 3 | [Trace the twist through the transition](#stage-3--trace-the-twist-through-the-transition) | Pending · Checkpoint A |
 | 4 | [Compare targeted alternatives](#stage-4--compare-targeted-alternatives) | Provisional · Checkpoint B |
 | 5 | [Check regressions and decide](#stage-5--check-regressions-and-decide) | Provisional · Checkpoint C |
 
 ## What we already know
+
+### Static orientation — Vanilla dogs
+
+The user's screenshots suggest both front paws point roughly a quarter turn outwards. A read-only XML inspection at `793fbd4` found the same bind positions, directed sticks and bound voxel coordinates in `game/vanilla` models `dog_1` through `dog_5`. The front legs use the humanoid arm chains. Each lower leg and paw shares one elbow → hand stick with 27 bound voxels. There is no separate toe joint to specify forward.
+
+The following estimates use the first authored key of each named clip. **Swing** is the angle from the bind direction. **Heading** is the estimated direction of the paw protrusion in the horizontal plane, measured from model +Z towards +X. The measurements use different axes.
+
+| Clip | Left swing · 11 | Right swing · 13 | Left heading | Right heading |
+| --- | ---: | ---: | ---: | ---: |
+| `dog pose` | 81.7° | 81.8° | +95.9° | −96.1° |
+| `dog sit` | 84.7° | 82.5° | +96.2° | −93.2° |
+
+The toe shape extends towards +Y in the bind pose. For the estimate, project +Y perpendicular to the bind stick, normalise it, apply the shortest-arc rotation and take `atan2(x, z)` in degrees. This estimates a geometric direction. It does not establish the intended orientation or the exact axial correction required.
+
+The elbow and hand positions stay fixed across all seven `dog sit` keys. In isolated playback the forearms therefore remain below the [150° transport threshold](../../crates/bevy_voxel_anim/src/rotation/transport.rs). Changing how the 150°–175° transition fades out cannot fix this particular pose. The exact clip shown in the screenshots and the original game's paw orientation remain unconfirmed.
+
+### Temporal continuity — Earlier forearm scan
 
 [Plan 00017](archive/plan_00017_forearm_rotation_continuity.md#catalogue-scan) sampled 556 vanilla clips on five bind rigs at 60 Hz. A flag counted one rig, clip and forearm combination with at least one step exceeding 90° of absolute roll during less than 10° of swing. Loop resets were assessed separately.
 
@@ -63,6 +85,15 @@ flowchart TD
 
 Reuse [previous capture settings](archive/plan_00017_forearm_rotation_continuity.md#visual-verification) where practical. Keep scratch code in `experiments/plan-00024/` and rebuildable evidence in `target/bone-rotation/plan-00024/<revision>/`. Record inputs, commands and results here so the decision survives local cleanup.
 
+### Stage 1A — Check paw orientation
+
+- [ ] Start with `dog_1` in `dog pose` and `dog sit`. Record the exact dog, clip and camera from the report if available. Capture bind, front, profile and overhead views. Pair clean images with `--sticks --joint-markers` overlays at the same pose.
+- [ ] Confirm the toe direction using actual bound voxel landmarks near each hand. Compare the XML estimate with the runtime skin matrices and transformed centres on both GPU paths. Keep the original model, bindings and XML unchanged.
+- [ ] Measure heading relative to body forward as well as model +Z. Use the horizontal hip-midpoint → shoulder-midpoint direction when well defined. Record degenerate projections separately. Compare shortest arc, local transport and corrected SLERP at the same times.
+- [ ] Seek a matched in-game RWR screenshot or recording with a clear view of both paws. Record camera and pose differences. If no suitable reference is available, label forward-facing paws as a visual hypothesis and leave game fidelity open.
+
+**Acceptance** — Establish which way each paw points, whether either side moves during the seated hold and whether the renderer agrees with the sampler. Keep the question of intended roll open where the evidence is inconclusive.
+
 ## Stage 2 — Test mirror symmetry
 
 **Question** — Given exactly mirrored inputs, does the sampler give exactly mirrored motion within numerical tolerance?
@@ -72,6 +103,7 @@ Reuse [previous capture settings](archive/plan_00017_forearm_rotation_continuity
 - [ ] Compare the transformed pivot, direction and two independent off-axis points. For a reflection matrix `M = diag(-1, 1, 1)`, expect the mirrored rotation to equal `M R M`. Compare orientations geometrically, allowing equivalent quaternion signs. With mirrored directed axes, signed roll should reverse and absolute roll should agree away from ambiguous half-turns.
 - [ ] Measure floating-point error on well-conditioned controls and record tolerances before grading the difficult cases. Isolate exact reversal, nearly opposite directions, collapsed sticks, loop seams and cross-fades. At exact reversal the endpoints alone do not select a unique rotation axis.
 - [ ] Repeat with a fresh sampler, a warmed cache, reverse traversal and random seeks. If only one order fails, inspect guide matching and reuse. If mirrored inputs agree, compare actual left and right trajectories and count flags per entry into the correction range.
+- [ ] Mirror one dog's foreleg and its toe landmarks exactly in a scratch fixture. Report reflection error separately from each paw's heading relative to the body. A mirrored pair pointing outwards can pass the symmetry check.
 
 **Acceptance** — Produce a minimal mirrored failure or report the tested range over which symmetry held. Separate geometric asymmetry, fallback ambiguity and differences in authored motion. Do not introduce a left/right flag based on catalogue counts alone.
 
@@ -85,11 +117,23 @@ The [local transport guide](../../crates/bevy_voxel_anim/src/rotation/transport.
 - [ ] Inspect the 256 subdivisions per key interval, phase unwrapping at entry and exit, partial intervals crossing the loop seam and the branch chosen when a cross-fade changes the direction. Compare a denser reference to distinguish sparse sampling from a smooth but excessively fast roll.
 - [ ] Compare clips with identical motion near the event and different lead-ins. Hold loop behaviour fixed or use one-shots to isolate history. Check whether the same local motion acquires different twist from earlier keys.
 
-**Checkpoint A — Diagnosis.** Review matched frames, mirror errors and traces together. Choose the explanation supported by the evidence. Redirect to rendering, interpolation or authored motion if appropriate. Stop here if the symptom is explained and no change is warranted.
+**Checkpoint A — Diagnosis.** Review matched frames, mirror errors and traces together. Record separate conclusions for paw orientation and moving forearms. Decide which question, if either, warrants a prototype. Redirect to rendering, interpolation or authored motion if appropriate.
 
 ## Stage 4 — Compare targeted alternatives
 
 Prototype only the options selected at Checkpoint A. Vary one factor per trial. Keep the current local transport, shortest arc and corrected SLERP as reproducible controls.
+
+### Static orientation candidates
+
+| Candidate | What it tests | Main risk |
+| --- | --- | --- |
+| Opposing ±90° rolls around the posed lower legs | Try both sign assignments as a visual control. Check whether toes face forward while pivots and endpoints stay fixed. | Rotates the entire lower leg. A fixed offset can break the bind pose and other rigs. Keep this diagnostic local to the experiment. |
+| Shoulder, elbow and hand bend plane | Test whether the bend supplies a useful secondary axis | A straight limb can lose or reverse the cue |
+| Body-relative forward | Project torso forward across the lower leg to orient planted paws | Can overconstrain a lifted paw or become unstable when the axes align |
+| Paired bind and posed frames | Map a bind-space transverse axis to a reliable posed reference, preserving bind identity | Poor reference conditioning can reintroduce the [earlier roll problem](archive/plan_00016_investigate_bone_rotational_anomalies.md) |
+| Evidence from RWR and OGRE | Compare candidates against observed in-game poses and documented engine behaviour | The availability of an OGRE helper alone cannot identify RWR's convention |
+
+### Temporal continuity candidates
 
 | Candidate | When to try it | Main risk |
 | --- | --- | --- |
@@ -101,10 +145,11 @@ Prototype only the options selected at Checkpoint A. Vary one factor per trial. 
 
 Avoid per-frame smoothing that changes with playback history. Consider side-specific metadata only if a genuine anatomical constraint survives the mirror test and cannot be inferred from the available geometry.
 
-**Checkpoint B — Visual comparison.** Review normal-speed and slow-motion pairs, the numerical traces and unaffected controls. Select at most one candidate for broader verification, or keep the current method.
+**Checkpoint B — Visual comparison.** Review fixed poses alongside normal-speed and slow-motion pairs, traces and unaffected controls. Select at most one candidate per question for broader verification. Test each independently before considering a combined trial.
 
 ## Stage 5 — Check regressions and decide
 
+- [ ] Check both front paws in `dog pose`, `dog sit`, `dog idle`, `dog walking` and `dog running`. Review ground contact, lifted paws, elbow alignment and sudden changes in heading as the legs straighten. Check an additional dog colour variant and protect humanoid wrists and sleeves.
 - [ ] Repeat the [original scan](archive/plan_00017_forearm_rotation_continuity.md#catalogue-scan) on matching assets. Record changes in catalogue size and rig coverage. Report cleared, persistent and newly flagged cases by side, plus exposure to the blend. Inspect the largest visible regressions even if they miss the original threshold.
 - [ ] Recheck clips 50, 169, 376 and 398, clip 145's large swing, clip 160's loop reset, the reported case and representative walking, running and salute controls. Include shoulders and hands. Compare both rendering paths at the same timestamps.
 - [ ] Verify finite matrices, bind identity, pivot and direction accuracy, bounds, seeking, pause, reversal, loop seams, moving cross-fades and shared timestamps at 30, 60 and 120 Hz. Check guide build cost, memory and warm playback with the [benchmark skill](../skills/benchmark-lab-bench/SKILL.md) if the candidate changes runtime work.
