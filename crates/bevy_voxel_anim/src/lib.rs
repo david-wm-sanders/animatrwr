@@ -144,6 +144,14 @@ impl Plugin for VoxelRenderPlugin {
         {
             bevy::asset::embedded_asset!(app, "voxel_visibility.wesl");
         }
+        #[cfg(feature = "experimental-multi-draw")]
+        if app
+            .world()
+            .get_resource::<VoxelRenderPreferences>()
+            .is_some_and(|r| r.gpu_visibility())
+        {
+            bevy::asset::embedded_asset!(app, "voxel_commands.wesl");
+        }
         app.init_resource::<VoxelRenderPreferences>()
             .init_resource::<VoxelRenderStatus>();
         render::register(app);

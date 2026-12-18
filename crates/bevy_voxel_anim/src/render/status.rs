@@ -48,7 +48,8 @@ pub struct VoxelViewReport {
     pub vertex: u32,
     /// Compute-skinned direct draws.
     pub compute: u32,
-    /// Members submitted by indirect calls.
+    /// Indirect members. For GPU counts this is the CPU visibility reference
+    /// for the submitted view, never a synchronous GPU readback.
     pub indirect: u32,
     /// Total draw API calls.
     pub calls: u32,
@@ -67,6 +68,9 @@ impl VoxelViewReport {
         match (self.vertex, self.compute, self.indirect) {
             (_, 0, 0) => Some(VoxelPath::VertexDirect),
             (0, _, 0) => Some(VoxelPath::ComputeDirect),
+            (0, 0, _) if self.available == Some(VoxelPath::GpuIndirect) => {
+                Some(VoxelPath::GpuIndirect)
+            }
             (0, 0, _) => Some(VoxelPath::ComputeIndirect),
             _ => None,
         }
@@ -135,7 +139,7 @@ impl Capabilities {
                 }),
             );
         }
-        if request == ComputeIndirect {
+        if matches!(request, ComputeIndirect | VoxelPath::GpuIndirect) {
             if !cfg!(feature = "experimental-multi-draw") {
                 return (Some(ComputeDirect), Some(NotCompiled));
             }
@@ -144,6 +148,12 @@ impl Capabilities {
             }
             if self.indirect == VoxelIndirectSupport::DirectOnly {
                 return (Some(ComputeDirect), Some(IndirectUnsupported));
+            }
+            if request == VoxelPath::GpuIndirect && self.indirect != VoxelIndirectSupport::Native {
+                return (
+                    Some(ComputeDirect),
+                    Some(VoxelRenderIssue::IndirectCountUnsupported),
+                );
             }
         }
         (Some(request), None)
@@ -164,6 +174,20 @@ impl Counts {
     pub(super) fn indirect(&self) -> bool {
         self.report.available == Some(VoxelPath::ComputeIndirect)
     }
+    #[cfg(feature = "experimental-compute-skinning")]
+    pub(super) fn gpu(&self) -> bool {
+        self.report.available == Some(VoxelPath::GpuIndirect)
+    }
+    #[cfg(feature = "experimental-multi-draw")]
+    pub(super) fn record_gpu(&self, calls: u32) {
+        // One trigger commits every group for the view. Validate actual counts
+        // separately with the diagnostic reader, outside timed frames.
+        self.indirect.store(
+            u32::try_from(self.report.expected).unwrap_or(u32::MAX),
+            Relaxed,
+        );
+        self.calls.fetch_add(calls, Relaxed);
+    }
     pub(super) fn permits(&self, path: VoxelPath) -> bool {
         !self.strict || path == self.report.requested
     }
@@ -171,7 +195,7 @@ impl Counts {
         match path {
             VoxelPath::VertexDirect => &self.vertex,
             VoxelPath::ComputeDirect => &self.compute,
-            VoxelPath::ComputeIndirect => &self.indirect,
+            VoxelPath::ComputeIndirect | VoxelPath::GpuIndirect => &self.indirect,
         }
         .fetch_add(n, Relaxed);
         self.calls.fetch_add(1, Relaxed);
@@ -391,6 +415,30 @@ mod tests {
             c.resolve(VoxelPath::ComputeIndirect, false).0,
             Some(VoxelPath::ComputeDirect)
         );
+        #[cfg(feature = "experimental-multi-draw")]
+        {
+            c.indirect = VoxelIndirectSupport::MayEmulate;
+            assert_eq!(
+                c.resolve(VoxelPath::GpuIndirect, false),
+                (
+                    Some(VoxelPath::ComputeDirect),
+                    Some(VoxelRenderIssue::IndirectCountUnsupported)
+                )
+            );
+            assert_eq!(
+                c.resolve(VoxelPath::ComputeIndirect, false).0,
+                Some(VoxelPath::ComputeIndirect)
+            );
+            c.indirect = VoxelIndirectSupport::Native;
+            assert_eq!(
+                c.resolve(VoxelPath::GpuIndirect, false),
+                (Some(VoxelPath::GpuIndirect), None)
+            );
+            assert_eq!(
+                c.resolve(VoxelPath::GpuIndirect, true).0,
+                Some(VoxelPath::ComputeDirect)
+            );
+        }
         c.indirect = VoxelIndirectSupport::Native;
         assert_eq!(
             c.resolve(VoxelPath::ComputeIndirect, true).0,

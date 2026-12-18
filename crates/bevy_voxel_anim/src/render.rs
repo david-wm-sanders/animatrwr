@@ -126,11 +126,13 @@ pub(super) fn register(app: &mut App) {
     let request = *app.world().resource::<crate::VoxelRenderPreferences>();
     status::register(app.sub_app_mut(RenderApp), request);
     #[cfg(feature = "experimental-multi-draw")]
-    if request.path() == crate::VoxelPath::ComputeIndirect
-        && (request.gpu_visibility()
-            || app
-                .world()
-                .contains_resource::<visibility::VoxelVisibilityProbe>())
+    if matches!(
+        request.path(),
+        crate::VoxelPath::ComputeIndirect | crate::VoxelPath::GpuIndirect
+    ) && (request.gpu_visibility()
+        || app
+            .world()
+            .contains_resource::<visibility::VoxelVisibilityProbe>())
     {
         visibility::register(app.sub_app_mut(RenderApp), request.gpu_visibility());
     }

@@ -31,7 +31,10 @@ pub(super) struct ViewPipelines<'w> {
 pub(super) fn queue_billboards(
     mut phases: ResMut<ViewBinnedRenderPhases<Opaque3d>>,
     draws: Res<DrawFunctions<Opaque3d>>,
-    views: Query<(&ExtractedView, &RenderVisibleEntities)>,
+    views: Query<(Entity, &ExtractedView, &RenderVisibleEntities)>,
+    #[cfg(feature = "experimental-multi-draw")] mut candidates: Option<
+        ResMut<super::visibility::Candidates>,
+    >,
     mut pipelines: ViewPipelines,
     dirty: Res<DirtySpecializations>,
     mut queued: Local<MainEntityHashSet>,
@@ -40,19 +43,26 @@ pub(super) fn queue_billboards(
         return;
     }
     let draw_function = draws.read().id::<DrawBillboard>();
-    for (view, entities) in &views {
+    for (camera, view, entities) in &views {
+        #[cfg(not(feature = "experimental-multi-draw"))]
+        let _ = camera;
         let id = view.retained_view_entity;
-        let (Some(phase), Some(visible), Some(&key)) = (
-            phases.get_mut(&id),
-            entities.get::<BillboardDraw>(),
-            pipelines.keys.get(&id),
-        ) else {
+        let (Some(phase), Some(&key)) = (phases.get_mut(&id), pipelines.keys.get(&id)) else {
             continue;
         };
-        // The opaque phase is shared with ordinary meshes. Remove only our
-        // own visibility changes, never every globally dirty mesh in the view.
-        for &(_, entity) in &visible.removed_entities {
-            phase.remove(entity);
+        let visible = entities.get::<BillboardDraw>();
+        #[cfg(feature = "experimental-multi-draw")]
+        let candidate = candidates.as_deref_mut().and_then(|c| {
+            c.views
+                .iter_mut()
+                .find(|v| v.camera == camera && !v.eligible.is_empty())
+        });
+        #[cfg(feature = "experimental-multi-draw")]
+        let needed = candidate.is_some();
+        #[cfg(not(feature = "experimental-multi-draw"))]
+        let needed = false;
+        if visible.is_none() && !needed {
+            continue;
         }
         let pipeline = pipelines
             .variants
@@ -61,6 +71,15 @@ pub(super) fn queue_billboards(
         pipelines
             .skinning
             .specialize(&pipelines.cache, pipeline, &pipelines.pipeline, key);
+        #[cfg(feature = "experimental-multi-draw")]
+        if let Some(candidate) = candidate {
+            candidate.pipeline = Some(pipeline);
+        }
+        let Some(visible) = visible else { continue };
+        // Preserve the CPU phase for direct fallback and as the depth-tie reference.
+        for &(_, entity) in &visible.removed_entities {
+            phase.remove(entity);
+        }
         // Geometry and bindings are read at draw time, so missing assets don't
         // require retry queues.
         for (&entity, &main) in dirty.iter_to_queue(id, visible, &default(), &mut queued) {

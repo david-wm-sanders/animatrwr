@@ -75,7 +75,9 @@ Import-Csv "$out/overlay/summary.csv" |
 
 Current releases include all billboard paths. For a same-binary comparison pass `-BaselinePath vertex-direct -CandidatePath compute-direct` or `-BaselinePath compute-direct -CandidatePath compute-indirect` alongside `-Baseline` and a fresh `-Output`. The script runs the A/A control on the baseline path. Keep graphics flags out of `-BenchmarkArgs`. Check the requested and active paths, support, member count, calls, dispatches and reuse in each parsed report.
 
-For a single run, use `--graphics medium` for compute and add `--submission indirect` for multi-draw. Auto uses vertex/direct. For legacy binaries only, include `experimental-compute-skinning` or `experimental-multi-draw` in build descriptions to require capability logs. Verify legacy submissions separately because the limits alone cannot prove which path drew.
+Compare CPU-built and GPU-built commands with `-BaselinePath compute-indirect -CandidatePath gpu-indirect`. The latter requires native indirect count support. Its call count records submitted API calls. Its member total is the CPU visibility reference, so use a separate GPU readback test when verifying exact counts.
+
+For a single run, use `--graphics medium` for compute and add `--submission indirect` or `--submission gpu-indirect` for multi-draw. Auto uses vertex/direct. For legacy binaries only, include `experimental-compute-skinning` or `experimental-multi-draw` in build descriptions to require capability logs. Verify legacy submissions separately because the limits alone cannot prove which path drew.
 
 Check dispatch during playback, centre reuse while paused, vertex fallback and direct versus indirect submissions. Distinguish native support from possible emulation. Exclude unexpected fallback during sampling. Keep GPU diagnostics, screenshots and verbose tracing outside timed runs. The runner clears `RUST_LOG` in its child processes. If the report format changes, run the [offline parser checks](../../../scripts/benchmark/Test-Report.ps1).
 

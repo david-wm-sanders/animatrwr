@@ -6,7 +6,7 @@ This Rust and Bevy workspace previews and renders Running With Rifles voxel char
 
 | Area | Where to resume |
 | --- | --- |
-| Rendering | [00018 · 7A.3](.agent/plans/plan_00018_voxel_rendering.md#7a3--submit-and-compare-with-e5) — Review 7A.2 before building indirect commands on the GPU. Keep Auto on vertex/direct. |
+| Rendering | [00018 · 7A.3](.agent/plans/plan_00018_voxel_rendering.md#7a3--submit-and-compare-with-e5) — If revisiting GPU submission, measure combining the compute passes first. Keep Auto on vertex/direct. |
 | Agent workflow | [00023 · Stage 1](.agent/plans/plan_00023_agent_guidance.md#stage-1--map-existing-guidance) — Review guidance and handovers. |
 
 Follow the user's current request. Refresh these links when priorities change or plans move.

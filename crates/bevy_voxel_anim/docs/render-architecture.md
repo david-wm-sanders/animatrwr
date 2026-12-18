@@ -31,7 +31,9 @@ By default the vertex shader applies the bone matrix to each point. The optional
 
 The optional `experimental-multi-draw` feature includes compute support. [Indirect submission](../src/render/indirect.rs) groups consecutive compatible draws per camera and supplies the command count. Both features control availability only. Standalone builds without either feature retain the vertex path.
 
-The opt-in `VoxelRenderPreferences::gpu_indirect` experiment reserves centres for every eligible character. A [visibility pass](../src/render/visibility.rs) combines the camera masks so the skinning shader can skip hidden characters. While the CPU builds commands, its visible slots also count towards this union. This protects draws at frustum edges and direct capture cameras. The reported submission path is still `ComputeIndirect`.
+The opt-in `VoxelRenderPreferences::gpu_indirect` experiment reserves centres for every eligible character. A [visibility pass](../src/render/visibility.rs) combines per-camera masks so skinning can skip hidden characters. Direct cameras such as F12 also contribute their CPU-visible slots to this union.
+
+On hardware with native indirect count support, the CPU supplies candidates in opaque phase order. A [compute shader](../src/voxel_commands.wesl) compacts them against each camera's mask, preserving order within each compatible run. [Submission](../src/render/indirect/gpu.rs) issues one counted multi-draw per run, even when its GPU count is zero. `GpuIndirect` reports the actual API calls and the CPU reference member total. Reading back the GPU count is a separate diagnostic.
 
 Set [preferences](../src/strategy.rs) before adding the plugin. For compute with direct draws, substitute `VoxelPath::ComputeDirect`.
 

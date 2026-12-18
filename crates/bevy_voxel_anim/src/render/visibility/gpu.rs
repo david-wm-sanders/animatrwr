@@ -32,6 +32,7 @@ pub struct VoxelVisibilityMasks {
     eligible: RawBufferVec<u32>,
     output: RawBufferVec<u32>,
     reference: Vec<u32>,
+    direct: Vec<u32>,
     ready: bool,
     capacity_exceeded: bool,
 }
@@ -79,6 +80,7 @@ impl VoxelVisibilityMasks {
                 BufferUsages::STORAGE | BufferUsages::COPY_SRC | BufferUsages::COPY_DST,
             ),
             reference: Vec::new(),
+            direct: Vec::new(),
             ready: false,
             capacity_exceeded: false,
         }
@@ -90,7 +92,15 @@ pub(super) struct Sources<'w, 's> {
     candidates: Res<'w, Candidates>,
     table: Res<'w, CharacterTable>,
     indices: Res<'w, SharedIndexBuffer>,
-    views: Query<'w, 's, &'static RenderVisibleEntities>,
+    views: Query<
+        'w,
+        's,
+        (
+            &'static RenderVisibleEntities,
+            Has<bevy::render::view::NoIndirectDrawing>,
+        ),
+    >,
+    groups_support: Res<'w, crate::render::indirect::DrawGroups>,
     pages: Res<'w, RenderAssets<GpuShaderBuffer>>,
     uploads: Res<'w, Uploads>,
     groups: Res<'w, VoxelBindGroups>,
@@ -144,6 +154,8 @@ impl VoxelVisibilityMasks {
         self.eligible
             .values_mut()
             .resize(entries.checked_add(2)? as usize, 0);
+        self.direct.clear();
+        self.direct.resize(words as usize, 0);
         self.reference.clear();
         self.reference
             .resize(entries.checked_add(words)? as usize, 0);
@@ -154,7 +166,7 @@ impl VoxelVisibilityMasks {
                 let (slot, _) = src.table.row(entity)?;
                 self.eligible.values_mut()[2 + start + slot as usize / 32] |= 1 << (slot % 32);
             }
-            let visible = src.views.get(view.camera).ok()?;
+            let (visible, disabled) = src.views.get(view.camera).ok()?;
             if let Some(class) = visible.get::<BillboardDraw>() {
                 for (&entity, _) in class.iter_visible() {
                     let (slot, _) = src.table.row(entity)?;
@@ -164,6 +176,10 @@ impl VoxelVisibilityMasks {
                         return None;
                     }
                     let word = slot as usize / 32;
+                    if disabled || src.groups_support.support != crate::VoxelIndirectSupport::Native
+                    {
+                        self.direct[word] |= 1 << (slot % 32);
+                    }
                     self.reference[word] |= 1 << (slot % 32);
                     self.reference[start + words as usize + word] |= 1 << (slot % 32);
                 }
@@ -201,10 +217,8 @@ impl VoxelVisibilityMasks {
         self.output.reserve(self.reference.len(), device);
         let output = self.output.buffer()?;
         let mut encoder = device.create_command_encoder(&default());
-        // Until GPU-built commands replace E5, every CPU-issued draw must
-        // have fresh centres even on a boundary where CPU and GPU disagree.
-        // Seed only the union. Individual camera masks remain independent.
-        let required = bytemuck::cast_slice(&self.reference[..required_words]);
+        // Only CPU-selected views such as F12 seed the union.
+        let required = bytemuck::cast_slice(&self.direct[..required_words]);
         if !required.is_empty() {
             queue.write_buffer(output, 0, required);
         }
@@ -245,7 +259,7 @@ pub(super) struct Previous {
 
 impl Previous {
     fn update(&mut self, masks: &VoxelVisibilityMasks, words: usize) -> bool {
-        let required = &masks.reference[..words];
+        let required = &masks.direct[..words];
         if self.bounds == *masks.bounds.values()
             && self.planes == *masks.planes.values()
             && self.eligible == *masks.eligible.values()
@@ -345,7 +359,7 @@ mod tests {
         );
         // A CPU-only requirement adds a slot to the union without leaking
         // into the individual camera masks. A subsequent clear removes it.
-        masks.reference[0] = 1 << 5;
+        masks.direct = vec![1 << 5, 0, 0];
         masks.dispatch((2, 2), 3, &cache, &gpu.0, &gpu.1).unwrap();
         let data = read_buffer(&gpu, masks.output.buffer().unwrap());
         assert_eq!(

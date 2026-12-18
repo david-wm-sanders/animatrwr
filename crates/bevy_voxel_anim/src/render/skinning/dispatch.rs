@@ -164,6 +164,23 @@ impl<'w> DrawState<'w> {
         Some(self.pipelines.posed_pipeline(&self.cache, direct)?.id())
     }
 
+    #[cfg(feature = "experimental-multi-draw")]
+    pub(in crate::render) fn pipeline(
+        &self,
+        direct: CachedRenderPipelineId,
+    ) -> Option<&RenderPipeline> {
+        self.pipelines.posed_pipeline(&self.cache, direct)
+    }
+
+    #[cfg(feature = "experimental-multi-draw")]
+    pub(in crate::render) fn binding(&self, entity: Entity) -> Option<&BindGroup> {
+        let input = self
+            .prepared
+            .inputs
+            .get(*self.prepared.by_entity.get(&entity)?)?;
+        Some(&self.prepared.batches.get(&input.pair)?.draw)
+    }
+
     pub(in crate::render) fn posed_draw(&self, entity: Entity) -> Option<PosedDraw> {
         let input = self
             .prepared
@@ -182,12 +199,14 @@ impl<'w> DrawState<'w> {
         pass: &mut TrackedRenderPass<'w>,
         pair: Pair,
         direct: &'w BindGroup,
+        force_vertex: bool,
     ) -> Option<(&'w BindGroup, Option<RenderPipelineId>)> {
         let cache = self.cache.into_inner();
         let id = draw.cached_pipeline();
         // Only a submitted or reused batch and the matching view variant
         // can address posed centres. Keep warm-up and fallback draws direct.
-        if let Some(batch) = self.prepared.into_inner().batches.get(&pair)
+        if !force_vertex
+            && let Some(batch) = self.prepared.into_inner().batches.get(&pair)
             && let Some(pipeline) = self.pipelines.posed_pipeline(cache, id)
         {
             pass.set_render_pipeline(pipeline);
@@ -436,10 +455,12 @@ pub(super) fn run(
             return;
         };
         if cfg!(feature = "experimental-multi-draw")
-            && gpu
-                .request
-                .as_deref()
-                .is_none_or(|request| request.path() == crate::VoxelPath::ComputeIndirect)
+            && gpu.request.as_deref().is_none_or(|request| {
+                matches!(
+                    request.path(),
+                    crate::VoxelPath::ComputeIndirect | crate::VoxelPath::GpuIndirect
+                )
+            })
         {
             prepared.by_entity.clear();
             prepared.by_entity.extend(

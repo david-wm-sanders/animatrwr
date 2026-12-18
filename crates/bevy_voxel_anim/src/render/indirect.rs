@@ -1,5 +1,8 @@
 //! Candidate multi-draw runs in the exact order of Bevy's opaque non-mesh draws.
 //! Only the first item submits a run. The remaining phase items check its result.
+#[cfg(feature = "experimental-multi-draw")]
+pub(super) mod gpu;
+
 use super::skinning::DrawState;
 use crate::BillboardCapture;
 use crate::render::{
@@ -31,6 +34,10 @@ use core::{
 
 pub(super) fn register(app: &mut SubApp, request: crate::VoxelRenderPreferences) {
     app.init_gpu_resource::<DrawGroups>();
+    #[cfg(feature = "experimental-multi-draw")]
+    if request.gpu_visibility() {
+        gpu::register(app);
+    }
     // The compute-only control pays no grouping or argument upload cost.
     if cfg!(feature = "experimental-multi-draw")
         && request.path() == crate::VoxelPath::ComputeIndirect
@@ -139,7 +146,7 @@ impl<'a> Group<'a> {
 
 #[derive(Resource)]
 pub(super) struct DrawGroups {
-    support: MultiDrawSupport,
+    pub(super) support: MultiDrawSupport,
     runs: Vec<Run>,
     by_draw: HashMap<(Entity, MainEntity), usize>,
     members: Vec<Member>,

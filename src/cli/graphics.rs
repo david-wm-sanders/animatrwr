@@ -8,7 +8,7 @@ pub(crate) struct GraphicsArgs {
     #[arg(long,value_enum,default_value_t=Profile::Auto,help_heading="Graphics")]
     graphics: Profile,
     /// Auto draws directly. Indirect modes require medium. Experimental gpu-indirect
-    /// masks skinning on the GPU but still builds draw commands on the CPU.
+    /// builds counted draws on the GPU for view and benchmark only.
     #[arg(long,value_enum,default_value_t=Submission::Auto,help_heading="Graphics")]
     submission: Submission,
 }

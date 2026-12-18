@@ -44,7 +44,7 @@ fn graphics_selection_is_shared_and_validated() {
             "{command} --graphics medium --submission gpu-indirect"
         ));
         assert!(pilot.preferences.gpu_visibility());
-        assert_eq!(pilot.preferences.path(), VoxelPath::ComputeIndirect);
+        assert_eq!(pilot.preferences.path(), VoxelPath::GpuIndirect);
         assert_eq!(pilot.requested, ("medium", "gpu-indirect"));
     }
     assert!(parse_from("animatrwr render shot soldier_agent_female --graphics medium --submission gpu-indirect -o agent.png".split_whitespace()).is_err());

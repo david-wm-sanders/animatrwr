@@ -44,6 +44,10 @@ $null = Read-Fixture $auto 'Voxel skinning max_centres=0'
 $indirect = $auto.Replace('graphics=auto submission=auto','graphics=medium submission=indirect').Replace('vertex-direct','compute-indirect').Replace('calls=1000','calls=500').Replace('dispatches=0 reuse=0','dispatches=250 reuse=250')
 $compute = Read-BenchReport $indirect '' 0 image quick full off '' compute-indirect
 Assert-BenchMatch $vertex $compute -ComparePath
+$gpu = $indirect.Replace('submission=indirect','submission=gpu-indirect').Replace('compute-indirect','gpu-indirect')
+$native = Read-BenchReport $gpu '' 0 image quick full off '' gpu-indirect
+Assert-BenchMatch $compute $native -ComparePath
+Assert-Rejected 'counters' { Read-BenchReport $gpu.Replace('Native','MayEmulate') '' 0 image quick full off '' gpu-indirect }
 Assert-Rejected 'Renderer mismatch' { Assert-BenchMatch $vertex $compute }
 Assert-Rejected 'renderer request' { Read-Fixture $indirect }
 Assert-Rejected 'Expected one' { Read-BenchReport $fixture '' 0 image quick full off '' compute-direct }

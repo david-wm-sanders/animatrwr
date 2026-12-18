@@ -33,9 +33,9 @@ param(
     [Parameter(Mandatory, ParameterSetName='Build')][ValidatePattern('\S')][string] $Difference,
     [Parameter(Mandatory, ParameterSetName='Overlay')][switch] $CompareOverlay,
     [Parameter(Mandatory, ParameterSetName='Path')]
-    [ValidateSet('vertex-direct','compute-direct','compute-indirect')][string] $BaselinePath,
+    [ValidateSet('vertex-direct','compute-direct','compute-indirect','gpu-indirect')][string] $BaselinePath,
     [Parameter(Mandatory, ParameterSetName='Path')]
-    [ValidateSet('vertex-direct','compute-direct','compute-indirect')][string] $CandidatePath,
+    [ValidateSet('vertex-direct','compute-direct','compute-indirect','gpu-indirect')][string] $CandidatePath,
     [Parameter(Mandatory)][string] $Output,
     [ValidateRange(1,100)][int] $Pairs = 3,
     [ValidateSet('quick','standard')][string] $Preset = 'quick',

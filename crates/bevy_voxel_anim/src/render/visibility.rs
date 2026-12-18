@@ -94,16 +94,17 @@ struct Candidate {
     bounds: Bounds,
 }
 
-struct View {
-    camera: Entity,
+pub(super) struct View {
+    pub(super) camera: Entity,
+    pub(super) pipeline: Option<bevy::render::render_resource::CachedRenderPipelineId>,
     planes: [Vec4; 5],
-    eligible: Vec<Entity>,
+    pub(super) eligible: Vec<Entity>,
 }
 
 #[derive(Resource, Default)]
 pub(super) struct Candidates {
     draws: bevy::ecs::entity::EntityHashMap<Candidate>,
-    views: Vec<View>,
+    pub(super) views: Vec<View>,
 }
 
 impl Candidates {
@@ -156,6 +157,7 @@ fn extract(
         }
         let mut view = View {
             camera: render,
+            pipeline: None,
             planes: if skip {
                 [Vec4::ZERO; 5]
             } else {

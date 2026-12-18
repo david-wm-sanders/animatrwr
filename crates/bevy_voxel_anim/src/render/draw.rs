@@ -42,6 +42,8 @@ pub(super) struct DrawBindings<'w> {
     skinning: skinning::DrawState<'w>,
     #[cfg(feature = "experimental-compute-skinning")]
     indirect: Res<'w, indirect::DrawGroups>,
+    #[cfg(feature = "experimental-multi-draw")]
+    gpu: Option<Res<'w, indirect::gpu::Commands>>,
 }
 
 #[derive(bevy::ecs::query::QueryData)]
@@ -50,6 +52,23 @@ pub(super) struct DrawView {
     capture: Option<Read<BillboardCapture>>,
     #[cfg(feature = "experimental-compute-skinning")]
     no_indirect: Has<bevy::render::view::NoIndirectDrawing>,
+}
+
+#[cfg(feature = "experimental-multi-draw")]
+fn submit_gpu<'w>(
+    view: Entity,
+    counts: Option<&super::status::Counts>,
+    commands: Option<Res<'w, indirect::gpu::Commands>>,
+    pass: &mut TrackedRenderPass<'w>,
+) -> bool {
+    if let Some(counts) = counts.filter(|c| c.gpu())
+        && let Some(commands) = commands
+        && let Some(calls) = commands.into_inner().submit(view, pass)
+    {
+        counts.record_gpu(calls);
+        return true;
+    }
+    false
 }
 
 impl RenderCommand<Opaque3d> for DrawCharacter {
@@ -71,6 +90,10 @@ impl RenderCommand<Opaque3d> for DrawCharacter {
         pass: &mut TrackedRenderPass<'w>,
     ) -> RenderCommandResult {
         let counts = groups.audit.view(view.entity);
+        #[cfg(feature = "experimental-multi-draw")]
+        if submit_gpu(view.entity, counts, groups.gpu, pass) {
+            return RenderCommandResult::Success;
+        }
         #[cfg(feature = "experimental-compute-skinning")]
         let candidate = if counts.is_some_and(super::status::Counts::indirect) && !view.no_indirect
         {
@@ -87,16 +110,14 @@ impl RenderCommand<Opaque3d> for DrawCharacter {
         } else {
             None
         };
-        let Some(buffers) = item else {
+        let (Some(buffers), Some(character)) = (item, characters.into_inner().draw(draw.entity()))
+        else {
             return RenderCommandResult::Skip;
         };
-        let Some(character) = characters.into_inner().draw(draw.entity()) else {
-            return RenderCommandResult::Skip;
-        };
-        let Some(page) = uploads.ready_page(&buffers.points, &pages) else {
-            return RenderCommandResult::Skip;
-        };
-        let Some(poses) = pages.get(&buffers.poses) else {
+        let (Some(page), Some(poses)) = (
+            uploads.ready_page(&buffers.points, &pages),
+            pages.get(&buffers.poses),
+        ) else {
             return RenderCommandResult::Skip;
         };
         if u64::from(character.pose_slot)
@@ -113,11 +134,14 @@ impl RenderCommand<Opaque3d> for DrawCharacter {
             return RenderCommandResult::Skip;
         };
         #[cfg(feature = "experimental-compute-skinning")]
-        let Some((group, posed_pipeline)) =
-            groups
-                .skinning
-                .select(draw, pass, (page, poses.buffer.id()), group)
-        else {
+        // Until compaction succeeds the CPU bin may include slots skipped by the GPU.
+        let Some((group, posed_pipeline)) = groups.skinning.select(
+            draw,
+            pass,
+            (page, poses.buffer.id()),
+            group,
+            counts.is_some_and(super::status::Counts::gpu),
+        ) else {
             return RenderCommandResult::Skip;
         };
         pass.set_bind_group(3, group, &[]);

@@ -7,7 +7,11 @@ function Get-BenchLine([string[]] $Lines, [string] $Prefix) {
 
 function Get-RenderArguments([string] $Path) {
     $graphics = if ($Path -eq 'vertex-direct') { 'low' } else { 'medium' }
-    $submission = if ($Path -eq 'compute-indirect') { 'indirect' } else { 'direct' }
+    $submission = switch ($Path) {
+        'gpu-indirect' { 'gpu-indirect' }
+        'compute-indirect' { 'indirect' }
+        default { 'direct' }
+    }
     return '--graphics',$graphics,'--submission',$submission
 }
 
@@ -33,7 +37,8 @@ function Read-RenderReport($Lines, $Path, $Frames, $Cycles, $Models, $Grid) {
     $total = 2 * $Frames
     if ($calls -lt $total -or $calls -gt $members -or
         ($Grid -eq 'full' -and $members -ne $Models * $total) -or
-        ($resolved -ne 'compute-indirect' -and $calls -ne $members) -or
+        ($resolved -like '*-direct' -and $calls -ne $members) -or
+        ($resolved -eq 'gpu-indirect' -and $support -ne 'Native') -or
         ($resolved -eq 'compute-indirect' -and $support -eq 'DirectOnly') -or
         ($resolved -eq 'vertex-direct' -and $dispatches + $reuse -ne 0) -or
         ($graphics -eq 'medium' -and ($dispatches + $reuse -lt $total -or $reuse -gt $total))) {

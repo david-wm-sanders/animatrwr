@@ -138,7 +138,7 @@ Omit `--rotation` and `--transport-range` to restore the defaults.
 
 ## Choose a renderer
 
-The standard build now includes all three billboard paths. Choose one at startup for `view`, `benchmark` or any `render` command.
+These three billboard paths are available at startup for `view`, `benchmark` and all `render` commands.
 
 | Options | Skinning | Submission |
 | --- | --- | --- |
@@ -148,7 +148,7 @@ The standard build now includes all three billboard paths. Choose one at startup
 
 Both flags default to `auto`. Auto currently selects vertex skinning and direct draws. Indirect requires Medium. The viewer can fall back to direct draws or vertex skinning and reports persistent changes. F12 follows the live skinning method. Timed benchmarks and CLI exports require the selected path.
 
-**Experimental GPU visibility.** For `view` and `benchmark` only, try `--graphics medium --submission gpu-indirect`. The GPU skips skinning characters outside all active cameras. The CPU still builds indirect commands. F12 uses direct draws on its capture camera.
+**Experimental GPU submission.** For `view` and `benchmark` only, try `--graphics medium --submission gpu-indirect`. The GPU skips characters outside all active cameras and builds the visible draws and their counts separately for each view. This requires native indirect count support. F12 uses direct draws on its capture camera.
 
 **Plugin migration.** Cargo features now control availability only. To keep using compute or indirect, [set the startup preference](crates/bevy_voxel_anim/docs/render-architecture.md#where-skinning-runs) before adding the plugin.
 

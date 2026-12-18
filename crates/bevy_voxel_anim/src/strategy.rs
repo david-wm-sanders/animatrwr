@@ -17,6 +17,8 @@ pub enum VoxelSubmission {
     Direct,
     /// CPU-built batches with an explicit command count.
     CpuIndirect,
+    /// GPU-compacted batches and GPU-supplied command counts.
+    GpuIndirect,
 }
 
 /// What to do if the requested path is unavailable.
@@ -39,6 +41,8 @@ pub enum VoxelPath {
     ComputeDirect,
     /// Compute skinning, CPU-built indirect draws.
     ComputeIndirect,
+    /// Compute skinning and GPU-built, counted multi-draw.
+    GpuIndirect,
 }
 
 impl core::fmt::Display for VoxelPath {
@@ -47,6 +51,7 @@ impl core::fmt::Display for VoxelPath {
             Self::VertexDirect => "vertex-direct",
             Self::ComputeDirect => "compute-direct",
             Self::ComputeIndirect => "compute-indirect",
+            Self::GpuIndirect => "gpu-indirect",
         })
     }
 }
@@ -61,51 +66,43 @@ pub struct VoxelPreferenceError;
 pub struct VoxelRenderPreferences {
     path: VoxelPath,
     fallback: VoxelFallback,
-    gpu_visibility: bool,
 }
 
 impl VoxelRenderPreferences {
     /// Validate a request independently of the available device.
     ///
     /// # Errors
-    /// Vertex skinning cannot use the CPU-built indirect commands.
+    /// Vertex skinning cannot use indirect commands.
     pub const fn try_new(
         strategy: VoxelRenderStrategy,
         submission: VoxelSubmission,
         fallback: VoxelFallback,
     ) -> Result<Self, VoxelPreferenceError> {
         use VoxelRenderStrategy::{ComputeBillboards, VertexBillboards};
-        use VoxelSubmission::{CpuIndirect, Direct};
+        use VoxelSubmission::{CpuIndirect, Direct, GpuIndirect};
         let path = match (strategy, submission) {
             (VertexBillboards, Direct) => VoxelPath::VertexDirect,
             (ComputeBillboards, Direct) => VoxelPath::ComputeDirect,
             (ComputeBillboards, CpuIndirect) => VoxelPath::ComputeIndirect,
-            (VertexBillboards, CpuIndirect) => return Err(VoxelPreferenceError),
+            (ComputeBillboards, GpuIndirect) => VoxelPath::GpuIndirect,
+            (VertexBillboards, CpuIndirect | GpuIndirect) => return Err(VoxelPreferenceError),
         };
         Ok(Self::new(path, fallback))
     }
 
     /// Request a known valid path.
     pub const fn new(path: VoxelPath, fallback: VoxelFallback) -> Self {
-        Self {
-            path,
-            fallback,
-            gpu_visibility: false,
-        }
+        Self { path, fallback }
     }
 
-    /// Experimental GPU visibility and masked skinning. Draw lists are still CPU-built.
+    /// Experimental GPU visibility, masked skinning and counted indirect draws.
     pub const fn gpu_indirect(fallback: VoxelFallback) -> Self {
-        Self {
-            path: VoxelPath::ComputeIndirect,
-            fallback,
-            gpu_visibility: true,
-        }
+        Self::new(VoxelPath::GpuIndirect, fallback)
     }
 
     /// Whether the GPU visibility mask controls centre generation.
     pub const fn gpu_visibility(self) -> bool {
-        self.gpu_visibility
+        matches!(self.path, VoxelPath::GpuIndirect)
     }
     /// Requested path before device and view checks.
     pub const fn path(self) -> VoxelPath {
@@ -146,6 +143,9 @@ pub enum VoxelRenderIssue {
     /// The adapter lacks a required feature.
     #[error("indirect execution or first instance unavailable")]
     IndirectUnsupported,
+    /// Device lacks native GPU-counted multi-draw.
+    #[error("GPU indirect drawing requires MULTI_DRAW_INDIRECT_COUNT")]
+    IndirectCountUnsupported,
     /// Camera opt-out.
     #[error("view disables indirect drawing")]
     ViewRestriction,

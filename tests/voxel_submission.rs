@@ -196,6 +196,14 @@ fn capture(
                 && (!state.shot.is_multiple_of(2) || r.indirect == 0)),
             "unexpected grid submission {report:?}"
         );
+        if report.is_some_and(|r| r.available == Some(bevy_voxel_anim::VoxelPath::GpuIndirect)) {
+            // The third camera points away from the entire grid. Its counted
+            // draw must still be issued, even though no CPU draw could lead it.
+            assert!(status.views().iter().any(|r| r.expected == 0
+                && r.available == Some(bevy_voxel_anim::VoxelPath::GpuIndirect)
+                && r.calls > 0
+                && r.submitted() == 0));
+        }
         // In this fixture all characters are eligible. Compare the required
         // spans independently of retained buffer capacity after grid entry.
         let all: usize = draws.iter().map(|(d, _)| d.point_count).sum();

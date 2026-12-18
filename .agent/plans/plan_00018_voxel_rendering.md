@@ -1,6 +1,6 @@
 # animatrwr — Voxel rendering and GPU draw strategies
 
-**Status** — 7A.2 verified · Review before 7A.3 · Bevy 0.20.1
+**Status** — 7A signed off · GPU submission remains experimental · Bevy 0.20.1
 
 Can we render the existing voxel point buffers directly, keep the depth-aware outlines and sustain 60 FPS in a fully visible LAB BENCH grid? Investigate frame time, geometry memory and grid entry cost separately.
 
@@ -32,7 +32,7 @@ Can we render the existing voxel point buffers directly, keep the depth-aware ou
 | 7B | [Compute skinning](#stage-7b--compute-skinning) | [7B.3](#7b3--measure-and-review) complete · Vertex/direct remains the default |
 | 6D | [CPU-built multi-draw indirect](#stage-6d--cpu-built-multi-draw-indirect) | [Complete](#6d5--compare-direct-and-indirect-submission) · E5 retained for comparison |
 | Runtime selection | [Plan 27 · Billboard paths](plan_00027_point_cloud_render_strategies.md#stage-2--select-and-verify-billboard-paths) | Complete · Checkpoints A and B approved |
-| 7A | [GPU-built indirect commands and counts](#stage-7a--gpu-built-indirect-commands-and-counts) | [7A.1](#7a1--prepare-candidates-and-resolve-visibility) and [7A.2](#7a2--skin-the-visible-union) verified · [7A.3 next](#7a3--submit-and-compare-with-e5) |
+| 7A | [GPU-built indirect commands and counts](#stage-7a--gpu-built-indirect-commands-and-counts) | [7A.1](#7a1--prepare-candidates-and-resolve-visibility) and [7A.2](#7a2--skin-the-visible-union) verified · [7A.3 signed off](#7a3--submit-and-compare-with-e5) |
 | 7C | [Voxel visibility and surface opacity](#stage-7c--voxel-visibility-and-surface-opacity) | Proposed · [Visibility audit](#7c1--measure-which-voxels-contribute) and [surface fade](#7c3--fade-the-winning-surface) |
 | 8 | [Verify and decide](#stage-8--verify-and-decide) | Pending · Checkpoint C |
 | Future | [Parallel CPU and GPU pose evaluation](#parallel-cpu-and-gpu-pose-evaluation) | Unscheduled · Keep CPU poses fixed in 6D and 7A |
@@ -1870,12 +1870,55 @@ cargo test --locked -p animatrwr --bin animatrwr photographrwr_ -- --ignored --t
 
 **Review pause.** Try `cargo dev -- view --graphics medium --submission gpu-indirect`. Pause LAB BENCH, move from a partial to a full grid, then return to single view and try F12. Check for missing or stale characters before starting GPU command generation.
 
+**7A.2 sign-off.** The user confirmed `cargo dev` on `992dc3b` and approved 7A.3.
+
 #### 7A.3 — Submit and compare with E5
 
-- [ ] Compact visible commands in stable order per view and compatible group. Reset counts, bound writes and validate zero-visible cases. Use separate writable argument and count buffers with storage and indirect usage. Check [indirect count support](https://docs.rs/wgpu/30.0.2/wgpu/struct.Features.html#associatedconstant.MULTI_DRAW_INDIRECT_COUNT) and submit `multi_draw_indexed_indirect_count` after visibility, command and centre writes, without a synchronous CPU readback.
-- [ ] Compare ordered IDs, arguments, counts, posed centres and images with E5. Record candidate uploads, culling and compaction cost, skinning work, synchronisation, GPU time and CPU submission. Use 7B.2 direct draws for the overall comparison. Report full-grid overhead separately from partial and empty views.
+- [x] Compact visible commands in stable order per view and compatible group. Reset counts, bound writes and validate zero-visible cases. Use separate writable argument and count buffers with storage and indirect usage. Check [indirect count support](https://docs.rs/wgpu/30.0.2/wgpu/struct.Features.html#associatedconstant.MULTI_DRAW_INDIRECT_COUNT) and submit `multi_draw_indexed_indirect_count` after visibility, command and centre writes, without a synchronous CPU readback.
+- [x] Compare ordered IDs, arguments, counts, posed centres and images with E5. Record candidate uploads, culling and compaction cost, skinning work, synchronisation, GPU time and CPU submission. Use 7B.2 direct draws for the overall comparison. Report full-grid overhead separately from partial and empty views.
 
-**Review** — Decide whether GPU selection and submission justify the additional buffers and dispatches. Take viable paths to Stage 8. Per-voxel occlusion remains a separate 7C investigation.
+**Implementation · Based on `992dc3b`.** The existing `--graphics medium --submission gpu-indirect` opt-in now requests `GpuIndirect`. Auto stays on vertex/direct. F12 uses direct submission and CLI photography retains its existing choices. The viewer can fall back on devices without native counted multi-draw. Strict benchmarks require the requested path.
+
+1. Preserve Bevy's opaque bin order for depth ties and append the remaining eligible slots. Keep the CPU bin for fallback and restore it after rendering so Bevy can track removals. CPU visibility and candidate preparation still cost work.
+2. Skin the union of camera masks, seeding it only for CPU-selected draws such as F12. Each [compaction workgroup](../../crates/bevy_voxel_anim/src/voxel_commands.wesl) scans a contiguous compatible run in tiles of 64. Two visibility words give every selected lane a stable output index. Every run has a bounded argument range and an independent count.
+3. [Submit](../../crates/bevy_voxel_anim/src/render/indirect/gpu.rs) one counted call per run, including zero-visible runs. The benchmark records API calls and **CPU reference** members. Only the separate diagnostic reads back GPU counts. During startup, vertex fallback avoids drawing stale centres before GPU commands are ready.
+
+**Correctness.** Repeated the four [7A.2 checks](#7a2--skin-the-visible-union). The kernel test covers sparse and non-monotonic slots, multiple runs, tile boundaries and a reset to zero. The grid test matched the three 800 × 600 RGBA captures against E5 byte for byte after partial and full camera moves, with direct draws as a control.
+
+A separate diagnostic build read back 195 camera/run results. The primary camera emitted 119 or 266 commands on 31 counted frames. Across 82 frames each, the secondary camera emitted 13 and the empty camera emitted zero. Every count and all five argument words including the slot-derived first instance matched the ordered CPU bin. Per-character centre data produced matching hashes for 120 visible characters (244,841 points) and 266 (562,442 points). The empty camera verifies correctness only. It shares the other views' skinning work.
+
+**Uploads.** For one dense 266-slot view with one run, E6 sends 17,184 bytes of visibility inputs (bounds, five planes, eligibility and union seed) and 2,144 bytes of run and member data per frame. E5 sends 5,320 bytes of arguments at full visibility and 20 bytes per visible draw otherwise. These estimates exclude skinning inputs, shared buffers and allocation padding. Both paths reuse paused centres. E6 still submits visibility and compaction separately each frame, with two more queue submissions than E5.
+
+**Verification.** All 339 workspace tests, 17 plugin GPU tests, two installed-grid tests, three F12 tests and five Photographrwr tests passed. Also passed formatting, workspace all-target checks, both strict Clippy checks, standalone vertex and compute builds, and `scripts/benchmark/Test-Report.ps1`. The [benchmark skill](../skills/benchmark-lab-bench/SKILL.md) now distinguishes reference members from measured calls.
+
+**Headless comparison.** Built with `cargo build --release --locked --bin animatrwr`. Used the same executable (SHA-256 prefix `E222012A3B61`) for both sides, before the final draw helper extraction for Clippy. The test suite above ran on the final code. Ran [Compare-LabBench.ps1](../../scripts/Compare-LabBench.ps1) with `-BaselinePath compute-indirect -CandidatePath gpu-indirect -Pairs 3` on full and partial grids, Quick and Standard. Added a Quick full-grid comparison against `compute-direct`. Each comparison had three A/A and three alternating A/B pairs. Raw logs and reports are under `target/voxel-rendering/992dc3b/7a3/`.
+
+One RTX 5070 Ti, Vulkan 617.42, 800 × 600 image, 4× MSAA, 266 vanilla characters, `running`, local transport 150–175°, no sticks. Values below are **median paired changes in milliseconds**. Positive means E6 took longer. The A/A columns give the largest absolute control delta. Only full-grid playing and paused medians are calibrated. Partial views, tails and the five-frame exit intervals are exploratory.
+
+| Grid and preset | Baseline | Playing | A/A | Paused | A/A | Exit |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Full Quick | CPU indirect | +0.239 | 0.027 | +0.143 | 0.033 | +0.325 |
+| Full Standard | CPU indirect | +0.194 | 0.150 | +0.217 | 0.115 | +1.246 |
+| Partial Quick | CPU indirect | +0.126 | 0.100 | +0.166 | 0.186 | +0.243 |
+| Partial Standard | CPU indirect | +0.120 | 0.049 | +0.159 | 0.076 | +0.516 |
+| Full Quick | Compute direct | +0.086 | 0.017 | +0.134 | 0.061 | +1.005 |
+
+All 60 fresh processes reported zero missing draws and zero fallback samples. Full Standard playing was mixed (two slower pairs, one faster). All three full Standard paused pairs and all six partial Standard comparisons across both states were slower. Standard playing and paused p95 changed by +0.295 and +0.317 ms on the full grid, −0.108 and +0.167 ms on the partial grid. One full Standard first entry was an outlier (+127 ms). Keep it in the reports. These headless measurements cannot predict presentation time.
+
+**Separate diagnostics.** One instrumented Quick run per path and grid, outside the timing pairs. Matched GPU timestamps to 249–250 of 250 source frames per phase. Values are medians in microseconds. The CPU spans include preparation, uploads and queue submission where applicable. The GPU spans cover the named passes. They can overlap other work, so adding them does not reconstruct frame time.
+
+| Playing | CPU visibility | CPU command preparation | GPU visibility | GPU compaction | GPU skinning | GPU opaque pass |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Full E5 | — | 9.9 | — | — | 17.9 | 422.7 |
+| Full E6 | 153.5 | 48.8 | 7.2 | 7.7 | 17.7 | 423.2 |
+| Partial E5 | — | 9.0 | — | — | 16.9 | 244.5 |
+| Partial E6 | 157.8 | 47.0 | 7.4 | 7.7 | 17.2 | 243.2 |
+
+The CPU draw call spans were below 1 µs each (E6 also includes binding). Paused E6 still spent about 155–156 µs on visibility and 59 µs on command preparation, with no skinning pass. During partial playback E5 launched a median 172 skinning workgroups and E6 launched 266, returning early for hidden slots. Both paths produced the same median vertex invocation count, equivalent to 364,367 points. Full playback launched 266 groups on both paths.
+
+**Recommendation for review.** Retain CPU-built indirect as the compute multi-draw reference. Keep GPU submission experimental and leave Auto unchanged. There is no case for promoting this to High from these measurements. If revisited, first test recording visibility, skinning and compaction together to reduce submission overhead. Then test reusing masks and commands on unchanged paused frames. Measure each change independently before considering compact skinning dispatch.
+
+**7A.3 sign-off.** The user confirmed the interactive review passed. Keep GPU submission opt-in, CPU-built indirect as the compute multi-draw reference and Auto on vertex/direct. Per-voxel occlusion remains a separate 7C investigation.
 
 ### Stage 7C — Voxel visibility and surface opacity
 
