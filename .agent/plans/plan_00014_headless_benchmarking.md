@@ -1,6 +1,6 @@
 # animatrwr — Headless benchmarks and A/B regression checks
 
-**Status** — Checkpoint B signed off · Stage 3 next · Based on `5cd9f42` after [Plan 30](archive/plan_00030_voxel_anim_subplugins.md#stage-8-results--dc9ea22)
+**Status** — Checkpoint C signed off · Stage 4 next · Calibrated on `cf71ec9`
 
 Run routine LAB BENCH comparisons without opening a window. Keep the real viewer, catalogue, animation, HUD and GPU workload. Keep windowed runs as the control for presentation and historical results.
 
@@ -12,8 +12,8 @@ Run routine LAB BENCH comparisons without opening a window. Keep the real viewer
 | --- | --- | --- |
 | 1 | [Audit existing hosts and share windowless startup](#stage-1--establish-controls-and-share-windowless-startup) | [Complete](#stage-1-windowless-viewer) · A signed off |
 | 2 | [Run LAB BENCH offscreen](#stage-2--run-lab-bench-offscreen) | [Complete](#stage-2-results) · B signed off |
-| 3 | [Verify rendering and calibrate timings](#stage-3--verify-rendering-and-calibrate-timings) | Next · C |
-| 4 | [Automate matched A/B comparisons](#stage-4--automate-matched-ab-comparisons) | Pending · D |
+| 3 | [Verify rendering and calibrate timings](#stage-3--verify-rendering-and-calibrate-timings) | [Complete](#checkpoint-c-decision) · C signed off |
+| 4 | [Automate matched A/B comparisons](#stage-4--automate-matched-ab-comparisons) | Next · D |
 | 5 | [Extend visual regression checks](#stage-5--extend-visual-regression-checks) | Pending · E |
 | 6 | [Verify and document the workflow](#stage-6--verify-and-document-the-workflow) | Pending · F |
 
@@ -153,13 +153,69 @@ The camera reported 800 × 600 logical and physical pixels at scale 1, 4× MSAA 
 
 ### Stage 3 — Verify rendering and calibrate timings
 
-- [ ] In separate untimed runs, compare fixed-pose windowed and offscreen views. Verify non-empty characters, surface and outline instances, HUD progress and the pixel change from `--skeleton overlay`. Check the full and partial cameras separately. Preserve all spawned characters during culling.
-- [ ] Compare roster, scene points, cache reuse, visible entities, submitted characters, index counts, instance counts and skinning dispatches or reuse. Distinguish API calls from the draws inside a multi-draw. Record actual skinning and submission paths, fallback reasons and native or emulated support. A successful image comparison alone can hide direct fallback.
-- [ ] Correlate update, render submission and GPU completion counts by frame or phase. Account for pipelining at warmup, sample boundaries and exit. Inspect outstanding work and drain after timing with a timeout. Confirm the renderer keeps pace. Reject a missing target, stalled queue or growing backlog. If completion monitoring changes throughput, keep it in diagnostic runs and document the limitation.
-- [ ] Run matched release Quick and Standard controls on the same adapter. Start with full grid, then vary partial view and sticks independently. Verify stage order, sample counts, camera and workload parity. Repeat identical builds per target to estimate noise. Record any systematic differences in playing, paused, cold entry, warm entry and exit.
-- [ ] Test whether a known change in workload has a repeatable effect in each mode. If the direction differs beyond noise, investigate pacing, surface format, UI sizing, GPU waits and queue depth. Qualify headless comparisons per workload. Keep the two timing series separate.
+- [x] In separate untimed runs, compare fixed-pose windowed and offscreen views. Verify non-empty characters, surface and outline instances, HUD progress and the pixel change from `--skeleton overlay`. Check the full and partial cameras separately. Preserve all spawned characters during culling.
+- [x] Compare roster, scene points, cache reuse, visible entities, submitted characters, index counts, instance counts and skinning dispatches or reuse. Distinguish API calls from the draws inside a multi-draw. Record actual skinning and submission paths, fallback reasons and native or emulated support. A successful image comparison alone can hide direct fallback.
+- [x] Correlate update, render submission and GPU completion counts by frame or phase. Account for pipelining at warmup, sample boundaries and exit. Inspect outstanding work and drain after timing with a timeout. Confirm the renderer keeps pace. Reject a missing target, stalled queue or growing backlog. If completion monitoring changes throughput, keep it in diagnostic runs and document the limitation.
+- [x] Run matched release Quick and Standard controls on the same adapter. Start with full grid, then vary partial view and sticks independently. Verify stage order, sample counts, camera and workload parity. Repeat identical builds per target to estimate noise. Record any systematic differences in playing, paused, cold entry, warm entry and exit.
+- [x] Test whether a known change in workload has a repeatable effect in each mode. If the direction differs beyond noise, investigate pacing, surface format, UI sizing, GPU waits and queue depth. Qualify headless comparisons per workload. Keep the two timing series separate.
 
 **Checkpoint C** — Decide which scenarios support headless A/B comparisons. Equivalent work and repeatability matter more than equal timings. Offscreen update intervals include renderer backpressure and cannot establish presented FPS or input latency. Keep uncalibrated scenarios windowed.
+
+#### Stage 3 timing controls · `cf71ec9`
+
+Ran 36 fresh processes sequentially using the same default release executable from Stage 2 (SHA-256 `00C173B0AA71CC2000EBBB28F8F8572D16C2CA1CFA06EB2B1B55D92D6686B2A8`). Each preset had three rounds. Rotated workload order and alternated which target ran first. Used `benchmark --preset quick` or `benchmark --preset standard`, adding either `--grid partial` or `--skeleton overlay` independently, and `--headless` for the image member of each pair. Logs under `target/headless-review/cf71ec9/timing/` include commands and exit codes.
+
+Every run used Vulkan on the RTX 5070 Ti, driver 617.42, 800 × 600 at scale 1, 4× MSAA, en-GB, vertex skinning and local transport 150°–175°. Verified vanilla's 266 models, 562,442 points, local `running`, all grid toggles, sample counts, four cache snapshots, 266 misses and final hits of 802 or 2,671. Windowed runs used AutoNoVsync.
+
+Each cell shows the **median of three run medians / median of three run p95s**, in ms. First entry has one sample per run. All transitions cover five frames. These are wall-clock update intervals.
+
+| Preset | Grid | Target | Playing | Paused | First entry | Warm entry | Exit |
+| --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Quick | Full | Window | 1.710 / 2.136 | 1.659 / 2.070 | 22.653 | 9.886 / 10.691 | 7.676 / 8.620 |
+| Quick | Full | Image | 1.255 / 1.833 | 1.190 / 1.572 | 18.458 | 6.877 / 6.910 | 5.815 / 6.145 |
+| Quick | Partial | Window | 1.695 / 2.074 | 1.621 / 2.013 | 22.907 | 9.714 / 11.458 | 7.875 / 8.399 |
+| Quick | Partial | Image | 1.213 / 1.661 | 1.159 / 1.532 | 18.530 | 7.202 / 7.651 | 5.423 / 6.151 |
+| Quick | Full + sticks | Window | 1.961 / 2.537 | 1.893 / 2.373 | 26.678 | 11.015 / 11.950 | 8.239 / 8.529 |
+| Quick | Full + sticks | Image | 1.443 / 1.938 | 1.390 / 1.896 | 19.829 | 8.650 / 9.699 | 6.250 / 7.312 |
+| Standard | Full | Window | 1.522 / 2.111 | 1.445 / 1.941 | 21.071 | 8.759 / 9.707 | 7.360 / 8.376 |
+| Standard | Full | Image | 1.219 / 1.601 | 1.183 / 1.569 | 17.884 | 7.924 / 8.699 | 5.953 / 6.871 |
+| Standard | Partial | Window | 1.484 / 2.117 | 1.442 / 2.076 | 19.171 | 8.704 / 9.833 | 6.777 / 8.072 |
+| Standard | Partial | Image | 1.209 / 1.606 | 1.173 / 1.615 | 18.282 | 8.173 / 8.521 | 6.151 / 6.928 |
+| Standard | Full + sticks | Window | 1.714 / 2.357 | 1.684 / 2.319 | 21.064 | 9.983 / 10.757 | 6.913 / 8.033 |
+| Standard | Full + sticks | Image | 1.433 / 1.923 | 1.347 / 1.651 | 19.342 | 9.222 / 9.889 | 6.283 / 7.238 |
+
+**Repeatability.** Full-grid image medians ranged from 1.246–1.267 ms playing and 1.182–1.220 ms paused in Quick, then 1.205–1.246 ms and 1.178–1.235 ms in Standard. Windowed Standard playing varied from 1.508–1.762 ms. Retained all runs. Recheck noise with identical binaries on the day of any A/B trial.
+
+**Sensitivity.** Compared each change with the full grid in the same round. Skeletons increased image playback medians in all six rounds by 0.168–0.214 ms and paused medians by 0.104–0.366 ms. Windowed playback rose in five of six rounds and paused in all six. The one playback reversal (−0.036 ms) fell within the windowed spread. No consistent reversal exceeded the observed noise.
+
+The partial camera saved 0.013–0.062 ms playing in all six windowed rounds, but only four image rounds improved. The camera also changes projected size and overdraw. Paused changes were mixed. Transition results were particularly sensitive to order and timing. For example, Standard partial cold entry rose in all three image runs and fell in all three windowed runs, but the 1.900 ms decrease between windowed medians was smaller than the 3.600 ms full-grid range. Avoid inferring a culling benefit or a transition regression from this sample.
+
+#### Stage 3 rendering and completion evidence
+
+Used a separate local copy of `cf71ec9` under `experiments/headless-review/cf71ec9/`. Its `build.py`, `capture.py` and `analyse.py` run from the main workspace root. The source copy and scripts are local experiments. Images, per-frame logs and commands are under `target/headless-review/cf71ec9/`. The regular executable retained its original hash.
+
+**Pixels.** Captured Quick paused frame 80 at `running` time zero on the actual benchmark cameras. Fixed the displayed statistics at 60 FPS and progress at 20/250 for comparison. Inspected the HUD, model silhouettes and green sticks. All ten 800 × 600 window/image pairs matched exactly in decoded RGB. The vertex and native multi-draw paths each covered both views with sticks off and on. A compute direct control covered both views with sticks off. Corresponding images also matched across paths.
+
+| Paused camera | Spawned | Visible and submitted | Indices before instancing | Surface + outline instances | Pixels changed by sticks |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Full | 266 | 266 | 3,374,652 | 532 | 16,931 |
+| Partial | 266 | 173 | 2,195,574 | 346 | 40,599 |
+
+**Work submitted.** Counted [direct calls](../../crates/bevy_voxel_anim/src/render/draw.rs), [indirect members](../../crates/bevy_voxel_anim/src/render/indirect.rs) and [skinning work](../../crates/bevy_voxel_anim/src/render/skinning/dispatch.rs) at the submission sites. Each visible character used two instances. Direct paths issued one indexed call per character. Native multi-draw issued one call containing all visible draws. The partial camera saw 171–173 characters during playback as bounds moved. The original fixture's 119 belongs to a different camera.
+
+The default path used vertex skinning. The experimental multi-draw build reported native support. Used `NoIndirectDrawing` on the camera to force the compute direct control in that build. Both compute paths dispatched once per playing sample for the visible characters, recomputed the pause pose once and reused it throughout paused sampling. Both took the vertex path on single-character warmup frame zero while compute preparation became ready. No measured grid sample fell back. Emulated multi-draw and the separate compute-only release build remain unverified here.
+
+**Completion.** Tagged updates through extraction and registered one `on_submitted_work_done` callback per rendered frame after Bevy submitted its camera work. This counts frame boundaries, including prior skinning work on the queue. It does not count individual queue submissions or measure GPU time. Checked the outgoing frame intervals beginning at warmup index 30 or 120 through 279 or 619. The next update changes phase, so its rendered pose belongs to the new phase.
+
+All 20 Quick captures tracked 802 updates each. Four Standard full-grid diagnostics without screenshots tracked 2,062 each. Through the final settle frame all 24,288 update IDs matched render frames with a camera target and completed callbacks after draining. Outstanding counts were one on 24,285 frames, two on two frames and three on one. The Standard vertex image run returned to one by playing frame 578. Every run had one outstanding callback before its final bounded device poll, which completed in 0.25–0.67 ms against a 10 s limit. No sustained growth. Local analysis rejected synthetic missing targets, stalled completion and a rising backlog.
+
+Keep all probes out of ordinary runs. The instrumented Standard vertex image run measured 1.316 ms playing and 1.279 ms paused, above the uninstrumented ranges. Counters, callbacks and per-frame logging changed together, so their individual costs are unknown.
+
+#### Checkpoint C decision
+
+- Approved headless A/B comparisons for **full-grid playing and paused medians** on this machine. Compare matched offscreen runs, establish A/A noise first and confirm marginal results windowed. Keep windowed and offscreen timing series separate.
+- Keep **partial-grid comparisons, p95 and five-frame transitions** exploratory. Require windowed confirmation for decisions. Keep cold entry separate. Avoid projecting offscreen intervals onto displayed FPS.
+- At Stage 4 verify actual submission paths on each release binary before any indirect comparison. This calibration establishes no direct versus indirect performance result. Recalibrate for different adapters or workloads. Optional timestamp profiling remains deferred.
 
 #### Optional investigation — GPU timestamps
 
@@ -173,7 +229,7 @@ The camera reported 800 × 600 logical and physical pixels at scale 1, 4× MSAA 
 ### Stage 4 — Automate matched A/B comparisons
 
 - [ ] Add a PowerShell script accepting two prebuilt executables, a shared workload, the intended difference, pair count and fresh output directory. Record hashes, revisions and build settings when known. Run fresh processes sequentially without rebuilding. Save commands, stdout, stderr, exit codes and parsed results per run.
-- [ ] Establish A/A noise with the same binary on both sides. Default to three Quick pairs, alternating AB then BA. Use headless timing only for approved scenarios. Support two visible controls for older revisions. Reject mixed targets, adapter changes, workload mismatches, unexpected fallback, missing scenarios and interrupted runs.
+- [ ] Establish A/A noise with the same binary on both sides. Default to three Quick pairs, alternating AB then BA. Limit headless conclusions to [full-grid playing and paused medians](#checkpoint-c-decision). Label other headless metrics exploratory. Support two visible controls for older revisions. Reject mixed targets, adapter changes, workload mismatches, unexpected fallback, missing scenarios and interrupted runs.
 - [ ] Report per-run medians and p95s, paired changes in ms and percent, ranges and direction consistency. Separate cold entry, warm entry, exit, playing and paused. Transition p95 is the slowest cycle for these presets. Treat changes within A/A variation as inconclusive. Repeat with Standard before claiming a regression.
 - [ ] Test the parser with complete, malformed and mismatched reports. Exercise an A/B trial where only the intended variable differs. Fail invalid comparisons and keep timing changes advisory until repeatability supports a threshold.
 
@@ -217,7 +273,7 @@ cargo run --release --locked --example outline_references -- --windowed --output
 | --- | --- | --- |
 | A · Windowless viewer | [Stage 1 checks based on `c8b418e`](#stage-1-windowless-viewer) | Signed off after the user confirmed `cargo dev` worked. Proceed to offscreen LAB BENCH. |
 | B · Offscreen benchmark | [Stage 2 results based on `5cd9f42`](#stage-2-results) | User signed off. Proceed to rendering checks and timing calibration. |
-| C · Calibration | | |
+| C · Calibration | [36 timing runs](#stage-3-timing-controls--cf71ec9) and [24 diagnostics](#stage-3-rendering-and-completion-evidence) · `cf71ec9` | User approved [headless full-grid playing and paused medians](#checkpoint-c-decision). Partial grids, p95 and transitions require windowed confirmation. |
 | D · Matched comparisons | | |
 | E · Reference parity | | |
 | F · Workflow adoption | | |
