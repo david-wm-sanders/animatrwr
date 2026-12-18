@@ -1,14 +1,14 @@
 # animatrwr — Voxel rendering and GPU draw strategies
 
-**Status** — 6D.5 complete · 7B.3 reopened · Runtime selection before 7A · Bevy 0.20.1
+**Status** — 7B.3 complete · Plan 27 runtime selection before 7A · Bevy 0.20.1
 
 Can we render the existing voxel point buffers directly, keep the depth-aware outlines and sustain 60 FPS in a fully visible LAB BENCH grid? Investigate frame time, geometry memory and grid entry cost separately.
 
 **Decision** — Keep the [shared index buffer](#c3--share-one-index-buffer-across-models), D2's shared pose table and [8-byte point records](#52-results) at `1256e24`. Use [`8e98d58`](#pre-64--verify-and-establish-the-pooling-reference) as the full-detail reference for pooling. Keep direct indexed draws. [hollowrwr](archive/plan_00019_hollowrwr.md) lets authors optimise a copy of a model offline. Neither that tool nor further draw experiments block pooling. Stage 4 remains deferred.
 
-**Next** — [7B.3](#7b3--measure-and-review) compares vertex and compute skinning with direct indexed submission on both sides. [6D.5](#6d5--compare-direct-and-indirect-submission) varied submission while holding compute skinning fixed, so it cannot answer which skinning path should start automatically.
+**Next** — Define the [runtime selection contract](plan_00027_point_cloud_render_strategies.md#stage-1--define-the-strategy-contract). The [7B.3 comparison](#7b3--measure-and-review) supports keeping vertex/direct as the initial Auto choice.
 
-**Research order** — 7B.3 → [Plan 27, Stages 1 and 2](plan_00027_point_cloud_render_strategies.md#stage-1--define-the-strategy-contract) → [7A](#stage-7a--gpu-built-indirect-commands-and-counts) → [7C.1](#7c1--measure-which-voxels-contribute). Share that visibility audit with [Plan 00025](plan_00025_compute_rasterisation.md#relationship-to-plan-00018). Build the staged compute rasteriser before testing fusion. Keep conventional billboards viable for devices and workloads where compute rasterisation is unavailable or slower.
+**Research order** — [Plan 27, Stages 1 and 2](plan_00027_point_cloud_render_strategies.md#stage-1--define-the-strategy-contract) → [7A](#stage-7a--gpu-built-indirect-commands-and-counts) → [7C.1](#7c1--measure-which-voxels-contribute). Share that visibility audit with [Plan 00025](plan_00025_compute_rasterisation.md#relationship-to-plan-00018). Build the staged compute rasteriser before testing fusion. Keep conventional billboards viable for devices and workloads where compute rasterisation is unavailable or slower.
 
 **Surface opacity** — [7C](#stage-7c--voxel-visibility-and-surface-opacity) will investigate per-voxel visibility. Use the winning surface voxel’s opacity once per sample, including for a bottom-to-top reveal.
 
@@ -29,9 +29,9 @@ Can we render the existing voxel point buffers directly, keep the depth-aware ou
 | 6A | [Share material bindings](#stage-6a--share-material-bindings) | [6A.5 · Custom bind groups](#6a5--replace-bevy-materials-with-custom-bind-groups) complete · 6A.6–7 deferred |
 | 6B | [Compare draw submission options](#stage-6b--compare-draw-submission-options) | [6B.2 · One draw](#6b2--submit-both-layers-in-one-draw) complete · Remaining 6B.3–4 checks deferred |
 | 6C | [Shared character storage table](#stage-6c--shared-character-storage-table) | [Complete](#6c4d--compare-and-decide) · Direct indexed draws with `G = 1, B = 8` |
-| 7B | [Compute skinning](#stage-7b--compute-skinning) | [7B.2](#7b2--skin-once-and-reuse-both-layers) complete · [7B.3](#7b3--measure-and-review) next |
+| 7B | [Compute skinning](#stage-7b--compute-skinning) | [7B.3](#7b3--measure-and-review) complete · Vertex/direct remains the default |
 | 6D | [CPU-built multi-draw indirect](#stage-6d--cpu-built-multi-draw-indirect) | [Complete](#6d5--compare-direct-and-indirect-submission) · E5 retained for comparison |
-| Runtime selection | [Plan 27 · Billboard paths](plan_00027_point_cloud_render_strategies.md#stage-2--select-and-verify-billboard-paths) | After 7B.3 · Checkpoints A and B |
+| Runtime selection | [Plan 27 · Billboard paths](plan_00027_point_cloud_render_strategies.md#stage-2--select-and-verify-billboard-paths) | Next · Checkpoints A and B |
 | 7A | [GPU-built indirect commands and counts](#stage-7a--gpu-built-indirect-commands-and-counts) | After Plan 27 Checkpoint B · E6 · Cull before compute skinning |
 | 7C | [Voxel visibility and surface opacity](#stage-7c--voxel-visibility-and-surface-opacity) | Proposed · [Visibility audit](#7c1--measure-which-voxels-contribute) and [surface fade](#7c3--fade-the-winning-surface) |
 | 8 | [Verify and decide](#stage-8--verify-and-decide) | Pending · Checkpoint C |
@@ -1602,13 +1602,52 @@ cargo test --locked -p animatrwr --features $feature --bin animatrwr photographr
 | A · 6C | Vertex | Direct indexed | None |
 | B · 7B.2 | Compute | Direct indexed | `bevy_voxel_anim/experimental-compute-skinning` |
 
-- [ ] Build the CLI and outline example for both variants at one revision. Save separate binaries and hashes. Verify the build logs against the checkout after the stale plugin artefact in 6D.5. Exclude multi-draw from both builds.
-- [ ] In separate diagnostic runs, verify direct submission and identical visible work. Confirm A uses vertex skinning and B dispatches during playback and reuses centres when paused. Distinguish startup fallback from measured samples. Use isolated diagnostic counters if the vertex build lacks trace coverage.
-- [ ] Compare all eight [reference scenes](../../examples/outline_references.rs) and a fixed transparent export. Recheck the [one-pixel side-view difference](#6d5--compare-direct-and-indirect-submission) at (203, 216). Record exact differences and repeatability before considering any tolerance.
-- [ ] Run [Compare-LabBench.ps1](../../scripts/Compare-LabBench.ps1) with four alternating Standard pairs per series, vertex A/A then A/B. Match the 6D.5 vanilla workload. Report playing and paused medians, paired changes and noise separately. Confirm marginal results, p95 and transitions in a window.
-- [ ] Record centre capacity, growth and retention after grid exit, mapping and job storage, dispatch counts and reuse. At 562,442 points, one centre per point needs 8,999,072 bytes (about 9 MB) before spare capacity. Separate calculated payload from measured allocation. Check single-view and capture costs separately where practical. The synchronised grid alone cannot establish a single-view or cross-device preference.
+- [x] Build the CLI and outline example for both variants at one revision. Save separate binaries and hashes. Verify the build logs against the checkout after the stale plugin artefact in 6D.5. Exclude multi-draw from both builds.
+- [x] In separate diagnostic runs, verify direct submission and identical visible work. Confirm A uses vertex skinning and B dispatches during playback and reuses centres when paused. Distinguish startup fallback from measured samples. Use isolated diagnostic counters if the vertex build lacks trace coverage.
+- [x] Compare all eight [reference scenes](../../examples/outline_references.rs) and a fixed transparent export. Recheck the [one-pixel side-view difference](#6d5--compare-direct-and-indirect-submission) at (203, 216). Record exact differences and repeatability before considering any tolerance.
+- [x] Run [Compare-LabBench.ps1](../../scripts/Compare-LabBench.ps1) with four alternating Standard pairs per series, vertex A/A then A/B. Match the 6D.5 vanilla workload. Report playing and paused medians, paired changes and noise separately. Confirm marginal results, p95 and transitions in a window.
+- [x] Record centre capacity, growth and retention after grid exit, mapping and job storage, dispatch counts and reuse. At 562,442 points, one centre per point needs 8,999,072 bytes (about 9 MB) before spare capacity. Separate calculated payload from measured allocation. Check single-view and capture costs separately where practical. The synchronised grid alone cannot establish a single-view or cross-device preference.
 
-**Review before Plan 27** — Record the performance and memory trade-offs and hardware coverage gaps, then pause for review. The [approved profile policy](plan_00027_point_cloud_render_strategies.md#approved-graphics-profiles) ships all three existing paths together and starts Auto with vertex/direct.
+**7B.3 evidence · `4ace439`.** Build A and B with `cargo build --release --locked -p animatrwr --bin animatrwr --example outline_references`, adding `--features bevy_voxel_anim/experimental-compute-skinning` only for B. Save the executables, hashes and logs under `target/voxel-rendering/4ace439/7b3/{vertex,compute}/`. Keep the [6D.5 workload](#6d5--compare-direct-and-indirect-submission) fixed.
+
+The CLI and outline example SHA-256 prefixes were `497e9fada3b2` / `82c9fcfb9af5` for A and `a4b6988ce0db` / `a7840770d0cf` for B. A recompiled the plugin. Both B links used Cargo's existing `62592409b219534b` plugin artefact from the clean compute build. Its fingerprint lists only compute skinning, its dependency file points to the checkout and `git diff fd6c61c..4ace439` shows only documentation changes. Neither build included multi-draw.
+
+**Submission checks.** Ran Quick `benchmark --headless` and `benchmark` separately with `RUST_LOG=warn,bevy_voxel_anim::render=trace`. The vertex build compiles out the compute path and direct draw trace. Added diagnostic counters to the isolated development builds described below, never to the timed releases. Ordered entity IDs and index counts matched between both probes and B's release trace on all 666 image and 665 window grid frames. Each frame submitted 266 direct draws, 3,374,652 indices before instancing and 532 surface/outline instances.
+
+B used vertex skinning for one single-character startup draw. Each Quick trace then showed 29 single-character dispatches before grid entry. In the grid, B dispatched once per playing frame (280 including warmup), once on reset to time zero, then reused the centres for 279 frames. Each grid dispatch had one batch of 266 workgroups. All grid draws used posed centres. Timings use separate processes without per-frame tracing.
+
+**Images.** Ran `outline_references --output <dir>` twice per build and compared decoded RGB with `--compare`. Each build repeated exactly. A versus B failed the exact comparison at one pixel across all eight 800 × 600 scenes. In both repetitions, `side.png` at (203, 216) changed from RGB (9, 9, 11) to (16, 16, 20). This reproduces the 6D.5 observation with skinning as the variable. The precise cause remains unverified. Keep the exact comparator and track this pixel in Plan 27.
+
+All four `render shot soldier_agent_female -a running -t 0.1 -s 512x512 -o <file.png>` exports were byte-identical with transparent corners and an opaque centre. Each B export trace recorded one startup vertex draw, one dispatch and five reuses. The single-view warmup and shot expose resource and dispatch costs. Neither is a steady single-character timing test.
+
+**Storage.** In an isolated copy of `4ace439` under `experiments/voxel-rendering/4ace439/7b3-probe/`, recorded [centre capacity](../../crates/bevy_voxel_anim/src/render/skinning.rs), the CPU range vector and [offset and job buffer sizes](../../crates/bevy_voxel_anim/src/render/skinning/dispatch.rs). Used `Buffer::size()` for the GPU resources. These are logical buffer sizes. Physical VRAM use, driver allocation granularity and transient overlap during replacement were not measured.
+
+| B · Quick diagnostic | Centre buffer | GPU offsets | GPU jobs | CPU range slots in use / capacity |
+| --- | ---: | ---: | ---: | ---: |
+| Initial single or standalone agent shot | 32,144 B | 4 B | 16 B | 1 / 4 |
+| Full grid | 8,999,072 B | 1,064 B | 4,256 B | 266 / 266 |
+| Single after grid exit | 8,999,072 B | 4 B | 16 B | 1 / 266 |
+
+The grid needs 562,442 × 16 B for centres, exactly the observed capacity. B grew once from 2,009 centres and retained the grid allocation through all 105 single-view frames across three exits on each target. Offsets and jobs were rebuilt on scene changes, four times per scene size including initial setup. The grid adds **9.004 MB** of GPU buffers over A. A has no compute scratch, offset or job buffers. The shared geometry cache is separate.
+
+**Matched timings.** Used [Compare-LabBench.ps1](../../scripts/Compare-LabBench.ps1) with the saved A and B binaries, `-Preset standard -Pairs 4 -Grid full -Skeleton off`, then repeated with `-Windowed`. Each target ran four A/A pairs followed by four A/B pairs, alternating AB, BA, AB, BA. All 32 launches passed identity and workload checks. Each state had 120 warmup and 500 measured updates per process. No runs were discarded, including the +0.693 ms headless playing pair.
+
+RTX 5070 Ti, Vulkan 617.42, 800 × 600 at scale 1, 4× MSAA, en-GB, windowed `AutoNoVsync`. All runs used vanilla models and animations, `running`, local transport 150–175°, 266 characters and 562,442 points. The first and last grid had 266 cache misses cumulatively and 4,696,144 B of cached geometry throughout.
+
+A and B are medians of the four A/B run medians. Paired changes are medians of individual B − A differences and percentages. Positive means slower with compute. Noise is the largest absolute A/A change per row.
+
+| Target / state | Vertex (ms) | Compute (ms) | Paired Δ (ms) | Paired % | Noise (ms) | B faster |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Image · playing | 1.2330 | 1.3520 | +0.1190 | +9.66% | 0.142 | 1/4 |
+| Image · paused | 1.2055 | 1.2810 | +0.0940 | +7.83% | 0.100 | 1/4 |
+| Window · playing | 1.7360 | 1.7430 | +0.0025 | +0.14% | 0.199 | 2/4 |
+| Window · paused | 1.6660 | 1.6920 | −0.0175 | −1.05% | 0.277 | 3/4 |
+
+Windowed playing and paused p95 changed by −0.271 and −0.345 ms against 0.766 and 0.653 ms noise. Five-frame medians for cold entry, repeated entry and exit changed by +0.9955, +0.3525 and +0.3365 ms against 1.469, 1.587 and 1.280 ms noise. The ten-cycle transition p95s also stayed within noise. See `standard-image/` and `standard-window/` for per-run logs, `pairs.csv` and `summary.csv`.
+
+**Separate export check.** Timed the same 512 × 512 shot from process launch through exit, without tracing. Four alternating A/A pairs then four A/B pairs produced 16 identical files. B took 30.4 ms longer by paired median against 54.6 ms A/A variation. This includes startup, loading, rendering, readback and PNG writing. It cannot isolate GPU time or predict single-view frame intervals.
+
+**Decision after review** — No repeatable advantage or regression on this workload. Keep Auto on vertex/direct and offer compute as an explicit option. Reusing posed centres while paused did not establish a frame-time win. Keep the one-pixel difference visible in regression reports. Revisit defaults with independent animations, larger clouds and lower-end or non-Vulkan devices.
 
 ### Stage 6D — CPU-built multi-draw indirect
 
@@ -1945,7 +1984,7 @@ flowchart LR
 | 6C.2 · [Instance selection](#6c2--select-the-character-with-the-instance-index) | Based on `97901f2` · Five identical PNGs · Workspace 258 passed, 20 ignored · 12 selected GPU and capture tests passed separately, plus the mixed-page experiment | Full uploads remain the control for 6C.3. No timing claims. |
 | 6C.3 · [Changed rows](#6c3--upload-only-changed-records) | `d4446f9` · Zero settled character writes in both views · Five matching release images · Seven F12 captures | Carry exact ranges into 6C.4 as the control for adaptive gap merging. |
 | 6C.4 · [Upload policy comparison](#6c4d--compare-and-decide) | `1607dde` · 72 Standard sessions · 23 matching images per build · 266 matching catalogue portraits | Approved · 6C closed. Keep `04270cd` with `G = 1, B = 8` as the 6C reference. |
-| 7B · Compute skinning | [7B.2](#7b2--skin-once-and-reuse-both-layers) · 21 matching PNGs and GPU readback | Reopen [7B.3](#7b3--measure-and-review) after 6D.5 to inform runtime selection. |
+| 7B · Compute skinning | [7B.3](#7b3--measure-and-review) · `4ace439` · 32 Standard runs and repeated captures | Timing differences within noise. Compute retained 9 MB of centres after grid exit. One repeatable side-view pixel difference. Approved proceeding to Plan 27 with vertex/direct as the initial Auto path. |
 | 6D · E5 CPU reference | [Step 5](#6d5--compare-direct-and-indirect-submission) · `fd6c61c` · 32 Standard runs, matched draws and pixels | Headless paused median improved. No clear windowed gain. Carry E5 forward as an opt-in reference. |
 | 7A · E6 GPU visibility | | |
 | 7C · Per-voxel visibility | [7C.1](#7c1--measure-which-voxels-contribute) pending | Review the opportunity before prototyping compute rasterisation. |
