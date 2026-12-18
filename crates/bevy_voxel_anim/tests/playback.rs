@@ -13,13 +13,22 @@ fn core_app(mut app: App) -> App {
     app
 }
 
+fn host_with_rwr_assets() -> App {
+    let mut app = App::new();
+    app.add_plugins((
+        MinimalPlugins,
+        AssetPlugin::default(),
+        bevy_rwr_assets::RwrAssetPlugin,
+    ))
+    .add_plugins(bevy::mesh::MeshPlugin)
+    .init_asset::<ShaderBuffer>();
+    app
+}
+
 #[test]
 fn animation_plugin_reuses_explicit_asset_registration() {
     use bevy_rwr_assets::RwrAssetPlugin;
-    let mut app = App::new();
-    app.add_plugins((MinimalPlugins, AssetPlugin::default(), RwrAssetPlugin))
-        .add_plugins(bevy::mesh::MeshPlugin)
-        .init_asset::<ShaderBuffer>();
+    let mut app = host_with_rwr_assets();
     let handle = app
         .world_mut()
         .resource_mut::<Assets<VoxelModelAsset>>()
@@ -31,6 +40,61 @@ fn animation_plugin_reuses_explicit_asset_registration() {
             .contains(handle.id())
     );
     assert!(core_app(App::new()).is_plugin_added::<RwrAssetPlugin>());
+}
+
+#[test]
+fn configured_character_reaches_debug_draw_and_visibility_in_one_update() {
+    use bevy::camera::visibility::VisibilitySystems;
+
+    let mut app = host_with_rwr_assets();
+    let (model, clips) = assets(app.world_mut());
+    let rotation = RotationSettings {
+        method: RotationMethod::ShortestArc,
+        ..default()
+    };
+    app.insert_resource(rotation)
+        .insert_resource(VoxelRenderSettings {
+            bone_colors: true,
+            ..default()
+        })
+        .add_plugins((TransformPlugin, VoxelAnimPlugin));
+
+    app.add_systems(
+        Update,
+        (
+            (move |mut commands: Commands| {
+                spawn_voxel_character(
+                    &mut commands,
+                    model.clone(),
+                    clips.clone(),
+                    "swing",
+                    Transform::from_scale(Vec3::splat(0.25)),
+                );
+            })
+            .in_set(VoxelSpawnSet::Configure),
+            // The viewer can select a pose between preparation and animation.
+            (|mut players: Query<&mut AnimationPlayer>| {
+                let mut player = players.single_mut().unwrap();
+                player.playing = false;
+                player.time = 0.5;
+            })
+            .after(VoxelSpawnSet::Prepare)
+            .before(VoxelAnimSet::Animate),
+            (|poses: Query<&SkeletonData>, draws: Query<&SkinnedUniforms>| {
+                let pose = poses.single().unwrap();
+                assert_eq!(pose.particle_positions[2], Vec3::new(1., 3., 0.));
+                assert_eq!(draws.single().unwrap().bone_color_mode, 1);
+            })
+            .in_set(VoxelAnimSet::DebugDraw),
+        ),
+    )
+    .add_systems(
+        PostUpdate,
+        assert_billboards_in_bounds.in_set(VisibilitySystems::CheckVisibility),
+    );
+
+    app.update();
+    assert_eq!(*app.world().resource::<RotationSettings>(), rotation);
 }
 
 #[test]

@@ -1,6 +1,6 @@
 # animatrwr — Separate voxel playback from billboard rendering
 
-**Status** — Stage 1 complete · Stage 2 next · Design baseline `d54d72d` · Bevy 0.20.1
+**Status** — Stage 2 complete · Stage 3 next · Design baseline `d54d72d` · Bevy 0.20.1
 
 Keep [`VoxelAnimPlugin`](../../crates/bevy_voxel_anim/src/lib.rs) as the one-line setup for the viewer, LAB BENCH, Photographrwr and existing Bevy hosts. Let a simulation or animation tool load a character, advance clips and receive `AnimationFinished` without preparing any billboard data.
 
@@ -11,8 +11,8 @@ The [standalone playback example](../../crates/bevy_voxel_anim/examples/playback
 | Stage | Deliverable | Status |
 | --- | --- | --- |
 | 1 | [Trace the current lifecycle](#stage-1--trace-the-current-lifecycle) | Complete · A reviewed |
-| 2 | [Centralise scheduling and registration](#stage-2--centralise-scheduling-and-registration) | Next |
-| 3 | [Organise renderer modules and tests](#stage-3--organise-renderer-modules-and-tests) | Pending |
+| 2 | [Centralise scheduling and registration](#stage-2--centralise-scheduling-and-registration) | Complete |
+| 3 | [Organise renderer modules and tests](#stage-3--organise-renderer-modules-and-tests) | Next |
 | 4 | [Separate playback and render preparation](#stage-4--separate-playback-and-render-preparation) | Pending · B |
 | 5 | [Offer standalone playback](#stage-5--offer-standalone-playback) | Pending · C |
 | 6 | [Separate submission and device setup](#stage-6--separate-submission-and-device-setup) | Pending |
@@ -119,9 +119,19 @@ The [swing clip](../../crates/bevy_voxel_anim/examples/assets/arm.animations) pr
 
 ## Stage 2 — Centralise scheduling and registration
 
-- [ ] Give one module ownership of schedule configuration. Preserve public import paths, set names and the host's ability to configure resources before plugin installation.
-- [ ] Preserve `Controls → Spawn → Animate → UploadMaterials → DebugDraw` and nested `Configure → Geometry → Prepare`. Keep startup hooks and deferred command visibility in the same update.
-- [ ] Keep animated bounds after transform propagation and before visibility checks. Test same-frame spawn and pose observation, including when the asset plugin was installed first.
+- [x] Give one module ownership of schedule configuration. Preserve public import paths, set names and the host's ability to configure resources before plugin installation.
+- [x] Preserve `Controls → Spawn → Animate → UploadMaterials → DebugDraw` and nested `Configure → Geometry → Prepare`. Keep startup hooks and deferred command visibility in the same update.
+- [x] Keep animated bounds after transform propagation and before visibility checks. Test same-frame spawn and pose observation, including when the asset plugin was installed first.
+
+### Stage 2 results · based on `baccfc8`
+
+The private [schedule module](../../crates/bevy_voxel_anim/src/schedule.rs) owns both set chains, main-world system placement and bounds ordering. The [plugin entry point](../../crates/bevy_voxel_anim/src/lib.rs) re-exports both sets and retains resource initialisation, loader reuse, embedded shader paths and render registration.
+
+The new [playback integration test](../../crates/bevy_voxel_anim/tests/playback.rs) passed before and after the move. It preinstalls the asset plugin and host settings, queues an arm during Configure, holds it at 0.5 s between Prepare and Animate, then checks the tip and colour mode during DebugDraw and billboard coverage during CheckVisibility, all in one update.
+
+- The Stage 1 commands passed with 61 tests, eight ignored GPU tests and all 20 trajectory samples byte-identical to the baseline. Logs are under `target/voxel-anim-refactor/baccfc8-stage2/`.
+- `cargo fmt --all --check`, `cargo doc --locked -p bevy_voxel_anim --no-deps` and `cargo clippy --locked -p bevy_voxel_anim --all-targets -- -D warnings` passed.
+- `cargo test --locked -p animatrwr --lib` with the `configure_set_spawns` and `viewer::tests::startup` filters passed five tests. Ran `installed_panda_matches_photographrwr_shot` separately with `-- --ignored --test-threads=1`. The paused viewer and headless renderer agreed on particle positions and skin matrices at 0.35 s. No interactive viewer run.
 
 ## Stage 3 — Organise renderer modules and tests
 

@@ -28,4 +28,4 @@ By default the vertex shader applies the bone matrix to each point. The optional
 
 The optional `experimental-multi-draw` feature enables compute skinning and [groups consecutive compatible draws](../src/render/skinning/dispatch/groups.rs) per camera. The CPU supplies the command count. Unsupported devices and cameras with `NoIndirectDrawing` keep direct draws.
 
-See [the plugin entry point](../src/lib.rs) for scheduling and the [workspace overview](../../../docs/architecture.md) for how the viewer and exporter use the plugin.
+See the [plugin entry point](../src/lib.rs) for resource setup, the [main-world schedule](../src/schedule.rs) for system ordering and the [workspace overview](../../../docs/architecture.md) for how the viewer and exporter use the plugin.

@@ -30,6 +30,7 @@ mod point_pool;
 mod poses;
 mod render;
 mod rotation;
+mod schedule;
 mod snapshot;
 mod spawn;
 
@@ -48,6 +49,7 @@ pub use error::{
 pub use point_pool::PointAllocation;
 pub use render::{BillboardBuffers, BillboardDraw, VoxelBindGroups};
 pub use rotation::{PoseSampler, RotationMethod, RotationSettings, TransportRange};
+pub use schedule::{VoxelAnimSet, VoxelSpawnSet};
 pub use snapshot::{BillboardCapture, VoxelDraws, VoxelSnapshot};
 pub use spawn::{spawn_voxel_character, spawn_voxel_character_with_playback};
 
@@ -71,33 +73,6 @@ pub mod prelude {
 #[derive(Resource, Default)]
 pub struct LoopMode(pub bool);
 
-/// Ordered phases in Bevy's `Update` schedule. Controls and debug drawing are extension points.
-#[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
-pub enum VoxelAnimSet {
-    /// Apply input and select characters before spawning.
-    Controls,
-    /// Resolve pending assets and create skeletons and render children.
-    Spawn,
-    /// Advance players and compute bone transforms.
-    Animate,
-    /// Update the shared pose table and bone colours.
-    /// The original set name preserves scheduling for existing hosts.
-    UploadMaterials,
-    /// Draw overlays using the evaluated pose.
-    DebugDraw,
-}
-
-/// Ordered extension points nested inside [`VoxelAnimSet::Spawn`].
-#[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
-pub enum VoxelSpawnSet {
-    /// Queue characters and apply per-character settings before geometry work.
-    Configure,
-    /// Evict stale geometry before preparing new characters.
-    Geometry,
-    /// Resolve pending characters before animation in the same update.
-    Prepare,
-}
-
 /// Installs voxel asset loaders, animation playback and skinned billboard rendering.
 ///
 /// Add after Bevy's `DefaultPlugins`. Supply a default-layer camera for rendering.
@@ -116,50 +91,7 @@ impl Plugin for VoxelAnimPlugin {
             .init_resource::<VoxelRenderSettings>()
             .init_resource::<RotationSettings>()
             .init_resource::<VoxelGeometryCache>()
-            .add_message::<AnimationFinished>()
-            .configure_sets(
-                Update,
-                (
-                    VoxelAnimSet::Controls,
-                    VoxelAnimSet::Spawn,
-                    VoxelAnimSet::Animate,
-                    VoxelAnimSet::UploadMaterials,
-                    VoxelAnimSet::DebugDraw,
-                )
-                    .chain(),
-            )
-            .configure_sets(
-                Update,
-                (
-                    VoxelSpawnSet::Configure,
-                    VoxelSpawnSet::Geometry,
-                    VoxelSpawnSet::Prepare,
-                )
-                    .chain()
-                    .in_set(VoxelAnimSet::Spawn),
-            )
-            .add_systems(
-                Update,
-                cache::invalidate_geometry.in_set(VoxelSpawnSet::Geometry),
-            )
-            .add_systems(
-                Update,
-                spawn::prepare_pending_characters.in_set(VoxelSpawnSet::Prepare),
-            )
-            .add_systems(
-                Update,
-                animation::animate_skeletons.in_set(VoxelAnimSet::Animate),
-            )
-            .add_systems(
-                Update,
-                (poses::upload, appearance::update_bone_colors)
-                    .in_set(VoxelAnimSet::UploadMaterials),
-            )
-            .add_systems(
-                PostUpdate,
-                bounds::update_bounds
-                    .after(TransformSystems::Propagate)
-                    .before(bevy::camera::visibility::VisibilitySystems::CheckVisibility),
-            );
+            .add_message::<AnimationFinished>();
+        schedule::register(app);
     }
 }
