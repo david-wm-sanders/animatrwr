@@ -13,7 +13,7 @@ pub(super) struct ComputeEncoder(Option<CommandEncoder>);
 
 impl ComputeEncoder {
     /// Direct draws, CPU-built indirect draws and their visibility probes
-    /// submit immediately. GPU-built draws defer submission until graph startup.
+    /// submit immediately. GPU-built draws hand the encoder to Bevy at graph startup.
     pub(super) fn record<T>(
         pending: Option<&mut Self>,
         queue: &RenderQueue,
@@ -33,6 +33,13 @@ impl ComputeEncoder {
             .get_or_insert_with(|| device.create_command_encoder(&default()))
     }
 
+    #[cfg(feature = "experimental-multi-draw")]
+    pub(super) fn enqueue(&mut self, pending: &mut bevy::render::renderer::PendingCommandBuffers) {
+        if let Some(encoder) = self.0.take() {
+            pending.push_encoder(encoder, "voxel compute");
+        }
+    }
+
     pub(super) fn submit(&mut self, queue: &RenderQueue) {
         if let Some(encoder) = self.0.take() {
             // Pending queue writes precede all recorded passes on the same queue.
@@ -45,21 +52,54 @@ impl ComputeEncoder {
 mod tests {
     use super::*;
     use crate::point_pool::tests::{new_device, read_buffer};
-    use bevy::render::render_resource::{BufferDescriptor, BufferUsages};
+    use bevy::render::render_resource::{Buffer, BufferDescriptor, BufferUsages};
+
+    fn test_buffer(device: &RenderDevice) -> Buffer {
+        device.create_buffer(&BufferDescriptor {
+            label: None,
+            size: 8,
+            usage: BufferUsages::COPY_SRC | BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        })
+    }
+
+    #[cfg(feature = "experimental-multi-draw")]
+    #[test]
+    #[ignore = "requires a graphics adapter"]
+    fn pending_compute_precedes_both_camera_encoders() {
+        use bevy::render::renderer::PendingCommandBuffers;
+        use bevy::tasks::{ComputeTaskPool, TaskPool};
+
+        ComputeTaskPool::get_or_init(TaskPool::new);
+        let gpu = new_device();
+        let source = test_buffer(&gpu.0);
+        let mut commands = ComputeEncoder::default();
+        let mut pending = PendingCommandBuffers::default();
+        commands.begin(&gpu.0).clear_buffer(&source, 4, Some(4));
+        commands.enqueue(&mut pending);
+        commands.enqueue(&mut pending);
+        assert_eq!(pending.len(), 1);
+
+        let cameras = [test_buffer(&gpu.0), test_buffer(&gpu.0)];
+        for result in &cameras {
+            let mut camera = gpu.0.create_command_encoder(&default());
+            camera.copy_buffer_to_buffer(&source, 0, result, 0, 8);
+            pending.push_encoder(camera, "camera");
+        }
+        // The upload must precede the clear, which must precede both reads.
+        gpu.1.write_buffer(&source, 0, &[7; 8]);
+        gpu.1.submit(pending.finish());
+        assert!(pending.is_empty());
+        for result in &cameras {
+            assert_eq!(read_buffer(&gpu, result), [7, 7, 7, 7, 0, 0, 0, 0]);
+        }
+    }
 
     #[test]
     #[ignore = "requires a graphics adapter"]
     fn shared_passes_wait_for_one_submit_and_preserve_pending_writes() {
         let gpu = new_device();
-        let buffer = || {
-            gpu.0.create_buffer(&BufferDescriptor {
-                label: None,
-                size: 8,
-                usage: BufferUsages::COPY_SRC | BufferUsages::COPY_DST,
-                mapped_at_creation: false,
-            })
-        };
-        let (source, result) = (buffer(), buffer());
+        let (source, result) = (test_buffer(&gpu.0), test_buffer(&gpu.0));
         let mut pending = ComputeEncoder::default();
         gpu.1.write_buffer(&source, 0, &[1; 8]);
         ComputeEncoder::record(Some(&mut pending), &gpu.1, |commands| {

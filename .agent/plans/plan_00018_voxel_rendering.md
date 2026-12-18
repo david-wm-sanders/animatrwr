@@ -1,12 +1,12 @@
 # animatrwr — Voxel rendering and GPU draw strategies
 
-**Status** — 7A.4b verified · Awaiting review · GPU submission remains experimental · Bevy 0.20.1
+**Status** — 7A.4c verified · Awaiting review · GPU submission remains experimental · Bevy 0.20.1
 
 Can we render the existing voxel point buffers directly, keep the depth-aware outlines and sustain 60 FPS in a fully visible LAB BENCH grid? Investigate frame time, geometry memory and grid entry cost separately.
 
 **Decision** — Keep the [shared index buffer](#c3--share-one-index-buffer-across-models), D2's shared pose table and [8-byte point records](#52-results) at `1256e24`. Use [`8e98d58`](#pre-64--verify-and-establish-the-pooling-reference) as the full-detail reference for pooling. Keep direct indexed draws. [hollowrwr](archive/plan_00019_hollowrwr.md) lets authors optimise a copy of a model offline. Neither that tool nor further draw experiments block pooling. Stage 4 remains deferred.
 
-**Next** — Review [7A.4b single-submission results](#7a4b--a--record-once-and-submit-once) before investigating [Bevy submission](#7a4c--b--let-bevy-submit-the-buffer). The [approved runtime selection contract](plan_00027_point_cloud_render_strategies.md#stage-2--select-and-verify-billboard-paths) keeps Auto on vertex/direct.
+**Next** — Review [Bevy submission](#7a4c--b--let-bevy-submit-the-buffer) before [reusing unchanged work](#7a4d--c--reuse-unchanged-work). The [approved runtime selection contract](plan_00027_point_cloud_render_strategies.md#stage-2--select-and-verify-billboard-paths) keeps Auto on vertex/direct.
 
 **Research order** — [7A.3 results](#7a3--submit-and-compare-with-e5) → [7A.4 submission experiments](#7a4--reduce-gpu-submission-overhead) → joint review → [7C.1](#7c1--measure-which-voxels-contribute). Share that visibility audit with [Plan 00025](plan_00025_compute_rasterisation.md#relationship-to-plan-00018). Build the staged compute rasteriser before testing fusion. Keep conventional billboards viable for devices and workloads where compute rasterisation is unavailable or slower.
 
@@ -33,7 +33,7 @@ Can we render the existing voxel point buffers directly, keep the depth-aware ou
 | 6D | [CPU-built multi-draw indirect](#stage-6d--cpu-built-multi-draw-indirect) | [Complete](#6d5--compare-direct-and-indirect-submission) · E5 retained for comparison |
 | Runtime selection | [Plan 27 · Billboard paths](plan_00027_point_cloud_render_strategies.md#stage-2--select-and-verify-billboard-paths) | Complete · Checkpoints A and B approved |
 | 7A | [GPU-built indirect commands and counts](#stage-7a--gpu-built-indirect-commands-and-counts) | [7A.1](#7a1--prepare-candidates-and-resolve-visibility) and [7A.2](#7a2--skin-the-visible-union) verified · [7A.3 signed off](#7a3--submit-and-compare-with-e5) |
-| 7A.4 | [Reduce GPU submission overhead](#7a4--reduce-gpu-submission-overhead) | [Profile complete](#7a4a--isolate-cpu-costs) → [A review](#7a4b--a--record-once-and-submit-once) → [B](#7a4c--b--let-bevy-submit-the-buffer) → [C](#7a4d--c--reuse-unchanged-work) → [D](#7a4e--d--reduce-cpu-preparation-and-uploads) → [Review](#7a4f--compare-and-decide) |
+| 7A.4 | [Reduce GPU submission overhead](#7a4--reduce-gpu-submission-overhead) | [Profile complete](#7a4a--isolate-cpu-costs) → [A verified](#7a4b--a--record-once-and-submit-once) → [B review](#7a4c--b--let-bevy-submit-the-buffer) → [C](#7a4d--c--reuse-unchanged-work) → [D](#7a4e--d--reduce-cpu-preparation-and-uploads) → [Review](#7a4f--compare-and-decide) |
 | 7C | [Voxel visibility and surface opacity](#stage-7c--voxel-visibility-and-surface-opacity) | After 7A.4 review · [Visibility audit](#7c1--measure-which-voxels-contribute) and [surface fade](#7c3--fade-the-winning-surface) |
 | 8 | [Verify and decide](#stage-8--verify-and-decide) | Pending · Checkpoint C |
 | Future | [Parallel CPU and GPU pose evaluation](#parallel-cpu-and-gpu-pose-evaluation) | Unscheduled · Keep CPU poses fixed in 6D and 7A |
@@ -2028,8 +2028,46 @@ Both full-grid medians improved in all seven Standard pairs. Only playback in th
 
 ##### 7A.4c — B · Let Bevy submit the buffer
 
-- [ ] Trace Bevy 0.20.1's `PendingCommandBuffers` and render graph ordering. Prove the buffer executes after its uploads and before every dependent camera, including F12. Retain A's explicit submit if ordering cannot be guaranteed.
-- [ ] Compare A + B against A with identical work. Check whole-frame CPU and GPU timing for costs shifted into Bevy's submission.
+- [x] Trace Bevy 0.20.1's `PendingCommandBuffers` and render graph ordering. Prove the buffer executes after its uploads and before every dependent camera, including F12. Retain A's explicit submit if ordering cannot be guaranteed.
+- [x] Compare A + B against A with identical work. Check whole-frame CPU and GPU timing for costs shifted into Bevy's submission.
+
+**Ordering · Based on `61aa489`.** The [GPU-indirect system](../../crates/bevy_voxel_anim/src/render/indirect/gpu.rs) chains preparation and handoff in `RenderGraphSystems::Begin`, explicitly before `Render`. It takes the [shared encoder](../../crates/bevy_voxel_anim/src/render/compute.rs) once, even if compaction returned early. Direct cameras such as F12 may still need the visibility and skinning work. An empty resource appends nothing. The shader passes, queue writes, draw order and runtime selection stay the same. Direct and CPU-built paths still submit their own compute work.
+
+1. In Bevy 0.20.1, `bevy_core_pipeline/src/lib.rs` places the camera driver in `Render` and submission in `Submit`. Camera schedules append their encoders to the same list after the voxel encoder.
+2. In `bevy_render/src/renderer/render_context.rs`, `PendingCommandBuffers::finish` drains the list. Native workers finish in parallel and restore insertion order by index. Wasm finishes sequentially. `bevy_core_pipeline/src/schedule.rs` submits the non-empty list together.
+3. Pending writes on the same queue precede the recorded commands (`wgpu-core` 30.0.2, `device/queue.rs`). Thus uploads precede voxel compute and every dependent camera read. Bevy's `renderer/mod.rs` still submits a separate screenshot and readback encoder after the graph. Recheck these assumptions if the graph or engine changes.
+
+**Clean comparison.** Built with `cargo build --release --locked --bin animatrwr`. Used [Compare-LabBench.ps1](../../scripts/Compare-LabBench.ps1) with `-RenderPath gpu-indirect -Pairs 4`, comparing the saved A binary (`A7BA530312C3`) with A + B (`082EEDD2284E`). Each series starts with four A/A pairs then four alternating A/B pairs. Same hardware and scene as 7A.4b. Local reports under `target/voxel-rendering/61aa489/7a4c/`. Negative paired changes in ms favour Bevy submission. Noise is the largest absolute A/A difference.
+
+All 48 headless runs reported native GPU-indirect draws with zero fallback and zero missing draws. Each Standard full-grid run drew 266,000 character instances across 1,000 samples, dispatched skinning 500 times and reused centres 500 times. The cache stayed at 266 models and 4,696,144 bytes. The partial view submitted 172,662–172,693 instances as animated bounds crossed the frustum.
+
+| Grid / preset | Playing Δ | Noise | Faster | Paused Δ | Noise | Faster | Exit median Δ | Exit p95 Δ |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Full Quick | −0.0255 | 0.034 | 4/4 | −0.0375 | 0.091 | 3/4 | +0.371 | +0.0655 |
+| Full Standard | −0.0565 | 0.208 | 3/4 | −0.0455 | 0.122 | 3/4 | −0.4955 | −1.8835 |
+| Partial Standard | −0.0115 | 0.057 | 2/4 | −0.0545 | 0.036 | 2/4 | −0.628 | −1.994 |
+
+Full Standard medians moved by −4.06% playing and −3.41% paused. Both fell inside A/A variation. The corresponding p95 changes were −0.0545 and −0.0095 ms. The slowest five-frame exit improved in all four Standard full-grid pairs, just inside its 1.885 ms noise bound. The partial-grid exit p95 shift exceeded its 1.523 ms bound in aggregate, with three faster pairs. Treat partial views and transitions as exploratory. These runs do not establish that B reverses A's exit regression against the original E6.
+
+**Correctness.** Passed `cargo fmt --all --check`, all-target workspace checks, standalone vertex and compute checks, both strict Clippy checks, 339 workspace tests and the report fixtures. The [7A.2 GPU checks](#7a2--skin-the-visible-union) passed with 19 plugin, two installed-grid, three F12 and five Photographrwr tests. The new ordering test queues a write after recording, clears half the buffer, hands off twice and verifies that both simulated cameras see the same result from a single queued encoder. The grid tests compare pixels and visibility including empty and mixed views. F12 verified direct capture alongside GPU visibility.
+
+**Submission counts and timings.** The isolated probe (`6E7B1B4AAF82`) selected explicit submission or Bevy handoff in the same executable. Its 34 Quick runs comprised four count traces, three CPU runs and two GPU runs per method for each of full, partial and paused pan. The four count traces covered full and partial views. Counting wgpu-core `Queue::submit` calls confirmed **3 → 2 per frame** in all 2,000 steady samples, playing and paused. The plugin's extra submit disappeared. The graph submitted a median of ten pending buffers together instead of nine, followed by the separate readback submission. Visibility and command uploads stayed at 19,328 bytes per frame.
+
+Times below are medians of run medians in µs, A → A + B. The plugin column times explicit finish and submission or the handoff. The Bevy column covers the graph's Submit set including scheduling overhead. Combined sums both spans per frame. Render covers the CPU render schedule from before extraction commands to cleanup. GPU spans the first visibility command through the last camera, including any gaps between submissions. It excludes the later readback and presentation.
+
+| Scenario | Plugin CPU | Bevy CPU | Combined CPU | Render CPU | GPU span |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Full playing | 144.7 → 0.1 | 189.9 → 285.8 | 335.5 → 285.9 | 791.4 → 765.8 | 801.1 → 617.0 |
+| Full paused | 136.4 → 0.1 | 165.4 → 276.7 | 299.4 → 276.8 | 766.4 → 727.6 | 818.0 → 585.7 |
+| Partial playing | 142.3 → 0.1 | 183.2 → 274.9 | 327.0 → 275.0 | 788.1 → 723.7 | 610.8 → 436.8 |
+| Partial paused | 111.3 → 0.1 | 161.6 → 265.5 | 286.7 → 265.6 | 746.3 → 703.3 | 626.1 → 417.8 |
+| Paused pan | 144.6 → 0.1 | 185.1 → 283.0 | 330.1 → 283.1 | 767.6 → 725.3 | 617.2 → 420.0 |
+
+In 249–250 matched frames per phase the full playing opaque pass stayed near 423 µs. Visibility, skinning and compaction stayed at 7.2 / 17.9 / 7.7 µs. Stationary pause skipped skinning and the paused pan dispatched it throughout. B starts compute later, alongside camera work. The shorter GPU interval includes the effect of moving that start time. Individual shader costs barely changed.
+
+**Measurement limits.** Use only the corrected diagnostics in `7a4c/ordered/` for this comparison. The first probe allowed query resolution before the final timestamp and relied on submission index gaps. wgpu can reserve indices without submitting. The corrected probe explicitly orders the last timestamp before `resolve_encoder` and counts calls in separate untimed runs. No instrumentation ran in the clean builds.
+
+**Review pause.** Recommend carrying A + B into 7A.4d. One fewer queue call and lower combined CPU costs justify the small handoff change. A repeatable frame-rate gain remains unproven. Keep Auto and the direct paths unchanged.
 
 ##### 7A.4d — C · Reuse unchanged work
 
@@ -2195,6 +2233,7 @@ flowchart LR
 | 7A · E6 GPU visibility | [7A.3](#7a3--submit-and-compare-with-e5) · `e3eaec3` · Matched images and commands, higher headless frame times | Interactive review passed. Keep E6 opt-in and investigate overhead before 7C. |
 | 7A.4 · Submission overhead | [7A.4a](#7a4a--isolate-cpu-costs) · `e3eaec3` · 24 clean runs and 24 diagnostic runs | Approved proceeding to A. Review A–D before 7C. |
 | 7A.4b · Single encoder | [A results](#7a4b--a--record-once-and-submit-once) · Based on `436bb5a` · 52 clean runs, 24 diagnostic runs | Review lower CPU costs and the slower exit tail before B. |
+| 7A.4c · Bevy submission | [A + B results](#7a4c--b--let-bevy-submit-the-buffer) · Based on `61aa489` · 48 clean runs, 34 corrected diagnostic runs | Review 3 → 2 queue calls and lower combined CPU costs. Full-grid medians stayed within noise. |
 | 7C · Per-voxel visibility | [7C.1](#7c1--measure-which-voxels-contribute) pending | Review the opportunity before prototyping compute rasterisation. |
 | 7C · Surface opacity | User preference · [7C.3](#7c3--fade-the-winning-surface) | Apply opacity once to the frontmost surface of each character. Try a bottom-to-top reveal. |
 | C · Production recommendation | | |

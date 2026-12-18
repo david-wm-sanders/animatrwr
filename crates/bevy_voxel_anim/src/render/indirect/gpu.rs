@@ -20,7 +20,9 @@ use bevy::{
             PipelineCache, RawBufferVec, RenderPipeline, ShaderStages,
             binding_types::{storage_buffer, storage_buffer_read_only},
         },
-        renderer::{RenderDevice, RenderGraph, RenderGraphSystems, RenderQueue},
+        renderer::{
+            PendingCommandBuffers, RenderDevice, RenderGraph, RenderGraphSystems, RenderQueue,
+        },
         sync_world::MainEntity,
         view::{ExtractedView, NoIndirectDrawing, RetainedViewEntity},
     },
@@ -35,9 +37,10 @@ pub(in crate::render) fn register(app: &mut SubApp) {
         .add_systems(
             RenderGraph,
             (
-                (prepare, submit_compute)
+                (prepare, enqueue_compute)
                     .chain()
-                    .in_set(RenderGraphSystems::Begin),
+                    .in_set(RenderGraphSystems::Begin)
+                    .before(RenderGraphSystems::Render),
                 restore.in_set(RenderGraphSystems::Finish),
             ),
         );
@@ -45,8 +48,13 @@ pub(in crate::render) fn register(app: &mut SubApp) {
 
 // Run even when there are no indirect groups or compaction is unavailable.
 // Direct cameras can still need the visibility and skinning passes.
-fn submit_compute(mut commands: ResMut<ComputeEncoder>, queue: Res<RenderQueue>) {
-    commands.submit(&queue);
+fn enqueue_compute(
+    mut commands: ResMut<ComputeEncoder>,
+    mut pending: ResMut<PendingCommandBuffers>,
+) {
+    // Bevy finishes encoders in parallel but submits them in insertion order.
+    // Queue this before the camera driver appends any dependent draws.
+    commands.enqueue(&mut pending);
 }
 
 struct View {
