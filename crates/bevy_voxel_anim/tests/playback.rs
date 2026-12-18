@@ -13,13 +13,22 @@ fn core_app(mut app: App) -> App {
     app
 }
 
+fn host_with_rwr_assets() -> App {
+    let mut app = App::new();
+    app.add_plugins((
+        MinimalPlugins,
+        AssetPlugin::default(),
+        bevy_rwr_assets::RwrAssetPlugin,
+    ))
+    .add_plugins(bevy::mesh::MeshPlugin)
+    .init_asset::<ShaderBuffer>();
+    app
+}
+
 #[test]
 fn animation_plugin_reuses_explicit_asset_registration() {
     use bevy_rwr_assets::RwrAssetPlugin;
-    let mut app = App::new();
-    app.add_plugins((MinimalPlugins, AssetPlugin::default(), RwrAssetPlugin))
-        .add_plugins(bevy::mesh::MeshPlugin)
-        .init_asset::<ShaderBuffer>();
+    let mut app = host_with_rwr_assets();
     let handle = app
         .world_mut()
         .resource_mut::<Assets<VoxelModelAsset>>()
@@ -31,6 +40,61 @@ fn animation_plugin_reuses_explicit_asset_registration() {
             .contains(handle.id())
     );
     assert!(core_app(App::new()).is_plugin_added::<RwrAssetPlugin>());
+}
+
+#[test]
+fn configured_character_reaches_debug_draw_and_visibility_in_one_update() {
+    use bevy::camera::visibility::VisibilitySystems;
+
+    let mut app = host_with_rwr_assets();
+    let (model, clips) = assets(app.world_mut());
+    let rotation = RotationSettings {
+        method: RotationMethod::ShortestArc,
+        ..default()
+    };
+    app.insert_resource(rotation)
+        .insert_resource(VoxelRenderSettings {
+            bone_colors: true,
+            ..default()
+        })
+        .add_plugins((TransformPlugin, VoxelAnimPlugin));
+
+    app.add_systems(
+        Update,
+        (
+            (move |mut commands: Commands| {
+                spawn_voxel_character(
+                    &mut commands,
+                    model.clone(),
+                    clips.clone(),
+                    "swing",
+                    Transform::from_scale(Vec3::splat(0.25)),
+                );
+            })
+            .in_set(VoxelSpawnSet::Configure),
+            // The viewer can select a pose between preparation and animation.
+            (|mut players: Query<&mut AnimationPlayer>| {
+                let mut player = players.single_mut().unwrap();
+                player.playing = false;
+                player.time = 0.5;
+            })
+            .after(VoxelSpawnSet::Prepare)
+            .before(VoxelAnimSet::Animate),
+            (|poses: Query<&SkeletonData>, draws: Query<&SkinnedUniforms>| {
+                let pose = poses.single().unwrap();
+                assert_eq!(pose.particle_positions[2], Vec3::new(1., 3., 0.));
+                assert_eq!(draws.single().unwrap().bone_color_mode, 1);
+            })
+            .in_set(VoxelAnimSet::DebugDraw),
+        ),
+    )
+    .add_systems(
+        PostUpdate,
+        assert_billboards_in_bounds.in_set(VisibilitySystems::CheckVisibility),
+    );
+
+    app.update();
+    assert_eq!(*app.world().resource::<RotationSettings>(), rotation);
 }
 
 #[test]
@@ -582,40 +646,115 @@ fn model_events_evict_only_the_affected_geometry() {
 
 #[test]
 fn reserved_assets_can_arrive_in_different_frames() {
+    for model_first in [true, false] {
+        let mut app = core_app(App::new());
+        let world = app.world_mut();
+        let model = world.resource::<Assets<VoxelModelAsset>>().reserve_handle();
+        let animation = world
+            .resource::<Assets<VoxelAnimationAsset>>()
+            .reserve_handle();
+        let id = spawn_voxel_character_with_playback(
+            &mut world.commands(),
+            model.clone(),
+            animation.clone(),
+            Transform::from_xyz(2., 3., 4.),
+            AnimationPlayer {
+                clip_name: "swing".into(),
+                time: 0.5,
+                speed: -0.75,
+                playing: false,
+            },
+        );
+        world.flush();
+        world.entity_mut(id).insert(Name::new("host"));
+        app.update();
+
+        for insert_model in [model_first, !model_first] {
+            let world = app.world_mut();
+            assert!(world.get::<PendingVoxelCharacter>(id).is_some());
+            assert!(world.get::<AnimationPlayer>(id).is_none());
+            assert!(world.get::<VoxelSpawnFailed>(id).is_none());
+            assert_eq!(count::<SkinnedBillboard>(world), 0);
+            assert_eq!(world.resource::<VoxelGeometryCache>().misses(), 0);
+            if insert_model {
+                world
+                    .resource_mut::<Assets<VoxelModelAsset>>()
+                    .insert(model.id(), demo_model())
+                    .unwrap();
+            } else {
+                world
+                    .resource_mut::<Assets<VoxelAnimationAsset>>()
+                    .insert(animation.id(), demo_animations())
+                    .unwrap();
+            }
+            app.update();
+        }
+
+        // The second arrival must publish the complete character in this update.
+        let world = app.world_mut();
+        assert!(world.get::<PendingVoxelCharacter>(id).is_none());
+        assert!(world.get::<VoxelSpawnFailed>(id).is_none());
+        assert_eq!(world.get::<Name>(id).unwrap().as_str(), "host");
+        assert_eq!(
+            world.get::<Transform>(id).unwrap().translation,
+            Vec3::new(2., 3., 4.)
+        );
+        let player = world.get::<AnimationPlayer>(id).unwrap();
+        assert!(!player.playing);
+        assert_eq!((player.time, player.speed), (0.5, -0.75));
+        let pose = world.get::<SkeletonData>(id).unwrap();
+        assert_eq!(pose.particle_positions[2], Vec3::new(1., 3., 0.));
+        let child = world.get::<Children>(id).unwrap()[0];
+        assert_eq!(world.get::<SkinnedBillboard>(child).unwrap().skeleton, id);
+        assert_eq!(draw_pose(world, child), &pose.skin_matrices);
+        assert_eq!(count::<SkinnedBillboard>(world), 1);
+    }
+}
+
+#[test]
+fn known_invalid_input_fails_while_the_other_handle_is_pending() {
     let mut app = core_app(App::new());
     let world = app.world_mut();
-    let model = world.resource::<Assets<VoxelModelAsset>>().reserve_handle();
-    let animation = world
+    let pending_model = world.resource::<Assets<VoxelModelAsset>>().reserve_handle();
+    let pending_clips = world
         .resource::<Assets<VoxelAnimationAsset>>()
         .reserve_handle();
-    let id = spawn_voxel_character(
+    let mut empty = demo_model();
+    empty.points.clear();
+    empty.point_count = 0;
+    let empty = world.resource_mut::<Assets<VoxelModelAsset>>().add(empty);
+    let clips = world
+        .resource_mut::<Assets<VoxelAnimationAsset>>()
+        .add(demo_animations());
+    let invalid = spawn_voxel_character(
         &mut world.commands(),
-        model.clone(),
-        animation.clone(),
+        empty,
+        pending_clips,
         "swing",
+        Transform::IDENTITY,
+    );
+    let missing = spawn_voxel_character(
+        &mut world.commands(),
+        pending_model,
+        clips,
+        "missing",
         Transform::IDENTITY,
     );
     world.flush();
     app.update();
-    assert!(app.world().get::<PendingVoxelCharacter>(id).is_some());
-    app.world_mut()
-        .resource_mut::<Assets<VoxelAnimationAsset>>()
-        .insert(animation.id(), demo_animations())
-        .unwrap();
-    app.update();
-    assert!(app.world().get::<PendingVoxelCharacter>(id).is_some());
-    assert_eq!(count::<SkinnedBillboard>(app.world_mut()), 0);
-    assert_eq!(app.world().resource::<VoxelGeometryCache>().misses(), 0);
-    app.world_mut()
-        .resource_mut::<Assets<VoxelModelAsset>>()
-        .insert(model.id(), demo_model())
-        .unwrap();
-    app.update();
     let world = app.world_mut();
-    assert!(world.get::<PendingVoxelCharacter>(id).is_none());
-    assert!(world.get::<VoxelSpawnFailed>(id).is_none());
-    assert!(world.get::<SkeletonData>(id).is_some());
-    assert_eq!(count::<SkinnedBillboard>(world), 1);
+    assert!(matches!(
+        world.get::<VoxelSpawnFailed>(invalid).unwrap().reason,
+        VoxelSpawnError::EmptyModel
+    ));
+    assert!(
+        matches!(&world.get::<VoxelSpawnFailed>(missing).unwrap().reason,
+        VoxelSpawnError::ClipNotFound(name) if name == "missing")
+    );
+    assert_eq!(count::<PendingVoxelCharacter>(world), 0);
+    assert_eq!(count::<AnimationPlayer>(world), 0);
+    assert_eq!(count::<SkinnedBillboard>(world), 0);
+    assert!(world.resource::<VoxelGeometryCache>().is_empty());
 }
 
 #[test]
@@ -687,6 +826,9 @@ fn invalid_character_data_fails_once_per_entity() {
         Transform::IDENTITY,
     );
     world.flush();
+    for id in [invalid, missing] {
+        world.entity_mut(id).insert(Name::new("host"));
+    }
     app.update();
     let world = app.world_mut();
     assert!(matches!(
@@ -699,6 +841,8 @@ fn invalid_character_data_fails_once_per_entity() {
     );
     assert_eq!(world.resource::<Failures>().0, 2);
     for id in [invalid, missing] {
+        assert_eq!(world.get::<Name>(id).unwrap().as_str(), "host");
+        assert!(world.get::<SkeletonData>(id).is_none());
         assert!(world.get::<Children>(id).is_none());
         assert!(world.get::<AnimationPlayer>(id).is_none());
     }

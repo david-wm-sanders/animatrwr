@@ -280,14 +280,15 @@ Keep the `PointAllocation` alive for as long as a draw or capture needs its poin
 
 ## Schedule character systems
 
-Add `ViewerPlugin` after `VoxelAnimPlugin` when using the viewer. It installs its own scene and camera controls. For independent playback, supply a camera and call `spawn_voxel_character`. The returned entity starts pending and receives playback components or `VoxelSpawnFailed`.
+Choose one animation plugin. For rendering, use `VoxelAnimPlugin` and supply a camera or add `ViewerPlugin` for the demo scene and controls. For CPU playback, use `VoxelPlaybackPlugin` after `MinimalPlugins` and `AssetPlugin`. Both reuse an existing `RwrAssetPlugin` and accept the same spawn helpers. The returned entity starts pending and receives playback components or `VoxelSpawnFailed`.
 
 Use public system sets in `Update` to order custom work.
 
 1. Apply input in `VoxelAnimSet::Controls`.
 2. Queue characters in `VoxelSpawnSet::Configure`. The nested `Geometry` and `Prepare` sets run next inside `VoxelAnimSet::Spawn`.
-3. Read `AnimationFinished` after `VoxelAnimSet::Animate`. Apply appearance overrides before `UploadMaterials` and inspect the effective `SkinnedUniforms` afterwards. Use `DebugDraw` for overlays.
+3. Read `SkeletonData` and `AnimationFinished` after `VoxelAnimSet::Animate`. The playback-only plugin retains the ordered extension sets and creates no render child.
+4. With rendering enabled, apply appearance overrides before `UploadMaterials` and inspect the effective `SkinnedUniforms` afterwards. Use `DebugDraw` for overlays.
 
-Bounds update in `PostUpdate` after transform propagation and before visibility checks. Keep the model handle alive to reuse cached geometry.
+Rendered characters update their bounds in `PostUpdate` after transform propagation and before visibility checks. Keep the model handle alive to reuse cached geometry.
 
 See the [bundled playback example](../crates/bevy_voxel_anim/examples/playback.rs), [XML inspector](../crates/rwr_data/examples/inspect.rs) and [workspace commands](../README.md#development).

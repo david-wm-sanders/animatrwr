@@ -122,17 +122,7 @@ impl VoxelGeometryCache {
 pub(super) fn invalidate_geometry(
     mut events: MessageReader<AssetEvent<VoxelModelAsset>>,
     mut cache: ResMut<VoxelGeometryCache>,
-    device: Option<Res<bevy::render::renderer::RenderDevice>>,
 ) {
-    if let Some(device) = device
-        && device.is_changed()
-    {
-        let limits = device.limits();
-        cache.pool.configure_renderer(
-            limits.max_buffer_size,
-            limits.max_storage_buffer_binding_size,
-        );
-    }
     for event in events.read() {
         match event {
             AssetEvent::Modified { id }

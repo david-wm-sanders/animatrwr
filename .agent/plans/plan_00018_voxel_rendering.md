@@ -1632,7 +1632,7 @@ The [compute path](../../crates/bevy_voxel_anim/src/render/skinning/dispatch.rs)
 
 **Results · based on `41263bf`** — On the RTX 5070 Ti, Vulkan driver 617.42, `vulkaninfo` reported a maximum indirect count of 4,294,967,295. Bevy reported indirect execution, first instance and indirect count enabled. Photographrwr traced one `DirectOnly` vertex draw during warm-up, followed by `Native` eligibility after compute dispatch and on reuse. The 640 × 640 PNG matched the [7B.2](#7b2--skin-once-and-reuse-both-layers) agent reference byte for byte. No indirect commands were issued or timed.
 
-The [capability test](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/tests.rs) simulated missing execution, first instance and GPU counts, and the camera opt-out. Actual emulation on other hardware remains unverified. In Step 2, keep direct-only draws as breaks between eligible groups.
+The [capability test](../../crates/bevy_voxel_anim/src/render/indirect/tests.rs) simulated missing execution, first instance and GPU counts, and the camera opt-out. Actual emulation on other hardware remains unverified. In Step 2, keep direct-only draws as breaks between eligible groups.
 
 **Verification** — With compute skinning enabled, all 72 plugin tests (including GPU checks and doctests), five headless capture tests and two F12 tests passed. Workspace formatting, default locked all-target checks, both workspace lint checks and strict feature-enabled plugin Clippy passed. The headless test process reported repeated global logger registration when creating multiple Bevy apps.
 
@@ -1649,7 +1649,7 @@ $env:RUST_LOG = $previousLog
 
 #### 6D.2 — Group consecutive posed draws
 
-The [group planner](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/groups.rs) runs at the start of Bevy’s render graph, after pipeline compilation has been polled. It follows the same non-mesh bins and entity iteration as Bevy 0.20.1’s `BinnedRenderPhase::render_non_meshes`. Equal depths use `GreaterEqual`, so sorting by page or character slot could change which surface wins.
+The [group planner](../../crates/bevy_voxel_anim/src/render/indirect.rs) runs at the start of Bevy’s render graph, after pipeline compilation has been polled. It follows the same non-mesh bins and entity iteration as Bevy 0.20.1’s `BinnedRenderPhase::render_non_meshes`. Equal depths use `GreaterEqual`, so sorting by page or character slot could change which surface wins.
 
 - Each run has one camera, compiled posed pipeline, shared index buffer and format, character binding and posed draw binding. A bin boundary, missing member or direct-only draw ends a run. Camera opt-outs and unready posed variants stay out of the candidate list.
 - [Dispatch](../../crates/bevy_voxel_anim/src/render/skinning/dispatch.rs) still groups jobs by point page and pose buffer. Each rebuild creates one draw binding per point page because the centre and offset buffers are common to that rebuild. Frozen and live poses can share this binding while keeping independent slots.
@@ -1657,13 +1657,13 @@ The [group planner](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/gr
 
 **Evidence · based on `548bf32`** — Unit tests cover sparse, unsorted slots, intervening draws, bin boundaries, different views and each binding change. The GPU fixture verified distinct compute groups and a shared draw binding for live and frozen poses. On the RTX 5070 Ti (Vulkan 617.42), the Step 1 Photographrwr command with output `target/voxel-rendering/548bf32/6d2/agent.png` traced slot 0 and 12,054 indices for 2,009 points, including centre reuse. The 640 × 640 PNG matched Step 1 byte for byte. No indirect arguments, indirect calls or timings yet.
 
-**Verification** — Repeated the three test commands in [6D.1](#6d1--check-indirect-draw-eligibility). All 74 plugin checks, five Photographrwr tests and two F12 tests passed. With `RUST_LOG=warn,bevy_voxel_anim::render::skinning::dispatch::groups=trace`, the `f12_preserves_pose` test showed separate live and capture views using slots 0 and 1 with the same posed binding. Multi-member runs were checked with synthetic inputs. Full-grid submission comparisons remain in Steps 4–5. The existing repeated logger registration message appeared in the headless suite.
+**Verification** — Repeated the three test commands in [6D.1](#6d1--check-indirect-draw-eligibility). All 74 plugin checks, five Photographrwr tests and two F12 tests passed. With `RUST_LOG=warn,bevy_voxel_anim::render::skinning::dispatch::groups=trace`, the `f12_preserves_pose` test showed separate live and capture views using slots 0 and 1 with the same posed binding. Multi-member runs were checked with synthetic inputs. For current builds use `bevy_voxel_anim::render::indirect=trace` after the module move in Plan 30. Full-grid submission comparisons remain in Steps 4–5. The existing repeated logger registration message appeared in the headless suite.
 
 Workspace formatting, the locked all-target workspace check, both standard Clippy checks and `cargo clippy --locked -p bevy_voxel_anim --all-targets --features experimental-compute-skinning -- -D warnings` passed.
 
 #### 6D.3 — Write and upload indexed arguments
 
-The [group planner](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/groups.rs) writes one 20-byte `DrawIndexedIndirectArgs` per eligible character per view in phase order. All groups share one reusable indirect buffer. A run starts at `range.start × 20` bytes and covers `range.len()` commands. Each non-empty frame uploads the active prefix once. Step 4 must use the current ranges even when the retained allocation is larger.
+The [group planner](../../crates/bevy_voxel_anim/src/render/indirect.rs) writes one 20-byte `DrawIndexedIndirectArgs` per eligible character per view in phase order. All groups share one reusable indirect buffer. A run starts at `range.start × 20` bytes and covers `range.len()` commands. Each non-empty frame uploads the active prefix once. Step 4 must use the current ranges even when the retained allocation is larger.
 
 The [shared index prefix](../../crates/bevy_voxel_anim/src/render/shared_index_buffer.rs) checks the six indices per point. The [direct draw’s instance range](../../crates/bevy_voxel_anim/src/render/characters.rs) selects both layers from the actual character slot. Invalid ranges, overflow or exceeding the device buffer limit discard the whole candidate list for that frame. All draws still submit directly.
 
@@ -1673,7 +1673,7 @@ The [shared index prefix](../../crates/bevy_voxel_anim/src/render/shared_index_b
 
 #### 6D.4 — Submit CPU-counted multi-draws
 
-Enable `bevy_voxel_anim/experimental-multi-draw` to include compute skinning and [submit compatible runs](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/groups.rs). The first item checks its live bindings and submits the run’s offset and CPU count. Later items skip their direct draw only after submission in that view and frame. A [capture](../../crates/bevy_voxel_anim/src/snapshot.rs) checks its requested entity against the submitted members, including followers. Missing support, a camera opt-out, invalid arguments or unavailable posed data retain the direct path. Compute-only builds skip grouping and argument uploads. Default builds still use vertex skinning.
+Enable `bevy_voxel_anim/experimental-multi-draw` to include compute skinning and [submit compatible runs](../../crates/bevy_voxel_anim/src/render/indirect.rs). The first item checks its live bindings and submits the run’s offset and CPU count. Later items skip their direct draw only after submission in that view and frame. A [capture](../../crates/bevy_voxel_anim/src/snapshot.rs) checks its requested entity against the submitted members, including followers. Missing support, a camera opt-out, invalid arguments or unavailable posed data retain the direct path. Compute-only builds skip grouping and argument uploads. Default builds still use vertex skinning.
 
 **Evidence · based on `6fa9688`** — RTX 5070 Ti, Vulkan 617.42. The [headless grid test](../../tests/voxel_submission.rs) toggled `NoIndirectDrawing` on the same camera with playback paused. All three 800 × 600 image pairs matched pixel for pixel. The traces matched direct entity order, slot and index count for every member and verified all five indirect words.
 

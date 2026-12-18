@@ -6,11 +6,13 @@
 //! Import [`prelude`] for playback. Bundled assets need no installation discovery.
 //! If using an external source, register it before Bevy's asset plugin.
 //!
+//! For simulation or tooling, choose [`VoxelPlaybackPlugin`] instead. Both setups
+//! use the same spawn helpers, player controls, schedule sets and completion messages.
 //! Queue characters in [`VoxelSpawnSet::Configure`] and observe completion after
-//! [`VoxelAnimSet::Animate`]. Read the billboard settings after [`VoxelAnimSet::UploadMaterials`].
+//! [`VoxelAnimSet::Animate`]. With rendering, read billboard settings after [`VoxelAnimSet::UploadMaterials`].
 //! World-space bounds update in `PostUpdate` after transform propagation.
 //!
-//! Each character owns one row in a shared skin matrix buffer. Its render child
+//! Each rendered character owns one row in a shared skin matrix buffer. Its render child
 //! reserves its `MeshTag` for that row. Read the evaluated matrices from
 //! [`components::SkeletonData`] on the character root. Each model has a
 //! leased range of immutable points. All characters and cameras use one shared index buffer per
@@ -25,11 +27,14 @@ mod bounds;
 mod cache;
 pub mod components;
 mod error;
+#[cfg(test)]
+mod plugin_tests;
 mod point_buffer;
 mod point_pool;
 mod poses;
 mod render;
 mod rotation;
+mod schedule;
 mod snapshot;
 mod spawn;
 
@@ -48,6 +53,7 @@ pub use error::{
 pub use point_pool::PointAllocation;
 pub use render::{BillboardBuffers, BillboardDraw, VoxelBindGroups};
 pub use rotation::{PoseSampler, RotationMethod, RotationSettings, TransportRange};
+pub use schedule::{VoxelAnimSet, VoxelSpawnSet};
 pub use snapshot::{BillboardCapture, VoxelDraws, VoxelSnapshot};
 pub use spawn::{spawn_voxel_character, spawn_voxel_character_with_playback};
 
@@ -57,7 +63,7 @@ pub use spawn::{spawn_voxel_character, spawn_voxel_character_with_playback};
 pub mod prelude {
     pub use crate::{
         LoopMode, PoseSampler, RotationMethod, RotationSettings, TransportRange, VoxelAnimPlugin,
-        VoxelAnimSet, VoxelRenderSettings, VoxelSpawnError, VoxelSpawnSet,
+        VoxelAnimSet, VoxelPlaybackPlugin, VoxelRenderSettings, VoxelSpawnError, VoxelSpawnSet,
         components::{
             AnimationFinished, AnimationPlayer, AnimationSet, ClipTransition,
             PendingVoxelCharacter, SkeletonData, VoxelModelRef, VoxelSpawnFailed,
@@ -71,95 +77,58 @@ pub mod prelude {
 #[derive(Resource, Default)]
 pub struct LoopMode(pub bool);
 
-/// Ordered phases in Bevy's `Update` schedule. Controls and debug drawing are extension points.
-#[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
-pub enum VoxelAnimSet {
-    /// Apply input and select characters before spawning.
-    Controls,
-    /// Resolve pending assets and create skeletons and render children.
-    Spawn,
-    /// Advance players and compute bone transforms.
-    Animate,
-    /// Update the shared pose table and bone colours.
-    /// The original set name preserves scheduling for existing hosts.
-    UploadMaterials,
-    /// Draw overlays using the evaluated pose.
-    DebugDraw,
-}
-
-/// Ordered extension points nested inside [`VoxelAnimSet::Spawn`].
-#[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
-pub enum VoxelSpawnSet {
-    /// Queue characters and apply per-character settings before geometry work.
-    Configure,
-    /// Evict stale geometry before preparing new characters.
-    Geometry,
-    /// Resolve pending characters before animation in the same update.
-    Prepare,
-}
-
 /// Installs voxel asset loaders, animation playback and skinned billboard rendering.
 ///
 /// Add after Bevy's `DefaultPlugins`. Supply a default-layer camera for rendering.
+/// Includes [`VoxelPlaybackPlugin`]. Install only one of the two public plugins.
 pub struct VoxelAnimPlugin;
 
 impl Plugin for VoxelAnimPlugin {
     fn build(&self, app: &mut App) {
-        bevy::asset::embedded_asset!(app, "skinned_billboard.wesl");
-        #[cfg(feature = "experimental-compute-skinning")]
-        bevy::asset::embedded_asset!(app, "skin_centres.wesl");
+        // Install rendering first so playback knows which preparation system owns the root.
+        // RenderApp can be absent even when a host needs main-world draw data.
+        app.add_plugins((VoxelRenderPlugin, VoxelPlaybackPlugin));
+    }
+}
+
+/// Evaluates character poses and emits [`AnimationFinished`] without preparing draws.
+///
+/// Install after `MinimalPlugins` and `AssetPlugin`. An existing [`RwrAssetPlugin`]
+/// is reused. Read [`components::SkeletonData`] after [`VoxelAnimSet::Animate`].
+/// Use [`VoxelAnimPlugin`] instead for the viewer or offscreen rendering.
+///
+/// ```
+/// use bevy::prelude::*;
+/// use bevy_voxel_anim::VoxelPlaybackPlugin;
+///
+/// let mut app = App::new();
+/// app.add_plugins((MinimalPlugins, AssetPlugin::default(), VoxelPlaybackPlugin));
+/// app.update();
+/// ```
+pub struct VoxelPlaybackPlugin;
+
+impl Plugin for VoxelPlaybackPlugin {
+    fn build(&self, app: &mut App) {
         if !app.is_plugin_added::<RwrAssetPlugin>() {
             app.add_plugins(RwrAssetPlugin);
         }
+        app.init_resource::<RotationSettings>()
+            .add_message::<AnimationFinished>();
+        schedule::register_playback(app);
+    }
+}
+
+struct VoxelRenderPlugin;
+
+impl Plugin for VoxelRenderPlugin {
+    fn build(&self, app: &mut App) {
+        bevy::asset::embedded_asset!(app, "skinned_billboard.wesl");
+        #[cfg(feature = "experimental-compute-skinning")]
+        bevy::asset::embedded_asset!(app, "skin_centres.wesl");
         render::register(app);
         app.init_resource::<poses::PoseTable>()
             .init_resource::<VoxelRenderSettings>()
-            .init_resource::<RotationSettings>()
-            .init_resource::<VoxelGeometryCache>()
-            .add_message::<AnimationFinished>()
-            .configure_sets(
-                Update,
-                (
-                    VoxelAnimSet::Controls,
-                    VoxelAnimSet::Spawn,
-                    VoxelAnimSet::Animate,
-                    VoxelAnimSet::UploadMaterials,
-                    VoxelAnimSet::DebugDraw,
-                )
-                    .chain(),
-            )
-            .configure_sets(
-                Update,
-                (
-                    VoxelSpawnSet::Configure,
-                    VoxelSpawnSet::Geometry,
-                    VoxelSpawnSet::Prepare,
-                )
-                    .chain()
-                    .in_set(VoxelAnimSet::Spawn),
-            )
-            .add_systems(
-                Update,
-                cache::invalidate_geometry.in_set(VoxelSpawnSet::Geometry),
-            )
-            .add_systems(
-                Update,
-                spawn::prepare_pending_characters.in_set(VoxelSpawnSet::Prepare),
-            )
-            .add_systems(
-                Update,
-                animation::animate_skeletons.in_set(VoxelAnimSet::Animate),
-            )
-            .add_systems(
-                Update,
-                (poses::upload, appearance::update_bone_colors)
-                    .in_set(VoxelAnimSet::UploadMaterials),
-            )
-            .add_systems(
-                PostUpdate,
-                bounds::update_bounds
-                    .after(TransformSystems::Propagate)
-                    .before(bevy::camera::visibility::VisibilitySystems::CheckVisibility),
-            );
+            .init_resource::<VoxelGeometryCache>();
+        schedule::register_rendering(app);
     }
 }

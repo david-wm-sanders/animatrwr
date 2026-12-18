@@ -1,24 +1,21 @@
 //! Run with `cargo run -p bevy_voxel_anim --example playback`.
 //! Advance a bundled arm in 100 ms steps and print its tip position for one loop.
-use bevy::{prelude::*, render::storage::ShaderBuffer, time::TimeUpdateStrategy};
+use bevy::{prelude::*, time::TimeUpdateStrategy};
 use bevy_voxel_anim::prelude::*;
 use std::time::{Duration, Instant};
 
 #[expect(clippy::print_stdout, reason = "The example prints the arm trajectory")]
 fn main() -> Result<(), String> {
     let mut app = App::new();
-    // A graphical host can use DefaultPlugins and a Camera3d instead.
+    // For rendering, use DefaultPlugins, VoxelAnimPlugin and a Camera3d.
     app.add_plugins((
         MinimalPlugins,
-        TransformPlugin,
         AssetPlugin {
             file_path: concat!(env!("CARGO_MANIFEST_DIR"), "/examples/assets").into(),
             ..default()
         },
-        bevy::mesh::MeshPlugin,
+        VoxelPlaybackPlugin,
     ))
-    .init_asset::<ShaderBuffer>()
-    .add_plugins(VoxelAnimPlugin)
     .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_millis(
         100,
     )));

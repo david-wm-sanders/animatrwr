@@ -1,5 +1,7 @@
 # bevy_voxel_anim — Render architecture
 
+[`VoxelAnimPlugin`](../src/lib.rs) installs playback and rendering together. A windowless PNG export still uses this plugin and a render device. For CPU tools, the [standalone example](../examples/playback.rs) installs `VoxelPlaybackPlugin` with `MinimalPlugins` and `AssetPlugin`. It stops at the evaluated skeleton on the root. The render child, buffers and bounds below belong to the full plugin.
+
 Each voxel is a coloured point attached to a bone. Skinning moves the point's centre with the limb. The camera supplies the right and up axes of the square drawn around that centre. This lets the limb rotate while each square continues to face the camera.
 
 ## What is shared?
@@ -19,13 +21,14 @@ Keep pending assets eligible for another update. Report terminal failures throug
 ## From pose to pixels
 
 1. In the main world, [animation](../src/animation.rs) samples and blends particle positions on the CPU, then derives bone matrices. [Bounds](../src/bounds.rs) follow the posed bones and include the billboard extent so Bevy can cull the character per camera.
-2. The [renderer](../src/render.rs) extracts draw data and queues visible characters in Bevy's opaque 3D phase. One indexed draw per character per view uses two instances for the surface and its wider, depth-biased outline.
-3. The [billboard shader](../src/skinned_billboard.wesl) derives the point and corner from the vertex index and the character and layer from the instance index. It transforms the posed centre into world space before expanding the square. Both layers write scene depth in the main pass.
+2. The [renderer](../src/render.rs) registers the render systems. [Extraction](../src/render/extract.rs) validates each character's buffers and pose slot, keeps its row across views and passes visible draws to the render world.
+3. The [queue](../src/render/queue.rs) adds visible characters to each camera's opaque 3D phase. The [pipeline](../src/render/pipeline.rs) specialises for that view's bindings, target format and sample count.
+4. The [draw command](../src/render/draw.rs) uses two instances per character for the surface and its wider, depth-biased outline. The [billboard shader](../src/skinned_billboard.wesl) derives the point and corner from the vertex index and the character and layer from the instance index. It transforms the posed centre into world space before expanding the square. Both layers write scene depth in the main pass.
 
 ## Where skinning runs
 
 By default the vertex shader applies the bone matrix to each point. The optional `experimental-compute-skinning` feature can [precompute posed centres](../src/render/skinning.rs) for reuse across corners, layers and cameras. This trades extra buffer space for fewer repeated transforms. Both paths use the same CPU pose and billboard draw.
 
-The optional `experimental-multi-draw` feature enables compute skinning and [groups consecutive compatible draws](../src/render/skinning/dispatch/groups.rs) per camera. The CPU supplies the command count. Unsupported devices and cameras with `NoIndirectDrawing` keep direct draws.
+The optional `experimental-multi-draw` feature enables compute skinning. [Indirect submission](../src/render/indirect.rs) reads prepared draw metadata, groups consecutive compatible draws per camera and supplies the command count. Unsupported devices and cameras with `NoIndirectDrawing` keep direct draws.
 
-See [the plugin entry point](../src/lib.rs) for scheduling and the [workspace overview](../../../docs/architecture.md) for how the viewer and exporter use the plugin.
+See the [plugin entry point](../src/lib.rs) for resource setup, the [main-world schedule](../src/schedule.rs) for system ordering and the [workspace overview](../../../docs/architecture.md) for how the viewer and exporter use the plugin.

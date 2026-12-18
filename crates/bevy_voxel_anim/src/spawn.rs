@@ -1,24 +1,21 @@
 //! Deferred spawning keeps the entity ID stable while assets load.
-//! One render child draws both billboard layers.
+pub(super) mod rendered;
+
+use super::VoxelSpawnError;
 use super::components::{
     AnimationPlayer, AnimationSet, ClipTransition, PendingVoxelCharacter, SkeletonData,
-    SkinnedBillboard, VoxelModelRef, VoxelSpawnFailed,
-};
-use super::{
-    BillboardBuffers, BillboardDraw, SkinnedUniforms, VoxelCount, VoxelGeometryCache,
-    VoxelSpawnError,
+    VoxelModelRef, VoxelSpawnFailed,
 };
 use bevy::asset::LoadState;
-use bevy::camera::visibility::NoAutoAabb;
 use bevy::prelude::*;
-use bevy::render::storage::ShaderBuffer;
 use bevy_rwr_assets::{VoxelAnimationAsset, VoxelModelAsset};
 
 /// Queues a character and returns its entity immediately.
 ///
-/// The entity carries [`PendingVoxelCharacter`] until both assets, a nonempty
-/// model and the requested clip are available. It then receives an [`AnimationPlayer`]
-/// and one render child. Playback starts at time zero with speed one.
+/// The entity carries [`PendingVoxelCharacter`] until both assets and the requested
+/// clip are available. Playback starts at time zero with speed one.
+/// [`crate::VoxelAnimPlugin`] also requires bound voxels and creates one render
+/// child. [`crate::VoxelPlaybackPlugin`] only uses the model's skeleton.
 ///
 /// Failed loads, invalid models, missing clips or allocation failures replace the pending component
 /// with [`VoxelSpawnFailed`] on the same entity, without creating a render child.
@@ -71,7 +68,7 @@ pub fn spawn_voxel_character(
     )
 }
 
-/// Queue a full-detail character with an explicit pose clock.
+/// Queue a character with an explicit pose clock in either plugin setup.
 pub fn spawn_voxel_character_with_playback(
     commands: &mut Commands,
     model: Handle<VoxelModelAsset>,
@@ -102,17 +99,18 @@ pub(super) struct SpawnAssets<'w> {
 impl SpawnAssets<'_> {
     /// Check both handles even if one is still loading. A reserved handle can
     /// have no server state until its owner inserts the asset directly.
+    /// Run the host's model check as soon as the model arrives, even if the
+    /// animation is pending. Playback itself only needs the skeleton.
     fn resolve(
         &self,
         pending: &PendingVoxelCharacter,
+        validate_model: impl FnOnce(&VoxelModelAsset) -> Result<(), VoxelSpawnError>,
     ) -> Result<Option<&VoxelModelAsset>, VoxelSpawnError> {
         let model = self.models.get(&pending.model);
         let animation = self.animations.get(&pending.animations);
 
         if let Some(model) = model {
-            if model.points.is_empty() {
-                return Err(VoxelSpawnError::EmptyModel);
-            }
+            validate_model(model)?;
         } else if let Some(LoadState::Failed(error)) =
             self.server.get_load_state(pending.model.id())
         {
@@ -138,97 +136,51 @@ impl SpawnAssets<'_> {
     }
 }
 
-#[derive(bevy::ecs::system::SystemParam)]
-pub(super) struct GeometryAssets<'w> {
-    cache: ResMut<'w, VoxelGeometryCache>,
-    buffers: ResMut<'w, Assets<ShaderBuffer>>,
-}
-
-pub(super) fn prepare_pending_characters(
+pub(super) fn prepare_playback(
     mut commands: Commands,
     pending: Query<(Entity, &PendingVoxelCharacter)>,
     assets: SpawnAssets,
-    mut render: GeometryAssets,
-    mut poses: ResMut<super::poses::PoseTable>,
-    device: Option<Res<bevy::render::renderer::RenderDevice>>,
 ) {
-    if let Some(device) = device
-        && device.is_changed()
-    {
-        let limits = device.limits();
-        poses.configure_renderer(
-            limits.max_buffer_size,
-            limits.max_storage_buffer_binding_size,
-        );
-    }
     for (entity, pending) in &pending {
-        let result = match assets.resolve(pending) {
-            Ok(None) => continue,
-            Ok(Some(model)) => {
-                render
-                    .cache
-                    .get_or_create(pending.model.id(), model, &mut render.buffers)
-            }
-            Err(reason) => Err(reason),
-        };
-        let prepared = result.and_then(|geometry| {
-            let (slot, buffer) = poses.allocate(&mut render.buffers)?;
-            Ok((geometry, slot, buffer))
-        });
-        let (geometry, slot, buffer) = match prepared {
-            Ok(prepared) => prepared,
-            Err(reason) => {
-                warn!(
-                    "Failed to spawn character {entity} (model {:?}, animations {:?}): {reason}",
-                    pending.model, pending.animations
-                );
-                commands
-                    .entity(entity)
-                    .remove::<PendingVoxelCharacter>()
-                    .insert(VoxelSpawnFailed { reason });
-                continue;
-            }
-        };
+        match assets.resolve(pending, |_| Ok(())) {
+            Ok(None) => {}
+            Ok(Some(_)) => pending.publish(&mut commands, entity, ()),
+            Err(reason) => pending.fail(&mut commands, entity, reason),
+        }
+    }
+}
 
-        let point_count = geometry.points.point_count();
-        let buffers = BillboardBuffers {
-            points: geometry.points,
-            poses: buffer,
-        };
-
-        commands.entity(entity).insert((
-            slot,
-            SkeletonData::default(),
-            geometry.bounds,
-            VoxelCount(point_count),
-            VoxelModelRef(pending.model.clone()),
-            AnimationSet(pending.animations.clone()),
-            AnimationPlayer {
-                clip_name: pending.clip_name.clone(),
-                time: pending.time,
-                playing: pending.playing,
-                speed: pending.speed,
-            },
-            ClipTransition::default(),
-            pending.transform,
-            Visibility::default(),
-        ));
+impl PendingVoxelCharacter {
+    // Insert all root components together once the selected host has finished
+    // its fallible preparation. Keep the queued entity and its host components.
+    fn publish(&self, commands: &mut Commands, entity: Entity, extra: impl Bundle) {
         commands
             .entity(entity)
+            .insert((
+                SkeletonData::default(),
+                VoxelModelRef(self.model.clone()),
+                AnimationSet(self.animations.clone()),
+                AnimationPlayer {
+                    clip_name: self.clip_name.clone(),
+                    time: self.time,
+                    playing: self.playing,
+                    speed: self.speed,
+                },
+                ClipTransition::default(),
+                self.transform,
+                extra,
+            ))
             .remove::<(PendingVoxelCharacter, VoxelSpawnFailed)>();
+    }
 
-        commands.spawn((
-            slot.tag(),
-            SkinnedUniforms::default(),
-            BillboardDraw { point_count },
-            buffers,
-            SkinnedBillboard {
-                skeleton: entity,
-                model: pending.model.clone(),
-            },
-            Transform::default(),
-            NoAutoAabb,
-            ChildOf(entity),
-        ));
+    fn fail(&self, commands: &mut Commands, entity: Entity, reason: VoxelSpawnError) {
+        warn!(
+            "Failed to spawn character {entity} (model {:?}, animations {:?}): {reason}",
+            self.model, self.animations
+        );
+        commands
+            .entity(entity)
+            .remove::<PendingVoxelCharacter>()
+            .insert(VoxelSpawnFailed { reason });
     }
 }

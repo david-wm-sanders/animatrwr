@@ -1,0 +1,118 @@
+use super::*;
+use bevy::{
+    math::{Affine3, Affine3Ext},
+    mesh::MeshTag,
+};
+
+fn check_extraction(render: &mut World, entity: Entity, visible: bool, valid: bool) {
+    use bevy::ecs::system::RunSystemOnce;
+    render.run_system_once(extract_billboards).unwrap();
+    assert_eq!(render.get::<BillboardBuffers>(entity).is_some(), visible);
+    let mut table = render.resource_mut::<characters::CharacterTable>();
+    table.sync(1);
+    assert_eq!(table.row(entity).is_some(), valid);
+}
+
+#[test]
+fn extraction_rejects_invalid_tags_and_clears_stale_draws() {
+    use bevy::render::MainWorld;
+    let mut main = MainWorld::default();
+    let mut render = World::new();
+    render.init_resource::<VoxelBindGroups>();
+    render.init_resource::<characters::CharacterTable>();
+    let mut pool = crate::point_pool::PointPool::default();
+    let mut buffers = Assets::default();
+    let model =
+        bevy_rwr_assets::parse_voxel_model(include_str!("../../../examples/assets/arm.model"))
+            .unwrap();
+    let first = pool.allocate(&model.points, &mut buffers).unwrap();
+    let points = pool.allocate(&model.points, &mut buffers).unwrap();
+    let transform = GlobalTransform::from(Transform {
+        translation: Vec3::new(-12., 2., 18.),
+        rotation: Quat::from_rotation_y(0.4),
+        scale: Vec3::new(1., 2., 0.75),
+    });
+    let bindings = BillboardBuffers {
+        points: points.clone(),
+        poses: buffers.add(ShaderBuffer::from(vec![
+            [Mat4::IDENTITY;
+                bevy_rwr_assets::MAX_BONES];
+            8
+        ])),
+    };
+    let entity = render.spawn_empty().id();
+    let source = main
+        .spawn((
+            RenderEntity::from(entity),
+            BillboardDraw {
+                point_count: points.point_count(),
+            },
+            transform,
+            MeshTag::new(7),
+            SkinnedUniforms::default(),
+            bindings.clone(),
+            ViewVisibility::VISIBLE,
+        ))
+        .id();
+    main.insert_resource(buffers);
+    render.insert_resource(main);
+    check_extraction(&mut render, entity, true, true);
+    let (_, character) = render
+        .resource::<characters::CharacterTable>()
+        .row(entity)
+        .unwrap();
+    assert_eq!(
+        Affine3::from_transpose(character.world_from_local),
+        Affine3::from(transform.affine())
+    );
+    assert_eq!(character.packed_pose_palette_bias, 0x8200_0007);
+    assert_eq!(character.packed_widths, 0x4cc0_4b80); // 19 and 15 tenths
+    assert_eq!(character.point_offset as usize, first.point_count());
+    assert_eq!(render.get::<BillboardBuffers>(entity), Some(&bindings));
+
+    // Each failure starts with a valid extraction and must release the previous range.
+    for slot in [8, 65_536] {
+        render
+            .resource_mut::<MainWorld>()
+            .entity_mut(source)
+            .insert(MeshTag::new(slot));
+        check_extraction(&mut render, entity, false, false);
+        render
+            .resource_mut::<MainWorld>()
+            .entity_mut(source)
+            .insert(MeshTag::new(7));
+        check_extraction(&mut render, entity, true, true);
+    }
+    render
+        .resource_mut::<MainWorld>()
+        .entity_mut(source)
+        .remove::<BillboardBuffers>();
+    check_extraction(&mut render, entity, false, false);
+    render
+        .resource_mut::<MainWorld>()
+        .entity_mut(source)
+        .insert(bindings);
+    check_extraction(&mut render, entity, true, true);
+
+    for (visibility, count) in [
+        (ViewVisibility::HIDDEN, points.point_count()),
+        (ViewVisibility::VISIBLE, points.point_count() + 1),
+    ] {
+        render
+            .resource_mut::<MainWorld>()
+            .entity_mut(source)
+            .insert((visibility, BillboardDraw { point_count: count }));
+        let valid = visibility == ViewVisibility::HIDDEN;
+        check_extraction(&mut render, entity, false, valid);
+        render
+            .resource_mut::<MainWorld>()
+            .entity_mut(source)
+            .insert((
+                ViewVisibility::VISIBLE,
+                BillboardDraw {
+                    point_count: points.point_count(),
+                },
+            ));
+        check_extraction(&mut render, entity, true, true);
+    }
+}
