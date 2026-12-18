@@ -1,6 +1,6 @@
 # animatrwr — Headless benchmarks and A/B regression checks
 
-**Status** — Proposed · Stage 1 next · Revised against `e9f8f0c` after [Plan 30](archive/plan_00030_voxel_anim_subplugins.md#stage-8-results--dc9ea22)
+**Status** — Checkpoint A signed off · Stage 2 next · Based on `c8b418e` after [Plan 30](archive/plan_00030_voxel_anim_subplugins.md#stage-8-results--dc9ea22)
 
 Run routine LAB BENCH comparisons without opening a window. Keep the real viewer, catalogue, animation, HUD and GPU workload. Keep windowed runs as the control for presentation and historical results.
 
@@ -10,8 +10,8 @@ Run routine LAB BENCH comparisons without opening a window. Keep the real viewer
 
 | Stage | Deliverable | Status |
 | --- | --- | --- |
-| 1 | [Audit existing hosts and share windowless startup](#stage-1--establish-controls-and-share-windowless-startup) | Next · A |
-| 2 | [Run LAB BENCH offscreen](#stage-2--run-lab-bench-offscreen) | Pending · B |
+| 1 | [Audit existing hosts and share windowless startup](#stage-1--establish-controls-and-share-windowless-startup) | [Complete](#stage-1-windowless-viewer) · A signed off |
+| 2 | [Run LAB BENCH offscreen](#stage-2--run-lab-bench-offscreen) | Next · B |
 | 3 | [Verify rendering and calibrate timings](#stage-3--verify-rendering-and-calibrate-timings) | Pending · C |
 | 4 | [Automate matched A/B comparisons](#stage-4--automate-matched-ab-comparisons) | Pending · D |
 | 5 | [Extend visual regression checks](#stage-5--extend-visual-regression-checks) | Pending · E |
@@ -62,13 +62,54 @@ flowchart TD
 
 ### Stage 1 — Establish controls and share windowless startup
 
-- [ ] Record a fresh windowed release Quick control with the [LAB BENCH skill](../skills/benchmark-lab-bench/SKILL.md). Save the full command, build features, adapter, driver, backend, actual viewport, scale, projection, MSAA, package, library and output. Reuse Plan 30's results as context. Defer the outline controls until Stage 5.
-- [ ] Trace startup in [main](../../src/main.rs), Photographrwr, F12, the grid fixture and [index growth test](../../tests/shared_index_buffer.rs). Identify who owns asset-source registration, plugins, camera creation, image lifetime, pacing and exit. Preserve source registration before Bevy's asset plugin.
-- [ ] Extract a small application-level helper for common windowless GPU setup. Use no primary window, disable Winit, keep one schedule runner and require explicit exit. Let each caller choose pacing and target settings. Keep benchmark logic out of the reusable animation crate. Avoid expanding the public API just to share test setup.
-- [ ] Retarget the existing [viewer camera](../../src/plugins/viewer/camera.rs) before the first render. Hold the image handle and preserve the dark clear colour, projection, scene layers, default UI camera and green gizmos. Avoid a second camera or dummy window.
-- [ ] Audit window queries, input and UI sizing. The [toolbar](../../src/plugins/viewer/ui/tools/layout.rs) falls back to 1280 × 720 and the [HUD](../../src/plugins/viewer/ui/hud.rs) uses optional window dimensions. Supply the image's 800 × 600 logical extent at scale 1 while preserving windowed sizing.
+- [x] Record a fresh windowed release Quick control with the [LAB BENCH skill](../skills/benchmark-lab-bench/SKILL.md). Save the full command, build features, adapter, driver, backend, actual viewport, scale, projection, MSAA, package, library and output. Reuse Plan 30's results as context. Defer the outline controls until Stage 5.
+- [x] Trace startup in [main](../../src/main.rs), Photographrwr, F12, the grid fixture and [index growth test](../../tests/shared_index_buffer.rs). Identify who owns asset-source registration, plugins, camera creation, image lifetime, pacing and exit. Preserve source registration before Bevy's asset plugin.
+- [x] Extract a small application-level helper for common windowless GPU setup. Use no primary window, disable Winit, keep one schedule runner and require explicit exit. Let each caller choose pacing and target settings. Keep benchmark logic out of the reusable animation crate. Avoid expanding the public API just to share test setup.
+- [x] Retarget the existing [viewer camera](../../src/plugins/viewer/camera.rs) before the first render. Hold the image handle and preserve the dark clear colour, projection, scene layers, default UI camera and green gizmos. Avoid a second camera or dummy window.
+- [x] Audit window queries, input and UI sizing. Supply the image's 800 × 600 logical extent at scale 1 to the [toolbar](../../src/plugins/viewer/ui/tools/layout.rs) and [HUD](../../src/plugins/viewer/ui/hud.rs) while preserving windowed sizing.
 
 **Checkpoint A** — Render a known character and the viewer HUD to a non-empty target with zero window entities and no Winit plugin. Verify dimensions and layout. Rerun the grid, F12 and Photographrwr GPU fixtures. Confirm ordinary viewer startup with the user.
+
+#### Stage 1 control · `c8b418e`
+
+Ran `cargo run --release --locked --bin animatrwr -- benchmark` before editing the application. Default vertex skinning, local transport 150°–175°, full grid, sticks off, `game/vanilla` with its local `running` clip. The RTX 5070 Ti used Vulkan, driver 617.42 and AutoNoVsync. The first and last grids both held 266 models, 562,442 points, 266 cache misses and 4.70 MB of payload. Hits rose from 1 to 802.
+
+| Quick scenario | Samples | Median ms | p95 ms |
+| --- | ---: | ---: | ---: |
+| Playing | 250 | 1.536 | 2.111 |
+| Paused | 250 | 1.449 | 2.007 |
+| First entry, five frames | 1 | 20.341 | — |
+| Warm entry, five frames | 3 | 8.942 | 9.237 |
+| Exit, five frames | 3 | 7.480 | 7.645 |
+
+The unchanged run is under `target/headless-review/c8b418e/windowed-quick/`. The existing summary hard-codes the viewport. A separate diagnostic copy of the same revision in `window-probe/` logged the actual camera at each change of far plane. Both modes used 800 × 600 physical and logical pixels, scale 1, 4× MSAA, 45° vertical perspective, 4:3 aspect and a near plane of 0.1. Far planes were 1,000 in single view and 7,735 in the grid. Excluded probe timings. One control run cannot establish a performance change.
+
+#### Startup audit
+
+| Host | Registration and target ownership | Pacing and exit |
+| --- | --- | --- |
+| Windowed viewer and LAB BENCH | `prepare_viewer` configures sources before `DefaultPlugins`. `ViewerPlugin` creates the scene camera and Winit supplies the primary window. | LAB BENCH requests continuous updates and exits through its measurement state machine. |
+| Photographrwr | [CLI shutdown wrapper](../../src/plugins/photographrwr/shutdown.rs) configures the package first. [Capture](../../src/plugins/photographrwr/capture.rs) retains its target and isolated cameras. | 60 Hz runner, preparation deadlines, watchdog and explicit exit. |
+| F12 fixtures | The installed case registers RWR first. The embedded case needs no installation. The viewer camera owns the 320 × 240 target. F12 uses a separate frozen capture. | 16 ms loop, assertions and bounded exit. |
+| Grid and index growth integration tests | The grid registers vanilla and retains its target in `Comparison`. The index test owns synthetic assets, camera and target in its test scene. | Both use 16 ms loops, bounded screenshot checks and explicit exit. |
+
+#### Stage 1 windowless viewer
+
+The private [startup helper](../../src/plugins/windowless.rs) installs the GPU plugins, a caller-supplied schedule runner and `VoxelAnimPlugin` without Winit or a primary window. Photographrwr retains its original pace and shutdown policy. The [viewer fixtures](../../src/plugins/viewer/tests/offscreen.rs) share a `PostStartup` system that assigns an RGBA8 sRGB image to the existing camera. Its strong handle keeps the image alive. F12 retains the 16 ms runner. The new tests use the runner's no-wait default. The separate integration binaries still exercise their own host setup without requiring a new public API.
+
+The [UI](../../src/plugins/viewer/ui/mod.rs) uses the primary window when present and otherwise reads the viewer target's image size divided by its scale. Timed mode disables input and omits the toolbar. Tab navigation and fullscreen require a primary window, and the grid cursor query tolerates no matches. The progress HUD has 776 px available at 800 × 600, compared with 494 px beside the interactive tools.
+
+The first capture check found a prepared skeleton while the status panel still had automatic width. Reading the image size alone did not establish HUD readiness. Wait for the selected clip's text before checking layout, then retry one readback at a time until the character, status text and frame statistics are visible. Keep a timeout. Carry this distinction between asset, UI and render readiness into Stage 2.
+
+The embedded `soldier_agent_female_xmas` rendered with `dancing, flossing`, one 3D camera marked as the default UI camera, zero windows, no Winit, scale 1 and 4× MSAA. Inspected `stage1/viewer.png` under the evidence directory. The dark background, outlines, control groups and bottom-left statistics were visible. Set `ANIMATRWR_VIEWER_TEST_PNG` to a fresh PNG path to retain the next capture. The embedded character is specific to this fixture. Timed benchmarks still require a compatible external catalogue.
+
+**Verification on `feature/headless-benchmarking`** — Logs are under `target/headless-review/c8b418e/stage1/`. The toolbar test confirmed that the primary window takes precedence and a 1,600 × 1,200 image at scale 2 gives the 800 × 600 layout when the window is absent.
+
+- `cargo fmt --all --check`, `cargo check --workspace --all-targets --locked` and [both strict Clippy checks](../../README.md#rust-and-clippy-checks) passed. `cargo test --workspace --locked` passed 318 tests with 28 ignored.
+- Ran the GPU and installation fixtures separately with `cargo test --locked -p animatrwr <selection> -- --ignored --test-threads=1`. Passed `--lib tests::offscreen`, `--lib f12_preserves_`, `--bin animatrwr photographrwr_`, `--test voxel_submission`, `--test shared_index_buffer` and `--lib installed_catalog_and_grid`.
+- Repeated `--test voxel_submission` with `--features bevy_voxel_anim/experimental-multi-draw`. All three image pairs matched byte for byte. The native multi-draw trace showed 266 characters in the full views and 119 in the partial view.
+
+Camera retargeting remains in the viewer test module until Stage 2 introduces the first CLI consumer. No headless benchmark timings were collected.
 
 ### Stage 2 — Run LAB BENCH offscreen
 
@@ -149,7 +190,7 @@ cargo run --release --locked --example outline_references -- --windowed --output
 
 | Checkpoint | Revision and evidence | Decision |
 | --- | --- | --- |
-| A · Windowless viewer | | |
+| A · Windowless viewer | [Stage 1 checks based on `c8b418e`](#stage-1-windowless-viewer) | Signed off after the user confirmed `cargo dev` worked. Proceed to offscreen LAB BENCH. |
 | B · Offscreen benchmark | | |
 | C · Calibration | | |
 | D · Matched comparisons | | |

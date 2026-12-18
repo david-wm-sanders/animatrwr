@@ -12,6 +12,58 @@ fn viewer() -> App {
     viewer_with_cycle(false)
 }
 
+#[test]
+fn toolbar_uses_the_window_size_then_the_logical_image_size() {
+    use crate::plugins::viewer::camera::ViewerCamera;
+    use bevy::{camera::RenderTarget, render::render_resource::TextureFormat};
+
+    fn dock_right(world: &mut World) -> Val {
+        world
+            .query::<(&layout::Part, &Node)>()
+            .iter(world)
+            .find(|(part, _)| matches!(part, layout::Part::Dock))
+            .unwrap()
+            .1
+            .right
+    }
+
+    let mut app = viewer();
+    let world = app.world_mut();
+    let window = world
+        .query_filtered::<Entity, With<PrimaryWindow>>()
+        .single(world)
+        .unwrap();
+    world
+        .get_mut::<Window>(window)
+        .unwrap()
+        .resolution
+        .set(1280., 720.);
+    let image = world
+        .resource_mut::<Assets<Image>>()
+        .add(Image::new_target_texture(
+            1600,
+            1200,
+            TextureFormat::Rgba8UnormSrgb,
+            None,
+        ));
+    let camera = world
+        .query_filtered::<Entity, With<ViewerCamera>>()
+        .single(world)
+        .unwrap();
+    world
+        .entity_mut(camera)
+        .insert(RenderTarget::Image(bevy::camera::ImageRenderTarget {
+            handle: image,
+            scale_factor: 2.,
+        }));
+    app.update();
+    assert_eq!(dock_right(app.world_mut()), px(0));
+
+    app.world_mut().despawn(window);
+    app.update();
+    assert_eq!(dock_right(app.world_mut()), px(240));
+}
+
 fn viewer_with_cycle(enabled: bool) -> App {
     let mut app = embedded_viewer_with(App::new(), |app| {
         if enabled {
