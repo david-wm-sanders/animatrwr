@@ -6,7 +6,7 @@ This Rust and Bevy workspace previews and renders Running With Rifles voxel char
 
 | Area | Where to resume |
 | --- | --- |
-| Benchmarking | [00014 · Stage 3.5](.agent/plans/plan_00014_headless_benchmarking.md#stage-35--explore-gpu-timestamps) — Explore Bevy GPU diagnostics before automating A/B runs. Headless comparisons are approved for full-grid playing and paused medians. |
+| Benchmarking | [00014 · Stage 4](.agent/plans/plan_00014_headless_benchmarking.md#stage-4--automate-matched-ab-comparisons) — Automate matched A/B runs with profiling off. Headless comparisons are approved for full-grid playing and paused medians. |
 | Rendering | [00018 · 6D](.agent/plans/plan_00018_voxel_rendering.md#stage-6d--cpu-built-multi-draw-indirect) — Compare direct and indirect draws with compute skinning after Plan 14's Checkpoint D. |
 | Agent workflow | [00023 · Stage 1](.agent/plans/plan_00023_agent_guidance.md#stage-1--map-existing-guidance) — Review guidance and handovers. |
 

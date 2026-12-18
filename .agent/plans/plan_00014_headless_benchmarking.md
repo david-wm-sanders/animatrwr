@@ -1,6 +1,6 @@
 # animatrwr — Headless benchmarks and A/B regression checks
 
-**Status** — Checkpoint C signed off · Stage 3.5 next · Calibrated on `cf71ec9`
+**Status** — Checkpoint C.5 signed off · Stage 4 next
 
 Run routine LAB BENCH comparisons without opening a window. Keep the real viewer, catalogue, animation, HUD and GPU workload. Keep windowed runs as the control for presentation and historical results.
 
@@ -13,8 +13,8 @@ Run routine LAB BENCH comparisons without opening a window. Keep the real viewer
 | 1 | [Audit existing hosts and share windowless startup](#stage-1--establish-controls-and-share-windowless-startup) | [Complete](#stage-1-windowless-viewer) · A signed off |
 | 2 | [Run LAB BENCH offscreen](#stage-2--run-lab-bench-offscreen) | [Complete](#stage-2-results) · B signed off |
 | 3 | [Verify rendering and calibrate timings](#stage-3--verify-rendering-and-calibrate-timings) | [Complete](#checkpoint-c-decision) · C signed off |
-| 3.5 | [Explore GPU timestamps](#stage-35--explore-gpu-timestamps) | Next · C.5 |
-| 4 | [Automate matched A/B comparisons](#stage-4--automate-matched-ab-comparisons) | Pending · D |
+| 3.5 | [Explore GPU timestamps](#stage-35--explore-gpu-timestamps) | [Complete](#stage-35-gpu-diagnostics--538776e) · C.5 signed off |
+| 4 | [Automate matched A/B comparisons](#stage-4--automate-matched-ab-comparisons) | Next · D |
 | 5 | [Extend visual regression checks](#stage-5--extend-visual-regression-checks) | Pending · E |
 | 6 | [Verify and document the workflow](#stage-6--verify-and-document-the-workflow) | Pending · F |
 
@@ -222,12 +222,60 @@ Keep all probes out of ordinary runs. The instrumented Standard vertex image run
 
 Can Bevy explain how much GPU time goes into skinning and drawing the grid? Use a local experiment under `experiments/` with the full-grid Quick workload and `bevy_voxel_anim/experimental-compute-skinning`. Keep profiling opt-in and the ordinary timing CSV unchanged.
 
-- [ ] Check timestamp and pipeline statistics support on the adapter and which features the device enabled. Record unavailable metrics explicitly.
-- [ ] Enable Bevy's `RenderDiagnosticsPlugin` alone first. Inventory CPU and GPU timings and counters. Label `main_opaque_pass_3d` as the whole opaque pass, which includes the [voxel draws](../../crates/bevy_voxel_anim/src/render/draw.rs).
-- [ ] Try one diagnostic span around the [compute skinning pass](../../crates/bevy_voxel_anim/src/render/skinning/dispatch.rs). Distinguish dispatch, paused centre reuse and vertex fallback. Avoid per-character queries or splitting the opaque pass.
-- [ ] Check whether delayed results can be matched to source frames and playback phases. Count missing samples and drain outside sampling. Compare repeated profiling-off and profiling-on runs of the same release build against A/A variation.
+- [x] Check timestamp and pipeline statistics support on the adapter and which features the device enabled. Record unavailable metrics explicitly.
+- [x] Enable Bevy's `RenderDiagnosticsPlugin` alone first. Inventory CPU and GPU timings and counters. Label `main_opaque_pass_3d` as the whole opaque pass, which includes the [voxel draws](../../crates/bevy_voxel_anim/src/render/draw.rs).
+- [x] Try one diagnostic span around the [compute skinning pass](../../crates/bevy_voxel_anim/src/render/skinning/dispatch.rs). Distinguish dispatch, paused centre reuse and vertex fallback. Avoid per-character queries or splitting the opaque pass.
+- [x] Check whether delayed results can be matched to source frames and playback phases. Count missing samples and drain outside sampling. Compare repeated profiling-off and profiling-on runs of the same release build against A/A variation.
 
 **Checkpoint C.5** — Review sample coverage, measurement scope and overhead. Decide which metrics, if any, belong in a separate diagnostic report alongside Stage 4. Keep CPU argument construction, uploads and submission costs separate from GPU timings. If Bevy cannot provide reliable results, record the limitation and defer custom query buffers or external profiling. Stage 4 can proceed with wall-clock measurements alone.
+
+#### Stage 3.5 GPU diagnostics · `538776e`
+
+Used an isolated copy under `experiments/headless-review/538776e/`. Built once with `cargo build --locked --release --manifest-path experiments/headless-review/538776e/Cargo.toml --target-dir target --bin stage35_probe --features bevy_voxel_anim/experimental-compute-skinning`. Ran `stage35_probe.exe benchmark --headless --preset quick`. The local `PROBE35` switch controls diagnostics. The production renderer, command line and CSV are unchanged.
+
+**Capabilities and stock inventory.** Vulkan on the RTX 5070 Ti with driver 617.42 supported and enabled all four requested features on the existing device. These were timestamp queries, timestamps inside encoders and passes, and pipeline statistics. The queue reported 1 ns per tick. This conversion factor does not establish measurement accuracy.
+
+The first pilot enabled only Bevy 0.20.1's `RenderDiagnosticsPlugin` and read fresh measurements from `DiagnosticsStore`. All nine spans reported CPU and GPU elapsed time.
+
+| Stock spans | Additional counters |
+| --- | --- |
+| `main_opaque_pass_3d`, `ui` | Vertex and fragment shader invocations, clipper invocations and primitives out |
+| `bin_unpacking`, `early_mesh_preprocessing`, `uniform_allocation` | Compute shader invocations |
+| `auxiliary_views`, `clustering`, `per_view_shadow_pass`, `upscaling` | None |
+
+`main_opaque_pass_3d` covers the whole opaque pass, including voxel draws and any alpha-mask draws. Stock diagnostics expose neither voxel-only draw time nor the separate skinning submission. The full probe added one `voxel_skinning` pass span around pipeline binding and all dispatches. It excludes job preparation, uploads and queue submission. CPU spans measure recording time. These timings cannot isolate CPU argument construction or total frame latency.
+
+**Trial design.** After three pilots (`stock`, `tagged`, `full`), ran `python experiments/headless-review/538776e/bench.py pairs` and checked the logs with `analyse.py` from the workspace root. All 24 fresh processes completed sequentially. Four rounds each included a separate off/off control pair, an off/full pair and the two intermediate configurations. Reversed pair order on alternate rounds. Retained all results. Commands, executable hash, exit codes and logs are under `target/headless-review/538776e/`.
+
+Verified identical workload and cache reports, including 266 vanilla models, 562,442 points, local `running`, full grid, direct draws with compute skinning, sticks off, 800 × 600 image at scale 1, 4× MSAA, en-GB and local transport 150°–175°. The same release binary ran all modes (SHA-256 `518B50034E3B4A63087A480C9BBC010C8362031A56B6F1A9688A265ECCB52256`).
+
+**Pass timings.** Medians of four full-probe run medians. Each phase covers outgoing frames 30–279. Missing batches are excluded and counted below.
+
+| Pass and phase | Matched samples | GPU median | GPU run medians | CPU recording median |
+| --- | ---: | ---: | ---: | ---: |
+| Skinning, playing | 1,000 / 1,000 | 17.66 µs | 17.66–17.92 µs | 0.9 µs |
+| Whole opaque pass, playing | 1,000 / 1,000 | 422.91 µs | 422.66–422.91 µs | 30.55 µs |
+| Skinning, paused | No dispatch | Reused | — | — |
+| Whole opaque pass, paused | 995 / 1,000 | 416.51 µs | 416.51–416.77 µs | 29.8 µs |
+
+Every sampled frame in both tagged configurations issued 266 posed draws. Playing dispatched a skinning pass each frame. Pausing recomputed time zero once during warmup, then reused the centres. The only vertex fallback occurred on single-character warmup frame zero in each run. The skinning counter gave 34,048 invocations (266 workgroups × 128 lanes). Each lane loops over points. The opaque counter gave 4,499,536 vertex invocations and 2,249,768 clipper invocations and output primitives per matched sample, consistent with two layers of indexed quads.
+
+**Attribution and loss.** A render-world extraction ID identified each phase and step. Bevy's `record_u32` copied that ID into the same batch as the timings. Joined measurements by their common store timestamp, then by ID to the source log. After reporting wall times, polled the device with a 10 s limit and allowed 12 report/drain updates to collect late results. The probe buffered its logs in memory and added no explicit GPU waits during sampling.
+
+Across eight tagged runs, 6,387 of 6,408 tagged frames arrived once and in order. The delay was three updates for 6,376 and two for 11. All 2,000 playing samples arrived. Nine of 2,000 paused samples were missing, including paused step 39 in every run. Another 12 losses were outside sampling, including the last tagged frame in every run. Bevy 0.20.1 passes only the latest completed batch through `RenderDiagnosticsMutex` to `sync_diagnostics`. Overwriting a pending batch could explain gaps. Their exact cause remains unverified. Never infer source phase from arrival time or carry an old value forward.
+
+**Wall-clock overhead.** Median of four run medians in ms. The off row uses the dedicated off/full pairs.
+
+| Probe mode | Playing | Paused |
+| --- | ---: | ---: |
+| Off | 1.319 | 1.219 |
+| Stock diagnostics and store reader | 1.367 | 1.278 |
+| Stock plus frame tags and path counters | 1.388 | 1.276 |
+| Tagged plus skinning span | 1.384 | 1.312 |
+
+The independent off/off differences ranged from −0.031 to +0.034 ms playing and −0.009 to +0.043 ms paused. Full minus off had a paired median of +0.049 ms playing (+3.7%, three of four slower, range −0.127 to +0.077 ms). The reversal included a 1.515 ms off run. Paused increased in all four pairs by +0.048 to +0.146 ms, with a paired median of +0.086 ms (+7.0%). The intermediate configurations do not establish an isolated cost for tagging or the extra span.
+
+**Recommendation for C.5.** Keep Stage 4's timed comparisons profiling-free. Use separate, optional diagnostic runs for whole opaque and dispatched skinning GPU medians, invocation counts, dispatch/reuse/fallback counts and matched/expected coverage by phase. Report unsupported or missing metrics explicitly. Keep CPU spans as context only. Defer custom query buffers and external profiling. This trial measured direct draws only.
 
 ### Stage 4 — Automate matched A/B comparisons
 
@@ -277,7 +325,7 @@ cargo run --release --locked --example outline_references -- --windowed --output
 | A · Windowless viewer | [Stage 1 checks based on `c8b418e`](#stage-1-windowless-viewer) | Signed off after the user confirmed `cargo dev` worked. Proceed to offscreen LAB BENCH. |
 | B · Offscreen benchmark | [Stage 2 results based on `5cd9f42`](#stage-2-results) | User signed off. Proceed to rendering checks and timing calibration. |
 | C · Calibration | [36 timing runs](#stage-3-timing-controls--cf71ec9) and [24 diagnostics](#stage-3-rendering-and-completion-evidence) · `cf71ec9` | User approved [headless full-grid playing and paused medians](#checkpoint-c-decision). Partial grids, p95 and transitions require windowed confirmation. |
-| C.5 · GPU timestamps | | |
+| C.5 · GPU timestamps | [Three pilots and 24 Quick runs](#stage-35-gpu-diagnostics--538776e) · `538776e` | User approved separate optional tagged diagnostics. Keep profiling off during wall-clock comparisons. |
 | D · Matched comparisons | | |
 | E · Reference parity | | |
 | F · Workflow adoption | | |
