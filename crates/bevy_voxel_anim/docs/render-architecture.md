@@ -19,8 +19,9 @@ Keep pending assets eligible for another update. Report terminal failures throug
 ## From pose to pixels
 
 1. In the main world, [animation](../src/animation.rs) samples and blends particle positions on the CPU, then derives bone matrices. [Bounds](../src/bounds.rs) follow the posed bones and include the billboard extent so Bevy can cull the character per camera.
-2. The [renderer](../src/render.rs) extracts draw data and queues visible characters in Bevy's opaque 3D phase. One indexed draw per character per view uses two instances for the surface and its wider, depth-biased outline.
-3. The [billboard shader](../src/skinned_billboard.wesl) derives the point and corner from the vertex index and the character and layer from the instance index. It transforms the posed centre into world space before expanding the square. Both layers write scene depth in the main pass.
+2. The [renderer](../src/render.rs) registers the render systems. [Extraction](../src/render/extract.rs) validates each character's buffers and pose slot, keeps its row across views and passes visible draws to the render world.
+3. The [queue](../src/render/queue.rs) adds visible characters to each camera's opaque 3D phase. The [pipeline](../src/render/pipeline.rs) specialises for that view's bindings, target format and sample count.
+4. The [draw command](../src/render/draw.rs) uses two instances per character for the surface and its wider, depth-biased outline. The [billboard shader](../src/skinned_billboard.wesl) derives the point and corner from the vertex index and the character and layer from the instance index. It transforms the posed centre into world space before expanding the square. Both layers write scene depth in the main pass.
 
 ## Where skinning runs
 

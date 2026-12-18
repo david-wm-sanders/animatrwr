@@ -1,6 +1,6 @@
 # animatrwr — Separate voxel playback from billboard rendering
 
-**Status** — Stage 2 complete · Stage 3 next · Design baseline `d54d72d` · Bevy 0.20.1
+**Status** — Stage 3 complete · Stage 4 next · Design baseline `d54d72d` · Bevy 0.20.1
 
 Keep [`VoxelAnimPlugin`](../../crates/bevy_voxel_anim/src/lib.rs) as the one-line setup for the viewer, LAB BENCH, Photographrwr and existing Bevy hosts. Let a simulation or animation tool load a character, advance clips and receive `AnimationFinished` without preparing any billboard data.
 
@@ -12,8 +12,8 @@ The [standalone playback example](../../crates/bevy_voxel_anim/examples/playback
 | --- | --- | --- |
 | 1 | [Trace the current lifecycle](#stage-1--trace-the-current-lifecycle) | Complete · A reviewed |
 | 2 | [Centralise scheduling and registration](#stage-2--centralise-scheduling-and-registration) | Complete |
-| 3 | [Organise renderer modules and tests](#stage-3--organise-renderer-modules-and-tests) | Next |
-| 4 | [Separate playback and render preparation](#stage-4--separate-playback-and-render-preparation) | Pending · B |
+| 3 | [Organise renderer modules and tests](#stage-3--organise-renderer-modules-and-tests) | Complete |
+| 4 | [Separate playback and render preparation](#stage-4--separate-playback-and-render-preparation) | Next · B |
 | 5 | [Offer standalone playback](#stage-5--offer-standalone-playback) | Pending · C |
 | 6 | [Separate submission and device setup](#stage-6--separate-submission-and-device-setup) | Pending |
 | 7 | [Review features and public APIs](#stage-7--review-features-and-public-apis) | Decision · D |
@@ -135,9 +135,26 @@ The new [playback integration test](../../crates/bevy_voxel_anim/tests/playback.
 
 ## Stage 3 — Organise renderer modules and tests
 
-- [ ] Separate extraction, pipeline specialisation, queueing and drawing in [render.rs](../../crates/bevy_voxel_anim/src/render.rs) where each has a clear owner. Preserve shader paths, bindings, packed layouts and render schedules.
-- [ ] Move large inline tests, starting with [character storage](../../crates/bevy_voxel_anim/src/render/characters.rs), into sibling test modules. Retain private access and coverage. Avoid widening visibility solely to move files.
-- [ ] Compile all three feature configurations and run affected tests. Keep the current [render architecture](../../crates/bevy_voxel_anim/docs/render-architecture.md) accurate as files move.
+- [x] Separate extraction, pipeline specialisation, queueing and drawing in [render.rs](../../crates/bevy_voxel_anim/src/render.rs) where each has a clear owner. Preserve shader paths, bindings, packed layouts and render schedules.
+- [x] Move large inline tests, starting with [character storage](../../crates/bevy_voxel_anim/src/render/characters.rs), into sibling test modules. Retain private access and coverage. Avoid widening visibility solely to move files.
+- [x] Compile all three feature configurations and run affected tests. Keep the current [render architecture](../../crates/bevy_voxel_anim/docs/render-architecture.md) accurate as files move.
+
+### Stage 3 results · based on `945d676`
+
+[Extraction](../../crates/bevy_voxel_anim/src/render/extract.rs), [pipeline specialisation](../../crates/bevy_voxel_anim/src/render/pipeline.rs), [queueing](../../crates/bevy_voxel_anim/src/render/queue.rs) and [drawing](../../crates/bevy_voxel_anim/src/render/draw.rs) now have private modules. Registration, shared component and row definitions stay in `render.rs`. The shader loader stays there too because `embedded_path!` resolves relative to its source file.
+
+Moved 25 tests into child modules for extraction, character storage, compute scratch space and multi-draw grouping. Their assertions are unchanged. The [render guide](../../crates/bevy_voxel_anim/docs/render-architecture.md#from-pose-to-pixels) follows the new file layout.
+
+| `cargo test --locked -p bevy_voxel_anim` | Passed, including integration and doc tests | Ignored GPU tests |
+| --- | ---: | ---: |
+| Default vertex skinning | 61 | 8 |
+| `--features experimental-compute-skinning` | 69 | 12 |
+| `--features experimental-multi-draw` | 69 | 12 |
+
+- All 12 GPU tests passed separately with `--features experimental-multi-draw --lib -- --ignored --test-threads=1`.
+- `cargo fmt --all --check`, `cargo check --workspace --all-targets --locked`, strict plugin Clippy with `--all-targets` in each configuration and `cargo doc --locked -p bevy_voxel_anim --all-features --no-deps` passed.
+- On the RTX 5070 Ti with Vulkan, `cargo test --locked -p animatrwr` passed five `--bin animatrwr photographrwr_` and two `--lib f12_preserves_` fixtures, both with `-- --ignored --test-threads=1`. These covered edges, overlays, catalogue failure recovery and frozen capture across model changes. The combined headless run logged the deliberately missing model and repeated Bevy logger setup. No GPU validation errors surfaced.
+- Test logs are under `target/voxel-anim-refactor/945d676-stage3/`. Interactive viewer checks and performance measurements remain for Stage 8.
 
 ## Stage 4 — Separate playback and render preparation
 
