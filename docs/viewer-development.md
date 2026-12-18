@@ -60,6 +60,10 @@ Translate the wording in the matching locale file. Keep `grid-model-count` and `
 
 Keep IDs stable when the wording changes. If a rename is necessary, search for both the Fluent ID and its Rust method, including tests and string fixtures. Check which module each caller uses. Update all locales and callers together, then rebuild and [verify the change](#verify-changes). The build regenerates the methods.
 
+### Show a recoverable error
+
+Keep the [typed error](architecture.md#error-handling) in viewer state until the UI chooses a Fluent message. For example, the [package picker](../src/plugins/viewer/ui/search.rs) matches `SelectionError::AmbiguousPackage` and suggests a unique key when available. Give unknown variants a translated fallback. Log the English diagnostic once where the operation fails. Test that switching language updates the message without retrying or logging again.
+
 ### Check the layout and add a language
 
 Update [en-XA](../assets/localizations/translations/en-XA/) with longer accented text and visible delimiters. Keep variables and formatting expressions intact. Check 800×600, 1280×720, fullscreen and high DPI with long Workshop keys, search, help, disabled controls, F12 and LAB BENCH. The bundled Fira Sans and Fira Mono fonts cover the current samples. Check glyphs, clipping, shaping, direction and font redistribution rights before shipping another script.

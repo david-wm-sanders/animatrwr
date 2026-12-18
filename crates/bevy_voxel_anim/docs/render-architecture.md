@@ -12,6 +12,10 @@ Each voxel is a coloured point attached to a bone. Skinning moves the point's ce
 
 Two characters can share a model and play different clips at different times. Sharing a buffer saves allocations while separate rows keep their poses independent.
 
+## Character preparation failures
+
+Keep pending assets eligible for another update. Report terminal failures through `VoxelSpawnFailed.reason` on the root. Follow the [typed error conventions](../../../docs/architecture.md#error-handling) when extending [`VoxelSpawnError`](../src/error.rs). For example, `#[from]` preserves `AllocationError` so a host can distinguish a full pose table from a model too large for a point page.
+
 ## From pose to pixels
 
 1. In the main world, [animation](../src/animation.rs) samples and blends particle positions on the CPU, then derives bone matrices. [Bounds](../src/bounds.rs) follow the posed bones and include the billboard extent so Bevy can cull the character per camera.
