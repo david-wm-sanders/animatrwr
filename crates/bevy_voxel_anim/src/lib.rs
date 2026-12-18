@@ -38,6 +38,8 @@ mod strategy;
 pub use render::status::{
     VoxelRenderStatus, VoxelSkinningWork, VoxelStatusPublished, VoxelViewReport,
 };
+#[cfg(feature = "experimental-multi-draw")]
+pub use render::visibility::{VoxelVisibilityMasks, VoxelVisibilityProbe};
 pub use strategy::{
     VoxelFallback, VoxelIndirectSupport, VoxelPath, VoxelPreferenceError, VoxelRenderIssue,
     VoxelRenderPreferences, VoxelRenderStrategy, VoxelSubmission,
@@ -133,6 +135,10 @@ impl Plugin for VoxelRenderPlugin {
         bevy::asset::embedded_asset!(app, "skinned_billboard.wesl");
         #[cfg(feature = "experimental-compute-skinning")]
         bevy::asset::embedded_asset!(app, "skin_centres.wesl");
+        #[cfg(feature = "experimental-multi-draw")]
+        if app.world().contains_resource::<VoxelVisibilityProbe>() {
+            bevy::asset::embedded_asset!(app, "voxel_visibility.wesl");
+        }
         app.init_resource::<VoxelRenderPreferences>()
             .init_resource::<VoxelRenderStatus>();
         render::register(app);

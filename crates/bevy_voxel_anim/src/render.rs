@@ -14,10 +14,12 @@ mod skinning;
 pub(crate) mod status;
 #[cfg(test)]
 mod uniform_tests;
+#[cfg(feature = "experimental-multi-draw")]
+pub(crate) mod visibility;
 
 use crate::{PointAllocation, SkinnedUniforms, point_buffer::pack_color};
 use bevy::{
-    camera::visibility::{self, VisibilityClass},
+    camera::visibility::{VisibilityClass, add_visibility_class},
     core_pipeline::core_3d::Opaque3d,
     math::{Affine3, Affine3Ext},
     mesh::MeshTag,
@@ -39,7 +41,7 @@ use pipeline::BillboardPipeline;
 /// A separate visibility class keeps these draws out of the stock mesh queue.
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
 #[require(Transform, Visibility, VisibilityClass)]
-#[component(on_add = visibility::add_visibility_class::<BillboardDraw>)]
+#[component(on_add = add_visibility_class::<BillboardDraw>)]
 pub struct BillboardDraw {
     /// Number of quads to draw from the shared index buffer.
     pub point_count: usize,
@@ -123,6 +125,14 @@ pub(super) fn register(app: &mut App) {
     super::point_pool::register(app.sub_app_mut(RenderApp));
     let request = *app.world().resource::<crate::VoxelRenderPreferences>();
     status::register(app.sub_app_mut(RenderApp), request);
+    #[cfg(feature = "experimental-multi-draw")]
+    if request.path() == crate::VoxelPath::ComputeIndirect
+        && app
+            .world()
+            .contains_resource::<visibility::VoxelVisibilityProbe>()
+    {
+        visibility::register(app.sub_app_mut(RenderApp));
+    }
     #[cfg(feature = "experimental-compute-skinning")]
     {
         let render = app.sub_app_mut(RenderApp);

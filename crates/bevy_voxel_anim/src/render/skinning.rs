@@ -48,7 +48,7 @@ fn centre_limit(limits: &WgpuLimits, compute: bool) -> u32 {
 }
 
 #[derive(Resource)]
-struct SkinningScratch {
+pub(super) struct SkinningScratch {
     limit: u32,
     // Indexed by character slot, never by pose slot or pooled point offset.
     // Empty ranges include culled characters and holes in the character table.
@@ -157,7 +157,7 @@ impl SkinningScratch {
     }
 }
 
-fn prepare(
+pub(super) fn prepare(
     mut scratch: ResMut<SkinningScratch>,
     device: Res<RenderDevice>,
     table: Res<characters::CharacterTable>,

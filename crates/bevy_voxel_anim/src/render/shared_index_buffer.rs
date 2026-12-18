@@ -111,11 +111,17 @@ impl SharedIndexBuffer {
 pub(super) fn prepare(
     mut indices: ResMut<SharedIndexBuffer>,
     draws: Query<&BillboardBuffers>,
+    #[cfg(feature = "experimental-multi-draw")] candidates: Option<
+        Res<super::visibility::Candidates>,
+    >,
     device: Res<RenderDevice>,
 ) {
     let current = indices.allocation.as_ref().map_or(0, |a| a.capacity);
     let mut required = current;
-    for buffers in &draws {
+    let buffers = draws.iter();
+    #[cfg(feature = "experimental-multi-draw")]
+    let buffers = buffers.chain(candidates.iter().flat_map(|all| all.buffers()));
+    for buffers in buffers {
         let points = buffers.points.point_count();
         if points <= required as usize {
             continue;
