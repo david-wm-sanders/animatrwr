@@ -1,10 +1,19 @@
 //! Automated LAB BENCH run. Measure wall time between consecutive Update
 //! boundaries, including renderer backpressure, without using the smoothed HUD.
+mod target;
+
 use super::{ViewerMode, ViewerSet, catalog::CatalogSelection};
 use bevy::{prelude::*, winit::WinitSettings};
 use bevy_voxel_anim::{VoxelCount, VoxelGeometryCache, components::AnimationPlayer};
 use rwr_catalog::integration::{ActivePackage, CatalogLoading};
-use std::time::{Duration, Instant};
+use std::{
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::{Duration, Instant},
+};
+use target::{RenderProgress, Target};
 
 const CLIP: &str = "running";
 /// Insert before adding [`LabBenchPlugin`] to select the measurement window.
@@ -45,6 +54,30 @@ const SETTLE: usize = 30;
 /// Add after [`super::ViewerPlugin`] with an external RWR catalogue.
 pub struct LabBenchPlugin;
 
+impl LabBenchPlugin {
+    /// Run the configured benchmark. Reject early exits even if the window
+    /// manager requested a successful shutdown before the last sample.
+    pub fn run(app: &mut App) -> AppExit {
+        if app.get_sub_app(bevy::render::RenderApp).is_none() {
+            eprintln!(
+                "LAB BENCH requires a GPU renderer. Check the graphics driver and WGPU_BACKEND."
+            );
+            return AppExit::error();
+        }
+        let Some(run) = app.world().get_resource::<Run>() else {
+            eprintln!("LAB BENCH plugin is missing");
+            return AppExit::error();
+        };
+        let reported = run.reported.clone();
+        let result = app.run();
+        if result.is_success() && !reported.load(Ordering::Relaxed) {
+            eprintln!("LAB BENCH exited before completing all samples");
+            return AppExit::error();
+        }
+        result
+    }
+}
+
 /// Select a closer view of the centre of the grid for culling benchmarks.
 #[derive(Resource)]
 pub struct PartialGrid;
@@ -65,8 +98,10 @@ impl Plugin for LabBenchPlugin {
             .copied()
             .unwrap_or_default();
         println!("LAB BENCH rotation={rotation}");
-        app.insert_resource(WinitSettings::continuous())
-            .init_resource::<BenchmarkPreset>()
+        if app.is_plugin_added::<bevy::winit::WinitPlugin>() {
+            app.insert_resource(WinitSettings::continuous());
+        }
+        app.init_resource::<BenchmarkPreset>()
             .init_resource::<BenchmarkProgress>()
             .init_resource::<Run>()
             .add_systems(
@@ -74,6 +109,7 @@ impl Plugin for LabBenchPlugin {
                 (drive, update_progress).chain().before(ViewerSet::Mode),
             )
             .add_systems(Last, report_geometry);
+        RenderProgress::register(app);
     }
 }
 
@@ -135,6 +171,8 @@ enum Stage {
 
 #[derive(Resource, Default)]
 struct Run {
+    render: RenderProgress,
+    reported: Arc<AtomicBool>,
     stage: Stage,
     frame: usize,
     previous: Option<Instant>,
@@ -147,6 +185,35 @@ struct Run {
 }
 
 impl Run {
+    // Check only at phase boundaries. The renderer can lag the main world
+    // by a frame, so do not require lockstep updates.
+    fn stalled(&mut self, preset: BenchmarkPreset) -> bool {
+        let boundary = match self.stage {
+            Stage::Loading => false,
+            Stage::Single => self.frame == preset.warmup(),
+            Stage::Playing | Stage::Paused => self.frame == preset.warmup() + preset.frames(),
+            Stage::Enter | Stage::Exit => self.frame == TRANSITION + SETTLE,
+        };
+        boundary && !self.render.advanced()
+    }
+
+    fn complete(&self, preset: BenchmarkPreset) -> bool {
+        !self.first_entry.is_zero()
+            && self.playing.len() == preset.frames()
+            && self.paused.len() == preset.frames()
+            && self.entry.len() == preset.cycles()
+            && self.exit.len() == preset.cycles()
+    }
+
+    fn start(&mut self, player: &mut AnimationPlayer, preset: BenchmarkPreset) {
+        player.clip_name = CLIP.into();
+        player.time = 0.;
+        player.playing = true;
+        self.playing.reserve(preset.frames());
+        self.paused.reserve(preset.frames());
+        self.begin(Stage::Single);
+    }
+
     fn begin(&mut self, stage: Stage) {
         self.stage = stage;
         self.frame = 0;
@@ -157,12 +224,22 @@ impl Run {
         clippy::print_stdout,
         reason = "The benchmark emits workload metadata, cache diagnostics and timing CSV on stdout"
     )]
-    fn report(&mut self, models: usize, sticks: bool, preset: BenchmarkPreset) {
+    fn report(
+        &mut self,
+        models: usize,
+        sticks: bool,
+        preset: BenchmarkPreset,
+        target: &Target,
+    ) -> Result<(), &'static str> {
+        if !self.complete(preset) {
+            return Err("incomplete timing samples");
+        }
+        let display = target.report()?;
         let warmup = preset.warmup();
         let frames = preset.frames();
         let cycles = preset.cycles();
         println!(
-            "LAB BENCH | {models} models | {CLIP} | 800x600 | AutoNoVsync | preset={preset:?} | warmup={warmup} | \
+            "LAB BENCH | {models} models | {CLIP} | {display} | preset={preset:?} | warmup={warmup} | \
              frames={frames} | cycles={cycles} | transition={TRANSITION} | settle={SETTLE} | sticks={sticks}"
         );
         println!("voxel_bindings mode=custom material_assets=0");
@@ -178,6 +255,8 @@ impl Run {
             let (median, p95) = stats(samples);
             println!("{label},{},{median:.3},{p95:.3}", samples.len());
         }
+        self.reported.store(true, Ordering::Relaxed);
+        Ok(())
     }
 }
 
@@ -287,10 +366,11 @@ fn drive(
     mut run: ResMut<Run>,
     (loading, package): (Res<CatalogLoading>, Option<Res<ActivePackage>>),
     data: CatalogSelection,
-    (mode, viewer, preset): (
+    (mode, viewer, preset, target): (
         Res<ViewerMode>,
         Res<super::AnimationViewer>,
         Res<BenchmarkPreset>,
+        Target,
     ),
     mut players: Query<&mut AnimationPlayer>,
     (keys, mut grid): (Res<ButtonInput<KeyCode>>, MessageWriter<super::ToggleGrid>),
@@ -301,13 +381,16 @@ fn drive(
     run.frame += 1;
     run.elapsed += dt;
     let mut fail = |reason: &str| {
-        error!("LAB BENCH aborted: {reason}");
+        eprintln!("LAB BENCH aborted: {reason}");
         exit.write(AppExit::error());
     };
     if keys.get_just_pressed().next().is_some() {
         return fail("keyboard input during measurement");
     }
     let count = data.catalog.models.len();
+    if run.stalled(*preset) {
+        return fail("rendering stalled or no camera target reached the renderer");
+    }
     match run.stage {
         Stage::Loading => {
             if !loading.finished {
@@ -322,12 +405,7 @@ fn drive(
             let Ok(mut player) = players.single_mut() else {
                 return fail("expected a single loaded character");
             };
-            player.clip_name = CLIP.into();
-            player.time = 0.;
-            player.playing = true;
-            run.playing.reserve(preset.frames());
-            run.paused.reserve(preset.frames());
-            run.begin(Stage::Single);
+            run.start(&mut player, *preset);
         }
         Stage::Single if run.frame == preset.warmup() => {
             grid.write(super::ToggleGrid);
@@ -386,7 +464,9 @@ fn drive(
             }
             if run.frame == TRANSITION + SETTLE {
                 if run.entry.len() == preset.cycles() {
-                    run.report(count, viewer.show_sticks, *preset);
+                    if let Err(reason) = run.report(count, viewer.show_sticks, *preset, &target) {
+                        return fail(reason);
+                    }
                     exit.write(AppExit::Success);
                 } else {
                     grid.write(super::ToggleGrid);
@@ -412,6 +492,58 @@ fn validate_workload(animation: &bevy_rwr_assets::VoxelAnimationAsset) -> Result
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn missing_renderer_and_early_success_are_both_failures() {
+        let mut app = App::new();
+        app.add_plugins(LabBenchPlugin);
+        assert!(!app.world().contains_resource::<WinitSettings>());
+        assert_eq!(LabBenchPlugin::run(&mut app), AppExit::error());
+
+        app.insert_sub_app(bevy::render::RenderApp, bevy::app::SubApp::new());
+        app.set_runner(|_| AppExit::Success);
+        assert_eq!(LabBenchPlugin::run(&mut app), AppExit::error());
+    }
+
+    #[test]
+    fn an_interrupted_run_cannot_publish_timings() {
+        for preset in [BenchmarkPreset::Quick, BenchmarkPreset::Standard] {
+            let interval = Duration::from_millis(1);
+            let mut run = Run {
+                first_entry: interval,
+                playing: vec![interval; preset.frames()],
+                paused: vec![interval; preset.frames()],
+                entry: vec![interval; preset.cycles()],
+                exit: vec![interval; preset.cycles()],
+                ..default()
+            };
+            assert!(run.complete(preset));
+            run.exit.pop();
+            assert!(!run.complete(preset));
+            run.exit.push(interval);
+            run.paused.pop();
+            assert!(!run.complete(preset));
+        }
+    }
+
+    #[test]
+    fn a_stalled_renderer_fails_at_the_phase_boundary() {
+        let preset = BenchmarkPreset::Quick;
+        let mut run = Run::default();
+        for (stage, frames) in [
+            (Stage::Single, preset.warmup()),
+            (Stage::Playing, preset.warmup() + preset.frames()),
+            (Stage::Paused, preset.warmup() + preset.frames()),
+            (Stage::Exit, TRANSITION + SETTLE),
+            (Stage::Enter, TRANSITION + SETTLE),
+        ] {
+            run.begin(stage);
+            run.frame = frames - 1;
+            assert!(!run.stalled(preset));
+            run.frame = frames;
+            assert!(run.stalled(preset));
+        }
+    }
 
     #[test]
     fn geometry_report_distinguishes_repeated_instances_from_cached_points() {

@@ -298,7 +298,7 @@ fn report(mut commands: Commands, mut saving: ResMut<Saving>) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::plugins::viewer::{AnimationViewer, tests::offscreen};
+    use crate::plugins::viewer::{AnimationViewer, ViewerPlugin};
     use bevy::{
         app::ScheduleRunnerPlugin,
         render::{Render, RenderApp, RenderSystems},
@@ -346,7 +346,7 @@ mod tests {
     }
 
     fn setup_capture(app: &mut App, directory: &Path) {
-        offscreen::install(
+        ViewerPlugin::install_offscreen(
             app,
             UVec2::new(320, 240),
             ScheduleRunnerPlugin::run_loop(Duration::from_millis(16)),

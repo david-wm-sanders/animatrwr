@@ -9,6 +9,10 @@ pub(super) struct BenchmarkArgs {
     #[command(flatten)]
     pub character: CharacterArgs,
 
+    /// Render to an 800x600 image without opening a window. Requires a GPU.
+    #[arg(long)]
+    pub headless: bool,
+
     /// Measurement duration and sample count.
     #[arg(long, value_enum, default_value_t = Preset::Quick)]
     pub preset: Preset,
@@ -35,6 +39,7 @@ impl BenchmarkArgs {
             rotation,
             language: self.language,
             mode: ViewerMode::Benchmark {
+                headless: self.headless,
                 preset: match self.preset {
                     Preset::Quick => BenchmarkPreset::Quick,
                     Preset::Standard => BenchmarkPreset::Standard,

@@ -1,5 +1,5 @@
 //! Viewer schedule checks run without a window. Offscreen captures require a GPU.
-pub(super) mod offscreen;
+mod offscreen;
 mod startup;
 use super::{AnimationViewer, DemoCharacter, catalog::ViewerSelection};
 use crate::ViewerPlugin;

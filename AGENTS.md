@@ -6,8 +6,8 @@ This Rust and Bevy workspace previews and renders Running With Rifles voxel char
 
 | Area | Where to resume |
 | --- | --- |
-| Rendering | [00018 · 6D](.agent/plans/plan_00018_voxel_rendering.md#stage-6d--cpu-built-multi-draw-indirect) — Compare direct and indirect draws with compute skinning. |
-| Proposed | [00014 · Stage 1](.agent/plans/plan_00014_headless_benchmarking.md#stage-1--establish-controls-and-share-windowless-startup) — Share windowless startup for benchmarks. |
+| Benchmarking | [00014 · Stage 3](.agent/plans/plan_00014_headless_benchmarking.md#stage-3--verify-rendering-and-calibrate-timings) — Verify rendering and calibrate offscreen timings against windowed runs. |
+| Rendering | [00018 · 6D](.agent/plans/plan_00018_voxel_rendering.md#stage-6d--cpu-built-multi-draw-indirect) — Compare direct and indirect draws with compute skinning after Plan 14's Checkpoint D. |
 | Agent workflow | [00023 · Stage 1](.agent/plans/plan_00023_agent_guidance.md#stage-1--map-existing-guidance) — Review guidance and handovers. |
 
 Follow the user's current request. Refresh these links when priorities change or plans move.

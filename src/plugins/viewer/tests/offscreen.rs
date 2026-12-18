@@ -1,37 +1,16 @@
 //! Exercise the viewer camera and UI together on a real image target.
-use crate::plugins::{
-    viewer::{DemoCharacter, ViewerPlugin, benchmark::BenchmarkProgress, camera::ViewerCamera, ui},
-    windowless,
+use crate::plugins::viewer::{
+    DemoCharacter, ViewerPlugin, benchmark::BenchmarkProgress, camera::ViewerCamera, ui,
 };
 use bevy::{
     app::ScheduleRunnerPlugin,
     camera::RenderTarget,
     prelude::*,
-    render::{
-        render_resource::TextureFormat,
-        view::screenshot::{Screenshot, ScreenshotCaptured},
-    },
+    render::view::screenshot::{Screenshot, ScreenshotCaptured},
     winit::WinitPlugin,
 };
 use bevy_voxel_anim::components::SkeletonData;
 use std::time::{Duration, Instant};
-
-pub(in crate::plugins::viewer) fn install(
-    app: &mut App,
-    size: UVec2,
-    runner: ScheduleRunnerPlugin,
-) {
-    windowless::install(app, runner);
-    app.add_plugins(ViewerPlugin).add_systems(
-        PostStartup,
-        move |mut target: Single<&mut RenderTarget, With<ViewerCamera>>,
-              mut images: ResMut<Assets<Image>>| {
-            let image =
-                Image::new_target_texture(size.x, size.y, TextureFormat::Rgba8UnormSrgb, None);
-            **target = RenderTarget::Image(images.add(image).into());
-        },
-    );
-}
 
 const SIZE: UVec2 = UVec2::new(800, 600);
 
@@ -39,7 +18,7 @@ const SIZE: UVec2 = UVec2::new(800, 600);
 #[ignore = "requires a graphics adapter"]
 fn windowless_viewer_renders_character_and_hud() {
     let mut app = App::new();
-    install(&mut app, SIZE, ScheduleRunnerPlugin::default());
+    ViewerPlugin::install_offscreen(&mut app, SIZE, ScheduleRunnerPlugin::default());
     assert!(!app.is_plugin_added::<WinitPlugin>());
     let start = Instant::now();
     app.add_systems(Last, move |world: &mut World| {
@@ -136,7 +115,7 @@ fn check_pixels(event: On<ScreenshotCaptured>, mut exit: MessageWriter<AppExit>)
 #[ignore = "requires a graphics adapter"]
 fn windowless_progress_uses_the_space_reserved_for_tools() {
     let mut app = App::new();
-    install(&mut app, SIZE, ScheduleRunnerPlugin::default());
+    ViewerPlugin::install_offscreen(&mut app, SIZE, ScheduleRunnerPlugin::default());
     let start = Instant::now();
     app.init_resource::<BenchmarkProgress>().add_systems(
         Last,

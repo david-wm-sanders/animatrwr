@@ -72,7 +72,7 @@ enum Command {
     },
     /// Measure LAB BENCH playback and transitions.
     #[command(visible_aliases = ["bench", "lab"],
-        after_help = "Requires a looping running clip. The window is fixed at 800x600.\n  animatrwr bench --preset standard --grid partial\n  animatrwr lab --skeleton overlay")]
+        after_help = "Requires a looping running clip. Defaults to an 800x600 window.\n  animatrwr bench --preset standard --grid partial\n  animatrwr lab --headless --skeleton overlay")]
     Benchmark(benchmark::BenchmarkArgs),
     /// List packages or check compatibility.
     #[command(subcommand)]

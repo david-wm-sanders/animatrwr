@@ -69,7 +69,11 @@ fn finish_external_catalog(
     mut selection: ResMut<ViewerSelection>,
     mut assets: CatalogAssets,
     fallback: Query<Entity, With<DemoCharacter>>,
-    (files, startup): (Res<DiscoveredRwrFiles>, Option<Res<ViewerStartup>>),
+    (files, startup, benchmark): (
+        Res<DiscoveredRwrFiles>,
+        Option<Res<ViewerStartup>>,
+        Option<Res<super::benchmark::BenchmarkProgress>>,
+    ),
 ) {
     if loading.finished {
         return;
@@ -92,7 +96,11 @@ fn finish_external_catalog(
     let loaded = match result {
         Ok(loaded) => loaded,
         Err(reason) => {
-            if let Some(package) = assets.package.as_deref().filter(|p| p.explicit) {
+            if let Some(package) = assets
+                .package
+                .as_deref()
+                .filter(|p| p.explicit || benchmark.is_some())
+            {
                 error!(
                     "Cannot load package '{}' with animations '{}': {reason}",
                     package.package, package.library
@@ -299,7 +307,7 @@ mod tests {
     }
 
     #[test]
-    fn failed_explicit_package_exits_while_default_keeps_the_demo() {
+    fn only_implicit_interactive_selection_can_keep_the_demo_on_failure() {
         use bevy_rwr_assets::RwrAssetPlugin;
         use rwr_catalog::discovery::DiscoveryOptions;
         use rwr_catalog::integration::PackageRequest;
@@ -308,8 +316,11 @@ mod tests {
         std::fs::create_dir_all(&folder).unwrap();
         std::fs::write(folder.join("candidate.xml"), "<model><skeleton><stick>").unwrap();
         std::fs::write(folder.join("soldier_animations.xml"), "<broken/>").unwrap();
-        for explicit in [false, true] {
+        for (explicit, timed) in [(false, false), (true, false), (false, true)] {
             let mut app = App::new();
+            if timed {
+                app.init_resource::<super::super::benchmark::BenchmarkProgress>();
+            }
             PackageRequest {
                 discovery: DiscoveryOptions {
                     rwr_dir: Some(temp.path().into()),
@@ -333,7 +344,7 @@ mod tests {
                 assert!(std::time::Instant::now() < deadline);
                 std::thread::yield_now();
             }
-            assert_eq!(app.should_exit(), explicit.then(AppExit::error));
+            assert_eq!(app.should_exit(), (explicit || timed).then(AppExit::error));
             assert!(app.world().get::<DemoCharacter>(demo).is_some());
         }
     }

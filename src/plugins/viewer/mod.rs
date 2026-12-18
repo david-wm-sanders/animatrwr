@@ -65,6 +65,25 @@ enum ViewerSet {
 #[derive(Default)]
 pub struct ViewerPlugin;
 
+impl ViewerPlugin {
+    /// Install a windowless GPU viewer after configuring any external asset sources.
+    /// The host supplies the runner cadence and must request exit explicitly.
+    pub fn install_offscreen(app: &mut App, size: UVec2, runner: bevy::app::ScheduleRunnerPlugin) {
+        use bevy::{camera::RenderTarget, render::render_resource::TextureFormat};
+
+        super::windowless::install(app, runner);
+        app.add_plugins(Self).add_systems(
+            PostStartup,
+            move |mut target: Single<&mut RenderTarget, With<camera::ViewerCamera>>,
+                  mut images: ResMut<Assets<Image>>| {
+                let image =
+                    Image::new_target_texture(size.x, size.y, TextureFormat::Rgba8UnormSrgb, None);
+                **target = RenderTarget::Image(images.add(image).into());
+            },
+        );
+    }
+}
+
 impl Plugin for ViewerPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<ViewerMode>()

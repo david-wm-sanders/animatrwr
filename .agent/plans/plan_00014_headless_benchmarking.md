@@ -1,6 +1,6 @@
 # animatrwr — Headless benchmarks and A/B regression checks
 
-**Status** — Checkpoint A signed off · Stage 2 next · Based on `c8b418e` after [Plan 30](archive/plan_00030_voxel_anim_subplugins.md#stage-8-results--dc9ea22)
+**Status** — Checkpoint B signed off · Stage 3 next · Based on `5cd9f42` after [Plan 30](archive/plan_00030_voxel_anim_subplugins.md#stage-8-results--dc9ea22)
 
 Run routine LAB BENCH comparisons without opening a window. Keep the real viewer, catalogue, animation, HUD and GPU workload. Keep windowed runs as the control for presentation and historical results.
 
@@ -11,8 +11,8 @@ Run routine LAB BENCH comparisons without opening a window. Keep the real viewer
 | Stage | Deliverable | Status |
 | --- | --- | --- |
 | 1 | [Audit existing hosts and share windowless startup](#stage-1--establish-controls-and-share-windowless-startup) | [Complete](#stage-1-windowless-viewer) · A signed off |
-| 2 | [Run LAB BENCH offscreen](#stage-2--run-lab-bench-offscreen) | Next · B |
-| 3 | [Verify rendering and calibrate timings](#stage-3--verify-rendering-and-calibrate-timings) | Pending · C |
+| 2 | [Run LAB BENCH offscreen](#stage-2--run-lab-bench-offscreen) | [Complete](#stage-2-results) · B signed off |
+| 3 | [Verify rendering and calibrate timings](#stage-3--verify-rendering-and-calibrate-timings) | Next · C |
 | 4 | [Automate matched A/B comparisons](#stage-4--automate-matched-ab-comparisons) | Pending · D |
 | 5 | [Extend visual regression checks](#stage-5--extend-visual-regression-checks) | Pending · E |
 | 6 | [Verify and document the workflow](#stage-6--verify-and-document-the-workflow) | Pending · F |
@@ -31,7 +31,7 @@ Pause at each checkpoint. Record the revision, commands, evidence, limitations a
 
 Plan 30 verified **266 / 266 / 119** submitted characters for the installed vanilla full, moved and partial test cameras. All three direct and native multi-draw image pairs matched. These counts describe that fixture, catalogue and pose. The timed partial camera and other installations need their own matched controls.
 
-## Proposed interface
+## Benchmark interface
 
 Keep `benchmark` windowed by default. Support `--headless` on `benchmark`, `bench` and `lab` only. Preserve preset, grid, skeleton, language, rotation, package, library and root options. Keep `--window-size` exclusive to the interactive viewer.
 
@@ -39,7 +39,7 @@ Keep `benchmark` windowed by default. Support `--headless` on `benchmark`, `benc
 # Existing windowed control
 cargo run --release --locked -- benchmark
 
-# Proposed after Stage 2
+# Offscreen runs
 cargo run --release --locked -- benchmark --headless
 cargo run --release --locked -- benchmark --headless --preset standard --grid partial --skeleton overlay
 ```
@@ -113,11 +113,11 @@ Camera retargeting remains in the viewer test module until Stage 2 introduces th
 
 ### Stage 2 — Run LAB BENCH offscreen
 
-- [ ] Route `--headless` through [BenchmarkArgs](../../src/cli/benchmark.rs), `ViewerMode::Benchmark` and the existing viewer setup. Test aliases, defaults and invalid combinations. Apply continuous Winit settings only to visible runs.
-- [ ] Keep the full-detail catalogue, looping `running` clip, real animation time, `ToggleGrid` messages, camera distances, progress HUD and optional green sticks. Run offscreen without a deliberate delay. Keep PNG readback, verbose tracing, file writes and forced GPU waits outside timed samples.
-- [ ] Preserve the [measurement boundaries](../../src/plugins/viewer/benchmark.rs) below. Retain the separate first entry, paused repeat transitions, five CSV scenarios and `scenario,samples,median_ms,p95_ms` header. Preserve `geometry_cache`, `voxel_bindings`, rotation and package reports.
-- [ ] Add a separate metadata line for target, actual physical and logical size, scale, MSAA, backend, adapter, driver and locale. Report presentation as inapplicable offscreen. Retain `AutoNoVsync` for the windowed control.
-- [ ] Fail with a diagnostic and non-zero exit on unavailable GPU, missing or incompatible content, invalid clip, stalled rendering or incomplete samples. Bound startup and shutdown. Never silently open a window or substitute embedded content. Optional GPU jobs may explicitly skip unavailable hardware.
+- [x] Route `--headless` through [BenchmarkArgs](../../src/cli/benchmark.rs), `ViewerMode::Benchmark` and the existing viewer setup. Test aliases, defaults and invalid combinations. Apply continuous Winit settings only to visible runs.
+- [x] Keep the full-detail catalogue, looping `running` clip, real animation time, `ToggleGrid` messages, camera distances, progress HUD and optional green sticks. Run offscreen without a deliberate delay. Keep PNG readback, verbose tracing, file writes and forced GPU waits outside timed samples.
+- [x] Preserve the [measurement boundaries](../../src/plugins/viewer/benchmark.rs) below. Retain the separate first entry, paused repeat transitions, five CSV scenarios and `scenario,samples,median_ms,p95_ms` header. Preserve `geometry_cache`, `voxel_bindings`, rotation and package reports.
+- [x] Add a separate metadata line for target, actual physical and logical size, scale, MSAA, backend, adapter, driver and locale. Report presentation as inapplicable offscreen. Retain `AutoNoVsync` for the windowed control.
+- [x] Fail with a diagnostic and non-zero exit on unavailable GPU, missing or incompatible content, invalid clip, stalled rendering or incomplete samples. Bound startup and shutdown. Never silently open a window or substitute embedded content. Optional GPU jobs may explicitly skip unavailable hardware.
 
 | Preset | Warmup per state | Samples each for playing and paused | Grid cycles | Transition / settle frames |
 | --- | ---: | ---: | ---: | ---: |
@@ -125,6 +125,31 @@ Camera retargeting remains in the viewer test module until Stage 2 introduces th
 | Standard | 120 | 500 | 10 | 5 / 30 |
 
 **Checkpoint B** — Both presets complete unattended without a window and produce complete text reports. Verify failure exits and unchanged windowed commands. Hold performance conclusions until calibration.
+
+#### Stage 2 implementation · based on `5cd9f42`
+
+The [CLI](../../src/main.rs) uses the same discovery, preset and viewer configuration for both targets. [ViewerPlugin::install_offscreen](../../src/plugins/viewer/mod.rs) now owns the image setup shared with the Stage 1 and F12 fixtures. The timed CLI supplies Bevy's default schedule runner with no wait. Only a host with Winit requests continuous window updates.
+
+The [render check](../../src/plugins/viewer/benchmark/target.rs) advances a counter during render cleanup when a camera has a view target. The benchmark checks for progress at phase boundaries. A five-minute CLI watchdog covers discovery through shutdown, including a blocked driver. Catalogue loading retains its one-minute limit. The timing report requires a non-zero first entry and complete sample counts. An early successful exit without a report fails the command.
+
+This checks that the render schedule is advancing. Stage 3 still needs to verify visible content, submitted work, GPU completion and timing comparability. Keep both timing series separate.
+
+#### Stage 2 results
+
+Built with `cargo build --locked --release --bin animatrwr` on `feature/headless-benchmarking` with default features. Ran each command in a fresh process, sequentially. All four exited successfully with one cold entry, the expected samples in all five CSV rows and four cache snapshots. Commands, logs and exit codes are under `target/headless-review/5cd9f42/stage2/`.
+
+| Arguments to `animatrwr` | Target / presentation | Playing / paused samples | Exit / entry cycles |
+| --- | --- | ---: | ---: |
+| `benchmark --headless` | Image / n/a | 250 / 250 | 3 |
+| `bench --headless --preset standard` | Image / n/a | 500 / 500 | 10 |
+| `lab --headless --grid partial --skeleton overlay --language en-GB` | Image / n/a | 250 / 250 | 3 |
+| `benchmark` | Window / AutoNoVsync | 250 / 250 | 3 |
+
+The camera reported 800 × 600 logical and physical pixels at scale 1, 4× MSAA and `en-GB`. Vulkan used the NVIDIA GeForce RTX 5070 Ti with driver 617.42. Each run used `game/vanilla`, local `running`, local transport 150°–175°, 266 models and 562,442 points. First and last grids retained 266 cache misses and 4.70 MB of payload. Final hits were 802 for Quick and 2,671 for Standard.
+
+**Failures** — A missing installation, an incompatible rig, a missing or non-looping `running` clip and an unavailable backend (`WGPU_BACKEND=gl` on this build) each exited 1. Bevy's panic hook still prints its adapter diagnostic before the CLI startup error. `lab --headless --window-size 800x600` exited 2. None produced timing CSVs. Unit tests covered an absent renderer, stalled phase boundaries, incomplete samples and an early successful exit. A real driver hang and the five-minute timeout were not induced.
+
+**Regression checks** — `cargo fmt --all --check`, `cargo check --workspace --all-targets --locked`, [both strict Clippy checks](../../README.md#rust-and-clippy-checks) and `cargo test --workspace --locked` passed with 321 tests and 28 ignored. Reran the Stage 1 `tests::offscreen`, `f12_preserves_` and `installed_catalog_and_grid` selections separately. All five passed.
 
 ### Stage 3 — Verify rendering and calibrate timings
 
@@ -191,7 +216,7 @@ cargo run --release --locked --example outline_references -- --windowed --output
 | Checkpoint | Revision and evidence | Decision |
 | --- | --- | --- |
 | A · Windowless viewer | [Stage 1 checks based on `c8b418e`](#stage-1-windowless-viewer) | Signed off after the user confirmed `cargo dev` worked. Proceed to offscreen LAB BENCH. |
-| B · Offscreen benchmark | | |
+| B · Offscreen benchmark | [Stage 2 results based on `5cd9f42`](#stage-2-results) | User signed off. Proceed to rendering checks and timing calibration. |
 | C · Calibration | | |
 | D · Matched comparisons | | |
 | E · Reference parity | | |

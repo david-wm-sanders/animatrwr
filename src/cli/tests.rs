@@ -159,6 +159,11 @@ fn viewer_shorthand_never_leaks_into_another_command() {
     for args in [
         "--window-size 800x600 bench",
         "benchmark --window-size 800x600",
+        "bench --headless --window-size 800x600",
+        "--headless",
+        "view --headless",
+        "packages list --headless",
+        "render catalogue --headless -o portraits",
         "lab --show-rot-cycle",
         "--show-rot-cycle render catalogue -o portraits",
         "--language en-GB packages list",
@@ -217,6 +222,7 @@ fn all_benchmark_spellings_configure_the_same_timed_viewer() {
         assert_eq!(
             default.mode,
             ViewerMode::Benchmark {
+                headless: false,
                 preset: BenchmarkPreset::Quick,
                 partial_grid: false,
                 sticks: false,
@@ -224,7 +230,7 @@ fn all_benchmark_spellings_configure_the_same_timed_viewer() {
         );
         assert_eq!(default.rotation, RotationSettings::default());
         let selected = viewer(&format!(
-            "{command} --preset standard --grid partial --skeleton overlay \
+            "{command} --headless --preset standard --grid partial --skeleton overlay \
              --language en-GB --package winter --animations-from vanilla --rotation shortest-arc"
         ));
         assert_eq!(selected.language, Some("en-GB".parse().unwrap()));
@@ -234,6 +240,7 @@ fn all_benchmark_spellings_configure_the_same_timed_viewer() {
         assert_eq!(
             selected.mode,
             ViewerMode::Benchmark {
+                headless: true,
                 preset: BenchmarkPreset::Standard,
                 partial_grid: true,
                 sticks: true,
