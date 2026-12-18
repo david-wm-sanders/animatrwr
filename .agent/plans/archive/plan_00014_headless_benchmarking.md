@@ -4,7 +4,7 @@
 
 Run routine LAB BENCH comparisons without opening a window. Keep the real viewer, catalogue, animation, HUD and GPU workload. Keep windowed runs as the control for presentation and historical results.
 
-**First consumer** — [Plan 18, 6D.5](plan_00018_voxel_rendering.md#stage-6d--cpu-built-multi-draw-indirect) compares direct and multi-draw indirect submission with compute skinning on both sides. Resume that experiment after Checkpoint D. Explore GPU timings before designing the comparison report. Keep wall-clock comparisons available on every supported adapter.
+**First consumer** — [Plan 18, 6D.5](../plan_00018_voxel_rendering.md#stage-6d--cpu-built-multi-draw-indirect) compares direct and multi-draw indirect submission with compute skinning on both sides. Resume that experiment after Checkpoint D. Explore GPU timings before designing the comparison report. Keep wall-clock comparisons available on every supported adapter.
 
 ## Progress
 
@@ -24,11 +24,11 @@ Pause at each checkpoint. Record the revision, commands, evidence, limitations a
 
 | Existing path | What it proves | What to keep separate |
 | --- | --- | --- |
-| [Standalone playback](../../crates/bevy_voxel_anim/examples/playback.rs) and catalogue tests | CPU pose evaluation, clip timing and asset selection without a GPU | Use `VoxelPlaybackPlugin` for simulation. GPU benchmarks need the full `VoxelAnimPlugin`. |
-| [Photographrwr](../../src/plugins/photographrwr/runtime.rs) | Windowless GPU startup, offscreen targets and explicit shutdown | Keep the 60 Hz export runner, isolated camera, transparent output and PNG publication specific to exports. |
-| [F12 fixtures](../../src/plugins/viewer/photo.rs) | A real viewer camera can target an image with UI and sticks enabled. Frozen captures survive model switches. | Preserve the 320 × 240 fixture and its overlay exclusion checks. |
-| [Grid submission test](../../tests/voxel_submission.rs) | The real viewer renders to an 800 × 600 image and compares direct and indirect draws after camera motion and culling. | Its paused scene, hidden UI, 16 ms runner interval and screenshot waits suit pixel checks. |
-| [LAB BENCH](../../src/plugins/viewer/benchmark.rs) | Drives the grid, measures wall time between updates and reports cache snapshots and CSV results. | Reuse this state machine for both targets. Keep presentation, focus, desktop DPI and input latency checks windowed. |
+| [Standalone playback](../../../crates/bevy_voxel_anim/examples/playback.rs) and catalogue tests | CPU pose evaluation, clip timing and asset selection without a GPU | Use `VoxelPlaybackPlugin` for simulation. GPU benchmarks need the full `VoxelAnimPlugin`. |
+| [Photographrwr](../../../src/plugins/photographrwr/runtime.rs) | Windowless GPU startup, offscreen targets and explicit shutdown | Keep the 60 Hz export runner, isolated camera, transparent output and PNG publication specific to exports. |
+| [F12 fixtures](../../../src/plugins/viewer/photo.rs) | A real viewer camera can target an image with UI and sticks enabled. Frozen captures survive model switches. | Preserve the 320 × 240 fixture and its overlay exclusion checks. |
+| [Grid submission test](../../../tests/voxel_submission.rs) | The real viewer renders to an 800 × 600 image and compares direct and indirect draws after camera motion and culling. | Its paused scene, hidden UI, 16 ms runner interval and screenshot waits suit pixel checks. |
+| [LAB BENCH](../../../src/plugins/viewer/benchmark.rs) | Drives the grid, measures wall time between updates and reports cache snapshots and CSV results. | Reuse this state machine for both targets. Keep presentation, focus, desktop DPI and input latency checks windowed. |
 
 Plan 30 verified **266 / 266 / 119** submitted characters for the installed vanilla full, moved and partial test cameras. All three direct and native multi-draw image pairs matched. These counts describe that fixture, catalogue and pose. The timed partial camera and other installations need their own matched controls.
 
@@ -63,11 +63,11 @@ flowchart TD
 
 ### Stage 1 — Establish controls and share windowless startup
 
-- [x] Record a fresh windowed release Quick control with the [LAB BENCH skill](../skills/benchmark-lab-bench/SKILL.md). Save the full command, build features, adapter, driver, backend, actual viewport, scale, projection, MSAA, package, library and output. Reuse Plan 30's results as context. Defer the outline controls until Stage 5.
-- [x] Trace startup in [main](../../src/main.rs), Photographrwr, F12, the grid fixture and [index growth test](../../tests/shared_index_buffer.rs). Identify who owns asset-source registration, plugins, camera creation, image lifetime, pacing and exit. Preserve source registration before Bevy's asset plugin.
+- [x] Record a fresh windowed release Quick control with the [LAB BENCH skill](../../skills/benchmark-lab-bench/SKILL.md). Save the full command, build features, adapter, driver, backend, actual viewport, scale, projection, MSAA, package, library and output. Reuse Plan 30's results as context. Defer the outline controls until Stage 5.
+- [x] Trace startup in [main](../../../src/main.rs), Photographrwr, F12, the grid fixture and [index growth test](../../../tests/shared_index_buffer.rs). Identify who owns asset-source registration, plugins, camera creation, image lifetime, pacing and exit. Preserve source registration before Bevy's asset plugin.
 - [x] Extract a small application-level helper for common windowless GPU setup. Use no primary window, disable Winit, keep one schedule runner and require explicit exit. Let each caller choose pacing and target settings. Keep benchmark logic out of the reusable animation crate. Avoid expanding the public API just to share test setup.
-- [x] Retarget the existing [viewer camera](../../src/plugins/viewer/camera.rs) before the first render. Hold the image handle and preserve the dark clear colour, projection, scene layers, default UI camera and green gizmos. Avoid a second camera or dummy window.
-- [x] Audit window queries, input and UI sizing. Supply the image's 800 × 600 logical extent at scale 1 to the [toolbar](../../src/plugins/viewer/ui/tools/layout.rs) and [HUD](../../src/plugins/viewer/ui/hud.rs) while preserving windowed sizing.
+- [x] Retarget the existing [viewer camera](../../../src/plugins/viewer/camera.rs) before the first render. Hold the image handle and preserve the dark clear colour, projection, scene layers, default UI camera and green gizmos. Avoid a second camera or dummy window.
+- [x] Audit window queries, input and UI sizing. Supply the image's 800 × 600 logical extent at scale 1 to the [toolbar](../../../src/plugins/viewer/ui/tools/layout.rs) and [HUD](../../../src/plugins/viewer/ui/hud.rs) while preserving windowed sizing.
 
 **Checkpoint A** — Render a known character and the viewer HUD to a non-empty target with zero window entities and no Winit plugin. Verify dimensions and layout. Rerun the grid, F12 and Photographrwr GPU fixtures. Confirm ordinary viewer startup with the user.
 
@@ -90,15 +90,15 @@ The unchanged run is under `target/headless-review/c8b418e/windowed-quick/`. The
 | Host | Registration and target ownership | Pacing and exit |
 | --- | --- | --- |
 | Windowed viewer and LAB BENCH | `prepare_viewer` configures sources before `DefaultPlugins`. `ViewerPlugin` creates the scene camera and Winit supplies the primary window. | LAB BENCH requests continuous updates and exits through its measurement state machine. |
-| Photographrwr | [CLI shutdown wrapper](../../src/plugins/photographrwr/shutdown.rs) configures the package first. [Capture](../../src/plugins/photographrwr/capture.rs) retains its target and isolated cameras. | 60 Hz runner, preparation deadlines, watchdog and explicit exit. |
+| Photographrwr | [CLI shutdown wrapper](../../../src/plugins/photographrwr/shutdown.rs) configures the package first. [Capture](../../../src/plugins/photographrwr/capture.rs) retains its target and isolated cameras. | 60 Hz runner, preparation deadlines, watchdog and explicit exit. |
 | F12 fixtures | The installed case registers RWR first. The embedded case needs no installation. The viewer camera owns the 320 × 240 target. F12 uses a separate frozen capture. | 16 ms loop, assertions and bounded exit. |
 | Grid and index growth integration tests | The grid registers vanilla and retains its target in `Comparison`. The index test owns synthetic assets, camera and target in its test scene. | Both use 16 ms loops, bounded screenshot checks and explicit exit. |
 
 #### Stage 1 windowless viewer
 
-The private [startup helper](../../src/plugins/windowless.rs) installs the GPU plugins, a caller-supplied schedule runner and `VoxelAnimPlugin` without Winit or a primary window. Photographrwr retains its original pace and shutdown policy. The [viewer fixtures](../../src/plugins/viewer/tests/offscreen.rs) share a `PostStartup` system that assigns an RGBA8 sRGB image to the existing camera. Its strong handle keeps the image alive. F12 retains the 16 ms runner. The new tests use the runner's no-wait default. The separate integration binaries still exercise their own host setup without requiring a new public API.
+The private [startup helper](../../../src/plugins/windowless.rs) installs the GPU plugins, a caller-supplied schedule runner and `VoxelAnimPlugin` without Winit or a primary window. Photographrwr retains its original pace and shutdown policy. The [viewer fixtures](../../../src/plugins/viewer/tests/offscreen.rs) share a `PostStartup` system that assigns an RGBA8 sRGB image to the existing camera. Its strong handle keeps the image alive. F12 retains the 16 ms runner. The new tests use the runner's no-wait default. The separate integration binaries still exercise their own host setup without requiring a new public API.
 
-The [UI](../../src/plugins/viewer/ui/mod.rs) uses the primary window when present and otherwise reads the viewer target's image size divided by its scale. Timed mode disables input and omits the toolbar. Tab navigation and fullscreen require a primary window, and the grid cursor query tolerates no matches. The progress HUD has 776 px available at 800 × 600, compared with 494 px beside the interactive tools.
+The [UI](../../../src/plugins/viewer/ui/mod.rs) uses the primary window when present and otherwise reads the viewer target's image size divided by its scale. Timed mode disables input and omits the toolbar. Tab navigation and fullscreen require a primary window, and the grid cursor query tolerates no matches. The progress HUD has 776 px available at 800 × 600, compared with 494 px beside the interactive tools.
 
 The first capture check found a prepared skeleton while the status panel still had automatic width. Reading the image size alone did not establish HUD readiness. Wait for the selected clip's text before checking layout, then retry one readback at a time until the character, status text and frame statistics are visible. Keep a timeout. Carry this distinction between asset, UI and render readiness into Stage 2.
 
@@ -106,7 +106,7 @@ The embedded `soldier_agent_female_xmas` rendered with `dancing, flossing`, one 
 
 **Verification on `feature/headless-benchmarking`** — Logs are under `target/headless-review/c8b418e/stage1/`. The toolbar test confirmed that the primary window takes precedence and a 1,600 × 1,200 image at scale 2 gives the 800 × 600 layout when the window is absent.
 
-- `cargo fmt --all --check`, `cargo check --workspace --all-targets --locked` and [both strict Clippy checks](../../README.md#rust-and-clippy-checks) passed. `cargo test --workspace --locked` passed 318 tests with 28 ignored.
+- `cargo fmt --all --check`, `cargo check --workspace --all-targets --locked` and [both strict Clippy checks](../../../README.md#rust-and-clippy-checks) passed. `cargo test --workspace --locked` passed 318 tests with 28 ignored.
 - Ran the GPU and installation fixtures separately with `cargo test --locked -p animatrwr <selection> -- --ignored --test-threads=1`. Passed `--lib tests::offscreen`, `--lib f12_preserves_`, `--bin animatrwr photographrwr_`, `--test voxel_submission`, `--test shared_index_buffer` and `--lib installed_catalog_and_grid`.
 - Repeated `--test voxel_submission` with `--features bevy_voxel_anim/experimental-multi-draw`. All three image pairs matched byte for byte. The native multi-draw trace showed 266 characters in the full views and 119 in the partial view.
 
@@ -114,9 +114,9 @@ Camera retargeting remains in the viewer test module until Stage 2 introduces th
 
 ### Stage 2 — Run LAB BENCH offscreen
 
-- [x] Route `--headless` through [BenchmarkArgs](../../src/cli/benchmark.rs), `ViewerMode::Benchmark` and the existing viewer setup. Test aliases, defaults and invalid combinations. Apply continuous Winit settings only to visible runs.
+- [x] Route `--headless` through [BenchmarkArgs](../../../src/cli/benchmark.rs), `ViewerMode::Benchmark` and the existing viewer setup. Test aliases, defaults and invalid combinations. Apply continuous Winit settings only to visible runs.
 - [x] Keep the full-detail catalogue, looping `running` clip, real animation time, `ToggleGrid` messages, camera distances, progress HUD and optional green sticks. Run offscreen without a deliberate delay. Keep PNG readback, verbose tracing, file writes and forced GPU waits outside timed samples.
-- [x] Preserve the [measurement boundaries](../../src/plugins/viewer/benchmark.rs) below. Retain the separate first entry, paused repeat transitions, five CSV scenarios and `scenario,samples,median_ms,p95_ms` header. Preserve `geometry_cache`, `voxel_bindings`, rotation and package reports.
+- [x] Preserve the [measurement boundaries](../../../src/plugins/viewer/benchmark.rs) below. Retain the separate first entry, paused repeat transitions, five CSV scenarios and `scenario,samples,median_ms,p95_ms` header. Preserve `geometry_cache`, `voxel_bindings`, rotation and package reports.
 - [x] Add a separate metadata line for target, actual physical and logical size, scale, MSAA, backend, adapter, driver and locale. Report presentation as inapplicable offscreen. Retain `AutoNoVsync` for the windowed control.
 - [x] Fail with a diagnostic and non-zero exit on unavailable GPU, missing or incompatible content, invalid clip, stalled rendering or incomplete samples. Bound startup and shutdown. Never silently open a window or substitute embedded content. Optional GPU jobs may explicitly skip unavailable hardware.
 
@@ -129,9 +129,9 @@ Camera retargeting remains in the viewer test module until Stage 2 introduces th
 
 #### Stage 2 implementation · based on `5cd9f42`
 
-The [CLI](../../src/main.rs) uses the same discovery, preset and viewer configuration for both targets. [ViewerPlugin::install_offscreen](../../src/plugins/viewer/mod.rs) now owns the image setup shared with the Stage 1 and F12 fixtures. The timed CLI supplies Bevy's default schedule runner with no wait. Only a host with Winit requests continuous window updates.
+The [CLI](../../../src/main.rs) uses the same discovery, preset and viewer configuration for both targets. [ViewerPlugin::install_offscreen](../../../src/plugins/viewer/mod.rs) now owns the image setup shared with the Stage 1 and F12 fixtures. The timed CLI supplies Bevy's default schedule runner with no wait. Only a host with Winit requests continuous window updates.
 
-The [render check](../../src/plugins/viewer/benchmark/target.rs) advances a counter during render cleanup when a camera has a view target. The benchmark checks for progress at phase boundaries. A five-minute CLI watchdog covers discovery through shutdown, including a blocked driver. Catalogue loading retains its one-minute limit. The timing report requires a non-zero first entry and complete sample counts. An early successful exit without a report fails the command.
+The [render check](../../../src/plugins/viewer/benchmark/target.rs) advances a counter during render cleanup when a camera has a view target. The benchmark checks for progress at phase boundaries. A five-minute CLI watchdog covers discovery through shutdown, including a blocked driver. Catalogue loading retains its one-minute limit. The timing report requires a non-zero first entry and complete sample counts. An early successful exit without a report fails the command.
 
 This checks that the render schedule is advancing. Stage 3 still needs to verify visible content, submitted work, GPU completion and timing comparability. Keep both timing series separate.
 
@@ -150,7 +150,7 @@ The camera reported 800 × 600 logical and physical pixels at scale 1, 4× MSAA 
 
 **Failures** — A missing installation, an incompatible rig, a missing or non-looping `running` clip and an unavailable backend (`WGPU_BACKEND=gl` on this build) each exited 1. Bevy's panic hook still prints its adapter diagnostic before the CLI startup error. `lab --headless --window-size 800x600` exited 2. None produced timing CSVs. Unit tests covered an absent renderer, stalled phase boundaries, incomplete samples and an early successful exit. A real driver hang and the five-minute timeout were not induced.
 
-**Regression checks** — `cargo fmt --all --check`, `cargo check --workspace --all-targets --locked`, [both strict Clippy checks](../../README.md#rust-and-clippy-checks) and `cargo test --workspace --locked` passed with 321 tests and 28 ignored. Reran the Stage 1 `tests::offscreen`, `f12_preserves_` and `installed_catalog_and_grid` selections separately. All five passed.
+**Regression checks** — `cargo fmt --all --check`, `cargo check --workspace --all-targets --locked`, [both strict Clippy checks](../../../README.md#rust-and-clippy-checks) and `cargo test --workspace --locked` passed with 321 tests and 28 ignored. Reran the Stage 1 `tests::offscreen`, `f12_preserves_` and `installed_catalog_and_grid` selections separately. All five passed.
 
 ### Stage 3 — Verify rendering and calibrate timings
 
@@ -202,7 +202,7 @@ Used a separate local copy of `cf71ec9` under `experiments/headless-review/cf71e
 | Full | 266 | 266 | 3,374,652 | 532 | 16,931 |
 | Partial | 266 | 173 | 2,195,574 | 346 | 40,599 |
 
-**Work submitted.** Counted [direct calls](../../crates/bevy_voxel_anim/src/render/draw.rs), [indirect members](../../crates/bevy_voxel_anim/src/render/indirect.rs) and [skinning work](../../crates/bevy_voxel_anim/src/render/skinning/dispatch.rs) at the submission sites. Each visible character used two instances. Direct paths issued one indexed call per character. Native multi-draw issued one call containing all visible draws. The partial camera saw 171–173 characters during playback as bounds moved. The original fixture's 119 belongs to a different camera.
+**Work submitted.** Counted [direct calls](../../../crates/bevy_voxel_anim/src/render/draw.rs), [indirect members](../../../crates/bevy_voxel_anim/src/render/indirect.rs) and [skinning work](../../../crates/bevy_voxel_anim/src/render/skinning/dispatch.rs) at the submission sites. Each visible character used two instances. Direct paths issued one indexed call per character. Native multi-draw issued one call containing all visible draws. The partial camera saw 171–173 characters during playback as bounds moved. The original fixture's 119 belongs to a different camera.
 
 The default path used vertex skinning. The experimental multi-draw build reported native support. Used `NoIndirectDrawing` on the camera to force the compute direct control in that build. Both compute paths dispatched once per playing sample for the visible characters, recomputed the pause pose once and reused it throughout paused sampling. Both took the vertex path on single-character warmup frame zero while compute preparation became ready. No measured grid sample fell back. Emulated multi-draw and the separate compute-only release build remain unverified here.
 
@@ -223,8 +223,8 @@ Keep all probes out of ordinary runs. The instrumented Standard vertex image run
 Can Bevy explain how much GPU time goes into skinning and drawing the grid? Use a local experiment under `experiments/` with the full-grid Quick workload and `bevy_voxel_anim/experimental-compute-skinning`. Keep profiling opt-in and the ordinary timing CSV unchanged.
 
 - [x] Check timestamp and pipeline statistics support on the adapter and which features the device enabled. Record unavailable metrics explicitly.
-- [x] Enable Bevy's `RenderDiagnosticsPlugin` alone first. Inventory CPU and GPU timings and counters. Label `main_opaque_pass_3d` as the whole opaque pass, which includes the [voxel draws](../../crates/bevy_voxel_anim/src/render/draw.rs).
-- [x] Try one diagnostic span around the [compute skinning pass](../../crates/bevy_voxel_anim/src/render/skinning/dispatch.rs). Distinguish dispatch, paused centre reuse and vertex fallback. Avoid per-character queries or splitting the opaque pass.
+- [x] Enable Bevy's `RenderDiagnosticsPlugin` alone first. Inventory CPU and GPU timings and counters. Label `main_opaque_pass_3d` as the whole opaque pass, which includes the [voxel draws](../../../crates/bevy_voxel_anim/src/render/draw.rs).
+- [x] Try one diagnostic span around the [compute skinning pass](../../../crates/bevy_voxel_anim/src/render/skinning/dispatch.rs). Distinguish dispatch, paused centre reuse and vertex fallback. Avoid per-character queries or splitting the opaque pass.
 - [x] Check whether delayed results can be matched to source frames and playback phases. Count missing samples and drain outside sampling. Compare repeated profiling-off and profiling-on runs of the same release build against A/A variation.
 
 **Checkpoint C.5** — Review sample coverage, measurement scope and overhead. Decide which metrics, if any, belong in a separate diagnostic report alongside Stage 4. Keep CPU argument construction, uploads and submission costs separate from GPU timings. If Bevy cannot provide reliable results, record the limitation and defer custom query buffers or external profiling. Stage 4 can proceed with wall-clock measurements alone.
@@ -286,7 +286,7 @@ The independent off/off differences ranged from −0.031 to +0.034 ms playing an
 
 #### Stage 4 results
 
-[Compare-LabBench.ps1](../../scripts/Compare-LabBench.ps1) starts with three pairs of the same release executable. Supply `-Candidate` and `-Difference` for a second series, or use `-CompareOverlay` to change only the skeleton overlay. Each series runs AB, BA, AB by default. Use `-Windowed` for visible controls. The script checks SHA-256 before each launch, clears verbose Rust logging in child processes and saves each command, exit code, both streams and parsed results. Use a fresh output directory.
+[Compare-LabBench.ps1](../../../scripts/Compare-LabBench.ps1) starts with three pairs of the same release executable. Supply `-Candidate` and `-Difference` for a second series, or use `-CompareOverlay` to change only the skeleton overlay. Each series runs AB, BA, AB by default. Use `-Windowed` for visible controls. The script checks SHA-256 before each launch, clears verbose Rust logging in child processes and saves each command, exit code, both streams and parsed results. Use a fresh output directory.
 
 ```powershell
 .\scripts\benchmark\Test-Report.ps1
@@ -295,7 +295,7 @@ The independent off/off differences ranged from −0.031 to +0.034 ms playing an
     -CompareOverlay -Output target/headless-review/4901c45/overlay
 ```
 
-The [report parser](../../scripts/benchmark/Report.ps1) writes per-run timings and signed B − A changes to `pairs.csv`. In `summary.csv`, noise is the largest absolute A/A difference for that scenario and statistic. Report the median of pair differences and the median of pair percentages separately. Fewer than three pairs or a median within noise is inconclusive. Outside noise, require a consistent direction for an advisory signal. Keep headless p95, transitions and partial grids exploratory. Transition p95 is the slowest cycle. Cold entry has one sample per process.
+The [report parser](../../../scripts/benchmark/Report.ps1) writes per-run timings and signed B − A changes to `pairs.csv`. In `summary.csv`, noise is the largest absolute A/A difference for that scenario and statistic. Report the median of pair differences and the median of pair percentages separately. Fewer than three pairs or a median within noise is inconclusive. Outside noise, require a consistent direction for an advisory signal. Keep headless p95, transitions and partial grids exploratory. Transition p95 is the slowest cycle. Cold entry has one sample per process.
 
 **Quick trial.** Used the [Stage 3 release binary](#stage-3-timing-controls--cf71ec9) with the same hash, RTX 5070 Ti, Vulkan 617.42, 800 × 600 image, 4× MSAA, en-GB, vanilla local `running`, 266 models and 562,442 points. All 12 processes completed. Positive values mean slower with the overlay enabled.
 
@@ -306,7 +306,7 @@ The [report parser](../../scripts/benchmark/Report.ps1) writes per-run timings a
 
 This confirms sensitivity to extra drawing on this setup. Repeat with Standard before claiming a regression. No direct versus indirect timing comparison was attempted.
 
-**Checks on Windows PowerShell 5.1.** The [offline tests](../../scripts/benchmark/Test-Report.ps1) passed, including malformed, missing and duplicate rows, wrong sample counts, non-finite timings, workload and adapter mismatches, reported fallback, paired arithmetic and exploratory labels. Replayed all 36 Stage 3 reports and the pre-headless Stage 1 control. Older windows require an adapter log and leave actual viewport, MSAA and locale unverified.
+**Checks on Windows PowerShell 5.1.** The [offline tests](../../../scripts/benchmark/Test-Report.ps1) passed, including malformed, missing and duplicate rows, wrong sample counts, non-finite timings, workload and adapter mismatches, reported fallback, paired arithmetic and exploratory labels. Replayed all 36 Stage 3 reports and the pre-headless Stage 1 control. Older windows require an adapter log and leave actual viewport, MSAA and locale unverified.
 
 Local evidence under `target/headless-review/4901c45/` includes a one-pair Standard smoke test using identical release copies and a spaced installation path, an A/A-only run with inherited trace settings, and a rejected CLI error (exit 2). In `build-mismatch/`, deliberately declaring the vertex candidate as compute-enabled rejected AB-01-B. Logs survived, neither CSV was published and repeating the output path was refused.
 
@@ -319,25 +319,25 @@ Local evidence under `target/headless-review/4901c45/` includes a one-pair Stand
 | A · Direct | `bevy_voxel_anim/experimental-compute-skinning` | Compute centres and direct indexed draws |
 | B · Indirect | `bevy_voxel_anim/experimental-multi-draw` | Compute centres and actual indirect groups, with native or emulated support identified |
 
-Build and save A before building B, since both produce the same executable name. Use the [submission fixture](../../tests/voxel_submission.rs) for correctness. Confirm the paths on the actual release binaries outside timing and report any fallback during sampling. Exclude fallback runs from the intended comparison. Keep the default vertex renderer as a separate reference.
+Build and save A before building B, since both produce the same executable name. Use the [submission fixture](../../../tests/voxel_submission.rs) for correctness. Confirm the paths on the actual release binaries outside timing and report any fallback during sampling. Exclude fallback runs from the intended comparison. Keep the default vertex renderer as a separate reference.
 
-**Checkpoint D** — Demonstrate the A/A report and rejection of a mismatched pair. Agree on the calibrated workloads and hand the performance comparison back to [Plan 18](plan_00018_voxel_rendering.md#stage-6d--cpu-built-multi-draw-indirect). Stages 5–6 can proceed independently.
+**Checkpoint D** — Demonstrate the A/A report and rejection of a mismatched pair. Agree on the calibrated workloads and hand the performance comparison back to [Plan 18](../plan_00018_voxel_rendering.md#stage-6d--cpu-built-multi-draw-indirect). Stages 5–6 can proceed independently.
 
 ### Stage 5 — Extend visual regression checks
 
 The outline example now defaults to headless capture. Use `--windowed` for the visible control. The benchmark CLI still defaults to a window.
 
-- [x] Before changing the [outline example](../../examples/outline_references.rs), capture two windowed controls in separate directories. Preserve the optional installation path, default `target/outline-references/` output and all eight filenames. Leave the [historical two-camera references](../../docs/outline-baseline/README.md) untouched.
+- [x] Before changing the [outline example](../../../examples/outline_references.rs), capture two windowed controls in separate directories. Preserve the optional installation path, default `target/outline-references/` output and all eight filenames. Leave the [historical two-camera references](../../../docs/outline-baseline/README.md) untouched.
 - [x] Use `Screenshot::image` for the offscreen path. Preserve 800 × 600 RGB output, dark background, 4× MSAA, hidden HUD and sticks, paused `running` at 0.100 s, camera transforms, visibility and depth swaps.
 - [x] Replace fixed 120- and 15-frame waits with asset, pose, pipeline and draw readiness followed by a complete rendered frame. Match one outstanding readback to the scene. Fail on timeouts, stale or blank images, missing files and incorrect dimensions.
 - [x] Add a separate image comparison mode for prebuilt examples. Compare two offscreen repeats with the matching visible controls in the same colour space. Start with exact decoded pixels. Report changed counts, maximum channel delta and difference bounds. Save both images and a difference image on failure. Investigate format, gamma, MSAA and scale before reviewing any per-fixture tolerance. Never overwrite references automatically.
-- [x] Add an opt-in HUD fixture with fixed pose, FPS, frame time, progress, language and notices. Test British English and expanded text. Keep transparent exports under the [Photographrwr workflow](../skills/photographrwr/SKILL.md).
+- [x] Add an opt-in HUD fixture with fixed pose, FPS, frame time, progress, language and notices. Test British English and expanded text. Keep transparent exports under the [Photographrwr workflow](../../skills/photographrwr/SKILL.md).
 
 **Checkpoint E** — Review all eight pairs and verify a deliberate pose or camera change is detected. Switch the example to headless by default only after approval.
 
 #### Stage 5 results
 
-**18 December 2026 · based on `90a691d`.** Captured two controls with the original release example in separate working directories before editing it. Rebuilt with default features and ran the new [example](../../examples/outline_references.rs) twice in each mode. All runs used the same RTX 5070 Ti, Vulkan driver 617.42 and installed vanilla catalogue of 266 models. Kept the historical references untouched.
+**18 December 2026 · based on `90a691d`.** Captured two controls with the original release example in separate working directories before editing it. Rebuilt with default features and ran the new [example](../../../examples/outline_references.rs) twice in each mode. All runs used the same RTX 5070 Ti, Vulkan driver 617.42 and installed vanilla catalogue of 266 models. Kept the historical references untouched.
 
 | Comparison | Result |
 | --- | --- |
@@ -346,11 +346,11 @@ The outline example now defaults to headless capture. Use `--windowed` for the v
 | Revised windowed vs headless, both runs | 8/8 exact each |
 | Deliberate camera change, `close.png` vs `side.png` | Correctly failed with 75,796 changed pixels, maximum channel delta 240 and inclusive bounds (93, 22) to (569, 532) |
 
-Inspected the grid, agent and panda depth swaps and all five single-character cameras. The [comparator](../../examples/outline_references/images.rs) found zero differing RGB channels across 56 matched image pairs. No tolerance was needed on this adapter. The deliberate failure saved both inputs and an absolute difference under `camera-change/image/`. Missing inputs and attempts to overwrite an existing capture returned errors.
+Inspected the grid, agent and panda depth swaps and all five single-character cameras. The [comparator](../../../examples/outline_references/images.rs) found zero differing RGB channels across 56 matched image pairs. No tolerance was needed on this adapter. The deliberate failure saved both inputs and an absolute difference under `camera-change/image/`. Missing inputs and attempts to overwrite an existing capture returned errors.
 
 The capture waits for the full catalogue and a paused pose, stable visible billboards, pipeline readiness and draw confirmation for each visible character. It checks one draw per frame using the renderer's existing acknowledgement, so a dense grid can take longer than a single character. Only one screenshot can be outstanding. The whole run has a 90 s timeout. This is an untimed correctness check.
 
-**HUD.** The [opt-in tests](../../src/plugins/viewer/tests/offscreen.rs) use the embedded character without requiring an installation. Freeze `dancing, flossing` at 0.100 s, the clock at 60.0 FPS (16.67 ms), Quick single warmup at 20/30 and notices off. Require the selected language, visible character, status and statistics, then two identical readbacks before saving an RGB image. Expanded text remains test-only. Both locales reproduced exactly across separate test processes. Changing language affected 13,163 pixels. The expanded labels fit in the panel at 800 × 600.
+**HUD.** The [opt-in tests](../../../src/plugins/viewer/tests/offscreen.rs) use the embedded character without requiring an installation. Freeze `dancing, flossing` at 0.100 s, the clock at 60.0 FPS (16.67 ms), Quick single warmup at 20/30 and notices off. Require the selected language, visible character, status and statistics, then two identical readbacks before saving an RGB image. Expanded text remains test-only. Both locales reproduced exactly across separate test processes. Changing language affected 13,163 pixels. The expanded labels fit in the panel at 800 × 600.
 
 **Reproduction.** Local evidence is under `target/headless-review/90a691d/stage5/` in `original1`, `original2`, `window1`, `window2`, `headless1`, `headless2`, `hud2` and `hud3`. Use fresh paths for new captures. Without `ANIMATRWR_HUD_OUTPUT` the tests still check the images in memory.
 
@@ -370,8 +370,8 @@ Remove-Item Env:ANIMATRWR_HUD_OUTPUT
 
 ### Stage 6 — Verify and document the workflow
 
-- [x] Run the [workspace checks](../../AGENTS.md#verification) plus installed-content and GPU fixtures. Verify viewer startup, F12, transparent exports, visible and offscreen benchmarks, and the reference example.
-- [x] Update the [README](../../README.md), [LAB BENCH skill](../skills/benchmark-lab-bench/SKILL.md) and [Photographrwr skill](../skills/photographrwr/SKILL.md#viewer-regression-checks) with verified commands, prerequisites, artifact paths and guidance on which mode to use.
+- [x] Run the [workspace checks](../../../AGENTS.md#verification) plus installed-content and GPU fixtures. Verify viewer startup, F12, transparent exports, visible and offscreen benchmarks, and the reference example.
+- [x] Update the [README](../../../README.md), [LAB BENCH skill](../../skills/benchmark-lab-bench/SKILL.md) and [Photographrwr skill](../../skills/photographrwr/SKILL.md#viewer-regression-checks) with verified commands, prerequisites, artifact paths and guidance on which mode to use.
 - [x] User review in `cargo dev` — Check normal startup, enter and leave the grid with X, then press F12 in single view and check the saved pose.
 
 **Checkpoint F** — Routine text and PNG checks run unattended. Every report identifies its execution path. Invalid runs cannot pass. Windowed controls remain available for presentation, input and historical comparisons.
@@ -389,7 +389,7 @@ Remove-Item Env:ANIMATRWR_HUD_OUTPUT
 | Quick full grid | Both `benchmark --headless` and `benchmark` finished all five CSV rows. Playing and paused medians were 1.256 / 1.161 ms on the image and 1.550 / 1.478 ms in the window. These are single workflow checks with different presentation costs. |
 | Reports and failures | The offline report tests passed. One A/A pair produced `smoke/comparison.json`, `pairs.csv`, `summary.csv` and per-run logs. One pair cannot establish noise or performance. An unknown package, incomplete image set and changed camera each exited 1. The camera change again identified 75,796 pixels. |
 
-After the [workspace checks](../../AGENTS.md#verification), run the GPU tests serially. The commands below cover the default renderer. Plan 18 still needs separate evidence of actual compute and indirect submissions.
+After the [workspace checks](../../../AGENTS.md#verification), run the GPU tests serially. The commands below cover the default renderer. Plan 18 still needs separate evidence of actual compute and indirect submissions.
 
 ```powershell
 cargo test --locked --example outline_references
@@ -401,7 +401,7 @@ powershell -NoProfile -File scripts/benchmark/Test-Report.ps1
 cargo build --release --locked -p animatrwr --bin animatrwr --example outline_references
 ```
 
-Use the [outline commands](../../README.md#rendering-checklist) and [benchmark commands](../skills/benchmark-lab-bench/SKILL.md#run-a-single-benchmark) on the resulting binaries. The startup and F12 fixtures run offscreen. The visible control exercised window creation and rendering. The user signed off on interactive startup, grid switching and F12 capture in `cargo dev`.
+Use the [outline commands](../../../README.md#rendering-checklist) and [benchmark commands](../../skills/benchmark-lab-bench/SKILL.md#run-a-single-benchmark) on the resulting binaries. The startup and F12 fixtures run offscreen. The visible control exercised window creation and rendering. The user signed off on interactive startup, grid switching and F12 capture in `cargo dev`.
 
 ## Review log
 
@@ -417,5 +417,5 @@ Use the [outline commands](../../README.md#rendering-checklist) and [benchmark c
 
 ## Future workloads
 
-- For [pose evaluation](plan_00018_voxel_rendering.md#parallel-cpu-and-gpu-pose-evaluation), measure CPU-only sampling separately from end-to-end frame times. Record clip and clock distribution, paused fraction, character and point counts, features, worker count and active paths. Keep Quick and Standard unchanged.
-- If the [archived grid transition regression](archive/plan_00013_lab_bench_transition_regression.md) returns, verify it with matched visible runs and interactive X switches. The historical **+5.180 ms** warm-entry result was windowed.
+- For [pose evaluation](../plan_00018_voxel_rendering.md#parallel-cpu-and-gpu-pose-evaluation), measure CPU-only sampling separately from end-to-end frame times. Record clip and clock distribution, paused fraction, character and point counts, features, worker count and active paths. Keep Quick and Standard unchanged.
+- If the [archived grid transition regression](plan_00013_lab_bench_transition_regression.md) returns, verify it with matched visible runs and interactive X switches. The historical **+5.180 ms** warm-entry result was windowed.
