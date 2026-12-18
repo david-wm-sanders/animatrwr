@@ -102,6 +102,9 @@ fn verify_masks(
 }
 
 #[derive(Resource)]
+struct Frames(std::sync::mpsc::Sender<Vec<u8>>);
+
+#[derive(Resource)]
 struct Comparison {
     image: Handle<Image>,
     entered: bool,
@@ -159,6 +162,7 @@ fn capture(
     catalog: Res<LoadedCatalog>,
     status: Res<bevy_voxel_anim::VoxelRenderStatus>,
     players: Query<&AnimationPlayer>,
+    draws: Query<(&bevy_voxel_anim::BillboardDraw, &ViewVisibility)>,
     camera: Single<(Entity, &mut Transform), MainCamera>,
 ) {
     let Some(wait) = state.wait else { return };
@@ -170,9 +174,9 @@ fn capture(
     let (id, mut transform) = camera.into_inner();
     let target = Vec3::Y * 27.5;
     let offset = match state.shot / 2 {
-        0 => Vec3::new(1250., 1550., 1250.),
-        1 => Vec3::new(1060., 1550., 1410.),
-        _ => Vec3::new(240., 315., 240.),
+        0 => Vec3::new(240., 315., 240.),
+        1 => Vec3::new(1250., 1550., 1250.),
+        _ => Vec3::new(1060., 1550., 1410.),
     };
     *transform = Transform::from_translation(target + offset).looking_at(target, Vec3::Y);
     if wait == 8 {
@@ -192,7 +196,18 @@ fn capture(
                 && (!state.shot.is_multiple_of(2) || r.indirect == 0)),
             "unexpected grid submission {report:?}"
         );
-        info!("Grid comparison shot {} {report:?}", state.shot);
+        // In this fixture all characters are eligible. Compare the required
+        // spans independently of retained buffer capacity after grid entry.
+        let all: usize = draws.iter().map(|(d, _)| d.point_count).sum();
+        let visible: usize = draws
+            .iter()
+            .filter(|(_, v)| v.get())
+            .map(|(d, _)| d.point_count)
+            .sum();
+        info!(
+            "Grid comparison shot {} centres={visible}/{all} {report:?}",
+            state.shot
+        );
         commands
             .spawn(Screenshot::image(state.image.clone()))
             .observe(compare);
@@ -201,6 +216,7 @@ fn capture(
 
 fn compare(
     event: On<ScreenshotCaptured>,
+    frames: Res<Frames>,
     mut state: ResMut<Comparison>,
     mut exit: MessageWriter<AppExit>,
 ) {
@@ -208,6 +224,7 @@ fn compare(
     assert_eq!(pixels.len(), 800 * 600 * 4);
     if let Some(reference) = state.reference.take() {
         assert!(pixels == reference, "Image mismatch on shot {}", state.shot);
+        assert!(frames.0.send(reference.clone()).is_ok());
         state.previous = Some(reference);
     } else {
         assert!(pixels.chunks_exact(4).any(|p| p != &pixels[..4]));
@@ -228,24 +245,33 @@ fn compare(
 #[test]
 #[ignore = "requires a graphics adapter and installed vanilla catalogue"]
 fn paused_grid_matches_direct_draws_after_camera_motion_and_culling() {
-    run_grid(false);
+    run_grid(false, false);
 }
 
 #[test]
 #[ignore = "requires a compute-capable adapter and installed vanilla catalogue"]
 fn gpu_visibility_matches_moving_grid_and_secondary_cameras() {
-    run_grid(true);
+    let reference = run_grid(true, false);
+    let masked = run_grid(true, true);
+    assert!(
+        reference == masked,
+        "GPU-masked images differ from CPU visibility"
+    );
 }
 
-fn run_grid(probe: bool) {
+fn run_grid(probe: bool, masked: bool) -> Vec<Vec<u8>> {
+    use bevy_voxel_anim::{VoxelFallback, VoxelPath, VoxelRenderPreferences};
     let mut app = App::new();
+    let (frames, images) = std::sync::mpsc::channel();
+    app.insert_resource(Frames(frames));
     if probe {
         app.init_resource::<bevy_voxel_anim::VoxelVisibilityProbe>();
     }
-    app.insert_resource(bevy_voxel_anim::VoxelRenderPreferences::new(
-        bevy_voxel_anim::VoxelPath::ComputeIndirect,
-        bevy_voxel_anim::VoxelFallback::Allow,
-    ));
+    app.insert_resource(if masked {
+        VoxelRenderPreferences::gpu_indirect(VoxelFallback::Allow)
+    } else {
+        VoxelRenderPreferences::new(VoxelPath::ComputeIndirect, VoxelFallback::Allow)
+    });
     let root = std::env::var_os("RWR_DIR").map(std::path::PathBuf::from);
     let source = try_configure_rwr_source(&mut app, root.as_deref());
     assert!(source.is_ok(), "{source:?}");
@@ -299,7 +325,10 @@ fn run_grid(probe: bool) {
             "Verified {} grid frames (union, per camera) {sets:?}",
             frames.len()
         );
-        return;
+    } else {
+        assert_eq!(app.run(), AppExit::Success);
     }
-    assert_eq!(app.run(), AppExit::Success);
+    let shots: Vec<_> = images.try_iter().collect();
+    assert_eq!(shots.len(), 3);
+    shots
 }

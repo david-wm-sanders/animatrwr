@@ -97,9 +97,7 @@ fn run(options: Options) -> images::Result<()> {
         return images::compare(&paths[0], &paths[1], &options.output);
     }
     let mut app = App::new();
-    let preferences = options
-        .graphics
-        .resolve(bevy_voxel_anim::VoxelFallback::RequireRequested)?;
+    let preferences = options.graphics.resolve_capture()?;
     eprintln!(
         "Graphics {:?} resolved to {}",
         options.graphics.labels(),

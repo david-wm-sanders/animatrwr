@@ -50,6 +50,12 @@ pub fn run_headless_package_with_renderer(
     rotation: bevy_voxel_anim::RotationSettings,
     preferences: bevy_voxel_anim::VoxelRenderPreferences,
 ) -> AppExit {
+    if preferences.gpu_visibility() {
+        eprintln!(
+            "Photographrwr: GPU visibility is experimental. Choose a verified billboard path."
+        );
+        return AppExit::error();
+    }
     let (sender, receiver) = mpsc::channel();
     let mut preparation = Preparation {
         stage: DISCOVERY,

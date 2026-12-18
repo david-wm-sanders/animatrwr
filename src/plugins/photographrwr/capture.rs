@@ -177,8 +177,14 @@ fn observe_frame(
         .and_then(|s| s.view(view.camera))
         .copied();
     let only = skeleton.is_some_and(|s| s.only);
+    // F12 can arrive before the viewer has published its first report.
+    // The experimental viewer deliberately makes this camera direct.
+    let frozen_path = draws.frozen_path.or_else(|| {
+        main.get::<bevy::render::view::NoIndirectDrawing>(view.camera)?;
+        report?.available
+    });
     if !only
-        && draws.frozen_path.is_none()
+        && frozen_path.is_none()
         && let Some(r) = report
         && (r.available != Some(r.requested) || r.issue == Some(VoxelRenderIssue::Capacity))
     {
@@ -189,7 +195,7 @@ fn observe_frame(
         return;
     }
     let path_ready =
-        only || report.is_some_and(|r| matches_path(draws.frozen_path, r.active(), r.requested));
+        only || report.is_some_and(|r| matches_path(frozen_path, r.active(), r.requested));
     let ready = path_ready
         && assets.images.get(&view.target).is_some()
         && character_ready
@@ -221,6 +227,7 @@ fn setup(
     mut commands: Commands,
     draws: Res<PhotoDraws>,
     skeleton: Option<Res<SkeletonDraw>>,
+    preferences: Option<Res<bevy_voxel_anim::VoxelRenderPreferences>>,
     mut preparation: ResMut<Preparation>,
     view: Option<Res<CaptureView>>,
     mut images: ResMut<Assets<Image>>,
@@ -296,6 +303,12 @@ fn setup(
         commands
             .entity(overlay.unwrap_or(camera))
             .insert((Tonemapping::None, DebandDither::Disabled));
+    }
+    // F12 needs per-draw acknowledgement even during the GPU visibility experiment.
+    if preferences.is_some_and(|request| request.gpu_visibility()) {
+        commands
+            .entity(camera)
+            .insert(bevy::render::view::NoIndirectDrawing);
     }
     commands.insert_resource(CaptureView {
         camera,

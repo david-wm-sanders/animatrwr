@@ -225,10 +225,7 @@ impl Render {
             Skeleton::Overlay => SkeletonMode::Overlay,
             Skeleton::Only => SkeletonMode::Only,
         };
-        let preferences = options
-            .character
-            .graphics
-            .resolve(bevy_voxel_anim::VoxelFallback::RequireRequested)?;
+        let preferences = options.character.graphics.resolve_capture()?;
         let single_file = model.is_some() && matches!(sampling, Sampling::Pose(_));
         validate_output(&output, single_file, options.overwrite)
             .map_err(|error| clap::Error::raw(ErrorKind::ValueValidation, error))?;

@@ -61,6 +61,7 @@ pub struct VoxelPreferenceError;
 pub struct VoxelRenderPreferences {
     path: VoxelPath,
     fallback: VoxelFallback,
+    gpu_visibility: bool,
 }
 
 impl VoxelRenderPreferences {
@@ -86,7 +87,25 @@ impl VoxelRenderPreferences {
 
     /// Request a known valid path.
     pub const fn new(path: VoxelPath, fallback: VoxelFallback) -> Self {
-        Self { path, fallback }
+        Self {
+            path,
+            fallback,
+            gpu_visibility: false,
+        }
+    }
+
+    /// Experimental GPU visibility and masked skinning. Draw lists are still CPU-built.
+    pub const fn gpu_indirect(fallback: VoxelFallback) -> Self {
+        Self {
+            path: VoxelPath::ComputeIndirect,
+            fallback,
+            gpu_visibility: true,
+        }
+    }
+
+    /// Whether the GPU visibility mask controls centre generation.
+    pub const fn gpu_visibility(self) -> bool {
+        self.gpu_visibility
     }
     /// Requested path before device and view checks.
     pub const fn path(self) -> VoxelPath {

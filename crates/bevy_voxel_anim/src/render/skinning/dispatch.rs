@@ -5,7 +5,7 @@ mod tests;
 
 use super::{SkinningScratch, characters};
 use crate::{
-    BillboardBuffers, VoxelBindGroups,
+    VoxelBindGroups,
     point_pool::Uploads,
     poses::Pose,
     render::{BillboardPipeline, POSE_SLOT_MASK},
@@ -23,7 +23,8 @@ use bevy::{
             BindGroup, BindGroupEntries, BindGroupId, BindGroupLayoutDescriptor,
             BindGroupLayoutEntries, Buffer, BufferId, BufferInitDescriptor, BufferUsages,
             CachedComputePipelineId, CachedRenderPipelineId, ComputePipelineDescriptor,
-            ComputePipelineId, PipelineCache, RenderPipeline, RenderPipelineId, ShaderStages,
+            ComputePipelineId, DynamicBindGroupEntries, DynamicBindGroupLayoutEntries,
+            PipelineCache, RenderPipeline, RenderPipelineId, ShaderStages,
             SpecializedRenderPipeline,
             binding_types::{storage_buffer, storage_buffer_read_only},
         },
@@ -52,24 +53,36 @@ impl FromWorld for Pipelines {
                     .resource::<AssetServer>()
                     .load("embedded://bevy_voxel_anim/skin_centres.wesl")
             });
-        Self::new(world.resource::<PipelineCache>(), shader)
+        Self::new(
+            world.resource::<PipelineCache>(),
+            shader,
+            cfg!(feature = "experimental-multi-draw") && request.gpu_visibility(),
+        )
     }
 }
 
 impl Pipelines {
-    fn new(cache: &PipelineCache, shader: Option<Handle<Shader>>) -> Self {
-        let compute_layout = BindGroupLayoutDescriptor::new(
-            "voxel centre skinning",
-            &BindGroupLayoutEntries::sequential(
-                ShaderStages::COMPUTE,
-                (
-                    storage_buffer_read_only::<UVec2>(false),
-                    storage_buffer_read_only::<Pose>(false),
-                    storage_buffer_read_only::<UVec4>(false),
-                    storage_buffer::<Vec4>(false),
-                ),
+    fn new(cache: &PipelineCache, shader: Option<Handle<Shader>>, masked: bool) -> Self {
+        let jobs = if masked {
+            storage_buffer_read_only::<[u32; 5]>(false)
+        } else {
+            storage_buffer_read_only::<UVec4>(false)
+        };
+        let mut entries = DynamicBindGroupLayoutEntries::sequential(
+            ShaderStages::COMPUTE,
+            (
+                storage_buffer_read_only::<UVec2>(false),
+                storage_buffer_read_only::<Pose>(false),
+                jobs,
+                storage_buffer::<Vec4>(false),
             ),
         );
+        let mut shader_defs = Vec::new();
+        if masked {
+            entries = entries.extend_sequential((storage_buffer_read_only::<u32>(false),));
+            shader_defs.push("MASKED_SKINNING".into());
+        }
+        let compute_layout = BindGroupLayoutDescriptor::new("voxel centre skinning", &entries);
         let draw_layout = BindGroupLayoutDescriptor::new(
             "voxel posed billboards",
             &BindGroupLayoutEntries::sequential(
@@ -85,6 +98,7 @@ impl Pipelines {
             cache.queue_compute_pipeline(ComputePipelineDescriptor {
                 label: Some("skin voxel centres".into()),
                 layout: vec![compute_layout.clone()],
+                shader_defs,
                 shader,
                 ..default()
             })
@@ -210,6 +224,7 @@ pub(in crate::render) struct Prepared {
     inputs: Vec<Input>,
     by_entity: EntityHashMap<usize>,
     output: Option<BufferId>,
+    mask: Option<BufferId>,
     kernel: Option<ComputePipelineId>,
     batches: HashMap<Pair, Batch>,
     #[cfg(test)]
@@ -218,7 +233,7 @@ pub(in crate::render) struct Prepared {
 
 #[derive(SystemParam)]
 pub(super) struct Sources<'w, 's> {
-    draws: Query<'w, 's, (Entity, &'static BillboardBuffers)>,
+    draws: super::Draws<'w, 's>,
     table: Res<'w, characters::CharacterTable>,
     groups: Res<'w, VoxelBindGroups>,
     pages: Res<'w, RenderAssets<GpuShaderBuffer>>,
@@ -231,7 +246,7 @@ impl Sources<'_, '_> {
     fn collect(&self, inputs: &mut Vec<Input>) -> Option<bool> {
         inputs.clear();
         let mut changed = false;
-        for (entity, buffers) in &self.draws {
+        for (entity, buffers) in self.draws.iter() {
             let (slot, character) = self.table.row(entity)?;
             let range = self.scratch.ranges.get(slot as usize)?;
             let page = self.uploads.ready_page(&buffers.points, &self.pages)?;
@@ -260,6 +275,9 @@ impl Sources<'_, '_> {
                 ),
             });
         }
+        if self.draws.mask.is_some() {
+            inputs.sort_unstable_by_key(|input| input.slot);
+        }
         Some(changed)
     }
 }
@@ -279,15 +297,25 @@ impl Gpu<'_> {
         inputs: &[Input],
         sources: &Sources,
         output: &Buffer,
+        mask: Option<&Buffer>,
     ) -> Option<HashMap<Pair, Batch>> {
-        let mut jobs = HashMap::<Pair, Vec<UVec4>>::default();
+        let mut jobs = HashMap::<Pair, Vec<u32>>::default();
+        let words = if mask.is_some() { 5 } else { 4 };
         for input in inputs {
-            jobs.entry(input.pair).or_default().push(input.job);
+            let list = jobs.entry(input.pair).or_default();
+            list.extend(input.job.to_array());
+            if mask.is_some() {
+                list.push(input.slot);
+            }
         }
         let limits = self.device.limits();
-        if jobs
-            .values()
-            .any(|list| list.len() > limits.max_compute_workgroups_per_dimension as usize)
+        let max_bytes = limits
+            .max_buffer_size
+            .min(limits.max_storage_buffer_binding_size);
+        if jobs.values().any(|list| {
+            list.len() / words > limits.max_compute_workgroups_per_dimension as usize
+                || size_of_val(list.as_slice()) as u64 > max_bytes
+        }) || sources.scratch.ranges.len() as u64 * size_of::<u32>() as u64 > max_bytes
         {
             return None;
         }
@@ -318,16 +346,18 @@ impl Gpu<'_> {
                 usage: BufferUsages::STORAGE,
                 contents: bytemuck::cast_slice(&list),
             });
-            let compute = self.device.create_bind_group(
-                "skin voxel centres",
-                &compute,
-                &BindGroupEntries::sequential((
-                    points.as_entire_binding(),
-                    poses.as_entire_binding(),
-                    work.as_entire_binding(),
-                    output.as_entire_binding(),
-                )),
-            );
+            let mut entries = DynamicBindGroupEntries::sequential((
+                points.as_entire_binding(),
+                poses.as_entire_binding(),
+                work.as_entire_binding(),
+                output.as_entire_binding(),
+            ));
+            if let Some(mask) = mask {
+                entries = entries.extend_sequential((mask.as_entire_binding(),));
+            }
+            let compute = self
+                .device
+                .create_bind_group("skin voxel centres", &compute, &entries);
             let draw = draws.entry(points.id()).or_insert_with(|| {
                 self.device.create_bind_group(
                     "draw voxel centres",
@@ -344,7 +374,7 @@ impl Gpu<'_> {
                 Batch {
                     compute,
                     draw: draw.clone(),
-                    count: u32::try_from(list.len()).ok()?,
+                    count: u32::try_from(list.len() / words).ok()?,
                 },
             );
         }
@@ -366,6 +396,15 @@ pub(super) fn run(
         *prepared = Prepared::default();
         return;
     };
+    let visibility = sources.draws.mask.as_deref();
+    let mask = visibility.and_then(|m| m.buffer.as_ref());
+    if let Some(unavailable) = visibility.filter(|_| mask.is_none()) {
+        *prepared = Prepared {
+            issue: unavailable.issue,
+            ..default()
+        };
+        return;
+    }
     if sources.scratch.overflow {
         *prepared = Prepared {
             issue: Some(crate::VoxelRenderIssue::Capacity),
@@ -384,8 +423,12 @@ pub(super) fn run(
         *prepared = Prepared::default();
         return;
     };
-    if prepared.output != Some(output.id()) || prepared.inputs != *current {
-        let Some(batches) = gpu.rebuild(&current, &sources, output) else {
+    let mask_id = mask.map(Buffer::id);
+    if prepared.output != Some(output.id())
+        || prepared.mask != mask_id
+        || prepared.inputs != *current
+    {
+        let Some(batches) = gpu.rebuild(&current, &sources, output, mask) else {
             *prepared = Prepared {
                 issue: Some(crate::VoxelRenderIssue::Capacity),
                 ..default()
@@ -408,8 +451,12 @@ pub(super) fn run(
         }
         prepared.batches = batches;
         prepared.output = Some(output.id());
+        prepared.mask = mask_id;
         std::mem::swap(&mut prepared.inputs, &mut current);
-    } else if !pose_changed && prepared.kernel == Some(kernel.id()) {
+    } else if !pose_changed
+        && !visibility.is_some_and(|m| m.changed)
+        && prepared.kernel == Some(kernel.id())
+    {
         prepared.work = crate::VoxelSkinningWork::Reused;
         trace!("Reusing posed voxel centres");
         return;
@@ -435,7 +482,7 @@ pub(super) fn run(
         prepared.submissions += 1;
     }
     trace!(
-        "Skinned {} voxel characters in {} groups",
+        "Dispatched {} voxel candidates in {} groups",
         prepared.inputs.len(),
         prepared.batches.len()
     );

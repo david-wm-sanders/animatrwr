@@ -393,14 +393,44 @@ mod tests {
     #[test]
     #[ignore = "requires a graphics adapter and an installed vanilla catalogue"]
     fn f12_preserves_frozen_ranges_across_model_switches() {
+        check_frozen_ranges(bevy_voxel_anim::VoxelRenderPreferences::new(
+            bevy_voxel_anim::VoxelPath::ComputeIndirect,
+            bevy_voxel_anim::VoxelFallback::Allow,
+        ));
+    }
+
+    #[test]
+    #[ignore = "requires a graphics adapter and an installed vanilla catalogue"]
+    fn f12_preserves_direct_capture_during_gpu_visibility() {
+        check_frozen_ranges(bevy_voxel_anim::VoxelRenderPreferences::gpu_indirect(
+            bevy_voxel_anim::VoxelFallback::Allow,
+        ));
+    }
+
+    fn observed_direct_capture(world: &World) -> bool {
+        let Some(view) = world.get_resource::<CaptureView>() else {
+            return false;
+        };
+        assert!(
+            world
+                .get::<bevy::render::view::NoIndirectDrawing>(view.camera)
+                .is_some()
+        );
+        world
+            .resource::<bevy_voxel_anim::VoxelRenderStatus>()
+            .view(view.camera)
+            .is_some_and(|report| {
+                assert_eq!(report.indirect, 0);
+                report.compute > 0
+            })
+    }
+
+    fn check_frozen_ranges(request: bevy_voxel_anim::VoxelRenderPreferences) {
         let dir = tempfile::tempdir().unwrap();
         let mut app = App::new();
         let root = std::env::var_os("RWR_DIR").map(PathBuf::from);
         rwr_catalog::integration::configure_rwr_source(&mut app, root.as_deref());
-        app.insert_resource(bevy_voxel_anim::VoxelRenderPreferences::new(
-            bevy_voxel_anim::VoxelPath::ComputeIndirect,
-            bevy_voxel_anim::VoxelFallback::Allow,
-        ));
+        app.insert_resource(request);
         setup_capture(&mut app, dir.path());
 
         let (send, counts) = std::sync::mpsc::channel();
@@ -419,6 +449,7 @@ mod tests {
         let mut pending = false;
         let mut switch = None;
         let mut initial = None;
+        let mut direct_capture = false;
         app.add_systems(
             Update,
             (|mut players: Query<&mut AnimationPlayer>| {
@@ -450,7 +481,10 @@ mod tests {
                 assert_frozen_buffers(world, entity);
                 tap(world, key);
             }
+            direct_capture |= request.gpu_visibility() && observed_direct_capture(world);
             if let Some(notice) = world.remove_resource::<Notice>() {
+                assert!(!request.gpu_visibility() || direct_capture);
+                direct_capture = false;
                 let file = notice.result.unwrap();
                 shots.push(std::fs::read(file).unwrap());
                 assert!(switch.is_none());

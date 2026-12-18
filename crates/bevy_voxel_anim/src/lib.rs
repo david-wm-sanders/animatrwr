@@ -136,7 +136,12 @@ impl Plugin for VoxelRenderPlugin {
         #[cfg(feature = "experimental-compute-skinning")]
         bevy::asset::embedded_asset!(app, "skin_centres.wesl");
         #[cfg(feature = "experimental-multi-draw")]
-        if app.world().contains_resource::<VoxelVisibilityProbe>() {
+        if app.world().contains_resource::<VoxelVisibilityProbe>()
+            || app
+                .world()
+                .get_resource::<VoxelRenderPreferences>()
+                .is_some_and(|r| r.gpu_visibility())
+        {
             bevy::asset::embedded_asset!(app, "voxel_visibility.wesl");
         }
         app.init_resource::<VoxelRenderPreferences>()

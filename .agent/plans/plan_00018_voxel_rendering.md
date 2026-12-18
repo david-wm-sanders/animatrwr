@@ -1,6 +1,6 @@
 # animatrwr — Voxel rendering and GPU draw strategies
 
-**Status** — 7A.1 verified · Paused for review before 7A.2 · Bevy 0.20.1
+**Status** — 7A.2 verified · Review before 7A.3 · Bevy 0.20.1
 
 Can we render the existing voxel point buffers directly, keep the depth-aware outlines and sustain 60 FPS in a fully visible LAB BENCH grid? Investigate frame time, geometry memory and grid entry cost separately.
 
@@ -32,7 +32,7 @@ Can we render the existing voxel point buffers directly, keep the depth-aware ou
 | 7B | [Compute skinning](#stage-7b--compute-skinning) | [7B.3](#7b3--measure-and-review) complete · Vertex/direct remains the default |
 | 6D | [CPU-built multi-draw indirect](#stage-6d--cpu-built-multi-draw-indirect) | [Complete](#6d5--compare-direct-and-indirect-submission) · E5 retained for comparison |
 | Runtime selection | [Plan 27 · Billboard paths](plan_00027_point_cloud_render_strategies.md#stage-2--select-and-verify-billboard-paths) | Complete · Checkpoints A and B approved |
-| 7A | [GPU-built indirect commands and counts](#stage-7a--gpu-built-indirect-commands-and-counts) | [7A.1 verified](#7a1--prepare-candidates-and-resolve-visibility) · [7A.2 next](#7a2--skin-the-visible-union) |
+| 7A | [GPU-built indirect commands and counts](#stage-7a--gpu-built-indirect-commands-and-counts) | [7A.1](#7a1--prepare-candidates-and-resolve-visibility) and [7A.2](#7a2--skin-the-visible-union) verified · [7A.3 next](#7a3--submit-and-compare-with-e5) |
 | 7C | [Voxel visibility and surface opacity](#stage-7c--voxel-visibility-and-surface-opacity) | Proposed · [Visibility audit](#7c1--measure-which-voxels-contribute) and [surface fade](#7c3--fade-the-winning-surface) |
 | 8 | [Verify and decide](#stage-8--verify-and-decide) | Pending · Checkpoint C |
 | Future | [Parallel CPU and GPU pose evaluation](#parallel-cpu-and-gpu-pose-evaluation) | Unscheduled · Keep CPU poses fixed in 6D and 7A |
@@ -1840,9 +1840,35 @@ The repeat with both submission tests passed. The partial camera saw 119 charact
 
 #### 7A.2 — Skin the visible union
 
-- [ ] Start with CPU-reserved centre ranges for all eligible slots and one candidate workgroup per character. Read the union bit before transforming points. Hidden slots reserve space but skip skinning. Check capacity and fallback before dispatch. Measure the extra scratch space before considering GPU compaction or indirect dispatch.
-- [ ] Ensure each visible slot has current centres before any view consumes them. Invalidate reuse on changes to poses, allocations, slot ownership or visibility. A paused camera can expose a previously unskinned character. Start conservatively by rerunning the masked dispatch when a view changes. Check disjoint and overlapping views and recycled slots.
-- [ ] Keep F12 and Photographrwr on verified direct draws until GPU membership and capture acknowledgements can be checked. Include any direct camera's required slots in the skinning union or use independent scratch storage.
+**Agreed scope.** Opt in with `--graphics medium --submission gpu-indirect` in the viewer and LAB BENCH. In this step the GPU controls skinning and the CPU still builds indirect commands. Keep Auto and the existing three paths unchanged. Reserve centres on the CPU for every eligible character (option A). Revisit GPU compaction and indirect skinning dispatch (option B) if scratch space or launching hidden workgroups becomes expensive. Keep F12 on direct submission for this experiment and exclude the new option from Photographrwr.
+
+- [x] Start with CPU-reserved centre ranges for all eligible slots and one candidate workgroup per character. Read the union bit before transforming points. Hidden slots reserve space but skip skinning. Check capacity and fallback before dispatch. Measure the extra scratch space before considering GPU compaction or indirect dispatch.
+- [x] Ensure each visible slot has current centres before any view consumes them. Invalidate reuse on changes to poses, allocations, slot ownership or visibility. A paused camera can expose a previously unskinned character. Start conservatively by rerunning the masked dispatch when a view changes. Check disjoint and overlapping views and recycled slots.
+- [x] Keep F12 and Photographrwr on verified direct draws until GPU membership and capture acknowledgements can be checked. Include any direct camera's required slots in the skinning union or use independent scratch storage.
+
+**7A.2 evidence · Based on `ec79877`.** The [masked kernel](../../crates/bevy_voxel_anim/src/skin_centres.wesl) reads a fifth job word for the character slot. A clear union bit returns before any point or pose reads. Other paths keep four-word jobs. Until 7A.3, the CPU seeds the union with required draws so a frustum-edge disagreement cannot leave an E5 draw reading stale centres. Per-view masks remain independent. When GPU commands take over, narrow this safety measure to cameras that still issue CPU-selected draws.
+
+On the RTX 5070 Ti, [three-camera comparisons](../../tests/voxel_submission.rs) matched per-view masks and unions for 82 frames per path in the first run. The paused partial view saw 119 characters, a second camera saw 13, and the third saw none. Twelve overlapped and one was exclusive to the second camera. The main camera then revealed the full grid and moved again. At all three positions the 800 × 600 images matched byte for byte across direct and indirect draws and between E5 and masked skinning.
+
+| Vanilla grid · 266 eligible | Visible slots | E5 centres | Reserved centres | Extra scratch |
+| --- | ---: | ---: | ---: | ---: |
+| Partial, three cameras | 120 | 244,841 · 3.92 MB | 562,442 · 9.00 MB | 5.08 MB |
+| Full, three cameras | 266 | 562,442 · 9.00 MB | 562,442 · 9.00 MB | 0 MB |
+
+The allocation logs match these counts at 16 bytes per centre when entering the partial grid first. Both paths can retain full capacity once grown. The comparison excludes masks, jobs, offsets and other GPU allocations. These were correctness checks with diagnostic readback. Defer timing conclusions to 7A.3.
+
+The first F12 test exposed a startup race. Before a live camera report existed, the capture treated its deliberate direct submission as an error. It now uses the direct camera's available path when the frozen path is unknown. All three F12 checks passed, including direct compute reports and matching PNGs across model switches. All five Photographrwr checks passed. The existing export options remain available.
+
+**Verification.** `cargo test --workspace --locked` passed 339 tests. Formatting, workspace all-target checks, both strict Clippy checks and standalone vertex-only and compute-only checks passed. The 16 plugin GPU checks include hidden centres, sparse slots, paused reveals, slot recycling, allocation replacement, capacity fallback and mask reset. Logs are under `target/voxel-rendering/ec79877/7a2/`.
+
+```powershell
+cargo test --locked -p bevy_voxel_anim --features experimental-multi-draw -- --ignored --test-threads=1
+cargo test --locked -p animatrwr --test voxel_submission -- --ignored --test-threads=1 --nocapture
+cargo test --locked -p animatrwr --lib f12_preserves -- --ignored --test-threads=1
+cargo test --locked -p animatrwr --bin animatrwr photographrwr_ -- --ignored --test-threads=1
+```
+
+**Review pause.** Try `cargo dev -- view --graphics medium --submission gpu-indirect`. Pause LAB BENCH, move from a partial to a full grid, then return to single view and try F12. Check for missing or stale characters before starting GPU command generation.
 
 #### 7A.3 — Submit and compare with E5
 

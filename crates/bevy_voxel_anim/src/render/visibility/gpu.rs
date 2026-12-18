@@ -21,7 +21,7 @@ use bevy::{
     },
 };
 
-/// Slot masks produced by the optional GPU visibility probe. Each bit
+/// Slot masks produced by GPU visibility testing. Each bit
 /// corresponds to a character row, independent of pose and point sharing.
 #[derive(Resource)]
 pub struct VoxelVisibilityMasks {
@@ -33,6 +33,7 @@ pub struct VoxelVisibilityMasks {
     output: RawBufferVec<u32>,
     reference: Vec<u32>,
     ready: bool,
+    capacity_exceeded: bool,
 }
 
 impl FromWorld for VoxelVisibilityMasks {
@@ -79,6 +80,7 @@ impl VoxelVisibilityMasks {
             ),
             reference: Vec::new(),
             ready: false,
+            capacity_exceeded: false,
         }
     }
 }
@@ -156,7 +158,9 @@ impl VoxelVisibilityMasks {
             if let Some(class) = visible.get::<BillboardDraw>() {
                 for (&entity, _) in class.iter_visible() {
                     let (slot, _) = src.table.row(entity)?;
-                    if slot >= slots {
+                    // A CPU draw outside the prepared candidate set cannot
+                    // safely index a centre range, even if the row exists.
+                    if slot >= slots || !candidates.draws.contains_key(&entity) {
                         return None;
                     }
                     let word = slot as usize / 32;
@@ -171,6 +175,7 @@ impl VoxelVisibilityMasks {
     fn dispatch(
         &mut self,
         (groups, views): (u32, u32),
+        required_words: usize,
         cache: &PipelineCache,
         device: &RenderDevice,
         queue: &RenderQueue,
@@ -190,12 +195,20 @@ impl VoxelVisibilityMasks {
             .iter()
             .any(|&n| n as u64 > max)
         {
+            self.capacity_exceeded = true;
             return None;
         }
         self.output.reserve(self.reference.len(), device);
         let output = self.output.buffer()?;
         let mut encoder = device.create_command_encoder(&default());
-        encoder.clear_buffer(output, 0, None);
+        // Until GPU-built commands replace E5, every CPU-issued draw must
+        // have fresh centres even on a boundary where CPU and GPU disagree.
+        // Seed only the union. Individual camera masks remain independent.
+        let required = bytemuck::cast_slice(&self.reference[..required_words]);
+        if !required.is_empty() {
+            queue.write_buffer(output, 0, required);
+        }
+        encoder.clear_buffer(output, required.len() as u64, None);
         if groups > 0 {
             self.bounds.write_buffer(device, queue);
             self.planes.write_buffer(device, queue);
@@ -220,17 +233,64 @@ impl VoxelVisibilityMasks {
     }
 }
 
+// Compare the actual inputs to GPU visibility. CPU frustum results alone
+// cannot tell whether a paused camera exposed another slot on the GPU.
+#[derive(Default)]
+pub(super) struct Previous {
+    bounds: Vec<Bounds>,
+    planes: Vec<Vec4>,
+    eligible: Vec<u32>,
+    required: Vec<u32>,
+}
+
+impl Previous {
+    fn update(&mut self, masks: &VoxelVisibilityMasks, words: usize) -> bool {
+        let required = &masks.reference[..words];
+        if self.bounds == *masks.bounds.values()
+            && self.planes == *masks.planes.values()
+            && self.eligible == *masks.eligible.values()
+            && self.required == required
+        {
+            return false;
+        }
+        self.bounds.clone_from(masks.bounds.values());
+        self.planes.clone_from(masks.planes.values());
+        self.eligible.clone_from(masks.eligible.values());
+        self.required.clear();
+        self.required.extend_from_slice(required);
+        true
+    }
+}
+
 pub(super) fn prepare(
     mut masks: ResMut<VoxelVisibilityMasks>,
     sources: Sources,
     cache: Res<PipelineCache>,
     device: Res<RenderDevice>,
     queue: Res<RenderQueue>,
+    mut previous: Local<Previous>,
+    mask: Option<ResMut<skinning::SkinningMask>>,
 ) {
-    masks.ready = masks
-        .collect(&sources)
-        .and_then(|grid| masks.dispatch(grid, &cache, &device, &queue))
+    masks.capacity_exceeded = false;
+    let grid = masks.collect(&sources);
+    let words = if mask.is_some() && grid.is_some() {
+        masks.eligible.values()[1] as usize
+    } else {
+        0
+    };
+    masks.ready = grid
+        .and_then(|grid| masks.dispatch(grid, words, &cache, &device, &queue))
         .is_some();
+    if let Some(mut mask) = mask {
+        mask.issue = masks
+            .capacity_exceeded
+            .then_some(crate::VoxelRenderIssue::Capacity);
+        mask.changed = masks.ready && previous.update(&masks, words);
+        mask.buffer = masks
+            .ready
+            .then(|| masks.output.buffer().cloned())
+            .flatten();
+    }
 }
 
 #[cfg(test)]
@@ -277,13 +337,27 @@ mod tests {
             .values_mut()
             .extend([66, 3, first, 1, 2, first, 1, 3]);
         masks.reference.resize(9, 0);
-        masks.dispatch((2, 2), &cache, &gpu.0, &gpu.1).unwrap();
+        masks.dispatch((2, 2), 0, &cache, &gpu.0, &gpu.1).unwrap();
         let data = read_buffer(&gpu, masks.output.buffer().unwrap());
         assert_eq!(
             &bytemuck::cast_slice::<u8, u32>(&data)[..9],
             &[first, 1, 3, 2, 1, 2, first, 0, 3]
         );
-        masks.dispatch((0, 2), &cache, &gpu.0, &gpu.1).unwrap();
+        // A CPU-only requirement adds a slot to the union without leaking
+        // into the individual camera masks. A subsequent clear removes it.
+        masks.reference[0] = 1 << 5;
+        masks.dispatch((2, 2), 3, &cache, &gpu.0, &gpu.1).unwrap();
+        let data = read_buffer(&gpu, masks.output.buffer().unwrap());
+        assert_eq!(
+            &bytemuck::cast_slice::<u8, u32>(&data)[..9],
+            &[first | (1 << 5), 1, 3, 2, 1, 2, first, 0, 3]
+        );
+        let mut previous = Previous::default();
+        assert!(previous.update(&masks, 3));
+        assert!(!previous.update(&masks, 3));
+        masks.planes.values_mut()[0].w += 0.01;
+        assert!(previous.update(&masks, 3));
+        masks.dispatch((0, 2), 0, &cache, &gpu.0, &gpu.1).unwrap();
         assert!(
             read_buffer(&gpu, masks.output.buffer().unwrap())
                 .iter()

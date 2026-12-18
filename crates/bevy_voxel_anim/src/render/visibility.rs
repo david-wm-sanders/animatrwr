@@ -1,4 +1,4 @@
-//! Compare GPU frustum decisions with the unmodified CPU indirect path.
+//! Compute per-view frustum decisions for diagnostics or masked skinning.
 //! Visibility is independent of the order in which a view's phase is drawn.
 mod gpu;
 #[cfg(test)]
@@ -27,7 +27,10 @@ pub use gpu::VoxelVisibilityMasks;
 #[derive(Resource, Default)]
 pub struct VoxelVisibilityProbe;
 
-pub(super) fn register(render: &mut SubApp) {
+pub(super) fn register(render: &mut SubApp, masked: bool) {
+    if masked {
+        render.init_gpu_resource::<skinning::SkinningMask>();
+    }
     render
         .init_resource::<Candidates>()
         .init_gpu_resource::<VoxelVisibilityMasks>()
@@ -45,7 +48,7 @@ pub(super) fn register(render: &mut SubApp) {
 // World-space axes scaled by their half extents preserve rotated boxes.
 // The x axis's fourth component distinguishes a box from a sphere alone.
 #[repr(C)]
-#[derive(Clone, Copy, Default, bytemuck::Pod, bytemuck::Zeroable)]
+#[derive(Clone, Copy, Default, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
 struct Bounds {
     sphere: Vec4,
     axes: [Vec4; 3],
@@ -104,6 +107,12 @@ pub(super) struct Candidates {
 }
 
 impl Candidates {
+    pub(super) fn iter(&self) -> impl Iterator<Item = (Entity, &BillboardBuffers)> {
+        self.draws
+            .iter()
+            .map(|(&entity, candidate)| (entity, &candidate.buffers))
+    }
+
     pub(super) fn buffers(&self) -> impl Iterator<Item = &BillboardBuffers> {
         self.draws.values().map(|candidate| &candidate.buffers)
     }
@@ -131,8 +140,7 @@ type CameraView = (
     Has<NoCpuCulling>,
 );
 
-// Retain offscreen sources separately. The E5 scratch allocator and draw
-// queue continue to see only Bevy's own visible set during the comparison.
+// Keep offscreen candidates separate from Bevy's visible draw queue.
 fn extract(
     mut candidates: ResMut<Candidates>,
     mut groups: ResMut<VoxelBindGroups>,

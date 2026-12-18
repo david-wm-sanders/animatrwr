@@ -127,11 +127,12 @@ pub(super) fn register(app: &mut App) {
     status::register(app.sub_app_mut(RenderApp), request);
     #[cfg(feature = "experimental-multi-draw")]
     if request.path() == crate::VoxelPath::ComputeIndirect
-        && app
-            .world()
-            .contains_resource::<visibility::VoxelVisibilityProbe>()
+        && (request.gpu_visibility()
+            || app
+                .world()
+                .contains_resource::<visibility::VoxelVisibilityProbe>())
     {
-        visibility::register(app.sub_app_mut(RenderApp));
+        visibility::register(app.sub_app_mut(RenderApp), request.gpu_visibility());
     }
     #[cfg(feature = "experimental-compute-skinning")]
     {

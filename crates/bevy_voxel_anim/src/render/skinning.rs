@@ -2,6 +2,7 @@
 mod dispatch;
 use super::{BillboardBuffers, characters};
 use bevy::{
+    ecs::system::SystemParam,
     prelude::*,
     render::{
         GpuResourceAppExt, Render, RenderSystems,
@@ -51,7 +52,7 @@ fn centre_limit(limits: &WgpuLimits, compute: bool) -> u32 {
 pub(super) struct SkinningScratch {
     limit: u32,
     // Indexed by character slot, never by pose slot or pooled point offset.
-    // Empty ranges include culled characters and holes in the character table.
+    // Masked draws reserve a range even when every camera culls the character.
     ranges: Vec<Range<u32>>,
     buffer: Option<Buffer>,
     overflow: bool,
@@ -157,14 +158,58 @@ impl SkinningScratch {
     }
 }
 
+/// Only installed for masked skinning. Unavailable masks invalidate the frame.
+#[derive(Resource, Default)]
+pub(super) struct SkinningMask {
+    pub(super) buffer: Option<Buffer>,
+    pub(super) changed: bool,
+    pub(super) issue: Option<crate::VoxelRenderIssue>,
+}
+
+// Range assignment and job construction must see exactly the same characters.
+#[derive(SystemParam)]
+pub(super) struct Draws<'w, 's> {
+    visible: Query<'w, 's, (Entity, &'static BillboardBuffers)>,
+    mask: Option<Res<'w, SkinningMask>>,
+    #[cfg(feature = "experimental-multi-draw")]
+    candidates: Option<Res<'w, super::visibility::Candidates>>,
+}
+
+impl Draws<'_, '_> {
+    fn iter(&self) -> impl Iterator<Item = (Entity, &BillboardBuffers)> {
+        let draws = self.visible.iter();
+        #[cfg(feature = "experimental-multi-draw")]
+        let draws = {
+            let candidates = self.candidates.as_deref().filter(|_| self.mask.is_some());
+            candidates
+                .is_none()
+                .then_some(draws)
+                .into_iter()
+                .flatten()
+                .chain(
+                    candidates
+                        .into_iter()
+                        .flat_map(super::visibility::Candidates::iter),
+                )
+        };
+        draws
+    }
+}
+
 pub(super) fn prepare(
     mut scratch: ResMut<SkinningScratch>,
     device: Res<RenderDevice>,
     table: Res<characters::CharacterTable>,
-    draws: Query<(Entity, &BillboardBuffers)>,
+    draws: Draws,
 ) {
-    // extract_billboards inserts buffers only for valid, globally visible
-    // render entities. The persistent character table also contains hidden rows.
+    if draws
+        .mask
+        .as_deref()
+        .is_some_and(|mask| mask.buffer.is_none())
+    {
+        scratch.ranges.clear();
+        return;
+    }
     scratch.update(
         &device,
         draws.iter().filter_map(|(entity, buffers)| {

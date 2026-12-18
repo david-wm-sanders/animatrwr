@@ -38,6 +38,16 @@ fn graphics_selection_is_shared_and_validated() {
     );
     let bench = viewer("lab --graphics medium --submission indirect --headless");
     assert_eq!(bench.preferences.path(), VoxelPath::ComputeIndirect);
+    assert!(!bench.preferences.gpu_visibility());
+    for command in ["view", "benchmark"] {
+        let pilot = viewer(&format!(
+            "{command} --graphics medium --submission gpu-indirect"
+        ));
+        assert!(pilot.preferences.gpu_visibility());
+        assert_eq!(pilot.preferences.path(), VoxelPath::ComputeIndirect);
+        assert_eq!(pilot.requested, ("medium", "gpu-indirect"));
+    }
+    assert!(parse_from("animatrwr render shot soldier_agent_female --graphics medium --submission gpu-indirect -o agent.png".split_whitespace()).is_err());
     assert_eq!(
         bench.preferences.fallback(),
         VoxelFallback::RequireRequested
@@ -50,6 +60,8 @@ fn graphics_selection_is_shared_and_validated() {
         for invalid in [
             "--submission indirect",
             "--graphics low --submission indirect",
+            "--submission gpu-indirect",
+            "--graphics low --submission gpu-indirect",
             "--graphics high",
         ] {
             let args = format!("animatrwr {command} {invalid}");

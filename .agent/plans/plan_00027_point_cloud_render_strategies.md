@@ -1,6 +1,6 @@
 # animatrwr — Point-cloud render strategies and a reusable Bevy pipeline
 
-**Status** — Stage 2 complete · Checkpoint B approved · Resume Plan 18 at 7A.1
+**Status** — Stage 2 complete · Checkpoint B approved · Plan 18 at 7A.2 review
 
 Can the same animated character run on a device with vertex storage, take advantage of compute on another, and eventually use a full compute rasteriser without changing the host's playback code? Can a static point cloud use that renderer without importing RWR assets or allocating a skeleton?
 
@@ -11,7 +11,7 @@ Can the same animated character run on a device with vertex storage, take advant
 | Stage | Deliverable | Status |
 | --- | --- | --- |
 | 1 | [Define the strategy contract](#stage-1--define-the-strategy-contract) | Complete · A approved |
-| 2 | [Select and verify billboard paths](#stage-2--select-and-verify-billboard-paths) | Complete · B approved · [7A.1 next](plan_00018_voxel_rendering.md#7a1--prepare-candidates-and-resolve-visibility) |
+| 2 | [Select and verify billboard paths](#stage-2--select-and-verify-billboard-paths) | Complete · B approved · [7A.2 review](plan_00018_voxel_rendering.md#7a2--skin-the-visible-union) |
 | 3 | [Prove typed point and pose formats](#stage-3--prove-typed-point-and-pose-formats) | Proposed · C |
 | 4 | [Integrate compute rasterisation](#stage-4--integrate-compute-rasterisation) | Conditional · D |
 | 5 | [Decide whether to extract a crate](#stage-5--decide-whether-to-extract-a-crate) | Conditional · E |
