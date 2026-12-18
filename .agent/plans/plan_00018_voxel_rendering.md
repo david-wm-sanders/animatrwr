@@ -1,14 +1,14 @@
 # animatrwr — Voxel rendering and GPU draw strategies
 
-**Status** — 7B.2 verified · 7B.3 skipped · 6D in progress with compute skinning · Bevy 0.20.1
+**Status** — 6D.5 measured · Awaiting review before 7A · Bevy 0.20.1
 
 Can we render the existing voxel point buffers directly, keep the depth-aware outlines and sustain 60 FPS in a fully visible LAB BENCH grid? Investigate frame time, geometry memory and grid entry cost separately.
 
 **Decision** — Keep the [shared index buffer](#c3--share-one-index-buffer-across-models), D2's shared pose table and [8-byte point records](#52-results) at `1256e24`. Use [`8e98d58`](#pre-64--verify-and-establish-the-pooling-reference) as the full-detail reference for pooling. Keep direct indexed draws. [hollowrwr](archive/plan_00019_hollowrwr.md) lets authors optimise a copy of a model offline. Neither that tool nor further draw experiments block pooling. Stage 4 remains deferred.
 
-**Next** — [6D Step 5](#stage-6d--cpu-built-multi-draw-indirect) compares submission costs and frame times under matched conditions. Keep [7B.2 compute skinning](#7b2--skin-once-and-reuse-both-layers) in the direct and indirect comparisons. Then move character culling and command generation to the GPU in [7A](#stage-7a--gpu-built-indirect-commands-and-counts). The production default stays unchanged.
+**Next** — Review [the direct and indirect comparison](#6d5--compare-direct-and-indirect-submission). Retain E5 as the CPU reference for [7A](#stage-7a--gpu-built-indirect-commands-and-counts). Keep compute skinning for both sides of that experiment and leave the production default unchanged.
 
-**Research order** — Continue with 6D → 7A → [7C.1](#7c1--measure-which-voxels-contribute). Share that visibility audit with [Plan 00025](plan_00025_compute_rasterisation.md#relationship-to-plan-00018). Build the staged compute rasteriser before testing fusion. Keep conventional billboards viable for devices and workloads where compute rasterisation is unavailable or slower.
+**Research order** — Continue with 7A → [7C.1](#7c1--measure-which-voxels-contribute). Share that visibility audit with [Plan 00025](plan_00025_compute_rasterisation.md#relationship-to-plan-00018). Build the staged compute rasteriser before testing fusion. Keep conventional billboards viable for devices and workloads where compute rasterisation is unavailable or slower.
 
 **Surface opacity** — [7C](#stage-7c--voxel-visibility-and-surface-opacity) will investigate per-voxel visibility. Use the winning surface voxel’s opacity once per sample, including for a bottom-to-top reveal.
 
@@ -30,8 +30,8 @@ Can we render the existing voxel point buffers directly, keep the depth-aware ou
 | 6B | [Compare draw submission options](#stage-6b--compare-draw-submission-options) | [6B.2 · One draw](#6b2--submit-both-layers-in-one-draw) complete · Remaining 6B.3–4 checks deferred |
 | 6C | [Shared character storage table](#stage-6c--shared-character-storage-table) | [Complete](#6c4d--compare-and-decide) · Direct indexed draws with `G = 1, B = 8` |
 | 7B | [Compute skinning](#stage-7b--compute-skinning) | [7B.2](#7b2--skin-once-and-reuse-both-layers) complete · [7B.3](#7b3--measure-and-review) skipped by request |
-| 6D | [CPU-built multi-draw indirect](#stage-6d--cpu-built-multi-draw-indirect) | In progress · E5 · Compute skinning with CPU culling |
-| 7A | [GPU-built indirect commands and counts](#stage-7a--gpu-built-indirect-commands-and-counts) | After 6D · E6 · Cull before compute skinning |
+| 6D | [CPU-built multi-draw indirect](#stage-6d--cpu-built-multi-draw-indirect) | [Measured](#6d5--compare-direct-and-indirect-submission) · E5 awaiting review |
+| 7A | [GPU-built indirect commands and counts](#stage-7a--gpu-built-indirect-commands-and-counts) | After 6D review · E6 · Cull before compute skinning |
 | 7C | [Voxel visibility and surface opacity](#stage-7c--voxel-visibility-and-surface-opacity) | Proposed · [Visibility audit](#7c1--measure-which-voxels-contribute) and [surface fade](#7c3--fade-the-winning-surface) |
 | 8 | [Verify and decide](#stage-8--verify-and-decide) | Pending · Checkpoint C |
 | Future | [Parallel CPU and GPU pose evaluation](#parallel-cpu-and-gpu-pose-evaluation) | Unscheduled · Keep CPU poses fixed in 6D and 7A |
@@ -1614,7 +1614,7 @@ flowchart LR
 - [x] Group commands per camera by compatible pipeline, shared index buffer and format, character table and actual posed draw bindings (point page, centres and slot offsets). Keep skinning jobs grouped by point page and pose buffer. Preserve frozen and live pose identities, depth-tie order and boundaries where other draws intervene.
 - [x] Write one 20-byte indexed argument per visible character. Set `index_count = 6 * point_count`, `instance_count = 2`, `first_index = 0`, `base_vertex = 0` and `first_instance = 2 * character_slot`. The slot selects both the character row and its centre offset. Never substitute the command's position in the batch. Validate ranges and overflow. The full grid needs 5,320 bytes of arguments.
 - [x] Submit `multi_draw_indexed_indirect` with a CPU count. Save ordered slot IDs and arguments per view and group for 7A. Compare images, membership and centre reuse with direct 7B.2, including sparse slots, paused camera motion, multiple views and F12. Only acknowledge a capture when its intended draw was submitted.
-- [ ] Compare argument construction, upload bytes, API calls, underlying draws and frame time against 7B.2 under matched conditions. Confirm both runs used compute skinning. Defer command caching and CPU tuning.
+- [x] Compare argument construction, upload bytes, API calls, underlying draws and frame time against 7B.2 under matched conditions. Confirm both runs used compute skinning. Defer command caching and CPU tuning.
 
 **Review** — Require matching draws and images before moving command generation to compute. Keep E5 as a correctness reference even if batching alone saves little time.
 
@@ -1699,6 +1699,58 @@ cargo test --locked -p animatrwr --features $feature --test shared_index_buffer 
 **Verification** — Both feature builds passed all 79 plugin checks and the grid test. Each grid run recorded two compute dispatches (266 and 119 characters) and 91 reuses. The compute-only control recorded no indirect groups, argument uploads or multi-draws. The default locked workspace suite passed with 265 tests and 24 ignored. Formatting, the locked workspace all-target check, both standard Clippy checks and strict Clippy for both plugin builds and the new test passed. The headless suites logged the expected missing-asset test and the existing repeated logger registration messages.
 
 Check the trace for `Submitted voxel multi-draw` as unsupported devices can pass the pixel test using direct draws. Emulated multi-draw remains unverified. Step 5 will compare release timings and distinguish API calls from underlying GPU draws.
+
+#### 6D.5 — Compare direct and indirect submission
+
+- [x] Build and identify two locked release binaries at `fd6c61c`. A uses `bevy_voxel_anim/experimental-compute-skinning`. B uses `bevy_voxel_anim/experimental-multi-draw`, which includes the same compute skinning.
+- [x] Trace each binary separately from timing. Check dispatch, paused reuse, submission mode, argument words, upload volume and underlying draw count. Compare all eight [outline references](../../examples/outline_references.rs).
+- [x] Measure the CPU work to group, encode and stage arguments separately from end-to-end frame intervals.
+- [x] Use [matched comparisons](archive/plan_00014_headless_benchmarking.md#stage-4--automate-matched-ab-comparisons). Compare full-grid playing and paused medians against same-build variation. Confirm marginal results in a window.
+- [x] Summarise the trade-off for review before 7A. Leave caching, CPU tuning and production defaults unchanged.
+
+**Method · `fd6c61c`.** Build each release with `cargo build --release --locked -p animatrwr --bin animatrwr --example outline_references --features <feature>`. Save each executable before building the next variant. Local evidence lives in `target/voxel-rendering/fd6c61c/6d5/`. The first A build replayed Cargo warnings for a prior `trial` module absent from the checkout. Exclude `direct/`. Refreshed the modification time of the unchanged plugin source and confirmed Cargo recompiled the plugin for both `direct-clean/` and `indirect/`.
+
+**Workload.** RTX 5070 Ti, Vulkan 617.42, full vanilla grid of 266 characters and 562,442 points, `running`, local transport 150–175°, no sticks, en-GB, 800 × 600 at scale 1 and 4× MSAA. A and B both use CPU culling and compute skinning. Only B builds indirect commands. Use `RUST_LOG=warn,bevy_voxel_anim::render=trace` for separate Quick submission checks on the saved binaries. Exclude these logs and all capture and probe timings from the matched runs.
+
+**API calls and draws.** Each character draws two layers over the same index prefix. For this grid the commands address 3,374,652 indices before instancing. A multi-draw call still describes 266 indexed draws. The installed Vulkan driver reports `multiDrawIndirect` and `drawIndirectFirstInstance` with a maximum count of 4,294,967,295. The pinned wgpu-hal 30.0.2 Vulkan backend (`src/vulkan/command.rs`, `draw_indexed_indirect`) can issue the run natively. Counts below describe calls recorded by the renderer and the indexed commands they carry. No driver-level GPU capture was used.
+
+**Submission evidence.** SHA-256 prefixes for the release benchmark binaries were `d49a6069db21` (A) and `2cd8ad6a60a4` (B). With both an image and a window, each trace recorded 280 playing grid dispatches, one for the reset to time zero and 279 reuses. The only vertex-skinned draw in each run preceded the first single-character compute dispatch. No measured grid draw used vertex fallback.
+
+| Per full-grid frame | A · Direct | B · CPU-counted indirect |
+| --- | ---: | ---: |
+| Groups built for indirect submission | 0 | 1 |
+| Indexed arguments written | 0 | 266 × 20 B |
+| Argument uploads while playing or paused | 0 | 1 × 5,320 B |
+| Voxel draw API calls | 266 | 1 |
+| Logical indexed draws / layer instances | 266 / 532 | 266 / 532 |
+
+Ordered entity IDs and index counts matched on 666 submitted grid frames per image run and 665 per window run, including transitions. Window shutdown stopped after the final preparation, outside the playback samples. Slot numbers can differ across processes. Each B command matched its own member's index count and slot, with two instances, zero first index, zero base vertex and first instance twice the slot. No B grid member fell back to a direct draw.
+
+**Images.** All eight 800 × 600 RGB references matched exactly between A and B. The 512 × 512 transparent agent exports (`running`, 0.100 s) were byte-identical. A repeat of A matched all eight captures. Against the earlier vertex-skinned [Plan 14 controls](archive/plan_00014_headless_benchmarking.md#stage-6-results), both compute variants differed at one outline edge pixel in `side.png`. At (203, 216) RGB changed from (9, 9, 11) to (16, 16, 20). This is consistent with a coverage difference at 4× MSAA. Its cause is unconfirmed and independent of the A/B submission change. Keep exact comparison.
+
+**CPU preparation.** A skips both indirect systems. For B, instrumented an isolated copy of `fd6c61c` in `experiments/voxel-rendering/fd6c61c/6d5-probe/`. Used `Instant` around the body of [group preparation](../../crates/bevy_voxel_anim/src/render/indirect.rs), argument encoding including the lookup table, and `write_buffer`. Recorded one line after all three measurements and tagged reuse in the skinning system. These are CPU durations, excluding GPU execution, queue submission and draw recording. The probe did not supply frame times.
+
+Three fresh headless Standard runs yielded 1,500 steady samples per state. Excluded warmup and the reset dispatch. Each component reports its own median. Combined statistics use each frame's sum.
+
+| State | Group | Encode | Stage buffer | Combined median | Combined p95 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Playing | 3.8 µs | 1.5 µs | 4.8 µs | 10.0 µs | 15.2 µs |
+| Paused | 3.5 µs | 1.5 µs | 2.1 µs | 7.1 µs | 7.7 µs |
+
+**Matched timings.** Ran [Compare-LabBench.ps1](../../scripts/Compare-LabBench.ps1) with `-Preset standard -Grid full -Skeleton off -Pairs 4`, then repeated with `-Windowed`. Each target had four direct/direct controls followed by four direct/indirect pairs in AB, BA, AB, BA order. All 32 processes used fresh launches with 120 warmup and 500 measured updates per state. No trace, probe or readback was active. See `standard-image/` and `standard-window/` for the executable hashes, logs, pairs and summaries.
+
+The A and B columns are medians of run medians. Δ and % are medians of the four paired B − A differences and percentages, so they can differ from subtracting those columns. Noise is the largest absolute A/A change in the same state. Compare within a target.
+
+| Target / state | Direct (ms) | Indirect (ms) | Paired Δ (ms) | Paired % | Noise (ms) | B faster |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Image · playing | 1.3480 | 1.3160 | −0.0320 | −2.37% | 0.073 | 3/4 |
+| Image · paused | 1.2455 | 1.1910 | −0.0605 | −4.84% | 0.016 | 4/4 |
+| Window · playing | 1.7105 | 1.7255 | +0.0175 | +1.06% | 0.177 | 1/4 |
+| Window · paused | 1.6465 | 1.6395 | −0.0165 | −1.00% | 0.084 | 3/4 |
+
+Only the paused image median cleared the A/A threshold consistently. Windowed p95 changes stayed within variation for playing (+0.0885 ms vs 0.149 ms noise) and paused (−0.045 ms vs 0.070 ms). All four warm exit pairs in each target were slower with B, but all four windowed A/A pairs also had slower second runs. The five-frame exit delta was +0.274 ms headless (exploratory) and +0.1225 ms windowed (0.662 ms noise). Watch exits in 7A without attributing the effect to multi-draw yet.
+
+**Recommendation for review.** Retain the opt-in CPU-built path as a reference for the GPU-generated list in 7A. Use the ordered membership, per-slot arguments and images to check correctness. Compare E6 against E5 to isolate culling and command generation, keeping direct compute as a performance control. The full grid already fits one submission and offers little culling opportunity. Include the partial view to test whether skipping invisible work pays for the extra compute. Defer caching and keep the production renderer unchanged.
 
 ### Stage 7A — GPU-built indirect commands and counts
 
@@ -1878,7 +1930,7 @@ flowchart LR
 | 6C.3 · [Changed rows](#6c3--upload-only-changed-records) | `d4446f9` · Zero settled character writes in both views · Five matching release images · Seven F12 captures | Carry exact ranges into 6C.4 as the control for adaptive gap merging. |
 | 6C.4 · [Upload policy comparison](#6c4d--compare-and-decide) | `1607dde` · 72 Standard sessions · 23 matching images per build · 266 matching catalogue portraits | Approved · 6C closed. Keep `04270cd` with `G = 1, B = 8` as the 6C reference. |
 | 7B · Compute skinning | [7B.2](#7b2--skin-once-and-reuse-both-layers) · 21 matching PNGs and GPU readback | 7B.3 skipped by request. Carry compute skinning through 6D and 7A. No standalone timing claim. |
-| 6D · E5 CPU reference | [Step 4](#6d4--submit-cpu-counted-multi-draws) · Grid, capture and argument parity on RTX 5070 Ti | Opt-in submission verified. Matched timings next. |
+| 6D · E5 CPU reference | [Step 5](#6d5--compare-direct-and-indirect-submission) · `fd6c61c` · 32 Standard runs, matched draws and pixels | Headless paused median improved. No clear windowed gain. Recommend retaining E5 as an opt-in correctness reference. Awaiting review. |
 | 7A · E6 GPU visibility | | |
 | 7C · Per-voxel visibility | [7C.1](#7c1--measure-which-voxels-contribute) pending | Review the opportunity before prototyping compute rasterisation. |
 | 7C · Surface opacity | User preference · [7C.3](#7c3--fade-the-winning-surface) | Apply opacity once to the frontmost surface of each character. Try a bottom-to-top reveal. |
