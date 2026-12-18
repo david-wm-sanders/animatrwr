@@ -182,13 +182,13 @@ fn playback(icons: &Icons) -> impl Scene {
 }
 
 pub(super) fn arrange(
-    window: Option<Single<&Window, With<PrimaryWindow>>>,
+    viewport: super::super::ViewerViewport,
     mode: Res<ViewerMode>,
     mut nodes: Query<(&Part, &mut Node, &mut Visibility)>,
     added: Query<(), Added<ToolPanel>>,
     mut size: Local<Vec2>,
 ) {
-    let current = window.as_ref().map_or(Vec2::new(1280., 720.), |w| w.size());
+    let current = viewport.size().unwrap_or(Vec2::new(1280., 720.));
     if *size == current && !mode.is_changed() && added.is_empty() {
         return;
     }

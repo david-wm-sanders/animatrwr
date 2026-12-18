@@ -16,6 +16,8 @@ use bevy_voxel_anim::{RotationSettings, VoxelAnimPlugin};
 use cli::Request;
 use rwr_catalog::{SelectionError, integration::PackageRequest};
 
+const BENCHMARK_SIZE: UVec2 = UVec2::new(800, 600);
+
 #[derive(Debug)]
 struct ViewerRequest {
     startup: Option<ViewerStartup>,
@@ -32,6 +34,7 @@ enum ViewerMode {
         show_rot_cycle: bool,
     },
     Benchmark {
+        headless: bool,
         preset: BenchmarkPreset,
         partial_grid: bool,
         sticks: bool,
@@ -51,7 +54,7 @@ fn viewer_window(mode: ViewerMode) -> Window {
     };
     match mode {
         ViewerMode::Benchmark { .. } => {
-            window.resolution = WindowResolution::new(800, 600);
+            window.resolution = WindowResolution::new(BENCHMARK_SIZE.x, BENCHMARK_SIZE.y);
             window.present_mode = bevy::window::PresentMode::AutoNoVsync;
             window.resizable = false;
         }
@@ -114,21 +117,67 @@ fn main() -> AppExit {
 }
 
 fn run_viewer(request: ViewerRequest) -> AppExit {
+    let benchmark = matches!(request.mode, ViewerMode::Benchmark { .. });
+    // Keep this guard alive through discovery, device creation and app teardown.
+    // A Bevy system cannot time out a driver that blocks the schedule itself.
+    let _guard = benchmark.then(benchmark_watchdog);
     let mut app = App::new();
     if let Err(error) = prepare_viewer(&mut app, &request) {
         eprintln!("error: {error}");
         return AppExit::error();
     }
-    app.add_plugins((
-        DefaultPlugins.set(WindowPlugin {
-            primary_window: Some(viewer_window(request.mode)),
-            ..default()
-        }),
-        VoxelAnimPlugin,
-        ViewerPlugin,
-    ));
-    add_benchmark(&mut app, request.mode);
-    app.run()
+    if benchmark {
+        // Bevy can panic while selecting an adapter or creating a device.
+        // Keep the original diagnostic and discard the partially built app.
+        if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            install_viewer(&mut app, request.mode);
+        }))
+        .is_err()
+        {
+            eprintln!(
+                "LAB BENCH could not initialise Bevy and the GPU. Check the graphics driver and WGPU_BACKEND."
+            );
+            return AppExit::error();
+        }
+        add_benchmark(&mut app, request.mode);
+        LabBenchPlugin::run(&mut app)
+    } else {
+        install_viewer(&mut app, request.mode);
+        app.run()
+    }
+}
+
+fn install_viewer(app: &mut App, mode: ViewerMode) {
+    if matches!(mode, ViewerMode::Benchmark { headless: true, .. }) {
+        ViewerPlugin::install_offscreen(app, BENCHMARK_SIZE, default());
+    } else {
+        app.add_plugins((
+            DefaultPlugins.set(WindowPlugin {
+                primary_window: Some(viewer_window(mode)),
+                ..default()
+            }),
+            VoxelAnimPlugin,
+            ViewerPlugin,
+        ));
+    }
+}
+
+fn benchmark_watchdog() -> std::sync::mpsc::Sender<()> {
+    use std::{sync::mpsc, time::Duration};
+
+    let (guard, done) = mpsc::channel();
+    std::thread::spawn(move || {
+        if matches!(
+            done.recv_timeout(Duration::from_mins(5)),
+            Err(mpsc::RecvTimeoutError::Timeout)
+        ) {
+            eprintln!(
+                "LAB BENCH exceeded the five-minute limit for startup, sampling and shutdown"
+            );
+            std::process::exit(1);
+        }
+    });
+    guard
 }
 
 fn prepare_viewer(app: &mut App, request: &ViewerRequest) -> Result<(), SelectionError> {
@@ -157,6 +206,7 @@ fn add_benchmark(app: &mut App, mode: ViewerMode) {
         preset,
         partial_grid,
         sticks,
+        ..
     } = mode
     {
         app.insert_resource(preset);
@@ -242,6 +292,7 @@ mod tests {
         assert_eq!(sized.physical_size(), UVec2::new(910, 630));
         assert!(sized.resizable);
         let bench = viewer_window(ViewerMode::Benchmark {
+            headless: false,
             preset: BenchmarkPreset::Quick,
             partial_grid: false,
             sticks: false,

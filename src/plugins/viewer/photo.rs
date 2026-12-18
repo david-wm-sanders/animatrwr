@@ -298,15 +298,11 @@ fn report(mut commands: Commands, mut saving: ResMut<Saving>) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{ViewerPlugin, plugins::viewer::AnimationViewer};
+    use crate::plugins::viewer::{AnimationViewer, ViewerPlugin};
     use bevy::{
         app::ScheduleRunnerPlugin,
-        camera::RenderTarget,
-        render::{Render, RenderApp, RenderSystems, render_resource::TextureFormat},
-        window::ExitCondition,
-        winit::WinitPlugin,
+        render::{Render, RenderApp, RenderSystems},
     };
-    use bevy_voxel_anim::VoxelAnimPlugin;
     use std::time::{Duration, Instant};
 
     #[test]
@@ -350,39 +346,16 @@ mod tests {
     }
 
     fn setup_capture(app: &mut App, directory: &Path) {
-        app.add_plugins((
-            DefaultPlugins
-                .set(WindowPlugin {
-                    primary_window: None,
-                    exit_condition: ExitCondition::DontExit,
-                    ..default()
-                })
-                .disable::<WinitPlugin>(),
+        ViewerPlugin::install_offscreen(
+            app,
+            UVec2::new(320, 240),
             ScheduleRunnerPlugin::run_loop(Duration::from_millis(16)),
-            VoxelAnimPlugin,
-            ViewerPlugin,
-        ))
-        .insert_resource(AnimationViewer {
+        );
+        app.insert_resource(AnimationViewer {
             show_ui: true,
             show_sticks: true,
         })
-        .insert_resource(ScreenshotDirectory(directory.to_owned()))
-        .add_systems(
-            PostStartup,
-            |mut camera: Single<&mut RenderTarget, With<ViewerCamera>>,
-             mut images: ResMut<Assets<Image>>| {
-                **camera = RenderTarget::Image(
-                    images
-                        .add(Image::new_target_texture(
-                            320,
-                            240,
-                            TextureFormat::Rgba8UnormSrgb,
-                            None,
-                        ))
-                        .into(),
-                );
-            },
-        );
+        .insert_resource(ScreenshotDirectory(directory.to_owned()));
     }
 
     fn tap(world: &mut World, key: KeyCode) {

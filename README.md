@@ -144,14 +144,18 @@ Both views render all bound voxels. The count beside FPS and frame time includes
 
 ## Benchmark LAB BENCH
 
-Timed runs require a compatible roster and an authored looping `running` clip. Check the reported package, library and model count before comparing runs. Leave the window visible and avoid input until the CSV summary prints and the app exits. The HUD shows progress. Any fresh key press aborts measurement with a nonzero exit code. Interactive controls are disabled during the run.
+Timed runs require a GPU, a compatible installed roster and an authored looping `running` clip. The default window shows progress. Keep it visible and avoid input until the CSV summary prints and the app exits. A new key press in the window aborts the measurement. Add `--headless` to run the same workload on an image without opening a window.
 
 | Preset | Release command | Warmup frames | Samples per state | Grid cycles |
 | --- | --- | ---: | ---: | ---: |
 | Quick | `cargo run --release -- benchmark` | 30 | 250 | 3 |
 | Standard | `cargo run --release -- benchmark --preset standard` | 120 | 500 | 10 |
 
-`bench` and `lab` are aliases for `benchmark`. Both presets run `running` at 800×600 with VSync off. Append `--grid partial` for a closer culling test, `--skeleton overlay` for skeletons or both. The same `--rwr-dir` override works here.
+`bench` and `lab` are aliases for `benchmark`. Both presets use 800 × 600 and 4× MSAA. The window requests VSync off. Append `--grid partial` for a closer culling test, `--skeleton overlay` for skeletons or both. The same `--rwr-dir` override works here.
+
+For a quick offscreen run, use `cargo run --release --locked -- benchmark --headless`. Check the reported target, adapter, package, library and model count. Compare full-grid playing and paused medians within the same mode. Confirm partial grids, P95 and transitions in a window. Offscreen timings exclude presentation.
+
+[Compare-LabBench.ps1](scripts/Compare-LabBench.ps1) defaults to headless and writes logs, paired timings and a summary to a fresh directory. Pass one prebuilt release executable to measure noise. Add `-Candidate` and `-Difference` to compare builds. See the [benchmark skill](.agent/skills/benchmark-lab-bench/SKILL.md) for worked comparisons.
 
 Check the `geometry_cache` lines before comparing runs. `scene_points` counts every spawned character and `cached_points` counts each cached model once, including inactive models. The legacy `buffers_built` counter counts model allocations, including ranges that share a GPU page. `payload_bytes` adds eight bytes per cached point to the shared index buffer capacity. It excludes spare page capacity, CPU recovery data and any evicted ranges still in use.
 
@@ -159,7 +163,7 @@ Check the `geometry_cache` lines before comparing runs. `scene_points` counts ev
 
 LAB BENCH renders full detail. For the same 266 vanilla models, older `hollowing=Faces` runs drew 522,837 points and full detail draws 562,442. Treat these as separate workloads.
 
-Compare median and P95 milliseconds under matching conditions. Lower is faster. Playback rows measure individual updates. Entry and exit rows total five frames each. See the [benchmark skill](.agent/skills/benchmark-lab-bench/SKILL.md) for repeatable comparisons and cache diagnostics.
+Lower timings are faster. Playback rows measure individual updates. Entry and exit rows total five frames each.
 
 ## Export an animation with Photographrwr
 
@@ -375,7 +379,19 @@ cargo clippy -p rwr_catalog --no-default-features --all-targets --locked -- -D w
 
 With RWR installed, run `cargo test --lib installed_catalog_and_grid -- --ignored --nocapture` to test the installed catalog without opening a window. Set `RWR_DIR` to the installation directory for this test if Steam detection is unavailable.
 
-For visual checks, start the viewer with `cargo run`.
+For repeatable outline checks, use the installed vanilla catalogue and a GPU. The example captures eight paused scenes headlessly by default. Choose fresh directories for each run. Omitting `--output` uses `target/outline-references/`.
+
+```powershell
+cargo build --locked --release --example outline_references
+$refs = './target/release/examples/outline_references.exe'
+& $refs --output target/references/candidate
+& $refs --windowed --output target/references/control
+& $refs --compare target/references/control target/references/candidate --output target/references/diff
+```
+
+The GPU-free comparison accepts two capture directories or two 800 × 600 RGB8 PNGs. A pixel mismatch returns a nonzero exit code and saves both images and their difference. For renderer changes, capture the control with the baseline build first. See the [visual checks](.agent/skills/photographrwr/SKILL.md#viewer-regression-checks) for fixed HUD captures and transparent export tests.
+
+For interactive checks, start the viewer with `cargo dev`.
 
 - Check `soldier_agent_female`, `costume_bat` and `costume_panda` for complete limbs, correct colors and outlines, and no stray point at the origin.
 - Check orbit, zoom, clip transitions, pause, frame stepping, and the G/B/C overlays. Confirm model changes retain the selected clip.

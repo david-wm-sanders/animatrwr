@@ -120,6 +120,24 @@ ffprobe -v error -show_entries stream=codec_name,width,height,pix_fmt,nb_frames,
 4. Compare duration with frame count divided by the conversion rate, allowing for format rounding. For animated WebP, use a browser if FFprobe reports zero dimensions. Inspect the WebP ANIM loop count and ANMF delays in milliseconds when timing matters. Identical frames may merge while preserving duration.
 5. Report source model, clip, camera options, rate, frame count, file paths, sizes and verification limits. Keep the PNGs available for re-encoding.
 
+## Viewer regression checks
+
+Use the [outline example](../../../examples/outline_references.rs) for the viewer's dark background and depth ordering. Keep `render shot` and F12 for transparent RGBA. Keep [timed benchmarks](../benchmark-lab-bench/SKILL.md) separate.
+
+1. Build with `cargo build --release --locked --example outline_references`. Use a GPU and the installed vanilla catalogue. Pass the installation directory as the optional positional argument if discovery needs it.
+2. Run `./target/release/examples/outline_references.exe --output target/references/before` before changing the renderer. Rebuild and capture into a fresh `after` directory. Both runs default to headless. Use `--windowed` for presentation checks with the same build. See the [README commands](../../../README.md#rendering-checklist).
+3. Run `./target/release/examples/outline_references.exe --compare target/references/before target/references/after --output target/references/diff`. This reads all eight RGB8 scenes without launching Bevy. Review the grid, both depth swaps and the five single-character views. A nonzero exit needs investigation. For pixel differences, inspect each affected subdirectory's `control.png`, `candidate.png` and `difference.png`. Check adapter, MSAA, scale and camera before considering a tolerance.
+
+For the HUD, these opt-in GPU tests use the embedded character at a fixed pose, 60 FPS and Quick progress 20/30. Neither Steam nor an RWR installation is required. Omit the environment variable to check stability without saving files.
+
+```powershell
+$env:ANIMATRWR_HUD_OUTPUT = 'target/references/hud'
+cargo test --locked -p animatrwr --lib hud_reference -- --ignored --test-threads=1
+Remove-Item Env:ANIMATRWR_HUD_OUTPUT
+```
+
+Inspect `hud-en-GB.png` and `hud-en-XA.png` at 800 × 600. Use `--compare` with two individual filenames to compare the same locale across builds. The directory mode expects all eight outline scenes. The comparator accepts RGB8 only, so use the transparent export and F12 tests above to check alpha.
+
 ## Resolve failures
 
 - **Discovery or clip selection** — Append `--rwr-dir "C:/path/to/Running With Rifles"` for a manual installation. Check compatibility and exact spelling in the viewer. The headless renderer cannot substitute the embedded demo.

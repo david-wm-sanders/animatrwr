@@ -7,10 +7,10 @@ use super::{
     shutdown::{Preparation, PreparationError},
 };
 use bevy::render::storage::ShaderBuffer;
-use bevy::{app::ScheduleRunnerPlugin, prelude::*, window::ExitCondition, winit::WinitPlugin};
+use bevy::{app::ScheduleRunnerPlugin, prelude::*};
 use bevy_rwr_assets::{VoxelAnimationAsset, VoxelModelAsset};
 use bevy_voxel_anim::{
-    BoneBounds, VoxelAnimPlugin, VoxelAnimSet, VoxelCount, VoxelDraws,
+    BoneBounds, VoxelAnimSet, VoxelCount, VoxelDraws,
     components::{AnimationPlayer, SkeletonData, VoxelSpawnFailed},
     spawn_voxel_character_with_playback,
 };
@@ -97,19 +97,12 @@ pub struct PhotographrwrPlugin;
 
 impl Plugin for PhotographrwrPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<Preparation>()
-            .add_plugins((
-                DefaultPlugins
-                    .set(WindowPlugin {
-                        primary_window: None,
-                        exit_condition: ExitCondition::DontExit,
-                        ..default()
-                    })
-                    .disable::<WinitPlugin>(),
-                ScheduleRunnerPlugin::run_loop(Duration::from_secs_f64(1.0 / 60.0)),
-                VoxelAnimPlugin,
-            ))
-            .add_systems(Startup, start_loading)
+        app.init_resource::<Preparation>();
+        crate::plugins::windowless::install(
+            app,
+            ScheduleRunnerPlugin::run_loop(Duration::from_secs_f64(1.0 / 60.0)),
+        );
+        app.add_systems(Startup, start_loading)
             .add_systems(
                 Update,
                 (

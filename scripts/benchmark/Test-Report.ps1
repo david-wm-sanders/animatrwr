@@ -1,0 +1,87 @@
+# Run with powershell -NoProfile -File scripts/benchmark/Test-Report.ps1.
+# Uses synthetic reports only. No installation, GPU, Pester or executables.
+Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Stop'
+. "$PSScriptRoot/Report.ps1"
+
+function Assert-Rejected([string] $Message, [scriptblock] $Action) {
+    try { $null = & $Action } catch {
+        if ($_.Exception.Message -notmatch $Message) { throw }
+        return
+    }
+    throw "Expected rejection matching '$Message'."
+}
+
+$targetLine = 'LAB BENCH target=image physical=800x600 logical=800x600 scale=1 msaa=4 backend=Vulkan adapter="Test GPU" driver="Test" driver_info="1" locale=en-GB presentation=n/a'
+$fixture = @"
+LAB BENCH partial_grid=false
+LAB BENCH rotation=local-transport transport_range=150,175
+LAB BENCH package=game/vanilla animations=game/vanilla origin=Local models=2 clip=running
+geometry_cache single hits=0 misses=1 entries=1 payload_bytes=400 scene_points=30 cached_points=30
+geometry_cache first_grid hits=1 misses=2 entries=2 payload_bytes=800 scene_points=60 cached_points=60
+geometry_cache last_single hits=5 misses=2 entries=2 payload_bytes=800 scene_points=30 cached_points=60
+geometry_cache last_grid hits=7 misses=2 entries=2 payload_bytes=800 scene_points=60 cached_points=60
+$targetLine
+LAB BENCH | 2 models | running | 800x600 | n/a | preset=Quick | warmup=30 | frames=250 | cycles=3 | transition=5 | settle=30 | sticks=false
+voxel_bindings mode=custom material_assets=0
+scenario,samples,median_ms,p95_ms
+first_entry_5_frames,1,9.000,9.000
+playing,250,2.000,3.000
+paused,250,1.000,1.500
+entry_5_frames,3,4.000,5.000
+exit_5_frames,3,3.000,4.000
+"@
+function Read-Fixture([string] $Text, [string] $Log = '', [int] $Code = 0) {
+    Read-BenchReport $Text $Log $Code image quick full off
+}
+
+$base = Read-Fixture $fixture
+Assert-BenchMatch $base (Read-Fixture $fixture)
+Assert-Rejected 'code 1' { Read-Fixture $fixture '' 1 }
+Assert-Rejected 'fallback' { Read-Fixture $fixture 'Using embedded character.' }
+Assert-Rejected 'fallback' { Read-Fixture $fixture 'LAB BENCH fallbacks=9' }
+Assert-Rejected 'fallback' { Read-Fixture $fixture 'Voxel skinning scratch exceeds device capacity, retaining vertex skinning' }
+Assert-Rejected 'fallback' { Read-Fixture $fixture 'LAB BENCH aborted: keyboard input' }
+Assert-Rejected 'Missing compute' { Read-BenchReport $fixture '' 0 image quick full off experimental-compute-skinning }
+$limits = 'Voxel skinning storage_buffers=12 max_centres=999 Voxel multi-draw support=DirectOnly'
+Assert-Rejected 'Missing indirect' { Read-BenchReport $fixture $limits 0 image quick full off experimental-multi-draw }
+$null = Read-BenchReport $fixture $limits 0 image quick full off experimental-compute-skinning
+Assert-Rejected 'five timing' { Read-Fixture ($fixture -replace 'exit_5_frames,.*','') }
+Assert-Rejected 'Unexpected scenario' { Read-Fixture $fixture.Replace('paused,','playing,') }
+Assert-Rejected 'Unexpected scenario' { Read-Fixture $fixture.Replace('paused,250','paused,249') }
+Assert-Rejected 'Unexpected scenario' { Read-Fixture $fixture.Replace('2.000','0.000') }
+Assert-Rejected 'Unexpected scenario' { Read-Fixture $fixture.Replace('1.500','0.500') }
+Assert-Rejected 'Malformed' { Read-Fixture $fixture.Replace('1.500','NaN') }
+Assert-Rejected 'Expected one' { Read-Fixture ($fixture + "`n" + $targetLine) }
+Assert-Rejected 'Grid point count' { Read-Fixture $fixture.Replace('last_grid hits=7 misses=2 entries=2 payload_bytes=800 scene_points=60','last_grid hits=7 misses=2 entries=2 payload_bytes=800 scene_points=55') }
+Assert-Rejected 'Unexpected grid' { Read-Fixture $fixture.Replace('grid=false','grid=true') }
+Assert-Rejected 'workload' { Read-Fixture $fixture.Replace('sticks=false','sticks=true') }
+Assert-Rejected 'target' { Read-Fixture $fixture.Replace('target=image','target=window') }
+Assert-Rejected 'Adapter mismatch' { Assert-BenchMatch $base (Read-Fixture $fixture.Replace('Test GPU','Other GPU')) }
+Assert-Rejected 'Display mismatch' { Assert-BenchMatch $base (Read-Fixture $fixture.Replace('en-GB','en-XA')) }
+Assert-Rejected 'Package mismatch' { Assert-BenchMatch $base (Read-Fixture $fixture.Replace('game/vanilla','game/winter')) }
+Assert-Rejected 'Scene point mismatch' { Assert-BenchMatch $base (Read-Fixture $fixture.Replace('scene_points=60','scene_points=61')) }
+
+$legacy = $fixture.Replace($targetLine,'').Replace('n/a','AutoNoVsync')
+$adapter = 'AdapterInfo { name: "Test GPU", vendor: 0, driver: "Test", driver_info: "1", backend: Vulkan }'
+$old = Read-BenchReport $legacy $adapter 0 window quick full off
+Assert-BenchMatch $old (Read-BenchReport $legacy $adapter 0 window quick full off)
+Assert-Rejected 'AdapterInfo' { Read-BenchReport $legacy '' 0 window quick full off }
+Assert-Rejected 'Target mismatch' { Assert-BenchMatch $base $old }
+
+$noise = Read-Fixture $fixture.Replace('2.000','2.100')
+$changed = Read-Fixture $fixture.Replace('2.000','2.500')
+$rows = foreach ($i in 1..3) {
+    Get-BenchPair $base $noise AA $i AB
+    Get-BenchPair $base $changed AB $i BA
+}
+$summary = @(Get-BenchSummary $rows image full)
+$playing = $summary.Where({ $_.Series -eq 'AB' -and $_.Scenario -eq 'playing' -and $_.Metric -eq 'median_ms' })[0]
+if ($summary.Count -ne 20 -or $playing.NoiseMs -ne 0.1 -or $playing.DeltaMs -ne 0.5 -or
+    $playing.DeltaPct -ne 25 -or $playing.Slower -ne 3 -or $playing.Assessment -ne 'Slower signal' -or
+    $summary.Where({ $_.Assessment -eq 'Exploratory' }).Count -ne 8 -or
+    $summary.Where({ $_.Assessment -eq 'Inconclusive' }).Count -ne 1) { throw 'Unexpected paired summary.' }
+$partial = @(Get-BenchSummary $rows image partial)
+if ($partial.Where({ $_.Assessment -eq 'Exploratory' }).Count -ne 10) { throw 'Partial results require confirmation.' }
+if ((Get-BenchMedian @(9,1,2,5)) -ne 3.5) { throw 'Even median.' }
+Write-Host 'LAB BENCH report checks passed.'

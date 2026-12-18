@@ -10,7 +10,6 @@ use bevy::feathers::display::label;
 use bevy::prelude::*;
 use bevy::text::ComputedTextBlock;
 use bevy::ui::UiSystems;
-use bevy::window::PrimaryWindow;
 use bevy_rwr_assets::VoxelAnimationAsset;
 use bevy_voxel_anim::{
     VoxelAnimSet, VoxelCount, VoxelSpawnError,
@@ -165,7 +164,7 @@ fn setup_viewer_hud(mut commands: Commands, assets: Res<AssetServer>) {
 
 #[derive(bevy::ecs::system::SystemParam)]
 struct HudData<'w, 's> {
-    window: Option<Single<'w, 's, &'static Window, With<PrimaryWindow>>>,
+    viewport: super::ViewerViewport<'w, 's>,
     scale: Res<'w, UiScale>,
     messages: Res<'w, Hud>,
     loading: Res<'w, rwr_catalog::integration::CatalogLoading>,
@@ -225,9 +224,9 @@ fn update_viewer_hud(
         return;
     }
     // Allow for the widest tool group (270 px), two margins and the gap.
-    let limit = data.window.as_ref().map_or(Val::Auto, |window| {
+    let limit = data.viewport.size().map_or(Val::Auto, |size| {
         let reserve = if progress.is_some() { 24. } else { 306. };
-        px((window.width() / data.scale.0 - reserve).max(0.))
+        px((size.x / data.scale.0 - reserve).max(0.))
     });
     let resized = status.1.max_width != limit;
     if resized {
