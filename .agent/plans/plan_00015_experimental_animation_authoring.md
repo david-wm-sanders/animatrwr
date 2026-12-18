@@ -214,14 +214,14 @@ Gesture names keep the brief readable but rely on defaults for movement size. Ex
 
 | Evidence | Question |
 | --- | --- |
-| Front and side `--sticks-only --joint-markers` | Are left and right correct? Do limbs bend in the intended plane? |
+| Front and side `--skeleton only --joint-markers` | Are left and right correct? Do limbs bend in the intended plane? |
 | Three-quarter and overhead views | Do depth, foot placement, balance and torso rotation make sense? |
-| `--sticks --joint-markers` over the model | Do the joints align with the voxels? Do reference directions cause unexpected twisting? |
+| `--skeleton overlay --joint-markers` over the model | Do the joints align with the voxels? Do reference directions cause unexpected twisting? |
 | Full character without overlays | Is the action readable at normal size and speed? Does the silhouette survive a change of model? |
 | Matched contact sheets | Which pose first diverges from the intended movement? Did the revision fix it without disturbing the neighbours? |
 | Fixed-rate preview over several cycles | Are the beat, weight transfer, holds and loop boundary convincing? |
 
-Use `--sequence` to inspect authored keys and `--sequence --fps 30` to inspect playback including clip speed. Match the converter's frame rate. Playing unevenly spaced authored keys at equal intervals distorts the rhythm. For comparisons, lock resolution, target, distance, field of view and camera angles after fitting both candidates. Avoid per-pose recentering that hides root motion.
+Use `render sequence <MODEL>` to inspect authored keys. Add `--fps 30` to inspect playback including clip speed. Match the converter's frame rate. Playing unevenly spaced authored keys at equal intervals distorts the rhythm. For comparisons, lock resolution, target, distance, field of view and camera angles after fitting both candidates. Avoid per-pose recentering that hides root motion.
 
 Make contact sheets with times across columns and views or revisions down rows. Label frame number, playback time and beat. Include the last few samples beside the first few for loops. Inspect intermediate frames around any suspect contact. If needed, explore onion skins, particle trails, a ground grid, foot contact indicators, joint labels, side-by-side references and stretch highlighting. Prefer composing diagnostics from existing exports before adding renderer features.
 

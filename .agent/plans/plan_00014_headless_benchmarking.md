@@ -19,17 +19,17 @@ Headless GPU checks still need a working adapter. Keep CPU-only checks available
 
 ## Proposed interface
 
-Keep `--benchmark` windowed for compatibility with existing scripts and historical measurements. Make `--benchmark --headless` the recommended routine command once verified. Photographrwr already runs headlessly with `--render`.
+Keep `benchmark` windowed by default for comparison with historical measurements. Make `benchmark --headless` the recommended routine command once verified. Photographrwr already runs headlessly with `render`.
 
 ```powershell
 # Proposed commands after implementation
-cargo run --release --locked -- --benchmark --headless
-cargo run --release --locked -- --benchmark --headless --standard --partial-grid --sticks
+cargo run --release --locked -- benchmark --headless
+cargo run --release --locked -- benchmark --headless --preset standard --grid partial --skeleton overlay
 cargo run --release --locked --example outline_references -- --output target/references/candidate
 cargo run --release --locked --example outline_references -- --windowed --output target/references/control
 ```
 
-- Require `--benchmark` for `--headless`. Keep the existing preset, grid, sticks, language, package, library and root arguments. Keep the fixed 800 × 600 target. Preserve existing CLI conflicts, including `--window-size` and `--render`.
+- Add `--headless` only to `benchmark` and its aliases. Keep the existing preset, grid, skeleton, language, package, library and root arguments. Keep the fixed 800 × 600 target and leave `--window-size` exclusive to the viewer.
 - Move the reference example to a headless default only after matching the visible path. Preserve its optional positional installation path, eight filenames and default `target/outline-references/` directory. Add `--output` for isolated runs and `--windowed` for comparison.
 - Keep timing and screenshot collection in separate processes. A timing run writes text only. A capture run can wait for readback, compare pixels and write files without affecting measured frames.
 
@@ -82,7 +82,7 @@ flowchart TD
 
 - [ ] Route the new flag through the existing [entry point](../../src/main.rs), `ViewerPlugin` and [LabBenchPlugin](../../src/plugins/viewer/benchmark.rs). Use the same catalogue, looping `running` clip, `ToggleGrid` messages, camera distances, hollowing defaults, progress HUD and optional green sticks. Apply continuous Winit settings only to visible runs.
 - [ ] Preserve wall-clock intervals between updates, real animation time, warmup, sample counts, five-frame transitions and 30 settling frames. Keep first entry separate and repeated transitions paused. Preserve Quick and Standard exactly. Never use fixed simulation time, the export runner’s 60 Hz wait, PNG readback, file output or forced GPU waits inside the timing windows.
-- [ ] In a separate untimed verification run, prove both voxel passes reach the image, the partial camera changes visibility, and `--sticks` changes the expected pixels. Record submitted work or render completion counters at settling boundaries to catch a missing render target or runaway queue. If the CPU gets ahead of rendering, quantify the backlog before interpreting throughput.
+- [ ] In a separate untimed verification run, prove both voxel passes reach the image, the partial camera changes visibility, and `--skeleton overlay` changes the expected pixels. Record submitted work or render completion counters at settling boundaries to catch a missing render target or runaway queue. If the CPU gets ahead of rendering, quantify the backlog before interpreting throughput.
 - [ ] Keep the five CSV scenarios and existing columns, cache lines, material writes and exit codes. Add a distinct metadata line recording windowed or headless, actual image size, MSAA, backend, adapter, driver and language. Report presentation as inapplicable offscreen. Remove the hard-coded `AutoNoVsync` label from headless summaries only.
 - [ ] Exercise invalid combinations, missing or incompatible packages, missing looping clips, GPU startup failure, stalled rendering and early exit. Fail clearly on an incomplete run. Keep logs and sample summaries available without requiring desktop interaction.
 

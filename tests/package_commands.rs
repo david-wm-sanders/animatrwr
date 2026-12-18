@@ -47,18 +47,22 @@ fn run(root: &Path, args: &[&str], code: i32) -> (String, String) {
 fn invalid_combinations_exit_before_discovery() {
     let temp = tempfile::tempdir().unwrap();
     for args in [
-        "--list-packages --check-all-packages",
-        "--list-packages --package vanilla",
-        "--list-packages --animations-from vanilla",
-        "--list-packages --model agent",
-        "--check-all-packages --standard",
-        "--check-package",
+        "packages list check-all",
+        "packages list --package vanilla",
+        "packages list --animations-from vanilla",
+        "packages list agent",
+        "packages check-all --preset standard",
+        "packages check",
         "--animations-from vanilla",
-        "--check-all-packages --package vanilla",
-        "--check-all-packages --animations-from vanilla",
-        "--check-package --package vanilla --benchmark",
-        "--list-packages --render --model agent --output agent.png",
-        "--list-packages --asset-root malformed",
+        "packages check-all --package vanilla",
+        "packages check-all --animations-from vanilla",
+        "packages check vanilla benchmark",
+        "packages list render shot agent -o agent.png",
+        "packages list --asset-root malformed",
+        "render shot agent --joint-markers -o agent.png",
+        "render sequence agent --fps 0 -o frames",
+        "render catalogue -o images --padding 50",
+        "render shot agent -o agent.jpg",
     ] {
         let (_, stderr) = run(temp.path(), &args.split_whitespace().collect::<Vec<_>>(), 2);
         assert!(
@@ -69,14 +73,51 @@ fn invalid_combinations_exit_before_discovery() {
 }
 
 #[test]
+fn retired_flags_and_sampling_conflicts_suggest_the_new_commands() {
+    let temp = tempfile::tempdir().unwrap();
+    for (args, hint) in [
+        ("--benchmark", "animatrwr benchmark"),
+        ("--list-packages", "animatrwr packages list"),
+        ("--check-package", "animatrwr packages check"),
+        ("--check-all-packages", "animatrwr packages check-all"),
+        ("--render --model agent -o agent.png", "animatrwr render"),
+        (
+            "render shot agent --sticks-only -o rig.png",
+            "--skeleton only",
+        ),
+        ("lab --sticks", "--skeleton overlay"),
+        (
+            "render shot agent --width 640 -o a.png",
+            "--size WIDTHxHEIGHT",
+        ),
+        (
+            "render catalogue --height 480 -o frames",
+            "--size WIDTHxHEIGHT",
+        ),
+        ("render sequence agent --time 0 -o frames", "render shot"),
+    ] {
+        let (out, err) = run(temp.path(), &args.split_whitespace().collect::<Vec<_>>(), 2);
+        assert!(out.is_empty() && err.contains(hint), "{args}: {out}{err}");
+        assert!(!err.contains("a similar argument exists"), "{args}: {err}");
+        assert!(
+            !err.lines()
+                .any(|line| line.starts_with("Usage:") && line.ends_with(" --help")),
+            "{args}: {err}"
+        );
+    }
+    let (_, typo) = run(temp.path(), &["rendr"], 2);
+    assert!(typo.contains("'render'"), "{typo}");
+}
+
+#[test]
 fn unusable_selections_fail_before_window_or_gpu_setup() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path();
     write(root, "winter/models/agent.xml", MODEL);
     for args in [
         "--package game/winter",
-        "--benchmark --package game/winter",
-        "--render --package game/winter --model agent --output never.png",
+        "benchmark --package game/winter",
+        "render shot agent --package game/winter -o never.png --overwrite",
     ] {
         let (_, err) = run(root, &args.split_whitespace().collect::<Vec<_>>(), 1);
         assert!(
@@ -123,7 +164,8 @@ fn inventory_uses_metadata_and_reports_named_and_workshop_roots() {
     let (out, err) = run(
         root,
         &[
-            "--list-packages",
+            "packages",
+            "list",
             "--workshop-dir",
             workshop.to_str().unwrap(),
             "--asset-root",
@@ -146,7 +188,7 @@ fn vanilla_placeholder_is_reported_as_skipped_without_rejecting_the_package() {
     write(root, "vanilla/models/soldier_animations.xml", CLIPS);
     write(root, "vanilla/models/soldier_invisible.xml", MODEL);
 
-    let (out, err) = run(root, &["--check-package", "--package", "game/vanilla"], 0);
+    let (out, err) = run(root, &["packages", "check", "game/vanilla"], 0);
     assert!(
         out.contains("1 candidates, 1 accepted, 0 rejected"),
         "{out}"
@@ -162,15 +204,15 @@ fn checks_require_a_pair_but_batch_skips_empty_and_library_only_packages() {
     let root = temp.path();
     write(root, "winter/models/agent.xml", MODEL);
     write(root, "library/soldier_animations.xml", CLIPS);
-    let (_, err) = run(root, &["--check-package", "--package", "winter"], 1);
+    let (_, err) = run(root, &["packages", "check", "winter"], 1);
     assert!(err.contains("--animations-from"));
-    let (_, err) = run(root, &["--check-package", "--package", "library"], 1);
+    let (_, err) = run(root, &["packages", "check", "library"], 1);
     assert!(err.contains("No character"));
     let (out, _) = run(
         root,
         &[
-            "--check-package",
-            "--package",
+            "packages",
+            "check",
             "winter",
             "--animations-from",
             "library",
@@ -178,7 +220,7 @@ fn checks_require_a_pair_but_batch_skips_empty_and_library_only_packages() {
         0,
     );
     assert!(out.contains("game/library (explicit)") && out.contains("1 accepted"));
-    let (out, _) = run(root, &["--check-all-packages"], 0);
+    let (out, _) = run(root, &["packages", "check-all"], 0);
     assert!(out.contains("1 library required, 1 no character models"));
 }
 
@@ -199,7 +241,7 @@ fn package_rejections_identify_each_file_and_its_cause() {
         write(root, &format!("pilot/models/{name}.xml"), &xml);
     }
 
-    let (out, err) = run(root, &["--check-package", "--package", "game/pilot"], 1);
+    let (out, err) = run(root, &["packages", "check", "game/pilot"], 1);
     assert!(!err.contains("<input>"), "{err}");
     assert_eq!(err.matches("game/pilot: rejected ").count(), 3, "{err}");
     assert!(
@@ -273,7 +315,7 @@ fn batch_continues_past_broken_clips_and_reports_per_file_rejections() {
         "partial/models/binding.xml",
         &MODEL.replace("index=\"0\"", "index=\"9\""),
     );
-    let (out, err) = run(root, &["--check-package", "--package", "partial"], 1);
+    let (out, err) = run(root, &["packages", "check", "partial"], 1);
     assert!(
         out.contains("5 candidates, 1 accepted, 4 rejected"),
         "{out}\n{err}"
@@ -287,7 +329,7 @@ fn batch_continues_past_broken_clips_and_reports_per_file_rejections() {
     ] {
         assert!(err.contains(reason), "{err}");
     }
-    let (out, err) = run(root, &["--check-all-packages"], 1);
+    let (out, err) = run(root, &["packages", "check-all"], 1);
     assert!(
         out.contains("game/valid  Compatible")
             && out.contains("1 compatible, 1 partially compatible, 4 failed"),

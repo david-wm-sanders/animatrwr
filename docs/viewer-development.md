@@ -72,6 +72,19 @@ For a real language, copy the three English modules into a sibling directory nam
 
 The CLI override wins at startup. Otherwise the first supported system preference wins, followed by British English. An exact tag wins over a unique same-language match. Invalid explicit tags report available choices. The expanded test locale is excluded from automatic selection and release choices. The globe uses the same choices as the CLI. A live selection lasts for this session. A failed load keeps the previous translations visible.
 
+## Compare a startup pose with a render
+
+Use the same installed package, model, clip and playback time in both commands. Pass application arguments after Cargo's `--`. Press **Space** to resume the paused viewer.
+
+```powershell
+cargo dev --locked -- view costume_panda -a running --paused -t 0.35 --window-size 800x600
+cargo run --release --locked -- render shot costume_panda -a running -t 0.35 -s 800x600 -o ./renders/panda-pose.png
+```
+
+Compare limb positions. The viewer and renderer frame the character independently. [Playback timing](../src/plugins/playback.rs) applies clip speed once, wraps loops and holds the last pose of a one-shot.
+
+[ViewerStartup](../src/plugins/viewer/catalog/startup.rs) applies the request once the intended catalogue is ready. A temporary demo must leave it pending. Check that the initial pose holds while paused and that changing the model, clip or package does not reapply the startup options.
+
 ## Verify changes
 
 ```powershell

@@ -1,4 +1,5 @@
 //! Headless plugin checks exercise the real schedules without a window or GPU.
+mod startup;
 use super::{AnimationViewer, DemoCharacter, catalog::ViewerSelection};
 use crate::ViewerPlugin;
 use bevy::{prelude::*, render::storage::ShaderBuffer};
@@ -1420,7 +1421,7 @@ fn installed_package_viewer_and_grid() {
     }
 }
 
-pub(super) fn external_viewer(app: App) -> App {
+fn start_viewer(app: App) -> App {
     let mut app = core_app(app);
     app.add_message::<bevy::window::RequestRedraw>()
         .add_plugins((
@@ -1430,6 +1431,11 @@ pub(super) fn external_viewer(app: App) -> App {
         ));
     app.finish();
     app.cleanup();
+    app
+}
+
+pub(super) fn external_viewer(app: App) -> App {
+    let mut app = start_viewer(app);
     let candidates = app
         .world()
         .resource::<rwr_catalog::integration::DiscoveredRwrFiles>()

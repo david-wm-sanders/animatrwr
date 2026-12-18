@@ -87,7 +87,7 @@ Reuse [previous capture settings](archive/plan_00017_forearm_rotation_continuity
 
 ### Stage 1A — Check paw orientation
 
-- [ ] Start with `dog_1` in `dog pose` and `dog sit`. Record the exact dog, clip and camera from the report if available. Capture bind, front, profile and overhead views. Pair clean images with `--sticks --joint-markers` overlays at the same pose.
+- [ ] Start with `dog_1` in `dog pose` and `dog sit`. Record the exact dog, clip and camera from the report if available. Capture bind, front, profile and overhead views. Pair clean images with `--skeleton overlay --joint-markers` overlays at the same pose.
 - [ ] Confirm the toe direction using actual bound voxel landmarks near each hand. Compare the XML estimate with the runtime skin matrices and transformed centres on both GPU paths. Keep the original model, bindings and XML unchanged.
 - [ ] Measure heading relative to body forward as well as model +Z. Use the horizontal hip-midpoint → shoulder-midpoint direction when well defined. Record degenerate projections separately. Compare shortest arc, local transport and corrected SLERP at the same times.
 - [ ] Seek a matched in-game RWR screenshot or recording with a clear view of both paws. Record camera and pose differences. If no suitable reference is available, label forward-facing paws as a visual hypothesis and leave game fidelity open.

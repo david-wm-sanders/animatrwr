@@ -1,47 +1,62 @@
 //! Package commands return before window, renderer or asset server setup.
-use crate::cli::PackageArgs;
+use crate::cli::Packages;
 use rwr_catalog::{
-    DiscoveredPackage, PackageIndex,
+    CompatibilityError, DiscoveredPackage, DiscoveryError, PackageIndex, PackageKey,
+    SelectionError,
     discovery::{DiscoveryOptions, PackageOrigin},
     integration::{PackageCheck, check_package},
 };
-use std::path::PathBuf;
 
-pub fn run(args: PackageArgs, rwr_dir: Option<PathBuf>) -> Result<(), String> {
-    let roots = DiscoveryOptions {
-        rwr_dir,
-        workshop_dirs: args.workshop_dir,
-        asset_roots: args.asset_root,
-    }
-    .discover()
-    .map_err(|error| error.to_string())?;
-    let index = PackageIndex::new(&roots).map_err(|error| error.to_string())?;
+#[derive(Debug, thiserror::Error)]
+pub(crate) enum PackageError {
+    #[error("{0}")]
+    Discovery(#[from] DiscoveryError),
+    #[error("{0}")]
+    Selection(#[from] SelectionError),
+    #[error("{0}")]
+    Compatibility(#[from] CompatibilityError),
+    #[error("No packages found. Supply --rwr-dir, --workshop-dir or --asset-root.")]
+    EmptyInventory,
+    #[error("Package '{0}' requires --animations-from <package>.")]
+    LibraryRequired(PackageKey),
+    #[error("No character candidates in '{0}'.")]
+    NoCharacters(PackageKey),
+    #[error("Package '{0}' has rejected models.")]
+    Rejected(PackageKey),
+    #[error("Some package checks failed or rejected models.")]
+    BatchFailed,
+}
+
+pub(crate) fn run(discovery: &DiscoveryOptions, command: Packages) -> Result<(), PackageError> {
+    let index = PackageIndex::new(&discovery.discover()?)?;
     if index.packages().is_empty() {
-        return Err("No packages found. Supply --rwr-dir, --workshop-dir or --asset-root.".into());
+        return Err(PackageError::EmptyInventory);
     }
-    if args.list_packages {
-        list(&index);
-        return Ok(());
+    match command {
+        Packages::List => {
+            list(&index);
+            Ok(())
+        }
+        Packages::Check {
+            key,
+            animations_from,
+        } => {
+            let package = index.package(&key)?;
+            let library = animations_from
+                .as_deref()
+                .map(|key| index.package(key))
+                .transpose()?;
+            match report(package, library)? {
+                Status::Compatible => Ok(()),
+                Status::LibraryRequired => Err(PackageError::LibraryRequired(package.key.clone())),
+                Status::NoCharacters => Err(PackageError::NoCharacters(package.key.clone())),
+                Status::Partial | Status::Failed => {
+                    Err(PackageError::Rejected(package.key.clone()))
+                }
+            }
+        }
+        Packages::CheckAll => batch(&index),
     }
-    if let Some(key) = args.package {
-        let package = index.package(&key).map_err(|error| error.to_string())?;
-        let library = args
-            .animations_from
-            .as_deref()
-            .map(|key| index.package(key))
-            .transpose()
-            .map_err(|error| error.to_string())?;
-        return match report(package, library)? {
-            Status::Compatible => Ok(()),
-            Status::LibraryRequired => Err(format!(
-                "Package '{}' requires --animations-from <package>.",
-                package.key
-            )),
-            Status::NoCharacters => Err(format!("No character candidates in '{}'.", package.key)),
-            _ => Err(format!("Package '{}' has rejected models.", package.key)),
-        };
-    }
-    batch(&index)
 }
 
 #[expect(clippy::print_stdout, reason = "Package reports are CLI output")]
@@ -86,9 +101,9 @@ enum Status {
 fn report(
     package: &DiscoveredPackage,
     library: Option<&DiscoveredPackage>,
-) -> Result<Status, String> {
+) -> Result<Status, CompatibilityError> {
     let key = &package.key;
-    match check_package(package, library).map_err(|error| error.to_string())? {
+    match check_package(package, library)? {
         PackageCheck::NoCharacters => {
             println!("{key}  No character models");
             Ok(Status::NoCharacters)
@@ -128,12 +143,12 @@ fn report(
 }
 
 #[expect(clippy::print_stdout, reason = "Package reports are CLI output")]
-fn batch(index: &PackageIndex) -> Result<(), String> {
+fn batch(index: &PackageIndex) -> Result<(), PackageError> {
     let (mut compatible, mut partial, mut failed, mut missing, mut empty) = (0, 0, 0, 0, 0);
     for package in index.packages() {
         match index
             .package(package.key.as_str())
-            .map_err(|error| error.to_string())
+            .map_err(CompatibilityError::from)
             .and_then(|p| report(p, None))
         {
             Ok(Status::Compatible) => compatible += 1,
@@ -153,7 +168,7 @@ fn batch(index: &PackageIndex) -> Result<(), String> {
         index.packages().len()
     );
     if failed + partial > 0 {
-        Err("Some package checks failed or rejected models.".into())
+        Err(PackageError::BatchFailed)
     } else {
         Ok(())
     }

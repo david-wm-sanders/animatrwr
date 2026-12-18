@@ -47,7 +47,7 @@ pub struct SelectionLoader<'w> {
 }
 
 impl SelectionLoader<'_> {
-    /// Resolve the stem before queuing XML. Pass `None` for `--all-models`.
+    /// Resolve the stem before queuing XML. Pass `None` for `render catalogue`.
     pub fn request(&self, model: Option<&str>, clip: &str) -> Result<PendingSelection, String> {
         self.assets
             .request(&self.files, model, clip)

@@ -16,7 +16,7 @@ pub use benchmark::{BenchmarkPreset, LabBenchPlugin, PartialGrid};
 use bevy::prelude::*;
 use bevy_voxel_anim::{LoopMode, VoxelAnimSet};
 pub use camera::setup_scene;
-pub use catalog::DemoCharacter;
+pub use catalog::{DemoCharacter, ViewerStartup};
 pub use i18n::ViewerLanguage;
 pub use stress_test::ToggleGrid;
 

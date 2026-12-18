@@ -9,7 +9,7 @@ description: Hand-write RWR poses and motion in soldier_animations.xml for an un
 
 Write the positions of the existing joints yourself. Test the gesture in Photographrwr, revise the animation XML and export the reviewed sequence with `Convert-Sequence.ps1`. Use arithmetic and validators to check your work. Leave pose generators and IK solvers out of this technique.
 
-> **Cowboy lesson — mime the lasso.** An earlier attempt built a voxel rope and changed the cowboy's rig. The request was for the motion of swinging an invisible lasso. When a prop is absent, convey it through movement alone. Plant the cowboy's boots, raise the elbow, circle the hand above the hat and let the shoulders follow. Check the hand's path from above with `--sticks`, then watch the original cowboy without overlays to see whether the gesture reads.
+> **Cowboy lesson — mime the lasso.** An earlier attempt built a voxel rope and changed the cowboy's rig. The request was for the motion of swinging an invisible lasso. When a prop is absent, convey it through movement alone. Plant the cowboy's boots, raise the elbow, circle the hand above the hat and let the shoulders follow. Check the hand's path from above with `--skeleton overlay`, then watch the original cowboy without overlays to see whether the gesture reads.
 
 ![Wave v02, a two-second right-handed greeting rendered on transparency](assets/wave-v02.webp)
 
@@ -20,7 +20,7 @@ Write the positions of the existing joints yourself. Test the gesture in Photogr
 1. Identify the model, its package and the intended action. Decide which side leads, where the weight sits, which contacts stay fixed, and what a viewer should recognise in silhouette. For an image reference, separate visible landmarks from guesses about depth.
 2. Read the model's skeleton in file order. Map each particle ID to its **zero-based array index**. Resolve each stick's directed endpoints through that map. Check lengths, shared joints and the neighbouring sticks that control roll. Matching particle counts alone cannot prove two rigs match.
 3. For `game/vanilla` → `soldier_agent_female`, use the [15-particle map, 17 sticks and coordinate guide](references/vanilla-humanoid.md). In bind pose +Y is up, +Z is forward and +X is the character's left. A right-handed wave appears on screen left from the front. Verify these conventions on other models.
-4. Render a known pose on the chosen model with Photographrwr `--sticks --joint-markers`. Trace the coloured sticks through the voxels to locate the shoulders, elbows, hands, hips and feet. Use `--sticks-only` to isolate overlapping limbs. If the rig is unfamiliar, reproduce a known key under a fresh clip name first. The vanilla `salute` opening has the arms down, while `still` turns the body and raises both arms.
+4. Render a known pose on the chosen model with Photographrwr `--skeleton overlay --joint-markers`. Trace the coloured sticks through the voxels to locate the shoulders, elbows, hands, hips and feet. Use `--skeleton only` to isolate overlapping limbs. If the rig is unfamiliar, reproduce a known key under a fresh clip name first. The vanilla `salute` opening has the arms down, while `still` turns the body and raises both arms.
 
 ## 2. Hand-write one decisive pose
 
@@ -28,7 +28,7 @@ Choose a stance and place the hips, spine, shoulders and head. Trace the support
 
 For the greeting, a square elbow put the hand close to the face in profile. We lifted joint 4 and moved joint 6 forwards, leaving the other 13 particles alone. The revised silhouette became the key at 0.6 seconds. See the [coordinate example](references/vanilla-humanoid.md#work-through-one-arm).
 
-Use a fresh local animation library for each attempt. Its `models/` directory should contain only `soldier_animations.xml`. Keep `--package` and `--model` pointed at the original character and select the scratch library with `--animations-from`. Run the PowerShell examples from the repository root and adapt the names together.
+Use a fresh local animation library for each attempt. Its `models/` directory should contain only `soldier_animations.xml`. Keep the original `--package` and positional model name and select the scratch library with `--animations-from`. Run the PowerShell examples from the repository root and adapt the names together.
 
 ```powershell
 $attempt = 'greeting/v01'
@@ -55,15 +55,20 @@ Follow the [Photographrwr skill](../photographrwr/SKILL.md) for package discover
 cargo build --release --locked --bin animatrwr
 if ($LASTEXITCODE) { throw 'Build failed' }
 $exe = './target/release/animatrwr.exe'
-$pair = @('--asset-root',"lab=$root",'--package','game/vanilla','--animations-from',"lab/$library")
-& $exe --check-package @pair
-$shot = $pair + @('--render','--model','soldier_agent_female','--animation',$clip,
-    '--width','512','--height','512','--target','0.5,28.5,0.5','--distance','100','--fov','45')
+$roots = @('--asset-root', "lab=$root")
+$package = 'game/vanilla'
+$libraryKey = "lab/$library"
+$model = 'soldier_agent_female'
+& $exe packages check $package @roots --animations-from $libraryKey
+if ($LASTEXITCODE) { throw 'Package check failed' }
+$settings = $roots + @('--package', $package, '--animations-from', $libraryKey,
+    '--animation', $clip, '--size', '512x512', '--target', '0.5,28.5,0.5',
+    '--distance', '100', '--fov', '45')
 $t = 0
-& $exe @shot --time $t --sticks --joint-markers --output "$out/overlay.png"
-& $exe @shot --time $t --sticks-only --joint-markers --output "$out/joints.png"
-& $exe @shot --time $t --yaw 90 --sticks --joint-markers --output "$out/profile.png"
-& $exe @shot --time $t --output "$out/character.png"
+& $exe render shot $model @settings --time $t --skeleton overlay --joint-markers --output "$out/overlay.png"
+& $exe render shot $model @settings --time $t --skeleton only --joint-markers --output "$out/joints.png"
+& $exe render shot $model @settings --time $t --camera left --skeleton overlay --joint-markers --output "$out/profile.png"
+& $exe render shot $model @settings --time $t --output "$out/character.png"
 ```
 
 Check exit codes and the reported package, explicit library, clip and model. The package check covers the whole roster. Inspect any rejections and confirm the chosen model works. Use fresh output paths so a failed run cannot leave you assessing an old image.
@@ -86,9 +91,9 @@ These camera settings suit the example rig. If a new motion clips, omit the targ
 - **Inspect between keys.** Compare the 3D distance between endpoints with the bind length. A stick can collapse between two good poses while the rigid voxel arm keeps its length. Check the [measured examples](references/vanilla-humanoid.md#diagnose-shortening) and add passing keys where needed.
 
 ```powershell
-& $exe @shot --sequence --sticks --joint-markers --output "$out/keys"
-& $exe @shot --sequence --fps 30 --sticks-only --joint-markers --output "$out/skeleton"
-& $exe @shot --sequence --fps 30 --output "$out/front"
+& $exe render sequence $model @settings --skeleton overlay --joint-markers --output "$out/keys"
+& $exe render sequence $model @settings --fps 30 --skeleton only --joint-markers --output "$out/skeleton"
+& $exe render sequence $model @settings --fps 30 --output "$out/front"
 ```
 
 Use the key export to inspect poses. Use the fixed-rate sequence to judge timing. Open frames before, during and after each reversal. In an ordinary 30 FPS sequence, PNG `0019` samples 0.6 seconds because numbering starts at one. Photographrwr exports the final pose of a one-shot once, so a long final hold may need separate verification with `--time` at and beyond the end.

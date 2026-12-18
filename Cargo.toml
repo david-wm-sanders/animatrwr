@@ -38,7 +38,7 @@ needless_pass_by_value = "allow"
 
 [package]
 name = "animatrwr"
-version = "0.4.3"
+version = "0.5.0"
 edition = "2024"
 
 [package.metadata.localization]
@@ -52,6 +52,7 @@ thiserror.workspace = true
 bevy_enhanced_input = { version = "0.27.2", default-features = false }
 bevy_fluent_typed = { version = "0.5.0", features = ["codegen"] }
 clap = { version = "4", features = ["derive"] }
+clap_lex = "1"
 bevy = { workspace = true, features = [
     "bevy_asset",          # for asset loading and embedded_asset!
     "bevy_curve",          # grid camera axis snapping

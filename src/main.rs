@@ -5,15 +5,40 @@ mod packages;
 use animatrwr::{
     ViewerPlugin,
     plugins::photographrwr::run_headless_package_with_rotation,
-    plugins::viewer::{AnimationViewer, BenchmarkPreset, LabBenchPlugin},
+    plugins::viewer::{
+        AnimationViewer, BenchmarkPreset, LabBenchPlugin, PartialGrid, ShowRotationCycle,
+        ViewerLanguage, ViewerStartup,
+    },
 };
 use bevy::prelude::*;
 use bevy::window::{MonitorSelection, WindowMode, WindowResolution};
-use bevy_voxel_anim::VoxelAnimPlugin;
-use cli::Cli;
-use rwr_catalog::{SelectionError, discovery::DiscoveryOptions, integration::PackageRequest};
+use bevy_voxel_anim::{RotationSettings, VoxelAnimPlugin};
+use cli::Request;
+use rwr_catalog::{SelectionError, integration::PackageRequest};
 
-fn viewer_window(benchmark: bool, window_size: Option<(u32, u32)>) -> Window {
+#[derive(Debug)]
+struct ViewerRequest {
+    startup: Option<ViewerStartup>,
+    package: PackageRequest,
+    rotation: RotationSettings,
+    language: Option<ViewerLanguage>,
+    mode: ViewerMode,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ViewerMode {
+    Interactive {
+        window_size: Option<(u32, u32)>,
+        show_rot_cycle: bool,
+    },
+    Benchmark {
+        preset: BenchmarkPreset,
+        partial_grid: bool,
+        sticks: bool,
+    },
+}
+
+fn viewer_window(mode: ViewerMode) -> Window {
     let mut window = Window {
         title: if cfg!(debug_assertions) {
             "animatrwr (debug)"
@@ -24,15 +49,24 @@ fn viewer_window(benchmark: bool, window_size: Option<(u32, u32)>) -> Window {
         present_mode: bevy::window::PresentMode::Fifo,
         ..default()
     };
-    if benchmark {
-        window.resolution = WindowResolution::new(800, 600);
-        window.present_mode = bevy::window::PresentMode::AutoNoVsync;
-        window.resizable = false;
-    } else if let Some((width, height)) = window_size {
-        window.resolution = WindowResolution::new(width, height);
-    } else {
-        // Winit only knows the current monitor once the window exists.
-        window.mode = WindowMode::BorderlessFullscreen(MonitorSelection::Primary);
+    match mode {
+        ViewerMode::Benchmark { .. } => {
+            window.resolution = WindowResolution::new(800, 600);
+            window.present_mode = bevy::window::PresentMode::AutoNoVsync;
+            window.resizable = false;
+        }
+        ViewerMode::Interactive {
+            window_size: Some((width, height)),
+            ..
+        } => {
+            window.resolution = WindowResolution::new(width, height);
+        }
+        ViewerMode::Interactive {
+            window_size: None, ..
+        } => {
+            // Winit only knows the current monitor once the window exists.
+            window.mode = WindowMode::BorderlessFullscreen(MonitorSelection::Primary);
+        }
     }
     window
 }
@@ -62,80 +96,91 @@ fn configure_viewer_sources(
 }
 
 fn main() -> AppExit {
-    let mut args = Cli::parse_validated();
-    if args.packages.list_packages
-        || args.packages.check_package
-        || args.packages.check_all_packages
-    {
-        return match packages::run(args.packages, args.rwr_dir) {
+    match cli::parse_from(std::env::args_os()).unwrap_or_else(|error| error.exit()) {
+        Request::Viewer(request) => run_viewer(request),
+        Request::Packages(discovery, command) => match packages::run(&discovery, command) {
             Ok(()) => AppExit::Success,
-            Err(message) => {
-                eprintln!("error: {message}");
+            Err(error) => {
+                eprintln!("error: {error}");
                 AppExit::error()
             }
-        };
-    }
-    let request = PackageRequest {
-        discovery: DiscoveryOptions {
-            rwr_dir: args.rwr_dir.take(),
-            workshop_dirs: std::mem::take(&mut args.packages.workshop_dir),
-            asset_roots: std::mem::take(&mut args.packages.asset_root),
         },
-        package: args.packages.package.take(),
-        animations_from: args.packages.animations_from.take(),
-    };
-    let rotation = args.rotation_settings();
-    if args.render {
-        return run_headless_package_with_rotation(request, args.into_request(), rotation);
+        Request::Render {
+            package,
+            photo,
+            rotation,
+        } => run_headless_package_with_rotation(package, photo, rotation),
     }
-    let benchmark = args.benchmark;
+}
+
+fn run_viewer(request: ViewerRequest) -> AppExit {
     let mut app = App::new();
-    app.insert_resource(rotation);
-    if args.show_rot_cycle {
-        app.insert_resource(animatrwr::plugins::viewer::ShowRotationCycle);
-    }
-    if let Some(language) = args.language {
-        app.insert_resource(language);
-    }
-    if let Err(error) = configure_viewer_sources(&mut app, &request, benchmark) {
+    if let Err(error) = prepare_viewer(&mut app, &request) {
         eprintln!("error: {error}");
         return AppExit::error();
     }
     app.add_plugins((
         DefaultPlugins.set(WindowPlugin {
-            primary_window: Some(viewer_window(benchmark, args.window_size)),
+            primary_window: Some(viewer_window(request.mode)),
             ..default()
         }),
         VoxelAnimPlugin,
         ViewerPlugin,
     ));
-    if benchmark {
-        if args.standard {
-            app.insert_resource(BenchmarkPreset::Standard);
+    add_benchmark(&mut app, request.mode);
+    app.run()
+}
+
+fn prepare_viewer(app: &mut App, request: &ViewerRequest) -> Result<(), SelectionError> {
+    app.insert_resource(request.rotation);
+    if let Some(startup) = &request.startup {
+        app.insert_resource(startup.clone());
+    }
+    if matches!(
+        request.mode,
+        ViewerMode::Interactive {
+            show_rot_cycle: true,
+            ..
         }
-        if args.partial_grid {
-            app.insert_resource(animatrwr::plugins::viewer::PartialGrid);
+    ) {
+        app.insert_resource(ShowRotationCycle);
+    }
+    if let Some(language) = request.language {
+        app.insert_resource(language);
+    }
+    let benchmark = matches!(request.mode, ViewerMode::Benchmark { .. });
+    configure_viewer_sources(app, &request.package, benchmark)
+}
+
+fn add_benchmark(app: &mut App, mode: ViewerMode) {
+    if let ViewerMode::Benchmark {
+        preset,
+        partial_grid,
+        sticks,
+    } = mode
+    {
+        app.insert_resource(preset);
+        if partial_grid {
+            app.insert_resource(PartialGrid);
         }
         app.world_mut()
             .resource_mut::<AnimationViewer>()
-            .show_sticks = args.sticks;
+            .show_sticks = sticks;
         app.add_plugins(LabBenchPlugin);
     }
-    app.run()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use animatrwr::plugins::photographrwr::{
-        CapturedPhoto, PhotographrwrPlugin, PreparedPhoto, Selection,
+        CapturedPhoto, PhotoRequest, PhotographrwrPlugin, PreparedPhoto, Selection,
     };
     use bevy::{
         asset::io::{AssetSourceBuilder, memory::MemoryAssetReader},
         camera::{RenderTarget, visibility::RenderLayers},
         render::{RenderApp, render_resource::TextureFormat, renderer::RenderDevice},
     };
-    use clap::Parser;
     use rwr_catalog::integration::DiscoveredRwrFiles;
     use std::{
         path::Path,
@@ -183,16 +228,24 @@ mod tests {
 
     #[test]
     fn viewer_and_benchmark_window_defaults() {
-        let fullscreen = viewer_window(false, None);
+        let interactive = |window_size| ViewerMode::Interactive {
+            window_size,
+            show_rot_cycle: false,
+        };
+        let fullscreen = viewer_window(interactive(None));
         assert_eq!(
             fullscreen.mode,
             WindowMode::BorderlessFullscreen(MonitorSelection::Primary)
         );
-        let sized = viewer_window(false, Some((910, 630)));
+        let sized = viewer_window(interactive(Some((910, 630))));
         assert_eq!(sized.mode, WindowMode::Windowed);
         assert_eq!(sized.physical_size(), UVec2::new(910, 630));
         assert!(sized.resizable);
-        let bench = viewer_window(true, None);
+        let bench = viewer_window(ViewerMode::Benchmark {
+            preset: BenchmarkPreset::Quick,
+            partial_grid: false,
+            sticks: false,
+        });
         assert_eq!(bench.mode, WindowMode::Windowed);
         assert_eq!(bench.physical_size(), UVec2::new(800, 600));
         assert_eq!(bench.present_mode, bevy::window::PresentMode::AutoNoVsync);
@@ -205,20 +258,26 @@ mod tests {
         reason = "Both padding values are exactly representable"
     )]
     fn render_padding_defaults_to_five_percent_and_accepts_overrides() {
+        let dir = tempfile::tempdir().unwrap();
+        let output = dir.path().join("agent.png");
         let args = [
             "animatrwr",
-            "--render",
-            "--model",
+            "render",
+            "shot",
             "agent",
-            "--output",
-            "agent.png",
+            "-o",
+            output.to_str().unwrap(),
         ];
-        let default = Cli::try_parse_from(args).unwrap().into_request();
-        assert_eq!(default.padding, 5.);
-        let custom = Cli::try_parse_from(args.into_iter().chain(["--padding", "10"]))
-            .unwrap()
-            .into_request();
+        assert_eq!(photo_request(args).padding, 5.);
+        let custom = photo_request(args.into_iter().chain(["--padding", "10"]));
         assert_eq!(custom.padding, 10.);
+    }
+
+    fn photo_request<'a>(args: impl IntoIterator<Item = &'a str>) -> PhotoRequest {
+        let Request::Render { photo, .. } = cli::parse_from(args).unwrap() else {
+            panic!("expected a render request")
+        };
+        photo
     }
 
     #[test]
@@ -262,34 +321,31 @@ mod tests {
     #[test]
     #[ignore = "requires a graphics adapter"]
     fn photographrwr_overlay_preserves_voxels_and_edge_coverage() {
-        skeleton_fixture("--sticks", true);
+        skeleton_fixture("overlay", true);
     }
 
     #[test]
     #[ignore = "requires a graphics adapter"]
     fn photographrwr_skeleton_excludes_voxels() {
-        skeleton_fixture("--sticks-only", false);
+        skeleton_fixture("only", false);
     }
 
     fn skeleton_fixture(mode: &str, overlay: bool) {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("pose.png");
-        let request = Cli::try_parse_from([
+        let request = photo_request([
             "animatrwr",
-            "--render",
-            "--model",
+            "render",
+            "shot",
             "blue",
+            "--skeleton",
             mode,
             "--joint-markers",
-            "--width",
-            "256",
-            "--height",
-            "256",
+            "--size",
+            "256x256",
             "--output",
             path.to_str().unwrap(),
-        ])
-        .unwrap()
-        .into_request();
+        ]);
         let reader = fixture_assets();
         let mut app = App::new();
         app.register_asset_source(
@@ -334,19 +390,15 @@ mod tests {
     fn photographrwr_catalogue_continues_after_a_failed_model() {
         let dir = tempfile::tempdir().unwrap();
         let output = dir.path();
-        let request = Cli::try_parse_from([
+        let request = photo_request([
             "animatrwr",
-            "--render",
-            "--all-models",
-            "--width",
-            "64",
-            "--height",
-            "64",
+            "render",
+            "catalogue",
+            "--size",
+            "64x64",
             "--output",
             output.to_str().unwrap(),
-        ])
-        .unwrap()
-        .into_request();
+        ]);
         let reader = fixture_assets();
         let mut app = App::new();
         app.register_asset_source(
@@ -380,15 +432,13 @@ mod tests {
     fn capture_fixture(outlined: bool) {
         let dir = tempfile::tempdir().unwrap();
         let output = dir.path().join("agent.png");
-        let request = Cli::try_parse_from([
+        let request = photo_request([
             "animatrwr",
-            "--render",
-            "--model",
+            "render",
+            "shot",
             "AGENT",
-            "--width",
-            "640",
-            "--height",
-            "480",
+            "-s",
+            "640x480",
             // Fractional pixel boundaries exercise partial MSAA coverage.
             "--padding",
             "10.1",
@@ -396,9 +446,7 @@ mod tests {
             if outlined { "1" } else { "0.75" },
             "--output",
             output.to_str().unwrap(),
-        ])
-        .unwrap()
-        .into_request();
+        ]);
         let reader = fixture_assets();
         let mut app = App::new();
         app.register_asset_source(

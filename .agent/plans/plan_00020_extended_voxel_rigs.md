@@ -79,7 +79,7 @@ A single 32-matrix table would add 960 bytes per vanilla pose. Separate tables p
 ## Stage 4 — Verify mixed rigs and decide
 
 - [ ] Render vanilla and extended characters together with independent clocks and shared models. Exercise reloads across size classes, despawn, slot reuse, multiple cameras and frozen F12 snapshots.
-- [ ] Preserve colours for bones 0–16 and define deterministic diagnostic colours for higher IDs. Compare viewer, Photographrwr `--sticks`, `--sticks-only`, joint markers and normal renders.
+- [ ] Preserve colours for bones 0–16 and define deterministic diagnostic colours for higher IDs. Compare viewer, Photographrwr `--skeleton overlay`, `--skeleton only`, joint markers and normal renders.
 - [ ] Compare vanilla catalogue output, representative captures and matched LAB BENCH timings against the 6C control. Include extended-only and mixed workloads. Run workspace checks, tests and strict Clippy.
 - [ ] Record performance, compatibility, migration and maintenance costs before proposing adoption.
 

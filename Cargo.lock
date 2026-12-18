@@ -140,7 +140,7 @@ dependencies = [
 
 [[package]]
 name = "animatrwr"
-version = "0.4.3"
+version = "0.5.0"
 dependencies = [
  "bevy",
  "bevy_enhanced_input",
@@ -148,6 +148,7 @@ dependencies = [
  "bevy_rwr_assets",
  "bevy_voxel_anim",
  "clap",
+ "clap_lex",
  "png",
  "rwr_catalog",
  "sys-locale",

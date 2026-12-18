@@ -28,42 +28,42 @@ flowchart TD
 Default to `game/vanilla` with its own clips. For other content, copy a qualified key from inventory and check the exact pairing. Repeat the same [root flags](../../../README.md#packages-and-workshop) for every command. An explicit library overrides local animations. Packages without a local library require an explicit choice.
 
 ```powershell
-cargo run --release -- --list-packages
-cargo run --release -- --check-package --package game/vanilla.winter --animations-from game/vanilla
-cargo run --release -- --render --package game/vanilla.winter --animations-from game/vanilla --all-models --output ./renders/winter
+cargo run --release -- packages list
+cargo run --release -- packages check game/vanilla.winter --animations-from game/vanilla
+cargo run --release -- render catalogue -p game/vanilla.winter --animations-from game/vanilla -o ./renders/winter
 ```
 
 Record both keys and the reported origin. Each export uses only the selected package's models. Choose separate directories for different pairings, since filenames can repeat. For F12 comparisons, non-vanilla package filenames include a sanitised package prefix. Embedded and vanilla shots keep the original naming.
 
 ## Render the requested pose or sequence
 
-Use a unique model file stem without its extension. Matching ignores ASCII case. Resolve collisions with an exact XML path relative to `models/`, e.g. `--model "winter/agent.xml"`. An exact animation name or numeric alias wins, followed by an unambiguous case-insensitive match. Quote names containing spaces. Defaults are `still` at zero seconds. If the library lacks `still`, select an available clip explicitly.
+Use a unique model file stem without its extension. Matching ignores ASCII case. Resolve collisions with an exact XML path relative to `models/`, e.g. `render shot "winter/agent.xml" -o ./renders/agent.png`. An exact animation name or numeric alias wins, followed by an unambiguous case-insensitive match. Quote names containing spaces. Defaults are `still` at zero seconds. If the library lacks `still`, select an available clip explicitly.
 
 ```powershell
 # Front view at 0.35 seconds of playback
-cargo run --release -- --render --model soldier_agent_female --animation running --time 0.35 --output ./renders/agent.png
+cargo run --release -- render shot soldier_agent_female -a running -t 0.35 -o ./renders/agent.png
 
 # Authored poses
-cargo run --release -- --render --model costume_panda --animation running --sequence --output ./renders/keyframes
+cargo run --release -- render sequence costume_panda -a running -o ./renders/keyframes
 
 # Elevated, isometric-style perspective for smooth playback
-cargo run --release -- --render --model costume_panda --animation running --sequence --fps 30 --yaw 45 --pitch 30 --fov 15 --output ./renders/panda
+cargo run --release -- render sequence costume_panda -a running --fps 30 --yaw 45 --pitch 30 --fov 15 -o ./renders/panda
 
 # One independently framed still per compatible model
-cargo run --release -- --render --all-models --output ./renders/catalogue
+cargo run --release -- render catalogue -o ./renders/catalogue
 ```
 
-- Supply a PNG path for a pose or a fresh directory for a sequence. Use `--overwrite` only for intended replacements. It does not remove stale frames from longer sequences.
-- Use `--time` for a single shot. Playback time accounts for clip speed, wraps looping clips and holds a finished one-shot at its endpoint.
-- Use `--sequence` alone for authored keyframes. A duplicate closing pose is omitted for loops. Use `--sequence --fps` for evenly sampled playback including the speed multiplier. Check the loop seam or final one-shot pose. Static clips can produce just one image.
+- Pass `-o/--output` a PNG path for a pose or a fresh directory for a sequence or catalogue. Use `--overwrite` only for intended replacements. It does not remove stale frames from longer sequences.
+- Use `-t/--time` for a shot or a shared catalogue pose. Playback time accounts for clip speed, wraps looping clips and holds a finished one-shot at its endpoint.
+- Use `render sequence <MODEL>` without `--fps` for authored keyframes. A duplicate closing pose is omitted for loops. Add `--fps 30` for evenly sampled playback including the speed multiplier. Check the loop seam or final one-shot pose. Static clips can produce just one image.
 
 ## Photograph a skeleton
 
-Choose `--sticks` for a bone-coloured overlay that stays visible through the model or `--sticks-only` for a transparent skeleton layer. Add `--joint-markers` to either for a small shaded sphere per particle. These switches work with single shots, sequences and `--all-models`.
+Choose `--skeleton overlay` for a bone-coloured overlay that stays visible through the model or `--skeleton only` for a transparent skeleton layer. Add `--joint-markers` to either for a small shaded sphere per particle. These switches work with single shots, sequences and catalogue exports.
 
 ```powershell
-cargo run --release -- --render --model costume_panda --animation running --sequence --fps 30 --sticks --joint-markers --output ./renders/overlay
-cargo run --release -- --render --model costume_panda --animation running --sequence --fps 30 --sticks-only --joint-markers --output ./renders/skeleton
+cargo run --release -- render sequence costume_panda -a running --fps 30 --skeleton overlay --joint-markers -o ./renders/overlay
+cargo run --release -- render sequence costume_panda -a running --fps 30 --skeleton only --joint-markers -o ./renders/skeleton
 ```
 
 Keep the package, model, animation, sampling, camera and marker settings identical for aligned layers. Both skeleton modes fit the combined geometry. Compare opaque skeleton pixels against the corresponding overlay frame and check the silhouette for trails. F12 omits skeletons, even with the viewer's green lines visible.
@@ -74,8 +74,9 @@ The default perspective camera looks from +Z with +Y up. Automatic framing fits 
 
 | Arguments | Defaults and interaction |
 | --- | --- |
-| `--width`, `--height` | 1024 × 1024 pixels. Both must be positive. |
-| `--yaw`, `--pitch`, `--roll` | Zero degrees. Positive yaw moves towards +X, pitch raises the camera and roll turns it clockwise. |
+| `-s/--size WIDTHxHEIGHT` | 1024 × 1024 pixels. Both dimensions must be positive. |
+| `--camera` | `front` (+Z), `back` (−Z), `left` (+X), `right` (−X), `top` (+Y) or `oblique` (45° yaw, 35.264° pitch). Left and right use the vanilla character's bind pose. |
+| `--yaw`, `--pitch`, `--roll` | Explicit angles override the corresponding preset axes in either argument order. For example, `--camera oblique --pitch 0` retains only the 45° yaw. Roll defaults to zero. Positive yaw moves towards +X, pitch raises the camera and roll turns it clockwise. |
 | `--fov`, `--padding` | 45° vertical field of view and 5% margin per side before zoom. Use 0 < FOV < 180 and 0 ≤ padding < 50. |
 | `--target "0,28,0"` | Example world-space orbit centre. Defaults to the fitted centre. |
 | `--distance` | Positive camera distance in world units replaces automatic fitting and ignores padding. |

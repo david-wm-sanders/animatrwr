@@ -43,22 +43,27 @@ Build the current release executable and check that the CLI selects the scratch 
 cargo build --release --locked --bin animatrwr
 if ($LASTEXITCODE) { throw 'Build failed' }
 $exe = './target/release/animatrwr.exe'
-$pair = @('--asset-root',"lab=$root",'--package','game/vanilla','--animations-from','lab/wave')
-& $exe --check-package @pair
-$shot = $pair + @('--render','--model','soldier_agent_female','--animation','lab_wave',
-    '--width','512','--height','512','--target','0.5,28.5,0.5','--distance','100','--fov','45')
-& $exe @shot --time 0.6 --sticks-only --joint-markers --output "$out/joints.png"
-& $exe @shot --time 0.6 --yaw 90 --sticks --joint-markers --output "$out/profile.png"
-& $exe @shot --time 0.6 --output "$out/greeting.png"
+$roots = @('--asset-root', "lab=$root")
+$package = 'game/vanilla'
+$libraryKey = 'lab/wave'
+$model = 'soldier_agent_female'
+& $exe packages check $package @roots --animations-from $libraryKey
+if ($LASTEXITCODE) { throw 'Package check failed' }
+$settings = $roots + @('--package', $package, '--animations-from', $libraryKey,
+    '--animation', 'lab_wave', '--size', '512x512', '--target', '0.5,28.5,0.5',
+    '--distance', '100', '--fov', '45')
+& $exe render shot $model @settings --time 0.6 --skeleton only --joint-markers --output "$out/joints.png"
+& $exe render shot $model @settings --time 0.6 --camera left --skeleton overlay --joint-markers --output "$out/profile.png"
+& $exe render shot $model @settings --time 0.6 --output "$out/greeting.png"
 ```
 
 Inspect the three PNGs. The hand should clear the face and sit roughly at head height. Check the log for `animations=lab/wave origin=Explicit clip=lab_wave`. For the transparent preview, use the [Photographrwr workflow](../../photographrwr/SKILL.md) with FFmpeg and FFprobe on PATH.
 
 ```powershell
-& $exe @shot --sequence --sticks --joint-markers --output "$out/keys"
-& $exe @shot --sequence --fps 30 --sticks-only --joint-markers --output "$out/skeleton"
-& $exe @shot --sequence --fps 30 --output "$out/front"
-& $exe @shot --time 2.6 --output "$out/held.png"
+& $exe render sequence $model @settings --skeleton overlay --joint-markers --output "$out/keys"
+& $exe render sequence $model @settings --fps 30 --skeleton only --joint-markers --output "$out/skeleton"
+& $exe render sequence $model @settings --fps 30 --output "$out/front"
+& $exe render shot $model @settings --time 2.6 --output "$out/held.png"
 & .\scripts\Convert-Sequence.ps1 -InputDir "$out/front" -Output "$out/wave-v02.webp" -Fps 30 -Loop 1
 ```
 

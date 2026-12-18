@@ -25,28 +25,28 @@ Run from the repository root with Rust and a compatible package. The default wor
 For a different roster, verify the pairing before timing. This winter example uses only winter models and explicitly selects vanilla animations.
 
 ```powershell
-cargo run --release -- --list-packages
-cargo run --release -- --check-package --package game/vanilla.winter --animations-from game/vanilla
-cargo run --release -- --benchmark --package game/vanilla.winter --animations-from game/vanilla
+cargo run --release -- packages list
+cargo run --release -- packages check game/vanilla.winter --animations-from game/vanilla
+cargo run --release -- benchmark --package game/vanilla.winter --animations-from game/vanilla
 ```
 
 Review stderr for rejected models and investigate a nonzero check result before comparing timings. A compatible library must also contain an exact looping `running` clip for timed runs. Missing clips stop the benchmark. There is no embedded fallback or package switching during measurement.
 
 | Preset | Command | Warmup per state | Samples per playback state | Grid cycles |
 | --- | --- | ---: | ---: | ---: |
-| Quick (routine default) | `cargo run --release -- --benchmark` | 30 | 250 | 3 |
-| Standard (formal or requested) | `cargo run --release -- --benchmark --standard` | 120 | 500 | 10 |
+| Quick (routine default) | `cargo run --release -- benchmark` | 30 | 250 | 3 |
+| Standard (formal or requested) | `cargo run --release -- benchmark --preset standard` | 120 | 500 | 10 |
 
-Append either or both flags to either preset. Keep the other variables fixed.
+The aliases `bench` and `lab` run the same benchmark. Append either or both options to either preset. Keep the other variables fixed.
 
-- `--partial-grid` moves the camera to 30% of its normal distance from the grid centre. The entire catalogue still animates, including culled characters.
-- `--sticks` enables the G overlay. Sticks follow the evaluated pose through cross-fades and reuse transformed joints between connected lines.
+- `--grid partial` moves the camera to 30% of its normal distance from the grid centre. The entire catalogue still animates, including culled characters.
+- `--skeleton overlay` enables the G overlay. Sticks follow the evaluated pose through cross-fades and reuse transformed joints between connected lines.
 
 For example, compare the two views sequentially for a formal culling investigation.
 
 ```powershell
-cargo run --release -- --benchmark --standard
-cargo run --release -- --benchmark --standard --partial-grid
+cargo run --release -- benchmark --preset standard
+cargo run --release -- benchmark --preset standard --grid partial
 ```
 
 ## Collect comparable runs

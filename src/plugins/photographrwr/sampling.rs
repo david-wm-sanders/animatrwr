@@ -1,4 +1,5 @@
 use super::{PhotoRequest, Sampling};
+use crate::plugins::playback::{PoseError, pose_time};
 use bevy::prelude::Resource;
 use bevy_rwr_assets::AnimationClip;
 use std::path::PathBuf;
@@ -132,28 +133,14 @@ fn sample_times(clip: &AnimationClip, sampling: &Sampling) -> Result<Vec<f32>, S
     if keys.len() == 1 || end <= 0. {
         return Ok(vec![0.]);
     }
-    if matches!(sampling, Sampling::Pose(0.)) {
-        return Ok(vec![0.]);
-    }
-    if !matches!(sampling, Sampling::Sequence { fps: None })
-        && (!clip.speed.is_finite() || clip.speed <= 0.)
-    {
-        return Err(format!(
-            "Playback sampling requires a positive animation speed, got {}. Use --sequence without --fps for authored frames",
-            clip.speed
-        ));
-    }
     match *sampling {
-        Sampling::Pose(seconds) => {
-            let time = f64::from(seconds) * f64::from(clip.speed);
-            let time = if clip.looped {
-                time.rem_euclid(end.into())
-            } else {
-                time.min(end.into())
-            };
-            Ok(vec![playback_time(time)])
-        }
+        Sampling::Pose(seconds) => pose_time(clip, seconds)
+            .map(|time| vec![time])
+            .map_err(sampling_error),
         Sampling::Sequence { fps: Some(rate) } => {
+            if !clip.speed.is_finite() || clip.speed <= 0. {
+                return Err(sampling_error(PoseError::Speed(clip.speed)));
+            }
             let interval = f64::from(clip.speed) / f64::from(rate);
             // The viewer holds the final key until end_time on a one-shot.
             // Export that pose once, even when the hold spans several ticks.
@@ -203,6 +190,15 @@ fn sample_times(clip: &AnimationClip, sampling: &Sampling) -> Result<Vec<f32>, S
                 times.pop();
             }
             Ok(times)
+        }
+    }
+}
+
+fn sampling_error(error: PoseError) -> String {
+    match error {
+        PoseError::Empty => error.to_string(),
+        PoseError::Speed(_) => {
+            format!("{error}. Use render sequence without --fps for authored frames")
         }
     }
 }

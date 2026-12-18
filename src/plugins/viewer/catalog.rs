@@ -1,10 +1,12 @@
 //! External XML requests resolve asynchronously while the embedded demo is visible.
 //! Replace the demo only after the entire catalog has been checked for compatibility.
+mod startup;
 use bevy::prelude::*;
 use bevy_rwr_assets::{VoxelAnimationAsset, VoxelModelAsset};
-use bevy_voxel_anim::{VoxelSpawnSet, spawn_voxel_character};
+use bevy_voxel_anim::{VoxelSpawnSet, spawn_voxel_character, spawn_voxel_character_with_playback};
 use rwr_catalog::integration::{CatalogAssets, DiscoveredRwrFiles, load_external_catalog};
 use rwr_catalog::integration::{CatalogLoading, LoadedCatalog};
+pub use startup::ViewerStartup;
 
 /// Marks the embedded character that is replaced when external assets are ready.
 #[derive(Component)]
@@ -26,6 +28,7 @@ pub(super) struct CatalogSelection<'w> {
 
 pub(super) fn register(app: &mut App) {
     crate::register_viewer_assets(app);
+    startup::register(app);
     app.init_resource::<CatalogLoading>()
         .init_resource::<LoadedCatalog>()
         .init_resource::<ViewerSelection>()
@@ -66,43 +69,86 @@ fn finish_external_catalog(
     mut selection: ResMut<ViewerSelection>,
     mut assets: CatalogAssets,
     fallback: Query<Entity, With<DemoCharacter>>,
+    (files, startup): (Res<DiscoveredRwrFiles>, Option<Res<ViewerStartup>>),
 ) {
     if loading.finished {
         return;
     }
-    let loaded = match loading.poll(&mut assets) {
-        Ok(None) => return,
+    let Some(result) = loading.poll(&mut assets).transpose() else {
+        return;
+    };
+    // Resolve against all candidates, including rejected siblings with the
+    // same stem. The accepted roster alone cannot disambiguate a path.
+    let requested_index = if let Some(name) = startup.as_ref().and_then(|s| s.model.as_deref())
+        && (result.is_ok() || !loading.rejection_details.is_empty())
+    {
+        match startup::model_index(name, &files, &assets, &loading) {
+            Ok(index) => Some(index),
+            Err(error) => return startup::fail(&mut commands, error),
+        }
+    } else {
+        None
+    };
+    let loaded = match result {
+        Ok(loaded) => loaded,
         Err(reason) => {
             if let Some(package) = assets.package.as_deref().filter(|p| p.explicit) {
                 error!(
                     "Cannot load package '{}' with animations '{}': {reason}",
                     package.package, package.library
                 );
+                commands.remove_resource::<ViewerStartup>();
                 commands.write_message(AppExit::error());
                 return;
+            }
+            if !files.models().is_empty()
+                && startup
+                    .as_ref()
+                    .is_some_and(|s| s.model.is_some() || s.animation.is_some())
+            {
+                return startup::fail(&mut commands, reason);
             }
             warn!("{reason}; keeping embedded fallback");
             return;
         }
-        Ok(Some(loaded)) => loaded,
     };
-    let active_model = preferred_model(&loaded.models);
+    let active_model = requested_index.unwrap_or_else(|| preferred_model(&loaded.models));
     let model = loaded.models[active_model].1.clone();
     let animation = loaded
         .animations
         .clone()
         .expect("a published catalogue has animations");
-    let clip = preferred_clip(
-        assets
-            .animations
-            .get(&animation)
-            .expect("animations were just inserted"),
-    );
+    let library = assets
+        .animations
+        .get(&animation)
+        .expect("animations were just inserted");
+    let entity = if let Some(startup) = startup {
+        let playback = match startup.playback(library, || preferred_clip(library)) {
+            Ok(player) => player,
+            Err(error) => return startup::fail(&mut commands, error),
+        };
+        let entity = spawn_voxel_character_with_playback(
+            &mut commands,
+            model,
+            animation,
+            Transform::IDENTITY,
+            playback,
+        );
+        startup.finish(&mut commands, entity);
+        entity
+    } else {
+        spawn_voxel_character(
+            &mut commands,
+            model,
+            animation,
+            preferred_clip(library),
+            Transform::IDENTITY,
+        )
+    };
     *catalog = loaded;
     for entity in &fallback {
         commands.entity(entity).despawn();
     }
-    let entity = spawn_voxel_character(&mut commands, model, animation, clip, Transform::IDENTITY);
     selection.character = Some(entity);
     selection.active = active_model;
     info!(
@@ -181,6 +227,7 @@ mod tests {
             .init_asset::<RwrXmlAsset>()
             .init_asset::<VoxelModelAsset>()
             .init_asset::<VoxelAnimationAsset>()
+            .init_resource::<DiscoveredRwrFiles>()
             .init_resource::<LoadedCatalog>()
             .init_resource::<ViewerSelection>()
             .add_systems(Update, finish_external_catalog);

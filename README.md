@@ -10,6 +10,8 @@ Install [Rust](https://rustup.rs/) and run from the repository root.
 cargo run
 ```
 
+The old flag-based CLI is deprecated. Its mode switches have been removed. Run `cargo run -- --help` to list commands or `cargo run -- render shot --help` for a specific task.
+
 The viewer starts in borderless fullscreen. Press **F11** to switch to a resizable window and back. To start windowed, specify the size in physical pixels.
 
 ```sh
@@ -25,6 +27,14 @@ The viewer starts with `game/vanilla` and its own animations, preferring `soldie
 cargo run -- --rwr-dir "C:/path/to/Running With Rifles"
 ```
 
+To start on a specific pose, pass the model after `view`. For example, pause the panda 0.35 seconds into its run and press **Space** to resume.
+
+```sh
+cargo run -- view costume_panda -a running --paused -t 0.35
+```
+
+The model, `-a/--animation`, `-t/--time` and `--paused` are all optional. Select models by file stem or exact XML path relative to `models/`, and clips by name or numeric alias. Only the positional model requires the explicit `view` command.
+
 ## Packages and Workshop
 
 Press **F** and choose **Packages** to switch characters by package. Each package shows only its own models. If it lacks animations, choose a library and confirm it. The viewer remembers suggestions for this session only.
@@ -32,9 +42,9 @@ Press **F** and choose **Packages** to switch characters by package. Each packag
 Use these commands to inspect installed content without opening a window or using a GPU.
 
 ```powershell
-cargo run -- --list-packages
-cargo run -- --check-all-packages
-cargo run -- --check-package --package game/vanilla.winter --animations-from game/vanilla
+cargo run -- packages list
+cargo run -- packages check-all
+cargo run -- packages check game/vanilla.winter --animations-from game/vanilla
 ```
 
 Listing shows folders and library availability without reading model XML. Checks parse candidates and report rejected files on stderr. A failed or partially compatible pairing returns a nonzero exit code. The batch checks local pairings only and lists packages needing a library or lacking characters separately. A successful structural check still warrants a visual check of joint alignment.
@@ -52,11 +62,11 @@ Copy a key from the list or use a unique folder name. Exact qualified keys win b
 Discovery skips the invisible placeholder at `game/vanilla/models/soldier_invisible.xml` and reports it on stderr. The viewer, LAB BENCH and Photographrwr share this catalogue. Other packages can use the same filename.
 
 ```powershell
-cargo run -- --package game/ww2_base
-cargo run -- --package game/vanilla.winter --animations-from game/vanilla
+cargo run -- view -p game/ww2_base
+cargo run -- view -p game/vanilla.winter --animations-from game/vanilla
 ```
 
-The same selection flags work with `--benchmark` and `--render`. A package uses its own `models/soldier_animations.xml` first, then a unique copy elsewhere in that package. An explicit `--animations-from` overrides local lookup and requires `--package`. Explicit selections, timed runs and headless exports fail if the pairing is unusable. They never substitute the bundled demo.
+Use `-p/--package` with `view`, `benchmark` and each `render` task. Pass the package key directly after `packages check`. A package uses its own `models/soldier_animations.xml` first, then a unique copy elsewhere in that package. Use `--animations-from` with an explicit package to override local lookup. Explicit selections, timed runs and headless exports fail if the pairing is unusable. They never substitute the bundled demo.
 
 ## Viewer controls
 
@@ -119,9 +129,9 @@ Set the initial method and local transport range at startup. The range is measur
 
 ```powershell
 cargo dev -- --show-rot-cycle
-cargo run --release -- --transport-range 145,170
-cargo run --release -- --benchmark --standard --rotation corrected-slerp
-cargo run --release -- --render --model soldier_agent_female --animation 50 --time 0.3 --rotation local-transport --output pose.png
+cargo run --release -- --transport-range "145,170"
+cargo run --release -- benchmark --preset standard --rotation corrected-slerp
+cargo run --release -- render shot soldier_agent_female -a 50 -t 0.3 --rotation local-transport -o pose.png
 ```
 
 Omit `--rotation` and `--transport-range` to restore the defaults.
@@ -138,10 +148,10 @@ Timed runs require a compatible roster and an authored looping `running` clip. C
 
 | Preset | Release command | Warmup frames | Samples per state | Grid cycles |
 | --- | --- | ---: | ---: | ---: |
-| Quick | `cargo run --release -- --benchmark` | 30 | 250 | 3 |
-| Standard | `cargo run --release -- --benchmark --standard` | 120 | 500 | 10 |
+| Quick | `cargo run --release -- benchmark` | 30 | 250 | 3 |
+| Standard | `cargo run --release -- benchmark --preset standard` | 120 | 500 | 10 |
 
-Both run `running` at 800×600 with VSync off. Append `--partial-grid` for a closer culling test, `--sticks` for skeletons or both. The same `--rwr-dir` override works here.
+`bench` and `lab` are aliases for `benchmark`. Both presets run `running` at 800×600 with VSync off. Append `--grid partial` for a closer culling test, `--skeleton overlay` for skeletons or both. The same `--rwr-dir` override works here.
 
 Check the `geometry_cache` lines before comparing runs. `scene_points` counts every spawned character and `cached_points` counts each cached model once, including inactive models. The legacy `buffers_built` counter counts model allocations, including ranges that share a GPU page. `payload_bytes` adds eight bytes per cached point to the shared index buffer capacity. It excludes spare page capacity, CPU recovery data and any evicted ranges still in use.
 
@@ -162,39 +172,40 @@ F12 saves files such as `screenshots/costume_panda_running_0001.png`. Packages o
 Headless capture needs a compatible package and a graphics adapter. Select a model by unique file stem or exact XML path relative to its `models/` folder, and an animation by name or numeric alias. Use separate output directories for different packages to avoid filename collisions. CLI exports use full-detail geometry. Both capture paths write straight-alpha RGBA PNGs with transparent backgrounds, black outlines and partially transparent edges.
 
 ```powershell
-cargo run --release -- --render --model soldier_agent_female --animation running --time 0.35 --output ./renders/agent.png
-cargo run --release -- --render --model costume_panda --animation running --sequence --fps 30 --yaw 45 --pitch 30 --fov 15 --output ./renders/panda
-cargo run --release -- --render --all-models --output ./renders/catalogue
-cargo run --release -- --render --package game/vanilla.winter --animations-from game/vanilla --model soldier_a1 --output ./renders/winter.png
+cargo run --release -- render shot soldier_agent_female -a running -t 0.35 -s 1024x1024 -o ./renders/agent.png
+cargo run --release -- render sequence costume_panda -a running --fps 30 --yaw 45 --pitch 30 --fov 15 -o ./renders/panda
+cargo run --release -- render catalogue -o ./renders/catalogue
+cargo run --release -- render shot soldier_a1 -p game/vanilla.winter --animations-from game/vanilla -o ./renders/winter.png
 ```
 
 | Output | Selection and timing |
 | --- | --- |
-| Single PNG | `--model` defaults to the `still` clip at zero seconds. `--time` uses playback seconds, wrapping loops and holding the final pose of a one-shot. |
-| Numbered directory | Add `--sequence` instead of `--time` for authored keyframes. Add `--fps 30` to sample playback at 30 FPS including the clip speed multiplier. Loops omit a duplicate closing pose and one-shots include the endpoint once. Files start at `0001.png`. |
-| Catalogue directory | Replace `--model` with `--all-models` for one independently framed PNG per compatible XML file stem. All models share the same `--animation` and `--time`. |
+| Single PNG | `render shot <MODEL>` defaults to the `still` clip at zero seconds. `--time` uses playback seconds, wrapping loops and holding the final pose of a one-shot. |
+| Numbered directory | Use `render sequence <MODEL>` for authored keyframes. Add `--fps 30` to sample playback at 30 FPS including the clip speed multiplier. Loops omit a duplicate closing pose and one-shots include the endpoint once. Files start at `0001.png`. |
+| Catalogue directory | Use `render catalogue` for one independently framed PNG per compatible XML file stem. All models share the same `--animation` and `--time`. |
 
-Supply `--output` for every export. Existing destination files block export unless you pass `--overwrite`. Use a fresh directory for sequences because replacing frames leaves any extra files from a longer sequence in place.
+Supply `-o/--output` for every export. Existing destination files block export unless you pass `--overwrite`. Use a fresh directory for sequences because replacing frames leaves any extra files from a longer sequence in place.
 
 ### Skeleton exports
 
-Use `--sticks` to draw the full skeleton over the character or `--sticks-only` to export it alone on transparency. Each stick uses the viewer's bone colour palette. Add `--joint-markers` to either mode for a small shaded sphere at each particle.
+Use `--skeleton overlay` to draw the full skeleton over the character or `--skeleton only` to export it alone on transparency. Each stick uses the viewer's bone colour palette. Add `--joint-markers` to either mode for a small shaded sphere at each particle.
 
 ```powershell
-cargo run --release -- --render --model costume_panda --animation running --sticks --joint-markers --output ./renders/overlay.png
-cargo run --release -- --render --model costume_panda --animation running --sticks-only --joint-markers --output ./renders/skeleton.png
+cargo run --release -- render shot costume_panda -a running --skeleton overlay --joint-markers -o ./renders/overlay.png
+cargo run --release -- render shot costume_panda -a running --skeleton only --joint-markers -o ./renders/skeleton.png
 ```
 
-Both modes work with individual poses, sequences and catalogue exports. They share the same framing for matching camera, pose and marker settings. Automatic framing includes the model and skeleton even when only the skeleton is visible. The viewer's `G` overlay and `--benchmark --sticks` keep their green lines. F12 continues to exclude skeletons.
+Both modes work with individual poses, sequences and catalogue exports. They share the same framing for matching camera, pose and marker settings. Automatic framing includes the model and skeleton even when only the skeleton is visible. The viewer's `G` overlay and `benchmark --skeleton overlay` keep their green lines. F12 continues to exclude skeletons.
 
 ### Camera and framing
 
-The camera looks from +Z with +Y up. It fits the entire pose or holds one framing across all sequence samples. Try the panda example above for an elevated view.
+The default perspective camera looks from +Z with +Y up. It fits the entire pose or holds one framing across all sequence samples. Try the panda example above for an elevated view.
 
 | Options | Defaults and effects |
 | --- | --- |
-| `--width`, `--height` | 1024 × 1024 pixels |
-| `--yaw`, `--pitch`, `--roll` | 0° each. Positive angles orbit towards +X, raise the camera and roll clockwise respectively. |
+| `-s/--size WIDTHxHEIGHT` | 1024 × 1024 pixels, independent of the viewer window |
+| `--camera` | `front` (default), `back`, `left`, `right`, `top` or `oblique`. Left and right refer to the character in bind pose. |
+| `--yaw`, `--pitch`, `--roll` | Explicit yaw and pitch override the corresponding preset angles. Roll defaults to 0°. Positive angles orbit towards +X, raise the camera and roll clockwise respectively. |
 | `--fov`, `--padding` | 45° vertical field of view and 5% margin per side before zoom |
 | `--target "0,28,0"`, `--distance` | Override the automatic orbit centre and distance in world units. An explicit distance disables padding. |
 | `--zoom` | Optical magnification at fixed distance. Values above the default of 1 can crop the character. |

@@ -86,12 +86,18 @@ impl CatalogAssets<'_> {
         }
     }
 
+    /// Look up the source-qualified key used by `CatalogLoading::model_paths`
+    /// without requesting the XML again.
+    pub fn model_path(&self, path: &Path) -> AssetPath<'static> {
+        match self.package.as_deref() {
+            Some(package) => package.model_path(path),
+            None => AssetPath::from_path_buf(path.to_owned()).with_source("rwr"),
+        }
+    }
+
     /// Queue a model from the active catalogue, including deferred catalogue exports.
     pub fn request_model(&self, path: &Path) -> Handle<RwrXmlAsset> {
-        match self.package.as_deref() {
-            Some(package) => self.server.load(package.model_path(path)),
-            None => request_xml(&self.server, path),
-        }
+        self.server.load(self.model_path(path))
     }
 
     fn request_library(&self, path: &Path) -> Handle<RwrXmlAsset> {

@@ -372,9 +372,19 @@ fn only_successfully_published_libraries_are_suggested_on_return() {
 
 #[test]
 fn switched_grid_uses_only_the_new_roster_and_preserves_paused_playback() {
-    use crate::plugins::viewer::AnimationViewer;
+    use crate::plugins::viewer::{AnimationViewer, ViewerStartup};
     use bevy_voxel_anim::{LoopMode, components::VoxelModelRef};
-    let (mut app, temp) = picker();
+    let (mut app, temp) = picker_with(|app| {
+        app.insert_resource(ViewerStartup {
+            animation: Some("0".into()),
+            time: 0.75,
+            paused: true,
+            ..default()
+        });
+    });
+    assert!(!app.world().contains_resource::<ViewerStartup>());
+    // The switch should carry the user's latest playback choice.
+    type_key(&mut app, KeyCode::Space, "");
     fs::copy(
         temp.path().join("local/models/test.xml"),
         temp.path().join("local/models/second.xml"),
@@ -383,6 +393,10 @@ fn switched_grid_uses_only_the_new_roster_and_preserves_paused_playback() {
     choose_winter(&mut app);
     type_key(&mut app, KeyCode::KeyS, "shared");
     confirm(&mut app);
+    let id = app.world().resource::<ViewerSelection>().character.unwrap();
+    let player = app.world().get::<AnimationPlayer>(id).unwrap();
+    assert!(player.playing);
+    assert_eq!(player.clip_name, "dancing, flossing");
     type_key(&mut app, KeyCode::KeyF, "f");
     type_key(&mut app, KeyCode::Tab, "");
     type_key(&mut app, KeyCode::KeyL, "local");
