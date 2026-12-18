@@ -6,7 +6,7 @@ This Rust and Bevy workspace previews and renders Running With Rifles voxel char
 
 | Area | Where to resume |
 | --- | --- |
-| Rendering | [00018 · 6D.5 review](.agent/plans/plan_00018_voxel_rendering.md#6d5--compare-direct-and-indirect-submission) — Review matched timings before moving culling and command generation to the GPU in 7A. |
+| Rendering | [00018 · 7B.3](.agent/plans/plan_00018_voxel_rendering.md#7b3--measure-and-review) — Compare direct vertex and compute skinning, then [define runtime selection](.agent/plans/plan_00027_point_cloud_render_strategies.md#stage-1--define-the-strategy-contract) before GPU culling. |
 | Agent workflow | [00023 · Stage 1](.agent/plans/plan_00023_agent_guidance.md#stage-1--map-existing-guidance) — Review guidance and handovers. |
 
 Follow the user's current request. Refresh these links when priorities change or plans move.

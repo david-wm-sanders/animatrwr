@@ -25,9 +25,9 @@ Pause at each lettered checkpoint. Record the evidence and adjust the remaining 
 
 ## Relationship to Plan 00018
 
-- Continue [6D](plan_00018_voxel_rendering.md#stage-6d--cpu-built-multi-draw-indirect) and [7A](plan_00018_voxel_rendering.md#stage-7a--gpu-built-indirect-commands-and-counts) first. Preserve [conventional rendering on less capable hardware](plan_00018_voxel_rendering.md#hardware-coverage-and-fallback). Reuse visibility results where useful. The compute prototype can start with CPU-visible characters and needs no multi-draw support.
+- Complete [7B.3](plan_00018_voxel_rendering.md#7b3--measure-and-review), [Plan 27’s runtime selection](plan_00027_point_cloud_render_strategies.md#stage-1--define-the-strategy-contract) and [7A](plan_00018_voxel_rendering.md#stage-7a--gpu-built-indirect-commands-and-counts) first. Preserve [conventional rendering on less capable hardware](plan_00018_voxel_rendering.md#hardware-coverage-and-fallback). Reuse visibility results where useful. The compute prototype can start with CPU-visible characters and needs no multi-draw support.
 - Share one [7C.1 visibility audit](plan_00018_voxel_rendering.md#7c1--measure-which-voxels-contribute) with Stage 1. Use [7C.2](plan_00018_voxel_rendering.md#7c2--compare-compute-visibility-paths) for the hybrid alternative that draws surviving billboards. This plan develops the path that colours winning samples directly. Link results across plans instead of repeating runs.
-- Keep [6C direct billboards](plan_00018_voxel_rendering.md#6c4d--compare-and-decide) as the production image and timing control. Use [7B.2](plan_00018_voxel_rendering.md#7b2--skin-once-and-reuse-both-layers) to isolate the cost of replacing billboard expansion with compute. The skipped 7B.3 comparison remains skipped.
+- Keep [6C direct billboards](plan_00018_voxel_rendering.md#6c4d--compare-and-decide) as the production image and timing control. Use [7B.2](plan_00018_voxel_rendering.md#7b2--skin-once-and-reuse-both-layers) to isolate the cost of replacing billboard expansion with compute. [Plan 27](plan_00027_point_cloud_render_strategies.md#approved-graphics-profiles) calls GPU-driven billboards High and the full compute rasteriser Ultra. Evaluate the rasteriser independently of indirect submission before exposing it as a profile.
 
 ## Two ways to reach the same image
 
