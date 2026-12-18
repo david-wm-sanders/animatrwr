@@ -18,7 +18,7 @@ Identify the failing step before changing the rotation method. Keep local transp
 | 1 | [Identify the motion and rendering path](#stage-1--identify-the-motion-and-rendering-path) · [Check paw orientation](#stage-1a--check-paw-orientation) | Next |
 | 2 | [Test mirror symmetry](#stage-2--test-mirror-symmetry) | Pending |
 | 3 | [Trace the twist through the transition](#stage-3--trace-the-twist-through-the-transition) | Pending · Checkpoint A |
-| 4 | [Compare targeted alternatives](#stage-4--compare-targeted-alternatives) | Provisional · Checkpoint B |
+| 4 | [Compare targeted alternatives](#stage-4--compare-targeted-alternatives) · [Hybrid NLERP/SLERP](#future-experiment--hybrid-nlerpslerp) | Provisional · Checkpoint B |
 | 5 | [Check regressions and decide](#stage-5--check-regressions-and-decide) | Provisional · Checkpoint C |
 
 ## What we already know
@@ -142,8 +142,18 @@ Prototype only the options selected at Checkpoint A. Vary one factor per trial. 
 | Choose the twist branch using both transition boundaries | A whole-turn choice produces excessive roll during release | Changing branches mid-blend can create a discontinuity |
 | Adjust transition width or weight curve | Rapid weight changes dominate an otherwise stable phase | Spreads correction across more poses or moves the peak |
 | Reassess corrected SLERP | It improves the confirmed failures without new visible artefacts | Check clip 145, large swings and playback cost |
+| Hybrid NLERP/SLERP with alignment | Corrected SLERP gives good motion and interpolation cost warrants investigation | Uneven angular speed and changes in timing around the threshold |
 
 Avoid per-frame smoothing that changes with playback history. Consider side-specific metadata only if a genuine anatomical constraint survives the mirror test and cannot be inferred from the available geometry.
+
+### Future experiment — Hybrid NLERP/SLERP
+
+Can we approximate [corrected SLERP](../../crates/bevy_voxel_anim/src/rotation.rs) more cheaply for small rotations? In [Plan 00017's clip 50 comparison](archive/plan_00017_forearm_rotation_continuity.md#stage-2--interpolate-rotations-between-keys), aligned NLERP and SLERP both held stick-axis error below 0.001° at 60 Hz. Peak forearm roll per step was 25.02° and 22.70° respectively. That trial left performance open. Keep local transport at 150°–175° as the default.
+
+- [ ] Check the pinned quaternion implementation for an existing small-angle shortcut. Measure the distribution of **rotation differences between neighbouring keys**. The transport range measures swing from bind and serves a different purpose.
+- [ ] Choose once per stick and key interval. For unit quaternions, negate the second when the dot product is negative. Use normalised linear interpolation when the absolute dot is at least `cos(θ / 2)` for a trial rotation threshold θ, and SLERP otherwise. Precompute the cutoff. Apply the same final alignment to the sampled stick direction in both branches.
+- [ ] Compare against corrected SLERP and corrected NLERP at matched times, including quarter intervals where timing differs, both sides of each cutoff, loop seams and cross-fades. Measure angular deviation, roll steps, axis error and off-axis voxel movement. Inspect the Stage 1 cases and clip 145. Interpolating identical keys cannot resolve a stationary paw's heading.
+- [ ] Choose the cutoff from measured error and release-build pose timings. Keep corrected SLERP if the saving is negligible or the motion visibly degrades. If [GPU pose evaluation](plan_00018_voxel_rendering.md#compare-gpu-pose-evaluation-and-fusion) proceeds, measure mixed-branch cost separately on the GPU.
 
 **Checkpoint B — Visual comparison.** Review fixed poses alongside normal-speed and slow-motion pairs, traces and unaffected controls. Select at most one candidate per question for broader verification. Test each independently before considering a combined trial.
 
