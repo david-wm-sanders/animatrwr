@@ -2,6 +2,7 @@
 use super::*;
 use crate::plugins::viewer::{
     i18n::Hud,
+    input::Frame,
     photo::{Failure, Notice},
     ui::search::switch_failure,
 };
@@ -101,12 +102,13 @@ impl State {
         focus: &Res<InputFocus>,
         buttons: &Query<(Entity, &Control, Ref<Tool>, &Hovered)>,
         hidden: bool,
+        dragging: bool,
     ) -> Option<Entity> {
         // A stationary pointer must not override Tab. Moving to a new button
         // can take precedence without a click.
         let hovered = buttons
             .iter()
-            .find(|(_, _, _, hover)| hover.0)
+            .find(|(_, _, _, hover)| !dragging && hover.0)
             .map(|(entity, ..)| entity);
         if focus.is_changed() && focus.get().is_some() {
             self.prefer_hover = false;
@@ -273,7 +275,7 @@ pub(super) fn update(
         Res<bevy_voxel_anim::RotationSettings>,
         Res<Controls>,
     ),
-    (focus, search): (Res<InputFocus>, Res<SearchState>),
+    (focus, search, frame): (Res<InputFocus>, Res<SearchState>, Res<Frame>),
     toolbar: Single<&Visibility, (With<ToolPanel>, Without<Popup>)>,
     buttons: Query<(Entity, &Control, Ref<Tool>, &Hovered)>,
     mut view: View,
@@ -300,7 +302,7 @@ pub(super) fn update(
         return;
     }
     let hidden = **toolbar == Visibility::Hidden;
-    let target = state.help_target(&focus, &buttons, hidden);
+    let target = state.help_target(&focus, &buttons, hidden, frame.drag);
     let mut title_colour = Color::WHITE;
     // The newest notification wins. Keep a simultaneous capture result visible.
     let switched = rotation.is_changed() && !rotation.is_added();

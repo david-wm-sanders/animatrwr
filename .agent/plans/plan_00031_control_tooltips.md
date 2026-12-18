@@ -1,12 +1,12 @@
 # animatrwr — Keep control help near the active button
 
-**Status** — Stages 1–3 implemented · Awaiting visual review · Baseline `f213c8b`
+**Status** — Stages 1–3 approved · Stage 4 next · Baseline `f213c8b`
 
 | Stage | Task | Status |
 | --- | --- | --- |
 | 1 | [Separate help and notices](#stage-1--separate-help-and-notices) | Complete |
 | 2 | [Anchor help to toolbar groups](#stage-2--anchor-help-to-toolbar-groups) | Complete |
-| 3 | [Handle crowded layouts](#stage-3--handle-crowded-layouts) | Complete · Review |
+| 3 | [Handle crowded layouts](#stage-3--handle-crowded-layouts) | Complete |
 | 4 | [Refine motion](#stage-4--refine-motion) | Pending |
 | 5 | [Verify both views](#stage-5--verify-both-views) | Pending |
 
@@ -24,7 +24,13 @@
 
 From the workspace root, `cargo fmt --all --check`, `cargo check --locked -p animatrwr --all-targets` and `cargo clippy --locked -p animatrwr --all-targets -- -D warnings` passed. `cargo test --locked -p animatrwr --lib --quiet -- ui::tools ui::search` passed 42 tests with one ignored. The full `cargo test --locked -p animatrwr --lib --quiet` run passed 133 tests with five ignored.
 
-Tests used supplied bounds for 800×600 and 2× scale. Check actual text fit and placement in the viewer before refining motion.
+Tests used supplied bounds for 800×600 and 2× scale. Stage 5 covers the full visual checklist.
+
+### Review follow-up · Based on `5504217`
+
+- [x] Keep an active camera right-drag going across toolbar panels and suppress mouse hover help until release. Preserve keyboard focus, notifications and wheel handling. A fresh press over a panel leaves the camera alone.
+
+The headless regression test crosses a control, holds the drag, releases over the button and presses again. `cargo test -p animatrwr --locked --lib --quiet` passed 134 tests with five ignored. Formatting and strict application Clippy passed. The user approved the drag fix after running `cargo dev`.
 
 ## Stage 4 — Refine motion
 

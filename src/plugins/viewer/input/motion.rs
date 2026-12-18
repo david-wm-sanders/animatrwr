@@ -155,7 +155,8 @@ pub(super) fn read_motion(
     frame.modifiers.fast = active && ***axes.fast;
     frame.modifiers.reverse = active && ***axes.reverse;
     frame.delta = ***axes.delta;
-    frame.drag = active && ***axes.drag && !over_tools;
+    // Once the camera owns the drag, crossing a panel must not interrupt it.
+    frame.drag = active && ***axes.drag && (frame.drag || !over_tools);
     frame.wheel = if active && !over_tools {
         axes.wheel.y
     } else {

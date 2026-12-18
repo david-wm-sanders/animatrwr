@@ -19,7 +19,7 @@ The [viewer](../src/plugins/viewer/) owns input, Feathers UI and Fluent messages
 
 Search and dialogs have exclusive ownership. Native text input handles typing, clipboard and IME. The [picker](../src/plugins/viewer/input/picker.rs) preserves key order, repeats for navigation and Shift+Tab. Quit requires a fresh Y or a deliberate click on Yes. An unrelated key cancels, even when Y arrives in the same frame. On focus loss or a timed run, all interactive contexts switch off. Timed LAB BENCH independently aborts on a fresh key press.
 
-Pointer motion and wheel input over panels must leave the camera alone. The [motion adapter](../src/plugins/viewer/input/motion.rs) prevents held directions leaking into a new context. [Camera systems](../src/plugins/viewer/camera.rs) use the resulting frame. Keep a single owner for each gesture.
+Panels block wheel input and new camera drags. Once a right-drag is moving the camera, it continues across panels and suppresses hover help until release. The [motion adapter](../src/plugins/viewer/input/motion.rs) prevents held directions leaking into a new context. [Camera systems](../src/plugins/viewer/camera.rs) use the resulting frame. Keep a single owner for each gesture.
 
 ## Add a control
 

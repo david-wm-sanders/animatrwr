@@ -858,6 +858,51 @@ fn help_uses_the_active_button_and_group_at_double_scale() {
 }
 
 #[test]
+fn camera_drag_crosses_controls_without_showing_hover_help() {
+    use crate::plugins::viewer::input::Frame;
+    use bevy::input::{ButtonState, mouse::MouseButtonInput};
+
+    let mut app = viewer();
+    let world = app.world_mut();
+    let window = world
+        .query_filtered::<Entity, With<PrimaryWindow>>()
+        .single(world)
+        .unwrap();
+    let panel = world
+        .query_filtered::<Entity, With<ToolPanel>>()
+        .single(world)
+        .unwrap();
+    let colours = button(world);
+    let right = |app: &mut App, state| {
+        app.world_mut().write_message(MouseButtonInput {
+            button: MouseButton::Right,
+            state,
+            window,
+        });
+        app.update();
+    };
+
+    right(&mut app, ButtonState::Pressed);
+    assert!(app.world().resource::<Frame>().drag);
+    for entity in [panel, colours] {
+        app.world_mut().entity_mut(entity).insert(Hovered(true));
+    }
+    for _ in 0..3 {
+        app.update();
+        assert!(app.world().resource::<Frame>().drag);
+        assert!(popup_alpha(&mut app).is_none());
+    }
+    right(&mut app, ButtonState::Released);
+    assert!(!app.world().resource::<Frame>().drag);
+    assert!(popup_alpha(&mut app).is_some());
+    assert_eq!(text::<Detail>(app.world_mut()), "Model colours");
+
+    // A fresh press on the toolbar must not start another camera drag.
+    right(&mut app, ButtonState::Pressed);
+    assert!(!app.world().resource::<Frame>().drag);
+}
+
+#[test]
 fn help_fades_once_per_target_and_tab_can_replace_a_hover() {
     let mut app = viewer();
     let colours = button(app.world_mut());
