@@ -57,7 +57,7 @@ pub(super) fn register(app: &mut App) {
         Update,
         (
             cache::invalidate_geometry.in_set(VoxelSpawnSet::Geometry),
-            spawn::prepare_pending_characters.in_set(VoxelSpawnSet::Prepare),
+            spawn::rendered::prepare.in_set(VoxelSpawnSet::Prepare),
             animation::animate_skeletons.in_set(VoxelAnimSet::Animate),
             (poses::upload, appearance::update_bone_colors).in_set(VoxelAnimSet::UploadMaterials),
         ),

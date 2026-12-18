@@ -205,6 +205,9 @@ mod tests {
         ));
         assert!(world.get::<PendingVoxelCharacter>(failed).is_none());
         assert!(world.get::<PoseSlot>(failed).is_none());
+        assert!(world.get::<SkeletonData>(failed).is_none());
+        assert!(world.get::<AnimationPlayer>(failed).is_none());
+        assert!(world.get::<crate::VoxelCount>(failed).is_none());
         assert!(world.get::<Children>(failed).is_none());
         world.despawn(second);
         let replacement = spawn(&mut app);
@@ -215,5 +218,11 @@ mod tests {
         let reset = app.world().resource::<PoseTable>();
         assert_eq!(reset.next, 0);
         assert_eq!(reset.limit, 3);
+        assert!(reset.buffer.is_none());
+        let world = app.world_mut();
+        assert_eq!(
+            world.query::<&crate::BillboardDraw>().iter(world).count(),
+            0
+        );
     }
 }

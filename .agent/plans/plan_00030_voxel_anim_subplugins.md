@@ -1,6 +1,6 @@
 # animatrwr — Separate voxel playback from billboard rendering
 
-**Status** — Stage 3 complete · Stage 4 next · Design baseline `d54d72d` · Bevy 0.20.1
+**Status** — Stage 4 complete · Stage 5 next · Design baseline `d54d72d` · Bevy 0.20.1
 
 Keep [`VoxelAnimPlugin`](../../crates/bevy_voxel_anim/src/lib.rs) as the one-line setup for the viewer, LAB BENCH, Photographrwr and existing Bevy hosts. Let a simulation or animation tool load a character, advance clips and receive `AnimationFinished` without preparing any billboard data.
 
@@ -13,8 +13,8 @@ The [standalone playback example](../../crates/bevy_voxel_anim/examples/playback
 | 1 | [Trace the current lifecycle](#stage-1--trace-the-current-lifecycle) | Complete · A reviewed |
 | 2 | [Centralise scheduling and registration](#stage-2--centralise-scheduling-and-registration) | Complete |
 | 3 | [Organise renderer modules and tests](#stage-3--organise-renderer-modules-and-tests) | Complete |
-| 4 | [Separate playback and render preparation](#stage-4--separate-playback-and-render-preparation) | Next · B |
-| 5 | [Offer standalone playback](#stage-5--offer-standalone-playback) | Pending · C |
+| 4 | [Separate playback and render preparation](#stage-4--separate-playback-and-render-preparation) | Complete · B reviewed |
+| 5 | [Offer standalone playback](#stage-5--offer-standalone-playback) | Next · C |
 | 6 | [Separate submission and device setup](#stage-6--separate-submission-and-device-setup) | Pending |
 | 7 | [Review features and public APIs](#stage-7--review-features-and-public-apis) | Decision · D |
 | 8 | [Verify and document the result](#stage-8--verify-and-document-the-result) | Pending · E |
@@ -158,11 +158,23 @@ Moved 25 tests into child modules for extraction, character storage, compute scr
 
 ## Stage 4 — Separate playback and render preparation
 
-- [ ] Extract shared asset resolution and playback preparation. Keep pending handles retryable and terminal errors typed. Distinguish invalid playback inputs from invalid voxel bindings and renderer capacity failures.
-- [ ] Isolate geometry lookup, pose allocation, bounds and render child creation. Prepare all required data before publishing a ready root. Keep the existing rendered path as the default.
-- [ ] Exercise either asset arriving first, missing clips, invalid models and allocation failure. Check stable entity IDs, retained host components, one failure report, no orphan children or leaked pose slots, and no extra frame of latency.
+- [x] Extract shared asset resolution and playback preparation. Keep pending handles retryable and terminal errors typed. Distinguish invalid playback inputs from invalid voxel bindings and renderer capacity failures.
+- [x] Isolate geometry lookup, pose allocation, bounds and render child creation. Prepare all required data before publishing a ready root. Keep the existing rendered path as the default.
+- [x] Exercise either asset arriving first, missing clips, invalid models and allocation failure. Check stable entity IDs, retained host components, one failure report, no orphan children or leaked pose slots, and no extra frame of latency.
 
 **Checkpoint B** — Verify the full plugin's existing behaviour before adding another public entry point.
+
+### Stage 4 results · based on `be79861`
+
+[Shared spawning](../../crates/bevy_voxel_anim/src/spawn.rs) resolves handles and clip names, installs playback components on the queued entity and records typed failures. It runs a host-supplied check as soon as the model is available, so an empty model still fails in the rendered path while the animation loads.
+
+The [rendered preparation system](../../crates/bevy_voxel_anim/src/spawn/rendered.rs) remains the only system in the plugin's Prepare set. It obtains geometry and bounds before reserving a pose slot. Slot allocation is the last fallible step because the release hook only runs after the slot belongs to a root. A failed allocation can leave reusable cached geometry. Each successful request installs the playback and render components together and creates one linked child.
+
+Before moving preparation code, the expanded default suite passed 62 tests with eight GPU tests ignored. The [arrival tests](../../crates/bevy_voxel_anim/tests/playback.rs) cover both orders, a paused clock, host components, the first evaluated pose and the uploaded matrices. The [three-slot test](../../crates/bevy_voxel_anim/src/poses.rs) also checks for partial roots and leftover draws after an allocation failure and despawn.
+
+- Repeated the Stage 1 commands. All 62 default tests passed again and all 20 arm samples matched the Stage 1 output byte for byte. Both feature suites passed 70 tests each. The multi-draw build also passed all 12 ignored GPU tests in a separate serial run.
+- The viewer's `configure_set_spawns` and `viewer::tests::startup` filters passed five tests. The separate `installed_panda_matches_photographrwr_shot` run confirmed matching particle positions and skin matrices. Both `f12_preserves_` fixtures and all five headless `photographrwr_` fixtures passed, including model changes during capture and recovery after a failed catalogue entry.
+- `cargo fmt --all --check`, `cargo check --workspace --all-targets --locked`, plugin docs and strict all-target plugin Clippy with default and all features passed. Logs are under `target/voxel-anim-refactor/be79861-stage4/`. No interactive viewer run.
 
 ## Stage 5 — Offer standalone playback
 
@@ -205,7 +217,7 @@ cargo doc --locked -p bevy_voxel_anim --no-deps
 | Checkpoint | Revision and evidence | Decision |
 | --- | --- | --- |
 | A · Lifecycle and baseline | [`6ec401d` · 60 passed, eight ignored, four identical trajectories](#baseline-and-checkpoint-a-proposal) | Proceed to Stage 2 on a feature branch. Keep current spawn and validation behaviour during the scheduling refactor. |
-| B · Character preparation | | |
+| B · Character preparation | [Stage 4 results based on `be79861`](#stage-4-results--based-on-be79861) | Approved to proceed with standalone playback. |
 | C · Standalone playback | | |
 | D · Features and API | | |
 | E · Final verification | | |
