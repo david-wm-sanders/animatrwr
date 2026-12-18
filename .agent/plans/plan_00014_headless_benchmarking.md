@@ -1,6 +1,6 @@
 # animatrwr — Headless benchmarks and A/B regression checks
 
-**Status** — Checkpoint E signed off · Stage 6 next
+**Status** — Complete · Checkpoint F signed off
 
 Run routine LAB BENCH comparisons without opening a window. Keep the real viewer, catalogue, animation, HUD and GPU workload. Keep windowed runs as the control for presentation and historical results.
 
@@ -16,7 +16,7 @@ Run routine LAB BENCH comparisons without opening a window. Keep the real viewer
 | 3.5 | [Explore GPU timestamps](#stage-35--explore-gpu-timestamps) | [Complete](#stage-35-gpu-diagnostics--538776e) · C.5 signed off |
 | 4 | [Automate matched A/B comparisons](#stage-4--automate-matched-ab-comparisons) | [Complete](#stage-4-results) · D signed off |
 | 5 | [Extend visual regression checks](#stage-5--extend-visual-regression-checks) | [Complete](#stage-5-results) · E signed off |
-| 6 | [Verify and document the workflow](#stage-6--verify-and-document-the-workflow) | Pending · F |
+| 6 | [Verify and document the workflow](#stage-6--verify-and-document-the-workflow) | [Complete](#stage-6-results) · F signed off |
 
 Pause at each checkpoint. Record the revision, commands, evidence, limitations and decision in the review log. Keep raw logs and images under `target/headless-review/<revision>/<run>/`.
 
@@ -370,10 +370,38 @@ Remove-Item Env:ANIMATRWR_HUD_OUTPUT
 
 ### Stage 6 — Verify and document the workflow
 
-- [ ] Run the [workspace checks](../../AGENTS.md#verification) plus installed-content and GPU fixtures. Verify the ordinary viewer, F12, transparent exports, visible and offscreen benchmarks, and reference example.
-- [ ] Update the [README](../../README.md), [LAB BENCH skill](../skills/benchmark-lab-bench/SKILL.md) and [Photographrwr skill](../skills/photographrwr/SKILL.md) with verified commands, prerequisites, artifact paths and guidance on which mode to use. Keep interactive `cargo dev` checks with the user.
+- [x] Run the [workspace checks](../../AGENTS.md#verification) plus installed-content and GPU fixtures. Verify viewer startup, F12, transparent exports, visible and offscreen benchmarks, and the reference example.
+- [x] Update the [README](../../README.md), [LAB BENCH skill](../skills/benchmark-lab-bench/SKILL.md) and [Photographrwr skill](../skills/photographrwr/SKILL.md#viewer-regression-checks) with verified commands, prerequisites, artifact paths and guidance on which mode to use.
+- [x] User review in `cargo dev` — Check normal startup, enter and leave the grid with X, then press F12 in single view and check the saved pose.
 
 **Checkpoint F** — Routine text and PNG checks run unattended. Every report identifies its execution path. Invalid runs cannot pass. Windowed controls remain available for presentation, input and historical comparisons.
+
+#### Stage 6 results
+
+**18 December 2026 · `6929722` · default features.** Evidence under `target/headless-review/6929722/stage6/`. Windows, Vulkan, RTX 5070 Ti, driver 617.42. Ran timing checks after builds and fixtures finished. Both targets reported 800 × 600 physical and logical pixels, scale 1, 4× MSAA and en-GB. Vanilla supplied 266 models, 562,442 points and the looping `running` clip.
+
+| Check | Result |
+| --- | --- |
+| Workspace | Formatting, all-target check and both strict Clippy checks passed. `cargo test --workspace --locked` passed 321 tests. The outline example passed four more. |
+| Opt-in fixtures | All 29 default-feature opt-in tests passed separately. Ten viewer tests covered installed content, startup, switching, grid, HUD and both F12 cases. Five Photographrwr tests covered transparency, skeletons and recovery. Three catalogue, two rendering integration and nine plugin tests passed. The generated Fluent doctest remains ignored. |
+| Outline example | All eight default captures in `candidate/` matched `control/` with `--windowed` and Stage 5's first original control exactly. Both `hud/` locales matched Stage 5. |
+| Transparent export | Inspected `agent.png` from `render shot soldier_agent_female -a running -t 0.1 -s 512x512`. The image had 39,829 opaque, 1,361 partially covered and 220,954 transparent pixels. |
+| Quick full grid | Both `benchmark --headless` and `benchmark` finished all five CSV rows. Playing and paused medians were 1.256 / 1.161 ms on the image and 1.550 / 1.478 ms in the window. These are single workflow checks with different presentation costs. |
+| Reports and failures | The offline report tests passed. One A/A pair produced `smoke/comparison.json`, `pairs.csv`, `summary.csv` and per-run logs. One pair cannot establish noise or performance. An unknown package, incomplete image set and changed camera each exited 1. The camera change again identified 75,796 pixels. |
+
+After the [workspace checks](../../AGENTS.md#verification), run the GPU tests serially. The commands below cover the default renderer. Plan 18 still needs separate evidence of actual compute and indirect submissions.
+
+```powershell
+cargo test --locked --example outline_references
+cargo test --locked -p animatrwr --lib -- --ignored --test-threads=1
+cargo test --locked -p animatrwr --bin animatrwr photographrwr_ -- --ignored --test-threads=1
+cargo test --locked --workspace --test catalog --test shared_index_buffer --test voxel_submission -- --ignored --test-threads=1
+cargo test --locked --workspace --lib -- --ignored --test-threads=1 --skip plugins::viewer::
+powershell -NoProfile -File scripts/benchmark/Test-Report.ps1
+cargo build --release --locked -p animatrwr --bin animatrwr --example outline_references
+```
+
+Use the [outline commands](../../README.md#rendering-checklist) and [benchmark commands](../skills/benchmark-lab-bench/SKILL.md#run-a-single-benchmark) on the resulting binaries. The startup and F12 fixtures run offscreen. The visible control exercised window creation and rendering. The user signed off on interactive startup, grid switching and F12 capture in `cargo dev`.
 
 ## Review log
 
@@ -385,7 +413,7 @@ Remove-Item Env:ANIMATRWR_HUD_OUTPUT
 | C.5 · GPU timestamps | [Three pilots and 24 Quick runs](#stage-35-gpu-diagnostics--538776e) · `538776e` | User approved separate optional tagged diagnostics. Keep profiling off during wall-clock comparisons. |
 | D · Matched comparisons | [Stage 4 results](#stage-4-results) · `4901c45` | User signed off. Retain full-grid playing and paused medians for headless comparisons. Plan 18 can resume 6D.5 with separate submission evidence. |
 | E · Reference parity | [Stage 5 results](#stage-5-results) · based on `90a691d` | User signed off. Make headless the default for outline references and retain `--windowed` as the control. |
-| F · Workflow adoption | | |
+| F · Workflow adoption | [Stage 6 results](#stage-6-results) · `6929722` | Automated checks passed. User signed off on the interactive review. Resume Plan 18 at 6D.5. |
 
 ## Future workloads
 

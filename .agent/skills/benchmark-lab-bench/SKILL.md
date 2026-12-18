@@ -16,6 +16,7 @@ Use [Compare-LabBench.ps1](../../../scripts/Compare-LabBench.ps1) for comparison
 | How much do skeletons cost? | Use `-CompareOverlay` with one binary. Only the B runs of the A/B series enable sticks. |
 | Does culling help? | Compare full and partial grids in separate series. Confirm windowed. Moving closer also changes projected size and overdraw. |
 | Does the change affect presentation or transitions? | Use `-Windowed`. Keep the window visible, avoid input and let each process exit. |
+| Did a rendering change alter the image? | Run the [viewer regression checks](../photographrwr/SKILL.md#viewer-regression-checks) separately from timings. |
 
 **Headless scope.** The script defaults to an 800 × 600 image. Full-grid `playing` and `paused` medians were calibrated on the RTX 5070 Ti with Vulkan, 4× MSAA and the vanilla roster. Treat headless partial grids, p95 and transitions as exploratory. Confirm marginal results windowed and recalibrate after changing hardware or workload. Keep image and window series separate. Offscreen intervals cannot predict displayed FPS.
 
@@ -85,7 +86,18 @@ The CLI defaults to a visible window with `AutoNoVsync`. Add `--headless` for an
 | Quick | `& $exe benchmark --headless` | 30 | 250 | 3 |
 | Standard | `& $exe benchmark --preset standard` | 120 | 500 | 10 |
 
-Append `--grid partial` to move to 30% of the full-grid camera distance. All characters still animate. Append `--skeleton overlay` to draw the green sticks. Save both output streams and check the exit code, target metadata and all five timing rows.
+Append `--grid partial` to move to 30% of the full-grid camera distance. All characters still animate. Append `--skeleton overlay` to draw the green sticks.
+
+For a single run, save both streams under a fresh `$out`. In PowerShell, inspect the native exit code immediately. Bevy writes normal diagnostics to stderr.
+
+```powershell
+New-Item -ItemType Directory -Path $out -ErrorAction Stop | Out-Null
+& $exe benchmark --headless > "$out/stdout.log" 2> "$out/stderr.log"
+if ($LASTEXITCODE) { throw "Benchmark failed. Inspect $out/stderr.log" }
+Get-Content "$out/stdout.log"
+```
+
+Require `LAB BENCH target=image` for headless or `target=window` for the visible control. Check size, scale, MSAA and all five timing rows. Reject missing or incomplete summaries even if a window closed normally. Keep screenshots and image comparisons in a different run.
 
 ## Interpret the measurements
 
