@@ -1,4 +1,5 @@
 use super::{child, decimal, local_root, ordinary, steam};
+use crate::DiscoveryError;
 use std::{
     fs, io,
     path::{Path, PathBuf},
@@ -42,10 +43,14 @@ pub struct PackageDirectory {
     pub has_maps: bool,
 }
 
-fn explicit(path: &Path, option: &str) -> Result<PathBuf, String> {
+fn explicit(path: &Path, option: &'static str) -> Result<PathBuf, DiscoveryError> {
     local_root(path)
         .and_then(|root| fs::read_dir(&root).map(|_| root))
-        .map_err(|e| format!("Invalid {option} '{}': {e}", path.display()))
+        .map_err(|source| DiscoveryError::InvalidRoot {
+            option,
+            path: path.to_owned(),
+            source,
+        })
 }
 
 fn containing_library(install: &Path) -> Option<&Path> {
@@ -62,22 +67,23 @@ fn containing_library(install: &Path) -> Option<&Path> {
 
 impl DiscoveryOptions {
     /// Use Steam's registry location on Windows. Missing optional libraries are harmless.
-    pub fn discover(&self) -> Result<DiscoveredRoots, String> {
+    pub fn discover(&self) -> Result<DiscoveredRoots, DiscoveryError> {
         self.discover_from_steam(steam::primary().as_deref())
     }
 
     /// Supply a primary Steam folder on any platform, or None to use explicit paths alone.
-    pub fn discover_from_steam(&self, primary: Option<&Path>) -> Result<DiscoveredRoots, String> {
+    pub fn discover_from_steam(
+        &self,
+        primary: Option<&Path>,
+    ) -> Result<DiscoveredRoots, DiscoveryError> {
         let mut roots = DiscoveredRoots::default();
         let libraries = if let Some(dir) = &self.rwr_dir {
             let install = explicit(dir, "--rwr-dir")?;
             child(&install, "media/packages")
                 .and_then(fs::read_dir)
-                .map_err(|e| {
-                    format!(
-                        "Invalid --rwr-dir '{}': cannot access media/packages: {e}",
-                        dir.display()
-                    )
+                .map_err(|source| DiscoveryError::PackagesDirectory {
+                    path: dir.to_owned(),
+                    source,
                 })?;
             let libraries = containing_library(&install)
                 .map(Path::to_owned)
@@ -116,14 +122,15 @@ impl DiscoveryOptions {
                 || alias.contains(['/', '\\', '='])
                 || !aliases.insert(key)
             {
-                return Err(format!("Invalid or duplicate --asset-root alias '{alias}'"));
+                return Err(DiscoveryError::InvalidAlias(alias.clone()));
             }
             let root = explicit(path, "--asset-root")?;
             if let Some((previous, _)) = roots.asset_roots.iter().find(|(_, p)| p == &root) {
-                return Err(format!(
-                    "Aliases '{previous}' and '{alias}' refer to the same root {}",
-                    root.display()
-                ));
+                return Err(DiscoveryError::DuplicateRoot {
+                    first: previous.clone(),
+                    second: alias.clone(),
+                    path: root,
+                });
             }
             roots.asset_roots.push((alias.clone(), root));
         }

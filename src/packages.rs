@@ -13,8 +13,9 @@ pub fn run(args: PackageArgs, rwr_dir: Option<PathBuf>) -> Result<(), String> {
         workshop_dirs: args.workshop_dir,
         asset_roots: args.asset_root,
     }
-    .discover()?;
-    let index = PackageIndex::new(&roots).map_err(|e| format!("Cannot enumerate packages: {e}"))?;
+    .discover()
+    .map_err(|error| error.to_string())?;
+    let index = PackageIndex::new(&roots).map_err(|error| error.to_string())?;
     if index.packages().is_empty() {
         return Err("No packages found. Supply --rwr-dir, --workshop-dir or --asset-root.".into());
     }
@@ -23,12 +24,13 @@ pub fn run(args: PackageArgs, rwr_dir: Option<PathBuf>) -> Result<(), String> {
         return Ok(());
     }
     if let Some(key) = args.package {
-        let package = index.package(&key)?;
+        let package = index.package(&key).map_err(|error| error.to_string())?;
         let library = args
             .animations_from
             .as_deref()
             .map(|key| index.package(key))
-            .transpose()?;
+            .transpose()
+            .map_err(|error| error.to_string())?;
         return match report(package, library)? {
             Status::Compatible => Ok(()),
             Status::LibraryRequired => Err(format!(
@@ -86,7 +88,7 @@ fn report(
     library: Option<&DiscoveredPackage>,
 ) -> Result<Status, String> {
     let key = &package.key;
-    match check_package(package, library).map_err(|e| format!("{key}: {e}"))? {
+    match check_package(package, library).map_err(|error| error.to_string())? {
         PackageCheck::NoCharacters => {
             println!("{key}  No character models");
             Ok(Status::NoCharacters)
@@ -131,6 +133,7 @@ fn batch(index: &PackageIndex) -> Result<(), String> {
     for package in index.packages() {
         match index
             .package(package.key.as_str())
+            .map_err(|error| error.to_string())
             .and_then(|p| report(p, None))
         {
             Ok(Status::Compatible) => compatible += 1,

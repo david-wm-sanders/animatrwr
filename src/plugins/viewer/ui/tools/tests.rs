@@ -17,13 +17,34 @@ fn viewer_with_cycle(enabled: bool) -> App {
         if enabled {
             app.insert_resource(ShowRotationCycle);
         }
-        app.init_asset::<Image>()
-            .add_plugins((InputDispatchPlugin, bevy::ui_widgets::ButtonPlugin));
-        app.world_mut().spawn((Window::default(), PrimaryWindow));
-        install_tools(app);
+        enable_tools(app);
     });
     app.update();
     app
+}
+
+pub(in crate::plugins::viewer::ui) fn enable_tools(app: &mut App) {
+    app.init_asset::<Image>()
+        .add_plugins((InputDispatchPlugin, bevy::ui_widgets::ButtonPlugin));
+    app.world_mut().spawn((Window::default(), PrimaryWindow));
+    install_tools(app);
+}
+
+pub(in crate::plugins::viewer::ui) fn popup_text(app: &mut App) -> Option<String> {
+    popup_alpha(app)?;
+    let world = app.world_mut();
+    let root = world
+        .query_filtered::<&ChildOf, With<popup::Popup>>()
+        .single(world)
+        .unwrap()
+        .parent();
+    assert_eq!(world.get::<Node>(root).unwrap().top, percent(20));
+    assert!(world.get::<GlobalZIndex>(root).unwrap().0 > 100);
+    assert!(world.get::<ChildOf>(root).is_none());
+    Some(
+        format!("{}\n{}", text::<Description>(world), text::<Detail>(world))
+            .replace(['\u{2068}', '\u{2069}'], ""),
+    )
 }
 
 fn tool_entity(world: &mut World, id: Control) -> Entity {

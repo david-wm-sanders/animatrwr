@@ -5,6 +5,11 @@
 character-loading = Loading character…
 # $reason (String)
 character-spawn-failed = Spawn failed: { $reason }
+character-empty = No renderable voxels. Choose another model.
+# Preserve the animation name exactly as it appears in the library.
+# $clip (String)
+clip-not-found = Clip “{ $clip }” is missing. Choose another clip.
+error-check-log = Check the log for details.
 # The built-in character appears when no installed catalogue is available.
 character-embedded = Embedded character
 package-label = Package:
@@ -39,10 +44,28 @@ package-loading = Loading { $package }
 package-loading-progress = Loading { $package }   |   { $ready }/{ $total } files
 # $shortcut (String)
 package-cancel-hint = { $shortcut } to cancel
-# $reason (String)
-package-discovery-failed = Package discovery failed: { $reason }
-# $reason (String)
-package-switch-failed = Switch failed: { $reason }
+# Popup headings. The reason and recovery advice appear below.
+package-discovery-failed = Package discovery failed
+package-switch-failed = Switch failed
+# The key includes the origin, for example game/vanilla.
+# $selector (String)
+# $key (String)
+package-ambiguous = Several packages match “{ $selector }”. Choose a full key such as { $key }.
+# Multiple installed directories have the same full key.
+# $key (String)
+package-key-conflict = Multiple packages use { $key }. Check your asset roots.
+# $package (String)
+package-missing-library = { $package } has no local animations. Choose an animation library.
+# Counts refer to skeleton particles and the number of positions in each animation frame.
+# $model (String)
+# $actual (Number)
+# $required (Number)
+package-particle-mismatch = { $model } has { $actual ->
+    [one] { $actual } particle
+   *[other] { $actual } particles
+    }. This library requires { $required }. Choose a compatible library.
+# $summary (String)
+package-incompatible-models = { $summary }. Choose a compatible animation library.
 # Use the total for the plural. The three counts that follow are already formatted.
 # $total (Number)
 # $incompatible (String)

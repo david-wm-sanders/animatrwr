@@ -25,14 +25,26 @@ fn device_limits_and_failed_allocations() {
     let mut pool = PointPool::default();
     let mut buffers = Assets::default();
     pool.configure_renderer(16, 80);
-    assert!(pool.allocate(&[], &mut buffers).is_err());
-    assert!(pool.allocate(&[point(0); 3], &mut buffers).is_err());
+    assert_eq!(
+        pool.allocate(&[], &mut buffers),
+        Err(AllocationError::EmptyRange)
+    );
+    assert_eq!(
+        pool.allocate(&[point(0); 3], &mut buffers),
+        Err(AllocationError::PointPageLimit {
+            requested: 3,
+            limit: 2
+        })
+    );
     assert!(pool.pages.is_empty());
     let a = pool.allocate(&[point(0); 2], &mut buffers).unwrap();
     assert_eq!(buffers.get(a.id()).unwrap().buffer_size(), 16);
     assert_eq!(pool.pages[0].first_fit(u32::MAX, u32::MAX), None);
     pool.revision = u64::MAX;
-    assert!(pool.allocate(&[point(1)], &mut buffers).is_err());
+    assert_eq!(
+        pool.allocate(&[point(1)], &mut buffers),
+        Err(AllocationError::CounterExhausted)
+    );
     assert_eq!(buffers.len(), 1);
 }
 

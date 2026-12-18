@@ -87,10 +87,10 @@ pub(super) fn prepare(
         return;
     };
     let Ok((reference, skeleton, world)) = geometry.characters.get(character) else {
-        return preparation.fail("Missing character during skeleton capture".into());
+        return preparation.fail("Missing character during skeleton capture");
     };
     let Some(model) = geometry.models.get(&reference.0) else {
-        return preparation.fail("Missing model during skeleton capture".into());
+        return preparation.fail("Missing model during skeleton capture");
     };
     // The mesh is a child of the character. Its parent applies the world transform.
     geometry

@@ -1,5 +1,6 @@
 //! Discover game, Workshop and named roots independently of model loading.
 //! Discovery diagnostics go to stderr so tools can use stdout for results.
+use crate::DiscoveryError;
 use std::{
     fs, io,
     path::{Path, PathBuf},
@@ -14,30 +15,37 @@ const VANILLA_PACKAGE: &str = "game/vanilla";
 ///
 /// Returns `None` for an invalid override or when detection fails.
 pub fn find_rwr_install_path(override_path: Option<&Path>) -> Option<PathBuf> {
+    installation(override_path)
+        .inspect_err(|error| {
+            if override_path.is_some() {
+                eprintln!("[discovery] ERROR: {error}");
+            }
+        })
+        .ok()
+}
+
+pub(crate) fn installation(override_path: Option<&Path>) -> Result<PathBuf, DiscoveryError> {
     if let Some(path) = override_path {
-        if local_root(path).is_ok() {
-            #[cfg(windows)]
-            let path = PathBuf::from(path.to_string_lossy().replace('/', "\\"));
-            #[cfg(not(windows))]
-            let path = path.to_path_buf();
-            eprintln!(
-                "[discovery] Using manually configured RWR install directory: {}",
-                path.display()
-            );
-            return Some(path);
-        }
+        local_root(path).map_err(|source| DiscoveryError::InvalidRoot {
+            option: "--rwr-dir",
+            path: path.to_owned(),
+            source,
+        })?;
+        #[cfg(windows)]
+        let path = PathBuf::from(path.to_string_lossy().replace('/', "\\"));
+        #[cfg(not(windows))]
+        let path = path.to_path_buf();
         eprintln!(
-            "[discovery] ERROR: --rwr-dir path does not exist or is not a directory: {}",
+            "[discovery] Using manually configured RWR install directory: {}",
             path.display()
         );
-        return None;
+        return Ok(path);
     }
-    let primary = steam::primary()?;
-    let game = steam::installation(&steam::libraries(&primary));
-    if let Some(path) = &game {
-        eprintln!("[discovery] Found RWR installation at {}", path.display());
-    }
-    game
+    let game = steam::primary()
+        .and_then(|primary| steam::installation(&steam::libraries(&primary)))
+        .ok_or(DiscoveryError::InstallationNotFound)?;
+    eprintln!("[discovery] Found RWR installation at {}", game.display());
+    Ok(game)
 }
 
 fn decimal(value: &str) -> bool {
@@ -223,13 +231,33 @@ pub fn find_soldier_animations(install_dir: &Path) -> Option<PathBuf> {
         .flatten()
 }
 
-pub(crate) fn try_find_soldier_animations(install_dir: &Path) -> std::io::Result<Option<PathBuf>> {
-    let root = child(install_dir, "media/packages/vanilla")?;
+pub(crate) fn try_find_soldier_animations(
+    install_dir: &Path,
+) -> Result<Option<PathBuf>, DiscoveryError> {
+    let root = child(install_dir, "media/packages/vanilla").map_err(|source| {
+        DiscoveryError::ScanAnimations {
+            root: install_dir.to_owned(),
+            source,
+        }
+    })?;
     local_animations(&root)
 }
 
 /// Prefer a direct models/ match. Only search other locations if that tier is empty.
-pub(crate) fn local_animations(root: &Path) -> io::Result<Option<PathBuf>> {
+pub(crate) fn local_animations(root: &Path) -> Result<Option<PathBuf>, DiscoveryError> {
+    let mut candidates =
+        animation_candidates(root).map_err(|source| DiscoveryError::ScanAnimations {
+            root: root.to_owned(),
+            source,
+        })?;
+    match candidates.len() {
+        0 => Ok(None),
+        1 => Ok(candidates.pop()),
+        _ => Err(DiscoveryError::AmbiguousAnimations { candidates }),
+    }
+}
+
+fn animation_candidates(root: &Path) -> io::Result<Vec<PathBuf>> {
     let mut candidates = Vec::new();
     let mut direct = Vec::new();
     let mut preferred = vec![root.to_owned()];
@@ -266,16 +294,5 @@ pub(crate) fn local_animations(root: &Path) -> io::Result<Option<PathBuf>> {
         }
     }
     candidates.sort();
-    match candidates.len() {
-        0 => Ok(None),
-        1 => Ok(candidates.pop()),
-        _ => Err(io::Error::other(format!(
-            "Ambiguous soldier_animations.xml: {}",
-            candidates
-                .iter()
-                .map(|p| p.display().to_string())
-                .collect::<Vec<_>>()
-                .join(", ")
-        ))),
-    }
+    Ok(candidates)
 }

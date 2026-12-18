@@ -1,4 +1,4 @@
-use rwr_catalog::{Catalog, clip_key};
+use rwr_catalog::{Catalog, DiscoveryError, SelectionError, clip_key};
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -18,8 +18,10 @@ const CLIPS: &str = r#"<animations><animation comment="running" end="1" loop="1"
 #[cfg(feature = "bevy")]
 #[test]
 fn publishes_compatible_models_once_after_partial_failures() {
-    use bevy::prelude::*;
-    use bevy_rwr_assets::{RwrAssetPlugin, RwrXmlAsset, VoxelModelAsset};
+    use bevy::{asset::AssetLoadError, prelude::*};
+    use bevy_rwr_assets::{
+        RwrAssetError, RwrAssetPlugin, RwrXmlAsset, VoxelModelAsset, VoxelModelError,
+    };
     use fixtures::MODEL;
     use rwr_catalog::integration::*;
     use std::time::{Duration, Instant};
@@ -75,6 +77,33 @@ fn publishes_compatible_models_once_after_partial_failures() {
     );
     assert_eq!(world.resource::<Assets<VoxelModelAsset>>().len(), 1);
     assert!(world.resource::<Assets<RwrXmlAsset>>().is_empty());
+    let rejected = &world.resource::<CatalogLoading>().rejection_details;
+    let [broken, extra, unbound, wrong] = rejected.as_slice() else {
+        panic!("unexpected rejections: {rejected:?}");
+    };
+    assert_eq!(broken.name, "broken");
+    let ModelError::LoadFailed(source) = &broken.error else {
+        panic!("missing Bevy error: {broken:?}");
+    };
+    let AssetLoadError::AssetLoaderError(loader) = source.as_ref() else {
+        panic!("unexpected load error: {source}");
+    };
+    assert_eq!(broken.path.as_ref(), Some(loader.path()));
+    assert!(matches!(
+        loader.error().downcast_ref::<RwrAssetError>(),
+        Some(RwrAssetError::Model(VoxelModelError::Data(
+            rwr_data::Error::Xml(_)
+        )))
+    ));
+    assert!(matches!(
+        extra.error,
+        ModelError::Incompatible {
+            actual: 3,
+            required: 2
+        }
+    ));
+    assert!(matches!(unbound.error, ModelError::NoPoints));
+    assert!(matches!(wrong.error, ModelError::WrongType));
 }
 
 #[test]
@@ -120,20 +149,24 @@ fn fixture_keeps_duplicate_stems_and_distinct_libraries() {
         assert!(clips.compatible_with(&model).unwrap());
     }
     let catalog = Catalog::new(paths.into(), None);
-    assert!(
-        catalog
-            .model_path("agent")
-            .unwrap_err()
-            .contains("Ambiguous")
-    );
+    assert!(matches!(
+        catalog.model_path("agent"),
+        Err(SelectionError::AmbiguousModel { .. })
+    ));
 }
 
 #[test]
 fn model_matches_only_a_unique_complete_stem() {
     let paths = vec![PathBuf::from("a/Agent.xml"), PathBuf::from("b/agent.xml")];
     let files = Catalog::new(paths, None);
-    assert!(files.model_path("age").is_err());
+    assert!(
+        matches!(files.model_path("age"), Err(SelectionError::ModelNotFound(name)) if name == "age")
+    );
     let err = files.model_path("Agent").unwrap_err();
+    assert!(
+        matches!(&err, SelectionError::AmbiguousModel{ candidates, .. } if candidates == files.models())
+    );
+    let err = err.to_string();
     assert!(err.contains("a/Agent.xml") && err.contains("b/agent.xml"));
 }
 
@@ -152,8 +185,13 @@ fn exact_clip_and_numeric_alias_take_priority_over_case_matching() {
     );
     assert_eq!(clip_key(&clips.name_to_index, "0").unwrap(), "0");
     let err = clip_key(&clips.name_to_index, "RUNNING").unwrap_err();
-    assert!(err.contains("Running") && err.contains("running"));
-    assert!(clip_key(&clips.name_to_index, "missing").is_err());
+    assert!(
+        matches!(err, SelectionError::AmbiguousClip {candidates, ..} if candidates == ["Running","running"])
+    );
+    assert!(matches!(
+        clip_key(&clips.name_to_index, "missing"),
+        Err(SelectionError::ClipNotFound(_))
+    ));
 }
 
 #[test]
@@ -193,10 +231,12 @@ fn distinguishes_missing_installation_scan_failure_and_missing_animation() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     let error = |path: &Path| Catalog::discover(Some(path)).unwrap_err();
-    assert!(error(&root.join("absent")).contains("--rwr-dir"));
-    assert!(error(root).contains("Could not scan RWR models"));
+    assert!(
+        matches!(error(&root.join("absent")), DiscoveryError::InvalidRoot { option: "--rwr-dir", source, .. } if source.kind() == std::io::ErrorKind::NotFound)
+    );
+    assert!(matches!(error(root), DiscoveryError::ScanModels { .. }));
     fs::create_dir_all(root.join("media/packages/vanilla/models")).unwrap();
-    assert!(error(root).contains("Missing soldier_animations.xml"));
+    assert!(matches!(error(root), DiscoveryError::MissingAnimations(_)));
 }
 
 #[test]

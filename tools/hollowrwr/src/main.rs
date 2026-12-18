@@ -2,6 +2,7 @@
 mod export;
 mod hollow;
 
+use anyhow::{Context, Result};
 use clap::{Parser, ValueEnum};
 use rwr_data::Model;
 use std::{
@@ -50,15 +51,33 @@ fn main() -> ExitCode {
     match run(&cli) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
-            eprintln!("hollowrwr: {}: {error}", cli.model.display());
+            eprintln!("hollowrwr: {}: {}", cli.model.display(), diagnostic(&error));
             ExitCode::FAILURE
         }
     }
 }
 
-fn run(cli: &Cli) -> Result<(), Box<dyn std::error::Error>> {
-    let source = fs::read_to_string(&cli.model)?;
-    let model = Model::from_xml(&source)?;
+// rwr_data and quick-xml can already include the next cause in their Display.
+// Keep the full error chain intact until this one-line terminal report.
+fn diagnostic(error: &anyhow::Error) -> String {
+    let mut message = error.to_string();
+    for cause in error.chain().skip(1) {
+        let detail = cause.to_string();
+        if message
+            .strip_suffix(&detail)
+            .is_some_and(|prefix| prefix.is_empty() || prefix.ends_with(": "))
+        {
+            continue;
+        }
+        message.push_str(": ");
+        message.push_str(&detail);
+    }
+    message
+}
+
+fn run(cli: &Cli) -> Result<()> {
+    let source = fs::read_to_string(&cli.model).context("cannot read model")?;
+    let model = Model::from_xml(&source).context("cannot parse model")?;
     let analysis = hollow::analyse(&model);
     let selected = cli.method.unwrap_or(Method::Neighbours);
     if let Some(path) = &cli.output {
@@ -67,7 +86,7 @@ fn run(cli: &Cli) -> Result<(), Box<dyn std::error::Error>> {
             eprintln!("Warning: Faces can expose gaps or lose detail.");
         }
         export::save(&source, &model, keep, path)
-            .map_err(|error| format!("cannot export {}: {error}", path.display()))?;
+            .with_context(|| format!("cannot export {}", path.display()))?;
     }
     let mut out = io::stdout().lock();
     writeln!(out, "Model: {}", cli.model.display())?;

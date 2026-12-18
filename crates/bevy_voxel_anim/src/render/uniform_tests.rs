@@ -109,10 +109,14 @@ fn dimensions_reject_invalid_layer_settings_and_saturate_finite_values() {
         outline_offset: f32::NAN,
         ..default()
     };
-    assert!(appearance.dimensions().is_err());
+    assert!(
+        matches!(appearance.dimensions(), Err(crate::BillboardError::InvalidWidth(width)) if width.is_nan())
+    );
     appearance.outline_offset = 0.;
     appearance.outline_depth_offset = f32::NAN;
-    assert!(appearance.dimensions().is_err());
+    assert!(
+        matches!(appearance.dimensions(), Err(crate::BillboardError::InvalidDepthOffset(bias)) if bias.is_nan())
+    );
     appearance.outline_depth_offset = -1.;
     appearance.point_size = f32::MIN_POSITIVE;
     let minimum = appearance.dimensions().unwrap();

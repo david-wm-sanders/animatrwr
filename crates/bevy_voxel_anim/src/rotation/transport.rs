@@ -270,7 +270,9 @@ mod tests {
             (f32::NAN, 160.),
             (120., f32::INFINITY),
         ] {
-            assert!(TransportRange::new(low, high).is_err());
+            let error = TransportRange::new(low, high).unwrap_err();
+            assert_eq!(error.low.to_bits(), low.to_bits());
+            assert_eq!(error.high.to_bits(), high.to_bits());
         }
         assert!(TransportRange::new(0., 180.).is_ok());
         let range = TransportRange::default();

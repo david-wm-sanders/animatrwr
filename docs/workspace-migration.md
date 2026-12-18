@@ -61,17 +61,20 @@ For common playback imports use `bevy_voxel_anim::prelude`. Qualify `bevy_voxel_
 
 **Filesystem tools** can use `rwr_catalog` without Bevy. Call `discovery::DiscoveryOptions::discover`, then `PackageIndex::new(&roots)`. Use `packages()` for inventory. Folder keys identify packages even when display metadata is missing or malformed. Resolve one roster and library with `index.resolve("game/vanilla.winter", Some("game/vanilla"))`. Passing `None` requires a local library. Use the returned `AssetLocation` for each file, since model and animation roots can differ. For viewer-compatible validation without a GPU, enable the `bevy` feature and use `integration::check_package`.
 
-**Bevy hosts** should replace the single-source registration with one `integration::PackageRequest` **before** installing `DefaultPlugins` or `AssetPlugin`. For example, inside a function returning `Result<(), String>` with a mutable `App` named `app`, use
+**Bevy hosts** should replace the single-source registration with one `integration::PackageRequest` **before** installing `DefaultPlugins` or `AssetPlugin`. Propagate `SelectionError` so the caller can handle a missing package separately from an ambiguous name.
 
 ```rust
-use rwr_catalog::integration::PackageRequest;
+use bevy::prelude::App;
+use rwr_catalog::{SelectionError, integration::PackageRequest};
 
-let request = PackageRequest {
-    package: Some("game/vanilla.winter".into()),
-    animations_from: Some("game/vanilla".into()),
-    ..Default::default()
-};
-request.configure(&mut app)?;
+fn configure_winter(app: &mut App) -> Result<(), SelectionError> {
+    let request = PackageRequest {
+        package: Some("game/vanilla.winter".into()),
+        animations_from: Some("game/vanilla".into()),
+        ..Default::default()
+    };
+    request.configure(app)
+}
 ```
 
 - Set `request.discovery` when constructing the request to override the install, replace automatic Workshop directories or add named roots. Use `PackageRequest::default()` for vanilla. Propagate explicit selection errors. The [viewer example](../README.md#plugin-setup) handles ordinary startup failure with the bundled character.
@@ -134,7 +137,102 @@ fn point(x: i32, y: i32, z: i32) -> Result<VoxelPoint, VoxelPositionError> {
 }
 ```
 
-`VoxelModelAsset::from_model(model, source)?` now returns an I/O result. A retained coordinate outside the range fails loading with its source voxel index, axis and value. For unrestricted XML coordinates use `rwr_data`. Directly constructed points must reference an existing stick in the first 17. Invalid bindings fail character preparation before upload.
+Directly constructed points must reference an existing stick in the first 17. Invalid bindings fail character preparation before upload. For unrestricted XML coordinates use `rwr_data`.
+
+## Migrate to typed errors
+
+| Library | Upgrade | Main caller change |
+| --- | --- | --- |
+| `rwr_data` | 0.1.0 → 0.2.0 | Add a fallback arm when matching the [document error](../crates/rwr_data/src/error.rs). |
+| `bevy_rwr_assets` | 0.1.1 → 0.2.0 | Replace parser and loader `io::Error` handling with [asset errors](#typed-asset-errors). |
+| `rwr_catalog` | 0.1.0 → 0.2.0 | Propagate [catalogue errors](#typed-catalogue-errors) in place of strings and handle rejected models individually. |
+| `bevy_voxel_anim` | 0.2.0 → 0.3.0 | Match [spawn and capture errors](#typed-animation-plugin-errors) before formatting. |
+
+Match the cases your caller can act on. Keep a fallback for `#[non_exhaustive]` enums and return the original error when the caller cannot recover. For example, a model editor can select the faulty binding group directly. The indices are zero-based.
+
+```rust
+use rwr_data::Error;
+
+fn missing_binding(error: &Error) -> Option<(usize, usize)> {
+    match error {
+        Error::MissingVoxel { group, voxel, .. } => Some((*group, *voxel)),
+        _ => None,
+    }
+}
+```
+
+**Reporting.** Keep library diagnostics in English. Attach the package and file at the layer that knows them. Use `Display` once for the final detail. For instance, `rwr_data::Error::Xml` already displays its immediate source, `quick_xml::DeError`. Use [`Error::source()`](../crates/rwr_data/tests/validation.rs) for inspection. Appending every source's display text would repeat the XML message.
+
+In the viewer, keep the typed failure until the UI chooses a translated message or a technical fallback. The standalone `hollowrwr` tool uses `anyhow` to add file-operation context at the command boundary. Library consumers need no new error-handling dependency.
+
+## Typed asset errors
+
+Replace checks for `io::ErrorKind::InvalidData` with matches on the parser's error type. Include a fallback arm for future variants.
+
+| Entry point | Error handling |
+| --- | --- |
+| `parse_voxel_model`, `VoxelModelAsset::from_model` | Match `VoxelModelError::InvalidPosition { index, source }` for the original zero-based XML index, `source.axis` and `source.value`. Parsing can also return `VoxelModelError::Data` with the underlying `rwr_data::Error`. |
+| `parse_animation_asset` | Match `rwr_data::Error` directly for XML and timing failures. Frame-size checks still happen during selection. |
+| `.model`, `.animations` and `.xml` loaders | [`RwrAssetError`](../crates/bevy_rwr_assets/src/loaders.rs) separates stream I/O, UTF-8 decoding, unsupported roots, model conversion and animation validation. Inspect `Io(source)` for the original I/O error kind. |
+| Bevy asset server | For `AssetLoadError::AssetLoaderError(loader)`, use `loader.path()` and `loader.error().downcast_ref::<RwrAssetError>()`. Missing files can fail in Bevy's reader before a loader runs. |
+
+The `source` argument to `from_model` labels warnings. When calling the parsers directly, supply the path when reporting failures. Bevy already includes it in the loader diagnostic.
+
+## Typed catalogue errors
+
+Match the [catalogue errors](../crates/rwr_catalog/src/error.rs) directly. Keep a fallback arm for future variants and format errors when reporting them.
+
+| Operation | What to handle |
+| --- | --- |
+| Discover roots, index packages or scan a catalogue | `DiscoveryError` retains paths and underlying I/O failures. |
+| Resolve packages, libraries, models or clips | `SelectionError` distinguishes missing and ambiguous selectors. Each `AmbiguousPackage` candidate contains a physical path and all matching package keys, including aliases. |
+| Load a selected pair | `CompatibilityError` identifies the failing file and package for read and parse failures. `Incompatible` gives both package keys and the actual and required particle counts. |
+
+With the `bevy` feature, `check_package` returns `Result<PackageCheck, CompatibilityError>`. A checked package can still have rejected models. Each entry in `CompatibilityReport.rejected` pairs a path relative to the models directory with a [`ModelError`](../crates/rwr_catalog/src/integration/error.rs). For example, an editor can locate the out-of-range voxel and read the original coordinate.
+
+```rust
+use bevy_rwr_assets::{VoxelModelError, VoxelPositionError};
+use rwr_catalog::integration::ModelError;
+
+fn invalid_position(error: &ModelError) -> Option<(usize, &VoxelPositionError)> {
+    match error {
+        ModelError::Invalid(VoxelModelError::InvalidPosition { index, source }) => {
+            Some((*index, source))
+        }
+        _ => None,
+    }
+}
+```
+
+For asynchronous loads, `CatalogAssets::request`, `selection_ready`, `take_animations` and `CatalogLoading::poll` return `CatalogLoadError` on failure. Read `CatalogLoading.rejected` for totals and `rejection_details` for individual failures, including after partial success.
+
+`CatalogAssets::take_model` returns `ModelError` on failure. Update matches on `Incompatible` to include `required` alongside `actual`, or use `..`. Handle `Unavailable` when no recorded failure exists. Both `LoadFailed` variants retain Bevy's `Arc<AssetLoadError>`. Use the loader downcast above to inspect a parser failure.
+
+## Typed animation plugin errors
+
+`VoxelSpawnFailed.reason` now holds a [`VoxelSpawnError`](../crates/bevy_voxel_anim/src/error.rs). Keep observing `Added<VoxelSpawnFailed>` on the original character entity. A pending handle can still become ready later. A terminal failure removes the pending component and creates no render child. The host decides when to despawn the failed entity.
+
+Match by reference and keep a fallback arm for new variants. For example, a full pose table can accept a new request after a character releases its slot.
+
+```rust
+use bevy_voxel_anim::{AllocationError, VoxelSpawnError, components::VoxelSpawnFailed};
+
+fn full_pose_table(failure: &VoxelSpawnFailed) -> Option<u32> {
+    match &failure.reason {
+        VoxelSpawnError::Allocation(AllocationError::PoseTableFull { limit }) => Some(*limit),
+        _ => None,
+    }
+}
+```
+
+`ModelLoad` and `AnimationLoad` retain Bevy's original `Arc<AssetLoadError>`. Use `failure.reason.to_string()` when a UI or CLI needs the diagnostic.
+
+| Call | Error type | Useful context |
+| --- | --- | --- |
+| `TransportRange::new` | `TransportRangeError` | Both supplied angles in degrees |
+| `VoxelDraws::snapshot` | `SnapshotError` | Draw count mismatch, missing pose slot or invalid appearance |
+| `VoxelSnapshot::billboard_extent` | `BillboardError` | Invalid width or depth offset |
+| `BoneBounds::world_corners` | `BoundsError` | Empty bounds or the bone with a non-finite transform or corner |
 
 ## Shared index buffer
 

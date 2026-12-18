@@ -2,17 +2,14 @@
 use crate::{AnimationClip, Keyframe, VoxelAnimationAsset};
 use bevy::prelude::*;
 use rwr_data::xml::AnimationsXml;
-use std::io::{Error, ErrorKind};
 
 /// Parses clips in file order and sorts each clip's keyframes by time.
 ///
 /// # Errors
 ///
-/// Returns invalid data for malformed XML or non-finite speeds and timestamps.
-pub fn parse_animation_asset(xml_data: &str) -> Result<VoxelAnimationAsset, Error> {
-    let set = AnimationsXml::from_xml(xml_data)
-        .and_then(AnimationsXml::validate_timing)
-        .map_err(|error| Error::new(ErrorKind::InvalidData, error))?;
+/// Returns the original XML or timing error. Frame sizes are checked at selection time.
+pub fn parse_animation_asset(xml_data: &str) -> Result<VoxelAnimationAsset, rwr_data::Error> {
+    let set = AnimationsXml::from_xml(xml_data)?.validate_timing()?;
     Ok(set.into())
 }
 
@@ -64,7 +61,13 @@ mod tests {
         assert_eq!(asset.clips[0].keyframes[0].positions, [Vec3::ZERO]);
         let default_speed = parse_animation_asset(&xml.replace("speed=\"1.5\"", "")).unwrap();
         assert_eq!(default_speed.clips[0].speed, 1.);
-        assert!(parse_animation_asset(&xml.replace("1.5", "NaN")).is_err());
-        assert!(parse_animation_asset("<animations>").is_err());
+        assert!(matches!(
+            parse_animation_asset(&xml.replace("1.5", "NaN")),
+            Err(rwr_data::Error::ClipTiming { clip: 0, name }) if name == "walk"
+        ));
+        assert!(matches!(
+            parse_animation_asset("<animations>"),
+            Err(rwr_data::Error::Xml(_))
+        ));
     }
 }

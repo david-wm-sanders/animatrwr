@@ -91,7 +91,7 @@ impl Inventory {
         let index = match PackageIndex::new(&roots.roots) {
             Ok(index) => index,
             Err(error) => {
-                warn!("Cannot list packages: {error}");
+                warn!("{error}");
                 return Self::default();
             }
         };

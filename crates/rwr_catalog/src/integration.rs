@@ -1,17 +1,23 @@
 //! Optional Bevy asset source and typed catalogue loading.
 mod compatibility;
+mod error;
 mod sources;
 pub use crate::Catalog as DiscoveredRwrFiles;
+use crate::DiscoveryError;
 use crate::discovery::{discover_vanilla_models, find_rwr_install_path, find_soldier_animations};
 use bevy::asset::{
-    AssetPath, LoadState,
+    AssetLoadError, AssetPath, LoadState,
     io::{AssetSourceBuilder, file::FileAssetReader},
 };
 use bevy::prelude::*;
 use bevy_rwr_assets::{RwrXmlAsset, VoxelAnimationAsset, VoxelModelAsset};
 pub use compatibility::{CompatibilityReport, PackageCheck, check_package};
+pub use error::{CatalogLoadError, ModelError};
 pub use sources::{ActivePackage, PackageRequest, RegisteredRoots};
-use std::path::{Path, PathBuf};
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
 /// Register the external catalogue before `DefaultPlugins`, allowing viewer fallback.
 pub fn configure_rwr_source(app: &mut App, override_path: Option<&Path>) {
@@ -35,7 +41,10 @@ pub fn configure_rwr_source(app: &mut App, override_path: Option<&Path>) {
 ///
 /// Returns an error for an unresolved installation, failed directory scan or
 /// missing shared animation file. Only registers the source on success.
-pub fn try_configure_rwr_source(app: &mut App, override_path: Option<&Path>) -> Result<(), String> {
+pub fn try_configure_rwr_source(
+    app: &mut App,
+    override_path: Option<&Path>,
+) -> Result<(), DiscoveryError> {
     let (root, files) = DiscoveredRwrFiles::discover(override_path)?;
     register_source(app, root, files);
     Ok(())
@@ -69,16 +78,14 @@ pub struct CatalogAssets<'w> {
     pub animations: ResMut<'w, Assets<VoxelAnimationAsset>>,
 }
 
-/// Reasons a completed request cannot supply a compatible model.
-#[derive(Debug)]
-pub enum ModelError {
-    LoadFailed,
-    WrongType,
-    NoPoints,
-    Incompatible { actual: usize },
-}
-
 impl CatalogAssets<'_> {
+    fn failure(&self, handle: &Handle<RwrXmlAsset>) -> Option<Arc<AssetLoadError>> {
+        match self.server.get_load_state(handle.id()) {
+            Some(LoadState::Failed(error)) => Some(error),
+            _ => None,
+        }
+    }
+
     /// Queue a model from the active catalogue, including deferred catalogue exports.
     pub fn request_model(&self, path: &Path) -> Handle<RwrXmlAsset> {
         match self.package.as_deref() {
@@ -96,24 +103,25 @@ impl CatalogAssets<'_> {
 
     /// True when a request has either loaded or failed.
     pub fn ready(&self, handle: &Handle<RwrXmlAsset>) -> bool {
-        self.xml.contains(handle.id())
-            || matches!(
-                self.server.get_load_state(handle.id()),
-                Some(bevy::asset::LoadState::Failed(_))
-            )
+        self.xml.contains(handle.id()) || self.failure(handle).is_some()
     }
 
     /// Consume a completed request and check the shared frame size.
     pub fn take_animations(
         &mut self,
         handle: Handle<RwrXmlAsset>,
-    ) -> Result<(VoxelAnimationAsset, usize), String> {
+    ) -> Result<(VoxelAnimationAsset, usize), CatalogLoadError> {
         let asset = match self.xml.remove(handle.id()) {
             Some(RwrXmlAsset::Animations(asset)) => asset,
             Some(RwrXmlAsset::Model(_)) => {
-                return Err("RWR soldier_animations.xml contains a model root".into());
+                return Err(CatalogLoadError::WrongAnimationType);
             }
-            None => return Err("RWR soldier animation asset failed to load".into()),
+            None => {
+                return Err(self.failure(&handle).map_or(
+                    CatalogLoadError::AnimationsUnavailable,
+                    CatalogLoadError::LoadFailed,
+                ));
+            }
         };
         let count = compatibility::frame_size(&asset)?;
         Ok((asset, count))
@@ -131,7 +139,9 @@ impl CatalogAssets<'_> {
                 Ok(self.models.add(model))
             }
             Some(RwrXmlAsset::Animations(_)) => Err(ModelError::WrongType),
-            None => Err(ModelError::LoadFailed),
+            None => Err(self
+                .failure(&handle)
+                .map_or(ModelError::Unavailable, ModelError::LoadFailed)),
         }
     }
 }
@@ -151,15 +161,15 @@ impl CatalogAssets<'_> {
         files: &DiscoveredRwrFiles,
         model: Option<&str>,
         clip: &str,
-    ) -> Result<PendingSelection, String> {
+    ) -> Result<PendingSelection, CatalogLoadError> {
         let path = model.map(|name| files.model_path(name)).transpose()?;
         if files.models.is_empty() {
-            return Err("No RWR model candidates were discovered".into());
+            return Err(CatalogLoadError::NoCandidates);
         }
         let animations = files
             .animations
             .as_deref()
-            .ok_or("Missing soldier_animations.xml")?;
+            .ok_or(CatalogLoadError::MissingAnimations)?;
         Ok(PendingSelection {
             model: path.map(|path| self.request_model(path)),
             animations: self.request_library(animations),
@@ -168,13 +178,13 @@ impl CatalogAssets<'_> {
     }
 
     /// Check both requests for failure even while another file is still loading.
-    pub fn selection_ready(&self, pending: &PendingSelection) -> Result<bool, String> {
+    pub fn selection_ready(&self, pending: &PendingSelection) -> Result<bool, CatalogLoadError> {
         let mut ready = true;
         for handle in pending.model.iter().chain([&pending.animations]) {
-            if let Some(LoadState::Failed(error)) = self.server.get_load_state(handle.id()) {
-                return Err(error.to_string());
+            if let Some(error) = self.failure(handle) {
+                return Err(error.into());
             }
-            ready &= self.ready(handle);
+            ready &= self.xml.contains(handle.id());
         }
         Ok(ready)
     }
@@ -230,6 +240,14 @@ impl<T: Asset> CatalogInput<T> {
     }
 }
 
+/// A rejected candidate, including its source when the handle has a path.
+#[derive(Debug)]
+pub struct RejectedModel {
+    pub name: String,
+    pub path: Option<AssetPath<'static>>,
+    pub error: ModelError,
+}
+
 /// Outstanding requests for a complete catalogue.
 #[derive(Resource, Default)]
 pub struct CatalogLoading {
@@ -240,6 +258,8 @@ pub struct CatalogLoading {
     pub library_path: Option<AssetPath<'static>>,
     pub finished: bool,
     pub rejected: Rejections,
+    /// One entry per rejected model in discovery order, including partial success.
+    pub rejection_details: Vec<RejectedModel>,
 }
 
 /// Typed handles retained in discovery order.
@@ -345,7 +365,10 @@ impl CatalogLoading {
 
     /// Publish compatible models together, once all requests have settled.
     /// Returns None while waiting or after the result has been taken.
-    pub fn poll(&mut self, assets: &mut CatalogAssets) -> Result<Option<LoadedCatalog>, String> {
+    pub fn poll(
+        &mut self,
+        assets: &mut CatalogAssets,
+    ) -> Result<Option<LoadedCatalog>, CatalogLoadError> {
         if self.finished {
             return Ok(None);
         }
@@ -367,7 +390,7 @@ impl CatalogLoading {
         let handle = self
             .pending_animations
             .take()
-            .ok_or("No RWR soldier animation file found")?;
+            .ok_or(CatalogLoadError::MissingAnimations)?;
         self.library_path = handle.path();
         let (animations, particle_count) = match handle {
             CatalogInput::Xml(xml) => {
@@ -383,7 +406,7 @@ impl CatalogLoading {
                 let animation = assets
                     .animations
                     .get(&handle)
-                    .ok_or("Shared animations unavailable")?;
+                    .ok_or(CatalogLoadError::SharedAnimationsUnavailable)?;
                 (handle, compatibility::frame_size(animation)?)
             }
         };
@@ -400,7 +423,7 @@ impl CatalogLoading {
                 CatalogInput::Shared(_, model) => assets
                     .models
                     .get(&model)
-                    .ok_or(ModelError::LoadFailed)
+                    .ok_or(ModelError::Unavailable)
                     .and_then(|asset| compatibility::validate_model(asset, particle_count))
                     .map(|()| model),
             };
@@ -411,18 +434,22 @@ impl CatalogLoading {
                     }
                     catalog.models.push((name, model));
                 }
-                Err(ModelError::Incompatible { actual }) => {
-                    *incompatible += 1;
-                    warn!(
-                        "Skipping {name}: model has {actual} particles, soldier animations require {particle_count}"
-                    );
+                Err(error) => {
+                    match &error {
+                        ModelError::Incompatible { .. } => {
+                            *incompatible += 1;
+                            warn!("Skipping {name}: model has {error}");
+                        }
+                        ModelError::WrongType => *wrong_type += 1,
+                        ModelError::NoPoints => {
+                            *failed += 1;
+                            warn!("Skipping {name}: {error}");
+                        }
+                        _ => *failed += 1,
+                    }
+                    self.rejection_details
+                        .push(RejectedModel { name, path, error });
                 }
-                Err(ModelError::WrongType) => *wrong_type += 1,
-                Err(ModelError::NoPoints) => {
-                    *failed += 1;
-                    warn!("Skipping {name}: no renderable voxels");
-                }
-                Err(ModelError::LoadFailed) => *failed += 1,
             }
         }
         info!(
@@ -431,7 +458,7 @@ impl CatalogLoading {
         );
 
         if catalog.models.is_empty() {
-            return Err("No RWR models are compatible with soldier_animations.xml".into());
+            return Err(CatalogLoadError::NoCompatibleModels);
         }
         catalog.animations = Some(animations);
         Ok(Some(catalog))
@@ -448,11 +475,13 @@ mod tests {
         let project = Path::new(env!("CARGO_MANIFEST_DIR"));
         let file = project.join("Cargo.toml");
         let invalid = try_configure_rwr_source(&mut app, Some(&file)).unwrap_err();
-        assert!(invalid.contains("--rwr-dir") && invalid.contains("Cargo.toml"));
+        assert!(
+            matches!(invalid, DiscoveryError::InvalidRoot { option: "--rwr-dir", path, .. } if path == file)
+        );
 
         let incomplete = project.join("src");
         let scan = try_configure_rwr_source(&mut app, Some(&incomplete)).unwrap_err();
-        assert!(scan.contains("Could not scan RWR models"));
+        assert!(matches!(scan, DiscoveryError::ScanModels { .. }));
         assert!(!app.world().contains_resource::<DiscoveredRwrFiles>());
 
         configure_rwr_source(&mut app, Some(&incomplete));

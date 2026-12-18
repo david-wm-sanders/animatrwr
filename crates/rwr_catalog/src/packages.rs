@@ -1,6 +1,6 @@
 //! Resolve package and file names only against the discovered inventory.
 use crate::{
-    Catalog,
+    Catalog, CompatibilityError, DiscoveryError, PackageCandidate, SelectionError,
     discovery::{self, DiscoveredRoots, PackageDirectory, PackageOrigin, ScanCounts},
 };
 use std::{
@@ -77,22 +77,24 @@ impl DiscoveredPackage {
     }
 
     // An installation or Workshop update can replace a folder after indexing.
-    fn checked_directory(&self) -> Result<PathBuf, String> {
+    fn checked_directory(&self) -> Result<PathBuf, DiscoveryError> {
         AssetLocation::new(&self.directory, &self.directory.path)?
             .checked_path()
-            .map_err(|e| format!("Cannot access package '{}': {e}", self.key))
+            .map_err(|source| DiscoveryError::PackageAccess {
+                package: self.key.clone(),
+                source,
+            })
     }
 
     /// Search only this package. No XML is read.
-    pub fn local_animations(&self) -> Result<Option<AssetLocation>, String> {
-        discovery::local_animations(&self.checked_directory()?)
-            .map_err(|e| format!("Cannot locate animations in '{}': {e}", self.key))?
+    pub fn local_animations(&self) -> Result<Option<AssetLocation>, DiscoveryError> {
+        discovery::local_animations(&self.checked_directory()?)?
             .map(|path| AssetLocation::new(&self.directory, &path))
             .transpose()
     }
 
     /// Paths indexed relative to models/, independent of library availability.
-    pub fn scan_models(&self) -> Result<(Catalog, ScanCounts), String> {
+    pub fn scan_models(&self) -> Result<(Catalog, ScanCounts), DiscoveryError> {
         if !self.directory.has_models {
             return Ok((Catalog::default(), ScanCounts::default()));
         }
@@ -100,7 +102,10 @@ impl DiscoveredPackage {
         let folder = root.join("models");
         let scan = discovery::child(&root, "models")
             .and_then(|dir| discovery::scan_models(&dir, self.key.as_str()))
-            .map_err(|e| format!("Cannot scan models in '{}': {e}", self.key))?;
+            .map_err(|source| DiscoveryError::PackageScan {
+                package: self.key.clone(),
+                source,
+            })?;
         Ok((Catalog::relative_to(&folder, scan.files, None), scan.counts))
     }
 }
@@ -112,7 +117,7 @@ pub struct PackageIndex {
 }
 
 impl PackageIndex {
-    pub fn new(roots: &DiscoveredRoots) -> io::Result<Self> {
+    pub fn new(roots: &DiscoveredRoots) -> Result<Self, DiscoveryError> {
         let mut dirs = roots.packages()?;
         dirs.sort_by_cached_key(|dir| {
             let origin = match &dir.origin {
@@ -162,7 +167,7 @@ impl PackageIndex {
     }
 
     /// Qualified spellings match exactly first. Bare names must be unique even across origins.
-    pub fn package(&self, selector: &str) -> Result<&DiscoveredPackage, String> {
+    pub fn package(&self, selector: &str) -> Result<&DiscoveredPackage, SelectionError> {
         let qualified = selector.contains('/');
         let mut matches: Vec<_> = self
             .packages
@@ -183,27 +188,18 @@ impl PackageIndex {
             matches.retain(|p| p.keys().any(|k| k.as_str() == selector));
         }
         match matches.as_slice() {
-            [] => Err(format!("No discovered package matches '{selector}'")),
+            [] => Err(SelectionError::PackageNotFound(selector.into())),
             [p] => Ok(p),
-            _ => {
-                let choices = matches
-                    .iter()
-                    .map(|p| {
-                        format!(
-                            "{} ({})",
-                            p.keys()
-                                .map(PackageKey::as_str)
-                                .collect::<Vec<_>>()
-                                .join(" or "),
-                            p.directory.path.display()
-                        )
+            _ => Err(SelectionError::AmbiguousPackage {
+                selector: selector.into(),
+                candidates: matches
+                    .into_iter()
+                    .map(|package| PackageCandidate {
+                        keys: package.keys().cloned().collect(),
+                        path: package.directory.path.clone(),
                     })
-                    .collect::<Vec<_>>()
-                    .join(", ");
-                Err(format!(
-                    "Ambiguous package '{selector}': {choices}. Use a qualified key, narrow --workshop-dir or assign a named --asset-root."
-                ))
-            }
+                    .collect(),
+            }),
         }
     }
 
@@ -212,21 +208,18 @@ impl PackageIndex {
         &self,
         selector: &str,
         animations_from: Option<&str>,
-    ) -> Result<ResolvedPackage<'_>, String> {
+    ) -> Result<ResolvedPackage<'_>, SelectionError> {
         let package = self.package(selector)?;
         let (library, origin) = match animations_from {
             Some(key) => (self.package(key)?, AnimationOrigin::Explicit),
             None => (package, AnimationOrigin::Local),
         };
-        let animations = library.local_animations()?.ok_or_else(|| {
-            format!(
-                "Package '{}' has no local soldier_animations.xml. Choose a library with --animations-from <package>.",
-                library.key
-            )
-        })?;
+        let animations = library
+            .local_animations()?
+            .ok_or_else(|| SelectionError::MissingLibrary(library.key.clone()))?;
         let (models, counts) = package.scan_models()?;
         if models.models().is_empty() {
-            return Err(format!("No character candidates in '{}'", package.key));
+            return Err(SelectionError::NoCharacters(package.key.clone()));
         }
         Ok(ResolvedPackage {
             package,
@@ -253,15 +246,39 @@ pub struct AssetLocation {
 }
 
 impl AssetLocation {
-    pub(crate) fn new(dir: &PackageDirectory, path: &Path) -> Result<Self, String> {
+    pub(crate) fn new(dir: &PackageDirectory, path: &Path) -> Result<Self, DiscoveryError> {
         let relative = path
             .strip_prefix(&dir.source_root)
-            .map_err(|e| e.to_string())?
+            .map_err(|source| DiscoveryError::OutsideRoot {
+                path: path.to_owned(),
+                root: dir.source_root.clone(),
+                source,
+            })?
             .to_owned();
         Ok(Self {
             root: dir.source_root.clone(),
             relative,
         })
+    }
+
+    pub(crate) fn read_for(&self, package: &PackageKey) -> Result<String, CompatibilityError> {
+        self.read().map_err(|source| CompatibilityError::Read {
+            package: package.clone(),
+            path: self.relative.clone(),
+            source,
+        })
+    }
+
+    pub(crate) fn animation_error(
+        &self,
+        library: &PackageKey,
+        source: rwr_data::Error,
+    ) -> CompatibilityError {
+        CompatibilityError::InvalidAnimations {
+            package: library.clone(),
+            path: self.relative.clone(),
+            source,
+        }
     }
 
     pub fn root(&self) -> &Path {
@@ -305,45 +322,47 @@ impl ResolvedPackage<'_> {
     }
 
     /// Accept a unique stem or the exact indexed path relative to models/, including extension.
-    pub fn model(&self, name: &str) -> Result<AssetLocation, String> {
+    pub fn model(&self, name: &str) -> Result<AssetLocation, SelectionError> {
         let path = self.models.model_path(name)?;
         let dir = &self.package.directory;
-        AssetLocation::new(dir, &dir.path.join("models").join(path))
+        Ok(AssetLocation::new(
+            dir,
+            &dir.path.join("models").join(path),
+        )?)
     }
 
     /// Parse and validate the selected library independently of Bevy.
-    pub fn load_animations(&self) -> Result<rwr_data::AnimationSet, String> {
-        let error = |reason: String| {
-            format!(
-                "Invalid animations in '{}' ({}): {reason}",
-                self.library.key,
-                self.animations.relative.display()
-            )
-        };
-        let xml = self.animations.read().map_err(|e| error(e.to_string()))?;
-        rwr_data::AnimationSet::from_xml(&xml).map_err(|e| error(e.to_string()))
+    pub fn load_animations(&self) -> Result<rwr_data::AnimationSet, CompatibilityError> {
+        let xml = self.animations.read_for(&self.library.key)?;
+        rwr_data::AnimationSet::from_xml(&xml)
+            .map_err(|source| self.animations.animation_error(&self.library.key, source))
     }
 
     /// Load a single pair, checking the character against the chosen library.
     pub fn load_pair(
         &self,
         name: &str,
-    ) -> Result<(rwr_data::Model, rwr_data::AnimationSet), String> {
+    ) -> Result<(rwr_data::Model, rwr_data::AnimationSet), CompatibilityError> {
         let location = self.model(name)?;
         let animations = self.load_animations()?;
-        let required_particles = animations.required_particles().map_err(|e| e.to_string())?;
-        let xml = location
-            .read()
-            .map_err(|e| format!("Cannot read '{} / {name}': {e}", self.package.key))?;
-        let model = rwr_data::Model::from_xml(&xml)
-            .map_err(|e| format!("Invalid model '{} / {name}': {e}", self.package.key))?;
-        if model.particles.len() != required_particles {
-            return Err(format!(
-                "Incompatible model '{name}' in '{}': {} particles, '{}' requires {required_particles}",
-                self.package.key,
-                model.particles.len(),
-                self.library.key
-            ));
+        let required = animations
+            .required_particles()
+            .map_err(|source| self.animations.animation_error(&self.library.key, source))?;
+        let xml = location.read_for(&self.package.key)?;
+        let model =
+            rwr_data::Model::from_xml(&xml).map_err(|source| CompatibilityError::InvalidModel {
+                package: self.package.key.clone(),
+                path: location.relative,
+                source,
+            })?;
+        if model.particles.len() != required {
+            return Err(CompatibilityError::Incompatible {
+                name: name.into(),
+                package: self.package.key.clone(),
+                actual: model.particles.len(),
+                library: self.library.key.clone(),
+                required,
+            });
         }
         Ok((model, animations))
     }

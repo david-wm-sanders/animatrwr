@@ -1,6 +1,6 @@
 [package]
 name = "bevy_voxel_anim"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2024"
 publish = false
 
@@ -18,3 +18,4 @@ bevy = { workspace = true, features = ["bevy_asset", "bevy_render", "bevy_core_p
 bevy_rwr_assets = { path = "../bevy_rwr_assets" }
 bytemuck = { version = "1.25.2", features = ["derive"] }
 half = "2.7.1"
+thiserror.workspace = true

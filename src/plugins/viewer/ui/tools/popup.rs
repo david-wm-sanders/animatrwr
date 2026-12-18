@@ -1,8 +1,9 @@
-//! One non-interactive overlay for capture feedback and short-lived control help.
+//! One non-interactive overlay for notifications, picker errors and control help.
 use super::*;
 use crate::plugins::viewer::{
     i18n::Hud,
     photo::{Failure, Notice},
+    ui::search::switch_failure,
 };
 use bevy::{
     feathers::constants::fonts,
@@ -12,6 +13,8 @@ use icons::Icon;
 
 const HELP: f32 = 3.;
 const NOTICE: f32 = 1.5;
+const SWITCH_ERROR: f32 = 5.;
+const WARNING: Color = Color::srgb_u8(255, 188, 100);
 const POP: f32 = 0.12;
 const FADE: f32 = 0.25;
 
@@ -34,11 +37,12 @@ fn caption(size: f32) -> impl Scene {
     }
 }
 
-pub(super) fn scene() -> impl Scene {
-    bsn! {
-        GlobalZIndex(3)
+pub(super) fn setup(mut commands: Commands) {
+    // The picker hides the toolbar. Keep feedback in its own root above both.
+    commands.spawn_scene(bsn! {
+        GlobalZIndex(102)
         Node {
-            position_type:PositionType::Absolute, top:percent(100./3.),
+            position_type:PositionType::Absolute, top:percent(20),
             width:percent(100), height:px(0),
             justify_content:JustifyContent::Center, align_items:AlignItems::Center,
         }
@@ -74,7 +78,7 @@ pub(super) fn scene() -> impl Scene {
                 BackgroundColor(Color::NONE)
             ]
         ]
-    }
+    });
 }
 
 #[derive(Default)]
@@ -85,6 +89,38 @@ pub(super) struct State {
     elapsed: f32,
     showing: bool,
     rotation_notice: bool,
+}
+
+impl State {
+    fn help_target(
+        &mut self,
+        focus: &Res<InputFocus>,
+        buttons: &Query<(Entity, &Control, Ref<Tool>, &Hovered)>,
+        hidden: bool,
+    ) -> Option<Entity> {
+        // A stationary pointer must not override Tab. Moving to a new button
+        // can take precedence without a click.
+        let hovered = buttons
+            .iter()
+            .find(|(_, _, _, hover)| hover.0)
+            .map(|(entity, ..)| entity);
+        if focus.is_changed() && focus.get().is_some() {
+            self.prefer_hover = false;
+        } else if hovered.is_some() && hovered != self.hovered {
+            self.prefer_hover = true;
+        }
+        self.hovered = hovered;
+        if hidden {
+            None
+        } else if self.prefer_hover {
+            hovered
+        } else {
+            focus
+                .get()
+                .filter(|&entity| buttons.contains(entity))
+                .or(hovered)
+        }
+    }
 }
 
 struct Content {
@@ -223,34 +259,39 @@ pub(super) fn update(
         Res<bevy_voxel_anim::RotationSettings>,
         Res<Controls>,
     ),
-    focus: Res<InputFocus>,
+    (focus, search): (Res<InputFocus>, Res<SearchState>),
     toolbar: Single<&Visibility, (With<ToolPanel>, Without<Popup>)>,
     buttons: Query<(Entity, &Control, Ref<Tool>, &Hovered)>,
     mut view: View,
 ) {
-    // A stationary pointer must not override Tab, and moving onto a different
-    // button must not require clicking to release keyboard focus.
-    let hovered = buttons
-        .iter()
-        .find(|(_, _, _, hover)| hover.0)
-        .map(|(entity, ..)| entity);
-    if focus.is_changed() && focus.get().is_some() {
-        state.prefer_hover = false;
-    } else if hovered.is_some() && hovered != state.hovered {
-        state.prefer_hover = true;
-    }
-    state.hovered = hovered;
-    let target = if **toolbar == Visibility::Hidden {
-        None
-    } else if state.prefer_hover {
-        hovered
-    } else {
-        focus
-            .get()
-            .filter(|&entity| buttons.contains(entity))
-            .or(hovered)
-    };
     state.elapsed += time.delta_secs();
+    if search.open
+        && search.request.is_none()
+        && let Some(error) = &search.error
+    {
+        if search.is_changed() {
+            // A fresh failure, including a retry, supersedes any older notice.
+            commands.remove_resource::<Notice>();
+            *state = State::default();
+        }
+        if search.is_changed() || messages.is_changed() {
+            let (title, detail) = switch_failure(&messages, error);
+            view.set(Content {
+                icon: Icon::Search,
+                title,
+                detail,
+                shortcut: String::new(),
+            });
+        }
+        if state.elapsed < SWITCH_ERROR + FADE {
+            view.animate(state.elapsed, SWITCH_ERROR, WARNING);
+        } else {
+            view.panel.0.set_if_neq(Visibility::Hidden);
+        }
+        return;
+    }
+    let hidden = **toolbar == Visibility::Hidden;
+    let target = state.help_target(&focus, &buttons, hidden);
     let mut title_colour = Color::WHITE;
     // The newest notification wins. Keep a simultaneous capture result visible.
     let switched = rotation.is_changed() && !rotation.is_added();
@@ -279,7 +320,7 @@ pub(super) fn update(
             view.set(Content::photo(&messages, notice));
         }
         title_colour = if notice.result.is_err() {
-            Color::srgb_u8(255, 188, 100)
+            WARNING
         } else {
             ACCENT
         };
@@ -318,7 +359,6 @@ pub(super) fn update(
         HELP
     };
     // A modal hides feedback, but the notice keeps its original deadline.
-    let hidden = **toolbar == Visibility::Hidden;
     if state.elapsed >= duration + FADE || (hidden && notice.is_none()) {
         state.showing = false;
     }

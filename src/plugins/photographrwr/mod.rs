@@ -14,7 +14,9 @@ pub use shutdown::{run_headless, run_headless_package, run_headless_package_with
 use bevy::prelude::*;
 use bevy_rwr_assets::{RwrXmlAsset, VoxelAnimationAsset, VoxelModelAsset};
 use rwr_catalog::clip_key;
-use rwr_catalog::integration::{CatalogAssets, DiscoveredRwrFiles, ModelError, PendingSelection};
+use rwr_catalog::integration::{
+    CatalogAssets, CatalogLoadError, DiscoveredRwrFiles, ModelError, PendingSelection,
+};
 use std::path::PathBuf;
 
 /// The individual model or ordered candidates for a catalogue export.
@@ -47,12 +49,16 @@ pub struct SelectionLoader<'w> {
 impl SelectionLoader<'_> {
     /// Resolve the stem before queuing XML. Pass `None` for `--all-models`.
     pub fn request(&self, model: Option<&str>, clip: &str) -> Result<PendingSelection, String> {
-        self.assets.request(&self.files, model, clip)
+        self.assets
+            .request(&self.files, model, clip)
+            .map_err(|error| error.to_string())
     }
 
     /// Report failures even while other requests are outstanding.
     pub fn ready(&self, pending: &PendingSelection) -> Result<bool, String> {
-        self.assets.selection_ready(pending)
+        self.assets
+            .selection_ready(pending)
+            .map_err(|error| error.to_string())
     }
 
     fn load_model(
@@ -68,14 +74,16 @@ impl SelectionLoader<'_> {
             .assets
             .take_model(handle, count)
             .map_err(|error| match error {
-                ModelError::LoadFailed => format!("Failed to load model '{path}'"),
+                ModelError::LoadFailed(source) => source.to_string(),
+                ModelError::Unavailable => format!("Failed to load model '{path}'"),
                 ModelError::NoPoints => format!("Model '{path}' contains no renderable voxels"),
                 ModelError::WrongType => {
                     format!("Expected model XML at '{path}', found animations")
                 }
-                ModelError::Incompatible { actual } => {
-                    format!("Model '{path}' has {actual} particles, animations require {count}")
+                ModelError::Incompatible { actual, required } => {
+                    format!("Model '{path}' has {actual} particles, animations require {required}")
                 }
+                other => format!("Model '{path}': {other}"),
             })?;
         if !self.assets.models.contains(&model) {
             return Err(format!("Model '{path}' is no longer available"));
@@ -90,11 +98,15 @@ impl SelectionLoader<'_> {
             .path()
             .map(ToString::to_string)
             .unwrap_or_default();
-        let (animations, count) = self
-            .assets
-            .take_animations(pending.animations)
-            .map_err(|error| format!("{path}: {error}"))?;
-        let clip = clip_key(&animations.name_to_index, &pending.clip)?;
+        let (animations, count) =
+            self.assets
+                .take_animations(pending.animations)
+                .map_err(|error| match error {
+                    CatalogLoadError::LoadFailed(source) => source.to_string(),
+                    other => format!("{path}: {other}"),
+                })?;
+        let clip = clip_key(&animations.name_to_index, &pending.clip)
+            .map_err(|error| error.to_string())?;
         let subject = if let Some(handle) = pending.model {
             Subject::Model(self.load_model(handle, count)?)
         } else {

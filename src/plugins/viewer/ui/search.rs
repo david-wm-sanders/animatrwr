@@ -26,10 +26,15 @@ use super::super::{
     switch::{Request, SwitchFailure},
 };
 use bevy_rwr_assets::VoxelAnimationAsset;
-use bevy_voxel_anim::components::{AnimationPlayer, AnimationSet, ClipTransition};
+use bevy_voxel_anim::{
+    VoxelSpawnError,
+    components::{AnimationPlayer, AnimationSet, ClipTransition, VoxelSpawnFailed},
+};
 use packages::{Inventory, Pairings};
-use rwr_catalog::integration::LoadedCatalog;
-use rwr_catalog::{PackageKey, integration::RegisteredRoots};
+use rwr_catalog::{
+    PackageKey, SelectionError,
+    integration::{CatalogLoadError, LoadedCatalog, RegisteredRoots},
+};
 
 #[derive(Component, Clone, Copy, Default, PartialEq, Eq, Debug)]
 enum SearchTab {
@@ -286,7 +291,8 @@ fn read_search_input(
     if !input.picker.active {
         return;
     }
-    let cancel = input.picker.commands.contains(&PickerCommand::Cancel);
+    let cancel = input.picker.commands.contains(&PickerCommand::Cancel)
+        || matches!(clicked, Some(layout::Click::Close));
     if search.request.is_some() {
         if cancel {
             *search = default();
@@ -297,7 +303,7 @@ fn read_search_input(
         return;
     }
     navigation.blocked = false;
-    if cancel || matches!(clicked, Some(layout::Click::Close)) {
+    if cancel {
         *search = default();
         return;
     }
@@ -338,7 +344,8 @@ fn navigate_results(
         navigation.focused = None;
         return;
     }
-    navigation.reset_scroll |= search.is_changed() && search.error.is_none();
+    navigation.reset_scroll |=
+        search.is_changed() && search.error.is_none() && search.request.is_none();
     if !navigation.reset_scroll && navigation.keys.is_empty() {
         return;
     }
@@ -409,6 +416,7 @@ fn update_row_colors(
 #[derive(bevy::ecs::system::SystemParam)]
 struct SelectionInput<'w, 's> {
     navigation: Res<'w, SearchNavigation>,
+    failures: Query<'w, 's, &'static VoxelSpawnFailed>,
     mode: Res<'w, ViewerMode>,
     pairs: Res<'w, Pairings>,
     entries: Query<
@@ -437,26 +445,19 @@ fn apply_selection(
     if !search.open || search.request.is_some() {
         return;
     }
-    let SelectionInput {
-        navigation,
-        mode,
-        pairs,
-        entries,
-    } = input;
     let CatalogSelection {
         catalog,
         mut selection,
         animations,
     } = data;
-    let selected = navigation
+    let selected = input
+        .navigation
         .confirmed
-        .and_then(|row| entries.get(row).ok())
+        .and_then(|row| input.entries.get(row).ok())
         .filter(|(_, node)| node.display != Display::None)
         .map(|(entry, _)| entry.0.clone());
-    if search.open
-        && let Some(choice) = selected
-    {
-        if *mode == ViewerMode::StressTest {
+    if let Some(choice) = selected {
+        if *input.mode == ViewerMode::StressTest {
             if let SearchChoice::Animation(name) = choice {
                 for (_, in_grid, mut player, mut transition) in &mut characters {
                     if in_grid {
@@ -471,7 +472,7 @@ fn apply_selection(
             .character
             .filter(|entity| characters.get(*entity).is_ok())
             .or_else(|| characters.iter().next().map(|(entity, ..)| entity));
-        match choice {
+        let (index, selected_clip) = match choice {
             SearchChoice::Package(key, local) => {
                 if local {
                     search.request = Some(Request {
@@ -488,7 +489,7 @@ fn apply_selection(
                 if let Some(package) = search
                     .pending
                     .clone()
-                    .or_else(|| pairs.active.as_ref().map(|p| p.package.clone()))
+                    .or_else(|| input.pairs.active.as_ref().map(|p| p.package.clone()))
                 {
                     search.request = Some(Request {
                         package,
@@ -504,25 +505,94 @@ fn apply_selection(
                         .ok()
                         .map(|(_, _, player, _)| player.clip_name.clone())
                 });
-                activate_external_model(
-                    &mut commands,
-                    &catalog,
-                    &mut selection,
-                    &animations,
-                    index,
-                    selected_clip.as_deref(),
-                );
+                (index, selected_clip)
             }
             SearchChoice::Animation(name) => {
-                if let Some(entity) = character
-                    && let Ok((_, _, mut player, mut transition)) = characters.get_mut(entity)
+                // A missing clip prevents the player from being created. Retry only
+                // when the user explicitly chooses a replacement for that character.
+                if let Some(id) = selection.character
+                    && let Ok(failed) = input.failures.get(id)
+                    && matches!(failed.reason, VoxelSpawnError::ClipNotFound(_))
+                    && selection.active < catalog.models.len()
                 {
-                    select_clip(&mut player, &mut transition, name);
+                    (selection.active, Some(name))
+                } else {
+                    if let Some(entity) = character
+                        && let Ok((_, _, mut player, mut transition)) = characters.get_mut(entity)
+                    {
+                        select_clip(&mut player, &mut transition, name);
+                    }
+                    search.open = false;
+                    return;
                 }
             }
-        }
+        };
+        activate_external_model(
+            &mut commands,
+            &catalog,
+            &mut selection,
+            &animations,
+            index,
+            selected_clip.as_deref(),
+        );
         search.open = false;
     }
+}
+
+fn selection_failure(hud: &Hud, error: &SelectionError) -> String {
+    match error {
+        SelectionError::AmbiguousPackage {
+            selector,
+            candidates,
+        } => {
+            // Two Workshop roots can even share a fully qualified key.
+            let unique = candidates
+                .iter()
+                .flat_map(|c| &c.keys)
+                .find(|key| candidates.iter().filter(|c| c.keys.contains(key)).count() == 1);
+            match unique {
+                Some(key) => hud.msg_package_ambiguous(selector, key.as_str()),
+                None => hud.msg_package_key_conflict(selector),
+            }
+        }
+        SelectionError::MissingLibrary(package) => {
+            hud.msg_package_missing_library(package.as_str())
+        }
+        SelectionError::ClipNotFound(clip) => hud.msg_clip_not_found(clip),
+        _ => hud.msg_error_check_log(),
+    }
+}
+
+pub(super) fn switch_failure(hud: &Hud, error: &SwitchFailure) -> (String, String) {
+    let reason = match error {
+        SwitchFailure::Discovery(error) => {
+            return (
+                hud.msg_package_discovery_failed(),
+                selection_failure(hud, error),
+            );
+        }
+        SwitchFailure::NoRoots => {
+            return (
+                hud.msg_package_discovery_failed(),
+                hud.msg_error_check_log(),
+            );
+        }
+        SwitchFailure::Loading(CatalogLoadError::Selection(error)) => selection_failure(hud, error),
+        SwitchFailure::Loading(_) => hud.msg_error_check_log(),
+        SwitchFailure::Rejected {
+            mismatch: Some(mismatch),
+            ..
+        } => hud.msg_package_particle_mismatch(&mismatch.model, mismatch.actual, mismatch.required),
+        SwitchFailure::Rejected { counts, .. } => {
+            let summary = super::hud::rejection_summary(hud, counts);
+            if counts.incompatible > 0 {
+                hud.msg_package_incompatible_models(summary)
+            } else {
+                summary
+            }
+        }
+    };
+    (hud.msg_package_switch_failed(), reason)
 }
 
 fn update_panel(
@@ -546,14 +616,6 @@ fn update_panel(
     for mut title in &mut titles {
         **title = if grid {
             picker.msg_clip_search_title()
-        } else if let Some(error) = &search.error {
-            match error {
-                SwitchFailure::Discovery(reason) => hud.msg_package_discovery_failed(reason),
-                SwitchFailure::Loading(reason) => hud.msg_package_switch_failed(reason),
-                SwitchFailure::Rejected(counts) => {
-                    hud.msg_package_switch_failed(super::hud::rejection_summary(&hud, counts))
-                }
-            }
         } else {
             let context = match search.tab {
                 SearchTab::Libraries => search
@@ -573,7 +635,7 @@ fn update_panel(
         };
     }
     for mut visibility in &mut panels {
-        visibility.set_if_neq(if search.open && search.request.is_none() {
+        visibility.set_if_neq(if search.open {
             Visibility::Visible
         } else {
             Visibility::Hidden

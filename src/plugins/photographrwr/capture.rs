@@ -373,6 +373,7 @@ mod tests {
                 .resource_mut::<Preparation>()
                 .finish()
                 .unwrap_err()
+                .to_string()
                 .contains("missing pixel data")
         );
     }
@@ -393,6 +394,7 @@ mod tests {
                 .resource_mut::<Preparation>()
                 .finish()
                 .unwrap_err()
+                .to_string()
                 .contains("screenshot readback")
         );
     }

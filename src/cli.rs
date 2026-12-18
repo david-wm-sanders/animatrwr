@@ -238,13 +238,14 @@ fn rotation_method(s: &str) -> Result<RotationMethod, &'static str> {
     }
 }
 
-fn transport_range(s: &str) -> Result<TransportRange, &'static str> {
+fn transport_range(s: &str) -> Result<TransportRange, String> {
     let error = "expected LOW,HIGH in degrees, for example 150,175";
     let (low, high) = s.split_once(',').ok_or(error)?;
     TransportRange::new(
         low.trim().parse().map_err(|_| error)?,
         high.trim().parse().map_err(|_| error)?,
     )
+    .map_err(|error| error.to_string())
 }
 
 impl Cli {

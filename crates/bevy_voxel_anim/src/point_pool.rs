@@ -3,8 +3,8 @@
 #[cfg(test)]
 pub(crate) mod tests;
 
-use super::VoxelGeometryCache;
 use super::point_buffer::{VoxelGpuPoint, pack_points};
+use super::{AllocationError, VoxelGeometryCache};
 use bevy::{
     prelude::*,
     render::{
@@ -134,27 +134,30 @@ impl PointPool {
         &mut self,
         points: &[VoxelPoint],
         buffers: &mut Assets<ShaderBuffer>,
-    ) -> Result<PointAllocation, String> {
+    ) -> Result<PointAllocation, AllocationError> {
+        if points.is_empty() {
+            return Err(AllocationError::EmptyRange);
+        }
         let limit = self.limit;
         let count = u32::try_from(points.len())
             .ok()
-            .filter(|n| (1..=limit).contains(n))
-            .ok_or_else(|| {
-                format!(
-                    "Cannot allocate {} voxel points on a page of up to {limit} records",
-                    points.len()
-                )
+            .filter(|&n| n <= limit)
+            .ok_or(AllocationError::PointPageLimit {
+                requested: points.len(),
+                limit,
             })?;
         let revision = self
             .revision
             .checked_add(1)
-            .ok_or("Point allocation counter exhausted")?;
+            .ok_or(AllocationError::CounterExhausted)?;
         self.pages.retain_mut(|page| {
             page.slots.retain(|_, slot| slot.owner.strong_count() != 0);
             !page.slots.is_empty()
         });
         let (page, handle, offset) = self.place(count, buffers)?;
-        let end = offset.checked_add(count).ok_or("Point range overflow")?;
+        let end = offset
+            .checked_add(count)
+            .ok_or(AllocationError::RangeOverflow)?;
         let allocation = Arc::new(Allocation {
             page: handle,
             offset,
@@ -176,7 +179,7 @@ impl PointPool {
         &mut self,
         count: u32,
         buffers: &mut Assets<ShaderBuffer>,
-    ) -> Result<(&mut Page, Arc<Handle<ShaderBuffer>>, u32), String> {
+    ) -> Result<(&mut Page, Arc<Handle<ShaderBuffer>>, u32), AllocationError> {
         // Prefer free space on any page before growing a tail. Never compact
         // live slots, since extracted frames can still refer to their offsets.
         let limit = self.limit;
@@ -191,14 +194,16 @@ impl PointPool {
                 };
                 let page = &mut self.pages[index];
                 if grow {
-                    let required = offset.checked_add(count).ok_or("Point range overflow")?;
+                    let required = offset
+                        .checked_add(count)
+                        .ok_or(AllocationError::RangeOverflow)?;
                     // Keep at most 25% spare on growth. Bevy coalesces
                     // same-frame resizes before preparing a page.
                     let grown = page.capacity.saturating_add(page.capacity / 4);
                     let capacity = required.max(grown).min(limit);
                     buffers
                         .get_mut(handle.as_ref())
-                        .ok_or("Missing point storage page")?
+                        .ok_or(AllocationError::MissingPage)?
                         .resize(u64::from(capacity) * STRIDE);
                     page.capacity = capacity;
                 }

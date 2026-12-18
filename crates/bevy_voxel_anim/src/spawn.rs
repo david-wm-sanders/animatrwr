@@ -4,7 +4,10 @@ use super::components::{
     AnimationPlayer, AnimationSet, ClipTransition, PendingVoxelCharacter, SkeletonData,
     SkinnedBillboard, VoxelModelRef, VoxelSpawnFailed,
 };
-use super::{BillboardBuffers, BillboardDraw, SkinnedUniforms, VoxelCount, VoxelGeometryCache};
+use super::{
+    BillboardBuffers, BillboardDraw, SkinnedUniforms, VoxelCount, VoxelGeometryCache,
+    VoxelSpawnError,
+};
 use bevy::asset::LoadState;
 use bevy::camera::visibility::NoAutoAabb;
 use bevy::prelude::*;
@@ -17,7 +20,7 @@ use bevy_rwr_assets::{VoxelAnimationAsset, VoxelModelAsset};
 /// model and the requested clip are available. It then receives an [`AnimationPlayer`]
 /// and one render child. Playback starts at time zero with speed one.
 ///
-/// Failed loads, invalid models, missing clips or a full pose table replace the pending component
+/// Failed loads, invalid models, missing clips or allocation failures replace the pending component
 /// with [`VoxelSpawnFailed`] on the same entity, without creating a render child.
 ///
 /// # Examples
@@ -99,18 +102,21 @@ pub(super) struct SpawnAssets<'w> {
 impl SpawnAssets<'_> {
     /// Check both handles even if one is still loading. A reserved handle can
     /// have no server state until its owner inserts the asset directly.
-    fn resolve(&self, pending: &PendingVoxelCharacter) -> Result<Option<&VoxelModelAsset>, String> {
+    fn resolve(
+        &self,
+        pending: &PendingVoxelCharacter,
+    ) -> Result<Option<&VoxelModelAsset>, VoxelSpawnError> {
         let model = self.models.get(&pending.model);
         let animation = self.animations.get(&pending.animations);
 
         if let Some(model) = model {
             if model.points.is_empty() {
-                return Err("Model contains no renderable voxels".into());
+                return Err(VoxelSpawnError::EmptyModel);
             }
         } else if let Some(LoadState::Failed(error)) =
             self.server.get_load_state(pending.model.id())
         {
-            return Err(format!("Model load failed: {error}"));
+            return Err(VoxelSpawnError::ModelLoad(error));
         }
 
         if let Some(animation) = animation {
@@ -120,15 +126,12 @@ impl SpawnAssets<'_> {
                 .and_then(|&index| animation.clips.get(index))
                 .is_none()
             {
-                return Err(format!(
-                    "Animation clip '{}' was not found",
-                    pending.clip_name
-                ));
+                return Err(VoxelSpawnError::ClipNotFound(pending.clip_name.clone()));
             }
         } else if let Some(LoadState::Failed(error)) =
             self.server.get_load_state(pending.animations.id())
         {
-            return Err(format!("Animation load failed: {error}"));
+            return Err(VoxelSpawnError::AnimationLoad(error));
         }
 
         Ok(animation.and(model))

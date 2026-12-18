@@ -1,5 +1,8 @@
 //! Read the evaluated character draw without exposing the geometry cache.
-use super::{BillboardBuffers, BillboardDraw, SkinnedUniforms, components::SkinnedBillboard};
+use super::{
+    BillboardBuffers, BillboardDraw, BillboardError, SkinnedUniforms, SnapshotError,
+    components::SkinnedBillboard,
+};
 use bevy::{
     camera::visibility::{NoAutoAabb, NoFrustumCulling, RenderLayers},
     mesh::MeshTag,
@@ -80,17 +83,20 @@ pub struct VoxelSnapshot {
 
 impl VoxelDraws<'_, '_> {
     /// Capture one live billboard, ignoring unrelated children.
-    pub fn snapshot(&self, children: &Children) -> Result<VoxelSnapshot, &'static str> {
+    pub fn snapshot(&self, children: &Children) -> Result<VoxelSnapshot, SnapshotError> {
         let mut draws = children
             .iter()
             .filter_map(|child| self.draws.get(child).ok().map(|draw| (child, draw)));
         let (entity, ((draw, buffers, tag), appearance, world)) =
-            draws.next().ok_or("Missing billboard draw")?;
+            draws.next().ok_or(SnapshotError::MissingDraw)?;
         if draws.next().is_some() {
-            return Err("Duplicate billboard draw");
+            return Err(SnapshotError::DuplicateDraw);
         }
         if draw.point_count != buffers.points.point_count() {
-            return Err("Inconsistent billboard point counts");
+            return Err(SnapshotError::PointCountMismatch {
+                draw: draw.point_count,
+                allocated: buffers.points.point_count(),
+            });
         }
         appearance.dimensions()?;
         let pose = *self
@@ -98,7 +104,7 @@ impl VoxelDraws<'_, '_> {
             .get(&buffers.poses)
             .and_then(ShaderBuffer::cast_slice::<super::poses::Pose>)
             .and_then(|poses| poses.get(tag.value as usize))
-            .ok_or("Missing billboard pose")?;
+            .ok_or(SnapshotError::MissingPose(tag.value))?;
         Ok(VoxelSnapshot {
             draw: *draw,
             entity,
@@ -129,8 +135,8 @@ impl VoxelSnapshot {
         self.allocation().id()
     }
     /// Largest billboard half-width and outline depth bias in world units.
-    pub fn billboard_extent(&self) -> Result<(f32, f32), String> {
-        billboard_extent(&self.uniforms).map_err(String::from)
+    pub fn billboard_extent(&self) -> Result<(f32, f32), BillboardError> {
+        billboard_extent(&self.uniforms)
     }
 
     /// Spawn an independent frozen draw on the requested layers. Despawn after capture.
@@ -156,7 +162,7 @@ impl VoxelSnapshot {
     }
 }
 
-fn billboard_extent(settings: &SkinnedUniforms) -> Result<(f32, f32), &'static str> {
+fn billboard_extent(settings: &SkinnedUniforms) -> Result<(f32, f32), BillboardError> {
     let dimensions = settings.dimensions()?;
     Ok((dimensions.max_width() * 0.5, dimensions.bias.to_f32()))
 }

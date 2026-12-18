@@ -5,7 +5,7 @@ mod menu;
 mod popup;
 mod presentation;
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;
 use bevy::ui::Pressed;
 use bevy_fluent_typed::Localized;
 #[cfg(test)]
@@ -95,7 +95,7 @@ fn install_tools(app: &mut App) {
     }
     app.add_systems(
         Startup,
-        spawn_tools.run_if(not(resource_exists::<BenchmarkProgress>)),
+        (spawn_tools, popup::setup).run_if(not(resource_exists::<BenchmarkProgress>)),
     )
     .add_systems(
         Update,

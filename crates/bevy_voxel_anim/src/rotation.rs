@@ -1,4 +1,5 @@
 //! Selectable roll conventions. Every method keeps the sampled particle pivot.
+use super::TransportRangeError;
 use bevy::prelude::*;
 use bevy_rwr_assets::{AnimationClip, Keyframe};
 use std::{collections::VecDeque, fmt};
@@ -36,11 +37,11 @@ impl Default for TransportRange {
 
 impl TransportRange {
     /// Accept only finite angles with 0 ≤ low < high ≤ 180 degrees.
-    pub fn new(low: f32, high: f32) -> Result<Self, &'static str> {
+    pub fn new(low: f32, high: f32) -> Result<Self, TransportRangeError> {
         if low >= 0. && low < high && high <= 180. {
             Ok(Self { low, high })
         } else {
-            Err("expected finite angles with 0 <= low < high <= 180 degrees")
+            Err(TransportRangeError { low, high })
         }
     }
 

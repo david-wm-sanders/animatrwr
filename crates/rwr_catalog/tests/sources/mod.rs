@@ -98,6 +98,52 @@ fn explicit_cross_root_library_loads_once_for_the_whole_roster() {
 }
 
 #[test]
+fn pending_selection_and_consumption_share_the_original_library_failure() {
+    use bevy::{asset::AssetLoadError, ecs::system::SystemState};
+    use bevy_rwr_assets::RwrAssetError;
+    use std::sync::Arc;
+
+    let tree = PackageTree::new();
+    let mut app = App::new();
+    try_configure_rwr_source(&mut app, Some(&tree.install)).unwrap();
+    fs::write(
+        tree.install
+            .join("media/packages/vanilla/models/soldier_animations.xml"),
+        "<animations>",
+    )
+    .unwrap();
+    app.add_plugins((MinimalPlugins, AssetPlugin::default(), RwrAssetPlugin));
+    let mut state = SystemState::<(CatalogAssets, Res<DiscoveredRwrFiles>)>::new(app.world_mut());
+    let (assets, files) = state.get_mut(app.world_mut()).unwrap();
+    let pending = assets.request(&files, None, "running").unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        app.update();
+        let (mut assets, _) = state.get_mut(app.world_mut()).unwrap();
+        match assets.selection_ready(&pending) {
+            Ok(false) => {
+                assert!(Instant::now() < deadline);
+                std::thread::yield_now();
+            }
+            Err(CatalogLoadError::LoadFailed(source)) => {
+                let AssetLoadError::AssetLoaderError(loader) = source.as_ref() else {
+                    panic!("unexpected library error: {source}");
+                };
+                assert_eq!(pending.animations.path(), Some(loader.path()));
+                assert!(matches!(
+                    loader.error().downcast_ref::<RwrAssetError>(),
+                    Some(RwrAssetError::Animation(rwr_data::Error::Xml(_)))
+                ));
+                assert!(matches!(assets.take_animations(pending.animations),
+                    Err(CatalogLoadError::LoadFailed(error)) if Arc::ptr_eq(&source, &error)));
+                break;
+            }
+            other => panic!("unexpected selection state: {other:?}"),
+        }
+    }
+}
+
+#[test]
 fn standalone_selection_queues_only_one_model_and_separates_identical_paths() {
     let tree = PackageTree::new();
     let other = tree.manual.parent().unwrap().join("second");

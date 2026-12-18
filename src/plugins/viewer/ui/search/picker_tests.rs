@@ -1,5 +1,8 @@
 use super::*;
-use crate::plugins::viewer::tests::{embedded_viewer, send_world_key, type_key};
+use crate::plugins::viewer::tests::{
+    embedded_viewer, embedded_viewer_with, send_world_key, type_key,
+};
+use crate::plugins::viewer::ui::tools::tests::{enable_tools, popup_text};
 use rwr_catalog::{
     discovery::DiscoveredRoots,
     integration::{ActivePackage, PackageRequest},
@@ -10,6 +13,10 @@ use crate::plugins::viewer::catalog::ViewerSelection;
 use bevy_voxel_anim::{VoxelGeometryCache, VoxelRenderSettings};
 
 fn picker() -> (App, tempfile::TempDir) {
+    picker_with(|_| {})
+}
+
+fn picker_with(configure: impl FnOnce(&mut App)) -> (App, tempfile::TempDir) {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path();
     let model = include_str!("../../../../assets/soldier_agent_female_xmas.model");
@@ -38,7 +45,7 @@ fn picker() -> (App, tempfile::TempDir) {
         },
     );
     app.insert_resource(registered);
-    (embedded_viewer(app), temp)
+    (embedded_viewer_with(app, configure), temp)
 }
 
 fn settle(app: &mut App) {
@@ -307,7 +314,7 @@ fn only_successfully_published_libraries_are_suggested_on_return() {
     let state = app.world().resource::<SearchState>();
     let error = state.error.as_ref().unwrap();
     assert!(
-        matches!(error, SwitchFailure::Rejected(counts) if counts.incompatible == 1),
+        matches!(error, SwitchFailure::Rejected {counts, ..} if counts.incompatible == 1),
         "{error:?}"
     );
     assert_eq!(
@@ -732,15 +739,17 @@ fn language_change_during_replacement_does_not_publish_cancelled_work() {
     let mut startup = app.world_mut().resource_mut::<CatalogLoading>();
     startup.finished = false;
     startup.pending_animations = Some(CatalogInput::Xml(Handle::default()));
+    app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
+        std::time::Duration::from_millis(250),
+    ));
     set_language(&mut app, Locale::EnXa);
     let world = app.world_mut();
-    assert!(
-        world
-            .query_filtered::<&Text, With<Progress>>()
-            .single(world)
-            .unwrap()
-            .contains("Wåïtïng")
-    );
+    let (message, visibility) = world
+        .query_filtered::<(&Text, &Visibility), With<Progress>>()
+        .single(world)
+        .unwrap();
+    assert!(message.contains("Wåïtïng"));
+    assert_eq!(*visibility, Visibility::Visible);
     assert_eq!(
         world
             .resource::<SearchState>()
@@ -762,31 +771,177 @@ fn language_change_during_replacement_does_not_publish_cancelled_work() {
 }
 
 #[test]
+fn failed_package_switch_keeps_the_picker_visible_and_restarts_feedback_on_retry() {
+    use crate::plugins::viewer::switch::Progress;
+    use bevy::time::TimeUpdateStrategy;
+    use std::time::Duration;
+
+    let (mut app, temp) = picker_with(enable_tools);
+    fs::copy(
+        temp.path().join("bad/soldier_animations.xml"),
+        temp.path().join("local/soldier_animations.xml"),
+    )
+    .unwrap();
+    app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::ZERO));
+    type_key(&mut app, KeyCode::KeyF, "f");
+    type_key(&mut app, KeyCode::Tab, "");
+    type_key(&mut app, KeyCode::KeyL, "local");
+    let world = app.world_mut();
+    let panel = world
+        .query_filtered::<Entity, With<SearchPanel>>()
+        .single(world)
+        .unwrap();
+    let progress = world
+        .query_filtered::<Entity, With<Progress>>()
+        .single(world)
+        .unwrap();
+    let focused = world.resource::<SearchNavigation>().focused.unwrap();
+    for _ in 0..2 {
+        type_key(&mut app, KeyCode::Enter, "");
+        let world = app.world();
+        assert!(world.resource::<SearchState>().request.is_some());
+        assert_eq!(world.get::<Visibility>(panel), Some(&Visibility::Visible));
+        assert_eq!(world.get::<Visibility>(progress), Some(&Visibility::Hidden));
+        settle(&mut app);
+        let world = app.world();
+        assert_eq!(world.get::<Visibility>(panel), Some(&Visibility::Visible));
+        assert_eq!(world.resource::<SearchNavigation>().focused, Some(focused));
+        assert_eq!(world.resource::<SearchState>().query, "local");
+        assert!(
+            popup_text(&mut app)
+                .unwrap()
+                .contains("test has 15 particles")
+        );
+        app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs(5)));
+        app.update();
+        assert!(popup_text(&mut app).is_some());
+        app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_millis(
+            250,
+        )));
+        app.update();
+        assert!(popup_text(&mut app).is_none());
+        app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::ZERO));
+    }
+}
+
+#[test]
+fn a_single_particle_mismatch_keeps_the_model_and_counts_across_languages() {
+    use crate::plugins::viewer::i18n::Locale;
+    let (mut app, _temp) = picker_with(enable_tools);
+    type_key(&mut app, KeyCode::KeyF, "f");
+    type_key(&mut app, KeyCode::Tab, "");
+    type_key(&mut app, KeyCode::KeyL, "local");
+    confirm(&mut app);
+    let character = app.world().resource::<ViewerSelection>().character.unwrap();
+    type_key(&mut app, KeyCode::KeyF, "f");
+    previous_tab(&mut app);
+    type_key(&mut app, KeyCode::KeyB, "bad");
+    type_key(&mut app, KeyCode::Enter, "");
+    settle(&mut app);
+    let message = popup_text(&mut app).unwrap();
+    assert!(
+        message.contains("test has 15 particles. This library requires 1."),
+        "{message}"
+    );
+    assert!(message.contains("Choose a compatible library."));
+    set_language(&mut app, Locale::EnXa);
+    let translated = popup_text(&mut app).unwrap();
+    assert!(
+        translated.contains("test håš 15") && translated.contains("réqüïréš·· 1."),
+        "{translated}"
+    );
+    assert_eq!(
+        app.world().resource::<ViewerSelection>().character,
+        Some(character)
+    );
+    assert!(app.world().get::<AnimationPlayer>(character).is_some());
+    let state = app.world().resource::<SearchState>();
+    assert!(state.request.is_none() && state.error.is_some());
+    assert_eq!(
+        app.world().resource::<ActivePackage>().library.as_str(),
+        "mods/local"
+    );
+}
+
+#[test]
+fn ambiguous_packages_suggest_a_unique_key_and_keep_technical_details_in_logs() {
+    use crate::plugins::viewer::i18n::Locale;
+    use rwr_catalog::{PackageCandidate, PackageIndex};
+    let (mut app, temp) = picker();
+    let other = tempfile::tempdir().unwrap();
+    fs::create_dir_all(other.path().join("winter/models")).unwrap();
+    let index = PackageIndex::new(&DiscoveredRoots {
+        asset_roots: vec![
+            ("mods".into(), temp.path().to_owned()),
+            ("extra".into(), other.path().to_owned()),
+        ],
+        ..default()
+    })
+    .unwrap();
+    let ambiguous = SwitchFailure::Discovery(index.package("WiNtEr").unwrap_err());
+    let key = index.package("mods/winter").unwrap().key.clone();
+    let duplicate = SwitchFailure::Discovery(SelectionError::AmbiguousPackage {
+        selector: key.to_string(),
+        candidates: ["first", "second"]
+            .map(|path| PackageCandidate {
+                keys: vec![key.clone()],
+                path: path.into(),
+            })
+            .into(),
+    });
+    let unknown = SwitchFailure::Loading(CatalogLoadError::SharedAnimationsUnavailable);
+    for locale in [Locale::EnGb, Locale::EnXa] {
+        set_language(&mut app, locale);
+        let hud = app.world().resource::<Hud>();
+        let (_, message) = switch_failure(hud, &ambiguous);
+        assert!(
+            message.contains("WiNtEr")
+                && (message.contains("mods/winter") || message.contains("extra/winter")),
+            "{message}"
+        );
+        assert!(!message.contains("--workshop-dir"));
+        let (_, conflict) = switch_failure(hud, &duplicate);
+        assert!(
+            conflict.contains("mods/winter")
+                && conflict.contains(if locale == Locale::EnGb {
+                    "asset roots"
+                } else {
+                    "rööţš"
+                }),
+            "{conflict}"
+        );
+        let (_, fallback) = switch_failure(hud, &unknown);
+        assert!(fallback.contains(&hud.msg_error_check_log()));
+        assert!(!fallback.contains(&unknown.to_string()));
+    }
+}
+
+#[test]
 fn translating_a_rejection_preserves_the_previous_scene_and_error() {
     use crate::plugins::viewer::i18n::Locale;
-    let (mut app, _temp) = picker();
+    let (mut app, _temp) = picker_with(enable_tools);
     choose_winter(&mut app);
     type_key(&mut app, KeyCode::KeyB, "bad");
     type_key(&mut app, KeyCode::Enter, "");
     settle(&mut app);
-    let title = |world: &mut World| {
-        world
-            .query_filtered::<&Text, With<SearchTitle>>()
-            .single(world)
-            .unwrap()
-            .to_string()
-    };
-    assert!(title(app.world_mut()).contains("Switch failed"));
-    set_language(&mut app, Locale::EnXa);
-    let message = title(app.world_mut());
+    let summary = popup_text(&mut app).unwrap();
     assert!(
-        message.contains("Swïtch") && message.contains("Škïppëd"),
+        summary.contains("Switch failed")
+            && summary.contains("Skipped 2 models")
+            && summary.contains("Choose a compatible animation library."),
+        "{summary}"
+    );
+    set_language(&mut app, Locale::EnXa);
+    let message = popup_text(&mut app).unwrap();
+    assert!(
+        message.contains("Swïtch") && message.contains("Škïppëd") && message.contains("çömpåţïblé"),
         "{message}"
     );
     assert!(app.world().resource::<SearchState>().error.is_some());
     assert!(app.world().resource::<LoadedCatalog>().models.is_empty());
     assert!(app.world().resource::<Pairings>().history.is_empty());
     type_key(&mut app, KeyCode::Escape, "");
+    assert!(popup_text(&mut app).is_none());
     type_key(&mut app, KeyCode::KeyF, "f");
     type_key(&mut app, KeyCode::Tab, "");
     type_key(&mut app, KeyCode::KeyC, "Custom");

@@ -30,7 +30,7 @@ fn decode<T: serde::de::DeserializeOwned>(text: &str, expected: &'static str) ->
             found: root,
         });
     }
-    quick_xml::de::from_str(text).map_err(Error::Xml)
+    Ok(quick_xml::de::from_str(text)?)
 }
 
 /// Read just the root name for discovery and loader dispatch. Skip the UTF-8 BOM,

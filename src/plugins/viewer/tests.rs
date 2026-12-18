@@ -502,11 +502,12 @@ fn hud_reports_a_failed_selection_and_model_switching_recovers() {
     };
     next(world);
     assert_eq!(count::<VoxelSpawnFailed>(world), 1);
+    let status = status_cells(world);
+    assert!(status.iter().any(|s| s == "first"));
     assert!(
-        world
-            .query::<&Text>()
-            .iter(world)
-            .any(|text| text.contains("no renderable voxels"))
+        status
+            .iter()
+            .any(|s| s.contains("No renderable voxels. Choose another model."))
     );
     super::i18n::show_expanded_text(&mut app);
     let world = app.world_mut();
@@ -514,22 +515,78 @@ fn hud_reports_a_failed_selection_and_model_switching_recovers() {
     assert!(
         status
             .iter()
-            .any(|s| s.contains("first · [Spåwn· fåïléd··:") && s.contains("no renderable voxels")),
+            .any(|s| s.contains("Spåwn") && s.contains("réñðéråblé") && s.contains("Çhöösé")),
         "{status:?}"
     );
     world.init_resource::<super::benchmark::BenchmarkProgress>();
     app.update();
     let world = app.world_mut();
-    assert!(
-        status_cells(world)
-            .iter()
-            .any(|cell| cell.starts_with("first · "))
-    );
+    assert!(status_cells(world).iter().any(|cell| cell == "first"));
     assert!(frame_stats(world).ends_with(" | [Vöxëls: 0 gpu ··]"));
     world.remove_resource::<super::benchmark::BenchmarkProgress>();
     next(world);
     assert_eq!(count::<VoxelSpawnFailed>(world), 0);
     assert_eq!(count::<SkinnedBillboard>(world), 1);
+    assert!(
+        !status_cells(world)
+            .iter()
+            .any(|cell| cell.contains("Spåwn"))
+    );
+}
+
+#[test]
+fn missing_clip_translates_in_place_then_a_picker_choice_retries_the_same_model() {
+    let mut app = viewer_with_catalog();
+    let world = app.world_mut();
+    let old = world.resource::<ViewerSelection>().character.unwrap();
+    world.despawn(old);
+    let catalog = world.resource::<LoadedCatalog>();
+    let model = catalog.models[1].1.clone();
+    let animations = catalog.animations.clone().unwrap();
+    let failed = spawn_voxel_character(
+        &mut world.commands(),
+        model,
+        animations,
+        "Missing_Clip",
+        Transform::IDENTITY,
+    );
+    world.resource_mut::<ViewerSelection>().character = Some(failed);
+    app.update();
+    let status = status_cells(app.world_mut());
+    assert!(
+        status
+            .iter()
+            .any(|s| s.contains("Clip “Missing_Clip” is missing. Choose another clip.")),
+        "{status:?}"
+    );
+    super::i18n::show_expanded_text(&mut app);
+    let world = app.world_mut();
+    let status = status_cells(world);
+    assert!(
+        status
+            .iter()
+            .any(|s| s.contains("Missing_Clip") && s.contains("mïššïñĝ")),
+        "{status:?}"
+    );
+    assert!(world.get::<VoxelSpawnFailed>(failed).is_some());
+    assert_eq!(count::<AnimationPlayer>(world), 0);
+    type_key(&mut app, KeyCode::KeyF, "f");
+    type_key(&mut app, KeyCode::KeyD, "dancing");
+    type_key(&mut app, KeyCode::Enter, "");
+    app.update();
+    let world = app.world_mut();
+    let selection = world.resource::<ViewerSelection>();
+    assert_eq!(selection.active, 1);
+    let player = world
+        .get::<AnimationPlayer>(selection.character.unwrap())
+        .unwrap();
+    assert_eq!(player.clip_name, "dancing, flossing");
+    assert_eq!(count::<VoxelSpawnFailed>(world), 0);
+    assert!(
+        !status_cells(world)
+            .iter()
+            .any(|s| s.contains("Missing_Clip"))
+    );
 }
 
 #[test]

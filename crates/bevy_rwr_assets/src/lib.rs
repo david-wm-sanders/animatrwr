@@ -21,8 +21,8 @@ mod position;
 mod skeleton;
 
 pub use animation::parse_animation_asset;
-pub use loaders::{RwrXmlLoader, VoxelAnimationLoader, VoxelModelLoader};
-pub use model::parse_voxel_model;
+pub use loaders::{RwrAssetError, RwrXmlLoader, VoxelAnimationLoader, VoxelModelLoader};
+pub use model::{VoxelModelError, parse_voxel_model};
 pub use position::{VoxelPosition, VoxelPositionError};
 pub use skeleton::bone_rotation;
 

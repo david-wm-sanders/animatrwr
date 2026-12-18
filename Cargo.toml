@@ -12,6 +12,7 @@ members = [
 bevy = { version = "0.20.1", default-features = false }
 quick-xml = { version = "0.42", features = ["serialize"] }
 serde = { version = "1", features = ["derive"] }
+thiserror = "2"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
@@ -37,7 +38,7 @@ needless_pass_by_value = "allow"
 
 [package]
 name = "animatrwr"
-version = "0.4.2"
+version = "0.4.3"
 edition = "2024"
 
 [package.metadata.localization]
@@ -47,6 +48,7 @@ catalog = "assets/localizations/localization.toml"
 workspace = true
 
 [dependencies]
+thiserror.workspace = true
 bevy_enhanced_input = { version = "0.27.2", default-features = false }
 bevy_fluent_typed = { version = "0.5.0", features = ["codegen"] }
 clap = { version = "4", features = ["derive"] }

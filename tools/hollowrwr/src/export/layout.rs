@@ -1,4 +1,4 @@
-use super::Result;
+use anyhow::{Context, Result, bail};
 use quick_xml::{
     Reader,
     events::{BytesStart, Event},
@@ -42,17 +42,17 @@ impl Layout {
                     let name = tag.name().0;
                     if stack.is_empty() {
                         if seen_root {
-                            return Err("multiple XML roots".into());
+                            bail!("multiple XML roots");
                         }
                         seen_root = true;
                     }
                     check_tag(parent, &tag)?;
                     if name == "skeleton" && (skeleton_start.replace(start).is_some() || empty) {
-                        return Err("expected one populated skeleton".into());
+                        bail!("expected one populated skeleton");
                     }
                     if name == "voxel" {
                         if !empty && !reader.read_text(tag.name())?.trim().is_empty() {
-                            return Err("cannot safely rewrite nested voxel content".into());
+                            bail!("cannot safely rewrite nested voxel content");
                         }
                         let span = start..offset + usize::try_from(reader.buffer_position())?;
                         let (index, value) = if parent == "voxels" {
@@ -70,7 +70,7 @@ impl Layout {
                 Event::End(_) => {
                     if parent == "skeleton" {
                         skeleton = Some(
-                            skeleton_start.ok_or("missing skeleton start")?
+                            skeleton_start.context("missing skeleton start")?
                                 ..offset + usize::try_from(reader.buffer_position())?,
                         );
                     }
@@ -80,16 +80,15 @@ impl Layout {
                 Event::Decl(_) if start == offset => {}
                 Event::Comment(_) => {}
                 Event::Text(t) if parent == "notes" || t.trim().is_empty() => {}
-                Event::Text(_) => return Err(format!(
+                Event::Text(_) => bail!(
                     "unexpected text in <{parent}> at byte {start}, cannot safely remap references"
-                )
-                .into()),
+                ),
                 Event::CData(_) | Event::GeneralRef(_) if parent == "notes" => {}
-                _ => return Err(format!("unsupported XML content at byte {start}").into()),
+                _ => bail!("unsupported XML content at byte {start}"),
             }
         }
         Ok(Self {
-            skeleton: skeleton.ok_or("missing skeleton")?,
+            skeleton: skeleton.context("missing skeleton")?,
             records,
             definitions,
         })
@@ -102,13 +101,13 @@ impl Layout {
         mut out: impl Write,
     ) -> Result<()> {
         if self.definitions != indices.len() {
-            return Err("voxel count disagrees with parsed model".into());
+            bail!("voxel count disagrees with parsed model");
         }
         let mut cursor = 0;
         for record in &self.records {
             let index = indices
                 .get(record.index)
-                .ok_or("binding outside voxel table")?;
+                .context("binding outside voxel table")?;
             match (index, &record.value) {
                 (None, _) => {
                     out.write_all(&source.as_bytes()[cursor..record.span.start])?;
@@ -131,10 +130,10 @@ impl Layout {
 // digits to retain single/double quotes and spacing around the equals sign.
 fn index_span(source: &str, span: &Range<usize>) -> Result<Range<usize>> {
     let tag = &source[span.clone()];
-    let quote = tag.find(['\'', '"']).ok_or("missing voxel index")?;
+    let quote = tag.find(['\'', '"']).context("missing voxel index")?;
     let end = tag[quote + 1..]
         .find(['\'', '"'])
-        .ok_or("unterminated voxel index")?;
+        .context("unterminated voxel index")?;
     let start = span.start + quote + 1;
     Ok(start..start + end)
 }
@@ -151,12 +150,12 @@ fn check_tag(parent: &str, tag: &BytesStart<'_>) -> Result<()> {
         ("group", "voxel") => &["index"],
         ("skeleton", "particle") => &["id", "x", "y", "z", "name", "invMass", "bodyAreaHint"],
         ("skeleton", "stick") => &["a", "b"],
-        _ => return Err(format!("unsupported <{name}> in <{parent}>").into()),
+        _ => bail!("unsupported <{name}> in <{parent}>"),
     };
     for attribute in tag.attributes() {
         let key = attribute?.key.0;
         if !allowed.contains(&key) {
-            return Err(format!("unsupported attribute {key} on <{name}>").into());
+            bail!("unsupported attribute {key} on <{name}>");
         }
     }
     Ok(())

@@ -2,16 +2,15 @@
 //! of every untouched record, including the complete skeleton.
 mod layout;
 
+use anyhow::{Context, Result, bail};
 use layout::Layout;
 use rwr_data::Model;
 use std::{fs, io::Write, path::Path};
 use tempfile::NamedTempFile;
 
-type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
-
 pub fn save(source: &str, model: &Model, keep: &[bool], path: &Path) -> Result<()> {
-    if path.try_exists()? {
-        return Err("destination already exists, choose a new output path".into());
+    if path.try_exists().context("cannot inspect destination")? {
+        bail!("destination already exists, choose a new output path");
     }
     let layout = Layout::read(source)?;
     let mut next = 0;
@@ -37,18 +36,21 @@ fn publish(
     write: impl FnOnce(&mut dyn Write) -> Result<()>,
     validate: impl FnOnce(&str) -> Result<()>,
 ) -> Result<()> {
-    let parent = path.parent().ok_or("missing destination directory")?;
-    let mut file = NamedTempFile::new_in(parent)?;
+    let parent = path.parent().context("missing destination directory")?;
+    let mut file = NamedTempFile::new_in(parent).context("cannot create temporary file")?;
     {
         let mut out = std::io::BufWriter::new(&mut file);
-        write(&mut out)?;
-        out.flush()?;
+        write(&mut out).context("cannot write temporary file")?;
+        out.flush().context("cannot flush temporary file")?;
     }
-    validate(&fs::read_to_string(file.path())?)?;
+    let written = fs::read_to_string(file.path()).context("cannot read back temporary file")?;
+    validate(&written).context("export validation failed")?;
     // The early existence check is only a courtesy. Another writer may have
     // created the destination during validation.
     // Drop the failed temporary file here even when the caller keeps the error.
-    file.persist_noclobber(path).map_err(|err| err.error)?;
+    file.persist_noclobber(path)
+        .map_err(|err| err.error)
+        .context("cannot publish validated model")?;
     Ok(())
 }
 
@@ -63,7 +65,7 @@ fn verify(
         || output.particles != original.particles
         || output.sticks != original.sticks
     {
-        return Err("skeleton changed during export".into());
+        bail!("skeleton changed during export");
     }
     let retained = original
         .voxels
@@ -71,17 +73,17 @@ fn verify(
         .zip(indices)
         .filter_map(|(voxel, index)| index.map(|_| voxel));
     if !retained.eq(&output.voxels) {
-        return Err("retained voxels changed during export".into());
+        bail!("retained voxels changed during export");
     }
     if original.groups.len() != output.groups.len() {
-        return Err("binding group count changed during export".into());
+        bail!("binding group count changed during export");
     }
     for (group, (before, after)) in original.groups.iter().zip(&output.groups).enumerate() {
         let expected = before.voxel_refs.iter().filter_map(|r| indices[r.index]);
         if before.constraint_index != after.constraint_index
             || !expected.eq(after.voxel_refs.iter().map(|r| r.index))
         {
-            return Err(format!("unexpected bindings in group {group}").into());
+            bail!("unexpected bindings in group {group}");
         }
     }
     Ok(())
@@ -100,11 +102,19 @@ mod tests {
             |out| {
                 out.write_all(b"<model>")?;
                 out.flush()?;
-                Err("simulated write failure".into())
+                Err(std::io::Error::other("simulated write failure").into())
             },
             |_| panic!("unexpected validation"),
         );
-        assert!(failure.is_err());
+        let failure = failure.unwrap_err();
+        assert_eq!(failure.to_string(), "cannot write temporary file");
+        assert_eq!(
+            failure
+                .downcast_ref::<std::io::Error>()
+                .unwrap()
+                .to_string(),
+            "simulated write failure"
+        );
         assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
         let race = publish(
             &path,
@@ -114,7 +124,12 @@ mod tests {
                 Ok(())
             },
         );
-        assert!(race.is_err());
+        let race = race.unwrap_err();
+        assert_eq!(race.to_string(), "cannot publish validated model");
+        assert_eq!(
+            race.downcast_ref::<std::io::Error>().unwrap().kind(),
+            std::io::ErrorKind::AlreadyExists
+        );
         assert_eq!(fs::read_to_string(path).unwrap(), "another writer");
         assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
     }
@@ -134,7 +149,12 @@ mod tests {
             },
             |written| verify(&model, &indices, skeleton, written),
         );
-        assert!(result.unwrap_err().to_string().contains("skeleton changed"));
+        let failure = result.unwrap_err();
+        assert_eq!(failure.to_string(), "export validation failed");
+        assert_eq!(
+            failure.root_cause().to_string(),
+            "skeleton changed during export"
+        );
         assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
     }
 }

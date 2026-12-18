@@ -294,7 +294,7 @@ fn spawn_character(mut commands: Commands, asset_server: Res<AssetServer>) {
 
 Each call returns an entity immediately. The plugin builds its skeleton and render child when both assets load. Characters can use different models, clips and transforms.
 
-Failed loads, missing clips and empty models stop polling and attach a reason to the entity. Use `Query<(Entity, &VoxelSpawnFailed), Added<VoxelSpawnFailed>>` to handle failures once and despawn unwanted entities.
+Failed loads, invalid models, missing clips and allocation failures stop polling and attach a [typed spawn error](docs/workspace-migration.md#typed-animation-plugin-errors) to the entity. Use `Query<(Entity, &VoxelSpawnFailed), Added<VoxelSpawnFailed>>` to handle failures once and despawn unwanted entities.
 
 `AnimationPlayer::play_clip` switches clips at runtime and accepts a blend duration in seconds. The plugin writes an `AnimationFinished` message when playback stops at a one-shot boundary.
 

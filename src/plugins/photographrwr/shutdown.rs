@@ -1,5 +1,6 @@
 use super::{PhotoRequest, PhotographrwrPlugin};
 use bevy::prelude::*;
+use bevy_voxel_anim::{BillboardError, BoundsError, SnapshotError, VoxelSpawnError};
 use rwr_catalog::{discovery::DiscoveryOptions, integration::PackageRequest};
 use std::{
     panic::{AssertUnwindSafe, catch_unwind},
@@ -56,7 +57,7 @@ pub fn run_headless_package_with_rotation(
                 Ok(next) => (stage, deadline) = next,
                 Err(RecvTimeoutError::Disconnected) => return,
                 Err(RecvTimeoutError::Timeout) => {
-                    eprintln!("Photographrwr: {}", timeout_message(stage));
+                    eprintln!("Photographrwr: {}", PreparationError::Timeout(stage));
                     std::process::exit(1);
                 }
             }
@@ -70,7 +71,7 @@ pub fn run_headless_package_with_rotation(
     }
     preparation.advance(STARTUP);
     if preparation.stopped() {
-        eprintln!("Photographrwr: {}", timeout_message(DISCOVERY));
+        eprintln!("Photographrwr: {}", PreparationError::Timeout(DISCOVERY));
         return AppExit::error();
     }
     app.insert_resource(preparation)
@@ -104,11 +105,39 @@ fn initialise(build: impl FnOnce()) -> Result<(), String> {
     })
 }
 
-fn timeout_message(stage: &str) -> String {
-    format!(
-        "Preparation timed out after {} seconds while {stage}",
-        LIMIT.as_secs()
-    )
+/// Keep plugin failures intact until the viewer, batch or single-shot reporter handles them.
+#[derive(Debug, thiserror::Error)]
+pub(in crate::plugins) enum PreparationError {
+    #[error("Preparation timed out after {seconds} seconds while {0}", seconds = LIMIT.as_secs())]
+    Timeout(&'static str),
+    #[error("{0}")]
+    Spawn(#[from] VoxelSpawnError),
+    #[error("{0}")]
+    Snapshot(#[from] SnapshotError),
+    #[error("{0}")]
+    Billboard(#[from] BillboardError),
+    #[error("{0}")]
+    Bounds(#[from] BoundsError),
+    #[error("Cannot save '{}': {source}", path.display())]
+    Save {
+        path: std::path::PathBuf,
+        #[source]
+        source: std::io::Error,
+    },
+    #[error("{0}")]
+    Message(String),
+}
+
+impl From<String> for PreparationError {
+    fn from(message: String) -> Self {
+        Self::Message(message)
+    }
+}
+
+impl From<&'static str> for PreparationError {
+    fn from(message: &'static str) -> Self {
+        Self::Message(message.into())
+    }
 }
 
 #[derive(Resource)]
@@ -116,7 +145,7 @@ pub(in crate::plugins) struct Preparation {
     deadline: Instant,
     stage: &'static str,
     progress: Option<Sender<(&'static str, Instant)>>,
-    failure: Option<String>,
+    failure: Option<PreparationError>,
 }
 
 impl Default for Preparation {
@@ -142,7 +171,7 @@ impl Preparation {
 
     pub(in crate::plugins) fn advance(&mut self, stage: &'static str) {
         if self.expired() {
-            self.fail(timeout_message(self.stage));
+            self.fail(PreparationError::Timeout(self.stage));
             return;
         }
         self.stage = stage;
@@ -151,8 +180,13 @@ impl Preparation {
         }
     }
 
-    pub(super) fn take_failure(&mut self) -> Option<String> {
-        self.failure.take()
+    /// A batch may consume a model failure and continue. An expired deadline
+    /// remains terminal even after its diagnostic has been taken.
+    pub(super) fn take_failure(&mut self) -> Option<PreparationError> {
+        self.failure.take().or_else(|| {
+            self.expired()
+                .then_some(PreparationError::Timeout(self.stage))
+        })
     }
 
     pub(super) fn renew(&mut self, stage: &'static str) {
@@ -162,19 +196,13 @@ impl Preparation {
         }
     }
 
-    pub(super) fn fail(&mut self, error: String) {
-        self.failure.get_or_insert(error);
+    pub(super) fn fail(&mut self, error: impl Into<PreparationError>) {
+        self.failure.get_or_insert_with(|| error.into());
     }
 
-    pub(in crate::plugins) fn finish(&mut self) -> Result<(), String> {
+    pub(in crate::plugins) fn finish(&mut self) -> Result<(), PreparationError> {
         self.progress.take();
-        if let Some(error) = self.failure.take() {
-            return Err(error);
-        }
-        if self.expired() {
-            return Err(timeout_message(self.stage));
-        }
-        Ok(())
+        self.take_failure().map_or(Ok(()), Err)
     }
 
     pub(in crate::plugins) fn stopped(&self) -> bool {
@@ -203,10 +231,31 @@ mod tests {
         preparation.deadline = Instant::now();
         preparation.advance("spawning");
         assert!(preparation.stopped());
-        assert_eq!(
-            preparation.finish().unwrap_err(),
-            timeout_message("loading XML")
-        );
+        assert!(matches!(
+            preparation.finish(),
+            Err(PreparationError::Timeout("loading XML"))
+        ));
+        assert!(preparation.stopped());
+    }
+
+    #[test]
+    fn consuming_a_model_error_allows_progress_but_a_timeout_stops_the_batch() {
+        let mut preparation = Preparation::default();
+        preparation.fail(VoxelSpawnError::ClipNotFound("missing".into()));
+        assert!(matches!(
+            preparation.take_failure(),
+            Some(PreparationError::Spawn(_))
+        ));
+        preparation.renew("second model");
+        assert!(!preparation.stopped());
+        preparation.expire();
+        assert!(matches!(
+            preparation.take_failure(),
+            Some(PreparationError::Timeout("second model"))
+        ));
+        preparation.renew("third model");
+        assert!(preparation.stopped());
+        assert_eq!(preparation.stage, "second model");
     }
 
     #[test]
@@ -218,9 +267,11 @@ mod tests {
         };
         preparation.advance("spawning");
         assert_eq!(receiver.try_recv(), Ok(("spawning", preparation.deadline)));
-        preparation.fail("missing model".into());
-        preparation.fail("later error".into());
-        assert_eq!(preparation.finish().unwrap_err(), "missing model");
+        preparation.fail(VoxelSpawnError::ClipNotFound("missing".into()));
+        preparation.fail("later error");
+        preparation.expire();
+        assert!(matches!(preparation.finish(),
+            Err(PreparationError::Spawn(VoxelSpawnError::ClipNotFound(name))) if name == "missing"));
         assert_eq!(receiver.try_recv(), Err(mpsc::TryRecvError::Disconnected));
     }
 }

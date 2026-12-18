@@ -42,6 +42,16 @@ fn every_locale_matches_the_generated_modules_and_source_types() {
         assert!(progress.contains("game/vanilla"), "{locale}: {progress}");
         assert!(progress.contains("3/17"), "{locale}: {progress}");
         assert!(hud.msg_voxel_count("562,442").contains("562,442"));
+        let mismatch = hud
+            .msg_package_particle_mismatch("Dog_1", 1, 15)
+            .replace(['\u{2068}', '\u{2069}'], "");
+        assert!(
+            mismatch.contains("Dog_1") && mismatch.contains("15"),
+            "{mismatch}"
+        );
+        if *locale == Locale::EnGb {
+            assert!(mismatch.contains("1 particle."), "{mismatch}");
+        }
         for n in [0, 1, 3] {
             assert!(hud.msg_grid_model_count(n).contains(&n.to_string()));
             assert!(

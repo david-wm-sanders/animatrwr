@@ -1,10 +1,25 @@
 //! Resolve particle IDs to dense indices before assigning voxels to sticks.
+use crate::{MAX_BONES, VoxelModelAsset, VoxelPoint, VoxelPosition, VoxelPositionError};
 use bevy::prelude::*;
-use std::io::{Error, ErrorKind};
-
-use crate::VoxelModelAsset;
-use crate::{MAX_BONES, VoxelPoint, VoxelPosition};
 use rwr_data::xml::ModelXml;
+
+/// Failure to parse a model or convert a retained voxel to the renderer's grid.
+#[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
+pub enum VoxelModelError {
+    /// Malformed XML or invalid skeleton and binding data.
+    #[error("{0}")]
+    Data(#[from] rwr_data::Error),
+    /// A bound voxel lies outside the supported rest grid.
+    #[error("voxel {index} has {source}")]
+    InvalidPosition {
+        /// Zero-based XML index, before filtering unbound voxels.
+        index: usize,
+        /// The first invalid coordinate and its original value.
+        #[source]
+        source: VoxelPositionError,
+    },
+}
 
 /// Parses a voxel model, keeping the first constraint for each bound voxel.
 ///
@@ -12,29 +27,26 @@ use rwr_data::xml::ModelXml;
 ///
 /// # Errors
 ///
-/// Returns invalid data for malformed XML, duplicate particle IDs, unknown
-/// particle or voxel references, a binding to a missing supported stick or an out-of-range retained position.
-pub fn parse_voxel_model(xml_data: &str) -> Result<VoxelModelAsset, Error> {
+/// Returns the underlying document error or the index and coordinate of an invalid retained voxel.
+pub fn parse_voxel_model(xml_data: &str) -> Result<VoxelModelAsset, VoxelModelError> {
     parse_voxel_model_with_source(xml_data, "<input>")
 }
 
 pub(crate) fn parse_voxel_model_with_source(
     xml_data: &str,
     source: &str,
-) -> Result<VoxelModelAsset, Error> {
-    let model = ModelXml::from_xml(xml_data)
-        .and_then(|raw| raw.validate_constraints(MAX_BONES))
-        .map_err(|error| Error::new(ErrorKind::InvalidData, error))?;
+) -> Result<VoxelModelAsset, VoxelModelError> {
+    let model = ModelXml::from_xml(xml_data)?.validate_constraints(MAX_BONES)?;
     VoxelModelAsset::from_model(model, source)
 }
 
 impl VoxelModelAsset {
     /// Consume resolved data. A voxel is rendered only if its first binding
     /// refers to a stick in the retained prefix.
-    /// The source label identifies this model in diagnostics.
+    /// The source label identifies this model in warnings. Callers supply the path when reporting errors.
     ///
-    /// Returns invalid data if a retained voxel lies outside the rest grid.
-    pub fn from_model(model: rwr_data::Model, source: &str) -> Result<Self, Error> {
+    /// Returns [`VoxelModelError::InvalidPosition`] if a retained voxel lies outside the rest grid.
+    pub fn from_model(model: rwr_data::Model, source: &str) -> Result<Self, VoxelModelError> {
         let particle_count = model.particles.len();
         let particle_positions: Vec<Vec3> = model
             .particles
@@ -88,7 +100,6 @@ impl VoxelModelAsset {
             model.voxels,
             model.first_bindings,
             stick_particle_indices.len(),
-            source,
         )?;
         if unbound_voxels > 0 {
             warn!(
@@ -136,8 +147,7 @@ fn bound_points(
     voxels: Vec<rwr_data::xml::VoxelXml>,
     first_bindings: Vec<Option<u32>>,
     stick_count: usize,
-    source: &str,
-) -> Result<Vec<VoxelPoint>, Error> {
+) -> Result<Vec<VoxelPoint>, VoxelModelError> {
     let supported = |bone: u32| (bone as usize) < stick_count;
     let point_count = first_bindings
         .iter()
@@ -149,12 +159,8 @@ fn bound_points(
             continue;
         };
         points.push(VoxelPoint {
-            position: VoxelPosition::new(vox.x, vox.y, vox.z).map_err(|error| {
-                Error::new(
-                    ErrorKind::InvalidData,
-                    format!("Model '{source}' voxel {index} has {error}"),
-                )
-            })?,
+            position: VoxelPosition::new(vox.x, vox.y, vox.z)
+                .map_err(|source| VoxelModelError::InvalidPosition { index, source })?,
             color: LinearRgba::from(Color::srgba(vox.r, vox.g, vox.b, vox.a)),
             bone_index,
         });
@@ -165,9 +171,10 @@ fn bound_points(
 #[cfg(test)]
 mod tests {
     use bevy::prelude::{Color, LinearRgba, Vec3};
+    use std::error::Error as _;
 
     use super::parse_voxel_model;
-    use crate::MAX_BONES;
+    use crate::{MAX_BONES, VoxelModelError, VoxelPositionError};
 
     const MODEL_WITH_DUPLICATE_AND_UNBOUND_VOXELS: &str = r#"
         <model>
@@ -226,15 +233,27 @@ mod tests {
             .replace(r#"x="1" y="0" z="0" r="#, r#"x="10000" y="0" z="0" r="#);
         assert_eq!(parse_voxel_model(&xml).unwrap().point_count, 2);
         let invalid = xml.replace(r#"x="2" y="1""#, r#"x="2" y="-257""#);
-        let error = parse_voxel_model(&invalid).err().unwrap();
-        assert_eq!(error.kind(), std::io::ErrorKind::InvalidData);
-        assert!(
-            error
-                .to_string()
-                .contains("voxel 2 has y=-257 outside the allowed range -256..=255")
+        let error = parse_voxel_model(&invalid).unwrap_err();
+        assert!(matches!(
+            error,
+            VoxelModelError::InvalidPosition { index: 2, .. }
+        ));
+        assert_eq!(
+            error.source().unwrap().downcast_ref::<VoxelPositionError>(),
+            Some(&VoxelPositionError {
+                axis: 'y',
+                value: -257
+            })
+        );
+        assert_eq!(
+            error.to_string(),
+            "voxel 2 has y=-257 outside the allowed range -256..=255"
         );
         let fractional = xml.replace(r#"x="2""#, r#"x="2.5""#);
-        assert!(parse_voxel_model(&fractional).is_err());
+        assert!(matches!(
+            parse_voxel_model(&fractional),
+            Err(VoxelModelError::Data(rwr_data::Error::Xml(_)))
+        ));
     }
 
     #[test]
@@ -264,10 +283,9 @@ mod tests {
             xml.replace("index=\"0\"", "index=\"42\""),
             xml.replace("constraintIndex=\"1\"", "constraintIndex=\"5\""),
         ] {
-            assert_eq!(
-                parse_voxel_model(&bad).unwrap_err().kind(),
-                std::io::ErrorKind::InvalidData
-            );
+            let error = parse_voxel_model(&bad).unwrap_err();
+            assert!(matches!(error, VoxelModelError::Data(_)));
+            assert!(error.source().unwrap().is::<rwr_data::Error>());
         }
     }
 

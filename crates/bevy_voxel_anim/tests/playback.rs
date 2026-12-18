@@ -1,7 +1,8 @@
 use bevy::{prelude::*, render::storage::ShaderBuffer};
 use bevy_rwr_assets::{parse_animation_asset, parse_voxel_model};
 use bevy_voxel_anim::{
-    BillboardBuffers, SkinnedUniforms, VoxelGeometryCache, components::SkinnedBillboard, prelude::*,
+    BillboardBuffers, BillboardDraw, BillboardError, SkinnedUniforms, SnapshotError,
+    VoxelGeometryCache, components::SkinnedBillboard, prelude::*,
 };
 
 fn core_app(mut app: App) -> App {
@@ -447,15 +448,33 @@ fn snapshots_reject_missing_or_ambiguous_draws_and_invalid_slots() {
     let saved = snapshot(world).unwrap();
     // A capture never guesses between two draws, even on the same page.
     world.entity_mut(other).insert(ChildOf(roots[0]));
-    assert!(snapshot(world).is_err());
+    assert!(matches!(snapshot(world), Err(SnapshotError::DuplicateDraw)));
     world.entity_mut(other).insert(ChildOf(roots[1]));
     world.entity_mut(child).remove::<BillboardBuffers>();
-    assert!(snapshot(world).is_err());
+    assert!(matches!(snapshot(world), Err(SnapshotError::MissingDraw)));
     world.entity_mut(child).insert(original.clone());
     assert_eq!(snapshot(world).unwrap().allocation(), saved.allocation());
+    let count = saved.point_count();
+    world.get_mut::<BillboardDraw>(child).unwrap().point_count = count + 1;
+    assert!(
+        matches!(snapshot(world), Err(SnapshotError::PointCountMismatch { draw, allocated })
+        if draw == count + 1 && allocated == count)
+    );
+    world.get_mut::<BillboardDraw>(child).unwrap().point_count = count;
+    let appearance = *world.get::<SkinnedUniforms>(child).unwrap();
+    world.get_mut::<SkinnedUniforms>(child).unwrap().point_size = 0.;
+    assert!(matches!(
+        snapshot(world),
+        Err(SnapshotError::Billboard(BillboardError::InvalidWidth(0.)))
+    ));
+    world.entity_mut(child).insert(appearance);
     let tag = world.get::<MeshTag>(child).unwrap().clone();
     world.entity_mut(child).insert(MeshTag::new(65_536));
-    assert!(snapshot(world).is_err());
+    assert!(matches!(
+        snapshot(world),
+        Err(SnapshotError::MissingPose(65_536))
+    ));
+    let slot = tag.value;
     world.entity_mut(child).insert((
         tag,
         BillboardBuffers {
@@ -463,7 +482,7 @@ fn snapshots_reject_missing_or_ambiguous_draws_and_invalid_slots() {
             ..original
         },
     ));
-    assert!(snapshot(world).is_err());
+    assert!(matches!(snapshot(world), Err(SnapshotError::MissingPose(actual)) if actual == slot));
 }
 
 #[test]
@@ -608,7 +627,8 @@ fn invalid_binding_fails_before_creating_geometry() {
     // The first missing stick still fits the packed field.
     let missing = u32::try_from(model.stick_particle_indices.len()).unwrap();
     assert!(missing < 17);
-    let entities = [missing, 17, 32, u32::MAX].map(|index| {
+    let indices = [missing, 17, 32, u32::MAX];
+    let entities = indices.map(|index| {
         let mut model = demo_model();
         model.points[0].bone_index = index;
         let handle = world.resource_mut::<Assets<VoxelModelAsset>>().add(model);
@@ -622,16 +642,30 @@ fn invalid_binding_fails_before_creating_geometry() {
     });
     world.flush();
     app.update();
-    for entity in entities {
+    for (entity, expected) in entities.into_iter().zip(indices) {
         let reason = &app.world().get::<VoxelSpawnFailed>(entity).unwrap().reason;
-        assert!(reason.contains("Voxel 0 references bone"), "{reason}");
+        assert!(
+            matches!(reason, VoxelSpawnError::InvalidBone { index: 0, bone, supported }
+            if *bone == expected && *supported == model.stick_particle_indices.len()),
+            "{reason}"
+        );
+        assert!(app.world().get::<Children>(entity).is_none());
     }
     assert!(app.world().resource::<VoxelGeometryCache>().is_empty());
 }
 
 #[test]
 fn invalid_character_data_fails_once_per_entity() {
+    #[derive(Resource, Default)]
+    struct Failures(usize);
     let mut app = core_app(App::new());
+    app.init_resource::<Failures>().add_systems(
+        Update,
+        (|added: Query<Entity, Added<VoxelSpawnFailed>>, mut failures: ResMut<Failures>| {
+            failures.0 += added.iter().count();
+        })
+        .after(VoxelAnimSet::Spawn),
+    );
     let world = app.world_mut();
     let (model, animation) = assets(world);
     let mut empty = demo_model();
@@ -655,30 +689,32 @@ fn invalid_character_data_fails_once_per_entity() {
     world.flush();
     app.update();
     let world = app.world_mut();
+    assert!(matches!(
+        world.get::<VoxelSpawnFailed>(invalid).unwrap().reason,
+        VoxelSpawnError::EmptyModel
+    ));
     assert!(
-        world
-            .get::<VoxelSpawnFailed>(invalid)
-            .unwrap()
-            .reason
-            .contains("no renderable voxels")
+        matches!(&world.get::<VoxelSpawnFailed>(missing).unwrap().reason,
+        VoxelSpawnError::ClipNotFound(name) if name == "missing clip")
     );
-    assert!(
-        world
-            .get::<VoxelSpawnFailed>(missing)
-            .unwrap()
-            .reason
-            .contains("missing clip")
-    );
+    assert_eq!(world.resource::<Failures>().0, 2);
+    for id in [invalid, missing] {
+        assert!(world.get::<Children>(id).is_none());
+        assert!(world.get::<AnimationPlayer>(id).is_none());
+    }
     assert_eq!(count::<PendingVoxelCharacter>(world), 0);
     assert_eq!(world.resource::<VoxelGeometryCache>().misses(), 0);
     assert_eq!(count::<SkinnedBillboard>(world), 0);
     world.entity_mut(invalid).remove::<VoxelSpawnFailed>();
     app.update();
     assert!(app.world().get::<VoxelSpawnFailed>(invalid).is_none());
+    assert_eq!(app.world().resource::<Failures>().0, 2);
 }
 
 #[test]
 fn failed_load_stops_polling_even_when_the_other_asset_is_pending() {
+    use bevy::asset::{AssetLoadError, LoadState};
+    use std::{error::Error, sync::Arc};
     let mut app = core_app(App::new());
     let world = app.world_mut();
     let model = world.resource::<Assets<VoxelModelAsset>>().reserve_handle();
@@ -686,11 +722,11 @@ fn failed_load_stops_polling_even_when_the_other_asset_is_pending() {
         .resource::<Assets<VoxelAnimationAsset>>()
         .reserve_handle();
     let server = world.resource::<AssetServer>();
-    let bad_model = server.load("missing/test.model");
-    let bad_animation = server.load("missing/test.animations");
+    let bad_model = server.load::<VoxelModelAsset>("missing/test.model");
+    let bad_animation = server.load::<VoxelAnimationAsset>("missing/test.animations");
     let first = spawn_voxel_character(
         &mut world.commands(),
-        bad_model,
+        bad_model.clone(),
         animation,
         "walking",
         Transform::IDENTITY,
@@ -698,7 +734,7 @@ fn failed_load_stops_polling_even_when_the_other_asset_is_pending() {
     let second = spawn_voxel_character(
         &mut world.commands(),
         model,
-        bad_animation,
+        bad_animation.clone(),
         "walking",
         Transform::IDENTITY,
     );
@@ -713,19 +749,28 @@ fn failed_load_stops_polling_even_when_the_other_asset_is_pending() {
         std::thread::yield_now();
     }
     let world = app.world_mut();
-    assert!(
-        world
-            .get::<VoxelSpawnFailed>(first)
+    let server = world.resource::<AssetServer>();
+    for (entity, state) in [
+        (first, server.load_state(bad_model.id())),
+        (second, server.load_state(bad_animation.id())),
+    ] {
+        let LoadState::Failed(original) = state else {
+            panic!("expected failed load");
+        };
+        let reason = &world.get::<VoxelSpawnFailed>(entity).unwrap().reason;
+        let source = match reason {
+            VoxelSpawnError::ModelLoad(error) if entity == first => error,
+            VoxelSpawnError::AnimationLoad(error) if entity == second => error,
+            _ => panic!("unexpected failure: {reason}"),
+        };
+        assert!(Arc::ptr_eq(source, &original));
+        let cause = reason
+            .source()
             .unwrap()
-            .reason
-            .contains("Model load failed")
-    );
-    assert!(
-        world
-            .get::<VoxelSpawnFailed>(second)
-            .unwrap()
-            .reason
-            .contains("Animation load failed")
-    );
+            .downcast_ref::<Arc<AssetLoadError>>()
+            .unwrap();
+        assert!(Arc::ptr_eq(cause, &original));
+        assert!(world.get::<Children>(entity).is_none());
+    }
     assert_eq!(count::<SkinnedBillboard>(world), 0);
 }

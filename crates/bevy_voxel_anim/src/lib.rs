@@ -24,6 +24,7 @@ mod appearance;
 mod bounds;
 mod cache;
 pub mod components;
+mod error;
 mod point_buffer;
 mod point_pool;
 mod poses;
@@ -40,6 +41,10 @@ pub use bevy_rwr_assets::{VoxelPoint, VoxelPosition, VoxelPositionError};
 pub use bounds::BoneBounds;
 pub use cache::{VoxelCount, VoxelGeometryCache};
 use components::AnimationFinished;
+pub use error::{
+    AllocationError, BillboardError, BoundsError, SnapshotError, TransportRangeError,
+    VoxelSpawnError,
+};
 pub use point_pool::PointAllocation;
 pub use render::{BillboardBuffers, BillboardDraw, VoxelBindGroups};
 pub use rotation::{PoseSampler, RotationMethod, RotationSettings, TransportRange};
@@ -52,7 +57,7 @@ pub use spawn::{spawn_voxel_character, spawn_voxel_character_with_playback};
 pub mod prelude {
     pub use crate::{
         LoopMode, PoseSampler, RotationMethod, RotationSettings, TransportRange, VoxelAnimPlugin,
-        VoxelAnimSet, VoxelRenderSettings, VoxelSpawnSet,
+        VoxelAnimSet, VoxelRenderSettings, VoxelSpawnError, VoxelSpawnSet,
         components::{
             AnimationFinished, AnimationPlayer, AnimationSet, ClipTransition,
             PendingVoxelCharacter, SkeletonData, VoxelModelRef, VoxelSpawnFailed,

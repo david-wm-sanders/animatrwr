@@ -207,7 +207,7 @@ impl Scene<'_, '_> {
         let snapshot = self
             .draws
             .snapshot(children)
-            .map_err(|reason| Failure::Technical(reason.to_owned()))?;
+            .map_err(|reason| Failure::Technical(reason.to_string()))?;
         let points = snapshot.points();
         let billboard = snapshot.spawn_frozen(commands, capture::CAPTURE_LAYER);
         let mut preparation = Preparation::default();
@@ -253,7 +253,7 @@ fn finish(
     commands.remove_resource::<CapturedPhoto>();
     commands.remove_resource::<Preparation>();
     if let Err(error) = preparation.finish() {
-        notify(&mut commands, Err(Failure::Technical(error)));
+        notify(&mut commands, Err(Failure::Technical(error.to_string())));
         return;
     }
     let Some(mut pixels) = captured.and_then(|mut image| image.0.data.take()) else {

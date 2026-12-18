@@ -183,6 +183,46 @@ fn checks_require_a_pair_but_batch_skips_empty_and_library_only_packages() {
 }
 
 #[test]
+fn package_rejections_identify_each_file_and_its_cause() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    write(root, "pilot/models/soldier_animations.xml", CLIPS);
+    write(root, "pilot/models/valid.xml", MODEL);
+    for (name, xml) in [
+        ("broken", MODEL.replace("</model>", "</wrong>")),
+        ("binding", MODEL.replace(r#"index="0""#, r#"index="9""#)),
+        (
+            "outside",
+            MODEL.replace(r#"<voxel x="0""#, r#"<voxel x="256""#),
+        ),
+    ] {
+        write(root, &format!("pilot/models/{name}.xml"), &xml);
+    }
+
+    let (out, err) = run(root, &["--check-package", "--package", "game/pilot"], 1);
+    assert!(!err.contains("<input>"), "{err}");
+    assert_eq!(err.matches("game/pilot: rejected ").count(), 3, "{err}");
+    assert!(
+        out.contains("4 candidates, 1 accepted, 3 rejected"),
+        "{out}"
+    );
+    for (name, reason) in [
+        ("broken", "</wrong>"),
+        ("binding", "Bone 0 references missing voxel 9 in group 0"),
+        (
+            "outside",
+            "voxel 0 has x=256 outside the allowed range -256..=255",
+        ),
+    ] {
+        let prefix = format!("game/pilot: rejected {name}.xml: ");
+        let mut lines = err.lines().filter_map(|line| line.strip_prefix(&prefix));
+        let detail = lines.next().unwrap();
+        assert_eq!(detail.matches(reason).count(), 1, "{err}");
+        assert!(lines.next().is_none(), "{err}");
+    }
+}
+
+#[test]
 fn batch_continues_past_broken_clips_and_reports_per_file_rejections() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path();

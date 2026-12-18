@@ -1,7 +1,7 @@
 //! Immutable render assets shared by characters using the same source model.
-use super::bounds::BoneBounds;
 use super::point_buffer::point_buffer_bytes;
 use super::point_pool::{PointAllocation, PointPool};
+use super::{VoxelSpawnError, bounds::BoneBounds};
 use bevy::{prelude::*, render::storage::ShaderBuffer};
 use bevy_rwr_assets::{MAX_BONES, VoxelModelAsset};
 use std::collections::HashMap;
@@ -35,7 +35,7 @@ impl VoxelGeometryCache {
         id: AssetId<VoxelModelAsset>,
         model: &VoxelModelAsset,
         buffers: &mut Assets<ShaderBuffer>,
-    ) -> Result<CachedVoxelGeometry, String> {
+    ) -> Result<CachedVoxelGeometry, VoxelSpawnError> {
         use std::collections::hash_map::Entry;
         Ok(match self.entries.entry(id) {
             Entry::Occupied(entry) => {
@@ -51,10 +51,11 @@ impl VoxelGeometryCache {
                     .enumerate()
                     .find(|(_, point)| point.bone_index as usize >= bones)
                 {
-                    return Err(format!(
-                        "Voxel {index} references bone {} but the model has {bones} supported sticks",
-                        point.bone_index
-                    ));
+                    return Err(VoxelSpawnError::InvalidBone {
+                        index,
+                        bone: point.bone_index,
+                        supported: bones,
+                    });
                 }
                 let points = self.pool.allocate(&model.points, buffers)?;
                 self.misses += 1;
@@ -148,6 +149,21 @@ pub(super) fn invalidate_geometry(
 mod tests {
     use super::*;
     use bevy_rwr_assets::parse_voxel_model;
+
+    #[test]
+    fn oversized_model_does_not_publish_partial_geometry() {
+        let mut cache = VoxelGeometryCache::default();
+        let mut buffers = Assets::<ShaderBuffer>::default();
+        let model = parse_voxel_model(include_str!("../examples/assets/arm.model")).unwrap();
+        cache.pool.configure_renderer(0, 0);
+        let result = cache.get_or_create(AssetId::default(), &model, &mut buffers);
+        assert!(matches!(result,
+            Err(VoxelSpawnError::Allocation(crate::AllocationError::PointPageLimit { requested, limit: 0 }))
+                if requested == model.points.len()
+        ));
+        assert!(cache.is_empty());
+        assert!(buffers.is_empty());
+    }
 
     #[test]
     fn equal_sized_models_keep_independent_point_ranges_across_eviction() {

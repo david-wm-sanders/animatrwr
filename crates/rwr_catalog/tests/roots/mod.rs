@@ -1,4 +1,5 @@
 use super::fixtures::PackageTree;
+use rwr_catalog::DiscoveryError;
 use rwr_catalog::discovery::{DiscoveryOptions, PackageOrigin};
 use std::{fs, path::PathBuf};
 
@@ -81,28 +82,24 @@ fn standalone_roots_and_bad_overrides_are_distinct_from_absent_steam() {
             .asset_roots
             .push((alias.into(), tree.workshop.clone()));
         assert!(
-            options
-                .discover_from_steam(None)
-                .unwrap_err()
-                .contains("alias")
+            matches!(options.discover_from_steam(None), Err(DiscoveryError::InvalidAlias(value)) if value == alias)
         );
         options.asset_roots.pop();
     }
     options.workshop_dirs.push(tree.manual.join("missing"));
-    assert!(
-        options
-            .discover_from_steam(None)
-            .unwrap_err()
-            .contains("--workshop-dir")
-    );
+    assert!(matches!(
+        options.discover_from_steam(None),
+        Err(DiscoveryError::InvalidRoot {
+            option: "--workshop-dir",
+            ..
+        })
+    ));
     options.workshop_dirs.clear();
     options.rwr_dir = Some(tree.manual);
-    assert!(
-        options
-            .discover_from_steam(None)
-            .unwrap_err()
-            .contains("--rwr-dir")
-    );
+    assert!(matches!(
+        options.discover_from_steam(None),
+        Err(DiscoveryError::PackagesDirectory { .. })
+    ));
 }
 
 #[test]

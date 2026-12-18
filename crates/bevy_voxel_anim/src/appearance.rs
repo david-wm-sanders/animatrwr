@@ -2,7 +2,7 @@
 use bevy::prelude::*;
 use half::f16;
 
-use super::components::SkinnedBillboard;
+use super::{BillboardError, components::SkinnedBillboard};
 
 /// Global diagnostic overrides shared by the main and outline layers.
 #[derive(Resource, Default)]
@@ -58,10 +58,10 @@ impl BillboardDimensions {
 }
 
 impl SkinnedUniforms {
-    pub(super) fn dimensions(&self) -> Result<BillboardDimensions, &'static str> {
-        fn tenths(width: f32) -> Result<f16, &'static str> {
+    pub(super) fn dimensions(&self) -> Result<BillboardDimensions, BillboardError> {
+        fn tenths(width: f32) -> Result<f16, BillboardError> {
             if !width.is_finite() || width <= 0. {
-                return Err("Invalid billboard width");
+                return Err(BillboardError::InvalidWidth(width));
             }
             Ok(f16::from_f32(
                 (width * 10.).clamp(f16::MIN_POSITIVE.to_f32(), f16::MAX.to_f32()),
@@ -69,7 +69,7 @@ impl SkinnedUniforms {
         }
         let bias = self.outline_depth_offset;
         if !bias.is_finite() {
-            return Err("Non-finite outline depth offset");
+            return Err(BillboardError::InvalidDepthOffset(bias));
         }
         Ok(BillboardDimensions {
             main_tenths: tenths(self.point_size)?,

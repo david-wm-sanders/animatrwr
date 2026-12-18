@@ -5,7 +5,7 @@ use super::{
     sampling::Frames,
     shutdown::Preparation,
 };
-use bevy::{asset::LoadState, prelude::*};
+use bevy::prelude::*;
 use bevy_rwr_assets::RwrXmlAsset;
 use bevy_voxel_anim::VoxelGeometryCache;
 use std::{
@@ -60,7 +60,7 @@ pub(super) struct Catalogue {
     particles: usize,
     index: usize,
     pending: Option<Handle<RwrXmlAsset>>,
-    failures: Vec<String>,
+    failures: usize,
     peak_geometry: usize,
 }
 
@@ -78,7 +78,7 @@ impl Catalogue {
             particles,
             index: 0,
             pending: None,
-            failures: Vec::new(),
+            failures: 0,
             peak_geometry: 0,
         })
     }
@@ -116,9 +116,6 @@ pub(super) fn load_next(
     if !loader.assets.ready(&handle) {
         batch.pending = Some(handle);
         return;
-    }
-    if let Some(LoadState::Failed(error)) = loader.assets.server.get_load_state(handle.id()) {
-        return preparation.fail(error.to_string());
     }
     match loader.load_model(handle, batch.particles) {
         Ok(model) => {
@@ -159,20 +156,16 @@ pub(super) fn finish_model(
     }
     let path = &batch.outputs[batch.index];
     let result = if let Some(error) = preparation.take_failure() {
-        Err(error)
-    } else if preparation.stopped() {
-        // A deadline failure is terminal. Do not reuse a pending readback.
-        preparation.finish()
+        Err(error.to_string())
     } else {
-        save_capture(&request, path, captured)
+        save_capture(&request, path, captured).map_err(|error| error.to_string())
     };
     if let Err(error) = result {
-        let message = match package.as_deref() {
-            Some(package) => format!("{package} {}: {error}", path.display()),
-            None => format!("{}: {error}", path.display()),
-        };
-        eprintln!("Failed {message}");
-        batch.failures.push(message);
+        match package.as_deref() {
+            Some(package) => eprintln!("Failed {package} {}: {error}", path.display()),
+            None => eprintln!("Failed {}: {error}", path.display()),
+        }
+        batch.failures += 1;
     } else {
         println!("Saved {}", path.display());
     }
@@ -197,21 +190,16 @@ pub(super) fn finish_model(
     commands.remove_resource::<Preparation>();
     println!(
         "Catalogue: {} saved, {} failed, {} unprocessed. Peak cached geometries: {}",
-        batch.index - batch.failures.len(),
-        batch.failures.len(),
+        batch.index - batch.failures,
+        batch.failures,
         batch.outputs.len() - batch.index,
         batch.peak_geometry
     );
-    for message in &batch.failures {
-        eprintln!("  {message}");
-    }
-    exit.write(
-        if batch.failures.is_empty() && preparation.finish().is_ok() {
-            AppExit::Success
-        } else {
-            AppExit::error()
-        },
-    );
+    exit.write(if preparation.finish().is_ok() && batch.failures == 0 {
+        AppExit::Success
+    } else {
+        AppExit::error()
+    });
 }
 
 #[test]

@@ -13,7 +13,7 @@ use bevy::ui::UiSystems;
 use bevy::window::PrimaryWindow;
 use bevy_rwr_assets::VoxelAnimationAsset;
 use bevy_voxel_anim::{
-    VoxelAnimSet, VoxelCount,
+    VoxelAnimSet, VoxelCount, VoxelSpawnError,
     components::{AnimationPlayer, AnimationSet, VoxelModelRef, VoxelSpawnFailed},
 };
 use rwr_catalog::integration::LoadedCatalog;
@@ -50,6 +50,7 @@ enum Field {
     Animations,
     Model,
     Clip,
+    Failure,
     Progress,
     Rejection,
 }
@@ -153,6 +154,8 @@ fn setup_viewer_hud(mut commands: Commands, assets: Res<AssetServer>) {
             --
             @value(Field::Clip)
             --
+            @message(Field::Failure,Color::srgb_u8(255,211,110))
+            --
             @message(Field::Progress,ACCENT)
             --
             @message(Field::Rejection,Color::srgb_u8(255,211,110))
@@ -234,7 +237,14 @@ fn update_viewer_hud(
     let failure = failures.iter().find(|(entity, _, demo)| {
         selection.character == Some(*entity) || (selection.character.is_none() && *demo)
     });
-    let (model, clip) = selection_lines(&data, &characters, failure, &mut cache, refresh).unzip();
+    let (model, clip) = selection_lines(
+        &data,
+        &characters,
+        failure.map(|f| f.0),
+        &mut cache,
+        refresh,
+    )
+    .unzip();
     for (&field, heading, mut text, mut node) in &mut fields {
         let force = refresh || text.is_added();
         let value = match field {
@@ -253,6 +263,18 @@ fn update_viewer_hud(
                     }
                 } else {
                     value.clone()
+                }
+            }
+            Field::Failure => {
+                if model.is_none() && !force {
+                    continue;
+                }
+                // Keep the suggested action out of the truncated model-name row.
+                match failure {
+                    Some((_, failed, _)) if characters.is_empty() => {
+                        spawn_failure(messages, &failed.reason)
+                    }
+                    _ => String::new(),
                 }
             }
             Field::Package | Field::Animations | Field::Rejection => {
@@ -291,7 +313,9 @@ fn fit_values(
     }
     for (field, block, mut text) in &mut values {
         let layout = block.buffer();
-        if matches!(field, Field::Progress | Field::Rejection) || layout.width() <= available + 1. {
+        if matches!(field, Field::Progress | Field::Rejection | Field::Failure)
+            || layout.width() <= available + 1.
+        {
             continue;
         }
         // Leave one em for the ellipsis and a little room for pixel rounding.
@@ -434,10 +458,18 @@ fn count_text(hud: &Hud, count: usize) -> String {
     hud.msg_voxel_count(formatted)
 }
 
+fn spawn_failure(messages: &Hud, reason: &VoxelSpawnError) -> String {
+    messages.msg_character_spawn_failed(match reason {
+        VoxelSpawnError::ClipNotFound(clip) => messages.msg_clip_not_found(clip),
+        VoxelSpawnError::EmptyModel => messages.msg_character_empty(),
+        _ => messages.msg_error_check_log(),
+    })
+}
+
 fn selection_lines(
     data: &HudData,
     characters: &Query<HudCharacter>,
-    failure: Option<(Entity, &VoxelSpawnFailed, bool)>,
+    failed: Option<Entity>,
     cache: &mut HudCache,
     force: bool,
 ) -> Option<(String, String)> {
@@ -449,21 +481,16 @@ fn selection_lines(
     } = data;
     let character = characters.iter().next();
     let Some((entity, model_ref, set, player, _)) = character.as_ref() else {
-        let failed = failure.map(|(entity, _, _)| entity);
         if !force && cache.character.is_none() && cache.failed == failed && !selection.is_changed()
         {
             return None;
         }
         cache.character = None;
         cache.failed = failed;
-        let value = if let Some((_, failure, _)) = failure {
-            let name = catalog.models.get(selection.active).map_or_else(
+        let value = if failed.is_some() {
+            catalog.models.get(selection.active).map_or_else(
                 || messages.msg_character_embedded(),
                 |(name, _)| name.clone(),
-            );
-            format!(
-                "{name} · {}",
-                messages.msg_character_spawn_failed(&failure.reason)
             )
         } else {
             messages.msg_character_loading()
@@ -550,6 +577,30 @@ fn catalogue_line(field: Field, heading: bool, data: &HudData, force: bool) -> O
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unrecognised_spawn_failures_use_localised_advice() {
+        use crate::plugins::viewer::{i18n, tests::embedded_viewer};
+        let mut app = embedded_viewer(App::new());
+        let reason = VoxelSpawnError::InvalidBone {
+            index: 4,
+            bone: 18,
+            supported: 17,
+        };
+        for expanded in [false, true] {
+            if expanded {
+                i18n::show_expanded_text(&mut app);
+            }
+            let message = spawn_failure(app.world().resource::<Hud>(), &reason);
+            assert!(message.contains(if expanded {
+                "Çhéçķ"
+            } else {
+                "Check the log"
+            }));
+            assert!(!message.contains(&reason.to_string()));
+        }
+    }
+
     #[test]
     fn benchmark_progress_translates_every_phase_and_preserves_counts() {
         use crate::plugins::viewer::{i18n, tests::embedded_viewer};

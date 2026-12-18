@@ -26,7 +26,7 @@ const ANIMATION: &str = include_str!("../crates/bevy_voxel_anim/examples/assets/
 
 // Only the final point is in the camera's field of view. Its second triangle
 // needs index 65,535 when the model has exactly 16,384 points.
-fn model(points: u16, color: LinearRgba) -> std::io::Result<VoxelModelAsset> {
+fn model(points: u16, color: LinearRgba) -> Result<VoxelModelAsset> {
     let mut model = parse_voxel_model(ARM)?;
     model.points.clear();
     for i in 0..points - 1 {
@@ -35,14 +35,13 @@ fn model(points: u16, color: LinearRgba) -> std::io::Result<VoxelModelAsset> {
                 i32::from(i % 32),
                 12 + i32::from(i / 32 % 32),
                 i32::from(i / 1024),
-            )
-            .map_err(std::io::Error::other)?,
+            )?,
             color: LinearRgba::WHITE,
             bone_index: 0,
         });
     }
     model.points.push(VoxelPoint {
-        position: VoxelPosition::new(0, 0, 0).map_err(std::io::Error::other)?,
+        position: VoxelPosition::new(0, 0, 0)?,
         color,
         bone_index: 0,
     });

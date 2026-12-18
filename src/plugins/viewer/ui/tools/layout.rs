@@ -70,8 +70,6 @@ pub(super) fn display_tools(icons: &Icons, show_rot_cycle: bool) -> impl Scene {
                     @tool_button(icons,Control::Hud)
                 ]
             ]
-            --
-            @popup::scene()
         ]
     }
 }

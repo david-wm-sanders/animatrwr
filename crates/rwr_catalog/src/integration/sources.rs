@@ -1,7 +1,8 @@
 //! Register physical roots once, then route a resolved model roster and library independently.
 use super::{AssetSourceBuilder, FileAssetReader};
 use crate::{
-    AnimationOrigin, Catalog, PackageIndex, PackageKey, ResolvedPackage,
+    AnimationOrigin, Catalog, DiscoveryError, PackageIndex, PackageKey, ResolvedPackage,
+    SelectionError,
     discovery::{DiscoveredRoots, DiscoveryOptions},
 };
 use bevy::{asset::AssetPath, prelude::*};
@@ -60,8 +61,8 @@ impl RegisteredRoots {
         &self,
         package: &PackageKey,
         library: Option<&PackageKey>,
-    ) -> Result<(ActivePackage, Catalog), String> {
-        let index = PackageIndex::new(&self.roots).map_err(|e| e.to_string())?;
+    ) -> Result<(ActivePackage, Catalog), SelectionError> {
+        let index = PackageIndex::new(&self.roots)?;
         self.bind(
             index.resolve(package.as_str(), library.map(PackageKey::as_str))?,
             true,
@@ -91,18 +92,18 @@ impl RegisteredRoots {
         Self { roots, sources }
     }
 
-    fn source(&self, path: &Path) -> Result<String, String> {
+    fn source(&self, path: &Path) -> Result<String, SelectionError> {
         self.sources
             .get(path)
             .cloned()
-            .ok_or_else(|| format!("Unregistered asset root '{}'", path.display()))
+            .ok_or_else(|| SelectionError::UnregisteredRoot(path.to_owned()))
     }
 
     fn bind(
         &self,
         resolved: ResolvedPackage<'_>,
         explicit: bool,
-    ) -> Result<(ActivePackage, Catalog), String> {
+    ) -> Result<(ActivePackage, Catalog), SelectionError> {
         let dir = &resolved.package.directory;
         let package = ActivePackage {
             package: resolved.package.key.clone(),
@@ -113,7 +114,11 @@ impl RegisteredRoots {
             models_dir: dir
                 .path
                 .strip_prefix(&dir.source_root)
-                .map_err(|e| e.to_string())?
+                .map_err(|source| DiscoveryError::OutsideRoot {
+                    path: dir.path.clone(),
+                    root: dir.source_root.clone(),
+                    source,
+                })?
                 .join("models"),
             animation_source: self.source(resolved.animations.root())?,
         };
@@ -126,7 +131,7 @@ impl RegisteredRoots {
 impl PackageRequest {
     /// Resolve the initial selection before Bevy creates its asset server.
     /// Registered roots remain available if the default viewer needs the embedded demo.
-    pub fn configure(&self, app: &mut App) -> Result<(), String> {
+    pub fn configure(&self, app: &mut App) -> Result<(), SelectionError> {
         self.configure_with_roots(app, self.discovery.discover()?)
     }
 
@@ -135,7 +140,7 @@ impl PackageRequest {
         &self,
         app: &mut App,
         directories: DiscoveredRoots,
-    ) -> Result<(), String> {
+    ) -> Result<(), SelectionError> {
         let roots = RegisteredRoots::register(app, directories);
         app.insert_resource(roots);
         let registered = app.world().resource::<RegisteredRoots>();
@@ -144,22 +149,21 @@ impl PackageRequest {
             PackageIndex::new(&registered.roots)
         } else {
             if self.animations_from.is_some() {
-                return Err("--animations-from requires --package".into());
+                return Err(SelectionError::PackageRequired);
             }
-            let game = registered.roots.install.clone().ok_or(
-                "RWR installation not found. Pass --rwr-dir <path> or select a standalone --package.",
-            )?;
+            let game = registered
+                .roots
+                .install
+                .clone()
+                .ok_or(DiscoveryError::InstallationNotFound)?;
             // Default startup must never enumerate Workshop items or named packages.
             PackageIndex::new(&DiscoveredRoots {
                 install: Some(game),
                 ..default()
             })
-        }
-        .map_err(|e| format!("Cannot enumerate packages: {e}"))?;
+        }?;
         let key = self.package.as_deref().unwrap_or("game/vanilla");
-        let resolved = index
-            .resolve(key, self.animations_from.as_deref())
-            .map_err(|e| format!("{key}: {e}"))?;
+        let resolved = index.resolve(key, self.animations_from.as_deref())?;
         let (package, files) = registered.bind(resolved, explicit)?;
         eprintln!(
             "[discovery] Package {} ({} candidates), animations {} ({:?})",

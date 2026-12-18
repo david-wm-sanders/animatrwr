@@ -1,7 +1,7 @@
 //! One persistent storage binding for the live characters in this world.
 //! Only the backing GPU allocation grows geometrically. Bevy uploads the
 //! initialised prefix and can reuse the same allocation between updates.
-use super::{VoxelRenderSettings, components::SkeletonData};
+use super::{AllocationError, VoxelRenderSettings, components::SkeletonData};
 use bevy::{
     ecs::{lifecycle::HookContext, world::DeferredWorld},
     mesh::MeshTag,
@@ -54,14 +54,14 @@ impl PoseTable {
     pub(super) fn allocate(
         &mut self,
         buffers: &mut Assets<ShaderBuffer>,
-    ) -> Result<(PoseSlot, Handle<ShaderBuffer>), String> {
+    ) -> Result<(PoseSlot, Handle<ShaderBuffer>), AllocationError> {
         let index = if let Some(index) = self.free.pop() {
             index
         } else {
-            if self.next >= self.limit {
-                return Err(format!("Pose table full ({} character slots)", self.limit));
-            }
-            let index = u16::try_from(self.next).map_err(|_| "Pose slot exceeds 16 bits")?;
+            let index = u16::try_from(self.next)
+                .ok()
+                .filter(|_| self.next < self.limit)
+                .ok_or(AllocationError::PoseTableFull { limit: self.limit })?;
             self.next += 1;
             index
         };
@@ -146,7 +146,10 @@ mod tests {
             let (slot, _) = table.allocate(&mut buffers).unwrap();
             assert_eq!(slot.tag().value, u32::from(index));
         }
-        assert!(table.allocate(&mut buffers).is_err());
+        assert!(matches!(
+            table.allocate(&mut buffers),
+            Err(AllocationError::PoseTableFull { limit: 65_536 })
+        ));
         assert_eq!(table.next, 65_536);
         assert_eq!(buffers.len(), 1);
     }
@@ -196,7 +199,10 @@ mod tests {
             3 * POSE_BYTES
         );
         let failure = world.get::<VoxelSpawnFailed>(failed).unwrap();
-        assert!(failure.reason.contains("Pose table full"));
+        assert!(matches!(
+            failure.reason,
+            VoxelSpawnError::Allocation(AllocationError::PoseTableFull { limit: 3 })
+        ));
         assert!(world.get::<PendingVoxelCharacter>(failed).is_none());
         assert!(world.get::<PoseSlot>(failed).is_none());
         assert!(world.get::<Children>(failed).is_none());

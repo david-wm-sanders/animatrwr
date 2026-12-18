@@ -14,6 +14,8 @@
 //! for strict discovery before Bevy creates its asset server. Use `CatalogAssets`
 //! for selected requests or `CatalogLoading` for the whole catalogue.
 pub mod discovery;
+mod error;
+pub use error::{CompatibilityError, DiscoveryError, PackageCandidate, SelectionError};
 #[cfg(feature = "bevy")]
 pub mod integration;
 mod packages;
@@ -21,7 +23,7 @@ pub use packages::{
     AnimationOrigin, AssetLocation, DiscoveredPackage, PackageIndex, PackageKey, ResolvedPackage,
 };
 
-use discovery::{discover_vanilla_models, find_rwr_install_path, try_find_soldier_animations};
+use discovery::{discover_vanilla_models, installation, try_find_soldier_animations};
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
@@ -39,30 +41,15 @@ pub struct Catalog {
 impl Catalog {
     /// Resolve an override or Steam installation, requiring both scans to succeed.
     /// Join the returned root to each relative path to read the files.
-    pub fn discover(override_path: Option<&Path>) -> Result<(PathBuf, Self), String> {
-        let root = find_rwr_install_path(override_path).ok_or_else(|| match override_path {
-            Some(path) => format!(
-                "Invalid --rwr-dir '{}': expected an installation directory",
-                path.display()
-            ),
-            None => {
-                "RWR installation not found. Pass --rwr-dir <path> to set it manually".to_owned()
-            }
-        })?;
-        let models = discover_vanilla_models(&root).map_err(|error| {
-            format!(
-                "Could not scan RWR models under '{}': {error}",
-                root.display()
-            )
-        })?;
-        let animations = try_find_soldier_animations(&root)
-            .map_err(|error| {
-                format!(
-                    "Could not scan RWR animations under '{}': {error}",
-                    root.display()
-                )
-            })?
-            .ok_or_else(|| format!("Missing soldier_animations.xml under '{}'", root.display()))?;
+    pub fn discover(override_path: Option<&Path>) -> Result<(PathBuf, Self), DiscoveryError> {
+        let root = installation(override_path)?;
+        let models =
+            discover_vanilla_models(&root).map_err(|source| DiscoveryError::ScanModels {
+                root: root.clone(),
+                source,
+            })?;
+        let animations = try_find_soldier_animations(&root)?
+            .ok_or_else(|| DiscoveryError::MissingAnimations(root.clone()))?;
 
         let files = Self::relative_to(&root, models, Some(animations));
         Ok((root, files))
@@ -105,7 +92,7 @@ impl Catalog {
     }
 
     /// Match an exact indexed XML path or one complete stem, ignoring ASCII case for stems.
-    pub fn model_path(&self, name: &str) -> Result<&Path, String> {
+    pub fn model_path(&self, name: &str) -> Result<&Path, SelectionError> {
         if name.to_ascii_lowercase().ends_with(".xml") {
             let normalized = name.replace(['/', '\\'], std::path::MAIN_SEPARATOR_STR);
             if let Some(path) = self
@@ -122,15 +109,12 @@ impl Catalog {
             .map(Vec::as_slice)
             .unwrap_or_default()
         {
-            [] => Err(format!("No discovered model matches '{name}'")),
+            [] => Err(SelectionError::ModelNotFound(name.into())),
             [index] => Ok(&self.models[*index]),
-            matches => {
-                let paths = matches
-                    .iter()
-                    .map(|&i| self.models[i].display().to_string())
-                    .collect::<Vec<_>>();
-                Err(format!("Ambiguous model '{name}': {}", paths.join(", ")))
-            }
+            matches => Err(SelectionError::AmbiguousModel {
+                name: name.into(),
+                candidates: matches.iter().map(|&i| self.models[i].clone()).collect(),
+            }),
         }
     }
 }
@@ -139,7 +123,7 @@ impl Catalog {
 pub fn clip_key(
     names: &HashMap<String, usize, impl std::hash::BuildHasher>,
     name: &str,
-) -> Result<String, String> {
+) -> Result<String, SelectionError> {
     if names.contains_key(name) {
         return Ok(name.to_owned());
     }
@@ -150,14 +134,13 @@ pub fn clip_key(
     // Several aliases may point at one clip. Choose a stable playback key.
     matches.sort_unstable();
     let Some(&(key, index)) = matches.first() else {
-        return Err(format!("Animation '{name}' was not found"));
+        return Err(SelectionError::ClipNotFound(name.into()));
     };
     if matches.iter().any(|&(_, other)| other != index) {
-        let keys = matches
-            .iter()
-            .map(|(key, _)| key.as_str())
-            .collect::<Vec<_>>();
-        return Err(format!("Ambiguous animation '{name}': {}", keys.join(", ")));
+        return Err(SelectionError::AmbiguousClip {
+            name: name.into(),
+            candidates: matches.into_iter().map(|(key, _)| key.clone()).collect(),
+        });
     }
     Ok(key.clone())
 }

@@ -11,10 +11,7 @@ use bevy::prelude::*;
 use bevy::window::{MonitorSelection, WindowMode, WindowResolution};
 use bevy_voxel_anim::VoxelAnimPlugin;
 use cli::Cli;
-use rwr_catalog::{
-    discovery::DiscoveryOptions,
-    integration::{PackageRequest, RegisteredRoots},
-};
+use rwr_catalog::{SelectionError, discovery::DiscoveryOptions, integration::PackageRequest};
 
 fn viewer_window(benchmark: bool, window_size: Option<(u32, u32)>) -> Window {
     let mut window = Window {
@@ -38,6 +35,30 @@ fn viewer_window(benchmark: bool, window_size: Option<(u32, u32)>) -> Window {
         window.mode = WindowMode::BorderlessFullscreen(MonitorSelection::Primary);
     }
     window
+}
+
+// Default viewing can start with the embedded character. Explicit extra roots
+// must be discoverable, even when no initial package was chosen.
+fn configure_viewer_sources(
+    app: &mut App,
+    request: &PackageRequest,
+    benchmark: bool,
+) -> Result<(), SelectionError> {
+    let discovery = &request.discovery;
+    let result = match discovery.discover() {
+        Ok(roots) => request.configure_with_roots(app, roots),
+        Err(error) if !discovery.asset_roots.is_empty() || !discovery.workshop_dirs.is_empty() => {
+            return Err(error.into());
+        }
+        Err(error) => Err(error.into()),
+    };
+    if benchmark || request.package.is_some() {
+        return result;
+    }
+    if let Err(error) = result {
+        eprintln!("[discovery] {error} Using embedded character.");
+    }
+    Ok(())
 }
 
 fn main() -> AppExit {
@@ -76,15 +97,9 @@ fn main() -> AppExit {
     if let Some(language) = args.language {
         app.insert_resource(language);
     }
-    if let Err(error) = request.configure(&mut app) {
-        let extra_roots = !request.discovery.asset_roots.is_empty()
-            || !request.discovery.workshop_dirs.is_empty();
-        let invalid_roots = extra_roots && !app.world().contains_resource::<RegisteredRoots>();
-        if benchmark || request.package.is_some() || invalid_roots {
-            eprintln!("error: {error}");
-            return AppExit::error();
-        }
-        eprintln!("[discovery] {error} Using embedded character.");
+    if let Err(error) = configure_viewer_sources(&mut app, &request, benchmark) {
+        eprintln!("error: {error}");
+        return AppExit::error();
     }
     app.add_plugins((
         DefaultPlugins.set(WindowPlugin {
@@ -130,6 +145,41 @@ mod tests {
         },
         time::{Duration, Instant},
     };
+
+    #[test]
+    fn default_viewer_can_fall_back_but_explicit_selection_and_benchmarks_fail() {
+        use rwr_catalog::{DiscoveryError, integration::RegisteredRoots};
+
+        let dir = tempfile::tempdir().unwrap();
+        let mut request = PackageRequest::default();
+        request.discovery.rwr_dir = Some(dir.path().to_owned());
+        std::fs::create_dir_all(dir.path().join("media/packages")).unwrap();
+        let mut viewer = App::new();
+        configure_viewer_sources(&mut viewer, &request, false).unwrap();
+        assert!(viewer.world().contains_resource::<RegisteredRoots>());
+        assert!(!viewer.world().contains_resource::<DiscoveredRwrFiles>());
+        assert!(matches!(
+            configure_viewer_sources(&mut App::new(), &request, true),
+            Err(SelectionError::PackageNotFound(key)) if key == "game/vanilla"
+        ));
+        request.package = Some("game/missing".into());
+        assert!(matches!(
+            configure_viewer_sources(&mut App::new(), &request, false),
+            Err(SelectionError::PackageNotFound(key)) if key == "game/missing"
+        ));
+        request.package = None;
+        request
+            .discovery
+            .workshop_dirs
+            .push(dir.path().join("absent"));
+        assert!(matches!(
+            configure_viewer_sources(&mut App::new(), &request, false),
+            Err(SelectionError::Discovery(DiscoveryError::InvalidRoot {
+                option: "--workshop-dir",
+                ..
+            }))
+        ));
+    }
 
     #[test]
     fn viewer_and_benchmark_window_defaults() {

@@ -2,6 +2,7 @@ use rwr_data::{
     AnimationSet, Error, Model,
     xml::{AnimationsXml, ModelXml},
 };
+use std::error::Error as _;
 
 const STICK: &str = r#"<stick a="42" b="7"/>"#;
 const MODEL: &str = r#"<model>
@@ -45,6 +46,35 @@ fn particle_metadata_survives_both_validation_paths() {
     let strict = raw.validate().unwrap();
     assert_eq!(strict.particles, limited.particles);
     assert_eq!(strict.sticks, [(0, 1), (1, 0)]);
+}
+
+#[test]
+fn root_errors_distinguish_wrong_and_unreadable_documents() {
+    for (xml, found) in [(CLIPS, "animations"), ("", "no readable root")] {
+        let error = Model::from_xml(xml).unwrap_err();
+        assert!(matches!(
+            error,
+            Error::Root {
+                expected: "model",
+                ..
+            }
+        ));
+        assert_eq!(
+            error.to_string(),
+            format!("Expected <model> root, found {found}")
+        );
+        assert!(error.source().is_none());
+    }
+}
+
+#[test]
+fn malformed_model_exposes_the_original_xml_error() {
+    let xml = MODEL.replace("</model>", "</wrong>");
+    let error = Model::from_xml(&xml).unwrap_err();
+    assert!(matches!(error, Error::Xml(_)));
+    let source = error.source().unwrap();
+    assert!(source.is::<quick_xml::DeError>());
+    assert_eq!(error.to_string(), source.to_string());
 }
 
 #[test]
@@ -112,14 +142,23 @@ fn limited_validation_never_reassigns_an_ignored_first_binding() {
     assert_eq!(model.diagnostics.ignored_groups, [0]);
     assert_eq!(model.diagnostics.duplicate_bindings, 1);
     let bad = text.replacen("index=\"0\"", "index=\"9\"", 1);
+    let error = ModelXml::from_xml(&bad)
+        .unwrap()
+        .validate_constraints(17)
+        .unwrap_err();
     assert!(matches!(
-        ModelXml::from_xml(&bad).unwrap().validate_constraints(17),
-        Err(Error::MissingVoxel {
+        error,
+        Error::MissingVoxel {
             group: 0,
             stick: 17,
             voxel: 9
-        })
+        }
     ));
+    assert_eq!(
+        error.to_string(),
+        "Bone 17 references missing voxel 9 in group 0"
+    );
+    assert!(error.source().is_none());
 }
 
 #[test]
@@ -134,13 +173,6 @@ fn malformed_references_remain_inspectable_before_validation() {
     assert!(matches!(
         Model::from_xml(&MODEL.replace("id=\"42\"", "id=\"7\"")),
         Err(Error::DuplicateParticle { id: 7 })
-    ));
-    assert!(matches!(
-        Model::from_xml(CLIPS),
-        Err(Error::Root {
-            expected: "model",
-            ..
-        })
     ));
 }
 
@@ -186,15 +218,20 @@ fn sorts_frames_stably_and_indexes_clips_in_source_order() {
 fn checks_frame_sizes_across_clips() {
     let position = r#"<position x="4" y="0" z="0"/>"#;
     let text = CLIPS.replace(position, &position.repeat(2));
+    let error = AnimationSet::from_xml(&text).unwrap_err();
     assert!(matches!(
-        AnimationSet::from_xml(&text),
-        Err(Error::ParticleCount {
+        error,
+        Error::ParticleCount {
             clip: 1,
             frame: 0,
             count: 2,
             expected: 1
-        })
+        }
     ));
+    assert_eq!(
+        error.to_string(),
+        "clip 1, frame 0 has 2 particles, expected 1"
+    );
 }
 
 #[test]

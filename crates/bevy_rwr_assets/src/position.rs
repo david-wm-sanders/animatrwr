@@ -1,5 +1,4 @@
 use bevy::math::{IVec3, Vec3};
-use std::fmt;
 
 /// Integer centre of a voxel in model rest space. Each axis fits nine bits.
 ///
@@ -51,28 +50,18 @@ impl TryFrom<IVec3> for VoxelPosition {
 }
 
 /// The first coordinate outside the supported rest grid.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+#[error(
+    "{axis}={value} outside the allowed range {}..={}",
+    VoxelPosition::MIN,
+    VoxelPosition::MAX
+)]
 pub struct VoxelPositionError {
     /// Offending axis in X, Y, Z order.
     pub axis: char,
     /// Original coordinate supplied by the caller.
     pub value: i32,
 }
-
-impl fmt::Display for VoxelPositionError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            f,
-            "{}={} outside the allowed range {}..={}",
-            self.axis,
-            self.value,
-            VoxelPosition::MIN,
-            VoxelPosition::MAX
-        )
-    }
-}
-
-impl std::error::Error for VoxelPositionError {}
 
 #[cfg(test)]
 mod tests {

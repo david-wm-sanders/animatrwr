@@ -130,7 +130,19 @@ fn existing_files_and_aliases_are_never_overwritten() {
         "missing/copy.xml",
     ] {
         let output = export(path, dest, &["--method", "faces"]);
-        assert!(!output.status.success());
+        assert_eq!(output.status.code(), Some(1));
+        assert!(output.stdout.is_empty());
+        let stderr = String::from_utf8(output.stderr).unwrap();
+        let reason = if dest == "missing/copy.xml" {
+            "cannot create temporary file"
+        } else {
+            "destination already exists"
+        };
+        assert!(
+            stderr.contains(&format!("cannot export {dest}: {reason}")),
+            "{stderr}"
+        );
+        assert_eq!(stderr.matches(reason).count(), 1);
         assert_eq!(
             fs::read_to_string(path.join("source.xml")).unwrap(),
             FIXTURE

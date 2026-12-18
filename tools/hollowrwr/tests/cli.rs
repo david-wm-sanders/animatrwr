@@ -25,6 +25,31 @@ fn analysis_reports_both_methods_without_writing_files() {
 }
 
 #[test]
+fn malformed_xml_reports_the_operation_and_cause_once() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(
+        dir.path().join("broken.xml"),
+        "<model><voxels></wrong></model>",
+    )
+    .unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_hollowrwr"))
+        .current_dir(dir.path())
+        .args(["broken.xml", "--analyse"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    assert!(output.stdout.is_empty());
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert_eq!(stderr.lines().count(), 1);
+    assert!(
+        stderr.starts_with("hollowrwr: broken.xml: cannot parse model: "),
+        "{stderr}"
+    );
+    assert_eq!(stderr.matches("ill-formed document").count(), 1, "{stderr}");
+    assert_eq!(stderr.matches("</wrong>").count(), 1, "{stderr}");
+}
+
+#[test]
 fn bad_reference_reports_the_file_and_voxel_on_stderr() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("broken.xml");

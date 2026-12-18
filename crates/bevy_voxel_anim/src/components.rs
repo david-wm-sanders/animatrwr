@@ -153,8 +153,8 @@ pub struct PendingVoxelCharacter {
 /// polling the assets and leaves disposal of the entity to its owner.
 #[derive(Component, Debug)]
 pub struct VoxelSpawnFailed {
-    /// The failed asset or validation error that prevented spawning.
-    pub reason: String,
+    /// The load, validation or allocation error that prevented spawning.
+    pub reason: crate::VoxelSpawnError,
 }
 
 /// Connects a live render child to the character driving its pose.

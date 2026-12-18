@@ -1,6 +1,6 @@
 [package]
 name = "rwr_catalog"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 publish = false
 
@@ -13,6 +13,7 @@ bevy = ["dep:bevy", "dep:bevy_rwr_assets"]
 
 [dependencies]
 quick-xml.workspace = true
+thiserror.workspace = true
 rwr_data = { path = "../rwr_data" }
 bevy = { workspace = true, optional = true, features = ["bevy_asset", "bevy_log"] }
 bevy_rwr_assets = { path = "../bevy_rwr_assets", optional = true }

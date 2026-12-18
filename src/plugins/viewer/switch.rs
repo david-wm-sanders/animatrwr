@@ -15,12 +15,16 @@ use bevy_voxel_anim::{
     spawn_voxel_character_with_playback,
 };
 use rwr_catalog::{
-    PackageKey,
+    PackageKey, SelectionError,
     integration::{
-        ActivePackage, CatalogAssets, CatalogLoading, DiscoveredRwrFiles, LoadedCatalog,
-        RegisteredRoots, Rejections,
+        ActivePackage, CatalogAssets, CatalogLoadError, CatalogLoading, DiscoveredRwrFiles,
+        LoadedCatalog, ModelError, RegisteredRoots, Rejections,
     },
 };
+use std::time::Duration;
+
+// Avoid flashing the progress line for switches that finish in a few frames.
+const PROGRESS_DELAY: Duration = Duration::from_millis(250);
 
 pub(super) struct Request {
     pub package: PackageKey,
@@ -30,7 +34,7 @@ pub(super) struct Request {
 type Resolved = (ActivePackage, DiscoveredRwrFiles);
 
 pub(super) enum Work {
-    Scan(Task<Result<Resolved, String>>),
+    Scan(Task<Result<Resolved, SelectionError>>),
     Load(Box<(Resolved, CatalogLoading)>),
 }
 
@@ -44,10 +48,32 @@ pub(super) enum Progress {
 }
 
 #[derive(Debug)]
+pub(super) struct ParticleMismatch {
+    pub model: String,
+    pub actual: usize,
+    pub required: usize,
+}
+
+#[derive(Debug)]
 pub(super) enum SwitchFailure {
-    Discovery(String),
-    Loading(String),
-    Rejected(Rejections),
+    NoRoots,
+    Discovery(SelectionError),
+    Loading(CatalogLoadError),
+    Rejected {
+        counts: Rejections,
+        mismatch: Option<ParticleMismatch>,
+    },
+}
+
+impl std::fmt::Display for SwitchFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::NoRoots => f.write_str("No registered package roots"),
+            Self::Discovery(error) => error.fmt(f),
+            Self::Loading(error) => error.fmt(f),
+            Self::Rejected { counts, .. } => counts.fmt(f),
+        }
+    }
 }
 
 pub(super) fn setup(mut commands: Commands, assets: Res<AssetServer>) {
@@ -71,6 +97,7 @@ pub(super) fn setup(mut commands: Commands, assets: Res<AssetServer>) {
         },
         BackgroundColor(Color::srgba(0.055, 0.065, 0.085, 0.95)),
         GlobalZIndex(101),
+        Pickable::IGNORE,
         Visibility::Hidden,
     ));
 }
@@ -88,25 +115,31 @@ pub(super) struct Scene<'w, 's> {
 pub(super) fn poll(
     mut commands: Commands,
     mut search: ResMut<SearchState>,
-    mut work: Local<Option<Work>>,
+    (mut work, mut started): (Local<Option<Work>>, Local<Option<Duration>>),
     mut scene: Scene,
     mut assets: CatalogAssets,
     mut progress: Single<(&mut Text, &mut Visibility, &mut Progress)>,
-    hud: Res<Hud>,
+    (hud, time): (Res<Hud>, Res<Time<Real>>),
 ) {
     let (text, visibility, phase) = &mut *progress;
     let Some(request) = &search.request else {
         // Dropping a scan or its pending handles disconnects every completion
         // from the viewer, even if the asset server finishes a cancelled read.
         *work = None;
+        *started = None;
         visibility.set_if_neq(Visibility::Hidden);
         return;
     };
-    let starting = work.is_none();
+    let starting = started.is_none();
+    let since = *started.get_or_insert(time.elapsed());
     let mut next = Progress::Waiting;
     match advance(&mut work, request, &scene, &mut assets, &mut next) {
         Ok(None) => {
-            visibility.set_if_neq(Visibility::Visible);
+            visibility.set_if_neq(if time.elapsed().saturating_sub(since) >= PROGRESS_DELAY {
+                Visibility::Visible
+            } else {
+                Visibility::Hidden
+            });
             if phase.set_if_neq(next) || starting || hud.is_changed() {
                 let key = request.package.as_str();
                 let label = match **phase {
@@ -123,14 +156,7 @@ pub(super) fn poll(
         }
         Err(error) => {
             warn!("Cannot switch to {}: {error}", request.package);
-            search.error = Some(match work.as_mut() {
-                Some(Work::Load(batch)) if batch.1.rejected.total() != 0 => {
-                    warn!("{}", batch.1.rejected);
-                    SwitchFailure::Rejected(std::mem::take(&mut batch.1.rejected))
-                }
-                Some(Work::Load(_)) => SwitchFailure::Loading(error),
-                _ => SwitchFailure::Discovery(error),
-            });
+            search.error = Some(error);
             search.request = None;
         }
         Ok(Some(next)) => {
@@ -146,6 +172,7 @@ pub(super) fn poll(
         }
     }
     *work = None;
+    *started = None;
     **visibility = Visibility::Hidden;
 }
 
@@ -155,7 +182,7 @@ fn advance(
     scene: &Scene,
     assets: &mut CatalogAssets,
     phase: &mut Progress,
-) -> Result<Option<LoadedCatalog>, String> {
+) -> Result<Option<LoadedCatalog>, SwitchFailure> {
     let key = &request.package;
     if !scene.loading.finished {
         *phase = Progress::Waiting;
@@ -166,7 +193,7 @@ fn advance(
             let roots = scene
                 .roots
                 .as_deref()
-                .ok_or("No registered package roots")?
+                .ok_or(SwitchFailure::NoRoots)?
                 .clone();
             let package = key.clone();
             let library = request.library.clone();
@@ -181,7 +208,7 @@ fn advance(
             let Some(result) = block_on(poll_once(task)) else {
                 return Ok(None);
             };
-            let (package, files) = result?;
+            let (package, files) = result.map_err(SwitchFailure::Discovery)?;
             let loading =
                 scene
                     .loading
@@ -194,7 +221,27 @@ fn advance(
             let (ready, total) = loading.progress(assets);
             *phase = Progress::Files(ready, total);
             if ready == total {
-                return loading.poll(assets);
+                return loading.poll(assets).map_err(|error| match error {
+                    CatalogLoadError::NoCompatibleModels if loading.rejected.total() != 0 => {
+                        // Only a single rejection has one unambiguous pair of particle counts.
+                        let mismatch = if let [model] = loading.rejection_details.as_slice()
+                            && let ModelError::Incompatible { actual, required } = &model.error
+                        {
+                            Some(ParticleMismatch {
+                                model: model.name.clone(),
+                                actual: *actual,
+                                required: *required,
+                            })
+                        } else {
+                            None
+                        };
+                        SwitchFailure::Rejected {
+                            counts: std::mem::take(&mut loading.rejected),
+                            mismatch,
+                        }
+                    }
+                    other => SwitchFailure::Loading(other),
+                });
             }
         }
     }

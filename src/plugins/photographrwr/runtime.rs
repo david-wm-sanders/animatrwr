@@ -2,7 +2,10 @@ use super::capture::{self, CaptureStage, PhotoDraws};
 use super::catalogue::{self, Catalogue};
 use super::sampling::Frames;
 use super::sticks;
-use super::{PendingSelection, Selection, SelectionLoader, Subject, shutdown::Preparation};
+use super::{
+    PendingSelection, Selection, SelectionLoader, Subject,
+    shutdown::{Preparation, PreparationError},
+};
 use bevy::render::storage::ShaderBuffer;
 use bevy::{app::ScheduleRunnerPlugin, prelude::*, window::ExitCondition, winit::WinitPlugin};
 use bevy_rwr_assets::{VoxelAnimationAsset, VoxelModelAsset};
@@ -203,7 +206,7 @@ fn wait_for_assets(
                 return;
             }
             let Some(animation) = loader.assets.animations.get(&selection.animations) else {
-                return preparation.fail("Missing animation while planning samples".into());
+                return preparation.fail("Missing animation while planning samples");
             };
             let clip = &animation.clips[animation.name_to_index[&selection.clip]];
             let frames = match Frames::new(clip, &request) {
@@ -271,9 +274,9 @@ struct CharacterAssets<'w, 's> {
 }
 
 impl CharacterAssets<'_, '_> {
-    fn prepared_draws(&self, entity: Entity) -> Result<Option<PhotoDraws>, String> {
+    fn prepared_draws(&self, entity: Entity) -> Result<Option<PhotoDraws>, PreparationError> {
         if let Ok(failure) = self.failures.get(entity) {
-            return Err(failure.reason.clone());
+            return Err(failure.reason.clone().into());
         }
         let Ok((skeleton, &VoxelCount(count), children)) = self.characters.get(entity) else {
             return Ok(None);
@@ -294,12 +297,9 @@ impl CharacterAssets<'_, '_> {
         let framing = super::camera::Framing::from(&*self.request);
         let (width, bias) = snapshot.billboard_extent()?;
         let mut poses = framing.start_model()?;
-        let mut include_pose = |pose: &SkeletonData| -> Result<(), String> {
-            poses.include(
-                &bounds.world_corners(&pose.skin_matrices, world)?,
-                width,
-                bias,
-            )?;
+        let mut include_pose = |pose: &SkeletonData| -> Result<(), PreparationError> {
+            let corners = bounds.world_corners(&pose.skin_matrices, world)?;
+            poses.include(&corners, width, bias)?;
             if self.request.skeleton != SkeletonMode::Disabled {
                 let radius = if self.request.joint_markers {
                     sticks::JOINT_RADIUS
@@ -374,13 +374,13 @@ pub(super) fn save_capture(
     request: &PhotoRequest,
     path: &std::path::Path,
     captured: Option<ResMut<super::CapturedPhoto>>,
-) -> Result<(), String> {
-    let mut photo = captured.ok_or("Missing screenshot")?;
+) -> std::io::Result<()> {
+    let mut photo = captured.ok_or_else(|| std::io::Error::other("Missing screenshot"))?;
     let pixels = photo
         .0
         .data
         .as_deref_mut()
-        .ok_or("Missing screenshot pixels")?;
+        .ok_or_else(|| std::io::Error::other("Missing screenshot pixels"))?;
     super::output::save(
         path,
         request.overwrite,
@@ -388,7 +388,6 @@ pub(super) fn save_capture(
         request.height,
         pixels,
     )
-    .map_err(|error| format!("Cannot save '{}': {error}", path.display()))
 }
 
 #[derive(bevy::ecs::system::SystemParam)]
@@ -426,15 +425,15 @@ fn finish_preparation(
         return;
     }
     if !preparation.stopped() && frames.is_none() {
-        preparation.fail("Missing frame schedule during capture".into());
+        preparation.fail("Missing frame schedule during capture");
     }
     if !preparation.stopped()
         && let Some(frames) = frames.as_deref_mut()
     {
         let path = super::sampling::output_path(&request, frames.index);
         let result = save_capture(&request, &path, captured);
-        if let Err(error) = result {
-            preparation.fail(error);
+        if let Err(source) = result {
+            preparation.fail(PreparationError::Save { path, source });
         } else if matches!(request.sampling, Sampling::Sequence { .. }) {
             frames.index += 1;
             println!(
@@ -453,7 +452,7 @@ fn finish_preparation(
                     preparation.renew("rendering the next sequence frame");
                     return;
                 }
-                preparation.fail("Lost the animation player during sequence capture".into());
+                preparation.fail("Lost the animation player during sequence capture");
             }
         }
     }

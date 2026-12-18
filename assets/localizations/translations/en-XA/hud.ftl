@@ -4,6 +4,10 @@
 
 character-loading = [Ļöåðïñĝ ţĥé çĥåŕåçţéŕ…]
 character-spawn-failed = [Spåwn· fåïléd··: { $reason }]
+character-empty = [Ñö réñðéråblé··· vöxëlš··. Çhöösé·· åñöţhér·· möðél·.]
+# Preserve the animation name exactly as it appears in the library.
+clip-not-found = [Çlïp· “{ $clip }” ïš mïššïñĝ··. Çhöösé·· åñöţhér·· çlïp·.]
+error-check-log = [Çhéçķ·· ţhé lög· för ðéţåïlš··.]
 # The built-in character appears when no installed catalogue is available.
 character-embedded = [· Embedded character ··]
 package-label = [Päçkåġë··]:
@@ -27,8 +31,20 @@ package-scanning = [Scånnïng·· { $package }]
 package-loading = [Löådïng·· { $package }]
 package-loading-progress = [Löådïng·· { $package }   |   { $ready }/{ $total } fïlés·]
 package-cancel-hint = [{ $shortcut } tö cåncél··]
-package-discovery-failed = [Påçķåĝé ðïšçövéŕý fåïļéð: { $reason }]
-package-switch-failed = [Swïtch·· fåïléd··: { $reason }]
+# Popup headings. The reason and recovery advice appear below.
+package-discovery-failed = [Påçķåĝé ðïšçövéŕý fåïļéð]
+package-switch-failed = [Swïtch·· fåïléd··]
+# The key includes the origin, for example game/vanilla.
+package-ambiguous = [Šévéŕål·· påçķåĝéš··· måţçh·· “{ $selector }”. Çhöösé·· å füll· ķéý· šüçh åš { $key }.]
+# Multiple installed directories have the same full key.
+package-key-conflict = [Mülţïplé··· påçķåĝéš··· üšé { $key }. Çhéçķ·· ýöür åššéţ· rööţš··.]
+package-missing-library = [{ $package } håš ñö löçål·· åñïmåţïöñš···. Çhöösé·· åñ åñïmåţïöñ··· lïbråŕý··.]
+# Counts refer to skeleton particles and the number of positions in each animation frame.
+package-particle-mismatch = [{ $model } håš { $actual ->
+    [one] { $actual } påŕţïçlé··
+   *[other] { $actual } påŕţïçléš···
+    }. Ţhïš· lïbråŕý·· réqüïréš·· { $required }. Çhöösé·· å çömpåţïblé··· lïbråŕý··.]
+package-incompatible-models = [{ $summary }. Çhöösé·· å çömpåţïblé··· åñïmåţïöñ··· lïbråŕý··.]
 # Use the total for the plural. The three counts that follow are already formatted.
 package-skipped-models = { $total ->
     [one] Škïppëd·· { $total } model

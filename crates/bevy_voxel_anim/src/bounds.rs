@@ -1,6 +1,6 @@
 //! Bound the voxel centres fetched from storage and include the billboard extent.
 use super::components::{SkeletonData, SkinnedBillboard};
-use super::{SkinnedUniforms, VoxelRenderSettings};
+use super::{BoundsError, SkinnedUniforms, VoxelRenderSettings};
 use bevy::{
     camera::primitives::Aabb,
     math::{Affine3A, Vec3A},
@@ -41,15 +41,15 @@ impl BoneBounds {
         &self,
         matrices: &[Mat4; MAX_BONES],
         world: &GlobalTransform,
-    ) -> Result<Vec<Vec3>, String> {
+    ) -> Result<Vec<Vec3>, BoundsError> {
         if self.bind_boxes().is_empty() {
-            return Err("Cannot frame a character without voxel bounds".into());
+            return Err(BoundsError::Empty);
         }
         let mut corners = Vec::with_capacity(self.bind_boxes().len() * 8);
         for &(bone, bounds) in self.bind_boxes() {
             let skin = matrices[bone];
             if !skin.is_finite() {
-                return Err(format!("Non-finite skin matrix for bone {bone}"));
+                return Err(BoundsError::NonFiniteSkin(bone));
             }
             let transform = world.affine() * Affine3A::from_mat4(skin);
             for i in 0..8 {
@@ -58,9 +58,7 @@ impl BoneBounds {
                 let corner = bounds.center + direction * bounds.half_extents;
                 let point = transform.transform_point3a(corner);
                 if !point.is_finite() {
-                    return Err(format!(
-                        "Non-finite world-space voxel bounds for bone {bone}"
-                    ));
+                    return Err(BoundsError::NonFiniteWorld(bone));
                 }
                 corners.push(point.into());
             }
@@ -224,11 +222,20 @@ mod tests {
     fn rejects_empty_and_non_finite_pose_bounds() {
         let mut skin = [Mat4::IDENTITY; MAX_BONES];
         let world = GlobalTransform::IDENTITY;
-        assert!(BoneBounds::new(&[]).world_corners(&skin, &world).is_err());
+        assert_eq!(
+            BoneBounds::new(&[]).world_corners(&skin, &world),
+            Err(BoundsError::Empty)
+        );
         let bounds = BoneBounds::new(&[voxel(0, IVec3::ZERO)]);
         let invalid = GlobalTransform::from_translation(Vec3::splat(f32::INFINITY));
-        assert!(bounds.world_corners(&skin, &invalid).is_err());
+        assert_eq!(
+            bounds.world_corners(&skin, &invalid),
+            Err(BoundsError::NonFiniteWorld(0))
+        );
         skin[0].x_axis.x = f32::NAN;
-        assert!(bounds.world_corners(&skin, &world).is_err());
+        assert_eq!(
+            bounds.world_corners(&skin, &world),
+            Err(BoundsError::NonFiniteSkin(0))
+        );
     }
 }

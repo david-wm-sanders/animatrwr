@@ -42,7 +42,7 @@ fn main() -> Result<(), String> {
         app.update();
         let world = app.world();
         if let Some(failure) = world.get::<VoxelSpawnFailed>(arm) {
-            return Err(failure.reason.clone());
+            return Err(failure.reason.to_string());
         }
         if let Some(pose) = world.get::<SkeletonData>(arm) {
             let player = world
