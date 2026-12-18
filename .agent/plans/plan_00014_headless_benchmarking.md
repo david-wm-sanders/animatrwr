@@ -1,10 +1,10 @@
 # animatrwr — Headless benchmarks and A/B regression checks
 
-**Status** — Checkpoint C signed off · Stage 4 next · Calibrated on `cf71ec9`
+**Status** — Checkpoint C signed off · Stage 3.5 next · Calibrated on `cf71ec9`
 
 Run routine LAB BENCH comparisons without opening a window. Keep the real viewer, catalogue, animation, HUD and GPU workload. Keep windowed runs as the control for presentation and historical results.
 
-**First consumer** — [Plan 18, 6D.5](plan_00018_voxel_rendering.md#stage-6d--cpu-built-multi-draw-indirect) compares direct and multi-draw indirect submission with compute skinning on both sides. Resume that experiment after Checkpoint D if calibration succeeds. The outline example and optional GPU profiling can follow independently.
+**First consumer** — [Plan 18, 6D.5](plan_00018_voxel_rendering.md#stage-6d--cpu-built-multi-draw-indirect) compares direct and multi-draw indirect submission with compute skinning on both sides. Resume that experiment after Checkpoint D. Explore GPU timings before designing the comparison report. Keep wall-clock comparisons available on every supported adapter.
 
 ## Progress
 
@@ -13,7 +13,8 @@ Run routine LAB BENCH comparisons without opening a window. Keep the real viewer
 | 1 | [Audit existing hosts and share windowless startup](#stage-1--establish-controls-and-share-windowless-startup) | [Complete](#stage-1-windowless-viewer) · A signed off |
 | 2 | [Run LAB BENCH offscreen](#stage-2--run-lab-bench-offscreen) | [Complete](#stage-2-results) · B signed off |
 | 3 | [Verify rendering and calibrate timings](#stage-3--verify-rendering-and-calibrate-timings) | [Complete](#checkpoint-c-decision) · C signed off |
-| 4 | [Automate matched A/B comparisons](#stage-4--automate-matched-ab-comparisons) | Next · D |
+| 3.5 | [Explore GPU timestamps](#stage-35--explore-gpu-timestamps) | Next · C.5 |
+| 4 | [Automate matched A/B comparisons](#stage-4--automate-matched-ab-comparisons) | Pending · D |
 | 5 | [Extend visual regression checks](#stage-5--extend-visual-regression-checks) | Pending · E |
 | 6 | [Verify and document the workflow](#stage-6--verify-and-document-the-workflow) | Pending · F |
 
@@ -215,16 +216,18 @@ Keep all probes out of ordinary runs. The instrumented Standard vertex image run
 
 - Approved headless A/B comparisons for **full-grid playing and paused medians** on this machine. Compare matched offscreen runs, establish A/A noise first and confirm marginal results windowed. Keep windowed and offscreen timing series separate.
 - Keep **partial-grid comparisons, p95 and five-frame transitions** exploratory. Require windowed confirmation for decisions. Keep cold entry separate. Avoid projecting offscreen intervals onto displayed FPS.
-- At Stage 4 verify actual submission paths on each release binary before any indirect comparison. This calibration establishes no direct versus indirect performance result. Recalibrate for different adapters or workloads. Optional timestamp profiling remains deferred.
+- At Stage 4 verify actual submission paths on each release binary before any indirect comparison. This calibration establishes no direct versus indirect performance result. Recalibrate for different adapters or workloads.
 
-#### Optional investigation — GPU timestamps
+### Stage 3.5 — Explore GPU timestamps
 
-- [ ] Check timestamp capability on the selected adapter and enabled device. Investigate Bevy's existing profiling support before adding query management. Keep profiling opt-in and report unsupported measurements explicitly.
-- [ ] Time [compute skinning](../../crates/bevy_voxel_anim/src/render/skinning/dispatch.rs) where a dispatch occurs. Report centre reuse separately. Identify the smallest measurable scope around [voxel draws](../../crates/bevy_voxel_anim/src/render/draw.rs) in the shared opaque pass. Label a whole-pass measurement accordingly. Avoid splitting the pass just to measure it.
-- [ ] Resolve queries into buffered readbacks, associate results with frame IDs and convert ticks using the device period. Read asynchronously and drain outside sampling. Check missing samples and compare profiling on/off overhead.
-- [ ] Record CPU argument construction, upload volume and submission separately. GPU timestamps cannot measure CPU savings from batching. Keep ordinary wall-clock comparisons available regardless of query support.
+Can Bevy explain how much GPU time goes into skinning and drawing the grid? Use a local experiment under `experiments/` with the full-grid Quick workload and `bevy_voxel_anim/experimental-compute-skinning`. Keep profiling opt-in and the ordinary timing CSV unchanged.
 
-**Decision** — Adopt GPU measurements only where their scope and overhead are understood. This investigation can proceed independently of the A/B script and 6D.5.
+- [ ] Check timestamp and pipeline statistics support on the adapter and which features the device enabled. Record unavailable metrics explicitly.
+- [ ] Enable Bevy's `RenderDiagnosticsPlugin` alone first. Inventory CPU and GPU timings and counters. Label `main_opaque_pass_3d` as the whole opaque pass, which includes the [voxel draws](../../crates/bevy_voxel_anim/src/render/draw.rs).
+- [ ] Try one diagnostic span around the [compute skinning pass](../../crates/bevy_voxel_anim/src/render/skinning/dispatch.rs). Distinguish dispatch, paused centre reuse and vertex fallback. Avoid per-character queries or splitting the opaque pass.
+- [ ] Check whether delayed results can be matched to source frames and playback phases. Count missing samples and drain outside sampling. Compare repeated profiling-off and profiling-on runs of the same release build against A/A variation.
+
+**Checkpoint C.5** — Review sample coverage, measurement scope and overhead. Decide which metrics, if any, belong in a separate diagnostic report alongside Stage 4. Keep CPU argument construction, uploads and submission costs separate from GPU timings. If Bevy cannot provide reliable results, record the limitation and defer custom query buffers or external profiling. Stage 4 can proceed with wall-clock measurements alone.
 
 ### Stage 4 — Automate matched A/B comparisons
 
@@ -274,6 +277,7 @@ cargo run --release --locked --example outline_references -- --windowed --output
 | A · Windowless viewer | [Stage 1 checks based on `c8b418e`](#stage-1-windowless-viewer) | Signed off after the user confirmed `cargo dev` worked. Proceed to offscreen LAB BENCH. |
 | B · Offscreen benchmark | [Stage 2 results based on `5cd9f42`](#stage-2-results) | User signed off. Proceed to rendering checks and timing calibration. |
 | C · Calibration | [36 timing runs](#stage-3-timing-controls--cf71ec9) and [24 diagnostics](#stage-3-rendering-and-completion-evidence) · `cf71ec9` | User approved [headless full-grid playing and paused medians](#checkpoint-c-decision). Partial grids, p95 and transitions require windowed confirmation. |
+| C.5 · GPU timestamps | | |
 | D · Matched comparisons | | |
 | E · Reference parity | | |
 | F · Workflow adoption | | |
