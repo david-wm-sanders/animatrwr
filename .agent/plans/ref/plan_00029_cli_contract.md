@@ -1,6 +1,6 @@
 # Plan 00029 — CLI review at Checkpoint A
 
-[Back to the migration plan](../plan_00029_clap_subcommands.md#stage-1--cli-contract-and-migration-inventory)
+[Back to the migration plan](../archive/plan_00029_clap_subcommands.md#stage-1--cli-contract-and-migration-inventory)
 
 ## Proposed help for 0.5.0
 

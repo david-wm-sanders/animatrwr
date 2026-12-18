@@ -1,8 +1,8 @@
 # animatrwr — Organise the CLI around Clap subcommands
 
-**Status** — Complete · Checkpoint D approved · `animatrwr 0.5.0` · CLI baseline `9e6c04f`
+**Status** — Complete · Checkpoint D approved · Archived · `animatrwr 0.5.0` · CLI baseline `9e6c04f`
 
-Make each task discoverable through its own help page. Replace the [flat mode flags](../../src/cli.rs) with typed commands. Keep bare `animatrwr` and `cargo dev` opening the interactive viewer. Verify the migration before adding startup poses and camera presets.
+Make each task discoverable through its own help page. Replace the [flat mode flags](../../../src/cli.rs) with typed commands. Keep bare `animatrwr` and `cargo dev` opening the interactive viewer. Verify the migration before adding startup poses and camera presets.
 
 ## Progress
 
@@ -73,12 +73,12 @@ Arguments below follow the executable name. Remove legacy mode flags in 0.5.0. K
 ## Stage 1 — CLI contract and migration inventory
 
 - [x] Agree the command tree, aliases, short flags, viewer shorthand, clean migration, separate enhancement stages and 0.5.0 milestone.
-- [x] Capture current help, defaults, diagnostics, exit codes and representative package and benchmark output. Inventory [binary fixtures](../../src/main.rs), [package tests](../../tests/package_commands.rs), scripts, docs, skills and user-facing advice embedded in Rust.
+- [x] Capture current help, defaults, diagnostics, exit codes and representative package and benchmark output. Inventory [binary fixtures](../../../src/main.rs), [package tests](../../../tests/package_commands.rs), scripts, docs, skills and user-facing advice embedded in Rust.
 - [x] Sketch root, `view`, `benchmark`, `packages check` and `render sequence` help. Compare missing output, unknown commands, misplaced viewer arguments, `sequence --time` and missing package keys. Include a migration hint for retired mode flags where practical.
 
 ### Stage 1 results · `9e6c04f`
 
-Review the [five help sketches](ref/plan_00029_cli_contract.md#proposed-help-for-050) and [argument boundaries](ref/plan_00029_cli_contract.md#dispatch-boundaries-to-test). Only the 0.4.3 column below has run. The replacement parser starts after review.
+Review the [five help sketches](../ref/plan_00029_cli_contract.md#proposed-help-for-050) and [argument boundaries](../ref/plan_00029_cli_contract.md#dispatch-boundaries-to-test). Only the 0.4.3 column below has run. The replacement parser starts after review.
 
 | 0.4.3 invocation | Observed behaviour · exit 2 unless noted | Proposed 0.5.0 behaviour · exit 2 |
 | --- | --- | --- |
@@ -93,12 +93,12 @@ Review the [five help sketches](ref/plan_00029_cli_contract.md#proposed-help-for
 
 | Area | Work to carry forward |
 | --- | --- |
-| [Parser](../../src/cli.rs) and [dispatch](../../src/main.rs) | Move examples, argument groups and six parser tests. Preserve window and fallback tests. Update the padding test and all five ignored GPU tests via the shared capture, skeleton and catalogue fixtures. |
-| [Package reports](../../src/packages.rs) and [seven process tests](../../tests/package_commands.rs) | Keep discovery ahead of Bevy. The harness prepends `--rwr-dir` and sets an invalid GPU backend. Rewrite invalid combinations as meaningful subcommand conflicts so retired flags alone cannot make them pass. Preserve rejection causes and stream separation. |
-| Embedded guidance | Change [sampling advice](../../src/plugins/photographrwr/sampling.rs) to `render sequence` without `--fps`. Replace [the catalogue comment](../../src/plugins/photographrwr/mod.rs) mentioning `--all-models`. Camera, overwrite, benchmark and discovery hints retain their flags. Keep [catalogue errors](../../crates/rwr_catalog/src/error.rs) independent of Clap. |
-| User commands | Update [README](../../README.md) package, rotation, timing, export, skeleton and camera sections. Check shorthand in the [viewer guide](../../docs/viewer-development.md). [Cargo aliases](../../.cargo/config.toml) and [Convert-Sequence.ps1](../../scripts/Convert-Sequence.ps1) need no syntax change. The converter consumes frames directly. |
-| Skills | Update [LAB BENCH](../skills/benchmark-lab-bench/SKILL.md), [Photographrwr](../skills/photographrwr/SKILL.md), [hand authoring](../skills/hand-author-rwr-animations/SKILL.md) and [Wave v02](../skills/hand-author-rwr-animations/references/wave-v02.md). Split shared PowerShell arrays into roots, positional check key and render selection. |
-| Active plans | Reconcile the future `--headless` proposal in [14](plan_00014_headless_benchmarking.md) and forward-looking capture recipes in [15](plan_00015_experimental_animation_authoring.md), [20](plan_00020_extended_voxel_rigs.md) and [24](plan_00024_forearm_transport_symmetry.md). Keep historical commands in [18](plan_00018_voxel_rendering.md), the backlog and archives. Other tools own their flags. |
+| [Parser](../../../src/cli.rs) and [dispatch](../../../src/main.rs) | Move examples, argument groups and six parser tests. Preserve window and fallback tests. Update the padding test and all five ignored GPU tests via the shared capture, skeleton and catalogue fixtures. |
+| [Package reports](../../../src/packages.rs) and [seven process tests](../../../tests/package_commands.rs) | Keep discovery ahead of Bevy. The harness prepends `--rwr-dir` and sets an invalid GPU backend. Rewrite invalid combinations as meaningful subcommand conflicts so retired flags alone cannot make them pass. Preserve rejection causes and stream separation. |
+| Embedded guidance | Change [sampling advice](../../../src/plugins/photographrwr/sampling.rs) to `render sequence` without `--fps`. Replace [the catalogue comment](../../../src/plugins/photographrwr/mod.rs) mentioning `--all-models`. Camera, overwrite, benchmark and discovery hints retain their flags. Keep [catalogue errors](../../../crates/rwr_catalog/src/error.rs) independent of Clap. |
+| User commands | Update [README](../../../README.md) package, rotation, timing, export, skeleton and camera sections. Check shorthand in the [viewer guide](../../../docs/viewer-development.md). [Cargo aliases](../../../.cargo/config.toml) and [Convert-Sequence.ps1](../../../scripts/Convert-Sequence.ps1) need no syntax change. The converter consumes frames directly. |
+| Skills | Update [LAB BENCH](../../skills/benchmark-lab-bench/SKILL.md), [Photographrwr](../../skills/photographrwr/SKILL.md), [hand authoring](../../skills/hand-author-rwr-animations/SKILL.md) and [Wave v02](../../skills/hand-author-rwr-animations/references/wave-v02.md). Split shared PowerShell arrays into roots, positional check key and render selection. |
+| Active plans | Reconcile the future `--headless` proposal in [14](../plan_00014_headless_benchmarking.md) and forward-looking capture recipes in [15](../plan_00015_experimental_animation_authoring.md), [20](../plan_00020_extended_voxel_rigs.md) and [24](../plan_00024_forearm_transport_symmetry.md). Keep historical commands in [18](../plan_00018_voxel_rendering.md), the backlog and archives. Other tools own their flags. |
 
 ### Reproduce the baseline
 
@@ -119,7 +119,7 @@ $exe = './target/release/animatrwr.exe'
 
 **Tests and defaults** — Nine binary and seven package tests passed. Five GPU tests remained ignored. Both help switches produced the same 79 lines on stdout, headed `Usage: animatrwr.exe [OPTIONS]`. Help and version exited 0. Release rejected `en-XA`, zero window width, markers without sticks, zero FPS and a JPEG destination with exit 2 before discovery.
 
-- Viewer defaults from code and tests are borderless fullscreen on the primary monitor, FIFO, system language with en-GB fallback, hidden rotation controls and local transport at 150–175°. The [catalogue](../../src/plugins/viewer/catalog.rs) prefers `soldier_agent_female` and `still`. Preserve the embedded fallback for automatic viewing. Explicit packages, invalid extra roots and benchmarks fail strictly.
+- Viewer defaults from code and tests are borderless fullscreen on the primary monitor, FIFO, system language with en-GB fallback, hidden rotation controls and local transport at 150–175°. The [catalogue](../../../src/plugins/viewer/catalog.rs) prefers `soldier_agent_female` and `still`. Preserve the embedded fallback for automatic viewing. Explicit packages, invalid extra roots and benchmarks fail strictly.
 - Photographrwr defaults to `still` at 0 s, 1024 × 1024, zero yaw, pitch and roll, 45° vertical FOV, 1× zoom, automatic centre and distance, 5% padding, no skeleton, no markers and no overwrite. Sequences default to authored keys. No viewer session or PNG export was needed for this inventory.
 
 **Installed packages** — All four package commands above exited 0. Inventory printed 26 tab-separated rows under `Key`, `Origin`, `Display name`, `Models directory` and `Local animations`. Discovery messages and the skipped invisible placeholder went to stderr.
@@ -152,18 +152,18 @@ exit_5_frames,3,7.603,7.770
 
 ## Stage 2 — Shared arguments and module structure
 
-- [x] Keep [`src/cli.rs`](../../src/cli.rs) as the root parser. Split `common.rs`, `view.rs`, `benchmark.rs`, `packages.rs`, `render.rs` and `tests.rs` under `src/cli/`. Keep execution in [main](../../src/main.rs) and [package reporting](../../src/packages.rs).
+- [x] Keep [`src/cli.rs`](../../../src/cli.rs) as the root parser. Split `common.rs`, `view.rs`, `benchmark.rs`, `packages.rs`, `render.rs` and `tests.rs` under `src/cli/`. Keep execution in [main](../../../src/main.rs) and [package reporting](../../../src/packages.rs).
 - [x] Use Clap’s [derive API](https://docs.rs/clap/latest/clap/_derive/index.html) for nested `Subcommand` enums, shared `Args` and command-specific `ValueEnum` types. Reserve [global options](https://docs.rs/clap/latest/clap/struct.Arg.html#method.global) for discovery. Keep Clap types in the binary.
-- [x] Reuse existing parsers for names, dimensions, roots, rotation and camera values. Preserve OS-native paths, negative angles and signed targets. Use [typed errors](../../docs/architecture.md#error-handling) where validation needs context. Test the command tree with Clap’s debug assertions.
+- [x] Reuse existing parsers for names, dimensions, roots, rotation and camera values. Preserve OS-native paths, negative angles and signed targets. Use [typed errors](../../../docs/architecture.md#error-handling) where validation needs context. Test the command tree with Clap’s debug assertions.
 - [x] Build and test the new command groups alongside the current entry point until Stage 5 can switch dispatch in one buildable change. Avoid shipping two public syntaxes.
 
 ### Stage 2 results · based on `3098611`
 
-At Stage 2 the [root parser](../../src/cli.rs) exported the 0.4.3 interface to the executable. Binary tests also compiled the four new command groups. Stage 5 removed the temporary test gates and legacy module together, migrating its tests. Use `CommandLine::parse_args` for the new interface so it includes discovery.
+At Stage 2 the [root parser](../../../src/cli.rs) exported the 0.4.3 interface to the executable. Binary tests also compiled the four new command groups. Stage 5 removed the temporary test gates and legacy module together, migrating its tests. Use `CommandLine::parse_args` for the new interface so it includes discovery.
 
-**Discovery** — Clap 4.6.7 propagates the deepest explicit occurrence of a global option across command levels. This can discard earlier values of repeatable options. Register the same [discovery arguments](../../src/cli/common.rs) at every level and collect them from root to leaf. Preserve the order of each list and reject a second `--rwr-dir` anywhere. The application now uses the already locked `clap_lex` directly to split `ALIAS=PATH` at the first equals sign. Only the alias needs Unicode.
+**Discovery** — Clap 4.6.7 propagates the deepest explicit occurrence of a global option across command levels. This can discard earlier values of repeatable options. Register the same [discovery arguments](../../../src/cli/common.rs) at every level and collect them from root to leaf. Preserve the order of each list and reject a second `--rwr-dir` anywhere. The application now uses the already locked `clap_lex` directly to split `ALIAS=PATH` at the first equals sign. Only the alias needs Unicode.
 
-**Verification** — 17 binary tests and seven package tests passed. The [eight new tests](../../src/cli/tests.rs) include Clap debug assertions, help for all eight leaf commands, mixed root placement, a non-Unicode Windows path, signed camera inputs and invalid values. Five existing GPU tests stayed ignored. The debug executable matched the Stage 1 exit codes and both output streams byte for byte on 19 cases. Excluded the release-only rejection of `--language en-XA`, which opens the viewer in debug builds. No interactive or timed run.
+**Verification** — 17 binary tests and seven package tests passed. The [eight new tests](../../../src/cli/tests.rs) include Clap debug assertions, help for all eight leaf commands, mixed root placement, a non-Unicode Windows path, signed camera inputs and invalid values. Five existing GPU tests stayed ignored. The debug executable matched the Stage 1 exit codes and both output streams byte for byte on 19 cases. Excluded the release-only rejection of `--language en-XA`, which opens the viewer in debug builds. No interactive or timed run.
 
 ```powershell
 cargo fmt --all --check
@@ -179,7 +179,7 @@ cargo test --locked -p animatrwr --bin animatrwr --test package_commands
 
 ### Stage 3 results · based on `e3fe944`
 
-Both parsers use the same [viewer startup code](../../src/main.rs). In [binary tests](../../src/cli/tests.rs), bare options and `view` produce the same settings. Automatic viewing can fall back to the embedded character. Explicit `-p game/vanilla` and timed runs fail against an empty installation. Misplaced viewer options fail on either side of a command, including an explicitly supplied default.
+Both parsers use the same [viewer startup code](../../../src/main.rs). In [binary tests](../../../src/cli/tests.rs), bare options and `view` produce the same settings. Automatic viewing can fall back to the embedded character. Explicit `-p game/vanilla` and timed runs fail against an empty installation. Misplaced viewer options fail on either side of a command, including an explicitly supplied default.
 
 All three benchmark spellings select Quick, full grid and no skeleton by default. Tests checked independent preset, grid and overlay choices against the actual Bevy resources and fixed 800 × 600 AutoNoVsync window configuration. The timing and CSV code is unchanged. The executable still accepts the 0.4.3 syntax until Stage 5.
 
@@ -205,25 +205,25 @@ All three benchmark spellings select Quick, full grid and no skeleton by default
 
 ### Stage 4 results · based on `4865d56`
 
-The [package dispatcher](../../src/packages.rs) now matches [three typed commands](../../src/cli/packages.rs) before Bevy starts. It preserves discovery, selection and compatibility errors until presentation. The temporary 0.4.3 adapter at `757b2eb:src/cli/legacy.rs` read inventory switches until Stage 5 passed the parsed command directly to `packages::run`.
+The [package dispatcher](../../../src/packages.rs) now matches [three typed commands](../../../src/cli/packages.rs) before Bevy starts. It preserves discovery, selection and compatibility errors until presentation. The temporary 0.4.3 adapter at `757b2eb:src/cli/legacy.rs` read inventory switches until Stage 5 passed the parsed command directly to `packages::run`.
 
-- **New syntax** — [Binary tests](../../src/cli/tests.rs) parsed all three tasks, checked help and invalid combinations and ran the dispatcher against two named roots. The same short name in both roots produced ambiguity for both model package and animation library. A missing positional key suggests `animatrwr packages list`.
+- **New syntax** — [Binary tests](../../../src/cli/tests.rs) parsed all three tasks, checked help and invalid combinations and ran the dispatcher against two named roots. The same short name in both roots produced ambiguity for both model package and animation library. A missing positional key suggests `animatrwr packages list`.
 - **Current executable** — With `WGPU_BACKEND=invalid`, replayed seven package cases from `target/cli-migration/9e6c04f/cases.json`. Inventory, vanilla, winter with explicit vanilla animations and batch exited 0. Missing library and unknown package exited 1. Missing key exited 2. Both streams matched Stage 1 byte for byte.
-- **Rejections** — Stage 1 had no rejected installed models. Compared five additional cases with the Stage 3 release executable using disposable fixtures based on [package_commands.rs](../../tests/package_commands.rs). Two Workshop roots, two named roots, ambiguous package and library keys, three per-file rejection causes and batch results matched on stdout, stderr and exit status. Repeat process checks with the new spelling once Stage 5 switches dispatch.
+- **Rejections** — Stage 1 had no rejected installed models. Compared five additional cases with the Stage 3 release executable using disposable fixtures based on [package_commands.rs](../../../tests/package_commands.rs). Two Workshop roots, two named roots, ambiguous package and library keys, three per-file rejection causes and batch results matched on stdout, stderr and exit status. Repeat process checks with the new spelling once Stage 5 switches dispatch.
 
 The [Stage 2 check commands](#stage-2-results--based-on-3098611) passed, including 26 binary and seven package tests. Five GPU tests stayed ignored.
 
 ## Stage 5 — Photographrwr commands
 
-- [x] Convert each task into the existing [`PhotoRequest` and `Sampling`](../../src/plugins/photographrwr/runtime.rs). Require a `PathBuf` for output so conversion can drop the current `expect`. Validate file versus directory, overwrite protection, numeric ranges and skeleton options before rendering.
+- [x] Convert each task into the existing [`PhotoRequest` and `Sampling`](../../../src/plugins/photographrwr/runtime.rs). Require a `PathBuf` for output so conversion can drop the current `expect`. Validate file versus directory, overwrite protection, numeric ranges and skeleton options before rendering.
 - [x] Preserve windowless capture, automatic framing, authored keys, fixed-rate sampling and catalogue behaviour. Verify matching requests with existing camera values before introducing presets. Keep dimensions testable during the transition to `--size`.
-- [x] Switch the entry point to one match on the validated command. Remove the flat mode parser. Migrate executable tests and diagnostics, including [sampling advice](../../src/plugins/photographrwr/sampling.rs). Reject retired flags before discovery.
+- [x] Switch the entry point to one match on the validated command. Remove the flat mode parser. Migrate executable tests and diagnostics, including [sampling advice](../../../src/plugins/photographrwr/sampling.rs). Reject retired flags before discovery.
 
 **Checkpoint B** — Compare equivalent requests, output and failure behaviour with the baseline before implementing new startup and camera features.
 
 ### Stage 5 results · based on `757b2eb`
 
-The [entry point](../../src/main.rs) now dispatches a validated viewer, package or render request. [Render tasks](../../src/cli/render.rs) own their output paths and sampling options. Invalid arguments exit 2 before discovery. Existing file protection still applies during publication. Bare viewing and viewer shorthand remain available. Retired switches give migration hints. Keep `--width` and `--height` until Stage 7 and version 0.4.3 until Stage 9.
+The [entry point](../../../src/main.rs) now dispatches a validated viewer, package or render request. [Render tasks](../../../src/cli/render.rs) own their output paths and sampling options. Invalid arguments exit 2 before discovery. Existing file protection still applies during publication. Bare viewing and viewer shorthand remain available. Retired switches give migration hints. Keep `--width` and `--height` until Stage 7 and version 0.4.3 until Stage 9.
 
 **PNG comparison** — Built with `cargo build --release --locked --bin animatrwr`. Compared the Stage 3 release executable (`4865d56`, flat CLI) with Stage 5 on the same installation. All 48 relative paths and SHA-256 hashes matched. Local captures, logs and manifests are under `target/cli-migration/757b2eb-stage5/{before,after}/`. Each command below also takes `-o <destination>`.
 
@@ -250,20 +250,20 @@ animatrwr view --paused
 animatrwr view costume_panda -t 0.35
 ```
 
-- [x] Allow each override independently. Preserve [preferred model and clip selection](../../src/plugins/viewer/catalog.rs) for omitted values. Reuse [catalogue lookup](../../crates/rwr_catalog/src/lib.rs) for model stems, exact relative XML paths, clip names and numeric aliases. Report missing, ambiguous or incompatible explicit selections without silently choosing a different character.
+- [x] Allow each override independently. Preserve [preferred model and clip selection](../../../src/plugins/viewer/catalog.rs) for omitted values. Reuse [catalogue lookup](../../../crates/rwr_catalog/src/lib.rs) for model stems, exact relative XML paths, clip names and numeric aliases. Report missing, ambiguous or incompatible explicit selections without silently choosing a different character.
 - [x] Resolve once when the intended catalogue is ready. Retain the requested settings while the embedded demo is temporary. Test automatic fallback when no installation is available. Keep subsequent picker selections, package changes and grid transitions independent of the startup request.
-- [x] Use [initial playback state](../../crates/bevy_voxel_anim/src/spawn.rs) and match [Photographrwr timing](../../src/plugins/photographrwr/sampling.rs). Apply clip speed once, wrap loops and clamp one-shots. Check the first visible pose, pause, resume and end states. Compare a paused viewer pose against `render shot` at the same time.
+- [x] Use [initial playback state](../../../crates/bevy_voxel_anim/src/spawn.rs) and match [Photographrwr timing](../../../src/plugins/photographrwr/sampling.rs). Apply clip speed once, wrap loops and clamp one-shots. Check the first visible pose, pause, resume and end states. Compare a paused viewer pose against `render shot` at the same time.
 
 ### Stage 6 results · based on `620d487`
 
 The positional model requires `view`. Playback flags also work in viewer shorthand. An explicit `-t 0` requests the exact first pose. With no overrides the viewer retains its normal startup behaviour.
 
-- **Selection** — [ViewerStartup](../../src/plugins/viewer/catalog/startup.rs) waits for the catalogue result. Resolve the stem or exact path against all candidates, then use the [source-qualified model path](../../crates/rwr_catalog/src/integration.rs) to find the accepted handle or the rejection cause. This avoids reloading XML or silently choosing a surviving duplicate. Explicit selection failures exit with an error. Automatic fallback can apply playback settings to the embedded character.
-- **Playback** — [Shared pose timing](../../src/plugins/playback.rs) converts playback seconds to clip time. Hold the first sample through animation evaluation to avoid advancing by the loading frame's delta. Resume afterwards unless paused or at a one-shot endpoint. The request is consumed once. Package switching continues to carry the user's current playback state.
-- **Tests** — [Windowless fixtures](../../src/plugins/viewer/tests/startup.rs) cover case and alias resolution, a rejected duplicate, an exact nested XML path, fallback, a 2× clip, looping, one-shot completion, Space, picker and grid changes. The [package switching fixture](../../src/plugins/viewer/ui/search/picker_tests.rs) resumes a paused demo before changing libraries and confirms the new character keeps playing.
+- **Selection** — [ViewerStartup](../../../src/plugins/viewer/catalog/startup.rs) waits for the catalogue result. Resolve the stem or exact path against all candidates, then use the [source-qualified model path](../../../crates/rwr_catalog/src/integration.rs) to find the accepted handle or the rejection cause. This avoids reloading XML or silently choosing a surviving duplicate. Explicit selection failures exit with an error. Automatic fallback can apply playback settings to the embedded character.
+- **Playback** — [Shared pose timing](../../../src/plugins/playback.rs) converts playback seconds to clip time. Hold the first sample through animation evaluation to avoid advancing by the loading frame's delta. Resume afterwards unless paused or at a one-shot endpoint. The request is consumed once. Package switching continues to carry the user's current playback state.
+- **Tests** — [Windowless fixtures](../../../src/plugins/viewer/tests/startup.rs) cover case and alias resolution, a rejected duplicate, an exact nested XML path, fallback, a 2× clip, looping, one-shot completion, Space, picker and grid changes. The [package switching fixture](../../../src/plugins/viewer/ui/search/picker_tests.rs) resumes a paused demo before changing libraries and confirms the new character keeps playing.
 - **Installed comparison** — `cargo test --locked -p animatrwr --lib installed_panda_matches_photographrwr_shot -- --ignored` passed. The first paused viewer pose and a GPU photograph of `game/vanilla` → `costume_panda` → `running` at 0.35 s had exactly equal joint positions and skin matrices with default local transport. Compared before camera projection. The 1,024 × 1,024 reference from `render shot costume_panda -a running -t 0.35 -o target/cli-migration/620d487-stage6/panda.png` is available locally for interactive review.
 
-**Verification** — `cargo fmt --all --check`, `cargo check --workspace --all-targets --locked`, `cargo test --workspace --locked` (309 passed, 25 ignored), `cargo test --locked -p rwr_catalog --features bevy` and both [strict Clippy checks](../../README.md#rust-and-clippy-checks) passed. The installed comparison above ran separately. Checked `view --help` and the PNG. Interactive `cargo dev` remains with the user.
+**Verification** — `cargo fmt --all --check`, `cargo check --workspace --all-targets --locked`, `cargo test --workspace --locked` (309 passed, 25 ignored), `cargo test --locked -p rwr_catalog --features bevy` and both [strict Clippy checks](../../../README.md#rust-and-clippy-checks) passed. The installed comparison above ran separately. Checked `view --help` and the PNG. Interactive `cargo dev` remains with the user.
 
 ## Stage 7 — Camera presets and resolution
 
@@ -279,11 +279,11 @@ The positional model requires `view`. Playback flags also work in viewer shortha
 | `top` | 0° | 90° | +Y |
 | `oblique` | 45° | 35.264° | Elevated three-quarter perspective |
 
-- [x] Check [orientation](../../src/plugins/photographrwr/camera.rs) against explicit angles, including top at 90°, `--camera oblique --pitch 0` and portrait and landscape images. Confirm fixed sequence framing and per-model catalogue fitting. Reserve true isometric views for future orthographic projection.
+- [x] Check [orientation](../../../src/plugins/photographrwr/camera.rs) against explicit angles, including top at 90°, `--camera oblique --pitch 0` and portrait and landscape images. Confirm fixed sequence framing and per-model catalogue fitting. Reserve true isometric views for future orthographic projection.
 
 ### Stage 7 results · based on `c378bdd`
 
-The [render parser](../../src/cli/render.rs) resolves preset angles before creating the existing perspective request. Only omitted axes inherit the preset. The render tasks share the viewer's dimension parser and default to 1024 × 1024. Retired dimension flags suggest `--size`. All three help pages list the six presets.
+The [render parser](../../../src/cli/render.rs) resolves preset angles before creating the existing perspective request. Only omitted axes inherit the preset. The render tasks share the viewer's dimension parser and default to 1024 × 1024. Retired dimension flags suggest `--size`. All three help pages list the six presets.
 
 **Image comparison** — Captured the explicit angles above with the Stage 6 debug executable, then repeated with presets and `--size`. All 48 PNG paths, dimensions and SHA-256 digests matched. Local images, command logs and hashes are under `target/cli-migration/c378bdd-stage7/{explicit,preset}/`.
 
@@ -300,7 +300,7 @@ The [render parser](../../src/cli/render.rs) resolves preset angles before creat
 
 ## Stage 8 — Documentation and migration guide
 
-- [x] Add a short deprecation note to the [README](../../README.md). Keep the old-to-new table in this plan only. Update the [viewer guide](../../docs/viewer-development.md), [benchmark](../skills/benchmark-lab-bench/SKILL.md), [Photographrwr](../skills/photographrwr/SKILL.md), [hand-authoring](../skills/hand-author-rwr-animations/SKILL.md) and [worked example](../skills/hand-author-rwr-animations/references/wave-v02.md). Review scripts and active plans. Preserve historical commands alongside recorded revisions.
+- [x] Add a short deprecation note to the [README](../../../README.md). Keep the old-to-new table in this plan only. Update the [viewer guide](../../../docs/viewer-development.md), [benchmark](../../skills/benchmark-lab-bench/SKILL.md), [Photographrwr](../../skills/photographrwr/SKILL.md), [hand-authoring](../../skills/hand-author-rwr-animations/SKILL.md) and [worked example](../../skills/hand-author-rwr-animations/references/wave-v02.md). Review scripts and active plans. Preserve historical commands alongside recorded revisions.
 - [x] Move PowerShell package argument arrays after the relevant command. Adapt `--package` to a positional key for `packages check`. Check examples with quoted paths, repeated roots, negative targets and Cargo’s `--` separator.
 
 ### Stage 8 results · based on `f14db2e`
@@ -314,11 +314,11 @@ The README documents current commands and briefly flags the deprecated CLI. The 
 
 ## Stage 9 — Final verification and release
 
-- [x] Run the [workspace checks](../../README.md#rust-and-clippy-checks), parser tests and binary fixtures. Verify help and successful commands exit 0, runtime failures exit 1 and usage errors exit 2. Compare package reports, benchmark CSV, render paths and diagnostics against Stage 1. Use the relevant skills for benchmark and render checks.
+- [x] Run the [workspace checks](../../../README.md#rust-and-clippy-checks), parser tests and binary fixtures. Verify help and successful commands exit 0, runtime failures exit 1 and usage errors exit 2. Compare package reports, benchmark CSV, render paths and diagnostics against Stage 1. Use the relevant skills for benchmark and render checks.
 - [x] Check all three render tasks, both benchmark aliases and every package operation.
 - [x] Remove conflicting spelling suggestions when a migration hint already gives the exact command. Preserve ordinary typo suggestions.
 - [x] Confirm bare `cargo dev`, viewer shorthand and explicit startup with the user.
-- [x] Immediately before the release commit, bump only [`animatrwr`](../../Cargo.toml) from 0.4.3 to 0.5.0 and refresh [Cargo.lock](../../Cargo.lock). Verify the locked build and `animatrwr --version`.
+- [x] Immediately before the release commit, bump only [`animatrwr`](../../../Cargo.toml) from 0.4.3 to 0.5.0 and refresh [Cargo.lock](../../../Cargo.lock). Verify the locked build and `animatrwr --version`.
 
 **Checkpoint D** — Review final help, migration guidance, evidence and any limitations before release.
 
@@ -327,7 +327,7 @@ The README documents current commands and briefly flags the deprecated CLI. The 
 Local reports and images are under `target/cli-migration/0efd74a-stage9/`. The Stage 1 baseline covers command behaviour and Quick output. The first matched set of PNGs comes from the pre-migration executable saved in Stage 5.
 
 - **Workspace** — `cargo fmt --all --check`, `cargo check --workspace --all-targets --locked`, `cargo test --workspace --locked` (311 passed, 25 ignored) and both strict Clippy checks passed. The focused run covered 27 binary tests and eight package process tests. All five ignored Photographrwr binary fixtures passed separately. Both standalone and Bevy-enabled catalogue suites passed.
-- **Migration hints** — Clap suggested `--help` for `--check-all-packages` and `--package` for `--list-packages`. [The CLI](../../src/cli.rs) now drops a competing flag guess and its usage line when supplying a known replacement. [Process tests](../../tests/package_commands.rs) check the hints and preserve the `rendr` → `render` correction. Repeated the workspace and focused checks after the fix.
+- **Migration hints** — Clap suggested `--help` for `--check-all-packages` and `--package` for `--list-packages`. [The CLI](../../../src/cli.rs) now drops a competing flag guess and its usage line when supplying a known replacement. [Process tests](../../../tests/package_commands.rs) check the hints and preserve the `rendr` → `render` correction. Repeated the workspace and focused checks after the fix.
 - **Release commands** — All 20 cases matched the Stage 1 exit codes. Help and successful commands returned 0, missing packages and libraries returned 1, and invalid arguments returned 2 before discovery. All six installed package cases matched stdout and stderr byte for byte. Checked help for all tasks and both aliases.
 - **Photographrwr** — Repeated the [five Stage 5 captures](#stage-5-results--based-on-757b2eb) with `-s WIDTHxHEIGHT`. All 48 relative paths and SHA-256 hashes matched both saved sets. Inspected the running agent, panda overlay sequence and winter character. Catalogue export saved all 23 winter models with one cached geometry at peak.
 - **Quick LAB BENCH** — Ran `animatrwr bench` and `animatrwr lab` separately on the RTX 5070 Ti with Vulkan, driver 617.42. Both matched Stage 1's full-grid settings, cache and binding counts, CSV header, scenario order and sample counts. Each ran 266 models and 562,442 points at 800 × 600 with VSync off. Playback median and p95 were 1.624 and 2.210 ms for `bench`, 1.637 and 2.223 ms for `lab`. One run per alias verifies dispatch and reporting only.
@@ -347,7 +347,7 @@ cargo dev -- view costume_panda -a running --paused -t 0.35
 | Checkpoint | Revision and evidence | Decision |
 | --- | --- | --- |
 | Interface | `284a413` · User review | Option B and the 0.5.0 migration approved. Separate the command migration from startup and camera enhancements. |
-| A · Help and inventory | `9e6c04f` · 16 tests passed, 20 release cases and one Quick run · [Help sketches](ref/plan_00029_cli_contract.md) | Approved. Build the new parser alongside the existing CLI through Stage 4. |
+| A · Help and inventory | `9e6c04f` · 16 tests passed, 20 release cases and one Quick run · [Help sketches](../ref/plan_00029_cli_contract.md) | Approved. Build the new parser alongside the existing CLI through Stage 4. |
 | B · Migration parity | [Stage 5 results](#stage-5-results--based-on-757b2eb) · 48 identical PNGs, 20 release cases, Quick and 68 tests | Approved. Proceed to viewer startup poses. |
 | C · Startup and camera | [Stage 6](#stage-6-results--based-on-620d487) · Exact pose match · [Stage 7](#stage-7-results--based-on-c378bdd) · 48 identical PNGs | Approved. Documentation and migration guide next. |
 | D · Release | [Stage 9 results](#stage-9-results--based-on-0efd74a) · 0.5.0 | Approved on 18 December 2026 after automated verification and user confirmation of all three viewer startups. |

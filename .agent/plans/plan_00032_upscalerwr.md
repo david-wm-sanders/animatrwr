@@ -1,4 +1,4 @@
-# upscalrwr — Train a texture upscaler for Running With Rifles
+# upscalerwr — Train a texture upscaler for Running With Rifles
 
 **Status** — Proposed · Stage 1 next · Planning baseline `99c2628`
 
@@ -57,7 +57,7 @@ These counts use file bytes. Different PNG encodings can hold the same pixels. S
 
 ## Stage 2 — Standalone tool and export manifest
 
-- [ ] Add `tools/upscalrwr/` alongside [hollowrwr](../../tools/hollowrwr/). Use Clap subcommands, workspace lints and [typed errors](../../docs/architecture.md#error-handling). Keep the tool independent of Bevy. Start with PNG support in `image` and feature-gate Burn inference and training. Verify ordinary `cargo dev` builds do not pull in Burn.
+- [ ] Add `tools/upscalerwr/` alongside [hollowrwr](../../tools/hollowrwr/). Use Clap subcommands, workspace lints and [typed errors](../../docs/architecture.md#error-handling). Keep the tool independent of Bevy. Start with PNG support in `image` and feature-gate Burn inference and training. Verify ordinary `cargo dev` builds do not pull in Burn.
 - [ ] Implement `inspect` and a dry-run manifest first. Keep resource names, original package-relative paths and unique processing jobs separate. Selecting a resource should show its default and every map variant. Report excluded or unresolved siblings before export. Never create an override for a map that inherited the default.
 - [ ] Key reuse by source digest, processing recipe, model/checkpoint identity, scale, strength and any boundary or region settings. Write one result to every approved path for that job. Two different resource names with identical bytes can still serve different purposes.
 - [ ] Test with small synthetic packages covering identical copies, different overrides, map-only names, missing defaults, mixed case, exclusions sharing an allowed digest and output path collisions. Refuse paths escaping the source or destination and any output inside installed assets.
@@ -78,7 +78,7 @@ flowchart TD
 - [ ] Split whole asset families into training, validation and final test sets **before cropping**. Keep exact duplicates, map variants, related UV layouts and intact/damaged pairs together. Record the seed and source hashes. Count independent families as well as patches.
 - [ ] Start with 128 × 128 reference patches from reviewed artwork and derive aligned 64 × 64 inputs. Compare simple downsampling with mild blur followed by downsampling. Inspect edges, shading and lettering before increasing degradation complexity. Avoid artificial JPEG damage unless evidence supports it.
 - [ ] Define one colour-space and normalisation contract for training and inference. Respect [the resize function’s assumptions](https://docs.rs/image/0.25.10/image/imageops/fn.resize.html) about linear light and premultiplied alpha for colour imagery. Keep data channels separate. Conventional filters serve only to construct pairs, supply a reference or support the network internally.
-- [ ] Generate a contact sheet of inputs and targets. Keep local data and model records under `experiments/upscalrwr/` and rebuildable comparisons under `target/upscalrwr/`. Keep game artwork out of Git.
+- [ ] Generate a contact sheet of inputs and targets. Keep local data and model records under `experiments/upscalerwr/` and rebuildable comparisons under `target/upscalerwr/`. Keep game artwork out of Git.
 
 **Checkpoint B** — Do the reduced samples resemble genuine small textures? Review the family split and paired crops. If too few independent examples survive, narrow the task or source more suitable training material.
 
@@ -154,12 +154,12 @@ flowchart LR
 Illustrative commands for a future build. The manifest records approved paths and processing settings. Model files need matching architecture and preprocessing metadata.
 
 ```powershell
-upscalrwr inspect ./vanilla --manifest ./inventory.json
-upscalrwr prepare ./approved.json --scale 2 --output ./dataset
-upscalrwr train ./dataset --output ./models/rwr-2x
-upscalrwr compare ./approved.json --model ./models/rwr-2x --output ./review
-upscalrwr upscale ./approved.json --model ./models/rwr-2x --strength 0.75 --dry-run
-upscalrwr upscale ./approved.json --model ./models/rwr-2x --strength 0.75 --output ./upscaled/vanilla
+upscalerwr inspect ./vanilla --manifest ./inventory.json
+upscalerwr prepare ./approved.json --scale 2 --output ./dataset
+upscalerwr train ./dataset --output ./models/rwr-2x
+upscalerwr compare ./approved.json --model ./models/rwr-2x --output ./review
+upscalerwr upscale ./approved.json --model ./models/rwr-2x --strength 0.75 --dry-run
+upscalerwr upscale ./approved.json --model ./models/rwr-2x --strength 0.75 --output ./upscaled/vanilla
 ```
 
 ## Review log
