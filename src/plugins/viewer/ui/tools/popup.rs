@@ -18,8 +18,12 @@ const WARNING: Color = Color::srgb_u8(255, 188, 100);
 const POP: f32 = 0.12;
 const FADE: f32 = 0.25;
 
-#[derive(Component, Clone, Default)]
-pub(super) struct Popup;
+#[derive(Component, Clone, Copy, Default, PartialEq, Eq)]
+pub(super) enum Popup {
+    #[default]
+    Notice,
+    Help(Entity),
+}
 
 #[derive(Component, Clone, Default)]
 struct Glyph;
@@ -48,7 +52,7 @@ pub(super) fn setup(mut commands: Commands) {
         }
         Pickable::IGNORE
         Children [
-            Popup
+            Popup::Notice
             Visibility::Hidden
             @panel()
             Node {
@@ -124,6 +128,7 @@ impl State {
 }
 
 struct Content {
+    anchor: Popup,
     icon: Icon,
     title: String,
     detail: String,
@@ -131,9 +136,20 @@ struct Content {
 }
 
 impl Content {
-    fn help(tool: &Tool, id: Control, state: ToolState) -> Self {
+    fn notice(icon: Icon, title: String, detail: String) -> Self {
+        Self {
+            anchor: Popup::Notice,
+            icon,
+            title,
+            detail,
+            shortcut: String::new(),
+        }
+    }
+
+    fn help(entity: Entity, tool: &Tool, id: Control, state: ToolState) -> Self {
         let shortcut = id.shortcut();
         Self {
+            anchor: Popup::Help(entity),
             icon: state.icon(),
             title: tool.title.clone(),
             detail: if tool.detail == shortcut {
@@ -163,12 +179,7 @@ impl Content {
                 },
             ),
         };
-        Self {
-            icon: Icon::Camera,
-            title,
-            detail,
-            shortcut: String::new(),
-        }
+        Self::notice(Icon::Camera, title, detail)
     }
 }
 
@@ -177,6 +188,7 @@ type Panel<'a> = (
     &'a mut UiTransform,
     &'a mut BackgroundColor,
     &'a mut BorderColor,
+    &'a mut Popup,
 );
 type Line<'a> = (
     Has<Description>,
@@ -189,7 +201,7 @@ type Line<'a> = (
 
 #[derive(bevy::ecs::system::SystemParam)]
 pub(super) struct View<'w, 's> {
-    panel: Single<'w, 's, Panel<'static>, With<Popup>>,
+    panel: Single<'w, 's, Panel<'static>>,
     icon: Single<'w, 's, &'static mut ImageNode, With<Glyph>>,
     captions: Query<'w, 's, Line<'static>, (With<Caption>, Without<Popup>)>,
     icons: Res<'w, Icons>,
@@ -197,6 +209,8 @@ pub(super) struct View<'w, 's> {
 
 impl View<'_, '_> {
     fn set(&mut self, content: Content) {
+        // Keep the last help anchor through the fade, even after focus leaves.
+        self.panel.4.set_if_neq(content.anchor);
         self.icon.image = self.icons.get(content.icon);
         for (title, detail, mut text, _, mut node, _) in &mut self.captions {
             let value = if title {
@@ -216,7 +230,7 @@ impl View<'_, '_> {
     }
 
     fn animate(&mut self, elapsed: f32, duration: f32, title_colour: Color) {
-        let (visibility, transform, fill, border) = &mut *self.panel;
+        let (visibility, transform, fill, border, _) = &mut *self.panel;
         visibility.set_if_neq(Visibility::Inherited);
         let remaining = (1. - elapsed / POP).max(0.);
         transform.set_if_neq(UiTransform::from_translation(Val2::px(
@@ -276,12 +290,7 @@ pub(super) fn update(
         }
         if search.is_changed() || messages.is_changed() {
             let (title, detail) = switch_failure(&messages, error);
-            view.set(Content {
-                icon: Icon::Search,
-                title,
-                detail,
-                shortcut: String::new(),
-            });
+            view.set(Content::notice(Icon::Search, title, detail));
         }
         if state.elapsed < SWITCH_ERROR + FADE {
             view.animate(state.elapsed, SWITCH_ERROR, WARNING);
@@ -330,12 +339,11 @@ pub(super) fn update(
         NOTICE
     } else if state.rotation_notice {
         if switched || controls.is_changed() {
-            view.set(Content {
-                icon: Icon::Rotation,
-                title: controls.msg_rotation_title(),
-                detail: presentation::rotation_label(&controls, *rotation),
-                shortcut: String::new(),
-            });
+            view.set(Content::notice(
+                Icon::Rotation,
+                controls.msg_rotation_title(),
+                presentation::rotation_label(&controls, *rotation),
+            ));
         }
         title_colour = ACCENT;
         state.rotation_notice = state.elapsed < NOTICE + FADE;
@@ -343,7 +351,7 @@ pub(super) fn update(
     } else {
         let changed = state.target != target;
         state.target = target;
-        if let Some((_, &id, tool, _)) = target.and_then(|entity| buttons.get(entity).ok())
+        if let Some((entity, &id, tool, _)) = target.and_then(|entity| buttons.get(entity).ok())
             && let Some(snapshot) = tool.state
         {
             if changed {
@@ -351,7 +359,7 @@ pub(super) fn update(
                 state.showing = true;
             }
             if changed || tool.is_changed() {
-                view.set(Content::help(&tool, id, snapshot));
+                view.set(Content::help(entity, &tool, id, snapshot));
             }
         } else {
             state.elapsed = state.elapsed.max(HELP);

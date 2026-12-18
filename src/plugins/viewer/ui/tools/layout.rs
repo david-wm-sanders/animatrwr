@@ -1,5 +1,6 @@
 //! Persistent toolbar groups. Switch visibility without rebuilding bindings.
 use super::*;
+use placement::TooltipPlacement;
 
 #[derive(Component, Clone, Copy)]
 pub(super) enum Part {
@@ -40,6 +41,7 @@ pub(super) fn display_tools(icons: &Icons, show_rot_cycle: bool) -> impl Scene {
         Children [
             @panel()
             Pickable::default()
+            TooltipPlacement::LeftOfPanel
             Node {position_type:PositionType::Absolute, right:px(12),top:px(12)}
             Children [
                 @row()
@@ -58,6 +60,7 @@ pub(super) fn display_tools(icons: &Icons, show_rot_cycle: bool) -> impl Scene {
             --
             @panel()
             Pickable::default()
+            TooltipPlacement::AboveRight
             @part(Part::Corner)
             Node {position_type:PositionType::Absolute,right:px(12),bottom:px(12)}
             Children [
@@ -84,6 +87,7 @@ fn rail(icons: &Icons, show_rot_cycle: bool) -> impl Scene {
         Children [
             @panel()
             Pickable::default()
+            TooltipPlacement::LeftOfRow
             Node {row_gap:px(6),flex_shrink:0.}
             Children [
                 @label("") Localized::<Text,Controls>::new(|c|c.msg_camera_heading())
@@ -153,6 +157,7 @@ fn playback(icons: &Icons) -> impl Scene {
         Children [
             @panel()
             Pickable::default()
+            TooltipPlacement::AboveButton
             @part(Part::DockPanel)
             Node { flex_direction:FlexDirection::Row,column_gap:px(GAP),flex_wrap:FlexWrap::Wrap,justify_content:JustifyContent::Center }
             Children [

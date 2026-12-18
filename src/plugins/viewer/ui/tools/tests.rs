@@ -770,6 +770,94 @@ fn popup_alpha(app: &mut App) -> Option<f32> {
 }
 
 #[test]
+fn help_uses_the_active_button_and_group_at_double_scale() {
+    // The headless fixture has no layout plugin. Supply physical pixel bounds
+    // for the actual toolbar hierarchy just before placing each tooltip.
+    let mut app = viewer();
+    let world = app.world_mut();
+    let toolbar = world
+        .query_filtered::<Entity, With<ToolPanel>>()
+        .single(world)
+        .unwrap();
+    let (popup, parent) = world
+        .query_filtered::<(Entity, &ChildOf), With<popup::Popup>>()
+        .single(world)
+        .unwrap();
+    let root = parent.parent();
+    let title = world
+        .query_filtered::<Entity, With<Description>>()
+        .single(world)
+        .unwrap();
+    let set = |world: &mut World, id: Entity, centre: Vec2, size: Vec2| {
+        world.entity_mut(id).insert((
+            ComputedNode {
+                size: size * 2.,
+                inverse_scale_factor: 0.5,
+                ..default()
+            },
+            UiGlobalTransform::from_translation(centre * 2.),
+        ));
+    };
+    let screen = Vec2::new(1600., 900.);
+    let origin = Vec2::new(800., 180.);
+    set(world, toolbar, screen * 0.5, screen);
+    set(world, root, origin, Vec2::new(1600., 0.));
+    for (control, panel, button, expected) in [
+        (
+            Control::Search,
+            Rect::new(1320., 12., 1588., 92.),
+            Vec2::new(1360., 52.),
+            Vec2::new(1188., 52.),
+        ),
+        (
+            Control::Colours,
+            Rect::new(1360., 210., 1588., 690.),
+            Vec2::new(1430., 540.),
+            Vec2::new(1228., 540.),
+        ),
+        (
+            Control::Play,
+            Rect::new(490., 786., 1110., 868.),
+            Vec2::new(830., 827.),
+            Vec2::new(830., 744.),
+        ),
+        (
+            Control::Grid,
+            Rect::new(1360., 806., 1588., 888.),
+            Vec2::new(1400., 847.),
+            Vec2::new(1468., 764.),
+        ),
+    ] {
+        let world = app.world_mut();
+        let target = tool_entity(world, control);
+        let group = std::iter::successors(Some(target), |&id| {
+            world.get::<ChildOf>(id).map(ChildOf::parent)
+        })
+        .find(|&id| world.get::<placement::TooltipPlacement>(id).is_some())
+        .unwrap();
+        set(world, group, panel.center(), panel.size());
+        set(world, target, button, Vec2::splat(60.));
+        set(world, popup, origin, Vec2::new(240., 60.));
+        set(world, title, origin + Vec2::Y, Vec2::new(110., 20.));
+        if control == Control::Search {
+            world.entity_mut(target).insert(Hovered(true));
+        } else {
+            world.insert_resource(InputFocus::from_entity(target));
+        }
+        app.update();
+        let centre = |id| {
+            app.world()
+                .get::<UiGlobalTransform>(id)
+                .unwrap()
+                .translation
+                * 0.5
+        };
+        assert_eq!(centre(popup), expected);
+        assert_eq!(centre(title), expected + Vec2::Y);
+    }
+}
+
+#[test]
 fn help_fades_once_per_target_and_tab_can_replace_a_hover() {
     let mut app = viewer();
     let colours = button(app.world_mut());
@@ -816,6 +904,13 @@ fn capture_feedback_replaces_help_and_restarts_for_each_result() {
     });
     app.update();
     assert_eq!(text::<Description>(app.world_mut()), "Screenshot saved");
+    assert!(matches!(
+        app.world_mut()
+            .query::<&popup::Popup>()
+            .single(app.world())
+            .unwrap(),
+        popup::Popup::Notice
+    ));
     assert_eq!(text::<Detail>(app.world_mut()), path);
     let opaque = popup_alpha(&mut app).unwrap();
     advance(&mut app, 1500);

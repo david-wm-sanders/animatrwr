@@ -2,6 +2,7 @@
 mod icons;
 mod layout;
 mod menu;
+mod placement;
 mod popup;
 mod presentation;
 #[cfg(test)]
@@ -36,7 +37,7 @@ use bevy::{
     },
     picking::hover::Hovered,
     prelude::*,
-    ui::InteractionDisabled,
+    ui::{InteractionDisabled, UiSystems},
     ui_widgets::Activate,
     window::PrimaryWindow,
 };
@@ -103,6 +104,13 @@ fn install_tools(app: &mut App) {
             .chain()
             .run_if(any_with_component::<ToolPanel>)
             .after(bevy_voxel_anim::VoxelAnimSet::Animate),
+    )
+    .add_systems(
+        PostUpdate,
+        placement::position_help
+            .after(UiSystems::Layout)
+            .before(UiSystems::PostLayout)
+            .run_if(any_with_component::<popup::Popup>),
     );
 }
 
