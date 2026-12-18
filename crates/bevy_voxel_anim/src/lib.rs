@@ -6,11 +6,13 @@
 //! Import [`prelude`] for playback. Bundled assets need no installation discovery.
 //! If using an external source, register it before Bevy's asset plugin.
 //!
+//! For simulation or tooling, choose [`VoxelPlaybackPlugin`] instead. Both setups
+//! use the same spawn helpers, player controls, schedule sets and completion messages.
 //! Queue characters in [`VoxelSpawnSet::Configure`] and observe completion after
-//! [`VoxelAnimSet::Animate`]. Read the billboard settings after [`VoxelAnimSet::UploadMaterials`].
+//! [`VoxelAnimSet::Animate`]. With rendering, read billboard settings after [`VoxelAnimSet::UploadMaterials`].
 //! World-space bounds update in `PostUpdate` after transform propagation.
 //!
-//! Each character owns one row in a shared skin matrix buffer. Its render child
+//! Each rendered character owns one row in a shared skin matrix buffer. Its render child
 //! reserves its `MeshTag` for that row. Read the evaluated matrices from
 //! [`components::SkeletonData`] on the character root. Each model has a
 //! leased range of immutable points. All characters and cameras use one shared index buffer per
@@ -25,6 +27,8 @@ mod bounds;
 mod cache;
 pub mod components;
 mod error;
+#[cfg(test)]
+mod plugin_tests;
 mod point_buffer;
 mod point_pool;
 mod poses;
@@ -59,7 +63,7 @@ pub use spawn::{spawn_voxel_character, spawn_voxel_character_with_playback};
 pub mod prelude {
     pub use crate::{
         LoopMode, PoseSampler, RotationMethod, RotationSettings, TransportRange, VoxelAnimPlugin,
-        VoxelAnimSet, VoxelRenderSettings, VoxelSpawnError, VoxelSpawnSet,
+        VoxelAnimSet, VoxelPlaybackPlugin, VoxelRenderSettings, VoxelSpawnError, VoxelSpawnSet,
         components::{
             AnimationFinished, AnimationPlayer, AnimationSet, ClipTransition,
             PendingVoxelCharacter, SkeletonData, VoxelModelRef, VoxelSpawnFailed,
@@ -76,22 +80,55 @@ pub struct LoopMode(pub bool);
 /// Installs voxel asset loaders, animation playback and skinned billboard rendering.
 ///
 /// Add after Bevy's `DefaultPlugins`. Supply a default-layer camera for rendering.
+/// Includes [`VoxelPlaybackPlugin`]. Install only one of the two public plugins.
 pub struct VoxelAnimPlugin;
 
 impl Plugin for VoxelAnimPlugin {
     fn build(&self, app: &mut App) {
-        bevy::asset::embedded_asset!(app, "skinned_billboard.wesl");
-        #[cfg(feature = "experimental-compute-skinning")]
-        bevy::asset::embedded_asset!(app, "skin_centres.wesl");
+        // Install rendering first so playback knows which preparation system owns the root.
+        // RenderApp can be absent even when a host needs main-world draw data.
+        app.add_plugins((VoxelRenderPlugin, VoxelPlaybackPlugin));
+    }
+}
+
+/// Evaluates character poses and emits [`AnimationFinished`] without preparing draws.
+///
+/// Install after `MinimalPlugins` and `AssetPlugin`. An existing [`RwrAssetPlugin`]
+/// is reused. Read [`components::SkeletonData`] after [`VoxelAnimSet::Animate`].
+/// Use [`VoxelAnimPlugin`] instead for the viewer or offscreen rendering.
+///
+/// ```
+/// use bevy::prelude::*;
+/// use bevy_voxel_anim::VoxelPlaybackPlugin;
+///
+/// let mut app = App::new();
+/// app.add_plugins((MinimalPlugins, AssetPlugin::default(), VoxelPlaybackPlugin));
+/// app.update();
+/// ```
+pub struct VoxelPlaybackPlugin;
+
+impl Plugin for VoxelPlaybackPlugin {
+    fn build(&self, app: &mut App) {
         if !app.is_plugin_added::<RwrAssetPlugin>() {
             app.add_plugins(RwrAssetPlugin);
         }
+        app.init_resource::<RotationSettings>()
+            .add_message::<AnimationFinished>();
+        schedule::register_playback(app);
+    }
+}
+
+struct VoxelRenderPlugin;
+
+impl Plugin for VoxelRenderPlugin {
+    fn build(&self, app: &mut App) {
+        bevy::asset::embedded_asset!(app, "skinned_billboard.wesl");
+        #[cfg(feature = "experimental-compute-skinning")]
+        bevy::asset::embedded_asset!(app, "skin_centres.wesl");
         render::register(app);
         app.init_resource::<poses::PoseTable>()
             .init_resource::<VoxelRenderSettings>()
-            .init_resource::<RotationSettings>()
-            .init_resource::<VoxelGeometryCache>()
-            .add_message::<AnimationFinished>();
-        schedule::register(app);
+            .init_resource::<VoxelGeometryCache>();
+        schedule::register_rendering(app);
     }
 }

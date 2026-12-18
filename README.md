@@ -268,7 +268,9 @@ Enable the `bevy` feature of `rwr_catalog` and configure the roots before `Defau
 
 ### Animation without the viewer
 
-The `bevy_voxel_anim` plugin reads the shared `RotationSettings` resource each update. For custom settings use `RotationMethod` and `TransportRange::new(low, high)`. Reuse `PoseSampler::new(settings)` for matching offline samples. The free `sample_paused_pose` function uses local transport at 150°–175°.
+Choose one plugin per app. For CPU playback, use `(MinimalPlugins, AssetPlugin::default(), VoxelPlaybackPlugin)` as in the [bundled example](crates/bevy_voxel_anim/examples/playback.rs). Call `spawn_voxel_character` and read `SkeletonData` and `AnimationFinished` after `VoxelAnimSet::Animate`. This setup needs no camera, mesh plugin or GPU. For viewer or offscreen rendering, `VoxelAnimPlugin` already includes playback.
+
+Both setups read the shared `RotationSettings` resource each update. For custom settings use `RotationMethod` and `TransportRange::new(low, high)`. Reuse `PoseSampler::new(settings)` for matching offline samples. The free `sample_paused_pose` function uses local transport at 150°–175°.
 
 `VoxelAnimPlugin` embeds its shader. One default-layer `Camera3d` renders voxels and outlines with a shared depth buffer. Supply your own model and animation assets and call `spawn_voxel_character` from a system with `Commands`.
 
@@ -336,7 +338,7 @@ See the [workspace architecture](docs/architecture.md) for crate responsibilitie
 
 Agent workflows cover [benchmark comparisons](.agent/skills/benchmark-lab-bench/SKILL.md) and [rendering and export checks](.agent/skills/photographrwr/SKILL.md).
 
-For loading without rendering, add `RwrAssetPlugin` after Bevy's asset support. `VoxelAnimPlugin` installs it automatically if absent. See [character scheduling](docs/workspace-migration.md#schedule-character-systems) for the update order and extension points.
+For asset loading alone, add `RwrAssetPlugin` after Bevy's asset support. Both animation setups install it automatically if absent. See [character scheduling](docs/workspace-migration.md#schedule-character-systems) for the update order and extension points.
 
 From the repository root, `cargo dev` runs the viewer with dynamic linking and `cargo rel` runs the release build. Pass application arguments after `--`. Run `cargo doc --workspace --no-deps --open` to browse the crate documentation and `cargo test --workspace` for tests and Rustdoc examples across all packages.
 

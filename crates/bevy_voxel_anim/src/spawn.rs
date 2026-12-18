@@ -12,9 +12,10 @@ use bevy_rwr_assets::{VoxelAnimationAsset, VoxelModelAsset};
 
 /// Queues a character and returns its entity immediately.
 ///
-/// The entity carries [`PendingVoxelCharacter`] until both assets, a nonempty
-/// model and the requested clip are available. It then receives an [`AnimationPlayer`]
-/// and one render child. Playback starts at time zero with speed one.
+/// The entity carries [`PendingVoxelCharacter`] until both assets and the requested
+/// clip are available. Playback starts at time zero with speed one.
+/// [`crate::VoxelAnimPlugin`] also requires bound voxels and creates one render
+/// child. [`crate::VoxelPlaybackPlugin`] only uses the model's skeleton.
 ///
 /// Failed loads, invalid models, missing clips or allocation failures replace the pending component
 /// with [`VoxelSpawnFailed`] on the same entity, without creating a render child.
@@ -67,7 +68,7 @@ pub fn spawn_voxel_character(
     )
 }
 
-/// Queue a full-detail character with an explicit pose clock.
+/// Queue a character with an explicit pose clock in either plugin setup.
 pub fn spawn_voxel_character_with_playback(
     commands: &mut Commands,
     model: Handle<VoxelModelAsset>,
@@ -132,6 +133,20 @@ impl SpawnAssets<'_> {
         }
 
         Ok(animation.and(model))
+    }
+}
+
+pub(super) fn prepare_playback(
+    mut commands: Commands,
+    pending: Query<(Entity, &PendingVoxelCharacter)>,
+    assets: SpawnAssets,
+) {
+    for (entity, pending) in &pending {
+        match assets.resolve(pending, |_| Ok(())) {
+            Ok(None) => {}
+            Ok(Some(_)) => pending.publish(&mut commands, entity, ()),
+            Err(reason) => pending.fail(&mut commands, entity, reason),
+        }
     }
 }
 

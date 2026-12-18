@@ -9,24 +9,6 @@ use crate::{
 use bevy::{ecs::system::RunSystemOnce, render::settings::RenderResources};
 use bevy_rwr_assets::MAX_BONES;
 
-#[test]
-fn multi_draw_requires_execution_and_enabled_first_instance_but_not_gpu_counts() {
-    use MultiDrawSupport::{DirectOnly, MayEmulate, Native};
-
-    let execution = DownlevelFlags::INDIRECT_EXECUTION;
-    let first = WgpuFeatures::INDIRECT_FIRST_INSTANCE;
-    let count = WgpuFeatures::MULTI_DRAW_INDIRECT_COUNT;
-    let detect = MultiDrawSupport::detect;
-    assert_eq!(detect(DownlevelFlags::empty(), first | count), DirectOnly);
-    assert_eq!(detect(execution, count), DirectOnly);
-    assert_eq!(detect(execution, first), MayEmulate);
-    assert_eq!(detect(execution, first | count), Native);
-    for support in [DirectOnly, MayEmulate, Native] {
-        assert_eq!(support.for_view(false), support);
-        assert_eq!(support.for_view(true), DirectOnly);
-    }
-}
-
 fn init_world(gpu: &RenderResources) -> World {
     let mut world = World::new();
     world.insert_resource(gpu.0.clone());
@@ -41,9 +23,7 @@ fn init_world(gpu: &RenderResources) -> World {
             "embedded://bevy_voxel_anim/skin_centres.wesl",
         ),
     );
-    let flags = gpu.3.get_downlevel_capabilities().flags;
-    let multi_draw = MultiDrawSupport::detect(flags, gpu.0.features());
-    let pipelines = Pipelines::new(&cache, Some(shader), multi_draw);
+    let pipelines = Pipelines::new(&cache, Some(shader));
     cache.process_queue();
     assert!(
         cache

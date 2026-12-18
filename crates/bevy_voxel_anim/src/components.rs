@@ -1,5 +1,5 @@
 //! Character components, pose data and playback messages.
-//! Each character owns its player and asset handles. Its billboard child
+//! Each character owns its player and asset handles. When rendering, its billboard child
 //! refers back to the [`SkeletonData`] through [`SkinnedBillboard`].
 use bevy::prelude::*;
 
@@ -131,7 +131,7 @@ pub struct OutgoingClip {
 /// a terminal error replaces this component with [`VoxelSpawnFailed`].
 #[derive(Component)]
 pub struct PendingVoxelCharacter {
-    /// Model to resolve before creating the render child.
+    /// Model supplying the skeleton and, when rendering, the voxel geometry.
     pub model: Handle<VoxelModelAsset>,
     /// Animation asset containing the initial clip.
     pub animations: Handle<VoxelAnimationAsset>,

@@ -1,6 +1,6 @@
 //! Candidate multi-draw runs in the exact order of Bevy's opaque non-mesh draws.
 //! Only the first item submits a run. The remaining phase items check its result.
-use super::{DrawState, MultiDrawSupport};
+use super::skinning::DrawState;
 use crate::BillboardCapture;
 use crate::render::{
     DrawBillboard,
@@ -12,12 +12,14 @@ use bevy::{
     platform::collections::HashMap,
     prelude::*,
     render::{
+        GpuResourceAppExt,
         render_phase::{DrawFunctions, TrackedRenderPass, ViewBinnedRenderPhases},
         render_resource::{
-            BindGroupId, Buffer, BufferId, BufferUsages, DrawIndexedIndirectArgs, IndexFormat,
-            RawBufferVec, RenderPipelineId,
+            BindGroupId, Buffer, BufferId, BufferUsages, DownlevelFlags, DrawIndexedIndirectArgs,
+            IndexFormat, RawBufferVec, RenderPipelineId,
         },
-        renderer::{RenderDevice, RenderQueue},
+        renderer::{RenderAdapter, RenderDevice, RenderGraph, RenderGraphSystems, RenderQueue},
+        settings::WgpuFeatures,
         sync_world::MainEntity,
         view::{ExtractedView, NoIndirectDrawing},
     },
@@ -27,15 +29,54 @@ use core::{
     sync::atomic::{AtomicBool, Ordering},
 };
 
+pub(super) fn register(app: &mut SubApp) {
+    app.init_gpu_resource::<DrawGroups>();
+    // The compute-only control pays no grouping or argument upload cost.
+    if cfg!(feature = "experimental-multi-draw") {
+        app.add_systems(
+            RenderGraph,
+            (prepare, upload).chain().in_set(RenderGraphSystems::Begin),
+        );
+    }
+}
+
+/// CPU-counted multi-draw can work without GPU count support. In that case
+/// wgpu may lower a batch to individual indirect calls.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(in crate::render) struct DrawKey {
-    pub(in crate::render) view: Entity,
-    pub(in crate::render) pipeline: RenderPipelineId,
-    pub(in crate::render) indices: BufferId,
-    pub(in crate::render) format: IndexFormat,
-    pub(in crate::render) characters: BindGroupId,
+enum MultiDrawSupport {
+    DirectOnly,
+    MayEmulate,
+    Native,
+}
+
+impl MultiDrawSupport {
+    fn detect(flags: DownlevelFlags, enabled: WgpuFeatures) -> Self {
+        // A non-zero first instance selects the character row and its centre offset.
+        if !flags.contains(DownlevelFlags::INDIRECT_EXECUTION)
+            || !enabled.contains(WgpuFeatures::INDIRECT_FIRST_INSTANCE)
+        {
+            Self::DirectOnly
+        } else if enabled.contains(WgpuFeatures::MULTI_DRAW_INDIRECT_COUNT) {
+            Self::Native
+        } else {
+            Self::MayEmulate
+        }
+    }
+
+    const fn for_view(self, no_indirect: bool) -> Self {
+        if no_indirect { Self::DirectOnly } else { self }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct DrawKey {
+    pub(super) view: Entity,
+    pub(super) pipeline: RenderPipelineId,
+    pub(super) indices: BufferId,
+    pub(super) format: IndexFormat,
+    pub(super) characters: BindGroupId,
     // Canonical binding for the point page, posed centres and slot offsets.
-    pub(in crate::render) posed: BindGroupId,
+    pub(super) posed: BindGroupId,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -53,7 +94,7 @@ struct Run {
     submitted: AtomicBool,
 }
 
-pub(in crate::render) struct Group<'a> {
+pub(super) struct Group<'a> {
     run: &'a Run,
     members: &'a [Member],
     buffer: &'a Buffer,
@@ -61,11 +102,11 @@ pub(in crate::render) struct Group<'a> {
 }
 
 impl<'a> Group<'a> {
-    pub(in crate::render) fn covered(&self) -> bool {
+    pub(super) fn covered(&self) -> bool {
         self.run.submitted.load(Ordering::Relaxed)
     }
 
-    pub(in crate::render) fn submit(
+    pub(super) fn submit(
         &self,
         pass: &mut TrackedRenderPass<'a>,
         main: MainEntity,
@@ -96,7 +137,8 @@ impl<'a> Group<'a> {
 }
 
 #[derive(Resource)]
-pub(in crate::render) struct DrawGroups {
+pub(super) struct DrawGroups {
+    support: MultiDrawSupport,
     runs: Vec<Run>,
     by_draw: HashMap<(Entity, MainEntity), usize>,
     members: Vec<Member>,
@@ -106,8 +148,26 @@ pub(in crate::render) struct DrawGroups {
 const ARGUMENT_BYTES: usize = size_of::<DrawIndexedIndirectArgs>();
 const _: () = assert!(ARGUMENT_BYTES == 20);
 
-impl Default for DrawGroups {
-    fn default() -> Self {
+impl FromWorld for DrawGroups {
+    fn from_world(world: &mut World) -> Self {
+        let flags = world
+            .resource::<RenderAdapter>()
+            .get_downlevel_capabilities()
+            .flags;
+        let enabled = world.resource::<RenderDevice>().features();
+        let multi_draw = MultiDrawSupport::detect(flags, enabled);
+        info!(
+            "Voxel multi-draw support={multi_draw:?} indirect_execution={} first_instance={} indirect_count={}",
+            flags.contains(DownlevelFlags::INDIRECT_EXECUTION),
+            enabled.contains(WgpuFeatures::INDIRECT_FIRST_INSTANCE),
+            enabled.contains(WgpuFeatures::MULTI_DRAW_INDIRECT_COUNT),
+        );
+        Self::new(multi_draw)
+    }
+}
+
+impl DrawGroups {
+    fn new(support: MultiDrawSupport) -> Self {
         let mut usage = BufferUsages::INDIRECT;
         if cfg!(test) {
             usage |= BufferUsages::COPY_SRC;
@@ -115,6 +175,7 @@ impl Default for DrawGroups {
         let mut arguments = RawBufferVec::new(usage);
         arguments.set_label(Some("voxel indexed draw arguments"));
         Self {
+            support,
             runs: Vec::new(),
             by_draw: HashMap::default(),
             members: Vec::new(),
@@ -139,7 +200,7 @@ impl Member {
 }
 
 impl DrawGroups {
-    pub(in crate::render) fn lookup(&self, view: Entity, main: MainEntity) -> Option<Group<'_>> {
+    pub(super) fn lookup(&self, view: Entity, main: MainEntity) -> Option<Group<'_>> {
         let run = self.runs.get(*self.by_draw.get(&(view, main))?)?;
         let members = self.members.get(run.range.clone())?;
         Some(Group {
@@ -231,7 +292,7 @@ impl DrawGroups {
     }
 }
 
-pub(in crate::render::skinning) fn prepare(
+fn prepare(
     phases: Res<ViewBinnedRenderPhases<Opaque3d>>,
     functions: Res<DrawFunctions<Opaque3d>>,
     views: Query<(Entity, &ExtractedView, Has<NoIndirectDrawing>)>,
@@ -242,13 +303,12 @@ pub(in crate::render::skinning) fn prepare(
 ) {
     groups.members.clear();
     groups.runs.clear();
-    let prepared = &state.prepared;
-    if prepared.batches.is_empty() {
+    if !state.has_batches() {
         return;
     }
     let draw = functions.read().id::<DrawBillboard>();
     for (view, camera, no_indirect) in &views {
-        if state.pipelines.multi_draw.for_view(no_indirect) == MultiDrawSupport::DirectOnly {
+        if groups.support.for_view(no_indirect) == MultiDrawSupport::DirectOnly {
             continue;
         }
         let Some(phase) = phases.get(&camera.retained_view_entity) else {
@@ -260,29 +320,26 @@ pub(in crate::render::skinning) fn prepare(
             if batch.draw_function != draw {
                 continue;
             }
-            let Some(pipeline) = state.pipelines.posed_pipeline(&state.cache, batch.pipeline)
-            else {
+            let Some(pipeline) = state.posed_pipeline(batch.pipeline) else {
                 continue;
             };
             groups.append_bin(bin.entities.iter().map(|(&main, &entity)| {
-                // Dispatch already validated the page, pose and point range.
-                let input = prepared.inputs.get(*prepared.by_entity.get(&entity)?)?;
-                let posed = prepared.batches.get(&input.pair)?;
+                let posed = state.posed_draw(entity)?;
                 let character = characters.draw(entity)?;
-                let (buffer, format, index_count) = indices.prefix(input.job.z as usize)?;
+                let (buffer, format, index_count) = indices.prefix(posed.point_count)?;
                 let key = DrawKey {
                     view,
-                    pipeline: pipeline.id(),
+                    pipeline,
                     indices: buffer.id(),
                     format,
                     characters: character.group.id(),
-                    posed: posed.draw.id(),
+                    posed: posed.binding,
                 };
                 Some((
                     key,
                     Member {
                         main,
-                        slot: input.slot,
+                        slot: posed.slot,
                         index_count,
                     },
                 ))
@@ -291,11 +348,7 @@ pub(in crate::render::skinning) fn prepare(
     }
 }
 
-pub(in crate::render::skinning) fn upload(
-    mut groups: ResMut<DrawGroups>,
-    device: Res<RenderDevice>,
-    queue: Res<RenderQueue>,
-) {
+fn upload(mut groups: ResMut<DrawGroups>, device: Res<RenderDevice>, queue: Res<RenderQueue>) {
     groups.upload(&device, &queue);
 }
 

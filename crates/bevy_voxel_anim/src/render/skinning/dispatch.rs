@@ -1,6 +1,5 @@
 //! Group visible characters by the GPU buffers they actually address. A frame
 //! can use the posed pipeline only after all its groups have been submitted.
-pub(super) mod groups;
 #[cfg(test)]
 mod tests;
 
@@ -21,52 +20,22 @@ use bevy::{
         render_asset::{ExtractedAssets, RenderAssets},
         render_phase::{CachedRenderPipelinePhaseItem, TrackedRenderPass},
         render_resource::{
-            BindGroup, BindGroupEntries, BindGroupLayoutDescriptor, BindGroupLayoutEntries, Buffer,
-            BufferId, BufferInitDescriptor, BufferUsages, CachedComputePipelineId,
-            CachedRenderPipelineId, ComputePipelineDescriptor, ComputePipelineId, DownlevelFlags,
-            PipelineCache, RenderPipeline, RenderPipelineId, ShaderStages,
+            BindGroup, BindGroupEntries, BindGroupId, BindGroupLayoutDescriptor,
+            BindGroupLayoutEntries, Buffer, BufferId, BufferInitDescriptor, BufferUsages,
+            CachedComputePipelineId, CachedRenderPipelineId, ComputePipelineDescriptor,
+            ComputePipelineId, PipelineCache, RenderPipeline, RenderPipelineId, ShaderStages,
             SpecializedRenderPipeline,
             binding_types::{storage_buffer, storage_buffer_read_only},
         },
-        renderer::{RenderAdapter, RenderDevice, RenderQueue},
-        settings::WgpuFeatures,
+        renderer::{RenderDevice, RenderQueue},
         storage::{GpuShaderBuffer, ShaderBuffer},
     },
 };
 
 type Pair = (BufferId, BufferId);
 
-/// CPU-counted multi-draw can work without GPU count support. In that case
-/// wgpu may lower a batch to individual indirect calls.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(in crate::render) enum MultiDrawSupport {
-    DirectOnly,
-    MayEmulate,
-    Native,
-}
-
-impl MultiDrawSupport {
-    fn detect(flags: DownlevelFlags, enabled: WgpuFeatures) -> Self {
-        // A non-zero first instance selects the character row and its centre offset.
-        if !flags.contains(DownlevelFlags::INDIRECT_EXECUTION)
-            || !enabled.contains(WgpuFeatures::INDIRECT_FIRST_INSTANCE)
-        {
-            Self::DirectOnly
-        } else if enabled.contains(WgpuFeatures::MULTI_DRAW_INDIRECT_COUNT) {
-            Self::Native
-        } else {
-            Self::MayEmulate
-        }
-    }
-
-    const fn for_view(self, no_indirect: bool) -> Self {
-        if no_indirect { Self::DirectOnly } else { self }
-    }
-}
-
 #[derive(Resource)]
 pub(in crate::render) struct Pipelines {
-    multi_draw: MultiDrawSupport,
     compute: Option<CachedComputePipelineId>,
     compute_layout: BindGroupLayoutDescriptor,
     draw_layout: BindGroupLayoutDescriptor,
@@ -80,28 +49,12 @@ impl FromWorld for Pipelines {
                 .resource::<AssetServer>()
                 .load("embedded://bevy_voxel_anim/skin_centres.wesl")
         });
-        let flags = world
-            .resource::<RenderAdapter>()
-            .get_downlevel_capabilities()
-            .flags;
-        let enabled = world.resource::<RenderDevice>().features();
-        let multi_draw = MultiDrawSupport::detect(flags, enabled);
-        info!(
-            "Voxel multi-draw support={multi_draw:?} indirect_execution={} first_instance={} indirect_count={}",
-            flags.contains(DownlevelFlags::INDIRECT_EXECUTION),
-            enabled.contains(WgpuFeatures::INDIRECT_FIRST_INSTANCE),
-            enabled.contains(WgpuFeatures::MULTI_DRAW_INDIRECT_COUNT),
-        );
-        Self::new(world.resource::<PipelineCache>(), shader, multi_draw)
+        Self::new(world.resource::<PipelineCache>(), shader)
     }
 }
 
 impl Pipelines {
-    fn new(
-        cache: &PipelineCache,
-        shader: Option<Handle<Shader>>,
-        multi_draw: MultiDrawSupport,
-    ) -> Self {
+    fn new(cache: &PipelineCache, shader: Option<Handle<Shader>>) -> Self {
         let compute_layout = BindGroupLayoutDescriptor::new(
             "voxel centre skinning",
             &BindGroupLayoutEntries::sequential(
@@ -134,7 +87,6 @@ impl Pipelines {
             })
         });
         Self {
-            multi_draw,
             compute,
             compute_layout,
             draw_layout,
@@ -176,14 +128,43 @@ pub(in crate::render) struct DrawState<'w> {
     prepared: Res<'w, Prepared>,
 }
 
+/// Draw metadata for a validated input in the current batch.
+pub(in crate::render) struct PosedDraw {
+    pub(in crate::render) slot: u32,
+    pub(in crate::render) point_count: usize,
+    pub(in crate::render) binding: BindGroupId,
+}
+
 impl<'w> DrawState<'w> {
+    pub(in crate::render) fn has_batches(&self) -> bool {
+        !self.prepared.batches.is_empty()
+    }
+
+    pub(in crate::render) fn posed_pipeline(
+        &self,
+        direct: CachedRenderPipelineId,
+    ) -> Option<RenderPipelineId> {
+        Some(self.pipelines.posed_pipeline(&self.cache, direct)?.id())
+    }
+
+    pub(in crate::render) fn posed_draw(&self, entity: Entity) -> Option<PosedDraw> {
+        let input = self
+            .prepared
+            .inputs
+            .get(*self.prepared.by_entity.get(&entity)?)?;
+        Some(PosedDraw {
+            slot: input.slot,
+            point_count: input.job.z as usize,
+            binding: self.prepared.batches.get(&input.pair)?.draw.id(),
+        })
+    }
+
     pub(in crate::render) fn select(
         self,
         draw: &Opaque3d,
         pass: &mut TrackedRenderPass<'w>,
         pair: Pair,
         direct: &'w BindGroup,
-        no_indirect: bool,
     ) -> Option<(&'w BindGroup, Option<RenderPipelineId>)> {
         let cache = self.cache.into_inner();
         let id = draw.cached_pipeline();
@@ -194,9 +175,7 @@ impl<'w> DrawState<'w> {
         {
             pass.set_render_pipeline(pipeline);
             trace!("Drawing posed voxel centres");
-            let eligible =
-                self.pipelines.multi_draw.for_view(no_indirect) != MultiDrawSupport::DirectOnly;
-            return Some((&batch.draw, eligible.then_some(pipeline.id())));
+            return Some((&batch.draw, Some(pipeline.id())));
         }
         pass.set_render_pipeline(cache.get_render_pipeline(id)?);
         trace!("Drawing with vertex skinning");

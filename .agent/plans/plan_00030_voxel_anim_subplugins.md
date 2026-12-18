@@ -1,10 +1,10 @@
 # animatrwr — Separate voxel playback from billboard rendering
 
-**Status** — Stage 4 complete · Stage 5 next · Design baseline `d54d72d` · Bevy 0.20.1
+**Status** — Stage 7 complete · Stage 8 next · Design baseline `d54d72d` · Bevy 0.20.1
 
 Keep [`VoxelAnimPlugin`](../../crates/bevy_voxel_anim/src/lib.rs) as the one-line setup for the viewer, LAB BENCH, Photographrwr and existing Bevy hosts. Let a simulation or animation tool load a character, advance clips and receive `AnimationFinished` without preparing any billboard data.
 
-The [standalone playback example](../../crates/bevy_voxel_anim/examples/playback.rs) is the first consumer. It prints an arm's position but currently installs `MeshPlugin` and registers `ShaderBuffer`. Use the same input and compare the tip trajectory before and after the split.
+The [standalone playback example](../../crates/bevy_voxel_anim/examples/playback.rs) is the first consumer. Compare its arm trajectory with the Stage 1 baseline, which installed `MeshPlugin` and registered `ShaderBuffer`.
 
 ## Progress
 
@@ -14,10 +14,10 @@ The [standalone playback example](../../crates/bevy_voxel_anim/examples/playback
 | 2 | [Centralise scheduling and registration](#stage-2--centralise-scheduling-and-registration) | Complete |
 | 3 | [Organise renderer modules and tests](#stage-3--organise-renderer-modules-and-tests) | Complete |
 | 4 | [Separate playback and render preparation](#stage-4--separate-playback-and-render-preparation) | Complete · B reviewed |
-| 5 | [Offer standalone playback](#stage-5--offer-standalone-playback) | Next · C |
-| 6 | [Separate submission and device setup](#stage-6--separate-submission-and-device-setup) | Pending |
-| 7 | [Review features and public APIs](#stage-7--review-features-and-public-apis) | Decision · D |
-| 8 | [Verify and document the result](#stage-8--verify-and-document-the-result) | Pending · E |
+| 5 | [Offer standalone playback](#stage-5--offer-standalone-playback) | Complete · C reviewed |
+| 6 | [Separate submission and device setup](#stage-6--separate-submission-and-device-setup) | Complete |
+| 7 | [Review features and public APIs](#stage-7--review-features-and-public-apis) | Complete · D reviewed |
+| 8 | [Verify and document the result](#stage-8--verify-and-document-the-result) | Next · E |
 
 Record evidence and pause at the lettered checkpoints. Keep mechanical moves separate from behaviour changes. Judge success by simpler hosts, clearer ownership and preserved behaviour. No frame-rate improvement is assumed.
 
@@ -178,25 +178,80 @@ Before moving preparation code, the expanded default suite passed 62 tests with 
 
 ## Stage 5 — Offer standalone playback
 
-- [ ] Introduce the two plugins behind the existing facade. Document supported combinations and prevent duplicate loaders, systems, messages or resource initialisation. Keep `LoopMode` optional.
-- [ ] Convert the example to `MinimalPlugins`, `AssetPlugin` and `VoxelPlaybackPlugin`. Verify it needs no mesh plugin, shader buffers, geometry cache, pose table, render child or render device.
-- [ ] Compare the baseline trajectory and matching full-plugin poses. Test pause, reverse, looping, cross-fades, one-shot completion and despawn. Ensure the full plugin still supports renderer-free test worlds with explicitly registered render assets.
+- [x] Introduce the two plugins behind the existing facade. Document supported combinations and prevent duplicate loaders, systems, messages or resource initialisation. Keep `LoopMode` optional.
+- [x] Convert the example to `MinimalPlugins`, `AssetPlugin` and `VoxelPlaybackPlugin`. Verify it needs no mesh plugin, shader buffers, geometry cache, pose table, render child or render device.
+- [x] Compare the baseline trajectory and matching full-plugin poses. Test pause, reverse, looping, cross-fades, one-shot completion and despawn. Ensure the full plugin still supports renderer-free test worlds with explicitly registered render assets.
 
 **Checkpoint C** — Review both host setups and compare the same character's poses and completion messages. Confirm the viewer and Photographrwr still use the full plugin.
 
+### Stage 5 results · based on `d78bbac`
+
+Choose one [public entry point](../../crates/bevy_voxel_anim/src/lib.rs). The full plugin installs the private renderer first, then the playback plugin. [Schedule registration](../../crates/bevy_voxel_anim/src/schedule.rs) selects one preparation system based on the installed plugin, independent of whether the host has a render sub-app. Bevy's plugin uniqueness check rejects installing both public entry points. Both reuse registered RWR assets and host rotation settings. Neither adds `LoopMode`.
+
+| Host | Setup | What to observe |
+| --- | --- | --- |
+| [Playback example](../../crates/bevy_voxel_anim/examples/playback.rs) | `MinimalPlugins`, `AssetPlugin`, `VoxelPlaybackPlugin` | Read the root's `SkeletonData` and completion messages after Animate. No render child, device, mesh plugin, shader buffers, geometry cache or pose table. |
+| [Viewer](../../src/main.rs) and [Photographrwr](../../src/plugins/photographrwr/runtime.rs) | Existing `VoxelAnimPlugin` setup in both | The same root drives a linked billboard child. A test world with render assets can still prepare the character without a render sub-app. |
+
+The [plugin tests](../../crates/bevy_voxel_anim/src/plugin_tests.rs) compare 12 updates of the bundled arm with a 250 ms clock. Both setups produced identical particle positions, bone matrices and skin matrices through pause, reverse and forward wrapping, a 500 ms blend, completion at both ends and restart under loop override. Each one-shot emitted exactly one message for the expected character and clip. Despawning left no players or draws. Separate tests cover a delayed clip library, a directly supplied skeleton with no voxels and a missing clip while the model is pending.
+
+Running `cargo run --locked -p bevy_voxel_anim --example playback` reproduced the 20 samples from `6ec401d` byte for byte. The default plugin suite passed 66 tests with eight ignored. Both experimental suites passed 74 tests each with 12 ignored. Evidence is under `target/voxel-anim-refactor/d78bbac-stage5/`.
+
+- `cargo test --workspace --locked` passed 317 tests with 25 ignored. Separate serial runs passed all 12 multi-draw GPU tests, the installed panda comparison, five Photographrwr tests and both F12 fixtures. As in Stage 3, the headless tests logged the intentionally missing model and repeated logger setup. No GPU validation errors surfaced.
+- Formatting, the workspace all-targets check, plugin documentation, both workspace [Clippy checks](../../README.md#rust-and-clippy-checks) and strict default and all-feature plugin Clippy passed. The user confirmed `cargo dev` worked.
+
+The split changes runtime setup. Both builds still compile the same Bevy rendering dependencies. Stage 7 covers optional Cargo features and versioning.
+
 ## Stage 6 — Separate submission and device setup
 
-- [ ] Separate [indirect draw grouping](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/groups.rs) from compute dispatch. Preserve the current feature dependency, direct fallback, per-view eligibility and capture acknowledgements.
-- [ ] Consolidate device limit handling currently split between [cache invalidation](../../crates/bevy_voxel_anim/src/cache.rs) and spawn preparation. Configure point and pose limits before allocation. Exercise absent and recreated devices.
-- [ ] Verify pose-slot reuse, geometry eviction, shared point lifetimes and frozen captures. Keep the shared index buffer and character table under one render-world owner each.
+- [x] Separate [indirect draw grouping](../../crates/bevy_voxel_anim/src/render/indirect.rs) from compute dispatch. Preserve the current feature dependency, direct fallback, per-view eligibility and capture acknowledgements.
+- [x] Consolidate device limit handling previously split between [cache invalidation](../../crates/bevy_voxel_anim/src/cache.rs) and spawn preparation. Configure point and pose limits before allocation. Exercise absent and recreated devices.
+- [x] Verify pose-slot reuse, geometry eviction, shared point lifetimes and frozen captures. Keep the shared index buffer and character table under one render-world owner each.
+
+### Stage 6 results · feature branch after Stage 5
+
+The [indirect module](../../crates/bevy_voxel_anim/src/render/indirect.rs) owns adapter support, per-view grouping, command uploads and submission tracking. [Compute dispatch](../../crates/bevy_voxel_anim/src/render/skinning/dispatch.rs) exposes the prepared pipeline ID, slot, point count and binding through read-only methods. The planner no longer reads compute jobs or batch internals. The dependency on compute skinning stays in place. Only multi-draw schedules grouping and upload at the start of the render graph.
+
+The [main-world setup](../../crates/bevy_voxel_anim/src/spawn/rendered.rs) reads the device once on arrival or change and configures both allocators during Geometry, before Prepare. Without a device, configured limits remain intact. The [device test](../../crates/bevy_voxel_anim/src/plugin_tests.rs) starts without a device, forces zero limits, then installs and replaces real devices. Each new root received the next pose slot in the same update and the original root kept its slot. This checks reconfiguration on one adapter. It does not test migrating existing allocations to a smaller GPU.
+
+**Verification on top of `d78bbac` and the Stage 5 working tree.** [Render registration](../../crates/bevy_voxel_anim/src/render.rs) still owns one character table and shared index buffer. Logs are under `target/voxel-anim-refactor/d78bbac-stage6/`.
+
+- `cargo test --locked -p bevy_voxel_anim -- --include-ignored --test-threads=1` passed 75 tests. The same run with `--features experimental-compute-skinning` or `--features experimental-multi-draw` passed 87 each, including slot reuse, point lease lifetimes, eviction and device recreation.
+- With `bevy_voxel_anim/experimental-multi-draw` enabled, all five `photographrwr_` and both `f12_preserves_` GPU fixtures passed. The `bevy_voxel_anim::render::indirect=trace` log confirmed native support and separate live and frozen submissions. The captured runs contained one draw apiece. Multi-member runs and unsupported devices remain covered by synthetic tests. No GPU validation errors surfaced.
+- `cargo test --workspace --locked` passed 317 tests with 26 ignored. Workspace formatting, all-targets check, both Clippy checks, strict compute and multi-draw plugin Clippy and plugin docs passed. Interactive Stage 6 checks remain for Stage 8.
 
 ## Stage 7 — Review features and public APIs
 
-- [ ] Compare runtime-only separation with an optional rendering Cargo feature. Inspect standalone dependency trees outside workspace feature unification. Document what a playback-only build would save and cost.
-- [ ] Audit low-level draw, buffer and diagnostic exports and the legacy `UploadMaterials` set name. Identify downstream callers, compatibility options and migration costs.
-- [ ] Decide whether further changes justify their maintenance cost. Preserve defaults and existing public APIs unless a separate migration is approved.
+- [x] Compare runtime-only separation with an optional rendering Cargo feature. Inspect standalone dependency trees outside workspace feature unification. Document what a playback-only build would save and cost.
+- [x] Audit low-level draw, buffer and diagnostic exports and the legacy `UploadMaterials` set name. Identify downstream callers, compatibility options and migration costs.
+- [x] Decide whether further changes justify their maintenance cost. Preserve defaults and existing public APIs unless a separate migration is approved.
 
 **Checkpoint D** — Agree on compile-time features, API scope and versioning. Keeping the current dependency graph is a valid outcome.
+
+### Stage 7 findings · Checkpoint D decisions
+
+**Standalone builds.** Two isolated Cargo workspaces under `experiments/plan-00030/` used resolver 3, Bevy 0.20.1 with defaults off and the workspace lockfile as a starting point. On `x86_64-pc-windows-msvc`, Cargo 1.97.1, count distinct package names and versions from `cargo tree --offline --locked --edges normal,build --prefix none --format "{p}"`. Exclude the probe and plugin itself. Trees, feature lists and the difference are in `target/voxel-anim-refactor/d78bbac-stage7/`.
+
+| Host dependencies | Packages | Interpretation |
+| --- | ---: | --- |
+| Bevy assets and the current `bevy_voxel_anim` path dependency | 254 | Actual dependency tree even when installing only `VoxelPlaybackPlugin` |
+| Bevy assets, `bevy_rwr_assets` and `thiserror` | 138 | Estimate of the shared playback dependencies without the renderer |
+
+The estimate omits 116 packages, including Bevy's renderer, PBR, mesh, shader and core pipeline crates, wgpu and Naga. This compares dependency resolution only. The reduced manifest does not compile the plugin, and these counts do not predict build time or binary size. The viewer and Photographrwr already require rendering.
+
+**Feature options.** Keep runtime selection in this change. If a standalone consumer needs a smaller build, prototype a default-on `render` feature separately. Forward Bevy's render features, optional `half` and the direct `bytemuck` dependency through it. Make compute require `render` and retain multi-draw's dependency on compute. Gate renderer modules, rendered spawning, plugin and prelude exports, related examples, docs and tests. Keep the playback sets available. Verify a real external host with `default-features = false` because the app can unify features in a workspace build.
+
+**Public API audit.** The following callers are in this repository. External use is unknown.
+
+| Surface | Callers and recommendation |
+| --- | --- |
+| `VoxelDraws`, `VoxelSnapshot`, `BillboardCapture`, `BoneBounds` | [F12](../../src/plugins/viewer/photo.rs) and [Photographrwr](../../src/plugins/photographrwr/runtime.rs) consume snapshots, bounds and [submission acknowledgements](../../src/plugins/photographrwr/capture.rs). Keep these APIs. |
+| `VoxelCount`, `VoxelGeometryCache`, `VoxelRenderSettings` | The HUD, [benchmark](../../src/plugins/viewer/benchmark.rs), catalogue export and controls read them. Preserve these host-facing resources and components. |
+| `BillboardDraw`, `BillboardBuffers`, `PointAllocation`, `VoxelBindGroups` | Draw inspection and binding counts mainly serve tests. Allocations also appear in public buffer and snapshot signatures. A future change could expose smaller diagnostics before deprecating direct access. Hiding them now would break callers. |
+| `SkinnedBillboard`, `SkinnedMeshInstance`, `SkinnedUniforms`, `BoneColorOverride` | Keep the existing alias and appearance hooks for callers that customise individual draws. |
+| `VoxelAnimSet::UploadMaterials` | [Viewer startup](../../src/plugins/viewer/catalog/startup.rs) resumes playback before this set. Keep the exact set and document its current role. A second independent set would change scheduling guarantees. |
+
+**Version decision.** Bumped `bevy_voxel_anim` from 0.3.0 to 0.4.0 for the new public playback plugin. The workspace uses a path dependency without a version constraint. External consumers with a `0.3` requirement need to update it to use 0.4.0.
 
 ## Stage 8 — Verify and document the result
 
@@ -218,6 +273,6 @@ cargo doc --locked -p bevy_voxel_anim --no-deps
 | --- | --- | --- |
 | A · Lifecycle and baseline | [`6ec401d` · 60 passed, eight ignored, four identical trajectories](#baseline-and-checkpoint-a-proposal) | Proceed to Stage 2 on a feature branch. Keep current spawn and validation behaviour during the scheduling refactor. |
 | B · Character preparation | [Stage 4 results based on `be79861`](#stage-4-results--based-on-be79861) | Approved to proceed with standalone playback. |
-| C · Standalone playback | | |
-| D · Features and API | | |
+| C · Standalone playback | [Stage 5 results based on `d78bbac`](#stage-5-results--based-on-d78bbac) | User confirmed `cargo dev` and approved continuing to Stage 6. |
+| D · Features and API | [Stage 7 dependency and caller review](#stage-7-findings--checkpoint-d-decisions) | Approved runtime selection and version 0.4.0. Defer the Cargo feature and retain existing exports and `UploadMaterials`. |
 | E · Final verification | | |

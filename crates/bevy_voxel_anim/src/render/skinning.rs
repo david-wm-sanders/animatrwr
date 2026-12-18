@@ -6,14 +6,11 @@ use bevy::{
     render::{
         GpuResourceAppExt, Render, RenderSystems,
         render_resource::{Buffer, BufferDescriptor, BufferUsages, DownlevelFlags, WgpuLimits},
-        renderer::{RenderAdapter, RenderDevice, RenderGraph, RenderGraphSystems},
+        renderer::{RenderAdapter, RenderDevice},
     },
 };
 use core::ops::Range;
-pub(super) use dispatch::{
-    DrawState, Pipelines,
-    groups::{DrawGroups, DrawKey},
-};
+pub(super) use dispatch::{DrawState, Pipelines};
 
 const CENTRE_BYTES: u64 = size_of::<Vec4>() as u64;
 
@@ -21,7 +18,6 @@ pub(super) fn register(app: &mut SubApp) {
     app.init_gpu_resource::<SkinningScratch>()
         .init_gpu_resource::<Pipelines>()
         .init_gpu_resource::<dispatch::Prepared>()
-        .init_gpu_resource::<DrawGroups>()
         .add_systems(
             Render,
             (prepare, dispatch::run)
@@ -30,15 +26,6 @@ pub(super) fn register(app: &mut SubApp) {
                 .after(super::bindings::prepare)
                 .in_set(RenderSystems::PrepareBindGroups),
         );
-    // The compute-only control pays no grouping or argument upload cost.
-    if cfg!(feature = "experimental-multi-draw") {
-        app.add_systems(
-            RenderGraph,
-            (dispatch::groups::prepare, dispatch::groups::upload)
-                .chain()
-                .in_set(RenderGraphSystems::Begin),
-        );
-    }
 }
 
 fn centre_limit(limits: &WgpuLimits, compute: bool) -> u32 {

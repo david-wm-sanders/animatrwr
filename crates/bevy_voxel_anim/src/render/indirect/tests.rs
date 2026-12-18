@@ -1,5 +1,23 @@
 use super::*;
 
+#[test]
+fn multi_draw_requires_execution_and_enabled_first_instance_but_not_gpu_counts() {
+    use MultiDrawSupport::{DirectOnly, MayEmulate, Native};
+
+    let execution = DownlevelFlags::INDIRECT_EXECUTION;
+    let first = WgpuFeatures::INDIRECT_FIRST_INSTANCE;
+    let count = WgpuFeatures::MULTI_DRAW_INDIRECT_COUNT;
+    let detect = MultiDrawSupport::detect;
+    assert_eq!(detect(DownlevelFlags::empty(), first | count), DirectOnly);
+    assert_eq!(detect(execution, count), DirectOnly);
+    assert_eq!(detect(execution, first), MayEmulate);
+    assert_eq!(detect(execution, first | count), Native);
+    for support in [DirectOnly, MayEmulate, Native] {
+        assert_eq!(support.for_view(false), support);
+        assert_eq!(support.for_view(true), DirectOnly);
+    }
+}
+
 fn ranges(groups: &DrawGroups) -> Vec<(DrawKey, Range<usize>)> {
     groups
         .runs
@@ -29,7 +47,7 @@ fn member(slot: u32) -> Member {
 
 #[test]
 fn sparse_slots_and_repeated_views_address_the_same_character_rows() {
-    let mut groups = DrawGroups::default();
+    let mut groups = DrawGroups::new(MultiDrawSupport::Native);
     let a = key();
     let b = DrawKey {
         view: Entity::from_bits(2),
@@ -46,7 +64,7 @@ fn sparse_slots_and_repeated_views_address_the_same_character_rows() {
 
 #[test]
 fn duplicate_draw_in_one_view_cannot_suppress_a_direct_draw() {
-    let mut groups = DrawGroups::default();
+    let mut groups = DrawGroups::new(MultiDrawSupport::Native);
     let a = key();
     groups.append_bin([Some((a, member(9))), None, Some((a, member(9)))].into_iter());
     assert_eq!(groups.encode(40), None);
@@ -56,7 +74,7 @@ fn duplicate_draw_in_one_view_cannot_suppress_a_direct_draw() {
 #[ignore = "requires an indirect-capable graphics adapter"]
 fn submission_covers_followers_and_the_requested_capture_only_in_its_view_and_frame() {
     let gpu = crate::point_pool::tests::new_device();
-    let mut groups = DrawGroups::default();
+    let mut groups = DrawGroups::new(MultiDrawSupport::Native);
     let a = key();
     let b = DrawKey {
         view: Entity::from_bits(2),
@@ -88,7 +106,7 @@ fn submission_covers_followers_and_the_requested_capture_only_in_its_view_and_fr
 
 #[test]
 fn argument_limits_reject_oversize_frames_bad_runs_and_slot_overflow() {
-    let mut groups = DrawGroups::default();
+    let mut groups = DrawGroups::new(MultiDrawSupport::Native);
     let a = key();
     groups.append_bin((0..266).map(|slot| Some((a, member(slot)))));
     assert_eq!(groups.encode(5_320), Some(5_320));
@@ -112,7 +130,7 @@ fn gpu_arguments_preserve_order_across_growth_and_clear_invalid_frames() {
     use crate::point_pool::tests::{new_device, read_buffer};
 
     let gpu = new_device();
-    let mut groups = DrawGroups::default();
+    let mut groups = DrawGroups::new(MultiDrawSupport::Native);
     let a = key();
     groups.upload(&gpu.0, &gpu.1);
     assert!(groups.arguments.buffer().is_none());
@@ -151,7 +169,7 @@ fn gpu_arguments_preserve_order_across_growth_and_clear_invalid_frames() {
 
 #[test]
 fn groups_preserve_phase_order_holes_and_direct_draw_boundaries() {
-    let mut groups = DrawGroups::default();
+    let mut groups = DrawGroups::new(MultiDrawSupport::Native);
     let a = key();
     let b = DrawKey {
         posed: BindGroupId::new(),
@@ -206,7 +224,7 @@ fn changing_any_draw_binding_or_view_starts_a_new_run() {
             ..a
         },
     ] {
-        let mut groups = DrawGroups::default();
+        let mut groups = DrawGroups::new(MultiDrawSupport::Native);
         groups.append_bin([Some((a, member(4))), Some((b, member(7)))].into_iter());
         assert_eq!(ranges(&groups), [(a, 0..1), (b, 1..2)]);
     }

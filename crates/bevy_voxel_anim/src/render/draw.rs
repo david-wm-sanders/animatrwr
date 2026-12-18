@@ -1,7 +1,7 @@
 //! Bind the character and point data and submit the surface and outline together.
-#[cfg(feature = "experimental-compute-skinning")]
-use super::skinning;
 use super::{BillboardBuffers, VoxelBindGroups, characters, shared_index_buffer};
+#[cfg(feature = "experimental-compute-skinning")]
+use super::{indirect, skinning};
 use crate::{BillboardCapture, point_pool::Uploads};
 use bevy::{
     core_pipeline::core_3d::Opaque3d,
@@ -40,7 +40,7 @@ pub(super) struct DrawBindings<'w> {
     #[cfg(feature = "experimental-compute-skinning")]
     skinning: skinning::DrawState<'w>,
     #[cfg(feature = "experimental-compute-skinning")]
-    indirect: Res<'w, skinning::DrawGroups>,
+    indirect: Res<'w, indirect::DrawGroups>,
 }
 
 #[derive(bevy::ecs::query::QueryData)]
@@ -71,7 +71,7 @@ impl RenderCommand<Opaque3d> for DrawCharacter {
         pass: &mut TrackedRenderPass<'w>,
     ) -> RenderCommandResult {
         #[cfg(feature = "experimental-compute-skinning")]
-        let candidate = if cfg!(feature = "experimental-multi-draw") {
+        let candidate = if cfg!(feature = "experimental-multi-draw") && !view.no_indirect {
             let run = groups
                 .indirect
                 .into_inner()
@@ -111,13 +111,11 @@ impl RenderCommand<Opaque3d> for DrawCharacter {
             return RenderCommandResult::Skip;
         };
         #[cfg(feature = "experimental-compute-skinning")]
-        let Some((group, posed_pipeline)) = groups.skinning.select(
-            draw,
-            pass,
-            (page, poses.buffer.id()),
-            group,
-            view.no_indirect,
-        ) else {
+        let Some((group, posed_pipeline)) =
+            groups
+                .skinning
+                .select(draw, pass, (page, poses.buffer.id()), group)
+        else {
             return RenderCommandResult::Skip;
         };
         pass.set_bind_group(3, group, &[]);
@@ -125,7 +123,7 @@ impl RenderCommand<Opaque3d> for DrawCharacter {
         pass.set_index_buffer(buffer.slice(..), format);
         #[cfg(feature = "experimental-compute-skinning")]
         if let (Some(run), Some(pipeline)) = (candidate, posed_pipeline) {
-            let key = skinning::DrawKey {
+            let key = indirect::DrawKey {
                 view: view.entity,
                 pipeline,
                 indices: buffer.id(),

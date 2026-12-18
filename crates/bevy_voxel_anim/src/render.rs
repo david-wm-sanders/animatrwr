@@ -4,6 +4,8 @@ mod bindings;
 mod characters;
 mod draw;
 mod extract;
+#[cfg(feature = "experimental-compute-skinning")]
+mod indirect;
 mod pipeline;
 mod queue;
 mod shared_index_buffer;
@@ -119,7 +121,11 @@ pub(super) fn register(app: &mut App) {
     app.add_plugins(SyncComponentPlugin::<BillboardDraw>::default());
     super::point_pool::register(app.sub_app_mut(RenderApp));
     #[cfg(feature = "experimental-compute-skinning")]
-    skinning::register(app.sub_app_mut(RenderApp));
+    {
+        let render = app.sub_app_mut(RenderApp);
+        skinning::register(render);
+        indirect::register(render);
+    }
     app.sub_app_mut(RenderApp)
         .init_gpu_resource::<characters::CharacterTable>()
         .init_gpu_resource::<shared_index_buffer::SharedIndexBuffer>()

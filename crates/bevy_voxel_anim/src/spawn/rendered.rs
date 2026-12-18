@@ -57,22 +57,29 @@ impl RenderPreparation<'_> {
     }
 }
 
+// Both allocations must use the same device limits on the first update after
+// startup or device replacement. Hosts without a device retain their limits.
+pub(crate) fn configure_limits(
+    device: Option<Res<RenderDevice>>,
+    mut cache: ResMut<VoxelGeometryCache>,
+    mut poses: ResMut<PoseTable>,
+) {
+    let Some(device) = device.filter(DetectChanges::is_changed) else {
+        return;
+    };
+    let limits = device.limits();
+    let buffer = limits.max_buffer_size;
+    let binding = limits.max_storage_buffer_binding_size;
+    cache.pool.configure_renderer(buffer, binding);
+    poses.configure_renderer(buffer, binding);
+}
+
 pub(crate) fn prepare(
     mut commands: Commands,
     pending: Query<(Entity, &PendingVoxelCharacter)>,
     assets: SpawnAssets,
     mut render: RenderPreparation,
-    device: Option<Res<RenderDevice>>,
 ) {
-    if let Some(device) = device
-        && device.is_changed()
-    {
-        let limits = device.limits();
-        render.poses.configure_renderer(
-            limits.max_buffer_size,
-            limits.max_storage_buffer_binding_size,
-        );
-    }
     for (entity, pending) in &pending {
         let PreparedDraw {
             slot,

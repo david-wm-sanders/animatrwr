@@ -1,5 +1,5 @@
 //! Main-world ordering shared by the plugin and its hosts.
-use super::{animation, appearance, bounds, cache, poses, spawn};
+use super::{VoxelRenderPlugin, animation, appearance, bounds, cache, poses, spawn};
 use bevy::{camera::visibility::VisibilitySystems, prelude::*};
 
 /// Ordered phases in Bevy's `Update` schedule. Controls and debug drawing are extension points.
@@ -7,7 +7,7 @@ use bevy::{camera::visibility::VisibilitySystems, prelude::*};
 pub enum VoxelAnimSet {
     /// Apply input and select characters before spawning.
     Controls,
-    /// Resolve pending assets and create skeletons and render children.
+    /// Resolve pending assets and create skeletons, with children when rendering.
     Spawn,
     /// Advance players and compute bone transforms.
     Animate,
@@ -23,13 +23,13 @@ pub enum VoxelAnimSet {
 pub enum VoxelSpawnSet {
     /// Queue characters and apply per-character settings before geometry work.
     Configure,
-    /// Evict stale geometry before preparing new characters.
+    /// Apply device limits and evict stale geometry before preparing new characters.
     Geometry,
     /// Resolve pending characters before animation in the same update.
     Prepare,
 }
 
-pub(super) fn register(app: &mut App) {
+pub(super) fn register_playback(app: &mut App) {
     // Keep the extension points ordered even when a host adds no systems to them.
     // Chaining also makes deferred spawns visible to the next dependent set.
     app.configure_sets(
@@ -55,10 +55,28 @@ pub(super) fn register(app: &mut App) {
     )
     .add_systems(
         Update,
+        animation::animate_skeletons.in_set(VoxelAnimSet::Animate),
+    );
+
+    if !app.is_plugin_added::<VoxelRenderPlugin>() {
+        app.add_systems(
+            Update,
+            spawn::prepare_playback.in_set(VoxelSpawnSet::Prepare),
+        );
+    }
+}
+
+pub(super) fn register_rendering(app: &mut App) {
+    app.add_systems(
+        Update,
         (
-            cache::invalidate_geometry.in_set(VoxelSpawnSet::Geometry),
+            (
+                spawn::rendered::configure_limits,
+                cache::invalidate_geometry,
+            )
+                .chain()
+                .in_set(VoxelSpawnSet::Geometry),
             spawn::rendered::prepare.in_set(VoxelSpawnSet::Prepare),
-            animation::animate_skeletons.in_set(VoxelAnimSet::Animate),
             (poses::upload, appearance::update_bone_colors).in_set(VoxelAnimSet::UploadMaterials),
         ),
     )
