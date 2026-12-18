@@ -1,5 +1,7 @@
 # bevy_voxel_anim — Render architecture
 
+[`VoxelAnimPlugin`](../src/lib.rs) installs playback and rendering together. A windowless PNG export still uses this plugin and a render device. For CPU tools, the [standalone example](../examples/playback.rs) installs `VoxelPlaybackPlugin` with `MinimalPlugins` and `AssetPlugin`. It stops at the evaluated skeleton on the root. The render child, buffers and bounds below belong to the full plugin.
+
 Each voxel is a coloured point attached to a bone. Skinning moves the point's centre with the limb. The camera supplies the right and up axes of the square drawn around that centre. This lets the limb rotate while each square continues to face the camera.
 
 ## What is shared?

@@ -1,6 +1,6 @@
 # animatrwr — Separate voxel playback from billboard rendering
 
-**Status** — Stage 7 complete · Stage 8 next · Design baseline `d54d72d` · Bevy 0.20.1
+**Status** — Complete · Checkpoint E signed off · Bevy 0.20.1
 
 Keep [`VoxelAnimPlugin`](../../crates/bevy_voxel_anim/src/lib.rs) as the one-line setup for the viewer, LAB BENCH, Photographrwr and existing Bevy hosts. Let a simulation or animation tool load a character, advance clips and receive `AnimationFinished` without preparing any billboard data.
 
@@ -17,7 +17,7 @@ The [standalone playback example](../../crates/bevy_voxel_anim/examples/playback
 | 5 | [Offer standalone playback](#stage-5--offer-standalone-playback) | Complete · C reviewed |
 | 6 | [Separate submission and device setup](#stage-6--separate-submission-and-device-setup) | Complete |
 | 7 | [Review features and public APIs](#stage-7--review-features-and-public-apis) | Complete · D reviewed |
-| 8 | [Verify and document the result](#stage-8--verify-and-document-the-result) | Next · E |
+| 8 | [Verify and document the result](#stage-8--verify-and-document-the-result) | Complete · [E reviewed](#stage-8-results--dc9ea22) |
 
 Record evidence and pause at the lettered checkpoints. Keep mechanical moves separate from behaviour changes. Judge success by simpler hosts, clearer ownership and preserved behaviour. No frame-rate improvement is assumed.
 
@@ -255,9 +255,13 @@ The estimate omits 116 packages, including Bevy's renderer, PBR, mesh, shader an
 
 ## Stage 8 — Verify and document the result
 
-- [ ] Run the [workspace checks](../../AGENTS.md#verification), the Stage 1 commands and the feature checks below. Record ignored tests separately and run relevant GPU fixtures on supported hardware.
-- [ ] Follow the [Photographrwr skill](../skills/photographrwr/SKILL.md) for matched captures and the [LAB BENCH skill](../skills/benchmark-lab-bench/SKILL.md) for a Quick regression check. Check draw counts, culling, skeleton overlays, outlines and frozen F12 captures.
-- [ ] Ask the user to verify interactive playback, package changes and grid transitions with `cargo dev`. Document the supported plugin setups in the [README](../../README.md#plugin-setup), crate docs and example.
+- [x] Run the [workspace checks](../../AGENTS.md#verification) and compare the Stage 1 playback example.
+- [x] Run the default and experimental plugin suites below. Record ignored tests separately and run relevant GPU fixtures on supported hardware.
+- [x] Follow the [Photographrwr skill](../skills/photographrwr/SKILL.md) for matched captures. Check skeleton overlays and outlines.
+- [x] Verify frozen F12 captures and model switching during readback.
+- [x] Check draw counts and culling. Follow the [LAB BENCH skill](../skills/benchmark-lab-bench/SKILL.md) for a Quick regression check.
+- [x] Document both setups in the [README](../../README.md#animation-without-the-viewer), [crate docs](../../crates/bevy_voxel_anim/src/lib.rs), [render guide](../../crates/bevy_voxel_anim/docs/render-architecture.md) and [playback example](../../crates/bevy_voxel_anim/examples/playback.rs).
+- [x] Confirm interactive playback, package changes and grid transitions with the user's `cargo dev` review.
 
 ```powershell
 cargo test --locked -p bevy_voxel_anim --features experimental-compute-skinning
@@ -267,6 +271,49 @@ cargo doc --locked -p bevy_voxel_anim --no-deps
 
 **Checkpoint E** — Review parity, remaining limitations and follow-up work for Plan 27. Ask before archiving.
 
+### Stage 8 results · `dc9ea22`
+
+Compared the feature branch with `6ec401d` from Stage 1. Local evidence is in `target/voxel-anim-refactor/dc9ea22-stage8/`.
+
+**Workspace and playback.** Formatting, the locked all-targets workspace check, [both strict Clippy checks](../../README.md#rust-and-clippy-checks) and plugin documentation passed. The locked workspace suite passed 317 tests with 26 ignored. The playback example reproduced all 20 tip positions at 100 ms intervals byte for byte, now using only the playback plugin.
+
+| Plugin configuration | Passed in normal run | Ignored GPU tests passed separately |
+| --- | ---: | ---: |
+| Default | 66 | 9 |
+| `experimental-compute-skinning` | 74 | 13 |
+| `experimental-multi-draw` | 74 | 13 |
+
+All 26 ignored workspace tests passed in separate runs with `-- --ignored --test-threads=1`. These include the nine default plugin GPU tests. The installed package checks exercised vanilla (266 models), winter with vanilla animations (23), WW2 (217) and Running from Exterminatus (184). The paused viewer and Photographrwr agreed on the panda's pose.
+
+Both default and multi-draw builds passed the five `photographrwr_` tests, both `f12_preserves_` tests and the `shared_index_buffer` and `voxel_submission` integration tests. F12 retained its frozen pose and geometry across model changes. The capture suites logged the expected missing XML fixture and repeated Bevy logger registration. No GPU validation errors appeared.
+
+**Capture parity.** Built both revisions with `cargo build --release --locked --bin animatrwr` and default features. Used `render shot <model> -p game/vanilla -a running -t 0.35 -s 512x512 -o <file>` with the local animation library. All four PNG pairs matched byte for byte. Inspected `backgrounds.png` over white, black, blue and a checkerboard. The black outlines, partially covered edges and joint alignment were preserved.
+
+| Model | Camera and layers | Partially covered pixels |
+| --- | --- | ---: |
+| `soldier_agent_female` | Front | 1,183 |
+| `costume_panda` | `--camera oblique` | 1,082 |
+| `costume_panda` | Oblique with `--skeleton overlay --joint-markers` | 1,082 |
+| `costume_panda` | Oblique with `--skeleton only --joint-markers` | 1,351 |
+
+**Draws and culling.** Repeated the [6D grid checks](../../tests/voxel_submission.rs) with `RUST_LOG=warn,bevy_voxel_anim::render=trace,voxel_submission=info` and `--nocapture`. Native multi-draw matched direct pixels at 800 × 600 before and after moving the camera and in the partial grid. All 34 traced groups matched the direct entity order, slots and index counts. Each command used two instances. Full views submitted 266 characters and 562,442 points per group. The closer view submitted 119 characters and 243,102 points.
+
+**Quick regression check.** Ran the default release binaries with `benchmark`, tracing off, on an RTX 5070 Ti, Vulkan 617.42. Used local `game/vanilla`, `running`, full grid, 800 × 600, AutoNoVsync, sticks off. Eight fresh processes ran in ABBA then BAAB order, with A as Stage 1. Each run warmed up for 30 frames per state, sampled 250 frames per state and cycled the grid three times. All runs completed. Values are medians of the four per-run statistics for each revision, in ms.
+
+| Scenario | Stage 1 median | Stage 1 p95 | Stage 8 median | Stage 8 p95 |
+| --- | ---: | ---: | ---: | ---: |
+| Playing | 1.624 | 2.125 | 1.635 | 2.121 |
+| Paused | 1.568 | 2.013 | 1.598 | 2.055 |
+| First entry, five frames (one per run) | 22.333 | — | 21.964 | — |
+| Warm entry, five frames | 9.608 | 9.879 | 9.004 | 9.415 |
+| Exit, five frames | 7.545 | 7.713 | 7.535 | 8.139 |
+
+The first block showed slightly slower paused frames on the branch. Reversing the order narrowed the paused median difference to 0.006 ms. Playing medians ranged from 1.521 to 1.792 ms on Stage 1 and 1.529 to 1.735 ms on Stage 8. No clear performance change emerged. Each transition p95 is the slowest of just three samples per run. All runs retained 266 cache entries, 266 misses and 4.70 MB of payload from first to last grid. Hits rose from 1 to 802.
+
+**Checkpoint E.** The user confirmed that playback, pausing, clip transitions, package and library switching, repeated LAB BENCH transitions, skeleton overlays, outlines and F12 capture all worked in `cargo dev`.
+
+**Follow-up.** [Plan 27](plan_00027_point_cloud_render_strategies.md#stage-1--define-the-strategy-contract) can keep playback independent while selecting skinning and submission separately inside the renderer. The automated checks covered one GPU. Emulated multi-draw and lower-spec hardware remain unverified.
+
 ## Review log
 
 | Checkpoint | Revision and evidence | Decision |
@@ -275,4 +322,4 @@ cargo doc --locked -p bevy_voxel_anim --no-deps
 | B · Character preparation | [Stage 4 results based on `be79861`](#stage-4-results--based-on-be79861) | Approved to proceed with standalone playback. |
 | C · Standalone playback | [Stage 5 results based on `d78bbac`](#stage-5-results--based-on-d78bbac) | User confirmed `cargo dev` and approved continuing to Stage 6. |
 | D · Features and API | [Stage 7 dependency and caller review](#stage-7-findings--checkpoint-d-decisions) | Approved runtime selection and version 0.4.0. Defer the Cargo feature and retain existing exports and `UploadMaterials`. |
-| E · Final verification | | |
+| E · Final verification | [Automated checks and comparisons at `dc9ea22`](#stage-8-results--dc9ea22) | User signed off after the interactive review. All eight stages are complete. |

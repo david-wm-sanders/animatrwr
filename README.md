@@ -268,7 +268,14 @@ Enable the `bevy` feature of `rwr_catalog` and configure the roots before `Defau
 
 ### Animation without the viewer
 
-Choose one plugin per app. For CPU playback, use `(MinimalPlugins, AssetPlugin::default(), VoxelPlaybackPlugin)` as in the [bundled example](crates/bevy_voxel_anim/examples/playback.rs). Call `spawn_voxel_character` and read `SkeletonData` and `AnimationFinished` after `VoxelAnimSet::Animate`. This setup needs no camera, mesh plugin or GPU. For viewer or offscreen rendering, `VoxelAnimPlugin` already includes playback.
+Choose one animation plugin per app. Both use `spawn_voxel_character`. Read the root's `SkeletonData` and any `AnimationFinished` messages after `VoxelAnimSet::Animate`.
+
+| Host | Bevy setup | Animation plugin |
+| --- | --- | --- |
+| Simulation or animation tool | `MinimalPlugins` and `AssetPlugin` | `VoxelPlaybackPlugin` evaluates poses without a camera, render child or GPU. |
+| Viewer or offscreen capture | `DefaultPlugins` with rendering enabled and a camera | `VoxelAnimPlugin` includes playback and prepares the billboard draws. |
+
+Run `cargo run --locked -p bevy_voxel_anim --example playback` to print one loop of the [bundled arm](crates/bevy_voxel_anim/examples/playback.rs). Choosing playback alone skips renderer setup at runtime. The crate still compiles Bevy's rendering dependencies.
 
 Both setups read the shared `RotationSettings` resource each update. For custom settings use `RotationMethod` and `TransportRange::new(low, high)`. Reuse `PoseSampler::new(settings)` for matching offline samples. The free `sample_paused_pose` function uses local transport at 150°–175°.
 
