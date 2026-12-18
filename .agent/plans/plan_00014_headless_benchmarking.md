@@ -1,6 +1,6 @@
 # animatrwr — Headless benchmarks and A/B regression checks
 
-**Status** — Stage 4 verified on `4901c45` · Awaiting Checkpoint D review
+**Status** — Checkpoint E signed off · Stage 6 next
 
 Run routine LAB BENCH comparisons without opening a window. Keep the real viewer, catalogue, animation, HUD and GPU workload. Keep windowed runs as the control for presentation and historical results.
 
@@ -14,8 +14,8 @@ Run routine LAB BENCH comparisons without opening a window. Keep the real viewer
 | 2 | [Run LAB BENCH offscreen](#stage-2--run-lab-bench-offscreen) | [Complete](#stage-2-results) · B signed off |
 | 3 | [Verify rendering and calibrate timings](#stage-3--verify-rendering-and-calibrate-timings) | [Complete](#checkpoint-c-decision) · C signed off |
 | 3.5 | [Explore GPU timestamps](#stage-35--explore-gpu-timestamps) | [Complete](#stage-35-gpu-diagnostics--538776e) · C.5 signed off |
-| 4 | [Automate matched A/B comparisons](#stage-4--automate-matched-ab-comparisons) | [Results](#stage-4-results) · D review |
-| 5 | [Extend visual regression checks](#stage-5--extend-visual-regression-checks) | Pending · E |
+| 4 | [Automate matched A/B comparisons](#stage-4--automate-matched-ab-comparisons) | [Complete](#stage-4-results) · D signed off |
+| 5 | [Extend visual regression checks](#stage-5--extend-visual-regression-checks) | [Complete](#stage-5-results) · E signed off |
 | 6 | [Verify and document the workflow](#stage-6--verify-and-document-the-workflow) | Pending · F |
 
 Pause at each checkpoint. Record the revision, commands, evidence, limitations and decision in the review log. Keep raw logs and images under `target/headless-review/<revision>/<run>/`.
@@ -325,19 +325,48 @@ Build and save A before building B, since both produce the same executable name.
 
 ### Stage 5 — Extend visual regression checks
 
-```powershell
-# Proposed reference commands after visual parity is accepted
-cargo run --release --locked --example outline_references -- --output target/references/candidate
-cargo run --release --locked --example outline_references -- --windowed --output target/references/control
-```
+The outline example now defaults to headless capture. Use `--windowed` for the visible control. The benchmark CLI still defaults to a window.
 
-- [ ] Before changing the [outline example](../../examples/outline_references.rs), capture two windowed controls in separate directories. Preserve the optional installation path, default `target/outline-references/` output and all eight filenames. Leave the [historical two-camera references](../../docs/outline-baseline/README.md) untouched.
-- [ ] Use `Screenshot::image` for the offscreen path. Preserve 800 × 600 RGB output, dark background, 4× MSAA, hidden HUD and sticks, paused `running` at 0.100 s, camera transforms, visibility and depth swaps.
-- [ ] Replace fixed 120- and 15-frame waits with asset, pose, pipeline and draw readiness followed by a complete rendered frame. Match one outstanding readback to the scene. Fail on timeouts, stale or blank images, missing files and incorrect dimensions.
-- [ ] Add a separate image comparison mode for prebuilt examples. Compare two offscreen repeats with the matching visible controls in the same colour space. Start with exact decoded pixels. Report changed counts, maximum channel delta and difference bounds. Save both images and a difference image on failure. Investigate format, gamma, MSAA and scale before reviewing any per-fixture tolerance. Never overwrite references automatically.
-- [ ] Add an opt-in HUD fixture with fixed pose, FPS, frame time, progress, language and notices. Test British English and expanded text. Keep transparent exports under the [Photographrwr workflow](../skills/photographrwr/SKILL.md).
+- [x] Before changing the [outline example](../../examples/outline_references.rs), capture two windowed controls in separate directories. Preserve the optional installation path, default `target/outline-references/` output and all eight filenames. Leave the [historical two-camera references](../../docs/outline-baseline/README.md) untouched.
+- [x] Use `Screenshot::image` for the offscreen path. Preserve 800 × 600 RGB output, dark background, 4× MSAA, hidden HUD and sticks, paused `running` at 0.100 s, camera transforms, visibility and depth swaps.
+- [x] Replace fixed 120- and 15-frame waits with asset, pose, pipeline and draw readiness followed by a complete rendered frame. Match one outstanding readback to the scene. Fail on timeouts, stale or blank images, missing files and incorrect dimensions.
+- [x] Add a separate image comparison mode for prebuilt examples. Compare two offscreen repeats with the matching visible controls in the same colour space. Start with exact decoded pixels. Report changed counts, maximum channel delta and difference bounds. Save both images and a difference image on failure. Investigate format, gamma, MSAA and scale before reviewing any per-fixture tolerance. Never overwrite references automatically.
+- [x] Add an opt-in HUD fixture with fixed pose, FPS, frame time, progress, language and notices. Test British English and expanded text. Keep transparent exports under the [Photographrwr workflow](../skills/photographrwr/SKILL.md).
 
 **Checkpoint E** — Review all eight pairs and verify a deliberate pose or camera change is detected. Switch the example to headless by default only after approval.
+
+#### Stage 5 results
+
+**18 December 2026 · based on `90a691d`.** Captured two controls with the original release example in separate working directories before editing it. Rebuilt with default features and ran the new [example](../../examples/outline_references.rs) twice in each mode. All runs used the same RTX 5070 Ti, Vulkan driver 617.42 and installed vanilla catalogue of 266 models. Kept the historical references untouched.
+
+| Comparison | Result |
+| --- | --- |
+| Original windowed repeat, revised windowed repeat and headless repeat | 8/8 exact in each comparison |
+| Original windowed vs headless, both runs | 8/8 exact each |
+| Revised windowed vs headless, both runs | 8/8 exact each |
+| Deliberate camera change, `close.png` vs `side.png` | Correctly failed with 75,796 changed pixels, maximum channel delta 240 and inclusive bounds (93, 22) to (569, 532) |
+
+Inspected the grid, agent and panda depth swaps and all five single-character cameras. The [comparator](../../examples/outline_references/images.rs) found zero differing RGB channels across 56 matched image pairs. No tolerance was needed on this adapter. The deliberate failure saved both inputs and an absolute difference under `camera-change/image/`. Missing inputs and attempts to overwrite an existing capture returned errors.
+
+The capture waits for the full catalogue and a paused pose, stable visible billboards, pipeline readiness and draw confirmation for each visible character. It checks one draw per frame using the renderer's existing acknowledgement, so a dense grid can take longer than a single character. Only one screenshot can be outstanding. The whole run has a 90 s timeout. This is an untimed correctness check.
+
+**HUD.** The [opt-in tests](../../src/plugins/viewer/tests/offscreen.rs) use the embedded character without requiring an installation. Freeze `dancing, flossing` at 0.100 s, the clock at 60.0 FPS (16.67 ms), Quick single warmup at 20/30 and notices off. Require the selected language, visible character, status and statistics, then two identical readbacks before saving an RGB image. Expanded text remains test-only. Both locales reproduced exactly across separate test processes. Changing language affected 13,163 pixels. The expanded labels fit in the panel at 800 × 600.
+
+**Reproduction.** Local evidence is under `target/headless-review/90a691d/stage5/` in `original1`, `original2`, `window1`, `window2`, `headless1`, `headless2`, `hud2` and `hud3`. Use fresh paths for new captures. Without `ANIMATRWR_HUD_OUTPUT` the tests still check the images in memory.
+
+```powershell
+cargo build --locked --release --example outline_references
+$exe = './target/release/examples/outline_references.exe'
+$out = 'target/headless-review/local/stage5'
+& $exe --windowed --output "$out/control"
+& $exe --headless --output "$out/candidate"
+& $exe --compare "$out/control" "$out/candidate" --output "$out/diff"
+$env:ANIMATRWR_HUD_OUTPUT = "$out/hud"
+cargo test --locked --lib tests::offscreen -- --ignored --test-threads=1
+Remove-Item Env:ANIMATRWR_HUD_OUTPUT
+```
+
+**Checks passed.** Four example tests, four opt-in viewer GPU tests, 144 application library tests (10 ignored by default), workspace formatting, example compilation and strict application Clippy across all targets. Multiple Bevy apps in the same test process log an existing global logger warning. No GPU validation failures were observed.
 
 ### Stage 6 — Verify and document the workflow
 
@@ -354,8 +383,8 @@ cargo run --release --locked --example outline_references -- --windowed --output
 | B · Offscreen benchmark | [Stage 2 results based on `5cd9f42`](#stage-2-results) | User signed off. Proceed to rendering checks and timing calibration. |
 | C · Calibration | [36 timing runs](#stage-3-timing-controls--cf71ec9) and [24 diagnostics](#stage-3-rendering-and-completion-evidence) · `cf71ec9` | User approved [headless full-grid playing and paused medians](#checkpoint-c-decision). Partial grids, p95 and transitions require windowed confirmation. |
 | C.5 · GPU timestamps | [Three pilots and 24 Quick runs](#stage-35-gpu-diagnostics--538776e) · `538776e` | User approved separate optional tagged diagnostics. Keep profiling off during wall-clock comparisons. |
-| D · Matched comparisons | [Stage 4 results](#stage-4-results) · `4901c45` | Awaiting review. Recommend retaining full-grid playing and paused medians for headless comparisons and requiring separate submission evidence for 6D.5. |
-| E · Reference parity | | |
+| D · Matched comparisons | [Stage 4 results](#stage-4-results) · `4901c45` | User signed off. Retain full-grid playing and paused medians for headless comparisons. Plan 18 can resume 6D.5 with separate submission evidence. |
+| E · Reference parity | [Stage 5 results](#stage-5-results) · based on `90a691d` | User signed off. Make headless the default for outline references and retain `--windowed` as the control. |
 | F · Workflow adoption | | |
 
 ## Future workloads

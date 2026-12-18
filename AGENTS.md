@@ -6,8 +6,8 @@ This Rust and Bevy workspace previews and renders Running With Rifles voxel char
 
 | Area | Where to resume |
 | --- | --- |
-| Benchmarking | [00014 · Checkpoint D](.agent/plans/plan_00014_headless_benchmarking.md#stage-4-results) — Review the A/A controls and overlay trial before handing off to Plan 18. |
-| Rendering | [00018 · 6D](.agent/plans/plan_00018_voxel_rendering.md#stage-6d--cpu-built-multi-draw-indirect) — Compare direct and indirect draws with compute skinning after Plan 14's Checkpoint D. |
+| Verification | [00014 · Stage 6](.agent/plans/plan_00014_headless_benchmarking.md#stage-6--verify-and-document-the-workflow) — Verify and document headless benchmarks and visual checks. |
+| Rendering | [00018 · 6D.5](.agent/plans/plan_00018_voxel_rendering.md#stage-6d--cpu-built-multi-draw-indirect) — Verify actual submissions, then compare direct and indirect draws with compute skinning. |
 | Agent workflow | [00023 · Stage 1](.agent/plans/plan_00023_agent_guidance.md#stage-1--map-existing-guidance) — Review guidance and handovers. |
 
 Follow the user's current request. Refresh these links when priorities change or plans move.
