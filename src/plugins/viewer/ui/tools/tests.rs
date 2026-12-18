@@ -846,30 +846,41 @@ fn help_uses_the_active_button_and_group_at_double_scale() {
             UiGlobalTransform::from_translation(centre * 2.),
         ));
     };
-    let screen = Vec2::new(1600., 900.);
-    let origin = Vec2::new(800., 180.);
-    set(world, toolbar, screen * 0.5, screen);
-    set(world, root, origin, Vec2::new(1600., 0.));
-    for (control, panel, button, expected) in [
+    let search = tool_entity(world, Control::Search);
+    world.entity_mut(search).insert(Hovered(true));
+    let wide = Vec2::new(1600., 900.);
+    for (screen, control, panel, button, expected) in [
+        // Keep Search hovered while the top panel moves with the viewport.
         (
+            Vec2::new(800., 600.),
+            Control::Search,
+            Rect::new(536., 12., 788., 82.),
+            Vec2::new(576., 47.),
+            Vec2::new(404., 47.),
+        ),
+        (
+            wide,
             Control::Search,
             Rect::new(1320., 12., 1588., 92.),
             Vec2::new(1360., 52.),
             Vec2::new(1188., 52.),
         ),
         (
+            wide,
             Control::Colours,
             Rect::new(1360., 210., 1588., 690.),
             Vec2::new(1430., 540.),
             Vec2::new(1228., 540.),
         ),
         (
+            wide,
             Control::Play,
             Rect::new(490., 786., 1110., 868.),
             Vec2::new(830., 827.),
             Vec2::new(830., 744.),
         ),
         (
+            wide,
             Control::Grid,
             Rect::new(1360., 806., 1588., 888.),
             Vec2::new(1400., 847.),
@@ -877,6 +888,9 @@ fn help_uses_the_active_button_and_group_at_double_scale() {
         ),
     ] {
         let world = app.world_mut();
+        let origin = screen * Vec2::new(0.5, 0.2);
+        set(world, toolbar, screen * 0.5, screen);
+        set(world, root, origin, Vec2::new(screen.x, 0.));
         let target = tool_entity(world, control);
         let group = std::iter::successors(Some(target), |&id| {
             world.get::<ChildOf>(id).map(ChildOf::parent)
@@ -887,9 +901,7 @@ fn help_uses_the_active_button_and_group_at_double_scale() {
         set(world, target, button, Vec2::splat(60.));
         set(world, popup, origin, Vec2::new(240., 60.));
         set(world, title, origin + Vec2::Y, Vec2::new(110., 20.));
-        if control == Control::Search {
-            world.entity_mut(target).insert(Hovered(true));
-        } else {
+        if target != search {
             world.insert_resource(InputFocus::from_entity(target));
         }
         app.update();
@@ -903,6 +915,28 @@ fn help_uses_the_active_button_and_group_at_double_scale() {
         assert_eq!(centre(popup), expected);
         assert_eq!(centre(title), expected + Vec2::Y);
     }
+}
+
+#[test]
+fn expanded_hover_help_tracks_the_view_and_keeps_its_deadline() {
+    let mut app = with_catalog(viewer());
+    i18n::show_expanded_text(&mut app);
+    let search = tool_entity(app.world_mut(), Control::Search);
+    let controls = app.world().resource::<Controls>();
+    let single = controls.msg_search_open_picker();
+    let grid = controls.msg_search_open_clip_picker();
+    app.world_mut().entity_mut(search).insert(Hovered(true));
+    advance(&mut app, 0);
+    assert!(popup_text(&mut app).unwrap().contains(&single));
+
+    // Keep half a second per update through the view switch.
+    advance(&mut app, 500);
+    type_key(&mut app, KeyCode::KeyX, "x");
+    app.update();
+    assert!(popup_text(&mut app).unwrap().contains(&grid));
+    assert_eq!(popup_offset(&mut app), Val2::px(0., 0.));
+    advance(&mut app, 1750);
+    assert_eq!(popup_alpha(&mut app), None);
 }
 
 #[test]
@@ -1031,14 +1065,14 @@ fn translated_help_distinguishes_shared_keys_and_disabled_controls() {
         if expanded {
             i18n::show_expanded_text(&mut app);
         }
-        let world = app.world_mut();
-        let model = tool_entity(world, Control::NextModel);
+        let model = tool_entity(app.world_mut(), Control::NextModel);
+        assert!(app.world().get::<InteractionDisabled>(model).is_some());
+        app.world_mut().entity_mut(model).insert(Hovered(true));
+        app.update();
+        let help = popup_text(&mut app).unwrap();
+        let world = app.world();
         let messages = world.resource::<Controls>();
-        assert_eq!(
-            world.get::<Tool>(model).unwrap().detail,
-            messages.msg_model_no_alternatives()
-        );
-        assert!(world.get::<InteractionDisabled>(model).is_some());
+        assert!(help.contains(&messages.msg_model_no_alternatives()));
         for grid in [false, true] {
             let (left, right) = menu::reference(
                 messages,
