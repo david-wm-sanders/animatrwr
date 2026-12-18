@@ -136,6 +136,20 @@ cargo run --release -- render shot soldier_agent_female -a 50 -t 0.3 --rotation 
 
 Omit `--rotation` and `--transport-range` to restore the defaults.
 
+## Choose a renderer
+
+The standard build now includes all three billboard paths. Choose one at startup for `view`, `benchmark` or any `render` command.
+
+| Options | Skinning | Submission |
+| --- | --- | --- |
+| No flags, or `--graphics low` | Vertex | Direct |
+| `--graphics medium` | Compute | Direct |
+| `--graphics medium --submission indirect` | Compute | CPU-built multi-draw indirect |
+
+Both flags default to `auto`. Auto currently selects vertex skinning and direct draws. Indirect requires Medium. The viewer can fall back to direct draws or vertex skinning and reports persistent changes. F12 follows the live skinning method. Timed benchmarks and CLI exports require the selected path.
+
+**Plugin migration.** Cargo features now control availability only. To keep using compute or indirect, [set the startup preference](crates/bevy_voxel_anim/docs/render-architecture.md#where-skinning-runs) before adding the plugin.
+
 ## LAB BENCH
 
 Press `X` to animate all compatible models together in a grid. Playback controls affect every character using its own animation asset. Press Space to hold a pose.

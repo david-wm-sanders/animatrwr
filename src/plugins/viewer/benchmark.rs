@@ -1,5 +1,6 @@
 //! Automated LAB BENCH run. Measure wall time between consecutive Update
 //! boundaries, including renderer backpressure, without using the smoothed HUD.
+mod renderer;
 mod target;
 
 use super::{ViewerMode, ViewerSet, catalog::CatalogSelection};
@@ -110,6 +111,7 @@ impl Plugin for LabBenchPlugin {
             )
             .add_systems(Last, report_geometry);
         RenderProgress::register(app);
+        renderer::register(app);
     }
 }
 
@@ -171,6 +173,7 @@ enum Stage {
 
 #[derive(Resource, Default)]
 struct Run {
+    audit: renderer::Audit,
     render: RenderProgress,
     reported: Arc<AtomicBool>,
     stage: Stage,
@@ -187,6 +190,30 @@ struct Run {
 impl Run {
     // Check only at phase boundaries. The renderer can lag the main world
     // by a frame, so do not require lockstep updates.
+    fn wait_for_renderer(&mut self, preset: BenchmarkPreset) -> Result<bool, &str> {
+        if let Some(reason) = self.audit.failure.as_deref() {
+            return Err(reason);
+        }
+        if matches!(self.stage, Stage::Single | Stage::Playing | Stage::Paused)
+            && self.frame == preset.warmup()
+            && !self.audit.ready
+        {
+            if self.elapsed >= Duration::from_secs(30) {
+                return Err("requested voxel path was not ready within 30 seconds");
+            }
+            self.frame -= 1;
+            return Ok(true);
+        }
+        Ok(false)
+    }
+
+    fn tick(&mut self, now: Instant) -> Duration {
+        let dt = now - self.previous.replace(now).unwrap_or(now);
+        self.frame += 1;
+        self.elapsed += dt;
+        dt
+    }
+
     fn stalled(&mut self, preset: BenchmarkPreset) -> bool {
         let boundary = match self.stage {
             Stage::Loading => false,
@@ -215,6 +242,7 @@ impl Run {
     }
 
     fn begin(&mut self, stage: Stage) {
+        self.audit.ready = false;
         self.stage = stage;
         self.frame = 0;
         self.elapsed = Duration::ZERO;
@@ -234,6 +262,7 @@ impl Run {
         if !self.complete(preset) {
             return Err("incomplete timing samples");
         }
+        self.audit.report(preset)?;
         let display = target.report()?;
         let warmup = preset.warmup();
         let frames = preset.frames();
@@ -376,10 +405,7 @@ fn drive(
     (keys, mut grid): (Res<ButtonInput<KeyCode>>, MessageWriter<super::ToggleGrid>),
     mut exit: MessageWriter<AppExit>,
 ) {
-    let now = Instant::now();
-    let dt = now - run.previous.replace(now).unwrap_or(now);
-    run.frame += 1;
-    run.elapsed += dt;
+    let dt = run.tick(Instant::now());
     let mut fail = |reason: &str| {
         eprintln!("LAB BENCH aborted: {reason}");
         exit.write(AppExit::error());
@@ -388,6 +414,11 @@ fn drive(
         return fail("keyboard input during measurement");
     }
     let count = data.catalog.models.len();
+    match run.wait_for_renderer(*preset) {
+        Err(reason) => return fail(reason),
+        Ok(true) => return,
+        Ok(false) => {}
+    }
     if run.stalled(*preset) {
         return fail("rendering stalled or no camera target reached the renderer");
     }
@@ -503,6 +534,19 @@ mod tests {
         app.insert_sub_app(bevy::render::RenderApp, bevy::app::SubApp::new());
         app.set_runner(|_| AppExit::Success);
         assert_eq!(LabBenchPlugin::run(&mut app), AppExit::error());
+    }
+
+    #[test]
+    fn readiness_timeout_does_not_restart_with_warmup() {
+        let mut run = Run {
+            stage: Stage::Single,
+            frame: BenchmarkPreset::Quick.warmup(),
+            ..default()
+        };
+        assert!(run.wait_for_renderer(BenchmarkPreset::Quick).unwrap());
+        run.frame += 1;
+        run.elapsed = Duration::from_secs(30);
+        assert!(run.wait_for_renderer(BenchmarkPreset::Quick).is_err());
     }
 
     #[test]

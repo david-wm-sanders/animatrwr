@@ -10,22 +10,25 @@ use bevy::{
     },
 };
 use core::ops::Range;
-pub(super) use dispatch::{DrawState, Pipelines};
+pub(super) use dispatch::{DrawState, Pipelines, Prepared};
 
 const CENTRE_BYTES: u64 = size_of::<Vec4>() as u64;
 
-pub(super) fn register(app: &mut SubApp) {
+pub(super) fn register(app: &mut SubApp, request: crate::VoxelRenderPreferences) {
     app.init_gpu_resource::<SkinningScratch>()
         .init_gpu_resource::<Pipelines>()
-        .init_gpu_resource::<dispatch::Prepared>()
-        .add_systems(
-            Render,
-            (prepare, dispatch::run)
-                .chain()
-                .after(characters::prepare)
-                .after(super::bindings::prepare)
-                .in_set(RenderSystems::PrepareBindGroups),
-        );
+        .init_gpu_resource::<dispatch::Prepared>();
+    if request.path() == crate::VoxelPath::VertexDirect {
+        return;
+    }
+    app.add_systems(
+        Render,
+        (prepare, dispatch::run)
+            .chain()
+            .after(characters::prepare)
+            .after(super::bindings::prepare)
+            .in_set(RenderSystems::PrepareBindGroups),
+    );
 }
 
 fn centre_limit(limits: &WgpuLimits, compute: bool) -> u32 {
@@ -51,9 +54,10 @@ struct SkinningScratch {
     // Empty ranges include culled characters and holes in the character table.
     ranges: Vec<Range<u32>>,
     buffer: Option<Buffer>,
+    overflow: bool,
 }
 
-fn device_limit(world: &World) -> u32 {
+pub(super) fn device_limit(world: &World) -> u32 {
     let limits = world.resource::<RenderDevice>().limits();
     let compute = world
         .resource::<RenderAdapter>()
@@ -80,6 +84,7 @@ impl FromWorld for SkinningScratch {
             limit,
             ranges: Vec::new(),
             buffer: None,
+            overflow: false,
         }
     }
 }
@@ -122,7 +127,9 @@ impl SkinningScratch {
         if self.limit == 0 {
             return;
         }
+        self.overflow = false;
         let Some(required) = map_ranges(&mut self.ranges, visible, self.limit) else {
+            self.overflow = true;
             // An oversized union must never expose a partially mapped frame.
             self.ranges.clear();
             warn_once!("Voxel skinning scratch exceeds device capacity, retaining vertex skinning");

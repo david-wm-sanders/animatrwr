@@ -102,6 +102,13 @@ benchmark-phase-paused-warmup = Paused warmup
 benchmark-phase-paused = Paused
 benchmark-phase-grid-transitions = Grid transitions
 
+## Renderer availability
+
+renderer-fallback = Graphics fallback
+renderer-vertex = Using vertex skinning and direct draws
+renderer-compute = Using compute skinning and direct draws
+renderer-unavailable = Requested renderer unavailable
+
 ## Photograph results
 
 # The notification shows the file path separately.

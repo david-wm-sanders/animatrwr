@@ -1,6 +1,7 @@
 //! Parse the requested task before starting discovery or Bevy.
 mod benchmark;
 mod common;
+mod graphics;
 mod packages;
 mod render;
 #[cfg(test)]
@@ -26,6 +27,7 @@ pub(crate) enum Request {
         package: PackageRequest,
         photo: PhotoRequest,
         rotation: RotationSettings,
+        preferences: bevy_voxel_anim::VoxelRenderPreferences,
     },
 }
 
@@ -35,9 +37,9 @@ pub(crate) fn parse_from(
     let (discovery, command) = CommandLine::parse_args(args)?;
     match command {
         Command::View { model, options } => {
-            Ok(Request::Viewer(options.into_request(discovery, model)))
+            options.into_request(discovery, model).map(Request::Viewer)
         }
-        Command::Benchmark(benchmark) => Ok(Request::Viewer(benchmark.into_request(discovery))),
+        Command::Benchmark(benchmark) => benchmark.into_request(discovery).map(Request::Viewer),
         Command::Packages(task) => Ok(Request::Packages(discovery, task)),
         Command::Render(task) => task.into_request(discovery),
     }

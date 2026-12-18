@@ -25,6 +25,49 @@ fn viewer(args: &str) -> ViewerRequest {
 }
 
 #[test]
+fn graphics_selection_is_shared_and_validated() {
+    use bevy_voxel_anim::{VoxelFallback, VoxelPath};
+    assert_eq!(viewer("").preferences.path(), VoxelPath::VertexDirect);
+    assert_eq!(
+        viewer("--graphics medium").preferences.path(),
+        VoxelPath::ComputeDirect
+    );
+    assert_eq!(
+        viewer("view --graphics low").preferences.fallback(),
+        VoxelFallback::Allow
+    );
+    let bench = viewer("lab --graphics medium --submission indirect --headless");
+    assert_eq!(bench.preferences.path(), VoxelPath::ComputeIndirect);
+    assert_eq!(
+        bench.preferences.fallback(),
+        VoxelFallback::RequireRequested
+    );
+    for command in [
+        "view",
+        "benchmark",
+        "render shot soldier_agent_female -o agent.png",
+    ] {
+        for invalid in [
+            "--submission indirect",
+            "--graphics low --submission indirect",
+            "--graphics high",
+        ] {
+            let args = format!("animatrwr {command} {invalid}");
+            assert!(parse_from(args.split_whitespace()).is_err());
+        }
+    }
+    let Request::Render { preferences, .. } = parse_from(
+        "animatrwr render sequence costume_panda --graphics medium -o seq".split_whitespace(),
+    )
+    .unwrap() else {
+        panic!()
+    };
+    assert_eq!(preferences.path(), VoxelPath::ComputeDirect);
+    assert_eq!(preferences.fallback(), VoxelFallback::RequireRequested);
+    assert!(parse_from(["animatrwr", "packages", "list", "--graphics", "low"]).is_err());
+}
+
+#[test]
 fn bare_and_explicit_view_have_the_same_defaults_and_options() {
     for prefix in ["", "view"] {
         let default = viewer(prefix);
@@ -517,6 +560,7 @@ fn shared_character_and_camera_values_survive_nested_parsing() {
         photo,
         package,
         rotation,
+        ..
     } = cli
     else {
         panic!("expected a single photograph");

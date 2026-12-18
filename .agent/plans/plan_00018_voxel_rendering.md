@@ -1,12 +1,12 @@
 # animatrwr — Voxel rendering and GPU draw strategies
 
-**Status** — 7B.3 complete · Plan 27 runtime selection before 7A · Bevy 0.20.1
+**Status** — Plan 27 Checkpoint B approved · 7A.1 next · Bevy 0.20.1
 
 Can we render the existing voxel point buffers directly, keep the depth-aware outlines and sustain 60 FPS in a fully visible LAB BENCH grid? Investigate frame time, geometry memory and grid entry cost separately.
 
 **Decision** — Keep the [shared index buffer](#c3--share-one-index-buffer-across-models), D2's shared pose table and [8-byte point records](#52-results) at `1256e24`. Use [`8e98d58`](#pre-64--verify-and-establish-the-pooling-reference) as the full-detail reference for pooling. Keep direct indexed draws. [hollowrwr](archive/plan_00019_hollowrwr.md) lets authors optimise a copy of a model offline. Neither that tool nor further draw experiments block pooling. Stage 4 remains deferred.
 
-**Next** — Define the [runtime selection contract](plan_00027_point_cloud_render_strategies.md#stage-1--define-the-strategy-contract). The [7B.3 comparison](#7b3--measure-and-review) supports keeping vertex/direct as the initial Auto choice.
+**Next** — [Prepare candidates and resolve visibility](#7a1--prepare-candidates-and-resolve-visibility). Compare GPU visibility against CPU-built indirect draws before changing which characters get skinned. The [approved runtime selection contract](plan_00027_point_cloud_render_strategies.md#stage-2--select-and-verify-billboard-paths) keeps Auto on vertex/direct.
 
 **Research order** — [Plan 27, Stages 1 and 2](plan_00027_point_cloud_render_strategies.md#stage-1--define-the-strategy-contract) → [7A](#stage-7a--gpu-built-indirect-commands-and-counts) → [7C.1](#7c1--measure-which-voxels-contribute). Share that visibility audit with [Plan 00025](plan_00025_compute_rasterisation.md#relationship-to-plan-00018). Build the staged compute rasteriser before testing fusion. Keep conventional billboards viable for devices and workloads where compute rasterisation is unavailable or slower.
 
@@ -31,8 +31,8 @@ Can we render the existing voxel point buffers directly, keep the depth-aware ou
 | 6C | [Shared character storage table](#stage-6c--shared-character-storage-table) | [Complete](#6c4d--compare-and-decide) · Direct indexed draws with `G = 1, B = 8` |
 | 7B | [Compute skinning](#stage-7b--compute-skinning) | [7B.3](#7b3--measure-and-review) complete · Vertex/direct remains the default |
 | 6D | [CPU-built multi-draw indirect](#stage-6d--cpu-built-multi-draw-indirect) | [Complete](#6d5--compare-direct-and-indirect-submission) · E5 retained for comparison |
-| Runtime selection | [Plan 27 · Billboard paths](plan_00027_point_cloud_render_strategies.md#stage-2--select-and-verify-billboard-paths) | Next · Checkpoints A and B |
-| 7A | [GPU-built indirect commands and counts](#stage-7a--gpu-built-indirect-commands-and-counts) | After Plan 27 Checkpoint B · E6 · Cull before compute skinning |
+| Runtime selection | [Plan 27 · Billboard paths](plan_00027_point_cloud_render_strategies.md#stage-2--select-and-verify-billboard-paths) | Complete · Checkpoints A and B approved |
+| 7A | [GPU-built indirect commands and counts](#stage-7a--gpu-built-indirect-commands-and-counts) | [7A.1 next](#7a1--prepare-candidates-and-resolve-visibility) · E6 · Cull before compute skinning |
 | 7C | [Voxel visibility and surface opacity](#stage-7c--voxel-visibility-and-surface-opacity) | Proposed · [Visibility audit](#7c1--measure-which-voxels-contribute) and [surface fade](#7c3--fade-the-winning-surface) |
 | 8 | [Verify and decide](#stage-8--verify-and-decide) | Pending · Checkpoint C |
 | Future | [Parallel CPU and GPU pose evaluation](#parallel-cpu-and-gpu-pose-evaluation) | Unscheduled · Keep CPU poses fixed in 6D and 7A |
@@ -1807,7 +1807,7 @@ Only the paused image median cleared the A/A threshold consistently. Windowed p9
 
 ### Stage 7A — GPU-built indirect commands and counts
 
-Resume after [Plan 27 Checkpoint B](plan_00027_point_cloud_render_strategies.md#stage-2--select-and-verify-billboard-paths). Add GPU-built submission behind the same selection contract. Force compute billboards for E5 and E6, keeping direct compute as a third control. Recheck full-grid overhead, partial-grid savings and exits before offering a High profile.
+Add GPU-built submission under the [Plan 27 Checkpoint B contract](plan_00027_point_cloud_render_strategies.md#stage-2--select-and-verify-billboard-paths). Force compute billboards for E5 and E6, keeping direct compute as a third control. Recheck full-grid overhead, partial-grid savings and exits before offering a High profile.
 
 **E6** — Move character frustum tests and command generation to compute. Cull before skinning so a character outside every camera costs no voxel transforms. Keep the E5 argument layout and group boundaries. The former separate 7A + 7B trial is part of this stage.
 

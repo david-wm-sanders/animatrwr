@@ -37,6 +37,7 @@ pub(super) struct DrawCharacter;
 #[derive(SystemParam)]
 pub(super) struct DrawBindings<'w> {
     direct: Res<'w, VoxelBindGroups>,
+    audit: Res<'w, super::status::Audit>,
     #[cfg(feature = "experimental-compute-skinning")]
     skinning: skinning::DrawState<'w>,
     #[cfg(feature = "experimental-compute-skinning")]
@@ -45,7 +46,6 @@ pub(super) struct DrawBindings<'w> {
 
 #[derive(bevy::ecs::query::QueryData)]
 pub(super) struct DrawView {
-    #[cfg(feature = "experimental-compute-skinning")]
     entity: Entity,
     capture: Option<Read<BillboardCapture>>,
     #[cfg(feature = "experimental-compute-skinning")]
@@ -70,8 +70,10 @@ impl RenderCommand<Opaque3d> for DrawCharacter {
         (characters, indices, uploads, groups, pages): SystemParamItem<'w, '_, Self::Param>,
         pass: &mut TrackedRenderPass<'w>,
     ) -> RenderCommandResult {
+        let counts = groups.audit.view(view.entity);
         #[cfg(feature = "experimental-compute-skinning")]
-        let candidate = if cfg!(feature = "experimental-multi-draw") && !view.no_indirect {
+        let candidate = if counts.is_some_and(super::status::Counts::indirect) && !view.no_indirect
+        {
             let run = groups
                 .indirect
                 .into_inner()
@@ -132,6 +134,9 @@ impl RenderCommand<Opaque3d> for DrawCharacter {
                 posed: group.id(),
             };
             if run.submit(pass, draw.main_entity(), key, view.capture) {
+                if let Some(counts) = counts {
+                    counts.record(crate::VoxelPath::ComputeIndirect, run.count());
+                }
                 return RenderCommandResult::Success;
             }
         }
@@ -142,7 +147,21 @@ impl RenderCommand<Opaque3d> for DrawCharacter {
             draw.main_entity(),
             character.instances.start / 2
         );
+        #[cfg(feature = "experimental-compute-skinning")]
+        let path = if posed_pipeline.is_some() {
+            crate::VoxelPath::ComputeDirect
+        } else {
+            crate::VoxelPath::VertexDirect
+        };
+        #[cfg(not(feature = "experimental-compute-skinning"))]
+        let path = crate::VoxelPath::VertexDirect;
+        if counts.is_some_and(|counts| !counts.permits(path)) {
+            return RenderCommandResult::Skip;
+        }
         pass.draw_indexed(0..count, 0, character.instances);
+        if let Some(counts) = counts {
+            counts.record(path, 1);
+        }
         if let Some(capture) = view.capture {
             capture.record(draw.main_entity().id());
         }

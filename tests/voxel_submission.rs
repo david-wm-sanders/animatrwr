@@ -79,6 +79,7 @@ fn capture(
     mut commands: Commands,
     mut state: ResMut<Comparison>,
     catalog: Res<LoadedCatalog>,
+    status: Res<bevy_voxel_anim::VoxelRenderStatus>,
     players: Query<&AnimationPlayer>,
     camera: Single<(Entity, &mut Transform), With<Camera3d>>,
 ) {
@@ -105,7 +106,15 @@ fn capture(
     }
     state.wait = wait.checked_sub(1);
     if wait == 0 {
-        info!("Grid comparison shot {}", state.shot);
+        let report = status.view(id);
+        assert!(
+            report.is_some_and(|r| r.expected > 0
+                && r.submitted() == r.expected
+                && r.active() == r.available
+                && (!state.shot.is_multiple_of(2) || r.indirect == 0)),
+            "unexpected grid submission {report:?}"
+        );
+        info!("Grid comparison shot {} {report:?}", state.shot);
         commands
             .spawn(Screenshot::image(state.image.clone()))
             .observe(compare);
@@ -142,6 +151,10 @@ fn compare(
 #[ignore = "requires a graphics adapter and installed vanilla catalogue"]
 fn paused_grid_matches_direct_draws_after_camera_motion_and_culling() {
     let mut app = App::new();
+    app.insert_resource(bevy_voxel_anim::VoxelRenderPreferences::new(
+        bevy_voxel_anim::VoxelPath::ComputeIndirect,
+        bevy_voxel_anim::VoxelFallback::Allow,
+    ));
     let root = std::env::var_os("RWR_DIR").map(std::path::PathBuf::from);
     try_configure_rwr_source(&mut app, root.as_deref()).unwrap();
     let start = Instant::now();

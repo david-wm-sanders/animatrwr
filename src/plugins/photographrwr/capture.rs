@@ -21,7 +21,9 @@ use bevy::{
         },
     },
 };
-use bevy_voxel_anim::BillboardCapture;
+use bevy_voxel_anim::{
+    BillboardCapture, VoxelPath, VoxelRenderIssue, VoxelRenderStatus, VoxelStatusPublished,
+};
 
 // Ordinary scene meshes and diagnostic gizmos stay on the default layer (0).
 pub(in crate::plugins) const CAPTURE_LAYER: RenderLayers = RenderLayers::layer(1);
@@ -33,6 +35,7 @@ pub(in crate::plugins) struct PhotoDraws {
     pub size: UVec2,
     pub msaa: Msaa,
     pub billboard: Entity,
+    pub frozen_path: Option<VoxelPath>,
     pub points: AssetId<ShaderBuffer>,
 }
 
@@ -80,6 +83,53 @@ struct CaptureAssets<'w> {
     pipelines: Res<'w, PipelineCache>,
 }
 
+// A readback can arrive before the next extract observes its draw. Only release
+// the pixels once both events have arrived for this particular screenshot.
+#[derive(Resource, Default)]
+pub(in crate::plugins) struct ReadbackCheck {
+    armed: bool,
+    verified: bool,
+    image: Option<Image>,
+}
+
+fn verify_readback(main: &mut MainWorld, ready: bool) {
+    let Some(mut check) = main.get_resource_mut::<ReadbackCheck>() else {
+        return;
+    };
+    if check.verified {
+        return;
+    }
+    if !check.armed {
+        check.armed = true;
+        return;
+    }
+    if !ready {
+        main.resource_mut::<Preparation>()
+            .fail("Screenshot frame did not submit the expected voxel path");
+        return;
+    }
+    check.verified = true;
+    if let Some(image) = check.image.take() {
+        main.insert_resource(CapturedPhoto(image));
+        *main.resource_mut::<CaptureStage>() = CaptureStage::Captured;
+        main.remove_resource::<ReadbackCheck>();
+    }
+}
+
+fn matches_path(
+    frozen: Option<VoxelPath>,
+    active: Option<VoxelPath>,
+    requested: VoxelPath,
+) -> bool {
+    match (frozen, active) {
+        (None, _) => active == Some(requested),
+        (Some(live), Some(photo)) => {
+            (live == VoxelPath::VertexDirect) == (photo == VoxelPath::VertexDirect)
+        }
+        _ => false,
+    }
+}
+
 // At extraction the previous render schedule has completed. Require a full
 // additional frame with the same target and all visible draws ready.
 fn observe_frame(
@@ -122,13 +172,33 @@ fn observe_frame(
                     .get(camera)
                     .is_ok_and(|c| c.submitted(draws.billboard))
         });
-    let ready = assets.images.get(&view.target).is_some()
+    let report = main
+        .get_resource::<VoxelRenderStatus>()
+        .and_then(|s| s.view(view.camera))
+        .copied();
+    let only = skeleton.is_some_and(|s| s.only);
+    if !only
+        && draws.frozen_path.is_none()
+        && let Some(r) = report
+        && (r.available != Some(r.requested) || r.issue == Some(VoxelRenderIssue::Capacity))
+    {
+        main.resource_mut::<Preparation>().fail(format!(
+            "Cannot photograph using {}: {:?}",
+            r.requested, r.issue
+        ));
+        return;
+    }
+    let path_ready =
+        only || report.is_some_and(|r| matches_path(draws.frozen_path, r.active(), r.requested));
+    let ready = path_ready
+        && assets.images.get(&view.target).is_some()
         && character_ready
         && skeleton.is_none_or(|s| {
             assets.meshes.get(s.mesh).is_some()
                 && ready_for(view.overlay.unwrap_or(view.camera), s.entity)
         });
     main.resource_mut::<CaptureStage>().observe_frame(ready);
+    verify_readback(&mut main, ready);
 }
 
 pub(in crate::plugins) fn register(app: &mut App) {
@@ -143,7 +213,7 @@ pub(in crate::plugins) fn register(app: &mut App) {
         ),
     );
     if let Some(render) = app.get_sub_app_mut(RenderApp) {
-        render.add_systems(ExtractSchedule, observe_frame);
+        render.add_systems(ExtractSchedule, observe_frame.after(VoxelStatusPublished));
     }
 }
 
@@ -237,12 +307,21 @@ fn setup(
 
 fn request_screenshot(
     mut commands: Commands,
+    status: Option<Res<VoxelRenderStatus>>,
     view: Res<CaptureView>,
     mut stage: ResMut<CaptureStage>,
     mut preparation: ResMut<Preparation>,
 ) {
     if *stage != CaptureStage::Ready || preparation.stopped() {
         return;
+    }
+    if let Some(status) = status {
+        commands.insert_resource(ReadbackCheck::default());
+        if let Some(report) = status.view(view.camera)
+            && let Some(path) = report.active()
+        {
+            debug!("Capture path={path} frame={}", report.frame);
+        }
     }
     preparation.advance("waiting for the offscreen screenshot readback");
     let entity = commands
@@ -254,6 +333,7 @@ fn request_screenshot(
 
 fn receive_screenshot(
     mut event: On<ScreenshotCaptured>,
+    check: Option<ResMut<ReadbackCheck>>,
     mut commands: Commands,
     view: Res<CaptureView>,
     mut stage: ResMut<CaptureStage>,
@@ -265,6 +345,15 @@ fn receive_screenshot(
     if let Err(reason) = validate(&event.image, view.size) {
         preparation.fail(format!("Invalid screenshot: {reason}"));
         return;
+    }
+    if let Some(mut check) = check {
+        if !check.verified {
+            check
+                .image
+                .get_or_insert_with(|| std::mem::take(&mut event.image));
+            return;
+        }
+        commands.remove_resource::<ReadbackCheck>();
     }
     commands.insert_resource(CapturedPhoto(std::mem::take(&mut event.image)));
     *stage = CaptureStage::Captured;
@@ -290,6 +379,23 @@ fn validate(image: &Image, size: UVec2) -> Result<(), &'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn strict_capture_requires_the_requested_path_and_f12_can_change_submission() {
+        use VoxelPath::{ComputeDirect, ComputeIndirect, VertexDirect};
+        assert!(!matches_path(None, Some(ComputeDirect), ComputeIndirect));
+        assert!(!matches_path(None, None, VertexDirect));
+        assert!(matches_path(
+            Some(ComputeIndirect),
+            Some(ComputeDirect),
+            ComputeIndirect
+        ));
+        assert!(!matches_path(
+            Some(ComputeIndirect),
+            Some(VertexDirect),
+            ComputeIndirect
+        ));
+    }
 
     fn image() -> Image {
         let mut image = Image::new_target_texture(2, 1, TextureFormat::Rgba8UnormSrgb, None);

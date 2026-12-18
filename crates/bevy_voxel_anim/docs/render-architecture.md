@@ -29,6 +29,20 @@ Keep pending assets eligible for another update. Report terminal failures throug
 
 By default the vertex shader applies the bone matrix to each point. The optional `experimental-compute-skinning` feature can [precompute posed centres](../src/render/skinning.rs) for reuse across corners, layers and cameras. This trades extra buffer space for fewer repeated transforms. Both paths use the same CPU pose and billboard draw.
 
-The optional `experimental-multi-draw` feature enables compute skinning. [Indirect submission](../src/render/indirect.rs) reads prepared draw metadata, groups consecutive compatible draws per camera and supplies the command count. Unsupported devices and cameras with `NoIndirectDrawing` keep direct draws.
+The optional `experimental-multi-draw` feature includes compute support. [Indirect submission](../src/render/indirect.rs) groups consecutive compatible draws per camera and supplies the command count. Both features control availability only. Standalone builds without either feature retain the vertex path.
+
+Set [preferences](../src/strategy.rs) before adding the plugin. For compute with direct draws, substitute `VoxelPath::ComputeDirect`.
+
+```rust
+use bevy_voxel_anim::{VoxelAnimPlugin, VoxelFallback, VoxelPath, VoxelRenderPreferences};
+
+app.insert_resource(VoxelRenderPreferences::new(
+    VoxelPath::ComputeIndirect,
+    VoxelFallback::Allow,
+))
+.add_plugins(VoxelAnimPlugin);
+```
+
+With fallback allowed, a camera with `NoIndirectDrawing` can still use compute/direct. Missing compute support selects vertex/direct where available. Strict hosts use `VoxelFallback::RequireRequested`, enforce a readiness deadline and check [VoxelRenderStatus](../src/render/status.rs) for the previous frame's camera, device generation and submitted draws. An empty, partial or mixed view cannot confirm a path.
 
 See the [plugin entry point](../src/lib.rs) for resource setup, the [main-world schedule](../src/schedule.rs) for system ordering and the [workspace overview](../../../docs/architecture.md) for how the viewer and exporter use the plugin.

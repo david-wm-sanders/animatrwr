@@ -8,9 +8,9 @@ publish = false
 workspace = true
 
 [features]
-# Stage 7B prototype. Direct vertex skinning remains the default.
+# Compile the optional paths. Select them at startup with VoxelRenderPreferences.
 experimental-compute-skinning = []
-# Stage 6D. Retain compute-only builds as the direct submission control.
+# CPU-built indirect commands require posed centres.
 experimental-multi-draw = ["experimental-compute-skinning"]
 
 [dependencies]

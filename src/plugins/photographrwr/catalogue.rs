@@ -182,6 +182,7 @@ pub(super) fn finish_model(
     commands.remove_resource::<PhotoDraws>();
     commands.remove_resource::<super::sticks::SkeletonDraw>();
     commands.remove_resource::<CaptureStage>();
+    commands.remove_resource::<super::capture::ReadbackCheck>();
     batch.index += 1;
     if batch.index < batch.outputs.len() && !preparation.stopped() {
         return;

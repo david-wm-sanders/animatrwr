@@ -39,11 +39,14 @@ impl ViewArgs {
         self,
         discovery: DiscoveryOptions,
         model: Option<String>,
-    ) -> ViewerRequest {
+    ) -> clap::error::Result<ViewerRequest> {
+        let graphics = self.character.graphics;
         let (package, rotation) = self.character.into_settings(discovery);
         let requested =
             model.is_some() || self.animation.is_some() || self.time.is_some() || self.paused;
-        ViewerRequest {
+        Ok(ViewerRequest {
+            preferences: graphics.resolve(bevy_voxel_anim::VoxelFallback::Allow)?,
+            requested: graphics.labels(),
             startup: requested.then_some(ViewerStartup {
                 model,
                 animation: self.animation,
@@ -57,6 +60,6 @@ impl ViewArgs {
                 window_size: self.window_size,
                 show_rot_cycle: self.show_rot_cycle,
             },
-        }
+        })
     }
 }

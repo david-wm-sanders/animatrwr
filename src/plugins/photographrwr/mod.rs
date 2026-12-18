@@ -9,7 +9,10 @@ pub(super) mod shutdown;
 mod sticks;
 pub use capture::CapturedPhoto;
 pub use runtime::{PhotoRequest, PhotographrwrPlugin, PreparedPhoto, Sampling, SkeletonMode};
-pub use shutdown::{run_headless, run_headless_package, run_headless_package_with_rotation};
+pub use shutdown::{
+    run_headless, run_headless_package, run_headless_package_with_renderer,
+    run_headless_package_with_rotation,
+};
 
 use bevy::prelude::*;
 use bevy_rwr_assets::{RwrXmlAsset, VoxelAnimationAsset, VoxelModelAsset};

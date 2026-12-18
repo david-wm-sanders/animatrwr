@@ -147,6 +147,7 @@ fn start_loading(
     device: Res<bevy::render::renderer::RenderDevice>,
     request: Res<PhotoRequest>,
     rotation: Res<bevy_voxel_anim::RotationSettings>,
+    renderer: Res<bevy_voxel_anim::VoxelRenderPreferences>,
     loader: SelectionLoader,
     mut commands: Commands,
     mut preparation: ResMut<Preparation>,
@@ -161,6 +162,11 @@ fn start_loading(
     }
 
     println!("Photographrwr rotation={}", *rotation);
+    if request.skeleton == SkeletonMode::Only {
+        println!("Photographrwr voxel_path=n/a");
+    } else {
+        println!("Photographrwr requested_voxel_path={}", renderer.path());
+    }
     preparation.advance("loading model and animation XML");
     if let Some(package) = loader.assets.package.as_deref() {
         println!("Photographrwr {package} clip={}", request.animation);
@@ -326,6 +332,7 @@ impl CharacterAssets<'_, '_> {
         }
         let (transform, projection) = poses.finish()?;
         Ok(Some(PhotoDraws {
+            frozen_path: None,
             transform,
             projection: Projection::Perspective(projection),
             size: UVec2::new(self.request.width, self.request.height),

@@ -26,6 +26,8 @@ pub(super) struct Roots {
 
 #[derive(Debug, Args)]
 pub(super) struct CharacterArgs {
+    #[command(flatten)]
+    pub graphics: super::graphics::GraphicsArgs,
     /// Model package. Defaults to game/vanilla.
     #[arg(short, long, value_name = "KEY", value_parser = name, help_heading = "Character source and rotation")]
     pub package: Option<String>,

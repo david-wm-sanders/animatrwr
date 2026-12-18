@@ -1,18 +1,20 @@
 <#
 .SYNOPSIS
-Measure LAB BENCH A/A noise, then optionally compare two release builds.
+Measure LAB BENCH A/A noise and compare release builds or render paths.
 .DESCRIPTION
 Runs sequential fresh processes, alternating AB and BA within each series.
-Use a new output directory. Omit -Candidate for an A/A control only.
+Use a new output directory. Supply only -Baseline and -Output for A/A.
 Child processes use default logging so RUST_LOG tracing cannot skew timings.
 Pass -Windowed for two visible controls, including pre-headless builds.
 -CompareOverlay tests the same executable with sticks off versus on.
+-BaselinePath and -CandidatePath compare two explicit render paths in one
+executable. Omit both for the binary's default, including legacy builds.
 
 Each run keeps the exact argument array, exit code, stdout, stderr and parsed
 metrics. pairs.csv contains B minus A for every pair. summary.csv reports
 the median paired change against the largest absolute A/A change.
-Check experimental submission paths separately on the actual binaries.
-Adapter capability alone cannot establish which draws were submitted.
+Current releases report the actual render path and submission counters.
+Check legacy submission paths separately on the actual binaries.
 Include the feature names experimental-compute-skinning or
 experimental-multi-draw in -BaselineBuild and -CandidateBuild to require
 the corresponding device capability logs.
@@ -30,6 +32,10 @@ param(
     [Parameter(Mandatory, ParameterSetName='Build')][string] $Candidate,
     [Parameter(Mandatory, ParameterSetName='Build')][ValidatePattern('\S')][string] $Difference,
     [Parameter(Mandatory, ParameterSetName='Overlay')][switch] $CompareOverlay,
+    [Parameter(Mandatory, ParameterSetName='Path')]
+    [ValidateSet('vertex-direct','compute-direct','compute-indirect')][string] $BaselinePath,
+    [Parameter(Mandatory, ParameterSetName='Path')]
+    [ValidateSet('vertex-direct','compute-direct','compute-indirect')][string] $CandidatePath,
     [Parameter(Mandatory)][string] $Output,
     [ValidateRange(1,100)][int] $Pairs = 3,
     [ValidateSet('quick','standard')][string] $Preset = 'quick',
@@ -110,7 +116,7 @@ function Invoke-BenchProcess($Binary, [string[]] $Arguments, [string] $Directory
 }
 
 if ($CompareOverlay -and $Skeleton -ne 'off') { throw 'Overlay trial requires a sticks-off baseline.' }
-if ($BenchmarkArgs -match '^--(headless|preset|grid|skeleton)(=|$)') {
+if ($BenchmarkArgs -match '^--(headless|preset|grid|skeleton|graphics|submission)(=|$)') {
     throw 'Use the workload parameters instead of overriding them in -BenchmarkArgs.'
 }
 $target = if ($Windowed) { 'window' } else { 'image' }
@@ -122,6 +128,10 @@ $b = $a
 $series = @('AA')
 if ($Candidate) {
     $b = Get-BenchBinary $Candidate $CandidateRevision $CandidateBuild
+    $series += 'AB'
+} elseif ($CandidatePath) {
+    if ($BaselinePath -eq $CandidatePath) { throw 'Choose different render paths for A/B.' }
+    $Difference = "$BaselinePath vs $CandidatePath"
     $series += 'AB'
 } elseif ($CompareOverlay) {
     $Difference = 'Enable the skeleton overlay'
@@ -135,6 +145,7 @@ if (Test-Path -LiteralPath $root) { throw "Choose a fresh output directory. '$ro
 [void] (New-Item -ItemType Directory -Path $root)
 [ordered]@{ Baseline=$a; Candidate=$b; Difference=$Difference; Pairs=$Pairs; Target=$target
     Arguments=$common; Skeleton=$Skeleton; CompareOverlay=$CompareOverlay.IsPresent
+    BaselinePath=$BaselinePath; CandidatePath=$CandidatePath
 } | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $root 'comparison.json') -Encoding UTF8
 
 $reference = $null
@@ -151,12 +162,17 @@ $results = foreach ($kind in $series) {
             $overlay = if ($trial -and $CompareOverlay) { 'overlay' } else { $Skeleton.ToLowerInvariant() }
             Write-Host "Running $label ($target, $Preset, $Grid, sticks $overlay)"
             try {
-                $code = Invoke-BenchProcess $binary ($common + @('--skeleton',$overlay)) $dir
+                $path = if ($trial) { $CandidatePath } else { $BaselinePath }
+                $arguments = $common + @('--skeleton',$overlay)
+                if ($path) { $arguments += Get-RenderArguments $path }
+                $code = Invoke-BenchProcess $binary $arguments $dir
                 $stdout = [IO.File]::ReadAllText((Join-Path $dir 'stdout.log'))
                 $stderr = [IO.File]::ReadAllText((Join-Path $dir 'stderr.log'))
-                $run = Read-BenchReport $stdout $stderr $code $target $Preset $Grid $overlay $binary.Build
+                $run = Read-BenchReport $stdout $stderr $code $target $Preset $Grid $overlay $binary.Build $path
                 $run | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $dir 'parsed.json') -Encoding UTF8
-                if ($reference) { Assert-BenchMatch $reference $run -CompareOverlay:$CompareOverlay }
+                if ($reference) {
+                    Assert-BenchMatch $reference $run -CompareOverlay:$CompareOverlay -ComparePath:($trial -and $CandidatePath) -CompareBuild:([bool]$Candidate)
+                }
                 if (!$reference -or !$reference.Display) { $reference = $run }
                 if (!$run.Display) { Write-Warning "$label uses legacy window metadata. Verify actual viewport, MSAA and locale separately." }
                 $runs[[string]$side] = $run
@@ -172,7 +188,9 @@ $results | Export-Csv -LiteralPath (Join-Path $root 'pairs.csv') -NoTypeInformat
 $summary = Get-BenchSummary $results $target $Grid
 $summary | Export-Csv -LiteralPath (Join-Path $root 'summary.csv') -NoTypeInformation -Encoding UTF8
 Write-Host "$Difference | $($reference.Adapter) | $($reference.Package) | $($reference.Points.first_grid) grid points"
-if ($reference.MultiDrawSupport -or $run.MultiDrawSupport) {
+if ($reference.Renderer -and $runs.B.Renderer) {
+    Write-Host "Verified submissions for $($reference.Renderer.Active) and $($runs.B.Renderer.Active)."
+} elseif ($reference.MultiDrawSupport -or $runs.B.MultiDrawSupport) {
     Write-Warning 'Verify actual compute and submission paths separately. Capability logs cannot detect silent per-draw fallback.'
 }
 $summary | Format-Table Series,Scenario,Metric,DeltaMs,DeltaPct,NoiseMs,Faster,Slower,Assessment -AutoSize

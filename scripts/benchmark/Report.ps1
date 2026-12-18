@@ -5,14 +5,54 @@ function Get-BenchLine([string[]] $Lines, [string] $Prefix) {
     return $found[0]
 }
 
+function Get-RenderArguments([string] $Path) {
+    $graphics = if ($Path -eq 'vertex-direct') { 'low' } else { 'medium' }
+    $submission = if ($Path -eq 'compute-indirect') { 'indirect' } else { 'direct' }
+    return '--graphics',$graphics,'--submission',$submission
+}
+
+function Read-RenderReport($Lines, $Path, $Frames, $Cycles, $Models, $Grid) {
+    if (!$Path -and !($Lines -cmatch '^LAB BENCH (graphics|active)=')) { return } # Legacy
+    $request = Get-BenchLine $Lines 'LAB BENCH graphics='
+    $actual = Get-BenchLine $Lines 'LAB BENCH active='
+    $graphics, $submission, $resolved = 'auto','auto','vertex-direct'
+    if ($Path) {
+        $flags = Get-RenderArguments $Path
+        $graphics, $submission, $resolved = $flags[1],$flags[3],$Path.ToLowerInvariant()
+    }
+    if ($request -cne "LAB BENCH graphics=$graphics submission=$submission resolved=$resolved") {
+        throw "Unexpected renderer request. $request"
+    }
+    $transitions = 5 * (1 + 2 * $Cycles)
+    $prefix = "^LAB BENCH active=$resolved support=(DirectOnly|Native|MayEmulate) playing=$Frames paused=$Frames transitions=$transitions fallback=0 missing=0 "
+    if ($actual -cnotmatch ($prefix + 'calls=(\d+) members=(\d+) dispatches=(\d+) reuse=(\d+)$')) {
+        throw "Invalid renderer coverage. $actual"
+    }
+    $support = $Matches[1]
+    $calls, $members, $dispatches, $reuse = [long]$Matches[2],[long]$Matches[3],[long]$Matches[4],[long]$Matches[5]
+    $total = 2 * $Frames
+    if ($calls -lt $total -or $calls -gt $members -or
+        ($Grid -eq 'full' -and $members -ne $Models * $total) -or
+        ($resolved -ne 'compute-indirect' -and $calls -ne $members) -or
+        ($resolved -eq 'compute-indirect' -and $support -eq 'DirectOnly') -or
+        ($resolved -eq 'vertex-direct' -and $dispatches + $reuse -ne 0) -or
+        ($graphics -eq 'medium' -and ($dispatches + $reuse -lt $total -or $reuse -gt $total))) {
+        throw "Inconsistent renderer counters. $actual"
+    }
+    return [ordered]@{ Request=$request; Active=$resolved; Support=$support; Calls=$calls
+        Members=$members; Dispatches=$dispatches; Reuse=$reuse }
+}
+
 function Read-BenchReport {
     param([string] $Stdout, [string] $Stderr, [int] $ExitCode, [string] $Target,
-          [string] $Preset, [string] $Grid, [string] $Skeleton, [string] $Build)
+          [string] $Preset, [string] $Grid, [string] $Skeleton, [string] $Build, [string] $Path)
 
     if ($ExitCode -ne 0) { throw "Benchmark exited with code $ExitCode." }
     $log = "$Stdout`n$Stderr" -replace '\x1B\[[0-9;]*m', ''
     $failure = 'LAB BENCH (?:aborted|exited|exceeded)|Using embedded character|panicked at|\bERROR\s+\w+::'
-    $fallback = 'retaining (?:direct draws|vertex skinning)|max_centres=0\b|\bfallbacks?[=: ]+(?!0\b|false\b)\S+'
+    $fallback = 'retaining (?:direct draws|vertex skinning)|\bfallbacks?[=: ]+(?!0\b|false\b)\S+'
+    # A vertex-only run can legitimately report zero compute capacity.
+    if ($Stdout -cnotmatch '(?m)^LAB BENCH active=vertex-direct ') { $fallback += '|max_centres=0\b' }
     if ($log -match "(?im)^.*(?:$failure|$fallback).*$") {
         throw "Benchmark failure or fallback reported. $($Matches[0])"
     }
@@ -81,6 +121,8 @@ function Read-BenchReport {
         $size = '800x600'
     }
     $warmup, $frames, $cycles = if ($Preset -eq 'quick') { 30,250,3 } else { 120,500,10 }
+    $renderer = Read-RenderReport $lines $Path $frames $cycles $models $Grid
+    if ($renderer) { $support = $renderer.Support }
     $header = Get-BenchLine $lines 'LAB BENCH |'
     $expected = "LAB BENCH | $models models | running | $size | $presentation | preset=$Preset | warmup=$warmup | frames=$frames | cycles=$cycles | transition=5 | settle=30 | sticks=$sticks"
     if ($header -ne $expected) { throw "Unexpected benchmark workload. $header" }
@@ -106,11 +148,17 @@ function Read-BenchReport {
     return [ordered]@{
         Target=$Target; Adapter=$adapter; Display=$display; Package=$package; Rotation=$rotation
         Grid=$Grid; Skeleton=$Skeleton; Preset=$Preset; Cache=$cache; Points=$points; Bindings=$bindings
-        MultiDrawSupport=$support; Metrics=$metrics
+        MultiDrawSupport=$support; Renderer=$renderer; Metrics=$metrics
     }
 }
 
-function Assert-BenchMatch($Reference, $Run, [switch] $CompareOverlay) {
+function Assert-BenchMatch($Reference, $Run, [switch] $CompareOverlay, [switch] $ComparePath, [switch] $CompareBuild) {
+    if ($Reference.Renderer -and $Run.Renderer) {
+        if (!$ComparePath -and $Reference.Renderer.Request -cne $Run.Renderer.Request) { throw 'Renderer mismatch.' }
+        if ($Reference.Renderer.Support -ne $Run.Renderer.Support) { throw 'Renderer support mismatch.' }
+    } elseif (!$CompareBuild -and [bool]$Reference.Renderer -ne [bool]$Run.Renderer) {
+        throw 'Missing renderer metadata.'
+    }
     $fields = 'Target','Adapter','Package','Rotation','Grid','Preset','Bindings'
     if (!$CompareOverlay) { $fields += 'Skeleton' }
     foreach ($field in $fields) {

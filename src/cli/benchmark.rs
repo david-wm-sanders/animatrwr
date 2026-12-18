@@ -31,9 +31,15 @@ pub(super) struct BenchmarkArgs {
 }
 
 impl BenchmarkArgs {
-    pub(super) fn into_request(self, discovery: DiscoveryOptions) -> ViewerRequest {
+    pub(super) fn into_request(
+        self,
+        discovery: DiscoveryOptions,
+    ) -> clap::error::Result<ViewerRequest> {
+        let graphics = self.character.graphics;
         let (package, rotation) = self.character.into_settings(discovery);
-        ViewerRequest {
+        Ok(ViewerRequest {
+            preferences: graphics.resolve(bevy_voxel_anim::VoxelFallback::RequireRequested)?,
+            requested: graphics.labels(),
             startup: None,
             package,
             rotation,
@@ -47,7 +53,7 @@ impl BenchmarkArgs {
                 partial_grid: self.grid == Grid::Partial,
                 sticks: self.skeleton == Skeleton::Overlay,
             },
-        }
+        })
     }
 }
 

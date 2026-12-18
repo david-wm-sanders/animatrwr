@@ -44,11 +44,14 @@ pub(in crate::render) struct Pipelines {
 
 impl FromWorld for Pipelines {
     fn from_world(world: &mut World) -> Self {
-        let shader = (super::device_limit(world) > 0).then(|| {
-            world
-                .resource::<AssetServer>()
-                .load("embedded://bevy_voxel_anim/skin_centres.wesl")
-        });
+        let request = world.resource::<crate::VoxelRenderPreferences>();
+        let shader = (request.path() != crate::VoxelPath::VertexDirect
+            && super::device_limit(world) > 0)
+            .then(|| {
+                world
+                    .resource::<AssetServer>()
+                    .load("embedded://bevy_voxel_anim/skin_centres.wesl")
+            });
         Self::new(world.resource::<PipelineCache>(), shader)
     }
 }
@@ -201,7 +204,9 @@ struct Batch {
 }
 
 #[derive(Resource, Default)]
-pub(super) struct Prepared {
+pub(in crate::render) struct Prepared {
+    pub(in crate::render) work: crate::VoxelSkinningWork,
+    pub(in crate::render) issue: Option<crate::VoxelRenderIssue>,
     inputs: Vec<Input>,
     by_entity: EntityHashMap<usize>,
     output: Option<BufferId>,
@@ -261,6 +266,7 @@ impl Sources<'_, '_> {
 
 #[derive(SystemParam)]
 pub(super) struct Gpu<'w> {
+    request: Option<Res<'w, crate::VoxelRenderPreferences>>,
     pipelines: Res<'w, Pipelines>,
     cache: Res<'w, PipelineCache>,
     device: Res<'w, RenderDevice>,
@@ -360,6 +366,13 @@ pub(super) fn run(
         *prepared = Prepared::default();
         return;
     };
+    if sources.scratch.overflow {
+        *prepared = Prepared {
+            issue: Some(crate::VoxelRenderIssue::Capacity),
+            ..default()
+        };
+        return;
+    }
     let Some(output) = &sources.scratch.buffer else {
         *prepared = Prepared::default();
         return;
@@ -373,10 +386,18 @@ pub(super) fn run(
     };
     if prepared.output != Some(output.id()) || prepared.inputs != *current {
         let Some(batches) = gpu.rebuild(&current, &sources, output) else {
-            *prepared = Prepared::default();
+            *prepared = Prepared {
+                issue: Some(crate::VoxelRenderIssue::Capacity),
+                ..default()
+            };
             return;
         };
-        if cfg!(feature = "experimental-multi-draw") {
+        if cfg!(feature = "experimental-multi-draw")
+            && gpu
+                .request
+                .as_deref()
+                .is_none_or(|request| request.path() == crate::VoxelPath::ComputeIndirect)
+        {
             prepared.by_entity.clear();
             prepared.by_entity.extend(
                 current
@@ -389,6 +410,7 @@ pub(super) fn run(
         prepared.output = Some(output.id());
         std::mem::swap(&mut prepared.inputs, &mut current);
     } else if !pose_changed && prepared.kernel == Some(kernel.id()) {
+        prepared.work = crate::VoxelSkinningWork::Reused;
         trace!("Reusing posed voxel centres");
         return;
     }
@@ -406,6 +428,8 @@ pub(super) fn run(
     // schedule submits all camera passes afterwards on the same queue.
     gpu.queue.submit([encoder.finish()]);
     prepared.kernel = Some(kernel.id());
+    prepared.work = crate::VoxelSkinningWork::Dispatched(prepared.batches.len());
+    prepared.issue = None;
     #[cfg(test)]
     {
         prepared.submissions += 1;

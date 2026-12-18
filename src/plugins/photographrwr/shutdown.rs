@@ -40,6 +40,16 @@ pub fn run_headless_package_with_rotation(
     request: PhotoRequest,
     rotation: bevy_voxel_anim::RotationSettings,
 ) -> AppExit {
+    run_headless_package_with_renderer(package, request, rotation, default())
+}
+
+/// Run a package-scoped capture with startup rendering preferences.
+pub fn run_headless_package_with_renderer(
+    package: PackageRequest,
+    request: PhotoRequest,
+    rotation: bevy_voxel_anim::RotationSettings,
+    preferences: bevy_voxel_anim::VoxelRenderPreferences,
+) -> AppExit {
     let (sender, receiver) = mpsc::channel();
     let mut preparation = Preparation {
         stage: DISCOVERY,
@@ -74,7 +84,8 @@ pub fn run_headless_package_with_rotation(
         eprintln!("Photographrwr: {}", PreparationError::Timeout(DISCOVERY));
         return AppExit::error();
     }
-    app.insert_resource(preparation)
+    app.insert_resource(preferences)
+        .insert_resource(preparation)
         .insert_resource(request)
         .insert_resource(rotation);
     // Bevy 0.20 expects an adapter and unwraps request_device while building

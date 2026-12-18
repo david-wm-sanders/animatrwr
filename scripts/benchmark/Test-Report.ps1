@@ -36,6 +36,24 @@ function Read-Fixture([string] $Text, [string] $Log = '', [int] $Code = 0) {
 }
 
 $base = Read-Fixture $fixture
+$request = 'LAB BENCH graphics=auto submission=auto resolved=vertex-direct'
+$actual = 'LAB BENCH active=vertex-direct support=Native playing=250 paused=250 transitions=35 fallback=0 missing=0 calls=1000 members=1000 dispatches=0 reuse=0'
+$auto = "$request`n$actual`n$fixture"
+$vertex = Read-Fixture $auto
+$null = Read-Fixture $auto 'Voxel skinning max_centres=0'
+$indirect = $auto.Replace('graphics=auto submission=auto','graphics=medium submission=indirect').Replace('vertex-direct','compute-indirect').Replace('calls=1000','calls=500').Replace('dispatches=0 reuse=0','dispatches=250 reuse=250')
+$compute = Read-BenchReport $indirect '' 0 image quick full off '' compute-indirect
+Assert-BenchMatch $vertex $compute -ComparePath
+Assert-Rejected 'Renderer mismatch' { Assert-BenchMatch $vertex $compute }
+Assert-Rejected 'renderer request' { Read-Fixture $indirect }
+Assert-Rejected 'Expected one' { Read-BenchReport $fixture '' 0 image quick full off '' compute-direct }
+Assert-Rejected 'coverage' { Read-Fixture $auto.Replace('active=vertex-direct','active=compute-direct') }
+Assert-Rejected 'coverage' { Read-Fixture $auto.Replace('missing=0','missing=1') }
+Assert-Rejected 'coverage' { Read-Fixture $auto.Replace('transitions=35','transitions=34') }
+Assert-Rejected 'fallback' { Read-Fixture $auto.Replace('fallback=0','fallback=1') }
+Assert-Rejected 'counters' { Read-Fixture $auto.Replace('members=1000','members=999') }
+Assert-Rejected 'counters' { Read-Fixture $auto.Replace('reuse=0','reuse=1') }
+Assert-Rejected 'counters' { Read-BenchReport $indirect.Replace('Native','DirectOnly') '' 0 image quick full off '' compute-indirect }
 Assert-BenchMatch $base (Read-Fixture $fixture)
 Assert-Rejected 'code 1' { Read-Fixture $fixture '' 1 }
 Assert-Rejected 'fallback' { Read-Fixture $fixture 'Using embedded character.' }

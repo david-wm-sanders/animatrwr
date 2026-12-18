@@ -75,6 +75,13 @@ benchmark-phase-paused-warmup = [Påûséd·· wårmûp··]
 benchmark-phase-paused = [Påûséd··]
 benchmark-phase-grid-transitions = [Grïd· trånsïtïöns···]
 
+## Renderer availability
+
+renderer-fallback = [Gråphïçs·· fållbåçk··]
+renderer-vertex = [Ûsïng· vértéx·· skïnnïng·· ånd· dïréçt·· dråws·]
+renderer-compute = [Ûsïng· çömpûté·· skïnnïng·· ånd· dïréçt·· dråws·]
+renderer-unavailable = [Réqûéstéd·· réndérér·· ûnåvåïlåblé···]
+
 ## Photograph results
 
 # The notification shows the file path separately.

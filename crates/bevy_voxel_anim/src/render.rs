@@ -11,6 +11,7 @@ mod queue;
 mod shared_index_buffer;
 #[cfg(feature = "experimental-compute-skinning")]
 mod skinning;
+pub(crate) mod status;
 #[cfg(test)]
 mod uniform_tests;
 
@@ -120,11 +121,13 @@ pub(super) fn register(app: &mut App) {
     }
     app.add_plugins(SyncComponentPlugin::<BillboardDraw>::default());
     super::point_pool::register(app.sub_app_mut(RenderApp));
+    let request = *app.world().resource::<crate::VoxelRenderPreferences>();
+    status::register(app.sub_app_mut(RenderApp), request);
     #[cfg(feature = "experimental-compute-skinning")]
     {
         let render = app.sub_app_mut(RenderApp);
-        skinning::register(render);
-        indirect::register(render);
+        skinning::register(render, request);
+        indirect::register(render, request);
     }
     app.sub_app_mut(RenderApp)
         .init_gpu_resource::<characters::CharacterTable>()

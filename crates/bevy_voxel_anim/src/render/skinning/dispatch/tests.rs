@@ -195,6 +195,8 @@ fn gpu_skinning_tracks_shared_models_frozen_poses_and_in_place_updates() {
         vec![Vec4::new(7., 0., 0., 1.); 129]
     );
 
+    check_pending_pipeline(&mut world);
+
     // An unavailable source invalidates the entire previous frame.
     world
         .resource_mut::<RenderAssets<GpuShaderBuffer>>()
@@ -202,4 +204,16 @@ fn gpu_skinning_tracks_shared_models_frozen_poses_and_in_place_updates() {
     world.run_system_once(run).unwrap();
     assert!(world.resource::<Prepared>().batches.is_empty());
     assert!(world.resource::<Prepared>().by_entity.is_empty());
+}
+
+fn check_pending_pipeline(world: &mut World) {
+    let kernel = world.resource_mut::<Pipelines>().compute.take();
+    world.run_system_once(run).unwrap();
+    let prepared = world.resource::<Prepared>();
+    assert!(prepared.batches.is_empty());
+    assert!(prepared.by_entity.is_empty());
+    assert_eq!(prepared.work, crate::VoxelSkinningWork::None);
+    world.resource_mut::<Pipelines>().compute = kernel;
+    world.run_system_once(run).unwrap();
+    assert_eq!(world.resource::<Prepared>().batches.len(), 2);
 }
