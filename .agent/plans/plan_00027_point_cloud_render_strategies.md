@@ -1,6 +1,6 @@
 # animatrwr — Point-cloud render strategies and a reusable Bevy pipeline
 
-**Status** — Profile and distribution policy approved · Stages 1 and 2 follow Plan 18, 7B.3
+**Status** — Checkpoint A approved · Stage 2 next · No runtime changes
 
 Can the same animated character run on a device with vertex storage, take advantage of compute on another, and eventually use a full compute rasteriser without changing the host's playback code? Can a static point cloud use that renderer without importing RWR assets or allocating a skeleton?
 
@@ -10,13 +10,13 @@ Can the same animated character run on a device with vertex storage, take advant
 
 | Stage | Deliverable | Status |
 | --- | --- | --- |
-| 1 | [Define the strategy contract](#stage-1--define-the-strategy-contract) | After [7B.3](plan_00018_voxel_rendering.md#7b3--measure-and-review) · A |
-| 2 | [Select and verify billboard paths](#stage-2--select-and-verify-billboard-paths) | Before [7A](plan_00018_voxel_rendering.md#stage-7a--gpu-built-indirect-commands-and-counts) · B |
+| 1 | [Define the strategy contract](#stage-1--define-the-strategy-contract) | Complete · A approved |
+| 2 | [Select and verify billboard paths](#stage-2--select-and-verify-billboard-paths) | Next · B before [7A](plan_00018_voxel_rendering.md#stage-7a--gpu-built-indirect-commands-and-counts) |
 | 3 | [Prove typed point and pose formats](#stage-3--prove-typed-point-and-pose-formats) | Proposed · C |
 | 4 | [Integrate compute rasterisation](#stage-4--integrate-compute-rasterisation) | Conditional · D |
 | 5 | [Decide whether to extract a crate](#stage-5--decide-whether-to-extract-a-crate) | Conditional · E |
 
-Pause at each checkpoint. [Plan 18, 7B.3](plan_00018_voxel_rendering.md#7b3--measure-and-review) measures skinning first. Define the contract here, prove it with the three existing paths, then return to Plan 18 for 7A. Typed formats, compute rasterisation and crate extraction remain separate research.
+Pause at each checkpoint. Prove the approved contract with the three existing paths, then return to Plan 18 for 7A. Typed formats, compute rasterisation and crate extraction remain separate research.
 
 **What 6D.5 established.** [The matched runs](plan_00018_voxel_rendering.md#6d5--compare-direct-and-indirect-submission) reduced 266 draw calls to one with exact image parity. Only the paused headless median improved beyond measured variation. Both builds used compute skinning. Keep indirect submission opt-in until broader measurements justify a change.
 
@@ -60,11 +60,69 @@ animatrwr render shot costume_panda --graphics medium --submission direct -o pan
 
 ## Stage 1 — Define the strategy contract
 
-- [ ] Keep existing `VoxelAnimPlugin` hosts working. Sketch a separate `VoxelRenderPreferences` resource with independent strategy and submission choices. Preserve [`VoxelRenderSettings`](../../crates/bevy_voxel_anim/src/appearance.rs) for skinning bypass and bone colours. Map CLI profiles in animatrwr. Keep Clap, profile labels and UI out of the plugin.
-- [ ] Specify how to compile all three verified paths into a standard animatrwr build. Preserve a minimal vertex-only plugin build for standalone hosts. Document how existing experimental features migrate, including callers that currently rely on enabling a feature to activate a path.
-- [ ] Compare a device-wide preference with optional view overrides for diagnostics and offscreen captures. Start with one host preference, resolve view constraints separately and keep the strategy stable during a sequence. Defer live switching and automatic workload heuristics.
-- [ ] Separate **requested**, **available** and **active** paths. Report the effective strategy, submission mode and fallback reason on changes and in benchmark metadata. For strict comparisons, wait for warm-up with a timeout and fail clearly if the requested path cannot run. Exclude fallback frames from claims about that path.
-- [ ] Define which guarantees every path must honour. Include animation time, frozen F12 poses, visibility, point colours, outlines, depth, MSAA and transparent PNG edges. If an effect only exists on one path, make unsupported behaviour explicit.
+- [x] Keep existing `VoxelAnimPlugin` hosts working. Sketch a separate `VoxelRenderPreferences` resource with independent strategy and submission choices. Preserve [`VoxelRenderSettings`](../../crates/bevy_voxel_anim/src/appearance.rs) for skinning bypass and bone colours. Map CLI profiles in animatrwr. Keep Clap, profile labels and UI out of the plugin.
+- [x] Specify how to compile all three verified paths into a standard animatrwr build. Preserve a minimal vertex-only plugin build for standalone hosts. Document how existing experimental features migrate, including callers that currently rely on enabling a feature to activate a path.
+- [x] Compare a device-wide preference with optional view overrides for diagnostics and offscreen captures. Start with one host preference, resolve view constraints separately and keep the strategy stable during a sequence. Defer live switching and automatic workload heuristics.
+- [x] Separate **requested**, **available** and **active** paths. Report the effective strategy, submission mode and fallback reason on changes and in benchmark metadata. For strict comparisons, wait for warm-up with a timeout and fail clearly if the requested path cannot run. Exclude fallback frames from claims about that path.
+- [x] Define which guarantees every path must honour. Include animation time, frozen F12 poses, visibility, point colours, outlines, depth, MSAA and transparent PNG edges. If an effect only exists on one path, make unsupported behaviour explicit.
+
+### Startup and public API
+
+**Design at `aac2e80`.** [7B.3](plan_00018_voxel_rendering.md#7b3--measure-and-review) found no repeatable benefit from compute on the RTX 5070 Ti. The grid retained 9 MB of centres after exit. Start Auto on vertex/direct even when all features and device capabilities are available. Keep profile names and Auto policy in animatrwr. The plugin only needs a concrete request.
+
+Keep [`VoxelAnimPlugin`](../../crates/bevy_voxel_anim/src/lib.rs) as a unit plugin. In the following API sketch, the constructor rejects vertex + indirect with a typed error before Bevy starts. Keep the fields private so struct literals cannot bypass validation. Device support is a separate check.
+
+```rust
+pub enum VoxelRenderStrategy { VertexBillboards, ComputeBillboards }
+pub enum VoxelSubmission { Direct, CpuIndirect }
+pub enum VoxelFallback { Allow, RequireRequested }
+
+#[derive(Resource)]
+pub struct VoxelRenderPreferences {
+    strategy: VoxelRenderStrategy,
+    submission: VoxelSubmission,
+    fallback: VoxelFallback,
+}
+
+// Standalone host opting into CPU-built indirect draws.
+let preferences = VoxelRenderPreferences::try_new(
+    VoxelRenderStrategy::ComputeBillboards,
+    VoxelSubmission::CpuIndirect,
+    VoxelFallback::Allow,
+)?;
+app.insert_resource(preferences).add_plugins(VoxelAnimPlugin);
+```
+
+- `Default` requests vertex/direct with fallback allowed. Initialise only if absent in the private render plugin. Snapshot preferences at plugin setup, before the first GPU resource initialisation. Leave `VoxelPlaybackPlugin`, spawn calls, `VoxelRenderSettings` and rotation settings independent. Expose the new types at the crate root.
+- Add shared graphics arguments in [the CLI](../../src/cli/common.rs). Preserve the user's original choices in application metadata. Insert preferences before [windowed or offscreen viewer setup](../../src/main.rs) and [Photographrwr startup](../../src/plugins/photographrwr/shutdown.rs). Keep existing headless entry points as defaulting wrappers around a configurable entry point. Leave package commands GPU-free.
+
+| Requested graphics | Submission auto or direct | Submission indirect |
+| --- | --- | --- |
+| Omitted, auto or low | Vertex/direct | Reject and suggest `--graphics medium --submission indirect` |
+| Medium | Compute/direct | Compute/CPU-indirect |
+
+### Cargo migration
+
+Keep the [two existing feature names](../../crates/bevy_voxel_anim/Cargo.toml) during migration. Reuse the dependency from multi-draw to compute. Keeping the names avoids a second migration while the paths remain experimental.
+
+| Build | Compiled capabilities | How to retain today's selection |
+| --- | --- | --- |
+| Standard [animatrwr dependency](../../Cargo.toml) | Enable `experimental-multi-draw` on `bevy_voxel_anim` to include all three paths | Default invocation stays vertex/direct. Use the flags above for experiments. |
+| Standalone plugin without features | Vertex/direct | No host changes. Check separately with `cargo test --locked -p bevy_voxel_anim --no-default-features` to avoid application feature unification. |
+| Standalone with `experimental-compute-skinning` | Adds compute/direct | Insert compute/direct preferences before adding the plugin. |
+| Standalone with `experimental-multi-draw` | Adds both compute paths | Insert compute/CPU-indirect preferences as above. |
+
+**Behaviour change for opt-in callers.** Features enable code. Once Stage 2 lands, enabling a feature alone will no longer activate it. Cargo can unify features across unrelated dependants, so inferring host intent from a feature would make Auto unreliable. Document this change in the release notes, plugin guide, examples, GPU tests and both rendering skills. Keep previous two-binary reports readable.
+
+Gate work at [registration](../../crates/bevy_voxel_anim/src/render.rs), [pipeline creation](../../crates/bevy_voxel_anim/src/render/skinning/dispatch.rs), [queueing](../../crates/bevy_voxel_anim/src/render/queue.rs) and [submission](../../crates/bevy_voxel_anim/src/render/draw.rs). The compiled draw command currently requires compute resources even when it will draw directly. Use a vertex-only draw command or optional state for disabled paths. Low must never queue posed pipelines, allocate centre buffers or dispatch. Compute/direct skips indirect lookups, grouping and uploads. Test these invariants in the all-features application.
+
+### Device and view selection
+
+A single global path is simple but misses camera restrictions. Fully independent camera strategies could duplicate skinning work and make F12 disagree with the viewer. **Use one startup preference per host and resolve eligibility per view.** Share a single posed-centre union when needed. Defer public per-camera overrides, live changes and automatic tuning.
+
+1. Resolve compiled paths against the enabled render device. Check [vertex storage and row limits](../../crates/bevy_voxel_anim/src/render/characters.rs), [compute and centre limits](../../crates/bevy_voxel_anim/src/render/skinning.rs) and [indirect support](../../crates/bevy_voxel_anim/src/render/indirect.rs). Report native, possible emulation or direct-only. CPU-counted indirect permits possible emulation with that label. Re-evaluate on device recreation and invalidate old bindings, prepared batches and reports.
+2. Check the current visible union, page and pose bindings, dispatch limits and each view's pipeline, target format and MSAA. `NoIndirectDrawing` rules out indirect for that view alone. A changed camera must not downgrade unrelated views. If union preparation fails, discard the whole stale or incomplete result.
+3. When fallback is allowed, prefer compute/direct over vertex/direct after an indirect failure. Use vertex/direct only if its own inputs and pipeline are ready. Missing shared assets stay pending. Report a terminal error if no supported path remains. A partially submitted run cannot be replayed safely. Record actual mixed frames and never draw a submitted member twice.
 
 ```mermaid
 flowchart TD
@@ -80,7 +138,36 @@ flowchart TD
     I --> J
 ```
 
-**Checkpoint A** — Review the API design, migration and 7B.3 evidence against the approved policies before implementation.
+### Evidence from each rendered view
+
+| State | Owner and meaning |
+| --- | --- |
+| Requested | The host retains the original flags and the concrete preferences, even after fallback. |
+| Available | The render world reports compiled paths, enabled device features, limits and per-view restrictions. Distinguish permanently unavailable, temporarily pending and ready. |
+| Active | Record what the render commands actually submitted for the view. Count logical members under vertex/direct, compute/direct and compute/CPU-indirect. Record missing draws, API calls, dispatch versus reuse and a typed reason for any deviation. |
+
+Publish a small read-only `VoxelRenderStatus` resource in the main world. Match each completed report to its camera, device generation and extracted frame. Transfer the previous render's results during extraction, as [capture readiness](../../src/plugins/photographrwr/capture.rs) already does. Count direct draws after submission and indirect members once at the leader. Compare against expected visible billboards per view, including ones skipped before submission. Distinguish empty, incomplete and mixed frames. An empty view cannot prove a path was used.
+
+Use typed reasons such as missing feature, device limit, view restriction, pipeline pending or failed, missing binding and argument overflow. Log changes only. Keep localisation and user feedback in animatrwr. Preserve underlying errors where available. Avoid per-draw logging and per-frame CPU readback of GPU buffers.
+
+| Consumer | Acceptance and recovery |
+| --- | --- |
+| Viewer and interactive LAB BENCH | Allow fallback. Suppress transient startup notices. Show one localised notification when a downgrade persists or a capability is missing. Deduplicate by effective path and cause. |
+| Timed LAB BENCH | Require the resolved path even for Auto. Warm up before sampling. Tag reports by phase and frame so render lag cannot credit a previous phase. Reject missing, partial, mixed or fallback samples and drain outstanding reports before success. Keep transition windows intact and report failures separately. |
+| CLI photographs | Require the resolved path before readback. Extend [capture acknowledgement](../../crates/bevy_voxel_anim/src/snapshot.rs) to match the current view, billboard, frame and actual path. Verify the captured frame itself before writing. Pin that path through a sequence or catalogue. A skeleton-only export has no voxel draw and reports the path as inapplicable. |
+| F12 | Freeze the live pose, appearance and effective skinning path. Resolve submission for the capture camera separately, allowing direct instead of indirect. Wait or report failure if the frozen strategy cannot render. Preserve the live scene. |
+
+Fail permanent incompatibilities immediately. For pending resources, enforce a 30-second readiness limit within the existing [benchmark watchdog](../../src/main.rs) and [capture deadlines](../../src/plugins/photographrwr/shutdown.rs). Never extend these deadlines on each retry. A failed strict run returns a non-zero status and identifies the request, actual path if known and reason.
+
+Keep the timing CSV intact. Add English metadata with the requested profile and submission, resolved and observed paths, indirect support, fallback and missing counts per phase. Update [the report parser](../../scripts/benchmark/Report.ps1) to reject invalid comparisons even when capability logs look correct. Keep A/A and A/B controls matched on workload, verify both requested and observed differences and retain the old parser for historical reports.
+
+### Shared rendering guarantees
+
+- Sample the same CPU pose at the same animation time, including blends, bypass, independent characters sharing a model and frozen snapshots. Preserve pose and character slot identity across sparse tables and pooled pages.
+- Respect animated bounds, camera layers, per-view visibility and depth-tie ordering. Each visible billboard contributes its surface and outline exactly once. Keep point and bone colours, widths, depth bias, depth writes, MSAA, transparent edges and UI exclusions consistent.
+- Compare each migrated path against its own pre-migration images first. Cross-check all eight scenes, F12 and transparent exports. Keep exact comparisons. The [7B.3](plan_00018_voxel_rendering.md#7b3--measure-and-review) side-view pixel at (203, 216) is a known discrepancy to investigate, never a blanket tolerance. Report unsupported effects explicitly.
+
+**Checkpoint A · Approved** — All five design decisions are signed off. Stage 2 implements and verifies the contract.
 
 | Decision | Approved policy |
 | --- | --- |
@@ -92,11 +179,13 @@ flowchart TD
 
 ## Stage 2 — Select and verify billboard paths
 
+- [ ] Add `VoxelRenderPreferences` without changing `VoxelAnimPlugin` construction. Test default vertex/direct selection and rejection of vertex/indirect. Apply the [Cargo migration](#cargo-migration) so features control availability independently of startup preferences.
 - [ ] Extract a small, testable selection function from the existing [compute limits](../../crates/bevy_voxel_anim/src/render/skinning.rs) and [dispatch checks](../../crates/bevy_voxel_anim/src/render/skinning/dispatch.rs). Test synthetic capabilities as well as available adapters. Vertex billboards still need vertex-stage storage and sufficient binding sizes. Avoid promising universal low-end support.
 - [ ] Exercise each path from one binary, plus a minimal standalone plugin build. Verify that unselected paths allocate no optional buffers or issue work. Check missing compute, workgroup and storage limits, oversized visible unions, delayed pipeline readiness, missing bindings and device recreation. Never consume a partially prepared or stale set of centres.
 - [ ] Apply the [6D eligibility rules](plan_00018_voxel_rendering.md#6d1--check-indirect-draw-eligibility) per view. Distinguish direct-only, possible emulation and guaranteed native support. Honour `NoIndirectDrawing`. Keep direct compute billboards available when batching fails.
 - [ ] Preserve the mapping from character slot to point range and pose, independently of command order. Test sparse slots, multiple pages, two characters sharing a model at different times, simultaneous cameras and live plus frozen poses. Check each visible character contributes exactly once per view.
 - [ ] Wire the agreed startup flags into all three hosts. Test defaults, incompatible combinations and fallback reasons. Confirm that the viewer still works without arguments and package commands need no renderer.
+- [ ] Publish read-only `VoxelRenderStatus` reports per view. Test viewer fallback notifications, strict benchmark and export failures, the 30-second readiness limit and [matching the actual submitted frame](#evidence-from-each-rendered-view).
 - [ ] Extend [benchmark reports](../../scripts/benchmark/Report.ps1) and [comparison controls](../../scripts/Compare-LabBench.ps1) for same-binary A/B runs. Record requested and actual paths, allow only the declared difference, and reject unexpected fallback during sampling. Retain the current two-binary workflow and test rejection cases.
 - [ ] Reuse [LAB BENCH](../skills/benchmark-lab-bench/SKILL.md) and [Photographrwr](../skills/photographrwr/SKILL.md) checks. Compare each path with its pre-migration counterpart. Check the eight outline scenes, F12 and transparent exports. Record playing and paused timings, peak storage, submissions, build cost and real versus simulated hardware coverage.
 
@@ -187,7 +276,7 @@ Coordinate with [Plan 00025, Stage 10](plan_00025_compute_rasterisation.md#stage
 | Checkpoint | Revision and evidence | Decision |
 | --- | --- | --- |
 | Planning · Graphics profiles | [6D.5](plan_00018_voxel_rendering.md#6d5--compare-direct-and-indirect-submission) · `5ed8f5a` | User approved the profiles, initial defaults, independent submission, build options, fallback policy and startup-only selection. Implementation and verification remain pending. |
-| A · Strategy contract | | |
+| A · Strategy contract | `aac2e80` · Reviewed plugin registration, queue, draw commands, benchmark phases and capture acknowledgement against [7B.3](plan_00018_voxel_rendering.md#7b3--measure-and-review). | Approved separate startup preferences, availability-only Cargo features, host-wide selection with per-view constraints, read-only status reports and viewer fallback with strict timed runs and CLI exports. |
 | B · Billboard selection | | |
 | C · Typed layouts | | |
 | D · Compute rasterisation | | |

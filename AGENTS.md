@@ -6,7 +6,7 @@ This Rust and Bevy workspace previews and renders Running With Rifles voxel char
 
 | Area | Where to resume |
 | --- | --- |
-| Rendering | [00027 · Stage 1](.agent/plans/plan_00027_point_cloud_render_strategies.md#stage-1--define-the-strategy-contract) — Define runtime selection using the [7B.3 results](.agent/plans/plan_00018_voxel_rendering.md#7b3--measure-and-review) before GPU culling. |
+| Rendering | [00027 · Stage 2](.agent/plans/plan_00027_point_cloud_render_strategies.md#stage-2--select-and-verify-billboard-paths) — Implement and verify runtime selection for all three billboard paths. Keep Auto on vertex/direct. |
 | Agent workflow | [00023 · Stage 1](.agent/plans/plan_00023_agent_guidance.md#stage-1--map-existing-guidance) — Review guidance and handovers. |
 
 Follow the user's current request. Refresh these links when priorities change or plans move.
