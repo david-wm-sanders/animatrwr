@@ -769,6 +769,54 @@ fn popup_alpha(app: &mut App) -> Option<f32> {
     (*visibility != Visibility::Hidden).then(|| fill.0.alpha())
 }
 
+fn popup_offset(app: &mut App) -> Val2 {
+    let world = app.world_mut();
+    world
+        .query_filtered::<&UiTransform, With<popup::Popup>>()
+        .single(world)
+        .unwrap()
+        .translation
+}
+
+#[test]
+fn help_slides_away_from_each_panel_once_per_visit() {
+    let mut app = viewer();
+    let search = tool_entity(app.world_mut(), Control::Search);
+    let help = tool_entity(app.world_mut(), Control::Help);
+    let play = tool_entity(app.world_mut(), Control::Play);
+    let step = tool_entity(app.world_mut(), Control::Step);
+    app.world_mut().entity_mut(search).insert(Hovered(true));
+    advance(&mut app, 0);
+    let opaque = popup_alpha(&mut app).unwrap();
+    assert_eq!(popup_offset(&mut app), Val2::px(6., 0.));
+    advance(&mut app, 60);
+    assert_eq!(popup_offset(&mut app), Val2::px(0.75, 0.));
+    advance(&mut app, 60);
+    assert_eq!(popup_offset(&mut app), Val2::px(0., 0.));
+
+    // Crossing the padding briefly starts the fade. The next button gets
+    // its own full reading time without replaying the entrance.
+    app.world_mut().entity_mut(search).insert(Hovered(false));
+    advance(&mut app, 16);
+    app.world_mut().entity_mut(help).insert(Hovered(true));
+    advance(&mut app, 16);
+    assert_eq!(popup_offset(&mut app), Val2::px(0., 0.));
+    advance(&mut app, 3000);
+    assert_eq!(popup_alpha(&mut app), Some(opaque));
+
+    app.insert_resource(InputFocus::from_entity(play));
+    advance(&mut app, 0);
+    assert_eq!(popup_offset(&mut app), Val2::px(0., 6.));
+    app.insert_resource(InputFocus::from_entity(step));
+    advance(&mut app, 30);
+    assert_eq!(popup_offset(&mut app), Val2::px(0., 0.));
+    advance(&mut app, 3250);
+    assert_eq!(popup_alpha(&mut app), None);
+    app.insert_resource(InputFocus::from_entity(play));
+    advance(&mut app, 0);
+    assert_eq!(popup_offset(&mut app), Val2::px(0., 6.));
+}
+
 #[test]
 fn help_uses_the_active_button_and_group_at_double_scale() {
     // The headless fixture has no layout plugin. Supply physical pixel bounds
@@ -949,6 +997,7 @@ fn capture_feedback_replaces_help_and_restarts_for_each_result() {
     });
     app.update();
     assert_eq!(text::<Description>(app.world_mut()), "Screenshot saved");
+    assert_eq!(popup_offset(&mut app), Val2::px(0., 7.));
     assert!(matches!(
         app.world_mut()
             .query::<&popup::Popup>()

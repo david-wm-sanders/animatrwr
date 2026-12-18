@@ -1,13 +1,13 @@
 # animatrwr — Keep control help near the active button
 
-**Status** — Stages 1–3 approved · Stage 4 next · Baseline `f213c8b`
+**Status** — Stages 1–4 approved · Stage 5 next · Baseline `f213c8b`
 
 | Stage | Task | Status |
 | --- | --- | --- |
 | 1 | [Separate help and notices](#stage-1--separate-help-and-notices) | Complete |
 | 2 | [Anchor help to toolbar groups](#stage-2--anchor-help-to-toolbar-groups) | Complete |
 | 3 | [Handle crowded layouts](#stage-3--handle-crowded-layouts) | Complete |
-| 4 | [Refine motion](#stage-4--refine-motion) | Pending |
+| 4 | [Refine motion](#stage-4--refine-motion) | Complete |
 | 5 | [Verify both views](#stage-5--verify-both-views) | Pending |
 
 ## Stage 1 — Separate help and notices
@@ -34,7 +34,10 @@ The headless regression test crosses a control, holds the drag, releases over th
 
 ## Stage 4 — Refine motion
 
-- [ ] After review, try a 6 px entrance away from the active group. Avoid replaying the full entrance when moving between adjacent buttons.
+- [x] Ease help 6 logical pixels away from the active group over 120 ms. The top panel and right rail slide help left. The dock and corner group slide it up.
+- [x] Refresh the text and three-second timer when moving between buttons in the same panel. Skip the entrance while help is visible, including during the brief fade across a gap. Replay it on a different panel or after the previous tooltip disappears.
+
+Based on `f63f3f0`. Notifications and errors retain their 7 px upward entrance and existing deadlines. `cargo fmt --all --check` and `cargo clippy -p animatrwr --locked --all-targets -- -D warnings` passed. `cargo test -p animatrwr --locked --lib --quiet` passed 135 tests with five ignored. The [headless tests](../../src/plugins/viewer/ui/tools/tests.rs) check motion at 0, 60 and 120 ms, pointer gaps, keyboard focus changes, re-entry after fading and screenshot feedback. The user approved the motion after running `cargo dev`.
 
 ## Stage 5 — Verify both views
 

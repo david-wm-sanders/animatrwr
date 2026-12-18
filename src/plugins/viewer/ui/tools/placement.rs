@@ -16,6 +16,14 @@ pub(super) enum TooltipPlacement {
 }
 
 impl TooltipPlacement {
+    /// Start nearer the panel, then ease out to the normal gap.
+    pub(super) fn entrance_offset(self) -> Vec2 {
+        match self {
+            Self::LeftOfPanel | Self::LeftOfRow => Vec2::new(6., 0.),
+            Self::AboveButton | Self::AboveRight => Vec2::new(0., 6.),
+        }
+    }
+
     fn centre(self, panel: Rect, button: Vec2, half: Vec2) -> Vec2 {
         let left = panel.min.x - GAP - half.x;
         let above = panel.min.y - GAP - half.y;
@@ -33,14 +41,15 @@ type Obstacle = Or<(With<TooltipPlacement>, With<Status>, With<FrameStats>)>;
 pub(super) fn position_help(
     popup: Single<(Entity, &Popup, &Visibility, &ChildOf, &ComputedNode)>,
     viewport: Single<&ComputedNode, With<ToolPanel>>,
-    parents: Query<&ChildOf>,
     children: Query<&Children>,
     panels: Query<(Entity, Option<&TooltipPlacement>), Obstacle>,
     mut nodes: Query<(&ComputedNode, &mut UiGlobalTransform)>,
     mut obstacles: Local<Vec<Rect>>,
 ) {
     let (entity, anchor, visibility, root, node) = *popup;
-    let Popup::Help(target) = *anchor else { return };
+    let Popup::Help { target, group, .. } = *anchor else {
+        return;
+    };
     if *visibility == Visibility::Hidden || viewport.is_empty() || node.is_empty() {
         return;
     }
@@ -52,10 +61,7 @@ pub(super) fn position_help(
         (!node.is_empty())
             .then(|| Rect::from_center_size(transform.translation * scale, node.size() * scale))
     };
-    let Some((group, Some(placement))) = parents
-        .iter_ancestors(target)
-        .find_map(|id| panels.get(id).ok())
-    else {
+    let Ok((_, Some(placement))) = panels.get(group) else {
         return;
     };
     let (Some(panel), Some(button)) = (bounds(group), bounds(target)) else {

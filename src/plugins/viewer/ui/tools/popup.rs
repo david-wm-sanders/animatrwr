@@ -11,6 +11,7 @@ use bevy::{
     text::{FontSourceTemplate, LineBreak},
 };
 use icons::Icon;
+use placement::TooltipPlacement;
 
 const HELP: f32 = 3.;
 const NOTICE: f32 = 1.5;
@@ -19,11 +20,15 @@ const WARNING: Color = Color::srgb_u8(255, 188, 100);
 const POP: f32 = 0.12;
 const FADE: f32 = 0.25;
 
-#[derive(Component, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Component, Clone, Copy, Default, PartialEq)]
 pub(super) enum Popup {
     #[default]
     Notice,
-    Help(Entity),
+    Help {
+        target: Entity,
+        group: Entity,
+        entrance: Vec2,
+    },
 }
 
 #[derive(Component, Clone, Default)]
@@ -148,10 +153,10 @@ impl Content {
         }
     }
 
-    fn help(entity: Entity, tool: &Tool, id: Control, state: ToolState) -> Self {
+    fn help(anchor: Popup, tool: &Tool, id: Control, state: ToolState) -> Self {
         let shortcut = id.shortcut();
         Self {
-            anchor: Popup::Help(entity),
+            anchor,
             icon: state.icon(),
             title: tool.title.clone(),
             detail: if tool.detail == shortcut {
@@ -204,12 +209,34 @@ type Line<'a> = (
 #[derive(bevy::ecs::system::SystemParam)]
 pub(super) struct View<'w, 's> {
     panel: Single<'w, 's, Panel<'static>>,
+    parents: Query<'w, 's, &'static ChildOf>,
+    groups: Query<'w, 's, &'static TooltipPlacement>,
     icon: Single<'w, 's, &'static mut ImageNode, With<Glyph>>,
     captions: Query<'w, 's, Line<'static>, (With<Caption>, Without<Popup>)>,
     icons: Res<'w, Icons>,
 }
 
 impl View<'_, '_> {
+    fn help_anchor(&self, target: Entity) -> Option<Popup> {
+        let (group, placement) = self
+            .parents
+            .iter_ancestors(target)
+            .find_map(|id| self.groups.get(id).ok().map(|placement| (id, placement)))?;
+        // A visible panel includes the brief fade while crossing a button gap.
+        let continuing = *self.panel.0 != Visibility::Hidden
+            && matches!(*self.panel.4, Popup::Help { group: old, .. } if group == old);
+        let entrance = if continuing {
+            Vec2::ZERO
+        } else {
+            placement.entrance_offset()
+        };
+        Some(Popup::Help {
+            target,
+            group,
+            entrance,
+        })
+    }
+
     fn set(&mut self, content: Content) {
         // Keep the last help anchor through the fade, even after focus leaves.
         self.panel.4.set_if_neq(content.anchor);
@@ -232,13 +259,15 @@ impl View<'_, '_> {
     }
 
     fn animate(&mut self, elapsed: f32, duration: f32, title_colour: Color) {
-        let (visibility, transform, fill, border, _) = &mut *self.panel;
+        let (visibility, transform, fill, border, anchor) = &mut *self.panel;
         visibility.set_if_neq(Visibility::Inherited);
         let remaining = (1. - elapsed / POP).max(0.);
-        transform.set_if_neq(UiTransform::from_translation(Val2::px(
-            0.,
-            7. * remaining.powi(3),
-        )));
+        let start = match **anchor {
+            Popup::Notice => Vec2::new(0., 7.),
+            Popup::Help { entrance, .. } => entrance,
+        };
+        let offset = start * remaining.powi(3);
+        transform.set_if_neq(UiTransform::from_translation(Val2::px(offset.x, offset.y)));
         let alpha = ((duration + FADE - elapsed) / FADE).clamp(0., 1.);
         fill.set_if_neq(BackgroundColor(Color::srgba(
             0.09,
@@ -356,12 +385,14 @@ pub(super) fn update(
         if let Some((entity, &id, tool, _)) = target.and_then(|entity| buttons.get(entity).ok())
             && let Some(snapshot) = tool.state
         {
-            if changed {
+            if changed && let Some(anchor) = view.help_anchor(entity) {
                 state.elapsed = 0.;
                 state.showing = true;
-            }
-            if changed || tool.is_changed() {
-                view.set(Content::help(entity, &tool, id, snapshot));
+                view.set(Content::help(anchor, &tool, id, snapshot));
+            } else if tool.is_changed()
+                && let anchor @ Popup::Help { .. } = *view.panel.4
+            {
+                view.set(Content::help(anchor, &tool, id, snapshot));
             }
         } else {
             state.elapsed = state.elapsed.max(HELP);
