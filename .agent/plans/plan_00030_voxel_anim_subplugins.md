@@ -1,6 +1,6 @@
 # animatrwr — Separate voxel playback from billboard rendering
 
-**Status** — Plan approved · Stage 1 next · Design baseline `d54d72d` · Bevy 0.20.1
+**Status** — Stage 1 complete · Stage 2 next · Design baseline `d54d72d` · Bevy 0.20.1
 
 Keep [`VoxelAnimPlugin`](../../crates/bevy_voxel_anim/src/lib.rs) as the one-line setup for the viewer, LAB BENCH, Photographrwr and existing Bevy hosts. Let a simulation or animation tool load a character, advance clips and receive `AnimationFinished` without preparing any billboard data.
 
@@ -10,8 +10,8 @@ The [standalone playback example](../../crates/bevy_voxel_anim/examples/playback
 
 | Stage | Deliverable | Status |
 | --- | --- | --- |
-| 1 | [Trace the current lifecycle](#stage-1--trace-the-current-lifecycle) | Next · A |
-| 2 | [Centralise scheduling and registration](#stage-2--centralise-scheduling-and-registration) | Pending |
+| 1 | [Trace the current lifecycle](#stage-1--trace-the-current-lifecycle) | Complete · A reviewed |
+| 2 | [Centralise scheduling and registration](#stage-2--centralise-scheduling-and-registration) | Next |
 | 3 | [Organise renderer modules and tests](#stage-3--organise-renderer-modules-and-tests) | Pending |
 | 4 | [Separate playback and render preparation](#stage-4--separate-playback-and-render-preparation) | Pending · B |
 | 5 | [Offer standalone playback](#stage-5--offer-standalone-playback) | Pending · C |
@@ -52,10 +52,10 @@ Use the full plugin for windowless PNG capture. A headless renderer still needs 
 
 ## Stage 1 — Trace the current lifecycle
 
-- [ ] Record the revision, host setups and feature flags. Compare the [viewer](../../src/main.rs), [Photographrwr](../../src/plugins/photographrwr/runtime.rs), standalone example and [playback tests](../../crates/bevy_voxel_anim/tests/playback.rs). Distinguish a render device, a render sub-app and main-world render assets.
-- [ ] Trace one [pending character](../../crates/bevy_voxel_anim/src/spawn.rs) through asset resolution, validation, allocations, deferred commands, animation, upload, bounds, extraction and its first eligible draw. Include failure, despawn and cache invalidation.
-- [ ] Map systems, schedules, resources and public consumers to their current and proposed owners. Note which components identify a ready character, when observers can run and how frozen snapshots outlive a live character.
-- [ ] Run the default plugin tests and playback example below. Keep the original trajectory and logs under `target/voxel-anim-refactor/<revision>/`. Summarise results here. Make no implementation changes.
+- [x] Record the revision, host setups and feature flags. Compare the [viewer](../../src/main.rs), [Photographrwr](../../src/plugins/photographrwr/runtime.rs), standalone example and [playback tests](../../crates/bevy_voxel_anim/tests/playback.rs). Distinguish a render device, a render sub-app and main-world render assets.
+- [x] Trace one [pending character](../../crates/bevy_voxel_anim/src/spawn.rs) through asset resolution, validation, allocations, deferred commands, animation, upload, bounds, extraction and its first eligible draw. Include failure, despawn and cache invalidation.
+- [x] Map systems, schedules, resources and public consumers to their current and proposed owners. Note which components identify a ready character, when observers can run and how frozen snapshots outlive a live character.
+- [x] Run the default plugin tests and playback example below. Keep the original trajectory and logs under `target/voxel-anim-refactor/<revision>/`. Summarise results here. Make no implementation changes.
 
 ```powershell
 cargo test --locked -p bevy_voxel_anim
@@ -63,6 +63,59 @@ cargo run --locked -p bevy_voxel_anim --example playback
 ```
 
 **Checkpoint A** — Review the inventory, the smallest useful split and the baseline. Agree on readiness, validation and failure semantics before moving code.
+
+### Stage 1 findings · `6ec401d`
+
+**Hosts and dependencies** — `bevy_voxel_anim 0.3.0` builds against Bevy 0.20.1 with asset, render, core pipeline and PBR support. No optional crate features were enabled for this baseline. [Compute skinning](../../crates/bevy_voxel_anim/Cargo.toml) is opt-in. `experimental-multi-draw` enables `experimental-compute-skinning` and retains direct fallback.
+
+| Host today | Main world | Render world and device |
+| --- | --- | --- |
+| Viewer and LAB BENCH | `DefaultPlugins`, `VoxelAnimPlugin`, `ViewerPlugin`. The host supplies rotation settings and initialises optional `LoopMode`. | Windowed. Both views use the same renderer. |
+| Photographrwr | `DefaultPlugins` without Winit or a primary window, schedule runner and the full plugin. | Required for offscreen images. Checks the evaluated pose and draw before capture. |
+| Playback example | `MinimalPlugins`, transform and asset plugins, `MeshPlugin`, explicit `ShaderBuffer` asset registration and the full plugin. | Neither present. Prints particle 2 without drawing. |
+| Playback integration tests | Similar minimal setup without transform propagation in `core_app`. Tests can preinstall `RwrAssetPlugin`. | Neither present. Tests inspect geometry, slots and frozen draws in the main world. |
+
+[`render::register`](../../crates/bevy_voxel_anim/src/render.rs) returns early without `RenderApp`. The full plugin still embeds shaders and installs main-world preparation and upload systems. `RenderDevice` is optional there, but `Assets<ShaderBuffer>` is a required system parameter. Dropping render registration alone would still allocate point records and pose rows. The examples install `MeshPlugin` today. Test whether it can be omitted rather than assuming it is required.
+
+**One character from request to draw** — Trace the [example arm](../../crates/bevy_voxel_anim/examples/assets/arm.model) through the common path. The final two steps describe the graphical host by source inspection. The example stops before render extraction.
+
+1. [Spawning](../../crates/bevy_voxel_anim/src/spawn.rs) reserves an entity and queues `PendingVoxelCharacter`. A missing handle with no reported failure stays pending. A known load failure, empty point set or unknown clip can fail while the other asset is pending. Failure removes pending state and attaches `VoxelSpawnFailed` to the same entity once.
+2. On a cache miss, [geometry preparation](../../crates/bevy_voxel_anim/src/cache.rs) validates bindings, leases 29 packed points (232 bytes) for the arm and builds bounds for two bones. A [pose slot](../../crates/bevy_voxel_anim/src/poses.rs) is reserved next. A failed slot reservation can leave reusable model geometry cached. It publishes neither a player nor a child.
+3. Deferred commands attach player, transition, model and animation handles, default skeleton, transform, visibility, bounds, count and slot to the root. One child receives the draw, buffer handles, appearance, skeleton link and a `MeshTag` selecting the root's row. Ordered sets make the result observable before animation in the same update.
+4. [Animation](../../crates/bevy_voxel_anim/src/animation.rs) advances the clock, blends particle positions, then applies bone rotation and inverse bind transforms. The upload system copies changed matrices into the live row, using identity in bypass mode. After transform propagation, [bounds](../../crates/bevy_voxel_anim/src/bounds.rs) include both billboard widths before visibility checks.
+5. Extraction validates the draw and pose row, retains the point allocation and requests one character row across views. Visible draws enter each camera's `Opaque3d` phase. Point pages, the shared index buffer, character data and bindings must be ready for submission.
+6. The default path skins in the vertex shader. A visible 29-point arm would use 174 indices and two instances for surface and outline. Missing resources can skip a draw without failing the spawn. Capture acknowledgement is separate from main-world readiness.
+
+**Lifetime** — Modified, removed and unused model events evict cached geometry for subsequent spawns. Existing draws retain their point leases. Despawning the root removes its linked child and returns the pose slot through its discard hook. The last slot releases the live table's buffer handle. A [snapshot](../../crates/bevy_voxel_anim/src/snapshot.rs) retains the point allocation, copies the pose and appearance, and spawns an independent draw with its own one-row buffer. It survives live slot reuse and cache eviction.
+
+### System ownership and observation points
+
+The [current entry point](../../crates/bevy_voxel_anim/src/lib.rs) configures both ordered chains. Give playback ownership of that single scheduling contract in both modes, including empty extension sets. Use explicit ordering wherever the host relies on deferred commands becoming visible.
+
+| Schedule or set | Current system, state and consumers | Proposed owner |
+| --- | --- | --- |
+| Plugin build | Reuse [`RwrAssetPlugin`](../../crates/bevy_rwr_assets/src/lib.rs) if present. Initialise `RotationSettings` without overwriting the host's value and register `AnimationFinished` once. | Playback |
+| `Update` · Controls and Spawn/Configure | Viewer input and [catalogue switching](../../src/plugins/viewer/catalog.rs) queue characters. Photographrwr schedules loading before Spawn. | Host, ordered by playback |
+| Spawn/Geometry | `invalidate_geometry` consumes model events and configures point pool limits. | Renderer |
+| Spawn/Prepare | `prepare_pending_characters` resolves both handles, configures the pose limit, prepares the root and creates one child. | Playback owns shared resolution and root data. Renderer owns `VoxelGeometryCache`, `PoseTable`, shader buffers and the child. |
+| Animate | `animate_skeletons` reads time, assets and optional loop override. Its local sampler updates `SkeletonData`, `AnimationPlayer` and `ClipTransition`. Read completion messages and the evaluated pose after this set. | Playback |
+| UploadMaterials and DebugDraw | `poses::upload` and `update_bone_colors` apply `VoxelRenderSettings` and per-child overrides. [Stick overlays](../../src/plugins/viewer/debug.rs) follow. | Renderer for uploads, host for overlays |
+| `PostUpdate` and `Last` | Update bounds between transform propagation and visibility. Photographrwr checks the character after propagation. [F12](../../src/plugins/viewer/photo.rs) snapshots the final camera and appearance in `Last`. | Renderer for bounds and snapshot access, host for capture |
+| `ExtractSchedule`, `RenderStartup`, `Render` and render graph | Extract draws and point leases, specialise pipelines, queue visible entities and prepare pages, indices, character rows and bindings. Optional [compute dispatch](../../crates/bevy_voxel_anim/src/render/skinning.rs) follows row and binding preparation. Multi-draw groups are built at graph start. | Renderer |
+
+**Readiness** — A prepared root has a player, asset references and initially empty `SkeletonData`. The [viewer startup hooks](../../src/plugins/viewer/catalog/startup.rs) can hold a pose after Prepare and resume after Animate, before UploadMaterials. Empty clips currently skip evaluation. A sampled frame with the wrong particle count logs once and leaves the previous pose untouched. Neither case currently produces a spawn failure. Photographrwr checks for nonempty particles, matching draw data and valid framing before waiting for GPU acknowledgement.
+
+### Baseline and Checkpoint A proposal
+
+Both commands above passed with Rust and Cargo 1.97.1. Raw stdout, stderr, revision and toolchain logs are in `target/voxel-anim-refactor/6ec401d/`. The default suite passed 46 unit, 12 integration and two documentation tests. Eight GPU tests were ignored. No viewer, timed benchmark or GPU capture was run.
+
+The [swing clip](../../crates/bevy_voxel_anim/examples/assets/arm.animations) produced 20 samples at 100 ms intervals from 0.0 through 1.9 s. The tip went from (0, 4, 0) through (1, 3, 0) to (2, 2, 0) at 1.0 s and back towards (0, 4, 0). The largest per-axis difference from linear interpolation at the printed times was below 0.000001 model units. Three additional executions of the built example reproduced `playback.stdout` byte for byte. Compare by clip time if asynchronous loading shifts the first sample on another host.
+
+**Recommended decisions for review**
+
+1. **One preparation system per host.** Select a playback-only or rendered system at registration. Share resolution, root construction and failure handling as private functions. Only the rendered system requests render resources. Preserve full-plugin behaviour in tests without a render sub-app.
+2. **One success or failure per request.** Keep the root pending until the selected path can publish all required components together. Preserve the original entity and host components on failure. Keep asset and clip checks shared. Enforce nonempty voxel geometry, binding checks and allocation limits only when rendering. An existing asset loader may still reject invalid XML.
+3. **Keep timing and validation changes separate.** Preserve the current observation points and completion semantics. Defer stricter rejection of empty or mismatched clips to a separate decision. Add tests around those cases before changing how hosts observe them.
 
 ## Stage 2 — Centralise scheduling and registration
 
@@ -124,7 +177,7 @@ cargo doc --locked -p bevy_voxel_anim --no-deps
 
 | Checkpoint | Revision and evidence | Decision |
 | --- | --- | --- |
-| A · Lifecycle and baseline | | |
+| A · Lifecycle and baseline | [`6ec401d` · 60 passed, eight ignored, four identical trajectories](#baseline-and-checkpoint-a-proposal) | Proceed to Stage 2 on a feature branch. Keep current spawn and validation behaviour during the scheduling refactor. |
 | B · Character preparation | | |
 | C · Standalone playback | | |
 | D · Features and API | | |
