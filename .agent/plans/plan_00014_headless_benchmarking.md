@@ -1,6 +1,6 @@
 # animatrwr — Headless benchmarks and A/B regression checks
 
-**Status** — Checkpoint C.5 signed off · Stage 4 next
+**Status** — Stage 4 verified on `4901c45` · Awaiting Checkpoint D review
 
 Run routine LAB BENCH comparisons without opening a window. Keep the real viewer, catalogue, animation, HUD and GPU workload. Keep windowed runs as the control for presentation and historical results.
 
@@ -14,7 +14,7 @@ Run routine LAB BENCH comparisons without opening a window. Keep the real viewer
 | 2 | [Run LAB BENCH offscreen](#stage-2--run-lab-bench-offscreen) | [Complete](#stage-2-results) · B signed off |
 | 3 | [Verify rendering and calibrate timings](#stage-3--verify-rendering-and-calibrate-timings) | [Complete](#checkpoint-c-decision) · C signed off |
 | 3.5 | [Explore GPU timestamps](#stage-35--explore-gpu-timestamps) | [Complete](#stage-35-gpu-diagnostics--538776e) · C.5 signed off |
-| 4 | [Automate matched A/B comparisons](#stage-4--automate-matched-ab-comparisons) | Next · D |
+| 4 | [Automate matched A/B comparisons](#stage-4--automate-matched-ab-comparisons) | [Results](#stage-4-results) · D review |
 | 5 | [Extend visual regression checks](#stage-5--extend-visual-regression-checks) | Pending · E |
 | 6 | [Verify and document the workflow](#stage-6--verify-and-document-the-workflow) | Pending · F |
 
@@ -279,10 +279,38 @@ The independent off/off differences ranged from −0.031 to +0.034 ms playing an
 
 ### Stage 4 — Automate matched A/B comparisons
 
-- [ ] Add a PowerShell script accepting two prebuilt executables, a shared workload, the intended difference, pair count and fresh output directory. Record hashes, revisions and build settings when known. Run fresh processes sequentially without rebuilding. Save commands, stdout, stderr, exit codes and parsed results per run.
-- [ ] Establish A/A noise with the same binary on both sides. Default to three Quick pairs, alternating AB then BA. Limit headless conclusions to [full-grid playing and paused medians](#checkpoint-c-decision). Label other headless metrics exploratory. Support two visible controls for older revisions. Reject mixed targets, adapter changes, workload mismatches, unexpected fallback, missing scenarios and interrupted runs.
-- [ ] Report per-run medians and p95s, paired changes in ms and percent, ranges and direction consistency. Separate cold entry, warm entry, exit, playing and paused. Transition p95 is the slowest cycle for these presets. Treat changes within A/A variation as inconclusive. Repeat with Standard before claiming a regression.
-- [ ] Test the parser with complete, malformed and mismatched reports. Exercise an A/B trial where only the intended variable differs. Fail invalid comparisons and keep timing changes advisory until repeatability supports a threshold.
+- [x] Add a PowerShell script accepting two prebuilt executables, a shared workload, the intended difference, pair count and fresh output directory. Record hashes, revisions and build settings when known. Run fresh processes sequentially without rebuilding. Save commands, stdout, stderr, exit codes and parsed results per run.
+- [x] Establish A/A noise with the same binary on both sides. Default to three Quick pairs, alternating AB then BA. Limit headless conclusions to [full-grid playing and paused medians](#checkpoint-c-decision). Label other headless metrics exploratory. Support two visible controls for older revisions. Reject mixed targets, adapter changes, workload mismatches, unexpected fallback, missing scenarios and interrupted runs.
+- [x] Report per-run medians and p95s, paired changes in ms and percent, ranges and direction consistency. Separate cold entry, warm entry, exit, playing and paused. Transition p95 is the slowest cycle for these presets. Treat changes within A/A variation as inconclusive. Repeat with Standard before claiming a regression.
+- [x] Test the parser with complete, malformed and mismatched reports. Exercise an A/B trial where only the intended variable differs. Fail invalid comparisons and keep timing changes advisory until repeatability supports a threshold.
+
+#### Stage 4 results
+
+[Compare-LabBench.ps1](../../scripts/Compare-LabBench.ps1) starts with three pairs of the same release executable. Supply `-Candidate` and `-Difference` for a second series, or use `-CompareOverlay` to change only the skeleton overlay. Each series runs AB, BA, AB by default. Use `-Windowed` for visible controls. The script checks SHA-256 before each launch, clears verbose Rust logging in child processes and saves each command, exit code, both streams and parsed results. Use a fresh output directory.
+
+```powershell
+.\scripts\benchmark\Test-Report.ps1
+.\scripts\Compare-LabBench.ps1 -Baseline .\target\release\animatrwr.exe `
+    -BaselineRevision cf71ec9 -BaselineBuild 'release default vertex' `
+    -CompareOverlay -Output target/headless-review/4901c45/overlay
+```
+
+The [report parser](../../scripts/benchmark/Report.ps1) writes per-run timings and signed B − A changes to `pairs.csv`. In `summary.csv`, noise is the largest absolute A/A difference for that scenario and statistic. Report the median of pair differences and the median of pair percentages separately. Fewer than three pairs or a median within noise is inconclusive. Outside noise, require a consistent direction for an advisory signal. Keep headless p95, transitions and partial grids exploratory. Transition p95 is the slowest cycle. Cold entry has one sample per process.
+
+**Quick trial.** Used the [Stage 3 release binary](#stage-3-timing-controls--cf71ec9) with the same hash, RTX 5070 Ti, Vulkan 617.42, 800 × 600 image, 4× MSAA, en-GB, vanilla local `running`, 266 models and 562,442 points. All 12 processes completed. Positive values mean slower with the overlay enabled.
+
+| Full-grid median | A/A changes in ms | A/B changes in ms | Median paired change | Slower pairs |
+| --- | --- | --- | ---: | ---: |
+| Playing | +0.049, +0.043, −0.008 | +0.182, +0.345, +0.334 | +0.334 ms (+26.76%) | 3 / 3 |
+| Paused | −0.015, −0.013, −0.001 | +0.355, +0.270, +0.538 | +0.355 ms (+28.70%) | 3 / 3 |
+
+This confirms sensitivity to extra drawing on this setup. Repeat with Standard before claiming a regression. No direct versus indirect timing comparison was attempted.
+
+**Checks on Windows PowerShell 5.1.** The [offline tests](../../scripts/benchmark/Test-Report.ps1) passed, including malformed, missing and duplicate rows, wrong sample counts, non-finite timings, workload and adapter mismatches, reported fallback, paired arithmetic and exploratory labels. Replayed all 36 Stage 3 reports and the pre-headless Stage 1 control. Older windows require an adapter log and leave actual viewport, MSAA and locale unverified.
+
+Local evidence under `target/headless-review/4901c45/` includes a one-pair Standard smoke test using identical release copies and a spaced installation path, an A/A-only run with inherited trace settings, and a rejected CLI error (exit 2). In `build-mismatch/`, deliberately declaring the vertex candidate as compute-enabled rejected AB-01-B. Logs survived, neither CSV was published and repeating the output path was refused.
+
+**Limit for 6D.5.** Include exact Cargo feature names in `-BaselineBuild` and `-CandidateBuild` to require their capability logs. The script rejects reported fallback and insufficient support. The current timing output cannot identify a silent per-draw fallback. Verify actual submissions separately on the same binaries before interpreting renderer timings. Keep profiling out of the timing series.
 
 #### First application — Plan 18, 6D.5
 
@@ -326,7 +354,7 @@ cargo run --release --locked --example outline_references -- --windowed --output
 | B · Offscreen benchmark | [Stage 2 results based on `5cd9f42`](#stage-2-results) | User signed off. Proceed to rendering checks and timing calibration. |
 | C · Calibration | [36 timing runs](#stage-3-timing-controls--cf71ec9) and [24 diagnostics](#stage-3-rendering-and-completion-evidence) · `cf71ec9` | User approved [headless full-grid playing and paused medians](#checkpoint-c-decision). Partial grids, p95 and transitions require windowed confirmation. |
 | C.5 · GPU timestamps | [Three pilots and 24 Quick runs](#stage-35-gpu-diagnostics--538776e) · `538776e` | User approved separate optional tagged diagnostics. Keep profiling off during wall-clock comparisons. |
-| D · Matched comparisons | | |
+| D · Matched comparisons | [Stage 4 results](#stage-4-results) · `4901c45` | Awaiting review. Recommend retaining full-grid playing and paused medians for headless comparisons and requiring separate submission evidence for 6D.5. |
 | E · Reference parity | | |
 | F · Workflow adoption | | |
 

@@ -1,62 +1,91 @@
 ---
 name: benchmark-lab-bench
-description: Run and interpret animatrwr LAB BENCH benchmarks. Use for performance baselines, regression checks, culling comparisons, skeleton overlay cost and geometry cache investigations.
+description: Run animatrwr LAB BENCH and compare prebuilt releases with Compare-LabBench.ps1. Use for headless A/A noise checks, matched A/B timings, windowed controls, culling, skeleton overlay cost and geometry cache investigations.
 ---
 
 # Benchmark LAB BENCH
 
-Use the automated release benchmark for reproducible measurements. Pressing `X` in the viewer opens the interactive grid and does not collect timed samples.
+Use [Compare-LabBench.ps1](../../../scripts/Compare-LabBench.ps1) for comparisons. Use `animatrwr benchmark` for a single run. Both require a GPU and a compatible installed catalogue. Pressing `X` in the viewer opens the interactive grid without collecting samples.
 
-## Choose the workload
+## Choose the measurement
 
-```mermaid
-flowchart TD
-    A{Formal results or more samples needed?} -->|Yes| B[Standard]
-    A -->|No| C[Quick]
-    B --> D{What are you measuring?}
-    C --> D
-    D -->|Baseline| E[Full grid]
-    D -->|Culling| F[Compare full and partial grid]
-    D -->|Skeleton cost| G[Compare sticks off and on at the same view]
-```
+| Question | Recommended run |
+| --- | --- |
+| How noisy is this build today? | Supply `-Baseline` alone for A/A pairs of the same executable. |
+| Did a change affect performance? | Add `-Candidate` and `-Difference`. The runner measures A/A first, then A/B. |
+| How much do skeletons cost? | Use `-CompareOverlay` with one binary. Only the B runs of the A/B series enable sticks. |
+| Does culling help? | Compare full and partial grids in separate series. Confirm windowed. Moving closer also changes projected size and overdraw. |
+| Does the change affect presentation or transitions? | Use `-Windowed`. Keep the window visible, avoid input and let each process exit. |
 
-Run from the repository root with Rust and a compatible package. The default workload is `game/vanilla` with its own animations. If discovery fails, append `--rwr-dir "C:/path/to/Running With Rifles"`. For Workshop or custom content, use the same [root options](../../../README.md#packages-and-workshop) for inventory, checks and timing.
+**Headless scope.** The script defaults to an 800 × 600 image. Full-grid `playing` and `paused` medians were calibrated on the RTX 5070 Ti with Vulkan, 4× MSAA and the vanilla roster. Treat headless partial grids, p95 and transitions as exploratory. Confirm marginal results windowed and recalibrate after changing hardware or workload. Keep image and window series separate. Offscreen intervals cannot predict displayed FPS.
 
-For a different roster, verify the pairing before timing. This winter example uses only winter models and explicitly selects vanilla animations.
+## Prepare the workload
+
+Run from the repository root. Keep the machine, power settings, catalogue, language, rotation and camera fixed. Avoid competing builds and GPU workloads. Record revisions, local edits and build flags. Build once per variant and save A under a distinct name **before** building B. Both Cargo builds normally write the same executable.
+
+The default is `game/vanilla` with its own animations. For another roster, check the pairing first. The library needs an exact looping `running` clip. Review rejections and investigate nonzero exits. Timed runs require external content and disable package switching.
 
 ```powershell
-cargo run --release -- packages list
-cargo run --release -- packages check game/vanilla.winter --animations-from game/vanilla
-cargo run --release -- benchmark --package game/vanilla.winter --animations-from game/vanilla
+cargo build --release --locked --bin animatrwr
+if ($LASTEXITCODE) { throw 'Release build failed' }
+$exe = '.\target\release\animatrwr.exe'
+
+# Optional checks for a different package and animation library
+& $exe packages list
+& $exe packages check game/vanilla.winter --animations-from game/vanilla
 ```
 
-Review stderr for rejected models and investigate a nonzero check result before comparing timings. A compatible library must also contain an exact looping `running` clip for timed runs. Missing clips stop the benchmark. There is no embedded fallback or package switching during measurement.
+For catalogue or cache changes, first run `cargo test --locked -p animatrwr --lib installed_catalog_and_grid -- --ignored --nocapture`. Set `RWR_DIR` for the test if needed. The CLI takes `--rwr-dir` and the other [discovery options](../../../README.md#packages-and-workshop).
 
-| Preset | Command | Warmup per state | Samples per playback state | Grid cycles |
+## Run matched comparisons
+
+Use a fresh output directory per invocation. These PowerShell examples assume Windows release paths. Replace the two saved executable paths and example change description with the actual comparison.
+
+```powershell
+$compare = '.\scripts\Compare-LabBench.ps1'
+$out = "target/headless-review/$(git rev-parse --short HEAD)/$(Get-Date -Format yyyyMMdd-HHmmss)"
+
+# Choose one. Both comparison modes already include their own A/A controls.
+& $compare -Baseline $exe -Output "$out/noise"
+& $compare -Baseline $exe -CompareOverlay -Output "$out/overlay"
+& $compare -Baseline .\target\baseline.exe -Candidate .\target\candidate.exe `
+    -Difference 'Change cache allocation' -Output "$out/cache"
+```
+
+- The default is three Quick pairs per series, alternating AB, BA, AB. That makes six fresh processes for A/A alone or twelve with A/B. Use `-Pairs` to change repetitions and `-Preset standard` to increase samples per run.
+- Use `-Grid partial` or `-Skeleton overlay` for **both** sides. Pass other shared options as individual arguments, for example `-BenchmarkArgs @('--package','game/vanilla.winter','--animations-from','game/vanilla')`.
+- Supply `-BaselineRevision`, `-CandidateRevision`, `-BaselineBuild` and `-CandidateBuild` when known. The script hashes binaries and checks for changes before each launch. The output directory name alone cannot identify the binaries.
+- For older window-only builds, use `-Windowed` for the whole series. If only the legacy adapter log is available, verify actual viewport, MSAA and locale separately. Older output formats may require manual comparison.
+
+### Read the reports
+
+1. Check `comparison.json` and each run's `command.json`, `stdout.log`, `stderr.log` and `parsed.json`. Verify the intended change, package and library, adapter, driver, target, locale, model count and grid points. On rejection, inspect the failed run, correct the cause and start a fresh series. Never discard a slow pair just because it is slow.
+2. Read `pairs.csv` for individual A and B timings. The change is **B − A**, so positive means slower even in BA execution order. Percentages use A as the denominator.
+3. Read `summary.csv` for the median paired change, ranges and faster/slower/tied counts. `NoiseMs` is the largest absolute A/A change for that scenario and statistic. Fewer than three pairs or a change within noise is inconclusive. Check direction consistency and repeat with Standard before claiming a regression. The report is advisory.
+
+```powershell
+# Full-grid overlay example. NoiseMs comes from the matching A/A controls.
+Import-Csv "$out/overlay/summary.csv" |
+    Where-Object { $_.Series -eq 'AB' -and $_.Metric -eq 'median_ms' -and $_.Scenario -in 'playing','paused' } |
+    Format-Table Scenario, DeltaMs, DeltaPct, NoiseMs, Faster, Slower, Assessment
+```
+
+### Verify experimental renderers separately
+
+Include the exact feature names `bevy_voxel_anim/experimental-compute-skinning` or `bevy_voxel_anim/experimental-multi-draw` in the relevant build descriptions to require capability logs. **Capability logs cannot detect silent per-draw fallback.** Before interpreting a renderer comparison, verify actual submissions on those same binaries in separate diagnostic runs.
+
+Check dispatch during playback, centre reuse while paused, vertex fallback and direct versus indirect submissions. Distinguish native support from possible emulation. Exclude unexpected fallback during sampling. Keep GPU diagnostics, screenshots and verbose tracing outside timed runs. The runner clears `RUST_LOG` in its child processes. If the report format changes, run the [offline parser checks](../../../scripts/benchmark/Test-Report.ps1).
+
+## Run a single benchmark
+
+The CLI defaults to a visible window with `AutoNoVsync`. Add `--headless` for an image with no presentation. The aliases `bench` and `lab` accept the same options.
+
+| Preset | Example using the release executable | Warmup per state | Samples per state | Grid cycles |
 | --- | --- | ---: | ---: | ---: |
-| Quick (routine default) | `cargo run --release -- benchmark` | 30 | 250 | 3 |
-| Standard (formal or requested) | `cargo run --release -- benchmark --preset standard` | 120 | 500 | 10 |
+| Quick | `& $exe benchmark --headless` | 30 | 250 | 3 |
+| Standard | `& $exe benchmark --preset standard` | 120 | 500 | 10 |
 
-The aliases `bench` and `lab` run the same benchmark. Append either or both options to either preset. Keep the other variables fixed.
-
-- `--grid partial` moves the camera to 30% of its normal distance from the grid centre. The entire catalogue still animates, including culled characters.
-- `--skeleton overlay` enables the G overlay. Sticks follow the evaluated pose through cross-fades and reuse transformed joints between connected lines.
-
-For example, compare the two views sequentially for a formal culling investigation.
-
-```powershell
-cargo run --release -- benchmark --preset standard
-cargo run --release -- benchmark --preset standard --grid partial
-```
-
-## Collect comparable runs
-
-For a catalogue or cache change, first run `cargo test -p animatrwr --lib installed_catalog_and_grid -- --ignored --nocapture`. This checks grid transitions without opening a window. Set `RWR_DIR` for this test if needed. The timed CLI uses `--rwr-dir` instead.
-
-1. Record the revision, local changes, GPU from the renderer log, driver, display settings and workload. Use the same machine, power settings and catalogue throughout.
-2. Launch a fresh process per run. Keep the window visible, avoid input and let the benchmark exit on its own. Watch the HUD for stage progress.
-3. Save the `LAB BENCH package=… animations=… origin=… models=… clip=…` line, `partial_grid`, `sticks`, `geometry_cache`, `voxel_bindings` and CSV rows. For older builds save `material_writes` when available. Confirm both keys, local or explicit origin, model count, `running` clip, 800×600 window, `AutoNoVsync`, preset and `first_grid` scene point count match the intended comparison.
-4. Repeat baseline and candidate runs under matching conditions. If a run fails, is interrupted or lacks a complete summary, record the problem and exclude it from comparisons.
+Append `--grid partial` to move to 30% of the full-grid camera distance. All characters still animate. Append `--skeleton overlay` to draw the green sticks. Save both output streams and check the exit code, target metadata and all five timing rows.
 
 ## Interpret the measurements
 
@@ -68,7 +97,7 @@ For a catalogue or cache change, first run `cargo test -p animatrwr --lib instal
 
 Compare median and nearest-rank P95 in milliseconds. Lower is faster. For both presets the transition P95 is the slowest observed transition in that direction. Keep cold entry separate. Frame intervals include renderer backpressure and cannot isolate GPU time or presentation latency.
 
-- **Voxel bindings** identify the renderer. `voxel_bindings mode=custom material_assets=0` means voxel draws use custom bind groups. Inspect render-world `VoxelBindGroups::len()` and `created()` for resident groups and cumulative creations per device. Track appearance component changes and GPU uploads separately. Older builds report `material_writes` as Bevy asset modification events. Event counts do not measure GPU transfers.
+- **Voxel bindings** describe how resources are bound. `voxel_bindings mode=custom material_assets=0` means voxel draws use custom bind groups. Inspect render-world `VoxelBindGroups::len()` and `created()` for resident groups and cumulative creations per device. Track appearance component changes and GPU uploads separately. Older builds report `material_writes` as Bevy asset modification events. Event counts do not measure GPU transfers.
 - **Cache reuse** — Compare `first_grid` and `last_grid` for cumulative hits, misses, retained entries and payload bytes. The legacy `buffers_built` field counts model ranges built on misses. Several ranges can share a single GPU page. The legacy `meshes_built` field stays at zero with the shared index buffer. Further hits are expected. Investigate new builds or misses after warmup with unchanged models.
 - **Scene and cache** — `scene_points` counts bound voxels once per spawned character, including repeats and off-screen characters. `cached_points` counts each cached model once, including inactive ones. Returning to single view can reduce the scene count while the cache stays warm.
 - **Geometry bytes** — `payload_bytes` covers cached point records and the shared index buffer once. Check `shared_index_buffer_quads` and `shared_index_buffer_bytes` for retained capacity after larger draws. Account for unused page capacity, temporary resize copies, CPU recovery records and evicted ranges held by draws or captures separately. Use an untimed diagnostic run to measure physical page counts, growth and upload traffic.
@@ -87,6 +116,6 @@ Include the commands, package and library keys, conditions, repetitions and any 
 | --- | --- | --- | --- | ---: | ---: | ---: |
 | | | | | | | |
 
-Summarise run-to-run variation, paused writes and changes in cache counters. If the difference is within normal variation, report it as inconclusive. Use Standard for closer investigation and vary one factor at a time.
+For comparisons, include the target, binary identities, evidence directory, pair count, median paired change in ms and percent, A/A noise and direction consistency. State which submission paths were verified and any outstanding limits. Report cache changes and paused writes when measured.
 
 See the [benchmark implementation](../../../src/plugins/viewer/benchmark.rs) for measurement boundaries, the [runtime cache](../../../crates/bevy_voxel_anim/src/cache.rs) for payload accounting and the [README](../../../README.md#benchmark-lab-bench) for user commands.
