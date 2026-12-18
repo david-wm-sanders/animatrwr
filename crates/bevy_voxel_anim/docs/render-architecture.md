@@ -33,6 +33,8 @@ The optional `experimental-multi-draw` feature includes compute support. [Indire
 
 The opt-in `VoxelRenderPreferences::gpu_indirect` experiment reserves centres for every eligible character. A [visibility pass](../src/render/visibility.rs) combines per-camera masks so skinning can skip hidden characters. Direct cameras such as F12 also contribute their CPU-visible slots to this union.
 
+GPU-built draws share [one command encoder](../src/render/compute.rs) across visibility, optional skinning and command compaction. The render graph submits the recorded work before camera draws, even when compaction has no groups. Direct and CPU-built indirect paths keep their immediate compute submission.
+
 On hardware with native indirect count support, the CPU supplies candidates in opaque phase order. A [compute shader](../src/voxel_commands.wesl) compacts them against each camera's mask, preserving order within each compatible run. [Submission](../src/render/indirect/gpu.rs) issues one counted multi-draw per run, even when its GPU count is zero. `GpuIndirect` reports the actual API calls and the CPU reference member total. Reading back the GPU count is a separate diagnostic.
 
 Set [preferences](../src/strategy.rs) before adding the plugin. For compute with direct draws, substitute `VoxelPath::ComputeDirect`.

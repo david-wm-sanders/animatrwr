@@ -2,6 +2,8 @@
 //! Each character draws a shared index prefix twice in one instanced submission.
 mod bindings;
 mod characters;
+#[cfg(feature = "experimental-compute-skinning")]
+mod compute;
 mod draw;
 mod extract;
 #[cfg(feature = "experimental-compute-skinning")]

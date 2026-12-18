@@ -8,7 +8,8 @@ Child processes use default logging so RUST_LOG tracing cannot skew timings.
 Pass -Windowed for two visible controls, including pre-headless builds.
 -CompareOverlay tests the same executable with sticks off versus on.
 -BaselinePath and -CandidatePath compare two explicit render paths in one
-executable. Omit both for the binary's default, including legacy builds.
+executable. For two builds use -RenderPath to hold the renderer fixed.
+Omit path options for the binary's default, including legacy builds.
 
 Each run keeps the exact argument array, exit code, stdout, stderr and parsed
 metrics. pairs.csv contains B minus A for every pair. summary.csv reports
@@ -31,6 +32,8 @@ param(
     [Parameter(Mandatory)][string] $Baseline,
     [Parameter(Mandatory, ParameterSetName='Build')][string] $Candidate,
     [Parameter(Mandatory, ParameterSetName='Build')][ValidatePattern('\S')][string] $Difference,
+    [Parameter(ParameterSetName='Build')]
+    [ValidateSet('vertex-direct','compute-direct','compute-indirect','gpu-indirect')][string] $RenderPath,
     [Parameter(Mandatory, ParameterSetName='Overlay')][switch] $CompareOverlay,
     [Parameter(Mandatory, ParameterSetName='Path')]
     [ValidateSet('vertex-direct','compute-direct','compute-indirect','gpu-indirect')][string] $BaselinePath,
@@ -128,6 +131,8 @@ $b = $a
 $series = @('AA')
 if ($Candidate) {
     $b = Get-BenchBinary $Candidate $CandidateRevision $CandidateBuild
+    $BaselinePath = $RenderPath
+    $CandidatePath = $RenderPath
     $series += 'AB'
 } elseif ($CandidatePath) {
     if ($BaselinePath -eq $CandidatePath) { throw 'Choose different render paths for A/B.' }
@@ -171,7 +176,7 @@ $results = foreach ($kind in $series) {
                 $run = Read-BenchReport $stdout $stderr $code $target $Preset $Grid $overlay $binary.Build $path
                 $run | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $dir 'parsed.json') -Encoding UTF8
                 if ($reference) {
-                    Assert-BenchMatch $reference $run -CompareOverlay:$CompareOverlay -ComparePath:($trial -and $CandidatePath) -CompareBuild:([bool]$Candidate)
+                    Assert-BenchMatch $reference $run -CompareOverlay:$CompareOverlay -ComparePath:($trial -and $PSCmdlet.ParameterSetName -eq 'Path') -CompareBuild:([bool]$Candidate)
                 }
                 if (!$reference -or !$reference.Display) { $reference = $run }
                 if (!$run.Display) { Write-Warning "$label uses legacy window metadata. Verify actual viewport, MSAA and locale separately." }

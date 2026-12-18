@@ -75,6 +75,8 @@ Import-Csv "$out/overlay/summary.csv" |
 
 Current releases include all billboard paths. For a same-binary comparison pass `-BaselinePath vertex-direct -CandidatePath compute-direct` or `-BaselinePath compute-direct -CandidatePath compute-indirect` alongside `-Baseline` and a fresh `-Output`. The script runs the A/A control on the baseline path. Keep graphics flags out of `-BenchmarkArgs`. Check the requested and active paths, support, member count, calls, dispatches and reuse in each parsed report.
 
+For two builds of the same renderer, use `-Baseline`, `-Candidate`, `-Difference` and a shared `-RenderPath gpu-indirect` (or another explicit path). This holds the renderer fixed across both A/A and A/B.
+
 Compare CPU-built and GPU-built commands with `-BaselinePath compute-indirect -CandidatePath gpu-indirect`. The latter requires native indirect count support. Its call count records submitted API calls. Its member total is the CPU visibility reference, so use a separate GPU readback test when verifying exact counts.
 
 For a single run, use `--graphics medium` for compute and add `--submission indirect` or `--submission gpu-indirect` for multi-draw. Auto uses vertex/direct. For legacy binaries only, include `experimental-compute-skinning` or `experimental-multi-draw` in build descriptions to require capability logs. Verify legacy submissions separately because the limits alone cannot prove which path drew.

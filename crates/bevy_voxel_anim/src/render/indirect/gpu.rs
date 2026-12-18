@@ -3,6 +3,7 @@
 use super::{ARGUMENT_BYTES, DrawBillboard, DrawState, MultiDrawSupport};
 use crate::render::{
     characters::{self, CharacterTable},
+    compute::ComputeEncoder,
     shared_index_buffer::SharedIndexBuffer,
     visibility::{Candidates, VoxelVisibilityMasks},
 };
@@ -29,13 +30,23 @@ use core::ops::Range;
 type Bin = (Opaque3dBatchSetKey, Opaque3dBinKey);
 
 pub(in crate::render) fn register(app: &mut SubApp) {
-    app.init_gpu_resource::<Commands>().add_systems(
-        RenderGraph,
-        (
-            prepare.in_set(RenderGraphSystems::Begin),
-            restore.in_set(RenderGraphSystems::Finish),
-        ),
-    );
+    app.init_gpu_resource::<ComputeEncoder>()
+        .init_gpu_resource::<Commands>()
+        .add_systems(
+            RenderGraph,
+            (
+                (prepare, submit_compute)
+                    .chain()
+                    .in_set(RenderGraphSystems::Begin),
+                restore.in_set(RenderGraphSystems::Finish),
+            ),
+        );
+}
+
+// Run even when there are no indirect groups or compaction is unavailable.
+// Direct cameras can still need the visibility and skinning passes.
+fn submit_compute(mut commands: ResMut<ComputeEncoder>, queue: Res<RenderQueue>) {
+    commands.submit(&queue);
 }
 
 struct View {
@@ -126,6 +137,7 @@ impl Commands {
         cache: &PipelineCache,
         device: &RenderDevice,
         queue: &RenderQueue,
+        commands: &mut ComputeEncoder,
     ) -> Option<()> {
         let kernel = cache.get_compute_pipeline(self.kernel?)?;
         let limits = device.limits();
@@ -156,7 +168,7 @@ impl Commands {
                 counts.as_entire_binding(),
             )),
         );
-        let mut encoder = device.create_command_encoder(&default());
+        let encoder = commands.begin(device);
         encoder.clear_buffer(counts, 0, None);
         {
             let mut pass = encoder.begin_compute_pass(&default());
@@ -164,7 +176,6 @@ impl Commands {
             pass.set_bind_group(0, &bindings, &[]);
             pass.dispatch_workgroups(count, 1, 1);
         }
-        queue.submit([encoder.finish()]);
         trace!(
             "GPU voxel upload candidates={} runs={} bytes={}",
             self.members.len(),
@@ -305,6 +316,7 @@ impl Commands {
 
 fn prepare(
     mut gpu: ResMut<Commands>,
+    mut commands: ResMut<ComputeEncoder>,
     src: Sources,
     mut phases: ResMut<ViewBinnedRenderPhases<Opaque3d>>,
     cache: Res<PipelineCache>,
@@ -322,7 +334,9 @@ fn prepare(
         return;
     }
     if gpu.collect(&src, &phases, reference, stride).is_none()
-        || gpu.dispatch(mask, &cache, &device, &queue).is_none()
+        || gpu
+            .dispatch(mask, &cache, &device, &queue, &mut commands)
+            .is_none()
     {
         gpu.views.clear();
         return;

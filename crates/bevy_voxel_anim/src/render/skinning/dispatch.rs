@@ -1,5 +1,5 @@
 //! Group visible characters by the GPU buffers they actually address. A frame
-//! can use the posed pipeline only after all its groups have been submitted.
+//! can use the posed pipeline only after all its groups have been recorded.
 #[cfg(test)]
 mod tests;
 
@@ -8,7 +8,7 @@ use crate::{
     VoxelBindGroups,
     point_pool::Uploads,
     poses::Pose,
-    render::{BillboardPipeline, POSE_SLOT_MASK},
+    render::{BillboardPipeline, POSE_SLOT_MASK, compute::ComputeEncoder},
 };
 use bevy::{
     core_pipeline::core_3d::Opaque3d,
@@ -406,6 +406,7 @@ pub(super) fn run(
     sources: Sources,
     mut prepared: ResMut<Prepared>,
     mut current: Local<Vec<Input>>,
+    mut pending: Option<ResMut<ComputeEncoder>>,
 ) {
     let Some(kernel) = gpu
         .pipelines
@@ -483,18 +484,14 @@ pub(super) fn run(
         return;
     }
 
-    let mut encoder = gpu.device.create_command_encoder(&default());
-    {
-        let mut pass = encoder.begin_compute_pass(&default());
+    ComputeEncoder::record(pending.as_deref_mut(), &gpu.queue, |commands| {
+        let mut pass = commands.begin(&gpu.device).begin_compute_pass(&default());
         pass.set_pipeline(kernel);
         for batch in prepared.batches.values() {
             pass.set_bind_group(0, &batch.compute, &[]);
             pass.dispatch_workgroups(batch.count, 1, 1);
         }
-    }
-    // Queue submission flushes pending point and pose writes first. The render
-    // schedule submits all camera passes afterwards on the same queue.
-    gpu.queue.submit([encoder.finish()]);
+    });
     prepared.kernel = Some(kernel.id());
     prepared.work = crate::VoxelSkinningWork::Dispatched(prepared.batches.len());
     prepared.issue = None;

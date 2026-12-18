@@ -2,7 +2,10 @@ use super::{Bounds, Candidates};
 use crate::{
     BillboardDraw, VoxelBindGroups,
     point_pool::Uploads,
-    render::{characters::CharacterTable, shared_index_buffer::SharedIndexBuffer, skinning},
+    render::{
+        characters::CharacterTable, compute::ComputeEncoder,
+        shared_index_buffer::SharedIndexBuffer, skinning,
+    },
 };
 use bevy::{
     ecs::system::SystemParam,
@@ -195,6 +198,7 @@ impl VoxelVisibilityMasks {
         cache: &PipelineCache,
         device: &RenderDevice,
         queue: &RenderQueue,
+        commands: &mut ComputeEncoder,
     ) -> Option<()> {
         let pipeline = cache.get_compute_pipeline(self.kernel?)?;
         let limits = device.limits();
@@ -216,7 +220,7 @@ impl VoxelVisibilityMasks {
         }
         self.output.reserve(self.reference.len(), device);
         let output = self.output.buffer()?;
-        let mut encoder = device.create_command_encoder(&default());
+        let encoder = commands.begin(device);
         // Only CPU-selected views such as F12 seed the union.
         let required = bytemuck::cast_slice(&self.direct[..required_words]);
         if !required.is_empty() {
@@ -242,7 +246,6 @@ impl VoxelVisibilityMasks {
             pass.set_bind_group(0, &bindings, &[]);
             pass.dispatch_workgroups(groups, views, 1);
         }
-        queue.submit([encoder.finish()]);
         Some(())
     }
 }
@@ -283,7 +286,10 @@ pub(super) fn prepare(
     device: Res<RenderDevice>,
     queue: Res<RenderQueue>,
     mut previous: Local<Previous>,
-    mask: Option<ResMut<skinning::SkinningMask>>,
+    (mask, mut pending): (
+        Option<ResMut<skinning::SkinningMask>>,
+        Option<ResMut<ComputeEncoder>>,
+    ),
 ) {
     masks.capacity_exceeded = false;
     let grid = masks.collect(&sources);
@@ -292,9 +298,10 @@ pub(super) fn prepare(
     } else {
         0
     };
-    masks.ready = grid
-        .and_then(|grid| masks.dispatch(grid, words, &cache, &device, &queue))
-        .is_some();
+    masks.ready = ComputeEncoder::record(pending.as_deref_mut(), &queue, |commands| {
+        grid.and_then(|grid| masks.dispatch(grid, words, &cache, &device, &queue, commands))
+            .is_some()
+    });
     if let Some(mut mask) = mask {
         mask.issue = masks
             .capacity_exceeded
@@ -351,7 +358,11 @@ mod tests {
             .values_mut()
             .extend([66, 3, first, 1, 2, first, 1, 3]);
         masks.reference.resize(9, 0);
-        masks.dispatch((2, 2), 0, &cache, &gpu.0, &gpu.1).unwrap();
+        let mut commands = ComputeEncoder::default();
+        masks
+            .dispatch((2, 2), 0, &cache, &gpu.0, &gpu.1, &mut commands)
+            .unwrap();
+        commands.submit(&gpu.1);
         let data = read_buffer(&gpu, masks.output.buffer().unwrap());
         assert_eq!(
             &bytemuck::cast_slice::<u8, u32>(&data)[..9],
@@ -360,7 +371,10 @@ mod tests {
         // A CPU-only requirement adds a slot to the union without leaking
         // into the individual camera masks. A subsequent clear removes it.
         masks.direct = vec![1 << 5, 0, 0];
-        masks.dispatch((2, 2), 3, &cache, &gpu.0, &gpu.1).unwrap();
+        masks
+            .dispatch((2, 2), 3, &cache, &gpu.0, &gpu.1, &mut commands)
+            .unwrap();
+        commands.submit(&gpu.1);
         let data = read_buffer(&gpu, masks.output.buffer().unwrap());
         assert_eq!(
             &bytemuck::cast_slice::<u8, u32>(&data)[..9],
@@ -371,7 +385,10 @@ mod tests {
         assert!(!previous.update(&masks, 3));
         masks.planes.values_mut()[0].w += 0.01;
         assert!(previous.update(&masks, 3));
-        masks.dispatch((0, 2), 0, &cache, &gpu.0, &gpu.1).unwrap();
+        masks
+            .dispatch((0, 2), 0, &cache, &gpu.0, &gpu.1, &mut commands)
+            .unwrap();
+        commands.submit(&gpu.1);
         assert!(
             read_buffer(&gpu, masks.output.buffer().unwrap())
                 .iter()

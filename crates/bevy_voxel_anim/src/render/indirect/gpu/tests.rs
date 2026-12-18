@@ -37,7 +37,11 @@ fn counted_commands_match_cpu_order_across_tiles_groups_and_empty_views() {
         }
     }
     for _ in 0..2 {
-        commands.dispatch(&mask, &cache, &gpu.0, &gpu.1).unwrap();
+        let mut encoder = ComputeEncoder::default();
+        commands
+            .dispatch(&mask, &cache, &gpu.0, &gpu.1, &mut encoder)
+            .unwrap();
+        encoder.submit(&gpu.1);
         let counts = read_buffer(&gpu, commands.counts.buffer().unwrap());
         let args = read_buffer(&gpu, commands.arguments.buffer().unwrap());
         for (i, run) in commands.runs.values().iter().enumerate() {
