@@ -1,6 +1,6 @@
 # animatrwr — Voxel rendering and GPU draw strategies
 
-**Status** — 7C.2c.4B complete · Review before release comparisons · Bevy 0.20.1
+**Status** — 7C.2c.4C complete · Review before 7C.3 · Bevy 0.20.1
 
 Can we render the existing voxel point buffers directly, keep the depth-aware outlines and sustain 60 FPS in a fully visible LAB BENCH grid? Investigate frame time, geometry memory and grid entry cost separately.
 
@@ -35,7 +35,7 @@ Can we render the existing voxel point buffers directly, keep the depth-aware ou
 | 7A | [GPU-built indirect commands and counts](#stage-7a--gpu-built-indirect-commands-and-counts) | [7A.1](#7a1--prepare-candidates-and-resolve-visibility) and [7A.2](#7a2--skin-the-visible-union) verified · [7A.3 signed off](#7a3--submit-and-compare-with-e5) |
 | 7A.4 | [Reduce GPU submission overhead](#7a4--reduce-gpu-submission-overhead) | [Profile complete](#7a4a--isolate-cpu-costs) → [A verified](#7a4b--a--record-once-and-submit-once) → [B approved](#7a4c--b--let-bevy-submit-the-buffer) → [C retained](#7a4d--c--reuse-unchanged-work) → [D retained](#7a4e--d--reduce-cpu-preparation-and-uploads) → [A+B+C+D signed off](#7a4f--compare-and-decide) |
 | 7A.5 | [Make billboard paths permanent](#7a5--make-billboard-paths-permanent) | Complete · Signed off |
-| 7C | [Voxel visibility and surface opacity](#stage-7c--voxel-visibility-and-surface-opacity) | [7C.2c.4B · Benchmark integration](#7c2c4--verify-parity-and-measure-the-hybrid-path) complete · Review before 7C.2c.4C |
+| 7C | [Voxel visibility and surface opacity](#stage-7c--voxel-visibility-and-surface-opacity) | [7C.2c.4C · Performance](#7c2c4--verify-parity-and-measure-the-hybrid-path) complete · Review before 7C.3 |
 | 8 | [Verify and decide](#stage-8--verify-and-decide) | Pending · Checkpoint C |
 | Future | [Parallel CPU and GPU pose evaluation](#parallel-cpu-and-gpu-pose-evaluation) | Unscheduled · Keep CPU poses fixed in 6D and 7A |
 
@@ -2621,7 +2621,84 @@ cargo test --locked --features visibility-probe --test voxel_submission compacte
 
 **Review before C** — The candidate is experimental and assumes one LAB BENCH camera, one posed pipeline and standard Vulkan 4× sample positions. The 512-job probe limit still applies. The ordinary viewer, captures and Auto keep their existing paths. Debug smoke checks establish submission coverage only. No performance conclusion yet.
 
-- [ ] **C · Performance** — Compare matched release runs with the same skinning and submission settings. Report visibility, compaction including argument writes, redraw and total GPU time, frame median and p95, scratch memory and empty command counts. Point reduction alone cannot establish a frame-time gain.
+**C · Performance**
+
+- [x] Run matched Standard release comparisons with the same skinning and submission settings. Record frame medians, p95 and A/A variation.
+- [x] Cross-check full-grid frame times in a separate windowed Standard series.
+- [x] Measure visibility, compaction including argument writes, the opaque redraw and the overall GPU span in separate diagnostic runs.
+- [x] Check empty commands, retained points and scratch memory separately. Compare the GPU costs with the frame results before deciding what to keep.
+
+**7C.2c.4C results · based on `0e4c2f1`.** One release executable (SHA-256 prefix `46CDD6DB4204`) ran both paths. A used `compute-indirect` with the entire point list. B used `compact-indirect` with the same compute skinning and CPU-counted multi-draw runs. Both retained main and outline instances. GPU diagnostics and readbacks were disabled throughout the frame comparisons.
+
+Vulkan, RTX 5070 Ti, driver 617.42, 800 × 600 at scale 1, 4× MSAA, en-GB, `game/vanilla` and its local `running` clip, local transport 150–175°, sticks off. The full grid contained 266 characters and 562,442 points. Each Standard series ran four A/A pairs and four A/B pairs in alternating order, with fresh processes, 120 warmup and 500 measured frames per playback state and ten grid cycles.
+
+**Frame intervals.** A and B are the medians of the four A/B runs per side in ms. Each change is the median of the paired B − A differences, so it can differ from subtracting the columns. Noise is the largest absolute change in the matching A/A pairs. Positive changes are slower. The last column counts pairs where B was faster.
+
+| Target and grid | State | Metric | A (ms) | B (ms) | Change (µs) | Change (%) | Noise (µs) | Faster |
+| --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Image full | Playing | Median | 1.3725 | 1.3810 | +13.5 | +0.99 | 112 | 1/4 |
+| Image full | Playing | p95 | 1.8215 | 1.8425 | +2 | +0.13 | 139 | 2/4 |
+| Image full | Paused | Median | 1.2880 | 1.3000 | +29 | +2.31 | 57 | 1/4 |
+| Image full | Paused | p95 | 1.6850 | 1.7315 | +56 | +3.41 | 197 | 1/4 |
+| Image partial | Playing | Median | 1.3385 | 1.3845 | +46 | +3.44 | 121 | 1/4 |
+| Image partial | Playing | p95 | 1.7655 | 1.8590 | +66 | +3.71 | 179 | 1/4 |
+| Image partial | Paused | Median | 1.2505 | 1.3115 | +60 | +4.90 | 72 | 0/4 |
+| Image partial | Paused | p95 | 1.6765 | 1.7800 | +83.5 | +4.82 | 96 | 1/4 |
+| Window full | Playing | Median | 1.6375 | 1.6785 | +20.5 | +1.25 | 23 | 1/4 |
+| Window full | Playing | p95 | 2.1905 | 2.2415 | +63.5 | +2.92 | 36 | 1/4 |
+| Window full | Paused | Median | 1.5150 | 1.5705 | +53 | +3.50 | 23 | 0/4 |
+| Window full | Paused | p95 | 2.0495 | 2.1325 | +72 | +3.50 | 85 | 0/4 |
+
+All 32 headless runs verified native compute-indirect submission with zero missing draws or fallbacks. Each measured 1,000 multi-draw calls, 500 skinning dispatches and 500 reuses. B covered every submitted member. Full-grid runs each counted 266,000 members. Partial-grid runs ranged from 172,658 to 172,691 as real-time sampling and animated bounds varied. All headless playing and paused changes fell within the matching noise bands. Treat partial grids and headless p95 as exploratory.
+
+The 16 full-grid windowed processes used the same binary and workload with `AutoNoVsync`. All passed the same submission checks. The playing median stayed within noise. Playing p95 exceeded noise but changed direction once. The **paused median rose 53 µs** against 23 µs noise, slower in all four pairs (+16, +31, +75 and +114 µs). Paused p95 stayed within noise.
+
+Warm grid entry also slowed in all 12 A/B pairs. Median paired changes for the five-frame entry were +0.547 ms (0.293 ms noise) on the headless full grid, +0.514 ms (0.382 ms) on the headless partial grid and **+0.578 ms** (0.358 ms) windowed. Windowed cold entry and exit remained within noise. Headless transitions are exploratory.
+
+**GPU breakdown.** Separate headless Quick runs used a local release probe (`E9BB88E236B7`) with Bevy timestamps and pipeline statistics. Four pairs per grid alternated AB and BA. A copied frame ID matched asynchronous results to 248–250 of 250 source frames per state per run. Values are medians of run medians in µs. The GPU span starts before skinning, or before the render graph's camera work when reusing centres, and ends after the cameras before query resolution. It includes gaps between submissions. The opaque column covers the whole opaque pass. Visibility includes the clear, depth and mask dispatches. The last column uses paired differences.
+
+| Grid | State | Skin A → B | Depth B | Mask B | Visibility total B | Compact + arguments B | Opaque A → B | GPU span A → B | Paired change |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Full | Playing | 18.1 → 17.2 | 81.9 | 74.5 | 170.1 | 7.6 | 422.7 → 27.4 | 904.5 → 738.8 | −167.4 µs (−18.5%) |
+| Full | Paused | Reused | 81.9 | 74.8 | 170.2 | 7.4 | 415.7 → 30.2 | 562.4 → 357.4 | −204.9 µs (−36.4%) |
+| Partial | Playing | 16.4 → 15.7 | 197.0 | 118.9 | 329.7 | 9.5 | 243.2 → 55.9 | 713.1 → 911.0 | +200.3 µs (+28.1%) |
+| Partial | Paused | Reused | 203.0 | 119.9 | 336.5 | 9.5 | 248.2 → 58.9 | 395.0 → 555.1 | +160.3 µs (+40.6%) |
+
+The GPU span fell in all four full-grid pairs and rose in all four partial-grid pairs in both states. In the closer view, visibility alone cost more than drawing all submitted voxels. The two views change both projected footprint and character count. These measurements do not isolate either factor or explain the extra windowed frame time. GPU spans and application frame intervals come from different runs and cannot be added or subtracted to infer CPU cost.
+
+**Command readback.** Two additional Quick processes copied the candidate commands outside all timing runs. Each row totals 250 frames. Retention counts original point indices once, even though the draw uses two layers. Empty commands still occupy slots. For the 499 frames per grid with matching hardware counters, vertex invocations equalled eight times the retained point count in every frame.
+
+| Grid | State | Input points | Retained | Retained (%) | Empty / submitted commands | Peak scratch |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Full | Playing | 140,610,500 | 13,401,503 | 9.53 | 0 / 66,500 | 10.01 MB |
+| Full | Paused | 140,610,500 | 14,699,750 | 10.45 | 0 / 66,500 | 10.01 MB |
+| Partial | Playing | 91,174,164 | 22,518,071 | 24.70 | 1,147 / 43,065 | 9.20 MB |
+| Partial | Paused | 91,482,250 | 24,423,000 | 26.70 | 750 / 43,250 | 9.20 MB |
+
+Peak scratch sums the actual retained depth and mask buffer, job table, remap and GPU command buffer (10,011,244 B full, 9,196,696 B partial). It excludes existing renderer buffers, temporary uniforms, diagnostics and driver overhead. The net VRAM change remains unmeasured.
+
+**Reproduction.** Local reports are under `target/voxel-rendering/0e4c2f1/7c2c4c/{full,partial,window,diagnostics}`. Use a fresh directory. The ignored workspace under `experiments/voxel-rendering/0e4c2f1/7c2c4c/` holds `prepare.py`, the instrumented sources and `run.py`. The probe places the ending timestamp before Bevy resolves the queries. It reads commands only in separate count runs.
+
+```powershell
+cargo build --release --locked --features visibility-probe --bin animatrwr --jobs 7
+if ($LASTEXITCODE) { throw 'Release build failed' }
+$out = "target/voxel-rendering/0e4c2f1/7c2c4c-$(Get-Date -Format yyyyMMdd-HHmmss)"
+$pair = @{
+    Baseline = './target/release/animatrwr.exe'
+    BaselinePath = 'compute-indirect'
+    CandidatePath = 'compact-indirect'
+    BaselineRevision = '0e4c2f1'
+    BaselineBuild = 'cargo build --release --locked --features visibility-probe --bin animatrwr --jobs 7'
+    Pairs = 4
+    Preset = 'standard'
+}
+.\scripts\Compare-LabBench.ps1 @pair -Grid full -Output "$out/full"
+.\scripts\Compare-LabBench.ps1 @pair -Grid partial -Output "$out/partial"
+# Run separately with an idle desktop.
+.\scripts\Compare-LabBench.ps1 @pair -Grid full -Windowed -Output "$out/window"
+```
+
+**Review before 7C.3** — Recommend keeping compaction experimental. The distant grid saves GPU work without a measurable frame-time win. The closer grid loses GPU time and windowed pause and warm entry regressed. Keep Auto unchanged. If revisiting this path, first profile CPU preparation and submission, then test reuse of the mask and commands for completely unchanged views. Check camera, pose, geometry, character rows, viewport and draw order before reusing results. Compaction itself cost under 10 µs in these medians. Fusing it with the mask may also reduce memory traffic but would leave the expensive depth projection in place. Defer fusion pending review. Surface opacity can proceed independently.
 
 #### 7C.3 — Fade the winning surface
 
@@ -2750,7 +2827,8 @@ flowchart LR
 | 7C · GPU compaction | [7C.2c.2](#7c2c2--compact-points-and-write-draw-arguments) · based on `238d073` · 23,705 commands per run, zero lost winners | Carried fixed slots and 128 lanes into the redraw. |
 | 7C · Indirect redraw | [7C.2c.3](#7c2c3--redraw-through-the-index-remap) · based on `23b3d25` · 216 frames twice, zero sample differences between posed draws | Approved resolved images before benchmark integration. |
 | 7C · Resolved images | [7C.2c.4A](#7c2c4--verify-parity-and-measure-the-hybrid-path) · based on `f488330` · 220 frames twice, zero unequal RGBA pixels | Approved benchmark integration. |
-| 7C · Benchmark integration | [7C.2c.4B](#7c2c4--verify-parity-and-measure-the-hybrid-path) · based on `59f9fb9` · 133,000 compacted members in the full grid, three paired opaque captures matched | Review before 7C.2c.4C. |
+| 7C · Benchmark integration | [7C.2c.4B](#7c2c4--verify-parity-and-measure-the-hybrid-path) · based on `59f9fb9` · 133,000 compacted members in the full grid, three paired opaque captures matched | Proceeded to matched comparisons. |
+| 7C · Performance | [7C.2c.4C](#7c2c4--verify-parity-and-measure-the-hybrid-path) · `0e4c2f1` · 48 Standard processes, 16 timestamp runs and two command audits | Full-grid GPU time fell, partial-grid GPU time rose. No frame-time win. Review before 7C.3. |
 | 7C · Reproducibility | [7C.2b.1](#7c2b1--preserve-the-visibility-research-infrastructure) · Opt-in feature and two 216-frame runs | All counters reproduced. Review before changing the mask. |
 | 7C · Surface opacity | User preference · [7C.3](#7c3--fade-the-winning-surface) | Apply opacity once to the frontmost surface of each character. Try a bottom-to-top reveal. |
 | C · Production recommendation | | |
