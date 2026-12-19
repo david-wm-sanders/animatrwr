@@ -34,7 +34,8 @@ struct Character {
 //   517–518   hardware-only hits, main then outline
 //   519       words per point per layer
 //   520–521   all hardware hits, main then outline
-//   522–527   reserved
+//   522–525   optional redraw audit (occupied, ID, depth, colour differences)
+//   526–527   reserved
 //   528 onward   coverage bits ordered by draw, point, layer, pixel and sample
 @group(0) @binding(4) var<storage, read_write> ledger: array<atomic<u32>>;
 @group(0) @binding(5) var<storage, read_write> depth: array<atomic<u32>>;

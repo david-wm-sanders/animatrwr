@@ -50,11 +50,13 @@ pub(super) struct Pipelines {
     pub(super) ids: [CachedRenderPipelineId; 2],
     pub(super) layout: BindGroupLayout,
     pub(super) scan: ComputePipeline,
+    pub(super) redraw: Option<super::redraw::Pipelines>,
     _shader: Handle<Shader>,
 }
 impl Pipelines {
     pub(super) fn new(
         base: CachedRenderPipelineId,
+        posed: Option<CachedRenderPipelineId>,
         device: &RenderDevice,
         adapter: &RenderAdapter,
         cache: &PipelineCache,
@@ -108,6 +110,7 @@ impl Pipelines {
                 unreachable!("opaque billboards require a fragment stage")
             };
             fs.shader = shader.clone();
+            fs.entry_point = Some("fragment".into());
             fs.targets = vec![Some(format.into())];
             if coverage {
                 desc.depth_stencil = None;
@@ -132,6 +135,8 @@ impl Pipelines {
             ids,
             layout: cache.get_bind_group_layout(&layout),
             scan,
+            redraw: posed
+                .map(|id| super::redraw::Pipelines::new(id, device, adapter, cache, &shader)),
             _shader: shader,
         }
     }

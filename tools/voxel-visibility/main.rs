@@ -34,6 +34,9 @@ struct Options {
     size: Size,
     /// Fresh directory for this scene.
     output: PathBuf,
+    /// Replay compacted indirect commands against unfiltered posed billboards.
+    #[arg(long)]
+    redraw: bool,
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -124,11 +127,13 @@ fn setup(
         TextureFormat::Rgba8UnormSrgb,
         None,
     ));
-    cmd.entity(*cam).insert((
-        RenderTarget::Image(target.into()),
-        NoIndirectDrawing,
-        Msaa::Sample4,
-    ));
+    let mut camera = cmd.entity(*cam);
+    camera.insert((RenderTarget::Image(target.into()), Msaa::Sample4));
+    if opts.redraw {
+        camera.remove::<NoIndirectDrawing>();
+    } else {
+        camera.insert(NoIndirectDrawing);
+    }
 }
 
 fn init(
@@ -217,6 +222,7 @@ fn frame(
         if scene == Scene::Full {
             assert_eq!(result.draws.iter().map(|d| d.points).sum::<u32>(), 562_442);
         }
+        assert_eq!(result.redraw.is_some(), opts.redraw);
         metrics::save(
             &opts.output,
             label,
@@ -264,11 +270,16 @@ fn main() -> Result<AppExit> {
     let root = std::env::var_os("RWR_DIR").map(PathBuf::from);
     try_configure_rwr_source(&mut app, root.as_deref())?;
     let start = Instant::now();
+    let probe = VisibilityProbe::new(opts.size.pixels(), opts.scene.tile());
     app.insert_resource(VoxelRenderPreferences::new(
         VoxelPath::ComputeDirect,
         VoxelFallback::RequireRequested,
     ))
-    .insert_resource(VisibilityProbe::new(opts.size.pixels(), opts.scene.tile()))
+    .insert_resource(if opts.redraw {
+        probe.with_redraw()
+    } else {
+        probe
+    })
     .insert_resource(opts)
     .init_resource::<Run>()
     .add_plugins((

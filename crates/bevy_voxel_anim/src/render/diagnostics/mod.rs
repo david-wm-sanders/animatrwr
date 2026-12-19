@@ -15,7 +15,7 @@ use bevy::{
         render_resource::{BindGroup, Buffer, IndexFormat, PipelineCache, RenderPipeline},
         renderer::{RenderAdapter, RenderDevice, RenderQueue},
         storage::GpuShaderBuffer,
-        view::ExtractedView,
+        view::{ExtractedView, NoIndirectDrawing},
     },
 };
 use bevy::{ecs::system::SystemParam, render::RenderApp};
@@ -26,6 +26,7 @@ use std::{
 
 mod compaction;
 mod pipelines;
+mod redraw;
 use pipelines::Pipelines;
 
 const MAX_DRAWS: u32 = 512;
@@ -39,6 +40,7 @@ const MSAA: usize = 4;
 pub struct VisibilityProbe {
     size: UVec2,
     tile: u32,
+    redraw: bool,
     pending: Option<Arc<OnceLock<Frame>>>,
 }
 
@@ -51,8 +53,17 @@ impl VisibilityProbe {
         Self {
             size,
             tile,
+            redraw: false,
             pending: None,
         }
+    }
+
+    /// Also compare unfiltered and indirect posed billboards on private targets.
+    /// Requires indirect execution and nonzero first-instance support.
+    #[must_use]
+    pub fn with_redraw(mut self) -> Self {
+        self.redraw = true;
+        self
     }
 
     /// Request one comparison, releasing the previous result.
@@ -84,11 +95,23 @@ pub struct CharacterDraw {
     pub remap_start: u32,
 }
 
+/// Results of the optional hardware comparison, before resolving 4× MSAA.
+pub struct RedrawStats {
+    /// Number of consecutive compatible command runs submitted.
+    pub runs: usize,
+    /// Samples with an owner in the unfiltered posed-centre draw.
+    pub occupied: u32,
+    /// Mismatched sample counts in owner, depth and colour order.
+    pub differences: [u32; 3],
+}
+
 /// Hardware and compute results for one 4× MSAA view, before resolve.
 /// Occupancy bitsets interleave main and outline words for each 32 points.
 pub struct Frame {
     /// Submitted characters, in tie-breaking order.
     pub draws: Vec<CharacterDraw>,
+    /// Present only when the indirect hardware comparison ran.
+    pub redraw: Option<RedrawStats>,
     /// Hardware coverage before depth rejection, 1024 words per slot.
     pub coverage: Vec<u32>,
     /// Hardware winners after depth rejection, same layout.
@@ -149,10 +172,12 @@ fn copy_request(mut commands: Commands, probe: Extract<Res<VisibilityProbe>>) {
 }
 
 struct Draw<'a> {
+    bin: usize,
     slot: u32,
     entity: Entity,
     count: u32,
     group: &'a BindGroup,
+    posed: &'a BindGroup,
     index: &'a Buffer,
     format: IndexFormat,
     instances: Range<u32>,
@@ -165,7 +190,16 @@ struct Inputs<'w, 's> {
     adapter: Res<'w, RenderAdapter>,
     cache: Res<'w, PipelineCache>,
     server: Res<'w, AssetServer>,
-    views: Query<'w, 's, (&'static ExtractedView, &'static MeshViewBindGroup)>,
+    views: Query<
+        'w,
+        's,
+        (
+            &'static ExtractedView,
+            &'static MeshViewBindGroup,
+            Has<NoIndirectDrawing>,
+        ),
+    >,
+    state: super::skinning::DrawState<'w>,
     phases: Res<'w, ViewBinnedRenderPhases<Opaque3d>>,
     functions: Res<'w, DrawFunctions<Opaque3d>>,
     table: Res<'w, CharacterTable>,
@@ -182,89 +216,58 @@ fn measure(req: Res<VisibilityProbe>, mut probe: Local<Option<Pipelines>>, input
     if pending.get().is_some() || matches!(inputs.prepared.work, crate::VoxelSkinningWork::None) {
         return;
     }
-    let Inputs {
-        device,
-        queue,
-        adapter,
-        cache,
-        server,
-        views,
-        phases,
-        functions,
-        table,
-        indices,
-        bindings,
-        pages,
-        buffers,
-        scratch,
-        ..
-    } = inputs;
-    let Some((centres, ranges)) = scratch.posed_centres() else {
+    let Some((centres, ranges)) = inputs.scratch.posed_centres() else {
         return;
     };
-    let Some(rows) = table.probe_buffer() else {
+    let Some(rows) = inputs.table.probe_buffer() else {
         return;
     };
-    let draw = functions.read().id::<DrawBillboard>();
-    let mut draws = Vec::new();
-    let Some((view, group)) = views.iter().find(|(v, _)| v.viewport.zw() == req.size) else {
+    let Some((view, group, restricted)) = inputs
+        .views
+        .iter()
+        .find(|(v, ..)| v.viewport.zw() == req.size)
+    else {
         return;
     };
-    let Some(phase) = phases.get(&view.retained_view_entity) else {
+    let Some((base, draws)) = inputs.draws(view, req.redraw) else {
         return;
     };
-    let mut base = None;
-    for ((batch, _), bin) in &phase.non_mesh_items {
-        if batch.draw_function != draw {
-            continue;
-        }
-        if cache.get_render_pipeline(batch.pipeline).is_none() {
+    let posed = if req.redraw {
+        assert!(!restricted, "redraw probe needs an indirect-capable view");
+        let Some(id) = inputs.state.probe_variant(base) else {
             return;
-        }
-        base = Some(batch.pipeline);
-        for (&main, &entity) in &bin.entities {
-            let Ok(b) = buffers.get(entity) else { return };
-            let Some(points) = pages.get(b.points.id()) else {
-                return;
-            };
-            let Some(poses) = pages.get(&b.poses) else {
-                return;
-            };
-            let Some(group) = bindings.get(points.buffer.id(), poses.buffer.id()) else {
-                return;
-            };
-            let Some((index, format, count)) = indices.prefix(b.points.point_count()) else {
-                return;
-            };
-            let Some(row) = table.draw(entity) else {
-                return;
-            };
-            let instances = row.instances;
-            let slot = instances.start / 2;
-            assert!(slot < MAX_DRAWS && count <= MAX_POINTS * 6 && instances.end == slot * 2 + 2);
-            draws.push(Draw {
-                slot,
-                entity: main.id(),
-                count,
-                group,
-                index,
-                format,
-                instances,
-            });
-        }
-    }
-    let Some(base) = base else { return };
-    if draws.is_empty() {
-        return;
-    }
-    let p = probe.get_or_insert_with(|| Pipelines::new(base, &device, &adapter, &cache, &server));
+        };
+        Some(id)
+    } else {
+        None
+    };
+    let cache = &inputs.cache;
+    let p = probe.get_or_insert_with(|| {
+        Pipelines::new(
+            base,
+            posed,
+            &inputs.device,
+            &inputs.adapter,
+            cache,
+            &inputs.server,
+        )
+    });
     let [Some(coverage), Some(owners)] = p.ids.map(|id| cache.get_render_pipeline(id)) else {
         return;
     };
+    let redraw = if let Some(pipelines) = &p.redraw {
+        let Some(ready) = pipelines.ready(cache) else {
+            return;
+        };
+        Some(ready)
+    } else {
+        None
+    };
 
     let context = Replay {
-        device: &device,
-        queue: &queue,
+        device: &inputs.device,
+        queue: &inputs.queue,
+        redraw,
         pipelines: p,
         view,
         group,
@@ -278,7 +281,64 @@ fn measure(req: Res<VisibilityProbe>, mut probe: Local<Option<Pipelines>>, input
     let _ = pending.set(context.capture(&req));
 }
 
+impl Inputs<'_, '_> {
+    fn draws(
+        &self,
+        view: &ExtractedView,
+        redraw: bool,
+    ) -> Option<(
+        bevy::render::render_resource::CachedRenderPipelineId,
+        Vec<Draw<'_>>,
+    )> {
+        let phase = self.phases.get(&view.retained_view_entity)?;
+        let draw = self.functions.read().id::<DrawBillboard>();
+        let mut draws = Vec::new();
+        let mut base = None;
+        for (bin_index, ((batch, _), bin)) in phase.non_mesh_items.iter().enumerate() {
+            if batch.draw_function != draw {
+                continue;
+            }
+            self.cache.get_render_pipeline(batch.pipeline)?;
+            // The probe specialises one pipeline for one fixed 4x MSAA view.
+            assert_eq!(*base.get_or_insert(batch.pipeline), batch.pipeline);
+            for (&main, &entity) in &bin.entities {
+                let b = self.buffers.get(entity).ok()?;
+                let points = self.pages.get(b.points.id())?;
+                let poses = self.pages.get(&b.poses)?;
+                let group = self.bindings.get(points.buffer.id(), poses.buffer.id())?;
+                let (index, format, count) = self.indices.prefix(b.points.point_count())?;
+                let instances = self.table.draw(entity)?.instances;
+                let slot = instances.start / 2;
+                assert!(
+                    slot < MAX_DRAWS && count <= MAX_POINTS * 6 && instances.end == slot * 2 + 2
+                );
+                draws.push(Draw {
+                    bin: bin_index,
+                    slot,
+                    entity: main.id(),
+                    count,
+                    group,
+                    index,
+                    format,
+                    instances,
+                    posed: if redraw {
+                        self.state
+                            .probe_binding((points.buffer.id(), poses.buffer.id()))?
+                    } else {
+                        group
+                    },
+                });
+            }
+        }
+        if draws.is_empty() {
+            return None;
+        }
+        Some((base?, draws))
+    }
+}
+
 struct Replay<'a> {
+    redraw: Option<redraw::Ready<'a>>,
     device: &'a RenderDevice,
     queue: &'a RenderQueue,
     pipelines: &'a Pipelines,

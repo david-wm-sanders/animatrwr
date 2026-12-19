@@ -345,6 +345,9 @@ impl Replay<'_> {
             &p.visibility.compact,
             &output.conservative,
         );
+        if let Some(redraw) = &self.redraw {
+            redraw.encode(self, &mut enc, &compact, &output.summary, req.size);
+        }
         let mut offset = 0;
         for buffer in [&covered, &winners, &samples] {
             enc.copy_buffer_to_buffer(buffer, 0, &results, offset, buffer.size());
@@ -426,6 +429,11 @@ impl Replay<'_> {
         let (reference_depths, masks) = rest.split_at(pixels * MSAA);
         Frame {
             draws: self.verified_draws(masks, capacity),
+            redraw: self.redraw.as_ref().map(|_| super::RedrawStats {
+                runs: super::redraw::runs(self.draws).count(),
+                occupied: header[522],
+                differences: [header[523], header[524], header[525]],
+            }),
             coverage: cov.to_vec(),
             winners: wins.to_vec(),
             reference: owners.to_vec(),

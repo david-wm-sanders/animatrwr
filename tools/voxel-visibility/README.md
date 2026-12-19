@@ -25,7 +25,7 @@ Add `--check-reference` to require every per-frame counter to match the [origina
 
 ## Compare conservative masks
 
-A second hardware draw would need every point that contributes **any** main or outline sample. The probe tests which points it could omit and checks a GPU-generated list for the proposed redraw. It stops before drawing that list.
+A second hardware draw needs every point that contributes **any** main or outline sample. The default probe checks a GPU-generated list and its commands. Add `--redraw` to submit them on a supported adapter.
 
 - Open `mask-summary.csv` for all 24 settings or filter `masks.csv` by case and frame. Each count is one character-local point per frame, even when both layers contribute. Compare `retained` with `submitted` for potential draw reduction and `extra` with `reference` for excess work. Reject settings with any `missing` points.
 - `margin` is in 1/256-pixel units. Zero uses strict triangle coverage. Positive values expand the possible footprint and shrink the interior allowed to hide other points. `ulps` allows a point to sit that many representable reverse-Z float steps behind the closest accepted occluder. Even at zero, tied points all survive. The strict comparison picks one winner in draw order.
@@ -45,6 +45,20 @@ Exercise partial words, multi-batch models, separate views and command reuse wit
 ```powershell
 cargo test --locked -p bevy_voxel_anim --features visibility-probe --lib compact_points_and_commands -- --ignored
 ```
+
+## Test the indirect redraw
+
+After building the probe, run the full comparison with a fresh directory.
+
+```powershell
+python tools/voxel-visibility/compare.py --output target/visibility/redraw-01 --redraw
+```
+
+For a quick overlap check, append `--redraw` to a single scene command such as `voxel_visibility.exe controls small target/visibility/overlap-01`. Indirect execution and nonzero first-instance support are required. The log reports native or potentially emulated multi-draw support. An unavailable path fails the explicit request. Omit the flag to keep the original direct-only probe.
+
+The [redraw pass](../../crates/bevy_voxel_anim/src/render/diagnostics/redraw.rs) compares two additional private hardware renders. Both use the same compute-skinned centres. The control draws all points directly. The candidate reads the GPU-written remap and submits one fixed-count indexed multi-draw per contiguous binding run, including zero-index commands. The probe reads back diagnostics only after recording the comparison.
+
+Inspect `redraw.csv` or a frame's `.redraw` file. `runs` counts indirect calls and `occupied` counts non-background control samples. The three difference columns compare original owner ID, depth bits and RGBA colour for every sample, including background. Any difference fails the probe. These figures are separate from the strict vertex-versus-compute counters in `comparison.csv`. Final resolved image checks and timing require separate runs.
 
 ## Inspect one scene
 

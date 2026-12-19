@@ -217,6 +217,21 @@ pub(super) fn save(dir: &Path, label: &str, frame: &Frame, keep_samples: bool) -
             d.slot, d.entity, d.points, d.remap_start, d.survivors
         )?;
     }
+    if let Some(stats) = &frame.redraw {
+        let [owners, depths, colors] = stats.differences;
+        let mut log = fs::File::create(path("redraw"))?;
+        writeln!(log, "runs,occupied,owner_diff,depth_diff,color_diff")?;
+        writeln!(
+            log,
+            "{},{},{owners},{depths},{colors}",
+            stats.runs, stats.occupied
+        )?;
+        assert!(
+            stats.occupied > 0 && stats.runs > 0,
+            "empty redraw control at {label}"
+        );
+        assert_eq!(stats.differences, [0; 3], "redraw mismatch at {label}");
+    }
     words(&path("bits"), &reference)?;
     if keep_samples {
         words(&path("coverage"), &frame.coverage)?;

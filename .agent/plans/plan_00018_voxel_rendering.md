@@ -1,6 +1,6 @@
 # animatrwr — Voxel rendering and GPU draw strategies
 
-**Status** — 7C.2c.2 complete · Review GPU compaction before the indirect redraw · Bevy 0.20.1
+**Status** — 7C.2c.3 complete · Review GPU redraw before resolved images and timings · Bevy 0.20.1
 
 Can we render the existing voxel point buffers directly, keep the depth-aware outlines and sustain 60 FPS in a fully visible LAB BENCH grid? Investigate frame time, geometry memory and grid entry cost separately.
 
@@ -35,7 +35,7 @@ Can we render the existing voxel point buffers directly, keep the depth-aware ou
 | 7A | [GPU-built indirect commands and counts](#stage-7a--gpu-built-indirect-commands-and-counts) | [7A.1](#7a1--prepare-candidates-and-resolve-visibility) and [7A.2](#7a2--skin-the-visible-union) verified · [7A.3 signed off](#7a3--submit-and-compare-with-e5) |
 | 7A.4 | [Reduce GPU submission overhead](#7a4--reduce-gpu-submission-overhead) | [Profile complete](#7a4a--isolate-cpu-costs) → [A verified](#7a4b--a--record-once-and-submit-once) → [B approved](#7a4c--b--let-bevy-submit-the-buffer) → [C retained](#7a4d--c--reuse-unchanged-work) → [D retained](#7a4e--d--reduce-cpu-preparation-and-uploads) → [A+B+C+D signed off](#7a4f--compare-and-decide) |
 | 7A.5 | [Make billboard paths permanent](#7a5--make-billboard-paths-permanent) | Complete · Signed off |
-| 7C | [Voxel visibility and surface opacity](#stage-7c--voxel-visibility-and-surface-opacity) | [7C.2c.1 · Conservative visibility](#7c2c1--test-conservative-visibility-before-compaction) complete · [7C.2c.2 · Compaction and draw arguments](#7c2c2--compact-points-and-write-draw-arguments) complete · Review before [7C.2c.3](#7c2c3--redraw-through-the-index-remap) |
+| 7C | [Voxel visibility and surface opacity](#stage-7c--voxel-visibility-and-surface-opacity) | [7C.2c.3 · Redraw](#7c2c3--redraw-through-the-index-remap) complete · Review before [7C.2c.4 · Parity and timings](#7c2c4--verify-parity-and-measure-the-hybrid-path) |
 | 8 | [Verify and decide](#stage-8--verify-and-decide) | Pending · Checkpoint C |
 | Future | [Parallel CPU and GPU pose evaluation](#parallel-cpu-and-gpu-pose-evaluation) | Unscheduled · Keep CPU poses fixed in 6D and 7A |
 
@@ -2533,8 +2533,25 @@ The [probe guide](../../tools/voxel-visibility/README.md#verify-compaction-and-d
 
 ##### 7C.2c.3 — Redraw through the index remap
 
-- [ ] Order the indirect draw after compaction on the GPU. Preserve binding runs, shared index width, main and outline order, and existing fallbacks. Keep CPU readback out of the draw path.
-- [ ] In the [billboard shader](../../crates/bevy_voxel_anim/src/skinned_billboard.wesl), preserve the low two corner bits. Use the compacted ordinal to fetch the original local point index for **both** pooled point data and posed centres, and for diagnostic owner IDs.
+- [x] Order the indirect draw after compaction on the GPU. Preserve binding runs, shared index width, main and outline order, and existing fallbacks. Keep CPU readback out of the draw path.
+- [x] In the [billboard shader](../../crates/bevy_voxel_anim/src/skinned_billboard.wesl), preserve the low two corner bits. Use the compacted ordinal to fetch the original local point index for **both** pooled point data and posed centres, and for diagnostic owner IDs.
+
+**7C.2c.3 results · based on `23b3d25`.** The [opt-in redraw](../../tools/voxel-visibility/README.md#test-the-indirect-redraw) records compaction, indirect drawing and sample comparison before any readback. Both private hardware draws read the same compute-skinned centres. The control submits all points directly. The candidate uses the remap and fixed GPU command slots, including zero-index commands. This isolates compaction from the older vertex-versus-compute comparison.
+
+```powershell
+cargo build --locked --features visibility-probe --example voxel_visibility
+python tools/voxel-visibility/compare.py --output target/voxel-rendering/23b3d25/7c2c3/final --redraw --check-reference
+```
+
+On the RTX 5070 Ti (Vulkan, driver 617.42, native multi-draw), both 216-frame passes matched the recorded reference. Each pass compared **1,103,155,200 sample positions** at 4× MSAA, including 79,229,175 occupied samples. **Zero owner, depth-bit or colour differences** between posed draws. The 23,705 commands included 242 empty slots. All ten cases used one binding run per frame. A unit test covered offsets across binding changes, index widths and empty slots. The original direct-only overlap probe also reproduced all 32 files byte for byte.
+
+The redraw kept **10,380,042 of 50,249,216** point occurrences (79.34% fewer). The probe still draws the full control and collects diagnostics, so this percentage describes the candidate's geometry only.
+
+Formatting, workspace check, both standard Clippy checks and strict probe Clippy passed. `cargo test --workspace --locked --jobs 1` passed 340 tests with 43 ignored. With the probe enabled, 64 plugin tests and five example tests passed. The synthetic GPU compaction test, three F12 checks and five Photographrwr checks passed separately.
+
+The first repeat stopped on a memory allocation failure while a concurrent Rust build exhausted the Windows paging file. Run the matrix and workspace tests separately on this machine. The clean rerun used the same checks and thresholds.
+
+**Review before 7C.2c.4** — The probe verifies private attachments before resolve. Check final pixels, empty views and release timings separately. Keep Auto and the production draw paths unchanged.
 
 ##### 7C.2c.4 — Verify parity and measure the hybrid path
 
@@ -2665,7 +2682,8 @@ flowchart LR
 | 7C · Per-voxel visibility | [7C.1](#7c1--measure-which-voxels-contribute) · `8e735d7` · 8.77% and 18.96% of paused full-grid points contributed | Proceed with 7C.2a–b. Review coverage and ownership before compaction or timing. |
 | 7C · Coverage and ownership | [7C.2a–b](#7c2ab-results--c6e1916) · `c6e1916` · 1,629 sample differences and 167 missed voxel occurrences | Test conservative retention before compaction. |
 | 7C · Conservative visibility | [7C.2c.1](#7c2c1--test-conservative-visibility-before-compaction) · based on `696edae` · all winners retained in 216 frames twice | Used 1/256 px and 4 ULPs in 7C.2c.2. |
-| 7C · GPU compaction | [7C.2c.2](#7c2c2--compact-points-and-write-draw-arguments) · based on `238d073` · 23,705 commands per run, zero lost winners | Review fixed slots before 7C.2c.3. |
+| 7C · GPU compaction | [7C.2c.2](#7c2c2--compact-points-and-write-draw-arguments) · based on `238d073` · 23,705 commands per run, zero lost winners | Carried fixed slots and 128 lanes into the redraw. |
+| 7C · Indirect redraw | [7C.2c.3](#7c2c3--redraw-through-the-index-remap) · based on `23b3d25` · 216 frames twice, zero sample differences between posed draws | Review before resolved images and timings. |
 | 7C · Reproducibility | [7C.2b.1](#7c2b1--preserve-the-visibility-research-infrastructure) · Opt-in feature and two 216-frame runs | All counters reproduced. Review before changing the mask. |
 | 7C · Surface opacity | User preference · [7C.3](#7c3--fade-the-winning-surface) | Apply opacity once to the frontmost surface of each character. Try a bottom-to-top reveal. |
 | C · Production recommendation | | |

@@ -167,13 +167,35 @@ def report_masks(out, rows):
           f"({best['extra']:,}) at {best['margin']}/256 px and {best['ulps']} ULPs.")
 
 
-def run_case(exe, root, scene, size, previous):
+def report_redraw(out, rows):
+    results = []
+    for row in rows:
+        label = row["frame"].split("-", 1)[1]
+        path = Path(row["case"]) / f"{label}.redraw"
+        data, = read_rows(out / "first" / path)
+        require([data] == read_rows(out / "repeat" / path), f"Redraw changed at {path}")
+        totals = {k: int(v) for k, v in data.items()}
+        require(totals["runs"] > 0 and totals["occupied"] > 0 and
+                totals["owner_diff"] == totals["depth_diff"] == totals["color_diff"] == 0,
+                f"Indirect redraw differs from the posed control at {path}")
+        results.append({"case": row["case"], "frame": row["frame"], **totals})
+    with (out / "redraw.csv").open("w", encoding="utf-8", newline="") as stream:
+        writer = csv.DictWriter(stream, fieldnames=results[0])
+        writer.writeheader()
+        writer.writerows(results)
+    print(f"Verified {sum(r['runs'] for r in results):,} indirect runs per pass against posed draws.")
+
+
+def run_case(exe, root, scene, size, previous, redraw):
     case = f"{scene}-{size}"
     folder = root / case
     log = root / f"{case}.log"
     print(f"{root.name}  {case}", flush=True)
     with log.open("wb") as stream:
-        result = subprocess.run([exe, scene, size, folder], cwd=ROOT, stdout=stream,
+        command = [exe, scene, size, folder]
+        if redraw:
+            command.append("--redraw")
+        result = subprocess.run(command, cwd=ROOT, stdout=stream,
                                 stderr=subprocess.STDOUT, timeout=120, env={**os.environ, "NO_COLOR": "1"})
     require(result.returncode == 0 and "ERROR " not in log.read_text(errors="replace"),
             f"Probe failed. Check {log}")
@@ -211,6 +233,8 @@ def main():
                         ("voxel_visibility.exe" if os.name == "nt" else "voxel_visibility"))
     parser.add_argument("--check-reference", action="store_true",
                         help="Require exact agreement with the recorded RTX 5070 Ti CSV")
+    parser.add_argument("--redraw", action="store_true",
+                        help="Compare unfiltered posed draws with compacted indirect draws")
     args = parser.parse_args()
     exe = args.exe.resolve(strict=True)
     out = args.output.resolve()
@@ -219,7 +243,7 @@ def main():
     for run in (first, out / "repeat"):
         run.mkdir()
         rows = [row for size in SIZES for scene in SCENES
-                for row in run_case(exe, run, scene, size, None if run == first else first)]
+                for row in run_case(exe, run, scene, size, None if run == first else first, args.redraw)]
         if run == first:
             baseline = rows
         else:
@@ -233,6 +257,8 @@ def main():
             require(not changed, f"Recorded baseline differs for {new['case']} {new['frame']} in {changed}")
         print("All counters match the recorded reference.")
     report_masks(out, rows)
+    if args.redraw:
+        report_redraw(out, rows)
 
 
 if __name__ == "__main__":

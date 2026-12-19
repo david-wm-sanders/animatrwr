@@ -53,3 +53,15 @@ fn fragment(in: Fragment, @builtin(sample_mask) mask: u32) -> @location(0) u32 {
     }
     return in.id;
 }
+
+// Matched posed-centre draws use a separate entry point. Keep colour as
+// well as the original point ID so a stale pooled-colour fetch is visible.
+struct RedrawOutput {
+    @location(0) id: u32,
+    @location(1) color: vec4<f32>,
+}
+
+@fragment
+fn redraw(in: Fragment) -> RedrawOutput {
+    return RedrawOutput(in.id, in.color);
+}
