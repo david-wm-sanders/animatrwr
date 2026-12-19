@@ -27,7 +27,7 @@ Pause at each lettered checkpoint. Record the evidence and adjust the remaining 
 
 - Complete [7B.3](plan_00018_voxel_rendering.md#7b3--measure-and-review), [Plan 27’s runtime selection](plan_00027_point_cloud_render_strategies.md#stage-1--define-the-strategy-contract) and [7A](plan_00018_voxel_rendering.md#stage-7a--gpu-built-indirect-commands-and-counts) first. Preserve [conventional rendering on less capable hardware](plan_00018_voxel_rendering.md#hardware-coverage-and-fallback). Reuse visibility results where useful. The compute prototype can start with CPU-visible characters and needs no multi-draw support.
 - Share one [7C.1 visibility audit](plan_00018_voxel_rendering.md#7c1--measure-which-voxels-contribute) with Stage 1. Use [7C.2](plan_00018_voxel_rendering.md#7c2--compare-compute-visibility-paths) for the hybrid alternative that draws surviving billboards. This plan develops the path that colours winning samples directly. Link results across plans instead of repeating runs.
-- Keep [6C direct billboards](plan_00018_voxel_rendering.md#6c4d--compare-and-decide) as the production image and timing control. Use [7B.2](plan_00018_voxel_rendering.md#7b2--skin-once-and-reuse-both-layers) to isolate the cost of replacing billboard expansion with compute. [Plan 27](plan_00027_point_cloud_render_strategies.md#approved-graphics-profiles) calls GPU-driven billboards High and the full compute rasteriser Ultra. Evaluate the rasteriser independently of indirect submission before exposing it as a profile.
+- Keep [6C direct billboards](plan_00018_voxel_rendering.md#6c4d--compare-and-decide) as the production image and timing control. Use [7B.2](plan_00018_voxel_rendering.md#7b2--skin-once-and-reuse-both-layers) to isolate the cost of replacing billboard expansion with compute. [Experimental High](plan_00027_point_cloud_render_strategies.md#experimental-high) keeps possible contributors for hardware rasterisation. Ultra must resolve the actual winning samples in compute. Compare at matched camera distances and record whether High compacted, reused or bypassed. Evaluate Ultra independently of indirect submission.
 
 ## Two ways to reach the same image
 
@@ -74,12 +74,35 @@ The branches are alternatives. Both retain the [8-byte source record](../../crat
 - [ ] Compare coverage masks at one and four samples per pixel. Check sample placement and edge rules on each backend. Preserve individual owners until shading and resolve. Inspect slow camera motion for holes, shimmer and unstable ties.
 - [ ] Compare direct per-point footprint traversal with tiled processing for large close-ups. Include binning, temporary storage and worst-case overlap in the cost.
 
+### Coarse visibility and atomic contention
+
+Use the [Plan 18 footprint measurements and cache experiments](plan_00018_voxel_rendering.md#visibility-reuse-and-projected-footprint) to guide Stages 3–4. The following are research options. A hybrid draw can keep extra points for hardware to resolve. A compute rasteriser that supplies final colour must still resolve the actual winning samples at full resolution.
+
+**Can we test visibility at half width and height?** Try 400 × 300 for an 800 × 600 output. That gives a quarter as many cells. Sampling just the centre can hide a visible outline or fill a gap. Compare two conservative designs.
+
+| Method | Safe rejection rule | Cost to measure |
+| --- | --- | --- |
+| Reduce existing full-resolution depth | Store the farthest of the nearest depths across all 16 samples in a 2 × 2 block at 4× MSAA. With reverse-Z this is the minimum, including zero for uncovered samples. | Can accelerate later queries. Building full depth still costs the same, plus reduction. Reuse [scene depth](#95--cull-whole-characters-and-clusters-before-skinning) where available. |
+| Build coarse depth directly | Let an opaque billboard contribute only where its inset footprint covers every sample of the cell. Use its farthest guaranteed depth there. Keep the nearest such guarantee with reverse-Z max. | Avoids full depth construction. Tiny distant billboards may cover no complete cells, leaving very little culling. |
+
+For both, test every cell touched by the expanded candidate. Reject only if the candidate's nearest possible depth is strictly behind each guarantee after the depth tolerance. Keep ties, holes and uncertain cases or refine them at full resolution. Retain a point if either layer might contribute. Include odd dimensions, partially covered border cells, a one-sample gap, thin internal outlines and moving occluders. Do not use translucent layers as opaque blockers. See [Hierarchical Depth Buffers](https://miketuritzin.com/post/hierarchical-depth-buffers/) for conservative reductions and footprint mapping.
+
+**How much contention is there?** Compare identical projected footprints spread across the viewport and stacked on the same samples. Hold work and clipping fixed. Separately count depth attempts, distinct sample addresses, updates per address and mask writes per word. These measure potential contention. Use separate timings and hardware counters where available to identify actual stalls.
+
+| Experiment | Mechanism | Trade-off |
+| --- | --- | --- |
+| Skip redundant depth updates | Read atomically before attempting a max. Skip a depth-only update already beaten by the stored value. Preserve tie arbitration for winner IDs. | Extra loads can lose on sparse views. A stale lower value can cause an extra max. |
+| Combine matching destinations | Within a supported subgroup, reduce depths by identical pixel **and sample** address before issuing one max per address. Separately OR mask bits by destination word. | Grouping has overhead and depends on locality and device support. Compare with portable workgroup code. |
+| Give each tile one owner | Bin projected bounds into 8 × 8 or 16 × 16 tiles. Let one workgroup own each tile and lanes own pixels or samples. Test the tile's list locally, then write each result once. | Removes competing global depth writes. Count binning atomics, list memory, duplicated large footprints, load imbalance and overflow fallback. Shared atomics alone can still contend. |
+
+Keep the original draw priority for equal depths regardless of bin order. Check that the hybrid retains all possible winners and that the full rasteriser returns the correct ID for each sample. [NVIDIA's same-key aggregation example](https://developer.nvidia.com/blog/voting-and-shuffling-optimize-atomic-operations/) illustrates the locality trade-off. Verify portability and cost in WGSL before adopting it.
+
 ## Stage 5 — Restore outlines and surface opacity
 
 Use [Plan 33](plan_00033_screen_space_outlines.md) as a separate comparison. Feed the same surface IDs, coverage and depth from hardware and compute rasterisation into its outline stages. Compare the two-layer control first so changes in rasterisation and contour generation can be evaluated independently.
 
 - [ ] Match both precomputed widths and the outline's depth adjustment without shrinking its projected square. Keep outline-only contributors. Compare [reference contours](../../docs/outline-baseline/README.md) at wrists, shoulders and overlapping characters. Review screen-space outlines separately if exact coverage proves costly.
-- [ ] Follow [7C.3](plan_00018_voxel_rendering.md#7c3--fade-the-winning-surface). Resolve the frontmost surface per character and sample, then apply opacity once. Preserve the background behind a fading character. A single scene-wide winner loses that information. Check an isolated character layer first.
+- [ ] Reuse [7C.3’s opacity references](plan_00018_voxel_rendering.md#7c3--fade-the-winning-surface) and [7C.7’s viewer cases](plan_00018_voxel_rendering.md#7c7--preview-surface-opacity-in-the-viewer). Resolve the frontmost surface per character and sample, then apply opacity once. Preserve the background behind a fading character. A single scene-wide winner loses that information. Check an isolated character layer first.
 - [ ] Sweep a soft height mask from boots to hat and back. Fade the owning outline too. Compare thin and thick regions at 50%, verify both endpoints and inspect transparent PNGs over light and dark backgrounds.
 
 **Checkpoint B** — Review matched images, differences and moving previews. Agree which deviations are acceptable before optimising. Keep opaque parity and the optional fade effect separate.

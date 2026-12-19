@@ -1,16 +1,16 @@
 # animatrwr — Voxel rendering and GPU draw strategies
 
-**Status** — 7C.2c.1 complete · Review conservative visibility before compaction · Bevy 0.20.1
+**Status** — 7C.3 prototype complete · 7C.4 interactive High next · Bevy 0.20.1
 
 Can we render the existing voxel point buffers directly, keep the depth-aware outlines and sustain 60 FPS in a fully visible LAB BENCH grid? Investigate frame time, geometry memory and grid entry cost separately.
 
 **Decision** — Keep the [shared index buffer](#c3--share-one-index-buffer-across-models), D2's shared pose table and [8-byte point records](#52-results) at `1256e24`. Use [`8e98d58`](#pre-64--verify-and-establish-the-pooling-reference) as the full-detail reference for pooling. Keep direct indexed draws. [hollowrwr](archive/plan_00019_hollowrwr.md) lets authors optimise a copy of a model offline. Neither that tool nor further draw experiments block pooling. Stage 4 remains deferred.
 
-**Next** — [Remove the renderer Cargo features](#7a5--make-billboard-paths-permanent) before measuring per-voxel visibility. Keep Auto on vertex/direct.
+**Next** — [7C.4](#7c4--try-high-in-the-viewer) brings the benchmark’s GPU voxel visibility experiment to the single viewer and interactive LAB BENCH. Keep Auto on vertex/direct. High is an opt-in experiment with the same target image as Medium.
 
-**Research order** — [7A.3 results](#7a3--submit-and-compare-with-e5) → [7A.4 submission experiments](#7a4--reduce-gpu-submission-overhead) → joint review → [7C.1](#7c1--measure-which-voxels-contribute). Share that visibility audit with [Plan 00025](plan_00025_compute_rasterisation.md#relationship-to-plan-00018). Build the staged compute rasteriser before testing fusion. Keep conventional billboards viable for devices and workloads where compute rasterisation is unavailable or slower.
+**Research order** — Interactive visibility → live diagnostics → reuse and bypass → interactive opacity → [Stage 8](#stage-8--verify-and-decide). Then pursue [screen-space outlines](plan_00033_screen_space_outlines.md) and [Ultra compute rasterisation](plan_00025_compute_rasterisation.md#relationship-to-plan-00018). Keep conventional billboards viable throughout.
 
-**Surface opacity** — [7C](#stage-7c--voxel-visibility-and-surface-opacity) will investigate per-voxel visibility. Use the winning surface voxel’s opacity once per sample, including for a bottom-to-top reveal.
+**Surface opacity** — Compaction keeps possible contributors. [Surface effects](#7c7--preview-surface-opacity-in-the-viewer) need the actual winning voxel per character and sample. Review the two features independently.
 
 **Current builds** — The viewer, LAB BENCH, Photographrwr and standalone plugin use pooled points, the shared pose table and the shared index buffer by default. Use `cargo dev` with no renderer flags. Revision `569c0b0` preserves both paths for the deferred comparison. The original baseline is `e992a54`. Revision `14580b2` preserves the four earlier experimental configurations.
 
@@ -35,7 +35,11 @@ Can we render the existing voxel point buffers directly, keep the depth-aware ou
 | 7A | [GPU-built indirect commands and counts](#stage-7a--gpu-built-indirect-commands-and-counts) | [7A.1](#7a1--prepare-candidates-and-resolve-visibility) and [7A.2](#7a2--skin-the-visible-union) verified · [7A.3 signed off](#7a3--submit-and-compare-with-e5) |
 | 7A.4 | [Reduce GPU submission overhead](#7a4--reduce-gpu-submission-overhead) | [Profile complete](#7a4a--isolate-cpu-costs) → [A verified](#7a4b--a--record-once-and-submit-once) → [B approved](#7a4c--b--let-bevy-submit-the-buffer) → [C retained](#7a4d--c--reuse-unchanged-work) → [D retained](#7a4e--d--reduce-cpu-preparation-and-uploads) → [A+B+C+D signed off](#7a4f--compare-and-decide) |
 | 7A.5 | [Make billboard paths permanent](#7a5--make-billboard-paths-permanent) | Complete · Signed off |
-| 7C | [Voxel visibility and surface opacity](#stage-7c--voxel-visibility-and-surface-opacity) | [7C.2c.1 · Conservative visibility](#7c2c1--test-conservative-visibility-before-compaction) complete · Review [7C.2c.2 · Compaction and draw arguments](#7c2c2--compact-points-and-write-draw-arguments) next |
+| 7C.1–3 | [Voxel visibility and surface opacity](#stage-7c--voxel-visibility-and-surface-opacity) | [7C.3 · Surface opacity](#7c3--fade-the-winning-surface) prototype complete · Initial visual review positive |
+| 7C.4 | [Try High in the viewer](#7c4--try-high-in-the-viewer) | Next · Interactive review |
+| 7C.5 | [Inspect live visibility](#7c5--inspect-live-visibility) | Planned |
+| 7C.6 | [Reuse or bypass compaction](#7c6--reuse-or-bypass-compaction) | Planned · Performance review |
+| 7C.7 | [Preview surface opacity in the viewer](#7c7--preview-surface-opacity-in-the-viewer) | Planned · Visual review |
 | 8 | [Verify and decide](#stage-8--verify-and-decide) | Pending · Checkpoint C |
 | Future | [Parallel CPU and GPU pose evaluation](#parallel-cpu-and-gpu-pose-evaluation) | Unscheduled · Keep CPU poses fixed in 6D and 7A |
 
@@ -2476,20 +2480,20 @@ The vanilla grid averages about 2,114 points per character. A 128-lane group cov
 
 **A · Build the per-view bitset**
 
-- [ ] Start with **1/256 px and 4 ULPs**. One ULP is a step between adjacent representable reverse-Z depths. Keep candidates up to four steps behind the nearest reliable occluder, including exact ties. Preserve the 24-setting diagnostic as an independent comparison.
-- [ ] Clear the destination before each fresh visibility evaluation. Atomically OR one bit per character-local point if any main or outline sample survives. Give each character a word-aligned range and mask unused tail bits. Keep separate views and instances of the same model independent.
-- [ ] Allocate a disjoint output range per character sized to its source point count. Reuse the posed-centre offsets as range starts where valid. The full vanilla grid needs about 2.25 MB per view for 562,442 `u32` indices, plus the bitset, commands and any alignment. Only the written prefix of each range is valid.
+- [x] Start with **1/256 px and 4 ULPs**. One ULP is a step between adjacent representable reverse-Z depths. Keep candidates up to four steps behind the nearest reliable occluder, including exact ties. Preserve the 24-setting diagnostic as an independent comparison.
+- [x] Clear the destination before each fresh visibility evaluation. Atomically OR one bit per character-local point if any main or outline sample survives. Give each character a word-aligned range and mask unused tail bits. Keep separate views and instances of the same model independent.
+- [x] Allocate a disjoint output range per character sized to its source point count. Reuse the posed-centre offsets as range starts where valid. The full vanilla grid needs about 2.25 MB per view for 562,442 `u32` indices, plus the bitset, commands and any alignment. Only the written prefix of each range is valid.
 
 **B · Compact in source order**
 
-- [ ] Assign consecutive words to consecutive lanes. Use `countOneBits` on each word and an exclusive prefix sum in workgroup memory. Out-of-range lanes contribute zero and participate in every barrier.
-- [ ] Enumerate each word's set bits from low to high. Write the original model-local point index at `range_start + prior_batch_total + lane_prefix + rank_in_word`. Carry the batch total across 4,096-point boundaries. Preserve source order across words and batches.
+- [x] Assign consecutive words to consecutive lanes. Use `countOneBits` on each word and an exclusive prefix sum in workgroup memory. Out-of-range lanes contribute zero and participate in every barrier.
+- [x] Enumerate each word's set bits from low to high. Write the original model-local point index at `range_start + prior_batch_total + lane_prefix + rank_in_word`. Carry the batch total across 4,096-point boundaries. Preserve source order across words and batches.
 
 For example, visibility bits `1 0 1 1 0 0 1 0` in point order produce local indices `[0, 2, 3, 6]`. The four survivors need 24 shared indices and two instances.
 
 **C · Emit the command in the same dispatch**
 
-- [ ] Give each workgroup a fixed command destination in the view's original binding run and draw order. Once the final count is available, one lane writes the complete 20-byte [indexed command](../../crates/bevy_voxel_anim/src/voxel_commands.wesl). Use a buffer with storage and indirect usage. No separate dispatch or CPU readback is needed to turn this count into arguments.
+- [x] Give each workgroup a fixed command destination in the view's original binding run and draw order. Once the final count is available, one lane writes the complete 20-byte [indexed command](../../crates/bevy_voxel_anim/src/voxel_commands.wesl). Use a buffer with storage and indirect usage. No separate dispatch or CPU readback is needed to turn this count into arguments.
 
 | Field | Value | Reason |
 | --- | --- | --- |
@@ -2502,32 +2506,292 @@ The survivor count sizes **one draw**. E6's [command compaction](../../crates/be
 
 **D · Validate before drawing**
 
-- [ ] Compare every compacted prefix and command against a CPU scan of the corresponding 7C.2c.1 candidate bits. Verify sorted unique indices, exact counts, capacity, draw order and unchanged neighbouring ranges. Use readback for diagnostics only.
-- [ ] Cover empty, full, sparse and alternating masks, partial words, 31/32/33 and 4,095/4,096/4,097 points, and the 16,384-point probe limit. Include sparse character slots, multiple views, repeated models and a non-empty to empty transition.
-- [ ] Repeat the 216-frame matrix twice. Require identical point identities and commands after accounting for slot allocation, with zero hardware winners lost. Record scratch memory and batch counts.
+- [x] Compare every compacted prefix and command against a CPU scan of the corresponding 7C.2c.1 candidate bits. Verify sorted unique indices, exact counts, capacity, draw order and unchanged neighbouring ranges. Use readback for diagnostics only.
+- [x] Cover empty, full, sparse and alternating masks, partial words, 31/32/33 and 4,095/4,096/4,097 points, and the 16,384-point probe limit. Include sparse character slots, multiple views, repeated models and a non-empty to empty transition.
+- [x] Repeat the 216-frame matrix twice. Require identical point identities and commands after accounting for slot allocation, with zero hardware winners lost. Record scratch memory and batch counts.
+
+**Results · based on `238d073`.** The [projection shader](../../crates/bevy_voxel_anim/src/render/diagnostics/project.wgsl) directly tests 1/256 px and 4 ULPs alongside the original sweep, sharing the inset depth plane. The [compaction shader](../../crates/bevy_voxel_anim/src/render/diagnostics/compact.wgsl) writes the remap and fixed indexed commands in one dispatch. Each workgroup scans 128 word populations in 512 bytes of shared memory, subtracts the current population to obtain an exclusive offset and carries the total into the next batch. Lane zero emits the command even for an empty result.
+
+**Verification.** Two 216-frame runs on the RTX 5070 Ti (Vulkan 617.42, 4× MSAA) each checked **23,705 commands and 10,380,042 remapped indices** against the CPU scan of candidate bit 9. Every one of the 10,166,492 hardware winners survived. Every command field, per-character prefix, padding bit and reserved range passed the [readback checks](../../crates/bevy_voxel_anim/src/render/diagnostics/compaction.rs). Commands repeated in draw order after mapping slots to entities. All strict counters matched the recorded CSV. The first run's 216 candidate files and 216 mask tables also matched the local 7C.2c.1 evidence byte for byte.
+
+| View per run | Commands | Empty | Scan batches | Characters needing a second batch |
+| --- | ---: | ---: | ---: | ---: |
+| Full grids, both sizes | 13,832 | 0 | 13,988 | 156 |
+| Partial grids, both sizes | 9,757 | 242 | 9,908 | 151 |
+| Single characters and overlap controls | 116 | 0 | 116 | 0 |
+| **All frames** | **23,705** | **242** | **24,012** | **307** |
+
+The full grid needed **2.33 MB per view** for the 70,836-byte bitset, 2,249,768-byte remap and 5,320-byte command buffer. This excludes the shared job table (5,320 bytes), depth planes, existing assets and audit readbacks. Of 266 characters, 263 fit one batch and three required two. Across all scenes, 48.54% of lane slots had no input word. This measures padding, not GPU utilisation.
+
+The [synthetic GPU test](../../crates/bevy_voxel_anim/src/render/diagnostics/compaction/tests.rs) dispatched two independent views with complementary masks, sparse slots, guard words, set padding bits and reused outputs. All word and batch boundaries passed. The live probe still captures one view at a time. Formatting, default workspace check, both standard Clippy checks and strict feature Clippy passed. Workspace tests passed 340 with 43 ignored. The opt-in run passed five example tests and 63 plugin tests with 21 ignored, including the GPU test run separately below.
+
+```powershell
+cargo test --locked -p bevy_voxel_anim --features visibility-probe --lib compact_points_and_commands -- --ignored
+cargo build --locked --features visibility-probe --example voxel_visibility
+python tools/voxel-visibility/compare.py --output target/voxel-rendering/238d073/7c2c2/matrix --check-reference
+```
+
+The [probe guide](../../tools/voxel-visibility/README.md#verify-compaction-and-draw-arguments) explains the local `compaction.csv`. Keep fixed slots and 128 lanes for the first redraw. Only partial grids had empty commands. Consider timing 64 lanes against 128 in 7C.2c.4 before adding a hierarchical scan or a separate pass to remove empty commands. No indirect draw consumed these buffers yet, so image parity and frame-time savings remain open.
 
 **Review before 7C.2c.3** — Inspect compacted indices and GPU-written commands together. Keep the production renderer unchanged.
 
 ##### 7C.2c.3 — Redraw through the index remap
 
-- [ ] Order the indirect draw after compaction on the GPU. Preserve binding runs, shared index width, main and outline order, and existing fallbacks. Keep CPU readback out of the draw path.
-- [ ] In the [billboard shader](../../crates/bevy_voxel_anim/src/skinned_billboard.wesl), preserve the low two corner bits. Use the compacted ordinal to fetch the original local point index for **both** pooled point data and posed centres, and for diagnostic owner IDs.
+- [x] Order the indirect draw after compaction on the GPU. Preserve binding runs, shared index width, main and outline order, and existing fallbacks. Keep CPU readback out of the draw path.
+- [x] In the [billboard shader](../../crates/bevy_voxel_anim/src/skinned_billboard.wesl), preserve the low two corner bits. Use the compacted ordinal to fetch the original local point index for **both** pooled point data and posed centres, and for diagnostic owner IDs.
+
+**7C.2c.3 results · based on `23b3d25`.** The [opt-in redraw](../../tools/voxel-visibility/README.md#test-the-indirect-redraw) records compaction, indirect drawing and sample comparison before any readback. Both private hardware draws read the same compute-skinned centres. The control submits all points directly. The candidate uses the remap and fixed GPU command slots, including zero-index commands. This isolates compaction from the older vertex-versus-compute comparison.
+
+```powershell
+cargo build --locked --features visibility-probe --example voxel_visibility
+python tools/voxel-visibility/compare.py --output target/voxel-rendering/23b3d25/7c2c3/final --redraw --check-reference
+```
+
+On the RTX 5070 Ti (Vulkan, driver 617.42, native multi-draw), both 216-frame passes matched the recorded reference. Each pass compared **1,103,155,200 sample positions** at 4× MSAA, including 79,229,175 occupied samples. **Zero owner, depth-bit or colour differences** between posed draws. The 23,705 commands included 242 empty slots. All ten cases used one binding run per frame. A unit test covered offsets across binding changes, index widths and empty slots. The original direct-only overlap probe also reproduced all 32 files byte for byte.
+
+The redraw kept **10,380,042 of 50,249,216** point occurrences (79.34% fewer). The probe still draws the full control and collects diagnostics, so this percentage describes the candidate's geometry only.
+
+Formatting, workspace check, both standard Clippy checks and strict probe Clippy passed. `cargo test --workspace --locked --jobs 1` passed 340 tests with 43 ignored. With the probe enabled, 64 plugin tests and five example tests passed. The synthetic GPU compaction test, three F12 checks and five Photographrwr checks passed separately.
+
+The first repeat stopped on a memory allocation failure while a concurrent Rust build exhausted the Windows paging file. Run the matrix and workspace tests separately on this machine. The clean rerun used the same checks and thresholds.
+
+**Review before 7C.2c.4** — Approved resolved image checks and empty views first. Keep Auto and the production draw paths unchanged.
 
 ##### 7C.2c.4 — Verify parity and measure the hybrid path
 
-- [ ] Compare unresolved sample owners, depth and final pixels with the same unfiltered hardware draws. Include exact ties, outline-only winners, motion, camera changes and empty views.
-- [ ] Compare matched release runs with the same skinning and submission settings. Report visibility, compaction including argument writes, redraw and total GPU time, frame median and p95, scratch memory and empty command counts. Keep diagnostic readbacks disabled. Point reduction alone cannot establish a frame-time gain.
+**A · Resolved image parity**
+
+- [x] Compare hardware-resolved RGBA pixels alongside sample owners, depth and colour against the same unfiltered posed draws.
+- [x] Check empty views between populated frames on reused targets and verify recovery.
+- [x] Repeat the matrix at both resolutions, including exact ties, outline-only winners, motion and camera changes.
+
+**7C.2c.4A results · based on `f488330`.** The [probe](../../tools/voxel-visibility/README.md#test-the-indirect-redraw) kept both sets of 4× MSAA attachments and added one hardware resolve per draw to `Rgba8UnormSrgb`. A compute pass loaded both resolved textures without filtering and compared all four channels, including the background. The two draws used the same posed centres. Auto and the production renderer remain unchanged.
+
+| Resolution | Frames per pass | Pixels compared | Non-clear control pixels | Outline-only point occurrences | Unequal pixels |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 800 × 600 | 110 | 52,800,000 | 4,603,046 | 239,465 | 0 |
+| 1920 × 1080 | 110 | 228,096,000 | 16,565,937 | 288,249 | 0 |
+| **Total** | **220** | **280,896,000** | **21,168,983** | **527,714** | **0** |
+
+Both passes on the RTX 5070 Ti (Vulkan, 617.42) also had zero differences in sample owner IDs, depth bits and colours between the two posed draws. The original 216 frames matched the recorded counters, including overlap, exact depth ties, playback and camera orbits. The outline column counts points that won only outline samples in the original hardware reference.
+
+At each size two extra frames followed the foreground control. Moving both characters outside the frustum left zero billboard draws. Both reused targets cleared to transparent black. Restoring the foreground reproduced its original sample IDs byte for byte and the same redraw counters (31,425 and 100,867 non-clear pixels respectively). The reporter rejected injected counters for a one-pixel difference, a stale pixel, a spurious empty-view draw and a missing foreground.
+
+```powershell
+cargo build --locked --features visibility-probe --example voxel_visibility
+python tools/voxel-visibility/compare.py --output target/voxel-rendering/f488330/7c2c4a/final --redraw --check-reference
+```
+
+After sharing the buffer allocation helper, the final build reproduced `redraw.csv`, `comparison.csv` and `compaction.csv` from the initial `matrix` run byte for byte.
+
+Formatting, workspace check, both standard Clippy checks and strict probe Clippy passed. Workspace tests passed 340 with 43 ignored. The probe passed 64 plugin tests and five example tests. The synthetic GPU compaction test, three F12 tests and five Photographrwr tests also passed separately.
+
+**Review before B** — This verifies the private hardware resolve on one adapter before viewer post-processing and UI. The diagnostic path deliberately performs extra draws and readbacks. Keep timing separate.
+
+**B · Benchmark integration**
+
+- [x] Keep the normal compute-indirect benchmark as the unfiltered control. Gate the candidate behind `visibility-probe` and an explicit benchmark switch.
+- [x] Run the chosen 1/256 px, 4 ULP mask and 128-lane compaction without diagnostic passes or readbacks. Reuse storage and submit both layers into the ordinary opaque phase.
+- [x] Verify the benchmark kernel against the probe, reject silent fallback and smoke-test both routes before timing.
+
+**7C.2c.4B results · based on `59f9fb9`.** Use [the same-binary comparison](../../tools/voxel-visibility/README.md#benchmark-the-compacted-draw) with `-BaselinePath compute-indirect -CandidatePath compact-indirect`. Both use the CPU-counted runs in the normal opaque phase. The candidate replaces the CPU argument upload with one reverse-Z depth plane, a per-character mask, stable compaction and GPU-written counts. It keeps the shared index prefix, posed centres and both instances. No comparison targets, reference passes, command readbacks or explicit GPU waits run in the benchmark.
+
+The [benchmark shader](../../crates/bevy_voxel_anim/src/render/diagnostics/visible.wgsl) uses the inset footprint for occluders and the expanded footprint for possible contributors. Depth and visibility run every frame, even when paused skinning reuses its centres. At 800 × 600 the full grid requires about **10.01 MB** for the depth plane (7.68 MB), bitsets, remap, jobs and commands. This calculates the live payload from the reference counts. Retained capacity, camera uniforms, bindings and driver allocations are separate.
+
+**Correctness.** With `--redraw`, the probe clears the chosen depth plane and bitsets after the 24-setting sweep and regenerates them with the benchmark shader. The independent masks validated all 10,380,042 compacted indices and 23,705 commands per pass. Both 220-frame passes had zero unequal resolved pixels. Separately, the [opaque phase test](../../tests/voxel_submission.rs) compared actual 800 × 600 captures at three fixed camera positions, including one partial grid. Every paired image matched byte for byte.
+
+**Quick smoke checks.** Debug build, headless, default vanilla roster, `running`, local transport 150–175°, 800 × 600, 4× MSAA, Vulkan, RTX 5070 Ti driver 617.42. Each row covered 250 playing and 250 paused frames, 35 transition frames with no missing submissions or fallback, 500 measured multi-draw calls, 250 skinning dispatches and 250 reuses.
+
+| Grid | Unfiltered members | Candidate members | Verified compacted members |
+| --- | ---: | ---: | ---: |
+| Full | 133,000 | 133,000 | 133,000 |
+| Partial | 86,295 | 86,352 | 86,352 |
+
+Members count submitted character commands, including empty entries. Animated bounds and real-time sampling can change partial-grid membership. The 57-member difference was between independent runs. Use the full grid for the primary timing comparison. The report parser accepted both pairs and rejected synthetic missing, incomplete and unexpected compaction reports.
+
+```powershell
+cargo build --locked --features visibility-probe --bin animatrwr --example voxel_visibility
+$exe = './target/debug/animatrwr.exe'
+foreach ($grid in 'full', 'partial') {
+    & $exe benchmark --headless --graphics medium --submission indirect --grid $grid
+    & $exe benchmark --headless --graphics medium --submission indirect --grid $grid --compact-voxels
+}
+python tools/voxel-visibility/compare.py --output target/voxel-rendering/59f9fb9/7c2c4b/matrix --redraw --check-reference
+cargo test --locked --features visibility-probe --test voxel_submission compacted_grid -- --ignored --test-threads=1
+.\scripts\benchmark\Test-Report.ps1
+```
+
+**Automated checks.** Formatting, the workspace check, both standard Clippy checks and strict Clippy with `visibility-probe` passed. The default workspace suite passed 341 tests with 43 ignored. The feature build passed 65 plugin tests, five probe example tests, 26 CLI tests and three benchmark audit tests. Separate runs passed the synthetic GPU compaction and opaque grid tests, three F12 tests and five Photographrwr tests. Repeating the matrix on the final build reproduced `comparison.csv`, `compaction.csv` and `redraw.csv` byte for byte.
+
+**Review before C** — The candidate is experimental and assumes one LAB BENCH camera, one posed pipeline and standard Vulkan 4× sample positions. The 512-job probe limit still applies. The ordinary viewer, captures and Auto keep their existing paths. Debug smoke checks establish submission coverage only. No performance conclusion yet.
+
+**C · Performance**
+
+- [x] Run matched Standard release comparisons with the same skinning and submission settings. Record frame medians, p95 and A/A variation.
+- [x] Cross-check full-grid frame times in a separate windowed Standard series.
+- [x] Measure visibility, compaction including argument writes, the opaque redraw and the overall GPU span in separate diagnostic runs.
+- [x] Check empty commands, retained points and scratch memory separately. Compare the GPU costs with the frame results before deciding what to keep.
+
+**7C.2c.4C results · based on `0e4c2f1`.** One release executable (SHA-256 prefix `46CDD6DB4204`) ran both paths. A used `compute-indirect` with the entire point list. B used `compact-indirect` with the same compute skinning and CPU-counted multi-draw runs. Both retained main and outline instances. GPU diagnostics and readbacks were disabled throughout the frame comparisons.
+
+Vulkan, RTX 5070 Ti, driver 617.42, 800 × 600 at scale 1, 4× MSAA, en-GB, `game/vanilla` and its local `running` clip, local transport 150–175°, sticks off. The full grid contained 266 characters and 562,442 points. Each Standard series ran four A/A pairs and four A/B pairs in alternating order, with fresh processes, 120 warmup and 500 measured frames per playback state and ten grid cycles.
+
+**Frame intervals.** A and B are the medians of the four A/B runs per side in ms. Each change is the median of the paired B − A differences, so it can differ from subtracting the columns. Noise is the largest absolute change in the matching A/A pairs. Positive changes are slower. The last column counts pairs where B was faster.
+
+| Target and grid | State | Metric | A (ms) | B (ms) | Change (µs) | Change (%) | Noise (µs) | Faster |
+| --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Image full | Playing | Median | 1.3725 | 1.3810 | +13.5 | +0.99 | 112 | 1/4 |
+| Image full | Playing | p95 | 1.8215 | 1.8425 | +2 | +0.13 | 139 | 2/4 |
+| Image full | Paused | Median | 1.2880 | 1.3000 | +29 | +2.31 | 57 | 1/4 |
+| Image full | Paused | p95 | 1.6850 | 1.7315 | +56 | +3.41 | 197 | 1/4 |
+| Image partial | Playing | Median | 1.3385 | 1.3845 | +46 | +3.44 | 121 | 1/4 |
+| Image partial | Playing | p95 | 1.7655 | 1.8590 | +66 | +3.71 | 179 | 1/4 |
+| Image partial | Paused | Median | 1.2505 | 1.3115 | +60 | +4.90 | 72 | 0/4 |
+| Image partial | Paused | p95 | 1.6765 | 1.7800 | +83.5 | +4.82 | 96 | 1/4 |
+| Window full | Playing | Median | 1.6375 | 1.6785 | +20.5 | +1.25 | 23 | 1/4 |
+| Window full | Playing | p95 | 2.1905 | 2.2415 | +63.5 | +2.92 | 36 | 1/4 |
+| Window full | Paused | Median | 1.5150 | 1.5705 | +53 | +3.50 | 23 | 0/4 |
+| Window full | Paused | p95 | 2.0495 | 2.1325 | +72 | +3.50 | 85 | 0/4 |
+
+All 32 headless runs verified native compute-indirect submission with zero missing draws or fallbacks. Each measured 1,000 multi-draw calls, 500 skinning dispatches and 500 reuses. B covered every submitted member. Full-grid runs each counted 266,000 members. Partial-grid runs ranged from 172,658 to 172,691 as real-time sampling and animated bounds varied. All headless playing and paused changes fell within the matching noise bands. Treat partial grids and headless p95 as exploratory.
+
+The 16 full-grid windowed processes used the same binary and workload with `AutoNoVsync`. All passed the same submission checks. The playing median stayed within noise. Playing p95 exceeded noise but changed direction once. The **paused median rose 53 µs** against 23 µs noise, slower in all four pairs (+16, +31, +75 and +114 µs). Paused p95 stayed within noise.
+
+Warm grid entry also slowed in all 12 A/B pairs. Median paired changes for the five-frame entry were +0.547 ms (0.293 ms noise) on the headless full grid, +0.514 ms (0.382 ms) on the headless partial grid and **+0.578 ms** (0.358 ms) windowed. Windowed cold entry and exit remained within noise. Headless transitions are exploratory.
+
+**GPU breakdown.** Separate headless Quick runs used a local release probe (`E9BB88E236B7`) with Bevy timestamps and pipeline statistics. Four pairs per grid alternated AB and BA. A copied frame ID matched asynchronous results to 248–250 of 250 source frames per state per run. Values are medians of run medians in µs. The GPU span starts before skinning, or before the render graph's camera work when reusing centres, and ends after the cameras before query resolution. It includes gaps between submissions. The opaque column covers the whole opaque pass. Visibility includes the clear, depth and mask dispatches. The last column uses paired differences.
+
+| Grid | State | Skin A → B | Depth B | Mask B | Visibility total B | Compact + arguments B | Opaque A → B | GPU span A → B | Paired change |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Full | Playing | 18.1 → 17.2 | 81.9 | 74.5 | 170.1 | 7.6 | 422.7 → 27.4 | 904.5 → 738.8 | −167.4 µs (−18.5%) |
+| Full | Paused | Reused | 81.9 | 74.8 | 170.2 | 7.4 | 415.7 → 30.2 | 562.4 → 357.4 | −204.9 µs (−36.4%) |
+| Partial | Playing | 16.4 → 15.7 | 197.0 | 118.9 | 329.7 | 9.5 | 243.2 → 55.9 | 713.1 → 911.0 | +200.3 µs (+28.1%) |
+| Partial | Paused | Reused | 203.0 | 119.9 | 336.5 | 9.5 | 248.2 → 58.9 | 395.0 → 555.1 | +160.3 µs (+40.6%) |
+
+The GPU span fell in all four full-grid pairs and rose in all four partial-grid pairs in both states. In the closer view, visibility alone cost more than drawing all submitted voxels. The two views change both projected footprint and character count. These measurements do not isolate either factor or explain the extra windowed frame time. GPU spans and application frame intervals come from different runs and cannot be added or subtracted to infer CPU cost.
+
+**Command readback.** Two additional Quick processes copied the candidate commands outside all timing runs. Each row totals 250 frames. Retention counts original point indices once, even though the draw uses two layers. Empty commands still occupy slots. For the 499 frames per grid with matching hardware counters, vertex invocations equalled eight times the retained point count in every frame.
+
+| Grid | State | Input points | Retained | Retained (%) | Empty / submitted commands | Peak scratch |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Full | Playing | 140,610,500 | 13,401,503 | 9.53 | 0 / 66,500 | 10.01 MB |
+| Full | Paused | 140,610,500 | 14,699,750 | 10.45 | 0 / 66,500 | 10.01 MB |
+| Partial | Playing | 91,174,164 | 22,518,071 | 24.70 | 1,147 / 43,065 | 9.20 MB |
+| Partial | Paused | 91,482,250 | 24,423,000 | 26.70 | 750 / 43,250 | 9.20 MB |
+
+Peak scratch sums the actual retained depth and mask buffer, job table, remap and GPU command buffer (10,011,244 B full, 9,196,696 B partial). It excludes existing renderer buffers, temporary uniforms, diagnostics and driver overhead. The net VRAM change remains unmeasured.
+
+**Reproduction.** Local reports are under `target/voxel-rendering/0e4c2f1/7c2c4c/{full,partial,window,diagnostics}`. Use a fresh directory. The ignored workspace under `experiments/voxel-rendering/0e4c2f1/7c2c4c/` holds `prepare.py`, the instrumented sources and `run.py`. The probe places the ending timestamp before Bevy resolves the queries. It reads commands only in separate count runs.
+
+```powershell
+cargo build --release --locked --features visibility-probe --bin animatrwr --jobs 7
+if ($LASTEXITCODE) { throw 'Release build failed' }
+$out = "target/voxel-rendering/0e4c2f1/7c2c4c-$(Get-Date -Format yyyyMMdd-HHmmss)"
+$pair = @{
+    Baseline = './target/release/animatrwr.exe'
+    BaselinePath = 'compute-indirect'
+    CandidatePath = 'compact-indirect'
+    BaselineRevision = '0e4c2f1'
+    BaselineBuild = 'cargo build --release --locked --features visibility-probe --bin animatrwr --jobs 7'
+    Pairs = 4
+    Preset = 'standard'
+}
+.\scripts\Compare-LabBench.ps1 @pair -Grid full -Output "$out/full"
+.\scripts\Compare-LabBench.ps1 @pair -Grid partial -Output "$out/partial"
+# Run separately with an idle desktop.
+.\scripts\Compare-LabBench.ps1 @pair -Grid full -Windowed -Output "$out/window"
+```
+
+**Review before 7C.3** — Recommend keeping compaction experimental. The distant grid saves GPU work without a measurable frame-time win. The closer grid loses GPU time and windowed pause and warm entry regressed. Keep Auto unchanged. If revisiting this path, first profile CPU preparation and submission, then test reuse of the mask and commands for completely unchanged views. Check camera, pose, geometry, character rows, viewport and draw order before reusing results. Compaction itself cost under 10 µs in these medians. Fusing it with the mask may also reduce memory traffic but would leave the expensive depth projection in place. Defer fusion pending review. Surface opacity can proceed independently.
 
 #### 7C.3 — Fade the winning surface
 
 The [5.1 audit](#51--audit-voxel-data) found one non-opaque voxel across 822 installed models, in the excluded `soldier_invisible`. The installed vanilla `materials/soldier_skin.cg` sets `outColor.a = 1.0` in the active `soldier_skin_vp`. Its alpha flag for outlines is in a commented alternative. Treat surface opacity as an animatrwr effect. The current opaque pipeline already carries RGBA but does not blend it with the scene.
 
-- [ ] Prototype one character against a known background. Resolve its surface with normal depth testing in an isolated target, then composite the winning colour once per sample using its authored alpha times an effect mask. At zero opacity reveal the scene behind the character. Keep deeper voxels of that character hidden, including the back of a fading torso. Keep the fade out of the opaque scene depth buffer.
-- [ ] **Paint from boots to hat** — Move a horizontal boundary upwards through posed character-local Y. Fully reveal voxels below the soft transition band, fade across it and hide those above it. Use stable height limits across the clip. Reverse progress to fade out. Compare a bind-space mask if the paint should stay attached to moving limbs. Drive the mask from time without rewriting pooled points.
-- [ ] Fade outlines with the owning voxel, including outline-only samples. Inspect hands crossing the torso, hat brims and boots for black remnants. Verify 0%, 50% and 100% on thin and thick regions, then animate the sweep. Apply opacity before MSAA resolve with premultiplied colour and verify [straight-alpha PNG export](../../src/plugins/photographrwr/output.rs) over light and dark backgrounds.
-- [ ] Test an opaque foreground obstacle and a second character behind the fading one. A single scene-wide winning ID loses the background needed for blending. Review per-character layers or ordered composition before supporting overlapping translucent characters. Keep the opaque fast path unchanged.
+- [x] Prototype one character against a known background. Resolve its surface with normal depth testing in an isolated target, then composite the winning colour once per sample using its authored alpha times an effect mask. At zero opacity reveal the scene behind the character. Keep deeper voxels of that character hidden, including the back of a fading torso. Keep the fade out of the opaque scene depth buffer.
+- [x] **Paint from boots to hat** — Move a horizontal boundary upwards through posed character-local Y. Fully reveal voxels below the soft transition band, fade across it and hide those above it. Use stable height limits across the clip. Reverse progress to fade out. Compare a bind-space mask if the paint should stay attached to moving limbs. Drive the mask from time without rewriting pooled points.
+- [x] Fade outlines with the owning voxel, including outline-only samples. Inspect hands crossing the torso, hat brims and boots for black remnants. Verify 0%, 50% and 100% on thin and thick regions, then animate the sweep. Apply opacity before MSAA resolve with premultiplied colour and verify [straight-alpha PNG export](../../src/plugins/photographrwr/output.rs) over light and dark backgrounds.
+- [x] Test an opaque foreground obstacle and a second character behind the fading one. A single scene-wide winning ID loses the background needed for blending. Review per-character layers or ordered composition before supporting overlapping translucent characters. Keep the opaque fast path unchanged.
 
 **Review** — Decide separately whether visibility reduces rendering cost and whether the surface effect looks right. Require the fully visible opaque reference to match, the invisible endpoint to leave the background intact and intermediate opacity to be independent of voxel thickness. Review captures before choosing production controls or a public API.
+
+##### 7C.3 results · based on `93aaea3`
+
+**[Open the local comparison](../../target/voxel-rendering/93aaea3/7c3/review.html)** in a browser. Pause and scrub frames 10, 30 and 41 to inspect boots, moving hands and hat. Compare [posed height](../../target/voxel-rendering/93aaea3/7c3/paint.webp), [bind height](../../target/voxel-rendering/93aaea3/7c3/bind.webp), [uniform fade](../../target/voxel-rendering/93aaea3/7c3/uniform.webp) and [scene depth](../../target/voxel-rendering/93aaea3/7c3/scene.webp). Each preview uses 120 PNGs at 30 FPS. The loop lasts 3.999 s after WebP rounding and identical-frame merging.
+
+**Prototype.** The [local experiment](../../experiments/voxel-rendering/93aaea3/7c3/) uses the existing two-instance hardware billboard draw. The fading cowboy and the opaque agent each have private 4× MSAA owner and reverse-Z depth attachments. A fullscreen fragment shader reads matching samples, compares depths and fetches the winning point from the pool. It applies `point alpha × effect mask` once, including on outline-only samples, with the outline colour's alpha as an additional multiplier. It composites premultiplied linear colour before hardware resolve. A transparent front voxel exposes the scene behind the character. Its own back surface never enters the blend. The effect writes no opaque scene depth.
+
+The sweep moves a six-unit soft band from −10 to 68 and back at fixed heights across the clip. Posed local Y draws a level boundary through the current pose. Bind Y keeps paint attached to the limbs as they swing. A per-frame uniform controls progress without rewriting points. A teal rectangle with explicit foreground depth checks obstruction. The second character also moves from a rear fixture to an intersecting fixture for a separate depth check.
+
+**Evidence.** RTX 5070 Ti, Vulkan 617.42. `game/vanilla` models and local animation library, `soldier_cowboy_pink` (1,923 points) running in front of `soldier_agent_female` (2,009 points). Front camera, 512 × 512, vertical FOV 38°, target `0,29,0`, distance 108. The [static reference](../../target/voxel-rendering/93aaea3/7c3/original.png) is an unmodified Photographrwr export at time zero. The experiment uses the same straight-alpha PNG encoder.
+
+| Check | Result |
+| --- | --- |
+| 100% | Cowboy matched the original Photographrwr PNG byte for byte. All 12 moving poses matched ordinary opaque draws, both alone and with a second character. The intersecting pair matched too. |
+| 0% | All 12 moving poses were transparent black. Both scene fixtures matched the unmodified background including the foreground bar. |
+| 50% | All 31,051 fully covered pixels at time zero had alpha 127, including 1,773 black pixels. Half opacity tracked half the original coverage within one byte across all 12 poses. No solid black remnants around the brim, boots or hands. |
+| Authored alpha | Separate in-memory fixtures set source alpha to 192 or zero. The former produced 192 at full opacity and 96 at half opacity on fully covered pixels. Zero also removed outlines. Installed assets stayed unchanged. |
+| Compositing | Recombining the half-opacity straight-alpha PNG in linear light over black and white differed from GPU output by at most one channel value out of 255. The half-opacity scene matched the linear midpoint of its two endpoints to the same tolerance. |
+| Repeatability | All 360 PNGs for posed, uniform and scene sweeps repeated byte for byte. Four PNG output tests, workspace formatting and the isolated build check passed. No GPU validation errors. |
+
+**Local rerun.** From the repository root, with the ignored experiment still present, use a fresh directory. The output also contains raw controls. Use `SHORT73=1` for stills, `ALPHA73=192` or `0` for the input-alpha fixtures, and `CROSS73=1` for the crossing agent.
+
+```powershell
+$x = 'experiments/voxel-rendering/93aaea3/7c3'
+$out = "target/voxel-rendering/93aaea3/7c3-$(Get-Date -Format yyyyMMdd-HHmmss)"
+cargo build --locked --manifest-path "$x/Cargo.toml" --target-dir target --features visibility-probe --example surface73 --jobs 5
+if ($LASTEXITCODE) { throw 'Prototype build failed' }
+& ./target/debug/examples/surface73.exe "$out"
+if ($LASTEXITCODE) { throw 'Surface capture failed' }
+& ./target/release/animatrwr.exe render shot soldier_cowboy_pink -a running -t 0 --target '0,29,0' --distance 108 --fov 38 --size 512x512 -o "$out/original.png"
+foreach ($name in 'paint','bind','uniform','scene') {
+    & ./scripts/Convert-Sequence.ps1 -InputDir "$out/$name" -Output "$out/$name.webp" -Fps 30 -Loop 0
+}
+```
+
+**Initial visual review.** The user reported that the results look good so far. Posed height remains the recommended reveal. Keep the opaque fast path unchanged and decide whether to retain a runnable probe before defining production controls.
+
+**Remaining questions.** The prototype uses one fading actor, one opaque actor on the same point page and an analytic blocker. It does not integrate arbitrary Bevy scene depth, measure runtime cost or order two translucent actors. For intersecting translucent characters, compare independent winners sorted per sample with the cheaper whole-character ordering for separated actors. A shared nearest ID discards the rear layer.
+
+**Follow-up fade studies · working tree at `21d5f3e`.** The local prototype compared 2×, 2.5×, 3× and 5× character-height bands against the original six-unit sweep and uniform opacity. At 30 FPS, when the first boot pixel reached full opacity, the maximum alpha in the hat region was approximately 66%, 73%, 78% and 91% respectively. These are observations from the running cowboy, not general thresholds.
+
+The [latest local preview](../../renders/boots-to-hat-3x-eased-5s.webp) keeps the posed Y range fixed at 0–55 through the stride. The 165-unit band starts with its leading edge at −6 and finishes with its trailing edge at 61. The plane accelerates and decelerates for 250 ms at either end of each five-second sweep, with a fully opaque hold of 800 ms. The run cycle continues at normal speed. The 324 input frames produced a 10.8 s loop with transparent endpoints. Use `EASE5S73=1` with the local `surface73` example to reproduce it. The earlier [two-second comparison](../../renders/boots-to-hat-3x-slow-compare.webp) isolates linear and eased motion at the same width. Keep these as review presets pending a decision on defaults.
+
+#### 7C.4 — Try High in the viewer
+
+**Question** — Can we navigate the grid and inspect individual characters with the same image as unfiltered compute/indirect? [7C.2c.4C](#7c2c4--verify-parity-and-measure-the-hybrid-path) retained 9.53% of submitted points during full-grid playback. GPU time fell 18.5% there but rose 28.1% closer in. Playing frame times did not reliably improve. Windowed pause and warm entry regressed. Start with explicit selection so we can investigate those differences.
+
+- [ ] **Selection.** Follow [Plan 27’s High proposal](plan_00027_point_cloud_render_strategies.md#experimental-high). Start with `cargo dev --features visibility-probe -- view --graphics high` in a probe build. Reuse the [benchmark implementation](../../crates/bevy_voxel_anim/src/render/indirect/hybrid.rs). The CPU determines character runs and command slots. Compute skins, tests visibility and writes the remap and each command’s index count. Hardware still draws main and outline instances. Defer combining this with 7A’s GPU-counted character list.
+- [ ] **Eligibility and fallback.** Check the adapter, indirect support, projection, viewport, 4× MSAA sample pattern, pipeline readiness and buffer limits before dispatch. Start with the verified Vulkan configuration. Replace assumptions that can panic or skip draws with a complete unfiltered path for unsupported interactive views. Conservatively retain uncertain near-plane cases or bypass the view. Keep strict benchmarks explicit about failures.
+- [ ] **View ownership.** Scope scratch, remaps and commands to the live camera. Handle resize, fullscreen, minimisation, empty views, model and package changes and repeated grid entry/exit. Use checked sizing before allocating the depth plane (16 bytes per pixel at 4× MSAA) plus masks and commands. Verify resources are released or safely reused. Keep F12 on its existing direct capture path even with a second camera active. Leave Photographrwr unchanged.
+- [ ] **Parity.** Compare against unfiltered Medium indirect at matched poses and camera positions. Include close zoom, near-plane crossings, oblique views, subpixel motion, overlapping characters, outline-only samples and the full and partial grids. Exercise fallback and capture during playback. Require no lost winners, unexplained pixel differences, missing frames or GPU validation errors.
+
+**Interactive review** — Stop for the user’s `cargo dev` check. Orbit and zoom through the cowboy, switch packages, fly through LAB BENCH, resize, return to single view and take an F12 shot. Confirm which path actually ran. Review before adding diagnostics.
+
+#### 7C.5 — Inspect live visibility
+
+- [ ] Add opt-in bottom-left statistics alongside FPS. For example, `Voxels: 53,602 retained / 562,442 submitted`. Count each original point once across the two instances. Use the same view and frame for both counts. Keep the existing scene total distinct from the submitted count after character culling.
+- [ ] Sample asynchronously at about 4 Hz. Skip a sample if the previous readback is pending. Discard stale results after view changes. Label bypass and fallback explicitly. Keep diagnostics off in normal timed runs and measure their overhead separately.
+- [ ] Start with retained-point and depth views. Investigate exact surface ownership and overdraw separately where additional passes are needed. Route controls through the existing viewer actions and localise labels in both locales. Keep diagnostics out of captures.
+
+**Check** — Reconcile a paused grid with command readback, including empty commands and off-screen characters. Verify that enabling statistics does not change the rendered characters or stall playback.
+
+#### 7C.6 — Reuse or bypass compaction
+
+- [ ] Profile CPU preparation and submission around warm entry and paused playback. Compare unfiltered indirect, forced compaction and each optimisation separately. Use the [reuse and footprint checklist](#visibility-reuse-and-projected-footprint) for invalidation and camera cases.
+- [ ] First reuse the remap and commands for an unchanged view. Force a fresh visibility pass after a moving occluder, camera change, geometry replacement or buffer reallocation. Check against forced recomputation.
+- [ ] Then vary camera distance at fixed roster and resolution. Estimate projected work before dispatch. Test a whole-view bypass to ordinary indirect drawing for expensive close-ups. Use separate enter and exit thresholds to avoid oscillation. Keep a forced mode for reproducible comparisons.
+
+**Performance review** — Require pixel parity. Report cache hits, bypass frequency, GPU spans, frame times, warm entry and retained memory separately. Decide whether either optimisation earns its complexity. Keep Auto unchanged regardless of the experiment.
+
+#### 7C.7 — Preview surface opacity in the viewer
+
+- [ ] Preserve a reproducible [7C.3](#7c3--fade-the-winning-surface) reference before integrating the effect. Start with one fading character on an ordinary opaque scene. Resolve its own winning point and depth per sample, compare against scene depth and composite once before MSAA resolve. Fade outline-only samples too. Exclude the fading character from opaque occluders so the background remains available.
+- [ ] Start with unfiltered billboards. Check that the effect works independently of High, then test compaction of the opaque scene. Preserve the ordinary opaque draw when effects are disabled. Defer multiple overlapping translucent characters until their ordering is verified.
+- [ ] Offer a manual uniform opacity preview and a reversible boots-to-hat sweep. Use stable per-character height limits, editable width, padding, duration and easing. Compare the two- and five-second 3× presets. Try a selection reveal separately with an off switch and a reduced-motion alternative.
+- [ ] Repeat endpoint, thickness, outline, foreground and rear-character checks in the viewer. Measure extra passes and storage. Review F12 expectations before changing capture behaviour. Share the per-sample surface findings with [Plan 33](plan_00033_screen_space_outlines.md#stage-2--capture-a-reusable-surface) and [Plan 25](plan_00025_compute_rasterisation.md#stage-5--restore-outlines-and-surface-opacity).
+
+**Visual review** — Agree which effects, presets and controls to retain. Decide independently whether High should remain experimental. No automatic reveal or public effect API is assumed.
 
 ### Stage 8 — Verify and decide
 
@@ -2536,9 +2800,37 @@ The [5.1 audit](#51--audit-voxel-data) found one non-opaque voxel across 822 ins
 - [ ] Repeat matched Standard runs at least three times per finalist and baseline, alternating order. Report playing and paused median and p95, cold entry, warm transitions, memory and run-to-run variation. Use [headless timings](archive/plan_00014_headless_benchmarking.md) only after calibration against the windowed workload.
 - [ ] Run workspace formatting, locked checks, tests and strict Clippy. Document API impacts on mesh construction, materials, cache statistics and capture readiness.
 
-**Checkpoint C** — Decide whether any further changes warrant replacing or extending the shared index buffer renderer. Record skipped experiments and reasons. Keep subsequent experiments separate from production until review.
+**Checkpoint C** — Decide separately whether to ship High, enable reuse or bypass, and retain interactive opacity. Record supported devices, limitations, skipped experiments and reasons. Review any change to Auto separately. Carry the reference images and findings into Plans 33 and 25.
 
 ## Future research outside the initial comparison
+
+### Visibility reuse and projected footprint
+
+**Scope for [7C.6](#7c6--reuse-or-bypass-compaction).** Start with unchanged-view reuse and whole-view bypass. Keep mixed draws, kernel changes, coarse visibility and fusion deferred. Compare each experiment separately with both unfiltered and current compacted draws. Keep the full-resolution hardware draw and both layers throughout.
+
+**Why the closer view costs more.** The [partial camera](../../src/plugins/viewer/camera.rs) moves to 30% of the full offset. At the grid centre a square projects about 3.33× wider and covers 11.11× the area. This is an example at one depth. The [visibility kernel](../../crates/bevy_voxel_anim/src/render/diagnostics/visible.wgsl) visits bounding pixels and four sample locations per pixel for each layer. Depth must cover the footprint. The mask can exit at the first surviving sample.
+
+| Playing at 800 × 600 | Full | Partial |
+| --- | ---: | ---: |
+| Unfiltered opaque vertex invocations | 4,499,536 | 2,914,936 |
+| Unfiltered opaque fragment invocations | 230,940 | 1,027,109 |
+| Candidate depth / mask | 81.9 / 74.5 µs | 197.0 / 118.9 µs |
+
+Hardware counters are medians of four run medians from the existing A-side timestamp logs. The 4.45× fragment increase alongside 35% fewer vertices supports the footprint hypothesis. Compute loop iterations, atomic collisions, memory bandwidth and lane divergence remain unmeasured.
+
+**1 · Reuse an unchanged view first.**
+
+- [ ] Cache the completed remap and indirect commands per view. On a hit, skip job upload, clear, depth, mask, scan and argument writes. Still issue the opaque draw. Keep the buffers valid and verify submission counters. A pause alone cannot establish a hit.
+- [ ] Start with exact input equality or reliable change generations. Cover camera and projection, viewport and sample pattern, visible set and order, geometry, posed centres, transforms, both widths, depth bias, slot and offset assignments, pipeline settings and buffer lifetimes. Invalidate on resize, reallocation, view removal or device recreation. Include opaque scene depth if it later participates. Avoid reading GPU data back to decide.
+- [ ] One moving occluder can uncover a stationary character. Invalidate the entire affected view first. Test paused and static playback, camera drags, a moving foreground actor, slot reuse, empty views and two cameras. Later consider retaining static depth separately, combining it with fresh moving depth and retesting affected masks. Verify hits, misses, invalidation costs and pixel parity against forced recomputation.
+
+**2 · Avoid expensive footprints.**
+
+- [ ] Measure pixel bounds, actual sample visits and early exits per layer against projected width. First try a whole-view bypass when predicted visibility cost exceeds drawing everything. Measure the crossover and use separate enter and exit thresholds. For a mixed path, draw large bypassed points unfiltered in original order. Omitting them as occluders can retain extra work but must never hide a winner.
+- [ ] Compare analytic rectangle interiors with exact edge tests along the boundary. Preserve clipping, depth bias, diagonal rules and sample positions. Try testing main then outline in one mask invocation, returning after either survives. Both layers still contribute to depth. Measure divergence and occupancy.
+- [ ] Compare [coarse conservative depth and tile ownership](plan_00025_compute_rasterisation.md#coarse-visibility-and-atomic-contention). Keep fusion with compaction separate. A 7–10 µs scan leaves little direct saving compared with depth traversal.
+
+Require zero missing hardware winners and matching resolved images, including outline-only samples, ties, subpixel motion and layer boundaries. Report extra points retained, GPU costs per stage, end-to-end medians and p95. Separate counters from timing. Use the existing full and partial cameras plus a fixed roster at several distances to isolate footprint from character count.
 
 **C + D + E · Gap merging with a bounding-range fallback** — Deferred. Merge small gaps (C), enforce a maximum write count (E) and, if still over budget, issue one write from the first through the last dirty row (D). This simpler alternative can resend large clean regions when one extra range crosses the threshold. Compare it against 6C.4 on clustered and widely separated edits if planner overhead warrants revisiting it. These letters refer to character upload strategies, separate from the renderer options above.
 
@@ -2641,7 +2933,12 @@ flowchart LR
 | 7A.5 · Permanent paths | [Migration and checks](#7a5--make-billboard-paths-permanent) · `84f4e08` · All four paths verified | Signed off for squash merge into main. Start 7C.1 on a separate branch. |
 | 7C · Per-voxel visibility | [7C.1](#7c1--measure-which-voxels-contribute) · `8e735d7` · 8.77% and 18.96% of paused full-grid points contributed | Proceed with 7C.2a–b. Review coverage and ownership before compaction or timing. |
 | 7C · Coverage and ownership | [7C.2a–b](#7c2ab-results--c6e1916) · `c6e1916` · 1,629 sample differences and 167 missed voxel occurrences | Test conservative retention before compaction. |
-| 7C · Conservative visibility | [7C.2c.1](#7c2c1--test-conservative-visibility-before-compaction) · based on `696edae` · all winners retained in 216 frames twice | Review 1/256 px and 4 ULPs before 7C.2c.2. |
+| 7C · Conservative visibility | [7C.2c.1](#7c2c1--test-conservative-visibility-before-compaction) · based on `696edae` · all winners retained in 216 frames twice | Used 1/256 px and 4 ULPs in 7C.2c.2. |
+| 7C · GPU compaction | [7C.2c.2](#7c2c2--compact-points-and-write-draw-arguments) · based on `238d073` · 23,705 commands per run, zero lost winners | Carried fixed slots and 128 lanes into the redraw. |
+| 7C · Indirect redraw | [7C.2c.3](#7c2c3--redraw-through-the-index-remap) · based on `23b3d25` · 216 frames twice, zero sample differences between posed draws | Approved resolved images before benchmark integration. |
+| 7C · Resolved images | [7C.2c.4A](#7c2c4--verify-parity-and-measure-the-hybrid-path) · based on `f488330` · 220 frames twice, zero unequal RGBA pixels | Approved benchmark integration. |
+| 7C · Benchmark integration | [7C.2c.4B](#7c2c4--verify-parity-and-measure-the-hybrid-path) · based on `59f9fb9` · 133,000 compacted members in the full grid, three paired opaque captures matched | Proceeded to matched comparisons. |
+| 7C · Performance | [7C.2c.4C](#7c2c4--verify-parity-and-measure-the-hybrid-path) · `0e4c2f1` · 48 Standard processes, 16 timestamp runs and two command audits | Full-grid GPU time fell, partial-grid GPU time rose. No frame-time win. Review before 7C.3. |
 | 7C · Reproducibility | [7C.2b.1](#7c2b1--preserve-the-visibility-research-infrastructure) · Opt-in feature and two 216-frame runs | All counters reproduced. Review before changing the mask. |
-| 7C · Surface opacity | User preference · [7C.3](#7c3--fade-the-winning-surface) | Apply opacity once to the frontmost surface of each character. Try a bottom-to-top reveal. |
+| 7C · Surface opacity | [7C.3](#7c3--fade-the-winning-surface) · `93aaea3` · opaque and transparent endpoints matched, half opacity independent of thickness | Positive initial visual feedback. Probe retention and production integration remain open. |
 | C · Production recommendation | | |

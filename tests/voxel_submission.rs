@@ -118,6 +118,7 @@ fn setup(
     mut commands: Commands,
     mut images: ResMut<Assets<Image>>,
     camera: Single<Entity, With<Camera3d>>,
+    path: Res<GridPath>,
 ) {
     let image = images.add(Image::new_target_texture(
         800,
@@ -127,7 +128,10 @@ fn setup(
     ));
     commands
         .entity(*camera)
-        .insert((RenderTarget::Image(image.clone().into()), NoIndirectDrawing));
+        .insert(RenderTarget::Image(image.clone().into()));
+    if !path.compact() {
+        commands.entity(*camera).insert(NoIndirectDrawing);
+    }
     commands.insert_resource(Comparison {
         image,
         entered: false,
@@ -159,7 +163,7 @@ fn enter(
 fn capture(
     mut commands: Commands,
     mut state: ResMut<Comparison>,
-    catalog: Res<LoadedCatalog>,
+    (catalog, path): (Res<LoadedCatalog>, Res<GridPath>),
     status: Res<bevy_voxel_anim::VoxelRenderStatus>,
     players: Query<&AnimationPlayer>,
     draws: Query<(&bevy_voxel_anim::BillboardDraw, &ViewVisibility)>,
@@ -179,7 +183,7 @@ fn capture(
         _ => Vec3::new(1060., 1550., 1410.),
     };
     *transform = Transform::from_translation(target + offset).looking_at(target, Vec3::Y);
-    if wait == 8 {
+    if wait == 8 && !path.compact() {
         if state.shot.is_multiple_of(2) {
             commands.entity(id).insert(NoIndirectDrawing);
         } else {
@@ -193,9 +197,13 @@ fn capture(
             report.is_some_and(|r| r.expected > 0
                 && r.submitted() == r.expected
                 && r.active() == r.available
-                && (!state.shot.is_multiple_of(2) || r.indirect == 0)),
+                && (path.compact() || !state.shot.is_multiple_of(2) || r.indirect == 0)),
             "unexpected grid submission {report:?}"
         );
+        #[cfg(feature = "visibility-probe")]
+        if path.compact() {
+            assert!(report.is_some_and(|r| r.compacted as usize == r.expected));
+        }
         if report.is_some_and(|r| r.available == Some(bevy_voxel_anim::VoxelPath::GpuIndirect)) {
             // The third camera points away from the entire grid. Its counted
             // draw must still be issued, even though no CPU draw could lead it.
@@ -253,32 +261,72 @@ fn compare(
 #[test]
 #[ignore = "requires a graphics adapter and installed vanilla catalogue"]
 fn paused_grid_matches_direct_draws_after_camera_motion_and_culling() {
-    run_grid(false, false);
+    run_grid(GridPath::Baseline);
 }
 
 #[test]
 #[ignore = "requires a compute-capable adapter and installed vanilla catalogue"]
 fn gpu_visibility_matches_moving_grid_and_secondary_cameras() {
-    let reference = run_grid(true, false);
-    let masked = run_grid(true, true);
+    let reference = run_grid(GridPath::Probe);
+    let masked = run_grid(GridPath::Masked);
     assert!(
         reference == masked,
         "GPU-masked images differ from CPU visibility"
     );
 }
 
-fn run_grid(probe: bool, masked: bool) -> Vec<Vec<u8>> {
+#[cfg(feature = "visibility-probe")]
+#[test]
+#[ignore = "requires Vulkan indirect draws and the vanilla catalogue"]
+fn compacted_grid_matches_unfiltered_draws_in_the_opaque_phase() {
+    let reference = run_grid(GridPath::Baseline);
+    let compact = run_grid(GridPath::Compact);
+    assert!(reference == compact, "compacted LAB BENCH images differ");
+}
+
+#[derive(Resource, Clone, Copy, PartialEq, Eq)]
+enum GridPath {
+    Baseline,
+    Probe,
+    Masked,
+    #[cfg(feature = "visibility-probe")]
+    Compact,
+}
+
+impl GridPath {
+    fn compact(self) -> bool {
+        match self {
+            Self::Baseline | Self::Probe | Self::Masked => false,
+            #[cfg(feature = "visibility-probe")]
+            Self::Compact => true,
+        }
+    }
+}
+
+fn run_grid(path: GridPath) -> Vec<Vec<u8>> {
     use bevy_voxel_anim::{VoxelFallback, VoxelPath, VoxelRenderPreferences};
     let mut app = App::new();
     let (frames, images) = std::sync::mpsc::channel();
-    app.insert_resource(Frames(frames));
+    let probe = matches!(path, GridPath::Probe | GridPath::Masked);
+    app.insert_resource(path).insert_resource(Frames(frames));
+    #[cfg(feature = "visibility-probe")]
+    if path.compact() {
+        app.insert_resource(bevy_voxel_anim::diagnostics::CompactBenchmark);
+    }
     if probe {
         app.init_resource::<bevy_voxel_anim::VoxelVisibilityProbe>();
     }
-    app.insert_resource(if masked {
+    app.insert_resource(if path == GridPath::Masked {
         VoxelRenderPreferences::gpu_indirect(VoxelFallback::Allow)
     } else {
-        VoxelRenderPreferences::new(VoxelPath::ComputeIndirect, VoxelFallback::Allow)
+        VoxelRenderPreferences::new(
+            VoxelPath::ComputeIndirect,
+            if path.compact() {
+                VoxelFallback::RequireRequested
+            } else {
+                VoxelFallback::Allow
+            },
+        )
     });
     let root = std::env::var_os("RWR_DIR").map(std::path::PathBuf::from);
     let source = try_configure_rwr_source(&mut app, root.as_deref());

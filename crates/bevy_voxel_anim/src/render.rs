@@ -134,6 +134,10 @@ fn register_paths(app: &mut App) {
     if request.gpu_visibility() {
         bevy::asset::embedded_asset!(app, "voxel_commands.wesl");
     }
+    #[cfg(feature = "visibility-probe")]
+    let compact = app
+        .world()
+        .contains_resource::<diagnostics::CompactBenchmark>();
     let render = app.sub_app_mut(RenderApp);
     status::register(render, request);
     if compute {
@@ -143,6 +147,11 @@ fn register_paths(app: &mut App) {
         visibility::register(render, request.gpu_visibility());
     }
     match request.path() {
+        #[cfg(feature = "visibility-probe")]
+        VoxelPath::ComputeIndirect if compact => {
+            assert_eq!(request.fallback(), crate::VoxelFallback::RequireRequested);
+            indirect::hybrid::register(render);
+        }
         VoxelPath::ComputeIndirect => indirect::register(render),
         VoxelPath::GpuIndirect => indirect::gpu::register(render),
         VoxelPath::ComputeDirect | VoxelPath::VertexDirect => {}

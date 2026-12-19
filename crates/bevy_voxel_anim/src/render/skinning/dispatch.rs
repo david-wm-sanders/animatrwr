@@ -149,6 +149,34 @@ pub(in crate::render) struct PosedDraw {
 }
 
 impl<'w> DrawState<'w> {
+    /// Compute/direct prepares batches by buffer pair without the indirect
+    /// path's per-entity lookup. The probe replays those same batches.
+    #[cfg(feature = "visibility-probe")]
+    pub(in crate::render) fn probe_binding(&self, pair: Pair) -> Option<&BindGroup> {
+        Some(&self.prepared.batches.get(&pair)?.draw)
+    }
+
+    /// Let the opt-in replay clone the actual posed layout and shader definitions.
+    #[cfg(feature = "visibility-probe")]
+    pub(in crate::render) fn probe_variant(
+        &self,
+        direct: CachedRenderPipelineId,
+    ) -> Option<CachedRenderPipelineId> {
+        self.pipelines.variants.get(&direct).copied()
+    }
+
+    #[cfg(feature = "visibility-probe")]
+    pub(in crate::render) fn posed_id(
+        &self,
+        pipeline: RenderPipelineId,
+    ) -> Option<CachedRenderPipelineId> {
+        self.pipelines.variants.values().copied().find(|id| {
+            self.cache
+                .get_render_pipeline(*id)
+                .is_some_and(|p| p.id() == pipeline)
+        })
+    }
+
     pub(in crate::render) fn has_batches(&self) -> bool {
         !self.prepared.batches.is_empty()
     }

@@ -17,11 +17,19 @@ use bevy::{
 pub(super) struct Visibility {
     pub(super) raster: ComputePipeline,
     pub(super) reduce: ComputePipeline,
+    pub(super) compact: ComputePipeline,
+    pub(super) visible: ComputePipeline,
 }
 
 impl Visibility {
     fn new(device: &RenderDevice) -> Self {
-        let source = include_str!("project.wgsl");
+        let source = concat!(
+            include_str!("job.wgsl"),
+            "\n",
+            include_str!("projection.wgsl"),
+            "\n",
+            include_str!("project.wgsl")
+        );
         let module = device.create_and_validate_shader_module(ShaderModuleDescriptor {
             label: Some("7C.2"),
             source: ShaderSource::Wgsl(source.into()),
@@ -39,6 +47,8 @@ impl Visibility {
         Self {
             raster: build("raster"),
             reduce: build("leftovers"),
+            compact: super::compaction::pipeline(device),
+            visible: super::visibility::pipeline(device),
         }
     }
 }
@@ -48,11 +58,13 @@ pub(super) struct Pipelines {
     pub(super) ids: [CachedRenderPipelineId; 2],
     pub(super) layout: BindGroupLayout,
     pub(super) scan: ComputePipeline,
+    pub(super) redraw: Option<super::redraw::Pipelines>,
     _shader: Handle<Shader>,
 }
 impl Pipelines {
     pub(super) fn new(
         base: CachedRenderPipelineId,
+        posed: Option<CachedRenderPipelineId>,
         device: &RenderDevice,
         adapter: &RenderAdapter,
         cache: &PipelineCache,
@@ -106,6 +118,7 @@ impl Pipelines {
                 unreachable!("opaque billboards require a fragment stage")
             };
             fs.shader = shader.clone();
+            fs.entry_point = Some("fragment".into());
             fs.targets = vec![Some(format.into())];
             if coverage {
                 desc.depth_stencil = None;
@@ -130,6 +143,8 @@ impl Pipelines {
             ids,
             layout: cache.get_bind_group_layout(&layout),
             scan,
+            redraw: posed
+                .map(|id| super::redraw::Pipelines::new(id, device, adapter, cache, &shader)),
             _shader: shader,
         }
     }

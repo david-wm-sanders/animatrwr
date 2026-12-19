@@ -1,5 +1,9 @@
 //! Private targets and synchronous readback for one requested comparison.
-use super::{CharacterDraw, Frame, HEADER, MSAA, Replay, VisibilityProbe};
+use super::{
+    CharacterDraw, Frame, HEADER, MSAA, Replay, VisibilityProbe,
+    compaction::{self, COMMAND_WORDS, Compaction, Job},
+};
+use bevy::render::renderer::RenderDevice;
 use bevy::{
     prelude::default,
     render::render_resource::{
@@ -9,6 +13,15 @@ use bevy::{
         TextureDescriptor, TextureDimension, TextureFormat, TextureUsages,
     },
 };
+
+fn word_buffer(device: &RenderDevice, words: usize, usage: BufferUsages) -> Buffer {
+    device.create_buffer(&BufferDescriptor {
+        label: None,
+        size: words as u64 * 4,
+        usage,
+        mapped_at_creation: false,
+    })
+}
 
 struct Output {
     summary: Buffer,
@@ -23,7 +36,7 @@ impl Replay<'_> {
         &self,
         req: &VisibilityProbe,
         output: &Output,
-        jobs: &[[u32; 4]],
+        jobs_buf: &Buffer,
         samples: &Buffer,
     ) -> [BindGroup; 2] {
         let Self {
@@ -35,24 +48,10 @@ impl Replay<'_> {
             ..
         } = *self;
         let tile = req.tile;
-        let world = view.world_from_view.to_matrix();
-        let clip = view
-            .clip_from_world
-            .unwrap_or_else(|| view.clip_from_view * world.inverse());
-        let jobs_buf = device.create_buffer_with_data(&BufferInitDescriptor {
-            label: None,
-            contents: bytemuck::cast_slice(jobs),
-            usage: BufferUsages::STORAGE,
-        });
         let raster = &p.visibility.raster;
         let layout = BindGroupLayout::from(raster.get_bind_group_layout(0));
         [0u32, 1].map(|id| {
-            let mut camera = [0u32; 36];
-            camera[..32].copy_from_slice(bytemuck::cast_slice(&[
-                clip.to_cols_array(),
-                world.to_cols_array(),
-            ]));
-            camera[32..].copy_from_slice(&[req.size.x, req.size.y, tile, id]);
+            let camera = super::visibility::camera(view, req.size, tile, id);
             let params = device.create_buffer_with_data(&BufferInitDescriptor {
                 label: None,
                 contents: bytemuck::cast_slice(&camera),
@@ -77,7 +76,7 @@ impl Replay<'_> {
     }
     // The first 512 words are per-slot offsets. The counters and tile settings
     // occupy the next 16 words. Each point has one tile per layer thereafter.
-    fn jobs(&self, tile: u32) -> (Vec<[u32; 4]>, Buffer) {
+    fn jobs(&self, tile: u32, first_mask: usize) -> (Vec<Job>, Buffer, usize) {
         let Self {
             ranges,
             draws,
@@ -89,13 +88,23 @@ impl Replay<'_> {
         header[512] = tile;
         header[519] = tile * tile / 8;
         let mut size = 528u32;
-        let jobs: Vec<[u32; 4]> = draws
+        let Ok(mut mask_start) = u32::try_from(first_mask) else {
+            unreachable!("diagnostic mask address exceeds u32")
+        };
+        let jobs: Vec<Job> = draws
             .iter()
             .map(|d| {
                 let range = &ranges[d.slot as usize];
                 assert_eq!(range.len(), d.count as usize / 6);
                 header[d.slot as usize] = size;
-                let job = [d.slot, d.count / 6, range.start, size];
+                let job = Job {
+                    slot: d.slot,
+                    count: d.count / 6,
+                    centre_start: range.start,
+                    coverage_start: size,
+                    mask_start,
+                };
+                mask_start += job.count.div_ceil(32);
                 let Some(end) = size.checked_add(header[519] * 2 * (d.count / 6)) else {
                     unreachable!("diagnostic storage capacity exceeded")
                 };
@@ -120,7 +129,15 @@ impl Replay<'_> {
         });
         queue.write_buffer(&ledger, 0, bytemuck::cast_slice(&header));
 
-        (jobs, ledger)
+        let scratch = mask_start as usize;
+        assert!(
+            u64::from(mask_start) * 4
+                <= limits
+                    .max_storage_buffer_binding_size
+                    .min(limits.max_buffer_size),
+            "conservative probe exceeds storage binding capacity"
+        );
+        (jobs, ledger, scratch)
     }
     fn reference(
         &self,
@@ -212,89 +229,26 @@ impl Replay<'_> {
         }
     }
 
-    fn mask_layout(&self, pixels: usize, jobs: &[[u32; 4]]) -> (usize, usize) {
-        // The three inset depth planes stay on the GPU. Only the point
-        // masks after them need to cross back for the per-character audit.
-        let planes = 3 * pixels * MSAA;
-        let points = jobs
-            .iter()
-            .map(|&[_, count, start, _]| (start + count) as usize)
-            .max()
-            .unwrap_or_default();
-        let limits = self.device.limits();
-        assert!(
-            (planes + points) as u64 * 4
-                <= limits
-                    .max_storage_buffer_binding_size
-                    .min(limits.max_buffer_size),
-            "conservative probe exceeds storage binding capacity"
-        );
-        (planes, points)
-    }
-
-    pub(super) fn capture(&self, req: &VisibilityProbe) -> Frame {
+    fn rasterize(
+        &self,
+        enc: &mut bevy::render::render_resource::CommandEncoder,
+        groups: &[BindGroup; 2],
+        jobs: &[Job],
+        output: &Output,
+    ) {
         let Self {
-            draws,
             device,
-            queue,
-            rows,
             pipelines: p,
             ..
         } = *self;
-        let pixels = (req.size.x * req.size.y) as usize;
-        let words = (draws.iter().map(|d| d.slot).max().unwrap_or_default() as usize + 1) * 1024;
-        let buf = |size: usize, usage| {
-            device.create_buffer(&BufferDescriptor {
-                label: None,
-                size: size as u64 * 4,
-                usage,
-                mapped_at_creation: false,
-            })
-        };
-        let alloc = |size| buf(size, BufferUsages::STORAGE | BufferUsages::COPY_SRC);
-        let covered = alloc(words);
-        let winners = alloc(words);
-        let samples = alloc(pixels * 4);
-
-        let (jobs, ledger) = self.jobs(req.tile);
-        let (planes, points) = self.mask_layout(pixels, &jobs);
-        let output = Output {
-            conservative: alloc(planes + points),
-            summary: ledger,
-            depth: alloc(pixels * 4),
-            ranks: alloc(pixels * 4),
-            zref: alloc(pixels * 4),
-        };
-        let results = buf(
-            words * 2 + pixels * 16 + HEADER + points,
-            BufferUsages::MAP_READ | BufferUsages::COPY_DST,
-        );
-        let rows = device.create_bind_group(
-            "audit rows",
-            &p.layout,
-            &BindGroupEntries::sequential((
-                rows.as_entire_binding(),
-                covered.as_entire_binding(),
-                output.summary.as_entire_binding(),
-            )),
-        );
-
-        let groups = self.prepare(req, &output, &jobs, &samples);
-        let mut enc = device.create_command_encoder(&default());
-        self.reference(req, &mut enc, &rows, &winners, &samples, &output.zref);
         let raster = &p.visibility.raster;
-        let mut offset = 0;
-        for buffer in [&covered, &winners, &samples] {
-            enc.copy_buffer_to_buffer(buffer, 0, &results, offset, buffer.size());
-            offset += buffer.size();
-        }
-        for g in &groups {
+        for g in groups {
             let mut pass = enc.begin_compute_pass(&default());
             pass.set_pipeline(raster);
             pass.set_bind_group(0, &**g, &[]);
             pass.dispatch_workgroups(
                 jobs.iter()
-                    .map(|job| job[1])
+                    .map(|job| job.count)
                     .max()
                     .unwrap_or_default()
                     .div_ceil(128),
@@ -315,34 +269,172 @@ impl Replay<'_> {
             pass.set_bind_group(0, &*g, &[]);
             pass.dispatch_workgroups(1024, 1, 1);
         }
+    }
+
+    fn benchmark_mask(
+        &self,
+        enc: &mut bevy::render::render_resource::CommandEncoder,
+        jobs: &[Job],
+        output: &Output,
+        compact: &Compaction,
+        pixels: usize,
+        capacity: usize,
+    ) {
+        let planes = 3 * pixels * MSAA;
+        if self.redraw.is_some() {
+            // Recompute only the selected bitset with the benchmark kernel.
+            // Leave the 24-setting audit intact as an independent oracle.
+            let masks = (planes + capacity) as u64 * 4;
+            enc.clear_buffer(&output.conservative, 0, Some((pixels * MSAA) as u64 * 4));
+            enc.clear_buffer(&output.conservative, masks, None);
+            super::visibility::Dispatch {
+                device: self.device,
+                view: self.view,
+                rows: self.rows,
+                centres: self.centres,
+                scratch: &output.conservative,
+                compact,
+            }
+            .record(enc, &self.pipelines.visibility.visible, jobs);
+        }
+    }
+
+    pub(super) fn capture(&self, req: &VisibilityProbe) -> Frame {
+        let Self {
+            draws,
+            device,
+            queue,
+            rows,
+            pipelines: p,
+            ..
+        } = *self;
+        let pixels = (req.size.x * req.size.y) as usize;
+        let words = (draws.iter().map(|d| d.slot).max().unwrap_or_default() as usize + 1) * 1024;
+        let buf = |words, usage| word_buffer(device, words, usage);
+        let alloc = |size| buf(size, BufferUsages::STORAGE | BufferUsages::COPY_SRC);
+        let covered = alloc(words);
+        let winners = alloc(words);
+        let samples = alloc(pixels * 4);
+
+        // Keep depth planes on device. Read back the original candidates
+        // followed by the independent bitsets, local indices and commands.
+        let planes = 3 * pixels * MSAA;
+        let capacity = self
+            .draws
+            .iter()
+            .map(|d| self.ranges[d.slot as usize].end as usize)
+            .max()
+            .unwrap_or_default();
+        let (jobs, ledger, scratch) = self.jobs(req.tile, planes + capacity);
+        let compact = Compaction::new(device, &jobs, capacity);
+        let output = Output {
+            conservative: buf(
+                scratch,
+                BufferUsages::STORAGE | BufferUsages::COPY_SRC | BufferUsages::COPY_DST,
+            ),
+            summary: ledger,
+            depth: alloc(pixels * 4),
+            ranks: alloc(pixels * 4),
+            zref: alloc(pixels * 4),
+        };
+        let results = buf(
+            words * 2
+                + pixels * 16
+                + HEADER
+                + (scratch - planes)
+                + capacity
+                + jobs.len() * COMMAND_WORDS,
+            BufferUsages::MAP_READ | BufferUsages::COPY_DST,
+        );
+        let rows = device.create_bind_group(
+            "audit rows",
+            &p.layout,
+            &BindGroupEntries::sequential((
+                rows.as_entire_binding(),
+                covered.as_entire_binding(),
+                output.summary.as_entire_binding(),
+            )),
+        );
+
+        let groups = self.prepare(req, &output, &compact.jobs, &samples);
+        let mut enc = device.create_command_encoder(&default());
+        self.reference(req, &mut enc, &rows, &winners, &samples, &output.zref);
+        enc.clear_buffer(&output.conservative, 0, None);
+        self.rasterize(&mut enc, &groups, &jobs, &output);
+        self.benchmark_mask(&mut enc, &jobs, &output, &compact, pixels, capacity);
+        compact.dispatch(
+            device,
+            &mut enc,
+            &p.visibility.compact,
+            &output.conservative,
+        );
+        if let Some(redraw) = &self.redraw {
+            redraw.encode(
+                device,
+                &mut enc,
+                Some((self, &compact)),
+                &output.summary,
+                req.size,
+            );
+        }
+        let mut offset = 0;
+        for buffer in [&covered, &winners, &samples] {
+            enc.copy_buffer_to_buffer(buffer, 0, &results, offset, buffer.size());
+            offset += buffer.size();
+        }
         enc.copy_buffer_to_buffer(&output.summary, 0, &results, offset, 528 * 4);
         offset += 528 * 4;
         for buffer in [&output.depth, &output.ranks, &output.zref] {
             enc.copy_buffer_to_buffer(buffer, 0, &results, offset, buffer.size());
             offset += buffer.size();
         }
+        let tail = (scratch - planes) as u64 * 4;
         enc.copy_buffer_to_buffer(
             &output.conservative,
             planes as u64 * 4,
             &results,
             offset,
-            points as u64 * 4,
+            tail,
         );
+        offset += tail;
+        for buffer in [&compact.remap, &compact.commands] {
+            enc.copy_buffer_to_buffer(buffer, 0, &results, offset, buffer.size());
+            offset += buffer.size();
+        }
+        assert_eq!(offset, results.size());
         queue.submit([enc.finish()]);
-        self.readback(&results, words, pixels)
+        self.readback(&results, words, pixels, capacity)
     }
 
-    fn readback(&self, results: &Buffer, words: usize, pixels: usize) -> Frame {
-        let Self { device, draws, .. } = *self;
-        let slice = results.slice(..);
-        slice.map_async(MapMode::Read, |r| {
-            assert!(r.is_ok(), "probe map failed: {r:?}");
-        });
-        assert!(
-            device.poll(PollType::wait_indefinitely()).is_ok(),
-            "probe poll failed"
-        );
-        let Ok(raw) = slice.get_mapped_range() else {
+    fn verified_draws(&self, tail: &[u32], capacity: usize) -> Vec<CharacterDraw> {
+        let (candidates, rest) = tail.split_at(capacity);
+        let (mut bits, rest) =
+            rest.split_at(rest.len() - capacity - self.draws.len() * COMMAND_WORDS);
+        let (remap, commands) = rest.split_at(capacity);
+        let mut draws = Vec::with_capacity(self.draws.len());
+        for (draw, command) in self.draws.iter().zip(commands.chunks_exact(COMMAND_WORDS)) {
+            let range = &self.ranges[draw.slot as usize];
+            let span = range.start as usize..range.end as usize;
+            let (local_bits, remaining) = bits.split_at(span.len().div_ceil(32));
+            bits = remaining;
+            let local = &candidates[span.clone()];
+            let survivors = compaction::verify(draw.slot, local, local_bits, &remap[span], command);
+            draws.push(CharacterDraw {
+                slot: draw.slot,
+                entity: draw.entity,
+                points: draw.count / 6,
+                candidates: local.to_vec(),
+                survivors,
+                remap_start: range.start,
+            });
+        }
+        assert!(bits.is_empty());
+        draws
+    }
+
+    fn readback(&self, results: &Buffer, words: usize, pixels: usize, capacity: usize) -> Frame {
+        wait_for_readback(self.device, results);
+        let Ok(raw) = results.slice(..).get_mapped_range() else {
             unreachable!("probe readback failed")
         };
         let data: &[u32] = bytemuck::cast_slice(&raw);
@@ -357,18 +449,11 @@ impl Replay<'_> {
         let (ranks, rest) = rest.split_at(pixels * MSAA);
         let (reference_depths, masks) = rest.split_at(pixels * MSAA);
         Frame {
-            draws: draws
-                .iter()
-                .map(|d| CharacterDraw {
-                    slot: d.slot,
-                    entity: d.entity,
-                    points: d.count / 6,
-                    candidates: {
-                        let range = &self.ranges[d.slot as usize];
-                        masks[range.start as usize..range.end as usize].to_vec()
-                    },
-                })
-                .collect(),
+            draws: self.verified_draws(masks, capacity),
+            redraw: self
+                .redraw
+                .as_ref()
+                .map(|_| redraw_stats(header, self.draws)),
             coverage: cov.to_vec(),
             winners: wins.to_vec(),
             reference: owners.to_vec(),
@@ -379,5 +464,49 @@ impl Replay<'_> {
             ranks: ranks.to_vec(),
             reference_depths: reference_depths.to_vec(),
         }
+    }
+}
+
+fn wait_for_readback(device: &RenderDevice, results: &Buffer) {
+    results.slice(..).map_async(MapMode::Read, |r| {
+        assert!(r.is_ok(), "probe map failed: {r:?}");
+    });
+    assert!(
+        device.poll(PollType::wait_indefinitely()).is_ok(),
+        "probe poll failed"
+    );
+}
+
+fn redraw_stats(header: &[u32], draws: &[super::Draw]) -> super::RedrawStats {
+    super::RedrawStats {
+        runs: super::redraw::runs(draws).count(),
+        occupied: header[522],
+        differences: [header[523], header[524], header[525]],
+        occupied_pixels: header[526],
+        pixel_differences: header[527],
+    }
+}
+
+// Reuse the preceding frame's targets, but skip all geometry and compute skinning.
+pub(super) fn empty(
+    inputs: &super::Inputs,
+    redraw: &super::redraw::Ready,
+    size: bevy::prelude::UVec2,
+) -> Frame {
+    let device = &inputs.device;
+    let buffer = |usage| word_buffer(device, HEADER, usage);
+    let ledger = buffer(BufferUsages::STORAGE | BufferUsages::COPY_SRC);
+    let results = buffer(BufferUsages::MAP_READ | BufferUsages::COPY_DST);
+    let mut enc = device.create_command_encoder(&default());
+    redraw.encode(device, &mut enc, None, &ledger, size);
+    enc.copy_buffer_to_buffer(&ledger, 0, &results, 0, results.size());
+    inputs.queue.submit([enc.finish()]);
+    wait_for_readback(device, &results);
+    let Ok(raw) = results.slice(..).get_mapped_range() else {
+        unreachable!("empty view readback failed")
+    };
+    Frame {
+        redraw: Some(redraw_stats(bytemuck::cast_slice(&raw), &[])),
+        ..default()
     }
 }

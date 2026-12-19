@@ -37,6 +37,8 @@ enum ViewerMode {
     },
     Benchmark {
         headless: bool,
+        #[cfg(feature = "visibility-probe")]
+        compact_voxels: bool,
         preset: BenchmarkPreset,
         partial_grid: bool,
         sticks: bool,
@@ -126,6 +128,16 @@ fn run_viewer(request: ViewerRequest) -> AppExit {
     let _guard = benchmark.then(benchmark_watchdog);
     let mut app = App::new();
     app.insert_resource(request.preferences);
+    #[cfg(feature = "visibility-probe")]
+    if matches!(
+        request.mode,
+        ViewerMode::Benchmark {
+            compact_voxels: true,
+            ..
+        }
+    ) {
+        app.insert_resource(bevy_voxel_anim::diagnostics::CompactBenchmark);
+    }
     if benchmark {
         report_request(request.requested, request.preferences.path());
     }
@@ -308,6 +320,8 @@ mod tests {
         assert!(sized.resizable);
         let bench = viewer_window(ViewerMode::Benchmark {
             headless: false,
+            #[cfg(feature = "visibility-probe")]
+            compact_voxels: false,
             preset: BenchmarkPreset::Quick,
             partial_grid: false,
             sticks: false,

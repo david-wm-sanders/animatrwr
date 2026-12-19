@@ -1,6 +1,6 @@
 # animatrwr — Point-cloud render strategies and a reusable Bevy pipeline
 
-**Status** — Stage 2 complete · Checkpoint B approved · Renderer selection moved to startup in Plan 18
+**Status** — Stage 2 complete · Checkpoint B approved · Experimental High planned in [Plan 18 · 7C.4](plan_00018_voxel_rendering.md#7c4--try-high-in-the-viewer)
 
 Can the same animated character run on a device with vertex storage, take advantage of compute on another, and eventually use a full compute rasteriser without changing the host's playback code? Can a static point cloud use that renderer without importing RWR assets or allocating a skeleton?
 
@@ -13,24 +13,25 @@ Can the same animated character run on a device with vertex storage, take advant
 | 1 | [Define the strategy contract](#stage-1--define-the-strategy-contract) | Complete · A approved |
 | 2 | [Select and verify billboard paths](#stage-2--select-and-verify-billboard-paths) | Complete · B approved · [7A.3 signed off](plan_00018_voxel_rendering.md#7a3--submit-and-compare-with-e5) |
 | Plan 18 · 7A.5 | [Make billboard paths permanent](plan_00018_voxel_rendering.md#7a5--make-billboard-paths-permanent) | Complete · Signed off |
+| Plan 18 · 7C.4–7 | [Experimental High](#experimental-high) | Next · Interactive review before diagnostics |
 | 3 | [Prove typed point and pose formats](#stage-3--prove-typed-point-and-pose-formats) | Proposed · C |
 | 4 | [Integrate compute rasterisation](#stage-4--integrate-compute-rasterisation) | Conditional · D |
 | 5 | [Decide whether to extract a crate](#stage-5--decide-whether-to-extract-a-crate) | Conditional · E |
 
-Pause at each checkpoint. [Plan 18’s combined comparison](plan_00018_voxel_rendering.md#7a4f--compare-and-decide) retained the fourth path, GPU-built submission, as an experimental runtime option. Track removal of the Cargo features in Plan 18. Typed formats, compute rasterisation and crate extraction remain separate research.
+Pause at each checkpoint. [Plan 18’s combined comparison](plan_00018_voxel_rendering.md#7a4f--compare-and-decide) retained GPU-built submission as an experimental runtime option under Medium. Plan 18 owns the High implementation and measurements. Typed formats and crate extraction remain separate research.
 
 **What 6D.5 established.** [The matched runs](plan_00018_voxel_rendering.md#6d5--compare-direct-and-indirect-submission) reduced 266 draw calls to one with exact image parity. Only the paused headless median improved beyond measured variation. Both builds used compute skinning. Keep indirect submission opt-in until broader measurements justify a change.
 
 ## Approved graphics profiles
 
-Aim for the same image on every path. Use descriptive strategy and submission names in code and logs. Offer only verified profiles in the CLI. High and Ultra are future targets.
+Aim for the same opaque image on every path. Auto, Low and Medium are available today. High is the next experiment. Reserve Ultra for full compute rasterisation. The profile names describe rendering strategies and imply no guaranteed improvement in frame time.
 
 | Profile | Strategy | How a point reaches the screen | Main trade-off |
 | --- | --- | --- | --- |
 | Auto | Resolve at startup | Start with the Low path. | Change policy only after reviewing performance, memory and fallback evidence by workload and device. |
 | Low | `VertexBillboards` | The vertex shader skins each corner of the surface and outline. The GPU rasterises indexed triangles. | Current default and reference. Repeats transforms, avoids compute dispatch and posed-centre storage. |
 | Medium | `ComputeBillboards` | Compute skins the visible union once. Both layers and multiple views read those centres and use the same indexed billboards. | Direct by default. Offer CPU-built indirect separately. Reuses work at a cost of 16 bytes per allocated centre plus mapping and dispatch. |
-| High | `ComputeBillboards` with GPU-built commands | Compute culls characters, skins the visible union and builds per-view draw counts. | Candidate after [7A](plan_00018_voxel_rendering.md#stage-7a--gpu-built-indirect-commands-and-counts). Extra dispatches and storage may outweigh culling savings. |
+| High | `ComputeBillboards` with per-voxel visibility | Compute skins and conservatively compacts points into CPU-counted indirect runs. Hardware draws both billboard layers. | [7C.2 measurements](plan_00018_voxel_rendering.md#7c2c4--verify-parity-and-measure-the-hybrid-path) favour the distant grid on the reference GPU. Close views cost more and frame time did not reliably improve. |
 | Ultra | `ComputeRaster` | Compute skins, projects and resolves winning samples per view. A composition pass integrates colour and depth with Bevy. | Future target for [Plan 25](plan_00025_compute_rasterisation.md). Compare staged and fused skinning. May avoid triangle expansion and intermediate centres. Adds per-view storage, contention and composition costs. |
 
 The [current renderer](../../crates/bevy_voxel_anim/docs/render-architecture.md) evaluates animation and bone matrices on the CPU. All strategies can consume that pose. Moving [keyframe sampling and pose evaluation](plan_00018_voxel_rendering.md#parallel-cpu-and-gpu-pose-evaluation) to compute is a separate experiment. A static cloud can skip pose evaluation and skinning entirely.
@@ -41,7 +42,8 @@ The [current renderer](../../crates/bevy_voxel_anim/docs/render-architecture.md)
 | --- | --- | --- |
 | Direct indexed | Baseline for both billboard strategies. One draw per visible character per view with two instances. | Report unsupported if the baseline's own bindings or device limits fail. |
 | CPU-built multi-draw indirect | Optional [6D](plan_00018_voxel_rendering.md#stage-6d--cpu-built-multi-draw-indirect) submission for Medium. Consider vertex billboards separately if justified. | Keep the same skinning and submit direct draws. |
-| GPU-built commands and counts | [7A](plan_00018_voxel_rendering.md#stage-7a--gpu-built-indirect-commands-and-counts) retained as an explicit Medium option for the viewer and LAB BENCH. | Allow direct fallback in the viewer. Strict benchmarks require native counted multi-draw. |
+| GPU-built commands and counts | [7A](plan_00018_voxel_rendering.md#stage-7a--gpu-built-indirect-commands-and-counts) selects whole characters. Retained as an explicit Medium option for the viewer and LAB BENCH. | Allow direct fallback in the viewer. Strict benchmarks require native counted multi-draw. |
+| Compacted indirect | Proposed High starts with the CPU’s command count. Compute writes each command’s index count and the list of retained points. | Use unfiltered indirect when possible, then follow the existing viewer fallback policy. |
 | Compute dispatch and composition | The full rasteriser has no indexed draw per character. | Multi-draw eligibility has no bearing on this path. |
 
 ### Startup interface
@@ -58,7 +60,20 @@ animatrwr render shot costume_panda --graphics medium --submission direct -o pan
 
 - Share `--graphics auto|low|medium` and `--submission auto|direct|indirect` across the viewer, LAB BENCH and Photographrwr render commands. Keep discovery commands independent.
 - Omitted options mean Auto. Initially Auto selects vertex/direct. Medium with automatic submission selects compute/direct. Explicit CPU-built indirect requires Medium for the first release. Reject incompatible requests with a valid alternative.
-- Keep `gpu-indirect` experimental and limited to `view` and `benchmark`. Defer High and Ultra. Low should incur no compute dispatch, scratch allocation or argument upload cost.
+- Keep `gpu-indirect` experimental and limited to `view` and `benchmark`. Low should incur no compute dispatch, scratch allocation or argument upload cost.
+
+### Experimental High
+
+**Proposed startup contract for [7C.4](plan_00018_voxel_rendering.md#7c4--try-high-in-the-viewer).** Keep the first viewer trial behind `visibility-probe`. Today only the [benchmark switch](../../tools/voxel-visibility/README.md#benchmark-the-compacted-draw) exposes compaction. Decide whether to include High in standard builds at [Stage 8](plan_00018_voxel_rendering.md#stage-8--verify-and-decide).
+
+| Request | Proposed behaviour |
+| --- | --- |
+| `view --graphics high` | Request per-view compaction for single view and interactive LAB BENCH. Automatic submission selects indirect. Explicit `--submission indirect` is equivalent. |
+| High with `direct` or `gpu-indirect` | Reject with a valid alternative. Combining 7A’s GPU-counted character list with point compaction is a later experiment. |
+| Timed comparisons | Preserve `benchmark --graphics medium --submission indirect --compact-voxels` as the forced probe control. Require the requested path for measurements and record bypass separately. |
+| F12 and Photographrwr | Keep F12 on verified direct capture with the active skinning method. Leave CLI rendering on existing profiles. |
+
+Keep profile names in animatrwr. Represent compaction as a view-specific option in the plugin and report requested and active paths separately. Distinguish unsupported hardware, temporary fallback, reuse and deliberate close-up bypass. Avoid allocating visibility buffers when disabled. Keep the opaque fast path independent of [surface opacity](plan_00018_voxel_rendering.md#7c7--preview-surface-opacity-in-the-viewer), which needs exact ownership even on a view that skips compaction.
 
 ## Stage 1 — Define the strategy contract
 

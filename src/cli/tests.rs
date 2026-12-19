@@ -25,6 +25,31 @@ fn viewer(args: &str) -> ViewerRequest {
 }
 
 #[test]
+fn compaction_is_exclusive_to_the_opt_in_indirect_benchmark() {
+    for args in [
+        "view --graphics medium --submission indirect",
+        "benchmark",
+        "benchmark --graphics medium --submission gpu-indirect",
+        "benchmark --graphics medium --submission direct",
+    ] {
+        assert!(
+            parse_from(format!("animatrwr {args} --compact-voxels").split_whitespace()).is_err()
+        );
+    }
+    let args = "benchmark --headless --graphics medium --submission indirect --compact-voxels";
+    #[cfg(feature = "visibility-probe")]
+    assert!(matches!(
+        viewer(args).mode,
+        ViewerMode::Benchmark {
+            compact_voxels: true,
+            ..
+        }
+    ));
+    #[cfg(not(feature = "visibility-probe"))]
+    assert!(parse_from(std::iter::once("animatrwr").chain(args.split_whitespace())).is_err());
+}
+
+#[test]
 fn graphics_selection_is_shared_and_validated() {
     use bevy_voxel_anim::{VoxelFallback, VoxelPath};
     assert_eq!(viewer("").preferences.path(), VoxelPath::VertexDirect);
@@ -278,6 +303,8 @@ fn all_benchmark_spellings_configure_the_same_timed_viewer() {
             default.mode,
             ViewerMode::Benchmark {
                 headless: false,
+                #[cfg(feature = "visibility-probe")]
+                compact_voxels: false,
                 preset: BenchmarkPreset::Quick,
                 partial_grid: false,
                 sticks: false,
@@ -296,6 +323,8 @@ fn all_benchmark_spellings_configure_the_same_timed_viewer() {
             selected.mode,
             ViewerMode::Benchmark {
                 headless: true,
+                #[cfg(feature = "visibility-probe")]
+                compact_voxels: false,
                 preset: BenchmarkPreset::Standard,
                 partial_grid: true,
                 sticks: true,

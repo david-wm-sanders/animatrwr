@@ -1,6 +1,6 @@
 # Voxel visibility probe
 
-Compare hardware billboards with a compute rasteriser before resolving 4× MSAA. This is a correctness check. It blocks on GPU readback, so use [LAB BENCH](../../.agent/skills/benchmark-lab-bench/SKILL.md) for timings.
+Compare hardware billboards with a compute rasteriser before resolving 4× MSAA. Add `--redraw` to check the compacted draw through the hardware colour resolve. The probe blocks on GPU readback, so use [LAB BENCH](../../.agent/skills/benchmark-lab-bench/SKILL.md) for timings.
 
 ## Reproduce Plan 18
 
@@ -25,12 +25,71 @@ Add `--check-reference` to require every per-frame counter to match the [origina
 
 ## Compare conservative masks
 
-A second hardware draw would need every point that contributes **any** main or outline sample. The probe tests whether it could safely omit the rest. It does no compaction or redraw.
+A second hardware draw needs every point that contributes **any** main or outline sample. The default probe checks a GPU-generated list and its commands. Add `--redraw` to submit them on a supported adapter.
 
 - Open `mask-summary.csv` for all 24 settings or filter `masks.csv` by case and frame. Each count is one character-local point per frame, even when both layers contribute. Compare `retained` with `submitted` for potential draw reduction and `extra` with `reference` for excess work. Reject settings with any `missing` points.
 - `margin` is in 1/256-pixel units. Zero uses strict triangle coverage. Positive values expand the possible footprint and shrink the interior allowed to hide other points. `ulps` allows a point to sit that many representable reverse-Z float steps behind the closest accepted occluder. Even at zero, tied points all survive. The strict comparison picks one winner in draw order.
 - Each frame saves a `.masks` table and a `.candidates` file in entity then local point order. Each little-endian 32-bit word contains four groups of six bits, from low to high. Margins are 0, 1, 2 and 4. Depth allowances within each group are 0, 1, 2, 4, 8 and 16 ULPs.
 - The runner checks the exact masks across runs, paused repeats and overlap controls. The probe checks that every strict winner survives and increasing either allowance never removes a point. The runner fails if no setting preserves every hardware winner across the entire suite. A passing mask only establishes point retention for those views.
+
+## Verify compaction and draw arguments
+
+The headless run also builds a separate bitset for **1/256 px and 4 ULPs**. Both layers mark the same point. After the visibility passes, [compact.wgsl](../../crates/bevy_voxel_anim/src/render/diagnostics/compact.wgsl) scans up to 128 words per batch and writes ordered local point indices and one indexed indirect command per character. The [job table](../../crates/bevy_voxel_anim/src/render/diagnostics/job.wgsl) uses draw order for commands and posed-centre offsets for remap ranges.
+
+- The CPU checks every bit, live index and command field against the original candidate mask (bit 9). Empty draws have zero indices. Each `.draws` row includes the start of the reserved range and the verified survivor count.
+- Open `compaction.csv` to compare retained points, empty commands, batch counts and scratch bytes by frame. Padding lanes have no input word. The remap column includes any gaps between ranges. The three byte columns cover the bitset, remap and commands only.
+- The runner requires zero missing hardware winners at this setting. Repeated candidate words and matching CPU scans establish remap identity. Commands must agree in draw order after mapping character slots to entities.
+
+Exercise partial words, multi-batch models, separate views and command reuse without an installed catalogue using the GPU test below.
+
+```powershell
+cargo test --locked -p bevy_voxel_anim --features visibility-probe --lib compact_points_and_commands -- --ignored
+```
+
+## Test the indirect redraw
+
+After building the probe, run the full comparison with a fresh directory.
+
+```powershell
+python tools/voxel-visibility/compare.py --output target/visibility/redraw-01 --redraw
+```
+
+For a quick overlap check, append `--redraw` to a single scene command such as `voxel_visibility.exe controls small target/visibility/overlap-01`. Indirect execution and nonzero first-instance support are required. The log reports native or potentially emulated multi-draw support. An unavailable path fails the explicit request. Omit the flag to keep the original direct-only probe.
+
+The [redraw pass](../../crates/bevy_voxel_anim/src/render/diagnostics/redraw.rs) compares two additional private hardware renders. Both use the same compute-skinned centres. The control draws all points directly. The candidate reads the GPU-written remap and submits one fixed-count indexed multi-draw per contiguous binding run, including zero-index commands. The probe reads back diagnostics only after recording the comparison.
+
+Inspect `redraw.csv` or a frame's `.redraw` file. The probe checks all four samples and the hardware-resolved `Rgba8UnormSrgb` images. It compares every pixel, including the background, before viewer post-processing or UI. Any difference fails the run.
+
+| Counters | Meaning |
+| --- | --- |
+| `runs`, `occupied` | Indirect calls and non-background control samples |
+| `owner_diff`, `depth_diff`, `color_diff` | Samples with different original owner IDs, depth bits or RGBA values |
+| `pixels`, `pixel_diff` | Non-clear control pixels and unequal RGBA pixels after resolve |
+| `outline_only` | Points that won samples only in the outline layer of the original hardware reference |
+
+Each resolution adds two controls after `front`. Both characters leave the frustum for `empty`. The probe checks that there are no billboard draws and that both reused targets resolve to transparent black. Then `restored` brings back the foreground character. Its reference sample IDs and redraw counters must match `front`. These four extra frames bring `redraw.csv` to 220 rows. The original 216 rows in `comparison.csv` stay comparable with the recorded reference.
+
+## Benchmark the compacted draw
+
+Build one binary with `visibility-probe`. The feature makes the switch available. Only `benchmark --compact-voxels` requests compaction, and it requires `--graphics medium --submission indirect`. Use the vanilla catalogue, one LAB BENCH camera, Vulkan and 4× MSAA. The fixed sample positions and projection assumptions were checked on the reference adapter. Near-plane crossings and other sample patterns remain unverified.
+
+```powershell
+cargo build --release --locked --features visibility-probe --bin animatrwr
+if ($LASTEXITCODE) { throw 'Build failed' }
+.\scripts\Compare-LabBench.ps1 -Baseline .\target\release\animatrwr.exe `
+    -BaselinePath compute-indirect -CandidatePath compact-indirect `
+    -Output target/visibility/bench-01
+```
+
+The control uploads full-model indirect arguments. The [candidate](../../crates/bevy_voxel_anim/src/render/indirect/hybrid.rs) keeps the same skinning, character order, binding runs and two layers. For each frame it clears a reverse-Z depth plane and a point bitset, projects billboards twice using only 1/256 px and 4 ULPs, then writes the remap and indirect commands on the GPU. Bevy submits that work before the ordinary opaque draw. The experiment recomputes visibility even while paused.
+
+Neither benchmark registers the comparison probe, copies images or point counts to the CPU, or waits for readback. Both report `active=compute-indirect`. Only the candidate reports `compacted_members`, the number of character commands submitted with remapped indices during measured playback and pause. This must equal `members`, including zero-index commands. It is not a surviving voxel count. The runner checks this and labels that route `compact-indirect`.
+
+Use the audited `--redraw` matrix separately. It regenerates the selected point bitset with the benchmark shader and compares the remap to the independent 24-setting audit. For a second check through the actual opaque phase, run the following GPU test outside the benchmark.
+
+```powershell
+cargo test --locked --features visibility-probe --test voxel_submission compacted_grid -- --ignored --test-threads=1
+```
 
 ## Inspect one scene
 

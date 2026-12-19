@@ -44,6 +44,14 @@ $null = Read-Fixture $auto 'Voxel skinning max_centres=0'
 $indirect = $auto.Replace('graphics=auto submission=auto','graphics=medium submission=indirect').Replace('vertex-direct','compute-indirect').Replace('calls=1000','calls=500').Replace('dispatches=0 reuse=0','dispatches=250 reuse=250')
 $compute = Read-BenchReport $indirect '' 0 image quick full off '' compute-indirect
 Assert-BenchMatch $vertex $compute -ComparePath
+$compact = "LAB BENCH compacted_members=1000`n$indirect"
+$hybrid = Read-BenchReport $compact '' 0 image quick full off '' compact-indirect
+Assert-BenchMatch $compute $hybrid -ComparePath
+if ($hybrid.Renderer.Active -ne 'compact-indirect') { throw 'Missing compact renderer label.' }
+Assert-Rejected 'Renderer mismatch' { Assert-BenchMatch $compute $hybrid }
+Assert-Rejected 'Expected one' { Read-BenchReport $indirect '' 0 image quick full off '' compact-indirect }
+Assert-Rejected 'compaction coverage' { Read-BenchReport $compact.Replace('compacted_members=1000','compacted_members=999') '' 0 image quick full off '' compact-indirect }
+Assert-Rejected 'Unexpected voxel compaction' { Read-BenchReport $compact '' 0 image quick full off '' compute-indirect }
 $gpu = $indirect.Replace('submission=indirect','submission=gpu-indirect').Replace('compute-indirect','gpu-indirect')
 $native = Read-BenchReport $gpu '' 0 image quick full off '' gpu-indirect
 Assert-BenchMatch $compute $native -ComparePath

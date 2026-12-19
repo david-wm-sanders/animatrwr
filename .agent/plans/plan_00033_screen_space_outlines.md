@@ -23,7 +23,7 @@ Stop at each checkpoint and record the decision below. Keep experiments under `e
 
 ## How the investigations fit together
 
-Start with [Plan 18 · 7C.1](plan_00018_voxel_rendering.md#7c1--measure-which-voxels-contribute). Measure the existing main and outline layers independently. A voxel that contributes only an outline can disappear when we switch to main-only coverage. Keep those samples as a comparison set.
+Reuse [Plan 18 · 7C.1](plan_00018_voxel_rendering.md#7c1--measure-which-voxels-contribute) and the [interactive opacity cases](plan_00018_voxel_rendering.md#7c7--preview-surface-opacity-in-the-viewer) as they become available. Measure the existing main and outline layers independently. A voxel that contributes only an outline can disappear when we switch to main-only coverage. Keep those samples as a comparison set.
 
 [Plan 25](plan_00025_compute_rasterisation.md) remains the long-term compute rasterisation investigation. Define a surface format that both hardware rasterisation and a future compute shader can produce. This lets us compare the same effects on both paths without waiting for a compute rasteriser.
 
@@ -61,6 +61,8 @@ flowchart TD
 - [ ] Compare single, full and partial grids at 800 × 600 and 1920 × 1080. Include a slow orbit, zoom, playback and a pause. Track outline width in pixels and visible gaps at distance.
 
 ## Stage 2 — Capture a reusable surface
+
+Compare the exact per-sample character, point and depth from [7C.3](plan_00018_voxel_rendering.md#7c3--fade-the-winning-surface) with the main-only target below. Test whether both effects can fetch colour from the same point record. High’s conservative mask can contain several candidates for a sample. The contour pass still needs the winner, including when compaction is bypassed. Check that fading a character also fades its internal and external outlines.
 
 - [ ] Retain the two-layer control. Add a diagnostic main-only path using the same projection, clipping, reverse-Z comparisons, tie order and camera. Track visible character instance, local point, depth and coverage. Reserve background explicitly and test identical models with different poses.
 - [ ] Preserve individual 4× MSAA sample owners before resolve. Establish a 1× control. Compare a per-pixel approximation at thin edges against the per-sample reference. Never average integer IDs.

@@ -22,6 +22,8 @@ pub(super) struct Audit {
     reuse: usize,
     calls: u64,
     members: u64,
+    #[cfg(feature = "visibility-probe")]
+    compact: bool,
 }
 
 pub(super) fn register(app: &mut App) {
@@ -48,7 +50,13 @@ fn observe(mut main: ResMut<MainWorld>, mut previous: Local<Option<Sample>>) {
             .get_resource::<VoxelRenderStatus>()
             .and_then(|s| s.view(tag.camera))
             .copied();
+        #[cfg(feature = "visibility-probe")]
+        let compact = main.contains_resource::<bevy_voxel_anim::diagnostics::CompactBenchmark>();
         let mut run = main.resource_mut::<Run>();
+        #[cfg(feature = "visibility-probe")]
+        {
+            run.audit.compact = compact;
+        }
         if let Err(reason) = run.audit.observe(tag, report, preset) {
             run.audit.failure = Some(reason);
         }
@@ -107,6 +115,13 @@ impl Audit {
                 r.expected
             ));
         }
+        #[cfg(feature = "visibility-probe")]
+        if (transition || measured) && r.compacted != if self.compact { r.indirect } else { 0 } {
+            return Err(format!(
+                "unexpected point compaction coverage ({} of {} members)",
+                r.compacted, r.indirect
+            ));
+        }
         if transition {
             self.transitions += 1;
         }
@@ -139,6 +154,10 @@ impl Audit {
             || self.transitions != (1 + 2 * preset.cycles()) * TRANSITION
         {
             return Err("missing render reports for measured frames or transitions");
+        }
+        #[cfg(feature = "visibility-probe")]
+        if self.compact {
+            println!("LAB BENCH compacted_members={}", self.members);
         }
         println!(
             "LAB BENCH active={active} support={support:?} playing={} paused={} transitions={} fallback=0 missing=0 calls={} members={} dispatches={} reuse={}",
@@ -178,11 +197,44 @@ mod tests {
                 vertex: 0,
                 compute: 0,
                 indirect: 2,
+                #[cfg(feature = "visibility-probe")]
+                compacted: 0,
                 calls: 1,
                 work: VoxelSkinningWork::Dispatched(1),
                 issue: None,
             },
         )
+    }
+
+    #[cfg(feature = "visibility-probe")]
+    #[test]
+    fn reject_a_partial_or_unrequested_compact_run() {
+        let (tag, mut report) = sample();
+        report.compacted = 1;
+        let mut audit = Audit {
+            compact: true,
+            ..default()
+        };
+        assert!(
+            audit
+                .observe(tag, Some(report), BenchmarkPreset::Quick)
+                .is_err()
+        );
+        report.compacted = report.indirect;
+        assert!(
+            Audit::default()
+                .observe(tag, Some(report), BenchmarkPreset::Quick)
+                .is_err()
+        );
+        let mut audit = Audit {
+            compact: true,
+            ..default()
+        };
+        assert!(
+            audit
+                .observe(tag, Some(report), BenchmarkPreset::Quick)
+                .is_ok()
+        );
     }
 
     #[test]

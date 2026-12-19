@@ -39,6 +39,11 @@ struct Character {
 
 @group(2) @binding(0) var<storage, read> characters: array<Character>;
 
+// Only the compacted probe draw adds this per-view table. Each character's
+// reserved range starts at the same offset as its posed centres.
+@if(COMPACTED_POINTS)
+@group(2) @binding(3) var<storage, read> remap: array<u32>;
+
 // With a zero base vertex, the shared index buffer supplies the packed point index and corner.
 struct VertexInput {
     @builtin(vertex_index) packed_point_index_and_corner: u32,
@@ -79,9 +84,17 @@ fn vertex(in: VertexInput) -> VertexOutput {
     var out: VertexOutput;
 
     // The low bit selects the layer within the character's two-instance draw.
-    let character = characters[in.instance_index >> 1u];
+    let slot = in.instance_index >> 1u;
+    let character = characters[slot];
     let is_outline = (in.instance_index & 1u) != 0u;
-    let point = voxel_points[character.point_offset + (in.packed_point_index_and_corner >> 2u)];
+    // Remap only the ordinal. Both layers keep the original corner and
+    // address the same model-local point for colour, position and owner ID.
+    let ordinal = in.packed_point_index_and_corner >> 2u;
+    @if(COMPACTED_POINTS)
+    let local_point = remap[offsets[slot] + ordinal];
+    @if(!COMPACTED_POINTS)
+    let local_point = ordinal;
+    let point = voxel_points[character.point_offset + local_point];
     let corner = in.packed_point_index_and_corner & 3u;
     let quad_corner = vec2<f32>(f32(corner & 1u), f32(corner >> 1u)) - vec2<f32>(0.5);
     let word = point.position_and_bone;
@@ -90,7 +103,7 @@ fn vertex(in: VertexInput) -> VertexOutput {
     @if(!POSED_CENTRES)
     let skinned_local = skin(word, packed_pose & POSE_SLOT_MASK);
     @if(POSED_CENTRES)
-    let skinned_local = centres[offsets[in.instance_index >> 1u] + (in.packed_point_index_and_corner >> 2u)];
+    let skinned_local = centres[offsets[slot] + local_point];
     // Apply the character transform after skinning so grid instances stay separate.
     // Each column stores one affine row. The homogeneous w carries translation.
     let center_world = skinned_local * character.world_from_local;
@@ -129,8 +142,7 @@ fn vertex(in: VertexInput) -> VertexOutput {
         out.color = constraint_color(bone_idx);
     }
     @if(VISIBILITY_PROBE)
-    out.owner = 1u + ((in.instance_index >> 1u) << 15u)
-        + ((in.packed_point_index_and_corner >> 2u) << 1u) + (in.instance_index & 1u);
+    out.owner = 1u + (slot << 15u) + (local_point << 1u) + (in.instance_index & 1u);
     return out;
 }
 
