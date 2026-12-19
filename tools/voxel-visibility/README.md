@@ -25,12 +25,26 @@ Add `--check-reference` to require every per-frame counter to match the [origina
 
 ## Compare conservative masks
 
-A second hardware draw would need every point that contributes **any** main or outline sample. The probe tests whether it could safely omit the rest. It does no compaction or redraw.
+A second hardware draw would need every point that contributes **any** main or outline sample. The probe tests which points it could omit and checks a GPU-generated list for the proposed redraw. It stops before drawing that list.
 
 - Open `mask-summary.csv` for all 24 settings or filter `masks.csv` by case and frame. Each count is one character-local point per frame, even when both layers contribute. Compare `retained` with `submitted` for potential draw reduction and `extra` with `reference` for excess work. Reject settings with any `missing` points.
 - `margin` is in 1/256-pixel units. Zero uses strict triangle coverage. Positive values expand the possible footprint and shrink the interior allowed to hide other points. `ulps` allows a point to sit that many representable reverse-Z float steps behind the closest accepted occluder. Even at zero, tied points all survive. The strict comparison picks one winner in draw order.
 - Each frame saves a `.masks` table and a `.candidates` file in entity then local point order. Each little-endian 32-bit word contains four groups of six bits, from low to high. Margins are 0, 1, 2 and 4. Depth allowances within each group are 0, 1, 2, 4, 8 and 16 ULPs.
 - The runner checks the exact masks across runs, paused repeats and overlap controls. The probe checks that every strict winner survives and increasing either allowance never removes a point. The runner fails if no setting preserves every hardware winner across the entire suite. A passing mask only establishes point retention for those views.
+
+## Verify compaction and draw arguments
+
+The headless run also builds a separate bitset for **1/256 px and 4 ULPs**. Both layers mark the same point. After the visibility passes, [compact.wgsl](../../crates/bevy_voxel_anim/src/render/diagnostics/compact.wgsl) scans up to 128 words per batch and writes ordered local point indices and one indexed indirect command per character. The [job table](../../crates/bevy_voxel_anim/src/render/diagnostics/job.wgsl) uses draw order for commands and posed-centre offsets for remap ranges.
+
+- The CPU checks every bit, live index and command field against the original candidate mask (bit 9). Empty draws have zero indices. Each `.draws` row includes the start of the reserved range and the verified survivor count.
+- Open `compaction.csv` to compare retained points, empty commands, batch counts and scratch bytes by frame. Padding lanes have no input word. The remap column includes any gaps between ranges. The three byte columns cover the bitset, remap and commands only.
+- The runner requires zero missing hardware winners at this setting. Repeated candidate words and matching CPU scans establish remap identity. Commands must agree in draw order after mapping character slots to entities.
+
+Exercise partial words, multi-batch models, separate views and command reuse without an installed catalogue using the GPU test below.
+
+```powershell
+cargo test --locked -p bevy_voxel_anim --features visibility-probe --lib compact_points_and_commands -- --ignored
+```
 
 ## Inspect one scene
 

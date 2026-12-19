@@ -17,11 +17,12 @@ use bevy::{
 pub(super) struct Visibility {
     pub(super) raster: ComputePipeline,
     pub(super) reduce: ComputePipeline,
+    pub(super) compact: ComputePipeline,
 }
 
 impl Visibility {
     fn new(device: &RenderDevice) -> Self {
-        let source = include_str!("project.wgsl");
+        let source = concat!(include_str!("job.wgsl"), "\n", include_str!("project.wgsl"));
         let module = device.create_and_validate_shader_module(ShaderModuleDescriptor {
             label: Some("7C.2"),
             source: ShaderSource::Wgsl(source.into()),
@@ -39,6 +40,7 @@ impl Visibility {
         Self {
             raster: build("raster"),
             reduce: build("leftovers"),
+            compact: super::compaction::pipeline(device),
         }
     }
 }

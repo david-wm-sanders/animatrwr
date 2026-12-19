@@ -24,6 +24,7 @@ use std::{
     sync::{Arc, OnceLock},
 };
 
+mod compaction;
 mod pipelines;
 use pipelines::Pipelines;
 
@@ -77,6 +78,10 @@ pub struct CharacterDraw {
     /// bits, each margin (0, 1, 2, 4 subpixel units) holds six depth tests
     /// (0, 1, 2, 4, 8, 16 ULPs behind the nearest reliable occluder).
     pub candidates: Vec<u32>,
+    /// Number of validated local indices in this draw's GPU-written prefix.
+    pub survivors: u32,
+    /// Start of this character's reserved region in the per-view remap.
+    pub remap_start: u32,
 }
 
 /// Hardware and compute results for one 4× MSAA view, before resolve.
@@ -300,6 +305,8 @@ mod tests {
             entity: Entity::PLACEHOLDER,
             points: MAX_POINTS,
             candidates: Vec::new(),
+            survivors: 0,
+            remap_start: 0,
         });
         assert_eq!(decode_rank(0, &draws), 0);
         assert_eq!(decode_rank(1, &draws), (511 << 15) + 1);

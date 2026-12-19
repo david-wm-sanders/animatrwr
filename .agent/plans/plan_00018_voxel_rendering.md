@@ -1,6 +1,6 @@
 # animatrwr — Voxel rendering and GPU draw strategies
 
-**Status** — 7C.2c.1 complete · Review conservative visibility before compaction · Bevy 0.20.1
+**Status** — 7C.2c.2 complete · Review GPU compaction before the indirect redraw · Bevy 0.20.1
 
 Can we render the existing voxel point buffers directly, keep the depth-aware outlines and sustain 60 FPS in a fully visible LAB BENCH grid? Investigate frame time, geometry memory and grid entry cost separately.
 
@@ -35,7 +35,7 @@ Can we render the existing voxel point buffers directly, keep the depth-aware ou
 | 7A | [GPU-built indirect commands and counts](#stage-7a--gpu-built-indirect-commands-and-counts) | [7A.1](#7a1--prepare-candidates-and-resolve-visibility) and [7A.2](#7a2--skin-the-visible-union) verified · [7A.3 signed off](#7a3--submit-and-compare-with-e5) |
 | 7A.4 | [Reduce GPU submission overhead](#7a4--reduce-gpu-submission-overhead) | [Profile complete](#7a4a--isolate-cpu-costs) → [A verified](#7a4b--a--record-once-and-submit-once) → [B approved](#7a4c--b--let-bevy-submit-the-buffer) → [C retained](#7a4d--c--reuse-unchanged-work) → [D retained](#7a4e--d--reduce-cpu-preparation-and-uploads) → [A+B+C+D signed off](#7a4f--compare-and-decide) |
 | 7A.5 | [Make billboard paths permanent](#7a5--make-billboard-paths-permanent) | Complete · Signed off |
-| 7C | [Voxel visibility and surface opacity](#stage-7c--voxel-visibility-and-surface-opacity) | [7C.2c.1 · Conservative visibility](#7c2c1--test-conservative-visibility-before-compaction) complete · Review [7C.2c.2 · Compaction and draw arguments](#7c2c2--compact-points-and-write-draw-arguments) next |
+| 7C | [Voxel visibility and surface opacity](#stage-7c--voxel-visibility-and-surface-opacity) | [7C.2c.1 · Conservative visibility](#7c2c1--test-conservative-visibility-before-compaction) complete · [7C.2c.2 · Compaction and draw arguments](#7c2c2--compact-points-and-write-draw-arguments) complete · Review before [7C.2c.3](#7c2c3--redraw-through-the-index-remap) |
 | 8 | [Verify and decide](#stage-8--verify-and-decide) | Pending · Checkpoint C |
 | Future | [Parallel CPU and GPU pose evaluation](#parallel-cpu-and-gpu-pose-evaluation) | Unscheduled · Keep CPU poses fixed in 6D and 7A |
 
@@ -2476,20 +2476,20 @@ The vanilla grid averages about 2,114 points per character. A 128-lane group cov
 
 **A · Build the per-view bitset**
 
-- [ ] Start with **1/256 px and 4 ULPs**. One ULP is a step between adjacent representable reverse-Z depths. Keep candidates up to four steps behind the nearest reliable occluder, including exact ties. Preserve the 24-setting diagnostic as an independent comparison.
-- [ ] Clear the destination before each fresh visibility evaluation. Atomically OR one bit per character-local point if any main or outline sample survives. Give each character a word-aligned range and mask unused tail bits. Keep separate views and instances of the same model independent.
-- [ ] Allocate a disjoint output range per character sized to its source point count. Reuse the posed-centre offsets as range starts where valid. The full vanilla grid needs about 2.25 MB per view for 562,442 `u32` indices, plus the bitset, commands and any alignment. Only the written prefix of each range is valid.
+- [x] Start with **1/256 px and 4 ULPs**. One ULP is a step between adjacent representable reverse-Z depths. Keep candidates up to four steps behind the nearest reliable occluder, including exact ties. Preserve the 24-setting diagnostic as an independent comparison.
+- [x] Clear the destination before each fresh visibility evaluation. Atomically OR one bit per character-local point if any main or outline sample survives. Give each character a word-aligned range and mask unused tail bits. Keep separate views and instances of the same model independent.
+- [x] Allocate a disjoint output range per character sized to its source point count. Reuse the posed-centre offsets as range starts where valid. The full vanilla grid needs about 2.25 MB per view for 562,442 `u32` indices, plus the bitset, commands and any alignment. Only the written prefix of each range is valid.
 
 **B · Compact in source order**
 
-- [ ] Assign consecutive words to consecutive lanes. Use `countOneBits` on each word and an exclusive prefix sum in workgroup memory. Out-of-range lanes contribute zero and participate in every barrier.
-- [ ] Enumerate each word's set bits from low to high. Write the original model-local point index at `range_start + prior_batch_total + lane_prefix + rank_in_word`. Carry the batch total across 4,096-point boundaries. Preserve source order across words and batches.
+- [x] Assign consecutive words to consecutive lanes. Use `countOneBits` on each word and an exclusive prefix sum in workgroup memory. Out-of-range lanes contribute zero and participate in every barrier.
+- [x] Enumerate each word's set bits from low to high. Write the original model-local point index at `range_start + prior_batch_total + lane_prefix + rank_in_word`. Carry the batch total across 4,096-point boundaries. Preserve source order across words and batches.
 
 For example, visibility bits `1 0 1 1 0 0 1 0` in point order produce local indices `[0, 2, 3, 6]`. The four survivors need 24 shared indices and two instances.
 
 **C · Emit the command in the same dispatch**
 
-- [ ] Give each workgroup a fixed command destination in the view's original binding run and draw order. Once the final count is available, one lane writes the complete 20-byte [indexed command](../../crates/bevy_voxel_anim/src/voxel_commands.wesl). Use a buffer with storage and indirect usage. No separate dispatch or CPU readback is needed to turn this count into arguments.
+- [x] Give each workgroup a fixed command destination in the view's original binding run and draw order. Once the final count is available, one lane writes the complete 20-byte [indexed command](../../crates/bevy_voxel_anim/src/voxel_commands.wesl). Use a buffer with storage and indirect usage. No separate dispatch or CPU readback is needed to turn this count into arguments.
 
 | Field | Value | Reason |
 | --- | --- | --- |
@@ -2502,9 +2502,32 @@ The survivor count sizes **one draw**. E6's [command compaction](../../crates/be
 
 **D · Validate before drawing**
 
-- [ ] Compare every compacted prefix and command against a CPU scan of the corresponding 7C.2c.1 candidate bits. Verify sorted unique indices, exact counts, capacity, draw order and unchanged neighbouring ranges. Use readback for diagnostics only.
-- [ ] Cover empty, full, sparse and alternating masks, partial words, 31/32/33 and 4,095/4,096/4,097 points, and the 16,384-point probe limit. Include sparse character slots, multiple views, repeated models and a non-empty to empty transition.
-- [ ] Repeat the 216-frame matrix twice. Require identical point identities and commands after accounting for slot allocation, with zero hardware winners lost. Record scratch memory and batch counts.
+- [x] Compare every compacted prefix and command against a CPU scan of the corresponding 7C.2c.1 candidate bits. Verify sorted unique indices, exact counts, capacity, draw order and unchanged neighbouring ranges. Use readback for diagnostics only.
+- [x] Cover empty, full, sparse and alternating masks, partial words, 31/32/33 and 4,095/4,096/4,097 points, and the 16,384-point probe limit. Include sparse character slots, multiple views, repeated models and a non-empty to empty transition.
+- [x] Repeat the 216-frame matrix twice. Require identical point identities and commands after accounting for slot allocation, with zero hardware winners lost. Record scratch memory and batch counts.
+
+**Results · based on `238d073`.** The [projection shader](../../crates/bevy_voxel_anim/src/render/diagnostics/project.wgsl) directly tests 1/256 px and 4 ULPs alongside the original sweep, sharing the inset depth plane. The [compaction shader](../../crates/bevy_voxel_anim/src/render/diagnostics/compact.wgsl) writes the remap and fixed indexed commands in one dispatch. Each workgroup scans 128 word populations in 512 bytes of shared memory, subtracts the current population to obtain an exclusive offset and carries the total into the next batch. Lane zero emits the command even for an empty result.
+
+**Verification.** Two 216-frame runs on the RTX 5070 Ti (Vulkan 617.42, 4× MSAA) each checked **23,705 commands and 10,380,042 remapped indices** against the CPU scan of candidate bit 9. Every one of the 10,166,492 hardware winners survived. Every command field, per-character prefix, padding bit and reserved range passed the [readback checks](../../crates/bevy_voxel_anim/src/render/diagnostics/compaction.rs). Commands repeated in draw order after mapping slots to entities. All strict counters matched the recorded CSV. The first run's 216 candidate files and 216 mask tables also matched the local 7C.2c.1 evidence byte for byte.
+
+| View per run | Commands | Empty | Scan batches | Characters needing a second batch |
+| --- | ---: | ---: | ---: | ---: |
+| Full grids, both sizes | 13,832 | 0 | 13,988 | 156 |
+| Partial grids, both sizes | 9,757 | 242 | 9,908 | 151 |
+| Single characters and overlap controls | 116 | 0 | 116 | 0 |
+| **All frames** | **23,705** | **242** | **24,012** | **307** |
+
+The full grid needed **2.33 MB per view** for the 70,836-byte bitset, 2,249,768-byte remap and 5,320-byte command buffer. This excludes the shared job table (5,320 bytes), depth planes, existing assets and audit readbacks. Of 266 characters, 263 fit one batch and three required two. Across all scenes, 48.54% of lane slots had no input word. This measures padding, not GPU utilisation.
+
+The [synthetic GPU test](../../crates/bevy_voxel_anim/src/render/diagnostics/compaction/tests.rs) dispatched two independent views with complementary masks, sparse slots, guard words, set padding bits and reused outputs. All word and batch boundaries passed. The live probe still captures one view at a time. Formatting, default workspace check, both standard Clippy checks and strict feature Clippy passed. Workspace tests passed 340 with 43 ignored. The opt-in run passed five example tests and 63 plugin tests with 21 ignored, including the GPU test run separately below.
+
+```powershell
+cargo test --locked -p bevy_voxel_anim --features visibility-probe --lib compact_points_and_commands -- --ignored
+cargo build --locked --features visibility-probe --example voxel_visibility
+python tools/voxel-visibility/compare.py --output target/voxel-rendering/238d073/7c2c2/matrix --check-reference
+```
+
+The [probe guide](../../tools/voxel-visibility/README.md#verify-compaction-and-draw-arguments) explains the local `compaction.csv`. Keep fixed slots and 128 lanes for the first redraw. Only partial grids had empty commands. Consider timing 64 lanes against 128 in 7C.2c.4 before adding a hierarchical scan or a separate pass to remove empty commands. No indirect draw consumed these buffers yet, so image parity and frame-time savings remain open.
 
 **Review before 7C.2c.3** — Inspect compacted indices and GPU-written commands together. Keep the production renderer unchanged.
 
@@ -2641,7 +2664,8 @@ flowchart LR
 | 7A.5 · Permanent paths | [Migration and checks](#7a5--make-billboard-paths-permanent) · `84f4e08` · All four paths verified | Signed off for squash merge into main. Start 7C.1 on a separate branch. |
 | 7C · Per-voxel visibility | [7C.1](#7c1--measure-which-voxels-contribute) · `8e735d7` · 8.77% and 18.96% of paused full-grid points contributed | Proceed with 7C.2a–b. Review coverage and ownership before compaction or timing. |
 | 7C · Coverage and ownership | [7C.2a–b](#7c2ab-results--c6e1916) · `c6e1916` · 1,629 sample differences and 167 missed voxel occurrences | Test conservative retention before compaction. |
-| 7C · Conservative visibility | [7C.2c.1](#7c2c1--test-conservative-visibility-before-compaction) · based on `696edae` · all winners retained in 216 frames twice | Review 1/256 px and 4 ULPs before 7C.2c.2. |
+| 7C · Conservative visibility | [7C.2c.1](#7c2c1--test-conservative-visibility-before-compaction) · based on `696edae` · all winners retained in 216 frames twice | Used 1/256 px and 4 ULPs in 7C.2c.2. |
+| 7C · GPU compaction | [7C.2c.2](#7c2c2--compact-points-and-write-draw-arguments) · based on `238d073` · 23,705 commands per run, zero lost winners | Review fixed slots before 7C.2c.3. |
 | 7C · Reproducibility | [7C.2b.1](#7c2b1--preserve-the-visibility-research-infrastructure) · Opt-in feature and two 216-frame runs | All counters reproduced. Review before changing the mask. |
 | 7C · Surface opacity | User preference · [7C.3](#7c3--fade-the-winning-surface) | Apply opacity once to the frontmost surface of each character. Try a bottom-to-top reveal. |
 | C · Production recommendation | | |

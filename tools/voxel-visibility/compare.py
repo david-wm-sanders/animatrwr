@@ -111,6 +111,36 @@ def mask_rows(folder, row):
         yield {"case": row["case"], "frame": row["frame"], **data}
 
 
+def compaction_row(out, mask):
+    """The probe checks every bit, remap entry and command against candidate bit 9."""
+    case = mask["case"]
+    label = mask["frame"].split("-", 1)[1]
+    path = Path(case) / f"{label}.draws"
+    draws, repeat = (read_rows(out / run / path) for run in ("first", "repeat"))
+    # The Rust checks validate first_instance against the current slot.
+    # Compare commands in submission order with that slot mapped to its entity.
+    def commands(rows):
+        return [(d["entity"], int(d["survivors"]) * 6) for d in rows]
+
+    require(commands(draws) == commands(repeat), f"Compacted commands changed at {path}")
+    counts = [int(d["points"]) for d in draws]
+    kept = [int(d["survivors"]) for d in draws]
+    require(mask["missing"] == 0 and sum(kept) == mask["retained"] and
+            all(0 <= k <= n for k, n in zip(kept, counts, strict=True)),
+            f"Incorrect compacted totals at {path}")
+    end = 0
+    for draw in sorted(draws, key=lambda d: int(d["remap_start"])):
+        start = int(draw["remap_start"])
+        require(start >= end, f"Overlapping remap ranges at {path}")
+        end = start + int(draw["points"])
+    words = sum((n + 31) // 32 for n in counts)
+    batches = [(n + 4095) // 4096 for n in counts]
+    return {**mask, "commands": len(draws), "empty": kept.count(0),
+            "batches": sum(batches), "multi_batch": sum(n > 1 for n in batches),
+            "padding_lanes": sum(batches) * 128 - words,
+            "mask_bytes": words * 4, "remap_bytes": end * 4, "command_bytes": len(draws) * 20}
+
+
 def report_masks(out, rows):
     frames = [mask for row in rows for mask in mask_rows(out / "first" / row["case"], row)]
     totals = {}
@@ -120,11 +150,16 @@ def report_masks(out, rows):
         group["frames_with_loss"] += int(mask["missing"] > 0)
         for name in ("submitted", "reference", "retained", "missing", "extra"):
             group[name] = group.get(name, 0) + mask[name]
-    for name, records in (("masks", frames), ("mask-summary", list(totals.values()))):
+    compacted = [compaction_row(out, m) for m in frames if (m["margin"], m["ulps"]) == (1, 4)]
+    require(len(compacted) == len(rows), "Missing compaction frames")
+    for name, records in (("masks", frames), ("mask-summary", list(totals.values())),
+                          ("compaction", compacted)):
         with (out / f"{name}.csv").open("w", encoding="utf-8", newline="") as stream:
             writer = csv.DictWriter(stream, fieldnames=records[0])
             writer.writeheader()
             writer.writerows(records)
+    print(f"Verified {sum(c['commands'] for c in compacted):,} commands and "
+          f"{sum(c['retained'] for c in compacted):,} compacted indices per run.")
     passing = [t for t in totals.values() if not t["missing"]]
     require(passing, f"No setting preserved every hardware winner. See {out / 'mask-summary.csv'}")
     best = min(passing, key=lambda t: t["extra"])
@@ -149,7 +184,7 @@ def run_case(exe, root, scene, size, previous):
             check_controls(folder, ext)
         check_control_masks(folder)
     else:
-        for ext in ("csv", "ids", "bits", "coverage", "compute", "masks", "candidates"):
+        for ext in ("csv", "ids", "bits", "coverage", "compute", "masks", "candidates", "draws"):
             require((folder / f"pause0.{ext}").read_bytes() == (folder / f"pause1.{ext}").read_bytes(),
                     f"Paused repeat changed in {folder} ({ext})")
     for label in labels:

@@ -22,16 +22,6 @@ struct Character {
     widths: u32,
 }
 
-// One job per character in hardware draw order. The slot indexes persistent
-// character data. The job's position in the array determines depth tie order.
-struct Job {
-    slot: u32,
-    count: u32,
-    // First posed point in centres, then first coverage word in ledger.
-    centre_start: u32,
-    coverage_start: u32,
-}
-
 @group(0) @binding(0) var<uniform> cam: Camera;
 @group(0) @binding(1) var<storage, read> characters: array<Character>;
 @group(0) @binding(2) var<storage, read> centres: array<vec4<f32>>;
@@ -52,8 +42,9 @@ struct Job {
 @group(0) @binding(7) var<storage, read> reference: array<u32>;
 
 // The first three planes hold nearest depths for reliable occluders at
-// margins 1, 2 and 4. The tail holds one mask per posed point, both layers
-// combined. Margin zero reuses the strict depth plane above.
+// margins 1, 2 and 4. Next come the original 24-setting masks, one word
+// per posed point, then a word-aligned bitset per character for compact.wgsl.
+// Margin zero reuses the strict depth plane above.
 @group(0) @binding(8) var<storage, read_write> conservative: array<atomic<u32>>;
 
 // Standard Vulkan 4× sample locations in 1/256 pixel units.
@@ -145,6 +136,7 @@ fn raster(@builtin(global_invocation_id) id: vec3<u32>) {
     let inner_hi = vec2<i32>(min(tr.x, br.x), min(bl.y, br.y));
     let stride = cam.size.x * cam.size.y * 4u;
     var keep = 0u;
+    var survives = false;
     let start = max((lo - 4) >> vec2<u32>(8u), vec2<i32>(0));
     let end = min((hi + 4 + 255) >> vec2<u32>(8u), vec2<i32>(cam.size));
     if any(end <= start) { return; }
@@ -200,6 +192,12 @@ fn raster(@builtin(global_invocation_id) id: vec3<u32>) {
                         keep |= depth_mask(z, nearest) << (6u * (j + 1u));
                     }
                 }
+                // Test the chosen setting directly, independently of the
+                // 24-bit audit result. Plane zero uses a 1/256 px inset.
+                // Four positive float steps tolerate near ties in reverse Z.
+                if !survives && all(pos >= lo - 1) && all(pos < hi + 1) {
+                    survives = z + 4u >= atomicLoad(&conservative[i]);
+                }
                 if !hit { continue; }
 
                 // Pass 1 checks coverage even for points that lose on depth.
@@ -225,6 +223,11 @@ fn raster(@builtin(global_invocation_id) id: vec3<u32>) {
                 }
             }
         }
+    }
+    // Main and outline can mark the same point. Only the compact pass
+    // assigns destinations, once both layers have finished writing.
+    if survives {
+        atomicOr(&conservative[job.mask_start + point / 32u], 1u << (point % 32u));
     }
     if keep != 0u {
         atomicOr(&conservative[3u * stride + job.centre_start + point], keep);

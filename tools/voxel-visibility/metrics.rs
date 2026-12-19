@@ -209,9 +209,13 @@ pub(super) fn save(dir: &Path, label: &str, frame: &Frame, keep_samples: bool) -
     )?;
     writeln!(csv, "{}", fields.map(|v| v.to_string()).join(","))?;
     let mut draws = fs::File::create(path("draws"))?;
-    writeln!(draws, "slot,entity,points")?;
+    writeln!(draws, "slot,entity,points,remap_start,survivors")?;
     for d in &frame.draws {
-        writeln!(draws, "{},{:?},{}", d.slot, d.entity, d.points)?;
+        writeln!(
+            draws,
+            "{},{:?},{},{},{}",
+            d.slot, d.entity, d.points, d.remap_start, d.survivors
+        )?;
     }
     words(&path("bits"), &reference)?;
     if keep_samples {
