@@ -1,5 +1,10 @@
-// Diagnostic rasteriser for the two reference viewports, 4× MSAA, reverse Z.
-// Two ordered dispatches let ordinary 32-bit atomics resolve depth, then ties.
+// 3 of 3 — Predict sample ownership in compute and compare with hardware.
+// Replay::capture in replay.rs dispatches these steps in order.
+//   raster(0)  — Find the nearest depth at each sample.
+//   raster(1)  — Break ties at that depth and check every coverage hit.
+//   leftovers  — Count hardware hits that compute missed.
+// Hardware IDs and coverage bits explain discrepancies. They never choose
+// the compute winner. Frame::prediction in mod.rs decodes the result.
 struct Camera {
     clip_from_world: mat4x4<f32>,
     world_from_view: mat4x4<f32>,
@@ -17,9 +22,12 @@ struct Character {
     widths: u32,
 }
 
+// One job per character in hardware draw order. The slot indexes persistent
+// character data. The job's position in the array determines depth tie order.
 struct Job {
     slot: u32,
     count: u32,
+    // First posed point in centres, then first coverage word in ledger.
     centre_start: u32,
     coverage_start: u32,
 }
@@ -28,6 +36,16 @@ struct Job {
 @group(0) @binding(1) var<storage, read> characters: array<Character>;
 @group(0) @binding(2) var<storage, read> centres: array<vec4<f32>>;
 @group(0) @binding(3) var<storage, read> jobs: array<Job>;
+
+// Shared with owners.wesl and Replay::jobs/readback. Indices are u32 words.
+//     0–511   coverage start per character slot
+//   512–514   tile side in pixels, duplicate hardware hits, oversized footprints
+//   515–516   compute-only hits, main then outline
+//   517–518   hardware-only hits, main then outline
+//   519       words per point per layer
+//   520–521   all hardware hits, main then outline
+//   522–527   reserved
+//   528 onward   coverage bits ordered by draw, point, layer, pixel and sample
 @group(0) @binding(4) var<storage, read_write> ledger: array<atomic<u32>>;
 @group(0) @binding(5) var<storage, read_write> depth: array<atomic<u32>>;
 @group(0) @binding(6) var<storage, read_write> ranks: array<atomic<u32>>;
@@ -42,12 +60,16 @@ fn project(world: vec3<f32>) -> vec4<f32> {
     return cam.clip_from_world * vec4<f32>(world, 1.0);
 }
 
+// Match skinned_billboard.wesl. Return screen x/y in subpixel units and
+// reverse-Z depth in [0, 1]. Only x/y are rounded to the coverage grid.
 fn vertex(center: vec3<f32>, corner: vec2<f32>, width: f32, bias: f32) -> vec3<f32> {
     let world = center
         + (cam.world_from_view[0].xyz * corner.x + cam.world_from_view[1].xyz * corner.y) * width;
     let clip = project(world);
     let inv_w = 1.0 / clip.w;
     var z = clip.z;
+    // Push the outline away in depth only. Projecting the shifted x/y too
+    // would shrink the outline and alter which samples it reaches.
     if bias > 0.0 && clip.w > 0.0 && clip.z >= 0.0 && clip.z <= clip.w {
         let biased = project(world - cam.world_from_view[2].xyz * bias);
         if biased.w > 0.0 {
@@ -59,7 +81,9 @@ fn vertex(center: vec3<f32>, corner: vec2<f32>, width: f32, bias: f32) -> vec3<f
     return vec3<f32>(round(screen * 256.0), z * inv_w);
 }
 
-// Positive winding in screen coordinates. Include only top and left edges.
+// The cross product tests which side of a directed edge contains the sample.
+// On the edge itself the top-left rule gives the shared diagonal to exactly
+// one triangle. Screen y increases downwards.
 fn edge(a: vec2<i32>, b: vec2<i32>, p: vec2<i32>) -> bool {
     let d = b - a;
     let v = p - a;
@@ -69,6 +93,8 @@ fn edge(a: vec2<i32>, b: vec2<i32>, p: vec2<i32>) -> bool {
 
 @compute @workgroup_size(128)
 fn raster(@builtin(global_invocation_id) id: vec3<u32>) {
+    // X walks the model's points. Each pair of Y rows represents one draw,
+    // main first and outline second. Shorter models skip the padded X lanes.
     let draw = id.y >> 1u;
     let job = jobs[draw];
     let point = id.x;
@@ -77,7 +103,12 @@ fn raster(@builtin(global_invocation_id) id: vec3<u32>) {
     let ch = characters[job.slot];
     let center = centres[job.centre_start + point] * ch.world_from_local;
     let clip = project(center);
+    // The reference views keep billboards clear of the near plane. This
+    // centre test does not clip triangles that straddle it.
     if clip.w <= 0.0 || clip.z < 0.0 || clip.z > clip.w { return; }
+
+    // Both widths are half floats in tenths. The upper 15 bits of pose hold
+    // a non-negative half-float bias with its zero sign bit omitted.
     let width = unpack2x16float(ch.widths)[layer] * 0.1;
     let bias = select(0.0, unpack2x16float(ch.pose >> 17u).x, layer != 0u);
     let a = vertex(center, vec2<f32>(-0.5, 0.5), width, bias);
@@ -90,13 +121,20 @@ fn raster(@builtin(global_invocation_id) id: vec3<u32>) {
     let tr = vec2<i32>(d.xy);
     let lo = min(min(tl, br), min(bl, tr));
     let hi = max(max(tl, br), max(bl, tr));
+    // Round outwards to a half-open pixel rectangle and clip to the viewport.
+    // The triangle tests below still decide coverage at each sample location.
     let start = max(lo >> vec2<u32>(8u), vec2<i32>(0));
     let end = min((hi + 255) >> vec2<u32>(8u), vec2<i32>(cam.size));
     if any(end <= start) { return; }
+    // A larger footprint could wrap two hits onto one bit in owners.wesl.
+    // Signal an invalid measurement so the CPU rejects the frame.
     if any(hi - lo > vec2<i32>(i32(cam.tile) * 256)) {
         atomicAdd(&ledger[514], 1u);
         return;
     }
+    // Hardware uses GreaterEqual, so later primitives win equal depths.
+    // Sorting by draw, then layer, then point reproduces submission order.
+    // The hardware ID sorts by slot, point, layer and cannot break these ties.
     let rank = 1u + ((draw << 15u) | (layer << 14u) | point);
     for (var y = start.y; y < end.y; y++) {
         for (var x = start.x; x < end.x; x++) {
@@ -112,19 +150,33 @@ fn raster(@builtin(global_invocation_id) id: vec3<u32>) {
                 // the resulting error against the hardware depth attachment.
                 let z = bitcast<u32>(select(b.z, c.z, lower));
                 let i = first + lane;
+                // Pass 0. Larger means nearer in reverse Z. Non-negative float
+                // bits sort in the same order as unsigned integers. Finish this
+                // dispatch before selecting IDs so a late depth write cannot
+                // leave an earlier, farther owner attached to the sample.
                 if cam.pass_id == 0u {
                     atomicMax(&depth[i], z);
                     continue;
                 }
-                // The high depth bit and low rank bit carry coverage evidence only.
-                // Neither can change which primitive wins.
+
+                // Pass 1 checks coverage even for points that lose on depth.
+                // Set depth bit 31 if compute covered the hardware winner here.
+                // Its original sign bit was zero. Mask it out for depth tests.
                 let item = 1u + ((job.slot << 15u) | (point << 1u) | layer);
                 if reference[i] == item { atomicOr(&depth[i], 0x80000000u); }
+
+                // Clear the exact bit set by owners.wesl. An already clear bit
+                // means only compute covered this point, layer and sample.
                 let xy = vec2<u32>(pixel) & vec2<u32>(cam.tile - 1u);
                 let bit = (((point * 2u + layer) * cam.tile + xy.y) * cam.tile + xy.x) * 4u + lane;
                 let flag = 1u << (bit & 31u);
                 let old = atomicAnd(&ledger[job.coverage_start + (bit >> 5u)], ~flag);
                 if (old & flag) == 0u { atomicAdd(&ledger[515u + layer], 1u); }
+
+                // Only nearest candidates compete. Store the compute-only flag
+                // below the rank so it follows the winner without changing order.
+                // If both winners covered each other's sample, an ID mismatch
+                // points to depth or tie order rather than a coverage edge.
                 if (atomicLoad(&depth[i]) & 0x7fffffffu) == z {
                     atomicMax(&ranks[i], (rank << 1u) | u32((old & flag) == 0u));
                 }
@@ -133,7 +185,10 @@ fn raster(@builtin(global_invocation_id) id: vec3<u32>) {
     }
 }
 
-// One bit remains for every sample the hardware alone covered.
+// One bit remains for every sample the hardware alone covered. Skip the
+// header and stride by the total invocation count (1024 groups of 128).
+// Each point has two equal-sized tiles, so even tiles are main and odd
+// tiles are outline, including across character boundaries.
 @compute @workgroup_size(128)
 fn leftovers(@builtin(global_invocation_id) id: vec3<u32>) {
     for (var i = 528u + id.x; i < arrayLength(&ledger); i += 128u * 1024u) {
