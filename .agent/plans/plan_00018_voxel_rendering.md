@@ -1,12 +1,12 @@
 # animatrwr — Voxel rendering and GPU draw strategies
 
-**Status** — 7C.4 automated checks passed · Awaiting interactive High review · Bevy 0.20.1
+**Status** — 7C.4 interactive review open · Close-up regression reported · Bevy 0.20.1
 
 Can we render the existing voxel point buffers directly, keep the depth-aware outlines and sustain 60 FPS in a fully visible LAB BENCH grid? Investigate frame time, geometry memory and grid entry cost separately.
 
 **Decision** — Keep the [shared index buffer](#c3--share-one-index-buffer-across-models), D2's shared pose table and [8-byte point records](#52-results) at `1256e24`. Use [`8e98d58`](#pre-64--verify-and-establish-the-pooling-reference) as the full-detail reference for pooling. Keep direct indexed draws. [hollowrwr](archive/plan_00019_hollowrwr.md) lets authors optimise a copy of a model offline. Neither that tool nor further draw experiments block pooling. Stage 4 remains deferred.
 
-**Next** — Review [7C.4](#7c4--try-high-in-the-viewer) in the single viewer and interactive LAB BENCH before adding live statistics. Auto still uses vertex/direct. High is opt-in with `visibility-probe`.
+**Next** — Reproduce the [7C.4 close-up regression](#7c4--try-high-in-the-viewer) with a matched camera sweep. Prioritise [adaptive bypass](#7c6--reuse-or-bypass-compaction) before caching. Auto still uses vertex/direct. High is opt-in with `visibility-probe`.
 
 **Research order** — Interactive visibility → live diagnostics → reuse and bypass → interactive opacity → [Stage 8](#stage-8--verify-and-decide). Then pursue [screen-space outlines](plan_00033_screen_space_outlines.md) and [Ultra compute rasterisation](plan_00025_compute_rasterisation.md#relationship-to-plan-00018). Keep conventional billboards viable throughout.
 
@@ -36,9 +36,9 @@ Can we render the existing voxel point buffers directly, keep the depth-aware ou
 | 7A.4 | [Reduce GPU submission overhead](#7a4--reduce-gpu-submission-overhead) | [Profile complete](#7a4a--isolate-cpu-costs) → [A verified](#7a4b--a--record-once-and-submit-once) → [B approved](#7a4c--b--let-bevy-submit-the-buffer) → [C retained](#7a4d--c--reuse-unchanged-work) → [D retained](#7a4e--d--reduce-cpu-preparation-and-uploads) → [A+B+C+D signed off](#7a4f--compare-and-decide) |
 | 7A.5 | [Make billboard paths permanent](#7a5--make-billboard-paths-permanent) | Complete · Signed off |
 | 7C.1–3 | [Voxel visibility and surface opacity](#stage-7c--voxel-visibility-and-surface-opacity) | [7C.3 · Surface opacity](#7c3--fade-the-winning-surface) prototype complete · Initial visual review positive |
-| 7C.4 | [Try High in the viewer](#7c4--try-high-in-the-viewer) | Automated checks passed · Interactive review pending |
+| 7C.4 | [Try High in the viewer](#7c4--try-high-in-the-viewer) | Automated checks passed · Close-up regression under review |
 | 7C.5 | [Inspect live visibility](#7c5--inspect-live-visibility) | Planned |
-| 7C.6 | [Reuse or bypass compaction](#7c6--reuse-or-bypass-compaction) | Planned · Performance review |
+| 7C.6 | [Reuse or bypass compaction](#7c6--reuse-or-bypass-compaction) | Adaptive bypass first · Performance review |
 | 7C.7 | [Preview surface opacity in the viewer](#7c7--preview-surface-opacity-in-the-viewer) | Planned · Visual review |
 | 8 | [Verify and decide](#stage-8--verify-and-decide) | Pending · Checkpoint C |
 | Future | [Parallel CPU and GPU pose evaluation](#parallel-cpu-and-gpu-pose-evaluation) | Unscheduled · Keep CPU poses fixed in 6D and 7A |
@@ -2775,6 +2775,8 @@ The [latest local preview](../../renders/boots-to-hat-3x-eased-5s.webp) keeps th
 
 **Interactive review** — Run `cargo dev --features visibility-probe -- view soldier_cowboy_pink -a running --graphics high`. Check for `Voxel compaction active` after warm-up. Orbit and zoom through the cowboy, switch packages, fly through LAB BENCH, toggle fullscreen, resize, minimise and restore, return to single view and take an F12 shot. Review before adding diagnostics.
 
+**User comparison · `c3ff190`** — Running the command above, the user saw roughly 400 FPS fall to 30 FPS as the cowboy filled most of the view (about 2.5 to 33.3 ms per frame). Repeating the zoom with `--graphics medium --submission indirect` maintained high FPS. Both requests use compute skinning and indirect drawing. This points to High’s extra visibility and compaction work. Verify the active paths and measure the [same camera sweep in release](plan_00034_voxel_visibility_optimisation.md#stage-1--measure-the-work) before choosing a threshold. Interactive sign-off remains open.
+
 #### 7C.5 — Inspect live visibility
 
 - [ ] Add opt-in bottom-left statistics alongside FPS. For example, `Voxels: 53,602 retained / 562,442 submitted`. Count each original point once across the two instances. Use the same view and frame for both counts. Keep the existing scene total distinct from the submitted count after character culling.
@@ -2785,9 +2787,9 @@ The [latest local preview](../../renders/boots-to-hat-3x-eased-5s.webp) keeps th
 
 #### 7C.6 — Reuse or bypass compaction
 
-- [ ] Profile CPU preparation and submission around warm entry and paused playback. Compare unfiltered indirect, forced compaction and each optimisation separately. Use the [reuse and footprint checklist](#visibility-reuse-and-projected-footprint) for invalidation and camera cases.
-- [ ] First reuse the remap and commands for an unchanged view. Force a fresh visibility pass after a moving occluder, camera change, geometry replacement or buffer reallocation. Check against forced recomputation.
-- [ ] Then vary camera distance at fixed roster and resolution. Estimate projected work before dispatch. Test a whole-view bypass to ordinary indirect drawing for expensive close-ups. Use separate enter and exit thresholds to avoid oscillation. Keep a forced mode for reproducible comparisons.
+- [ ] **First priority · Adaptive bypass.** Vary camera distance at fixed roster and resolution. Compare unfiltered indirect, forced compaction and adaptive High. Estimate projected work before dispatch. For expensive views skip visibility and compaction and issue ordinary indirect draws. Use separate enter and exit thresholds to avoid oscillation.
+- [ ] Profile CPU preparation and submission around warm entry and paused playback. Measure each optimisation separately. Use the [reuse and footprint checklist](#visibility-reuse-and-projected-footprint) for invalidation and camera cases.
+- [ ] Then reuse the remap and commands for an unchanged view. Invalidate on a bypass transition, moving occluder, camera change, geometry replacement or buffer reallocation. Check against forced recomputation.
 
 **Performance review** — Require pixel parity. Report cache hits, bypass frequency, GPU spans, frame times, warm entry and retained memory separately. Decide whether either optimisation earns its complexity. Keep Auto unchanged regardless of the experiment.
 
@@ -2813,7 +2815,7 @@ The [latest local preview](../../renders/boots-to-hat-3x-eased-5s.webp) keeps th
 
 ### Visibility reuse and projected footprint
 
-**Scope for [7C.6](#7c6--reuse-or-bypass-compaction).** Start with unchanged-view reuse and whole-view bypass. Keep mixed draws, kernel changes, coarse visibility and fusion deferred. Compare each experiment separately with both unfiltered and current compacted draws. Keep the full-resolution hardware draw and both layers throughout.
+**Scope for [7C.6](#7c6--reuse-or-bypass-compaction).** Start with whole-view bypass, then try unchanged-view reuse. Keep mixed draws, kernel changes, coarse visibility and fusion deferred. Compare each experiment separately with both unfiltered and current compacted draws. Keep the full-resolution hardware draw and both layers throughout.
 
 **Why the closer view costs more.** The [partial camera](../../src/plugins/viewer/camera.rs) moves to 30% of the full offset. At the grid centre a square projects about 3.33× wider and covers 11.11× the area. This is an example at one depth. The [visibility kernel](../../crates/bevy_voxel_anim/src/render/diagnostics/visible.wgsl) visits bounding pixels and four sample locations per pixel for each layer. Depth must cover the footprint. The mask can exit at the first surviving sample.
 
@@ -2825,15 +2827,18 @@ The [latest local preview](../../renders/boots-to-hat-3x-eased-5s.webp) keeps th
 
 Hardware counters are medians of four run medians from the existing A-side timestamp logs. The 4.45× fragment increase alongside 35% fewer vertices supports the footprint hypothesis. Compute loop iterations, atomic collisions, memory bandwidth and lane divergence remain unmeasured.
 
-**1 · Reuse an unchanged view first.**
+**1 · Avoid expensive footprints.**
+
+- [ ] Measure pixel bounds, actual sample visits and early exits per layer against projected width. First try a whole-view bypass when predicted visibility cost exceeds drawing everything. Measure the crossover and use separate enter and exit thresholds. For a mixed path, draw large bypassed points unfiltered in original order. Omitting them as occluders can retain extra work but must never hide a winner.
+
+**2 · Reuse an unchanged view.**
 
 - [ ] Cache the completed remap and indirect commands per view. On a hit, skip job upload, clear, depth, mask, scan and argument writes. Still issue the opaque draw. Keep the buffers valid and verify submission counters. A pause alone cannot establish a hit.
 - [ ] Start with exact input equality or reliable change generations. Cover camera and projection, viewport and sample pattern, visible set and order, geometry, posed centres, transforms, both widths, depth bias, slot and offset assignments, pipeline settings and buffer lifetimes. Invalidate on resize, reallocation, view removal or device recreation. Include opaque scene depth if it later participates. Avoid reading GPU data back to decide.
 - [ ] One moving occluder can uncover a stationary character. Invalidate the entire affected view first. Test paused and static playback, camera drags, a moving foreground actor, slot reuse, empty views and two cameras. Later consider retaining static depth separately, combining it with fresh moving depth and retesting affected masks. Verify hits, misses, invalidation costs and pixel parity against forced recomputation.
 
-**2 · Avoid expensive footprints.**
+**Later experiments · [Plan 34](plan_00034_voxel_visibility_optimisation.md#progress)**
 
-- [ ] Measure pixel bounds, actual sample visits and early exits per layer against projected width. First try a whole-view bypass when predicted visibility cost exceeds drawing everything. Measure the crossover and use separate enter and exit thresholds. For a mixed path, draw large bypassed points unfiltered in original order. Omitting them as occluders can retain extra work but must never hide a winner.
 - [ ] Compare analytic rectangle interiors with exact edge tests along the boundary. Preserve clipping, depth bias, diagonal rules and sample positions. Try testing main then outline in one mask invocation, returning after either survives. Both layers still contribute to depth. Measure divergence and occupancy.
 - [ ] Compare [coarse conservative depth and tile ownership](plan_00025_compute_rasterisation.md#coarse-visibility-and-atomic-contention). Keep fusion with compaction separate. A 7–10 µs scan leaves little direct saving compared with depth traversal.
 
@@ -2948,5 +2953,5 @@ flowchart LR
 | 7C · Performance | [7C.2c.4C](#7c2c4--verify-parity-and-measure-the-hybrid-path) · `0e4c2f1` · 48 Standard processes, 16 timestamp runs and two command audits | Full-grid GPU time fell, partial-grid GPU time rose. No frame-time win. Review before 7C.3. |
 | 7C · Reproducibility | [7C.2b.1](#7c2b1--preserve-the-visibility-research-infrastructure) · Opt-in feature and two 216-frame runs | All counters reproduced. Review before changing the mask. |
 | 7C · Surface opacity | [7C.3](#7c3--fade-the-winning-surface) · `93aaea3` · opaque and transparent endpoints matched, half opacity independent of thickness | Positive initial visual feedback. Probe retention and production integration remain open. |
-| 7C · Interactive High | [7C.4](#7c4--try-high-in-the-viewer) · Based on `927d692` · Ten matched viewer shots and two complete redraw audits | Awaiting interactive review before 7C.5. |
+| 7C · Interactive High | [7C.4](#7c4--try-high-in-the-viewer) · Ten matched viewer shots and two redraw audits. User reported a close-up slowdown on High while Medium indirect stayed fast. | Prioritise adaptive bypass. Interactive review remains open. |
 | C · Production recommendation | | |

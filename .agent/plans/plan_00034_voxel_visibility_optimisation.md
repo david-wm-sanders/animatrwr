@@ -1,6 +1,6 @@
 # animatrwr — Optimise GPU voxel visibility
 
-**Status** — Proposed · Awaiting [Plan 18’s interactive High review](plan_00018_voxel_rendering.md#7c4--try-high-in-the-viewer) · Reference `78861fa`
+**Status** — Close-up comparison next · Adaptive bypass is the first optimisation · Reference `78861fa`
 
 When is it cheaper to identify hidden voxels than to draw them all? Keep the distant grid’s GPU savings, avoid paying for expensive close-up visibility tests and preserve every visible main and outline sample.
 
@@ -59,15 +59,18 @@ Reuse and cost-based bypass are proposed additions to the [current submission pa
 
 ## Stage 1 — Measure the work
 
+- [x] Compare the running pink cowboy interactively. The [7C.4 user review](plan_00018_voxel_rendering.md#7c4--try-high-in-the-viewer) found roughly 400 → 30 FPS on High while Medium indirect stayed fast at close range. Exact Medium timings were not recorded.
+- [ ] Replay a fixed camera sweep in release with Medium indirect and forced High, then hold identical close poses. Record physical viewport size, active path, projected widths, depth and mask times and frame times. Check for a change as individual layers cross the shader’s 127 px arithmetic safety limit. Determine the performance crossover independently of that safety limit.
 - [ ] Reuse [7C.5 live statistics](plan_00018_voxel_rendering.md#7c5--inspect-live-visibility). Distinguish scene points, submitted points, retained points and true winners. Count a point once when both layers contribute.
 - [ ] Reproduce full and partial grids, then move the camera with a fixed submitted roster. Include one close character, a paused camera pan and a stationary pause. Compare 800 × 600 and 1920 × 1080.
 - [ ] Instrument the [visibility shader](../../crates/bevy_voxel_anim/src/render/diagnostics/visible.wgsl) in a separate run. Count bounding pixels, samples visited, first surviving sample, depth updates and mask writes per layer. Group by projected width. Separate skipped work from conservative retention.
 
 ## Stage 2 — Reuse or bypass visibility
 
+- [ ] **Adaptive bypass first.** Estimate work before dispatch from submitted point counts and projected main and outline areas. Use CPU-side inputs without GPU readback. When unfiltered drawing wins, skip the visibility clear, depth, mask and compaction passes for the entire view. Keep High selected.
+- [ ] Sweep in both directions with separate enter and exit thresholds. Check that close-up frame times approach Medium indirect within measured noise, the distant grid still compacts and neither transition flickers or reuses stale commands. Record prediction cost and bypass frequency.
 - [ ] Follow [7C.6](plan_00018_voxel_rendering.md#7c6--reuse-or-bypass-compaction) and its [invalidation checklist](plan_00018_voxel_rendering.md#visibility-reuse-and-projected-footprint). On an exact per-view hit reuse the remap and commands, skip visibility and compaction, and still draw. Compare with forced recomputation after camera motion, pose changes, slot reuse, resize and buffer replacement.
 - [ ] Invalidate the whole view when an occluder moves. Test a stationary character emerging behind it. Consider caching static depth separately only if measurements justify retesting affected masks.
-- [ ] Estimate projected work before dispatch. Find where unfiltered drawing wins, then use distinct thresholds for entering and leaving bypass. Record prediction cost, hit rate, bypass frequency and oscillation during a slow zoom.
 - [ ] **Optional mixed submission.** If one large foreground character makes whole-view bypass wasteful, draw large characters unfiltered and compact distant ones. Preserve draw order. Omitting a bypassed occluder from depth may keep extra points. Verify no contributor disappears and count extra draw calls.
 
 **Checkpoint A** — Decide which policies to retain. Identify the most expensive remaining camera cases. Force recomputation for subsequent kernel comparisons so caching or bypass cannot hide their cost.
