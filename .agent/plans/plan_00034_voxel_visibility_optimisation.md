@@ -1,0 +1,127 @@
+# animatrwr — Optimise GPU voxel visibility
+
+**Status** — Proposed · Awaiting [Plan 18’s interactive High review](plan_00018_voxel_rendering.md#7c4--try-high-in-the-viewer) · Reference `78861fa`
+
+When is it cheaper to identify hidden voxels than to draw them all? Keep the distant grid’s GPU savings, avoid paying for expensive close-up visibility tests and preserve every visible main and outline sample.
+
+## Progress
+
+| Stage | Experiment | Status |
+| --- | --- | --- |
+| 1 | [Measure the work](#stage-1--measure-the-work) | Pending · Plan 18, 7C.5 |
+| 2 | [Reuse or bypass visibility](#stage-2--reuse-or-bypass-visibility) | Pending · Plan 18, 7C.6 · A |
+| 3 | [Test both layers together](#stage-3--test-both-layers-together) | Proposed |
+| 4 | [Simplify interior coverage](#stage-4--simplify-interior-coverage) | Proposed · B |
+| 5 | [Try reduced-resolution depth](#stage-5--try-reduced-resolution-depth) | Proposed |
+| 6 | [Reduce competing atomic writes](#stage-6--reduce-competing-atomic-writes) | Proposed · C |
+| 7 | [Give each tile one owner](#stage-7--give-each-tile-one-owner) | Conditional |
+| 8 | [Fuse the mask and compaction](#stage-8--fuse-the-mask-and-compaction) | Conditional · D |
+
+Use Plan 18 for the viewer controls, 7C.5 and 7C.6 implementation results and any decision to ship High. Link those results here once. Use this plan to compare the follow-up experiments. Stop at each lettered checkpoint and revise the shortlist together. The later experiments can proceed independently of [surface opacity](plan_00018_voxel_rendering.md#7c7--preview-surface-opacity-in-the-viewer).
+
+## Why start with visibility?
+
+Historical [7C.2c.4C measurements](plan_00018_voxel_rendering.md#7c2c4--verify-parity-and-measure-the-hybrid-path) during playback at 800 × 600 with 4× MSAA. These are headless GPU timings from before interactive High. Remeasure on the experiment revision.
+
+| Work | Full grid | Closer partial grid |
+| --- | ---: | ---: |
+| Unfiltered opaque draw | 422.7 µs | 243.2 µs |
+| Visibility including clear | 170.1 µs | 329.7 µs |
+| ↳ Depth generation | 81.9 µs | 197.0 µs |
+| ↳ Mask testing | 74.5 µs | 118.9 µs |
+| Compaction and arguments | 7.6 µs | 9.5 µs |
+| Compacted opaque draw | 27.4 µs | 55.9 µs |
+| Paired change in overall GPU span | −18.5% | +28.1% |
+
+In the closer view, visibility alone took longer than the entire unfiltered opaque draw. At the grid centre the closer camera makes a billboard roughly 3.3× wider and 11.1× larger in area. The camera also changes the visible roster. Isolate footprint, overlap and character count before attributing the regression to any one cause. The full-grid GPU saving did not translate into a reliable playing frame-time improvement.
+
+## Current pipeline and comparison rules
+
+```mermaid
+flowchart LR
+    S[Posed centres] --> V{View decision}
+    V -->|Recompute| D[Clear and build depth for both layers]
+    D --> M[Keep points visible in either layer]
+    M --> C[Compact ordered indices and write commands]
+    C --> H[Full-resolution hardware draw]
+    V -->|Exact cache hit| R[Reuse remap and commands]
+    R --> H
+    V -->|Bypass| U[Unfiltered indirect commands]
+    U --> H
+```
+
+Reuse and cost-based bypass are proposed additions to the [current submission path](../../crates/bevy_voxel_anim/src/render/indirect/hybrid.rs). Preserve the existing fallback for unsupported views. Keep Auto, F12 and Photographrwr unchanged.
+
+- **Compare three paths.** Use unfiltered Medium indirect for image correctness and the cost of drawing everything. Use forced full-resolution High for the existing visibility cost. Change one decision per candidate, then remeasure combinations that earned their place.
+- **Protect every winner.** Run the [visibility probe with `--redraw`](../../tools/voxel-visibility/README.md#test-the-indirect-redraw) and exercise the candidate in the [viewer comparison](../../tests/voxel_submission/interactive.rs). Verify the intended path ran. Require zero missing hardware winners, identical resolved RGBA, stable point order and valid indirect commands. Count extra survivors separately. Include one-sample gaps, outline-only winners, ties, near-plane crossings, empty views and subpixel movement.
+- **Time separately.** Follow the [LAB BENCH workflow](../skills/benchmark-lab-bench/SKILL.md) in release builds. Alternate matched runs, establish same-path noise and keep blocking readback and diagnostic counters out of timings. Record GPU stages, CPU preparation, frame median and p95, warm entry and peak scratch allocation. Confirm consequential regressions in windowed runs.
+- **Record evidence.** Save reproducible settings, revision, adapter, driver, commands and raw results under `target/voxel-visibility/<revision>/<experiment>/`. Summarise findings at each checkpoint. Keep rejected variants reproducible without adding permanent switches.
+
+## Stage 1 — Measure the work
+
+- [ ] Reuse [7C.5 live statistics](plan_00018_voxel_rendering.md#7c5--inspect-live-visibility). Distinguish scene points, submitted points, retained points and true winners. Count a point once when both layers contribute.
+- [ ] Reproduce full and partial grids, then move the camera with a fixed submitted roster. Include one close character, a paused camera pan and a stationary pause. Compare 800 × 600 and 1920 × 1080.
+- [ ] Instrument the [visibility shader](../../crates/bevy_voxel_anim/src/render/diagnostics/visible.wgsl) in a separate run. Count bounding pixels, samples visited, first surviving sample, depth updates and mask writes per layer. Group by projected width. Separate skipped work from conservative retention.
+
+## Stage 2 — Reuse or bypass visibility
+
+- [ ] Follow [7C.6](plan_00018_voxel_rendering.md#7c6--reuse-or-bypass-compaction) and its [invalidation checklist](plan_00018_voxel_rendering.md#visibility-reuse-and-projected-footprint). On an exact per-view hit reuse the remap and commands, skip visibility and compaction, and still draw. Compare with forced recomputation after camera motion, pose changes, slot reuse, resize and buffer replacement.
+- [ ] Invalidate the whole view when an occluder moves. Test a stationary character emerging behind it. Consider caching static depth separately only if measurements justify retesting affected masks.
+- [ ] Estimate projected work before dispatch. Find where unfiltered drawing wins, then use distinct thresholds for entering and leaving bypass. Record prediction cost, hit rate, bypass frequency and oscillation during a slow zoom.
+- [ ] **Optional mixed submission.** If one large foreground character makes whole-view bypass wasteful, draw large characters unfiltered and compact distant ones. Preserve draw order. Omitting a bypassed occluder from depth may keep extra points. Verify no contributor disappears and count extra draw calls.
+
+**Checkpoint A** — Decide which policies to retain. Identify the most expensive remaining camera cases. Force recomputation for subsequent kernel comparisons so caching or bypass cannot hide their cost.
+
+## Stage 3 — Test both layers together
+
+- [ ] Keep both layers in depth generation. In the mask pass let one invocation own a point, share the centre projection, test main first and skip the outline test as soon as main survives.
+- [ ] Verify outline-only survivors and different widths and depth offsets. Compare avoided outline work and mask writes against branch divergence, register pressure and reduced parallelism. Keep both hardware instances.
+
+## Stage 4 — Simplify interior coverage
+
+- [ ] Identify samples guaranteed to be inside the inset occluder. Skip triangle edge tests there only when the correct depth is known. Keep exact tests on boundaries and wherever the two triangles could yield different depths.
+- [ ] Preserve the expanded candidate footprint, reverse-Z comparison, clipping, sample positions and current 1/256 px margin and four-ULP depth allowance. Test fractional edges and diagonals. Measure narrow and wide billboards independently.
+
+**Checkpoint B** — Review each change separately and together. Use the sample counts to decide whether coarse depth, competing writes or another cost deserves the next experiment.
+
+## Stage 5 — Try reduced-resolution depth
+
+Start with a 400 × 300 visibility grid for an 800 × 600 image. A quarter as many cells does not guarantee a fourfold speedup. Keep the hardware draw at full resolution.
+
+| Variant | Conservative rule | What it can save |
+| --- | --- | --- |
+| Reduce full-resolution depth | Take the reverse-Z minimum of all 16 nearest samples in each 2 × 2 block, including uncovered zeros. | Mask queries only. Include reduction cost. |
+| Build coarse depth directly | Allow an opaque footprint to occlude a cell only if it covers every sample. Use its farthest guaranteed depth and combine guarantees with reverse-Z maximum. | Full-resolution depth construction. Small distant points may occlude no cells. |
+
+- [ ] Reject a layer only when its nearest possible depth is strictly behind every touched cell’s guarantee after tolerance. Retain or refine ambiguous cases. Test odd dimensions, border cells, thin contours and holes.
+- [ ] Compare memory, generation cost, queries, extra survivors and redraw time. Check whether the small projected footprints in the distant grid erase the benefit.
+
+## Stage 6 — Reduce competing atomic writes
+
+- [ ] Compare spread-out and stacked footprints with matched sample visits. Measure updates per distinct pixel and sample, plus mask writes per word. Use timings to establish whether collisions actually stall the GPU.
+- [ ] Try an atomic load before `atomicMax` to skip already beaten depth updates. Measure the extra load on sparse scenes. Preserve equal-depth ownership rules in any diagnostic path.
+- [ ] Where supported, combine depths targeting the same pixel **and sample** within a subgroup. Separately combine mask bits targeting the same word. Compare each with the portable implementation.
+
+**Checkpoint C** — Choose whether tile ownership is worth its setup cost. Record adapter requirements and the fallback. Revisit fusion only if scan time or intermediate traffic remains material.
+
+## Stage 7 — Give each tile one owner
+
+- [ ] Bin projected bounds into 8 × 8 and 16 × 16 pixel tiles. Give each tile one workgroup and each sample one owner. Resolve the tile locally and write completed depths once.
+- [ ] Include bin construction, duplicated large footprints, list storage, imbalance and overflow recovery. Force a hotspot and list overflow. Fall back safely without consuming partial results.
+- [ ] Share coverage and contention findings with [Plan 25](plan_00025_compute_rasterisation.md#coarse-visibility-and-atomic-contention). The hybrid draw can leave extra contenders to hardware. A full compute rasteriser must resolve the actual winning sample and draw-order ties.
+
+## Stage 8 — Fuse the mask and compaction
+
+- [ ] Keep depth generation separate so all occluders are complete before testing. Compare the [existing ordered scan](../../crates/bevy_voxel_anim/src/render/diagnostics/compact.wgsl) with testing points and scanning local survivor bits in the same workgroup. Preserve character-local order across batches and write the indirect command once.
+- [ ] Test empty commands, partial workgroups and large models. Measure saved mask traffic and dispatch cost against synchronisation, occupancy and lost parallelism. Recheck the best combination against both original baselines with normal cache and bypass policies.
+
+**Checkpoint D** — Recommend what to keep, defer or discard. Report negative results too. Return adoption decisions to [Plan 18, Stage 8](plan_00018_voxel_rendering.md#stage-8--verify-and-decide) and any portability constraints to [Plan 27](plan_00027_point_cloud_render_strategies.md#experimental-high).
+
+## Review log
+
+| Checkpoint | Revision and evidence | Decision and next experiment |
+| --- | --- | --- |
+| A · Reuse and bypass | | |
+| B · Layer and coverage costs | | |
+| C · Depth and contention | | |
+| D · Combined results | | |
