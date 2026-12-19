@@ -1,6 +1,6 @@
 // Compare two hardware draws after both finish. Both read the original
 // posed centres. Only the second follows a compact remap and indirect args.
-// Compare every sample before resolve, including the background.
+// Compare every sample, then the actual hardware resolve, including background.
 @group(0) @binding(0) var full_ids: texture_multisampled_2d<u32>;
 @group(0) @binding(1) var full_depth: texture_depth_multisampled_2d;
 @group(0) @binding(2) var full_color: texture_multisampled_2d<f32>;
@@ -8,6 +8,8 @@
 @group(0) @binding(4) var compact_depth: texture_depth_multisampled_2d;
 @group(0) @binding(5) var compact_color: texture_multisampled_2d<f32>;
 @group(0) @binding(6) var<storage, read_write> ledger: array<atomic<u32>>;
+@group(0) @binding(7) var full_resolved: texture_2d<f32>;
+@group(0) @binding(8) var compact_resolved: texture_2d<f32>;
 
 @compute @workgroup_size(8, 8)
 fn compare(@builtin(global_invocation_id) p: vec3<u32>) {
@@ -22,6 +24,13 @@ fn compare(@builtin(global_invocation_id) p: vec3<u32>) {
                      != bitcast<u32>(textureLoad(compact_depth, pixel, lane)));
         counts.w += u32(any(textureLoad(full_color, pixel, lane)
                         != textureLoad(compact_color, pixel, lane)));
+    }
+    // Load the single-sample sRGB targets without filtering. Count every
+    // non-clear pixel, including black outlines with nonzero alpha.
+    let rgba = textureLoad(full_resolved, pixel, 0);
+    if any(rgba != vec4<f32>(0.0)) { atomicAdd(&ledger[526], 1u); }
+    if any(rgba != textureLoad(compact_resolved, pixel, 0)) {
+        atomicAdd(&ledger[527], 1u);
     }
     for (var i = 0u; i < 4u; i++) {
         if counts[i] != 0u {

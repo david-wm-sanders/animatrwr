@@ -1,6 +1,6 @@
 # animatrwr — Voxel rendering and GPU draw strategies
 
-**Status** — 7C.2c.3 complete · Review GPU redraw before resolved images and timings · Bevy 0.20.1
+**Status** — 7C.2c.4A complete · Review resolved images before benchmark integration · Bevy 0.20.1
 
 Can we render the existing voxel point buffers directly, keep the depth-aware outlines and sustain 60 FPS in a fully visible LAB BENCH grid? Investigate frame time, geometry memory and grid entry cost separately.
 
@@ -35,7 +35,7 @@ Can we render the existing voxel point buffers directly, keep the depth-aware ou
 | 7A | [GPU-built indirect commands and counts](#stage-7a--gpu-built-indirect-commands-and-counts) | [7A.1](#7a1--prepare-candidates-and-resolve-visibility) and [7A.2](#7a2--skin-the-visible-union) verified · [7A.3 signed off](#7a3--submit-and-compare-with-e5) |
 | 7A.4 | [Reduce GPU submission overhead](#7a4--reduce-gpu-submission-overhead) | [Profile complete](#7a4a--isolate-cpu-costs) → [A verified](#7a4b--a--record-once-and-submit-once) → [B approved](#7a4c--b--let-bevy-submit-the-buffer) → [C retained](#7a4d--c--reuse-unchanged-work) → [D retained](#7a4e--d--reduce-cpu-preparation-and-uploads) → [A+B+C+D signed off](#7a4f--compare-and-decide) |
 | 7A.5 | [Make billboard paths permanent](#7a5--make-billboard-paths-permanent) | Complete · Signed off |
-| 7C | [Voxel visibility and surface opacity](#stage-7c--voxel-visibility-and-surface-opacity) | [7C.2c.3 · Redraw](#7c2c3--redraw-through-the-index-remap) complete · Review before [7C.2c.4 · Parity and timings](#7c2c4--verify-parity-and-measure-the-hybrid-path) |
+| 7C | [Voxel visibility and surface opacity](#stage-7c--voxel-visibility-and-surface-opacity) | [7C.2c.4A · Resolved images](#7c2c4--verify-parity-and-measure-the-hybrid-path) complete · Review before 7C.2c.4B |
 | 8 | [Verify and decide](#stage-8--verify-and-decide) | Pending · Checkpoint C |
 | Future | [Parallel CPU and GPU pose evaluation](#parallel-cpu-and-gpu-pose-evaluation) | Unscheduled · Keep CPU poses fixed in 6D and 7A |
 
@@ -2551,12 +2551,41 @@ Formatting, workspace check, both standard Clippy checks and strict probe Clippy
 
 The first repeat stopped on a memory allocation failure while a concurrent Rust build exhausted the Windows paging file. Run the matrix and workspace tests separately on this machine. The clean rerun used the same checks and thresholds.
 
-**Review before 7C.2c.4** — The probe verifies private attachments before resolve. Check final pixels, empty views and release timings separately. Keep Auto and the production draw paths unchanged.
+**Review before 7C.2c.4** — Approved resolved image checks and empty views first. Keep Auto and the production draw paths unchanged.
 
 ##### 7C.2c.4 — Verify parity and measure the hybrid path
 
-- [ ] Compare unresolved sample owners, depth and final pixels with the same unfiltered hardware draws. Include exact ties, outline-only winners, motion, camera changes and empty views.
-- [ ] Compare matched release runs with the same skinning and submission settings. Report visibility, compaction including argument writes, redraw and total GPU time, frame median and p95, scratch memory and empty command counts. Keep diagnostic readbacks disabled. Point reduction alone cannot establish a frame-time gain.
+**A · Resolved image parity**
+
+- [x] Compare hardware-resolved RGBA pixels alongside sample owners, depth and colour against the same unfiltered posed draws.
+- [x] Check empty views between populated frames on reused targets and verify recovery.
+- [x] Repeat the matrix at both resolutions, including exact ties, outline-only winners, motion and camera changes.
+
+**7C.2c.4A results · based on `f488330`.** The [probe](../../tools/voxel-visibility/README.md#test-the-indirect-redraw) kept both sets of 4× MSAA attachments and added one hardware resolve per draw to `Rgba8UnormSrgb`. A compute pass loaded both resolved textures without filtering and compared all four channels, including the background. The two draws used the same posed centres. Auto and the production renderer remain unchanged.
+
+| Resolution | Frames per pass | Pixels compared | Non-clear control pixels | Outline-only point occurrences | Unequal pixels |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 800 × 600 | 110 | 52,800,000 | 4,603,046 | 239,465 | 0 |
+| 1920 × 1080 | 110 | 228,096,000 | 16,565,937 | 288,249 | 0 |
+| **Total** | **220** | **280,896,000** | **21,168,983** | **527,714** | **0** |
+
+Both passes on the RTX 5070 Ti (Vulkan, 617.42) also had zero differences in sample owner IDs, depth bits and colours between the two posed draws. The original 216 frames matched the recorded counters, including overlap, exact depth ties, playback and camera orbits. The outline column counts points that won only outline samples in the original hardware reference.
+
+At each size two extra frames followed the foreground control. Moving both characters outside the frustum left zero billboard draws. Both reused targets cleared to transparent black. Restoring the foreground reproduced its original sample IDs byte for byte and the same redraw counters (31,425 and 100,867 non-clear pixels respectively). The reporter rejected injected counters for a one-pixel difference, a stale pixel, a spurious empty-view draw and a missing foreground.
+
+```powershell
+cargo build --locked --features visibility-probe --example voxel_visibility
+python tools/voxel-visibility/compare.py --output target/voxel-rendering/f488330/7c2c4a/final --redraw --check-reference
+```
+
+After sharing the buffer allocation helper, the final build reproduced `redraw.csv`, `comparison.csv` and `compaction.csv` from the initial `matrix` run byte for byte.
+
+Formatting, workspace check, both standard Clippy checks and strict probe Clippy passed. Workspace tests passed 340 with 43 ignored. The probe passed 64 plugin tests and five example tests. The synthetic GPU compaction test, three F12 tests and five Photographrwr tests also passed separately.
+
+**Review before B** — This verifies the private hardware resolve on one adapter before viewer post-processing and UI. The diagnostic path deliberately performs extra draws and readbacks. Keep timing separate.
+
+- [ ] **B · Benchmark integration** — Prepare a hybrid path with diagnostic readbacks disabled and a matched unfiltered control.
+- [ ] **C · Performance** — Compare matched release runs with the same skinning and submission settings. Report visibility, compaction including argument writes, redraw and total GPU time, frame median and p95, scratch memory and empty command counts. Point reduction alone cannot establish a frame-time gain.
 
 #### 7C.3 — Fade the winning surface
 
@@ -2683,7 +2712,8 @@ flowchart LR
 | 7C · Coverage and ownership | [7C.2a–b](#7c2ab-results--c6e1916) · `c6e1916` · 1,629 sample differences and 167 missed voxel occurrences | Test conservative retention before compaction. |
 | 7C · Conservative visibility | [7C.2c.1](#7c2c1--test-conservative-visibility-before-compaction) · based on `696edae` · all winners retained in 216 frames twice | Used 1/256 px and 4 ULPs in 7C.2c.2. |
 | 7C · GPU compaction | [7C.2c.2](#7c2c2--compact-points-and-write-draw-arguments) · based on `238d073` · 23,705 commands per run, zero lost winners | Carried fixed slots and 128 lanes into the redraw. |
-| 7C · Indirect redraw | [7C.2c.3](#7c2c3--redraw-through-the-index-remap) · based on `23b3d25` · 216 frames twice, zero sample differences between posed draws | Review before resolved images and timings. |
+| 7C · Indirect redraw | [7C.2c.3](#7c2c3--redraw-through-the-index-remap) · based on `23b3d25` · 216 frames twice, zero sample differences between posed draws | Approved resolved images before benchmark integration. |
+| 7C · Resolved images | [7C.2c.4A](#7c2c4--verify-parity-and-measure-the-hybrid-path) · based on `f488330` · 220 frames twice, zero unequal RGBA pixels | Review before 7C.2c.4B. |
 | 7C · Reproducibility | [7C.2b.1](#7c2b1--preserve-the-visibility-research-infrastructure) · Opt-in feature and two 216-frame runs | All counters reproduced. Review before changing the mask. |
 | 7C · Surface opacity | User preference · [7C.3](#7c3--fade-the-winning-surface) | Apply opacity once to the frontmost surface of each character. Try a bottom-to-top reveal. |
 | C · Production recommendation | | |

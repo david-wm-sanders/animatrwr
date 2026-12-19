@@ -148,8 +148,54 @@ fn save_masks(path: &Path, frame: &Frame, strict: &[u32], unique: u32) -> io::Re
     csv.flush()
 }
 
+fn save_redraw(path: &Path, label: &str, frame: &Frame) -> io::Result<()> {
+    let Some(stats) = &frame.redraw else {
+        return Ok(());
+    };
+    let [owners, depths, colors] = stats.differences;
+    // One pair of reference words per 32 points, main then outline.
+    let outline_only: u32 = frame
+        .winners
+        .chunks_exact(2)
+        .map(|pair| (pair[1] & !pair[0]).count_ones())
+        .sum();
+    let mut log = fs::File::create(path)?;
+    writeln!(
+        log,
+        "runs,occupied,owner_diff,depth_diff,color_diff,pixels,pixel_diff,outline_only"
+    )?;
+    writeln!(
+        log,
+        "{},{},{owners},{depths},{colors},{},{},{outline_only}",
+        stats.runs, stats.occupied, stats.occupied_pixels, stats.pixel_differences
+    )?;
+    if label == "empty" {
+        assert_eq!(
+            (stats.runs, stats.occupied, stats.occupied_pixels),
+            (0, 0, 0),
+            "stale empty view"
+        );
+    } else {
+        assert!(
+            stats.runs > 0 && stats.occupied > 0 && stats.occupied_pixels > 0,
+            "empty redraw control at {label}"
+        );
+    }
+    assert_eq!(stats.differences, [0; 3], "redraw mismatch at {label}");
+    assert_eq!(stats.pixel_differences, 0, "resolve mismatch at {label}");
+    Ok(())
+}
+
 pub(super) fn save(dir: &Path, label: &str, frame: &Frame, keep_samples: bool) -> io::Result<()> {
     let path = |ext: &str| dir.join(format!("{label}.{ext}"));
+    save_redraw(&path("redraw"), label, frame)?;
+    // Keep the extra controls separate from the original 216-frame CSV.
+    if label == "empty" {
+        return Ok(());
+    }
+    if label == "restored" {
+        return words(&path("ids"), &frame.reference);
+    }
     let mut diff = Differences::default();
     let mut reference = vec![0u32; frame.winners.len()];
     let mut candidate = vec![0u32; frame.winners.len()];
@@ -216,21 +262,6 @@ pub(super) fn save(dir: &Path, label: &str, frame: &Frame, keep_samples: bool) -
             "{},{:?},{},{},{}",
             d.slot, d.entity, d.points, d.remap_start, d.survivors
         )?;
-    }
-    if let Some(stats) = &frame.redraw {
-        let [owners, depths, colors] = stats.differences;
-        let mut log = fs::File::create(path("redraw"))?;
-        writeln!(log, "runs,occupied,owner_diff,depth_diff,color_diff")?;
-        writeln!(
-            log,
-            "{},{},{owners},{depths},{colors}",
-            stats.runs, stats.occupied
-        )?;
-        assert!(
-            stats.occupied > 0 && stats.runs > 0,
-            "empty redraw control at {label}"
-        );
-        assert_eq!(stats.differences, [0; 3], "redraw mismatch at {label}");
     }
     words(&path("bits"), &reference)?;
     if keep_samples {

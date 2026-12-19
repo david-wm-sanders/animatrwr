@@ -1,6 +1,6 @@
 # Voxel visibility probe
 
-Compare hardware billboards with a compute rasteriser before resolving 4× MSAA. This is a correctness check. It blocks on GPU readback, so use [LAB BENCH](../../.agent/skills/benchmark-lab-bench/SKILL.md) for timings.
+Compare hardware billboards with a compute rasteriser before resolving 4× MSAA. Add `--redraw` to check the compacted draw through the hardware colour resolve. The probe blocks on GPU readback, so use [LAB BENCH](../../.agent/skills/benchmark-lab-bench/SKILL.md) for timings.
 
 ## Reproduce Plan 18
 
@@ -58,7 +58,16 @@ For a quick overlap check, append `--redraw` to a single scene command such as `
 
 The [redraw pass](../../crates/bevy_voxel_anim/src/render/diagnostics/redraw.rs) compares two additional private hardware renders. Both use the same compute-skinned centres. The control draws all points directly. The candidate reads the GPU-written remap and submits one fixed-count indexed multi-draw per contiguous binding run, including zero-index commands. The probe reads back diagnostics only after recording the comparison.
 
-Inspect `redraw.csv` or a frame's `.redraw` file. `runs` counts indirect calls and `occupied` counts non-background control samples. The three difference columns compare original owner ID, depth bits and RGBA colour for every sample, including background. Any difference fails the probe. These figures are separate from the strict vertex-versus-compute counters in `comparison.csv`. Final resolved image checks and timing require separate runs.
+Inspect `redraw.csv` or a frame's `.redraw` file. The probe checks all four samples and the hardware-resolved `Rgba8UnormSrgb` images. It compares every pixel, including the background, before viewer post-processing or UI. Any difference fails the run.
+
+| Counters | Meaning |
+| --- | --- |
+| `runs`, `occupied` | Indirect calls and non-background control samples |
+| `owner_diff`, `depth_diff`, `color_diff` | Samples with different original owner IDs, depth bits or RGBA values |
+| `pixels`, `pixel_diff` | Non-clear control pixels and unequal RGBA pixels after resolve |
+| `outline_only` | Points that won samples only in the outline layer of the original hardware reference |
+
+Each resolution adds two controls after `front`. Both characters leave the frustum for `empty`. The probe checks that there are no billboard draws and that both reused targets resolve to transparent black. Then `restored` brings back the foreground character. Its reference sample IDs and redraw counters must match `front`. These four extra frames bring `redraw.csv` to 220 rows. The original 216 rows in `comparison.csv` stay comparable with the recorded reference.
 
 ## Inspect one scene
 

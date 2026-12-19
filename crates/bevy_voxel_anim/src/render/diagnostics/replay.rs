@@ -3,6 +3,7 @@ use super::{
     CharacterDraw, Frame, HEADER, MSAA, Replay, VisibilityProbe,
     compaction::{self, COMMAND_WORDS, Compaction, Job},
 };
+use bevy::render::renderer::RenderDevice;
 use bevy::{
     prelude::default,
     render::render_resource::{
@@ -12,6 +13,15 @@ use bevy::{
         TextureDescriptor, TextureDimension, TextureFormat, TextureUsages,
     },
 };
+
+fn word_buffer(device: &RenderDevice, words: usize, usage: BufferUsages) -> Buffer {
+    device.create_buffer(&BufferDescriptor {
+        label: None,
+        size: words as u64 * 4,
+        usage,
+        mapped_at_creation: false,
+    })
+}
 
 struct Output {
     summary: Buffer,
@@ -281,14 +291,7 @@ impl Replay<'_> {
         } = *self;
         let pixels = (req.size.x * req.size.y) as usize;
         let words = (draws.iter().map(|d| d.slot).max().unwrap_or_default() as usize + 1) * 1024;
-        let buf = |size: usize, usage| {
-            device.create_buffer(&BufferDescriptor {
-                label: None,
-                size: size as u64 * 4,
-                usage,
-                mapped_at_creation: false,
-            })
-        };
+        let buf = |words, usage| word_buffer(device, words, usage);
         let alloc = |size| buf(size, BufferUsages::STORAGE | BufferUsages::COPY_SRC);
         let covered = alloc(words);
         let winners = alloc(words);
@@ -346,7 +349,13 @@ impl Replay<'_> {
             &output.conservative,
         );
         if let Some(redraw) = &self.redraw {
-            redraw.encode(self, &mut enc, &compact, &output.summary, req.size);
+            redraw.encode(
+                device,
+                &mut enc,
+                Some((self, &compact)),
+                &output.summary,
+                req.size,
+            );
         }
         let mut offset = 0;
         for buffer in [&covered, &winners, &samples] {
@@ -404,16 +413,8 @@ impl Replay<'_> {
     }
 
     fn readback(&self, results: &Buffer, words: usize, pixels: usize, capacity: usize) -> Frame {
-        let device = self.device;
-        let slice = results.slice(..);
-        slice.map_async(MapMode::Read, |r| {
-            assert!(r.is_ok(), "probe map failed: {r:?}");
-        });
-        assert!(
-            device.poll(PollType::wait_indefinitely()).is_ok(),
-            "probe poll failed"
-        );
-        let Ok(raw) = slice.get_mapped_range() else {
+        wait_for_readback(self.device, results);
+        let Ok(raw) = results.slice(..).get_mapped_range() else {
             unreachable!("probe readback failed")
         };
         let data: &[u32] = bytemuck::cast_slice(&raw);
@@ -429,11 +430,10 @@ impl Replay<'_> {
         let (reference_depths, masks) = rest.split_at(pixels * MSAA);
         Frame {
             draws: self.verified_draws(masks, capacity),
-            redraw: self.redraw.as_ref().map(|_| super::RedrawStats {
-                runs: super::redraw::runs(self.draws).count(),
-                occupied: header[522],
-                differences: [header[523], header[524], header[525]],
-            }),
+            redraw: self
+                .redraw
+                .as_ref()
+                .map(|_| redraw_stats(header, self.draws)),
             coverage: cov.to_vec(),
             winners: wins.to_vec(),
             reference: owners.to_vec(),
@@ -444,5 +444,49 @@ impl Replay<'_> {
             ranks: ranks.to_vec(),
             reference_depths: reference_depths.to_vec(),
         }
+    }
+}
+
+fn wait_for_readback(device: &RenderDevice, results: &Buffer) {
+    results.slice(..).map_async(MapMode::Read, |r| {
+        assert!(r.is_ok(), "probe map failed: {r:?}");
+    });
+    assert!(
+        device.poll(PollType::wait_indefinitely()).is_ok(),
+        "probe poll failed"
+    );
+}
+
+fn redraw_stats(header: &[u32], draws: &[super::Draw]) -> super::RedrawStats {
+    super::RedrawStats {
+        runs: super::redraw::runs(draws).count(),
+        occupied: header[522],
+        differences: [header[523], header[524], header[525]],
+        occupied_pixels: header[526],
+        pixel_differences: header[527],
+    }
+}
+
+// Reuse the preceding frame's targets, but skip all geometry and compute skinning.
+pub(super) fn empty(
+    inputs: &super::Inputs,
+    redraw: &super::redraw::Ready,
+    size: bevy::prelude::UVec2,
+) -> Frame {
+    let device = &inputs.device;
+    let buffer = |usage| word_buffer(device, HEADER, usage);
+    let ledger = buffer(BufferUsages::STORAGE | BufferUsages::COPY_SRC);
+    let results = buffer(BufferUsages::MAP_READ | BufferUsages::COPY_DST);
+    let mut enc = device.create_command_encoder(&default());
+    redraw.encode(device, &mut enc, None, &ledger, size);
+    enc.copy_buffer_to_buffer(&ledger, 0, &results, 0, results.size());
+    inputs.queue.submit([enc.finish()]);
+    wait_for_readback(device, &results);
+    let Ok(raw) = results.slice(..).get_mapped_range() else {
+        unreachable!("empty view readback failed")
+    };
+    Frame {
+        redraw: Some(redraw_stats(bytemuck::cast_slice(&raw), &[])),
+        ..default()
     }
 }

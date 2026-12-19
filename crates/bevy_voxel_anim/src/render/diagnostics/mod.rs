@@ -41,6 +41,7 @@ pub struct VisibilityProbe {
     size: UVec2,
     tile: u32,
     redraw: bool,
+    expect_empty: bool,
     pending: Option<Arc<OnceLock<Frame>>>,
 }
 
@@ -54,6 +55,7 @@ impl VisibilityProbe {
             size,
             tile,
             redraw: false,
+            expect_empty: false,
             pending: None,
         }
     }
@@ -68,7 +70,16 @@ impl VisibilityProbe {
 
     /// Request one comparison, releasing the previous result.
     pub fn capture(&mut self) {
+        self.expect_empty = false;
         self.pending = Some(Arc::new(OnceLock::new()));
+    }
+
+    /// Verify a culled view after a populated redraw. Only redraw counters
+    /// are returned, since there are no points to rasterise or compact.
+    pub fn capture_empty(&mut self) {
+        assert!(self.redraw, "empty controls require redraw");
+        self.capture();
+        self.expect_empty = true;
     }
 
     /// Poll the last request. A new request clears this result.
@@ -95,7 +106,7 @@ pub struct CharacterDraw {
     pub remap_start: u32,
 }
 
-/// Results of the optional hardware comparison, before resolving 4× MSAA.
+/// Results of the hardware comparison before and after the 4× MSAA resolve.
 pub struct RedrawStats {
     /// Number of consecutive compatible command runs submitted.
     pub runs: usize,
@@ -103,10 +114,15 @@ pub struct RedrawStats {
     pub occupied: u32,
     /// Mismatched sample counts in owner, depth and colour order.
     pub differences: [u32; 3],
+    /// Resolved control pixels different from transparent black.
+    pub occupied_pixels: u32,
+    /// Resolved RGBA pixels that differed between the two draws.
+    pub pixel_differences: u32,
 }
 
 /// Hardware and compute results for one 4× MSAA view, before resolve.
 /// Occupancy bitsets interleave main and outline words for each 32 points.
+#[derive(Default)]
 pub struct Frame {
     /// Submitted characters, in tie-breaking order.
     pub draws: Vec<CharacterDraw>,
@@ -213,20 +229,46 @@ struct Inputs<'w, 's> {
 
 fn measure(req: Res<VisibilityProbe>, mut probe: Local<Option<Pipelines>>, inputs: Inputs) {
     let Some(pending) = &req.pending else { return };
-    if pending.get().is_some() || matches!(inputs.prepared.work, crate::VoxelSkinningWork::None) {
+    if pending.get().is_some() {
+        return;
+    }
+    let Some((view, group, restricted)) = inputs
+        .views
+        .iter()
+        .find(|(v, ..)| v.viewport.zw() == req.size)
+    else {
+        return;
+    };
+    if req.expect_empty {
+        // A truly empty phase has no skinning work or bindings. Never treat
+        // a missing pipeline or an unprepared character as an empty frame.
+        let Some(phase) = inputs.phases.get(&view.retained_view_entity) else {
+            return;
+        };
+        let draw = inputs.functions.read().id::<DrawBillboard>();
+        assert!(
+            !phase.non_mesh_items.iter().any(|((batch, _), bin)| {
+                batch.draw_function == draw && !bin.entities.is_empty()
+            }),
+            "expected all characters outside the view"
+        );
+        let Some(redraw) = probe
+            .as_ref()
+            .and_then(|p| p.redraw.as_ref())
+            .and_then(|p| p.ready(&inputs.cache))
+        else {
+            return;
+        };
+        let _ = pending.set(replay::empty(&inputs, &redraw, req.size));
+        return;
+    }
+    if matches!(inputs.prepared.work, crate::VoxelSkinningWork::None) {
         return;
     }
     let Some((centres, ranges)) = inputs.scratch.posed_centres() else {
         return;
     };
     let Some(rows) = inputs.table.probe_buffer() else {
-        return;
-    };
-    let Some((view, group, restricted)) = inputs
-        .views
-        .iter()
-        .find(|(v, ..)| v.viewport.zw() == req.size)
-    else {
         return;
     };
     let Some((base, draws)) = inputs.draws(view, req.redraw) else {

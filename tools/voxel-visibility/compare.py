@@ -169,21 +169,30 @@ def report_masks(out, rows):
 
 def report_redraw(out, rows):
     results = []
-    for row in rows:
-        label = row["frame"].split("-", 1)[1]
-        path = Path(row["case"]) / f"{label}.redraw"
+    cases = [(r["case"], r["frame"]) for r in rows]
+    cases.extend((f"controls-{size}", f"controls-{label}")
+                 for size in SIZES for label in ("empty", "restored"))
+    for case, frame in cases:
+        label = frame.split("-", 1)[1]
+        path = Path(case) / f"{label}.redraw"
         data, = read_rows(out / "first" / path)
         require([data] == read_rows(out / "repeat" / path), f"Redraw changed at {path}")
         totals = {k: int(v) for k, v in data.items()}
-        require(totals["runs"] > 0 and totals["occupied"] > 0 and
-                totals["owner_diff"] == totals["depth_diff"] == totals["color_diff"] == 0,
+        if label == "empty":
+            require(not any(totals.values()), f"Stale empty view at {path}")
+        else:
+            require(totals["runs"] > 0 and 0 < totals["pixels"] <= totals["occupied"] <= 4 * totals["pixels"],
+                    f"Unexpected coverage at {path}")
+        require(totals["owner_diff"] == totals["depth_diff"] == totals["color_diff"] == totals["pixel_diff"] == 0,
                 f"Indirect redraw differs from the posed control at {path}")
-        results.append({"case": row["case"], "frame": row["frame"], **totals})
+        results.append({"case": case, "frame": frame, **totals})
+    require(any(r["outline_only"] for r in results), "No outline-only points exercised")
     with (out / "redraw.csv").open("w", encoding="utf-8", newline="") as stream:
         writer = csv.DictWriter(stream, fieldnames=results[0])
         writer.writeheader()
         writer.writerows(results)
-    print(f"Verified {sum(r['runs'] for r in results):,} indirect runs per pass against posed draws.")
+    print(f"Verified {len(results)} resolved frames per pass, including empty views. "
+          f"{sum(r['runs'] for r in results):,} indirect runs matched posed draws.")
 
 
 def run_case(exe, root, scene, size, previous, redraw):
@@ -205,6 +214,10 @@ def run_case(exe, root, scene, size, previous, redraw):
         for ext in ("ids", "compute"):
             check_controls(folder, ext)
         check_control_masks(folder)
+        if redraw:
+            for ext in ("redraw", "ids"):
+                require((folder / f"front.{ext}").read_bytes() == (folder / f"restored.{ext}").read_bytes(),
+                        f"Foreground changed after empty view in {folder} ({ext})")
     else:
         for ext in ("csv", "ids", "bits", "coverage", "compute", "masks", "candidates", "draws"):
             require((folder / f"pause0.{ext}").read_bytes() == (folder / f"pause1.{ext}").read_bytes(),

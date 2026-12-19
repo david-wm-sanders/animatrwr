@@ -87,9 +87,13 @@ impl Scene {
             Self::Controls => Vec3::Z * 106.,
         }
     }
-    fn pose(self, i: u16) -> Option<(String, f32, f32)> {
+    fn pose(self, i: u16, redraw: bool) -> Option<(String, f32, f32)> {
         if self == Self::Controls {
-            let label = ["isolated", "hidden", "tied", "front"].get(usize::from(i))?;
+            if !redraw && i >= 4 {
+                return None;
+            }
+            let label =
+                ["isolated", "hidden", "tied", "front", "empty", "restored"].get(usize::from(i))?;
             return Some(((*label).to_owned(), 0., 0.));
         }
         match i {
@@ -187,7 +191,7 @@ fn init(
 
 fn control_position(tick: u16, rear: bool) -> Vec3 {
     match (tick, rear) {
-        (0, false) | (3, true) => Vec3::X * 500.,
+        (0, false) | (3 | 5, true) | (4, _) => Vec3::X * 500.,
         (2, _) | (_, false) => Vec3::ZERO,
         (_, true) => -Vec3::Z * 26.,
     }
@@ -215,7 +219,8 @@ fn frame(
         };
         let expected = match scene {
             Scene::Partial => result.draws.len(),
-            Scene::Controls if matches!(state.tick, 0 | 3) => 1,
+            Scene::Controls if state.tick == 4 => 0,
+            Scene::Controls if matches!(state.tick, 0 | 3 | 5) => 1,
             _ => scene.count(),
         };
         assert_eq!(result.draws.len(), expected);
@@ -232,7 +237,7 @@ fn frame(
         state.pending = None;
         state.tick += 1;
     }
-    let Some((label, dt, angle)) = scene.pose(state.tick) else {
+    let Some((label, dt, angle)) = scene.pose(state.tick, opts.redraw) else {
         exit.write(AppExit::Success);
         return Ok(());
     };
@@ -258,8 +263,12 @@ fn frame(
         state.wait += 1;
         return Ok(());
     }
+    if label == "empty" {
+        probe.capture_empty();
+    } else {
+        probe.capture();
+    }
     state.pending = Some(label);
-    probe.capture();
     Ok(())
 }
 

@@ -28,6 +28,8 @@ pub(super) struct Pipelines {
     layout: BindGroupLayout,
     draws: [CachedRenderPipelineId; 2],
     compare: ComputePipeline,
+    // Reuse attachments across the populated, empty and restored views.
+    targets: std::sync::OnceLock<[Targets; 2]>,
 }
 
 pub(super) struct Ready<'a> {
@@ -94,6 +96,7 @@ impl Pipelines {
             layout: cache.get_bind_group_layout(&layout),
             draws,
             compare,
+            targets: default(),
         }
     }
 
@@ -126,8 +129,13 @@ pub(super) fn runs<'a>(draws: &'a [Draw<'a>]) -> impl Iterator<Item = (u64, &'a 
     binding_runs(draws, |d| (d.bin, d.posed.id(), d.index.id(), d.format))
 }
 
-fn targets(device: &RenderDevice, size: UVec2) -> [TextureView; 3] {
-    [ID, DEPTH, COLOR].map(|format| {
+struct Targets {
+    samples: [TextureView; 3],
+    resolved: TextureView,
+}
+
+fn targets(device: &RenderDevice, size: UVec2) -> Targets {
+    let texture = |format, sample_count| {
         device
             .create_texture(&TextureDescriptor {
                 label: Some("Visibility redraw"),
@@ -137,20 +145,27 @@ fn targets(device: &RenderDevice, size: UVec2) -> [TextureView; 3] {
                     depth_or_array_layers: 1,
                 },
                 mip_level_count: 1,
-                sample_count: 4,
+                sample_count,
                 dimension: TextureDimension::D2,
                 format,
                 usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING,
                 view_formats: &[],
             })
             .create_view(&default())
-    })
+    };
+    Targets {
+        samples: [ID, DEPTH, COLOR].map(|format| texture(format, 4)),
+        resolved: texture(COLOR, 1),
+    }
 }
 
-fn attachment(view: &TextureView) -> RenderPassColorAttachment<'_> {
+fn attachment<'a>(
+    view: &'a TextureView,
+    resolve_target: Option<&'a TextureView>,
+) -> RenderPassColorAttachment<'a> {
     RenderPassColorAttachment {
         view,
-        resolve_target: None,
+        resolve_target: resolve_target.map(|view| &**view),
         depth_slice: None,
         ops: Operations {
             load: LoadOp::Clear(default()),
@@ -162,29 +177,35 @@ fn attachment(view: &TextureView) -> RenderPassColorAttachment<'_> {
 impl Ready<'_> {
     pub fn encode(
         &self,
-        replay: &Replay,
+        device: &RenderDevice,
         enc: &mut CommandEncoder,
-        compact: &Compaction,
+        scene: Option<(&Replay, &Compaction)>,
         ledger: &Buffer,
         size: UVec2,
     ) {
-        let device = replay.device;
-        let rows = device.create_bind_group(
-            "Redraw per-view remap",
-            &self.pipelines.layout,
-            &BindGroupEntries::with_indices((
-                (0, replay.rows.as_entire_binding()),
-                (3, compact.remap.as_entire_binding()),
-            )),
-        );
-        let full = targets(device, size);
-        let reduced = targets(device, size);
-        for (pipeline, [ids, depth, color], indirect) in [
-            (self.draws[0], &full, false),
-            (self.draws[1], &reduced, true),
-        ] {
+        let rows = scene.map(|(replay, compact)| {
+            device.create_bind_group(
+                "Redraw per-view remap",
+                &self.pipelines.layout,
+                &BindGroupEntries::with_indices((
+                    (0, replay.rows.as_entire_binding()),
+                    (3, compact.remap.as_entire_binding()),
+                )),
+            )
+        });
+        let [full, reduced] = self
+            .pipelines
+            .targets
+            .get_or_init(|| [targets(device, size), targets(device, size)]);
+        for (pipeline, target, indirect) in
+            [(self.draws[0], full, false), (self.draws[1], reduced, true)]
+        {
+            let [ids, depth, color] = &target.samples;
             let mut pass = enc.begin_render_pass(&RenderPassDescriptor {
-                color_attachments: &[Some(attachment(ids)), Some(attachment(color))],
+                color_attachments: &[
+                    Some(attachment(ids, None)),
+                    Some(attachment(color, Some(&target.resolved))),
+                ],
                 depth_stencil_attachment: Some(RenderPassDepthStencilAttachment {
                     view: depth,
                     depth_ops: Some(Operations {
@@ -195,10 +216,14 @@ impl Ready<'_> {
                 }),
                 ..default()
             });
+            // An empty view still clears and resolves both previous images.
+            let (Some((replay, compact)), Some(rows)) = (scene, &rows) else {
+                continue;
+            };
             pass.set_pipeline(pipeline);
             pass.set_bind_group(0, &*replay.group.main, &replay.group.main_offsets);
             pass.set_bind_group(1, &*replay.group.binding_array, &[]);
-            pass.set_bind_group(2, &*rows, &[]);
+            pass.set_bind_group(2, &**rows, &[]);
             if indirect {
                 for (offset, run) in runs(replay.draws) {
                     let first = &run[0];
@@ -225,13 +250,15 @@ impl Ready<'_> {
             "Compare redraw",
             &layout,
             &BindGroupEntries::sequential((
-                &full[0],
-                &full[1],
-                &full[2],
-                &reduced[0],
-                &reduced[1],
-                &reduced[2],
+                &full.samples[0],
+                &full.samples[1],
+                &full.samples[2],
+                &reduced.samples[0],
+                &reduced.samples[1],
+                &reduced.samples[2],
                 ledger.as_entire_binding(),
+                &full.resolved,
+                &reduced.resolved,
             )),
         );
         let mut pass = enc.begin_compute_pass(&default());
