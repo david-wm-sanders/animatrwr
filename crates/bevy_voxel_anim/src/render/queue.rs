@@ -1,7 +1,5 @@
 //! Maintain the visible billboard entries in each view's opaque phase.
-#[cfg(feature = "experimental-compute-skinning")]
-use super::skinning;
-use super::{BillboardDraw, BillboardPipeline, DrawBillboard};
+use super::{BillboardDraw, BillboardPipeline, DrawBillboard, skinning};
 use bevy::{
     core_pipeline::core_3d::{Opaque3d, Opaque3dBatchSetKey, Opaque3dBinKey},
     ecs::system::SystemParam,
@@ -20,8 +18,7 @@ use bevy::{
 
 #[derive(SystemParam)]
 pub(super) struct ViewPipelines<'w> {
-    #[cfg(feature = "experimental-compute-skinning")]
-    skinning: ResMut<'w, skinning::Pipelines>,
+    skinning: Option<ResMut<'w, skinning::Pipelines>>,
     keys: Res<'w, ViewKeyCache>,
     cache: Res<'w, PipelineCache>,
     pipeline: Res<'w, BillboardPipeline>,
@@ -32,9 +29,7 @@ pub(super) fn queue_billboards(
     mut phases: ResMut<ViewBinnedRenderPhases<Opaque3d>>,
     draws: Res<DrawFunctions<Opaque3d>>,
     views: Query<(Entity, &ExtractedView, &RenderVisibleEntities)>,
-    #[cfg(feature = "experimental-multi-draw")] mut candidates: Option<
-        ResMut<super::visibility::Candidates>,
-    >,
+    mut candidates: Option<ResMut<super::visibility::Candidates>>,
     mut pipelines: ViewPipelines,
     dirty: Res<DirtySpecializations>,
     mut queued: Local<MainEntityHashSet>,
@@ -44,34 +39,25 @@ pub(super) fn queue_billboards(
     }
     let draw_function = draws.read().id::<DrawBillboard>();
     for (camera, view, entities) in &views {
-        #[cfg(not(feature = "experimental-multi-draw"))]
-        let _ = camera;
         let id = view.retained_view_entity;
         let (Some(phase), Some(&key)) = (phases.get_mut(&id), pipelines.keys.get(&id)) else {
             continue;
         };
         let visible = entities.get::<BillboardDraw>();
-        #[cfg(feature = "experimental-multi-draw")]
         let candidate = candidates.as_deref_mut().and_then(|c| {
             c.views
                 .iter_mut()
                 .find(|v| v.camera == camera && !v.eligible.is_empty())
         });
-        #[cfg(feature = "experimental-multi-draw")]
-        let needed = candidate.is_some();
-        #[cfg(not(feature = "experimental-multi-draw"))]
-        let needed = false;
-        if visible.is_none() && !needed {
+        if visible.is_none() && candidate.is_none() {
             continue;
         }
         let pipeline = pipelines
             .variants
             .specialize(&pipelines.cache, &pipelines.pipeline, key);
-        #[cfg(feature = "experimental-compute-skinning")]
-        pipelines
-            .skinning
-            .specialize(&pipelines.cache, pipeline, &pipelines.pipeline, key);
-        #[cfg(feature = "experimental-multi-draw")]
+        if let Some(skinning) = &mut pipelines.skinning {
+            skinning.specialize(&pipelines.cache, pipeline, &pipelines.pipeline, key);
+        }
         if let Some(candidate) = candidate {
             candidate.pipeline = Some(pipeline);
         }

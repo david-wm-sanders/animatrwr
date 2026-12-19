@@ -1,4 +1,4 @@
-//! Experimentally skin the visible union once before all cameras draw.
+//! Skin the visible union once before all cameras draw.
 mod dispatch;
 use super::{BillboardBuffers, characters};
 use bevy::{
@@ -15,13 +15,10 @@ pub(super) use dispatch::{DrawState, Pipelines, Prepared};
 
 const CENTRE_BYTES: u64 = size_of::<Vec4>() as u64;
 
-pub(super) fn register(app: &mut SubApp, request: crate::VoxelRenderPreferences) {
+pub(super) fn register(app: &mut SubApp) {
     app.init_gpu_resource::<SkinningScratch>()
         .init_gpu_resource::<Pipelines>()
         .init_gpu_resource::<dispatch::Prepared>();
-    if request.path() == crate::VoxelPath::VertexDirect {
-        return;
-    }
     app.add_systems(
         Render,
         (prepare, dispatch::run)
@@ -171,28 +168,22 @@ pub(super) struct SkinningMask {
 pub(super) struct Draws<'w, 's> {
     visible: Query<'w, 's, (Entity, &'static BillboardBuffers)>,
     mask: Option<Res<'w, SkinningMask>>,
-    #[cfg(feature = "experimental-multi-draw")]
     candidates: Option<Res<'w, super::visibility::Candidates>>,
 }
 
 impl Draws<'_, '_> {
     fn iter(&self) -> impl Iterator<Item = (Entity, &BillboardBuffers)> {
-        let draws = self.visible.iter();
-        #[cfg(feature = "experimental-multi-draw")]
-        let draws = {
-            let candidates = self.candidates.as_deref().filter(|_| self.mask.is_some());
-            candidates
-                .is_none()
-                .then_some(draws)
-                .into_iter()
-                .flatten()
-                .chain(
-                    candidates
-                        .into_iter()
-                        .flat_map(super::visibility::Candidates::iter),
-                )
-        };
-        draws
+        let candidates = self.candidates.as_deref().filter(|_| self.mask.is_some());
+        candidates
+            .is_none()
+            .then(|| self.visible.iter())
+            .into_iter()
+            .flatten()
+            .chain(
+                candidates
+                    .into_iter()
+                    .flat_map(super::visibility::Candidates::iter),
+            )
     }
 }
 

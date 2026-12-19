@@ -1,7 +1,7 @@
 //! Bind the character and point data and submit the surface and outline together.
-use super::{BillboardBuffers, VoxelBindGroups, characters, shared_index_buffer};
-#[cfg(feature = "experimental-compute-skinning")]
-use super::{indirect, skinning};
+use super::{
+    BillboardBuffers, VoxelBindGroups, characters, indirect, shared_index_buffer, skinning,
+};
 use crate::{BillboardCapture, point_pool::Uploads};
 use bevy::{
     core_pipeline::core_3d::Opaque3d,
@@ -13,20 +13,16 @@ use bevy::{
     prelude::*,
     render::{
         render_asset::RenderAssets,
-        render_phase::{PhaseItem, RenderCommand, RenderCommandResult, TrackedRenderPass},
+        render_phase::{
+            CachedRenderPipelinePhaseItem, PhaseItem, RenderCommand, RenderCommandResult,
+            TrackedRenderPass,
+        },
+        render_resource::PipelineCache,
         storage::GpuShaderBuffer,
     },
 };
 
-#[cfg(not(feature = "experimental-compute-skinning"))]
 pub(super) type DrawBillboard = (
-    bevy::render::render_phase::SetItemPipeline,
-    BillboardCommands,
-);
-#[cfg(feature = "experimental-compute-skinning")]
-pub(super) type DrawBillboard = BillboardCommands;
-
-type BillboardCommands = (
     SetMeshViewBindGroup<0>,
     SetMeshViewBindingArrayBindGroup<1>,
     DrawCharacter,
@@ -38,11 +34,9 @@ pub(super) struct DrawCharacter;
 pub(super) struct DrawBindings<'w> {
     direct: Res<'w, VoxelBindGroups>,
     audit: Res<'w, super::status::Audit>,
-    #[cfg(feature = "experimental-compute-skinning")]
-    skinning: skinning::DrawState<'w>,
-    #[cfg(feature = "experimental-compute-skinning")]
-    indirect: Res<'w, indirect::DrawGroups>,
-    #[cfg(feature = "experimental-multi-draw")]
+    cache: Res<'w, PipelineCache>,
+    skinning: Option<skinning::DrawState<'w>>,
+    indirect: Option<Res<'w, indirect::DrawGroups>>,
     gpu: Option<Res<'w, indirect::gpu::Commands>>,
 }
 
@@ -50,11 +44,9 @@ pub(super) struct DrawBindings<'w> {
 pub(super) struct DrawView {
     entity: Entity,
     capture: Option<Read<BillboardCapture>>,
-    #[cfg(feature = "experimental-compute-skinning")]
     no_indirect: Has<bevy::render::view::NoIndirectDrawing>,
 }
 
-#[cfg(feature = "experimental-multi-draw")]
 fn submit_gpu<'w>(
     view: Entity,
     counts: Option<&super::status::Counts>,
@@ -90,15 +82,14 @@ impl RenderCommand<Opaque3d> for DrawCharacter {
         pass: &mut TrackedRenderPass<'w>,
     ) -> RenderCommandResult {
         let counts = groups.audit.view(view.entity);
-        #[cfg(feature = "experimental-multi-draw")]
         if submit_gpu(view.entity, counts, groups.gpu, pass) {
             return RenderCommandResult::Success;
         }
-        #[cfg(feature = "experimental-compute-skinning")]
-        let candidate = if counts.is_some_and(super::status::Counts::indirect) && !view.no_indirect
+        let candidate = if counts.is_some_and(super::status::Counts::indirect)
+            && !view.no_indirect
+            && let Some(indirect) = groups.indirect
         {
-            let run = groups
-                .indirect
+            let run = indirect
                 .into_inner()
                 .lookup(view.entity, draw.main_entity());
             if let Some(group) = &run
@@ -133,21 +124,24 @@ impl RenderCommand<Opaque3d> for DrawCharacter {
         let Some(group) = groups.direct.into_inner().get(page, poses.buffer.id()) else {
             return RenderCommandResult::Skip;
         };
-        #[cfg(feature = "experimental-compute-skinning")]
         // Until compaction succeeds the CPU bin may include slots skipped by the GPU.
-        let Some((group, posed_pipeline)) = groups.skinning.select(
-            draw,
-            pass,
-            (page, poses.buffer.id()),
-            group,
-            counts.is_some_and(super::status::Counts::gpu),
-        ) else {
-            return RenderCommandResult::Skip;
+        let id = draw.cached_pipeline();
+        let (group, posed_pipeline) = if !counts.is_some_and(super::status::Counts::gpu)
+            && let Some(state) = groups.skinning
+            && let Some((binding, pipeline)) = state.posed_binding(id, (page, poses.buffer.id()))
+        {
+            pass.set_render_pipeline(pipeline);
+            (binding, Some(pipeline.id()))
+        } else {
+            let Some(pipeline) = groups.cache.into_inner().get_render_pipeline(id) else {
+                return RenderCommandResult::Skip;
+            };
+            pass.set_render_pipeline(pipeline);
+            (group, None)
         };
         pass.set_bind_group(3, group, &[]);
         pass.set_bind_group(2, character.group, &[]);
         pass.set_index_buffer(buffer.slice(..), format);
-        #[cfg(feature = "experimental-compute-skinning")]
         if let (Some(run), Some(pipeline)) = (candidate, posed_pipeline) {
             let key = indirect::DrawKey {
                 view: view.entity,
@@ -164,21 +158,17 @@ impl RenderCommand<Opaque3d> for DrawCharacter {
                 return RenderCommandResult::Success;
             }
         }
-        #[cfg(feature = "experimental-compute-skinning")]
         trace!(
             "Direct voxel draw view={:?} main={:?} slot={} index_count={count}",
             view.entity,
             draw.main_entity(),
             character.instances.start / 2
         );
-        #[cfg(feature = "experimental-compute-skinning")]
         let path = if posed_pipeline.is_some() {
             crate::VoxelPath::ComputeDirect
         } else {
             crate::VoxelPath::VertexDirect
         };
-        #[cfg(not(feature = "experimental-compute-skinning"))]
-        let path = crate::VoxelPath::VertexDirect;
         if counts.is_some_and(|counts| !counts.permits(path)) {
             return RenderCommandResult::Skip;
         }

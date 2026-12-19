@@ -1,6 +1,6 @@
 # animatrwr — Point-cloud render strategies and a reusable Bevy pipeline
 
-**Status** — Stage 2 complete · Checkpoint B approved · Renderer feature removal approved in Plan 18
+**Status** — Stage 2 complete · Checkpoint B approved · Renderer selection moved to startup in Plan 18
 
 Can the same animated character run on a device with vertex storage, take advantage of compute on another, and eventually use a full compute rasteriser without changing the host's playback code? Can a static point cloud use that renderer without importing RWR assets or allocating a skeleton?
 
@@ -12,7 +12,7 @@ Can the same animated character run on a device with vertex storage, take advant
 | --- | --- | --- |
 | 1 | [Define the strategy contract](#stage-1--define-the-strategy-contract) | Complete · A approved |
 | 2 | [Select and verify billboard paths](#stage-2--select-and-verify-billboard-paths) | Complete · B approved · [7A.3 signed off](plan_00018_voxel_rendering.md#7a3--submit-and-compare-with-e5) |
-| Plan 18 · 7A.5 | [Make billboard paths permanent](plan_00018_voxel_rendering.md#7a5--make-billboard-paths-permanent) | Approved · Implementation pending in Plan 18 |
+| Plan 18 · 7A.5 | [Make billboard paths permanent](plan_00018_voxel_rendering.md#7a5--make-billboard-paths-permanent) | Implemented · Review before 7C |
 | 3 | [Prove typed point and pose formats](#stage-3--prove-typed-point-and-pose-formats) | Proposed · C |
 | 4 | [Integrate compute rasterisation](#stage-4--integrate-compute-rasterisation) | Conditional · D |
 | 5 | [Decide whether to extract a crate](#stage-5--decide-whether-to-extract-a-crate) | Conditional · E |
@@ -105,7 +105,7 @@ app.insert_resource(preferences).add_plugins(VoxelAnimPlugin);
 
 ### Cargo migration
 
-**Approved for `bevy_voxel_anim` 0.5.0.** [Plan 18 · 7A.5](plan_00018_voxel_rendering.md#7a5--make-billboard-paths-permanent) supersedes the standalone build decision at Checkpoint A. Remove both renderer features. All four paths will compile together. A standalone host can keep vertex/direct by leaving the default preferences alone. Hosts requesting compute or indirect should remove the old Cargo feature names and retain their explicit startup preferences. Device capabilities, camera restrictions and fallback policy still apply.
+**`bevy_voxel_anim` 0.5.0.** [Plan 18 · 7A.5](plan_00018_voxel_rendering.md#7a5--make-billboard-paths-permanent) supersedes the standalone build decision at Checkpoint A. All four paths compile together. Remove the two Cargo feature names below and any match arm for `VoxelRenderIssue::NotCompiled`. The default remains vertex/direct. For compute or indirect draws, set [startup preferences](../../crates/bevy_voxel_anim/docs/render-architecture.md#where-skinning-runs) before adding the plugin. Device capabilities, camera restrictions and fallback policy still apply.
 
 **Historical Stage 2 build matrix · 0.4.0 before GPU-built submission.** The [plugin manifest](../../crates/bevy_voxel_anim/Cargo.toml) kept the original feature names during the transition to runtime selection.
 

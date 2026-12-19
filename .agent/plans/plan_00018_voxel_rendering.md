@@ -1,6 +1,6 @@
 # animatrwr — Voxel rendering and GPU draw strategies
 
-**Status** — 7A.4 signed off · 7A.5 next · GPU submission remains experimental · Bevy 0.20.1
+**Status** — 7A.5 verified · Review before 7C · GPU submission remains experimental · Bevy 0.20.1
 
 Can we render the existing voxel point buffers directly, keep the depth-aware outlines and sustain 60 FPS in a fully visible LAB BENCH grid? Investigate frame time, geometry memory and grid entry cost separately.
 
@@ -34,7 +34,7 @@ Can we render the existing voxel point buffers directly, keep the depth-aware ou
 | Runtime selection | [Plan 27 · Billboard paths](plan_00027_point_cloud_render_strategies.md#stage-2--select-and-verify-billboard-paths) | Complete · Checkpoints A and B approved |
 | 7A | [GPU-built indirect commands and counts](#stage-7a--gpu-built-indirect-commands-and-counts) | [7A.1](#7a1--prepare-candidates-and-resolve-visibility) and [7A.2](#7a2--skin-the-visible-union) verified · [7A.3 signed off](#7a3--submit-and-compare-with-e5) |
 | 7A.4 | [Reduce GPU submission overhead](#7a4--reduce-gpu-submission-overhead) | [Profile complete](#7a4a--isolate-cpu-costs) → [A verified](#7a4b--a--record-once-and-submit-once) → [B approved](#7a4c--b--let-bevy-submit-the-buffer) → [C retained](#7a4d--c--reuse-unchanged-work) → [D retained](#7a4e--d--reduce-cpu-preparation-and-uploads) → [A+B+C+D signed off](#7a4f--compare-and-decide) |
-| 7A.5 | [Make billboard paths permanent](#7a5--make-billboard-paths-permanent) | Next · Runtime selection approved |
+| 7A.5 | [Make billboard paths permanent](#7a5--make-billboard-paths-permanent) | Automated checks passed · Awaiting review |
 | 7C | [Voxel visibility and surface opacity](#stage-7c--voxel-visibility-and-surface-opacity) | After 7A.5 · [Visibility audit](#7c1--measure-which-voxels-contribute) and [surface fade](#7c3--fade-the-winning-surface) |
 | 8 | [Verify and decide](#stage-8--verify-and-decide) | Pending · Checkpoint C |
 | Future | [Parallel CPU and GPU pose evaluation](#parallel-cpu-and-gpu-pose-evaluation) | Unscheduled · Keep CPU poses fixed in 6D and 7A |
@@ -2241,20 +2241,47 @@ The first missing-compaction run failed the original cross-path equality asserti
 
 ##### 7A.5a — Remove compile-time selection
 
-- [ ] Remove `experimental-compute-skinning` and `experimental-multi-draw` from the [plugin manifest](../../crates/bevy_voxel_anim/Cargo.toml) and [application dependency](../../Cargo.toml). Remove their `cfg` branches from modules, exports, systems, examples and tests. Keep unrelated platform and test guards.
-- [ ] Audit [strategy](../../crates/bevy_voxel_anim/src/strategy.rs) and [status](../../crates/bevy_voxel_anim/src/render/status.rs). Remove `VoxelRenderIssue::NotCompiled` if unreachable and update exhaustive matches. Preserve distinct reasons for device limits, unsupported features, view restrictions and pending pipelines.
+- [x] Remove `experimental-compute-skinning` and `experimental-multi-draw` from the [plugin manifest](../../crates/bevy_voxel_anim/Cargo.toml) and [application dependency](../../Cargo.toml). Remove their `cfg` branches from modules, exports, systems, examples and tests. Keep unrelated platform and test guards.
+- [x] Audit [strategy](../../crates/bevy_voxel_anim/src/strategy.rs) and [status](../../crates/bevy_voxel_anim/src/render/status.rs). Remove `VoxelRenderIssue::NotCompiled` if unreachable and update exhaustive matches. Preserve distinct reasons for device limits, unsupported features, view restrictions and pending pipelines.
 
 ##### 7A.5b — Keep inactive paths idle
 
-- [ ] Trace [shader registration](../../crates/bevy_voxel_anim/src/lib.rs), [render setup](../../crates/bevy_voxel_anim/src/render.rs), pipeline specialisation, queueing and draw commands. Use startup preferences to schedule only the requested work and its fallback. Preserve playback-only use without a render world.
-- [ ] Verify the table above with focused tests. Check that disabled systems leave no missing mandatory resources in draw commands. Preserve the independent visibility probe, camera opt-outs, device recreation and the strict path requirement for benchmarks and CLI exports.
+- [x] Trace [shader registration](../../crates/bevy_voxel_anim/src/lib.rs), [render setup](../../crates/bevy_voxel_anim/src/render.rs), pipeline specialisation, queueing and draw commands. Use startup preferences to schedule only the requested work and its fallback. Preserve playback-only use without a render world.
+- [x] Verify the table above with focused tests. Check that disabled systems leave no missing mandatory resources in draw commands. Preserve the independent visibility probe, camera opt-outs, device recreation and the strict path requirement for benchmarks and CLI exports.
 
 ##### 7A.5c — Verify and migrate consumers
 
-- [ ] Build and test the plugin on its own with no feature arguments, then run workspace checks, formatting and both strict Clippy checks. Compare standalone compile cost and binary size with a matched pre-change build where practical. Record any unmeasured cost.
-- [ ] Repeat the [7A.4f checks](#7a4f--compare-and-decide) relevant to path selection. Exercise all four paths with headless Quick runs, assert active paths and submission counts, and check unavailable compute, missing indirect count support and pending kernels. Compare installed-grid images, F12 and Photographrwr against the existing controls. Preserve the known one-pixel vertex/compute distinction.
-- [ ] Update the README, plugin guide, examples, build commands and affected skills, including the target-cleaning examples. Keep historical benchmark reports readable. Tell standalone hosts to remove both feature names from their manifests and build commands and use `VoxelRenderPreferences` before adding the plugin.
-- [ ] Bump `bevy_voxel_anim` from `0.4.0` to `0.5.0` for the breaking Cargo change, update `Cargo.lock` and rerun locked checks before committing.
+- [x] Build and test the plugin on its own with no feature arguments, then run workspace checks, formatting and both strict Clippy checks. Compare standalone compile cost and binary size with a matched pre-change build where practical. Record any unmeasured cost.
+- [x] Repeat the [7A.4f checks](#7a4f--compare-and-decide) relevant to path selection. Exercise all four paths with headless Quick runs, assert active paths and submission counts, and check unavailable compute, missing indirect count support and pending kernels. Compare installed-grid images, F12 and Photographrwr against the existing controls. Preserve the known one-pixel vertex/compute distinction.
+- [x] Update the README, plugin guide, examples, build commands and affected skills, including the target-cleaning examples. Keep historical benchmark reports readable. Tell standalone hosts to remove both feature names from their manifests and build commands and use `VoxelRenderPreferences` before adding the plugin.
+- [x] Bump `bevy_voxel_anim` from `0.4.0` to `0.5.0` for the breaking Cargo change, update `Cargo.lock` and rerun locked checks before committing.
+
+**Migration · Based on `fb7c5bc`.** The [plugin guide](../../crates/bevy_voxel_anim/docs/render-architecture.md#where-skinning-runs) covers the 0.5.0 migration. Remove both renderer feature names and any exhaustive match arm for `VoxelRenderIssue::NotCompiled`. Keep startup preferences. Auto and Low still select vertex/direct. GPU-built submission remains experimental and opt-in.
+
+[Registration](../../crates/bevy_voxel_anim/src/render.rs) now installs the requested systems and their fallback. The direct vertex pipeline is always available to a renderer. Compute adds posed variants. Only CPU indirect creates CPU draw groups. GPU indirect reads device support from the per-device audit and owns its mask, encoder and commands. The CPU-indirect visibility probe can inspect masks independently. Queueing and draw commands accept absent resources.
+
+The first standalone test run caught a missing billboard shader in a host without a render world. The full plugin again embeds that shader before checking for a render world. Playback alone still needs no renderer.
+
+**Verification · `fb7c5bc` plus 7A.5.** Ran `cargo fmt --all --check`, locked workspace check with all targets, `cargo test --workspace --locked` (340 passed), and both [strict Clippy commands](../../README.md#rust-and-clippy-checks). The [benchmark parser checks](../../scripts/benchmark/Test-Report.ps1) passed with legacy report handling intact. Local evidence lives under `target/voxel-rendering/fb7c5bc/7a5/`.
+
+- Without feature arguments, `cargo test --locked -p bevy_voxel_anim` passed 62 unit, 14 integration and three documentation tests. Repeating with `-- --ignored --test-threads=1` passed 20 GPU tests including resource selection, camera masks and device replacement. The standalone playback example ran successfully.
+- `cargo build --locked -p bevy_voxel_anim --example playback` produced a 23.55 MB debug executable before and after (512 bytes smaller after). This example uses playback alone. It cannot measure the size of a linked render host. Warm dependency builds took 12.52 s and 17.64 s. The latter waited on a build lock. Cold build cost and a reliable time delta remain unmeasured.
+- Two installed-grid, three F12 and five Photographrwr GPU tests passed. Compared `render shot costume_panda -a running --time 0.35 -s 512x512` on Low, Medium and Medium with CPU indirect. All six PNGs matched byte for byte between release executables `FE2634E440E2` and `6C9C26A9F2D0` (SHA-256 prefixes).
+
+**Headless Quick.** Built with `cargo build --release --locked --bin animatrwr`. Ran `benchmark --headless` on the full vanilla grid with `running` (266 models, 562,442 points), Vulkan, RTX 5070 Ti, driver 617.42, 800 × 600 and 4× MSAA. Each process confirmed 250 playing frames, 250 paused frames, 35 transition samples, 133,000 reference members and zero fallback or missing draws. These runs verified selection and submission counts only.
+
+| Options | Active | Draw calls | Skinning dispatches | Reuses |
+| --- | --- | ---: | ---: | ---: |
+| Auto and `--graphics low` (one run each) | Vertex/direct | 133,000 | 0 | 0 |
+| `--graphics medium` | Compute/direct | 133,000 | 250 | 250 |
+| Medium with `--submission indirect` | Compute/CPU indirect | 500 | 250 | 250 |
+| Medium with `--submission gpu-indirect` | Compute/GPU indirect | 500 | 250 | 250 |
+
+**Fallback and image checks.** Repeated the [7A.4f diagnostic](#7a4f--compare-and-decide) in an isolated release build under `experiments/voxel-rendering/fb7c5bc/7a5-final/`. All 195 camera command lists matched CPU order, including empty views. Centre hashes agreed between CPU and GPU indirect for both visible unions. Disabling native indirect count or opting out on a camera gave compute/direct. Withholding the skinning kernel gave vertex/direct. Withholding command compaction gave vertex/direct on the counted camera while its direct control retained compute.
+
+Simulating zero compute capacity selected vertex/direct with `ComputeLimits`. The first probe incorrectly expected GPU visibility results on that path. After requiring zero masks instead, both indirect requests matched the vertex controls. These were simulated limits on one adapter. No lower-spec device was tested.
+
+All images matched the corresponding 7A.4f controls. Vertex and compute still differ at exactly one pixel on the partial grid at (500, 0), red 71 versus 84. Both full-grid frames match exactly. The numerical cause remains open.
 
 **Review before 7C.** Confirm standalone migration, idle-path behaviour, image parity and fallback results. Leave interactive `cargo dev` checks to the user. Keep renderer defaults unchanged.
 
@@ -2409,7 +2436,7 @@ flowchart LR
 | 7A.4d · Reuse | [C results](#7a4d--c--reuse-unchanged-work) · Based on `de74c90` · 32 clean runs and 13 image pairs | Zero voxel dispatches across 500 steady paused frames. Retained for D. |
 | 7A.4e · CPU preparation and uploads | [D results](#7a4e--d--reduce-cpu-preparation-and-uploads) · Based on `1cca39a` · 45 diagnostic and 16 clean runs | Retained. Full-grid playback writes fell from six to one. Frame-time results were inconclusive. |
 | 7A.4f · Combined comparison | [Results and fallback checks](#7a4f--compare-and-decide) · `4012c3d` · 64 fresh Standard runs, three queue traces and diagnostic readbacks | Signed off. Retain A+B+C+D as opt-in E6. Both full-grid medians beat original E6 and stayed within variation against E5. |
-| 7A.5 · Permanent paths | [Migration](#7a5--make-billboard-paths-permanent) pending | Approved removing both Cargo features. Review runtime and standalone checks before 7C. |
+| 7A.5 · Permanent paths | [Migration and checks](#7a5--make-billboard-paths-permanent) · Based on `fb7c5bc` · All four paths verified | Both renderer features removed in plugin 0.5.0. Awaiting interactive review and sign-off before 7C. |
 | 7C · Per-voxel visibility | [7C.1](#7c1--measure-which-voxels-contribute) pending | Review the opportunity before prototyping compute rasterisation. |
 | 7C · Surface opacity | User preference · [7C.3](#7c3--fade-the-winning-surface) | Apply opacity once to the frontmost surface of each character. Try a bottom-to-top reveal. |
 | C · Production recommendation | | |

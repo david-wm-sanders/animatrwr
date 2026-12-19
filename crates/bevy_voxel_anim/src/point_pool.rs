@@ -37,7 +37,6 @@ struct Allocation {
 
 impl PointAllocation {
     // A recycled offset on the same GPU page can contain a different model.
-    #[cfg(feature = "experimental-compute-skinning")]
     pub(super) fn revision(&self) -> u64 {
         self.0.revision
     }

@@ -12,6 +12,12 @@ use bevy_rwr_assets::MAX_BONES;
 
 fn init_world(gpu: &RenderResources, masked: bool) -> World {
     let mut world = World::new();
+    let path = if masked {
+        crate::VoxelPath::GpuIndirect
+    } else {
+        crate::VoxelPath::ComputeIndirect
+    };
+    world.insert_resource(crate::VoxelRenderPreferences::new(path, default()));
     world.insert_resource(gpu.0.clone());
     world.insert_resource(gpu.1.clone());
     world.insert_resource(gpu.3.clone());
@@ -68,10 +74,6 @@ fn check_draw_bindings(
         batches[&frozen_pair].compute.id()
     );
     assert_eq!(batches[&pair].draw.id(), batches[&frozen_pair].draw.id());
-    if !cfg!(feature = "experimental-multi-draw") {
-        assert!(prepared.by_entity.is_empty());
-        return;
-    }
     for (entity, expected_pair) in [(first, pair), (second, pair), (photo, frozen_pair)] {
         let input = &prepared.inputs[prepared.by_entity[&entity]];
         assert_eq!(input.entity, entity);

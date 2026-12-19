@@ -80,7 +80,7 @@ bevy = { workspace = true, features = [
 
 rwr_catalog = { path = "crates/rwr_catalog", features = ["bevy"] }
 bevy_rwr_assets = { path = "crates/bevy_rwr_assets" }
-bevy_voxel_anim = { path = "crates/bevy_voxel_anim", features = ["experimental-multi-draw"] }
+bevy_voxel_anim = { path = "crates/bevy_voxel_anim" }
 png = "0.18"
 tempfile = "3"
 sys-locale = "0.3"

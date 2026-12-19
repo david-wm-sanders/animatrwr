@@ -1,4 +1,4 @@
-//! Startup requests and concrete billboard paths. Cargo features only provide capabilities.
+//! Startup requests and concrete billboard paths.
 use bevy::prelude::*;
 
 /// Where the bone matrix is applied to a point.
@@ -131,9 +131,6 @@ pub enum VoxelRenderIssue {
     /// Missing baseline storage.
     #[error("insufficient vertex storage for billboard rendering")]
     VertexStorage,
-    /// Not in this binary.
-    #[error("requested path was not compiled")]
-    NotCompiled,
     /// The device cannot run the compute kernel.
     #[error("insufficient compute or storage limits")]
     ComputeLimits,
@@ -167,7 +164,7 @@ pub enum VoxelRenderIssue {
 mod tests {
     use super::*;
     #[test]
-    fn features_never_select_a_path() {
+    fn vertex_direct_is_the_default() {
         assert_eq!(
             VoxelRenderPreferences::default().path(),
             VoxelPath::VertexDirect

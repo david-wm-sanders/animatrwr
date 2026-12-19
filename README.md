@@ -150,7 +150,7 @@ Both flags default to `auto`. Auto currently selects vertex skinning and direct 
 
 **Experimental GPU submission.** For `view` and `benchmark` only, try `--graphics medium --submission gpu-indirect`. The GPU skips characters outside all active cameras and builds the visible draws and their counts separately for each view. This requires native indirect count support. F12 uses direct draws on its capture camera.
 
-**Plugin migration.** Cargo features now control availability only. To keep using compute or indirect, [set the startup preference](crates/bevy_voxel_anim/docs/render-architecture.md#where-skinning-runs) before adding the plugin.
+**Plugin migration to 0.5.0.** Remove `experimental-compute-skinning` and `experimental-multi-draw` from dependency features and Cargo commands. All four paths ship together. To opt into compute or indirect draws, [set `VoxelRenderPreferences`](crates/bevy_voxel_anim/docs/render-architecture.md#where-skinning-runs) before adding `VoxelAnimPlugin`. The default remains vertex/direct.
 
 ## LAB BENCH
 

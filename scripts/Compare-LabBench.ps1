@@ -16,7 +16,7 @@ metrics. pairs.csv contains B minus A for every pair. summary.csv reports
 the median paired change against the largest absolute A/A change.
 Current releases report the actual render path and submission counters.
 Check legacy submission paths separately on the actual binaries.
-Include the feature names experimental-compute-skinning or
+For legacy builds only, include experimental-compute-skinning or
 experimental-multi-draw in -BaselineBuild and -CandidateBuild to require
 the corresponding device capability logs.
 .PARAMETER BenchmarkArgs

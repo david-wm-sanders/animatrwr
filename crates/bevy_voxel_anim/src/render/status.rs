@@ -121,7 +121,7 @@ impl Capabilities {
     ) -> (Option<VoxelPath>, Option<VoxelRenderIssue>) {
         use VoxelPath::{ComputeDirect, ComputeIndirect, VertexDirect};
         use VoxelRenderIssue::{
-            ComputeLimits, IndirectUnsupported, NotCompiled, VertexStorage, ViewRestriction,
+            ComputeLimits, IndirectUnsupported, VertexStorage, ViewRestriction,
         };
         if !self.vertex {
             return (None, Some(VertexStorage));
@@ -130,19 +130,9 @@ impl Capabilities {
             return (Some(request), None);
         }
         if !self.compute {
-            return (
-                Some(VertexDirect),
-                Some(if cfg!(feature = "experimental-compute-skinning") {
-                    ComputeLimits
-                } else {
-                    NotCompiled
-                }),
-            );
+            return (Some(VertexDirect), Some(ComputeLimits));
         }
         if matches!(request, ComputeIndirect | VoxelPath::GpuIndirect) {
-            if !cfg!(feature = "experimental-multi-draw") {
-                return (Some(ComputeDirect), Some(NotCompiled));
-            }
             if disabled {
                 return (Some(ComputeDirect), Some(ViewRestriction));
             }
@@ -170,15 +160,12 @@ pub(super) struct Counts {
 }
 
 impl Counts {
-    #[cfg(feature = "experimental-compute-skinning")]
     pub(super) fn indirect(&self) -> bool {
         self.report.available == Some(VoxelPath::ComputeIndirect)
     }
-    #[cfg(feature = "experimental-compute-skinning")]
     pub(super) fn gpu(&self) -> bool {
         self.report.available == Some(VoxelPath::GpuIndirect)
     }
-    #[cfg(feature = "experimental-multi-draw")]
     pub(super) fn record_gpu(&self, calls: u32) {
         // One trigger commits every group for the view. Validate actual counts
         // separately with the diagnostic reader, outside timed frames.
@@ -229,6 +216,10 @@ pub(super) struct Audit {
 }
 
 impl Audit {
+    pub(super) fn indirect_support(&self) -> VoxelIndirectSupport {
+        self.device.indirect
+    }
+
     pub(super) fn view(&self, entity: Entity) -> Option<&Counts> {
         self.views.get(&entity)
     }
@@ -238,7 +229,6 @@ impl FromWorld for Audit {
     fn from_world(world: &mut World) -> Self {
         static GENERATION: AtomicU64 = AtomicU64::new(1);
         let device = world.resource::<RenderDevice>();
-        #[cfg(feature = "experimental-compute-skinning")]
         let (compute, indirect) = (
             super::skinning::device_limit(world) > 0,
             VoxelIndirectSupport::detect(
@@ -249,8 +239,6 @@ impl FromWorld for Audit {
                 device.features(),
             ),
         );
-        #[cfg(not(feature = "experimental-compute-skinning"))]
-        let (compute, indirect) = (false, VoxelIndirectSupport::DirectOnly);
         Self {
             generation: GENERATION.fetch_add(1, Relaxed),
             frame: 0,
@@ -317,22 +305,17 @@ fn begin(
 fn publish(
     mut main: ResMut<MainWorld>,
     audit: Option<Res<Audit>>,
-    #[cfg(feature = "experimental-compute-skinning")] prepared: Option<
-        Res<super::skinning::Prepared>,
-    >,
+    prepared: Option<Res<super::skinning::Prepared>>,
 ) {
     let mut status = main.resource_mut::<VoxelRenderStatus>();
     let Some(audit) = audit else {
         status.0.clear();
         return;
     };
-    #[cfg(feature = "experimental-compute-skinning")]
     let (work, issue) = prepared
         .as_deref()
         .map(|p| (p.work, p.issue))
         .unwrap_or_default();
-    #[cfg(not(feature = "experimental-compute-skinning"))]
-    let (work, issue) = (VoxelSkinningWork::None, None);
     // Reuse the vector while comparing each report with the same camera last frame.
     let reports = audit
         .views
@@ -404,42 +387,50 @@ mod tests {
             compute: false,
             indirect: VoxelIndirectSupport::DirectOnly,
         };
-        assert_eq!(c.resolve(VoxelPath::VertexDirect, false).0, None);
+        assert_eq!(
+            c.resolve(VoxelPath::VertexDirect, false),
+            (None, Some(VoxelRenderIssue::VertexStorage))
+        );
         c.vertex = true;
         assert_eq!(
-            c.resolve(VoxelPath::ComputeIndirect, false).0,
-            Some(VoxelPath::VertexDirect)
+            c.resolve(VoxelPath::ComputeIndirect, false),
+            (
+                Some(VoxelPath::VertexDirect),
+                Some(VoxelRenderIssue::ComputeLimits)
+            )
         );
         c.compute = true;
         assert_eq!(
-            c.resolve(VoxelPath::ComputeIndirect, false).0,
-            Some(VoxelPath::ComputeDirect)
+            c.resolve(VoxelPath::ComputeIndirect, false),
+            (
+                Some(VoxelPath::ComputeDirect),
+                Some(VoxelRenderIssue::IndirectUnsupported)
+            )
         );
-        #[cfg(feature = "experimental-multi-draw")]
-        {
-            c.indirect = VoxelIndirectSupport::MayEmulate;
-            assert_eq!(
-                c.resolve(VoxelPath::GpuIndirect, false),
-                (
-                    Some(VoxelPath::ComputeDirect),
-                    Some(VoxelRenderIssue::IndirectCountUnsupported)
-                )
-            );
-            assert_eq!(
-                c.resolve(VoxelPath::ComputeIndirect, false).0,
-                Some(VoxelPath::ComputeIndirect)
-            );
-            c.indirect = VoxelIndirectSupport::Native;
-            assert_eq!(
-                c.resolve(VoxelPath::GpuIndirect, false),
-                (Some(VoxelPath::GpuIndirect), None)
-            );
-            assert_eq!(
-                c.resolve(VoxelPath::GpuIndirect, true).0,
-                Some(VoxelPath::ComputeDirect)
-            );
-        }
+        c.indirect = VoxelIndirectSupport::MayEmulate;
+        assert_eq!(
+            c.resolve(VoxelPath::GpuIndirect, false),
+            (
+                Some(VoxelPath::ComputeDirect),
+                Some(VoxelRenderIssue::IndirectCountUnsupported)
+            )
+        );
+        assert_eq!(
+            c.resolve(VoxelPath::ComputeIndirect, false).0,
+            Some(VoxelPath::ComputeIndirect)
+        );
         c.indirect = VoxelIndirectSupport::Native;
+        assert_eq!(
+            c.resolve(VoxelPath::GpuIndirect, false),
+            (Some(VoxelPath::GpuIndirect), None)
+        );
+        assert_eq!(
+            c.resolve(VoxelPath::GpuIndirect, true),
+            (
+                Some(VoxelPath::ComputeDirect),
+                Some(VoxelRenderIssue::ViewRestriction)
+            )
+        );
         assert_eq!(
             c.resolve(VoxelPath::ComputeIndirect, true).0,
             Some(VoxelPath::ComputeDirect)

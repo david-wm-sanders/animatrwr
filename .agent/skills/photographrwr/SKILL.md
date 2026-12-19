@@ -37,7 +37,7 @@ Record both keys and the reported origin. Each export uses only the selected pac
 
 ## Render the requested pose or sequence
 
-The standard binary supports all three billboard paths. Omit graphics flags for vertex/direct. Use `--graphics medium` for compute/direct and add `--submission indirect` for CPU-built multi-draw. Apply the same flags to `outline_references` when comparing scenes. CLI exports require the selected path for each voxel frame. Skeleton-only shots have no voxel submission. F12 follows the live skinning method and can use direct draws on its own camera.
+Photographrwr supports three paths in the standard build. GPU-built indirect submission remains exclusive to the viewer and LAB BENCH. Omit graphics flags for vertex/direct. Use `--graphics medium` for compute/direct and add `--submission indirect` for CPU-built multi-draw. Apply the same flags to `outline_references` when comparing scenes. CLI exports require the selected path for each voxel frame. Skeleton-only shots have no voxel submission. F12 follows the live skinning method and uses direct draws on its own camera when the viewer uses GPU-built submission.
 
 Use a unique model file stem without its extension. Matching ignores ASCII case. Resolve collisions with an exact XML path relative to `models/`, e.g. `render shot "winter/agent.xml" -o ./renders/agent.png`. An exact animation name or numeric alias wins, followed by an unambiguous case-insensitive match. Quote names containing spaces. Defaults are `still` at zero seconds. If the library lacks `still`, select an available clip explicitly.
 

@@ -11,14 +11,12 @@ use crate::{
     render::{BillboardPipeline, POSE_SLOT_MASK, compute::ComputeEncoder},
 };
 use bevy::{
-    core_pipeline::core_3d::Opaque3d,
     ecs::{entity::EntityHashMap, system::SystemParam},
     pbr::MeshPipelineKey,
     platform::collections::HashMap,
     prelude::*,
     render::{
         render_asset::{ExtractedAssets, RenderAssets},
-        render_phase::{CachedRenderPipelinePhaseItem, TrackedRenderPass},
         render_resource::{
             BindGroup, BindGroupEntries, BindGroupId, BindGroupLayoutDescriptor,
             BindGroupLayoutEntries, Buffer, BufferId, BufferInitDescriptor, BufferUsages,
@@ -46,17 +44,15 @@ pub(in crate::render) struct Pipelines {
 impl FromWorld for Pipelines {
     fn from_world(world: &mut World) -> Self {
         let request = world.resource::<crate::VoxelRenderPreferences>();
-        let shader = (request.path() != crate::VoxelPath::VertexDirect
-            && super::device_limit(world) > 0)
-            .then(|| {
-                world
-                    .resource::<AssetServer>()
-                    .load("embedded://bevy_voxel_anim/skin_centres.wesl")
-            });
+        let shader = (super::device_limit(world) > 0).then(|| {
+            world
+                .resource::<AssetServer>()
+                .load("embedded://bevy_voxel_anim/skin_centres.wesl")
+        });
         Self::new(
             world.resource::<PipelineCache>(),
             shader,
-            cfg!(feature = "experimental-multi-draw") && request.gpu_visibility(),
+            request.gpu_visibility(),
         )
     }
 }
@@ -164,7 +160,6 @@ impl<'w> DrawState<'w> {
         Some(self.pipelines.posed_pipeline(&self.cache, direct)?.id())
     }
 
-    #[cfg(feature = "experimental-multi-draw")]
     pub(in crate::render) fn pipeline(
         &self,
         direct: CachedRenderPipelineId,
@@ -172,7 +167,6 @@ impl<'w> DrawState<'w> {
         self.pipelines.posed_pipeline(&self.cache, direct)
     }
 
-    #[cfg(feature = "experimental-multi-draw")]
     pub(in crate::render) fn binding(&self, entity: Entity) -> Option<&BindGroup> {
         let input = self
             .prepared
@@ -193,29 +187,16 @@ impl<'w> DrawState<'w> {
         })
     }
 
-    pub(in crate::render) fn select(
+    pub(in crate::render) fn posed_binding(
         self,
-        draw: &Opaque3d,
-        pass: &mut TrackedRenderPass<'w>,
+        direct: CachedRenderPipelineId,
         pair: Pair,
-        direct: &'w BindGroup,
-        force_vertex: bool,
-    ) -> Option<(&'w BindGroup, Option<RenderPipelineId>)> {
-        let cache = self.cache.into_inner();
-        let id = draw.cached_pipeline();
-        // Only a submitted or reused batch and the matching view variant
-        // can address posed centres. Keep warm-up and fallback draws direct.
-        if !force_vertex
-            && let Some(batch) = self.prepared.into_inner().batches.get(&pair)
-            && let Some(pipeline) = self.pipelines.posed_pipeline(cache, id)
-        {
-            pass.set_render_pipeline(pipeline);
-            trace!("Drawing posed voxel centres");
-            return Some((&batch.draw, Some(pipeline.id())));
-        }
-        pass.set_render_pipeline(cache.get_render_pipeline(id)?);
-        trace!("Drawing with vertex skinning");
-        Some((direct, None))
+    ) -> Option<(&'w BindGroup, &'w RenderPipeline)> {
+        let batch = self.prepared.into_inner().batches.get(&pair)?;
+        let pipeline = self
+            .pipelines
+            .posed_pipeline(self.cache.into_inner(), direct)?;
+        Some((&batch.draw, pipeline))
     }
 }
 
@@ -303,7 +284,7 @@ impl Sources<'_, '_> {
 
 #[derive(SystemParam)]
 pub(super) struct Gpu<'w> {
-    request: Option<Res<'w, crate::VoxelRenderPreferences>>,
+    request: Res<'w, crate::VoxelRenderPreferences>,
     pipelines: Res<'w, Pipelines>,
     cache: Res<'w, PipelineCache>,
     device: Res<'w, RenderDevice>,
@@ -455,14 +436,10 @@ pub(super) fn run(
             };
             return;
         };
-        if cfg!(feature = "experimental-multi-draw")
-            && gpu.request.as_deref().is_none_or(|request| {
-                matches!(
-                    request.path(),
-                    crate::VoxelPath::ComputeIndirect | crate::VoxelPath::GpuIndirect
-                )
-            })
-        {
+        if matches!(
+            gpu.request.path(),
+            crate::VoxelPath::ComputeIndirect | crate::VoxelPath::GpuIndirect
+        ) {
             prepared.by_entity.clear();
             prepared.by_entity.extend(
                 current

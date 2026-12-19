@@ -2,24 +2,20 @@
 //! Each character draws a shared index prefix twice in one instanced submission.
 mod bindings;
 mod characters;
-#[cfg(feature = "experimental-compute-skinning")]
 mod compute;
 mod draw;
 mod extract;
-#[cfg(feature = "experimental-compute-skinning")]
 mod indirect;
 mod pipeline;
 mod queue;
 mod shared_index_buffer;
-#[cfg(feature = "experimental-compute-skinning")]
 mod skinning;
 pub(crate) mod status;
 #[cfg(test)]
 mod uniform_tests;
-#[cfg(feature = "experimental-multi-draw")]
 pub(crate) mod visibility;
 
-use crate::{PointAllocation, SkinnedUniforms, point_buffer::pack_color};
+use crate::{PointAllocation, SkinnedUniforms, VoxelPath, point_buffer::pack_color};
 use bevy::{
     camera::visibility::{VisibilityClass, add_visibility_class},
     core_pipeline::core_3d::Opaque3d,
@@ -119,31 +115,47 @@ fn billboard_shader(server: &AssetServer) -> Handle<Shader> {
     server.load(bevy::asset::AssetPath::from(path).with_source("embedded"))
 }
 
+fn register_paths(app: &mut App) {
+    let request = *app.world().resource::<crate::VoxelRenderPreferences>();
+    let compute = request.path() != VoxelPath::VertexDirect;
+    let visibility = request.gpu_visibility()
+        || (request.path() == VoxelPath::ComputeIndirect
+            && app
+                .world()
+                .contains_resource::<visibility::VoxelVisibilityProbe>());
+    if compute {
+        bevy::asset::embedded_asset!(app, "skin_centres.wesl");
+    }
+    if visibility {
+        bevy::asset::embedded_asset!(app, "voxel_visibility.wesl");
+    }
+    if request.gpu_visibility() {
+        bevy::asset::embedded_asset!(app, "voxel_commands.wesl");
+    }
+    let render = app.sub_app_mut(RenderApp);
+    status::register(render, request);
+    if compute {
+        skinning::register(render);
+    }
+    if visibility {
+        visibility::register(render, request.gpu_visibility());
+    }
+    match request.path() {
+        VoxelPath::ComputeIndirect => indirect::register(render),
+        VoxelPath::GpuIndirect => indirect::gpu::register(render),
+        VoxelPath::ComputeDirect | VoxelPath::VertexDirect => {}
+    }
+}
+
 pub(super) fn register(app: &mut App) {
+    // Asset-only hosts can load the billboard shader without a render world.
+    bevy::asset::embedded_asset!(app, "skinned_billboard.wesl");
     if app.get_sub_app(RenderApp).is_none() {
         return;
     }
     app.add_plugins(SyncComponentPlugin::<BillboardDraw>::default());
     super::point_pool::register(app.sub_app_mut(RenderApp));
-    let request = *app.world().resource::<crate::VoxelRenderPreferences>();
-    status::register(app.sub_app_mut(RenderApp), request);
-    #[cfg(feature = "experimental-multi-draw")]
-    if matches!(
-        request.path(),
-        crate::VoxelPath::ComputeIndirect | crate::VoxelPath::GpuIndirect
-    ) && (request.gpu_visibility()
-        || app
-            .world()
-            .contains_resource::<visibility::VoxelVisibilityProbe>())
-    {
-        visibility::register(app.sub_app_mut(RenderApp), request.gpu_visibility());
-    }
-    #[cfg(feature = "experimental-compute-skinning")]
-    {
-        let render = app.sub_app_mut(RenderApp);
-        skinning::register(render, request);
-        indirect::register(render, request);
-    }
+    register_paths(app);
     app.sub_app_mut(RenderApp)
         .init_gpu_resource::<characters::CharacterTable>()
         .init_gpu_resource::<shared_index_buffer::SharedIndexBuffer>()
@@ -168,4 +180,66 @@ pub(super) fn register(app: &mut App) {
                 (characters::prepare, bindings::prepare).in_set(RenderSystems::PrepareBindGroups),
             ),
         );
+}
+
+#[test]
+#[ignore = "requires a graphics adapter"]
+fn startup_only_installs_requested_render_resources() {
+    use VoxelPath::{ComputeDirect, ComputeIndirect, GpuIndirect, VertexDirect};
+    use bevy::render::render_resource::PipelineCache;
+
+    let gpu = crate::point_pool::tests::new_device();
+    for (path, probe) in [
+        (VertexDirect, false),
+        (ComputeDirect, false),
+        (ComputeIndirect, false),
+        (ComputeIndirect, true),
+        (GpuIndirect, false),
+    ] {
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, AssetPlugin::default()))
+            .init_asset::<Shader>()
+            .insert_resource(crate::VoxelRenderPreferences::new(path, default()));
+        if probe {
+            app.init_resource::<visibility::VoxelVisibilityProbe>();
+        }
+        let mut render = SubApp::new();
+        render
+            .insert_resource(app.world().resource::<AssetServer>().clone())
+            .insert_resource(gpu.0.clone())
+            .insert_resource(gpu.3.clone())
+            .insert_resource(PipelineCache::new(gpu.0.clone(), true));
+        app.insert_sub_app(RenderApp, render);
+        register_paths(&mut app);
+        let world = app.sub_app_mut(RenderApp).world_mut();
+        world.run_schedule(RenderStartup);
+        assert_eq!(
+            world.contains_resource::<skinning::Pipelines>(),
+            path != VertexDirect
+        );
+        assert_eq!(
+            world.contains_resource::<skinning::Prepared>(),
+            path != VertexDirect
+        );
+        assert_eq!(
+            world.contains_resource::<indirect::DrawGroups>(),
+            path == ComputeIndirect
+        );
+        assert_eq!(
+            world.contains_resource::<visibility::VoxelVisibilityMasks>(),
+            probe || path == GpuIndirect
+        );
+        assert_eq!(
+            world.contains_resource::<skinning::SkinningMask>(),
+            path == GpuIndirect
+        );
+        assert_eq!(
+            world.contains_resource::<indirect::gpu::Commands>(),
+            path == GpuIndirect
+        );
+        assert_eq!(
+            world.contains_resource::<compute::ComputeEncoder>(),
+            path == GpuIndirect
+        );
+    }
 }

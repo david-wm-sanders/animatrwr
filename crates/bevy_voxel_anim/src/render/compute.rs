@@ -33,7 +33,6 @@ impl ComputeEncoder {
             .get_or_insert_with(|| device.create_command_encoder(&default()))
     }
 
-    #[cfg(feature = "experimental-multi-draw")]
     pub(super) fn enqueue(&mut self, pending: &mut bevy::render::renderer::PendingCommandBuffers) {
         if let Some(encoder) = self.0.take() {
             pending.push_encoder(encoder, "voxel compute");
@@ -50,7 +49,6 @@ impl ComputeEncoder {
 
 /// Upload at most one contiguous span. The caller keeps the last uploaded
 /// values until recording succeeds. A length change always rewrites the prefix.
-#[cfg(feature = "experimental-multi-draw")]
 pub(super) fn upload_changed<T: bytemuck::NoUninit + PartialEq>(
     data: &mut bevy::render::render_resource::RawBufferVec<T>,
     previous: &[T],
@@ -71,7 +69,6 @@ pub(super) fn upload_changed<T: bytemuck::NoUninit + PartialEq>(
     len * size_of::<T>()
 }
 
-#[cfg(feature = "experimental-multi-draw")]
 fn changed_span<T: PartialEq>(current: &[T], previous: &[T]) -> Option<std::ops::Range<usize>> {
     debug_assert_eq!(current.len(), previous.len());
     let start = current.iter().zip(previous).position(|(a, b)| a != b)?;
@@ -85,7 +82,6 @@ mod tests {
     use crate::point_pool::tests::{new_device, read_buffer};
     use bevy::render::render_resource::{Buffer, BufferDescriptor, BufferUsages};
 
-    #[cfg(feature = "experimental-multi-draw")]
     #[test]
     fn upload_span_includes_gaps_but_skips_unchanged_edges() {
         let old = [0; 5];
@@ -104,7 +100,6 @@ mod tests {
         })
     }
 
-    #[cfg(feature = "experimental-multi-draw")]
     #[test]
     #[ignore = "requires a graphics adapter"]
     fn pending_compute_precedes_both_camera_encoders() {

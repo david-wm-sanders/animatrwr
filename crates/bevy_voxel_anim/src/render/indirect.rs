@@ -1,6 +1,5 @@
 //! Candidate multi-draw runs in the exact order of Bevy's opaque non-mesh draws.
 //! Only the first item submits a run. The remaining phase items check its result.
-#[cfg(feature = "experimental-multi-draw")]
 pub(super) mod gpu;
 
 use super::skinning::DrawState;
@@ -32,21 +31,11 @@ use core::{
     sync::atomic::{AtomicBool, Ordering},
 };
 
-pub(super) fn register(app: &mut SubApp, request: crate::VoxelRenderPreferences) {
-    app.init_gpu_resource::<DrawGroups>();
-    #[cfg(feature = "experimental-multi-draw")]
-    if request.gpu_visibility() {
-        gpu::register(app);
-    }
-    // The compute-only control pays no grouping or argument upload cost.
-    if cfg!(feature = "experimental-multi-draw")
-        && request.path() == crate::VoxelPath::ComputeIndirect
-    {
-        app.add_systems(
-            RenderGraph,
-            (prepare, upload).chain().in_set(RenderGraphSystems::Begin),
-        );
-    }
+pub(super) fn register(app: &mut SubApp) {
+    app.init_gpu_resource::<DrawGroups>().add_systems(
+        RenderGraph,
+        (prepare, upload).chain().in_set(RenderGraphSystems::Begin),
+    );
 }
 
 /// CPU-counted multi-draw can work without GPU count support. In that case
@@ -146,7 +135,7 @@ impl<'a> Group<'a> {
 
 #[derive(Resource)]
 pub(super) struct DrawGroups {
-    pub(super) support: MultiDrawSupport,
+    support: MultiDrawSupport,
     runs: Vec<Run>,
     by_draw: HashMap<(Entity, MainEntity), usize>,
     members: Vec<Member>,

@@ -107,7 +107,7 @@ pub(super) struct Sources<'w, 's> {
             Has<bevy::render::view::NoIndirectDrawing>,
         ),
     >,
-    groups_support: Res<'w, crate::render::indirect::DrawGroups>,
+    audit: Res<'w, crate::render::status::Audit>,
     pages: Res<'w, RenderAssets<GpuShaderBuffer>>,
     uploads: Res<'w, Uploads>,
     groups: Res<'w, VoxelBindGroups>,
@@ -187,7 +187,8 @@ impl VoxelVisibilityMasks {
                         return None;
                     }
                     let word = slot as usize / 32;
-                    if disabled || src.groups_support.support != crate::VoxelIndirectSupport::Native
+                    if disabled
+                        || src.audit.indirect_support() != crate::VoxelIndirectSupport::Native
                     {
                         self.direct[word] |= 1 << (slot % 32);
                     }

@@ -27,9 +27,11 @@ Keep pending assets eligible for another update. Report terminal failures throug
 
 ## Where skinning runs
 
-By default the vertex shader applies the bone matrix to each point. The optional `experimental-compute-skinning` feature can [precompute posed centres](../src/render/skinning.rs) for reuse across corners, layers and cameras. This trades extra buffer space for fewer repeated transforms. Both paths use the same CPU pose and billboard draw.
+Since 0.5.0 all four paths compile together. Remove `experimental-compute-skinning` and `experimental-multi-draw` from manifests and build commands. Keep explicit startup preferences. Hosts matching `VoxelRenderIssue` can drop the old `NotCompiled` arm.
 
-The optional `experimental-multi-draw` feature includes compute support. [Indirect submission](../src/render/indirect.rs) groups consecutive compatible draws per camera and supplies the command count. Both features control availability only. Standalone builds without either feature retain the vertex path.
+By default the vertex shader applies the bone matrix to each point. This path skips compute pipelines, posed centre buffers and indirect setup. Compute paths [precompute posed centres](../src/render/skinning.rs) for reuse across corners, layers and cameras. This trades extra buffer space for fewer repeated transforms. Both use the same CPU pose.
+
+`ComputeDirect` draws each character separately. `ComputeIndirect` [groups consecutive compatible draws](../src/render/indirect.rs) per camera and supplies the command count on the CPU. The driver may emulate multi-draw. Only this path installs CPU grouping, and its optional `VoxelVisibilityProbe` measures visibility without changing the submitted draws.
 
 The opt-in `VoxelRenderPreferences::gpu_indirect` experiment reserves centres for every eligible character. A [visibility pass](../src/render/visibility.rs) combines per-camera masks so skinning can skip hidden characters. Direct cameras such as F12 also contribute their CPU-visible slots to this union.
 
