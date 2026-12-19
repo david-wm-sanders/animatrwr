@@ -77,6 +77,7 @@ display-toggle-colours = [Šŵïţçĥ ƀéţŵééñ ɱöðéļ çöļöûŕš 
 display-model-colours = [Öŕïĝïñåļ ɱöðéļ çöļöûŕš]
 display-bone-colours = [Šķéļéţåļ ƀöñé çöļöûŕš]
 display-vsync = [· Vertical sync ··]
+display-visibility-cycle = [Cýçlé· vöxél·· dïågnöstïçs···]
 
 ## Bone rotation
 

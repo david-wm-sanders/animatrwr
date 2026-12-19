@@ -86,6 +86,21 @@ High and `benchmark --compact-voxels` currently skip visibility traversal for in
 
 Verify the live path headlessly with `cargo test --locked --features visibility-probe --test voxel_submission high_matches -- --ignored --test-threads=1`. This compares against Medium indirect through two grid visits, changes of viewport size, close-ups across the cutoff and a temporary switch to 1× sampling.
 
+### Live visibility diagnostics
+
+In interactive High, press **F7** to cycle the preview. The shortcut also appears in F1 help. It works in both views. The normal FPS line keeps the scene total, including off-screen characters.
+
+| F7 | Live camera | What to look for |
+| --- | --- | --- |
+| 1 | Normal colours | Retained / submitted on the second line. Watch the denominator change as characters leave the frustum. |
+| 2 | Retained point colours | Each original local point index selects a repeating palette colour, with a darker outline. Colours stay attached to points when their compacted positions change. |
+| 3 | Camera depth | Near is bright and far is dark. This is logarithmic view depth including outline bias. The hardware still decides which samples appear. |
+| 4 | Off | Restore normal colours and stop readback. |
+
+The [sampler](../../crates/bevy_voxel_anim/src/render/diagnostics/live.rs) copies just the live indirect commands at most four times per second. For each member it compares the original index count with the GPU count from that frame. Six indices make one point. Both layers share that point. A zero-index command contributes only to the submitted total. The 16 px limit can retain the entire model. Use the offline ownership probe to find exact winners and overdraw.
+
+Sampling is asynchronous. A pending copy prevents another request. Camera and roster changes can briefly show a waiting message. A bypass means ordinary indirect drawing without compaction, for example on an unsupported MSAA pattern. Fallback or a failed readback leaves counts unavailable. F12 and Photographrwr use ordinary colours.
+
 ## Sweep camera distance
 
 Use the [headless sweep](sweep/sweep.py) for the [Plan 34](../../.agent/plans/plan_00034_voxel_visibility_optimisation.md) close-up investigation. Run from the workspace root on a quiet Vulkan desktop with timestamp queries inside passes and native multi-draw indirect. Use the same installed vanilla roster as the probe.
@@ -103,6 +118,12 @@ Open `index.html` locally. Choose a resolution, toggle individual paths, then ho
 - A full sweep starts 54 processes. Each resolution gets three timing repetitions in alternating path order, separately for frame intervals and GPU timestamps. Each stop holds 24 measured frames. The example waits for the GPU after each frame to avoid queuing work across stops. Use these timings to locate expensive camera positions. Confirm playback results with [LAB BENCH](../../.agent/skills/benchmark-lab-bench/SKILL.md).
 - The third mode runs once per High cutoff and resolution. It counts the first retention of each point, on-screen layers skipped by size, offscreen bounds, depth bounding pixels and sample visits, and mask exits. It counts sample-loop iterations before coverage rejection. These extra atomic writes and readbacks are absent in timing runs. Near-plane exceptions can still retain points. Use the ownership probe for true winners.
 - `runs.csv` holds per-run estimates. `summary.csv` takes their median at each stop. Times are in µs. `stages` sums the measured GPU stages per frame before taking the median. `low` and `high` bound the frame medians across repetitions. The sweep rejects fallback, missing camera stops, incomplete diagnostics, inconsistent counts and counter overflow. Reported widths are estimates at the target depth.
+
+To isolate readback overhead, run the release example separately with and without `--live` and fresh filenames. This does not measure HUD layout or text formatting. The live columns repeat the most recent completed sample until the next one arrives. Allow at least 250 ms per stop.
+
+```powershell
+& ./target/release/examples/visibility_sweep.exe --mode frames --cutoff 16 --distances 102,14 --samples 500 --live "$out/live.csv"
+```
 
 ## Benchmark the compacted draw
 

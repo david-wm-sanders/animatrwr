@@ -390,6 +390,55 @@ fn tab_traversal_reverses_and_cancelled_quit_returns_space_to_playback() {
     assert_ne!(playing(app.world_mut()), initial);
 }
 
+#[cfg(feature = "visibility-probe")]
+#[test]
+fn high_shortcut_cycles_visibility_only_in_the_interactive_context() {
+    use crate::plugins::viewer::input::registered_controls;
+    use bevy_voxel_anim::diagnostics::{VisibilityDiagnostics, VisibilityMode};
+    assert!(!registered_controls(viewer().world()).any(|id| id == Control::Diagnostics));
+    let mut app = embedded_viewer_with(App::new(), |app| {
+        app.init_resource::<VisibilityDiagnostics>();
+        enable_tools(app);
+    });
+    app.update();
+    let mode = |app: &App| app.world().resource::<VisibilityDiagnostics>().mode;
+    let bottom = |app: &mut App| {
+        let world = app.world_mut();
+        world
+            .query::<(&layout::Part, &Node)>()
+            .iter(world)
+            .find(|(part, _)| matches!(part, layout::Part::Dock))
+            .unwrap()
+            .1
+            .bottom
+    };
+    let original = bottom(&mut app);
+    assert_eq!(mode(&app), VisibilityMode::Off);
+    type_key(&mut app, KeyCode::F1, "");
+    assert!(
+        app.world_mut()
+            .query::<&Text>()
+            .iter(app.world())
+            .any(|t| t.contains("F7"))
+    );
+    type_key(&mut app, KeyCode::F7, "");
+    assert_eq!(mode(&app), VisibilityMode::Off);
+    type_key(&mut app, KeyCode::Escape, "");
+    for expected in [
+        VisibilityMode::Counts,
+        VisibilityMode::Points,
+        VisibilityMode::Depth,
+        VisibilityMode::Off,
+    ] {
+        type_key(&mut app, KeyCode::F7, "");
+        assert_eq!(mode(&app), expected);
+        assert_eq!(
+            bottom(&mut app) == original,
+            expected == VisibilityMode::Off
+        );
+    }
+}
+
 #[test]
 fn rotation_controls_are_absent_without_opt_in() {
     use crate::plugins::viewer::input::registered_controls;
@@ -404,7 +453,7 @@ fn rotation_controls_are_absent_without_opt_in() {
             .any(|&c| c == Control::Rotation)
     );
     for grid in [false, true] {
-        let (left, right) = menu::reference(world.resource::<Controls>(), grid, false);
+        let (left, right) = menu::reference(world.resource::<Controls>(), grid, false, false);
         assert!(!left.contains("F6") && !right.contains("F6"));
     }
     type_key(&mut app, KeyCode::F6, "");
@@ -1130,6 +1179,7 @@ fn translated_help_distinguishes_shared_keys_and_disabled_controls() {
                 messages,
                 grid,
                 world.contains_resource::<ShowRotationCycle>(),
+                false,
             );
             let help = format!("{left}\n{right}");
             let (m, q, e) = if grid {
@@ -1228,6 +1278,7 @@ fn every_registered_control_has_translated_help_in_its_view() {
                 messages,
                 grid,
                 world.contains_resource::<ShowRotationCycle>(),
+                false,
             );
             let help = format!("{left}\n{right}");
             for id in registered_controls(world) {

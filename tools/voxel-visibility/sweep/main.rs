@@ -16,7 +16,10 @@ use bevy::{
 };
 use bevy_voxel_anim::{
     VoxelAnimSet, VoxelFallback, VoxelIndirectSupport, VoxelPath, VoxelRenderPreferences,
-    VoxelRenderStatus, components::AnimationPlayer, diagnostics::VisibilitySweep,
+    VoxelRenderStatus,
+    components::AnimationPlayer,
+    diagnostics::VisibilitySweep,
+    diagnostics::{VisibilityDiagnostics, VisibilityMode, VisibilityReading},
 };
 use clap::{Parser, ValueEnum};
 use rwr_catalog::integration::{CatalogLoading, LoadedCatalog, try_configure_rwr_source};
@@ -48,6 +51,9 @@ struct Options {
     samples: u16,
     #[arg(long)]
     large: bool,
+    /// Measure asynchronous HUD sampling separately, without UI layout.
+    #[arg(long)]
+    live: bool,
     #[arg(long, value_delimiter = ',', required = true)]
     distances: Vec<u16>,
     /// Fresh CSV file. Its parent must exist.
@@ -100,6 +106,12 @@ fn main() -> Result<AppExit, Box<dyn std::error::Error>> {
         show_sticks: false,
     });
     ViewerPlugin::install_offscreen(&mut app, size, ScheduleRunnerPlugin::default());
+    if opts.live {
+        if opts.cutoff == 0 || opts.mode != Mode::Frames {
+            return Err("--live needs a nonzero cutoff and --mode frames".into());
+        }
+        app.world_mut().resource_mut::<VisibilityDiagnostics>().mode = VisibilityMode::Counts;
+    }
     // There is no swapchain to limit queued work. Without this fence a slow
     // close-up can still be rendering when the host reaches the next grid.
     // Use the same single-flight policy for every path and measurement mode.
@@ -221,6 +233,7 @@ struct Scene<'w, 's> {
     players: Query<'w, 's, &'static AnimationPlayer>,
     camera: Single<'w, 's, (Entity, &'static mut Transform, &'static Msaa), With<Camera3d>>,
     status: Res<'w, VoxelRenderStatus>,
+    live: Option<Res<'w, VisibilityDiagnostics>>,
 }
 
 fn drive(
@@ -299,6 +312,17 @@ fn drive(
         tag.0 = id;
         let us = now.duration_since(sweep.previous).as_secs_f64() * 1e6;
         let _ = writeln!(sweep.rows, "{id},case,{index}\n{id},interval,{us}");
+        if opts.live
+            && let Some(VisibilityReading::Sample {
+                submitted,
+                retained,
+            }) = scene.live.as_ref().map(|d| d.reading)
+        {
+            let _ = writeln!(
+                sweep.rows,
+                "{id},live_submitted,{submitted}\n{id},live_retained,{retained}"
+            );
+        }
     }
     sweep.previous = now;
     sweep.frame += 1;

@@ -6,7 +6,7 @@ This Rust and Bevy workspace previews and renders Running With Rifles voxel char
 
 | Area | Where to resume |
 | --- | --- |
-| Rendering | [00034 · Camera sweep](.agent/plans/plan_00034_voxel_visibility_optimisation.md#controlled-camera-sweep) — Review the 16 px results and test [adaptive bypass](.agent/plans/plan_00018_voxel_rendering.md#7c6--reuse-or-bypass-compaction) for small submissions before caching. |
+| Rendering | [00018 · 7C.5](.agent/plans/plan_00018_voxel_rendering.md#7c5--inspect-live-visibility) — Review live visibility diagnostics before [testing both layers together](.agent/plans/plan_00034_voxel_visibility_optimisation.md#stage-3--test-both-layers-together). Keep 16 px and defer adaptive bypass and caching. |
 | Agent workflow | [00023 · Stage 1](.agent/plans/plan_00023_agent_guidance.md#stage-1--map-existing-guidance) — Review guidance and handovers. |
 
 Follow the user's current request. Refresh these links when priorities change or plans move.

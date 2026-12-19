@@ -432,6 +432,19 @@ mod tests {
             })
     }
 
+    // Change the live preview between matching F12 captures.
+    #[cfg(feature = "visibility-probe")]
+    fn preview_after_shot(world: &mut World, shots: usize) {
+        use bevy_voxel_anim::diagnostics::{VisibilityDiagnostics, VisibilityMode};
+        if let Some(mut live) = world.get_resource_mut::<VisibilityDiagnostics>() {
+            live.mode = match shots {
+                1 => VisibilityMode::Points,
+                3 => VisibilityMode::Depth,
+                _ => VisibilityMode::Off,
+            };
+        }
+    }
+
     fn check_frozen_ranges(request: bevy_voxel_anim::VoxelRenderPreferences) {
         let dir = tempfile::tempdir().unwrap();
         let mut app = App::new();
@@ -494,6 +507,8 @@ mod tests {
                 direct_capture = false;
                 let file = notice.result.unwrap();
                 shots.push(std::fs::read(file).unwrap());
+                #[cfg(feature = "visibility-probe")]
+                preview_after_shot(world, shots.len());
                 assert!(switch.is_none());
                 match shots.len() {
                     2 => {

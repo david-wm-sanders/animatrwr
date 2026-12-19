@@ -141,6 +141,17 @@ fn vertex(in: VertexInput) -> VertexOutput {
     if !is_outline && (packed_pose & FLAG_BONE_COLOR) != 0u {
         out.color = constraint_color(bone_idx);
     }
+    // Colour by original local index so surviving points keep their colour
+    // when the compacted prefix changes. Darken the matching outline.
+    @if(RETAINED_POINTS)
+    out.color = vec4<f32>(constraint_color(local_point % 17u).rgb *
+        select(1.0, 0.28, is_outline), 1.0);
+    // Diagnostic camera depth, including outline bias. Compress distance
+    // logarithmically to show close characters and the far grid together.
+    @if(POINT_DEPTH)
+    let distance_to_layer = view.clip_from_view[3].z * clip.w / max(out.clip_position.z, 1e-8);
+    @if(POINT_DEPTH)
+    out.color = vec4<f32>(vec3<f32>(clamp(1.0 - log2(1.0 + max(distance_to_layer, 0.0)) / 14.0, 0.0, 1.0)), 1.0);
     @if(VISIBILITY_PROBE)
     out.owner = 1u + (slot << 15u) + (local_point << 1u) + (in.instance_index & 1u);
     return out;

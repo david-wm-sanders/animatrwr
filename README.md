@@ -97,6 +97,7 @@ Hover over an icon or use **Tab** and **Shift+Tab** for three seconds of help. A
 | | `C` | Model / bone colours | Model / bone colours |
 | | `V` | Toggle VSync | Toggle VSync |
 | **Special** | `F6` | Cycle bone rotation with `--show-rot-cycle` | Same |
+| | `F7` | High only · Counts → retained point colours → depth → off | Same |
 | | `F12` | Save a transparent PNG | — |
 | **Bottom right** | `X` | Enter LAB BENCH | Return to selected model |
 | | `F11` | Toggle fullscreen | Toggle fullscreen |
@@ -151,6 +152,8 @@ Both flags default to `auto`. Auto currently selects vertex skinning and direct 
 **Experimental GPU submission.** For `view` and `benchmark` only, try `--graphics medium --submission gpu-indirect`. The GPU skips characters outside all active cameras and builds the visible draws and their counts separately for each view. This requires native indirect count support. F12 uses direct draws on its capture camera.
 
 **Experimental High.** Run `cargo dev --features visibility-probe -- view --graphics high` to try [per-voxel visibility](tools/voxel-visibility/README.md#try-high-in-the-viewer) in single view and LAB BENCH. It targets the same image as Medium indirect. The console reports when compaction is active or unavailable. It can cost more at close range.
+
+Press **F7** for live diagnostics. The first press keeps normal colours and shows the points retained for drawing out of those submitted after character culling. The original voxel count still covers the whole scene. Press again for point colours, again for depth (nearer is brighter), then once more to turn diagnostics off. F12 excludes both previews.
 
 **Plugin migration to 0.5.0.** Remove `experimental-compute-skinning` and `experimental-multi-draw` from dependency features and Cargo commands. All four paths ship together. To opt into compute or indirect draws, [set `VoxelRenderPreferences`](crates/bevy_voxel_anim/docs/render-architecture.md#where-skinning-runs) before adding `VoxelAnimPlugin`. The default remains vertex/direct.
 

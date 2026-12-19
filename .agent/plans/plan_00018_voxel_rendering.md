@@ -1,14 +1,14 @@
 # animatrwr — Voxel rendering and GPU draw strategies
 
-**Status** — 7C.4 interactive review open · 16 px trial improved close-up playback · Near-camera surface fade chosen for 7C.7 · Bevy 0.20.1
+**Status** — 7C.5 live diagnostics · 16 px retained · 7C.6 deferred · Bevy 0.20.1
 
 Can we render the existing voxel point buffers directly, keep the depth-aware outlines and sustain 60 FPS in a fully visible LAB BENCH grid? Investigate frame time, geometry memory and grid entry cost separately.
 
 **Decision** — Keep the [shared index buffer](#c3--share-one-index-buffer-across-models), D2's shared pose table and [8-byte point records](#52-results) at `1256e24`. Use [`8e98d58`](#pre-64--verify-and-establish-the-pooling-reference) as the full-detail reference for pooling. Keep direct indexed draws. [hollowrwr](archive/plan_00019_hollowrwr.md) lets authors optimise a copy of a model offline. Neither that tool nor further draw experiments block pooling. Stage 4 remains deferred.
 
-**Next** — Review the [matched camera sweep](plan_00034_voxel_visibility_optimisation.md#controlled-camera-sweep) and test [adaptive bypass](#7c6--reuse-or-bypass-compaction) for small submissions before caching. Evaluate [near-camera fading](#7c7e--near-camera-surface-fade) separately with the effect disabled for performance comparisons.
+**Next** — Review [live diagnostics](#7c5--inspect-live-visibility). Keep the 16 px cutoff from the [matched camera sweep](plan_00034_voxel_visibility_optimisation.md#controlled-camera-sweep). Revisit [adaptive bypass and caching](#7c6--reuse-or-bypass-compaction) after measuring shader improvements. Evaluate [near-camera fading](#7c7e--near-camera-surface-fade) separately.
 
-**Research order** — Interactive visibility → live diagnostics → reuse and bypass → interactive opacity → [Stage 8](#stage-8--verify-and-decide). Then pursue [screen-space outlines](plan_00033_screen_space_outlines.md) and [Ultra compute rasterisation](plan_00025_compute_rasterisation.md#relationship-to-plan-00018). Keep conventional billboards viable throughout.
+**Research order** — Interactive visibility → live diagnostics → [visibility shader experiments](plan_00034_voxel_visibility_optimisation.md#stage-3--test-both-layers-together) → interactive opacity → [Stage 8](#stage-8--verify-and-decide). Then pursue [screen-space outlines](plan_00033_screen_space_outlines.md) and [Ultra compute rasterisation](plan_00025_compute_rasterisation.md#relationship-to-plan-00018). Keep conventional billboards viable throughout.
 
 **Surface opacity** — Compaction keeps possible contributors. [Surface effects](#7c7--preview-surface-opacity-in-the-viewer) need the actual winning voxel per character and sample. Review the two features independently.
 
@@ -36,9 +36,9 @@ Can we render the existing voxel point buffers directly, keep the depth-aware ou
 | 7A.4 | [Reduce GPU submission overhead](#7a4--reduce-gpu-submission-overhead) | [Profile complete](#7a4a--isolate-cpu-costs) → [A verified](#7a4b--a--record-once-and-submit-once) → [B approved](#7a4c--b--let-bevy-submit-the-buffer) → [C retained](#7a4d--c--reuse-unchanged-work) → [D retained](#7a4e--d--reduce-cpu-preparation-and-uploads) → [A+B+C+D signed off](#7a4f--compare-and-decide) |
 | 7A.5 | [Make billboard paths permanent](#7a5--make-billboard-paths-permanent) | Complete · Signed off |
 | 7C.1–3 | [Voxel visibility and surface opacity](#stage-7c--voxel-visibility-and-surface-opacity) | [7C.3 · Surface opacity](#7c3--fade-the-winning-surface) prototype complete · Initial visual review positive |
-| 7C.4 | [Try High in the viewer](#7c4--try-high-in-the-viewer) | Automated checks passed · Close-up regression under review |
-| 7C.5 | [Inspect live visibility](#7c5--inspect-live-visibility) | Planned |
-| 7C.6 | [Reuse or bypass compaction](#7c6--reuse-or-bypass-compaction) | Adaptive bypass first · Performance review |
+| 7C.4 | [Try High in the viewer](#7c4--try-high-in-the-viewer) | 16 px retained after camera sweep |
+| 7C.5 | [Inspect live visibility](#7c5--inspect-live-visibility) | Automated checks passed · Interactive review pending |
+| 7C.6 | [Reuse or bypass compaction](#7c6--reuse-or-bypass-compaction) | Deferred |
 | 7C.7 | [Preview surface opacity in the viewer](#7c7--preview-surface-opacity-in-the-viewer) | Option E selected · Implementation and visual review pending |
 | 8 | [Verify and decide](#stage-8--verify-and-decide) | Pending · Checkpoint C |
 | Future | [Parallel CPU and GPU pose evaluation](#parallel-cpu-and-gpu-pose-evaluation) | Unscheduled · Keep CPU poses fixed in 6D and 7A |
@@ -2781,13 +2781,36 @@ The [latest local preview](../../renders/boots-to-hat-3x-eased-5s.webp) keeps th
 
 #### 7C.5 — Inspect live visibility
 
-- [ ] Add opt-in bottom-left statistics alongside FPS. For example, `Voxels: 53,602 retained / 562,442 submitted`. Count each original point once across the two instances. Use the same view and frame for both counts. Keep the existing scene total distinct from the submitted count after character culling.
-- [ ] Sample asynchronously at about 4 Hz. Skip a sample if the previous readback is pending. Discard stale results after view changes. Label bypass and fallback explicitly. Keep diagnostics off in normal timed runs and measure their overhead separately.
-- [ ] Start with retained-point and depth views. Investigate exact surface ownership and overdraw separately where additional passes are needed. Route controls through the existing viewer actions and localise labels in both locales. Keep diagnostics out of captures.
+- [x] Add opt-in bottom-left statistics alongside FPS. For example, `Voxels: 53,602 retained / 562,442 submitted`. Count each original point once across the two instances. Use the same view and frame for both counts. Keep the existing scene total distinct from the submitted count after character culling.
+- [x] Sample asynchronously at about 4 Hz. Skip a sample if the previous readback is pending. Discard stale results after view changes. Label bypass and fallback explicitly. Keep diagnostics off in normal timed runs and measure their overhead separately.
+- [x] Start with retained-point and depth views. Investigate exact surface ownership and overdraw separately where additional passes are needed. Route controls through the existing viewer actions and localise labels in both locales. Keep diagnostics out of captures.
 
 **Check** — Reconcile a paused grid with command readback, including empty commands and off-screen characters. Verify that enabling statistics does not change the rendered characters or stall playback.
 
+**7C.5 results · Working tree based on `5b25735`.** In interactive High, [F7](../../tools/voxel-visibility/README.md#live-visibility-diagnostics) cycles counts → retained point colours → camera depth → off. The existing FPS line keeps the original scene count. Preview colours use the unchanging model-local index. Depth compresses the distance of each drawn layer logarithmically, including the outline bias. Neither preview identifies winners hidden behind other points. Use the offline probe for exact ownership.
+
+- The [live sampler](../../crates/bevy_voxel_anim/src/render/diagnostics/live.rs) asynchronously copies one 20-byte indirect command per submitted character (5,320 bytes for 266). It pairs each GPU command with the original member from the same frame and divides the index count by six. Empty commands contribute zero retained points. The copy runs at most every 250 ms with one request in flight. The normal path has no extra shader pass or synchronous poll.
+- `cargo test --locked --features visibility-probe --test voxel_submission high_matches -- --ignored --test-threads=1` matched all 14 counts-only images against Medium indirect. Both diagnostic previews visibly changed the image and switching off restored the original bytes. The portrait camera culled characters even at the full-grid distance. The 1× MSAA control reported bypass. `cargo test --locked --features visibility-probe --lib f12_preserves_direct_capture_during_voxel_compaction -- --ignored --test-threads=1` matched paired F12 files across preview changes.
+- The first trial showed that a fixed roster could keep the previous camera position’s reading after a jump. Invalidate that reading when the camera settles. Continuous movement still allows periodic samples. Resizing, changing the submitted roster or switching modes also invalidates outstanding results.
+
+**Readback overhead.** Rebuilt `cargo build --release --locked --features visibility-probe --example visibility_sweep`. Ran `visibility_sweep --mode frames --cutoff 16 --distances 102,14 --samples 500 [--live] <fresh.csv>` at 800 × 600 on the same Vulkan RTX 5070 Ti as the [original sweep](plan_00034_voxel_visibility_optimisation.md#controlled-camera-sweep). Three control pairs and three off/on pairs, reversing each second pair. Raw output under `target/voxel-visibility/5b25735/live02`. Every completed reading matched the separate GPU counters at the corresponding stop, including after the jump from 102 to 14 units.
+
+| Paused view | Retained / submitted | Median paired interval change | Largest absolute control change | Paired p95 change |
+| --- | ---: | ---: | ---: | ---: |
+| Cowboy, 102 units | 735 / 1,923 | +1 µs | 69 µs | +9 µs |
+| Cowboy, 14 units | 1,923 / 1,923 | +29 µs | 55 µs | −50 µs |
+| Full grid | 51,213 / 562,442 | +8 µs | 99 µs | +15 µs |
+| Partial grid | 84,963 / 364,367 | +55 µs | 210 µs | +3 µs |
+
+Median and p95 changes were within the respective control ranges. The release comparison measures sampling and recording the readings. It excludes text layout, live playback and preview shading. The sweep waits for the GPU each frame, independently of the asynchronous sampler. Keep normal benchmarks free of diagnostics.
+
+**Verification.** Workspace tests passed with the probe (353 passed, 48 ignored) and without (347 passed, 43 ignored). Ran the four ignored GPU submission tests separately. All passed. Added tests for stale callbacks, zero-count commands, malformed commands, thousands separators, F7 action gating and space for the second line below the playback dock.
+
+**Interactive review** — Launch `cargo dev --features visibility-probe -- view soldier_cowboy_pink -a running --graphics high`. Check F7 in single view and LAB BENCH, including the partial grid, zoom and a resize. Check F1, the bottom-left labels, preview colours, near-bright depth, normal F12 and return to the original image.
+
 #### 7C.6 — Reuse or bypass compaction
+
+**Deferred by agreement.** The 16 px cutoff resolved the severe close-up regression. Remeasure after shader changes before investing in prediction thresholds or cache invalidation.
 
 - [ ] **First priority · Adaptive bypass.** Vary camera distance at fixed roster and resolution. Compare unfiltered indirect, forced compaction and adaptive High. Estimate projected work before dispatch. For expensive views skip visibility and compaction and issue ordinary indirect draws. Use separate enter and exit thresholds to avoid oscillation.
 - [ ] Profile CPU preparation and submission around warm entry and paused playback. Measure each optimisation separately. Use the [reuse and footprint checklist](#visibility-reuse-and-projected-footprint) for invalidation and camera cases.
@@ -2827,7 +2850,7 @@ The [latest local preview](../../renders/boots-to-hat-3x-eased-5s.webp) keeps th
 
 ### Visibility reuse and projected footprint
 
-**Scope for [7C.6](#7c6--reuse-or-bypass-compaction).** Start with whole-view bypass, then try unchanged-view reuse. Keep mixed draws, kernel changes, coarse visibility and fusion deferred. Compare each experiment separately with both unfiltered and current compacted draws. Keep the full-resolution hardware draw and both layers throughout.
+**Scope if [7C.6](#7c6--reuse-or-bypass-compaction) resumes.** Remeasure after any intervening shader changes. Start with whole-view bypass, then try unchanged-view reuse. Compare each experiment separately with both unfiltered and current compacted draws. Keep the full-resolution hardware draw and both layers throughout.
 
 **Why the closer view costs more.** The [partial camera](../../src/plugins/viewer/camera.rs) moves to 30% of the full offset. At the grid centre a square projects about 3.33× wider and covers 11.11× the area. This is an example at one depth. The [visibility kernel](../../crates/bevy_voxel_anim/src/render/diagnostics/visible.wgsl) visits bounding pixels and four sample locations per pixel for each layer. Depth must cover the footprint. The mask can exit at the first surviving sample.
 

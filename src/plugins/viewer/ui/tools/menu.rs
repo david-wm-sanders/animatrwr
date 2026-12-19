@@ -31,7 +31,10 @@ fn show_menu(
     mut commands: Commands,
     dialog: Res<Dialog>,
     controls: Res<Controls>,
-    (mode, cycle): (Res<ViewerMode>, Option<Res<ShowRotationCycle>>),
+    (mode, optional): (
+        Res<ViewerMode>,
+        crate::plugins::viewer::input::OptionalControls,
+    ),
     existing: Query<Entity, With<MenuRoot>>,
     mut focus: ResMut<InputFocus>,
     change: Res<LanguageSwitch>,
@@ -80,7 +83,12 @@ fn show_menu(
         return;
     }
     if *dialog == Dialog::Help {
-        let (left, right) = reference(&controls, grid, cycle.is_some());
+        let (left, right) = reference(
+            &controls,
+            grid,
+            optional.enabled(Control::Rotation),
+            optional.enabled(Control::Diagnostics),
+        );
         commands.spawn_scene(bsn! {
             ChildOf(body)
             Node {column_gap:px(26)}
@@ -179,7 +187,12 @@ fn apply_choice(
     }
 }
 
-pub(super) fn reference(c: &Controls, grid: bool, show_rot_cycle: bool) -> (String, String) {
+pub(super) fn reference(
+    c: &Controls,
+    grid: bool,
+    show_rot_cycle: bool,
+    high: bool,
+) -> (String, String) {
     let mut left = Vec::new();
     let mut right = Vec::new();
     let entry = |key: &str, text: String| c.msg_shortcut_label(text, key);
@@ -213,6 +226,9 @@ pub(super) fn reference(c: &Controls, grid: bool, show_rot_cycle: bool) -> (Stri
     );
     if show_rot_cycle {
         left.push(describe(Control::Rotation));
+    }
+    if high {
+        left.push(describe(Control::Diagnostics));
     }
     if !grid {
         left.push(describe(Control::Photo));

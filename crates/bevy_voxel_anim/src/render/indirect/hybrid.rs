@@ -5,9 +5,9 @@ use crate::render::{
     Character,
     characters::CharacterTable,
     diagnostics::{
-        VisibilitySweep,
+        VisibilityMode, VisibilitySweep,
         compaction::{self, Compaction, Job},
-        visibility,
+        live, visibility,
     },
     skinning::SkinningScratch,
 };
@@ -16,7 +16,7 @@ use bevy::{
     ecs::system::SystemParam,
     prelude::*,
     render::{
-        GpuResourceAppExt,
+        ExtractSchedule, GpuResourceAppExt, MainWorld,
         camera::TemporalJitter,
         diagnostic::DiagnosticsRecorder,
         render_resource::{
@@ -38,6 +38,7 @@ pub(in crate::render) fn register(app: &mut SubApp) {
     // A live view can upload ordinary arguments instead while warming up.
     app.init_gpu_resource::<DrawGroups>()
         .init_gpu_resource::<Hybrid>()
+        .add_systems(ExtractSchedule, exchange.after(crate::VoxelStatusPublished))
         .add_systems(
             RenderGraph,
             (super::prepare, dispatch)
@@ -45,6 +46,12 @@ pub(in crate::render) fn register(app: &mut SubApp) {
                 .in_set(RenderGraphSystems::Begin)
                 .before(RenderGraphSystems::Render),
         );
+}
+
+fn exchange(mut main: ResMut<MainWorld>, hybrid: Option<ResMut<Hybrid>>) {
+    if let Some(mut hybrid) = hybrid {
+        hybrid.live.exchange(&mut main);
+    }
 }
 
 pub(in crate::render) struct Ready {
@@ -57,7 +64,8 @@ pub(in crate::render) struct Ready {
 struct Hybrid {
     sweep: Option<VisibilitySweep>,
     layout: BindGroupLayoutDescriptor,
-    variant: Option<(CachedRenderPipelineId, CachedRenderPipelineId)>,
+    variants: [Option<(CachedRenderPipelineId, CachedRenderPipelineId)>; 3],
+    live: live::Live,
     kernels: Option<(ComputePipeline, ComputePipeline)>,
     jobs: Vec<Job>,
     buffers: Option<Compaction>,
@@ -88,7 +96,8 @@ impl FromWorld for Hybrid {
                     ),
                 ),
             ),
-            variant: None,
+            variants: [None; 3],
+            live: default(),
             kernels: supported.then(|| {
                 (
                     visibility::pipeline(
@@ -112,17 +121,27 @@ impl Hybrid {
         cache: &PipelineCache,
         base: CachedRenderPipelineId,
     ) -> Option<RenderPipeline> {
-        if self.variant.is_none_or(|(old, _)| old != base) {
+        // The ordinary and statistics-only views use exactly the same shader.
+        let (index, preview) = match self.live.mode {
+            VisibilityMode::Off | VisibilityMode::Counts => (0, None),
+            VisibilityMode::Points => (1, Some("RETAINED_POINTS")),
+            VisibilityMode::Depth => (2, Some("POINT_DEPTH")),
+        };
+        let variant = &mut self.variants[index];
+        if variant.is_none_or(|(old, _)| old != base) {
             let mut desc = cache.get_render_pipeline_descriptor(base).clone();
             if desc.multisample.count != 4 {
                 return None;
             }
             desc.layout[2] = self.layout.clone();
             desc.vertex.shader_defs.push("COMPACTED_POINTS".into());
+            if let Some(name) = preview {
+                desc.vertex.shader_defs.push(name.into());
+            }
             desc.label = Some("Compacted voxel billboards".into());
-            self.variant = Some((base, cache.queue_render_pipeline(desc)));
+            *variant = Some((base, cache.queue_render_pipeline(desc)));
         }
-        cache.get_render_pipeline(self.variant?.1).cloned()
+        cache.get_render_pipeline(variant.as_ref()?.1).cloned()
     }
 
     fn prepare_buffers(
@@ -254,6 +273,7 @@ fn dispatch(
         *last = result;
     }
     if result.is_some() {
+        hybrid.live.invalidate();
         groups.by_draw.clear();
         if request.compact {
             // Strict benchmarks must never count an unfiltered frame.
@@ -336,7 +356,7 @@ fn try_dispatch(
     else {
         return Some("resources unavailable");
     };
-    let enc = visibility::Dispatch {
+    let mut enc = visibility::Dispatch {
         device,
         view,
         rows,
@@ -345,6 +365,9 @@ fn try_dispatch(
         compact,
     }
     .record_compacted(visible, scan, &hybrid.jobs, recorder, count_work);
+    hybrid
+        .live
+        .sample(view, &groups.members, device, &mut enc, &compact.commands);
     pending.push_encoder(enc, "voxel visibility and compaction");
     groups.compact = Some(Ready {
         pipeline,

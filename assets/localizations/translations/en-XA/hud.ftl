@@ -24,6 +24,16 @@ performance-frame-stats = [FPS: { $fps } ({ $ms } ms) ··]
 # The viewer has already formatted the voxel total with digit separators.
 voxel-count = [Vöxëls: { $count } gpu ··]
 
+## High graphics — Live visibility
+
+# Points retained for drawing can still be hidden by another point.
+visibility-counts = [{ $retained } rétåïnéd·· / { $submitted } sübmïttéd··]
+visibility-points = [Rétåïnéd·· pöïnt· çölöürs··]
+visibility-depth = [Çåmérå·· dépţh·]
+visibility-pending = [Såmplïng·· vïsïbïlïtý···…]
+visibility-bypassed = [Vïsïbïlïtý·· býpåsséd·· · Ünfïltéréd··· ïndïréçt··]
+visibility-unavailable = [Vïsïbïlïtý·· ünåvåïlåblé··· · Fållbåçk··]
+
 ## Package switching
 
 package-waiting-for-catalogue = [Wåïtïng·· för· stårtûp·· cåtålögûé···]

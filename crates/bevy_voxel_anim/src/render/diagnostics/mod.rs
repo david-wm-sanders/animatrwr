@@ -1,5 +1,5 @@
-//! Opt-in per-sample visibility comparisons for the headless research example.
-//! Diagnostic passes use private targets, synchronise with the GPU and never time draws.
+//! Headless visibility experiments and opt-in, nonblocking live statistics.
+//! Only the offline reference probe synchronises to read back its private targets.
 use super::{
     BillboardBuffers, Character, DrawBillboard, VoxelBindGroups, characters::CharacterTable,
     shared_index_buffer::SharedIndexBuffer,
@@ -25,6 +25,8 @@ use std::{
 };
 
 pub(in crate::render) mod compaction;
+pub(in crate::render) mod live;
+pub use live::{VisibilityDiagnostics, VisibilityMode, VisibilityReading};
 pub(in crate::render) mod visibility;
 
 /// Opt into the single-camera compacted compute-indirect benchmark.

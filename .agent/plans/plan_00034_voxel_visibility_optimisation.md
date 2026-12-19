@@ -1,6 +1,6 @@
 # animatrwr — Optimise GPU voxel visibility
 
-**Status** — Matched camera sweep complete · Review single-view bypass next · Near-camera surface fade selected in Plan 18
+**Status** — Keep 16 px · Live diagnostics in Plan 18 · Adaptive bypass and caching deferred
 
 When is it cheaper to identify hidden voxels than to draw them all? Keep the distant grid’s GPU savings, avoid paying for expensive close-up visibility tests and preserve every visible main and outline sample.
 
@@ -9,7 +9,7 @@ When is it cheaper to identify hidden voxels than to draw them all? Keep the dis
 | Stage | Experiment | Status |
 | --- | --- | --- |
 | 1 | [Measure the work](#stage-1--measure-the-work) | [Sweep results](#controlled-camera-sweep) ready · Live checks remain |
-| 2 | [Reuse or bypass visibility](#stage-2--reuse-or-bypass-visibility) | Pending · Plan 18, 7C.6 · A |
+| 2 | [Reuse or bypass visibility](#stage-2--reuse-or-bypass-visibility) | Deferred · Plan 18, 7C.6 · A |
 | 3 | [Test both layers together](#stage-3--test-both-layers-together) | Proposed |
 | 4 | [Simplify interior coverage](#stage-4--simplify-interior-coverage) | Proposed · B |
 | 5 | [Try reduced-resolution depth](#stage-5--try-reduced-resolution-depth) | Proposed |
@@ -67,7 +67,7 @@ Reuse and cost-based bypass are proposed additions to the [current submission pa
 - [ ] Compare High and Medium indirect at the same extreme close-up and inside the model. Check outlines and clipping in both zoom directions. Distinguish a visibility mismatch from the camera intersecting the geometry before changing how it renders.
 - [x] Replay a fixed camera sweep in release with Medium indirect, original High (127 px) and the 64 px and 16 px trials, then hold identical close poses. Record physical viewport size, active path, estimated widths at the target, depth and mask times and frame times. Look for a crossover independently of the safety limit.
 - [x] Add an [offscreen camera sweep](../../tools/voxel-visibility/README.md#sweep-camera-distance) with separate frame, GPU and work counter modes. Verify that every sampled view used native indirect drawing and the requested compaction path.
-- [ ] Reconcile the sweep with [7C.5 live statistics](plan_00018_voxel_rendering.md#7c5--inspect-live-visibility) when available. Distinguish scene points, submitted points, retained points and true winners. Count a point once when both layers contribute.
+- [x] Reconcile the sweep with [7C.5 live statistics](plan_00018_voxel_rendering.md#7c5--inspect-live-visibility). The 800 × 600 full and partial grid counts matched the separate atomic counters. The live counts measure retained points across both layers. Use the offline probe for true winners.
 - [x] Reproduce full and partial grids and move the camera towards a single paused character with a fixed submitted roster. Hold each camera still at 800 × 600 and 1920 × 1080.
 - [ ] Compare a continuous camera pan with a stationary pause at fixed roster to evaluate reuse.
 - [ ] Count depth updates and mask writes per layer and bin by actual projected width before testing contention. The sweep records depth bounding pixels and mask exits by layer, total sample visits per pass, on-screen skips by layer and offscreen bounds separately.
@@ -134,6 +134,8 @@ python tools/voxel-visibility/sweep/sweep.py --output target/voxel-visibility/21
 **Verification.** All four installed GPU tests passed with `cargo test --locked --features visibility-probe --test voxel_submission -- --ignored --test-threads=1`. Workspace checks, tests, formatting, strict Clippy with and without the probe, standalone catalogue Clippy, plugin tests and five Python sample checks passed. Inspected the report in headless Edge. These timings do not replace visual comparisons inside the character.
 
 ## Stage 2 — Reuse or bypass visibility
+
+**Decision after the sweep.** Keep 16 px. Defer 32 px, adaptive bypass and caching. Use [7C.5 live diagnostics](plan_00018_voxel_rendering.md#7c5--inspect-live-visibility) to inform shader experiments first. Reassess thresholds only after measuring the revised workload.
 
 - [ ] **Adaptive bypass first.** Estimate work before dispatch from submitted point counts and projected main and outline areas. Use CPU-side inputs without GPU readback. When unfiltered drawing wins, skip the visibility clear, depth, mask and compaction passes for the entire view. Keep High selected.
 - [ ] Sweep in both directions with separate enter and exit thresholds. Check that close-up frame times approach Medium indirect within measured noise, the distant grid still compacts and neither transition flickers or reuses stale commands. Record prediction cost and bypass frequency.

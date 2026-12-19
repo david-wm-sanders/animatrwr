@@ -74,11 +74,11 @@ pub(super) struct DrawKey {
     pub(super) posed: BindGroupId,
 }
 
-#[derive(Debug, PartialEq, Eq)]
-struct Member {
-    main: MainEntity,
-    slot: u32,
-    index_count: u32,
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Member {
+    pub(super) main: MainEntity,
+    pub(super) slot: u32,
+    pub(super) index_count: u32,
 }
 
 // A render command only has shared access to its resources. Record success

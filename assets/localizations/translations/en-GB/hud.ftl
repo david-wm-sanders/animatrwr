@@ -31,6 +31,18 @@ performance-frame-stats = FPS: { $fps } ({ $ms } ms)
 # $count (String)
 voxel-count = Voxels: { $count } gpu
 
+## High graphics — Live visibility
+
+# Points retained for drawing can still be hidden by another point.
+# $retained (String)
+# $submitted (String)
+visibility-counts = { $retained } retained / { $submitted } submitted
+visibility-points = Retained point colours
+visibility-depth = Camera depth
+visibility-pending = Sampling visibility…
+visibility-bypassed = Visibility bypassed · Unfiltered indirect
+visibility-unavailable = Visibility unavailable · Fallback
+
 ## Package switching
 
 package-waiting-for-catalogue = Waiting for startup catalogue

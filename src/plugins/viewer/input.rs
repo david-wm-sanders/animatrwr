@@ -59,6 +59,7 @@ shortcuts!(
     ChangeView,
     ToggleColours,
     CycleRotation,
+    CycleVisibility,
     TakePhoto,
     TogglePlayback,
     PreviousClip,
@@ -94,6 +95,7 @@ pub(super) enum Control {
     Fullscreen,
     Colours,
     Rotation,
+    Diagnostics,
     Play,
     Previous,
     Next,
@@ -153,6 +155,7 @@ impl Control {
             Self::Fullscreen => &[KeyCode::F11],
             Self::Colours => &[KeyCode::KeyC],
             Self::Rotation => &[KeyCode::F6],
+            Self::Diagnostics => &[KeyCode::F7],
             Self::Play => &[KeyCode::Space],
             Self::Previous => &[KeyCode::KeyP, KeyCode::ArrowLeft],
             Self::Next => &[KeyCode::KeyN, KeyCode::ArrowRight],
@@ -231,6 +234,7 @@ impl Availability<'_, '_> {
                 Some(Unavailable::NoAlternatives)
             }
             Control::Fullscreen
+            | Control::Diagnostics
             | Control::Hud
             | Control::Search
             | Control::Help
@@ -396,10 +400,31 @@ fn menu_bindings() -> impl Scene {
     }
 }
 
+/// Keep optional actions and their F1 entries under the same conditions.
+#[derive(bevy::ecs::system::SystemParam)]
+pub(super) struct OptionalControls<'w> {
+    cycle: Option<Res<'w, super::ShowRotationCycle>>,
+    #[cfg(feature = "visibility-probe")]
+    diagnostics: Option<Res<'w, bevy_voxel_anim::diagnostics::VisibilityDiagnostics>>,
+}
+
+impl OptionalControls<'_> {
+    pub fn enabled(&self, control: Control) -> bool {
+        match control {
+            Control::Rotation => self.cycle.is_some(),
+            #[cfg(feature = "visibility-probe")]
+            Control::Diagnostics => self.diagnostics.is_some(),
+            #[cfg(not(feature = "visibility-probe"))]
+            Control::Diagnostics => false,
+            _ => true,
+        }
+    }
+}
+
 fn spawn_controller(
     mut commands: Commands,
     mut inputs: ResMut<CustomInputs>,
-    cycle: Option<Res<super::ShowRotationCycle>>,
+    optional: OptionalControls,
 ) {
     let mut virtuals = VirtualInputs::default();
     let mut bind = |id| {
@@ -408,7 +433,12 @@ fn spawn_controller(
             .entry(id)
             .or_insert_with(|| inputs.register_input())
     };
-    let rotation = cycle.map(|_| {
+    let visibility = optional.enabled(Control::Diagnostics).then(|| {
+        bsn_list! {
+            @shortcut::<CycleVisibility>(Control::Diagnostics, bind(Control::Diagnostics))
+        }
+    });
+    let rotation = optional.enabled(Control::Rotation).then(|| {
         bsn_list! {
             @shortcut::<CycleRotation>(Control::Rotation, bind(Control::Rotation))
         }
@@ -435,6 +465,8 @@ fn spawn_controller(
             @shortcut::<ToggleColours>(Control::Colours, bind(Control::Colours))
             --
             {rotation}
+            --
+            {visibility}
             --
             @shortcut::<Find>(Control::Search, bind(Control::Search))
             --

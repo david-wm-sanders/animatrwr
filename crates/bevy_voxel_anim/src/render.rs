@@ -139,6 +139,10 @@ fn register_paths(app: &mut App) {
         || app
             .world()
             .contains_resource::<diagnostics::CompactBenchmark>();
+    #[cfg(feature = "visibility-probe")]
+    if request.compact {
+        app.init_resource::<diagnostics::VisibilityDiagnostics>();
+    }
     let render = app.sub_app_mut(RenderApp);
     status::register(render, request);
     if compute {

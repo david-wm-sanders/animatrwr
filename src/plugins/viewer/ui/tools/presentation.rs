@@ -234,7 +234,7 @@ pub(super) fn icon(id: Control, grid: bool) -> Icon {
         Control::Language => Icon::Language,
         Control::Help => Icon::Help,
         Control::Search => Icon::Search,
-        Control::Hud => Icon::Hud,
+        Control::Hud | Control::Diagnostics => Icon::Hud,
         Control::Fullscreen => Icon::Fullscreen,
         Control::Fast => Icon::Fast,
     }
@@ -261,6 +261,7 @@ pub(super) fn title(id: Control, grid: bool, c: &Controls) -> String {
         Control::Fullscreen => c.msg_window_fullscreen(),
         Control::Colours => c.msg_display_toggle_colours(),
         Control::Rotation => c.msg_rotation_cycle(),
+        Control::Diagnostics => c.msg_display_visibility_cycle(),
         Control::Play => c.msg_playback_toggle_help(),
         Control::Previous => c.msg_playback_previous_clip(),
         Control::Next => c.msg_playback_next_clip(),

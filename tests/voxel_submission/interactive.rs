@@ -1,6 +1,7 @@
 //! Same viewer as F12, driving a deterministic camera instead of window input.
 use super::*;
 use animatrwr::plugins::viewer::ViewerStartup;
+use bevy_voxel_anim::diagnostics::{VisibilityDiagnostics, VisibilityMode, VisibilityReading};
 use bevy_voxel_anim::{VoxelFallback, VoxelPath, VoxelRenderPreferences, VoxelRenderStatus};
 
 #[test]
@@ -11,6 +12,11 @@ fn high_matches_medium_through_camera_and_grid_changes() {
         VoxelFallback::Allow,
     ));
     let high = render(VoxelRenderPreferences::compacted());
+    // Repeat the same pose as shot 9 with each preview and then turn it off.
+    assert_ne!(high[14], high[9]);
+    assert_ne!(high[15], high[9]);
+    assert_ne!(high[15], high[14]);
+    assert_eq!(high[16], high[9]);
     for (i, (a, b)) in control.iter().zip(&high).enumerate() {
         assert_eq!(a.len(), b.len());
         let differences = a.iter().zip(b).filter(|(x, y)| x != y).count();
@@ -22,11 +28,17 @@ fn high_matches_medium_through_camera_and_grid_changes() {
 struct Sequence {
     shot: usize,
     wait: Option<u8>,
+    shots: usize,
 }
 
 const SHOTS: usize = 14;
 
 fn render(request: VoxelRenderPreferences) -> Vec<Vec<u8>> {
+    let shots = if request == VoxelRenderPreferences::compacted() {
+        SHOTS + 3
+    } else {
+        SHOTS
+    };
     let mut app = App::new();
     let (tx, rx) = std::sync::mpsc::channel();
     let root = std::env::var_os("RWR_DIR").map(std::path::PathBuf::from);
@@ -35,6 +47,7 @@ fn render(request: VoxelRenderPreferences) -> Vec<Vec<u8>> {
         .insert_resource(Frames(tx))
         .insert_resource(Sequence {
             shot: 0,
+            shots,
             wait: Some(40),
         })
         .insert_resource(ViewerStartup {
@@ -59,10 +72,14 @@ fn render(request: VoxelRenderPreferences) -> Vec<Vec<u8>> {
         });
     assert_eq!(app.run(), AppExit::Success);
     let images: Vec<_> = rx.try_iter().collect();
-    assert_eq!(images.len(), SHOTS);
+    assert_eq!(images.len(), shots);
     images
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Drive the camera and check both render reports for each capture"
+)]
 fn drive(
     mut commands: Commands,
     mut sequence: ResMut<Sequence>,
@@ -80,6 +97,7 @@ fn drive(
     >,
     status: Res<VoxelRenderStatus>,
     request: Res<VoxelRenderPreferences>,
+    mut live: Option<ResMut<VisibilityDiagnostics>>,
 ) {
     let Some(wait) = sequence.wait else { return };
     if !loading.finished {
@@ -87,6 +105,14 @@ fn drive(
     }
     let (id, mut transform, mut target, mut samples, mut projection) = camera.into_inner();
     let i = sequence.shot;
+    if let Some(settings) = live.as_mut() {
+        settings.mode = match i {
+            14 => VisibilityMode::Points,
+            15 => VisibilityMode::Depth,
+            16 => VisibilityMode::Off,
+            _ => VisibilityMode::Counts,
+        };
+    }
     if wait == 14 && matches!(i, 1 | 5 | 8) {
         let (w, h) = match i {
             1 => (1280, 720),
@@ -128,6 +154,39 @@ fn drive(
     *samples = if i == 4 { Msaa::Off } else { Msaa::Sample4 };
     sequence.wait = wait.checked_sub(1);
     if wait == 0 {
+        if let Some(settings) = live.as_ref()
+            && settings.mode != VisibilityMode::Off
+        {
+            if settings.reading == VisibilityReading::Pending {
+                sequence.wait = Some(0);
+                return;
+            }
+            let valid = match settings.reading {
+                VisibilityReading::Bypassed => i == 4,
+                VisibilityReading::Sample {
+                    submitted,
+                    retained,
+                } if i != 4 => {
+                    assert!(retained > 0 && retained <= submitted);
+                    match i {
+                        5 => submitted == 562_442,
+                        // Both the closer camera and portrait aspect cull characters.
+                        6 | 8 => {
+                            status.view(id).is_some_and(|r| r.expected < 266)
+                                && submitted > 1923
+                                && submitted < 562_442
+                        }
+                        _ => submitted == 1923,
+                    }
+                }
+                _ => false,
+            };
+            assert!(
+                valid,
+                "unexpected live visibility at shot {i}: {:?}",
+                settings.reading
+            );
+        }
         let report = status.view(id);
         let compact = *request == VoxelRenderPreferences::compacted() && i != 4;
         assert!(
@@ -159,7 +218,7 @@ fn collect(
     if matches!(sequence.shot, 5 | 7 | 8 | 9) {
         grid.write(ToggleGrid);
     }
-    if sequence.shot == SHOTS {
+    if sequence.shot == sequence.shots {
         exit.write(AppExit::Success);
     } else {
         sequence.wait = Some(14);
