@@ -99,7 +99,7 @@ In interactive High, press **F7** to cycle the preview. The shortcut also appear
 
 The [sampler](../../crates/bevy_voxel_anim/src/render/diagnostics/live.rs) copies just the live indirect commands at most four times per second. For each member it compares the original index count with the GPU count from that frame. Six indices make one point. Both layers share that point. A zero-index command contributes only to the submitted total. The 16 px limit can retain the entire model. Use the offline ownership probe to find exact winners and overdraw.
 
-Sampling is asynchronous. A pending copy prevents another request. Camera and roster changes can briefly show a waiting message. A bypass means ordinary indirect drawing without compaction, for example on an unsupported MSAA pattern. Fallback or a failed readback leaves counts unavailable. F12 and Photographrwr use ordinary colours.
+Sampling is asynchronous. A pending copy prevents another request. Both numbers come from one sampled frame and stay visible while animated characters cross the edges of the view. Switching scenes, resizing or stopping at a new camera position can briefly show a waiting message. A bypass means ordinary indirect drawing without compaction, for example on an unsupported MSAA pattern. Fallback or a failed readback leaves counts unavailable. F12 and Photographrwr use ordinary colours.
 
 ## Sweep camera distance
 

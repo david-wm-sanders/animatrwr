@@ -63,7 +63,7 @@ pub(in crate::render) struct Live {
     camera: Option<(Entity, UVec4, Mat4)>,
     previous_transform: Option<GlobalTransform>,
     sampled_transform: Option<GlobalTransform>,
-    members: Vec<Member>,
+    sampled_draw: Option<Entity>,
     last: Option<Instant>,
     pending: Option<Arc<OnceLock<VisibilityReading>>>,
     discard: bool,
@@ -74,6 +74,7 @@ impl Live {
     pub(in crate::render) fn invalidate(&mut self) {
         self.camera = None;
         self.sampled_transform = None;
+        self.sampled_draw = None;
         self.discard = self.pending.is_some();
         self.reading = VisibilityReading::Pending;
     }
@@ -84,7 +85,13 @@ impl Live {
         let Some(settings) = main.get_resource::<VisibilityDiagnostics>() else {
             return;
         };
-        if self.mode != settings.mode {
+        // A scene replacement despawns the old draws. Frustum culling only
+        // removes them from the current list, even as animated bounds move.
+        if self.mode != settings.mode
+            || self
+                .sampled_draw
+                .is_some_and(|id| main.get_entity(id).is_err())
+        {
             self.mode = settings.mode;
             self.invalidate();
         }
@@ -107,13 +114,8 @@ impl Live {
             None => VisibilityReading::Pending,
             Some(r) if r.expected == 0 => VisibilityReading::Empty,
             Some(r) if r.matches_request() && r.compacted == 0 => VisibilityReading::Bypassed,
-            Some(r)
-                if r.matches_request()
-                    && r.compacted == r.indirect
-                    && r.expected == self.members.len() =>
-            {
-                self.reading
-            }
+            // Validate the current path, not the size of a different frame's snapshot.
+            Some(r) if r.matches_request() && r.compacted == r.indirect => self.reading,
             Some(_) => VisibilityReading::Unavailable,
         };
         if !matches!(
@@ -146,10 +148,9 @@ impl Live {
         let transform = view.world_from_view;
         let stopped = self.previous_transform.replace(transform) == Some(transform);
         let stale = stopped && self.sampled_transform.is_some_and(|old| old != transform);
-        if self.camera != Some(key) || self.members != members || stale {
+        if self.camera != Some(key) || stale {
             self.invalidate();
             self.camera = Some(key);
-            members.clone_into(&mut self.members);
         }
         if self.pending.is_some()
             || self
@@ -160,6 +161,7 @@ impl Live {
         }
         self.last = Some(Instant::now());
         self.sampled_transform = Some(transform);
+        self.sampled_draw = members.first().map(|member| member.main.id());
         self.discard = false;
         let pending = Arc::new(OnceLock::new());
         self.pending = Some(pending.clone());
@@ -172,6 +174,8 @@ impl Live {
         });
         encoder.copy_buffer_to_buffer(commands, 0, &staging, 0, size);
         let read = staging.clone();
+        // Both totals belong to this command prefix. Later frames may submit
+        // different members in a different order before the copy completes.
         let jobs = members.to_vec();
         encoder.map_buffer_on_submit(&staging, MapMode::Read, .., move |result| {
             let reading = if result.is_ok() {
@@ -248,7 +252,7 @@ mod tests {
     }
 
     #[test]
-    fn a_late_completion_cannot_repopulate_an_invalidated_view() {
+    fn a_late_completion_cannot_repopulate_a_replaced_scene() {
         let mut world = World::new();
         world.init_resource::<VoxelRenderStatus>();
         world.insert_resource(VisibilityDiagnostics {
@@ -256,13 +260,16 @@ mod tests {
             ..default()
         });
         let slot = Arc::new(OnceLock::new());
+        let draw = world.spawn_empty().id();
         let mut live = Live {
             mode: VisibilityMode::Counts,
+            sampled_draw: Some(draw),
             pending: Some(slot.clone()),
             ..default()
         };
-        live.invalidate();
+        world.despawn(draw);
         live.exchange(&mut world);
+        assert!(live.discard);
         assert!(live.pending.is_some());
         slot.set(VisibilityReading::Sample {
             submitted: 1,

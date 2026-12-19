@@ -33,27 +33,15 @@ struct Sequence {
 
 const SHOTS: usize = 14;
 
-fn render(request: VoxelRenderPreferences) -> Vec<Vec<u8>> {
-    let shots = if request == VoxelRenderPreferences::compacted() {
-        SHOTS + 3
-    } else {
-        SHOTS
-    };
+fn viewer(request: VoxelRenderPreferences, paused: bool) -> App {
     let mut app = App::new();
-    let (tx, rx) = std::sync::mpsc::channel();
     let root = std::env::var_os("RWR_DIR").map(std::path::PathBuf::from);
     assert!(try_configure_rwr_source(&mut app, root.as_deref()).is_ok());
     app.insert_resource(request)
-        .insert_resource(Frames(tx))
-        .insert_resource(Sequence {
-            shot: 0,
-            shots,
-            wait: Some(40),
-        })
         .insert_resource(ViewerStartup {
             model: Some("soldier_cowboy_pink".into()),
             animation: Some("running".into()),
-            paused: true,
+            paused,
             time: 0.35,
         })
         .insert_resource(AnimationViewer {
@@ -66,10 +54,87 @@ fn render(request: VoxelRenderPreferences) -> Vec<Vec<u8>> {
         ScheduleRunnerPlugin::run_loop(Duration::from_millis(16)),
     );
     let start = Instant::now();
-    app.add_systems(Update, drive.after(VoxelAnimSet::Animate))
-        .add_systems(Last, move || {
-            assert!(start.elapsed() < Duration::from_mins(1));
-        });
+    app.add_systems(Last, move || {
+        assert!(start.elapsed() < Duration::from_mins(1));
+    });
+    app
+}
+
+#[test]
+#[ignore = "requires Vulkan indirect draws and the vanilla catalogue"]
+fn playing_partial_grid_keeps_refreshing_visibility_counts() {
+    let mut app = viewer(VoxelRenderPreferences::compacted(), false);
+    app.world_mut().resource_mut::<VisibilityDiagnostics>().mode = VisibilityMode::Counts;
+    let mut entered = false;
+    let mut frames = 0;
+    let mut readings = std::collections::BTreeSet::new();
+    let mut sizes = std::collections::BTreeSet::new();
+    let mut missing = 0;
+    let observe = move |mut camera: Single<(Entity, &mut Transform), With<Camera3d>>,
+                        status: Res<VoxelRenderStatus>,
+                        live: Res<VisibilityDiagnostics>,
+                        mut grid: MessageWriter<ToggleGrid>,
+                        mut exit: MessageWriter<AppExit>| {
+        let Some(report) = status.view(camera.0) else {
+            return;
+        };
+        if !entered {
+            if report.compacted == 1 {
+                grid.write(ToggleGrid);
+                entered = true;
+            }
+            return;
+        }
+        // Only the animation moves. Bounds crossing the frustum change the draw list.
+        let target = Vec3::Y * 29.;
+        *camera.1 = Transform::from_translation(target + Vec3::new(240., 315., 240.))
+            .looking_at(target, Vec3::Y);
+        frames += 1;
+        if frames <= 60 {
+            return;
+        }
+        assert!(report.matches_request() && (2..266).contains(&report.compacted));
+        sizes.insert(report.compacted);
+        if let VisibilityReading::Sample {
+            retained,
+            submitted,
+        } = live.reading
+        {
+            assert!(0 < retained && retained <= submitted && submitted < 562_442);
+            readings.insert((retained, submitted));
+        } else {
+            missing += 1;
+        }
+        if frames == 180 {
+            info!(
+                "Playing grid: {sizes:?} members, {} distinct readings, {missing} missing frames",
+                readings.len()
+            );
+            assert!(sizes.len() > 1, "fixture did not exercise frustum changes");
+            assert_eq!(missing, 0, "visibility dropped during playback");
+            assert!(readings.len() > 1, "visibility froze during playback");
+            exit.write(AppExit::Success);
+        }
+    };
+    app.add_systems(Update, observe.after(VoxelAnimSet::Animate));
+    assert_eq!(app.run(), AppExit::Success);
+}
+
+fn render(request: VoxelRenderPreferences) -> Vec<Vec<u8>> {
+    let shots = if request == VoxelRenderPreferences::compacted() {
+        SHOTS + 3
+    } else {
+        SHOTS
+    };
+    let mut app = viewer(request, true);
+    let (tx, rx) = std::sync::mpsc::channel();
+    app.insert_resource(Frames(tx))
+        .insert_resource(Sequence {
+            shot: 0,
+            shots,
+            wait: Some(40),
+        })
+        .add_systems(Update, drive.after(VoxelAnimSet::Animate));
     assert_eq!(app.run(), AppExit::Success);
     let images: Vec<_> = rx.try_iter().collect();
     assert_eq!(images.len(), shots);
