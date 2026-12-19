@@ -3,6 +3,8 @@
 mod bindings;
 mod characters;
 mod compute;
+#[cfg(feature = "visibility-probe")]
+pub mod diagnostics;
 mod draw;
 mod extract;
 mod indirect;
@@ -156,6 +158,13 @@ pub(super) fn register(app: &mut App) {
     app.add_plugins(SyncComponentPlugin::<BillboardDraw>::default());
     super::point_pool::register(app.sub_app_mut(RenderApp));
     register_paths(app);
+    #[cfg(feature = "visibility-probe")]
+    if app
+        .world()
+        .contains_resource::<diagnostics::VisibilityProbe>()
+    {
+        diagnostics::register(app);
+    }
     app.sub_app_mut(RenderApp)
         .init_gpu_resource::<characters::CharacterTable>()
         .init_gpu_resource::<shared_index_buffer::SharedIndexBuffer>()

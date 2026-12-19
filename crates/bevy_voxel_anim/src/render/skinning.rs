@@ -121,6 +121,10 @@ fn map_ranges(
 }
 
 impl SkinningScratch {
+    #[cfg(feature = "visibility-probe")]
+    pub(super) fn posed_centres(&self) -> Option<(&Buffer, &[Range<u32>])> {
+        Some((self.buffer.as_ref()?, &self.ranges))
+    }
     fn update(&mut self, device: &RenderDevice, visible: impl Iterator<Item = (u32, usize)>) {
         if self.limit == 0 {
             return;

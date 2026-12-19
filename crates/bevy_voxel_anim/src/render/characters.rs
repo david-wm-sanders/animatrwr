@@ -147,6 +147,11 @@ impl Default for CharacterTable {
 }
 
 impl CharacterTable {
+    #[cfg(feature = "visibility-probe")]
+    pub(super) fn probe_buffer(&self) -> Option<&bevy::render::render_resource::Buffer> {
+        self.rows.buffer()
+    }
+
     pub(super) fn request(&mut self, entity: Entity, character: Character) {
         self.ready = false;
         self.requested.insert(entity, character);
