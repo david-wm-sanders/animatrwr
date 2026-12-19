@@ -2722,6 +2722,34 @@ The [5.1 audit](#51--audit-voxel-data) found one non-opaque voxel across 822 ins
 
 ## Future research outside the initial comparison
 
+### Visibility reuse and projected footprint
+
+**Deferred after [7C.2c.4C](#7c2c4--verify-parity-and-measure-the-hybrid-path).** Keep 7C.3 independent. Compare each experiment separately with both unfiltered and current compacted draws. Keep the full-resolution hardware draw and both layers throughout.
+
+**Why the closer view costs more.** The [partial camera](../../src/plugins/viewer/camera.rs) moves to 30% of the full offset. At the grid centre a square projects about 3.33× wider and covers 11.11× the area. This is an example at one depth. The [visibility kernel](../../crates/bevy_voxel_anim/src/render/diagnostics/visible.wgsl) visits bounding pixels and four sample locations per pixel for each layer. Depth must cover the footprint. The mask can exit at the first surviving sample.
+
+| Playing at 800 × 600 | Full | Partial |
+| --- | ---: | ---: |
+| Unfiltered opaque vertex invocations | 4,499,536 | 2,914,936 |
+| Unfiltered opaque fragment invocations | 230,940 | 1,027,109 |
+| Candidate depth / mask | 81.9 / 74.5 µs | 197.0 / 118.9 µs |
+
+Hardware counters are medians of four run medians from the existing A-side timestamp logs. The 4.45× fragment increase alongside 35% fewer vertices supports the footprint hypothesis. Compute loop iterations, atomic collisions, memory bandwidth and lane divergence remain unmeasured.
+
+**1 · Reuse an unchanged view first.**
+
+- [ ] Cache the completed remap and indirect commands per view. On a hit, skip job upload, clear, depth, mask, scan and argument writes. Still issue the opaque draw. Keep the buffers valid and verify submission counters. A pause alone cannot establish a hit.
+- [ ] Start with exact input equality or reliable change generations. Cover camera and projection, viewport and sample pattern, visible set and order, geometry, posed centres, transforms, both widths, depth bias, slot and offset assignments, pipeline settings and buffer lifetimes. Invalidate on resize, reallocation, view removal or device recreation. Include opaque scene depth if it later participates. Avoid reading GPU data back to decide.
+- [ ] One moving occluder can uncover a stationary character. Invalidate the entire affected view first. Test paused and static playback, camera drags, a moving foreground actor, slot reuse, empty views and two cameras. Later consider retaining static depth separately, combining it with fresh moving depth and retesting affected masks. Verify hits, misses, invalidation costs and pixel parity against forced recomputation.
+
+**2 · Avoid expensive footprints.**
+
+- [ ] Measure pixel bounds, actual sample visits and early exits per layer against projected width. First try a whole-view bypass when predicted visibility cost exceeds drawing everything. Measure the crossover and use separate enter and exit thresholds. For a mixed path, draw large bypassed points unfiltered in original order. Omitting them as occluders can retain extra work but must never hide a winner.
+- [ ] Compare analytic rectangle interiors with exact edge tests along the boundary. Preserve clipping, depth bias, diagonal rules and sample positions. Try testing main then outline in one mask invocation, returning after either survives. Both layers still contribute to depth. Measure divergence and occupancy.
+- [ ] Compare [coarse conservative depth and tile ownership](plan_00025_compute_rasterisation.md#coarse-visibility-and-atomic-contention). Keep fusion with compaction separate. A 7–10 µs scan leaves little direct saving compared with depth traversal.
+
+Require zero missing hardware winners and matching resolved images, including outline-only samples, ties, subpixel motion and layer boundaries. Report extra points retained, GPU costs per stage, end-to-end medians and p95. Separate counters from timing. Use the existing full and partial cameras plus a fixed roster at several distances to isolate footprint from character count.
+
 **C + D + E · Gap merging with a bounding-range fallback** — Deferred. Merge small gaps (C), enforce a maximum write count (E) and, if still over budget, issue one write from the first through the last dirty row (D). This simpler alternative can resend large clean regions when one extra range crosses the threshold. Compare it against 6C.4 on clustered and widely separated edits if planner overhead warrants revisiting it. These letters refer to character upload strategies, separate from the renderer options above.
 
 ### Parallel CPU and GPU pose evaluation
