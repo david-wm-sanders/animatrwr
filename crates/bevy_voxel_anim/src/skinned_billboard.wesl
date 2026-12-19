@@ -48,6 +48,8 @@ struct VertexInput {
 struct VertexOutput {
     @builtin(position) clip_position: vec4<f32>,
     @location(0) color: vec4<f32>,
+    @if(VISIBILITY_PROBE)
+    @location(1) @interpolate(flat) owner: u32,
 }
 
 fn constraint_color(index: u32) -> vec4<f32> {
@@ -126,6 +128,9 @@ fn vertex(in: VertexInput) -> VertexOutput {
     if !is_outline && (packed_pose & FLAG_BONE_COLOR) != 0u {
         out.color = constraint_color(bone_idx);
     }
+    @if(VISIBILITY_PROBE)
+    out.owner = 1u + ((in.instance_index >> 1u) << 15u)
+        + ((in.packed_point_index_and_corner >> 2u) << 1u) + (in.instance_index & 1u);
     return out;
 }
 

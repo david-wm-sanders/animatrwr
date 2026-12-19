@@ -1,6 +1,6 @@
 # animatrwr — Voxel rendering and GPU draw strategies
 
-**Status** — 7A.5 signed off · 7C.1 next · GPU submission remains experimental · Bevy 0.20.1
+**Status** — 7C.2c.1 complete · Review conservative visibility before compaction · Bevy 0.20.1
 
 Can we render the existing voxel point buffers directly, keep the depth-aware outlines and sustain 60 FPS in a fully visible LAB BENCH grid? Investigate frame time, geometry memory and grid entry cost separately.
 
@@ -35,7 +35,7 @@ Can we render the existing voxel point buffers directly, keep the depth-aware ou
 | 7A | [GPU-built indirect commands and counts](#stage-7a--gpu-built-indirect-commands-and-counts) | [7A.1](#7a1--prepare-candidates-and-resolve-visibility) and [7A.2](#7a2--skin-the-visible-union) verified · [7A.3 signed off](#7a3--submit-and-compare-with-e5) |
 | 7A.4 | [Reduce GPU submission overhead](#7a4--reduce-gpu-submission-overhead) | [Profile complete](#7a4a--isolate-cpu-costs) → [A verified](#7a4b--a--record-once-and-submit-once) → [B approved](#7a4c--b--let-bevy-submit-the-buffer) → [C retained](#7a4d--c--reuse-unchanged-work) → [D retained](#7a4e--d--reduce-cpu-preparation-and-uploads) → [A+B+C+D signed off](#7a4f--compare-and-decide) |
 | 7A.5 | [Make billboard paths permanent](#7a5--make-billboard-paths-permanent) | Complete · Signed off |
-| 7C | [Voxel visibility and surface opacity](#stage-7c--voxel-visibility-and-surface-opacity) | Next · [Visibility audit](#7c1--measure-which-voxels-contribute) and [surface fade](#7c3--fade-the-winning-surface) |
+| 7C | [Voxel visibility and surface opacity](#stage-7c--voxel-visibility-and-surface-opacity) | [7C.2c.1 · Conservative visibility](#7c2c1--test-conservative-visibility-before-compaction) complete · Review [7C.2c.2 · Compaction and draw arguments](#7c2c2--compact-points-and-write-draw-arguments) next |
 | 8 | [Verify and decide](#stage-8--verify-and-decide) | Pending · Checkpoint C |
 | Future | [Parallel CPU and GPU pose evaluation](#parallel-cpu-and-gpu-pose-evaluation) | Unscheduled · Keep CPU poses fixed in 6D and 7A |
 
@@ -2293,11 +2293,58 @@ All images matched the corresponding 7A.4f controls. Vertex and compute still di
 
 #### 7C.1 — Measure which voxels contribute
 
-- [ ] Add a diagnostic variant of the [indexed renderer](../../crates/bevy_voxel_anim/src/render.rs). Write an integer ID for each posed voxel and layer, reserving zero for the background. Distinguish instances sharing a model. Preserve the [billboard footprints and depth bias](../../crates/bevy_voxel_anim/src/skinned_billboard.wesl), reverse-Z depth ties, draw order, clipping and MSAA. Read individual samples before resolve. Averaging IDs destroys ownership.
-- [ ] Scan the final IDs into separate main and outline bitsets. Count main only, outline only, both and neither. Measure coverage before depth rejection separately so off-screen and subpixel points with no covered samples do not inflate the fully occluded count. Cross-check a torso in isolation and behind another character.
-- [ ] Compare single view, full and partial grids at 800 × 600 and a larger viewport. Inspect near and distant poses, orbiting, playback and pause. Record how often winners change between frames. Report unique contributing voxels, submitted quads and draw calls separately.
+Share the two-layer reference and outline-only samples with [Plan 33 · Screen-space outlines](plan_00033_screen_space_outlines.md). That investigation compares a single main layer with depth-aware internal contours and distance-field silhouettes. Keep the 7C.1 audit independent so it can also validate the existing renderer and future compute paths.
+
+- [x] Add a diagnostic variant of the [indexed renderer](../../crates/bevy_voxel_anim/src/render.rs). Write an integer ID for each posed voxel and layer, reserving zero for the background. Distinguish instances sharing a model. Preserve the [billboard footprints and depth bias](../../crates/bevy_voxel_anim/src/skinned_billboard.wesl), reverse-Z depth ties, draw order, clipping and MSAA. Read individual samples before resolve. Averaging IDs destroys ownership.
+- [x] Scan the final IDs into separate main and outline bitsets. Count main only, outline only, both and neither. Measure coverage before depth rejection separately so off-screen and subpixel points with no covered samples do not inflate the fully occluded count. Cross-check a torso in isolation and behind another character.
+- [x] Compare single view, full and partial grids at 800 × 600 and a larger viewport. Inspect near and distant poses, orbiting, playback and pause. Record how often winners change between frames. Report unique contributing voxels, submitted quads and draw calls separately.
 
 **Review** — Estimate how much work could be avoided before expanding billboards. The diagnostic already draws the entire model. Its counts establish an opportunity, not a speedup. Decide whether to prototype 7C.2. The opacity experiment can proceed with a rasterised surface even if compute offers little benefit.
+
+##### 7C.1 results · `8e735d7`
+
+**The full grid is worth a compute visibility prototype.** At 800 × 600, 49,338 of 562,442 voxels won a sample (8.77%). At 1920 × 1080, 106,648 won (18.96%). Drawing both layers for only those points could skip at most **91.23% and 81.04%** of the original quads respectively. This assumes perfect current-frame visibility for free. We measured neither a frame-time saving nor a reduction in draw calls.
+
+**Reference.** An isolated headless build replayed the viewer's ordered opaque voxel draws using vertex skinning and direct indexed submission on an RTX 5070 Ti, Vulkan 617.42, 4× MSAA. It reused the posed transforms, vertex shader, two instances per character, depth bias and clipping. One replay marked coverage without depth rejection. Another wrote `1 + (character_slot << 15 | local_point << 1 | layer)` to a multisampled `R32Uint` attachment with reverse-Z `GreaterEqual`. Zero denotes background. The probe checked its limits of 512 slots and 16,384 points per character. A compute scan recorded both layers separately. CPU scans of the four unresolved IDs per pixel agreed with the bitsets and every winning point covered a sample.
+
+**Paused** · `game/vanilla`, `running` at clip time 0.35 s. The first three ownership columns are exclusive. Winners count their union once. Hidden means at least one layer covered a sample but neither won. No sample includes clipped and subpixel points. Characters rejected by view culling never enter the submitted total. Calls and quads describe one reference draw of the scene, excluding diagnostic replays.
+
+| View | Calls | Submitted points | Submitted quads | Main only | Outline only | Both | Hidden | No sample | Winners | Winning quads |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 800 × 600 · Near | 1 | 2,009 | 4,018 | 390 | 29 | 357 | 1,233 | 0 | 776 | 1,133 |
+| Far | 1 | 2,009 | 4,018 | 358 | 40 | 321 | 1,290 | 0 | 719 | 1,040 |
+| Full | 266 | 562,442 | 1,124,884 | 42,729 | 5,829 | 780 | 480,998 | 32,106 | 49,338 | 50,118 |
+| Partial | 172 | 364,367 | 728,734 | 61,101 | 3,309 | 22,652 | 246,774 | 30,531 | 87,062 | 109,714 |
+| 1920 × 1080 · Near | 1 | 2,009 | 4,018 | 391 | 24 | 371 | 1,223 | 0 | 786 | 1,157 |
+| Far | 1 | 2,009 | 4,018 | 368 | 24 | 359 | 1,258 | 0 | 751 | 1,110 |
+| Full | 266 | 562,442 | 1,124,884 | 87,079 | 7,924 | 11,645 | 455,794 | 0 | 106,648 | 118,293 |
+| Partial | 199 | 425,273 | 850,546 | 72,521 | 2,943 | 48,321 | 282,993 | 18,495 | 123,785 | 172,106 |
+
+Both views target `(0, 27.5, 0)`. Near and far use `soldier_agent_female` at camera distances 82 and 215 along +Z. The full-grid camera offset is `(0.65, 0.8, 0.65) × 1933.75`. Partial uses 30% of that offset. The aspect ratio changes with resolution, so the partial grids contain different character counts.
+
+**Motion.** Each cell gives playback / orbit means over 12 transitions each. Playback advanced at 30 Hz with clip speed 1.6 across the loop. Orbit held the resulting pose at 0.09 s and moved 1.5° per step through 18°. New winners are the share of current contributing voxels absent from the preceding frame. Sample changes count changed IDs, including layer and background transitions, over sample locations occupied in either frame.
+
+| View | Winners / submitted | New winners | Sample changes |
+| --- | ---: | ---: | ---: |
+| 800 × 600 · Near | 36.29% / 37.87% | 8.64% / 2.68% | 87.51% / 29.18% |
+| Far | 34.66% / 37.21% | 9.47% / 3.05% | 86.75% / 26.68% |
+| Full | 9.03% / 9.72% | **56.47% / 54.95%** | 88.46% / 99.88% |
+| Partial | 24.57% / 26.02% | 13.58% / 8.93% | 88.16% / 99.77% |
+| 1920 × 1080 · Near | 36.78% / 38.32% | 8.57% / 2.40% | 87.51% / 29.18% |
+| Far | 36.23% / 38.39% | 9.11% / 2.54% | 86.76% / 26.70% |
+| Full | 19.72% / 21.14% | **24.17% / 19.60%** | 88.49% / 99.88% |
+| Partial | 29.28% / 30.37% | 10.58% / 4.78% | 88.13% / 99.82% |
+
+**Cross-checks and implications**
+
+- All eight paused repeats matched byte for byte. Independent timestamps and fixed-step live playback agreed on the contributing set in 91 of 96 moving frames. The remaining five differed by at most four points. One more frame differed only by layer. Repeating the four affected runs with the player's accumulated `f32` clock matched every live layer bitset.
+- At 800 × 600, placing a second agent in front reduced the rear agent's winners from 755 to 44, including 176 to two among the 656 torso points on sticks 5–9. At 1920 × 1080 the counts went from 777 to 48 and 180 to two. All 2,009 rear points still covered samples. At both sizes every overlapped sample matched the two isolated renders composed front first. At identical depth the later draw won all ties.
+- In the paused full grids, 46,653 and 61,267 points respectively won exactly one sample across the image. Reading only sample lane zero would miss 36,311 and 64,867 winners. A main-only test also loses 5,829 and 7,924 outline-only points. Keep these samples for [Plan 33](plan_00033_screen_space_outlines.md).
+- These are final opaque winners across characters. Fading the front character can expose a rear surface that this global winner set discarded. Revisit per-character ownership or separate compositing for 7C.3.
+
+**Local evidence.** The [report](../../target/voxel-rendering/8e735d7/7c1/index.html) and [208-frame CSV](../../target/voxel-rendering/8e735d7/7c1/visibility.csv) are local. The [scratch workspace](../../experiments/voxel-rendering/8e735d7/7c1/) is ignored. From the repository root, build with `cargo build --locked --manifest-path experiments/voxel-rendering/8e735d7/7c1/Cargo.toml --target-dir target --bin probe7c`. Set `OUT7C` to a fresh directory per run and execute `target/debug/probe7c.exe full small`. Substitute `near`, `far`, `partial` or `controls` and `large` as needed. Set `LIVE=1` or `ACCUMULATE=1` separately for the clock checks. The scratch scripts `measure.py`, `samples.py` and `report.py` processed the run directories. Production rendering and Auto are unchanged.
+
+**Recommendation for review** — Start 7C.2 with a current-frame ownership comparison against all four samples of both layers. A previous-frame mask alone would drop over half the small full grid's contributors during playback. Compare the cost of finding winners with the work saved before adopting compaction.
 
 #### 7C.2 — Compare compute visibility paths
 
@@ -2305,16 +2352,171 @@ All images matched the corresponding 7A.4f controls. Vertex and compute still di
 flowchart TD
     A[Posed centres] --> B[Project both footprints per view]
     B --> C[Resolve nearest depth and ID per sample]
-    C --> D[Compact winning voxel indices]
-    D --> E[Indirect indexed billboards]
+    B --> H[Mark survivors across both layers per view]
+    H --> D[Scan one character per workgroup]
+    D --> I[Ordered local point indices]
+    D --> J[Indexed indirect command]
+    I --> E[Indirect indexed billboards]
+    J --> E
     C --> F[Look up winning colours directly]
     F --> G[Composite colour and integrate scene depth]
 ```
 
-- [ ] Reuse [7B.2](#7b2--skin-once-and-reuse-both-layers) posed centres for the prototype. Resolve the entire projected square, including outline coverage. Check atomic support, depth precision and deterministic ties. Compare per-sample owners with 7C.1 before timing.
-- [ ] **Hybrid** — Compact the union of main and outline winners per character in source order. Draw through an index remap and GPU-written arguments without reading counts back to the CPU. Check that the second rasterisation earns its cost.
+- [x] **7C.2a · Coverage** — Reuse [7B.2](#7b2--skin-once-and-reuse-both-layers) posed centres. Project both billboard footprints in compute and compare each covered MSAA sample against 7C.1 before depth rejection.
+- [x] **7C.2b · Ownership** — Check atomic support, reverse-Z precision, outline bias and deterministic ties. Compare winning IDs per sample, including overlap controls. Review any mismatches before timing or compaction.
+- [ ] **7C.2c · Hybrid** — Use the [conservative mask](#7c2c1--test-conservative-visibility-before-compaction) to [compact points and generate commands](#7c2c2--compact-points-and-write-draw-arguments) in one dispatch. [Redraw on the GPU](#7c2c3--redraw-through-the-index-remap) and [check parity and cost](#7c2c4--verify-parity-and-measure-the-hybrid-path) before considering adoption.
 - [ ] **Compute rasterisation** — Fetch colours from winning IDs and composite directly. Compare eliminating billboard geometry against the cost of competing writes, large close-up footprints, MSAA and integrating other scene geometry. See [Rendering Point Clouds with Compute Shaders](https://arxiv.org/abs/1908.02681).
 - [ ] Compare both paths with 6C using matched opaque captures, total GPU time, frame median and p95, scratch memory and synchronization costs. Keep diagnostics outside timed samples. Consider hierarchical depth tests for bones or clusters and screen-space point reduction for distant grids only if the measurements justify them.
+
+##### 7C.2a–b results · `c6e1916`
+
+**Review required.** Across 216 frames, 1,629 of 79,229,260 occupied sample positions changed owner (0.00206%). A strict winner mask would omit **167 contributing voxel occurrences** and add 163. The largest loss in one frame was seven points. The prototype is a close approximation. It cannot yet guarantee lossless culling.
+
+**7C.2a · Coverage.** The isolated probe requested compute/direct and waited for dispatched or reused 7B.2 centres. It projected the main and biased outline corners with the character and view transforms, clipped to the viewport and evaluated two triangles on a 1/256-pixel grid with the top-left rule and four Vulkan sample locations. The comparison independently replayed 7C.1's vertex-skinned indexed draws. Each raster hit set a bit addressed by character, voxel, layer, pixel within the footprint and sample. Compute cleared predicted hits. Checks rejected address collisions and oversized footprints. The coverage data served only to measure disagreement.
+
+- Across 1,734,022,464 raster hits before depth rejection, compute missed 5,449 main and 6,718 outline hits. It added 5,462 main and 6,630 outline hits.
+- On the 800 × 600 full grid, a two-corner rectangle gave 45 owner differences. Four corners and triangle edge tests gave 35. Six projection and rounding variants failed to improve on 35. The exact cause of residual edge differences remains open.
+
+**7C.2b · Ownership.** The first dispatch used 32-bit unsigned `atomicMax` on non-negative reverse-Z float bits. A second dispatch selected the largest draw, instance and point rank at the winning depth. Later draws therefore win equal depths independently of workgroup order. The two passes require no 64-bit atomics. Depth and rank together cost 32 bytes per pixel at 4× MSAA, about 15.4 MB or 66.4 MB at the tested sizes, excluding validation buffers.
+
+The shader used one corner depth per triangle, including the outline bias. For identical winners, stored depths differed by at most five float steps. In **1,581** owner disagreements at least one winning layer failed the other path's coverage test. Of these, **157** switched between occupied and background. In the other **48**, both candidates covered the sample in both paths and depth ordering differed. Their winning depths were within three float steps. All eight overlap control frames agreed on ownership, including the exact tie and isolated front/rear composition.
+
+| View | Occupied samples | Changed IDs | Coverage / order | Background changes | Lost / extra voxels |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 800 × 600 · Near | 5,521,148 | 35 | 35 / 0 | 2 | 0 / 0 |
+| Far | 721,329 | 0 | 0 / 0 | 0 | 0 / 0 |
+| Full | 1,437,200 | 35 | 35 / 0 | 2 | 26 / 26 |
+| Partial | 8,620,831 | 229 | 223 / 6 | 24 | 29 / 27 |
+| Overlap controls | 449,702 | 0 | 0 / 0 | 0 | 0 / 0 |
+| 1920 × 1080 · Near | 17,888,619 | 0 | 0 / 0 | 0 | 0 / 0 |
+| Far | 2,337,536 | 22 | 22 / 0 | 2 | 0 / 0 |
+| Full | 4,654,844 | 207 | 200 / 7 | 26 | 72 / 79 |
+| Partial | 36,140,348 | 1,101 | 1,066 / 35 | 101 | 40 / 31 |
+| Overlap controls | 1,457,703 | 0 | 0 / 0 | 0 | 0 / 0 |
+
+Occupied counts the union of sample addresses in the two paths. Lost and extra count each voxel once per frame across both layers. In the paused 800 × 600 full grid both paths found 49,338 points, yet one was missing and another took its place. Compare identities even when totals agree.
+
+**Verification.** Two runs on the RTX 5070 Ti, Vulkan 617.42, reproduced the same frame statistics. Each used the 208-frame 7C.1 matrix and eight controls. Matching character slots by entity accounted for allocation order changes between runs. All 264 saved reference bitsets, coverage files and sample images per run matched after remapping. The comparison covers the tested cameras and poses only. Other GPUs, arbitrary sample patterns and quads intersecting the near plane remain unverified. There were no timings or production changes.
+
+The [visibility probe guide](../../tools/voxel-visibility/README.md) supersedes the original scratch commands. It reproduces the [interactive report](ref/7c2/index.html) and [per-frame CSV](ref/7c2/comparison.csv) without a local copy of the old experiment.
+
+**Recommendation before 7C.2c** — Test a conservative mask that retains uncertain edge and near-tied candidates alongside winners. Require zero missing reference voxels across these frames and measure the extra survivors. That could protect a second hardware draw. Direct compute colour would still need its own sample-level quality decision. Keep compaction and performance tests pending review.
+
+##### 7C.2b.1 — Preserve the visibility research infrastructure
+
+- [x] Gate the renderer diagnostics and headless example behind a non-default `visibility-probe` feature. Require explicit activation and share the production billboard projection.
+- [x] Preserve the hardware reference, compute comparison, repeat checks and reporting workflow. Remove dependencies on ignored experiments and old readbacks.
+- [x] Track the original comparison CSV and standalone report. Keep generated raw samples local.
+- [x] Check ordinary builds and the feature-enabled probe. Repeat the 216-frame matrix and compare with the 7C.2a–b results. Stop before conservative visibility or compaction.
+
+**Verification · based on `c6e1916`.** The [headless example](../../tools/voxel-visibility/main.rs) explicitly inserts `VisibilityProbe` before the plugin. The [renderer diagnostics](../../crates/bevy_voxel_anim/src/render/diagnostics/) compile only with the feature. No live viewer control, dependency, default graphics setting or submission path changed.
+
+```powershell
+cargo build --locked --features visibility-probe --example voxel_visibility
+python tools/voxel-visibility/compare.py --output target/voxel-rendering/c6e1916/preserved/final --check-reference
+```
+
+- Both 216-frame passes reproduced every counter in the [recorded CSV](ref/7c2/comparison.csv). The original [standalone report](ref/7c2/index.html) remains available even after local cleanup. On this installation, two passes produced about 2.2 GB of rebuildable data.
+- An additional comparison against the original 7C.1 captures matched 264 hardware bitsets, coverage files and sample images after remapping slots. Entity numbers in the new grid shifted by one. We verified the entity mapping and point counts before comparing the corresponding samples. Routine checks regenerate both references alongside compute.
+- `cargo fmt --all --check`, `cargo check --workspace --all-targets --locked`, both README Clippy commands and strict feature-enabled workspace Clippy passed. `cargo test --workspace --locked` passed 340 tests with 43 ignored. Feature checks passed both example tests and 63 plugin tests with 20 ignored. Both opt-in headless HUD tests passed with the feature off and on.
+- Results remain specific to the tested hardware and scenes. Reproducing the baseline includes its known visibility differences. Review the proposed conservative mask before implementing 7C.2c.
+
+##### 7C.2c.1 — Test conservative visibility before compaction
+
+- [x] Keep the strict 7C.2a–b comparison and its original CSV unchanged. Compute extra candidates without consulting hardware winners or coverage.
+- [x] Compare coverage margins and reverse-Z tolerances separately and together. Count each character-local point once across both layers. Distinguish exact depth ties from the strict draw-order winner.
+- [x] Run the two-pass matrix. Require zero missing hardware winners on every frame, report extra survivors and check overlap, ties, paused repeats and motion. Review before 7C.2c.2.
+
+**Results · based on `696edae`.** The [probe](../../tools/voxel-visibility/README.md#compare-conservative-masks) tested 24 settings in the same two compute dispatches. For positive margins, a point can hide others only inside its inset footprint, but can survive anywhere inside its expanded footprint. The strict triangle tests still feed the original comparison. One bit per setting records whether either layer could contribute any sample. Only the later validation reads hardware results to judge those decisions.
+
+| Margin | Depth allowance | Missing | Extra | Frames with loss |
+| --- | ---: | ---: | ---: | ---: |
+| Strict draw-order winner | — | 167 | 163 | 82 |
+| Zero, keep all ties | 0 ULP | 164 | 1,756 | 81 |
+| Zero | 1 ULP | 163 | 1,818 | 80 |
+| Zero | 16 ULPs | 163 | 4,534 | 80 |
+| 1/256 px | 0 ULP | 0 | 213,167 | 0 |
+| **1/256 px** | **4 ULPs** | **0** | **213,550** | **0** |
+| 2/256 px | 0 ULP | 0 | 427,133 | 0 |
+| 4/256 px | 0 ULP | 0 | 865,920 | 0 |
+
+Depth allowance measures representable float steps behind the nearest accepted reverse-Z depth. All 18 positive-margin settings kept all 10,166,492 hardware point occurrences. Depth tolerance alone left 163 missing even at 16 ULPs. These counts concern the union of points needed for a hardware redraw. The strict path still has 1,629 differing sample owners.
+
+**Recommendation for review.** Carry **1/256 px and 4 ULPs** into 7C.2c.2. The lowest passing cost used zero tolerance at that margin. Four steps give some headroom around the observed 3 ULP ordering differences for just 383 more point occurrences over 216 frames. That gap compared compute and hardware depths, so it cannot guarantee a bound on competing compute depths. Doubling the margin roughly doubled the excess.
+
+| View at the proposed setting | Submitted | Hardware winners | Retained | Share of submitted |
+| --- | ---: | ---: | ---: | ---: |
+| Full grid · 800 × 600 | 14,623,492 | 1,363,835 | 1,454,852 | 9.95% |
+| Full grid · 1920 × 1080 | 14,623,492 | 2,971,391 | 3,048,795 | 20.85% |
+| Partial grid · 800 × 600 | 9,513,554 | 2,396,426 | 2,422,876 | 25.47% |
+| Partial grid · 1920 × 1080 | 11,255,634 | 3,351,196 | 3,368,138 | 29.92% |
+| All scenes including single characters and controls | 50,249,216 | 10,166,492 | 10,380,042 | 20.66% |
+
+- The proposed mask kept 2.10% more points than the hardware minimum across the suite. The worst ordinary frame was `full-small/play08` at 7.11% extra. Deliberate exact overlap kept both copies of every candidate, accounting for 1,557 extras across the two tied frames. The nearer character retained its isolated mask and the obscured character lost candidates without gaining any.
+- The 16 paused, 96 playback, 96 orbit and eight control frames all had zero missing winners at the proposed setting. Both 216-frame runs on the RTX 5070 Ti (Vulkan 617.42) matched every original counter and every candidate word repeated by entity and point. The diagnostic uses three extra depth planes and a word per posed point to test all settings at once. A single-setting prototype can discard the other planes.
+- Reproduce with the commands below. Local `masks.csv` and `mask-summary.csv` contain all settings. Formatting, default workspace check, strict feature-enabled workspace Clippy, five example tests and 63 plugin tests passed (20 ignored).
+
+```powershell
+cargo build --locked --features visibility-probe --example voxel_visibility
+python tools/voxel-visibility/compare.py --output target/voxel-rendering/696edae/7c2c1/final --check-reference
+```
+
+**Review before 7C.2c.2** — Carry the proposed mask into the design below. Other devices, sample patterns and near-plane crossings remain unverified. No production change, redraw or timing measurement yet.
+
+##### 7C.2c.2 — Compact points and write draw arguments
+
+**Proposed experiment.** Give each character in a view one workgroup. Its final survivor count determines exactly how many indices to draw, so **write the indexed indirect command inside the compaction shader**. Test both outputs in the opt-in probe before connecting them to a render pass.
+
+| Approach | How it works | Trade-off |
+| --- | --- | --- |
+| Workgroup-local exclusive scan · try first | Scan the visible counts of 128 words in shared memory. Each lane learns how many points precede its word. Carry the batch total forward for larger models. | One compaction dispatch, stable order and no coordination across characters. Small models leave lanes idle and one large model can occupy only one workgroup. |
+| Hierarchical parallel scan · revisit for larger clouds | Split a model across workgroups. Scan chunks locally, scan their totals, then scatter using each chunk's global offset. Repeat the totals scan for very large inputs. | More parallelism within one model. Needs intermediate buffers, extra memory traffic and ordered dispatches, which can share a queue submission. A dense global output also needs character offsets. |
+
+The vanilla grid averages about 2,114 points per character. A 128-lane group covers 4,096 points per batch at 32 bits per word. Start here and measure the distribution of batch counts and inactive lanes. Revisit the hierarchical approach if a few large clouds dominate or the general point cloud renderer needs it. Avoid assigning destinations with a per-point atomic append because execution order could change which voxel wins equal-depth samples.
+
+**A · Build the per-view bitset**
+
+- [ ] Start with **1/256 px and 4 ULPs**. One ULP is a step between adjacent representable reverse-Z depths. Keep candidates up to four steps behind the nearest reliable occluder, including exact ties. Preserve the 24-setting diagnostic as an independent comparison.
+- [ ] Clear the destination before each fresh visibility evaluation. Atomically OR one bit per character-local point if any main or outline sample survives. Give each character a word-aligned range and mask unused tail bits. Keep separate views and instances of the same model independent.
+- [ ] Allocate a disjoint output range per character sized to its source point count. Reuse the posed-centre offsets as range starts where valid. The full vanilla grid needs about 2.25 MB per view for 562,442 `u32` indices, plus the bitset, commands and any alignment. Only the written prefix of each range is valid.
+
+**B · Compact in source order**
+
+- [ ] Assign consecutive words to consecutive lanes. Use `countOneBits` on each word and an exclusive prefix sum in workgroup memory. Out-of-range lanes contribute zero and participate in every barrier.
+- [ ] Enumerate each word's set bits from low to high. Write the original model-local point index at `range_start + prior_batch_total + lane_prefix + rank_in_word`. Carry the batch total across 4,096-point boundaries. Preserve source order across words and batches.
+
+For example, visibility bits `1 0 1 1 0 0 1 0` in point order produce local indices `[0, 2, 3, 6]`. The four survivors need 24 shared indices and two instances.
+
+**C · Emit the command in the same dispatch**
+
+- [ ] Give each workgroup a fixed command destination in the view's original binding run and draw order. Once the final count is available, one lane writes the complete 20-byte [indexed command](../../crates/bevy_voxel_anim/src/voxel_commands.wesl). Use a buffer with storage and indirect usage. No separate dispatch or CPU readback is needed to turn this count into arguments.
+
+| Field | Value | Reason |
+| --- | --- | --- |
+| `index_count` | `6 × survivors` | Two triangles per retained point. Write zero for an empty character to invalidate any previous draw. |
+| `instance_count` | `2` | Main and outline use the same compacted list. |
+| `first_index` / `base_vertex` | `0` / `0` | Read the shared index buffer from the beginning and preserve corner decoding. |
+| `first_instance` | `character_slot × 2` | Preserve the [character and layer lookup](../../crates/bevy_voxel_anim/src/render/characters.rs). |
+
+The survivor count sizes **one draw**. E6's [command compaction](../../crates/bevy_voxel_anim/src/render/indirect/gpu.rs) also determines **how many draws** a binding run submits. Use fixed run lengths initially, including zero-index commands. If empty commands prove costly, evaluate a separate stable E6 pass over completed commands. Never rely on workgroup completion order or a workgroup barrier to synchronise an entire run.
+
+**D · Validate before drawing**
+
+- [ ] Compare every compacted prefix and command against a CPU scan of the corresponding 7C.2c.1 candidate bits. Verify sorted unique indices, exact counts, capacity, draw order and unchanged neighbouring ranges. Use readback for diagnostics only.
+- [ ] Cover empty, full, sparse and alternating masks, partial words, 31/32/33 and 4,095/4,096/4,097 points, and the 16,384-point probe limit. Include sparse character slots, multiple views, repeated models and a non-empty to empty transition.
+- [ ] Repeat the 216-frame matrix twice. Require identical point identities and commands after accounting for slot allocation, with zero hardware winners lost. Record scratch memory and batch counts.
+
+**Review before 7C.2c.3** — Inspect compacted indices and GPU-written commands together. Keep the production renderer unchanged.
+
+##### 7C.2c.3 — Redraw through the index remap
+
+- [ ] Order the indirect draw after compaction on the GPU. Preserve binding runs, shared index width, main and outline order, and existing fallbacks. Keep CPU readback out of the draw path.
+- [ ] In the [billboard shader](../../crates/bevy_voxel_anim/src/skinned_billboard.wesl), preserve the low two corner bits. Use the compacted ordinal to fetch the original local point index for **both** pooled point data and posed centres, and for diagnostic owner IDs.
+
+##### 7C.2c.4 — Verify parity and measure the hybrid path
+
+- [ ] Compare unresolved sample owners, depth and final pixels with the same unfiltered hardware draws. Include exact ties, outline-only winners, motion, camera changes and empty views.
+- [ ] Compare matched release runs with the same skinning and submission settings. Report visibility, compaction including argument writes, redraw and total GPU time, frame median and p95, scratch memory and empty command counts. Keep diagnostic readbacks disabled. Point reduction alone cannot establish a frame-time gain.
 
 #### 7C.3 — Fade the winning surface
 
@@ -2437,6 +2639,9 @@ flowchart LR
 | 7A.4e · CPU preparation and uploads | [D results](#7a4e--d--reduce-cpu-preparation-and-uploads) · Based on `1cca39a` · 45 diagnostic and 16 clean runs | Retained. Full-grid playback writes fell from six to one. Frame-time results were inconclusive. |
 | 7A.4f · Combined comparison | [Results and fallback checks](#7a4f--compare-and-decide) · `4012c3d` · 64 fresh Standard runs, three queue traces and diagnostic readbacks | Signed off. Retain A+B+C+D as opt-in E6. Both full-grid medians beat original E6 and stayed within variation against E5. |
 | 7A.5 · Permanent paths | [Migration and checks](#7a5--make-billboard-paths-permanent) · `84f4e08` · All four paths verified | Signed off for squash merge into main. Start 7C.1 on a separate branch. |
-| 7C · Per-voxel visibility | [7C.1](#7c1--measure-which-voxels-contribute) pending | Review the opportunity before prototyping compute rasterisation. |
+| 7C · Per-voxel visibility | [7C.1](#7c1--measure-which-voxels-contribute) · `8e735d7` · 8.77% and 18.96% of paused full-grid points contributed | Proceed with 7C.2a–b. Review coverage and ownership before compaction or timing. |
+| 7C · Coverage and ownership | [7C.2a–b](#7c2ab-results--c6e1916) · `c6e1916` · 1,629 sample differences and 167 missed voxel occurrences | Test conservative retention before compaction. |
+| 7C · Conservative visibility | [7C.2c.1](#7c2c1--test-conservative-visibility-before-compaction) · based on `696edae` · all winners retained in 216 frames twice | Review 1/256 px and 4 ULPs before 7C.2c.2. |
+| 7C · Reproducibility | [7C.2b.1](#7c2b1--preserve-the-visibility-research-infrastructure) · Opt-in feature and two 216-frame runs | All counters reproduced. Review before changing the mask. |
 | 7C · Surface opacity | User preference · [7C.3](#7c3--fade-the-winning-surface) | Apply opacity once to the frontmost surface of each character. Try a bottom-to-top reveal. |
 | C · Production recommendation | | |

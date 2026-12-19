@@ -41,6 +41,14 @@ name = "animatrwr"
 version = "0.5.0"
 edition = "2024"
 
+[features]
+visibility-probe = ["bevy_voxel_anim/visibility-probe"]
+
+[[example]]
+name = "voxel_visibility"
+path = "tools/voxel-visibility/main.rs"
+required-features = ["visibility-probe"]
+
 [package.metadata.localization]
 catalog = "assets/localizations/localization.toml"
 

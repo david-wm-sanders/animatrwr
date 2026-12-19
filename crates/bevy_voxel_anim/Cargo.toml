@@ -7,6 +7,9 @@ publish = false
 [lints]
 workspace = true
 
+[features]
+visibility-probe = []
+
 [dependencies]
 bevy = { workspace = true, features = ["bevy_asset", "bevy_render", "bevy_core_pipeline", "bevy_pbr"] }
 bevy_rwr_assets = { path = "../bevy_rwr_assets" }

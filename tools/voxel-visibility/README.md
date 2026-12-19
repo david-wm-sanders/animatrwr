@@ -1,0 +1,43 @@
+# Voxel visibility probe
+
+Compare hardware billboards with a compute rasteriser before resolving 4× MSAA. This is a correctness check. It blocks on GPU readback, so use [LAB BENCH](../../.agent/skills/benchmark-lab-bench/SKILL.md) for timings.
+
+## Reproduce Plan 18
+
+Run from the workspace root with Python 3.10+ and an installed vanilla RWR catalogue. Set `RWR_DIR` to the installation root if automatic discovery fails. The reference uses 266 models, 562,442 points, `soldier_agent_female` and the vanilla `running` clip. It requires no scratch workspace, previous captures or third-party Python packages.
+
+```powershell
+cargo build --locked --features visibility-probe --example voxel_visibility
+python tools/voxel-visibility/compare.py --output target/visibility/run-01
+```
+
+Choose a **fresh output directory** each time. Open `index.html` to inspect strict ownership by frame or use `comparison.csv`. The two runs used about 2.6 GB of local storage on the reference machine. Keep the entire output under `target/`. If you use a different Cargo target directory, pass `--exe <path>`.
+
+Add `--check-reference` to require every per-frame counter to match the [original CSV](../../.agent/plans/ref/7c2/comparison.csv). The [original report](../../.agent/plans/ref/7c2/index.html) records the same experiment on an RTX 5070 Ti, Vulkan driver 617.42. A different GPU or driver may be internally consistent and still disagree on boundary samples. Inspect the local report and logs before changing any reference.
+
+## How the check works
+
+- The [example](main.rs) requests compute skinning with direct submission and explicitly inserts `VisibilityProbe` before `VoxelAnimPlugin`. Enabling the feature alone leaves other hosts unchanged.
+- At 800 × 600 and 1920 × 1080, each run measures near and distant single views, full and partial grids, and a two-character overlap control. Each ordinary scene has two identical paused captures, twelve playback steps at 30 Hz and twelve 1.5° orbit steps. The four control frames check isolation, occlusion, equal-depth draw order and the foreground alone.
+- The [diagnostic](../../crates/bevy_voxel_anim/src/render/diagnostics/mod.rs) replays the hardware draws using the production vertex shader, recording coverage and the winning ID at each sample. The [compute shader](../../crates/bevy_voxel_anim/src/render/diagnostics/project.wgsl) projects the existing posed centres independently. It resolves reverse-Z first and breaks ties by draw, layer and point. Reference bits classify differences without affecting which candidate wins.
+- The runner checks paused repeats, both overlap controls, character identities, reference bitsets and saved sample IDs across two fresh runs. It fails on incomplete captures, diverging repeats or a requested baseline mismatch. Inspect the failing case's log under `first/` or `repeat/`.
+- A passing repeat can contain differences between renderers. In the original 216 frames the compute mask lost 167 contributing voxels counted once per frame. See [7C.2 results](../../.agent/plans/plan_00018_voxel_rendering.md#7c2ab-results--c6e1916) for the remaining limitations.
+
+## Compare conservative masks
+
+A second hardware draw would need every point that contributes **any** main or outline sample. The probe tests whether it could safely omit the rest. It does no compaction or redraw.
+
+- Open `mask-summary.csv` for all 24 settings or filter `masks.csv` by case and frame. Each count is one character-local point per frame, even when both layers contribute. Compare `retained` with `submitted` for potential draw reduction and `extra` with `reference` for excess work. Reject settings with any `missing` points.
+- `margin` is in 1/256-pixel units. Zero uses strict triangle coverage. Positive values expand the possible footprint and shrink the interior allowed to hide other points. `ulps` allows a point to sit that many representable reverse-Z float steps behind the closest accepted occluder. Even at zero, tied points all survive. The strict comparison picks one winner in draw order.
+- Each frame saves a `.masks` table and a `.candidates` file in entity then local point order. Each little-endian 32-bit word contains four groups of six bits, from low to high. Margins are 0, 1, 2 and 4. Depth allowances within each group are 0, 1, 2, 4, 8 and 16 ULPs.
+- The runner checks the exact masks across runs, paused repeats and overlap controls. The probe checks that every strict winner survives and increasing either allowance never removes a point. The runner fails if no setting preserves every hardware winner across the entire suite. A passing mask only establishes point retention for those views.
+
+## Inspect one scene
+
+```powershell
+./target/debug/examples/voxel_visibility.exe full small target/visibility/full-small
+```
+
+Use an existing parent directory and a new leaf. Choose `near`, `far`, `full`, `partial` or `controls`, followed by `small` or `large`. On Linux omit `.exe`. Each frame has counters, draw metadata and hardware winner bitsets. Paused and control frames also save the raw coverage and both sets of unresolved sample IDs. The files use little-endian 32-bit words. ID zero is background. Subtract one to recover character slot (bits 15 and above), local point (bits 1–14) and layer (bit 0). Slots can move between processes.
+
+The diagnostic targets one perspective view with standard Vulkan 4× sample locations, a multisampled `R32Uint` render target, fragment storage atomics and eight compute storage bindings. It checks the fixed limits of 512 slots, 16,384 voxels per character and a bounded coverage tile per layer. Other sample patterns and near-plane intersections need separate investigation.

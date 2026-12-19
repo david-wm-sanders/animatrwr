@@ -76,6 +76,8 @@ The branches are alternatives. Both retain the [8-byte source record](../../crat
 
 ## Stage 5 — Restore outlines and surface opacity
 
+Use [Plan 33](plan_00033_screen_space_outlines.md) as a separate comparison. Feed the same surface IDs, coverage and depth from hardware and compute rasterisation into its outline stages. Compare the two-layer control first so changes in rasterisation and contour generation can be evaluated independently.
+
 - [ ] Match both precomputed widths and the outline's depth adjustment without shrinking its projected square. Keep outline-only contributors. Compare [reference contours](../../docs/outline-baseline/README.md) at wrists, shoulders and overlapping characters. Review screen-space outlines separately if exact coverage proves costly.
 - [ ] Follow [7C.3](plan_00018_voxel_rendering.md#7c3--fade-the-winning-surface). Resolve the frontmost surface per character and sample, then apply opacity once. Preserve the background behind a fading character. A single scene-wide winner loses that information. Check an isolated character layer first.
 - [ ] Sweep a soft height mask from boots to hat and back. Fade the owning outline too. Compare thin and thick regions at 50%, verify both endpoints and inspect transparent PNGs over light and dark backgrounds.

@@ -57,4 +57,6 @@ app.insert_resource(VoxelRenderPreferences::new(
 
 With fallback allowed, a camera with `NoIndirectDrawing` can still use compute/direct. Missing compute support selects vertex/direct where available. Strict hosts use `VoxelFallback::RequireRequested`, enforce a readiness deadline and check [VoxelRenderStatus](../src/render/status.rs) for the previous frame's camera, device generation and submitted draws. An empty, partial or mixed view cannot confirm a path.
 
+The opt-in [visibility probe](../../../tools/voxel-visibility/README.md) compares hardware and compute sample ownership. Only the research example requests synchronous readback.
+
 See the [plugin entry point](../src/lib.rs) for resource setup, the [main-world schedule](../src/schedule.rs) for system ordering and the [workspace overview](../../../docs/architecture.md) for how the viewer and exporter use the plugin.
