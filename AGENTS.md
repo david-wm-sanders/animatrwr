@@ -6,7 +6,7 @@ This Rust and Bevy workspace previews and renders Running With Rifles voxel char
 
 | Area | Where to resume |
 | --- | --- |
-| Rendering | [00018 · 7A.4c](.agent/plans/plan_00018_voxel_rendering.md#7a4c--b--let-bevy-submit-the-buffer) — Review Bevy submission costs and grid exits before 7A.4d. Keep Auto on vertex/direct. |
+| Rendering | [00018 · 7A.4d](.agent/plans/plan_00018_voxel_rendering.md#7a4d--c--reuse-unchanged-work) — Review paused reuse and playback timings before profiling CPU preparation in 7A.4e. Keep Auto on vertex/direct. |
 | Agent workflow | [00023 · Stage 1](.agent/plans/plan_00023_agent_guidance.md#stage-1--map-existing-guidance) — Review guidance and handovers. |
 
 Follow the user's current request. Refresh these links when priorities change or plans move.

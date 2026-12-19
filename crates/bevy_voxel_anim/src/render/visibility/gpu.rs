@@ -13,9 +13,9 @@ use bevy::{
     render::{
         render_asset::RenderAssets,
         render_resource::{
-            BindGroupEntries, BindGroupLayoutDescriptor, BindGroupLayoutEntries, Buffer,
-            BufferUsages, CachedComputePipelineId, ComputePipelineDescriptor, PipelineCache,
-            RawBufferVec, ShaderStages,
+            BindGroupEntries, BindGroupLayoutDescriptor, BindGroupLayoutEntries, Buffer, BufferId,
+            BufferUsages, CachedComputePipelineId, ComputePipelineDescriptor, ComputePipelineId,
+            PipelineCache, RawBufferVec, ShaderStages,
             binding_types::{storage_buffer, storage_buffer_read_only},
         },
         renderer::{RenderDevice, RenderQueue},
@@ -36,7 +36,8 @@ pub struct VoxelVisibilityMasks {
     output: RawBufferVec<u32>,
     reference: Vec<u32>,
     direct: Vec<u32>,
-    ready: bool,
+    previous: Previous,
+    revision: u64,
     capacity_exceeded: bool,
 }
 
@@ -84,7 +85,8 @@ impl VoxelVisibilityMasks {
             ),
             reference: Vec::new(),
             direct: Vec::new(),
-            ready: false,
+            previous: Previous::default(),
+            revision: 0,
             capacity_exceeded: false,
         }
     }
@@ -113,15 +115,19 @@ impl VoxelVisibilityMasks {
     /// GPU buffer, matching CPU reference words and words per mask. The first
     /// mask is the union, followed by one mask per camera in extraction order.
     /// Only the prefix matching the reference length belongs to this frame.
+    /// Treat the buffer as read-only. Unchanged views can reuse its contents.
     pub fn comparison(&self) -> Option<(&Buffer, &[u32], usize)> {
-        if !self.ready {
-            return None;
-        }
+        self.previous.recorded?;
         Some((
             self.output.buffer()?,
             &self.reference,
             *self.eligible.values().get(1)? as usize,
         ))
+    }
+
+    /// Pair with the buffer ID. A new recording can overwrite the same buffer.
+    pub(in crate::render) fn revision(&self) -> u64 {
+        self.revision
     }
 
     fn collect(&mut self, src: &Sources) -> Option<(u32, u32)> {
@@ -220,6 +226,13 @@ impl VoxelVisibilityMasks {
         }
         self.output.reserve(self.reference.len(), device);
         let output = self.output.buffer()?;
+        let key = (pipeline.id(), output.id());
+        // Keep the standalone CPU-path probe independent. Masked skinning
+        // always supplies at least one union word, even for an empty view.
+        if required_words != 0 && self.previous.recorded == Some(key) && self.previous.matches(self)
+        {
+            return Some(());
+        }
         let encoder = commands.begin(device);
         // Only CPU-selected views such as F12 seed the union.
         let required = bytemuck::cast_slice(&self.direct[..required_words]);
@@ -246,14 +259,25 @@ impl VoxelVisibilityMasks {
             pass.set_bind_group(0, &bindings, &[]);
             pass.dispatch_workgroups(groups, views, 1);
         }
+        if required_words != 0 {
+            self.previous.bounds.clone_from(self.bounds.values());
+            self.previous.planes.clone_from(self.planes.values());
+            self.previous.eligible.clone_from(self.eligible.values());
+            self.previous.required.clone_from(&self.direct);
+        } else {
+            self.previous.required.clear();
+        }
+        self.previous.recorded = Some(key);
+        self.revision = self.revision.wrapping_add(1);
         Some(())
     }
 }
 
-// Compare the actual inputs to GPU visibility. CPU frustum results alone
-// cannot tell whether a paused camera exposed another slot on the GPU.
+// Compare actual shader inputs. CPU frustum results alone cannot tell
+// whether a paused camera exposed another slot on the GPU.
 #[derive(Default)]
-pub(super) struct Previous {
+struct Previous {
+    recorded: Option<(ComputePipelineId, BufferId)>,
     bounds: Vec<Bounds>,
     planes: Vec<Vec4>,
     eligible: Vec<u32>,
@@ -261,21 +285,11 @@ pub(super) struct Previous {
 }
 
 impl Previous {
-    fn update(&mut self, masks: &VoxelVisibilityMasks, words: usize) -> bool {
-        let required = &masks.direct[..words];
-        if self.bounds == *masks.bounds.values()
+    fn matches(&self, masks: &VoxelVisibilityMasks) -> bool {
+        self.bounds == *masks.bounds.values()
             && self.planes == *masks.planes.values()
             && self.eligible == *masks.eligible.values()
-            && self.required == required
-        {
-            return false;
-        }
-        self.bounds.clone_from(masks.bounds.values());
-        self.planes.clone_from(masks.planes.values());
-        self.eligible.clone_from(masks.eligible.values());
-        self.required.clear();
-        self.required.extend_from_slice(required);
-        true
+            && self.required == masks.direct
     }
 }
 
@@ -285,7 +299,6 @@ pub(super) fn prepare(
     cache: Res<PipelineCache>,
     device: Res<RenderDevice>,
     queue: Res<RenderQueue>,
-    mut previous: Local<Previous>,
     (mask, mut pending): (
         Option<ResMut<skinning::SkinningMask>>,
         Option<ResMut<ComputeEncoder>>,
@@ -298,19 +311,19 @@ pub(super) fn prepare(
     } else {
         0
     };
-    masks.ready = ComputeEncoder::record(pending.as_deref_mut(), &queue, |commands| {
-        grid.and_then(|grid| masks.dispatch(grid, words, &cache, &device, &queue, commands))
-            .is_some()
+    let revision = masks.revision;
+    let result = ComputeEncoder::record(pending.as_deref_mut(), &queue, |commands| {
+        masks.dispatch(grid?, words, &cache, &device, &queue, commands)
     });
+    if result.is_none() {
+        masks.previous.recorded = None;
+    }
     if let Some(mut mask) = mask {
         mask.issue = masks
             .capacity_exceeded
             .then_some(crate::VoxelRenderIssue::Capacity);
-        mask.changed = masks.ready && previous.update(&masks, words);
-        mask.buffer = masks
-            .ready
-            .then(|| masks.output.buffer().cloned())
-            .flatten();
+        mask.changed = masks.revision != revision;
+        mask.buffer = result.and_then(|()| masks.output.buffer().cloned());
     }
 }
 
@@ -380,13 +393,47 @@ mod tests {
             &bytemuck::cast_slice::<u8, u32>(&data)[..9],
             &[first | (1 << 5), 1, 3, 2, 1, 2, first, 0, 3]
         );
-        let mut previous = Previous::default();
-        assert!(previous.update(&masks, 3));
-        assert!(!previous.update(&masks, 3));
-        masks.planes.values_mut()[0].w += 0.01;
-        assert!(previous.update(&masks, 3));
+        // Changing a single input must refresh the mask on that frame.
+        let check = |masks: &mut VoxelVisibilityMasks, views, expected: &[u32]| {
+            let mut encoder = ComputeEncoder::default();
+            let before = masks.revision();
+            masks
+                .dispatch((2, views), 3, &cache, &gpu.0, &gpu.1, &mut encoder)
+                .unwrap();
+            assert_eq!(masks.revision(), before + 1);
+            encoder.submit(&gpu.1);
+            let data = read_buffer(&gpu, masks.output.buffer().unwrap());
+            assert_eq!(
+                &bytemuck::cast_slice::<u8, u32>(&data)[..expected.len()],
+                expected
+            );
+
+            masks
+                .dispatch((2, views), 3, &cache, &gpu.0, &gpu.1, &mut encoder)
+                .unwrap();
+            assert_eq!(masks.revision(), before + 1);
+            let mut pending = bevy::render::renderer::PendingCommandBuffers::default();
+            encoder.enqueue(&mut pending);
+            assert!(pending.is_empty());
+        };
+        masks.direct.fill(0);
+        check(&mut masks, 2, &[first, 1, 3, 2, 1, 2, first, 0, 3]);
+        // Remove the second camera, then change layer eligibility, bounds
+        // and a frustum plane without changing the retained buffer sizes.
+        masks.planes.values_mut().truncate(5);
+        masks.eligible.values_mut().truncate(5);
+        masks.reference.truncate(6);
+        check(&mut masks, 1, &[2, 1, 2, 2, 1, 2]);
+        masks.eligible.values_mut()[2] &= !2;
+        check(&mut masks, 1, &[0, 1, 2, 0, 1, 2]);
+        masks.bounds.values_mut()[0].sphere.x = 0.;
+        check(&mut masks, 1, &[1, 1, 2, 1, 1, 2]);
+        masks.planes.values_mut()[0].w = -1.;
+        check(&mut masks, 1, &[0, 1, 0, 0, 1, 0]);
+        masks.output.reserve(64, &gpu.0);
+        check(&mut masks, 1, &[0, 1, 0, 0, 1, 0]);
         masks
-            .dispatch((0, 2), 0, &cache, &gpu.0, &gpu.1, &mut commands)
+            .dispatch((0, 1), 0, &cache, &gpu.0, &gpu.1, &mut commands)
             .unwrap();
         commands.submit(&gpu.1);
         assert!(

@@ -37,6 +37,8 @@ GPU-built draws share [one command encoder](../src/render/compute.rs) across vis
 
 On hardware with native indirect count support, the CPU supplies candidates in opaque phase order. A [compute shader](../src/voxel_commands.wesl) compacts them against each camera's mask, preserving order within each compatible run. [Submission](../src/render/indirect/gpu.rs) issues one counted multi-draw per run, even when its GPU count is zero. `GpuIndirect` reports the actual API calls and the CPU reference member total. Reading back the GPU count is a separate diagnostic.
 
+On the GPU-indirect path, three independent checks decide whether to record work. Visibility compares bounds, ordered camera planes, eligibility and direct-view requirements. Skinning also checks pose writes, buffer and slot ownership, and point allocations. Compaction checks the mask revision and the exact ordered runs and members. Each pass verifies its kernel and output buffers. A stationary paused grid can skip all three while still gathering current draw bindings and issuing the draws.
+
 Set [preferences](../src/strategy.rs) before adding the plugin. For compute with direct draws, substitute `VoxelPath::ComputeDirect`.
 
 ```rust

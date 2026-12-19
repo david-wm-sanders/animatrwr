@@ -16,8 +16,9 @@ use bevy::{
         render_phase::{DrawFunctions, NonMeshEntities, TrackedRenderPass, ViewBinnedRenderPhases},
         render_resource::{
             BindGroup, BindGroupEntries, BindGroupLayoutDescriptor, BindGroupLayoutEntries, Buffer,
-            BufferUsages, CachedComputePipelineId, ComputePipelineDescriptor, IndexFormat,
-            PipelineCache, RawBufferVec, RenderPipeline, ShaderStages,
+            BufferId, BufferUsages, CachedComputePipelineId, ComputePipelineDescriptor,
+            ComputePipelineId, IndexFormat, PipelineCache, RawBufferVec, RenderPipeline,
+            ShaderStages,
             binding_types::{storage_buffer, storage_buffer_read_only},
         },
         renderer::{
@@ -80,6 +81,25 @@ pub(in crate::render) struct Commands {
     members: RawBufferVec<UVec2>,
     arguments: RawBufferVec<[u32; 5]>,
     counts: RawBufferVec<u32>,
+    previous: Previous,
+}
+
+// Compaction produces slot and index arguments, not bindings. Recollect
+// the live pipelines, buffers and bind groups even when these bytes match.
+#[derive(Default)]
+struct Previous {
+    recorded: Option<Recording>,
+    runs: Vec<UVec4>,
+    members: Vec<UVec2>,
+}
+
+#[derive(PartialEq, Eq)]
+struct Recording {
+    kernel: ComputePipelineId,
+    mask: BufferId,
+    revision: u64,
+    arguments: BufferId,
+    counts: BufferId,
 }
 
 impl FromWorld for Commands {
@@ -136,12 +156,13 @@ impl Commands {
             members: RawBufferVec::new(BufferUsages::STORAGE),
             arguments: RawBufferVec::new(usage),
             counts: RawBufferVec::new(usage | BufferUsages::COPY_DST),
+            previous: Previous::default(),
         }
     }
 
     fn dispatch(
         &mut self,
-        mask: &Buffer,
+        (mask, revision): (&Buffer, u64),
         cache: &PipelineCache,
         device: &RenderDevice,
         queue: &RenderQueue,
@@ -162,9 +183,23 @@ impl Commands {
         }
         self.arguments.reserve(self.members.len(), device);
         self.counts.reserve(self.runs.len(), device);
+        let arguments = self.arguments.buffer()?;
+        let counts = self.counts.buffer()?;
+        let recording = Recording {
+            kernel: kernel.id(),
+            mask: mask.id(),
+            revision,
+            arguments: arguments.id(),
+            counts: counts.id(),
+        };
+        if self.previous.recorded.as_ref() == Some(&recording)
+            && self.previous.runs == *self.runs.values()
+            && self.previous.members == *self.members.values()
+        {
+            return Some(());
+        }
         self.runs.write_buffer(device, queue);
         self.members.write_buffer(device, queue);
-        let counts = self.counts.buffer()?;
         let bindings = device.create_bind_group(
             "compact voxel commands",
             &cache.get_bind_group_layout(&self.layout),
@@ -172,7 +207,7 @@ impl Commands {
                 mask.as_entire_binding(),
                 self.runs.buffer()?.as_entire_binding(),
                 self.members.buffer()?.as_entire_binding(),
-                self.arguments.buffer()?.as_entire_binding(),
+                arguments.as_entire_binding(),
                 counts.as_entire_binding(),
             )),
         );
@@ -184,6 +219,9 @@ impl Commands {
             pass.set_bind_group(0, &bindings, &[]);
             pass.dispatch_workgroups(count, 1, 1);
         }
+        self.previous.recorded = Some(recording);
+        self.previous.runs.clone_from(self.runs.values());
+        self.previous.members.clone_from(self.members.values());
         trace!(
             "GPU voxel upload candidates={} runs={} bytes={}",
             self.members.len(),
@@ -343,7 +381,13 @@ fn prepare(
     }
     if gpu.collect(&src, &phases, reference, stride).is_none()
         || gpu
-            .dispatch(mask, &cache, &device, &queue, &mut commands)
+            .dispatch(
+                (mask, src.masks.revision()),
+                &cache,
+                &device,
+                &queue,
+                &mut commands,
+            )
             .is_none()
     {
         gpu.views.clear();
