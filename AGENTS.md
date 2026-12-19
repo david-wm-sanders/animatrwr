@@ -6,7 +6,7 @@ This Rust and Bevy workspace previews and renders Running With Rifles voxel char
 
 | Area | Where to resume |
 | --- | --- |
-| Rendering | [00018 · 7C.5](.agent/plans/plan_00018_voxel_rendering.md#7c5--inspect-live-visibility) — Review live visibility diagnostics before [testing both layers together](.agent/plans/plan_00034_voxel_visibility_optimisation.md#stage-3--test-both-layers-together). Keep 16 px and defer adaptive bypass and caching. |
+| Rendering | [00018 · Pre-7C.7](.agent/plans/plan_00018_voxel_rendering.md#pre-7c7--promote-voxel-visibility) — Promote [opt-in High](.agent/plans/plan_00027_point_cloud_render_strategies.md#opt-in-high) in standard builds. Keep Auto and the 16 px cutoff unchanged. Review F7 before surface opacity. |
 | Agent workflow | [00023 · Stage 1](.agent/plans/plan_00023_agent_guidance.md#stage-1--map-existing-guidance) — Review guidance and handovers. |
 
 Follow the user's current request. Refresh these links when priorities change or plans move.

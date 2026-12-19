@@ -1,6 +1,6 @@
 # animatrwr — Optimise GPU voxel visibility
 
-**Status** — Keep 16 px · Live diagnostics in Plan 18 · Adaptive bypass and caching deferred
+**Status** — Keep 16 px · Promote High in Plan 18 first · Adaptive bypass and caching deferred
 
 When is it cheaper to identify hidden voxels than to draw them all? Keep the distant grid’s GPU savings, avoid paying for expensive close-up visibility tests and preserve every visible main and outline sample.
 
@@ -10,14 +10,14 @@ When is it cheaper to identify hidden voxels than to draw them all? Keep the dis
 | --- | --- | --- |
 | 1 | [Measure the work](#stage-1--measure-the-work) | [Sweep results](#controlled-camera-sweep) ready · Live checks remain |
 | 2 | [Reuse or bypass visibility](#stage-2--reuse-or-bypass-visibility) | Deferred · Plan 18, 7C.6 · A |
-| 3 | [Test both layers together](#stage-3--test-both-layers-together) | Proposed |
+| 3 | [Test both layers together](#stage-3--test-both-layers-together) | After [High promotion](plan_00018_voxel_rendering.md#pre-7c7--promote-voxel-visibility) |
 | 4 | [Simplify interior coverage](#stage-4--simplify-interior-coverage) | Proposed · B |
 | 5 | [Try reduced-resolution depth](#stage-5--try-reduced-resolution-depth) | Proposed |
 | 6 | [Reduce competing atomic writes](#stage-6--reduce-competing-atomic-writes) | Proposed · C |
 | 7 | [Give each tile one owner](#stage-7--give-each-tile-one-owner) | Conditional |
 | 8 | [Fuse the mask and compaction](#stage-8--fuse-the-mask-and-compaction) | Conditional · D |
 
-Use Plan 18 for the viewer controls, 7C.5 and 7C.6 implementation results and any decision to ship High. Link those results here once. Use this plan to compare the follow-up experiments. Stop at each lettered checkpoint and revise the shortlist together. The later experiments can proceed independently of [surface opacity](plan_00018_voxel_rendering.md#7c7--preview-surface-opacity-in-the-viewer).
+Use [Plan 18’s promotion checkpoint](plan_00018_voxel_rendering.md#pre-7c7--promote-voxel-visibility) to establish the standard-build High baseline. Recheck the active path and 16 px cutoff before comparing shader changes. Keep Medium indirect as the unfiltered control. Stop at each lettered checkpoint and revise the shortlist together. The later experiments can proceed independently of [surface opacity](plan_00018_voxel_rendering.md#7c7--preview-surface-opacity-in-the-viewer).
 
 ## Why start with visibility?
 
@@ -188,7 +188,7 @@ Start with a 400 × 300 visibility grid for an 800 × 600 image. A quarter as ma
 - [ ] Keep depth generation separate so all occluders are complete before testing. Compare the [existing ordered scan](../../crates/bevy_voxel_anim/src/render/diagnostics/compact.wgsl) with testing points and scanning local survivor bits in the same workgroup. Preserve character-local order across batches and write the indirect command once.
 - [ ] Test empty commands, partial workgroups and large models. Measure saved mask traffic and dispatch cost against synchronisation, occupancy and lost parallelism. Recheck the best combination against both original baselines with normal cache and bypass policies.
 
-**Checkpoint D** — Recommend what to keep, defer or discard. Report negative results too. Return adoption decisions to [Plan 18, Stage 8](plan_00018_voxel_rendering.md#stage-8--verify-and-decide) and any portability constraints to [Plan 27](plan_00027_point_cloud_render_strategies.md#experimental-high).
+**Checkpoint D** — Recommend what to keep, defer or discard. Report negative results too. Return adoption decisions to [Plan 18, Stage 8](plan_00018_voxel_rendering.md#stage-8--verify-and-decide) and any portability constraints to [Plan 27](plan_00027_point_cloud_render_strategies.md#opt-in-high).
 
 ## Review log
 
