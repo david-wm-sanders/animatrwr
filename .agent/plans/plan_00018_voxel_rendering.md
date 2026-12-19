@@ -1,12 +1,12 @@
 # animatrwr — Voxel rendering and GPU draw strategies
 
-**Status** — 7A.4e retained · 7A.4f next · GPU submission remains experimental · Bevy 0.20.1
+**Status** — 7A.4 signed off · 7C.1 next · GPU submission remains experimental · Bevy 0.20.1
 
 Can we render the existing voxel point buffers directly, keep the depth-aware outlines and sustain 60 FPS in a fully visible LAB BENCH grid? Investigate frame time, geometry memory and grid entry cost separately.
 
 **Decision** — Keep the [shared index buffer](#c3--share-one-index-buffer-across-models), D2's shared pose table and [8-byte point records](#52-results) at `1256e24`. Use [`8e98d58`](#pre-64--verify-and-establish-the-pooling-reference) as the full-detail reference for pooling. Keep direct indexed draws. [hollowrwr](archive/plan_00019_hollowrwr.md) lets authors optimise a copy of a model offline. Neither that tool nor further draw experiments block pooling. Stage 4 remains deferred.
 
-**Next** — [Compare the combined changes with E5 and original E6](#7a4f--compare-and-decide). The [approved runtime selection contract](plan_00027_point_cloud_render_strategies.md#stage-2--select-and-verify-billboard-paths) keeps Auto on vertex/direct.
+**Next** — [Measure which voxels contribute to the final image](#7c1--measure-which-voxels-contribute). The [approved runtime selection contract](plan_00027_point_cloud_render_strategies.md#stage-2--select-and-verify-billboard-paths) keeps Auto on vertex/direct.
 
 **Research order** — [7A.3 results](#7a3--submit-and-compare-with-e5) → [7A.4 submission experiments](#7a4--reduce-gpu-submission-overhead) → joint review → [7C.1](#7c1--measure-which-voxels-contribute). Share that visibility audit with [Plan 00025](plan_00025_compute_rasterisation.md#relationship-to-plan-00018). Build the staged compute rasteriser before testing fusion. Keep conventional billboards viable for devices and workloads where compute rasterisation is unavailable or slower.
 
@@ -33,8 +33,8 @@ Can we render the existing voxel point buffers directly, keep the depth-aware ou
 | 6D | [CPU-built multi-draw indirect](#stage-6d--cpu-built-multi-draw-indirect) | [Complete](#6d5--compare-direct-and-indirect-submission) · E5 retained for comparison |
 | Runtime selection | [Plan 27 · Billboard paths](plan_00027_point_cloud_render_strategies.md#stage-2--select-and-verify-billboard-paths) | Complete · Checkpoints A and B approved |
 | 7A | [GPU-built indirect commands and counts](#stage-7a--gpu-built-indirect-commands-and-counts) | [7A.1](#7a1--prepare-candidates-and-resolve-visibility) and [7A.2](#7a2--skin-the-visible-union) verified · [7A.3 signed off](#7a3--submit-and-compare-with-e5) |
-| 7A.4 | [Reduce GPU submission overhead](#7a4--reduce-gpu-submission-overhead) | [Profile complete](#7a4a--isolate-cpu-costs) → [A verified](#7a4b--a--record-once-and-submit-once) → [B approved](#7a4c--b--let-bevy-submit-the-buffer) → [C retained](#7a4d--c--reuse-unchanged-work) → [D retained](#7a4e--d--reduce-cpu-preparation-and-uploads) → [Compare next](#7a4f--compare-and-decide) |
-| 7C | [Voxel visibility and surface opacity](#stage-7c--voxel-visibility-and-surface-opacity) | After 7A.4 review · [Visibility audit](#7c1--measure-which-voxels-contribute) and [surface fade](#7c3--fade-the-winning-surface) |
+| 7A.4 | [Reduce GPU submission overhead](#7a4--reduce-gpu-submission-overhead) | [Profile complete](#7a4a--isolate-cpu-costs) → [A verified](#7a4b--a--record-once-and-submit-once) → [B approved](#7a4c--b--let-bevy-submit-the-buffer) → [C retained](#7a4d--c--reuse-unchanged-work) → [D retained](#7a4e--d--reduce-cpu-preparation-and-uploads) → [A+B+C+D signed off](#7a4f--compare-and-decide) |
+| 7C | [Voxel visibility and surface opacity](#stage-7c--voxel-visibility-and-surface-opacity) | Next · [Visibility audit](#7c1--measure-which-voxels-contribute) and [surface fade](#7c3--fade-the-winning-surface) |
 | 8 | [Verify and decide](#stage-8--verify-and-decide) | Pending · Checkpoint C |
 | Future | [Parallel CPU and GPU pose evaluation](#parallel-cpu-and-gpu-pose-evaluation) | Unscheduled · Keep CPU poses fixed in 6D and 7A |
 
@@ -2156,10 +2156,75 @@ Both medians stayed within A/A variation. The exploratory five-frame exit median
 
 ##### 7A.4f — Compare and decide
 
-- [ ] Repeat 7A.3 ordered commands, counts, centre and image checks, including empty and mixed cameras, F12 and photography. Test fallback when pipelines or device features are unavailable.
-- [ ] Use the [LAB BENCH workflow](../skills/benchmark-lab-bench/SKILL.md) for matched release comparisons. Compare each change with its predecessor and the best combination with original E6 and E5. Record A/A noise, paired playing and paused medians, p95, exits and submission counts. Keep partial-grid and transition findings exploratory.
+- [x] Repeat 7A.3 ordered command, count and centre readbacks, including empty and mixed cameras.
+- [x] Repeat installed-grid image checks, F12 and photography. Test fallback when pipelines or device features are unavailable.
+- [x] Match the retained release executable to the 7A.4e measurements and the original E6 executable to 7A.4a. Keep diagnostic builds separate from timed runs.
+- [x] Use the [LAB BENCH workflow](../skills/benchmark-lab-bench/SKILL.md) for matched release comparisons. Compare each change with its predecessor and the best combination with original E6 and E5. Record A/A noise, paired playing and paused medians, p95, exits and submission counts. Keep partial-grid and transition findings exploratory.
 
-**Review before 7C.** Agree which changes earn their complexity, whether the regression remains and which E6 implementation to retain. Keep Auto on vertex/direct and E5 as the compute multi-draw reference pending that decision.
+**Timing results · `4012c3d`.** The combined GPU path improved on original E6 in all four full-grid pairs for both playback and pause. Its median advantage over the original exceeded the matching A/A variation. Against CPU-built E5, neither full-grid median cleared that threshold. These runs no longer show the 7A.3 regression relative to E5. They do not establish a performance win over E5.
+
+**Protocol.** Ran `scripts/benchmark/Test-Report.ps1` and [Compare-LabBench.ps1](../../scripts/Compare-LabBench.ps1) with `-Preset standard -Pairs 4` for both `-Grid full` and `-Grid partial`. Each of four comparisons used four A/A pairs then four alternating A/B pairs. Kept all 64 fresh headless runs. Reports are under `target/voxel-rendering/4012c3d/7a4f/`.
+
+- **Original E6 → A–D** used `-RenderPath gpu-indirect` with the saved `e3eaec3` and `4012c3d` binaries. SHA-256 prefixes `785CBE12715D` and `FE2634E440E2` matched the locked release builds from 7A.4a and 7A.4e.
+- **E5 → A–D** used the same `4012c3d` executable on both sides with `-BaselinePath compute-indirect -CandidatePath gpu-indirect`. This isolates CPU-built versus GPU-built commands with compute skinning.
+- RTX 5070 Ti, Vulkan 617.42, 800 × 600 image, scale 1, 4× MSAA, en-GB, `game/vanilla` with local animations, 266 characters, 562,442 points, `running`, local transport 150–175°, sticks off. Each process used 120 warm-up frames, 500 samples per state and ten grid cycles.
+
+**Combined comparison.** Times in ms. The two absolute columns show medians across runs. Changes are medians of paired differences, so they can differ from the difference between columns. Negative favours A–D. A/A is the largest absolute control difference. Only the full-grid playing and paused medians are calibrated. Treat partial views, tails and exits as exploratory.
+
+| Reference | Grid · state | Reference median | A–D median | Paired Δ | Change | A/A | Faster | p95 Δ |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Original E6 | Full · playing | 1.4285 | 1.3310 | −0.0935 | −6.58% | 0.054 | 4/4 | −0.0230 |
+| Original E6 | Full · paused | 1.4280 | 1.2225 | −0.2105 | −14.74% | 0.081 | 4/4 | −0.2795 |
+| E5 | Full · playing | 1.3470 | 1.3410 | −0.0060 | −0.45% | 0.055 | 3/4 | +0.0170 |
+| E5 | Full · paused | 1.2365 | 1.2585 | +0.0310 | +2.51% | 0.069 | 1/4 | +0.0515 |
+| Original E6 | Partial · playing | 1.4485 | 1.2990 | −0.1430 | −9.87% | 0.118 | 4/4 | −0.1350 |
+| Original E6 | Partial · paused | 1.3825 | 1.2280 | −0.1545 | −11.16% | 0.217 | 4/4 | −0.1315 |
+| E5 | Partial · playing | 1.3250 | 1.3065 | −0.0185 | −1.39% | 0.095 | 2/4 | +0.0105 |
+| E5 | Partial · paused | 1.2040 | 1.2255 | +0.0315 | +2.62% | 0.034 | 1/4 | +0.0515 |
+
+Five-frame exit median / p95 deltas in ms were −0.7170 / −1.1910 against original E6 and −0.1725 / −0.0055 against E5 on the full grid. Partial-grid equivalents were −0.7225 / −0.6415 and −0.1615 / −0.2340. The slower exit tail in A alone did not recur in the combined full-grid series.
+
+**Submission counts.** All runs reported native support, zero fallback, zero missing submissions, 1,000 draw calls, 500 skinning dispatches and 500 centre reuses. Full grids had 266,000 reference members and partial grids 172,655–172,694. These counters do not measure GPU command counts or queue submissions.
+
+**Queue submissions.** Ran three additional full-grid Quick processes with `RUST_LOG=warn,wgpu_core::device::queue=trace,bevy_voxel_anim::render::skinning::dispatch=trace`. Counted exact `Queue::submit` entries between consecutive skinning markers for 250 intervals within each steady phase. Excluded these traces from timings. Each column was constant across all 250 intervals.
+
+| Path | Playing submits/frame | Paused submits/frame |
+| --- | ---: | ---: |
+| Original E6 | 5 | 4 |
+| E5 | 3 | 2 |
+| E6 with A–D | 2 | 2 |
+
+The final path hands work to Bevy even on frames that require all three compute passes. As in [7A.4c](#7a4c--b--let-bevy-submit-the-buffer), the totals include the graph and the separate readback submission.
+
+**Correctness.** Repeated the [7A.2 checks](#7a2--skin-the-visible-union) with `--locked` on the workspace. All 19 GPU tests, two installed-grid tests, three F12 tests and five Photographrwr tests passed. The 62 feature-enabled plugin unit tests and strict benchmark rejection test also passed. The installed-grid test verified the union and three camera masks for 82 frames per path and compared three 800 × 600 RGBA images byte for byte with E5 and compute/direct at `running` 0.35 s.
+
+**Independent readback.** Adapted the [installed-grid fixture](../../tests/voxel_submission.rs) in `experiments/voxel-rendering/4012c3d/7a4f/`. Read arguments, counts and centres during render cleanup after Bevy submitted the shared encoder and restored the CPU bins. The release diagnostic used a separate Cargo target. It never ran inside a timed comparison.
+
+- All 195 camera results matched the CPU bin in order, including all five indexed argument words per command and the slot-derived first instance. The primary camera alternated direct and counted draws. Its counted runs produced 119 commands ten times and 266 commands 21 times. The secondary camera produced 13 on all 82 frames. The camera facing away produced zero on all 82 frames.
+- The visible union covered 120 characters (244,841 points) or 266 (562,442 points). Hashes of sorted per-character centre blocks matched E5 in both cases, 41 frames each. The empty camera shared the other cameras’ skinning work.
+
+**Individual changes.** Rechecked the five existing full-grid Standard series (76 processes) against the executable hashes, workload and submission logs. Both A series are included. Each row compares with the immediate predecessor. Do not add the deltas across series. Values in ms show paired median Δ / A/A for playback and pause, then paired p95 deltas and exit changes.
+
+| Change | Pairs | Playing | Paused | p95 playing / paused | Exit median / p95 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| [A · One encoder](#7a4b--a--record-once-and-submit-once) | 3 | −0.1300 / 0.143 | −0.1260 / 0.150 | −0.2400 / −0.1990 | +0.0010 / +0.7600 |
+| A repeat | 4 | −0.0875 / 0.077 | −0.0955 / 0.193 | −0.0865 / −0.1000 | +0.0210 / +1.5295 |
+| [B · Bevy submission](#7a4c--b--let-bevy-submit-the-buffer) | 4 | −0.0565 / 0.208 | −0.0455 / 0.122 | −0.0545 / −0.0095 | −0.4955 / −1.8835 |
+| [C · Reuse](#7a4d--c--reuse-unchanged-work) | 4 | +0.0110 / 0.012 | −0.0315 / 0.062 | +0.0390 / +0.0025 | −0.3335 / −0.0015 |
+| [D · Preparation and uploads](#7a4e--d--reduce-cpu-preparation-and-uploads) | 4 | −0.0695 / 0.123 | +0.0360 / 0.057 | −0.1175 / −0.0130 | −0.2100 / −0.4945 |
+
+**Fallback.** Repeated each of these cases twice on the same adapter with viewer fallback allowed. Used `cargo build --release --locked --bin verify74f` in the isolated copy and selected the device or pipeline condition at startup. No fault switches or blocking readbacks ship in the plugin.
+
+| Condition | Observed path on the primary camera | Image check |
+| --- | --- | --- |
+| Normal GPU submission | GPU indirect, alternating with compute/direct via `NoIndirectDrawing` | All three matched E5 exactly |
+| Disabled `MULTI_DRAW_INDIRECT_COUNT` on the device | Compute/direct with `IndirectCountUnsupported` | All three matched E5 exactly |
+| Withheld compaction kernel | Vertex/direct with `Pending` on the counted view. The restricted view kept compute/direct | All three counted-view images matched the vertex control exactly |
+| Withheld skinning kernel | Vertex/direct on both views | Same vertex images for E5 and E6 requests |
+
+The first missing-compaction run failed the original cross-path equality assertion. Saved both sides separately and compared every pixel against the independent vertex control. One of 480,000 pixels changed on the partial grid at (500, 0), from RGBA (84, 13, 0, 255) with compute to (71, 13, 0, 255) with vertex skinning. Both full-grid views matched exactly. The difference repeated and followed the skinning path. The precise numerical cause is unconfirmed. Keep exact checks. The initial diagnostic parser also expected centre counts where the probe reported bytes. Dividing by the 16-byte centre stride reconciled both totals.
+
+**7A.4f sign-off.** Retain A+B+C+D together as the opt-in E6 implementation. A and B eliminate the plugin’s extra queue submissions. C skips unchanged work. D reduces uploads while preserving draw order. Keep E5 as the compute multi-draw reference and Auto on vertex/direct. On this adapter the original full-grid regression against E5 is no longer measurable, and the remaining differences do not justify promoting E6. These headless tests cover one adapter and a synchronised grid. Windowed performance, other devices and independent character motion remain unverified here.
 
 ### Stage 7C — Voxel visibility and surface opacity
 
@@ -2306,11 +2371,12 @@ flowchart LR
 | 7B · Compute skinning | [7B.3](#7b3--measure-and-review) · `4ace439` · 32 Standard runs and repeated captures | Timing differences within noise. Compute retained 9 MB of centres after grid exit. One repeatable side-view pixel difference. Approved proceeding to Plan 27 with vertex/direct as the initial Auto path. |
 | 6D · E5 CPU reference | [Step 5](#6d5--compare-direct-and-indirect-submission) · `fd6c61c` · 32 Standard runs, matched draws and pixels | Headless paused median improved. No clear windowed gain. Carry E5 forward as an opt-in reference. |
 | 7A · E6 GPU visibility | [7A.3](#7a3--submit-and-compare-with-e5) · `e3eaec3` · Matched images and commands, higher headless frame times | Interactive review passed. Keep E6 opt-in and investigate overhead before 7C. |
-| 7A.4 · Submission overhead | [7A.4a](#7a4a--isolate-cpu-costs) · `e3eaec3` · 24 clean runs and 24 diagnostic runs | Approved proceeding to A. Review A–D before 7C. |
+| 7A.4 · Submission overhead | [7A.4a](#7a4a--isolate-cpu-costs) · `e3eaec3` · 24 clean runs and 24 diagnostic runs | A–D approved together at 7A.4f. |
 | 7A.4b · Single encoder | [A results](#7a4b--a--record-once-and-submit-once) · Based on `436bb5a` · 52 clean runs, 24 diagnostic runs | Review lower CPU costs and the slower exit tail before B. |
 | 7A.4c · Bevy submission | [A + B results](#7a4c--b--let-bevy-submit-the-buffer) · Based on `61aa489` · 48 clean runs, 34 corrected diagnostic runs | Approved 3 → 2 queue calls and lower combined CPU costs. Full-grid medians stayed within noise. |
 | 7A.4d · Reuse | [C results](#7a4d--c--reuse-unchanged-work) · Based on `de74c90` · 32 clean runs and 13 image pairs | Zero voxel dispatches across 500 steady paused frames. Retained for D. |
 | 7A.4e · CPU preparation and uploads | [D results](#7a4e--d--reduce-cpu-preparation-and-uploads) · Based on `1cca39a` · 45 diagnostic and 16 clean runs | Retained. Full-grid playback writes fell from six to one. Frame-time results were inconclusive. |
+| 7A.4f · Combined comparison | [Results and fallback checks](#7a4f--compare-and-decide) · `4012c3d` · 64 fresh Standard runs, three queue traces and diagnostic readbacks | Signed off. Retain A+B+C+D as opt-in E6. Both full-grid medians beat original E6 and stayed within variation against E5. |
 | 7C · Per-voxel visibility | [7C.1](#7c1--measure-which-voxels-contribute) pending | Review the opportunity before prototyping compute rasterisation. |
 | 7C · Surface opacity | User preference · [7C.3](#7c3--fade-the-winning-surface) | Apply opacity once to the frontmost surface of each character. Try a bottom-to-top reveal. |
 | C · Production recommendation | | |
