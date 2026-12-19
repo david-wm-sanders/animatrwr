@@ -24,9 +24,9 @@ pub(super) struct Visibility {
 impl Visibility {
     fn new(device: &RenderDevice) -> Self {
         let source = concat!(
-            include_str!("job.wgsl"),
+            include_str!("../job.wgsl"),
             "\n",
-            include_str!("projection.wgsl"),
+            include_str!("../projection.wgsl"),
             "\n",
             include_str!("project.wgsl")
         );
@@ -48,7 +48,9 @@ impl Visibility {
             raster: build("raster"),
             reduce: build("leftovers"),
             compact: super::compaction::pipeline(device),
-            visible: super::visibility::pipeline(device),
+            // Exact bitset comparisons require the original coverage rules.
+            // A lower cutoff deliberately keeps extra points in the viewer.
+            visible: super::visibility::pipeline(device, 127.0, false),
         }
     }
 }
@@ -104,7 +106,7 @@ impl Pipelines {
             ),
         );
         let shader: Handle<Shader> =
-            server.load("embedded://bevy_voxel_anim/render/diagnostics/owners.wesl");
+            server.load("embedded://bevy_voxel_anim/render/diagnostics/probe/owners.wesl");
         let ids = [true, false].map(|coverage| {
             let mut desc = cache.get_render_pipeline_descriptor(base).clone();
             assert_eq!(desc.multisample.count, 4);

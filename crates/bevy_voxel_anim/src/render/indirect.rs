@@ -1,7 +1,6 @@
 //! Candidate multi-draw runs in the exact order of Bevy's opaque non-mesh draws.
 //! Only the first item submits a run. The remaining phase items check its result.
 pub(super) mod gpu;
-#[cfg(feature = "visibility-probe")]
 pub(super) mod hybrid;
 
 use super::skinning::DrawState;
@@ -74,11 +73,11 @@ pub(super) struct DrawKey {
     pub(super) posed: BindGroupId,
 }
 
-#[derive(Debug, PartialEq, Eq)]
-struct Member {
-    main: MainEntity,
-    slot: u32,
-    index_count: u32,
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Member {
+    pub(super) main: MainEntity,
+    pub(super) slot: u32,
+    pub(super) index_count: u32,
 }
 
 // A render command only has shared access to its resources. Record success
@@ -93,7 +92,6 @@ pub(super) struct Group<'a> {
     run: &'a Run,
     members: &'a [Member],
     buffer: &'a Buffer,
-    #[cfg(feature = "visibility-probe")]
     pub(super) compact: Option<&'a hybrid::Ready>,
     count: u32,
 }
@@ -101,7 +99,6 @@ pub(super) struct Group<'a> {
 impl<'a> Group<'a> {
     pub(super) fn record(&self, counts: &super::status::Counts) {
         counts.record(crate::VoxelPath::ComputeIndirect, self.count);
-        #[cfg(feature = "visibility-probe")]
         if self.compact.is_some() {
             counts.record_compacted(self.count);
         }
@@ -111,24 +108,22 @@ impl<'a> Group<'a> {
         self.run.submitted.load(Ordering::Relaxed)
     }
 
+    pub(super) fn leads(&self, main: MainEntity, key: DrawKey) -> bool {
+        self.run.key == key && self.members[0].main == main
+    }
+
     pub(super) fn submit(
         &self,
         pass: &mut TrackedRenderPass<'a>,
-        main: MainEntity,
-        key: DrawKey,
         capture: Option<&BillboardCapture>,
-    ) -> bool {
-        if self.run.key != key || self.members[0].main != main {
-            return false;
-        }
+    ) {
         let offset = (self.run.range.start * ARGUMENT_BYTES) as u64;
         pass.multi_draw_indexed_indirect(self.buffer, offset, self.count);
         self.record_submission(capture);
         trace!(
             "Submitted voxel multi-draw view={:?} offset={offset} count={}",
-            key.view, self.count
+            self.run.key.view, self.count
         );
-        true
     }
 
     fn record_submission(&self, capture: Option<&BillboardCapture>) {
@@ -148,7 +143,6 @@ pub(super) struct DrawGroups {
     by_draw: HashMap<(Entity, MainEntity), usize>,
     members: Vec<Member>,
     arguments: RawBufferVec<DrawIndexedIndirectArgs>,
-    #[cfg(feature = "visibility-probe")]
     compact: Option<hybrid::Ready>,
 }
 
@@ -187,7 +181,6 @@ impl DrawGroups {
             by_draw: HashMap::default(),
             members: Vec::new(),
             arguments,
-            #[cfg(feature = "visibility-probe")]
             compact: None,
         }
     }
@@ -212,14 +205,15 @@ impl DrawGroups {
     pub(super) fn lookup(&self, view: Entity, main: MainEntity) -> Option<Group<'_>> {
         let run = self.runs.get(*self.by_draw.get(&(view, main))?)?;
         let members = self.members.get(run.range.clone())?;
-        let buffer = self.arguments.buffer();
-        #[cfg(feature = "visibility-probe")]
-        let buffer = self.compact.as_ref().map(|c| &c.commands).or(buffer);
+        let buffer = self
+            .compact
+            .as_ref()
+            .map(|c| &c.commands)
+            .or_else(|| self.arguments.buffer());
         Some(Group {
             run,
             members,
             buffer: buffer?,
-            #[cfg(feature = "visibility-probe")]
             compact: self.compact.as_ref(),
             count: u32::try_from(members.len()).ok()?,
         })

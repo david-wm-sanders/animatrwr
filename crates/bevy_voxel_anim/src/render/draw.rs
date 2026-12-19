@@ -128,8 +128,24 @@ impl RenderCommand<Opaque3d> for DrawCharacter {
             };
             (group, pipeline, None)
         };
+        // Only bind a remap for a validated indirect leader. A direct
+        // fallback draws the entire model and needs the original layout.
+        let candidate = candidate.filter(|run| {
+            posed_pipeline.is_some_and(|pipeline| {
+                run.leads(
+                    draw.main_entity(),
+                    indirect::DrawKey {
+                        view: view.entity,
+                        pipeline,
+                        indices: buffer.id(),
+                        format,
+                        characters: character.group.id(),
+                        posed: group.id(),
+                    },
+                )
+            })
+        });
         let rows = character.group;
-        #[cfg(feature = "visibility-probe")]
         let (pipeline, rows) = candidate
             .as_ref()
             .and_then(|run| run.compact)
@@ -138,21 +154,12 @@ impl RenderCommand<Opaque3d> for DrawCharacter {
         pass.set_bind_group(3, group, &[]);
         pass.set_bind_group(2, rows, &[]);
         pass.set_index_buffer(buffer.slice(..), format);
-        if let (Some(run), Some(pipeline)) = (candidate, posed_pipeline) {
-            let key = indirect::DrawKey {
-                view: view.entity,
-                pipeline,
-                indices: buffer.id(),
-                format,
-                characters: character.group.id(),
-                posed: group.id(),
-            };
-            if run.submit(pass, draw.main_entity(), key, view.capture) {
-                if let Some(counts) = counts {
-                    run.record(counts);
-                }
-                return RenderCommandResult::Success;
+        if let Some(run) = candidate {
+            run.submit(pass, view.capture);
+            if let Some(counts) = counts {
+                run.record(counts);
             }
+            return RenderCommandResult::Success;
         }
         trace!(
             "Direct voxel draw view={:?} main={:?} slot={} index_count={count}",

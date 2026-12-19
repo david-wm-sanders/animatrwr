@@ -1,5 +1,4 @@
-//! Per-view experimental point remap and indirect arguments. The normal
-//! render path never consumes these buffers. Replay validates both on the CPU.
+//! Ordered point remaps and indexed indirect commands for both billboard layers.
 use bevy::prelude::default;
 use bevy::render::{
     render_resource::{
@@ -65,7 +64,7 @@ impl Compaction {
             }),
             remap: output("Local point indices", capacity, BufferUsages::empty()),
             commands: output(
-                "Probe draw commands",
+                "Compacted voxel draw commands",
                 jobs.len() * COMMAND_WORDS,
                 BufferUsages::INDIRECT,
             ),
@@ -118,6 +117,7 @@ impl Compaction {
 
 // Audit in original local point order. The tenth candidate bit is margin
 // 1/256 px (second group of six) and 4 ULPs (fourth depth allowance).
+#[cfg(feature = "visibility-probe")]
 pub(super) fn verify(
     slot: u32,
     candidates: &[u32],

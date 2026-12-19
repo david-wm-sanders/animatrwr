@@ -1,21 +1,32 @@
-//! The benchmark and the audited redraw execute this same single-setting kernel.
-//! The audit places its bitset after the diagnostic planes. The benchmark
-//! places it immediately after the nearest-depth plane.
+//! Live and benchmark views store masks immediately after the depth plane.
+//! The offline redraw uses the same kernel with extra diagnostic planes.
 use super::compaction::{Compaction, Job};
 use bevy::{
     prelude::*,
     render::{
+        diagnostic::{DiagnosticsRecorder, RecordDiagnostics},
         render_resource::{
             BindGroupEntries, BindGroupLayout, Buffer, BufferInitDescriptor, BufferUsages,
-            CommandEncoder, ComputePipeline, RawComputePipelineDescriptor, ShaderModuleDescriptor,
-            ShaderSource,
+            CommandEncoder, ComputePipeline, PipelineCompilationOptions,
+            RawComputePipelineDescriptor, ShaderModuleDescriptor, ShaderSource,
         },
         renderer::RenderDevice,
         view::ExtractedView,
     },
 };
 
-pub fn pipeline(device: &RenderDevice) -> ComputePipeline {
+// Only the offline feature exposes this resource to the host.
+/// Optional render-world settings for the headless camera sweep. Insert
+/// before GPU initialisation. Leave absent for the viewer and normal timings.
+#[derive(Resource, Clone, Copy)]
+pub struct VisibilitySweep {
+    /// Maximum tested billboard width or height in physical pixels.
+    pub cutoff_px: u8,
+    /// Adds atomic counters and readback. Never time this variant.
+    pub count_work: bool,
+}
+
+pub fn pipeline(device: &RenderDevice, cutoff_px: f64, count_work: bool) -> ComputePipeline {
     let source = concat!(
         include_str!("job.wgsl"),
         "\n",
@@ -32,7 +43,13 @@ pub fn pipeline(device: &RenderDevice) -> ComputePipeline {
         layout: None,
         module: &module,
         entry_point: Some("visible"),
-        compilation_options: default(),
+        compilation_options: PipelineCompilationOptions {
+            constants: &[
+                ("VISIBILITY_CUTOFF_PX", cutoff_px),
+                ("COUNT_WORK", f64::from(count_work)),
+            ],
+            ..default()
+        },
         cache: None,
     })
 }
@@ -61,7 +78,32 @@ pub struct Dispatch<'a> {
 }
 
 impl Dispatch<'_> {
-    pub fn record(&self, enc: &mut CommandEncoder, kernel: &ComputePipeline, jobs: &[Job]) {
+    pub fn record_compacted(
+        &self,
+        visible: &ComputePipeline,
+        scan: &ComputePipeline,
+        jobs: &[Job],
+        recorder: Option<&DiagnosticsRecorder>,
+    ) -> CommandEncoder {
+        let mut enc = self.device.create_command_encoder(&default());
+        let clear = recorder.time_span(&mut enc, "voxel_clear");
+        enc.clear_buffer(self.scratch, 0, None);
+        clear.end(&mut enc);
+        self.record(&mut enc, visible, jobs, recorder);
+        let scan_time = recorder.time_span(&mut enc, "voxel_scan");
+        self.compact
+            .dispatch(self.device, &mut enc, scan, self.scratch);
+        scan_time.end(&mut enc);
+        enc
+    }
+
+    pub fn record(
+        &self,
+        enc: &mut CommandEncoder,
+        kernel: &ComputePipeline,
+        jobs: &[Job],
+        recorder: Option<&DiagnosticsRecorder>,
+    ) {
         let layout = BindGroupLayout::from(kernel.get_bind_group_layout(0));
         let groups = [0, 1].map(|id| {
             let params = self.device.create_buffer_with_data(&BufferInitDescriptor {
@@ -90,9 +132,11 @@ impl Dispatch<'_> {
         let height = u32::try_from(jobs.len()).unwrap_or_default() * 2;
         let mut pass = enc.begin_compute_pass(&default());
         pass.set_pipeline(kernel);
-        for group in &groups {
+        for (group, label) in groups.iter().zip(["voxel_depth", "voxel_mask"]) {
+            let span = recorder.time_span(&mut pass, label);
             pass.set_bind_group(0, &**group, &[]);
             pass.dispatch_workgroups(width, height, 1);
+            span.end(&mut pass);
         }
     }
 }

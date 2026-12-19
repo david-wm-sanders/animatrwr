@@ -165,7 +165,6 @@ impl<'w> DrawState<'w> {
         self.pipelines.variants.get(&direct).copied()
     }
 
-    #[cfg(feature = "visibility-probe")]
     pub(in crate::render) fn posed_id(
         &self,
         pipeline: RenderPipelineId,

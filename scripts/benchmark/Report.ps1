@@ -5,9 +5,12 @@ function Get-BenchLine([string[]] $Lines, [string] $Prefix) {
     return $found[0]
 }
 
-function Get-RenderArguments([string] $Path) {
+function Get-RenderArguments([string] $Path, [switch] $LegacyCompact) {
     if ($Path -eq 'compact-indirect') {
-        return '--graphics','medium','--submission','indirect','--compact-voxels'
+        if ($LegacyCompact) {
+            return '--graphics','medium','--submission','indirect','--compact-voxels'
+        }
+        return '--graphics','high'
     }
     $graphics = if ($Path -eq 'vertex-direct') { 'low' } else { 'medium' }
     $submission = switch ($Path) {
@@ -22,15 +25,22 @@ function Read-RenderReport($Lines, $Path, $Frames, $Cycles, $Models, $Grid) {
     if (!$Path -and !($Lines -cmatch '^LAB BENCH (graphics|active)=')) { return } # Legacy
     $request = Get-BenchLine $Lines 'LAB BENCH graphics='
     $actual = Get-BenchLine $Lines 'LAB BENCH active='
-    $graphics, $submission, $resolved = 'auto','auto','vertex-direct'
-    if ($Path) {
-        $flags = Get-RenderArguments $Path
-        $graphics, $submission, $resolved = $flags[1],$flags[3],$Path.ToLowerInvariant()
-    }
     $compact = $Path -eq 'compact-indirect'
-    if ($compact) { $resolved = 'compute-indirect' }
-    if ($request -cne "LAB BENCH graphics=$graphics submission=$submission resolved=$resolved") {
-        throw "Unexpected renderer request. $request"
+    if ($compact) {
+        # Both CLI spellings must also prove complete compaction below.
+        $resolved = 'compute-indirect'
+        if ($request -cnotmatch '^LAB BENCH graphics=(high submission=(auto|indirect)|medium submission=indirect) resolved=compute-indirect$') {
+            throw "Unexpected renderer request. $request"
+        }
+    } else {
+        $graphics, $submission, $resolved = 'auto','auto','vertex-direct'
+        if ($Path) {
+            $flags = Get-RenderArguments $Path
+            $graphics, $submission, $resolved = $flags[1],$flags[3],$Path.ToLowerInvariant()
+        }
+        if ($request -cne "LAB BENCH graphics=$graphics submission=$submission resolved=$resolved") {
+            throw "Unexpected renderer request. $request"
+        }
     }
     $transitions = 5 * (1 + 2 * $Cycles)
     $prefix = "^LAB BENCH active=$resolved support=(DirectOnly|Native|MayEmulate) playing=$Frames paused=$Frames transitions=$transitions fallback=0 missing=0 "
@@ -46,7 +56,7 @@ function Read-RenderReport($Lines, $Path, $Frames, $Cycles, $Models, $Grid) {
         ($resolved -eq 'gpu-indirect' -and $support -ne 'Native') -or
         ($resolved -eq 'compute-indirect' -and $support -eq 'DirectOnly') -or
         ($resolved -eq 'vertex-direct' -and $dispatches + $reuse -ne 0) -or
-        ($graphics -eq 'medium' -and ($dispatches + $reuse -lt $total -or $reuse -gt $total))) {
+        ($resolved -ne 'vertex-direct' -and ($dispatches + $reuse -lt $total -or $reuse -gt $total))) {
         throw "Inconsistent renderer counters. $actual"
     }
     if ($compact) {

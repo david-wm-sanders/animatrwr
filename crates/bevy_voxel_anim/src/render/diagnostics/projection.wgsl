@@ -23,7 +23,7 @@ struct Character {
 @group(0) @binding(2) var<storage, read> centres: array<vec4<f32>>;
 @group(0) @binding(3) var<storage, read> jobs: array<Job>;
 
-// Standard Vulkan 4× sample locations in 1/256 pixel units.
+// Standard Vulkan and DX12 4× sample locations in 1/256 pixel units.
 const samples = array<vec2<i32>, 4>(
     vec2<i32>(96, 32), vec2<i32>(224, 96), vec2<i32>(32, 160), vec2<i32>(160, 224),
 );

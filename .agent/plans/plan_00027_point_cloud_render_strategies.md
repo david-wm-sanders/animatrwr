@@ -1,6 +1,6 @@
 # animatrwr — Point-cloud render strategies and a reusable Bevy pipeline
 
-**Status** — Stage 2 complete · Checkpoint B approved · Experimental High planned in [Plan 18 · 7C.4](plan_00018_voxel_rendering.md#7c4--try-high-in-the-viewer)
+**Status** — Stage 2 complete · Checkpoint B approved · [Plan 18 · High promotion](plan_00018_voxel_rendering.md#c--verify-and-review) signed off
 
 Can the same animated character run on a device with vertex storage, take advantage of compute on another, and eventually use a full compute rasteriser without changing the host's playback code? Can a static point cloud use that renderer without importing RWR assets or allocating a skeleton?
 
@@ -13,7 +13,7 @@ Can the same animated character run on a device with vertex storage, take advant
 | 1 | [Define the strategy contract](#stage-1--define-the-strategy-contract) | Complete · A approved |
 | 2 | [Select and verify billboard paths](#stage-2--select-and-verify-billboard-paths) | Complete · B approved · [7A.3 signed off](plan_00018_voxel_rendering.md#7a3--submit-and-compare-with-e5) |
 | Plan 18 · 7A.5 | [Make billboard paths permanent](plan_00018_voxel_rendering.md#7a5--make-billboard-paths-permanent) | Complete · Signed off |
-| Plan 18 · 7C.4–7 | [Experimental High](#experimental-high) | Next · Interactive review before diagnostics |
+| Plan 18 · Pre-7C.7 | [Opt-in High](#opt-in-high) | [Signed off](plan_00018_voxel_rendering.md#c--verify-and-review) · Auto unchanged |
 | 3 | [Prove typed point and pose formats](#stage-3--prove-typed-point-and-pose-formats) | Proposed · C |
 | 4 | [Integrate compute rasterisation](#stage-4--integrate-compute-rasterisation) | Conditional · D |
 | 5 | [Decide whether to extract a crate](#stage-5--decide-whether-to-extract-a-crate) | Conditional · E |
@@ -24,7 +24,7 @@ Pause at each checkpoint. [Plan 18’s combined comparison](plan_00018_voxel_ren
 
 ## Approved graphics profiles
 
-Aim for the same opaque image on every path. Auto, Low and Medium are available today. High is the next experiment. Reserve Ultra for full compute rasterisation. The profile names describe rendering strategies and imply no guaranteed improvement in frame time.
+Aim for the same opaque image on every path. Standard builds offer Auto, Low and Medium, plus opt-in High for the viewer and LAB BENCH. Reserve Ultra for full compute rasterisation. The profile names describe rendering strategies and imply no guaranteed improvement in frame time.
 
 | Profile | Strategy | How a point reaches the screen | Main trade-off |
 | --- | --- | --- | --- |
@@ -43,34 +43,39 @@ The [current renderer](../../crates/bevy_voxel_anim/docs/render-architecture.md)
 | Direct indexed | Baseline for both billboard strategies. One draw per visible character per view with two instances. | Report unsupported if the baseline's own bindings or device limits fail. |
 | CPU-built multi-draw indirect | Optional [6D](plan_00018_voxel_rendering.md#stage-6d--cpu-built-multi-draw-indirect) submission for Medium. Consider vertex billboards separately if justified. | Keep the same skinning and submit direct draws. |
 | GPU-built commands and counts | [7A](plan_00018_voxel_rendering.md#stage-7a--gpu-built-indirect-commands-and-counts) selects whole characters. Retained as an explicit Medium option for the viewer and LAB BENCH. | Allow direct fallback in the viewer. Strict benchmarks require native counted multi-draw. |
-| Compacted indirect | Proposed High starts with the CPU’s command count. Compute writes each command’s index count and the list of retained points. | Use unfiltered indirect when possible, then follow the existing viewer fallback policy. |
+| Compacted indirect | High starts with the CPU’s command count. Compute writes each command’s index count and the list of retained points. | Use unfiltered indirect when possible, then follow the existing viewer fallback policy. |
 | Compute dispatch and composition | The full rasteriser has no indexed draw per character. | Multi-draw eligibility has no bearing on this path. |
 
 ### Startup interface
 
-Select a path at startup. The standard application already includes all four paths.
+Select a path at startup. The following commands work in standard builds today.
 
 ```powershell
 animatrwr view --graphics low
 animatrwr view --graphics medium
+animatrwr view --graphics high
+animatrwr benchmark --headless --graphics high
 animatrwr benchmark --headless --graphics medium --submission indirect
 animatrwr benchmark --headless --graphics medium --submission gpu-indirect
 animatrwr render shot costume_panda --graphics medium --submission direct -o panda.png
 ```
 
 - Share `--graphics auto|low|medium` and `--submission auto|direct|indirect` across the viewer, LAB BENCH and Photographrwr render commands. Keep discovery commands independent.
-- Omitted options mean Auto. Initially Auto selects vertex/direct. Medium with automatic submission selects compute/direct. Explicit CPU-built indirect requires Medium for the first release. Reject incompatible requests with a valid alternative.
+- Omitted options mean Auto. Auto selects vertex/direct. Medium with automatic submission selects compute/direct. Explicit CPU-built indirect selects ordinary drawing on Medium and compacted drawing on High.
 - Keep `gpu-indirect` experimental and limited to `view` and `benchmark`. Low should incur no compute dispatch, scratch allocation or argument upload cost.
 
-### Experimental High
+### Opt-in High
 
-**Proposed startup contract for [7C.4](plan_00018_voxel_rendering.md#7c4--try-high-in-the-viewer).** Keep the first viewer trial behind `visibility-probe`. Today only the [benchmark switch](../../tools/voxel-visibility/README.md#benchmark-the-compacted-draw) exposes compaction. Decide whether to include High in standard builds at [Stage 8](plan_00018_voxel_rendering.md#stage-8--verify-and-decide).
+**Runtime selection in [Pre-7C.7B](plan_00018_voxel_rendering.md#b--select-high-at-runtime).** [Try High](../../tools/voxel-visibility/README.md#try-high-in-the-viewer) without a feature flag. Only offline research tools require `visibility-probe`. High keeps potential contributors for both hardware layers. The [16 px cutoff](plan_00034_voxel_visibility_optimisation.md#controlled-camera-sweep) conservatively retains large billboards.
 
-| Request | Proposed behaviour |
+**Backends approved in [Pre-7C.7D](plan_00018_voxel_rendering.md#d3--measure-and-decide).** High accepts Vulkan and DX12 with the same 4× MSAA, viewport and device limits. Keep Bevy's adapter selection. Vulkan wins equal rankings. Set `WGPU_BACKEND=dx12` to select DX12 on Windows. High uses CPU-counted indirect runs. The [separate DX12 issue](plan_00018_voxel_rendering.md#d2--verify-coverage-and-image-parity) affects Medium with experimental `gpu-indirect`.
+
+| Request | Behaviour |
 | --- | --- |
 | `view --graphics high` | Request per-view compaction for single view and interactive LAB BENCH. Automatic submission selects indirect. Explicit `--submission indirect` is equivalent. |
 | High with `direct` or `gpu-indirect` | Reject with a valid alternative. Combining 7A’s GPU-counted character list with point compaction is a later experiment. |
-| Timed comparisons | Preserve `benchmark --graphics medium --submission indirect --compact-voxels` as the forced probe control. Require the requested path for measurements and record bypass separately. |
+| `benchmark --graphics high` | Same submission choices as the viewer. Require compaction for valid timings in windowed and headless runs. Report bypass or fallback explicitly and exclude those samples from High comparisons. Keep `benchmark --graphics medium --submission indirect --compact-voxels` during migration. |
+| Interactive F7 | Off initially. Cycle counts, point colours, depth and off in High. Keep counts paired to one sampled frame as characters enter and leave the view. |
 | F12 and Photographrwr | Keep F12 on verified direct capture with the active skinning method. Leave CLI rendering on existing profiles. |
 
 Keep profile names in animatrwr. Represent compaction as a view-specific option in the plugin and report requested and active paths separately. Distinguish unsupported hardware, temporary fallback, reuse and deliberate close-up bypass. Avoid allocating visibility buffers when disabled. Keep the opaque fast path independent of [surface opacity](plan_00018_voxel_rendering.md#7c7--preview-surface-opacity-in-the-viewer), which needs exact ownership even on a view that skips compaction.

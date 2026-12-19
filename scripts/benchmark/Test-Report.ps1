@@ -46,6 +46,21 @@ $compute = Read-BenchReport $indirect '' 0 image quick full off '' compute-indir
 Assert-BenchMatch $vertex $compute -ComparePath
 $compact = "LAB BENCH compacted_members=1000`n$indirect"
 $hybrid = Read-BenchReport $compact '' 0 image quick full off '' compact-indirect
+if (((Get-RenderArguments compact-indirect) -join ' ') -cne '--graphics high') { throw 'High CLI mismatch.' }
+if (((Get-RenderArguments compact-indirect -LegacyCompact) -join ' ') -cne '--graphics medium --submission indirect --compact-voxels') {
+    throw 'Legacy compaction CLI mismatch.'
+}
+foreach ($submission in 'auto','indirect') {
+    $high = $compact.Replace('graphics=medium submission=indirect',"graphics=high submission=$submission")
+    $promoted = Read-BenchReport $high '' 0 image quick full off '' compact-indirect
+    if ($promoted.Renderer.Active -cne 'compact-indirect') { throw 'Lost High compaction label.' }
+    Assert-BenchMatch $compute $promoted -ComparePath
+    Assert-Rejected 'Expected one' { Read-BenchReport $high.Replace('compacted_members','absent') '' 0 image quick full off '' compact-indirect }
+    Assert-Rejected 'compaction coverage' { Read-BenchReport $high.Replace('compacted_members=1000','compacted_members=999') '' 0 image quick full off '' compact-indirect }
+    Assert-Rejected 'counters' { Read-BenchReport $high.Replace('reuse=250','reuse=0') '' 0 image quick full off '' compact-indirect }
+    Assert-Rejected 'renderer request' { Read-BenchReport $high.Replace("submission=$submission",'submission=direct') '' 0 image quick full off '' compact-indirect }
+    Assert-Rejected 'renderer request' { Read-BenchReport $high '' 0 image quick full off '' compute-indirect }
+}
 Assert-BenchMatch $compute $hybrid -ComparePath
 if ($hybrid.Renderer.Active -ne 'compact-indirect') { throw 'Missing compact renderer label.' }
 Assert-Rejected 'Renderer mismatch' { Assert-BenchMatch $compute $hybrid }

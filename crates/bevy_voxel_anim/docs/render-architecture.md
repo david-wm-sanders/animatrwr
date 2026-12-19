@@ -33,6 +33,10 @@ By default the vertex shader applies the bone matrix to each point. This path sk
 
 `ComputeDirect` draws each character separately. `ComputeIndirect` [groups consecutive compatible draws](../src/render/indirect.rs) per camera and supplies the command count on the CPU. The driver may emulate multi-draw. Only this path installs CPU grouping, and its optional `VoxelVisibilityProbe` measures visibility without changing the submitted draws.
 
+`VoxelRenderPreferences::compacted()` adds [per-voxel visibility](../src/render/indirect/hybrid.rs) to CPU-counted indirect runs. Compute writes a point remap and updates each draw’s index count. A point survives if either billboard layer could contribute. Layers larger than 16 px in either dimension keep their point without walking its pixels. Both layers draw from the same remap.
+
+The host selects the adapter. Compaction supports Vulkan and DX12 with standard 4× MSAA sample locations. The interactive request permits ordinary draws while pipelines prepare or the view is ineligible. It installs [live diagnostics](../src/render/diagnostics/live.rs), initially off. For strict comparisons, use `VoxelRenderPreferences::compacted_with_fallback(VoxelFallback::RequireRequested)` and check both `matches_request()` and `compacted == indirect` on each view report. A compute-indirect draw alone does not prove compaction. Only the [offline research tools](../../../tools/voxel-visibility/README.md) need `visibility-probe`.
+
 The opt-in `VoxelRenderPreferences::gpu_indirect` experiment reserves centres for every eligible character. A [visibility pass](../src/render/visibility.rs) combines per-camera masks so skinning can skip hidden characters. Direct cameras such as F12 also contribute their CPU-visible slots to this union.
 
 Each frame the CPU refreshes bounds, resolves character slots and checks draw order. Unchanged inputs can reuse the previous masks and compacted commands. When work is needed, each input buffer receives at most one write spanning its changed rows. A camera move can therefore reuse the bounds buffer while updating the frustum planes and ordered draw list.

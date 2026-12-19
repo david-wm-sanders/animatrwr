@@ -25,6 +25,9 @@ use bevy_voxel_anim::{VoxelAnimPlugin, VoxelAnimSet, components::AnimationPlayer
 use rwr_catalog::integration::{CatalogLoading, LoadedCatalog, try_configure_rwr_source};
 use std::time::{Duration, Instant};
 
+#[path = "voxel_submission/interactive.rs"]
+mod interactive;
+
 #[derive(Component)]
 struct ProbeCamera;
 
@@ -200,7 +203,6 @@ fn capture(
                 && (path.compact() || !state.shot.is_multiple_of(2) || r.indirect == 0)),
             "unexpected grid submission {report:?}"
         );
-        #[cfg(feature = "visibility-probe")]
         if path.compact() {
             assert!(report.is_some_and(|r| r.compacted as usize == r.expected));
         }
@@ -275,9 +277,8 @@ fn gpu_visibility_matches_moving_grid_and_secondary_cameras() {
     );
 }
 
-#[cfg(feature = "visibility-probe")]
 #[test]
-#[ignore = "requires Vulkan indirect draws and the vanilla catalogue"]
+#[ignore = "requires Vulkan or DX12 indirect draws and the vanilla catalogue"]
 fn compacted_grid_matches_unfiltered_draws_in_the_opaque_phase() {
     let reference = run_grid(GridPath::Baseline);
     let compact = run_grid(GridPath::Compact);
@@ -289,17 +290,12 @@ enum GridPath {
     Baseline,
     Probe,
     Masked,
-    #[cfg(feature = "visibility-probe")]
     Compact,
 }
 
 impl GridPath {
     fn compact(self) -> bool {
-        match self {
-            Self::Baseline | Self::Probe | Self::Masked => false,
-            #[cfg(feature = "visibility-probe")]
-            Self::Compact => true,
-        }
+        self == Self::Compact
     }
 }
 
@@ -309,24 +305,17 @@ fn run_grid(path: GridPath) -> Vec<Vec<u8>> {
     let (frames, images) = std::sync::mpsc::channel();
     let probe = matches!(path, GridPath::Probe | GridPath::Masked);
     app.insert_resource(path).insert_resource(Frames(frames));
-    #[cfg(feature = "visibility-probe")]
-    if path.compact() {
-        app.insert_resource(bevy_voxel_anim::diagnostics::CompactBenchmark);
-    }
     if probe {
         app.init_resource::<bevy_voxel_anim::VoxelVisibilityProbe>();
     }
-    app.insert_resource(if path == GridPath::Masked {
-        VoxelRenderPreferences::gpu_indirect(VoxelFallback::Allow)
-    } else {
-        VoxelRenderPreferences::new(
-            VoxelPath::ComputeIndirect,
-            if path.compact() {
-                VoxelFallback::RequireRequested
-            } else {
-                VoxelFallback::Allow
-            },
-        )
+    app.insert_resource(match path {
+        GridPath::Masked => VoxelRenderPreferences::gpu_indirect(VoxelFallback::Allow),
+        GridPath::Compact => {
+            VoxelRenderPreferences::compacted_with_fallback(VoxelFallback::RequireRequested)
+        }
+        GridPath::Baseline | GridPath::Probe => {
+            VoxelRenderPreferences::new(VoxelPath::ComputeIndirect, VoxelFallback::Allow)
+        }
     });
     let root = std::env::var_os("RWR_DIR").map(std::path::PathBuf::from);
     let source = try_configure_rwr_source(&mut app, root.as_deref());

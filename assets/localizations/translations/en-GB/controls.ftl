@@ -77,6 +77,7 @@ display-toggle-colours = Switch between model and bone colours
 display-model-colours = Model colours
 display-bone-colours = Bone colours
 display-vsync = Vertical sync
+display-visibility-cycle = Cycle voxel diagnostics
 
 ## Bone rotation
 

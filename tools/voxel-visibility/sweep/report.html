@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="en-GB">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Voxel visibility · Camera sweep</title>
+<style>
+:root{color-scheme:dark;--muted:#a7b4c4;--line:#303c49;--mint:#57e5bf}
+*{box-sizing:border-box}
+body{margin:0 auto;padding:36px 4vw 56px;max-width:1240px;background:#10151c;color:#eef4fa;font:15px/1.5 system-ui,sans-serif;font-variant-numeric:tabular-nums}
+header,.row,.line{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+small,.tag{font-size:12px;letter-spacing:.09em;color:var(--mint);text-transform:uppercase;font-weight:650}
+h1,h2,p{margin:0}h1{font-size:clamp(24px,3.5vw,40px);letter-spacing:-.04em}h2{font-size:18px}
+p,footer{color:var(--muted)}section{background:#171e28;border:1px solid var(--line);border-radius:14px;padding:20px;margin:22px 0}
+select,button{border:1px solid #435368;border-radius:7px;background:#202b39;padding:8px 12px;color:inherit;font:inherit;cursor:pointer}
+button[aria-pressed=true]{background:#21463f;color:#abffdf;border-color:var(--mint)}
+.line{justify-content:flex-start}#legend{margin:14px 0 0}.key{display:inline-block;background:var(--colour);width:11px;height:11px;border-radius:3px;margin-right:7px}
+input{accent-color:var(--mint)}input[type=range]{width:100%;margin:12px 0}
+svg{width:100%;display:block;touch-action:pan-y;cursor:crosshair}svg text{fill:var(--muted);font:13px system-ui}
+.grid{overflow-x:auto}table{border-collapse:collapse;width:100%;white-space:nowrap}td,th{border-bottom:1px solid var(--line);padding:9px 8px;text-align:right}th{color:var(--muted);font-weight:500;font-size:13px}
+th:first-child,td:first-child{text-align:left}tbody tr:last-child td{border:0}
+footer{font-size:13px;overflow-wrap:anywhere}a{color:var(--mint)}.note{font-size:13px;margin:8px 0}
+@media(max-width:700px){body{padding:16px 10px}section{padding:12px}svg text{font-size:18px}}
+</style>
+<header>
+<div><small>animatrwr / visibility lab</small><h1>Camera sweep</h1></div>
+<div class="line" id="sizes"></div>
+</header>
+<p id="device"></p>
+<section>
+<div class="row"><h2>Pink cowboy · running at 0.35 s</h2><select id="metric" aria-label="Chart metric"></select></div>
+<div id="legend" class="line"></div>
+<svg viewBox="0 0 980 315" id="plot" role="img" aria-label="Metric by camera distance"></svg>
+<div class="row"><strong id="distance"></strong><span id="footprint"></span></div>
+<input id="slider" type="range" min="0" step="1" aria-label="Camera stop">
+<p class="note">Move across the chart or use the slider. Distances run from far to near with equal spacing per stop. Widths are estimates at the target depth. The shaded band shows the range of run medians for frame interval.</p>
+<div class="grid" id="detail"></div>
+</section>
+<section>
+<div class="row"><h2>LAB BENCH · 266 characters</h2><select id="grid" aria-label="Grid camera"><option value="full">Full grid</option><option value="partial">Partial grid</option></select></div>
+<div class="grid" id="roster"></div>
+</section>
+<footer><p id="method"></p>
+<p class="note">GPU sum covers clear, depth, mask, scan with indirect arguments and the opaque pass. It excludes gaps and other rendering work. Headless intervals include a GPU wait each frame. These timings describe paused poses in separate processes and cannot predict displayed FPS. Cutoff skips count on-screen layers only. Retention includes offscreen points kept conservatively. Medium draws all submitted points.</p>
+<p id="rev"></p></footer>
+<script>
+"use strict";
+const {rows,cases,sizes,cuts,meta}=__SWEEP_DATA__;
+const $=id=>document.getElementById(id);
+const names=["Medium","High 127 px","High 64 px","High 16 px"],colours=["#e2e9f2","#ff977a","#c1a2ff","#57e5bf"];
+const metrics={interval:"Frame interval · ms",p95:"Frame p95 · ms",stages:"GPU sum · µs",voxel_depth:"Depth · µs",voxel_mask:"Mask · µs",voxel_scan:"Compaction · µs",voxel_clear:"Clear · µs",main_opaque_pass_3d:"Opaque · µs",retained_pct:"Retained · %",skip_main:"Bypassed main layers",skip_outline:"Bypassed outlines",offscreen:"Offscreen layers",depth_samples:"Depth sample visits",mask_samples:"Mask sample visits"};
+let size=sizes[0],pos=2,visible=cuts.map(()=>true);
+const stops=cases.slice(0,-2);
+pos=Math.min(pos,stops.length-1);
+const byCase=(c,i)=>rows.find(r=>r.size===size&&r.case===c&&r.cutoff===cuts[i]);
+const fmt=(x,d=1)=>x==null?"—":x.toLocaleString("en-GB",{maximumFractionDigits:d,minimumFractionDigits:d});
+const key=i=>'<i class="key" style="--colour:'+colours[i]+'"></i>'+names[i];
+function table(c){
+ const tab=cuts.map((_,i)=>{
+ const r=byCase(c,i);
+ const values=[key(i),fmt(r.interval/1000,3),fmt(r.p95/1000,3),fmt(r.stages),fmt(r.voxel_depth),fmt(r.voxel_mask),fmt(r.voxel_scan),fmt(r.main_opaque_pass_3d),fmt(r.retained,0)+" / "+fmt(r.submitted,0),fmt(r.retained_pct)+"%",i?fmt(r.skip_main+r.skip_outline,0):"—"];
+ return "<tr><td>"+values.join("</td><td>")+"</td></tr>";
+ });
+ return "<table><thead><tr><th>"+["Path","Frame ms","p95 ms","GPU µs","Depth","Mask","Scan","Opaque","Retained / submitted","Kept","Skipped layers"].join("</th><th>")+"</th></tr></thead><tbody>"+tab.join("")+"</tbody></table>";
+}
+const x=i=>78+878*i/(stops.length-1);
+function show(){
+ $("slider").value=pos;
+ const metric=$("metric").value;
+ cuts.forEach((_,i)=>{
+  const v=byCase(stops[pos],i)[metric];
+  const isFrame=metric==="interval"||metric==="p95";
+  $("value"+i).textContent=v==null?"—":isFrame?fmt(v/1000,3)+" ms":
+   metric==="retained_pct"?fmt(v)+"%":GPU_TIME.has(metric)?fmt(v)+" µs":fmt(v,0);
+ });
+ $("distance").textContent="Camera distance  ·  "+stops[pos]+" units";
+ const width=byCase(stops[pos],0).width;
+ $("footprint").textContent=fmt(width)+" px main / "+fmt(width*1.9/1.5)+" px outline";
+ $("detail").innerHTML=table(stops[pos]);
+ $("cursor").setAttribute("transform","translate("+x(pos)+" 0)");
+}
+function draw(){
+ const k=$("metric").value, scale=["interval","p95"].includes(k)?1000:1;
+ const active=cuts.map((_,i)=>i).filter(i=>visible[i]&&byCase(stops[0],i)[k]!=null);
+ const max=Math.max(1,...active.flatMap(i=>stops.map(c=>byCase(c,i)[k==="interval"?"high":k]/scale)))*1.06;
+ const y=value=>270-248*value/scale/max;
+ let s="";
+ for(let tick=0;tick<=4;tick++){
+  const v=max*tick/4,Y=y(v*scale);
+  s+='<path d="M78 '+Y+'H956" stroke="#35404e"/><text x="67" y="'+(Y+5)+'" text-anchor="end">'+Intl.NumberFormat("en-GB",{notation:"compact",maximumFractionDigits:2}).format(v)+'</text>';
+ }
+ stops.forEach((v,i)=>{if(i%Math.ceil(stops.length/23)===0)s+='<text x="'+x(i)+'" y="296" text-anchor="middle">'+v+'</text>';});
+ for(const i of active){
+  const pts=field=>stops.map((c,j)=>x(j)+","+y(byCase(c,i)[field]));
+  if(k==="interval")s+='<polygon fill="'+colours[i]+'" opacity=".12" points="'+pts("high").concat(pts("low").reverse()).join(" ")+'"/>';
+  s+='<polyline fill="none" stroke="'+colours[i]+'" stroke-width="2.5" points="'+pts(k).join(" ")+'"/>';
+  stops.forEach((c,j)=>s+='<circle r="3" fill="'+colours[i]+'" cx="'+x(j)+'" cy="'+y(byCase(c,i)[k])+'"/>');
+ }
+ $("plot").innerHTML=s+'<path id="cursor" stroke="white" opacity=".8" stroke-dasharray="4 3" d="M0 10V270"/>';
+ $("roster").innerHTML=table($("grid").value);
+ show();
+}
+for(const [k,v] of Object.entries(metrics))$("metric").add(new Option(v,k));
+for(const value of sizes){
+ const b=document.createElement("button");b.textContent=value.replace("x"," × ");b.setAttribute("aria-pressed",value===size);
+ b.onclick=()=>{size=value;for(const n of $("sizes").children)n.setAttribute("aria-pressed",n===b);draw();};
+ $("sizes").append(b);
+}
+const GPU_TIME=new Set(["stages","voxel_depth","voxel_mask","voxel_scan","voxel_clear","main_opaque_pass_3d"]);
+names.forEach((_,i)=>{
+ const label=document.createElement("label");label.innerHTML='<input type="checkbox" checked> '+key(i)+' <strong id="value'+i+'"></strong>';
+ label.firstChild.onchange=e=>{visible[i]=e.target.checked;draw();};$("legend").append(label);
+});
+$("device").textContent=meta.adapter.join(" · ")+" · 4× MSAA";
+$("method").textContent=meta.repeats+" runs per timing series · "+meta.samples+" frames per stop · median of run medians and run p95s. Counters recorded separately.";
+$("rev").textContent="Revision "+meta.revision+(meta.dirty?" + local changes":"")+" · release · SHA-256 "+meta.sha256;
+$("slider").max=stops.length-1;
+$("slider").oninput=e=>{pos=Number(e.target.value);show();};
+$("plot").onpointermove=e=>{
+ const p=new DOMPoint(e.clientX,e.clientY).matrixTransform($("plot").getScreenCTM().inverse());
+ const next=Math.max(0,Math.min(stops.length-1,Math.round((p.x-78)*(stops.length-1)/878)));
+ if(next!==pos){pos=next;show();}
+};
+$("grid").onchange=$("metric").onchange=draw;
+draw();
+</script></html>

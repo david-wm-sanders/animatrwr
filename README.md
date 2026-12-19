@@ -97,6 +97,7 @@ Hover over an icon or use **Tab** and **Shift+Tab** for three seconds of help. A
 | | `C` | Model / bone colours | Model / bone colours |
 | | `V` | Toggle VSync | Toggle VSync |
 | **Special** | `F6` | Cycle bone rotation with `--show-rot-cycle` | Same |
+| | `F7` | High only · Counts → retained point colours → depth → off | Same |
 | | `F12` | Save a transparent PNG | — |
 | **Bottom right** | `X` | Enter LAB BENCH | Return to selected model |
 | | `F11` | Toggle fullscreen | Toggle fullscreen |
@@ -146,9 +147,17 @@ These three billboard paths are available at startup for `view`, `benchmark` and
 | `--graphics medium` | Compute | Direct |
 | `--graphics medium --submission indirect` | Compute | CPU-built multi-draw indirect |
 
-Both flags default to `auto`. Auto currently selects vertex skinning and direct draws. Indirect requires Medium. The viewer can fall back to direct draws or vertex skinning and reports persistent changes. F12 follows the live skinning method. Timed benchmarks and CLI exports require the selected path.
+Both flags default to `auto`. Auto currently selects vertex skinning and direct draws. The viewer can fall back to direct draws or vertex skinning and reports persistent changes. F12 follows the live skinning method. Timed benchmarks and CLI exports require the selected path.
 
-**Experimental GPU submission.** For `view` and `benchmark` only, try `--graphics medium --submission gpu-indirect`. The GPU skips characters outside all active cameras and builds the visible draws and their counts separately for each view. This requires native indirect count support. F12 uses direct draws on its capture camera.
+**Experimental GPU submission.** For `view` and `benchmark` only, try `--graphics medium --submission gpu-indirect`. The GPU skips characters outside all active cameras and builds the visible draws and their counts separately for each view. This requires native indirect count support. On DX12, use `--submission indirect` instead because GPU-counted draws can lose visible characters. F12 uses direct draws on its capture camera.
+
+**High** adds [per-voxel visibility](tools/voxel-visibility/README.md#try-high-in-the-viewer) to Medium indirect in `view` and `benchmark`. Try `cargo dev -- view --graphics high` or `animatrwr benchmark --headless --graphics high`. High selects indirect submission automatically. Compaction requires Vulkan or DX12 with 4× MSAA. The viewer can fall back to ordinary drawing, while timed High runs require compacted draws.
+
+On Windows, Vulkan is preferred when both backends rank equally. To try DX12 in PowerShell, set `$env:WGPU_BACKEND = 'dx12'` before launching. Run `Remove-Item Env:WGPU_BACKEND` to restore automatic selection.
+
+High can help with distant crowds. At close range, it keeps points whose surface or outline exceeds 16 px in either dimension and lets hardware draw them normally. The retained count can reach the full model size. Compare with `--graphics medium --submission indirect` on your hardware.
+
+Press **F7** for live diagnostics. The first press keeps normal colours and shows the points retained for drawing out of those submitted after character culling. The original voxel count still covers the whole scene. Press again for point colours, again for depth (nearer is brighter), then once more to turn diagnostics off. F12 excludes both previews.
 
 **Plugin migration to 0.5.0.** Remove `experimental-compute-skinning` and `experimental-multi-draw` from dependency features and Cargo commands. All four paths ship together. To opt into compute or indirect draws, [set `VoxelRenderPreferences`](crates/bevy_voxel_anim/docs/render-architecture.md#where-skinning-runs) before adding `VoxelAnimPlugin`. The default remains vertex/direct.
 
@@ -156,7 +165,7 @@ Both flags default to `auto`. Auto currently selects vertex skinning and direct 
 
 Press `X` to animate all compatible models together in a grid. Playback controls affect every character using its own animation asset. Press Space to hold a pose.
 
-Both views render all bound voxels. The count beside FPS and frame time includes every spawned character, even off screen. Two characters using the same model count twice and share one point allocation.
+The count beside FPS and frame time includes all bound voxels of every spawned character, even off screen or hidden behind another voxel. Two characters using the same model count twice and share one point allocation.
 
 ## Benchmark LAB BENCH
 

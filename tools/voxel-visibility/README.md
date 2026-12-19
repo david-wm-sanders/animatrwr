@@ -19,7 +19,7 @@ Add `--check-reference` to require every per-frame counter to match the [origina
 
 - The [example](main.rs) requests compute skinning with direct submission and explicitly inserts `VisibilityProbe` before `VoxelAnimPlugin`. Enabling the feature alone leaves other hosts unchanged.
 - At 800 × 600 and 1920 × 1080, each run measures near and distant single views, full and partial grids, and a two-character overlap control. Each ordinary scene has two identical paused captures, twelve playback steps at 30 Hz and twelve 1.5° orbit steps. The four control frames check isolation, occlusion, equal-depth draw order and the foreground alone.
-- The [diagnostic](../../crates/bevy_voxel_anim/src/render/diagnostics/mod.rs) replays the hardware draws using the production vertex shader, recording coverage and the winning ID at each sample. The [compute shader](../../crates/bevy_voxel_anim/src/render/diagnostics/project.wgsl) projects the existing posed centres independently. It resolves reverse-Z first and breaks ties by draw, layer and point. Reference bits classify differences without affecting which candidate wins.
+- The [diagnostic](../../crates/bevy_voxel_anim/src/render/diagnostics/probe/mod.rs) replays the hardware draws using the production vertex shader, recording coverage and the winning ID at each sample. The [compute shader](../../crates/bevy_voxel_anim/src/render/diagnostics/probe/project.wgsl) projects the existing posed centres independently. It resolves reverse-Z first and breaks ties by draw, layer and point. Reference bits classify differences without affecting which candidate wins.
 - The runner checks paused repeats, both overlap controls, character identities, reference bitsets and saved sample IDs across two fresh runs. It fails on incomplete captures, diverging repeats or a requested baseline mismatch. Inspect the failing case's log under `first/` or `repeat/`.
 - A passing repeat can contain differences between renderers. In the original 216 frames the compute mask lost 167 contributing voxels counted once per frame. See [7C.2 results](../../.agent/plans/plan_00018_voxel_rendering.md#7c2ab-results--c6e1916) for the remaining limitations.
 
@@ -43,7 +43,7 @@ The headless run also builds a separate bitset for **1/256 px and 4 ULPs**. Both
 Exercise partial words, multi-batch models, separate views and command reuse without an installed catalogue using the GPU test below.
 
 ```powershell
-cargo test --locked -p bevy_voxel_anim --features visibility-probe --lib compact_points_and_commands -- --ignored
+cargo test --locked -p bevy_voxel_anim --lib compact_points_and_commands -- --ignored
 ```
 
 ## Test the indirect redraw
@@ -56,7 +56,7 @@ python tools/voxel-visibility/compare.py --output target/visibility/redraw-01 --
 
 For a quick overlap check, append `--redraw` to a single scene command such as `voxel_visibility.exe controls small target/visibility/overlap-01`. Indirect execution and nonzero first-instance support are required. The log reports native or potentially emulated multi-draw support. An unavailable path fails the explicit request. Omit the flag to keep the original direct-only probe.
 
-The [redraw pass](../../crates/bevy_voxel_anim/src/render/diagnostics/redraw.rs) compares two additional private hardware renders. Both use the same compute-skinned centres. The control draws all points directly. The candidate reads the GPU-written remap and submits one fixed-count indexed multi-draw per contiguous binding run, including zero-index commands. The probe reads back diagnostics only after recording the comparison.
+The [redraw pass](../../crates/bevy_voxel_anim/src/render/diagnostics/probe/redraw.rs) compares two additional private hardware renders. Both use the same compute-skinned centres. The control draws all points directly. The candidate reads the GPU-written remap and submits one fixed-count indexed multi-draw per contiguous binding run, including zero-index commands. The probe reads back diagnostics only after recording the comparison.
 
 Inspect `redraw.csv` or a frame's `.redraw` file. The probe checks all four samples and the hardware-resolved `Rgba8UnormSrgb` images. It compares every pixel, including the background, before viewer post-processing or UI. Any difference fails the run.
 
@@ -69,12 +69,70 @@ Inspect `redraw.csv` or a frame's `.redraw` file. The probe checks all four samp
 
 Each resolution adds two controls after `front`. Both characters leave the frustum for `empty`. The probe checks that there are no billboard draws and that both reused targets resolve to transparent black. Then `restored` brings back the foreground character. Its reference sample IDs and redraw counters must match `front`. These four extra frames bring `redraw.csv` to 220 rows. The original 216 rows in `comparison.csv` stay comparable with the recorded reference.
 
-## Benchmark the compacted draw
+## Try High in the viewer
 
-Build one binary with `visibility-probe`. The feature makes the switch available. Only `benchmark --compact-voxels` requests compaction, and it requires `--graphics medium --submission indirect`. Use the vanilla catalogue, one LAB BENCH camera, Vulkan and 4× MSAA. The fixed sample positions and projection assumptions were checked on the reference adapter. Near-plane crossings and other sample patterns remain unverified.
+Both commands use a standard build. Keep the model, animation and camera matched. Press `X` to switch between the single character and the interactive LAB BENCH grid.
 
 ```powershell
-cargo build --release --locked --features visibility-probe --bin animatrwr
+cargo dev -- view soldier_cowboy_pink -a running --graphics medium --submission indirect
+cargo dev -- view soldier_cowboy_pink -a running --graphics high
+```
+
+High selects indirect submission automatically. The CPU keeps the character order and command count. Compute retains potential contributors from both layers and writes the point remap and index counts. Hardware still decides the visible surface. The HUD counts the original scene. F12 uses its own direct camera and does not reuse the live remap.
+
+Look for `Voxel compaction active` and the selected backend in the console. High supports Vulkan and DX12 with standard 4× MSAA locations, one eligible indirect view with a single pipeline and a full, unjittered perspective viewport. It accepts up to 512 character commands within device buffer and dispatch limits. The depth plane alone uses 16 bytes per pixel. Unsupported views or pending pipelines use ordinary rendering in the viewer and log the reason. At extreme zoom or near the clipping plane the GPU can retain extra points and leave clipping to hardware.
+
+On Windows, Vulkan wins a tie between equally ranked adapters. To repeat the comparison on DX12, set `$env:WGPU_BACKEND = 'dx12'` for both commands and restore the previous setting afterwards. Compare each backend against its own Medium indirect reference. Avoid the separate experimental `gpu-indirect` path on DX12 while the [missing characters](../../.agent/plans/plan_00018_voxel_rendering.md#d2--verify-coverage-and-image-parity) are under investigation.
+
+High skips visibility traversal for individual layers wider or taller than 16 px. The point is retained for hardware drawing. The separate `--redraw` audit keeps the original 127 px safety limit so its point list remains comparable with the independent coverage calculation.
+
+Verify the live path headlessly with `cargo test --locked --test voxel_submission high_matches -- --ignored --test-threads=1`. This compares High with Medium indirect while paused and playing through two grid visits, viewport changes, close-ups across the cutoff and a temporary switch to 1× sampling. The playback test synchronises both runs eight updates before each capture. Run `cargo test --locked --test voxel_submission playing_partial_grid -- --ignored --test-threads=1` to check that F7 readings keep updating as the visible character count changes.
+
+### Live visibility diagnostics
+
+In interactive High, press **F7** to cycle the preview. The shortcut also appears in F1 help. It works in both views. The normal FPS line keeps the scene total, including off-screen characters.
+
+| F7 | Live camera | What to look for |
+| --- | --- | --- |
+| 1 | Normal colours | Retained / submitted on the second line. Watch the denominator change as characters leave the frustum. |
+| 2 | Retained point colours | Each original local point index selects a repeating palette colour, with a darker outline. Colours stay attached to points when their compacted positions change. |
+| 3 | Camera depth | Near is bright and far is dark. This is logarithmic view depth including outline bias. The hardware still decides which samples appear. |
+| 4 | Off | Restore normal colours and stop readback. |
+
+The [sampler](../../crates/bevy_voxel_anim/src/render/diagnostics/live.rs) copies just the live indirect commands at most four times per second. For each member it compares the original index count with the GPU count from that frame. Six indices make one point. Both layers share that point. A zero-index command contributes only to the submitted total. The 16 px limit can retain the entire model. Use the offline ownership probe to find exact winners and overdraw.
+
+Sampling is asynchronous. A pending copy prevents another request. Both numbers come from one sampled frame and stay visible while animated characters cross the edges of the view. Switching scenes, resizing or stopping at a new camera position can briefly show a waiting message. A bypass means ordinary indirect drawing without compaction, for example on an unsupported MSAA pattern. Fallback or a failed readback leaves counts unavailable. F12 and Photographrwr use ordinary colours.
+
+## Sweep camera distance
+
+Use the [headless sweep](sweep/sweep.py) for the [Plan 34](../../.agent/plans/plan_00034_voxel_visibility_optimisation.md) close-up investigation. Run from the workspace root on a quiet Vulkan desktop with timestamp queries inside passes and native multi-draw indirect. Use the same installed vanilla roster as the probe.
+
+```powershell
+cargo build --release --locked --features visibility-probe --example visibility_sweep
+if ($LASTEXITCODE) { throw 'Sweep build failed' }
+$out = "target/voxel-visibility/$(git rev-parse --short HEAD)/$(Get-Date -Format yyyyMMdd-HHmmss)"
+python tools/voxel-visibility/sweep/sweep.py --output $out
+```
+
+Open `index.html` locally. Choose a resolution, toggle individual paths, then hover the graph or use the slider. The grid table switches between the two LAB BENCH cameras. The report is self-contained. Keep `manifest.json`, the process logs and raw CSVs to reproduce the analysis with `--report-only --output $out`. Use `--exe` for a custom Cargo target directory. For a short validation add `--distances 102 48 14 --samples 12 --repeats 1`.
+
+- The [Rust example](sweep/main.rs) pauses the vanilla pink cowboy 0.35 s into `running`. At 800 × 600 and 1920 × 1080 it approaches `(0, 29, 0)` from positive Z, then enters the full and partial grids. The same pose and camera stops apply to Medium indirect and High at 127, 64 and 16 px. Each process warms up for 80 frames at the start and grid entry, then 16 frames after each other move.
+- A full sweep starts 54 processes. Each resolution gets three timing repetitions in alternating path order, separately for frame intervals and GPU timestamps. Each stop holds 24 measured frames. The example waits for the GPU after each frame to avoid queuing work across stops. Use these timings to locate expensive camera positions. Confirm playback results with [LAB BENCH](../../.agent/skills/benchmark-lab-bench/SKILL.md).
+- The third mode runs once per High cutoff and resolution. It counts the first retention of each point, on-screen layers skipped by size, offscreen bounds, depth bounding pixels and sample visits, and mask exits. It counts sample-loop iterations before coverage rejection. These extra atomic writes and readbacks are absent in timing runs. Near-plane exceptions can still retain points. Use the ownership probe for true winners.
+- `runs.csv` holds per-run estimates. `summary.csv` takes their median at each stop. Times are in µs. `stages` sums the measured GPU stages per frame before taking the median. `low` and `high` bound the frame medians across repetitions. The sweep rejects fallback, missing camera stops, incomplete diagnostics, inconsistent counts and counter overflow. Reported widths are estimates at the target depth.
+
+To isolate readback overhead, run the release example separately with and without `--live` and fresh filenames. This does not measure HUD layout or text formatting. The live columns repeat the most recent completed sample until the next one arrives. Allow at least 250 ms per stop.
+
+```powershell
+& ./target/release/examples/visibility_sweep.exe --mode frames --cutoff 16 --distances 102,14 --samples 500 --live "$out/live.csv"
+```
+
+## Benchmark the compacted draw
+
+Use `benchmark --graphics high` in a standard build with the vanilla catalogue, one LAB BENCH camera and 4× MSAA on Vulkan or DX12. Keep the backend fixed across runs. For comparisons with older probe binaries, add `-LegacyCompact` to the script to request `--graphics medium --submission indirect --compact-voxels` on both builds. Both spellings require actual compacted submissions.
+
+```powershell
+cargo build --release --locked --bin animatrwr
 if ($LASTEXITCODE) { throw 'Build failed' }
 .\scripts\Compare-LabBench.ps1 -Baseline .\target\release\animatrwr.exe `
     -BaselinePath compute-indirect -CandidatePath compact-indirect `
@@ -88,7 +146,7 @@ Neither benchmark registers the comparison probe, copies images or point counts 
 Use the audited `--redraw` matrix separately. It regenerates the selected point bitset with the benchmark shader and compares the remap to the independent 24-setting audit. For a second check through the actual opaque phase, run the following GPU test outside the benchmark.
 
 ```powershell
-cargo test --locked --features visibility-probe --test voxel_submission compacted_grid -- --ignored --test-threads=1
+cargo test --locked --test voxel_submission compacted_grid -- --ignored --test-threads=1
 ```
 
 ## Inspect one scene
@@ -99,4 +157,4 @@ cargo test --locked --features visibility-probe --test voxel_submission compacte
 
 Use an existing parent directory and a new leaf. Choose `near`, `far`, `full`, `partial` or `controls`, followed by `small` or `large`. On Linux omit `.exe`. Each frame has counters, draw metadata and hardware winner bitsets. Paused and control frames also save the raw coverage and both sets of unresolved sample IDs. The files use little-endian 32-bit words. ID zero is background. Subtract one to recover character slot (bits 15 and above), local point (bits 1–14) and layer (bit 0). Slots can move between processes.
 
-The diagnostic targets one perspective view with standard Vulkan 4× sample locations, a multisampled `R32Uint` render target, fragment storage atomics and eight compute storage bindings. It checks the fixed limits of 512 slots, 16,384 voxels per character and a bounded coverage tile per layer. Other sample patterns and near-plane intersections need separate investigation.
+The diagnostic targets one perspective view with standard 4× sample locations verified on Vulkan and DX12, a multisampled `R32Uint` render target, fragment storage atomics and eight compute storage bindings. It checks the fixed limits of 512 slots, 16,384 voxels per character and a bounded coverage tile per layer. Other sample patterns and near-plane intersections need separate investigation.

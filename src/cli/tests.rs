@@ -25,28 +25,26 @@ fn viewer(args: &str) -> ViewerRequest {
 }
 
 #[test]
-fn compaction_is_exclusive_to_the_opt_in_indirect_benchmark() {
+fn legacy_compaction_switch_only_applies_to_medium_indirect_benchmarks() {
     for args in [
         "view --graphics medium --submission indirect",
         "benchmark",
         "benchmark --graphics medium --submission gpu-indirect",
         "benchmark --graphics medium --submission direct",
+        "benchmark --graphics high",
+        "benchmark --graphics high --submission indirect",
     ] {
         assert!(
             parse_from(format!("animatrwr {args} --compact-voxels").split_whitespace()).is_err()
         );
     }
     let args = "benchmark --headless --graphics medium --submission indirect --compact-voxels";
-    #[cfg(feature = "visibility-probe")]
-    assert!(matches!(
-        viewer(args).mode,
-        ViewerMode::Benchmark {
-            compact_voxels: true,
-            ..
-        }
-    ));
-    #[cfg(not(feature = "visibility-probe"))]
-    assert!(parse_from(std::iter::once("animatrwr").chain(args.split_whitespace())).is_err());
+    let legacy = viewer(args);
+    assert_eq!(legacy.requested, ("medium", "indirect"));
+    assert_eq!(
+        legacy.preferences,
+        viewer("benchmark --headless --graphics high").preferences
+    );
 }
 
 #[test]
@@ -63,6 +61,7 @@ fn graphics_selection_is_shared_and_validated() {
     );
     let bench = viewer("lab --graphics medium --submission indirect --headless");
     assert_eq!(bench.preferences.path(), VoxelPath::ComputeIndirect);
+    assert!(!bench.preferences.compacts_voxels());
     assert!(!bench.preferences.gpu_visibility());
     for command in ["view", "benchmark"] {
         let pilot = viewer(&format!(
@@ -87,7 +86,8 @@ fn graphics_selection_is_shared_and_validated() {
             "--graphics low --submission indirect",
             "--submission gpu-indirect",
             "--graphics low --submission gpu-indirect",
-            "--graphics high",
+            "--graphics high --submission direct",
+            "--graphics high --submission gpu-indirect",
         ] {
             let args = format!("animatrwr {command} {invalid}");
             assert!(parse_from(args.split_whitespace()).is_err());
@@ -102,6 +102,45 @@ fn graphics_selection_is_shared_and_validated() {
     assert_eq!(preferences.path(), VoxelPath::ComputeDirect);
     assert_eq!(preferences.fallback(), VoxelFallback::RequireRequested);
     assert!(parse_from(["animatrwr", "packages", "list", "--graphics", "low"]).is_err());
+}
+
+#[test]
+fn high_selects_compaction_with_the_hosts_fallback_policy() {
+    use bevy_voxel_anim::{VoxelFallback, VoxelPath};
+    for (args, fallback) in [
+        ("", VoxelFallback::Allow),
+        ("view", VoxelFallback::Allow),
+        ("benchmark", VoxelFallback::RequireRequested),
+        ("lab --headless", VoxelFallback::RequireRequested),
+    ] {
+        for (flags, submission) in [
+            ("", "auto"),
+            ("--submission auto", "auto"),
+            ("--submission indirect", "indirect"),
+        ] {
+            let request = viewer(&format!("{args} --graphics high {flags}"));
+            assert_eq!(request.requested, ("high", submission));
+            let preferences = request.preferences;
+            assert_eq!(preferences.path(), VoxelPath::ComputeIndirect);
+            assert_eq!(preferences.fallback(), fallback);
+            assert!(preferences.compacts_voxels());
+            assert!(preferences.direct_capture());
+            assert!(!preferences.gpu_visibility());
+        }
+    }
+    for command in [
+        "shot costume_panda -o panda.png",
+        "sequence costume_panda -o frames",
+        "catalogue -o photos",
+    ] {
+        let args = format!("animatrwr render {command} --graphics high");
+        let err = parse_from(args.split_whitespace()).unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::ArgumentConflict);
+        assert!(
+            err.to_string()
+                .contains("High is available in view and benchmark only")
+        );
+    }
 }
 
 #[test]
@@ -303,8 +342,6 @@ fn all_benchmark_spellings_configure_the_same_timed_viewer() {
             default.mode,
             ViewerMode::Benchmark {
                 headless: false,
-                #[cfg(feature = "visibility-probe")]
-                compact_voxels: false,
                 preset: BenchmarkPreset::Quick,
                 partial_grid: false,
                 sticks: false,
@@ -323,8 +360,6 @@ fn all_benchmark_spellings_configure_the_same_timed_viewer() {
             selected.mode,
             ViewerMode::Benchmark {
                 headless: true,
-                #[cfg(feature = "visibility-probe")]
-                compact_voxels: false,
                 preset: BenchmarkPreset::Standard,
                 partial_grid: true,
                 sticks: true,

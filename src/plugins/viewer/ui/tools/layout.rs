@@ -184,15 +184,18 @@ fn playback(icons: &Icons) -> impl Scene {
 pub(super) fn arrange(
     viewport: super::super::ViewerViewport,
     mode: Res<ViewerMode>,
+    diagnostics: Option<Res<bevy_voxel_anim::diagnostics::VisibilityDiagnostics>>,
     mut nodes: Query<(&Part, &mut Node, &mut Visibility)>,
     added: Query<(), Added<ToolPanel>>,
-    mut size: Local<Vec2>,
+    mut previous: Local<(Vec2, bool)>,
 ) {
     let current = viewport.size().unwrap_or(Vec2::new(1280., 720.));
-    if *size == current && !mode.is_changed() && added.is_empty() {
+    let extra_line =
+        diagnostics.is_some_and(|d| d.mode != bevy_voxel_anim::diagnostics::VisibilityMode::Off);
+    if *previous == (current, extra_line) && !mode.is_changed() && added.is_empty() {
         return;
     }
-    *size = current;
+    *previous = (current, extra_line);
     let grid = *mode == ViewerMode::StressTest;
     let compact = current.y < 770. || current.x < 920.;
     let small = current.y < 580. || (grid && current.y < 690.);
@@ -206,13 +209,18 @@ pub(super) fn arrange(
     let width = if compact { 52 } else { 62 };
     // Leave the stats line clear. On short windows put playback badges beside
     // their icons to keep the dock below the feet without moving the camera.
-    let lift = if current.x < 920. { 20 } else { 0 };
+    let stats_height = if extra_line { 40 } else { 20 };
+    let lift = if current.x < 920. { stats_height } else { 0 };
     let inline = |id| current.y < 820. && playback_button(id);
     for (&part, mut node, mut vis) in &mut nodes {
         match part {
             Part::Dock => {
                 node.right = px(if current.x < 1060. { 240 } else { 0 });
-                node.bottom = px(if current.x < 1920. { 32 } else { 12 });
+                node.bottom = px(if current.x < 1920. {
+                    12 + stats_height
+                } else {
+                    12
+                });
             }
             Part::DockPanel => {
                 node.padding = UiRect::all(px(if current.y < 820. { 4. } else { GAP }));

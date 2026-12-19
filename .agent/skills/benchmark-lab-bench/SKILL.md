@@ -71,11 +71,15 @@ Import-Csv "$out/overlay/summary.csv" |
     Format-Table Scenario, DeltaMs, DeltaPct, NoiseMs, Faster, Slower, Assessment
 ```
 
-### Verify experimental renderers separately
+### Verify renderer selection
 
 Current releases include all billboard paths. For a same-binary comparison pass `-BaselinePath vertex-direct -CandidatePath compute-direct` or `-BaselinePath compute-direct -CandidatePath compute-indirect` alongside `-Baseline` and a fresh `-Output`. The script runs the A/A control on the baseline path. Keep graphics flags out of `-BenchmarkArgs`. Check the requested and active paths, support, member count, calls, dispatches and reuse in each parsed report.
 
 For two builds of the same renderer, use `-Baseline`, `-Candidate`, `-Difference` and a shared `-RenderPath gpu-indirect` (or another explicit path). This holds the renderer fixed across both A/A and A/B.
+
+Compare Medium indirect with High using `-BaselinePath compute-indirect -CandidatePath compact-indirect`. High uses `--graphics high` in standard builds. Check for `active=compute-indirect` on both sides and `compacted_members` equal to `members` on High. These count submitted character commands, including empty draws. Use [F7](../../../tools/voxel-visibility/README.md#live-visibility-diagnostics) outside timed runs for retained voxel counts. A bypass during measured frames or transitions invalidates a High run.
+
+For an older probe binary, use `-RenderPath compact-indirect -LegacyCompact` in a two-build comparison. The script then passes `--graphics medium --submission indirect --compact-voxels` to both builds. Keep the original feature flags in that binary’s build description.
 
 Compare CPU-built and GPU-built commands with `-BaselinePath compute-indirect -CandidatePath gpu-indirect`. The latter requires native indirect count support. Its call count records submitted API calls. Its member total is the CPU visibility reference, so use a separate GPU readback test when verifying exact counts.
 

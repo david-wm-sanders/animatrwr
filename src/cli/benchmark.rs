@@ -1,6 +1,7 @@
 use super::common::CharacterArgs;
 use crate::{ViewerMode, ViewerRequest};
 use animatrwr::plugins::viewer::{BenchmarkPreset, ViewerLanguage};
+use bevy_voxel_anim::{VoxelFallback, VoxelPath, VoxelRenderPreferences};
 use clap::{Args, ValueEnum};
 use rwr_catalog::discovery::DiscoveryOptions;
 
@@ -13,9 +14,8 @@ pub(super) struct BenchmarkArgs {
     #[arg(long)]
     pub headless: bool,
 
-    /// Experimentally compact visible voxels before indirect draws (Vulkan, 4x MSAA).
-    #[cfg(feature = "visibility-probe")]
-    #[arg(long)]
+    /// Legacy spelling for Medium indirect plus voxel compaction.
+    #[arg(long, hide = true)]
     pub compact_voxels: bool,
 
     /// Measurement duration and sample count.
@@ -42,14 +42,16 @@ impl BenchmarkArgs {
     ) -> clap::error::Result<ViewerRequest> {
         let graphics = self.character.graphics;
         let (package, rotation) = self.character.into_settings(discovery);
-        let preferences = graphics.resolve(bevy_voxel_anim::VoxelFallback::RequireRequested)?;
-        #[cfg(feature = "visibility-probe")]
-        if self.compact_voxels && preferences.path() != bevy_voxel_anim::VoxelPath::ComputeIndirect
-        {
-            return Err(clap::Error::raw(
-                clap::error::ErrorKind::ArgumentConflict,
-                "--compact-voxels requires --graphics medium --submission indirect",
-            ));
+        let mut preferences = graphics.resolve(VoxelFallback::RequireRequested)?;
+        if self.compact_voxels {
+            if preferences.path() != VoxelPath::ComputeIndirect || preferences.compacts_voxels() {
+                return Err(clap::Error::raw(
+                    clap::error::ErrorKind::ArgumentConflict,
+                    "--compact-voxels requires --graphics medium --submission indirect. Use --graphics high on its own instead.",
+                ));
+            }
+            preferences =
+                VoxelRenderPreferences::compacted_with_fallback(VoxelFallback::RequireRequested);
         }
         Ok(ViewerRequest {
             preferences,
@@ -60,8 +62,6 @@ impl BenchmarkArgs {
             language: self.language,
             mode: ViewerMode::Benchmark {
                 headless: self.headless,
-                #[cfg(feature = "visibility-probe")]
-                compact_voxels: self.compact_voxels,
                 preset: match self.preset {
                     Preset::Quick => BenchmarkPreset::Quick,
                     Preset::Standard => BenchmarkPreset::Standard,

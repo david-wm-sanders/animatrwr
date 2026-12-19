@@ -6,7 +6,7 @@ This Rust and Bevy workspace previews and renders Running With Rifles voxel char
 
 | Area | Where to resume |
 | --- | --- |
-| Rendering | [00018 · 7C.4](.agent/plans/plan_00018_voxel_rendering.md#7c4--try-high-in-the-viewer) — Try opt-in GPU voxel compaction in the viewer and interactive LAB BENCH. Keep Auto on vertex/direct. |
+| Rendering | [00018 · 7C.7](.agent/plans/plan_00018_voxel_rendering.md#7c7--preview-surface-opacity-in-the-viewer) — Preview surface opacity. High supports Vulkan and DX12. Investigate the [separate DX12 GPU-counted failure](.agent/plans/plan_00018_voxel_rendering.md#d2--verify-coverage-and-image-parity). Keep Auto and the 16 px cutoff unchanged. |
 | Agent workflow | [00023 · Stage 1](.agent/plans/plan_00023_agent_guidance.md#stage-1--map-existing-guidance) — Review guidance and handovers. |
 
 Follow the user's current request. Refresh these links when priorities change or plans move.

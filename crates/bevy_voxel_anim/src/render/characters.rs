@@ -147,8 +147,7 @@ impl Default for CharacterTable {
 }
 
 impl CharacterTable {
-    #[cfg(feature = "visibility-probe")]
-    pub(super) fn probe_buffer(&self) -> Option<&bevy::render::render_resource::Buffer> {
+    pub(super) fn row_buffer(&self) -> Option<&bevy::render::render_resource::Buffer> {
         self.rows.buffer()
     }
 

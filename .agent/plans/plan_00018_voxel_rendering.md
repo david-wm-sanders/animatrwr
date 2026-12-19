@@ -1,14 +1,14 @@
 # animatrwr — Voxel rendering and GPU draw strategies
 
-**Status** — 7C.3 prototype complete · 7C.4 interactive High next · Bevy 0.20.1
+**Status** — High available on Vulkan and DX12 · 7C.7 next · 16 px retained · 7C.6 deferred · Bevy 0.20.1
 
 Can we render the existing voxel point buffers directly, keep the depth-aware outlines and sustain 60 FPS in a fully visible LAB BENCH grid? Investigate frame time, geometry memory and grid entry cost separately.
 
 **Decision** — Keep the [shared index buffer](#c3--share-one-index-buffer-across-models), D2's shared pose table and [8-byte point records](#52-results) at `1256e24`. Use [`8e98d58`](#pre-64--verify-and-establish-the-pooling-reference) as the full-detail reference for pooling. Keep direct indexed draws. [hollowrwr](archive/plan_00019_hollowrwr.md) lets authors optimise a copy of a model offline. Neither that tool nor further draw experiments block pooling. Stage 4 remains deferred.
 
-**Next** — [7C.4](#7c4--try-high-in-the-viewer) brings the benchmark’s GPU voxel visibility experiment to the single viewer and interactive LAB BENCH. Keep Auto on vertex/direct. High is an opt-in experiment with the same target image as Medium.
+**Next** — [Preview surface opacity in the viewer](#7c7--preview-surface-opacity-in-the-viewer). Keep the 16 px cutoff from the [matched camera sweep](plan_00034_voxel_visibility_optimisation.md#controlled-camera-sweep) and leave Auto on vertex/direct.
 
-**Research order** — Interactive visibility → live diagnostics → reuse and bypass → interactive opacity → [Stage 8](#stage-8--verify-and-decide). Then pursue [screen-space outlines](plan_00033_screen_space_outlines.md) and [Ultra compute rasterisation](plan_00025_compute_rasterisation.md#relationship-to-plan-00018). Keep conventional billboards viable throughout.
+**Research order** — [Interactive opacity](#7c7--preview-surface-opacity-in-the-viewer) → [Stage 8](#stage-8--verify-and-decide). Use the promoted renderer as the baseline for independent [visibility shader experiments](plan_00034_voxel_visibility_optimisation.md#stage-3--test-both-layers-together). Then pursue [screen-space outlines](plan_00033_screen_space_outlines.md) and [Ultra compute rasterisation](plan_00025_compute_rasterisation.md#relationship-to-plan-00018).
 
 **Surface opacity** — Compaction keeps possible contributors. [Surface effects](#7c7--preview-surface-opacity-in-the-viewer) need the actual winning voxel per character and sample. Review the two features independently.
 
@@ -36,10 +36,12 @@ Can we render the existing voxel point buffers directly, keep the depth-aware ou
 | 7A.4 | [Reduce GPU submission overhead](#7a4--reduce-gpu-submission-overhead) | [Profile complete](#7a4a--isolate-cpu-costs) → [A verified](#7a4b--a--record-once-and-submit-once) → [B approved](#7a4c--b--let-bevy-submit-the-buffer) → [C retained](#7a4d--c--reuse-unchanged-work) → [D retained](#7a4e--d--reduce-cpu-preparation-and-uploads) → [A+B+C+D signed off](#7a4f--compare-and-decide) |
 | 7A.5 | [Make billboard paths permanent](#7a5--make-billboard-paths-permanent) | Complete · Signed off |
 | 7C.1–3 | [Voxel visibility and surface opacity](#stage-7c--voxel-visibility-and-surface-opacity) | [7C.3 · Surface opacity](#7c3--fade-the-winning-surface) prototype complete · Initial visual review positive |
-| 7C.4 | [Try High in the viewer](#7c4--try-high-in-the-viewer) | Next · Interactive review |
-| 7C.5 | [Inspect live visibility](#7c5--inspect-live-visibility) | Planned |
-| 7C.6 | [Reuse or bypass compaction](#7c6--reuse-or-bypass-compaction) | Planned · Performance review |
-| 7C.7 | [Preview surface opacity in the viewer](#7c7--preview-surface-opacity-in-the-viewer) | Planned · Visual review |
+| 7C.4 | [Try High in the viewer](#7c4--try-high-in-the-viewer) | 16 px retained after camera sweep |
+| 7C.5 | [Inspect live visibility](#7c5--inspect-live-visibility) | Automated checks passed · Interactive review pending |
+| 7C.6 | [Reuse or bypass compaction](#7c6--reuse-or-bypass-compaction) | Deferred |
+| Pre-7C.7 | [Promote voxel visibility](#pre-7c7--promote-voxel-visibility) | Complete · [Signed off](#c--verify-and-review) |
+| Pre-7C.7D | [Investigate DX12 compatibility for High](#pre-7c7d--investigate-dx12-compatibility-for-high) | [Approved](#d3--measure-and-decide) · Vulkan preferred, DX12 available |
+| 7C.7 | [Preview surface opacity in the viewer](#7c7--preview-surface-opacity-in-the-viewer) | Option E selected · Implementation and visual review pending |
 | 8 | [Verify and decide](#stage-8--verify-and-decide) | Pending · Checkpoint C |
 | Future | [Parallel CPU and GPU pose evaluation](#parallel-cpu-and-gpu-pose-evaluation) | Unscheduled · Keep CPU poses fixed in 6D and 7A |
 
@@ -2510,7 +2512,7 @@ The survivor count sizes **one draw**. E6's [command compaction](../../crates/be
 - [x] Cover empty, full, sparse and alternating masks, partial words, 31/32/33 and 4,095/4,096/4,097 points, and the 16,384-point probe limit. Include sparse character slots, multiple views, repeated models and a non-empty to empty transition.
 - [x] Repeat the 216-frame matrix twice. Require identical point identities and commands after accounting for slot allocation, with zero hardware winners lost. Record scratch memory and batch counts.
 
-**Results · based on `238d073`.** The [projection shader](../../crates/bevy_voxel_anim/src/render/diagnostics/project.wgsl) directly tests 1/256 px and 4 ULPs alongside the original sweep, sharing the inset depth plane. The [compaction shader](../../crates/bevy_voxel_anim/src/render/diagnostics/compact.wgsl) writes the remap and fixed indexed commands in one dispatch. Each workgroup scans 128 word populations in 512 bytes of shared memory, subtracts the current population to obtain an exclusive offset and carries the total into the next batch. Lane zero emits the command even for an empty result.
+**Results · based on `238d073`.** The [projection shader](../../crates/bevy_voxel_anim/src/render/diagnostics/probe/project.wgsl) directly tests 1/256 px and 4 ULPs alongside the original sweep, sharing the inset depth plane. The [compaction shader](../../crates/bevy_voxel_anim/src/render/diagnostics/compact.wgsl) writes the remap and fixed indexed commands in one dispatch. Each workgroup scans 128 word populations in 512 bytes of shared memory, subtracts the current population to obtain an exclusive offset and carries the total into the next batch. Lane zero emits the command even for an empty result.
 
 **Verification.** Two 216-frame runs on the RTX 5070 Ti (Vulkan 617.42, 4× MSAA) each checked **23,705 commands and 10,380,042 remapped indices** against the CPU scan of candidate bit 9. Every one of the 10,166,492 hardware winners survived. Every command field, per-character prefix, padding bit and reserved range passed the [readback checks](../../crates/bevy_voxel_anim/src/render/diagnostics/compaction.rs). Commands repeated in draw order after mapping slots to entities. All strict counters matched the recorded CSV. The first run's 216 candidate files and 216 mask tables also matched the local 7C.2c.1 evidence byte for byte.
 
@@ -2761,28 +2763,229 @@ The [latest local preview](../../renders/boots-to-hat-3x-eased-5s.webp) keeps th
 
 **Question** — Can we navigate the grid and inspect individual characters with the same image as unfiltered compute/indirect? [7C.2c.4C](#7c2c4--verify-parity-and-measure-the-hybrid-path) retained 9.53% of submitted points during full-grid playback. GPU time fell 18.5% there but rose 28.1% closer in. Playing frame times did not reliably improve. Windowed pause and warm entry regressed. Start with explicit selection so we can investigate those differences.
 
-- [ ] **Selection.** Follow [Plan 27’s High proposal](plan_00027_point_cloud_render_strategies.md#experimental-high). Start with `cargo dev --features visibility-probe -- view --graphics high` in a probe build. Reuse the [benchmark implementation](../../crates/bevy_voxel_anim/src/render/indirect/hybrid.rs). The CPU determines character runs and command slots. Compute skins, tests visibility and writes the remap and each command’s index count. Hardware still draws main and outline instances. Defer combining this with 7A’s GPU-counted character list.
-- [ ] **Eligibility and fallback.** Check the adapter, indirect support, projection, viewport, 4× MSAA sample pattern, pipeline readiness and buffer limits before dispatch. Start with the verified Vulkan configuration. Replace assumptions that can panic or skip draws with a complete unfiltered path for unsupported interactive views. Conservatively retain uncertain near-plane cases or bypass the view. Keep strict benchmarks explicit about failures.
-- [ ] **View ownership.** Scope scratch, remaps and commands to the live camera. Handle resize, fullscreen, minimisation, empty views, model and package changes and repeated grid entry/exit. Use checked sizing before allocating the depth plane (16 bytes per pixel at 4× MSAA) plus masks and commands. Verify resources are released or safely reused. Keep F12 on its existing direct capture path even with a second camera active. Leave Photographrwr unchanged.
-- [ ] **Parity.** Compare against unfiltered Medium indirect at matched poses and camera positions. Include close zoom, near-plane crossings, oblique views, subpixel motion, overlapping characters, outline-only samples and the full and partial grids. Exercise fallback and capture during playback. Require no lost winners, unexplained pixel differences, missing frames or GPU validation errors.
+- [x] **Selection.** Follow [Plan 27’s High profile](plan_00027_point_cloud_render_strategies.md#opt-in-high). Start with `cargo dev --features visibility-probe -- view --graphics high` in a probe build. Reuse the [benchmark implementation](../../crates/bevy_voxel_anim/src/render/indirect/hybrid.rs). The CPU determines character runs and command slots. Compute skins, tests visibility and writes the remap and each command’s index count. Hardware still draws main and outline instances. Defer combining this with 7A’s GPU-counted character list.
+- [x] **Eligibility and fallback.** Check the adapter, indirect support, projection, viewport, 4× MSAA sample pattern, pipeline readiness and buffer limits before dispatch. Start with the verified Vulkan configuration. Replace assumptions that can panic or skip draws with a complete unfiltered path for unsupported interactive views. Conservatively retain uncertain near-plane cases or bypass the view. Keep strict benchmarks explicit about failures.
+- [x] **View ownership.** Scope scratch, remaps and commands to the live camera. Handle resize, fullscreen, minimisation, empty views, model and package changes and repeated grid entry/exit. Use checked sizing before allocating the depth plane (16 bytes per pixel at 4× MSAA) plus masks and commands. Verify resources are released or safely reused. Keep F12 on its existing direct capture path even with a second camera active. Leave Photographrwr unchanged.
+- [x] **Parity.** Compare against unfiltered Medium indirect at matched poses and camera positions. Include close zoom, near-plane crossings, oblique views, subpixel motion, overlapping characters, outline-only samples and the full and partial grids. Exercise fallback and capture during playback. Require no lost winners, unexplained pixel differences, missing frames or GPU validation errors.
 
-**Interactive review** — Stop for the user’s `cargo dev` check. Orbit and zoom through the cowboy, switch packages, fly through LAB BENCH, resize, return to single view and take an F12 shot. Confirm which path actually ran. Review before adding diagnostics.
+**7C.4 results · Working tree based on `927d692`.** On an RTX 5070 Ti with Vulkan driver 617.42, the [offscreen viewer test](../../tests/voxel_submission/interactive.rs) matched Medium indirect byte for byte on all ten RGBA captures. It checked the active draw path for each shot. The vanilla pink cowboy held `running` at 0.35 s through oblique, subpixel and near-plane changes. Disabling MSAA forced unfiltered indirect. Restoring 4× reactivated compaction. Two grid visits covered full and partial views of the 266-model catalogue. Targets included 800 × 600, 1,280 × 720 and 421 × 613.
+
+- Built `cargo build --locked --features visibility-probe --example voxel_visibility` and ran `python tools/voxel-visibility/compare.py --output target/voxel-rendering/927d692/7c4/redraw --redraw`. Both runs audited 216 frames each. The selected settings kept every winner. Each run verified 23,705 commands and 10,380,042 remapped indices. All 220 resolved frames per run matched, including empty views. No GPU validation errors occurred.
+- `cargo test --workspace --locked` passed 342 tests with 43 ignored. Adding `--features visibility-probe` passed 348 with 48 ignored. Formatting, locked workspace checks and strict Clippy passed, including Clippy with the probe enabled and the separate catalogue check.
+- Ran the ignored GPU tests with `--features visibility-probe` and `-- --ignored --test-threads=1`. All four `--test voxel_submission` checks, five `--lib -p animatrwr f12_preserves` checks and five `--bin animatrwr photographrwr_` checks passed. F12 uses a separate direct camera during compaction.
+- Scratch capacity is reused across view changes. Each dispatch clears visibility data and builds a fresh remap. Uncertain near-plane and oversized footprints are retained conservatively. Other adapters and sample patterns remain unverified. This stage made no performance comparison.
+
+**Interactive review** — Run `cargo dev --features visibility-probe -- view soldier_cowboy_pink -a running --graphics high`. Check for `Voxel compaction active` after warm-up. Orbit and zoom through the cowboy, switch packages, fly through LAB BENCH, toggle fullscreen, resize, minimise and restore, return to single view and take an F12 shot. Review before adding diagnostics.
+
+**User comparison · `c3ff190`** — Running the command above, the user saw roughly 400 FPS fall to 30 FPS as the cowboy filled most of the view (about 2.5 to 33.3 ms per frame). Repeating the zoom with `--graphics medium --submission indirect` maintained high FPS. Both requests use compute skinning and indirect drawing. This points to High’s extra visibility and compaction work. Verify the active paths and measure the [same camera sweep in release](plan_00034_voxel_visibility_optimisation.md#stage-1--measure-the-work) before choosing a threshold. Interactive sign-off remains open.
+
+**Controlled follow-up · `21a2a69` plus sweep changes.** The [release sweep](plan_00034_voxel_visibility_optimisation.md#controlled-camera-sweep) reproduced the close-up slowdown. The worst median at 1080p fell from 35.76 ms to 1.90 ms with 16 px. Medium indirect used less measured GPU time at all 44 single-character stops. High saved GPU work on both full grids and regressed on both partial grids. Review a small-submission bypass first. The interactive clipping question remains open.
 
 #### 7C.5 — Inspect live visibility
 
-- [ ] Add opt-in bottom-left statistics alongside FPS. For example, `Voxels: 53,602 retained / 562,442 submitted`. Count each original point once across the two instances. Use the same view and frame for both counts. Keep the existing scene total distinct from the submitted count after character culling.
-- [ ] Sample asynchronously at about 4 Hz. Skip a sample if the previous readback is pending. Discard stale results after view changes. Label bypass and fallback explicitly. Keep diagnostics off in normal timed runs and measure their overhead separately.
-- [ ] Start with retained-point and depth views. Investigate exact surface ownership and overdraw separately where additional passes are needed. Route controls through the existing viewer actions and localise labels in both locales. Keep diagnostics out of captures.
+- [x] Add opt-in bottom-left statistics alongside FPS. For example, `Voxels: 53,602 retained / 562,442 submitted`. Count each original point once across the two instances. Use the same view and frame for both counts. Keep the existing scene total distinct from the submitted count after character culling.
+- [x] Sample asynchronously at about 4 Hz. Skip a sample if the previous readback is pending. Discard stale results after view changes. Label bypass and fallback explicitly. Keep diagnostics off in normal timed runs and measure their overhead separately.
+- [x] Start with retained-point and depth views. Investigate exact surface ownership and overdraw separately where additional passes are needed. Route controls through the existing viewer actions and localise labels in both locales. Keep diagnostics out of captures.
 
 **Check** — Reconcile a paused grid with command readback, including empty commands and off-screen characters. Verify that enabling statistics does not change the rendered characters or stall playback.
 
+**7C.5 results · Working tree based on `5b25735`.** In interactive High, [F7](../../tools/voxel-visibility/README.md#live-visibility-diagnostics) cycles counts → retained point colours → camera depth → off. The existing FPS line keeps the original scene count. Preview colours use the unchanging model-local index. Depth compresses the distance of each drawn layer logarithmically, including the outline bias. Neither preview identifies winners hidden behind other points. Use the offline probe for exact ownership.
+
+- The [live sampler](../../crates/bevy_voxel_anim/src/render/diagnostics/live.rs) asynchronously copies one 20-byte indirect command per submitted character (5,320 bytes for 266). It pairs each GPU command with the original member from the same frame and divides the index count by six. Empty commands contribute zero retained points. The copy runs at most every 250 ms with one request in flight. The normal path has no extra shader pass or synchronous poll.
+- `cargo test --locked --features visibility-probe --test voxel_submission high_matches -- --ignored --test-threads=1` matched all 14 counts-only images against Medium indirect. Both diagnostic previews visibly changed the image and switching off restored the original bytes. The portrait camera culled characters even at the full-grid distance. The 1× MSAA control reported bypass. `cargo test --locked --features visibility-probe --lib f12_preserves_direct_capture_during_voxel_compaction -- --ignored --test-threads=1` matched paired F12 files across preview changes.
+- The first trial showed that a fixed roster could keep the previous camera position’s reading after a jump. Invalidate that reading when the camera settles. Continuous movement still allows periodic samples. Resizing, replacing the scene or switching modes also invalidates outstanding results.
+
+**Readback overhead.** Rebuilt `cargo build --release --locked --features visibility-probe --example visibility_sweep`. Ran `visibility_sweep --mode frames --cutoff 16 --distances 102,14 --samples 500 [--live] <fresh.csv>` at 800 × 600 on the same Vulkan RTX 5070 Ti as the [original sweep](plan_00034_voxel_visibility_optimisation.md#controlled-camera-sweep). Three control pairs and three off/on pairs, reversing each second pair. Raw output under `target/voxel-visibility/5b25735/live02`. Every completed reading matched the separate GPU counters at the corresponding stop, including after the jump from 102 to 14 units.
+
+| Paused view | Retained / submitted | Median paired interval change | Largest absolute control change | Paired p95 change |
+| --- | ---: | ---: | ---: | ---: |
+| Cowboy, 102 units | 735 / 1,923 | +1 µs | 69 µs | +9 µs |
+| Cowboy, 14 units | 1,923 / 1,923 | +29 µs | 55 µs | −50 µs |
+| Full grid | 51,213 / 562,442 | +8 µs | 99 µs | +15 µs |
+| Partial grid | 84,963 / 364,367 | +55 µs | 210 µs | +3 µs |
+
+Median and p95 changes were within the respective control ranges. The release comparison measures sampling and recording the readings. It excludes text layout, live playback and preview shading. The sweep waits for the GPU each frame, independently of the asynchronous sampler. Keep normal benchmarks free of diagnostics.
+
+**Verification.** Workspace tests passed with the probe (353 passed, 48 ignored) and without (347 passed, 43 ignored). Ran the four ignored GPU submission tests separately. All passed. Added tests for stale callbacks, zero-count commands, malformed commands, thousands separators, F7 action gating and space for the second line below the playback dock.
+
+**Partial-grid playback · `b0c685f`.** The user reported that pausing restored F7 counts. The paused sweep missed this. With the camera stationary and `running` playing, animated bounds took the submitted list from 118 to 121 characters and back. Comparing the entire ordered list each frame cleared valid readings on 108 of 120 observed frames. Keep both totals from the sampled command list until the next result arrives. A sampled draw entity survives frustum culling but despawns on model, package or grid replacement.
+
+The [playing-grid regression test](../../tests/voxel_submission/interactive.rs) now records **zero missing frames out of 120** after 60 warm-up frames, with nine distinct count pairs across the same 118–121 characters. All five GPU tests passed with `cargo test --locked --features visibility-probe --test voxel_submission -- --ignored --nocapture --test-threads=1`. Both live diagnostics unit tests, strict workspace Clippy with `visibility-probe` and formatting passed.
+
+**Interactive review** — Launch `cargo dev --features visibility-probe -- view soldier_cowboy_pink -a running --graphics high`. Check F7 in single view and LAB BENCH, including a partially visible grid during playback, zoom and a resize. Check F1, the bottom-left labels, preview colours, near-bright depth, normal F12 and return to the original image.
+
 #### 7C.6 — Reuse or bypass compaction
 
-- [ ] Profile CPU preparation and submission around warm entry and paused playback. Compare unfiltered indirect, forced compaction and each optimisation separately. Use the [reuse and footprint checklist](#visibility-reuse-and-projected-footprint) for invalidation and camera cases.
-- [ ] First reuse the remap and commands for an unchanged view. Force a fresh visibility pass after a moving occluder, camera change, geometry replacement or buffer reallocation. Check against forced recomputation.
-- [ ] Then vary camera distance at fixed roster and resolution. Estimate projected work before dispatch. Test a whole-view bypass to ordinary indirect drawing for expensive close-ups. Use separate enter and exit thresholds to avoid oscillation. Keep a forced mode for reproducible comparisons.
+**Deferred by agreement.** The 16 px cutoff resolved the severe close-up regression. Remeasure after shader changes before investing in prediction thresholds or cache invalidation.
+
+- [ ] **First priority · Adaptive bypass.** Vary camera distance at fixed roster and resolution. Compare unfiltered indirect, forced compaction and adaptive High. Estimate projected work before dispatch. For expensive views skip visibility and compaction and issue ordinary indirect draws. Use separate enter and exit thresholds to avoid oscillation.
+- [ ] Profile CPU preparation and submission around warm entry and paused playback. Measure each optimisation separately. Use the [reuse and footprint checklist](#visibility-reuse-and-projected-footprint) for invalidation and camera cases.
+- [ ] Then reuse the remap and commands for an unchanged view. Invalidate on a bypass transition, moving occluder, camera change, geometry replacement or buffer reallocation. Check against forced recomputation.
 
 **Performance review** — Require pixel parity. Report cache hits, bypass frequency, GPU spans, frame times, warm entry and retained memory separately. Decide whether either optimisation earns its complexity. Keep Auto unchanged regardless of the experiment.
+
+#### Pre-7C.7 — Promote voxel visibility
+
+Make High a supported, explicit choice in ordinary builds. [Plan 27](plan_00027_point_cloud_render_strategies.md#opt-in-high) owns the profile contract. Keep the existing compute skinning, CPU-counted indirect runs, conservative 16 px cutoff and both hardware billboard layers. Leave Auto, Low, Medium and experimental GPU-counted submission unchanged.
+
+##### A · Separate the renderer from offline research
+
+- [x] Use `8408af3` as the comparison point. Inventory the gates in both manifests, Rust targets and tooling. Trace the shared resources in [diagnostics](../../crates/bevy_voxel_anim/src/render/diagnostics/mod.rs) before moving code.
+- [x] Build [per-view compaction](../../crates/bevy_voxel_anim/src/render/indirect/hybrid.rs), status reporting and [live diagnostics](../../crates/bevy_voxel_anim/src/render/diagnostics/live.rs) into the plugin. Remove `visibility-probe` from the normal application and plugin paths. Keep offline ownership captures, sweep overrides and detailed counters in research targets. Retain a narrower tools-only feature only if those targets need it.
+- [x] Verify that lower profiles require no extra GPU capabilities, visibility buffers or dispatches. Keep F7 off initially and read back counts only on request. Preserve the asynchronous sampler and its scene replacement checks.
+
+**Inventory · `8408af3`.** Both manifests use `visibility-probe`. Its 74 Rust references span 21 files. The live and offline paths share projection, masks, compaction and indirect command layout. Only the ownership replay needs private targets and synchronous readback. The camera sweep additionally overrides the cutoff and can enable detailed counters. Keep the feature name for those two tools so existing commands still work.
+
+**Separation · working tree based on `9d136dc`.** Standard builds now include compaction, reporting, F7 and the regression tests. The [offline probe](../../crates/bevy_voxel_anim/src/render/diagnostics/probe/mod.rs) owns synchronous replay, private targets and [counter readback](../../crates/bevy_voxel_anim/src/render/diagnostics/probe/sweep.rs). The shader contents are unchanged. Of 25 remaining Rust feature references, 10 cover offline tooling in the plugin and 15 guard the existing CLI and its tests until B. Keep using `--features visibility-probe` to select High from the CLI for now.
+
+| Check | Evidence |
+| --- | --- |
+| Resource isolation | `cargo test --locked -p bevy_voxel_anim --lib startup_only_installs_requested_render_resources -- --ignored` passed. Only the compacted request installed the visibility dispatch resources across six configurations. Live sampling started off. No changes to lower-profile device requirements. |
+| Live rendering | `cargo test --locked --test voxel_submission -- --ignored --nocapture --test-threads=1` passed all five tests without the feature. The animated partial grid produced nine distinct readings and zero missing frames out of 120. The separate F12 capture and GPU compaction tests passed. |
+| Offline tooling | Built `voxel_visibility` and `visibility_sweep` with `--features visibility-probe`. All six `controls small --redraw` cases matched owner, depth, colour and resolved pixels. The `--mode counts --cutoff 16 --distances 102,14 --samples 2` sweep recorded all 12 counters without overflow. Both samples agreed at each stop. Local outputs under `target/voxel-visibility/pre-7c7a-20261219-181636/`. These are correctness checks only. |
+
+**Checks.** `cargo test --workspace --locked` passed 350 tests with 49 ignored. Ran eight GPU tests from the ignored set separately, all passed. The plugin suite with `--features visibility-probe` passed 69 tests with 21 ignored. Formatting, locked all-target workspace checks, strict workspace Clippy with and without the feature, and standalone catalogue Clippy passed. Interactive sign-off and release timing comparisons remain in C.
+
+##### B · Select High at runtime
+
+- [x] Wire [graphics selection](../../src/cli/graphics.rs) through the viewer, interactive LAB BENCH and timed benchmarks. Keep the plugin independent of CLI names. Honour viewer fallback and strict benchmark requests separately.
+- [x] Accept `--graphics high` with automatic or explicit indirect submission. Report the actual path, including unsupported configurations and bypass. Keeping large points at 16 px is normal High behaviour. Reject direct and GPU-counted High. Leave F12 on direct capture without previews and Photographrwr on its existing profiles.
+- [x] Migrate [Compare-LabBench.ps1](../../scripts/Compare-LabBench.ps1) and [report handling](../../scripts/benchmark/Report.ps1) to the High spelling. Preserve existing comparison labels and old reports. Keep the old Medium indirect `--compact-voxels` invocation working during migration and review removal separately.
+
+**Runtime selection · based on `a34d020`.** Standard `view` and `benchmark` builds accept `--graphics high` with automatic or explicit indirect submission. The viewer permits fallback. Timed runs require complete compaction through measured frames and transitions. The comparison script keeps the `compact-indirect` label and requests High by default. Use `-LegacyCompact` when comparing against a binary that requires the older flags. The remaining ten Rust references to `visibility-probe` support offline tools in the plugin.
+
+**Checks.** The locked workspace suite passed 351 tests with 49 ignored. All five ignored `voxel_submission` tests and the F12 compaction test passed separately without features. Formatting, workspace all-target checks, strict workspace Clippy with and without the probe feature, standalone catalogue Clippy and `scripts/benchmark/Test-Report.ps1` passed.
+
+**Release smoke check.** Ran `Compare-LabBench.ps1 -BaselinePath compute-indirect -CandidatePath compact-indirect -Pairs 1` headlessly with Quick. High on the full grid compacted 133,000 of 133,000 submitted members across measured frames. The partial grid with `-LegacyCompact` compacted 86,321 of 86,321. Both reported native indirect submission, 250 playing and 250 paused samples, zero fallback and zero missing reports. Local logs under `target/voxel-visibility/pre-7c7b-20261219-183200/` verify invocation and reporting only. Matched comparisons and interactive review remain in C.
+
+##### C · Verify and review
+
+**Interactive review after B.** The user reported `cargo dev` good after testing the standard build with `view soldier_cowboy_pink -a running --graphics high`. Individual interactions were not reported separately.
+
+**Unsupported backend · `4a17ab4`.** With `WGPU_BACKEND=dx12`, `animatrwr benchmark --headless --graphics high --submission indirect` logged the Vulkan requirement and exited with code 1 without publishing timings. The final message reported a 30 s readiness timeout.
+
+**Follow-up · Strict High benchmark startup**
+
+- [ ] Reject a permanently unsupported backend or insufficient device limits as soon as the renderer knows the reason. Report the specific requirement, exit non-zero and publish no timings. Keep the readiness timeout for temporary pipeline preparation and preserve interactive fallback. Verify with a cold Vulkan start and a forced unsupported configuration. Retain the [1× MSAA negative control](#d3--measure-and-decide) now that DX12 is supported.
+
+**Follow-up · F7 pipeline preparation and logging**
+
+- [ ] Keep [lazy compilation](../../crates/bevy_voxel_anim/src/render/indirect/hybrid.rs) initially. Off and Counts share a pipeline. Point colours and Depth each request another variant on first use. Distinguish queued or compiling variants from unsupported MSAA and compilation failures.
+- [ ] Log routine preparation at `DEBUG`. Keep genuine fallback reasons at `INFO` and surface compilation failures with their cause. Cycle F7 twice from a cold start and verify that a stable base pipeline reuses all three variants.
+- [ ] If first-use delays are distracting, compare prewarming all three variants on High startup with lazy compilation. Measure startup cost and first-switch latency before adopting it. Leave lower profiles untouched.
+
+- [x] Run locked workspace checks, formatting, tests and strict Clippy on a standard build. Exercise the standalone plugin and build both offline examples. Run the ignored GPU submission and F12 tests without feature flags, including the playing partial grid. Check unsupported configurations and strict benchmark failure reporting.
+- [x] Compare High against Medium indirect for image parity and against the probe build for regressions. Cover the cowboy zoom, full and partial grids, playing and paused. Check GPU allocations on lower profiles. Follow the [LAB BENCH workflow](../skills/benchmark-lab-bench/SKILL.md) for matched release timings. Record the active path and any limitations.
+- [x] Update the README, renderer guide, visibility tools and affected skills. Record the user’s `cargo dev -- view soldier_cowboy_pink -a running --graphics high` review. Check F7 through all modes, partial-grid playback, resizing, scene changes and F12.
+
+**Image parity · `8408af3` vs `4a17ab4`.** Ran both [viewer comparisons](../../tests/voxel_submission/interactive.rs) on each revision, enabling `visibility-probe` only for the earlier build. The playback test resets the clip clock eight updates before capture and advances normally at 16 ms per update, independent of readback delays. Each build matched Medium indirect byte for byte in 14 paused and 14 playing captures. These cover the pink cowboy at the 16 px boundary and extreme zoom, near clipping, three viewport sizes, full and partial grid views, scene changes and a 1× MSAA bypass followed by recovery.
+
+The two temporary test harnesses saved the High RGBA frames before comparison. **All 31 hashes matched across revisions**, including point colours, depth and restored normal colours. Both previews differed from each other and the ordinary image. The F12 tests separately checked unfiltered direct capture with changing live previews and moving poses. Rebuildable evidence is under `target/voxel-visibility/pre-7c7c-4a17ab4/` with hashes in `image-parity.csv`.
+
+**Automated verification.** Passed `cargo fmt --all --check`, `cargo check --workspace --all-targets --locked`, `cargo test --workspace --locked` (351 passed, 50 ignored), strict Clippy for the workspace and standalone catalogue, and `scripts/benchmark/Test-Report.ps1`. An overlapping snapshot build displaced a library during a doctest. The full suite passed on a sequential rerun. Run snapshot builds separately from workspace checks when sharing a target directory.
+
+- `cargo test --locked -p bevy_voxel_anim --lib` passed 67 tests. Ran the ignored `startup_only_installs_requested_render_resources` and `compact_points_and_commands` tests separately. Only the compacted request installed the hybrid resources and live diagnostics in the six startup configurations. This checks resource registration, without estimating driver allocations.
+- `cargo test --locked --test voxel_submission -- --ignored --test-threads=1` passed all six tests. Over 120 monitored frames, the playing partial grid varied from 118 to 121 members with nine distinct readings and no missing samples. `cargo test --locked -p animatrwr --lib f12_preserves -- --ignored --test-threads=1` passed all five tests. Repeated Bevy app setup logged the known global logger message.
+- `cargo build --locked --features visibility-probe --example voxel_visibility --example visibility_sweep` passed. Only offline replay, sweep controls and detailed counters require the feature.
+
+**Matched release timings.** Five headless series under the same evidence directory. Each used `Compare-LabBench.ps1 -Preset standard -Pairs 3` with alternating A/A and A/B pairs. RTX 5070 Ti, Vulkan 617.42, 800 × 600, 4× MSAA, en-GB, vanilla `running`, 266 models, 562,442 points, local transport 150–175°, sticks off. All 60 processes reported native compute-indirect, 500 playing dispatches, 500 paused reuses and no fallback or missing reports. All 33 compacted runs covered every submitted member.
+
+- `build-*` compares `8408af3` with `visibility-probe` (SHA-256 prefix `150C29FE`) against standard `4a17ab4` (`E6B2109D`). Both used `cargo build --release --locked --bin animatrwr` with the feature added only to the baseline. Pass `-RenderPath compact-indirect -LegacyCompact` to request the same path on each.
+- `path-*` compares Medium indirect against High in standard `4a17ab4` with `-BaselinePath compute-indirect -CandidatePath compact-indirect`. Repeated the full grid after the first series showed slower playback. Use `-Grid partial` for the closer camera.
+
+Times in ms. A and B show medians across the three A/B runs per side. Deltas are the median paired B − A. Noise is the largest absolute paired A/A change. Positive means slower.
+
+| Series | State | A | B | Delta | Change | Noise | B faster | p95 delta |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Build · full | Playing | 1.484 | 1.507 | +0.023 | +1.55% | 0.079 | 1/3 | +0.044 |
+| Build · full | Paused | 1.406 | 1.378 | −0.061 | −4.24% | 0.028 | 3/3 | −0.104 |
+| Build · partial | Playing | 1.485 | 1.445 | +0.029 | +2.07% | 0.041 | 1/3 | +0.018 |
+| Build · partial | Paused | 1.347 | 1.345 | −0.010 | −0.74% | 0.126 | 2/3 | −0.128 |
+| Path · full | Playing | 1.367 | 1.418 | +0.077 | +5.51% | 0.048 | 0/3 | +0.090 |
+| Path · full | Paused | 1.258 | 1.315 | +0.064 | +5.12% | 0.093 | 1/3 | +0.124 |
+| Path · full repeat | Playing | 1.387 | 1.442 | +0.064 | +4.64% | 0.033 | 1/3 | −0.033 |
+| Path · full repeat | Paused | 1.311 | 1.360 | +0.049 | +3.74% | 0.114 | 0/3 | +0.017 |
+| Path · partial | Playing | 1.416 | 1.475 | +0.086 | +6.07% | 0.083 | 1/3 | +0.403 |
+| Path · partial | Paused | 1.306 | 1.367 | +0.061 | +4.67% | 0.091 | 1/3 | +0.041 |
+
+**Recommendation.** Retain explicit High. Promoting the same renderer showed no clear playback regression. High took longer than Medium indirect in five of six full-grid playback pairs. Both paused path differences fell within noise. Treat partial grids, p95 and transitions as exploratory. No windowed comparisons were run, so these intervals cannot predict displayed FPS.
+
+**Promotion checkpoint · Signed off.** Retain High as an explicit choice in standard builds, Auto on vertex/direct and the 16 px cutoff. Keep [adaptive bypass and caching](#7c6--reuse-or-bypass-compaction) deferred. The strict startup follow-up can proceed independently of surface opacity.
+
+#### Pre-7C.7D — Investigate DX12 compatibility for High
+
+Can DX12 use the existing compaction shaders without losing a visible sample? At Checkpoint C the [eligibility check](../../crates/bevy_voxel_anim/src/render/indirect/hybrid.rs) admitted only Vulkan because that is where we validated 4× MSAA coverage. The RTX 5070 Ti reported native indirect draws and first-instance support under DX12 in C. That run stopped before compaction, so it established neither image parity nor performance.
+
+##### D.1 · Establish the backend controls
+
+- [x] Use `639c934` as the signed-off reference. Run Medium indirect on the same adapter with `WGPU_BACKEND=vulkan` and `WGPU_BACKEND=dx12` in separate processes. Verify the actual backend, driver, 4× MSAA, device limits and active path in each log. Keep Auto, lower profiles and the 16 px cutoff unchanged.
+- [x] In an isolated trial, admit DX12 alongside Vulkan in the backend check and report the actual backend in the activation log. Retain every other eligibility check. Start with identical shaders and tolerances. Distinguish missing capabilities from shader compilation failures and temporary pipeline preparation.
+
+**Control · `639c934`.** The signed-off release (`E6B2109D`) ran `benchmark --headless --graphics medium --submission indirect` with both backends on the RTX 5070 Ti at 800 × 600, 4× MSAA. Vulkan (617.42) and DX12 (32.0.16.1742) both reported native indirect execution, first instance, counted draws, 1,024 workgroup invocations and 134,217,727 maximum centres. The respective storage buffer limits per shader stage were 524,288 and 262,144. Each Quick run covered 250 playing and 250 paused samples with zero missing or fallback reports. Logs under `target/voxel-visibility/pre-7c7d-b459a45/`.
+
+**Trial.** Exported `639c934` to `src-trial/` under the evidence directory and named the release binary `dx12_trial` to protect the reference. The trial accepted either backend, logged adapter eligibility and distinguished 1× MSAA, queued compilation and pipeline errors. No shader, tolerance or device limit changed. Shared workgroup storage was 49,152 bytes on Vulkan and 32,768 bytes on DX12 against a 512-byte requirement. Both strict `benchmark --headless --graphics high --submission indirect` smoke runs went from pending to active on the requested backend. Each compacted all 133,000 submitted members without fallback. These runs establish readiness only.
+
+##### D.2 · Verify coverage and image parity
+
+- [x] Check the four hardcoded [sample positions](../../crates/bevy_voxel_anim/src/render/diagnostics/projection.wgsl) against hardware coverage on each backend. Run the [ownership and redraw probe](../../tools/voxel-visibility/README.md#test-the-indirect-redraw) on small controls first, then the full matrix. Inspect subpixel edges, shared diagonals, reverse-Z ties and outline-only samples. Record any probe-specific capability limits separately.
+- [x] Require **zero missing hardware winners** on each backend. Extra retained points cost work but preserve the image. If coverage differs, isolate sample locations, rounding and depth precision before changing the 1/256 px margin or four-ULP tolerance. Keep the offline 127 px audit distinct from the live 16 px path.
+- [x] Repeat [C’s 31 captures](#c--verify-and-review) on each backend. Require byte-identical High and Medium indirect images on the same backend for the 14 paused and 14 playing views. Check both F7 previews and restoration, playing partial-grid counts, 1× MSAA bypass and recovery, and direct F12 capture. Compare the two Medium controls first when investigating any cross-backend pixel difference.
+
+**Sample calibration.** A local wgpu test (`sample_grid.rs`) swept right and bottom edges in steps of 1/256 px on a 256 × 2 target, reading fragment sample masks before resolve. Each lane switched on once per axis. Both backends gave `(96,32) (224,96) (32,160) (160,224)` in shader order. These measurements apply to the tested adapter and driver.
+
+**Offline redraw.** For each backend, ran `voxel_visibility controls small <output> --redraw` then `python tools/voxel-visibility/compare.py --redraw --output <output>`. Each repeated matrix covered 216 ownership frames and 220 redraws at 800 × 600 and 1920 × 1080. The strict compute estimate disagreed with hardware around edges and depth ties. The conservative 1/256 px and four-ULP mask retained every required point. At the offline 127 px limit all 23,705 commands per pass produced **zero differences in owner, depth, colour or resolved pixel** relative to that backend’s full hardware draw.
+
+| Per pass | Strict edge / ordering differences | Hardware winners | Conservative survivors | Missing | Extra | Outline-only contributors |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Vulkan | 1,581 / 48 | 10,166,492 | 10,380,042 | 0 | 213,550 | 527,714 |
+| DX12 | 1,306 / 16 | 10,166,490 | 10,380,042 | 0 | 213,552 | 527,710 |
+
+**Live 16 px path.** The isolated [viewer tests](../../tests/voxel_submission/interactive.rs) saved the 31 High frames and both sets of 28 Medium controls. High matched its own backend’s Medium control byte for byte for every playing and paused view. Across backends, five grid views differed by one pixel each in both Medium and High. All three preview and restoration frames agreed. All 31 Vulkan High frames still matched C. The 1× MSAA view bypassed compaction, then returned to 4× successfully.
+
+Both backends showed nine distinct F7 readings over 120 playing partial-grid frames with no gaps. Repeating the full diagnostic cycle reproduced both preview images and normal colours. Only the first cycle queued the two additional variants. All five `f12_preserves` tests passed on each backend.
+
+**Separate DX12 finding.** `gpu_visibility_matches_moving_grid_and_secondary_cameras` failed at shot 1 when switching 119 partial-grid members from direct to GPU-counted submission. The same failure occurred twice on the unchanged reference and twice in the trial. This test uses Medium `gpu-indirect`. High uses CPU-counted indirect runs. The High comparison, ordinary Medium indirect and F12 checks passed independently.
+
+- [ ] Investigate DX12 GPU-counted submission separately. With `WGPU_BACKEND=dx12` run `cargo test --locked --test voxel_submission gpu_visibility_matches_moving_grid_and_secondary_cameras -- --ignored --test-threads=1 --nocapture`. An additional instrumented rerun found 100,275 changed pixels at 800 × 600. Of 101,478 foreground pixels, 100,172 became background. Compare the GPU count, command buffer, per-view offsets and actual draw execution against Vulkan. Check a single camera before attributing the loss to secondary views. Avoid DX12 `gpu-indirect` pending diagnosis.
+
+##### D.3 · Measure and decide
+
+- [x] After parity passes, follow the [LAB BENCH workflow](../skills/benchmark-lab-bench/SKILL.md). Use one release binary and separate Standard series per backend and grid. Compare Medium indirect against High with three A/A and three A/B pairs per series. Record playing and paused medians, p95, noise, actual compaction and fallback. Keep the runner’s adapter checks intact. Treat DX12 headless results as exploratory until calibrated.
+- [x] Verify viewer fallback and strict benchmark rejection on an unsupported configuration. Review cold startup and repeated F7 cycles. Record tested hardware, any gaps in coverage and remaining portability risks.
+
+**Headless Standard · `639c934` with the isolated trial.** Used `Compare-LabBench.ps1 -Baseline target/release/dx12_trial.exe -BaselinePath compute-indirect -CandidatePath compact-indirect -Preset standard -Pairs 3` with separate `-Grid full` and `-Grid partial` series per backend. Logs in `path-<backend>-<grid>/` under the D.1 evidence directory. Binary SHA-256 prefix `77F88644`. Same vanilla workload as C. All 48 runs used native indirect submission with 500 dispatches, 500 reuses, no missing reports or fallback. All 12 High runs compacted every submitted member.
+
+Times in ms. Each path shows the median of its three A/B run medians and p95s. Change is the median paired difference in frame medians (High − Medium). Noise is the largest absolute A/A difference in medians.
+
+| Backend · grid | State | Medium median / p95 | High median / p95 | Change | Noise | High faster |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Vulkan · full | Playing | 1.278 / 1.537 | 1.364 / 1.798 | +0.074 | 0.040 | 0/3 |
+| Vulkan · full | Paused | 1.186 / 1.443 | 1.304 / 1.706 | +0.118 | 0.016 | 0/3 |
+| Vulkan · partial | Playing | 1.375 / 2.076 | 1.326 / 1.733 | −0.063 | 0.018 | 2/3 |
+| Vulkan · partial | Paused | 1.230 / 1.700 | 1.326 / 1.916 | +0.056 | 0.083 | 1/3 |
+| DX12 · full | Playing | 1.590 / 2.087 | 1.683 / 2.220 | +0.102 | 0.374 | 0/3 |
+| DX12 · full | Paused | 1.452 / 1.916 | 1.558 / 2.131 | +0.117 | 0.094 | 0/3 |
+| DX12 · partial | Playing | 1.544 / 1.866 | 1.669 / 2.013 | +0.114 | 0.017 | 0/3 |
+| DX12 · partial | Paused | 1.425 / 1.740 | 1.522 / 1.885 | +0.086 | 0.025 | 0/3 |
+
+High took longer in all DX12 pairs. Full-grid playing differences fell within A/A noise. DX12 headless timing remains uncalibrated. Partial-grid results and p95s are exploratory on both backends. No windowed timing runs.
+
+**Negative control.** Forced 1× MSAA on the DX12 trial’s headless benchmark camera. The renderer reported the 4× requirement, then the strict run returned an error after the 30 s readiness timeout without publishing timings. This remains a useful case for early rejection even if DX12 becomes eligible.
+
+**Recommendation.** Permit opt-in High on DX12 with the same 4× MSAA, viewport, storage and compute checks as Vulkan. Preserve the 16 px rule, existing shader and Auto. Only one NVIDIA adapter and driver were tested. Repeat the coverage matrix on other hardware before making broader claims. The separate GPU-counted failure needs its own investigation.
+
+**Checkpoint D · Approved.** Support High on both backends. Prefer Vulkan by default and allow explicit DX12 selection. Keep GPU-counted submission separate.
+
+- [x] Admit both backends under the same limits. Report the active backend and update the CLI, [profile contract](plan_00027_point_cloud_render_strategies.md#opt-in-high) and user guidance.
+- [x] Verify the default selection and `WGPU_BACKEND=dx12` in separate processes. Repeat the High image, F12 and strict headless smoke checks on the shipping code.
+
+**Adapter selection.** Bevy 0.20.1 reads `WGPU_BACKEND` in `bevy_render/src/settings.rs`. In `wgpu-core` 30.0.2, `src/instance.rs` registers Vulkan before DX12 and uses a stable sort by device type. Vulkan therefore wins equal rankings. Keep the normal adapter request so a suitable DX12 device can win when Vulkan is unavailable or on a lower-ranked GPU. The plugin checks the host's device without selecting a second one.
+
+**Verification · working tree on `b459a45`.** Formatting, locked workspace all-target checks and both strict Clippy checks passed. `cargo test --workspace --locked` passed 352 tests with 50 ignored, including a new backend and device-limit test among the passes.
+
+On the RTX 5070 Ti, ran `cargo test --locked --test voxel_submission -- --ignored --test-threads=1` and `cargo test --locked --lib f12_preserves -- --ignored --test-threads=1`. Default Vulkan passed six submission and five capture checks. DX12 passed five of each with `--skip gpu_visibility_matches_moving_grid_and_secondary_cameras` on the submission suite due to the separate [GPU-counted issue](#d2--verify-coverage-and-image-parity).
+
+Both debug `benchmark --headless --graphics high` Quick smoke runs selected native compute-indirect with 4× MSAA at 800 × 600. The default reported Vulkan and the override reported Dx12. Each compacted all 133,000 submitted members across 250 playing and 250 paused samples with zero fallback or missing reports. Logs under `target/voxel-visibility/pre-7c7d-b459a45/production/`. Use the release trial above for timing evidence.
 
 #### 7C.7 — Preview surface opacity in the viewer
 
@@ -2791,7 +2994,17 @@ The [latest local preview](../../renders/boots-to-hat-3x-eased-5s.webp) keeps th
 - [ ] Offer a manual uniform opacity preview and a reversible boots-to-hat sweep. Use stable per-character height limits, editable width, padding, duration and easing. Compare the two- and five-second 3× presets. Try a selection reveal separately with an off switch and a reduced-motion alternative.
 - [ ] Repeat endpoint, thickness, outline, foreground and rear-character checks in the viewer. Measure extra passes and storage. Review F12 expectations before changing capture behaviour. Share the per-sample surface findings with [Plan 33](plan_00033_screen_space_outlines.md#stage-2--capture-a-reusable-surface) and [Plan 25](plan_00025_compute_rasterisation.md#stage-5--restore-outlines-and-surface-opacity).
 
-**Visual review** — Agree which effects, presets and controls to retain. Decide independently whether High should remain experimental. No automatic reveal or public effect API is assumed.
+##### 7C.7E — Near-camera surface fade
+
+**Decision · Option E.** Preserve close inspection in single view and unrestricted flight in interactive LAB BENCH. Fade the nearest visible surface as it approaches the camera. Keep the camera’s current near plane and movement limits. The 16 px cutoff controls visibility testing cost and has no role in the fade.
+
+- [ ] Start with one affected character. Resolve its winning point per MSAA sample, including outline-only samples, before applying opacity. Use the winning point centre’s positive forward distance from the camera in world units, measured before outline depth bias. A main voxel and its own outline should fade together.
+- [ ] Trial `smoothstep(2.0, 8.0, view_depth)`. Start fully transparent at 2 units or closer, reach 50% at 5 and full opacity at 8 or farther. Treat these as tuning values. Combine the factor with any other surface opacity once, then composite in linear colour before MSAA resolve.
+- [ ] Keep the affected character out of the opaque scene and High’s occluder depth. Even a fully faded winning sample must hide deeper voxels of the same character during self-occlusion. Composite over the scene behind it, respecting nearer walls. At zero opacity leave scene colour and depth untouched.
+- [ ] Approach, enter and exit the running cowboy, then fly through a foreground character with another behind it. Inspect thin limbs, the torso and contours for popping, opaque outline remnants and visible interior layers. Check the near-plane crossing separately. Compare Medium and High with compaction active and bypassed.
+- [ ] Verify ordinary opaque rendering outside the fade range. Measure the additional cost separately. Review overlapping characters with [Plan 25](plan_00025_compute_rasterisation.md#94--investigate-overlapping-transparency) before extending the single-character prototype. Leave F12, CLI exports and timed benchmarks unchanged during the trial.
+
+**Visual review** — Tune the near-camera fade range and agree on defaults and controls. Review opacity independently of the promoted opaque path. No automatic reveal or public effect API is assumed.
 
 ### Stage 8 — Verify and decide
 
@@ -2800,13 +3013,13 @@ The [latest local preview](../../renders/boots-to-hat-3x-eased-5s.webp) keeps th
 - [ ] Repeat matched Standard runs at least three times per finalist and baseline, alternating order. Report playing and paused median and p95, cold entry, warm transitions, memory and run-to-run variation. Use [headless timings](archive/plan_00014_headless_benchmarking.md) only after calibration against the windowed workload.
 - [ ] Run workspace formatting, locked checks, tests and strict Clippy. Document API impacts on mesh construction, materials, cache statistics and capture readiness.
 
-**Checkpoint C** — Decide separately whether to ship High, enable reuse or bypass, and retain interactive opacity. Record supported devices, limitations, skipped experiments and reasons. Review any change to Auto separately. Carry the reference images and findings into Plans 33 and 25.
+**Checkpoint C** — Confirm the promoted High path still passes its checks. Decide separately whether to revisit reuse or bypass and retain interactive opacity. Record supported devices, limitations, skipped experiments and reasons. Review any change to Auto separately. Carry the reference images and findings into Plans 33 and 25.
 
 ## Future research outside the initial comparison
 
 ### Visibility reuse and projected footprint
 
-**Scope for [7C.6](#7c6--reuse-or-bypass-compaction).** Start with unchanged-view reuse and whole-view bypass. Keep mixed draws, kernel changes, coarse visibility and fusion deferred. Compare each experiment separately with both unfiltered and current compacted draws. Keep the full-resolution hardware draw and both layers throughout.
+**Scope if [7C.6](#7c6--reuse-or-bypass-compaction) resumes.** Remeasure after any intervening shader changes. Start with whole-view bypass, then try unchanged-view reuse. Compare each experiment separately with both unfiltered and current compacted draws. Keep the full-resolution hardware draw and both layers throughout.
 
 **Why the closer view costs more.** The [partial camera](../../src/plugins/viewer/camera.rs) moves to 30% of the full offset. At the grid centre a square projects about 3.33× wider and covers 11.11× the area. This is an example at one depth. The [visibility kernel](../../crates/bevy_voxel_anim/src/render/diagnostics/visible.wgsl) visits bounding pixels and four sample locations per pixel for each layer. Depth must cover the footprint. The mask can exit at the first surviving sample.
 
@@ -2818,15 +3031,18 @@ The [latest local preview](../../renders/boots-to-hat-3x-eased-5s.webp) keeps th
 
 Hardware counters are medians of four run medians from the existing A-side timestamp logs. The 4.45× fragment increase alongside 35% fewer vertices supports the footprint hypothesis. Compute loop iterations, atomic collisions, memory bandwidth and lane divergence remain unmeasured.
 
-**1 · Reuse an unchanged view first.**
+**1 · Avoid expensive footprints.**
+
+- [ ] Measure pixel bounds, actual sample visits and early exits per layer against projected width. First try a whole-view bypass when predicted visibility cost exceeds drawing everything. Measure the crossover and use separate enter and exit thresholds. For a mixed path, draw large bypassed points unfiltered in original order. Omitting them as occluders can retain extra work but must never hide a winner.
+
+**2 · Reuse an unchanged view.**
 
 - [ ] Cache the completed remap and indirect commands per view. On a hit, skip job upload, clear, depth, mask, scan and argument writes. Still issue the opaque draw. Keep the buffers valid and verify submission counters. A pause alone cannot establish a hit.
 - [ ] Start with exact input equality or reliable change generations. Cover camera and projection, viewport and sample pattern, visible set and order, geometry, posed centres, transforms, both widths, depth bias, slot and offset assignments, pipeline settings and buffer lifetimes. Invalidate on resize, reallocation, view removal or device recreation. Include opaque scene depth if it later participates. Avoid reading GPU data back to decide.
 - [ ] One moving occluder can uncover a stationary character. Invalidate the entire affected view first. Test paused and static playback, camera drags, a moving foreground actor, slot reuse, empty views and two cameras. Later consider retaining static depth separately, combining it with fresh moving depth and retesting affected masks. Verify hits, misses, invalidation costs and pixel parity against forced recomputation.
 
-**2 · Avoid expensive footprints.**
+**Later experiments · [Plan 34](plan_00034_voxel_visibility_optimisation.md#progress)**
 
-- [ ] Measure pixel bounds, actual sample visits and early exits per layer against projected width. First try a whole-view bypass when predicted visibility cost exceeds drawing everything. Measure the crossover and use separate enter and exit thresholds. For a mixed path, draw large bypassed points unfiltered in original order. Omitting them as occluders can retain extra work but must never hide a winner.
 - [ ] Compare analytic rectangle interiors with exact edge tests along the boundary. Preserve clipping, depth bias, diagonal rules and sample positions. Try testing main then outline in one mask invocation, returning after either survives. Both layers still contribute to depth. Measure divergence and occupancy.
 - [ ] Compare [coarse conservative depth and tile ownership](plan_00025_compute_rasterisation.md#coarse-visibility-and-atomic-contention). Keep fusion with compaction separate. A 7–10 µs scan leaves little direct saving compared with depth traversal.
 
@@ -2941,4 +3157,7 @@ flowchart LR
 | 7C · Performance | [7C.2c.4C](#7c2c4--verify-parity-and-measure-the-hybrid-path) · `0e4c2f1` · 48 Standard processes, 16 timestamp runs and two command audits | Full-grid GPU time fell, partial-grid GPU time rose. No frame-time win. Review before 7C.3. |
 | 7C · Reproducibility | [7C.2b.1](#7c2b1--preserve-the-visibility-research-infrastructure) · Opt-in feature and two 216-frame runs | All counters reproduced. Review before changing the mask. |
 | 7C · Surface opacity | [7C.3](#7c3--fade-the-winning-surface) · `93aaea3` · opaque and transparent endpoints matched, half opacity independent of thickness | Positive initial visual feedback. Probe retention and production integration remain open. |
+| 7C · Interactive High | [7C.4](#7c4--try-high-in-the-viewer) · User reported at most 3 ms during zoom in the [16 px trial](plan_00034_voxel_visibility_optimisation.md#16-px-trial). Extreme close-ups still looked unusual. | Keep 16 px for comparison. Pursue Option E for appearance separately from adaptive bypass. |
+| Pre-7C.7 · [Promote High](#pre-7c7--promote-voxel-visibility) | `8408af3` → `4a17ab4` · 31 matching captures · 60 Standard runs · User reports `cargo dev` good | [Signed off](#c--verify-and-review) · High opt-in, Auto unchanged. Track early rejection of unsupported strict runs separately. |
+| Pre-7C.7D · [DX12 compatibility](#pre-7c7d--investigate-dx12-compatibility-for-high) | `639c934` trial · No missing winners · 31 captures per backend · 48 Standard runs | [Approved](#d3--measure-and-decide) · Prefer Vulkan, allow DX12 High. Keep DX12 GPU-counted submission separate. |
 | C · Production recommendation | | |

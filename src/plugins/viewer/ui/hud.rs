@@ -356,6 +356,7 @@ fn update_line(text: &mut Mut<Text>, node: &mut Mut<Node>, value: String) {
 }
 
 fn update_frame_stats(
+    diagnostics: Option<Res<bevy_voxel_anim::diagnostics::VisibilityDiagnostics>>,
     time: Res<Time>,
     viewer: Res<AnimationViewer>,
     messages: Res<Hud>,
@@ -385,8 +386,50 @@ fn update_frame_stats(
     );
     value.push_str(" | ");
     value.push_str(&stats.count_label);
+    if let Some(live) = diagnostics {
+        append_visibility(&mut value, &messages, &live);
+    }
     if **text != value {
         **text = value;
+    }
+}
+
+fn append_visibility(
+    text: &mut String,
+    hud: &Hud,
+    live: &bevy_voxel_anim::diagnostics::VisibilityDiagnostics,
+) {
+    use bevy_voxel_anim::diagnostics::{VisibilityMode, VisibilityReading};
+    if live.mode == VisibilityMode::Off {
+        return;
+    }
+    text.push('\n');
+    let label = match live.reading {
+        VisibilityReading::Pending => hud.msg_visibility_pending(),
+        VisibilityReading::Empty => hud.msg_visibility_counts("0", "0"),
+        VisibilityReading::Bypassed => hud.msg_visibility_bypassed(),
+        VisibilityReading::Unavailable => hud.msg_visibility_unavailable(),
+        VisibilityReading::Sample {
+            submitted,
+            retained,
+        } => {
+            let grouped = |n: u32| {
+                let mut result = String::new();
+                write_count(&mut result, n as usize);
+                result
+            };
+            hud.msg_visibility_counts(grouped(retained), grouped(submitted))
+        }
+    };
+    text.push_str(&label);
+    if matches!(live.reading, VisibilityReading::Sample { .. }) {
+        let mode = match live.mode {
+            VisibilityMode::Points => hud.msg_visibility_points(),
+            VisibilityMode::Depth => hud.msg_visibility_depth(),
+            _ => return,
+        };
+        text.push_str(" | ");
+        text.push_str(&mode);
     }
 }
 
@@ -665,6 +708,31 @@ mod tests {
         assert_eq!(
             value.replace(['\u{2068}', '\u{2069}'], ""),
             "Voxels: 562,442 gpu"
+        );
+    }
+
+    #[test]
+    fn live_counts_do_not_replace_the_scene_total() {
+        use bevy_voxel_anim::diagnostics::{
+            VisibilityDiagnostics, VisibilityMode, VisibilityReading,
+        };
+        let app = crate::plugins::viewer::tests::embedded_viewer(App::new());
+        let hud = app.world().resource::<Hud>();
+        let mut text = count_text(hud, 562_442);
+        append_visibility(
+            &mut text,
+            hud,
+            &VisibilityDiagnostics {
+                mode: VisibilityMode::Counts,
+                reading: VisibilityReading::Sample {
+                    submitted: 364_367,
+                    retained: 84_963,
+                },
+            },
+        );
+        assert_eq!(
+            text.replace(['\u{2068}', '\u{2069}'], ""),
+            "Voxels: 562,442 gpu\n84,963 retained / 364,367 submitted"
         );
     }
 }

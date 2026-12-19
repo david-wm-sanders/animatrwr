@@ -4,11 +4,12 @@ use clap::{Args, ValueEnum, error::ErrorKind};
 
 #[derive(Clone, Copy, Debug, Default, Args)]
 pub(crate) struct GraphicsArgs {
-    /// Auto and low use vertex skinning. Medium requests compute skinning.
+    /// Auto and low use vertex skinning. Medium uses compute skinning.
+    /// High adds voxel compaction in view and benchmark (Vulkan or DX12, 4x MSAA).
     #[arg(long,value_enum,default_value_t=Profile::Auto,help_heading="Graphics")]
     graphics: Profile,
-    /// Auto draws directly. Indirect modes require medium. Experimental gpu-indirect
-    /// builds counted draws on the GPU for view and benchmark only.
+    /// Auto selects indirect for High and direct otherwise. Experimental gpu-indirect
+    /// builds counted draws on the GPU for Medium in view and benchmark only.
     #[arg(long,value_enum,default_value_t=Submission::Auto,help_heading="Graphics")]
     submission: Submission,
 }
@@ -19,6 +20,8 @@ enum Profile {
     Auto,
     Low,
     Medium,
+    /// Compact voxels before indirect drawing in view and benchmark only.
+    High,
 }
 #[derive(Clone, Copy, Debug, Default, ValueEnum)]
 enum Submission {
@@ -35,6 +38,15 @@ impl GraphicsArgs {
         fallback: VoxelFallback,
     ) -> clap::error::Result<VoxelRenderPreferences> {
         let path = match (self.graphics, self.submission) {
+            (Profile::High, Submission::Auto | Submission::Indirect) => {
+                return Ok(VoxelRenderPreferences::compacted_with_fallback(fallback));
+            }
+            (Profile::High, _) => {
+                return Err(clap::Error::raw(
+                    ErrorKind::ArgumentConflict,
+                    "High requires --submission indirect or auto.",
+                ));
+            }
             (Profile::Medium, Submission::GpuIndirect) => {
                 return Ok(VoxelRenderPreferences::gpu_indirect(fallback));
             }
@@ -43,7 +55,7 @@ impl GraphicsArgs {
             (_, Submission::Indirect | Submission::GpuIndirect) => {
                 return Err(clap::Error::raw(
                     ErrorKind::ArgumentConflict,
-                    "indirect submission requires --graphics medium",
+                    "Use --graphics medium for indirect or gpu-indirect submission.",
                 ));
             }
             _ => VoxelPath::VertexDirect,
@@ -52,6 +64,12 @@ impl GraphicsArgs {
     }
 
     pub(crate) fn resolve_capture(self) -> clap::error::Result<VoxelRenderPreferences> {
+        if matches!(self.graphics, Profile::High) {
+            return Err(clap::Error::raw(
+                ErrorKind::ArgumentConflict,
+                "High is available in view and benchmark only. Use --graphics medium --submission indirect for rendering.",
+            ));
+        }
         if matches!(self.submission, Submission::GpuIndirect) {
             return Err(clap::Error::raw(
                 ErrorKind::ArgumentConflict,
@@ -66,6 +84,7 @@ impl GraphicsArgs {
             Profile::Auto => "auto",
             Profile::Low => "low",
             Profile::Medium => "medium",
+            Profile::High => "high",
         };
         let submission = match self.submission {
             Submission::Auto => "auto",

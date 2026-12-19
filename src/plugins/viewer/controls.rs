@@ -19,6 +19,7 @@ pub(super) fn register(app: &mut App) {
         (
             display_shortcuts,
             rotation_shortcut,
+            visibility_shortcut,
             model_shortcuts,
             playback_shortcuts,
         )
@@ -27,6 +28,24 @@ pub(super) fn register(app: &mut App) {
                 frame.interactive && !search.open
             }),
     );
+}
+
+fn visibility_shortcut(
+    frame: Res<Frame>,
+    diagnostics: Option<ResMut<bevy_voxel_anim::diagnostics::VisibilityDiagnostics>>,
+) {
+    use bevy_voxel_anim::diagnostics::{VisibilityMode, VisibilityReading};
+    if let Some(mut diagnostics) = diagnostics
+        && frame.has(Control::Diagnostics)
+    {
+        diagnostics.mode = match diagnostics.mode {
+            VisibilityMode::Off => VisibilityMode::Counts,
+            VisibilityMode::Counts => VisibilityMode::Points,
+            VisibilityMode::Points => VisibilityMode::Depth,
+            VisibilityMode::Depth => VisibilityMode::Off,
+        };
+        diagnostics.reading = VisibilityReading::Pending;
+    }
 }
 
 fn rotation_shortcut(frame: Res<Frame>, mut rotation: ResMut<bevy_voxel_anim::RotationSettings>) {

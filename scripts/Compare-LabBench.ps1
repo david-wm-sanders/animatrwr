@@ -14,7 +14,7 @@ Omit path options for the binary's default, including legacy builds.
 Each run keeps the exact argument array, exit code, stdout, stderr and parsed
 metrics. pairs.csv contains B minus A for every pair. summary.csv reports
 the median paired change against the largest absolute A/A change.
-The compact-indirect experiment requires a build with visibility-probe.
+The compact-indirect path requests --graphics high.
 Compare it with compute-indirect on the same binary. Both use CPU-counted
 runs. The candidate compacts points within each draw on the GPU.
 
@@ -23,6 +23,9 @@ Check legacy submission paths separately on the actual binaries.
 For legacy builds only, include experimental-compute-skinning or
 experimental-multi-draw in -BaselineBuild and -CandidateBuild to require
 the corresponding device capability logs.
+.PARAMETER LegacyCompact
+Use the old Medium indirect --compact-voxels spelling for compact-indirect
+runs when comparing against a pre-promotion visibility-probe build.
 .PARAMETER BenchmarkArgs
 Shared additional CLI arguments, for example @('--package','game/vanilla').
 Use -Grid, -Skeleton, -Preset and -Windowed to select the workload.
@@ -49,6 +52,7 @@ param(
     [ValidateSet('full','partial')][string] $Grid = 'full',
     [ValidateSet('off','overlay')][string] $Skeleton = 'off',
     [switch] $Windowed,
+    [switch] $LegacyCompact,
     [string[]] $BenchmarkArgs = @(),
     [string] $BaselineRevision,
     [string] $BaselineBuild,
@@ -123,6 +127,9 @@ function Invoke-BenchProcess($Binary, [string[]] $Arguments, [string] $Directory
 }
 
 if ($CompareOverlay -and $Skeleton -ne 'off') { throw 'Overlay trial requires a sticks-off baseline.' }
+if ($LegacyCompact -and 'compact-indirect' -notin @($RenderPath, $BaselinePath, $CandidatePath)) {
+    throw '-LegacyCompact requires a compact-indirect render path.'
+}
 if ($BenchmarkArgs -match '^--(headless|preset|grid|skeleton|graphics|submission|compact-voxels)(=|$)') {
     throw 'Use the workload parameters instead of overriding them in -BenchmarkArgs.'
 }
@@ -173,7 +180,7 @@ $results = foreach ($kind in $series) {
             try {
                 $path = if ($trial) { $CandidatePath } else { $BaselinePath }
                 $arguments = $common + @('--skeleton',$overlay)
-                if ($path) { $arguments += Get-RenderArguments $path }
+                if ($path) { $arguments += Get-RenderArguments $path -LegacyCompact:$LegacyCompact }
                 $code = Invoke-BenchProcess $binary $arguments $dir
                 $stdout = [IO.File]::ReadAllText((Join-Path $dir 'stdout.log'))
                 $stderr = [IO.File]::ReadAllText((Join-Path $dir 'stderr.log'))

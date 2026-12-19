@@ -3,7 +3,6 @@
 mod bindings;
 mod characters;
 mod compute;
-#[cfg(feature = "visibility-probe")]
 pub mod diagnostics;
 mod draw;
 mod extract;
@@ -118,7 +117,19 @@ fn billboard_shader(server: &AssetServer) -> Handle<Shader> {
 }
 
 fn register_paths(app: &mut App) {
-    let request = *app.world().resource::<crate::VoxelRenderPreferences>();
+    let mut request = *app.world().resource::<crate::VoxelRenderPreferences>();
+    // Translate the original benchmark marker once for existing plugin hosts.
+    if request.path() == VoxelPath::ComputeIndirect
+        && !request.compacts_voxels()
+        && app
+            .world()
+            .contains_resource::<diagnostics::CompactBenchmark>()
+    {
+        request = crate::VoxelRenderPreferences::compacted_with_fallback(
+            crate::VoxelFallback::RequireRequested,
+        );
+        app.insert_resource(request);
+    }
     let compute = request.path() != VoxelPath::VertexDirect;
     let visibility = request.gpu_visibility()
         || (request.path() == VoxelPath::ComputeIndirect
@@ -134,10 +145,9 @@ fn register_paths(app: &mut App) {
     if request.gpu_visibility() {
         bevy::asset::embedded_asset!(app, "voxel_commands.wesl");
     }
-    #[cfg(feature = "visibility-probe")]
-    let compact = app
-        .world()
-        .contains_resource::<diagnostics::CompactBenchmark>();
+    if request.compacts_voxels() && request.fallback() == crate::VoxelFallback::Allow {
+        app.init_resource::<diagnostics::VisibilityDiagnostics>();
+    }
     let render = app.sub_app_mut(RenderApp);
     status::register(render, request);
     if compute {
@@ -147,9 +157,7 @@ fn register_paths(app: &mut App) {
         visibility::register(render, request.gpu_visibility());
     }
     match request.path() {
-        #[cfg(feature = "visibility-probe")]
-        VoxelPath::ComputeIndirect if compact => {
-            assert_eq!(request.fallback(), crate::VoxelFallback::RequireRequested);
+        VoxelPath::ComputeIndirect if request.compacts_voxels() => {
             indirect::hybrid::register(render);
         }
         VoxelPath::ComputeIndirect => indirect::register(render),
@@ -207,17 +215,23 @@ fn startup_only_installs_requested_render_resources() {
     use bevy::render::render_resource::PipelineCache;
 
     let gpu = crate::point_pool::tests::new_device();
-    for (path, probe) in [
-        (VertexDirect, false),
-        (ComputeDirect, false),
-        (ComputeIndirect, false),
-        (ComputeIndirect, true),
-        (GpuIndirect, false),
+    for (path, probe, compact) in [
+        (VertexDirect, false, false),
+        (ComputeDirect, false, false),
+        (ComputeIndirect, false, false),
+        (ComputeIndirect, true, false),
+        (GpuIndirect, false, false),
+        (ComputeIndirect, false, true),
     ] {
         let mut app = App::new();
+        let request = if compact {
+            crate::VoxelRenderPreferences::compacted()
+        } else {
+            crate::VoxelRenderPreferences::new(path, default())
+        };
         app.add_plugins((MinimalPlugins, AssetPlugin::default()))
             .init_asset::<Shader>()
-            .insert_resource(crate::VoxelRenderPreferences::new(path, default()));
+            .insert_resource(request);
         if probe {
             app.init_resource::<visibility::VoxelVisibilityProbe>();
         }
@@ -225,12 +239,24 @@ fn startup_only_installs_requested_render_resources() {
         render
             .insert_resource(app.world().resource::<AssetServer>().clone())
             .insert_resource(gpu.0.clone())
+            .insert_resource(gpu.2.clone())
             .insert_resource(gpu.3.clone())
             .insert_resource(PipelineCache::new(gpu.0.clone(), true));
         app.insert_sub_app(RenderApp, render);
         register_paths(&mut app);
+        let live = app
+            .world()
+            .get_resource::<diagnostics::VisibilityDiagnostics>();
+        assert_eq!(
+            live.map(|d| d.mode),
+            compact.then_some(diagnostics::VisibilityMode::Off)
+        );
         let world = app.sub_app_mut(RenderApp).world_mut();
         world.run_schedule(RenderStartup);
+        assert_eq!(
+            world.contains_resource::<indirect::hybrid::Hybrid>(),
+            compact
+        );
         assert_eq!(
             world.contains_resource::<skinning::Pipelines>(),
             path != VertexDirect

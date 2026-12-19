@@ -37,7 +37,9 @@ Record both keys and the reported origin. Each export uses only the selected pac
 
 ## Render the requested pose or sequence
 
-Photographrwr supports three paths in the standard build. GPU-built indirect submission remains exclusive to the viewer and LAB BENCH. Omit graphics flags for vertex/direct. Use `--graphics medium` for compute/direct and add `--submission indirect` for CPU-built multi-draw. Apply the same flags to `outline_references` when comparing scenes. CLI exports require the selected path for each voxel frame. Skeleton-only shots have no voxel submission. F12 follows the live skinning method and uses direct draws on its own camera when the viewer uses GPU-built submission.
+Photographrwr supports three paths in the standard build. Omit graphics flags for vertex/direct. Use `--graphics medium` for compute/direct and add `--submission indirect` for CPU-built multi-draw. Apply the same flags to `outline_references` when comparing scenes. CLI exports require the selected path for each voxel frame. Skeleton-only shots have no voxel submission.
+
+High and GPU-built indirect submission are exclusive to the viewer and LAB BENCH. Use Medium indirect for an unfiltered CLI reference to High. F12 keeps the live skinning method and draws directly on its own camera in High or GPU-built mode. It excludes F7 previews. Use the [live visibility checks](../../../tools/voxel-visibility/README.md#try-high-in-the-viewer) to test the compacted image itself.
 
 Use a unique model file stem without its extension. Matching ignores ASCII case. Resolve collisions with an exact XML path relative to `models/`, e.g. `render shot "winter/agent.xml" -o ./renders/agent.png`. An exact animation name or numeric alias wins, followed by an unambiguous case-insensitive match. Quote names containing spaces. Defaults are `still` at zero seconds. If the library lacks `still`, select an available clip explicitly.
 

@@ -51,8 +51,7 @@ pub struct VoxelViewReport {
     /// Indirect members. For GPU counts this is the CPU visibility reference
     /// for the submitted view, never a synchronous GPU readback.
     pub indirect: u32,
-    /// Indirect members drawn with the per-point remap in the opt-in benchmark.
-    #[cfg(feature = "visibility-probe")]
+    /// Indirect members drawn with the per-point remap on this camera.
     pub compacted: u32,
     /// Total draw API calls.
     pub calls: u32,
@@ -159,7 +158,6 @@ pub(super) struct Counts {
     vertex: AtomicU32,
     compute: AtomicU32,
     indirect: AtomicU32,
-    #[cfg(feature = "visibility-probe")]
     compacted: AtomicU32,
     calls: AtomicU32,
 }
@@ -171,7 +169,6 @@ impl Counts {
     pub(super) fn gpu(&self) -> bool {
         self.report.available == Some(VoxelPath::GpuIndirect)
     }
-    #[cfg(feature = "visibility-probe")]
     pub(super) fn record_compacted(&self, members: u32) {
         self.compacted.fetch_add(members, Relaxed);
     }
@@ -202,10 +199,7 @@ impl Counts {
         r.vertex = self.vertex.load(Relaxed);
         r.compute = self.compute.load(Relaxed);
         r.indirect = self.indirect.load(Relaxed);
-        #[cfg(feature = "visibility-probe")]
-        {
-            r.compacted = self.compacted.load(Relaxed);
-        }
+        r.compacted = self.compacted.load(Relaxed);
         r.calls = self.calls.load(Relaxed);
         if r.expected > 0 && !r.matches_request() && r.issue.is_none() {
             r.issue = Some(issue.unwrap_or_else(|| match r.active() {
@@ -297,7 +291,6 @@ fn begin(
             vertex: 0,
             compute: 0,
             indirect: 0,
-            #[cfg(feature = "visibility-probe")]
             compacted: 0,
             calls: 0,
             work: default(),
@@ -311,7 +304,6 @@ fn begin(
                 vertex: default(),
                 compute: default(),
                 indirect: default(),
-                #[cfg(feature = "visibility-probe")]
                 compacted: default(),
                 calls: default(),
             },

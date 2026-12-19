@@ -35,7 +35,6 @@ mod poses;
 mod render;
 mod rotation;
 mod strategy;
-#[cfg(feature = "visibility-probe")]
 pub use render::diagnostics;
 pub use render::status::{
     VoxelRenderStatus, VoxelSkinningWork, VoxelStatusPublished, VoxelViewReport,

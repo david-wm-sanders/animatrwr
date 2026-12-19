@@ -66,6 +66,7 @@ pub struct VoxelPreferenceError;
 pub struct VoxelRenderPreferences {
     path: VoxelPath,
     fallback: VoxelFallback,
+    compact: bool,
 }
 
 impl VoxelRenderPreferences {
@@ -92,7 +93,37 @@ impl VoxelRenderPreferences {
 
     /// Request a known valid path.
     pub const fn new(path: VoxelPath, fallback: VoxelFallback) -> Self {
-        Self { path, fallback }
+        Self {
+            path,
+            fallback,
+            compact: false,
+        }
+    }
+
+    /// Try conservative point compaction on a single indirect view. Other
+    /// configurations retain ordinary billboards, including direct captures.
+    pub const fn compacted() -> Self {
+        Self::compacted_with_fallback(VoxelFallback::Allow)
+    }
+
+    /// Request conservative compaction with an explicit fallback policy.
+    /// Strict callers must wait for a complete compacted view and set a deadline.
+    pub const fn compacted_with_fallback(fallback: VoxelFallback) -> Self {
+        Self {
+            path: VoxelPath::ComputeIndirect,
+            fallback,
+            compact: true,
+        }
+    }
+
+    /// Whether the request includes per-voxel compaction within indirect draws.
+    pub const fn compacts_voxels(self) -> bool {
+        self.compact
+    }
+
+    /// Keep snapshot cameras independent of the live view's visibility buffers.
+    pub const fn direct_capture(self) -> bool {
+        self.compact || self.gpu_visibility()
     }
 
     /// Experimental GPU visibility, masked skinning and counted indirect draws.

@@ -8,6 +8,8 @@ publish = false
 workspace = true
 
 [features]
+# Private render targets, ownership replay and instrumented camera sweeps.
+# Live compaction and asynchronous HUD counts are available without this feature.
 visibility-probe = []
 
 [dependencies]

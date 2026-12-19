@@ -22,7 +22,6 @@ pub(super) struct Audit {
     reuse: usize,
     calls: u64,
     members: u64,
-    #[cfg(feature = "visibility-probe")]
     compact: bool,
 }
 
@@ -50,13 +49,11 @@ fn observe(mut main: ResMut<MainWorld>, mut previous: Local<Option<Sample>>) {
             .get_resource::<VoxelRenderStatus>()
             .and_then(|s| s.view(tag.camera))
             .copied();
-        #[cfg(feature = "visibility-probe")]
-        let compact = main.contains_resource::<bevy_voxel_anim::diagnostics::CompactBenchmark>();
+        let compact = main
+            .resource::<bevy_voxel_anim::VoxelRenderPreferences>()
+            .compacts_voxels();
         let mut run = main.resource_mut::<Run>();
-        #[cfg(feature = "visibility-probe")]
-        {
-            run.audit.compact = compact;
-        }
+        run.audit.compact = compact;
         if let Err(reason) = run.audit.observe(tag, report, preset) {
             run.audit.failure = Some(reason);
         }
@@ -85,7 +82,8 @@ impl Audit {
             matches!(tag.stage, Stage::Playing | Stage::Paused) && tag.frame >= preset.warmup();
         let transition = matches!(tag.stage, Stage::Enter | Stage::Exit | Stage::Playing)
             && tag.frame < TRANSITION;
-        self.ready = report.is_some_and(|r| r.matches_request());
+        self.ready = report
+            .is_some_and(|r| r.matches_request() && (!self.compact || r.compacted == r.indirect));
         let Some(r) = report else {
             return if measured || transition {
                 Err("missing camera submission report".into())
@@ -100,7 +98,7 @@ impl Audit {
             return Err("device changed or render report missing during benchmark".into());
         }
         self.last = Some((r.generation, r.frame));
-        if !self.ready
+        if !r.matches_request()
             && (measured
                 || transition
                 || r.available != Some(r.requested)
@@ -115,7 +113,6 @@ impl Audit {
                 r.expected
             ));
         }
-        #[cfg(feature = "visibility-probe")]
         if (transition || measured) && r.compacted != if self.compact { r.indirect } else { 0 } {
             return Err(format!(
                 "unexpected point compaction coverage ({} of {} members)",
@@ -155,7 +152,6 @@ impl Audit {
         {
             return Err("missing render reports for measured frames or transitions");
         }
-        #[cfg(feature = "visibility-probe")]
         if self.compact {
             println!("LAB BENCH compacted_members={}", self.members);
         }
@@ -197,7 +193,6 @@ mod tests {
                 vertex: 0,
                 compute: 0,
                 indirect: 2,
-                #[cfg(feature = "visibility-probe")]
                 compacted: 0,
                 calls: 1,
                 work: VoxelSkinningWork::Dispatched(1),
@@ -206,7 +201,51 @@ mod tests {
         )
     }
 
-    #[cfg(feature = "visibility-probe")]
+    #[test]
+    fn strict_compaction_waits_during_warmup_and_rejects_bypass_during_sampling() {
+        let (tag, report) = sample();
+        let mut audit = Audit {
+            compact: true,
+            ..default()
+        };
+        audit
+            .observe(
+                Sample {
+                    frame: tag.frame - 1,
+                    ..tag
+                },
+                Some(report),
+                BenchmarkPreset::Quick,
+            )
+            .unwrap();
+        assert!(!audit.ready);
+        for stage in [Stage::Playing, Stage::Paused, Stage::Enter, Stage::Exit] {
+            let frame = if matches!(stage, Stage::Enter | Stage::Exit) {
+                0
+            } else {
+                tag.frame
+            };
+            let mut audit = Audit {
+                compact: true,
+                ..default()
+            };
+            let error = audit
+                .observe(
+                    Sample {
+                        stage,
+                        frame,
+                        ..tag
+                    },
+                    Some(report),
+                    BenchmarkPreset::Quick,
+                )
+                .unwrap_err();
+            assert!(error.contains("compaction coverage"));
+            assert_eq!(audit.samples, [0, 0]);
+            assert_eq!(audit.transitions, 0);
+        }
+    }
+
     #[test]
     fn reject_a_partial_or_unrequested_compact_run() {
         let (tag, mut report) = sample();

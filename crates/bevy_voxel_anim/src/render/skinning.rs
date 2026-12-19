@@ -121,7 +121,6 @@ fn map_ranges(
 }
 
 impl SkinningScratch {
-    #[cfg(feature = "visibility-probe")]
     pub(super) fn posed_centres(&self) -> Option<(&Buffer, &[Range<u32>])> {
         Some((self.buffer.as_ref()?, &self.ranges))
     }
