@@ -48,11 +48,52 @@ impl ComputeEncoder {
     }
 }
 
+/// Upload at most one contiguous span. The caller keeps the last uploaded
+/// values until recording succeeds. A length change always rewrites the prefix.
+#[cfg(feature = "experimental-multi-draw")]
+pub(super) fn upload_changed<T: bytemuck::NoUninit + PartialEq>(
+    data: &mut bevy::render::render_resource::RawBufferVec<T>,
+    previous: &[T],
+    device: &RenderDevice,
+    queue: &RenderQueue,
+) -> usize {
+    let len = data.len();
+    if data.buffer().is_some() && len == previous.len() {
+        let Some(range) = changed_span(data.values(), previous) else {
+            return 0;
+        };
+        let bytes = range.len() * size_of::<T>();
+        if data.write_buffer_range(queue, range).is_ok() {
+            return bytes;
+        }
+    }
+    data.write_buffer(device, queue);
+    len * size_of::<T>()
+}
+
+#[cfg(feature = "experimental-multi-draw")]
+fn changed_span<T: PartialEq>(current: &[T], previous: &[T]) -> Option<std::ops::Range<usize>> {
+    debug_assert_eq!(current.len(), previous.len());
+    let start = current.iter().zip(previous).position(|(a, b)| a != b)?;
+    let last = current.iter().zip(previous).rposition(|(a, b)| a != b)?;
+    Some(start..last + 1)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::point_pool::tests::{new_device, read_buffer};
     use bevy::render::render_resource::{Buffer, BufferDescriptor, BufferUsages};
+
+    #[cfg(feature = "experimental-multi-draw")]
+    #[test]
+    fn upload_span_includes_gaps_but_skips_unchanged_edges() {
+        let old = [0; 5];
+        assert_eq!(changed_span(&old, &old), None);
+        assert_eq!(changed_span(&[0, 0, 1, 0, 0], &old), Some(2..3));
+        assert_eq!(changed_span(&[0, 1, 0, 1, 0], &old), Some(1..4));
+        assert_eq!(changed_span(&[1, 0, 0, 0, 1], &old), Some(0..5));
+    }
 
     fn test_buffer(device: &RenderDevice) -> Buffer {
         device.create_buffer(&BufferDescriptor {

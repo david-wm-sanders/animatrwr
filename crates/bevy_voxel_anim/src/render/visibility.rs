@@ -92,6 +92,7 @@ impl Bounds {
 struct Candidate {
     buffers: BillboardBuffers,
     bounds: Bounds,
+    seen: bool,
 }
 
 pub(super) struct View {
@@ -149,7 +150,8 @@ fn extract(
     draws: Extract<Query<Draw, With<BillboardDraw>>>,
     ranges: Extract<Option<Res<VisibleEntityRanges>>>,
 ) {
-    candidates.draws.clear();
+    // Refresh the bounds and binding requests each frame. Keep the point
+    // lease and pose handle while the same draw remains eligible.
     candidates.views.clear();
     for (camera, render, config, frustum, layers, skip) in &cameras {
         if !config.is_active {
@@ -179,14 +181,23 @@ fn extract(
                 continue;
             }
             view.eligible.push(entity);
-            candidates.draws.entry(entity).or_insert_with(|| {
-                groups.request(buffers, true);
-                Candidate {
-                    buffers: buffers.clone(),
-                    bounds: Bounds::new(world, aabb, sphere, always),
-                }
+            let candidate = candidates.draws.entry(entity).or_insert_with(|| Candidate {
+                buffers: buffers.clone(),
+                bounds: Bounds::default(),
+                seen: false,
             });
+            if !candidate.seen {
+                groups.request(buffers, true);
+                if candidate.buffers != *buffers {
+                    candidate.buffers.clone_from(buffers);
+                }
+                candidate.bounds = Bounds::new(world, aabb, sphere, always);
+                candidate.seen = true;
+            }
         }
         candidates.views.push(view);
     }
+    candidates
+        .draws
+        .retain(|_, candidate| std::mem::take(&mut candidate.seen));
 }

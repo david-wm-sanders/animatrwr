@@ -21,25 +21,27 @@ fn eligibility_keeps_offscreen_draws_but_respects_hierarchy_layers_and_camera_st
     ]));
     let mut spawn = |inherited, layer| {
         let entity = render.spawn_empty().id();
-        main.spawn((
-            RenderEntity::from(entity),
-            BillboardDraw { point_count: 1 },
-            BillboardBuffers {
-                points: points.clone(),
-                poses: pose.clone(),
-            },
-            inherited,
-            ViewVisibility::HIDDEN,
-            RenderLayers::layer(layer),
-            Aabb::from_min_max(Vec3::ZERO, Vec3::ONE),
-        ));
-        entity
+        let source = main
+            .spawn((
+                RenderEntity::from(entity),
+                BillboardDraw { point_count: 1 },
+                BillboardBuffers {
+                    points: points.clone(),
+                    poses: pose.clone(),
+                },
+                inherited,
+                ViewVisibility::HIDDEN,
+                RenderLayers::layer(layer),
+                Aabb::from_min_max(Vec3::ZERO, Vec3::ONE),
+            ))
+            .id();
+        (source, entity)
     };
-    let a = spawn(InheritedVisibility::VISIBLE, 0);
-    let b = spawn(InheritedVisibility::VISIBLE, 0);
-    let frozen = spawn(InheritedVisibility::VISIBLE, 1);
-    let hidden = spawn(InheritedVisibility::HIDDEN, 0);
-    let excluded = spawn(InheritedVisibility::VISIBLE, 2);
+    let (_, a) = spawn(InheritedVisibility::VISIBLE, 0);
+    let (_, b) = spawn(InheritedVisibility::VISIBLE, 0);
+    let (snapshot, frozen) = spawn(InheritedVisibility::VISIBLE, 1);
+    let (_, hidden) = spawn(InheritedVisibility::HIDDEN, 0);
+    let (_, excluded) = spawn(InheritedVisibility::VISIBLE, 2);
 
     let mut camera = |layer, is_active| {
         let id = render.spawn_empty().id();
@@ -78,6 +80,21 @@ fn eligibility_keeps_offscreen_draws_but_respects_hierarchy_layers_and_camera_st
     assert!(eligible(live).contains(&a) && eligible(live).contains(&b));
     assert_eq!(eligible(photo), &[frozen]);
 
+    // A still-eligible entity can replace both its buffers and its bounds.
+    let replacement = pool
+        .allocate(&[crate::point_pool::tests::point(2)], &mut assets)
+        .unwrap();
+    render
+        .resource_mut::<MainWorld>()
+        .entity_mut(snapshot)
+        .insert((
+            BillboardBuffers {
+                points: replacement.clone(),
+                poses: pose,
+            },
+            GlobalTransform::from_translation(Vec3::X),
+        ));
+
     render
         .resource_mut::<MainWorld>()
         .get_mut::<Camera>(source)
@@ -87,7 +104,8 @@ fn eligibility_keeps_offscreen_draws_but_respects_hierarchy_layers_and_camera_st
     let frame = render.resource::<Candidates>();
     assert_eq!(frame.views.len(), 1);
     assert_eq!(frame.draws.len(), 1);
-    assert!(frame.draws.contains_key(&frozen));
+    assert_eq!(frame.draws[&frozen].buffers.points, replacement);
+    assert!((frame.draws[&frozen].bounds.sphere.x - 1.5).abs() < f32::EPSILON);
 }
 
 #[test]

@@ -152,18 +152,27 @@ impl CharacterTable {
         self.requested.insert(entity, character);
     }
 
+    pub(super) fn slot(&self, entity: Entity) -> Option<u32> {
+        self.slots.get(&entity).copied()
+    }
+
     pub(super) fn row(&self, entity: Entity) -> Option<(u32, &Character)> {
-        let slot = *self.slots.get(&entity)?;
+        let slot = self.slot(entity)?;
         Some((slot, self.rows.values().get(slot as usize)?))
     }
 
-    // Resolve at submission time. A phase item may outlive its original row.
-    pub(super) fn draw(&self, entity: Entity) -> Option<CharacterDraw<'_>> {
+    pub(super) fn ready_row(&self, entity: Entity) -> Option<(u32, &Character, &BindGroup)> {
         if !self.ready {
             return None;
         }
         let (_, group) = self.binding.as_ref()?;
         let (slot, character) = self.row(entity)?;
+        Some((slot, character, group))
+    }
+
+    // Resolve at submission time. A phase item may outlive its original row.
+    pub(super) fn draw(&self, entity: Entity) -> Option<CharacterDraw<'_>> {
+        let (slot, character, group) = self.ready_row(entity)?;
         Some(CharacterDraw {
             group,
             instances: instances(slot)?,

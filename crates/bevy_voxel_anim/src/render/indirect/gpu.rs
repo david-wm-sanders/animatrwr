@@ -3,7 +3,7 @@
 use super::{ARGUMENT_BYTES, DrawBillboard, DrawState, MultiDrawSupport};
 use crate::render::{
     characters::{self, CharacterTable},
-    compute::ComputeEncoder,
+    compute::{ComputeEncoder, upload_changed},
     shared_index_buffer::SharedIndexBuffer,
     visibility::{Candidates, VoxelVisibilityMasks},
 };
@@ -198,8 +198,8 @@ impl Commands {
         {
             return Some(());
         }
-        self.runs.write_buffer(device, queue);
-        self.members.write_buffer(device, queue);
+        let runs = upload_changed(&mut self.runs, &self.previous.runs, device, queue);
+        let members = upload_changed(&mut self.members, &self.previous.members, device, queue);
         let bindings = device.create_bind_group(
             "compact voxel commands",
             &cache.get_bind_group_layout(&self.layout),
@@ -226,7 +226,7 @@ impl Commands {
             "GPU voxel upload candidates={} runs={} bytes={}",
             self.members.len(),
             count,
-            self.members.len() * 8 + self.runs.len() * 16
+            members + runs
         );
         Some(())
     }
@@ -316,8 +316,8 @@ impl Commands {
                 .flat_map(|bin| bin.entities.values().copied());
             let remaining = camera.eligible.iter().copied().filter(|&entity| {
                 src.characters
-                    .row(entity)
-                    .is_some_and(|(slot, _)| visible[slot as usize / 32] & (1 << (slot % 32)) == 0)
+                    .slot(entity)
+                    .is_some_and(|slot| visible[slot as usize / 32] & (1 << (slot % 32)) == 0)
             });
             let start = self.runs.len();
             let first = self.members.len();

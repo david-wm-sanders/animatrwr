@@ -3,8 +3,10 @@ use crate::{
     BillboardDraw, VoxelBindGroups,
     point_pool::Uploads,
     render::{
-        characters::CharacterTable, compute::ComputeEncoder,
-        shared_index_buffer::SharedIndexBuffer, skinning,
+        characters::{self, CharacterTable},
+        compute::{ComputeEncoder, upload_changed},
+        shared_index_buffer::SharedIndexBuffer,
+        skinning,
     },
 };
 use bevy::{
@@ -139,10 +141,10 @@ impl VoxelVisibilityMasks {
         self.bounds.clear();
         self.planes.clear();
         for (&entity, candidate) in &candidates.draws {
-            let (slot, _) = src.table.row(entity)?;
+            let (slot, ..) = src.table.ready_row(entity)?;
             let buffers = &candidate.buffers;
             src.indices.prefix(buffers.points.point_count())?;
-            src.table.draw(entity)?;
+            characters::instances(slot)?;
             let page = src.uploads.ready_page(&buffers.points, &src.pages)?;
             let pose = src.pages.get(&buffers.poses)?;
             src.groups.get(page, pose.buffer.id())?;
@@ -172,13 +174,13 @@ impl VoxelVisibilityMasks {
             let start = i * words as usize;
             self.planes.values_mut().extend_from_slice(&view.planes);
             for &entity in &view.eligible {
-                let (slot, _) = src.table.row(entity)?;
+                let slot = src.table.slot(entity)?;
                 self.eligible.values_mut()[2 + start + slot as usize / 32] |= 1 << (slot % 32);
             }
             let (visible, disabled) = src.views.get(view.camera).ok()?;
             if let Some(class) = visible.get::<BillboardDraw>() {
                 for (&entity, _) in class.iter_visible() {
-                    let (slot, _) = src.table.row(entity)?;
+                    let slot = src.table.slot(entity)?;
                     // A CPU draw outside the prepared candidate set cannot
                     // safely index a centre range, even if the row exists.
                     if slot >= slots || !candidates.draws.contains_key(&entity) {
@@ -235,15 +237,31 @@ impl VoxelVisibilityMasks {
         }
         let encoder = commands.begin(device);
         // Only CPU-selected views such as F12 seed the union.
-        let required = bytemuck::cast_slice(&self.direct[..required_words]);
-        if !required.is_empty() {
-            queue.write_buffer(output, 0, required);
+        let required = &self.direct[..required_words];
+        if required.iter().any(|&word| word != 0) {
+            queue.write_buffer(output, 0, bytemuck::cast_slice(required));
+            encoder.clear_buffer(output, size_of_val(required) as u64, None);
+        } else {
+            encoder.clear_buffer(output, 0, None);
         }
-        encoder.clear_buffer(output, required.len() as u64, None);
         if groups > 0 {
-            self.bounds.write_buffer(device, queue);
-            self.planes.write_buffer(device, queue);
-            self.eligible.write_buffer(device, queue);
+            // Empty views record a result without uploading any inputs.
+            // A standalone diagnostic may also have replaced the GPU data.
+            if self.previous.bounds.is_empty()
+                || self.previous.required.is_empty()
+                || required_words == 0
+            {
+                self.previous.bounds.clear();
+                self.previous.planes.clear();
+                self.previous.eligible.clear();
+            }
+            let bounds = upload_changed(&mut self.bounds, &self.previous.bounds, device, queue);
+            let planes = upload_changed(&mut self.planes, &self.previous.planes, device, queue);
+            let eligible =
+                upload_changed(&mut self.eligible, &self.previous.eligible, device, queue);
+            trace!(
+                "GPU voxel visibility uploads bounds={bounds} planes={planes} eligible={eligible}"
+            );
             let bindings = device.create_bind_group(
                 "voxel visibility",
                 &cache.get_bind_group_layout(&self.layout),
@@ -333,21 +351,7 @@ mod tests {
     use crate::point_pool::tests::{new_device, read_buffer};
     use bevy::camera::primitives::Aabb;
 
-    #[test]
-    #[ignore = "requires a compute-capable graphics adapter"]
-    fn edge_contacts_sparse_slots_and_empty_reuse() {
-        let gpu = new_device();
-        let mut cache = PipelineCache::new(gpu.0.clone(), true);
-        let shader = Handle::default();
-        cache.set_shader(
-            shader.id(),
-            Shader::from_wesl(
-                include_str!("../../voxel_visibility.wesl"),
-                "embedded://bevy_voxel_anim/voxel_visibility.wesl",
-            ),
-        );
-        let mut masks = VoxelVisibilityMasks::new(&cache, Some(shader));
-        cache.process_queue();
+    fn two_camera_inputs(masks: &mut VoxelVisibilityMasks) -> u32 {
         // The first camera keeps x > 0, the other keeps x < 0. On-plane
         // contact is excluded, even when the bounding sphere overlaps.
         for plane in [Vec4::X, -Vec4::X] {
@@ -371,6 +375,25 @@ mod tests {
             .values_mut()
             .extend([66, 3, first, 1, 2, first, 1, 3]);
         masks.reference.resize(9, 0);
+        first
+    }
+
+    #[test]
+    #[ignore = "requires a compute-capable graphics adapter"]
+    fn edge_contacts_sparse_slots_and_empty_reuse() {
+        let gpu = new_device();
+        let mut cache = PipelineCache::new(gpu.0.clone(), true);
+        let shader = Handle::default();
+        cache.set_shader(
+            shader.id(),
+            Shader::from_wesl(
+                include_str!("../../voxel_visibility.wesl"),
+                "embedded://bevy_voxel_anim/voxel_visibility.wesl",
+            ),
+        );
+        let mut masks = VoxelVisibilityMasks::new(&cache, Some(shader));
+        cache.process_queue();
+        let first = two_camera_inputs(&mut masks);
         let mut commands = ComputeEncoder::default();
         masks
             .dispatch((2, 2), 0, &cache, &gpu.0, &gpu.1, &mut commands)
@@ -432,6 +455,23 @@ mod tests {
         check(&mut masks, 1, &[0, 1, 0, 0, 1, 0]);
         masks.output.reserve(64, &gpu.0);
         check(&mut masks, 1, &[0, 1, 0, 0, 1, 0]);
+
+        // An empty view changes its planes but never dispatches the kernel.
+        // Re-entering with those same planes must still upload them.
+        let bounds = std::mem::take(masks.bounds.values_mut());
+        let eligible = std::mem::replace(masks.eligible.values_mut(), vec![0, 1, 0]);
+        masks.planes.values_mut()[0].w = 0.;
+        masks.direct.truncate(1);
+        masks.reference.truncate(2);
+        masks
+            .dispatch((0, 1), 1, &cache, &gpu.0, &gpu.1, &mut commands)
+            .unwrap();
+        commands.submit(&gpu.1);
+        *masks.bounds.values_mut() = bounds;
+        *masks.eligible.values_mut() = eligible;
+        masks.direct.resize(3, 0);
+        masks.reference.resize(6, 0);
+        check(&mut masks, 1, &[1, 1, 2, 1, 1, 2]);
         masks
             .dispatch((0, 1), 0, &cache, &gpu.0, &gpu.1, &mut commands)
             .unwrap();
