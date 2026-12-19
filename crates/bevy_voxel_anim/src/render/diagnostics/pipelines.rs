@@ -48,7 +48,9 @@ impl Visibility {
             raster: build("raster"),
             reduce: build("leftovers"),
             compact: super::compaction::pipeline(device),
-            visible: super::visibility::pipeline(device),
+            // Exact bitset comparisons require the original coverage rules.
+            // A lower cutoff deliberately keeps extra points in the viewer.
+            visible: super::visibility::pipeline(device, 127.0),
         }
     }
 }

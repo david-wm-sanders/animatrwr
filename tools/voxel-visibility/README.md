@@ -82,7 +82,9 @@ High selects indirect submission automatically. The CPU keeps the character orde
 
 Look for `Voxel compaction active` in the console. The trial assumes standard Vulkan 4× MSAA locations, one eligible indirect view with a single pipeline and a full, unjittered perspective viewport. It accepts up to 512 character commands within device buffer and dispatch limits. The depth plane alone uses 16 bytes per pixel. Unsupported views or pending pipelines use ordinary rendering and log the reason. At extreme zoom or near the clipping plane the GPU can retain extra points and leave clipping to hardware.
 
-Verify the live path headlessly with `cargo test --locked --features visibility-probe --test voxel_submission high_matches -- --ignored --test-threads=1`. This compares against Medium indirect through two grid visits, changes of viewport size, camera motion and a temporary switch to 1× sampling.
+High and `benchmark --compact-voxels` currently skip visibility traversal for individual layers wider or taller than 16 px. The point is retained for hardware drawing. The separate `--redraw` audit keeps the original 127 px safety limit so its point list remains comparable with the independent coverage calculation.
+
+Verify the live path headlessly with `cargo test --locked --features visibility-probe --test voxel_submission high_matches -- --ignored --test-threads=1`. This compares against Medium indirect through two grid visits, changes of viewport size, close-ups across the cutoff and a temporary switch to 1× sampling.
 
 ## Benchmark the compacted draw
 

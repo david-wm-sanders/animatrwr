@@ -1,12 +1,12 @@
 # animatrwr — Voxel rendering and GPU draw strategies
 
-**Status** — 7C.4 interactive review open · Close-up regression reported · Bevy 0.20.1
+**Status** — 7C.4 interactive review open · 16 px trial improved close-up playback · Near-camera surface fade chosen for 7C.7 · Bevy 0.20.1
 
 Can we render the existing voxel point buffers directly, keep the depth-aware outlines and sustain 60 FPS in a fully visible LAB BENCH grid? Investigate frame time, geometry memory and grid entry cost separately.
 
 **Decision** — Keep the [shared index buffer](#c3--share-one-index-buffer-across-models), D2's shared pose table and [8-byte point records](#52-results) at `1256e24`. Use [`8e98d58`](#pre-64--verify-and-establish-the-pooling-reference) as the full-detail reference for pooling. Keep direct indexed draws. [hollowrwr](archive/plan_00019_hollowrwr.md) lets authors optimise a copy of a model offline. Neither that tool nor further draw experiments block pooling. Stage 4 remains deferred.
 
-**Next** — Reproduce the [7C.4 close-up regression](#7c4--try-high-in-the-viewer) with a matched camera sweep. Prioritise [adaptive bypass](#7c6--reuse-or-bypass-compaction) before caching. Auto still uses vertex/direct. High is opt-in with `visibility-probe`.
+**Next** — Verify the [16 px trial](plan_00034_voxel_visibility_optimisation.md#16-px-trial) with a matched camera sweep. Prioritise [adaptive bypass](#7c6--reuse-or-bypass-compaction) before caching. Evaluate [near-camera fading](#7c7e--near-camera-surface-fade) separately with the effect disabled for performance comparisons.
 
 **Research order** — Interactive visibility → live diagnostics → reuse and bypass → interactive opacity → [Stage 8](#stage-8--verify-and-decide). Then pursue [screen-space outlines](plan_00033_screen_space_outlines.md) and [Ultra compute rasterisation](plan_00025_compute_rasterisation.md#relationship-to-plan-00018). Keep conventional billboards viable throughout.
 
@@ -39,7 +39,7 @@ Can we render the existing voxel point buffers directly, keep the depth-aware ou
 | 7C.4 | [Try High in the viewer](#7c4--try-high-in-the-viewer) | Automated checks passed · Close-up regression under review |
 | 7C.5 | [Inspect live visibility](#7c5--inspect-live-visibility) | Planned |
 | 7C.6 | [Reuse or bypass compaction](#7c6--reuse-or-bypass-compaction) | Adaptive bypass first · Performance review |
-| 7C.7 | [Preview surface opacity in the viewer](#7c7--preview-surface-opacity-in-the-viewer) | Planned · Visual review |
+| 7C.7 | [Preview surface opacity in the viewer](#7c7--preview-surface-opacity-in-the-viewer) | Option E selected · Implementation and visual review pending |
 | 8 | [Verify and decide](#stage-8--verify-and-decide) | Pending · Checkpoint C |
 | Future | [Parallel CPU and GPU pose evaluation](#parallel-cpu-and-gpu-pose-evaluation) | Unscheduled · Keep CPU poses fixed in 6D and 7A |
 
@@ -2800,7 +2800,17 @@ The [latest local preview](../../renders/boots-to-hat-3x-eased-5s.webp) keeps th
 - [ ] Offer a manual uniform opacity preview and a reversible boots-to-hat sweep. Use stable per-character height limits, editable width, padding, duration and easing. Compare the two- and five-second 3× presets. Try a selection reveal separately with an off switch and a reduced-motion alternative.
 - [ ] Repeat endpoint, thickness, outline, foreground and rear-character checks in the viewer. Measure extra passes and storage. Review F12 expectations before changing capture behaviour. Share the per-sample surface findings with [Plan 33](plan_00033_screen_space_outlines.md#stage-2--capture-a-reusable-surface) and [Plan 25](plan_00025_compute_rasterisation.md#stage-5--restore-outlines-and-surface-opacity).
 
-**Visual review** — Agree which effects, presets and controls to retain. Decide independently whether High should remain experimental. No automatic reveal or public effect API is assumed.
+##### 7C.7E — Near-camera surface fade
+
+**Decision · Option E.** Preserve close inspection in single view and unrestricted flight in interactive LAB BENCH. Fade the nearest visible surface as it approaches the camera. Keep the camera’s current near plane and movement limits. The 16 px cutoff controls visibility testing cost and has no role in the fade.
+
+- [ ] Start with one affected character. Resolve its winning point per MSAA sample, including outline-only samples, before applying opacity. Use the winning point centre’s positive forward distance from the camera in world units, measured before outline depth bias. A main voxel and its own outline should fade together.
+- [ ] Trial `smoothstep(2.0, 8.0, view_depth)`. Start fully transparent at 2 units or closer, reach 50% at 5 and full opacity at 8 or farther. Treat these as tuning values. Combine the factor with any other surface opacity once, then composite in linear colour before MSAA resolve.
+- [ ] Keep the affected character out of the opaque scene and High’s occluder depth. Even a fully faded winning sample must hide deeper voxels of the same character during self-occlusion. Composite over the scene behind it, respecting nearer walls. At zero opacity leave scene colour and depth untouched.
+- [ ] Approach, enter and exit the running cowboy, then fly through a foreground character with another behind it. Inspect thin limbs, the torso and contours for popping, opaque outline remnants and visible interior layers. Check the near-plane crossing separately. Compare Medium and High with compaction active and bypassed.
+- [ ] Verify ordinary opaque rendering outside the fade range. Measure the additional cost separately. Review overlapping characters with [Plan 25](plan_00025_compute_rasterisation.md#94--investigate-overlapping-transparency) before extending the single-character prototype. Leave F12, CLI exports and timed benchmarks unchanged during the trial.
+
+**Visual review** — Tune the near-camera fade range and agree on defaults and controls. Decide independently whether High should remain experimental. No automatic reveal or public effect API is assumed.
 
 ### Stage 8 — Verify and decide
 
@@ -2953,5 +2963,5 @@ flowchart LR
 | 7C · Performance | [7C.2c.4C](#7c2c4--verify-parity-and-measure-the-hybrid-path) · `0e4c2f1` · 48 Standard processes, 16 timestamp runs and two command audits | Full-grid GPU time fell, partial-grid GPU time rose. No frame-time win. Review before 7C.3. |
 | 7C · Reproducibility | [7C.2b.1](#7c2b1--preserve-the-visibility-research-infrastructure) · Opt-in feature and two 216-frame runs | All counters reproduced. Review before changing the mask. |
 | 7C · Surface opacity | [7C.3](#7c3--fade-the-winning-surface) · `93aaea3` · opaque and transparent endpoints matched, half opacity independent of thickness | Positive initial visual feedback. Probe retention and production integration remain open. |
-| 7C · Interactive High | [7C.4](#7c4--try-high-in-the-viewer) · Ten matched viewer shots and two redraw audits. User reported a close-up slowdown on High while Medium indirect stayed fast. | Prioritise adaptive bypass. Interactive review remains open. |
+| 7C · Interactive High | [7C.4](#7c4--try-high-in-the-viewer) · User reported at most 3 ms during zoom in the [16 px trial](plan_00034_voxel_visibility_optimisation.md#16-px-trial). Extreme close-ups still looked unusual. | Keep 16 px for comparison. Pursue Option E for appearance separately from adaptive bypass. |
 | C · Production recommendation | | |

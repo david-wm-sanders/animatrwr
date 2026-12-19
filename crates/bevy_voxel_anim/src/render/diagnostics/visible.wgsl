@@ -3,6 +3,11 @@
 // No ownership IDs, diagnostic counters or reference images are needed.
 @group(0) @binding(4) var<storage, read_write> scratch: array<atomic<u32>>;
 
+// Skip expensive close-up layers. Even when tuning this cutoff, cap the
+// edge tests at 127 px to keep signed products safe in 1/256 px units.
+override VISIBILITY_CUTOFF_PX: f32;
+const MAX_EDGE_PX = 127.0;
+
 // Leave uncertain points to hardware without using them to hide other points.
 fn retain(job: Job, point: u32) {
     if cam.pass_id != 0u {
@@ -25,12 +30,11 @@ fn visible(@builtin(global_invocation_id) id: vec3<u32>) {
     }
 
     let quad = corners(center, ch, layer);
-    // A close zoom can put a corner across the near plane or overflow the
-    // signed edge products. Keep deltas below 128 px in 1/256 px units,
-    // including the expanded coverage margin, before converting to i32.
+    // Retain oversized layers without letting them occlude other points.
     let lo_xy = min(min(quad.a.xy, quad.b.xy), min(quad.c.xy, quad.d.xy));
     let hi_xy = max(max(quad.a.xy, quad.b.xy), max(quad.c.xy, quad.d.xy));
-    if any(hi_xy - lo_xy > vec2(127.0 * 256.0)) ||
+    let limit = min(VISIBILITY_CUTOFF_PX, MAX_EDGE_PX) * 256.0;
+    if any(hi_xy - lo_xy > vec2(limit)) ||
         any(max(abs(lo_xy), abs(hi_xy)) > vec2(1e9)) ||
         max(max(quad.a.z, quad.b.z), max(quad.c.z, quad.d.z)) >= 1.0 {
         retain(job, point);

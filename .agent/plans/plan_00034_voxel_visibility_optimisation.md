@@ -1,6 +1,6 @@
 # animatrwr — Optimise GPU voxel visibility
 
-**Status** — Close-up comparison next · Adaptive bypass is the first optimisation · Reference `78861fa`
+**Status** — 16 px retained for comparison · Near-camera surface fade selected in Plan 18
 
 When is it cheaper to identify hidden voxels than to draw them all? Keep the distant grid’s GPU savings, avoid paying for expensive close-up visibility tests and preserve every visible main and outline sample.
 
@@ -60,10 +60,41 @@ Reuse and cost-based bypass are proposed additions to the [current submission pa
 ## Stage 1 — Measure the work
 
 - [x] Compare the running pink cowboy interactively. The [7C.4 user review](plan_00018_voxel_rendering.md#7c4--try-high-in-the-viewer) found roughly 400 → 30 FPS on High while Medium indirect stayed fast at close range. Exact Medium timings were not recorded.
-- [ ] Replay a fixed camera sweep in release with Medium indirect and forced High, then hold identical close poses. Record physical viewport size, active path, projected widths, depth and mask times and frame times. Check for a change as individual layers cross the shader’s 127 px arithmetic safety limit. Determine the performance crossover independently of that safety limit.
+- [x] Try a 64 px per-layer cutoff before timing. In the [visibility shader](../../crates/bevy_voxel_anim/src/render/diagnostics/visible.wgsl), keep a point if either layer exceeds 64 px along either axis. Skip that layer’s depth and mask traversal. Preserve the 127 px arithmetic guard and both hardware layers. Based on `a5f0ca2`, all 12 paired RGBA shots matched Medium indirect, including two closer views at 421 × 613. Verified with `cargo test --locked --features visibility-probe --test voxel_submission high_matches_medium_through_camera_and_grid_changes -- --ignored --test-threads=1`.
+- [x] Repeat the interactive zoom with High. The user observed a slowdown followed by recovery at extreme zoom. See the [64 px trial](#64-px-trial).
+- [x] Try [16 px](#16-px-trial) next and verify image parity across the transition.
+- [x] Repeat the interactive zoom and check LAB BENCH. The user reported frame times at or below 3 ms during the single-view zoom, with about 1 ms variation across the range. LAB BENCH also worked. Keep 16 px for now and defer 32 px.
+- [ ] Compare High and Medium indirect at the same extreme close-up and inside the model. Check outlines and clipping in both zoom directions. Distinguish a visibility mismatch from the camera intersecting the geometry before changing how it renders.
+- [ ] Replay a fixed camera sweep in release with Medium indirect, original High (127 px) and the 64 px and 16 px trials, then hold identical close poses. Record physical viewport size, active path, projected widths, depth and mask times and frame times. Determine the performance crossover independently of the safety limit.
 - [ ] Reuse [7C.5 live statistics](plan_00018_voxel_rendering.md#7c5--inspect-live-visibility). Distinguish scene points, submitted points, retained points and true winners. Count a point once when both layers contribute.
 - [ ] Reproduce full and partial grids, then move the camera with a fixed submitted roster. Include one close character, a paused camera pan and a stationary pause. Compare 800 × 600 and 1920 × 1080.
 - [ ] Instrument the [visibility shader](../../crates/bevy_voxel_anim/src/render/diagnostics/visible.wgsl) in a separate run. Count bounding pixels, samples visited, first surviving sample, depth updates and mask writes per layer. Group by projected width. Separate skipped work from conservative retention.
+
+### 64 px trial
+
+User screenshots from the development build based on `a5f0ca2`, with High and vanilla `running`. The first three readings follow increasing zoom on `soldier_cowboy_pink` (1,923 points).
+
+| View | HUD frame time | HUD FPS |
+| --- | ---: | ---: |
+| Full character | 2.75 ms | 364.3 |
+| Close-up | 7.91 ms | 126.4 |
+| Extreme close-up | 2.49 ms | 401.8 |
+| LAB BENCH, near and distant characters | 11.75 ms | 85.1 |
+
+The single-character pattern is consistent with more layers skipping traversal as their projected widths exceed 64 px. Zoom also changes how much geometry falls outside the viewport. These are individual HUD readings. They establish neither the exact crossover nor the improvement over 127 px. In the matched sweep, count skipped layers separately from off-screen layers. Keep the mixed-depth grid as a separate case for comparing whole-view and per-layer bypass.
+
+### 16 px trial
+
+Working tree based on `a5f0ca2`. High and compacted benchmarks use a 16 px per-layer limit in the [hybrid pipeline](../../crates/bevy_voxel_anim/src/render/indirect/hybrid.rs). The [reference probe](../../tools/voxel-visibility/README.md#try-high-in-the-viewer) keeps the 127 px safety limit for its exact point-list comparison. Skipping a layer can retain extra points even when the final image is identical.
+
+- `cargo test --locked --features visibility-probe --test voxel_submission -- --ignored --test-threads=1` passed all four GPU tests. All 14 viewer shots matched Medium indirect byte for byte. Two new views project main and outline widths at the target to about 14/18 px and 20/25 px.
+- `voxel_visibility controls large target/voxel-visibility/a5f0ca2/cutoff16-controls-large --redraw` confirmed zero differences in owners, depth, colour and resolved pixels across six reference cases. Performance remains unmeasured.
+
+**User review.** The 16 px trial resolved the reported slowdown during interactive zoom. These are development-build observations. No matched release timings or separate grid timings were recorded. The user still saw unusual results very close to or inside a model. The cutoff retains oversized points for drawing, so it does not limit their apparent size.
+
+**Decision · [Option E, near-camera surface fade](plan_00018_voxel_rendering.md#7c7e--near-camera-surface-fade).** Keep the effect off during the cutoff sweep. The fade uses camera-space depth independently of projected billboard width, screen resolution and visibility bypass.
+
+- [ ] Once the fade is available, exclude affected characters from opaque occluders and invalidate cached visibility when membership changes. Verify background winners survive and the composed image matches unfiltered drawing with the same fade. Test in both directions across the fade range and the 16 px cutoff.
 
 ## Stage 2 — Reuse or bypass visibility
 

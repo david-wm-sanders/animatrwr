@@ -7,15 +7,15 @@ use bevy::{
     render::{
         render_resource::{
             BindGroupEntries, BindGroupLayout, Buffer, BufferInitDescriptor, BufferUsages,
-            CommandEncoder, ComputePipeline, RawComputePipelineDescriptor, ShaderModuleDescriptor,
-            ShaderSource,
+            CommandEncoder, ComputePipeline, PipelineCompilationOptions,
+            RawComputePipelineDescriptor, ShaderModuleDescriptor, ShaderSource,
         },
         renderer::RenderDevice,
         view::ExtractedView,
     },
 };
 
-pub fn pipeline(device: &RenderDevice) -> ComputePipeline {
+pub fn pipeline(device: &RenderDevice, cutoff_px: f64) -> ComputePipeline {
     let source = concat!(
         include_str!("job.wgsl"),
         "\n",
@@ -32,7 +32,10 @@ pub fn pipeline(device: &RenderDevice) -> ComputePipeline {
         layout: None,
         module: &module,
         entry_point: Some("visible"),
-        compilation_options: default(),
+        compilation_options: PipelineCompilationOptions {
+            constants: &[("VISIBILITY_CUTOFF_PX", cutoff_px)],
+            ..default()
+        },
         cache: None,
     })
 }

@@ -84,8 +84,12 @@ impl FromWorld for Hybrid {
                 ),
             ),
             variant: None,
-            kernels: supported
-                .then(|| (visibility::pipeline(device), compaction::pipeline(device))),
+            kernels: supported.then(|| {
+                (
+                    visibility::pipeline(device, 16.0),
+                    compaction::pipeline(device),
+                )
+            }),
             jobs: Vec::new(),
             buffers: None,
             scratch: None,

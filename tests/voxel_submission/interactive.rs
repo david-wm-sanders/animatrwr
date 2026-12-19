@@ -24,7 +24,7 @@ struct Sequence {
     wait: Option<u8>,
 }
 
-const SHOTS: usize = 10;
+const SHOTS: usize = 14;
 
 fn render(request: VoxelRenderPreferences) -> Vec<Vec<u8>> {
     let mut app = App::new();
@@ -110,6 +110,13 @@ fn drive(
         3 => Vec3::new(0., 0., 30.),
         5 | 8 => Vec3::new(1250., 1550., 1250.),
         6 => Vec3::new(240., 315., 240.),
+        // At 613 px tall, main/outline widths at the target are about
+        // 14/18 px then 20/25 px. Cross 16 px one layer at a time.
+        10 => Vec3::Z * 80.,
+        11 => Vec3::Z * 56.,
+        // Keep the extreme close-ups from the 64 px trial.
+        12 => Vec3::Z * 20.,
+        13 => Vec3::Z * 14.,
         _ => Vec3::Z * 108.,
     };
     let centre = Vec3::Y * 29.;
