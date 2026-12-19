@@ -2293,6 +2293,8 @@ All images matched the corresponding 7A.4f controls. Vertex and compute still di
 
 #### 7C.1 — Measure which voxels contribute
 
+Share the two-layer reference and outline-only samples with [Plan 33 · Screen-space outlines](plan_00033_screen_space_outlines.md). That investigation compares a single main layer with depth-aware internal contours and distance-field silhouettes. Keep the 7C.1 audit independent so it can also validate the existing renderer and future compute paths.
+
 - [ ] Add a diagnostic variant of the [indexed renderer](../../crates/bevy_voxel_anim/src/render.rs). Write an integer ID for each posed voxel and layer, reserving zero for the background. Distinguish instances sharing a model. Preserve the [billboard footprints and depth bias](../../crates/bevy_voxel_anim/src/skinned_billboard.wesl), reverse-Z depth ties, draw order, clipping and MSAA. Read individual samples before resolve. Averaging IDs destroys ownership.
 - [ ] Scan the final IDs into separate main and outline bitsets. Count main only, outline only, both and neither. Measure coverage before depth rejection separately so off-screen and subpixel points with no covered samples do not inflate the fully occluded count. Cross-check a torso in isolation and behind another character.
 - [ ] Compare single view, full and partial grids at 800 × 600 and a larger viewport. Inspect near and distant poses, orbiting, playback and pause. Record how often winners change between frames. Report unique contributing voxels, submitted quads and draw calls separately.

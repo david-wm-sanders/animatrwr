@@ -110,6 +110,12 @@ flowchart LR
 - [ ] Train the residual model at full strength using mean absolute error on the reconstructed image. Expose a bounded strength control at inference. At zero the correction vanishes. At one the entire prediction contributes. Keep alpha outside the first model.
 - [ ] Prove the training loop can overfit a tiny batch. Check gradients, output dimensions, finite predictions and save/reload agreement before a long run. Begin with Burn’s WGPU backend and a small CPU correctness test. Explore CUDA only if useful.
 
+### Future kernel research
+
+Read Victor Podlozhnyuk’s [Image Convolution with CUDA](https://developer.download.nvidia.com/assets/cuda/files/convolutionSeparable.pdf) (NVIDIA, 2007) alongside [Plan 33’s tiled filtering experiment](plan_00033_screen_space_outlines.md#stage-4--compare-tiling-and-separable-dilation). Revisit cooperative tile loading, halo reuse and intermediate writes if profiling identifies a bottleneck in Burn inference, texture preprocessing or another image model.
+
+Start with a known separable blur for synthetic training pairs. Compare tiled and whole-image results at texture boundaries with the correct wrap or padding rules. For learned models, size the halo for the full receptive field and check tile seams. A learned 3 × 3 kernel may require its full two-dimensional weights. Treat a factorised model as a separate quality and training experiment.
+
 ## Stage 5 — Training and visual comparisons
 
 - [ ] Train on the agreed split. Record model configuration, learning rate, optimiser, seed, device, duration, peak memory and best validation checkpoint. Keep the final test set out of model selection.
