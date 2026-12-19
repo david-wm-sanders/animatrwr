@@ -24,7 +24,13 @@ use std::{
     sync::{Arc, OnceLock},
 };
 
-mod compaction;
+pub(in crate::render) mod compaction;
+pub(in crate::render) mod visibility;
+
+/// Opt into the single-camera compacted compute-indirect benchmark.
+/// Install before `VoxelAnimPlugin`, without a `VisibilityProbe`.
+#[derive(Resource)]
+pub struct CompactBenchmark;
 mod pipelines;
 mod redraw;
 use pipelines::Pipelines;

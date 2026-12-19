@@ -6,6 +6,9 @@ function Get-BenchLine([string[]] $Lines, [string] $Prefix) {
 }
 
 function Get-RenderArguments([string] $Path) {
+    if ($Path -eq 'compact-indirect') {
+        return '--graphics','medium','--submission','indirect','--compact-voxels'
+    }
     $graphics = if ($Path -eq 'vertex-direct') { 'low' } else { 'medium' }
     $submission = switch ($Path) {
         'gpu-indirect' { 'gpu-indirect' }
@@ -24,6 +27,8 @@ function Read-RenderReport($Lines, $Path, $Frames, $Cycles, $Models, $Grid) {
         $flags = Get-RenderArguments $Path
         $graphics, $submission, $resolved = $flags[1],$flags[3],$Path.ToLowerInvariant()
     }
+    $compact = $Path -eq 'compact-indirect'
+    if ($compact) { $resolved = 'compute-indirect' }
     if ($request -cne "LAB BENCH graphics=$graphics submission=$submission resolved=$resolved") {
         throw "Unexpected renderer request. $request"
     }
@@ -43,6 +48,14 @@ function Read-RenderReport($Lines, $Path, $Frames, $Cycles, $Models, $Grid) {
         ($resolved -eq 'vertex-direct' -and $dispatches + $reuse -ne 0) -or
         ($graphics -eq 'medium' -and ($dispatches + $reuse -lt $total -or $reuse -gt $total))) {
         throw "Inconsistent renderer counters. $actual"
+    }
+    if ($compact) {
+        $coverage = Get-BenchLine $Lines 'LAB BENCH compacted_members='
+        if ($coverage -cne "LAB BENCH compacted_members=$members") { throw 'Incomplete voxel compaction coverage.' }
+        $request += " compact_voxels=true"
+        $resolved = 'compact-indirect'
+    } elseif ($Lines -cmatch '^LAB BENCH compacted_members=') {
+        throw 'Unexpected voxel compaction.'
     }
     return [ordered]@{ Request=$request; Active=$resolved; Support=$support; Calls=$calls
         Members=$members; Dispatches=$dispatches; Reuse=$reuse }

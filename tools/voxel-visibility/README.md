@@ -69,6 +69,28 @@ Inspect `redraw.csv` or a frame's `.redraw` file. The probe checks all four samp
 
 Each resolution adds two controls after `front`. Both characters leave the frustum for `empty`. The probe checks that there are no billboard draws and that both reused targets resolve to transparent black. Then `restored` brings back the foreground character. Its reference sample IDs and redraw counters must match `front`. These four extra frames bring `redraw.csv` to 220 rows. The original 216 rows in `comparison.csv` stay comparable with the recorded reference.
 
+## Benchmark the compacted draw
+
+Build one binary with `visibility-probe`. The feature makes the switch available. Only `benchmark --compact-voxels` requests compaction, and it requires `--graphics medium --submission indirect`. Use the vanilla catalogue, one LAB BENCH camera, Vulkan and 4× MSAA. The fixed sample positions and projection assumptions were checked on the reference adapter. Near-plane crossings and other sample patterns remain unverified.
+
+```powershell
+cargo build --release --locked --features visibility-probe --bin animatrwr
+if ($LASTEXITCODE) { throw 'Build failed' }
+.\scripts\Compare-LabBench.ps1 -Baseline .\target\release\animatrwr.exe `
+    -BaselinePath compute-indirect -CandidatePath compact-indirect `
+    -Output target/visibility/bench-01
+```
+
+The control uploads full-model indirect arguments. The [candidate](../../crates/bevy_voxel_anim/src/render/indirect/hybrid.rs) keeps the same skinning, character order, binding runs and two layers. For each frame it clears a reverse-Z depth plane and a point bitset, projects billboards twice using only 1/256 px and 4 ULPs, then writes the remap and indirect commands on the GPU. Bevy submits that work before the ordinary opaque draw. The experiment recomputes visibility even while paused.
+
+Neither benchmark registers the comparison probe, copies images or point counts to the CPU, or waits for readback. Both report `active=compute-indirect`. Only the candidate reports `compacted_members`, the number of character commands submitted with remapped indices during measured playback and pause. This must equal `members`, including zero-index commands. It is not a surviving voxel count. The runner checks this and labels that route `compact-indirect`.
+
+Use the audited `--redraw` matrix separately. It regenerates the selected point bitset with the benchmark shader and compares the remap to the independent 24-setting audit. For a second check through the actual opaque phase, run the following GPU test outside the benchmark.
+
+```powershell
+cargo test --locked --features visibility-probe --test voxel_submission compacted_grid -- --ignored --test-threads=1
+```
+
 ## Inspect one scene
 
 ```powershell

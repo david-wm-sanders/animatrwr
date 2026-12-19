@@ -15,7 +15,7 @@ pub(super) const COMMAND_WORDS: usize = size_of::<DrawIndexedIndirectArgs>() / s
 /// Mirrors job.wgsl. Both compute passes read the same immutable job table.
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
-pub(super) struct Job {
+pub struct Job {
     pub slot: u32,
     pub count: u32,
     pub centre_start: u32,
@@ -23,7 +23,7 @@ pub(super) struct Job {
     pub mask_start: u32,
 }
 
-pub(super) fn pipeline(device: &RenderDevice) -> ComputePipeline {
+pub fn pipeline(device: &RenderDevice) -> ComputePipeline {
     let source = concat!(include_str!("job.wgsl"), "\n", include_str!("compact.wgsl"));
     let module = device.create_and_validate_shader_module(ShaderModuleDescriptor {
         label: Some("Compact visible points"),
@@ -39,7 +39,7 @@ pub(super) fn pipeline(device: &RenderDevice) -> ComputePipeline {
     })
 }
 
-pub(super) struct Compaction {
+pub struct Compaction {
     pub jobs: Buffer,
     pub remap: Buffer,
     pub commands: Buffer,
@@ -61,7 +61,7 @@ impl Compaction {
             jobs: device.create_buffer_with_data(&BufferInitDescriptor {
                 label: Some("Visibility and compaction jobs"),
                 contents: bytemuck::cast_slice(jobs),
-                usage: BufferUsages::STORAGE,
+                usage: BufferUsages::STORAGE | BufferUsages::COPY_DST,
             }),
             remap: output("Local point indices", capacity, BufferUsages::empty()),
             commands: output(
@@ -70,6 +70,24 @@ impl Compaction {
                 BufferUsages::INDIRECT,
             ),
             draws: u32::try_from(jobs.len()).unwrap_or_default(),
+        }
+    }
+
+    /// Reuse all three allocations while the current prefix fits. The
+    /// shader rewrites every live command, including zero-index entries.
+    pub fn refresh(
+        &mut self,
+        device: &RenderDevice,
+        queue: &bevy::render::renderer::RenderQueue,
+        jobs: &[Job],
+        capacity: usize,
+    ) {
+        let bytes = bytemuck::cast_slice(jobs);
+        if bytes.len() as u64 > self.jobs.size() || capacity as u64 * 4 > self.remap.size() {
+            *self = Self::new(device, jobs, capacity);
+        } else {
+            self.draws = u32::try_from(jobs.len()).unwrap_or_default();
+            queue.write_buffer(&self.jobs, 0, bytes);
         }
     }
 

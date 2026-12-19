@@ -1,6 +1,8 @@
 //! Candidate multi-draw runs in the exact order of Bevy's opaque non-mesh draws.
 //! Only the first item submits a run. The remaining phase items check its result.
 pub(super) mod gpu;
+#[cfg(feature = "visibility-probe")]
+pub(super) mod hybrid;
 
 use super::skinning::DrawState;
 use crate::BillboardCapture;
@@ -91,12 +93,18 @@ pub(super) struct Group<'a> {
     run: &'a Run,
     members: &'a [Member],
     buffer: &'a Buffer,
+    #[cfg(feature = "visibility-probe")]
+    pub(super) compact: Option<&'a hybrid::Ready>,
     count: u32,
 }
 
 impl<'a> Group<'a> {
-    pub(super) fn count(&self) -> u32 {
-        self.count
+    pub(super) fn record(&self, counts: &super::status::Counts) {
+        counts.record(crate::VoxelPath::ComputeIndirect, self.count);
+        #[cfg(feature = "visibility-probe")]
+        if self.compact.is_some() {
+            counts.record_compacted(self.count);
+        }
     }
 
     pub(super) fn covered(&self) -> bool {
@@ -140,6 +148,8 @@ pub(super) struct DrawGroups {
     by_draw: HashMap<(Entity, MainEntity), usize>,
     members: Vec<Member>,
     arguments: RawBufferVec<DrawIndexedIndirectArgs>,
+    #[cfg(feature = "visibility-probe")]
+    compact: Option<hybrid::Ready>,
 }
 
 const ARGUMENT_BYTES: usize = size_of::<DrawIndexedIndirectArgs>();
@@ -177,6 +187,8 @@ impl DrawGroups {
             by_draw: HashMap::default(),
             members: Vec::new(),
             arguments,
+            #[cfg(feature = "visibility-probe")]
+            compact: None,
         }
     }
 }
@@ -200,18 +212,23 @@ impl DrawGroups {
     pub(super) fn lookup(&self, view: Entity, main: MainEntity) -> Option<Group<'_>> {
         let run = self.runs.get(*self.by_draw.get(&(view, main))?)?;
         let members = self.members.get(run.range.clone())?;
+        let buffer = self.arguments.buffer();
+        #[cfg(feature = "visibility-probe")]
+        let buffer = self.compact.as_ref().map(|c| &c.commands).or(buffer);
         Some(Group {
             run,
             members,
-            buffer: self.arguments.buffer()?,
+            buffer: buffer?,
+            #[cfg(feature = "visibility-probe")]
+            compact: self.compact.as_ref(),
             count: u32::try_from(members.len()).ok()?,
         })
     }
 
     // Each run addresses the same half-open range in members and arguments.
     // GPU capacity can exceed this frame's length after a view disappears.
-    fn encode(&mut self, max_bytes: u64) -> Option<usize> {
-        self.arguments.clear();
+    fn index_runs(&mut self, max_bytes: u64) -> Option<usize> {
+        let mut cursor = 0;
         self.by_draw.clear();
         let bytes = self.members.len().checked_mul(ARGUMENT_BYTES)?;
         if bytes as u64 > max_bytes {
@@ -222,7 +239,7 @@ impl DrawGroups {
             let key = &run.key;
             let range = &run.range;
             let members = self.members.get(range.clone())?;
-            if members.is_empty() || range.start != self.arguments.len() {
+            if members.is_empty() || range.start != cursor {
                 return None;
             }
             let count = u32::try_from(members.len()).ok()?;
@@ -235,14 +252,20 @@ impl DrawGroups {
                 {
                     return None;
                 }
-                self.arguments.push(member.argument()?);
             }
-            trace!(
-                "Voxel draw group {key:?} offset={offset} count={count} members={members:?} arguments={:?}",
-                &self.arguments.values()[range.clone()]
-            );
+            cursor = range.end;
+            trace!("Voxel draw group {key:?} offset={offset} count={count} members={members:?}");
         }
-        (self.arguments.len() == self.members.len()).then_some(bytes)
+        (cursor == self.members.len()).then_some(bytes)
+    }
+
+    fn encode(&mut self, max_bytes: u64) -> Option<usize> {
+        self.arguments.clear();
+        let bytes = self.index_runs(max_bytes)?;
+        for member in &self.members {
+            self.arguments.push(member.argument()?);
+        }
+        Some(bytes)
     }
 
     fn upload(&mut self, device: &RenderDevice, queue: &RenderQueue) {

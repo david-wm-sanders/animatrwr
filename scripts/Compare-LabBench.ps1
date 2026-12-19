@@ -14,6 +14,10 @@ Omit path options for the binary's default, including legacy builds.
 Each run keeps the exact argument array, exit code, stdout, stderr and parsed
 metrics. pairs.csv contains B minus A for every pair. summary.csv reports
 the median paired change against the largest absolute A/A change.
+The compact-indirect experiment requires a build with visibility-probe.
+Compare it with compute-indirect on the same binary. Both use CPU-counted
+runs. The candidate compacts points within each draw on the GPU.
+
 Current releases report the actual render path and submission counters.
 Check legacy submission paths separately on the actual binaries.
 For legacy builds only, include experimental-compute-skinning or
@@ -33,12 +37,12 @@ param(
     [Parameter(Mandatory, ParameterSetName='Build')][string] $Candidate,
     [Parameter(Mandatory, ParameterSetName='Build')][ValidatePattern('\S')][string] $Difference,
     [Parameter(ParameterSetName='Build')]
-    [ValidateSet('vertex-direct','compute-direct','compute-indirect','gpu-indirect')][string] $RenderPath,
+    [ValidateSet('vertex-direct','compute-direct','compute-indirect','gpu-indirect','compact-indirect')][string] $RenderPath,
     [Parameter(Mandatory, ParameterSetName='Overlay')][switch] $CompareOverlay,
     [Parameter(Mandatory, ParameterSetName='Path')]
-    [ValidateSet('vertex-direct','compute-direct','compute-indirect','gpu-indirect')][string] $BaselinePath,
+    [ValidateSet('vertex-direct','compute-direct','compute-indirect','gpu-indirect','compact-indirect')][string] $BaselinePath,
     [Parameter(Mandatory, ParameterSetName='Path')]
-    [ValidateSet('vertex-direct','compute-direct','compute-indirect','gpu-indirect')][string] $CandidatePath,
+    [ValidateSet('vertex-direct','compute-direct','compute-indirect','gpu-indirect','compact-indirect')][string] $CandidatePath,
     [Parameter(Mandatory)][string] $Output,
     [ValidateRange(1,100)][int] $Pairs = 3,
     [ValidateSet('quick','standard')][string] $Preset = 'quick',
@@ -119,7 +123,7 @@ function Invoke-BenchProcess($Binary, [string[]] $Arguments, [string] $Directory
 }
 
 if ($CompareOverlay -and $Skeleton -ne 'off') { throw 'Overlay trial requires a sticks-off baseline.' }
-if ($BenchmarkArgs -match '^--(headless|preset|grid|skeleton|graphics|submission)(=|$)') {
+if ($BenchmarkArgs -match '^--(headless|preset|grid|skeleton|graphics|submission|compact-voxels)(=|$)') {
     throw 'Use the workload parameters instead of overriding them in -BenchmarkArgs.'
 }
 $target = if ($Windowed) { 'window' } else { 'image' }

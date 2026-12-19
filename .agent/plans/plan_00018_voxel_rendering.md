@@ -1,6 +1,6 @@
 # animatrwr — Voxel rendering and GPU draw strategies
 
-**Status** — 7C.2c.4A complete · Review resolved images before benchmark integration · Bevy 0.20.1
+**Status** — 7C.2c.4B complete · Review before release comparisons · Bevy 0.20.1
 
 Can we render the existing voxel point buffers directly, keep the depth-aware outlines and sustain 60 FPS in a fully visible LAB BENCH grid? Investigate frame time, geometry memory and grid entry cost separately.
 
@@ -35,7 +35,7 @@ Can we render the existing voxel point buffers directly, keep the depth-aware ou
 | 7A | [GPU-built indirect commands and counts](#stage-7a--gpu-built-indirect-commands-and-counts) | [7A.1](#7a1--prepare-candidates-and-resolve-visibility) and [7A.2](#7a2--skin-the-visible-union) verified · [7A.3 signed off](#7a3--submit-and-compare-with-e5) |
 | 7A.4 | [Reduce GPU submission overhead](#7a4--reduce-gpu-submission-overhead) | [Profile complete](#7a4a--isolate-cpu-costs) → [A verified](#7a4b--a--record-once-and-submit-once) → [B approved](#7a4c--b--let-bevy-submit-the-buffer) → [C retained](#7a4d--c--reuse-unchanged-work) → [D retained](#7a4e--d--reduce-cpu-preparation-and-uploads) → [A+B+C+D signed off](#7a4f--compare-and-decide) |
 | 7A.5 | [Make billboard paths permanent](#7a5--make-billboard-paths-permanent) | Complete · Signed off |
-| 7C | [Voxel visibility and surface opacity](#stage-7c--voxel-visibility-and-surface-opacity) | [7C.2c.4A · Resolved images](#7c2c4--verify-parity-and-measure-the-hybrid-path) complete · Review before 7C.2c.4B |
+| 7C | [Voxel visibility and surface opacity](#stage-7c--voxel-visibility-and-surface-opacity) | [7C.2c.4B · Benchmark integration](#7c2c4--verify-parity-and-measure-the-hybrid-path) complete · Review before 7C.2c.4C |
 | 8 | [Verify and decide](#stage-8--verify-and-decide) | Pending · Checkpoint C |
 | Future | [Parallel CPU and GPU pose evaluation](#parallel-cpu-and-gpu-pose-evaluation) | Unscheduled · Keep CPU poses fixed in 6D and 7A |
 
@@ -2584,7 +2584,43 @@ Formatting, workspace check, both standard Clippy checks and strict probe Clippy
 
 **Review before B** — This verifies the private hardware resolve on one adapter before viewer post-processing and UI. The diagnostic path deliberately performs extra draws and readbacks. Keep timing separate.
 
-- [ ] **B · Benchmark integration** — Prepare a hybrid path with diagnostic readbacks disabled and a matched unfiltered control.
+**B · Benchmark integration**
+
+- [x] Keep the normal compute-indirect benchmark as the unfiltered control. Gate the candidate behind `visibility-probe` and an explicit benchmark switch.
+- [x] Run the chosen 1/256 px, 4 ULP mask and 128-lane compaction without diagnostic passes or readbacks. Reuse storage and submit both layers into the ordinary opaque phase.
+- [x] Verify the benchmark kernel against the probe, reject silent fallback and smoke-test both routes before timing.
+
+**7C.2c.4B results · based on `59f9fb9`.** Use [the same-binary comparison](../../tools/voxel-visibility/README.md#benchmark-the-compacted-draw) with `-BaselinePath compute-indirect -CandidatePath compact-indirect`. Both use the CPU-counted runs in the normal opaque phase. The candidate replaces the CPU argument upload with one reverse-Z depth plane, a per-character mask, stable compaction and GPU-written counts. It keeps the shared index prefix, posed centres and both instances. No comparison targets, reference passes, command readbacks or explicit GPU waits run in the benchmark.
+
+The [benchmark shader](../../crates/bevy_voxel_anim/src/render/diagnostics/visible.wgsl) uses the inset footprint for occluders and the expanded footprint for possible contributors. Depth and visibility run every frame, even when paused skinning reuses its centres. At 800 × 600 the full grid requires about **10.01 MB** for the depth plane (7.68 MB), bitsets, remap, jobs and commands. This calculates the live payload from the reference counts. Retained capacity, camera uniforms, bindings and driver allocations are separate.
+
+**Correctness.** With `--redraw`, the probe clears the chosen depth plane and bitsets after the 24-setting sweep and regenerates them with the benchmark shader. The independent masks validated all 10,380,042 compacted indices and 23,705 commands per pass. Both 220-frame passes had zero unequal resolved pixels. Separately, the [opaque phase test](../../tests/voxel_submission.rs) compared actual 800 × 600 captures at three fixed camera positions, including one partial grid. Every paired image matched byte for byte.
+
+**Quick smoke checks.** Debug build, headless, default vanilla roster, `running`, local transport 150–175°, 800 × 600, 4× MSAA, Vulkan, RTX 5070 Ti driver 617.42. Each row covered 250 playing and 250 paused frames, 35 transition frames with no missing submissions or fallback, 500 measured multi-draw calls, 250 skinning dispatches and 250 reuses.
+
+| Grid | Unfiltered members | Candidate members | Verified compacted members |
+| --- | ---: | ---: | ---: |
+| Full | 133,000 | 133,000 | 133,000 |
+| Partial | 86,295 | 86,352 | 86,352 |
+
+Members count submitted character commands, including empty entries. Animated bounds and real-time sampling can change partial-grid membership. The 57-member difference was between independent runs. Use the full grid for the primary timing comparison. The report parser accepted both pairs and rejected synthetic missing, incomplete and unexpected compaction reports.
+
+```powershell
+cargo build --locked --features visibility-probe --bin animatrwr --example voxel_visibility
+$exe = './target/debug/animatrwr.exe'
+foreach ($grid in 'full', 'partial') {
+    & $exe benchmark --headless --graphics medium --submission indirect --grid $grid
+    & $exe benchmark --headless --graphics medium --submission indirect --grid $grid --compact-voxels
+}
+python tools/voxel-visibility/compare.py --output target/voxel-rendering/59f9fb9/7c2c4b/matrix --redraw --check-reference
+cargo test --locked --features visibility-probe --test voxel_submission compacted_grid -- --ignored --test-threads=1
+.\scripts\benchmark\Test-Report.ps1
+```
+
+**Automated checks.** Formatting, the workspace check, both standard Clippy checks and strict Clippy with `visibility-probe` passed. The default workspace suite passed 341 tests with 43 ignored. The feature build passed 65 plugin tests, five probe example tests, 26 CLI tests and three benchmark audit tests. Separate runs passed the synthetic GPU compaction and opaque grid tests, three F12 tests and five Photographrwr tests. Repeating the matrix on the final build reproduced `comparison.csv`, `compaction.csv` and `redraw.csv` byte for byte.
+
+**Review before C** — The candidate is experimental and assumes one LAB BENCH camera, one posed pipeline and standard Vulkan 4× sample positions. The 512-job probe limit still applies. The ordinary viewer, captures and Auto keep their existing paths. Debug smoke checks establish submission coverage only. No performance conclusion yet.
+
 - [ ] **C · Performance** — Compare matched release runs with the same skinning and submission settings. Report visibility, compaction including argument writes, redraw and total GPU time, frame median and p95, scratch memory and empty command counts. Point reduction alone cannot establish a frame-time gain.
 
 #### 7C.3 — Fade the winning surface
@@ -2713,7 +2749,8 @@ flowchart LR
 | 7C · Conservative visibility | [7C.2c.1](#7c2c1--test-conservative-visibility-before-compaction) · based on `696edae` · all winners retained in 216 frames twice | Used 1/256 px and 4 ULPs in 7C.2c.2. |
 | 7C · GPU compaction | [7C.2c.2](#7c2c2--compact-points-and-write-draw-arguments) · based on `238d073` · 23,705 commands per run, zero lost winners | Carried fixed slots and 128 lanes into the redraw. |
 | 7C · Indirect redraw | [7C.2c.3](#7c2c3--redraw-through-the-index-remap) · based on `23b3d25` · 216 frames twice, zero sample differences between posed draws | Approved resolved images before benchmark integration. |
-| 7C · Resolved images | [7C.2c.4A](#7c2c4--verify-parity-and-measure-the-hybrid-path) · based on `f488330` · 220 frames twice, zero unequal RGBA pixels | Review before 7C.2c.4B. |
+| 7C · Resolved images | [7C.2c.4A](#7c2c4--verify-parity-and-measure-the-hybrid-path) · based on `f488330` · 220 frames twice, zero unequal RGBA pixels | Approved benchmark integration. |
+| 7C · Benchmark integration | [7C.2c.4B](#7c2c4--verify-parity-and-measure-the-hybrid-path) · based on `59f9fb9` · 133,000 compacted members in the full grid, three paired opaque captures matched | Review before 7C.2c.4C. |
 | 7C · Reproducibility | [7C.2b.1](#7c2b1--preserve-the-visibility-research-infrastructure) · Opt-in feature and two 216-frame runs | All counters reproduced. Review before changing the mask. |
 | 7C · Surface opacity | User preference · [7C.3](#7c3--fade-the-winning-surface) | Apply opacity once to the frontmost surface of each character. Try a bottom-to-top reveal. |
 | C · Production recommendation | | |

@@ -85,22 +85,13 @@ impl RenderCommand<Opaque3d> for DrawCharacter {
         if submit_gpu(view.entity, counts, groups.gpu, pass) {
             return RenderCommandResult::Success;
         }
-        let candidate = if counts.is_some_and(super::status::Counts::indirect)
-            && !view.no_indirect
-            && let Some(indirect) = groups.indirect
-        {
-            let run = indirect
-                .into_inner()
-                .lookup(view.entity, draw.main_entity());
-            if let Some(group) = &run
-                && group.covered()
-            {
-                return RenderCommandResult::Success;
-            }
-            run
-        } else {
-            None
-        };
+        let candidate = groups
+            .indirect
+            .filter(|_| !view.no_indirect && counts.is_some_and(super::status::Counts::indirect))
+            .and_then(|groups| groups.into_inner().lookup(view.entity, draw.main_entity()));
+        if candidate.as_ref().is_some_and(indirect::Group::covered) {
+            return RenderCommandResult::Success;
+        }
         let (Some(buffers), Some(character)) = (item, characters.into_inner().draw(draw.entity()))
         else {
             return RenderCommandResult::Skip;
@@ -126,21 +117,26 @@ impl RenderCommand<Opaque3d> for DrawCharacter {
         };
         // Until compaction succeeds the CPU bin may include slots skipped by the GPU.
         let id = draw.cached_pipeline();
-        let (group, posed_pipeline) = if !counts.is_some_and(super::status::Counts::gpu)
+        let (group, pipeline, posed_pipeline) = if !counts.is_some_and(super::status::Counts::gpu)
             && let Some(state) = groups.skinning
             && let Some((binding, pipeline)) = state.posed_binding(id, (page, poses.buffer.id()))
         {
-            pass.set_render_pipeline(pipeline);
-            (binding, Some(pipeline.id()))
+            (binding, pipeline, Some(pipeline.id()))
         } else {
             let Some(pipeline) = groups.cache.into_inner().get_render_pipeline(id) else {
                 return RenderCommandResult::Skip;
             };
-            pass.set_render_pipeline(pipeline);
-            (group, None)
+            (group, pipeline, None)
         };
+        let rows = character.group;
+        #[cfg(feature = "visibility-probe")]
+        let (pipeline, rows) = candidate
+            .as_ref()
+            .and_then(|run| run.compact)
+            .map_or((pipeline, rows), |c| (&c.pipeline, &c.rows));
+        pass.set_render_pipeline(pipeline);
         pass.set_bind_group(3, group, &[]);
-        pass.set_bind_group(2, character.group, &[]);
+        pass.set_bind_group(2, rows, &[]);
         pass.set_index_buffer(buffer.slice(..), format);
         if let (Some(run), Some(pipeline)) = (candidate, posed_pipeline) {
             let key = indirect::DrawKey {
@@ -153,7 +149,7 @@ impl RenderCommand<Opaque3d> for DrawCharacter {
             };
             if run.submit(pass, draw.main_entity(), key, view.capture) {
                 if let Some(counts) = counts {
-                    counts.record(crate::VoxelPath::ComputeIndirect, run.count());
+                    run.record(counts);
                 }
                 return RenderCommandResult::Success;
             }

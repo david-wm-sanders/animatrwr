@@ -165,6 +165,18 @@ impl<'w> DrawState<'w> {
         self.pipelines.variants.get(&direct).copied()
     }
 
+    #[cfg(feature = "visibility-probe")]
+    pub(in crate::render) fn posed_id(
+        &self,
+        pipeline: RenderPipelineId,
+    ) -> Option<CachedRenderPipelineId> {
+        self.pipelines.variants.values().copied().find(|id| {
+            self.cache
+                .get_render_pipeline(*id)
+                .is_some_and(|p| p.id() == pipeline)
+        })
+    }
+
     pub(in crate::render) fn has_batches(&self) -> bool {
         !self.prepared.batches.is_empty()
     }

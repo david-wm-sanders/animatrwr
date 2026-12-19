@@ -48,19 +48,10 @@ impl Replay<'_> {
             ..
         } = *self;
         let tile = req.tile;
-        let world = view.world_from_view.to_matrix();
-        let clip = view
-            .clip_from_world
-            .unwrap_or_else(|| view.clip_from_view * world.inverse());
         let raster = &p.visibility.raster;
         let layout = BindGroupLayout::from(raster.get_bind_group_layout(0));
         [0u32, 1].map(|id| {
-            let mut camera = [0u32; 36];
-            camera[..32].copy_from_slice(bytemuck::cast_slice(&[
-                clip.to_cols_array(),
-                world.to_cols_array(),
-            ]));
-            camera[32..].copy_from_slice(&[req.size.x, req.size.y, tile, id]);
+            let camera = super::visibility::camera(view, req.size, tile, id);
             let params = device.create_buffer_with_data(&BufferInitDescriptor {
                 label: None,
                 contents: bytemuck::cast_slice(&camera),
@@ -280,6 +271,34 @@ impl Replay<'_> {
         }
     }
 
+    fn benchmark_mask(
+        &self,
+        enc: &mut bevy::render::render_resource::CommandEncoder,
+        jobs: &[Job],
+        output: &Output,
+        compact: &Compaction,
+        pixels: usize,
+        capacity: usize,
+    ) {
+        let planes = 3 * pixels * MSAA;
+        if self.redraw.is_some() {
+            // Recompute only the selected bitset with the benchmark kernel.
+            // Leave the 24-setting audit intact as an independent oracle.
+            let masks = (planes + capacity) as u64 * 4;
+            enc.clear_buffer(&output.conservative, 0, Some((pixels * MSAA) as u64 * 4));
+            enc.clear_buffer(&output.conservative, masks, None);
+            super::visibility::Dispatch {
+                device: self.device,
+                view: self.view,
+                rows: self.rows,
+                centres: self.centres,
+                scratch: &output.conservative,
+                compact,
+            }
+            .record(enc, &self.pipelines.visibility.visible, jobs);
+        }
+    }
+
     pub(super) fn capture(&self, req: &VisibilityProbe) -> Frame {
         let Self {
             draws,
@@ -342,6 +361,7 @@ impl Replay<'_> {
         self.reference(req, &mut enc, &rows, &winners, &samples, &output.zref);
         enc.clear_buffer(&output.conservative, 0, None);
         self.rasterize(&mut enc, &groups, &jobs, &output);
+        self.benchmark_mask(&mut enc, &jobs, &output, &compact, pixels, capacity);
         compact.dispatch(
             device,
             &mut enc,
