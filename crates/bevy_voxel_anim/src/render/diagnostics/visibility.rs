@@ -5,17 +5,46 @@ use super::compaction::{Compaction, Job};
 use bevy::{
     prelude::*,
     render::{
+        diagnostic::{DiagnosticsRecorder, RecordDiagnostics},
         render_resource::{
             BindGroupEntries, BindGroupLayout, Buffer, BufferInitDescriptor, BufferUsages,
             CommandEncoder, ComputePipeline, PipelineCompilationOptions,
-            RawComputePipelineDescriptor, ShaderModuleDescriptor, ShaderSource,
+            RawComputePipelineDescriptor, ShaderModuleDescriptor, ShaderSource, WgpuLimits,
         },
         renderer::RenderDevice,
         view::ExtractedView,
     },
 };
 
-pub fn pipeline(device: &RenderDevice, cutoff_px: f64) -> ComputePipeline {
+// Same order as the optional counter tail in visible.wgsl.
+const COUNTERS: [&str; 12] = [
+    "submitted",
+    "retained",
+    "skip_main",
+    "skip_outline",
+    "offscreen",
+    "pixels_main",
+    "pixels_outline",
+    "depth_samples",
+    "mask_samples",
+    "early_main",
+    "early_outline",
+    "overflow",
+];
+
+pub fn scratch_words(words: u32, count_work: bool, limits: &WgpuLimits) -> Option<u32> {
+    if !count_work {
+        return Some(words);
+    }
+    let n = words.checked_add(u32::try_from(COUNTERS.len()).ok()?)?;
+    (u64::from(n) * 4
+        <= limits
+            .max_buffer_size
+            .min(limits.max_storage_buffer_binding_size))
+    .then_some(n)
+}
+
+pub fn pipeline(device: &RenderDevice, cutoff_px: f64, count_work: bool) -> ComputePipeline {
     let source = concat!(
         include_str!("job.wgsl"),
         "\n",
@@ -33,7 +62,10 @@ pub fn pipeline(device: &RenderDevice, cutoff_px: f64) -> ComputePipeline {
         module: &module,
         entry_point: Some("visible"),
         compilation_options: PipelineCompilationOptions {
-            constants: &[("VISIBILITY_CUTOFF_PX", cutoff_px)],
+            constants: &[
+                ("VISIBILITY_CUTOFF_PX", cutoff_px),
+                ("COUNT_WORK", f64::from(count_work)),
+            ],
             ..default()
         },
         cache: None,
@@ -64,7 +96,39 @@ pub struct Dispatch<'a> {
 }
 
 impl Dispatch<'_> {
-    pub fn record(&self, enc: &mut CommandEncoder, kernel: &ComputePipeline, jobs: &[Job]) {
+    pub fn record_compacted(
+        &self,
+        visible: &ComputePipeline,
+        scan: &ComputePipeline,
+        jobs: &[Job],
+        recorder: Option<&DiagnosticsRecorder>,
+        count_work: bool,
+    ) -> CommandEncoder {
+        let mut enc = self.device.create_command_encoder(&default());
+        let clear = recorder.time_span(&mut enc, "voxel_clear");
+        enc.clear_buffer(self.scratch, 0, None);
+        clear.end(&mut enc);
+        self.record(&mut enc, visible, jobs, recorder);
+        let scan_time = recorder.time_span(&mut enc, "voxel_scan");
+        self.compact
+            .dispatch(self.device, &mut enc, scan, self.scratch);
+        scan_time.end(&mut enc);
+        if count_work {
+            for (i, name) in COUNTERS.iter().rev().enumerate() {
+                let start = self.scratch.size() - (i as u64 + 1) * 4;
+                recorder.record_u32(&mut enc, &self.scratch.slice(start..start + 4), *name);
+            }
+        }
+        enc
+    }
+
+    pub fn record(
+        &self,
+        enc: &mut CommandEncoder,
+        kernel: &ComputePipeline,
+        jobs: &[Job],
+        recorder: Option<&DiagnosticsRecorder>,
+    ) {
         let layout = BindGroupLayout::from(kernel.get_bind_group_layout(0));
         let groups = [0, 1].map(|id| {
             let params = self.device.create_buffer_with_data(&BufferInitDescriptor {
@@ -93,9 +157,11 @@ impl Dispatch<'_> {
         let height = u32::try_from(jobs.len()).unwrap_or_default() * 2;
         let mut pass = enc.begin_compute_pass(&default());
         pass.set_pipeline(kernel);
-        for group in &groups {
+        for (group, label) in groups.iter().zip(["voxel_depth", "voxel_mask"]) {
+            let span = recorder.time_span(&mut pass, label);
             pass.set_bind_group(0, &**group, &[]);
             pass.dispatch_workgroups(width, height, 1);
+            span.end(&mut pass);
         }
     }
 }

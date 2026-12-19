@@ -5,6 +5,7 @@ use crate::render::{
     Character,
     characters::CharacterTable,
     diagnostics::{
+        VisibilitySweep,
         compaction::{self, Compaction, Job},
         visibility,
     },
@@ -17,6 +18,7 @@ use bevy::{
     render::{
         GpuResourceAppExt,
         camera::TemporalJitter,
+        diagnostic::DiagnosticsRecorder,
         render_resource::{
             BindGroup, BindGroupEntries, BindGroupLayoutDescriptor, BindGroupLayoutEntries, Buffer,
             BufferDescriptor, BufferUsages, CachedRenderPipelineId, ComputePipeline, PipelineCache,
@@ -53,6 +55,7 @@ pub(in crate::render) struct Ready {
 
 #[derive(Resource)]
 struct Hybrid {
+    sweep: Option<VisibilitySweep>,
     layout: BindGroupLayoutDescriptor,
     variant: Option<(CachedRenderPipelineId, CachedRenderPipelineId)>,
     kernels: Option<(ComputePipeline, ComputePipeline)>,
@@ -66,6 +69,7 @@ impl FromWorld for Hybrid {
         let device = world.resource::<RenderDevice>();
         let adapter = world.resource::<RenderAdapterInfo>();
         let limits = device.limits();
+        let sweep = world.get_resource::<VisibilitySweep>().copied();
         // Only the Vulkan 4x sample pattern has been validated. The remap
         // adds a sixth vertex storage binding to the posed layout.
         let supported = Backends::from(adapter.backend) == Backends::VULKAN
@@ -73,6 +77,7 @@ impl FromWorld for Hybrid {
             && limits.max_storage_buffers_per_shader_stage >= 6
             && limits.max_compute_workgroup_storage_size >= 512;
         Self {
+            sweep,
             layout: BindGroupLayoutDescriptor::new(
                 "Compacted character points",
                 &BindGroupLayoutEntries::with_indices(
@@ -86,7 +91,11 @@ impl FromWorld for Hybrid {
             variant: None,
             kernels: supported.then(|| {
                 (
-                    visibility::pipeline(device, 16.0),
+                    visibility::pipeline(
+                        device,
+                        sweep.map_or(16.0, |s| f64::from(s.cutoff_px)),
+                        sweep.is_some_and(|s| s.count_work),
+                    ),
                     compaction::pipeline(device),
                 )
             }),
@@ -133,7 +142,13 @@ impl Hybrid {
             self.scratch = Some(device.create_buffer(&BufferDescriptor {
                 label: Some("Nearest depths and per-character point masks"),
                 size: bytes,
-                usage: BufferUsages::STORAGE | BufferUsages::COPY_DST,
+                usage: BufferUsages::STORAGE
+                    | BufferUsages::COPY_DST
+                    | if self.sweep.is_some_and(|s| s.count_work) {
+                        BufferUsages::COPY_SRC
+                    } else {
+                        BufferUsages::empty()
+                    },
                 mapped_at_creation: false,
             }));
         }
@@ -203,6 +218,7 @@ fn supported_projection(m: Mat4, viewport: UVec4) -> bool {
 
 #[derive(SystemParam)]
 struct Inputs<'w, 's> {
+    recorder: Option<Res<'w, DiagnosticsRecorder>>,
     state: DrawState<'w>,
     views: Query<
         'w,
@@ -252,6 +268,7 @@ fn try_dispatch(
     inputs: &mut Inputs,
 ) -> Option<&'static str> {
     let Inputs {
+        recorder,
         state,
         views,
         table,
@@ -308,15 +325,18 @@ fn try_dispatch(
     if groups.index_runs(limits.max_buffer_size).is_none() {
         return Some("invalid indirect runs");
     }
-    hybrid.prepare_buffers(device, queue, capacity, words);
+    let count_work = hybrid.sweep.is_some_and(|s| s.count_work);
+    let recorder = recorder.as_deref().filter(|_| hybrid.sweep.is_some());
+    let Some(total) = visibility::scratch_words(words, count_work, &limits) else {
+        return Some("counter buffer too large");
+    };
+    hybrid.prepare_buffers(device, queue, capacity, total);
     let (Some(scratch), Some(compact), Some((visible, scan))) =
         (&hybrid.scratch, &hybrid.buffers, &hybrid.kernels)
     else {
         return Some("resources unavailable");
     };
-    let mut enc = device.create_command_encoder(&default());
-    enc.clear_buffer(scratch, 0, None);
-    visibility::Dispatch {
+    let enc = visibility::Dispatch {
         device,
         view,
         rows,
@@ -324,8 +344,7 @@ fn try_dispatch(
         scratch,
         compact,
     }
-    .record(&mut enc, visible, &hybrid.jobs);
-    compact.dispatch(device, &mut enc, scan, scratch);
+    .record_compacted(visible, scan, &hybrid.jobs, recorder, count_work);
     pending.push_encoder(enc, "voxel visibility and compaction");
     groups.compact = Some(Ready {
         pipeline,

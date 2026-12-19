@@ -86,6 +86,24 @@ High and `benchmark --compact-voxels` currently skip visibility traversal for in
 
 Verify the live path headlessly with `cargo test --locked --features visibility-probe --test voxel_submission high_matches -- --ignored --test-threads=1`. This compares against Medium indirect through two grid visits, changes of viewport size, close-ups across the cutoff and a temporary switch to 1× sampling.
 
+## Sweep camera distance
+
+Use the [headless sweep](sweep/sweep.py) for the [Plan 34](../../.agent/plans/plan_00034_voxel_visibility_optimisation.md) close-up investigation. Run from the workspace root on a quiet Vulkan desktop with timestamp queries inside passes and native multi-draw indirect. Use the same installed vanilla roster as the probe.
+
+```powershell
+cargo build --release --locked --features visibility-probe --example visibility_sweep
+if ($LASTEXITCODE) { throw 'Sweep build failed' }
+$out = "target/voxel-visibility/$(git rev-parse --short HEAD)/$(Get-Date -Format yyyyMMdd-HHmmss)"
+python tools/voxel-visibility/sweep/sweep.py --output $out
+```
+
+Open `index.html` locally. Choose a resolution, toggle individual paths, then hover the graph or use the slider. The grid table switches between the two LAB BENCH cameras. The report is self-contained. Keep `manifest.json`, the process logs and raw CSVs to reproduce the analysis with `--report-only --output $out`. Use `--exe` for a custom Cargo target directory. For a short validation add `--distances 102 48 14 --samples 12 --repeats 1`.
+
+- The [Rust example](sweep/main.rs) pauses the vanilla pink cowboy 0.35 s into `running`. At 800 × 600 and 1920 × 1080 it approaches `(0, 29, 0)` from positive Z, then enters the full and partial grids. The same pose and camera stops apply to Medium indirect and High at 127, 64 and 16 px. Each process warms up for 80 frames at the start and grid entry, then 16 frames after each other move.
+- A full sweep starts 54 processes. Each resolution gets three timing repetitions in alternating path order, separately for frame intervals and GPU timestamps. Each stop holds 24 measured frames. The example waits for the GPU after each frame to avoid queuing work across stops. Use these timings to locate expensive camera positions. Confirm playback results with [LAB BENCH](../../.agent/skills/benchmark-lab-bench/SKILL.md).
+- The third mode runs once per High cutoff and resolution. It counts the first retention of each point, on-screen layers skipped by size, offscreen bounds, depth bounding pixels and sample visits, and mask exits. It counts sample-loop iterations before coverage rejection. These extra atomic writes and readbacks are absent in timing runs. Near-plane exceptions can still retain points. Use the ownership probe for true winners.
+- `runs.csv` holds per-run estimates. `summary.csv` takes their median at each stop. Times are in µs. `stages` sums the measured GPU stages per frame before taking the median. `low` and `high` bound the frame medians across repetitions. The sweep rejects fallback, missing camera stops, incomplete diagnostics, inconsistent counts and counter overflow. Reported widths are estimates at the target depth.
+
 ## Benchmark the compacted draw
 
 Build one binary with `visibility-probe`. Timed runs still use `benchmark --compact-voxels` with `--graphics medium --submission indirect`. Use the vanilla catalogue, one LAB BENCH camera, Vulkan and 4× MSAA. The benchmark requires actual compacted submissions. High is reserved for interactive use.

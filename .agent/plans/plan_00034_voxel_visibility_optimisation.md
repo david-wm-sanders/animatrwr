@@ -1,6 +1,6 @@
 # animatrwr — Optimise GPU voxel visibility
 
-**Status** — 16 px retained for comparison · Near-camera surface fade selected in Plan 18
+**Status** — Matched camera sweep complete · Review single-view bypass next · Near-camera surface fade selected in Plan 18
 
 When is it cheaper to identify hidden voxels than to draw them all? Keep the distant grid’s GPU savings, avoid paying for expensive close-up visibility tests and preserve every visible main and outline sample.
 
@@ -8,7 +8,7 @@ When is it cheaper to identify hidden voxels than to draw them all? Keep the dis
 
 | Stage | Experiment | Status |
 | --- | --- | --- |
-| 1 | [Measure the work](#stage-1--measure-the-work) | Pending · Plan 18, 7C.5 |
+| 1 | [Measure the work](#stage-1--measure-the-work) | [Sweep results](#controlled-camera-sweep) ready · Live checks remain |
 | 2 | [Reuse or bypass visibility](#stage-2--reuse-or-bypass-visibility) | Pending · Plan 18, 7C.6 · A |
 | 3 | [Test both layers together](#stage-3--test-both-layers-together) | Proposed |
 | 4 | [Simplify interior coverage](#stage-4--simplify-interior-coverage) | Proposed · B |
@@ -65,10 +65,12 @@ Reuse and cost-based bypass are proposed additions to the [current submission pa
 - [x] Try [16 px](#16-px-trial) next and verify image parity across the transition.
 - [x] Repeat the interactive zoom and check LAB BENCH. The user reported frame times at or below 3 ms during the single-view zoom, with about 1 ms variation across the range. LAB BENCH also worked. Keep 16 px for now and defer 32 px.
 - [ ] Compare High and Medium indirect at the same extreme close-up and inside the model. Check outlines and clipping in both zoom directions. Distinguish a visibility mismatch from the camera intersecting the geometry before changing how it renders.
-- [ ] Replay a fixed camera sweep in release with Medium indirect, original High (127 px) and the 64 px and 16 px trials, then hold identical close poses. Record physical viewport size, active path, projected widths, depth and mask times and frame times. Determine the performance crossover independently of the safety limit.
-- [ ] Reuse [7C.5 live statistics](plan_00018_voxel_rendering.md#7c5--inspect-live-visibility). Distinguish scene points, submitted points, retained points and true winners. Count a point once when both layers contribute.
-- [ ] Reproduce full and partial grids, then move the camera with a fixed submitted roster. Include one close character, a paused camera pan and a stationary pause. Compare 800 × 600 and 1920 × 1080.
-- [ ] Instrument the [visibility shader](../../crates/bevy_voxel_anim/src/render/diagnostics/visible.wgsl) in a separate run. Count bounding pixels, samples visited, first surviving sample, depth updates and mask writes per layer. Group by projected width. Separate skipped work from conservative retention.
+- [x] Replay a fixed camera sweep in release with Medium indirect, original High (127 px) and the 64 px and 16 px trials, then hold identical close poses. Record physical viewport size, active path, estimated widths at the target, depth and mask times and frame times. Look for a crossover independently of the safety limit.
+- [x] Add an [offscreen camera sweep](../../tools/voxel-visibility/README.md#sweep-camera-distance) with separate frame, GPU and work counter modes. Verify that every sampled view used native indirect drawing and the requested compaction path.
+- [ ] Reconcile the sweep with [7C.5 live statistics](plan_00018_voxel_rendering.md#7c5--inspect-live-visibility) when available. Distinguish scene points, submitted points, retained points and true winners. Count a point once when both layers contribute.
+- [x] Reproduce full and partial grids and move the camera towards a single paused character with a fixed submitted roster. Hold each camera still at 800 × 600 and 1920 × 1080.
+- [ ] Compare a continuous camera pan with a stationary pause at fixed roster to evaluate reuse.
+- [ ] Count depth updates and mask writes per layer and bin by actual projected width before testing contention. The sweep records depth bounding pixels and mask exits by layer, total sample visits per pass, on-screen skips by layer and offscreen bounds separately.
 
 ### 64 px trial
 
@@ -95,6 +97,41 @@ Working tree based on `a5f0ca2`. High and compacted benchmarks use a 16 px per-l
 **Decision · [Option E, near-camera surface fade](plan_00018_voxel_rendering.md#7c7e--near-camera-surface-fade).** Keep the effect off during the cutoff sweep. The fade uses camera-space depth independently of projected billboard width, screen resolution and visibility bypass.
 
 - [ ] Once the fade is available, exclude affected characters from opaque occluders and invalidate cached visibility when membership changes. Verify background winners survive and the composed image matches unfiltered drawing with the same fade. Test in both directions across the fade range and the 16 px cutoff.
+
+### Controlled camera sweep
+
+Working tree based on `21a2a69`. Ran the [release sweep](../../tools/voxel-visibility/README.md#sweep-camera-distance) on an RTX 5070 Ti, Vulkan 617.42, 4× MSAA. Paused vanilla `soldier_cowboy_pink` at 0.35 s of `running`, facing the camera at 22 fixed distances from 160 to 6 units. The target was `(0, 29, 0)`. Each process finished with both grid views. All sampled views verified native indirect drawing and the requested compaction state. No fade or adaptive bypass.
+
+```powershell
+cargo build --release --locked --features visibility-probe --example visibility_sweep
+python tools/voxel-visibility/sweep/sweep.py --output target/voxel-visibility/21a2a69/sweep02
+```
+
+**Evidence.** In the ignored output folder open `index.html` or inspect `summary.csv`, `runs.csv` and `manifest.json`. Use a fresh directory to repeat. Discarded `sweep01` because queued work outlasted the capture. The example now waits for the GPU each frame. Across 54 processes, all 13,824 frame intervals, 13,824 GPU samples and 1,152 separate counter samples were present. Each timing uses the median of three runs of 24 frames per stop with alternating path order. These fenced headless intervals cannot predict interactive FPS.
+
+**Single view.** Each cell is the largest median interval across the 22 stops, followed by the distance in model units. The worst distance moves as the cutoff changes.
+
+| Viewport | Medium indirect | High 127 px | High 64 px | High 16 px |
+| --- | ---: | ---: | ---: | ---: |
+| 800 × 600 | 1.21 ms at 80 | 35.81 ms at 14 | 11.61 ms at 20 | 1.84 ms at 90 |
+| 1920 × 1080 | 1.30 ms at 10 | 35.76 ms at 24 | 12.22 ms at 32 | 1.90 ms at 128 |
+
+- At the same 1080p distance of 24, High fell from 35.76 ms (127 px) to 1.27 ms (16 px). At 127 px, depth and mask alone took 13.99 and 19.21 ms. At 16 px there were no sample visits. The hardware still drew both layers.
+- At 16 px the shader retained all 1,923 points at 17 of 22 stops at 800 × 600 and 21 of 22 at 1080p. At 1080p distance 128 every outline exceeded the cutoff, so every point survived even though the main layers still incurred 1.56 million depth sample visits.
+- Medium had the lower measured GPU sum at **every single-character stop**. There was no crossover for this character. The 16 px limit caps traversal cost. It cannot tell us when running the pass saves work.
+
+**Grid controls.** GPU sums include clear, depth, mask, compaction with arguments and opaque drawing where applicable. They exclude gaps and unrelated work. No grid layers crossed even the 16 px limit. All cutoffs retained the same counts at a given camera, so timing differences between High variants here should be treated cautiously.
+
+| View | Retained / submitted at 16 px | Medium → High GPU | Medium → High frame |
+| --- | ---: | ---: | ---: |
+| 800 × 600 full | 51,213 / 562,442 | 425 → 209 µs | 1.89 → 1.68 ms |
+| 800 × 600 partial | 84,963 / 364,367 | 249 → 393 µs | 1.65 → 1.90 ms |
+| 1920 × 1080 full | 106,722 / 562,442 | 404 → 318 µs | 1.94 → 1.86 ms |
+| 1920 × 1080 partial | 118,880 / 427,195 | 517 → 1,387 µs | 1.98 → 2.97 ms |
+
+**Recommendation for review.** Retain 16 px and defer 32 px. Try unfiltered indirect for small submissions first and preserve compaction for the distant full grid. Test additional models before setting a point threshold. For mixed views, compare estimated projected work with the cost of drawing the submitted points. At 1080p the partial grid spent 793 µs on depth alone, more than the entire Medium opaque draw. Lowering the large-layer cutoff cannot explain that regression. Review near-camera clipping separately.
+
+**Verification.** All four installed GPU tests passed with `cargo test --locked --features visibility-probe --test voxel_submission -- --ignored --test-threads=1`. Workspace checks, tests, formatting, strict Clippy with and without the probe, standalone catalogue Clippy, plugin tests and five Python sample checks passed. Inspected the report in headless Edge. These timings do not replace visual comparisons inside the character.
 
 ## Stage 2 — Reuse or bypass visibility
 

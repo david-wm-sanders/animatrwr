@@ -295,7 +295,7 @@ impl Replay<'_> {
                 scratch: &output.conservative,
                 compact,
             }
-            .record(enc, &self.pipelines.visibility.visible, jobs);
+            .record(enc, &self.pipelines.visibility.visible, jobs, None);
         }
     }
 

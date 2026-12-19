@@ -6,7 +6,7 @@ Can we render the existing voxel point buffers directly, keep the depth-aware ou
 
 **Decision** — Keep the [shared index buffer](#c3--share-one-index-buffer-across-models), D2's shared pose table and [8-byte point records](#52-results) at `1256e24`. Use [`8e98d58`](#pre-64--verify-and-establish-the-pooling-reference) as the full-detail reference for pooling. Keep direct indexed draws. [hollowrwr](archive/plan_00019_hollowrwr.md) lets authors optimise a copy of a model offline. Neither that tool nor further draw experiments block pooling. Stage 4 remains deferred.
 
-**Next** — Verify the [16 px trial](plan_00034_voxel_visibility_optimisation.md#16-px-trial) with a matched camera sweep. Prioritise [adaptive bypass](#7c6--reuse-or-bypass-compaction) before caching. Evaluate [near-camera fading](#7c7e--near-camera-surface-fade) separately with the effect disabled for performance comparisons.
+**Next** — Review the [matched camera sweep](plan_00034_voxel_visibility_optimisation.md#controlled-camera-sweep) and test [adaptive bypass](#7c6--reuse-or-bypass-compaction) for small submissions before caching. Evaluate [near-camera fading](#7c7e--near-camera-surface-fade) separately with the effect disabled for performance comparisons.
 
 **Research order** — Interactive visibility → live diagnostics → reuse and bypass → interactive opacity → [Stage 8](#stage-8--verify-and-decide). Then pursue [screen-space outlines](plan_00033_screen_space_outlines.md) and [Ultra compute rasterisation](plan_00025_compute_rasterisation.md#relationship-to-plan-00018). Keep conventional billboards viable throughout.
 
@@ -2776,6 +2776,8 @@ The [latest local preview](../../renders/boots-to-hat-3x-eased-5s.webp) keeps th
 **Interactive review** — Run `cargo dev --features visibility-probe -- view soldier_cowboy_pink -a running --graphics high`. Check for `Voxel compaction active` after warm-up. Orbit and zoom through the cowboy, switch packages, fly through LAB BENCH, toggle fullscreen, resize, minimise and restore, return to single view and take an F12 shot. Review before adding diagnostics.
 
 **User comparison · `c3ff190`** — Running the command above, the user saw roughly 400 FPS fall to 30 FPS as the cowboy filled most of the view (about 2.5 to 33.3 ms per frame). Repeating the zoom with `--graphics medium --submission indirect` maintained high FPS. Both requests use compute skinning and indirect drawing. This points to High’s extra visibility and compaction work. Verify the active paths and measure the [same camera sweep in release](plan_00034_voxel_visibility_optimisation.md#stage-1--measure-the-work) before choosing a threshold. Interactive sign-off remains open.
+
+**Controlled follow-up · `21a2a69` plus sweep changes.** The [release sweep](plan_00034_voxel_visibility_optimisation.md#controlled-camera-sweep) reproduced the close-up slowdown. The worst median at 1080p fell from 35.76 ms to 1.90 ms with 16 px. Medium indirect used less measured GPU time at all 44 single-character stops. High saved GPU work on both full grids and regressed on both partial grids. Review a small-submission bypass first. The interactive clipping question remains open.
 
 #### 7C.5 — Inspect live visibility
 

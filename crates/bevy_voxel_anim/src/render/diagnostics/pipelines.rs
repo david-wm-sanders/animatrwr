@@ -50,7 +50,7 @@ impl Visibility {
             compact: super::compaction::pipeline(device),
             // Exact bitset comparisons require the original coverage rules.
             // A lower cutoff deliberately keeps extra points in the viewer.
-            visible: super::visibility::pipeline(device, 127.0),
+            visible: super::visibility::pipeline(device, 127.0, false),
         }
     }
 }

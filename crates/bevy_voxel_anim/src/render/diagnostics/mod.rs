@@ -31,6 +31,16 @@ pub(in crate::render) mod visibility;
 /// Install before `VoxelAnimPlugin`, without a `VisibilityProbe`.
 #[derive(Resource)]
 pub struct CompactBenchmark;
+
+/// Optional render-world settings for the headless camera sweep. Insert
+/// before GPU initialisation. Leave absent for the viewer and normal timings.
+#[derive(Resource, Clone, Copy)]
+pub struct VisibilitySweep {
+    /// Maximum tested billboard width or height in physical pixels.
+    pub cutoff_px: u8,
+    /// Adds atomic counters and readback. Never time this variant.
+    pub count_work: bool,
+}
 mod pipelines;
 mod redraw;
 use pipelines::Pipelines;

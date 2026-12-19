@@ -49,6 +49,11 @@ name = "voxel_visibility"
 path = "tools/voxel-visibility/main.rs"
 required-features = ["visibility-probe"]
 
+[[example]]
+name = "visibility_sweep"
+path = "tools/voxel-visibility/sweep/main.rs"
+required-features = ["visibility-probe"]
+
 [package.metadata.localization]
 catalog = "assets/localizations/localization.toml"
 
