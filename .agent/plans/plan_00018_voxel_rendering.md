@@ -1,12 +1,12 @@
 # animatrwr — Voxel rendering and GPU draw strategies
 
-**Status** — 7A.4 signed off · 7C.1 next · GPU submission remains experimental · Bevy 0.20.1
+**Status** — 7A.4 signed off · 7A.5 next · GPU submission remains experimental · Bevy 0.20.1
 
 Can we render the existing voxel point buffers directly, keep the depth-aware outlines and sustain 60 FPS in a fully visible LAB BENCH grid? Investigate frame time, geometry memory and grid entry cost separately.
 
 **Decision** — Keep the [shared index buffer](#c3--share-one-index-buffer-across-models), D2's shared pose table and [8-byte point records](#52-results) at `1256e24`. Use [`8e98d58`](#pre-64--verify-and-establish-the-pooling-reference) as the full-detail reference for pooling. Keep direct indexed draws. [hollowrwr](archive/plan_00019_hollowrwr.md) lets authors optimise a copy of a model offline. Neither that tool nor further draw experiments block pooling. Stage 4 remains deferred.
 
-**Next** — [Measure which voxels contribute to the final image](#7c1--measure-which-voxels-contribute). The [approved runtime selection contract](plan_00027_point_cloud_render_strategies.md#stage-2--select-and-verify-billboard-paths) keeps Auto on vertex/direct.
+**Next** — [Remove the renderer Cargo features](#7a5--make-billboard-paths-permanent) before measuring per-voxel visibility. Keep Auto on vertex/direct.
 
 **Research order** — [7A.3 results](#7a3--submit-and-compare-with-e5) → [7A.4 submission experiments](#7a4--reduce-gpu-submission-overhead) → joint review → [7C.1](#7c1--measure-which-voxels-contribute). Share that visibility audit with [Plan 00025](plan_00025_compute_rasterisation.md#relationship-to-plan-00018). Build the staged compute rasteriser before testing fusion. Keep conventional billboards viable for devices and workloads where compute rasterisation is unavailable or slower.
 
@@ -34,7 +34,8 @@ Can we render the existing voxel point buffers directly, keep the depth-aware ou
 | Runtime selection | [Plan 27 · Billboard paths](plan_00027_point_cloud_render_strategies.md#stage-2--select-and-verify-billboard-paths) | Complete · Checkpoints A and B approved |
 | 7A | [GPU-built indirect commands and counts](#stage-7a--gpu-built-indirect-commands-and-counts) | [7A.1](#7a1--prepare-candidates-and-resolve-visibility) and [7A.2](#7a2--skin-the-visible-union) verified · [7A.3 signed off](#7a3--submit-and-compare-with-e5) |
 | 7A.4 | [Reduce GPU submission overhead](#7a4--reduce-gpu-submission-overhead) | [Profile complete](#7a4a--isolate-cpu-costs) → [A verified](#7a4b--a--record-once-and-submit-once) → [B approved](#7a4c--b--let-bevy-submit-the-buffer) → [C retained](#7a4d--c--reuse-unchanged-work) → [D retained](#7a4e--d--reduce-cpu-preparation-and-uploads) → [A+B+C+D signed off](#7a4f--compare-and-decide) |
-| 7C | [Voxel visibility and surface opacity](#stage-7c--voxel-visibility-and-surface-opacity) | Next · [Visibility audit](#7c1--measure-which-voxels-contribute) and [surface fade](#7c3--fade-the-winning-surface) |
+| 7A.5 | [Make billboard paths permanent](#7a5--make-billboard-paths-permanent) | Next · Runtime selection approved |
+| 7C | [Voxel visibility and surface opacity](#stage-7c--voxel-visibility-and-surface-opacity) | After 7A.5 · [Visibility audit](#7c1--measure-which-voxels-contribute) and [surface fade](#7c3--fade-the-winning-surface) |
 | 8 | [Verify and decide](#stage-8--verify-and-decide) | Pending · Checkpoint C |
 | Future | [Parallel CPU and GPU pose evaluation](#parallel-cpu-and-gpu-pose-evaluation) | Unscheduled · Keep CPU poses fixed in 6D and 7A |
 
@@ -210,9 +211,10 @@ flowchart TD
     SK -->|Keep compute skinning| MDI[6D · CPU indirect reference]
     MDI -->|Reuse argument layout and groups| GPU[7A · GPU culling before skinning and indirect draws]
     GPU --> COST[7A.4 · Measure and reduce submission overhead]
-    COST --> V[Stage 8 · Verify and decide]
+    COST --> PATHS[7A.5 · Remove renderer Cargo features]
+    PATHS --> V[Stage 8 · Verify and decide]
     SK -.->|Direct draw reference| V
-    COST -->|After review| VIS[7C · Voxel visibility and surface opacity]
+    PATHS -->|After review| VIS[7C · Voxel visibility and surface opacity]
     VIS -.-> V
     IC -.-> V
 ```
@@ -2226,6 +2228,36 @@ The first missing-compaction run failed the original cross-path equality asserti
 
 **7A.4f sign-off.** Retain A+B+C+D together as the opt-in E6 implementation. A and B eliminate the plugin’s extra queue submissions. C skips unchanged work. D reduces uploads while preserving draw order. Keep E5 as the compute multi-draw reference and Auto on vertex/direct. On this adapter the original full-grid regression against E5 is no longer measurable, and the remaining differences do not justify promoting E6. These headless tests cover one adapter and a synchronised grid. Windowed performance, other devices and independent character motion remain unverified here.
 
+#### 7A.5 — Make billboard paths permanent
+
+**Approved direction · Option A.** Compile all four billboard paths into every `bevy_voxel_anim` build. The application already does this. Standalone hosts will lose the smaller vertex-only and compute-only build configurations. Neither feature adds dependencies. This supersedes [Plan 27’s original Cargo migration](plan_00027_point_cloud_render_strategies.md#cargo-migration). Keep the existing startup API, CLI and device checks.
+
+| Requested path | Runtime contract |
+| --- | --- |
+| Vertex/direct | Plugin default, Auto and Low. No posed pipelines, centre allocation, compute dispatch or indirect uploads. |
+| Compute/direct | Medium default. Skin once and draw directly. Skip indirect grouping and argument uploads. |
+| Compute/CPU indirect (E5) | Explicit Medium option and compute multi-draw reference. Continue reporting possible driver emulation. |
+| Compute/GPU indirect (E6) | Keep A+B+C+D. Experimental opt-in for viewer and benchmark only. Require native indirect count support. Keep F12 direct and preserve Photographrwr’s existing choices. |
+
+##### 7A.5a — Remove compile-time selection
+
+- [ ] Remove `experimental-compute-skinning` and `experimental-multi-draw` from the [plugin manifest](../../crates/bevy_voxel_anim/Cargo.toml) and [application dependency](../../Cargo.toml). Remove their `cfg` branches from modules, exports, systems, examples and tests. Keep unrelated platform and test guards.
+- [ ] Audit [strategy](../../crates/bevy_voxel_anim/src/strategy.rs) and [status](../../crates/bevy_voxel_anim/src/render/status.rs). Remove `VoxelRenderIssue::NotCompiled` if unreachable and update exhaustive matches. Preserve distinct reasons for device limits, unsupported features, view restrictions and pending pipelines.
+
+##### 7A.5b — Keep inactive paths idle
+
+- [ ] Trace [shader registration](../../crates/bevy_voxel_anim/src/lib.rs), [render setup](../../crates/bevy_voxel_anim/src/render.rs), pipeline specialisation, queueing and draw commands. Use startup preferences to schedule only the requested work and its fallback. Preserve playback-only use without a render world.
+- [ ] Verify the table above with focused tests. Check that disabled systems leave no missing mandatory resources in draw commands. Preserve the independent visibility probe, camera opt-outs, device recreation and the strict path requirement for benchmarks and CLI exports.
+
+##### 7A.5c — Verify and migrate consumers
+
+- [ ] Build and test the plugin on its own with no feature arguments, then run workspace checks, formatting and both strict Clippy checks. Compare standalone compile cost and binary size with a matched pre-change build where practical. Record any unmeasured cost.
+- [ ] Repeat the [7A.4f checks](#7a4f--compare-and-decide) relevant to path selection. Exercise all four paths with headless Quick runs, assert active paths and submission counts, and check unavailable compute, missing indirect count support and pending kernels. Compare installed-grid images, F12 and Photographrwr against the existing controls. Preserve the known one-pixel vertex/compute distinction.
+- [ ] Update the README, plugin guide, examples, build commands and affected skills, including the target-cleaning examples. Keep historical benchmark reports readable. Tell standalone hosts to remove both feature names from their manifests and build commands and use `VoxelRenderPreferences` before adding the plugin.
+- [ ] Bump `bevy_voxel_anim` from `0.4.0` to `0.5.0` for the breaking Cargo change, update `Cargo.lock` and rerun locked checks before committing.
+
+**Review before 7C.** Confirm standalone migration, idle-path behaviour, image parity and fallback results. Leave interactive `cargo dev` checks to the user. Keep renderer defaults unchanged.
+
 ### Stage 7C — Voxel visibility and surface opacity
 
 **Question** — How many of the 562,442 full-grid voxels contribute to the final image? A character can be fully in view while its chest hides its back. [7A](#stage-7a--gpu-built-indirect-commands-and-counts) selects whole characters. This experiment measures visibility within those characters, including self-occlusion during animation. The diagnostic can run independently of indirect submission or compute skinning.
@@ -2377,6 +2409,7 @@ flowchart LR
 | 7A.4d · Reuse | [C results](#7a4d--c--reuse-unchanged-work) · Based on `de74c90` · 32 clean runs and 13 image pairs | Zero voxel dispatches across 500 steady paused frames. Retained for D. |
 | 7A.4e · CPU preparation and uploads | [D results](#7a4e--d--reduce-cpu-preparation-and-uploads) · Based on `1cca39a` · 45 diagnostic and 16 clean runs | Retained. Full-grid playback writes fell from six to one. Frame-time results were inconclusive. |
 | 7A.4f · Combined comparison | [Results and fallback checks](#7a4f--compare-and-decide) · `4012c3d` · 64 fresh Standard runs, three queue traces and diagnostic readbacks | Signed off. Retain A+B+C+D as opt-in E6. Both full-grid medians beat original E6 and stayed within variation against E5. |
+| 7A.5 · Permanent paths | [Migration](#7a5--make-billboard-paths-permanent) pending | Approved removing both Cargo features. Review runtime and standalone checks before 7C. |
 | 7C · Per-voxel visibility | [7C.1](#7c1--measure-which-voxels-contribute) pending | Review the opportunity before prototyping compute rasterisation. |
 | 7C · Surface opacity | User preference · [7C.3](#7c3--fade-the-winning-surface) | Apply opacity once to the frontmost surface of each character. Try a bottom-to-top reveal. |
 | C · Production recommendation | | |

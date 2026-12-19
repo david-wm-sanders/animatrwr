@@ -6,7 +6,7 @@ This Rust and Bevy workspace previews and renders Running With Rifles voxel char
 
 | Area | Where to resume |
 | --- | --- |
-| Rendering | [00018 · 7C.1](.agent/plans/plan_00018_voxel_rendering.md#7c1--measure-which-voxels-contribute) — Measure which voxels contribute to the final image. Keep Auto on vertex/direct. |
+| Rendering | [00018 · 7A.5](.agent/plans/plan_00018_voxel_rendering.md#7a5--make-billboard-paths-permanent) — Remove both renderer Cargo features before 7C. Keep Auto on vertex/direct. |
 | Agent workflow | [00023 · Stage 1](.agent/plans/plan_00023_agent_guidance.md#stage-1--map-existing-guidance) — Review guidance and handovers. |
 
 Follow the user's current request. Refresh these links when priorities change or plans move.

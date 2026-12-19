@@ -1,6 +1,6 @@
 # animatrwr — Point-cloud render strategies and a reusable Bevy pipeline
 
-**Status** — Stage 2 complete · Checkpoint B approved · Plan 18 GPU submission experiment signed off
+**Status** — Stage 2 complete · Checkpoint B approved · Renderer feature removal approved in Plan 18
 
 Can the same animated character run on a device with vertex storage, take advantage of compute on another, and eventually use a full compute rasteriser without changing the host's playback code? Can a static point cloud use that renderer without importing RWR assets or allocating a skeleton?
 
@@ -12,11 +12,12 @@ Can the same animated character run on a device with vertex storage, take advant
 | --- | --- | --- |
 | 1 | [Define the strategy contract](#stage-1--define-the-strategy-contract) | Complete · A approved |
 | 2 | [Select and verify billboard paths](#stage-2--select-and-verify-billboard-paths) | Complete · B approved · [7A.3 signed off](plan_00018_voxel_rendering.md#7a3--submit-and-compare-with-e5) |
+| Plan 18 · 7A.5 | [Make billboard paths permanent](plan_00018_voxel_rendering.md#7a5--make-billboard-paths-permanent) | Approved · Implementation pending in Plan 18 |
 | 3 | [Prove typed point and pose formats](#stage-3--prove-typed-point-and-pose-formats) | Proposed · C |
 | 4 | [Integrate compute rasterisation](#stage-4--integrate-compute-rasterisation) | Conditional · D |
 | 5 | [Decide whether to extract a crate](#stage-5--decide-whether-to-extract-a-crate) | Conditional · E |
 
-Pause at each checkpoint. Prove the approved contract with the three existing paths, then return to Plan 18 for 7A. Typed formats, compute rasterisation and crate extraction remain separate research.
+Pause at each checkpoint. [Plan 18’s combined comparison](plan_00018_voxel_rendering.md#7a4f--compare-and-decide) retained the fourth path, GPU-built submission, as an experimental runtime option. Track removal of the Cargo features in Plan 18. Typed formats, compute rasterisation and crate extraction remain separate research.
 
 **What 6D.5 established.** [The matched runs](plan_00018_voxel_rendering.md#6d5--compare-direct-and-indirect-submission) reduced 266 draw calls to one with exact image parity. Only the paused headless median improved beyond measured variation. Both builds used compute skinning. Keep indirect submission opt-in until broader measurements justify a change.
 
@@ -40,28 +41,29 @@ The [current renderer](../../crates/bevy_voxel_anim/docs/render-architecture.md)
 | --- | --- | --- |
 | Direct indexed | Baseline for both billboard strategies. One draw per visible character per view with two instances. | Report unsupported if the baseline's own bindings or device limits fail. |
 | CPU-built multi-draw indirect | Optional [6D](plan_00018_voxel_rendering.md#stage-6d--cpu-built-multi-draw-indirect) submission for Medium. Consider vertex billboards separately if justified. | Keep the same skinning and submit direct draws. |
-| GPU-built commands and counts | [7A](plan_00018_voxel_rendering.md#stage-7a--gpu-built-indirect-commands-and-counts) if visibility and submission savings justify it. | Use a verified CPU path with equivalent visibility. |
+| GPU-built commands and counts | [7A](plan_00018_voxel_rendering.md#stage-7a--gpu-built-indirect-commands-and-counts) retained as an explicit Medium option for the viewer and LAB BENCH. | Allow direct fallback in the viewer. Strict benchmarks require native counted multi-draw. |
 | Compute dispatch and composition | The full rasteriser has no indexed draw per character. | Multi-draw eligibility has no bearing on this path. |
 
-### Planned startup interface
+### Startup interface
 
-The following examples describe Stage 2. Current comparisons still use the [Cargo features](../../crates/bevy_voxel_anim/Cargo.toml).
+Select a path at startup. The standard application already includes all four paths.
 
 ```powershell
 animatrwr view --graphics low
 animatrwr view --graphics medium
 animatrwr benchmark --headless --graphics medium --submission indirect
+animatrwr benchmark --headless --graphics medium --submission gpu-indirect
 animatrwr render shot costume_panda --graphics medium --submission direct -o panda.png
 ```
 
 - Share `--graphics auto|low|medium` and `--submission auto|direct|indirect` across the viewer, LAB BENCH and Photographrwr render commands. Keep discovery commands independent.
 - Omitted options mean Auto. Initially Auto selects vertex/direct. Medium with automatic submission selects compute/direct. Explicit CPU-built indirect requires Medium for the first release. Reject incompatible requests with a valid alternative.
-- Defer High, Ultra and GPU-built submission until their own reviews. A renderer compiled into the application should incur no compute dispatch, scratch allocation or argument upload cost while Low is active.
+- Keep `gpu-indirect` experimental and limited to `view` and `benchmark`. Defer High and Ultra. Low should incur no compute dispatch, scratch allocation or argument upload cost.
 
 ## Stage 1 — Define the strategy contract
 
 - [x] Keep existing `VoxelAnimPlugin` hosts working. Sketch a separate `VoxelRenderPreferences` resource with independent strategy and submission choices. Preserve [`VoxelRenderSettings`](../../crates/bevy_voxel_anim/src/appearance.rs) for skinning bypass and bone colours. Map CLI profiles in animatrwr. Keep Clap, profile labels and UI out of the plugin.
-- [x] Specify how to compile all three verified paths into a standard animatrwr build. Preserve a minimal vertex-only plugin build for standalone hosts. Document how existing experimental features migrate, including callers that currently rely on enabling a feature to activate a path.
+- [x] Specify how to compile all three verified paths into a standard animatrwr build. Document the original standalone vertex-only build and the subsequent [Cargo migration](#cargo-migration).
 - [x] Compare a device-wide preference with optional view overrides for diagnostics and offscreen captures. Start with one host preference, resolve view constraints separately and keep the strategy stable during a sequence. Defer live switching and automatic workload heuristics.
 - [x] Separate **requested**, **available** and **active** paths. Report the effective strategy, submission mode and fallback reason on changes and in benchmark metadata. For strict comparisons, wait for warm-up with a timeout and fail clearly if the requested path cannot run. Exclude fallback frames from claims about that path.
 - [x] Define which guarantees every path must honour. Include animation time, frozen F12 poses, visibility, point colours, outlines, depth, MSAA and transparent PNG edges. If an effect only exists on one path, make unsupported behaviour explicit.
@@ -103,16 +105,18 @@ app.insert_resource(preferences).add_plugins(VoxelAnimPlugin);
 
 ### Cargo migration
 
-Keep the [two existing feature names](../../crates/bevy_voxel_anim/Cargo.toml) during migration. Reuse the dependency from multi-draw to compute. Keeping the names avoids a second migration while the paths remain experimental.
+**Approved for `bevy_voxel_anim` 0.5.0.** [Plan 18 · 7A.5](plan_00018_voxel_rendering.md#7a5--make-billboard-paths-permanent) supersedes the standalone build decision at Checkpoint A. Remove both renderer features. All four paths will compile together. A standalone host can keep vertex/direct by leaving the default preferences alone. Hosts requesting compute or indirect should remove the old Cargo feature names and retain their explicit startup preferences. Device capabilities, camera restrictions and fallback policy still apply.
 
-| Build | Compiled capabilities | How to retain today's selection |
+**Historical Stage 2 build matrix · 0.4.0 before GPU-built submission.** The [plugin manifest](../../crates/bevy_voxel_anim/Cargo.toml) kept the original feature names during the transition to runtime selection.
+
+| Build | Compiled capabilities | Stage 2 selection |
 | --- | --- | --- |
 | Standard [animatrwr dependency](../../Cargo.toml) | Enable `experimental-multi-draw` on `bevy_voxel_anim` to include all three paths | Default invocation stays vertex/direct. Use the flags above for experiments. |
 | Standalone plugin without features | Vertex/direct | No host changes. Check separately with `cargo test --locked -p bevy_voxel_anim --no-default-features` to avoid application feature unification. |
 | Standalone with `experimental-compute-skinning` | Adds compute/direct | Insert compute/direct preferences before adding the plugin. |
 | Standalone with `experimental-multi-draw` | Adds both compute paths | Insert compute/CPU-indirect preferences as above. |
 
-**Behaviour change for opt-in callers.** Features enable code. Once Stage 2 lands, enabling a feature alone will no longer activate it. Cargo can unify features across unrelated dependants, so inferring host intent from a feature would make Auto unreliable. Document this change in the release notes, plugin guide, examples, GPU tests and both rendering skills. Keep previous two-binary reports readable.
+**Stage 2 behaviour change.** Features enabled code without selecting it. Cargo can unify features across unrelated dependants, so inferring host intent from a feature would make Auto unreliable. Keep previous two-binary reports readable.
 
 Gate work at [registration](../../crates/bevy_voxel_anim/src/render.rs), [pipeline creation](../../crates/bevy_voxel_anim/src/render/skinning/dispatch.rs), [queueing](../../crates/bevy_voxel_anim/src/render/queue.rs) and [submission](../../crates/bevy_voxel_anim/src/render/draw.rs). The compiled draw command currently requires compute resources even when it will draw directly. Use a vertex-only draw command or optional state for disabled paths. Low must never queue posed pipelines, allocate centre buffers or dispatch. Compute/direct skips indirect lookups, grouping and uploads. Test these invariants in the all-features application.
 
