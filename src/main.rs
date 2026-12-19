@@ -4,7 +4,7 @@ mod packages;
 
 use animatrwr::{
     ViewerPlugin,
-    plugins::photographrwr::run_headless_package_with_rotation,
+    plugins::photographrwr::run_headless_package_with_renderer,
     plugins::viewer::{
         AnimationViewer, BenchmarkPreset, LabBenchPlugin, PartialGrid, ShowRotationCycle,
         ViewerLanguage, ViewerStartup,
@@ -20,6 +20,8 @@ const BENCHMARK_SIZE: UVec2 = UVec2::new(800, 600);
 
 #[derive(Debug)]
 struct ViewerRequest {
+    preferences: bevy_voxel_anim::VoxelRenderPreferences,
+    requested: (&'static str, &'static str),
     startup: Option<ViewerStartup>,
     package: PackageRequest,
     rotation: RotationSettings,
@@ -112,7 +114,8 @@ fn main() -> AppExit {
             package,
             photo,
             rotation,
-        } => run_headless_package_with_rotation(package, photo, rotation),
+            preferences,
+        } => run_headless_package_with_renderer(package, photo, rotation, preferences),
     }
 }
 
@@ -122,6 +125,10 @@ fn run_viewer(request: ViewerRequest) -> AppExit {
     // A Bevy system cannot time out a driver that blocks the schedule itself.
     let _guard = benchmark.then(benchmark_watchdog);
     let mut app = App::new();
+    app.insert_resource(request.preferences);
+    if benchmark {
+        report_request(request.requested, request.preferences.path());
+    }
     if let Err(error) = prepare_viewer(&mut app, &request) {
         eprintln!("error: {error}");
         return AppExit::error();
@@ -145,6 +152,14 @@ fn run_viewer(request: ViewerRequest) -> AppExit {
         install_viewer(&mut app, request.mode);
         app.run()
     }
+}
+
+#[expect(
+    clippy::print_stdout,
+    reason = "Preserve original CLI choices in benchmark metadata"
+)]
+fn report_request((graphics, submission): (&str, &str), resolved: bevy_voxel_anim::VoxelPath) {
+    println!("LAB BENCH graphics={graphics} submission={submission} resolved={resolved}");
 }
 
 fn install_viewer(app: &mut App, mode: ViewerMode) {

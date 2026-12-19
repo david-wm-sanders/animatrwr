@@ -27,8 +27,34 @@ Keep pending assets eligible for another update. Report terminal failures throug
 
 ## Where skinning runs
 
-By default the vertex shader applies the bone matrix to each point. The optional `experimental-compute-skinning` feature can [precompute posed centres](../src/render/skinning.rs) for reuse across corners, layers and cameras. This trades extra buffer space for fewer repeated transforms. Both paths use the same CPU pose and billboard draw.
+Since 0.5.0 all four paths compile together. Remove `experimental-compute-skinning` and `experimental-multi-draw` from manifests and build commands. Keep explicit startup preferences. Hosts matching `VoxelRenderIssue` can drop the old `NotCompiled` arm.
 
-The optional `experimental-multi-draw` feature enables compute skinning. [Indirect submission](../src/render/indirect.rs) reads prepared draw metadata, groups consecutive compatible draws per camera and supplies the command count. Unsupported devices and cameras with `NoIndirectDrawing` keep direct draws.
+By default the vertex shader applies the bone matrix to each point. This path skips compute pipelines, posed centre buffers and indirect setup. Compute paths [precompute posed centres](../src/render/skinning.rs) for reuse across corners, layers and cameras. This trades extra buffer space for fewer repeated transforms. Both use the same CPU pose.
+
+`ComputeDirect` draws each character separately. `ComputeIndirect` [groups consecutive compatible draws](../src/render/indirect.rs) per camera and supplies the command count on the CPU. The driver may emulate multi-draw. Only this path installs CPU grouping, and its optional `VoxelVisibilityProbe` measures visibility without changing the submitted draws.
+
+The opt-in `VoxelRenderPreferences::gpu_indirect` experiment reserves centres for every eligible character. A [visibility pass](../src/render/visibility.rs) combines per-camera masks so skinning can skip hidden characters. Direct cameras such as F12 also contribute their CPU-visible slots to this union.
+
+Each frame the CPU refreshes bounds, resolves character slots and checks draw order. Unchanged inputs can reuse the previous masks and compacted commands. When work is needed, each input buffer receives at most one write spanning its changed rows. A camera move can therefore reuse the bounds buffer while updating the frustum planes and ordered draw list.
+
+GPU-built draws share [one command encoder](../src/render/compute.rs) across visibility, optional skinning and command compaction. At graph startup the plugin queues that encoder in Bevy’s `PendingCommandBuffers` before the camera driver records any dependent draws, even when compaction has no groups. Bevy submits the encoders in insertion order. Direct and CPU-built indirect paths keep their immediate compute submission.
+
+On hardware with native indirect count support, the CPU supplies candidates in opaque phase order. A [compute shader](../src/voxel_commands.wesl) compacts them against each camera's mask, preserving order within each compatible run. [Submission](../src/render/indirect/gpu.rs) issues one counted multi-draw per run, even when its GPU count is zero. `GpuIndirect` reports the actual API calls and the CPU reference member total. Reading back the GPU count is a separate diagnostic.
+
+On the GPU-indirect path, three independent checks decide whether to record work. Visibility compares bounds, ordered camera planes, eligibility and direct-view requirements. Skinning also checks pose writes, buffer and slot ownership, and point allocations. Compaction checks the mask revision and the exact ordered runs and members. Each pass verifies its kernel and output buffers. A stationary paused grid can skip all three while still gathering current draw bindings and issuing the draws.
+
+Set [preferences](../src/strategy.rs) before adding the plugin. For compute with direct draws, substitute `VoxelPath::ComputeDirect`.
+
+```rust
+use bevy_voxel_anim::{VoxelAnimPlugin, VoxelFallback, VoxelPath, VoxelRenderPreferences};
+
+app.insert_resource(VoxelRenderPreferences::new(
+    VoxelPath::ComputeIndirect,
+    VoxelFallback::Allow,
+))
+.add_plugins(VoxelAnimPlugin);
+```
+
+With fallback allowed, a camera with `NoIndirectDrawing` can still use compute/direct. Missing compute support selects vertex/direct where available. Strict hosts use `VoxelFallback::RequireRequested`, enforce a readiness deadline and check [VoxelRenderStatus](../src/render/status.rs) for the previous frame's camera, device generation and submitted draws. An empty, partial or mixed view cannot confirm a path.
 
 See the [plugin entry point](../src/lib.rs) for resource setup, the [main-world schedule](../src/schedule.rs) for system ordering and the [workspace overview](../../../docs/architecture.md) for how the viewer and exporter use the plugin.

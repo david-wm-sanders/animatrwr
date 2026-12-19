@@ -1,5 +1,7 @@
 //! Candidate multi-draw runs in the exact order of Bevy's opaque non-mesh draws.
 //! Only the first item submits a run. The remaining phase items check its result.
+pub(super) mod gpu;
+
 use super::skinning::DrawState;
 use crate::BillboardCapture;
 use crate::render::{
@@ -30,27 +32,18 @@ use core::{
 };
 
 pub(super) fn register(app: &mut SubApp) {
-    app.init_gpu_resource::<DrawGroups>();
-    // The compute-only control pays no grouping or argument upload cost.
-    if cfg!(feature = "experimental-multi-draw") {
-        app.add_systems(
-            RenderGraph,
-            (prepare, upload).chain().in_set(RenderGraphSystems::Begin),
-        );
-    }
+    app.init_gpu_resource::<DrawGroups>().add_systems(
+        RenderGraph,
+        (prepare, upload).chain().in_set(RenderGraphSystems::Begin),
+    );
 }
 
 /// CPU-counted multi-draw can work without GPU count support. In that case
 /// wgpu may lower a batch to individual indirect calls.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum MultiDrawSupport {
-    DirectOnly,
-    MayEmulate,
-    Native,
-}
+use crate::VoxelIndirectSupport as MultiDrawSupport;
 
 impl MultiDrawSupport {
-    fn detect(flags: DownlevelFlags, enabled: WgpuFeatures) -> Self {
+    pub(super) fn detect(flags: DownlevelFlags, enabled: WgpuFeatures) -> Self {
         // A non-zero first instance selects the character row and its centre offset.
         if !flags.contains(DownlevelFlags::INDIRECT_EXECUTION)
             || !enabled.contains(WgpuFeatures::INDIRECT_FIRST_INSTANCE)
@@ -102,6 +95,10 @@ pub(super) struct Group<'a> {
 }
 
 impl<'a> Group<'a> {
+    pub(super) fn count(&self) -> u32 {
+        self.count
+    }
+
     pub(super) fn covered(&self) -> bool {
         self.run.submitted.load(Ordering::Relaxed)
     }

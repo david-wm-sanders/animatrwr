@@ -10,6 +10,7 @@ use bevy::{
     feathers::constants::fonts,
     text::{FontSourceTemplate, LineBreak},
 };
+use bevy_voxel_anim::{VoxelPath, VoxelRenderIssue, VoxelRenderStatus};
 use icons::Icon;
 use placement::TooltipPlacement;
 
@@ -295,9 +296,110 @@ impl View<'_, '_> {
     }
 }
 
+#[derive(Default)]
+pub(super) struct Fallback {
+    current: Option<(Option<VoxelPath>, VoxelRenderIssue)>,
+    age: f32,
+    shown: bool,
+    remaining: f32,
+}
+
+impl Fallback {
+    fn update(&mut self, issue: Option<(Option<VoxelPath>, VoxelRenderIssue)>, dt: f32) -> bool {
+        if self.current != issue {
+            self.current = issue;
+            self.age = 0.;
+            self.shown = false;
+            self.remaining = 0.;
+        }
+        self.age += dt;
+        self.remaining -= dt;
+        if let Some((_, cause)) = issue
+            && !self.shown
+            && (self.age >= 1.
+                || !matches!(
+                    cause,
+                    VoxelRenderIssue::Pending
+                        | VoxelRenderIssue::Incomplete
+                        | VoxelRenderIssue::Arguments
+                ))
+        {
+            self.shown = true;
+            self.remaining = SWITCH_ERROR + FADE;
+            return true;
+        }
+        false
+    }
+}
+
+#[derive(bevy::ecs::system::SystemParam)]
+pub(super) struct Rendering<'w, 's> {
+    status: Option<Res<'w, VoxelRenderStatus>>,
+    camera: Query<'w, 's, Entity, With<crate::plugins::viewer::camera::ViewerCamera>>,
+    fallback: Local<'s, Fallback>,
+}
+
+impl Rendering<'_, '_> {
+    fn show(&mut self, dt: f32, messages: &Res<Hud>, view: &mut View, blocked: bool) -> bool {
+        if blocked {
+            self.fallback.remaining = 0.;
+            return false;
+        }
+        {
+            let issue = self
+                .camera
+                .single()
+                .ok()
+                .and_then(|camera| self.status.as_ref()?.view(camera))
+                .filter(|r| r.expected > 0)
+                .and_then(|r| r.issue.map(|reason| (r.active(), reason)));
+            let changed = self.fallback.update(issue, dt);
+            if self.fallback.remaining > 0. {
+                if changed || messages.is_changed() {
+                    let detail = match issue.and_then(|(path, _)| path) {
+                        Some(VoxelPath::VertexDirect) => messages.msg_renderer_vertex(),
+                        Some(VoxelPath::ComputeDirect) => messages.msg_renderer_compute(),
+                        _ => messages.msg_renderer_unavailable(),
+                    };
+                    view.set(Content::notice(
+                        Icon::Grid,
+                        messages.msg_renderer_fallback(),
+                        detail,
+                    ));
+                }
+                view.animate(
+                    SWITCH_ERROR + FADE - self.fallback.remaining,
+                    SWITCH_ERROR,
+                    WARNING,
+                );
+                return true;
+            }
+        }
+        false
+    }
+}
+
+#[test]
+fn renderer_downgrade_is_deduplicated_and_transient_warmup_suppressed() {
+    let mut state = Fallback::default();
+    let pending = Some((Some(VoxelPath::VertexDirect), VoxelRenderIssue::Pending));
+    assert!(!state.update(pending, 0.1));
+    assert!(!state.update(None, 1.));
+    assert!(!state.update(pending, 0.9));
+    assert!(state.update(pending, 0.2));
+    assert!(!state.update(pending, 6.));
+    assert!(state.update(
+        Some((
+            Some(VoxelPath::ComputeDirect),
+            VoxelRenderIssue::ViewRestriction
+        )),
+        0.01
+    ));
+}
+
 pub(super) fn update(
     mut commands: Commands,
-    (time, mut state): (Res<Time<Real>>, Local<State>),
+    (time, mut state, mut rendering): (Res<Time<Real>>, Local<State>, Rendering),
     (notice, messages, rotation, controls): (
         Option<Res<Notice>>,
         Res<Hud>,
@@ -331,6 +433,11 @@ pub(super) fn update(
         return;
     }
     let hidden = **toolbar == Visibility::Hidden;
+    let blocked = hidden || notice.is_some();
+    if rendering.show(time.delta_secs(), &messages, &mut view, blocked) {
+        *state = State::default();
+        return;
+    }
     let target = state.help_target(&focus, &buttons, hidden, frame.drag);
     let mut title_colour = Color::WHITE;
     // The newest notification wins. Keep a simultaneous capture result visible.

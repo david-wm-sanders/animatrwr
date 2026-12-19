@@ -1,7 +1,5 @@
 //! Maintain the visible billboard entries in each view's opaque phase.
-#[cfg(feature = "experimental-compute-skinning")]
-use super::skinning;
-use super::{BillboardDraw, BillboardPipeline, DrawBillboard};
+use super::{BillboardDraw, BillboardPipeline, DrawBillboard, skinning};
 use bevy::{
     core_pipeline::core_3d::{Opaque3d, Opaque3dBatchSetKey, Opaque3dBinKey},
     ecs::system::SystemParam,
@@ -20,8 +18,7 @@ use bevy::{
 
 #[derive(SystemParam)]
 pub(super) struct ViewPipelines<'w> {
-    #[cfg(feature = "experimental-compute-skinning")]
-    skinning: ResMut<'w, skinning::Pipelines>,
+    skinning: Option<ResMut<'w, skinning::Pipelines>>,
     keys: Res<'w, ViewKeyCache>,
     cache: Res<'w, PipelineCache>,
     pipeline: Res<'w, BillboardPipeline>,
@@ -31,7 +28,8 @@ pub(super) struct ViewPipelines<'w> {
 pub(super) fn queue_billboards(
     mut phases: ResMut<ViewBinnedRenderPhases<Opaque3d>>,
     draws: Res<DrawFunctions<Opaque3d>>,
-    views: Query<(&ExtractedView, &RenderVisibleEntities)>,
+    views: Query<(Entity, &ExtractedView, &RenderVisibleEntities)>,
+    mut candidates: Option<ResMut<super::visibility::Candidates>>,
     mut pipelines: ViewPipelines,
     dirty: Res<DirtySpecializations>,
     mut queued: Local<MainEntityHashSet>,
@@ -40,27 +38,34 @@ pub(super) fn queue_billboards(
         return;
     }
     let draw_function = draws.read().id::<DrawBillboard>();
-    for (view, entities) in &views {
+    for (camera, view, entities) in &views {
         let id = view.retained_view_entity;
-        let (Some(phase), Some(visible), Some(&key)) = (
-            phases.get_mut(&id),
-            entities.get::<BillboardDraw>(),
-            pipelines.keys.get(&id),
-        ) else {
+        let (Some(phase), Some(&key)) = (phases.get_mut(&id), pipelines.keys.get(&id)) else {
             continue;
         };
-        // The opaque phase is shared with ordinary meshes. Remove only our
-        // own visibility changes, never every globally dirty mesh in the view.
-        for &(_, entity) in &visible.removed_entities {
-            phase.remove(entity);
+        let visible = entities.get::<BillboardDraw>();
+        let candidate = candidates.as_deref_mut().and_then(|c| {
+            c.views
+                .iter_mut()
+                .find(|v| v.camera == camera && !v.eligible.is_empty())
+        });
+        if visible.is_none() && candidate.is_none() {
+            continue;
         }
         let pipeline = pipelines
             .variants
             .specialize(&pipelines.cache, &pipelines.pipeline, key);
-        #[cfg(feature = "experimental-compute-skinning")]
-        pipelines
-            .skinning
-            .specialize(&pipelines.cache, pipeline, &pipelines.pipeline, key);
+        if let Some(skinning) = &mut pipelines.skinning {
+            skinning.specialize(&pipelines.cache, pipeline, &pipelines.pipeline, key);
+        }
+        if let Some(candidate) = candidate {
+            candidate.pipeline = Some(pipeline);
+        }
+        let Some(visible) = visible else { continue };
+        // Preserve the CPU phase for direct fallback and as the depth-tie reference.
+        for &(_, entity) in &visible.removed_entities {
+            phase.remove(entity);
+        }
         // Geometry and bindings are read at draw time, so missing assets don't
         // require retry queues.
         for (&entity, &main) in dirty.iter_to_queue(id, visible, &default(), &mut queued) {

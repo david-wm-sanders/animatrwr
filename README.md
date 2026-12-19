@@ -136,6 +136,22 @@ cargo run --release -- render shot soldier_agent_female -a 50 -t 0.3 --rotation 
 
 Omit `--rotation` and `--transport-range` to restore the defaults.
 
+## Choose a renderer
+
+These three billboard paths are available at startup for `view`, `benchmark` and all `render` commands.
+
+| Options | Skinning | Submission |
+| --- | --- | --- |
+| No flags, or `--graphics low` | Vertex | Direct |
+| `--graphics medium` | Compute | Direct |
+| `--graphics medium --submission indirect` | Compute | CPU-built multi-draw indirect |
+
+Both flags default to `auto`. Auto currently selects vertex skinning and direct draws. Indirect requires Medium. The viewer can fall back to direct draws or vertex skinning and reports persistent changes. F12 follows the live skinning method. Timed benchmarks and CLI exports require the selected path.
+
+**Experimental GPU submission.** For `view` and `benchmark` only, try `--graphics medium --submission gpu-indirect`. The GPU skips characters outside all active cameras and builds the visible draws and their counts separately for each view. This requires native indirect count support. F12 uses direct draws on its capture camera.
+
+**Plugin migration to 0.5.0.** Remove `experimental-compute-skinning` and `experimental-multi-draw` from dependency features and Cargo commands. All four paths ship together. To opt into compute or indirect draws, [set `VoxelRenderPreferences`](crates/bevy_voxel_anim/docs/render-architecture.md#where-skinning-runs) before adding `VoxelAnimPlugin`. The default remains vertex/direct.
+
 ## LAB BENCH
 
 Press `X` to animate all compatible models together in a grid. Playback controls affect every character using its own animation asset. Press Space to hold a pose.

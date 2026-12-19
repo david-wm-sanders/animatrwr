@@ -1,7 +1,8 @@
-//! Experimentally skin the visible union once before all cameras draw.
+//! Skin the visible union once before all cameras draw.
 mod dispatch;
 use super::{BillboardBuffers, characters};
 use bevy::{
+    ecs::system::SystemParam,
     prelude::*,
     render::{
         GpuResourceAppExt, Render, RenderSystems,
@@ -10,22 +11,22 @@ use bevy::{
     },
 };
 use core::ops::Range;
-pub(super) use dispatch::{DrawState, Pipelines};
+pub(super) use dispatch::{DrawState, Pipelines, Prepared};
 
 const CENTRE_BYTES: u64 = size_of::<Vec4>() as u64;
 
 pub(super) fn register(app: &mut SubApp) {
     app.init_gpu_resource::<SkinningScratch>()
         .init_gpu_resource::<Pipelines>()
-        .init_gpu_resource::<dispatch::Prepared>()
-        .add_systems(
-            Render,
-            (prepare, dispatch::run)
-                .chain()
-                .after(characters::prepare)
-                .after(super::bindings::prepare)
-                .in_set(RenderSystems::PrepareBindGroups),
-        );
+        .init_gpu_resource::<dispatch::Prepared>();
+    app.add_systems(
+        Render,
+        (prepare, dispatch::run)
+            .chain()
+            .after(characters::prepare)
+            .after(super::bindings::prepare)
+            .in_set(RenderSystems::PrepareBindGroups),
+    );
 }
 
 fn centre_limit(limits: &WgpuLimits, compute: bool) -> u32 {
@@ -45,15 +46,16 @@ fn centre_limit(limits: &WgpuLimits, compute: bool) -> u32 {
 }
 
 #[derive(Resource)]
-struct SkinningScratch {
+pub(super) struct SkinningScratch {
     limit: u32,
     // Indexed by character slot, never by pose slot or pooled point offset.
-    // Empty ranges include culled characters and holes in the character table.
+    // Masked draws reserve a range even when every camera culls the character.
     ranges: Vec<Range<u32>>,
     buffer: Option<Buffer>,
+    overflow: bool,
 }
 
-fn device_limit(world: &World) -> u32 {
+pub(super) fn device_limit(world: &World) -> u32 {
     let limits = world.resource::<RenderDevice>().limits();
     let compute = world
         .resource::<RenderAdapter>()
@@ -80,6 +82,7 @@ impl FromWorld for SkinningScratch {
             limit,
             ranges: Vec::new(),
             buffer: None,
+            overflow: false,
         }
     }
 }
@@ -122,7 +125,9 @@ impl SkinningScratch {
         if self.limit == 0 {
             return;
         }
+        self.overflow = false;
         let Some(required) = map_ranges(&mut self.ranges, visible, self.limit) else {
+            self.overflow = true;
             // An oversized union must never expose a partially mapped frame.
             self.ranges.clear();
             warn_once!("Voxel skinning scratch exceeds device capacity, retaining vertex skinning");
@@ -150,14 +155,52 @@ impl SkinningScratch {
     }
 }
 
-fn prepare(
+/// Only installed for masked skinning. Unavailable masks invalidate the frame.
+#[derive(Resource, Default)]
+pub(super) struct SkinningMask {
+    pub(super) buffer: Option<Buffer>,
+    pub(super) changed: bool,
+    pub(super) issue: Option<crate::VoxelRenderIssue>,
+}
+
+// Range assignment and job construction must see exactly the same characters.
+#[derive(SystemParam)]
+pub(super) struct Draws<'w, 's> {
+    visible: Query<'w, 's, (Entity, &'static BillboardBuffers)>,
+    mask: Option<Res<'w, SkinningMask>>,
+    candidates: Option<Res<'w, super::visibility::Candidates>>,
+}
+
+impl Draws<'_, '_> {
+    fn iter(&self) -> impl Iterator<Item = (Entity, &BillboardBuffers)> {
+        let candidates = self.candidates.as_deref().filter(|_| self.mask.is_some());
+        candidates
+            .is_none()
+            .then(|| self.visible.iter())
+            .into_iter()
+            .flatten()
+            .chain(
+                candidates
+                    .into_iter()
+                    .flat_map(super::visibility::Candidates::iter),
+            )
+    }
+}
+
+pub(super) fn prepare(
     mut scratch: ResMut<SkinningScratch>,
     device: Res<RenderDevice>,
     table: Res<characters::CharacterTable>,
-    draws: Query<(Entity, &BillboardBuffers)>,
+    draws: Draws,
 ) {
-    // extract_billboards inserts buffers only for valid, globally visible
-    // render entities. The persistent character table also contains hidden rows.
+    if draws
+        .mask
+        .as_deref()
+        .is_some_and(|mask| mask.buffer.is_none())
+    {
+        scratch.ranges.clear();
+        return;
+    }
     scratch.update(
         &device,
         draws.iter().filter_map(|(entity, buffers)| {

@@ -1,5 +1,6 @@
 use super::*;
 use crate::{
+    BillboardBuffers,
     point_pool::{
         PointPool,
         tests::{new_device, point, prepare as upload, read_buffer, upload_points},
@@ -9,8 +10,14 @@ use crate::{
 use bevy::{ecs::system::RunSystemOnce, render::settings::RenderResources};
 use bevy_rwr_assets::MAX_BONES;
 
-fn init_world(gpu: &RenderResources) -> World {
+fn init_world(gpu: &RenderResources, masked: bool) -> World {
     let mut world = World::new();
+    let path = if masked {
+        crate::VoxelPath::GpuIndirect
+    } else {
+        crate::VoxelPath::ComputeIndirect
+    };
+    world.insert_resource(crate::VoxelRenderPreferences::new(path, default()));
     world.insert_resource(gpu.0.clone());
     world.insert_resource(gpu.1.clone());
     world.insert_resource(gpu.3.clone());
@@ -23,7 +30,7 @@ fn init_world(gpu: &RenderResources) -> World {
             "embedded://bevy_voxel_anim/skin_centres.wesl",
         ),
     );
-    let pipelines = Pipelines::new(&cache, Some(shader));
+    let pipelines = Pipelines::new(&cache, Some(shader), masked);
     cache.process_queue();
     assert!(
         cache
@@ -67,10 +74,6 @@ fn check_draw_bindings(
         batches[&frozen_pair].compute.id()
     );
     assert_eq!(batches[&pair].draw.id(), batches[&frozen_pair].draw.id());
-    if !cfg!(feature = "experimental-multi-draw") {
-        assert!(prepared.by_entity.is_empty());
-        return;
-    }
     for (entity, expected_pair) in [(first, pair), (second, pair), (photo, frozen_pair)] {
         let input = &prepared.inputs[prepared.by_entity[&entity]];
         assert_eq!(input.entity, entity);
@@ -100,7 +103,7 @@ fn update_pose(world: &mut World, gpu: &RenderResources, live: &Handle<ShaderBuf
 #[ignore = "requires a compute-capable graphics adapter"]
 fn gpu_skinning_tracks_shared_models_frozen_poses_and_in_place_updates() {
     let gpu = new_device();
-    let mut world = init_world(&gpu);
+    let mut world = init_world(&gpu, false);
     let mut pool = PointPool::default();
     let mut assets = Assets::default();
     // Force a non-zero page offset and a second iteration for lane zero.
@@ -195,6 +198,8 @@ fn gpu_skinning_tracks_shared_models_frozen_poses_and_in_place_updates() {
         vec![Vec4::new(7., 0., 0., 1.); 129]
     );
 
+    check_pending_pipeline(&mut world);
+
     // An unavailable source invalidates the entire previous frame.
     world
         .resource_mut::<RenderAssets<GpuShaderBuffer>>()
@@ -202,4 +207,107 @@ fn gpu_skinning_tracks_shared_models_frozen_poses_and_in_place_updates() {
     world.run_system_once(run).unwrap();
     assert!(world.resource::<Prepared>().batches.is_empty());
     assert!(world.resource::<Prepared>().by_entity.is_empty());
+}
+
+#[test]
+#[ignore = "requires a compute-capable graphics adapter"]
+fn masked_jobs_follow_sparse_visibility_and_recycled_slots() {
+    use skinning::SkinningMask;
+    let gpu = new_device();
+    let mut world = init_world(&gpu, true);
+    let mut pool = PointPool::default();
+    let mut assets = Assets::default();
+    let buffers = BillboardBuffers {
+        points: pool.allocate(&[point(7)], &mut assets).unwrap(),
+        poses: assets.add(ShaderBuffer::from(vec![[Mat4::IDENTITY; MAX_BONES]])),
+    };
+    let mut pages = RenderAssets::default();
+    for id in [buffers.points.id(), buffers.poses.id()] {
+        upload(&gpu, &mut pages, &assets, id);
+    }
+    let mut groups = VoxelBindGroups::default();
+    groups.request(&buffers, true);
+    let layout = gpu
+        .0
+        .create_bind_group_layout("masked", &bindings::layout().entries);
+    groups.refresh(&pages, &gpu.0, &layout);
+    world.insert_resource(upload_points(&pool, &pages, &gpu.1));
+    world.insert_resource(pages);
+    world.insert_resource(groups);
+
+    // Only slots 0 and 33 have jobs. Neither the job index nor the pose
+    // slot can substitute for the character slot in the visibility mask.
+    let mut table = characters::CharacterTable::default();
+    let mut entities = (0..34)
+        .map(|_| world.spawn_empty().id())
+        .collect::<Vec<_>>();
+    for &entity in &entities {
+        table.request(entity, default());
+    }
+    table.sync(34);
+    entities.sort_by_key(|&entity| table.row(entity).unwrap().0);
+    let (first, last) = (entities[0], entities[33]);
+    for entity in [first, last] {
+        world.entity_mut(entity).insert(buffers.clone());
+    }
+    world.insert_resource(table);
+    let mask = gpu.0.create_buffer_with_data(&BufferInitDescriptor {
+        label: Some("sparse union"),
+        usage: BufferUsages::STORAGE | BufferUsages::COPY_DST,
+        contents: bytemuck::cast_slice(&[0u32, 2]),
+    });
+    world.insert_resource(SkinningMask {
+        buffer: Some(mask.clone()),
+        ..default()
+    });
+    world.run_system_once(skinning::prepare).unwrap();
+    world.run_system_once(run).unwrap();
+    let expected = [Vec4::new(7., 0., 0., 1.)];
+    assert_eq!(read_centres(&world, &gpu, first), [Vec4::ZERO]);
+    assert_eq!(read_centres(&world, &gpu, last), expected);
+    world.run_system_once(run).unwrap();
+    assert_eq!(world.resource::<Prepared>().submissions, 1);
+
+    // A paused camera reveals slot zero without changing the jobs or poses.
+    gpu.1
+        .write_buffer(&mask, 0, bytemuck::cast_slice(&[1u32, 0]));
+    world.resource_mut::<SkinningMask>().changed = true;
+    world.run_system_once(run).unwrap();
+    assert_eq!(world.resource::<Prepared>().submissions, 2);
+    assert_eq!(read_centres(&world, &gpu, first), expected);
+
+    // Same bindings, points and mask, but a new owner for slot zero.
+    world.resource_mut::<SkinningMask>().changed = false;
+    world.despawn(first);
+    entities[0] = world.spawn(buffers).id();
+    let mut table = world.resource_mut::<characters::CharacterTable>();
+    for &entity in &entities {
+        table.request(entity, default());
+    }
+    table.sync(34);
+    assert_eq!(table.row(entities[0]).unwrap().0, 0);
+    world.run_system_once(run).unwrap();
+    assert_eq!(world.resource::<Prepared>().submissions, 3);
+    assert_eq!(read_centres(&world, &gpu, entities[0]), expected);
+
+    world.resource_mut::<SkinningScratch>().limit = 1;
+    world.run_system_once(skinning::prepare).unwrap();
+    world.run_system_once(run).unwrap();
+    assert_eq!(
+        world.resource::<Prepared>().issue,
+        Some(crate::VoxelRenderIssue::Capacity)
+    );
+    assert!(world.resource::<Prepared>().batches.is_empty());
+}
+
+fn check_pending_pipeline(world: &mut World) {
+    let kernel = world.resource_mut::<Pipelines>().compute.take();
+    world.run_system_once(run).unwrap();
+    let prepared = world.resource::<Prepared>();
+    assert!(prepared.batches.is_empty());
+    assert!(prepared.by_entity.is_empty());
+    assert_eq!(prepared.work, crate::VoxelSkinningWork::None);
+    world.resource_mut::<Pipelines>().compute = kernel;
+    world.run_system_once(run).unwrap();
+    assert_eq!(world.resource::<Prepared>().batches.len(), 2);
 }

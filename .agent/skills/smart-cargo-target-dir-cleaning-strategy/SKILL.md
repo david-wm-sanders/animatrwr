@@ -55,10 +55,10 @@ The probe asks Cargo for offline metadata and scans the workspace's dedicated `t
 Check [Cargo aliases](../../../.cargo/config.toml), profiles, active feature sets and `git worktree list`. Pause background builds and close the viewer. Use a trusted local checkout. Cargo builds can run build scripts, compile and relink. Avoid this step for a size enquiry.
 
 ```text
-python .agent/skills/smart-cargo-target-dir-cleaning-strategy/cargo_target.py probe --verify-builds --features bevy_voxel_anim/experimental-compute-skinning --save experiments/target-live.json
+python .agent/skills/smart-cargo-target-dir-cleaning-strategy/cargo_target.py probe --verify-builds --save experiments/target-live.json
 ```
 
-Use the compute feature while the [renderer experiment](../../plans/plan_00018_voxel_rendering.md) is active. Repeat `--features` for other build configurations, using commas for features enabled together. Check feature names against current manifests.
+All [billboard paths](../../../crates/bevy_voxel_anim/docs/render-architecture.md#where-skinning-runs) share one build since `bevy_voxel_anim` 0.5.0. For other active Cargo configurations, repeat `--features` and use commas for features enabled together. Check names against the manifests in each worktree.
 
 The verified probe runs locked offline workspace no-run tests, examples, standalone and Bevy-enabled catalogue tests, extra builds, the default build and two dynamic viewer builds. Its **Build verification** table lists each command, total targets, rebuilt targets and elapsed time. Each JSON `builds` record includes `duration_seconds` measured with a monotonic clock. Older reports show `n/a` for missing timings. Inspect the artifact records for target kinds, features, profiles, filenames and freshness. Keep all active configurations, even if they share a top-level executable.
 
@@ -132,7 +132,7 @@ python .agent/skills/smart-cargo-target-dir-cleaning-strategy/cargo_target.py pr
 5. For an authorised cleanup, run the verified probe using the active configurations from step 2. It checks live output identities and skips incremental object scans in this mode. Every retired group requires **two independent reasons** at any selectable age. The six-hour protection still applies.
 
 ```text
-python .agent/skills/smart-cargo-target-dir-cleaning-strategy/cargo_target.py probe --retired --verify-builds --features bevy_voxel_anim/experimental-compute-skinning --save experiments/retired-live.json
+python .agent/skills/smart-cargo-target-dir-cleaning-strategy/cargo_target.py probe --retired --verify-builds --save experiments/retired-live.json
 python .agent/skills/smart-cargo-target-dir-cleaning-strategy/cargo_target.py review experiments/retired-live.json --select "ID=Temporary test removed in REV" --corroborate "ID=Verified replacement and retained results in PLAN" --save experiments/retired-review.json
 ```
 

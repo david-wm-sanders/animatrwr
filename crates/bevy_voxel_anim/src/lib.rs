@@ -34,6 +34,15 @@ mod point_pool;
 mod poses;
 mod render;
 mod rotation;
+mod strategy;
+pub use render::status::{
+    VoxelRenderStatus, VoxelSkinningWork, VoxelStatusPublished, VoxelViewReport,
+};
+pub use render::visibility::{VoxelVisibilityMasks, VoxelVisibilityProbe};
+pub use strategy::{
+    VoxelFallback, VoxelIndirectSupport, VoxelPath, VoxelPreferenceError, VoxelRenderIssue,
+    VoxelRenderPreferences, VoxelRenderStrategy, VoxelSubmission,
+};
 mod schedule;
 mod snapshot;
 mod spawn;
@@ -122,9 +131,8 @@ struct VoxelRenderPlugin;
 
 impl Plugin for VoxelRenderPlugin {
     fn build(&self, app: &mut App) {
-        bevy::asset::embedded_asset!(app, "skinned_billboard.wesl");
-        #[cfg(feature = "experimental-compute-skinning")]
-        bevy::asset::embedded_asset!(app, "skin_centres.wesl");
+        app.init_resource::<VoxelRenderPreferences>()
+            .init_resource::<VoxelRenderStatus>();
         render::register(app);
         app.init_resource::<poses::PoseTable>()
             .init_resource::<VoxelRenderSettings>()

@@ -1,17 +1,11 @@
 [package]
 name = "bevy_voxel_anim"
-version = "0.4.0"
+version = "0.5.0"
 edition = "2024"
 publish = false
 
 [lints]
 workspace = true
-
-[features]
-# Stage 7B prototype. Direct vertex skinning remains the default.
-experimental-compute-skinning = []
-# Stage 6D. Retain compute-only builds as the direct submission control.
-experimental-multi-draw = ["experimental-compute-skinning"]
 
 [dependencies]
 bevy = { workspace = true, features = ["bevy_asset", "bevy_render", "bevy_core_pipeline", "bevy_pbr"] }

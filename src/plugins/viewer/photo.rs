@@ -116,6 +116,7 @@ fn shot_stem(package: Option<&str>, model: &str, clip: &str) -> String {
 
 #[derive(bevy::ecs::system::SystemParam)]
 struct Scene<'w, 's> {
+    status: Option<Res<'w, bevy_voxel_anim::VoxelRenderStatus>>,
     package: Option<Res<'w, ActivePackage>>,
     loading: Res<'w, CatalogLoading>,
     directory: Res<'w, ScreenshotDirectory>,
@@ -126,6 +127,7 @@ struct Scene<'w, 's> {
         'w,
         's,
         (
+            Entity,
             &'static Camera,
             &'static Projection,
             &'static GlobalTransform,
@@ -168,7 +170,7 @@ fn snapshot(
 
 impl Scene<'_, '_> {
     fn freeze(&self, commands: &mut Commands) -> Result<(), Failure> {
-        let (camera, projection, transform, msaa) =
+        let (id, camera, projection, transform, msaa) =
             self.camera.single().map_err(|_| Failure::Camera)?;
         let size = camera
             .physical_viewport_size()
@@ -204,6 +206,13 @@ impl Scene<'_, '_> {
             .map(|p| p.package.as_str());
         let stem = shot_stem(package, name, &player.clip_name);
 
+        // F12 may arrive before the first visible frame. Freeze the pose now
+        // and wait for a matching draw before accepting the screenshot.
+        let frozen_path = self
+            .status
+            .as_ref()
+            .and_then(|s| s.view(id))
+            .and_then(|report| report.active().or(report.available));
         let snapshot = self
             .draws
             .snapshot(children)
@@ -216,6 +225,7 @@ impl Scene<'_, '_> {
         info!("F12 rotation={}", *self.rotation);
         commands.insert_resource(Snapshot(self.directory.0.join(stem)));
         commands.insert_resource(PhotoDraws {
+            frozen_path,
             transform: transform.compute_transform(),
             projection: projection.clone(),
             size,
@@ -250,6 +260,7 @@ fn finish(
     commands.remove_resource::<PhotoDraws>();
     commands.remove_resource::<CaptureView>();
     commands.remove_resource::<CaptureStage>();
+    commands.remove_resource::<capture::ReadbackCheck>();
     commands.remove_resource::<CapturedPhoto>();
     commands.remove_resource::<Preparation>();
     if let Err(error) = preparation.finish() {
@@ -382,10 +393,44 @@ mod tests {
     #[test]
     #[ignore = "requires a graphics adapter and an installed vanilla catalogue"]
     fn f12_preserves_frozen_ranges_across_model_switches() {
+        check_frozen_ranges(bevy_voxel_anim::VoxelRenderPreferences::new(
+            bevy_voxel_anim::VoxelPath::ComputeIndirect,
+            bevy_voxel_anim::VoxelFallback::Allow,
+        ));
+    }
+
+    #[test]
+    #[ignore = "requires a graphics adapter and an installed vanilla catalogue"]
+    fn f12_preserves_direct_capture_during_gpu_visibility() {
+        check_frozen_ranges(bevy_voxel_anim::VoxelRenderPreferences::gpu_indirect(
+            bevy_voxel_anim::VoxelFallback::Allow,
+        ));
+    }
+
+    fn observed_direct_capture(world: &World) -> bool {
+        let Some(view) = world.get_resource::<CaptureView>() else {
+            return false;
+        };
+        assert!(
+            world
+                .get::<bevy::render::view::NoIndirectDrawing>(view.camera)
+                .is_some()
+        );
+        world
+            .resource::<bevy_voxel_anim::VoxelRenderStatus>()
+            .view(view.camera)
+            .is_some_and(|report| {
+                assert_eq!(report.indirect, 0);
+                report.compute > 0
+            })
+    }
+
+    fn check_frozen_ranges(request: bevy_voxel_anim::VoxelRenderPreferences) {
         let dir = tempfile::tempdir().unwrap();
         let mut app = App::new();
         let root = std::env::var_os("RWR_DIR").map(PathBuf::from);
         rwr_catalog::integration::configure_rwr_source(&mut app, root.as_deref());
+        app.insert_resource(request);
         setup_capture(&mut app, dir.path());
 
         let (send, counts) = std::sync::mpsc::channel();
@@ -404,6 +449,7 @@ mod tests {
         let mut pending = false;
         let mut switch = None;
         let mut initial = None;
+        let mut direct_capture = false;
         app.add_systems(
             Update,
             (|mut players: Query<&mut AnimationPlayer>| {
@@ -435,7 +481,10 @@ mod tests {
                 assert_frozen_buffers(world, entity);
                 tap(world, key);
             }
+            direct_capture |= request.gpu_visibility() && observed_direct_capture(world);
             if let Some(notice) = world.remove_resource::<Notice>() {
+                assert!(!request.gpu_visibility() || direct_capture);
+                direct_capture = false;
                 let file = notice.result.unwrap();
                 shots.push(std::fs::read(file).unwrap());
                 assert!(switch.is_none());

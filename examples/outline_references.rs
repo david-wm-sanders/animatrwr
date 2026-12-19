@@ -44,9 +44,14 @@ const SHOTS: [&str; 8] = [
     "crossed",
 ];
 
+#[path = "../src/cli/graphics.rs"]
+mod graphics;
+
 /// Capture eight outline references or compare decoded RGB pixels without a GPU.
 #[derive(Parser)]
 struct Options {
+    #[command(flatten)]
+    graphics: graphics::GraphicsArgs,
     /// Optional Running With Rifles installation directory.
     root: Option<PathBuf>,
     /// Capture an image target without opening a window (default).
@@ -92,6 +97,13 @@ fn run(options: Options) -> images::Result<()> {
         return images::compare(&paths[0], &paths[1], &options.output);
     }
     let mut app = App::new();
+    let preferences = options.graphics.resolve_capture()?;
+    eprintln!(
+        "Graphics {:?} resolved to {}",
+        options.graphics.labels(),
+        preferences.path()
+    );
+    app.insert_resource(preferences);
     configure_rwr_source(&mut app, options.root.as_deref());
     if !app.world().contains_resource::<DiscoveredRwrFiles>() {
         return Err("RWR installation required".into());
