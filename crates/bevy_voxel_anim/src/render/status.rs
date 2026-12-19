@@ -51,7 +51,7 @@ pub struct VoxelViewReport {
     /// Indirect members. For GPU counts this is the CPU visibility reference
     /// for the submitted view, never a synchronous GPU readback.
     pub indirect: u32,
-    /// Indirect members drawn with the per-point remap in the opt-in benchmark.
+    /// Indirect members drawn with the per-point remap on this camera.
     #[cfg(feature = "visibility-probe")]
     pub compacted: u32,
     /// Total draw API calls.

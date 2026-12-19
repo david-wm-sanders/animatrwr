@@ -7,8 +7,8 @@ pub(crate) struct GraphicsArgs {
     /// Auto and low use vertex skinning. Medium requests compute skinning.
     #[arg(long,value_enum,default_value_t=Profile::Auto,help_heading="Graphics")]
     graphics: Profile,
-    /// Auto draws directly. Indirect modes require medium. Experimental gpu-indirect
-    /// builds counted draws on the GPU for view and benchmark only.
+    /// Auto uses the profile default. Experimental gpu-indirect builds counted
+    /// draws on the GPU for Medium in view and benchmark only.
     #[arg(long,value_enum,default_value_t=Submission::Auto,help_heading="Graphics")]
     submission: Submission,
 }
@@ -19,6 +19,9 @@ enum Profile {
     Auto,
     Low,
     Medium,
+    /// Experimental viewer only. Compact voxels before indirect drawing (Vulkan, 4x MSAA).
+    #[cfg(feature = "visibility-probe")]
+    High,
 }
 #[derive(Clone, Copy, Debug, Default, ValueEnum)]
 enum Submission {
@@ -35,6 +38,22 @@ impl GraphicsArgs {
         fallback: VoxelFallback,
     ) -> clap::error::Result<VoxelRenderPreferences> {
         let path = match (self.graphics, self.submission) {
+            #[cfg(feature = "visibility-probe")]
+            (Profile::High, submission) => {
+                if fallback != VoxelFallback::Allow {
+                    return Err(clap::Error::raw(
+                        ErrorKind::ArgumentConflict,
+                        "High is experimental in view only. Use --graphics medium for benchmarks and exports.",
+                    ));
+                }
+                if !matches!(submission, Submission::Auto | Submission::Indirect) {
+                    return Err(clap::Error::raw(
+                        ErrorKind::ArgumentConflict,
+                        "High requires --submission indirect or auto.",
+                    ));
+                }
+                return Ok(VoxelRenderPreferences::compacted());
+            }
             (Profile::Medium, Submission::GpuIndirect) => {
                 return Ok(VoxelRenderPreferences::gpu_indirect(fallback));
             }
@@ -66,6 +85,8 @@ impl GraphicsArgs {
             Profile::Auto => "auto",
             Profile::Low => "low",
             Profile::Medium => "medium",
+            #[cfg(feature = "visibility-probe")]
+            Profile::High => "high",
         };
         let submission = match self.submission {
             Submission::Auto => "auto",

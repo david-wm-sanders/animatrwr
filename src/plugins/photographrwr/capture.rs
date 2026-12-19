@@ -305,7 +305,7 @@ fn setup(
             .insert((Tonemapping::None, DebandDither::Disabled));
     }
     // F12 needs per-draw acknowledgement even during the GPU visibility experiment.
-    if preferences.is_some_and(|request| request.gpu_visibility()) {
+    if preferences.is_some_and(|request| request.direct_capture()) {
         commands
             .entity(camera)
             .insert(bevy::render::view::NoIndirectDrawing);

@@ -111,24 +111,22 @@ impl<'a> Group<'a> {
         self.run.submitted.load(Ordering::Relaxed)
     }
 
+    pub(super) fn leads(&self, main: MainEntity, key: DrawKey) -> bool {
+        self.run.key == key && self.members[0].main == main
+    }
+
     pub(super) fn submit(
         &self,
         pass: &mut TrackedRenderPass<'a>,
-        main: MainEntity,
-        key: DrawKey,
         capture: Option<&BillboardCapture>,
-    ) -> bool {
-        if self.run.key != key || self.members[0].main != main {
-            return false;
-        }
+    ) {
         let offset = (self.run.range.start * ARGUMENT_BYTES) as u64;
         pass.multi_draw_indexed_indirect(self.buffer, offset, self.count);
         self.record_submission(capture);
         trace!(
             "Submitted voxel multi-draw view={:?} offset={offset} count={}",
-            key.view, self.count
+            self.run.key.view, self.count
         );
-        true
     }
 
     fn record_submission(&self, capture: Option<&BillboardCapture>) {

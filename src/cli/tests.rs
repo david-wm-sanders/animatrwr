@@ -25,7 +25,7 @@ fn viewer(args: &str) -> ViewerRequest {
 }
 
 #[test]
-fn compaction_is_exclusive_to_the_opt_in_indirect_benchmark() {
+fn compact_voxels_switch_is_exclusive_to_the_opt_in_indirect_benchmark() {
     for args in [
         "view --graphics medium --submission indirect",
         "benchmark",
@@ -87,7 +87,8 @@ fn graphics_selection_is_shared_and_validated() {
             "--graphics low --submission indirect",
             "--submission gpu-indirect",
             "--graphics low --submission gpu-indirect",
-            "--graphics high",
+            "--graphics high --submission direct",
+            "--graphics high --submission gpu-indirect",
         ] {
             let args = format!("animatrwr {command} {invalid}");
             assert!(parse_from(args.split_whitespace()).is_err());
@@ -102,6 +103,33 @@ fn graphics_selection_is_shared_and_validated() {
     assert_eq!(preferences.path(), VoxelPath::ComputeDirect);
     assert_eq!(preferences.fallback(), VoxelFallback::RequireRequested);
     assert!(parse_from(["animatrwr", "packages", "list", "--graphics", "low"]).is_err());
+}
+
+#[test]
+fn high_is_an_opt_in_viewer_profile() {
+    for command in ["benchmark", "render shot soldier_agent_female -o agent.png"] {
+        assert!(
+            parse_from(format!("animatrwr {command} --graphics high").split_whitespace()).is_err()
+        );
+    }
+    for args in [
+        "--graphics high",
+        "view --graphics high --submission indirect",
+    ] {
+        #[cfg(feature = "visibility-probe")]
+        {
+            let request = viewer(args);
+            assert_eq!(
+                request.preferences,
+                bevy_voxel_anim::VoxelRenderPreferences::compacted()
+            );
+            assert_eq!(request.requested.0, "high");
+            assert!(request.preferences.direct_capture());
+            assert!(!request.preferences.gpu_visibility());
+        }
+        #[cfg(not(feature = "visibility-probe"))]
+        assert!(parse_from(format!("animatrwr {args}").split_whitespace()).is_err());
+    }
 }
 
 #[test]

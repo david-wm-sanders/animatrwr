@@ -35,7 +35,7 @@ mod pipelines;
 mod redraw;
 use pipelines::Pipelines;
 
-const MAX_DRAWS: u32 = 512;
+pub(super) const MAX_DRAWS: u32 = 512;
 const MAX_POINTS: u32 = 16_384;
 const HEADER: usize = 528;
 const MSAA: usize = 4;

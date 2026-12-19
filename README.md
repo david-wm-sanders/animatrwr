@@ -146,9 +146,11 @@ These three billboard paths are available at startup for `view`, `benchmark` and
 | `--graphics medium` | Compute | Direct |
 | `--graphics medium --submission indirect` | Compute | CPU-built multi-draw indirect |
 
-Both flags default to `auto`. Auto currently selects vertex skinning and direct draws. Indirect requires Medium. The viewer can fall back to direct draws or vertex skinning and reports persistent changes. F12 follows the live skinning method. Timed benchmarks and CLI exports require the selected path.
+Both flags default to `auto`. Auto currently selects vertex skinning and direct draws. In a standard build, indirect requires Medium. The viewer can fall back to direct draws or vertex skinning and reports persistent changes. F12 follows the live skinning method. Timed benchmarks and CLI exports require the selected path.
 
 **Experimental GPU submission.** For `view` and `benchmark` only, try `--graphics medium --submission gpu-indirect`. The GPU skips characters outside all active cameras and builds the visible draws and their counts separately for each view. This requires native indirect count support. F12 uses direct draws on its capture camera.
+
+**Experimental High.** Run `cargo dev --features visibility-probe -- view --graphics high` to try [per-voxel visibility](tools/voxel-visibility/README.md#try-high-in-the-viewer) in single view and LAB BENCH. It targets the same image as Medium indirect. The console reports when compaction is active or unavailable. It can cost more at close range.
 
 **Plugin migration to 0.5.0.** Remove `experimental-compute-skinning` and `experimental-multi-draw` from dependency features and Cargo commands. All four paths ship together. To opt into compute or indirect draws, [set `VoxelRenderPreferences`](crates/bevy_voxel_anim/docs/render-architecture.md#where-skinning-runs) before adding `VoxelAnimPlugin`. The default remains vertex/direct.
 
@@ -156,7 +158,7 @@ Both flags default to `auto`. Auto currently selects vertex skinning and direct 
 
 Press `X` to animate all compatible models together in a grid. Playback controls affect every character using its own animation asset. Press Space to hold a pose.
 
-Both views render all bound voxels. The count beside FPS and frame time includes every spawned character, even off screen. Two characters using the same model count twice and share one point allocation.
+The count beside FPS and frame time includes all bound voxels of every spawned character, even off screen or hidden behind another voxel. Two characters using the same model count twice and share one point allocation.
 
 ## Benchmark LAB BENCH
 

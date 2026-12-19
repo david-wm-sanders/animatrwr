@@ -1,0 +1,160 @@
+//! Same viewer as F12, driving a deterministic camera instead of window input.
+use super::*;
+use animatrwr::plugins::viewer::ViewerStartup;
+use bevy_voxel_anim::{VoxelFallback, VoxelPath, VoxelRenderPreferences, VoxelRenderStatus};
+
+#[test]
+#[ignore = "requires Vulkan indirect draws and the vanilla catalogue"]
+fn high_matches_medium_through_camera_and_grid_changes() {
+    let control = render(VoxelRenderPreferences::new(
+        VoxelPath::ComputeIndirect,
+        VoxelFallback::Allow,
+    ));
+    let high = render(VoxelRenderPreferences::compacted());
+    for (i, (a, b)) in control.iter().zip(&high).enumerate() {
+        assert_eq!(a.len(), b.len());
+        let differences = a.iter().zip(b).filter(|(x, y)| x != y).count();
+        assert_eq!(differences, 0, "different channel values on shot {i}");
+    }
+}
+
+#[derive(Resource, Default)]
+struct Sequence {
+    shot: usize,
+    wait: Option<u8>,
+}
+
+const SHOTS: usize = 10;
+
+fn render(request: VoxelRenderPreferences) -> Vec<Vec<u8>> {
+    let mut app = App::new();
+    let (tx, rx) = std::sync::mpsc::channel();
+    let root = std::env::var_os("RWR_DIR").map(std::path::PathBuf::from);
+    assert!(try_configure_rwr_source(&mut app, root.as_deref()).is_ok());
+    app.insert_resource(request)
+        .insert_resource(Frames(tx))
+        .insert_resource(Sequence {
+            shot: 0,
+            wait: Some(40),
+        })
+        .insert_resource(ViewerStartup {
+            model: Some("soldier_cowboy_pink".into()),
+            animation: Some("running".into()),
+            paused: true,
+            time: 0.35,
+        })
+        .insert_resource(AnimationViewer {
+            show_ui: false,
+            show_sticks: false,
+        });
+    ViewerPlugin::install_offscreen(
+        &mut app,
+        UVec2::new(800, 600),
+        ScheduleRunnerPlugin::run_loop(Duration::from_millis(16)),
+    );
+    let start = Instant::now();
+    app.add_systems(Update, drive.after(VoxelAnimSet::Animate))
+        .add_systems(Last, move || {
+            assert!(start.elapsed() < Duration::from_mins(1));
+        });
+    assert_eq!(app.run(), AppExit::Success);
+    let images: Vec<_> = rx.try_iter().collect();
+    assert_eq!(images.len(), SHOTS);
+    images
+}
+
+fn drive(
+    mut commands: Commands,
+    mut sequence: ResMut<Sequence>,
+    loading: Res<CatalogLoading>,
+    mut images: ResMut<Assets<Image>>,
+    camera: Single<
+        (
+            Entity,
+            &mut Transform,
+            &mut RenderTarget,
+            &mut Msaa,
+            &mut Projection,
+        ),
+        With<Camera3d>,
+    >,
+    status: Res<VoxelRenderStatus>,
+    request: Res<VoxelRenderPreferences>,
+) {
+    let Some(wait) = sequence.wait else { return };
+    if !loading.finished {
+        return;
+    }
+    let (id, mut transform, mut target, mut samples, mut projection) = camera.into_inner();
+    let i = sequence.shot;
+    if wait == 14 && matches!(i, 1 | 5 | 8) {
+        let (w, h) = match i {
+            1 => (1280, 720),
+            5 => (800, 600),
+            _ => (421, 613),
+        };
+        *target = RenderTarget::Image(
+            images
+                .add(Image::new_target_texture(
+                    w,
+                    h,
+                    TextureFormat::Rgba8UnormSrgb,
+                    None,
+                ))
+                .into(),
+        );
+    }
+    let offset = match i {
+        1 => Vec3::new(22., 7., 45.),
+        2 => Vec3::new(22.01, 7., 45.),
+        3 => Vec3::new(0., 0., 30.),
+        5 | 8 => Vec3::new(1250., 1550., 1250.),
+        6 => Vec3::new(240., 315., 240.),
+        _ => Vec3::Z * 108.,
+    };
+    let centre = Vec3::Y * 29.;
+    *transform = Transform::from_translation(centre + offset).looking_at(centre, Vec3::Y);
+    // Slice through the torso and then force an unsupported sample pattern.
+    if let Projection::Perspective(p) = &mut *projection {
+        p.near = if i == 3 { 30. } else { 0.1 };
+    }
+    *samples = if i == 4 { Msaa::Off } else { Msaa::Sample4 };
+    sequence.wait = wait.checked_sub(1);
+    if wait == 0 {
+        let report = status.view(id);
+        let compact = *request == VoxelRenderPreferences::compacted() && i != 4;
+        assert!(
+            report.is_some_and(|r| r.matches_request()
+                && (r.expected > 1) == matches!(i, 5 | 6 | 8)
+                && r.compacted == if compact { r.indirect } else { 0 }),
+            "unexpected shot {i} report {report:?}"
+        );
+        assert!(target.as_image().is_some());
+        if let Some(image) = target.as_image() {
+            commands
+                .spawn(Screenshot::image(image.clone()))
+                .observe(collect);
+        }
+    }
+}
+
+fn collect(
+    event: On<ScreenshotCaptured>,
+    frames: Res<Frames>,
+    mut sequence: ResMut<Sequence>,
+    mut grid: MessageWriter<ToggleGrid>,
+    mut exit: MessageWriter<AppExit>,
+) {
+    let pixels = event.image.data.as_deref().unwrap_or_default();
+    assert!(pixels.chunks_exact(4).any(|p| p != &pixels[..4]));
+    assert!(frames.0.send(pixels.to_vec()).is_ok());
+    sequence.shot += 1;
+    if matches!(sequence.shot, 5 | 7 | 8 | 9) {
+        grid.write(ToggleGrid);
+    }
+    if sequence.shot == SHOTS {
+        exit.write(AppExit::Success);
+    } else {
+        sequence.wait = Some(14);
+    }
+}

@@ -50,7 +50,7 @@ pub fn run_headless_package_with_renderer(
     rotation: bevy_voxel_anim::RotationSettings,
     preferences: bevy_voxel_anim::VoxelRenderPreferences,
 ) -> AppExit {
-    if preferences.gpu_visibility() {
+    if preferences.direct_capture() {
         eprintln!(
             "Photographrwr: GPU visibility is experimental. Choose a verified billboard path."
         );

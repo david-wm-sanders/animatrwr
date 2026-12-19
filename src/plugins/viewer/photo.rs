@@ -407,6 +407,13 @@ mod tests {
         ));
     }
 
+    #[cfg(feature = "visibility-probe")]
+    #[test]
+    #[ignore = "requires a Vulkan adapter and an installed vanilla catalogue"]
+    fn f12_preserves_direct_capture_during_voxel_compaction() {
+        check_frozen_ranges(bevy_voxel_anim::VoxelRenderPreferences::compacted());
+    }
+
     fn observed_direct_capture(world: &World) -> bool {
         let Some(view) = world.get_resource::<CaptureView>() else {
             return false;
@@ -481,9 +488,9 @@ mod tests {
                 assert_frozen_buffers(world, entity);
                 tap(world, key);
             }
-            direct_capture |= request.gpu_visibility() && observed_direct_capture(world);
+            direct_capture |= request.direct_capture() && observed_direct_capture(world);
             if let Some(notice) = world.remove_resource::<Notice>() {
-                assert!(!request.gpu_visibility() || direct_capture);
+                assert!(!request.direct_capture() || direct_capture);
                 direct_capture = false;
                 let file = notice.result.unwrap();
                 shots.push(std::fs::read(file).unwrap());
@@ -545,13 +552,25 @@ mod tests {
 
     #[test]
     #[ignore = "requires a graphics adapter"]
+    fn f12_preserves_pose_excludes_overlays_and_releases_draws() {
+        check_moving_capture(bevy_voxel_anim::VoxelRenderPreferences::default());
+    }
+
+    #[cfg(feature = "visibility-probe")]
+    #[test]
+    #[ignore = "requires a Vulkan adapter"]
+    fn f12_preserves_moving_pose_during_voxel_compaction() {
+        check_moving_capture(bevy_voxel_anim::VoxelRenderPreferences::compacted());
+    }
+
     #[expect(
         clippy::float_cmp,
         reason = "Verify that the playback clock changed at all"
     )]
-    fn f12_preserves_pose_excludes_overlays_and_releases_draws() {
+    fn check_moving_capture(request: bevy_voxel_anim::VoxelRenderPreferences) {
         let dir = tempfile::tempdir().unwrap();
         let mut app = App::new();
+        app.insert_resource(request);
         setup_capture(&mut app, dir.path());
         let start = Instant::now();
         let mut shots = 0;

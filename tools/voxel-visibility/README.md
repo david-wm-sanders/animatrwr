@@ -69,9 +69,24 @@ Inspect `redraw.csv` or a frame's `.redraw` file. The probe checks all four samp
 
 Each resolution adds two controls after `front`. Both characters leave the frustum for `empty`. The probe checks that there are no billboard draws and that both reused targets resolve to transparent black. Then `restored` brings back the foreground character. Its reference sample IDs and redraw counters must match `front`. These four extra frames bring `redraw.csv` to 220 rows. The original 216 rows in `comparison.csv` stay comparable with the recorded reference.
 
+## Try High in the viewer
+
+Use the same model, animation and camera for both runs. Press `X` to switch between the single character and the interactive LAB BENCH grid.
+
+```powershell
+cargo dev --features visibility-probe -- view soldier_cowboy_pink -a running --graphics medium --submission indirect
+cargo dev --features visibility-probe -- view soldier_cowboy_pink -a running --graphics high
+```
+
+High selects indirect submission automatically. The CPU keeps the character order and command count. Compute retains potential contributors from both layers and writes the point remap and index counts. Hardware still decides the visible surface. The HUD counts the original scene. F12 uses its own direct camera and does not reuse the live remap.
+
+Look for `Voxel compaction active` in the console. The trial assumes standard Vulkan 4× MSAA locations, one eligible indirect view with a single pipeline and a full, unjittered perspective viewport. It accepts up to 512 character commands within device buffer and dispatch limits. The depth plane alone uses 16 bytes per pixel. Unsupported views or pending pipelines use ordinary rendering and log the reason. At extreme zoom or near the clipping plane the GPU can retain extra points and leave clipping to hardware.
+
+Verify the live path headlessly with `cargo test --locked --features visibility-probe --test voxel_submission high_matches -- --ignored --test-threads=1`. This compares against Medium indirect through two grid visits, changes of viewport size, camera motion and a temporary switch to 1× sampling.
+
 ## Benchmark the compacted draw
 
-Build one binary with `visibility-probe`. The feature makes the switch available. Only `benchmark --compact-voxels` requests compaction, and it requires `--graphics medium --submission indirect`. Use the vanilla catalogue, one LAB BENCH camera, Vulkan and 4× MSAA. The fixed sample positions and projection assumptions were checked on the reference adapter. Near-plane crossings and other sample patterns remain unverified.
+Build one binary with `visibility-probe`. Timed runs still use `benchmark --compact-voxels` with `--graphics medium --submission indirect`. Use the vanilla catalogue, one LAB BENCH camera, Vulkan and 4× MSAA. The benchmark requires actual compacted submissions. High is reserved for interactive use.
 
 ```powershell
 cargo build --release --locked --features visibility-probe --bin animatrwr

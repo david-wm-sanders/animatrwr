@@ -1,4 +1,4 @@
-//! Benchmark only. Use the CPU-counted runs, but let compute write each
+//! Use the CPU-counted runs, but let compute write each
 //! member's index count and the original point numbers behind that prefix.
 use super::{DrawGroups, DrawState, Member};
 use crate::render::{
@@ -11,25 +11,29 @@ use crate::render::{
     skinning::SkinningScratch,
 };
 use bevy::{
+    camera::MainPassResolutionOverride,
+    ecs::system::SystemParam,
     prelude::*,
     render::{
         GpuResourceAppExt,
+        camera::TemporalJitter,
         render_resource::{
             BindGroup, BindGroupEntries, BindGroupLayoutDescriptor, BindGroupLayoutEntries, Buffer,
             BufferDescriptor, BufferUsages, CachedRenderPipelineId, ComputePipeline, PipelineCache,
-            RenderPipeline, ShaderStages, binding_types::storage_buffer_read_only,
+            RenderPipeline, ShaderStages, WgpuLimits, binding_types::storage_buffer_read_only,
         },
         renderer::{
-            PendingCommandBuffers, RenderDevice, RenderGraph, RenderGraphSystems, RenderQueue,
+            PendingCommandBuffers, RenderAdapterInfo, RenderDevice, RenderGraph,
+            RenderGraphSystems, RenderQueue,
         },
+        settings::Backends,
         view::ExtractedView,
     },
 };
 use std::ops::Range;
 
 pub(in crate::render) fn register(app: &mut SubApp) {
-    // Replace the CPU argument upload. With no compacted pipeline ready the
-    // strict benchmark reports missing draws rather than timing a fallback.
+    // A live view can upload ordinary arguments instead while warming up.
     app.init_gpu_resource::<DrawGroups>()
         .init_gpu_resource::<Hybrid>()
         .add_systems(
@@ -51,8 +55,7 @@ pub(in crate::render) struct Ready {
 struct Hybrid {
     layout: BindGroupLayoutDescriptor,
     variant: Option<(CachedRenderPipelineId, CachedRenderPipelineId)>,
-    visible: ComputePipeline,
-    compact: ComputePipeline,
+    kernels: Option<(ComputePipeline, ComputePipeline)>,
     jobs: Vec<Job>,
     buffers: Option<Compaction>,
     scratch: Option<Buffer>,
@@ -61,6 +64,14 @@ struct Hybrid {
 impl FromWorld for Hybrid {
     fn from_world(world: &mut World) -> Self {
         let device = world.resource::<RenderDevice>();
+        let adapter = world.resource::<RenderAdapterInfo>();
+        let limits = device.limits();
+        // Only the Vulkan 4x sample pattern has been validated. The remap
+        // adds a sixth vertex storage binding to the posed layout.
+        let supported = Backends::from(adapter.backend) == Backends::VULKAN
+            && crate::render::skinning::device_limit(world) > 0
+            && limits.max_storage_buffers_per_shader_stage >= 6
+            && limits.max_compute_workgroup_storage_size >= 512;
         Self {
             layout: BindGroupLayoutDescriptor::new(
                 "Compacted character points",
@@ -73,8 +84,8 @@ impl FromWorld for Hybrid {
                 ),
             ),
             variant: None,
-            visible: visibility::pipeline(device),
-            compact: compaction::pipeline(device),
+            kernels: supported
+                .then(|| (visibility::pipeline(device), compaction::pipeline(device))),
             jobs: Vec::new(),
             buffers: None,
             scratch: None,
@@ -90,7 +101,9 @@ impl Hybrid {
     ) -> Option<RenderPipeline> {
         if self.variant.is_none_or(|(old, _)| old != base) {
             let mut desc = cache.get_render_pipeline_descriptor(base).clone();
-            assert_eq!(desc.multisample.count, 4, "compaction needs 4x MSAA");
+            if desc.multisample.count != 4 {
+                return None;
+            }
             desc.layout[2] = self.layout.clone();
             desc.vertex.shader_defs.push("COMPACTED_POINTS".into());
             desc.label = Some("Compacted voxel billboards".into());
@@ -103,11 +116,9 @@ impl Hybrid {
         &mut self,
         device: &RenderDevice,
         queue: &RenderQueue,
-        size: UVec2,
-        members: &[Member],
-        ranges: &[Range<u32>],
+        capacity: usize,
+        words: u32,
     ) {
-        let (capacity, words) = plan(&mut self.jobs, size, members, ranges);
         if let Some(buffers) = &mut self.buffers {
             buffers.refresh(device, queue, &self.jobs, capacity);
         } else {
@@ -132,14 +143,28 @@ fn plan(
     size: UVec2,
     members: &[Member],
     ranges: &[Range<u32>],
-) -> (usize, u32) {
+    limits: &WgpuLimits,
+) -> Option<(usize, u32)> {
     jobs.clear();
-    let mut words = size.x * size.y * 4;
+    let draws = u32::try_from(members.len()).ok()?;
+    let max_groups = limits.max_compute_workgroups_per_dimension;
+    if draws == 0 || draws > crate::render::diagnostics::MAX_DRAWS || draws > max_groups / 2 {
+        return None;
+    }
+    let mut words = size.x.checked_mul(size.y)?.checked_mul(4)?;
+    if words == 0 {
+        return None;
+    }
     let mut capacity = 0;
     for member in members {
-        let span = &ranges[member.slot as usize];
+        let span = ranges.get(member.slot as usize)?;
         let count = member.index_count / 6;
-        assert_eq!(span.end - span.start, count);
+        if count == 0
+            || count.div_ceil(128) > max_groups
+            || span.start.checked_add(count)? != span.end
+        {
+            return None;
+        }
         jobs.push(Job {
             slot: member.slot,
             count,
@@ -147,69 +172,156 @@ fn plan(
             coverage_start: 0,
             mask_start: words,
         });
-        words += count.div_ceil(32);
+        words = words.checked_add(count.div_ceil(32))?;
         capacity = capacity.max(span.end);
     }
-    (capacity as usize, words)
+    let max_bytes = limits
+        .max_buffer_size
+        .min(limits.max_storage_buffer_binding_size);
+    // Jobs and indexed commands both occupy five words per member.
+    let largest = words.max(capacity).max(5 * draws);
+    (u64::from(largest) * 4 <= max_bytes).then_some((capacity as usize, words))
+}
+
+// Only the ordinary infinite reverse-Z perspective projection matches the
+// visibility shader. Sub-viewports and jitter need their own sample mapping.
+fn supported_projection(m: Mat4, viewport: UVec4) -> bool {
+    viewport.xy() == UVec2::ZERO
+        && m.is_finite()
+        && m.x_axis.x > 0.
+        && m.y_axis.y > 0.
+        && m.w_axis.z > 0.
+        && m.x_axis.yzw() == Vec3::ZERO
+        && m.y_axis.xzw() == Vec3::ZERO
+        && m.z_axis == Vec4::NEG_W
+        && m.w_axis.xyw() == Vec3::ZERO
+}
+
+#[derive(SystemParam)]
+struct Inputs<'w, 's> {
+    state: DrawState<'w>,
+    views: Query<
+        'w,
+        's,
+        &'static ExtractedView,
+        (Without<TemporalJitter>, Without<MainPassResolutionOverride>),
+    >,
+    table: Res<'w, CharacterTable>,
+    skinning: Res<'w, SkinningScratch>,
+    device: Res<'w, RenderDevice>,
+    queue: Res<'w, RenderQueue>,
+    cache: Res<'w, PipelineCache>,
+    pending: ResMut<'w, PendingCommandBuffers>,
 }
 
 fn dispatch(
     mut groups: ResMut<DrawGroups>,
     mut hybrid: ResMut<Hybrid>,
-    state: DrawState,
-    views: Query<&ExtractedView>,
-    (table, skinning): (Res<CharacterTable>, Res<SkinningScratch>),
-    (device, queue, cache): (Res<RenderDevice>, Res<RenderQueue>, Res<PipelineCache>),
-    mut pending: ResMut<PendingCommandBuffers>,
+    mut inputs: Inputs,
+    request: Res<crate::VoxelRenderPreferences>,
+    mut last: Local<Option<&'static str>>,
 ) {
+    // Never reuse another frame's lookup or a remap from a previous camera.
     groups.compact = None;
     groups.by_draw.clear();
+    let result = try_dispatch(&mut groups, &mut hybrid, &mut inputs);
+    if result != *last {
+        if let Some(reason) = result {
+            info!("Voxel compaction unavailable: {reason}");
+        } else {
+            info!("Voxel compaction active (compute-indirect, Vulkan 4x MSAA)");
+        }
+        *last = result;
+    }
+    if result.is_some() {
+        groups.by_draw.clear();
+        if request.compact {
+            // Strict benchmarks must never count an unfiltered frame.
+            groups.upload(&inputs.device, &inputs.queue);
+        }
+    }
+}
+
+fn try_dispatch(
+    groups: &mut DrawGroups,
+    hybrid: &mut Hybrid,
+    inputs: &mut Inputs,
+) -> Option<&'static str> {
+    let Inputs {
+        state,
+        views,
+        table,
+        skinning,
+        device,
+        queue,
+        cache,
+        pending,
+    } = inputs;
+    if hybrid.kernels.is_none() {
+        return Some("requires Vulkan and sufficient storage and compute limits");
+    }
+    if groups.support == crate::VoxelIndirectSupport::DirectOnly {
+        return Some("indirect drawing unavailable");
+    }
     let Some(key) = groups.runs.first().map(|r| r.key) else {
-        return;
+        return Some("no eligible indirect draws");
     };
-    assert!(
-        groups
-            .runs
-            .iter()
-            .all(|r| r.key.view == key.view && r.key.pipeline == key.pipeline),
-        "point compaction is limited to one LAB BENCH camera and pipeline"
-    );
+    if groups
+        .runs
+        .iter()
+        .any(|r| r.key.view != key.view || r.key.pipeline != key.pipeline)
+    {
+        return Some("multiple indirect views or pipelines");
+    }
     let Ok(view) = views.get(key.view) else {
-        return;
+        return Some("unsupported view configuration");
     };
+    if view.clip_from_world.is_some() || !supported_projection(view.clip_from_view, view.viewport) {
+        return Some("unsupported projection or viewport");
+    }
     let Some(base) = state.posed_id(key.pipeline) else {
-        return;
+        return Some("posed pipeline pending");
     };
-    let Some(pipeline) = hybrid.variant(&cache, base) else {
-        return;
+    let Some(pipeline) = hybrid.variant(cache, base) else {
+        return Some("4x MSAA pipeline unavailable or pending");
     };
     let Some((centres, ranges)) = skinning.posed_centres() else {
-        return;
+        return Some("posed centres pending");
     };
     let Some(rows) = table.probe_buffer() else {
-        return;
+        return Some("character table pending");
     };
-    if groups.index_runs(device.limits().max_buffer_size).is_none() {
-        groups.by_draw.clear();
-        return;
+    let limits = device.limits();
+    let Some((capacity, words)) = plan(
+        &mut hybrid.jobs,
+        view.viewport.zw(),
+        &groups.members,
+        ranges,
+        &limits,
+    ) else {
+        return Some("invalid or oversized view or point ranges");
+    };
+    if groups.index_runs(limits.max_buffer_size).is_none() {
+        return Some("invalid indirect runs");
     }
-    let hybrid = hybrid.into_inner();
-    hybrid.prepare_buffers(&device, &queue, view.viewport.zw(), &groups.members, ranges);
-    let (Some(scratch), Some(compact)) = (&hybrid.scratch, &hybrid.buffers) else {
-        return;
+    hybrid.prepare_buffers(device, queue, capacity, words);
+    let (Some(scratch), Some(compact), Some((visible, scan))) =
+        (&hybrid.scratch, &hybrid.buffers, &hybrid.kernels)
+    else {
+        return Some("resources unavailable");
     };
     let mut enc = device.create_command_encoder(&default());
     enc.clear_buffer(scratch, 0, None);
     visibility::Dispatch {
-        device: &device,
+        device,
         view,
         rows,
         centres,
         scratch,
         compact,
     }
-    .record(&mut enc, &hybrid.visible, &hybrid.jobs);
-    compact.dispatch(&device, &mut enc, &hybrid.compact, scratch);
+    .record(&mut enc, visible, &hybrid.jobs);
+    compact.dispatch(device, &mut enc, scan, scratch);
     pending.push_encoder(enc, "voxel visibility and compaction");
     groups.compact = Some(Ready {
         pipeline,
@@ -223,6 +335,7 @@ fn dispatch(
         ),
         commands: compact.commands.clone(),
     });
+    None
 }
 
 #[test]
@@ -236,12 +349,72 @@ fn point_masks_follow_draw_order_and_rebuild_after_a_shrink() {
     let spans = [0..31, 0..0, 31..64];
     let size = UVec2::new(8, 4);
     assert_eq!(
-        plan(&mut jobs, size, &[member(2, 33), member(0, 31)], &spans),
-        (64, 131)
+        plan(
+            &mut jobs,
+            size,
+            &[member(2, 33), member(0, 31)],
+            &spans,
+            &WgpuLimits::default()
+        ),
+        Some((64, 131))
     );
     assert_eq!((jobs[0].centre_start, jobs[0].mask_start), (31, 128));
     assert_eq!((jobs[1].centre_start, jobs[1].mask_start), (0, 130));
-    assert_eq!(plan(&mut jobs, size, &[member(0, 31)], &spans), (31, 129));
+    assert_eq!(
+        plan(
+            &mut jobs,
+            size,
+            &[member(0, 31)],
+            &spans,
+            &WgpuLimits::default()
+        ),
+        Some((31, 129))
+    );
     assert_eq!(jobs.len(), 1);
     assert_eq!(jobs[0].mask_start, 128);
+}
+
+#[test]
+fn unsupported_camera_mappings_bypass_compaction() {
+    use bevy::camera::CameraProjection;
+    let projection = PerspectiveProjection::default().get_clip_from_view();
+    let full = UVec4::new(0, 0, 1920, 1080);
+    assert!(supported_projection(projection, full));
+    assert!(!supported_projection(projection, full.with_x(1)));
+    assert!(!supported_projection(Mat4::IDENTITY, full));
+    assert!(!supported_projection(Mat4::NAN, full));
+}
+
+#[test]
+fn invalid_jobs_and_capacity_limits_bypass_compaction() {
+    let member = Member {
+        main: Entity::from_bits(1).into(),
+        slot: 0,
+        index_count: 6,
+    };
+    let fits = |size, count, limits| {
+        plan(
+            &mut Vec::new(),
+            size,
+            std::slice::from_ref(&member),
+            &[0..count, 0..0],
+            &limits,
+        )
+        .is_some()
+    };
+    let size = UVec2::new(800, 600);
+    assert!(fits(size, 1, WgpuLimits::default()));
+    assert!(!fits(size, 2, WgpuLimits::default()));
+    assert!(!fits(UVec2::ZERO, 1, WgpuLimits::default()));
+    assert!(!fits(UVec2::splat(u32::MAX), 1, WgpuLimits::default()));
+    let limits = WgpuLimits {
+        max_storage_buffer_binding_size: 800 * 600 * 16,
+        ..default()
+    };
+    assert!(!fits(size, 1, limits));
+    let limits = WgpuLimits {
+        max_compute_workgroups_per_dimension: 1,
+        ..default()
+    };
+    assert!(!fits(size, 1, limits));
 }

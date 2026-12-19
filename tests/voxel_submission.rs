@@ -25,6 +25,10 @@ use bevy_voxel_anim::{VoxelAnimPlugin, VoxelAnimSet, components::AnimationPlayer
 use rwr_catalog::integration::{CatalogLoading, LoadedCatalog, try_configure_rwr_source};
 use std::time::{Duration, Instant};
 
+#[cfg(feature = "visibility-probe")]
+#[path = "voxel_submission/interactive.rs"]
+mod interactive;
+
 #[derive(Component)]
 struct ProbeCamera;
 

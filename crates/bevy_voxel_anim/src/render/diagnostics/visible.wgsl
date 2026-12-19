@@ -1,7 +1,14 @@
-// Fixed benchmark setting from Plan 18. Plane zero is reverse-Z depth at
+// Fixed visibility setting from Plan 18. Plane zero is reverse-Z depth at
 // four samples per pixel. The jobs address word-aligned masks after it.
 // No ownership IDs, diagnostic counters or reference images are needed.
 @group(0) @binding(4) var<storage, read_write> scratch: array<atomic<u32>>;
+
+// Leave uncertain points to hardware without using them to hide other points.
+fn retain(job: Job, point: u32) {
+    if cam.pass_id != 0u {
+        atomicOr(&scratch[job.mask_start + point / 32u], 1u << (point % 32u));
+    }
+}
 
 @compute @workgroup_size(128)
 fn visible(@builtin(global_invocation_id) id: vec3<u32>) {
@@ -12,9 +19,23 @@ fn visible(@builtin(global_invocation_id) id: vec3<u32>) {
     let ch = characters[job.slot];
     let center = centres[job.centre_start + point] * ch.world_from_local;
     let clip = project(center);
-    if clip.w <= 0.0 || clip.z < 0.0 || clip.z > clip.w { return; }
+    if clip.w <= clip.z + 0.001 || clip.z < 0.0 {
+        retain(job, point);
+        return;
+    }
 
     let quad = corners(center, ch, layer);
+    // A close zoom can put a corner across the near plane or overflow the
+    // signed edge products. Keep deltas below 128 px in 1/256 px units,
+    // including the expanded coverage margin, before converting to i32.
+    let lo_xy = min(min(quad.a.xy, quad.b.xy), min(quad.c.xy, quad.d.xy));
+    let hi_xy = max(max(quad.a.xy, quad.b.xy), max(quad.c.xy, quad.d.xy));
+    if any(hi_xy - lo_xy > vec2(127.0 * 256.0)) ||
+        any(max(abs(lo_xy), abs(hi_xy)) > vec2(1e9)) ||
+        max(max(quad.a.z, quad.b.z), max(quad.c.z, quad.d.z)) >= 1.0 {
+        retain(job, point);
+        return;
+    }
     let tl = vec2<i32>(quad.a.xy);
     let br = vec2<i32>(quad.b.xy);
     let bl = vec2<i32>(quad.c.xy);
@@ -41,7 +62,7 @@ fn visible(@builtin(global_invocation_id) id: vec3<u32>) {
                     if lower || upper { atomicMax(&scratch[first + lane], z); }
                 } else if z + 4u >= atomicLoad(&scratch[first + lane]) {
                     // One surviving sample on either layer retains the point.
-                    atomicOr(&scratch[job.mask_start + point / 32u], 1u << (point % 32u));
+                    retain(job, point);
                     return;
                 }
             }
