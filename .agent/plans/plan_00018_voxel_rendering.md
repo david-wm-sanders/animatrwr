@@ -1,6 +1,6 @@
 # animatrwr — Voxel rendering and GPU draw strategies
 
-**Status** — 7C.2c.4C complete · Review before 7C.3 · Bevy 0.20.1
+**Status** — 7C.3 prototype complete · Initial visual review positive · Bevy 0.20.1
 
 Can we render the existing voxel point buffers directly, keep the depth-aware outlines and sustain 60 FPS in a fully visible LAB BENCH grid? Investigate frame time, geometry memory and grid entry cost separately.
 
@@ -35,7 +35,7 @@ Can we render the existing voxel point buffers directly, keep the depth-aware ou
 | 7A | [GPU-built indirect commands and counts](#stage-7a--gpu-built-indirect-commands-and-counts) | [7A.1](#7a1--prepare-candidates-and-resolve-visibility) and [7A.2](#7a2--skin-the-visible-union) verified · [7A.3 signed off](#7a3--submit-and-compare-with-e5) |
 | 7A.4 | [Reduce GPU submission overhead](#7a4--reduce-gpu-submission-overhead) | [Profile complete](#7a4a--isolate-cpu-costs) → [A verified](#7a4b--a--record-once-and-submit-once) → [B approved](#7a4c--b--let-bevy-submit-the-buffer) → [C retained](#7a4d--c--reuse-unchanged-work) → [D retained](#7a4e--d--reduce-cpu-preparation-and-uploads) → [A+B+C+D signed off](#7a4f--compare-and-decide) |
 | 7A.5 | [Make billboard paths permanent](#7a5--make-billboard-paths-permanent) | Complete · Signed off |
-| 7C | [Voxel visibility and surface opacity](#stage-7c--voxel-visibility-and-surface-opacity) | [7C.2c.4C · Performance](#7c2c4--verify-parity-and-measure-the-hybrid-path) complete · Review before 7C.3 |
+| 7C | [Voxel visibility and surface opacity](#stage-7c--voxel-visibility-and-surface-opacity) | [7C.3 · Surface opacity](#7c3--fade-the-winning-surface) prototype complete · Initial visual review positive |
 | 8 | [Verify and decide](#stage-8--verify-and-decide) | Pending · Checkpoint C |
 | Future | [Parallel CPU and GPU pose evaluation](#parallel-cpu-and-gpu-pose-evaluation) | Unscheduled · Keep CPU poses fixed in 6D and 7A |
 
@@ -2704,12 +2704,50 @@ $pair = @{
 
 The [5.1 audit](#51--audit-voxel-data) found one non-opaque voxel across 822 installed models, in the excluded `soldier_invisible`. The installed vanilla `materials/soldier_skin.cg` sets `outColor.a = 1.0` in the active `soldier_skin_vp`. Its alpha flag for outlines is in a commented alternative. Treat surface opacity as an animatrwr effect. The current opaque pipeline already carries RGBA but does not blend it with the scene.
 
-- [ ] Prototype one character against a known background. Resolve its surface with normal depth testing in an isolated target, then composite the winning colour once per sample using its authored alpha times an effect mask. At zero opacity reveal the scene behind the character. Keep deeper voxels of that character hidden, including the back of a fading torso. Keep the fade out of the opaque scene depth buffer.
-- [ ] **Paint from boots to hat** — Move a horizontal boundary upwards through posed character-local Y. Fully reveal voxels below the soft transition band, fade across it and hide those above it. Use stable height limits across the clip. Reverse progress to fade out. Compare a bind-space mask if the paint should stay attached to moving limbs. Drive the mask from time without rewriting pooled points.
-- [ ] Fade outlines with the owning voxel, including outline-only samples. Inspect hands crossing the torso, hat brims and boots for black remnants. Verify 0%, 50% and 100% on thin and thick regions, then animate the sweep. Apply opacity before MSAA resolve with premultiplied colour and verify [straight-alpha PNG export](../../src/plugins/photographrwr/output.rs) over light and dark backgrounds.
-- [ ] Test an opaque foreground obstacle and a second character behind the fading one. A single scene-wide winning ID loses the background needed for blending. Review per-character layers or ordered composition before supporting overlapping translucent characters. Keep the opaque fast path unchanged.
+- [x] Prototype one character against a known background. Resolve its surface with normal depth testing in an isolated target, then composite the winning colour once per sample using its authored alpha times an effect mask. At zero opacity reveal the scene behind the character. Keep deeper voxels of that character hidden, including the back of a fading torso. Keep the fade out of the opaque scene depth buffer.
+- [x] **Paint from boots to hat** — Move a horizontal boundary upwards through posed character-local Y. Fully reveal voxels below the soft transition band, fade across it and hide those above it. Use stable height limits across the clip. Reverse progress to fade out. Compare a bind-space mask if the paint should stay attached to moving limbs. Drive the mask from time without rewriting pooled points.
+- [x] Fade outlines with the owning voxel, including outline-only samples. Inspect hands crossing the torso, hat brims and boots for black remnants. Verify 0%, 50% and 100% on thin and thick regions, then animate the sweep. Apply opacity before MSAA resolve with premultiplied colour and verify [straight-alpha PNG export](../../src/plugins/photographrwr/output.rs) over light and dark backgrounds.
+- [x] Test an opaque foreground obstacle and a second character behind the fading one. A single scene-wide winning ID loses the background needed for blending. Review per-character layers or ordered composition before supporting overlapping translucent characters. Keep the opaque fast path unchanged.
 
 **Review** — Decide separately whether visibility reduces rendering cost and whether the surface effect looks right. Require the fully visible opaque reference to match, the invisible endpoint to leave the background intact and intermediate opacity to be independent of voxel thickness. Review captures before choosing production controls or a public API.
+
+##### 7C.3 results · based on `93aaea3`
+
+**[Open the local comparison](../../target/voxel-rendering/93aaea3/7c3/review.html)** in a browser. Pause and scrub frames 10, 30 and 41 to inspect boots, moving hands and hat. Compare [posed height](../../target/voxel-rendering/93aaea3/7c3/paint.webp), [bind height](../../target/voxel-rendering/93aaea3/7c3/bind.webp), [uniform fade](../../target/voxel-rendering/93aaea3/7c3/uniform.webp) and [scene depth](../../target/voxel-rendering/93aaea3/7c3/scene.webp). Each preview uses 120 PNGs at 30 FPS. The loop lasts 3.999 s after WebP rounding and identical-frame merging.
+
+**Prototype.** The [local experiment](../../experiments/voxel-rendering/93aaea3/7c3/) uses the existing two-instance hardware billboard draw. The fading cowboy and the opaque agent each have private 4× MSAA owner and reverse-Z depth attachments. A fullscreen fragment shader reads matching samples, compares depths and fetches the winning point from the pool. It applies `point alpha × effect mask` once, including on outline-only samples, with the outline colour's alpha as an additional multiplier. It composites premultiplied linear colour before hardware resolve. A transparent front voxel exposes the scene behind the character. Its own back surface never enters the blend. The effect writes no opaque scene depth.
+
+The sweep moves a six-unit soft band from −10 to 68 and back at fixed heights across the clip. Posed local Y draws a level boundary through the current pose. Bind Y keeps paint attached to the limbs as they swing. A per-frame uniform controls progress without rewriting points. A teal rectangle with explicit foreground depth checks obstruction. The second character also moves from a rear fixture to an intersecting fixture for a separate depth check.
+
+**Evidence.** RTX 5070 Ti, Vulkan 617.42. `game/vanilla` models and local animation library, `soldier_cowboy_pink` (1,923 points) running in front of `soldier_agent_female` (2,009 points). Front camera, 512 × 512, vertical FOV 38°, target `0,29,0`, distance 108. The [static reference](../../target/voxel-rendering/93aaea3/7c3/original.png) is an unmodified Photographrwr export at time zero. The experiment uses the same straight-alpha PNG encoder.
+
+| Check | Result |
+| --- | --- |
+| 100% | Cowboy matched the original Photographrwr PNG byte for byte. All 12 moving poses matched ordinary opaque draws, both alone and with a second character. The intersecting pair matched too. |
+| 0% | All 12 moving poses were transparent black. Both scene fixtures matched the unmodified background including the foreground bar. |
+| 50% | All 31,051 fully covered pixels at time zero had alpha 127, including 1,773 black pixels. Half opacity tracked half the original coverage within one byte across all 12 poses. No solid black remnants around the brim, boots or hands. |
+| Authored alpha | Separate in-memory fixtures set source alpha to 192 or zero. The former produced 192 at full opacity and 96 at half opacity on fully covered pixels. Zero also removed outlines. Installed assets stayed unchanged. |
+| Compositing | Recombining the half-opacity straight-alpha PNG in linear light over black and white differed from GPU output by at most one channel value out of 255. The half-opacity scene matched the linear midpoint of its two endpoints to the same tolerance. |
+| Repeatability | All 360 PNGs for posed, uniform and scene sweeps repeated byte for byte. Four PNG output tests, workspace formatting and the isolated build check passed. No GPU validation errors. |
+
+**Local rerun.** From the repository root, with the ignored experiment still present, use a fresh directory. The output also contains raw controls. Use `SHORT73=1` for stills, `ALPHA73=192` or `0` for the input-alpha fixtures, and `CROSS73=1` for the crossing agent.
+
+```powershell
+$x = 'experiments/voxel-rendering/93aaea3/7c3'
+$out = "target/voxel-rendering/93aaea3/7c3-$(Get-Date -Format yyyyMMdd-HHmmss)"
+cargo build --locked --manifest-path "$x/Cargo.toml" --target-dir target --features visibility-probe --example surface73 --jobs 5
+if ($LASTEXITCODE) { throw 'Prototype build failed' }
+& ./target/debug/examples/surface73.exe "$out"
+if ($LASTEXITCODE) { throw 'Surface capture failed' }
+& ./target/release/animatrwr.exe render shot soldier_cowboy_pink -a running -t 0 --target '0,29,0' --distance 108 --fov 38 --size 512x512 -o "$out/original.png"
+foreach ($name in 'paint','bind','uniform','scene') {
+    & ./scripts/Convert-Sequence.ps1 -InputDir "$out/$name" -Output "$out/$name.webp" -Fps 30 -Loop 0
+}
+```
+
+**Initial visual review.** The user reported that the results look good so far. Posed height remains the recommended reveal. Keep the opaque fast path unchanged and decide whether to retain a runnable probe before defining production controls.
+
+**Remaining questions.** The prototype uses one fading actor, one opaque actor on the same point page and an analytic blocker. It does not integrate arbitrary Bevy scene depth, measure runtime cost or order two translucent actors. For intersecting translucent characters, compare independent winners sorted per sample with the cheaper whole-character ordering for separated actors. A shared nearest ID discards the rear layer.
 
 ### Stage 8 — Verify and decide
 
@@ -2858,5 +2896,5 @@ flowchart LR
 | 7C · Benchmark integration | [7C.2c.4B](#7c2c4--verify-parity-and-measure-the-hybrid-path) · based on `59f9fb9` · 133,000 compacted members in the full grid, three paired opaque captures matched | Proceeded to matched comparisons. |
 | 7C · Performance | [7C.2c.4C](#7c2c4--verify-parity-and-measure-the-hybrid-path) · `0e4c2f1` · 48 Standard processes, 16 timestamp runs and two command audits | Full-grid GPU time fell, partial-grid GPU time rose. No frame-time win. Review before 7C.3. |
 | 7C · Reproducibility | [7C.2b.1](#7c2b1--preserve-the-visibility-research-infrastructure) · Opt-in feature and two 216-frame runs | All counters reproduced. Review before changing the mask. |
-| 7C · Surface opacity | User preference · [7C.3](#7c3--fade-the-winning-surface) | Apply opacity once to the frontmost surface of each character. Try a bottom-to-top reveal. |
+| 7C · Surface opacity | [7C.3](#7c3--fade-the-winning-surface) · `93aaea3` · opaque and transparent endpoints matched, half opacity independent of thickness | Positive initial visual feedback. Probe retention and production integration remain open. |
 | C · Production recommendation | | |

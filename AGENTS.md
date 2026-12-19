@@ -6,7 +6,7 @@ This Rust and Bevy workspace previews and renders Running With Rifles voxel char
 
 | Area | Where to resume |
 | --- | --- |
-| Rendering | [00018 · 7C.2c.4C](.agent/plans/plan_00018_voxel_rendering.md#7c2c4--verify-parity-and-measure-the-hybrid-path) — Review compaction timings before [7C.3 · Surface opacity](.agent/plans/plan_00018_voxel_rendering.md#7c3--fade-the-winning-surface). Keep Auto on vertex/direct. |
+| Rendering | [00018 · 7C.3](.agent/plans/plan_00018_voxel_rendering.md#7c3--fade-the-winning-surface) — Decide whether to retain the surface opacity probe before choosing production controls. Keep Auto on vertex/direct. |
 | Agent workflow | [00023 · Stage 1](.agent/plans/plan_00023_agent_guidance.md#stage-1--map-existing-guidance) — Review guidance and handovers. |
 
 Follow the user's current request. Refresh these links when priorities change or plans move.
