@@ -15,6 +15,7 @@ struct Output {
     depth: Buffer,
     ranks: Buffer,
     zref: Buffer,
+    conservative: Buffer,
 }
 
 impl Replay<'_> {
@@ -69,6 +70,7 @@ impl Replay<'_> {
                     output.depth.as_entire_binding(),
                     output.ranks.as_entire_binding(),
                     samples.as_entire_binding(),
+                    output.conservative.as_entire_binding(),
                 )),
             )
         })
@@ -209,6 +211,27 @@ impl Replay<'_> {
             pass.dispatch_workgroups(req.size.x.div_ceil(8), req.size.y.div_ceil(8), 1);
         }
     }
+
+    fn mask_layout(&self, pixels: usize, jobs: &[[u32; 4]]) -> (usize, usize) {
+        // The three inset depth planes stay on the GPU. Only the point
+        // masks after them need to cross back for the per-character audit.
+        let planes = 3 * pixels * MSAA;
+        let points = jobs
+            .iter()
+            .map(|&[_, count, start, _]| (start + count) as usize)
+            .max()
+            .unwrap_or_default();
+        let limits = self.device.limits();
+        assert!(
+            (planes + points) as u64 * 4
+                <= limits
+                    .max_storage_buffer_binding_size
+                    .min(limits.max_buffer_size),
+            "conservative probe exceeds storage binding capacity"
+        );
+        (planes, points)
+    }
+
     pub(super) fn capture(&self, req: &VisibilityProbe) -> Frame {
         let Self {
             draws,
@@ -234,14 +257,16 @@ impl Replay<'_> {
         let samples = alloc(pixels * 4);
 
         let (jobs, ledger) = self.jobs(req.tile);
+        let (planes, points) = self.mask_layout(pixels, &jobs);
         let output = Output {
+            conservative: alloc(planes + points),
             summary: ledger,
             depth: alloc(pixels * 4),
             ranks: alloc(pixels * 4),
             zref: alloc(pixels * 4),
         };
         let results = buf(
-            words * 2 + pixels * 16 + HEADER,
+            words * 2 + pixels * 16 + HEADER + points,
             BufferUsages::MAP_READ | BufferUsages::COPY_DST,
         );
         let rows = device.create_bind_group(
@@ -296,6 +321,13 @@ impl Replay<'_> {
             enc.copy_buffer_to_buffer(buffer, 0, &results, offset, buffer.size());
             offset += buffer.size();
         }
+        enc.copy_buffer_to_buffer(
+            &output.conservative,
+            planes as u64 * 4,
+            &results,
+            offset,
+            points as u64 * 4,
+        );
         queue.submit([enc.finish()]);
         self.readback(&results, words, pixels)
     }
@@ -322,7 +354,8 @@ impl Replay<'_> {
         assert_eq!(header[513], 0, "reference address aliasing");
         assert_eq!(header[514], 0, "footprint larger than diagnostic tile");
         let (depths, rest) = rest.split_at(pixels * MSAA);
-        let (ranks, reference_depths) = rest.split_at(pixels * MSAA);
+        let (ranks, rest) = rest.split_at(pixels * MSAA);
+        let (reference_depths, masks) = rest.split_at(pixels * MSAA);
         Frame {
             draws: draws
                 .iter()
@@ -330,6 +363,10 @@ impl Replay<'_> {
                     slot: d.slot,
                     entity: d.entity,
                     points: d.count / 6,
+                    candidates: {
+                        let range = &self.ranges[d.slot as usize];
+                        masks[range.start as usize..range.end as usize].to_vec()
+                    },
                 })
                 .collect(),
             coverage: cov.to_vec(),

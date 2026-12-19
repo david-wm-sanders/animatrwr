@@ -51,6 +51,11 @@ struct Job {
 @group(0) @binding(6) var<storage, read_write> ranks: array<atomic<u32>>;
 @group(0) @binding(7) var<storage, read> reference: array<u32>;
 
+// The first three planes hold nearest depths for reliable occluders at
+// margins 1, 2 and 4. The tail holds one mask per posed point, both layers
+// combined. Margin zero reuses the strict depth plane above.
+@group(0) @binding(8) var<storage, read_write> conservative: array<atomic<u32>>;
+
 // Standard Vulkan 4× sample locations in 1/256 pixel units.
 const samples = array<vec2<i32>, 4>(
     vec2<i32>(96, 32), vec2<i32>(224, 96), vec2<i32>(32, 160), vec2<i32>(160, 224),
@@ -91,6 +96,18 @@ fn edge(a: vec2<i32>, b: vec2<i32>, p: vec2<i32>) -> bool {
     return c > 0 || (c == 0 && (d.y < 0 || (d.y == 0 && d.x > 0)));
 }
 
+// One bit per allowed reverse-Z gap in representable float steps (ULPs).
+// Keep exact ties regardless of draw order. The hardware redraw resolves them.
+fn depth_mask(z: u32, nearest: u32) -> u32 {
+    let gap = max(nearest, z) - z;
+    return u32(gap == 0u)
+        | (u32(gap <= 1u) << 1u)
+        | (u32(gap <= 2u) << 2u)
+        | (u32(gap <= 4u) << 3u)
+        | (u32(gap <= 8u) << 4u)
+        | (u32(gap <= 16u) << 5u);
+}
+
 @compute @workgroup_size(128)
 fn raster(@builtin(global_invocation_id) id: vec3<u32>) {
     // X walks the model's points. Each pair of Y rows represents one draw,
@@ -121,10 +138,15 @@ fn raster(@builtin(global_invocation_id) id: vec3<u32>) {
     let tr = vec2<i32>(d.xy);
     let lo = min(min(tl, br), min(bl, tr));
     let hi = max(max(tl, br), max(bl, tr));
-    // Round outwards to a half-open pixel rectangle and clip to the viewport.
-    // The triangle tests below still decide coverage at each sample location.
-    let start = max(lo >> vec2<u32>(8u), vec2<i32>(0));
-    let end = min((hi + 255) >> vec2<u32>(8u), vec2<i32>(cam.size));
+    // Rounded corners can disagree by a subpixel. Only the interior of
+    // both edges can safely hide another point. Test potential survivors
+    // against the outer rectangle instead, including the widest margin.
+    let inner_lo = vec2<i32>(max(tl.x, bl.x), max(tl.y, tr.y));
+    let inner_hi = vec2<i32>(min(tr.x, br.x), min(bl.y, br.y));
+    let stride = cam.size.x * cam.size.y * 4u;
+    var keep = 0u;
+    let start = max((lo - 4) >> vec2<u32>(8u), vec2<i32>(0));
+    let end = min((hi + 4 + 255) >> vec2<u32>(8u), vec2<i32>(cam.size));
     if any(end <= start) { return; }
     // A larger footprint could wrap two hits onto one bit in owners.wesl.
     // Signal an invalid measurement so the CPU rejects the frame.
@@ -142,10 +164,10 @@ fn raster(@builtin(global_invocation_id) id: vec3<u32>) {
             let first = (u32(y) * cam.size.x + u32(x)) * 4u;
             for (var lane = 0u; lane < 4u; lane++) {
                 let pos = pixel * 256 + samples[lane];
-                if any(pos < lo) || any(pos >= hi) { continue; }
+                if any(pos < lo - 4) || any(pos >= hi + 4) { continue; }
                 let lower = edge(bl, tl, pos) && edge(tl, br, pos) && edge(br, bl, pos);
                 let upper = edge(tl, tr, pos) && edge(tr, br, pos) && edge(br, tl, pos);
-                if !lower && !upper { continue; }
+                let hit = all(pos >= lo) && all(pos < hi) && (lower || upper);
                 // Approximate depth with one corner per triangle. The audit measures
                 // the resulting error against the hardware depth attachment.
                 let z = bitcast<u32>(select(b.z, c.z, lower));
@@ -155,9 +177,30 @@ fn raster(@builtin(global_invocation_id) id: vec3<u32>) {
                 // dispatch before selecting IDs so a late depth write cannot
                 // leave an earlier, farther owner attached to the sample.
                 if cam.pass_id == 0u {
+                    if !hit { continue; }
                     atomicMax(&depth[i], z);
+                    for (var j = 0u; j < 3u; j++) {
+                        let margin = i32(1u << j);
+                        if all(pos >= inner_lo + margin) && all(pos < inner_hi - margin) {
+                            atomicMax(&conservative[j * stride + i], z);
+                        }
+                    }
                     continue;
                 }
+
+                // Pass 1. Each margin gets six bits. A sample in the expanded
+                // fringe can save this point, but never enters the strict audit.
+                if hit {
+                    keep |= depth_mask(z, atomicLoad(&depth[i]) & 0x7fffffffu);
+                }
+                for (var j = 0u; j < 3u; j++) {
+                    let margin = i32(1u << j);
+                    if all(pos >= lo - margin) && all(pos < hi + margin) {
+                        let nearest = atomicLoad(&conservative[j * stride + i]);
+                        keep |= depth_mask(z, nearest) << (6u * (j + 1u));
+                    }
+                }
+                if !hit { continue; }
 
                 // Pass 1 checks coverage even for points that lose on depth.
                 // Set depth bit 31 if compute covered the hardware winner here.
@@ -182,6 +225,9 @@ fn raster(@builtin(global_invocation_id) id: vec3<u32>) {
                 }
             }
         }
+    }
+    if keep != 0u {
+        atomicOr(&conservative[3u * stride + job.centre_start + point], keep);
     }
 }
 

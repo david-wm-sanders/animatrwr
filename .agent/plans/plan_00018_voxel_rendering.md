@@ -1,6 +1,6 @@
 # animatrwr — Voxel rendering and GPU draw strategies
 
-**Status** — 7C.2b.1 complete · Review conservative visibility before compaction · Bevy 0.20.1
+**Status** — 7C.2c.1 complete · Review conservative visibility before compaction · Bevy 0.20.1
 
 Can we render the existing voxel point buffers directly, keep the depth-aware outlines and sustain 60 FPS in a fully visible LAB BENCH grid? Investigate frame time, geometry memory and grid entry cost separately.
 
@@ -35,7 +35,7 @@ Can we render the existing voxel point buffers directly, keep the depth-aware ou
 | 7A | [GPU-built indirect commands and counts](#stage-7a--gpu-built-indirect-commands-and-counts) | [7A.1](#7a1--prepare-candidates-and-resolve-visibility) and [7A.2](#7a2--skin-the-visible-union) verified · [7A.3 signed off](#7a3--submit-and-compare-with-e5) |
 | 7A.4 | [Reduce GPU submission overhead](#7a4--reduce-gpu-submission-overhead) | [Profile complete](#7a4a--isolate-cpu-costs) → [A verified](#7a4b--a--record-once-and-submit-once) → [B approved](#7a4c--b--let-bevy-submit-the-buffer) → [C retained](#7a4d--c--reuse-unchanged-work) → [D retained](#7a4e--d--reduce-cpu-preparation-and-uploads) → [A+B+C+D signed off](#7a4f--compare-and-decide) |
 | 7A.5 | [Make billboard paths permanent](#7a5--make-billboard-paths-permanent) | Complete · Signed off |
-| 7C | [Voxel visibility and surface opacity](#stage-7c--voxel-visibility-and-surface-opacity) | [Audit](#7c1--measure-which-voxels-contribute) and [7C.2b.1](#7c2b1--preserve-the-visibility-research-infrastructure) complete · Review before compaction · [Surface fade](#7c3--fade-the-winning-surface) pending |
+| 7C | [Voxel visibility and surface opacity](#stage-7c--voxel-visibility-and-surface-opacity) | [7C.2c.1 · Conservative visibility](#7c2c1--test-conservative-visibility-before-compaction) complete · Review before 7C.2c.2 · [Surface fade](#7c3--fade-the-winning-surface) pending |
 | 8 | [Verify and decide](#stage-8--verify-and-decide) | Pending · Checkpoint C |
 | Future | [Parallel CPU and GPU pose evaluation](#parallel-cpu-and-gpu-pose-evaluation) | Unscheduled · Keep CPU poses fixed in 6D and 7A |
 
@@ -2352,7 +2352,8 @@ Both views target `(0, 27.5, 0)`. Near and far use `soldier_agent_female` at cam
 flowchart TD
     A[Posed centres] --> B[Project both footprints per view]
     B --> C[Resolve nearest depth and ID per sample]
-    C --> D[Compact winning voxel indices]
+    B --> H[Keep uncertain edges and near ties]
+    H --> D[Compact surviving voxel indices]
     D --> E[Indirect indexed billboards]
     C --> F[Look up winning colours directly]
     F --> G[Composite colour and integrate scene depth]
@@ -2360,7 +2361,7 @@ flowchart TD
 
 - [x] **7C.2a · Coverage** — Reuse [7B.2](#7b2--skin-once-and-reuse-both-layers) posed centres. Project both billboard footprints in compute and compare each covered MSAA sample against 7C.1 before depth rejection.
 - [x] **7C.2b · Ownership** — Check atomic support, reverse-Z precision, outline bias and deterministic ties. Compare winning IDs per sample, including overlap controls. Review any mismatches before timing or compaction.
-- [ ] **Hybrid** — Compact the union of main and outline winners per character in source order. Draw through an index remap and GPU-written arguments without reading counts back to the CPU. Check that the second rasterisation earns its cost.
+- [ ] **7C.2c · Hybrid** — [Test conservative visibility](#7c2c1--test-conservative-visibility-before-compaction). After review, compact the union of surviving points per character in source order (7C.2c.2), draw through an index remap and GPU-written arguments without CPU readback (7C.2c.3), then check parity and performance (7C.2c.4).
 - [ ] **Compute rasterisation** — Fetch colours from winning IDs and composite directly. Compare eliminating billboard geometry against the cost of competing writes, large close-up footprints, MSAA and integrating other scene geometry. See [Rendering Point Clouds with Compute Shaders](https://arxiv.org/abs/1908.02681).
 - [ ] Compare both paths with 6C using matched opaque captures, total GPU time, frame median and p95, scratch memory and synchronization costs. Keep diagnostics outside timed samples. Consider hierarchical depth tests for bones or clusters and screen-space point reduction for distant grids only if the measurements justify them.
 
@@ -2416,6 +2417,48 @@ python tools/voxel-visibility/compare.py --output target/voxel-rendering/c6e1916
 - An additional comparison against the original 7C.1 captures matched 264 hardware bitsets, coverage files and sample images after remapping slots. Entity numbers in the new grid shifted by one. We verified the entity mapping and point counts before comparing the corresponding samples. Routine checks regenerate both references alongside compute.
 - `cargo fmt --all --check`, `cargo check --workspace --all-targets --locked`, both README Clippy commands and strict feature-enabled workspace Clippy passed. `cargo test --workspace --locked` passed 340 tests with 43 ignored. Feature checks passed both example tests and 63 plugin tests with 20 ignored. Both opt-in headless HUD tests passed with the feature off and on.
 - Results remain specific to the tested hardware and scenes. Reproducing the baseline includes its known visibility differences. Review the proposed conservative mask before implementing 7C.2c.
+
+##### 7C.2c.1 — Test conservative visibility before compaction
+
+- [x] Keep the strict 7C.2a–b comparison and its original CSV unchanged. Compute extra candidates without consulting hardware winners or coverage.
+- [x] Compare coverage margins and reverse-Z tolerances separately and together. Count each character-local point once across both layers. Distinguish exact depth ties from the strict draw-order winner.
+- [x] Run the two-pass matrix. Require zero missing hardware winners on every frame, report extra survivors and check overlap, ties, paused repeats and motion. Review before 7C.2c.2.
+
+**Results · based on `696edae`.** The [probe](../../tools/voxel-visibility/README.md#compare-conservative-masks) tested 24 settings in the same two compute dispatches. For positive margins, a point can hide others only inside its inset footprint, but can survive anywhere inside its expanded footprint. The strict triangle tests still feed the original comparison. One bit per setting records whether either layer could contribute any sample. Only the later validation reads hardware results to judge those decisions.
+
+| Margin | Depth allowance | Missing | Extra | Frames with loss |
+| --- | ---: | ---: | ---: | ---: |
+| Strict draw-order winner | — | 167 | 163 | 82 |
+| Zero, keep all ties | 0 ULP | 164 | 1,756 | 81 |
+| Zero | 1 ULP | 163 | 1,818 | 80 |
+| Zero | 16 ULPs | 163 | 4,534 | 80 |
+| 1/256 px | 0 ULP | 0 | 213,167 | 0 |
+| **1/256 px** | **4 ULPs** | **0** | **213,550** | **0** |
+| 2/256 px | 0 ULP | 0 | 427,133 | 0 |
+| 4/256 px | 0 ULP | 0 | 865,920 | 0 |
+
+Depth allowance measures representable float steps behind the nearest accepted reverse-Z depth. All 18 positive-margin settings kept all 10,166,492 hardware point occurrences. Depth tolerance alone left 163 missing even at 16 ULPs. These counts concern the union of points needed for a hardware redraw. The strict path still has 1,629 differing sample owners.
+
+**Recommendation for review.** Carry **1/256 px and 4 ULPs** into 7C.2c.2. The lowest passing cost used zero tolerance at that margin. Four steps give some headroom around the observed 3 ULP ordering differences for just 383 more point occurrences over 216 frames. That gap compared compute and hardware depths, so it cannot guarantee a bound on competing compute depths. Doubling the margin roughly doubled the excess.
+
+| View at the proposed setting | Submitted | Hardware winners | Retained | Share of submitted |
+| --- | ---: | ---: | ---: | ---: |
+| Full grid · 800 × 600 | 14,623,492 | 1,363,835 | 1,454,852 | 9.95% |
+| Full grid · 1920 × 1080 | 14,623,492 | 2,971,391 | 3,048,795 | 20.85% |
+| Partial grid · 800 × 600 | 9,513,554 | 2,396,426 | 2,422,876 | 25.47% |
+| Partial grid · 1920 × 1080 | 11,255,634 | 3,351,196 | 3,368,138 | 29.92% |
+| All scenes including single characters and controls | 50,249,216 | 10,166,492 | 10,380,042 | 20.66% |
+
+- The proposed mask kept 2.10% more points than the hardware minimum across the suite. The worst ordinary frame was `full-small/play08` at 7.11% extra. Deliberate exact overlap kept both copies of every candidate, accounting for 1,557 extras across the two tied frames. The nearer character retained its isolated mask and the obscured character lost candidates without gaining any.
+- The 16 paused, 96 playback, 96 orbit and eight control frames all had zero missing winners at the proposed setting. Both 216-frame runs on the RTX 5070 Ti (Vulkan 617.42) matched every original counter and every candidate word repeated by entity and point. The diagnostic uses three extra depth planes and a word per posed point to test all settings at once. A single-setting prototype can discard the other planes.
+- Reproduce with the commands below. Local `masks.csv` and `mask-summary.csv` contain all settings. Formatting, default workspace check, strict feature-enabled workspace Clippy, five example tests and 63 plugin tests passed (20 ignored).
+
+```powershell
+cargo build --locked --features visibility-probe --example voxel_visibility
+python tools/voxel-visibility/compare.py --output target/voxel-rendering/696edae/7c2c1/final --check-reference
+```
+
+**Review before 7C.2c.2** — Decide whether to carry this mask into stable per-character compaction. Other devices, sample patterns and near-plane crossings remain unverified. No production change, redraw or timing measurement yet.
 
 #### 7C.3 — Fade the winning surface
 
@@ -2539,7 +2582,8 @@ flowchart LR
 | 7A.4f · Combined comparison | [Results and fallback checks](#7a4f--compare-and-decide) · `4012c3d` · 64 fresh Standard runs, three queue traces and diagnostic readbacks | Signed off. Retain A+B+C+D as opt-in E6. Both full-grid medians beat original E6 and stayed within variation against E5. |
 | 7A.5 · Permanent paths | [Migration and checks](#7a5--make-billboard-paths-permanent) · `84f4e08` · All four paths verified | Signed off for squash merge into main. Start 7C.1 on a separate branch. |
 | 7C · Per-voxel visibility | [7C.1](#7c1--measure-which-voxels-contribute) · `8e735d7` · 8.77% and 18.96% of paused full-grid points contributed | Proceed with 7C.2a–b. Review coverage and ownership before compaction or timing. |
-| 7C · Coverage and ownership | [7C.2a–b](#7c2ab-results--c6e1916) · `c6e1916` · 1,629 sample differences and 167 missed voxel occurrences | Review a conservative candidate mask before 7C.2c. No timing claims. |
+| 7C · Coverage and ownership | [7C.2a–b](#7c2ab-results--c6e1916) · `c6e1916` · 1,629 sample differences and 167 missed voxel occurrences | Test conservative retention before compaction. |
+| 7C · Conservative visibility | [7C.2c.1](#7c2c1--test-conservative-visibility-before-compaction) · based on `696edae` · all winners retained in 216 frames twice | Review 1/256 px and 4 ULPs before 7C.2c.2. |
 | 7C · Reproducibility | [7C.2b.1](#7c2b1--preserve-the-visibility-research-infrastructure) · Opt-in feature and two 216-frame runs | All counters reproduced. Review before changing the mask. |
 | 7C · Surface opacity | User preference · [7C.3](#7c3--fade-the-winning-surface) | Apply opacity once to the frontmost surface of each character. Try a bottom-to-top reveal. |
 | C · Production recommendation | | |

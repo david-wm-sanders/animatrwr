@@ -73,6 +73,10 @@ pub struct CharacterDraw {
     pub entity: Entity,
     /// Number of model-local points.
     pub points: u32,
+    /// One mask per local point, combining main and outline. From low to high
+    /// bits, each margin (0, 1, 2, 4 subpixel units) holds six depth tests
+    /// (0, 1, 2, 4, 8, 16 ULPs behind the nearest reliable occluder).
+    pub candidates: Vec<u32>,
 }
 
 /// Hardware and compute results for one 4× MSAA view, before resolve.
@@ -295,6 +299,7 @@ mod tests {
             slot,
             entity: Entity::PLACEHOLDER,
             points: MAX_POINTS,
+            candidates: Vec::new(),
         });
         assert_eq!(decode_rank(0, &draws), 0);
         assert_eq!(decode_rank(1, &draws), (511 << 15) + 1);

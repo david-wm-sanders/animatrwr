@@ -52,6 +52,20 @@ def check_controls(folder, ext):
             f"Unexpected depth tie in {folder} ({ext})")
 
 
+def check_control_masks(folder):
+    # Both overlapping characters use the same model. A perfect tie must
+    # preserve both copies, while a closer character may only remove points
+    # from the one behind it. Entity order can put the front copy in either half.
+    rear, hidden, tied, front = [words(folder / f"{name}.candidates") for name in CONTROLS]
+    require(tied[:len(front)] == tied[len(front):] == front,
+            f"Equal-depth candidates differ in {folder}")
+    first, second = hidden[:len(front)], hidden[len(front):]
+    back = second if first == front else first
+    require((first == front or second == front) and
+            all((x & ~y) == 0 for x, y in zip(back, rear, strict=True)) and back != rear,
+            f"Unexpected conservative occlusion in {folder}")
+
+
 def roster(path):
     rows = read_rows(path)
     by_entity = {r["entity"]: (int(r["slot"]), int(r["points"])) for r in rows}
@@ -79,6 +93,45 @@ def same_readbacks(before, after, label, samples):
         require(equal, f"Readback changed at {new}")
 
 
+def mask_rows(folder, row):
+    """Check the shader's margin-major bit order and the point union for each frame."""
+    label = row["frame"].split("-", 1)[1]
+    path = folder / f"{label}.masks"
+    submitted = sum(count for _, count in roster(folder / f"{label}.draws").values())
+    require((folder / f"{label}.candidates").stat().st_size == submitted * 4,
+            f"Incomplete candidate masks at {path}")
+    settings = [(m, u) for m in (0, 1, 2, 4) for u in (0, 1, 2, 4, 8, 16)]
+    for setting, raw in zip(settings, read_rows(path), strict=True):
+        data = {k: int(v) for k, v in raw.items()}
+        require((data["margin"], data["ulps"]) == setting and
+                data["submitted"] == submitted and data["reference"] == row["unique"] and
+                0 <= data["missing"] <= row["missing"] and data["extra"] >= row["extra"] and
+                submitted >= data["retained"] == row["unique"] - data["missing"] + data["extra"],
+                f"Inconsistent mask counters at {path} for {setting}")
+        yield {"case": row["case"], "frame": row["frame"], **data}
+
+
+def report_masks(out, rows):
+    frames = [mask for row in rows for mask in mask_rows(out / "first" / row["case"], row)]
+    totals = {}
+    for mask in frames:
+        key = mask["margin"], mask["ulps"]
+        group = totals.setdefault(key, {"margin": key[0], "ulps": key[1], "frames_with_loss": 0})
+        group["frames_with_loss"] += int(mask["missing"] > 0)
+        for name in ("submitted", "reference", "retained", "missing", "extra"):
+            group[name] = group.get(name, 0) + mask[name]
+    for name, records in (("masks", frames), ("mask-summary", list(totals.values()))):
+        with (out / f"{name}.csv").open("w", encoding="utf-8", newline="") as stream:
+            writer = csv.DictWriter(stream, fieldnames=records[0])
+            writer.writeheader()
+            writer.writerows(records)
+    passing = [t for t in totals.values() if not t["missing"]]
+    require(passing, f"No setting preserved every hardware winner. See {out / 'mask-summary.csv'}")
+    best = min(passing, key=lambda t: t["extra"])
+    print(f"{len(passing)}/{len(totals)} settings kept every winner. Fewest extra points "
+          f"({best['extra']:,}) at {best['margin']}/256 px and {best['ulps']} ULPs.")
+
+
 def run_case(exe, root, scene, size, previous):
     case = f"{scene}-{size}"
     folder = root / case
@@ -94,8 +147,9 @@ def run_case(exe, root, scene, size, previous):
     if scene == "controls":
         for ext in ("ids", "compute"):
             check_controls(folder, ext)
+        check_control_masks(folder)
     else:
-        for ext in ("csv", "ids", "bits", "coverage", "compute"):
+        for ext in ("csv", "ids", "bits", "coverage", "compute", "masks", "candidates"):
             require((folder / f"pause0.{ext}").read_bytes() == (folder / f"pause1.{ext}").read_bytes(),
                     f"Paused repeat changed in {folder} ({ext})")
     for label in labels:
@@ -107,6 +161,11 @@ def run_case(exe, root, scene, size, previous):
                 f"Inconsistent counters in {folder / label}")
         if previous:
             same_readbacks(previous / case, folder, label, scene == "controls" or label.startswith("pause"))
+            # The probe serialises candidate words by entity, independent of slot allocation.
+            for ext in ("masks", "candidates"):
+                name = f"{label}.{ext}"
+                require((previous / case / name).read_bytes() == (folder / name).read_bytes(),
+                        f"Conservative masks changed at {folder / name}")
         yield {"case": case, "frame": f"{scene}-{label}", **data}
 
 
@@ -138,6 +197,7 @@ def main():
             changed = [k for k, v in new.items() if old.get(k) != str(v)]
             require(not changed, f"Recorded baseline differs for {new['case']} {new['frame']} in {changed}")
         print("All counters match the recorded reference.")
+    report_masks(out, rows)
 
 
 if __name__ == "__main__":

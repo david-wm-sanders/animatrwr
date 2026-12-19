@@ -66,8 +66,8 @@ impl Pipelines {
             "4× R32Uint required for the reference"
         );
         assert!(
-            device.limits().max_storage_buffers_per_shader_stage >= 7,
-            "probe requires seven compute storage bindings"
+            device.limits().max_storage_buffers_per_shader_stage >= 8,
+            "probe requires eight compute storage bindings"
         );
         let layout = BindGroupLayoutDescriptor::new(
             "audit table",

@@ -82,6 +82,72 @@ fn words(path: &Path, data: &[u32]) -> io::Result<()> {
     fs::write(path, bytes)
 }
 
+// One bit per margin/tolerance pair, in project.wgsl order. Each wider
+// tolerance or larger margin must keep every previous candidate.
+const MARGINS: [u32; 4] = [0, 1, 2, 4];
+const ULPS: [u32; 6] = [0, 1, 2, 4, 8, 16];
+const SETTINGS: usize = MARGINS.len() * ULPS.len();
+const ALL: u32 = (1 << SETTINGS) - 1;
+
+fn check_mask(mask: u32, strict: bool) {
+    assert_eq!(mask & !ALL, 0);
+    assert!(!strict || mask == ALL, "lost a strict compute winner");
+    let group = (1 << ULPS.len()) - 1;
+    for i in 0..MARGINS.len() {
+        let row = (mask >> (i * ULPS.len())) & group;
+        assert_eq!((row << 1) & group & !row, 0, "depth regression");
+    }
+    assert_eq!((mask << ULPS.len()) & ALL & !mask, 0, "margin regression");
+}
+
+fn save_masks(path: &Path, frame: &Frame, strict: &[u32], unique: u32) -> io::Result<()> {
+    let mut missing = [0u32; SETTINGS];
+    let mut extra = [0u32; SETTINGS];
+    let mut submitted = 0;
+    // Save the exact masks in stable character order for the repeat check.
+    let mut draws: Vec<_> = frame.draws.iter().collect();
+    draws.sort_unstable_by_key(|d| d.entity);
+    let mut raw = io::BufWriter::new(fs::File::create(path.with_extension("candidates"))?);
+    for d in draws {
+        assert_eq!(d.candidates.len(), d.points as usize);
+        submitted += d.points;
+        for (point, &mask) in d.candidates.iter().enumerate() {
+            raw.write_all(&mask.to_le_bytes())?;
+            let i = d.slot as usize * 1024 + point / 32 * 2;
+            let won = |bits: &[u32]| (bits[i] | bits[i + 1]) & (1 << (point % 32)) != 0;
+            check_mask(mask, won(strict));
+            // Iterate only the settings disagreeing with the hardware union.
+            let (mut differences, counts) = if won(&frame.winners) {
+                (ALL ^ mask, &mut missing)
+            } else {
+                (mask, &mut extra)
+            };
+            while differences != 0 {
+                counts[differences.trailing_zeros() as usize] += 1;
+                differences &= differences - 1;
+            }
+        }
+    }
+    raw.flush()?;
+    let mut csv = io::BufWriter::new(fs::File::create(path)?);
+    writeln!(
+        csv,
+        "margin,ulps,submitted,reference,retained,missing,extra"
+    )?;
+    for (m, margin) in MARGINS.iter().enumerate() {
+        for (u, ulps) in ULPS.iter().enumerate() {
+            let i = m * ULPS.len() + u;
+            let retained = unique - missing[i] + extra[i];
+            writeln!(
+                csv,
+                "{margin},{ulps},{submitted},{unique},{retained},{},{}",
+                missing[i], extra[i]
+            )?;
+        }
+    }
+    csv.flush()
+}
+
 pub(super) fn save(dir: &Path, label: &str, frame: &Frame, keep_samples: bool) -> io::Result<()> {
     let path = |ext: &str| dir.join(format!("{label}.{ext}"));
     let mut diff = Differences::default();
@@ -109,6 +175,7 @@ pub(super) fn save(dir: &Path, label: &str, frame: &Frame, keep_samples: bool) -
     );
     assert!(diff.occupied > 0);
     let [unique, missing, extra] = counts(&reference, &candidate);
+    save_masks(&path("masks"), frame, &candidate, unique)?;
     let fields = [
         frame.hits[0],
         frame.hits[1],
@@ -158,6 +225,31 @@ pub(super) fn save(dir: &Path, label: &str, frame: &Frame, keep_samples: bool) -
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn conservative_masks_can_start_at_each_threshold() {
+        check_mask(ALL, true);
+        check_mask(0, false);
+        for m in 0..MARGINS.len() {
+            for u in 0..ULPS.len() {
+                let row = (1 << ULPS.len()) - (1 << u);
+                let mask = (m..MARGINS.len()).fold(0, |bits, i| bits | (row << (i * ULPS.len())));
+                check_mask(mask, false);
+            }
+        }
+    }
+
+    #[test]
+    #[should_panic(expected = "depth regression")]
+    fn rejects_losing_a_point_with_more_depth_tolerance() {
+        check_mask(ALL ^ 2, false);
+    }
+
+    #[test]
+    #[should_panic(expected = "margin regression")]
+    fn rejects_losing_a_point_with_more_margin() {
+        check_mask(ALL ^ (1 << ULPS.len()), false);
+    }
+
     #[test]
     fn combines_layers_but_distinguishes_character_slots() {
         let mut a = vec![0; 2048];
