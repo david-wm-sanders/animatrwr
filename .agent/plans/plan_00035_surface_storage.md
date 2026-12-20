@@ -1,6 +1,6 @@
 # animatrwr — Surface storage for point clouds
 
-**Status** — [3D.2 parity passed](#3d2-correctness-and-storage) · [Timings paused](#3d2-timing-interruption) pending [Plan 36](plan_00036_gpu_benchmark_harness.md) and scratch reuse
+**Status** — [3D.2 parity passed before scratch reuse](#3d2-correctness-and-storage) · [Timings paused](#3d2-timing-interruption) pending [Plan 36 qualification](plan_00036_gpu_benchmark_harness.md#stage-2-results)
 
 How can a viewer see one ghost through another without seeing either ghost’s internal voxels? Follow the [renderer’s surface opacity contract](../../crates/bevy_voxel_anim/docs/render-architecture.md#surface-opacity-contract). Preserve one winner per translucent cloud instance per sample, then blend in depth order. Keep 32-bit ownership and depth throughout the first comparison.
 
@@ -766,13 +766,17 @@ At 4K, four samples × four bytes × 3840 × 2160 costs **126.6 MiB per page** b
 
 ##### 3D.2 restart checklist
 
-1. [x] **Bound frame submission.** [Plan 36 · Stage 1](plan_00036_gpu_benchmark_harness.md#stage-1-results) covers the complete review schedule, including readiness, resize and calibration. CPU simulations passed. Verify native completion during the supervised pilot. Never rerun the unbounded control.
-2. [ ] **Reuse visibility scratch.** Allocate once per independent view for the largest page including masks. Record a clear before each use. Preserve command order so every consumer finishes before the next overwrite. Keep concurrent views and opaque work isolated. Check growth, device limits, resize and release. Audit compaction jobs, remaps and commands separately. Count allocations and verify steady-state reuse across pages and frames in both variants.
-3. [ ] **Guard VRAM and stalls.** Complete [Plan 36 · Stage 2](plan_00036_gpu_benchmark_harness.md#stage-2--supervise-memory-and-progress). Review simulated failures and the scratch design at Checkpoint A before running GPU cases.
+1. [x] **Bound frame submission.** [Plan 36 · Stage 1](plan_00036_gpu_benchmark_harness.md#stage-1-results) covers the complete review schedule, including readiness, resize and calibration. CPU simulations passed. The [Vulkan dense pilot](plan_00036_gpu_benchmark_harness.md#vulkan-dense-pilot) confirmed native completion for all 29 updates. Never rerun the unbounded control.
+2. [x] **Reuse visibility scratch.** Allocate once per fixed view for its largest page including masks. Clear the live prefix before each use on the same encoder. Keep independent views and ordinary opaque work isolated. Check growth and device limits. Audit compaction storage separately.
+3. [x] **Guard VRAM and stalls.** [Plan 36 · Stage 2](plan_00036_gpu_benchmark_harness.md#stage-2-results) passed simulated failures. Checkpoint A approved one supervised 256 × 256 Vulkan dense pilot.
 4. [ ] **Use the common harness.** Complete [Plan 36 · Stage 3](plan_00036_gpu_benchmark_harness.md#stage-3--qualify-the-first-workload). Recheck parity after reuse, including stale masks, two pages, overlap and resize. Review a bounded pilot before the full matrix.
 5. [ ] After Checkpoint B, rerun dense, 8 × 8 and full-grid 4 × 4 with identical pacing and rotating order. Use 60 warm-up frames and 120 valid samples per case. Separate GPU spans from serial wall latency. Record median, p95, sampled VRAM peak, scratch allocations and completion counts by backend. Decide on the layout before 3E.
 
 **Decision** — Keep clipped rectangles if sparse allocation saves too little after overhead. Proceed to 3E with the best verified layout either way.
+
+**Scratch changes for Checkpoint A · based on `fc4e057`.** The [test-only budget](../../crates/bevy_voxel_anim/src/render/indirect/hybrid.rs) checks every page with the existing visibility planner. The [fixed fixture](../../crates/bevy_voxel_anim/src/render/surface/tests/overlap/visible.rs) owns one buffer until it is dropped or rebuilt. Depth and masks are cleared before each page’s compute, raster and gather sequence. Both dense and sparse trials use it. Page jobs, remaps and indirect arguments remain independent and are budgeted per frame. Each construction logs requested visibility and compaction bytes and the page count.
+
+For the interrupted two-page 4K example, the requested visibility depth component falls from 253.1 MiB per frame to one reusable 126.6 MiB allocation, plus the largest mask prefix. This is arithmetic. Actual peak VRAM is unknown. The CPU test checks reversed page order, unequal mask sizes, invalid membership, growth and exact device limits. In Step 4, count allocation records, verify release on resize and check the images for stale masks on both variants before trusting timings.
 
 ### 3E — Verify moving scenes
 

@@ -1,0 +1,245 @@
+"""CPU fixtures only. Never query the host GPU or start a renderer."""
+
+import json
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from dataclasses import replace
+from pathlib import Path
+from unittest.mock import patch
+
+from process_tree import exclusive
+from supervise import ROOT, Run, Timing, main
+from telemetry import Budget, Monitor, Reading, Stop, nvidia
+
+GPU = Reading("GPU-test", "00000000:01:00.0", 0x2C0510DE, "NVIDIA test", "1", 16000, 2000, 14000, 100)
+HOT = replace(GPU, used=14000, free=2000)
+FAST = Timing(interval=0.02, stall=2, deadline=5, grace=0.4, recovery=0.2)
+
+CHILD = r"""
+import os, subprocess, sys, time
+from pathlib import Path
+
+root = Path(os.environ["RWR_GPU_GUARD"])
+assert os.environ["RWR_GPU_CASE"] == "fixture"
+mode = sys.argv[1]
+def event(*fields):
+    with (root / "events.tsv").open("a", encoding="utf-8") as log:
+        print(*fields, sep="\t", file=log)
+def wait_for_go(seq):
+    event("request", seq, "Vulkan", 0x10DE, 0x2C05, "0000:01:00.0", "NVIDIA test", "pilot")
+    while not (root / f"go-{seq}").exists():
+        if (root / "STOP").exists():
+            sys.exit(1)
+        time.sleep(0.005)
+wait_for_go(1)
+event("frame", 1, 1)
+if mode == "success":
+    wait_for_go(2)
+    event("frame", 2, 21)
+elif mode == "failure":
+    sys.exit(7)
+elif mode == "hung":
+    subprocess.Popen([sys.executable, "-B", "-c", '''
+import os, time
+from pathlib import Path
+path = Path(os.environ["RWR_GPU_GUARD"]) / "heartbeat"
+for tick in range(500):
+    path.write_text(str(tick))
+    time.sleep(0.02)
+'''])
+    time.sleep(10)
+else:
+    for i in range(2, 501):
+        if (root / "STOP").exists():
+            (root / "cooperative").touch()
+            sys.exit(1)
+        if mode == "busy":
+            event("frame", 1, i)
+        time.sleep(0.02)
+"""
+
+
+class PolicyTests(unittest.TestCase):
+    def test_nvidia_csv_and_unique_adapter(self):
+        line = "GPU-test, 00000000:01:00.0, 0x2C0510DE, NVIDIA test, 1, 16000, 2000, 14000, 100"
+        with patch("telemetry.subprocess.run") as run:
+            run.return_value.stdout = line
+            self.assertEqual(nvidia(), [GPU])
+            run.return_value.stdout = line.replace("14000", "[N/A]")
+            with self.assertRaises(ValueError):
+                nvidia()
+        monitor = Monitor(query=lambda: [GPU])
+        monitor.sample()
+        monitor.match(0x10DE, 0x2C05, "", "dx12")
+        with self.assertRaises(Stop):
+            monitor.match(0x10DE, 0x2C05, "0000:02:00.0", "vulkan")
+        with self.assertRaises(Stop):
+            monitor.match(0x8086, 0x2C05, "", "dx12")
+
+    def test_two_identical_cards_require_bus_identity(self):
+        other = replace(GPU, uuid="GPU-2", bus="00000000:02:00.0")
+        def query():
+            return [GPU, other]
+        with self.assertRaises(Stop):
+            Monitor(query=query).sample()
+        monitor = Monitor(GPU.uuid, query)
+        monitor.sample()
+        with self.assertRaises(Stop):
+            monitor.match(0x10DE, 0x2C05, "", "vulkan")
+        with self.assertRaises(Stop):
+            monitor.match(0x10DE, 0x2C05, "0000:01:00.0", "dx12")
+        monitor.match(0x10DE, 0x2C05, "0000:01:00.0", "vulkan")
+
+    def test_stale_and_missing(self):
+        with patch("telemetry.monotonic", side_effect=[0, 1.1]), self.assertRaises(Stop):
+            Monitor(query=lambda: [GPU]).sample()
+        with self.assertRaises(Stop):
+            Monitor(query=list).sample()
+
+    def test_small_adapter_resize_overlap_and_reserved_memory(self):
+        small = replace(GPU, total=4096, used=1024, free=3072)
+        self.assertFalse(Budget(1024).check(small, preflight=True))
+        with self.assertRaises(Stop):
+            Budget(1024, resize=1).check(small, preflight=True)
+        with self.assertRaises(Stop):
+            Budget(256).check(replace(small, free=2047))
+
+    def test_warning_and_absolute_limit(self):
+        self.assertFalse(Budget(1).check(GPU))  # 100% busy is fine.
+        self.assertTrue(Budget(1).check(replace(GPU, used=12000, free=4000)))
+        with self.assertRaises(Stop):
+            Budget(1).check(replace(GPU, used=13600, free=2400))
+        with self.assertRaises(ValueError):
+            Budget(-1)
+        with self.assertRaises(ValueError):
+            Timing(stall=float("nan"))
+
+
+class SupervisorTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.output = Path(tmp.name) / "run"
+
+    def trial(self, mode="success", query=lambda: [GPU], timing=FAST, backend="vulkan"):
+        return Run(self.output, "fixture", backend, [sys.executable, "-B", "-c", CHILD, mode],
+                   Budget(256), Monitor(query=query), timing)
+
+    def result(self):
+        return json.loads((self.output / "result.json").read_text(encoding="utf-8"))
+
+    def test_cli_records_the_case_and_raw_streams(self):
+        (ROOT / "target").mkdir(exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=ROOT / "target") as tmp:
+            out = Path(tmp) / "fixture"
+            args = [
+                "supervise.py", "--output", str(out), "--case", "fixture", "--backend", "vulkan",
+                "--peak-mib", "256", "--resize-mib", "64", "--",
+                sys.executable, "-B", "-c", CHILD, "success",
+            ]
+            with patch.object(sys, "argv", args), patch(
+                    "supervise.Monitor", return_value=Monitor(query=lambda: [GPU])):
+                main()
+            report = json.loads((out / "result.json").read_text(encoding="utf-8"))
+            self.assertEqual(report["budget_mib"]["resize"], 64)
+            self.assertEqual(report["case"], "fixture")
+            self.assertEqual(report["command"][-1], "success")
+            self.assertEqual(report["request"], 2)
+            self.assertEqual(report["idle_adapter"]["uuid"], GPU.uuid)
+            for name in ("stdout.log", "stderr.log", "telemetry.jsonl", "events.tsv"):
+                self.assertTrue((out / name).is_file())
+
+    def test_success_and_no_reuse(self):
+        run = self.trial()
+        run.run()
+        report = self.result()
+        self.assertEqual(report["last_frame"], 21)
+        self.assertEqual(report["exit_code"], 0)
+        self.assertTrue(report["recovered"])
+        self.assertIsNone(report["stop_reason"])
+        with self.assertRaises(FileExistsError):
+            run.run()
+
+    def test_exclusive_until_recovery(self):
+        lock = self.output.parent / "guard.lock"
+        with exclusive(lock), self.assertRaises(OSError), exclusive(lock):
+            self.fail("Overlapping supervisor acquired the lock")
+        with exclusive(lock):
+            self.assertTrue(lock.exists())
+
+    def test_preflight_refusal_never_launches(self):
+        with self.assertRaises(Stop):
+            self.trial(query=lambda: [HOT]).run()
+        self.assertFalse((self.output / "stdout.log").exists())
+        self.assertIsNone(self.result()["exit_code"])
+
+    def test_wrong_backend_never_granted(self):
+        with self.assertRaisesRegex(Stop, "backend"):
+            self.trial(backend="dx12").run()
+        self.assertFalse((self.output / "go-1").exists())
+
+    def test_admission_is_rechecked_before_next_case(self):
+        # Below the live limit, but the next allocation would cross it.
+        def query():
+            if (self.output / "go-1").exists() and not (self.output / "STOP").exists():
+                return [replace(GPU, used=13500, free=2500)]
+            return [GPU]
+        with self.assertRaisesRegex(Stop, "preflight"):
+            self.trial(query=query).run()
+        self.assertTrue((self.output / "go-1").exists())
+        self.assertFalse((self.output / "go-2").exists())
+
+    def test_pressure_requests_clean_stop_and_records_peak(self):
+        def query():
+            return [HOT if (self.output / "go-1").exists() and not (self.output / "STOP").exists() else GPU]
+        with self.assertRaisesRegex(Stop, "VRAM limit"):
+            self.trial("busy", query).run()
+        self.assertTrue((self.output / "cooperative").exists())
+        self.assertEqual(self.result()["peak_used_mib"], HOT.used)
+        self.assertTrue(self.result()["recovered"])
+
+    def test_lost_monitor_records_failed_recovery(self):
+        def query():
+            return [] if (self.output / "events.tsv").read_bytes().count(b"frame") >= 2 else [GPU]
+        with self.assertRaisesRegex(Stop, "telemetry"):
+            self.trial("busy", query).run()
+        self.assertFalse(self.result()["recovered"])
+        self.assertIsNotNone(self.result()["last_frame"])
+
+    def test_recovery_timeout_rejects_success(self):
+        def query():
+            return [replace(GPU, used=3000, free=13000) if (self.output / "go-1").exists() else GPU]
+        with self.assertRaisesRegex(Stop, "did not return"):
+            self.trial(query=query).run()
+        self.assertFalse(self.result()["recovered"])
+
+    def test_failure_stops_series(self):
+        with self.assertRaisesRegex(Stop, "nonzero exit"):
+            self.trial("failure").run()
+        self.assertEqual(self.result()["exit_code"], 7)
+
+    def test_deadline_even_with_progress(self):
+        with self.assertRaisesRegex(Stop, "deadline"):
+            self.trial("busy", timing=replace(FAST, deadline=1.5)).run()
+
+    def test_hung_tree_stops_but_bystander_survives(self):
+        other = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(10)"])
+        try:
+            with self.assertRaisesRegex(Stop, "stalled"):
+                self.trial("hung", timing=replace(FAST, stall=1.5)).run()
+            heartbeat = self.output / "heartbeat"
+            last = heartbeat.read_bytes()
+            time.sleep(0.15)
+            self.assertEqual(last, heartbeat.read_bytes())
+            self.assertIsNone(other.poll())
+            self.assertTrue(self.result()["recovered"])
+        finally:
+            other.terminate()
+            other.wait(timeout=5)
+
+
+if __name__ == "__main__":
+    unittest.main()

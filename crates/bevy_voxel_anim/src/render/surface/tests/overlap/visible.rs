@@ -201,6 +201,7 @@ struct Compositor {
 }
 
 struct Scratch {
+    visibility: Buffer,
     atlas: Attachments,
     winners: Buffer,
     rects: Buffer,
@@ -291,7 +292,7 @@ impl Compositor {
             layout.pages.reverse();
         }
 
-        let scratch = Scratch::new(device, size, &layout, None);
+        let scratch = Scratch::new(world, size, &layout, None);
         let audit = audit::Audit::new(device, &layout);
         let fades = route
             .draws
@@ -353,12 +354,28 @@ impl Compositor {
 }
 
 impl Scratch {
-    fn new(
-        device: &RenderDevice,
-        size: UVec2,
-        layout: &Layout,
-        pool: Option<sparse::Pool>,
-    ) -> Self {
+    fn new(world: &World, size: UVec2, layout: &Layout, pool: Option<sparse::Pool>) -> Self {
+        let device = world.resource::<RenderDevice>();
+        let route = world.resource::<Route>();
+        let (_, ranges) = world.resource::<SkinningScratch>().posed_centres().unwrap();
+        let (bytes, compaction) = hybrid::surface_budget(
+            size,
+            &route.members,
+            &layout.pages,
+            ranges,
+            &device.limits(),
+        )
+        .expect("unsupported surface visibility budget");
+        let visibility = device.create_buffer(&BufferDescriptor {
+            label: Some("Shared atlas page visibility"),
+            size: bytes,
+            usage: BufferUsages::STORAGE | BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        eprintln!(
+            "scratch,visibility_bytes={bytes},compaction_bytes_per_frame={compaction},pages={}",
+            layout.pages.len()
+        );
         let atlas = Attachments::new(
             device,
             Extent3d {
@@ -379,6 +396,7 @@ impl Scratch {
             usage: BufferUsages::STORAGE,
         });
         Self {
+            visibility,
             atlas,
             winners,
             rects,
@@ -487,6 +505,7 @@ impl Frame<'_> {
                     view,
                     route.compact.as_ref().unwrap(),
                     &members,
+                    &self.scratch.visibility,
                     encoder,
                 );
                 if let Some(audit) = self.audit {

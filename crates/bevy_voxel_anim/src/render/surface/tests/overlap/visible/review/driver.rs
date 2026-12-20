@@ -133,7 +133,11 @@ fn submitted(
     frames.submit(id);
 }
 
-fn complete(mut frames: ResMut<Frames>, device: Res<RenderDevice>) {
+fn complete(
+    mut frames: ResMut<Frames>,
+    device: Res<RenderDevice>,
+    guard: Option<ResMut<supervision::Guard>>,
+) {
     frames.finish(|timeout| {
         // Native wgpu waits for the latest submission on this app's queue.
         device
@@ -143,6 +147,9 @@ fn complete(mut frames: ResMut<Frames>, device: Res<RenderDevice>) {
             })
             .is_ok_and(|status| status.wait_finished())
     });
+    if let Some(mut guard) = guard {
+        guard.progress(frames.completed, false);
+    }
 }
 
 pub(super) fn completed(app: &App) -> u32 {
@@ -155,9 +162,14 @@ pub(super) fn completed(app: &App) -> u32 {
     frames.completed
 }
 
-pub(super) fn summary(app: &App, label: &str) {
-    let frames = app.sub_app(RenderApp).world().resource::<Frames>();
+pub(super) fn summary(app: &mut App, label: &str) {
+    let world = app.sub_app_mut(RenderApp).world_mut();
+    let frames = world.resource::<Frames>();
     eprintln!("serial,{label},cumulative,{frames:?}");
+    let id = frames.completed;
+    if let Some(mut guard) = world.get_resource_mut::<supervision::Guard>() {
+        guard.progress(id, true);
+    }
 }
 
 pub(super) fn readback_wait() -> PollType {

@@ -6,6 +6,7 @@ mod occupancy;
 mod output;
 mod profile;
 mod sparse_trial;
+mod supervision;
 
 use super::*;
 use crate::{
@@ -73,7 +74,7 @@ impl Fixed {
                 .expect("unsupported sparse surface budget or device limits")
         });
         let storage_side = pool.as_ref().map_or(1, |p| p.side);
-        let scratch = Scratch::new(world.resource(), size, &layout, pool);
+        let scratch = Scratch::new(world, size, &layout, pool);
         let compositor = Compositor::build(app, Some(size), output, storage_side);
         let draws = route.draws.iter().map(|(id, _)| *id).collect::<Vec<_>>();
         let fades = (0..draws.len())
@@ -199,7 +200,7 @@ fn setup(path: Path, profile: bool) -> App {
     } else {
         VoxelRenderPreferences::compacted()
     };
-    headless_path(prefs, |app| {
+    let mut app = headless_path(prefs, |app| {
         driver::install(app, profile);
         if profile {
             app.add_plugins(RenderDiagnosticsPlugin);
@@ -218,7 +219,9 @@ fn setup(path: Path, profile: bool) -> App {
                     .before(Core3dSystems::EarlyPostProcess),
             );
         }
-    })
+    });
+    supervision::admit(&mut app, "startup");
+    app
 }
 
 fn single(app: &mut App) -> Entity {
@@ -328,6 +331,7 @@ fn resize_view(app: &mut App, camera: Entity, size: UVec2) {
 }
 
 fn replace_target(app: &mut App, camera: Entity, size: UVec2) {
+    supervision::admit(app, &format!("resize {}x{}", size.x, size.y));
     let start = driver::completed(app);
     let image = target(app, size.x, size.y);
     app.world_mut().entity_mut(camera).insert(image);
@@ -390,7 +394,7 @@ fn run(path: Path, profile: bool, grid: Scene) {
                 app.update();
             }
             if profile {
-                gpu(&mut app, &label, path);
+                gpu(&mut app, &label, path, SAMPLES);
             } else {
                 wall(&mut app, &label);
             }
@@ -415,24 +419,34 @@ fn report(kind: &str, label: &str, values: &mut [f64]) {
     eprintln!("sample,{label},{kind},{median:.6},{p95:.6}");
 }
 
-fn serial_latency(app: &mut App, label: &str) {
+fn serial_latency(app: &mut App, label: &str, samples: usize) {
     let start = driver::completed(app);
-    let mut times = Vec::new();
-    for _ in 0..SAMPLES {
+    // Keep the supervisor's file I/O outside the measured interval.
+    let mut guard = app
+        .sub_app_mut(RenderApp)
+        .world_mut()
+        .remove_resource::<supervision::Guard>();
+    let mut times = Vec::with_capacity(samples);
+    for _ in 0..samples {
         let now = Instant::now();
         app.update();
         times.push(now.elapsed().as_secs_f64() * 1000.);
+        if let Some(guard) = &mut guard {
+            guard.progress(driver::completed(app), false);
+        }
+    }
+    if let Some(guard) = guard {
+        app.sub_app_mut(RenderApp).insert_resource(guard);
     }
     assert_eq!(
         usize::try_from(driver::completed(app) - start).unwrap(),
-        SAMPLES
+        samples
     );
-    driver::summary(app, label);
     report("serial_frame_ms", label, &mut times);
 }
 
 fn wall(app: &mut App, label: &str) {
-    serial_latency(app, label);
+    serial_latency(app, label, SAMPLES);
     // Collect allocator peaks outside both timing loops.
     let mut peak = None;
     for _ in 0..16 {
@@ -443,9 +457,10 @@ fn wall(app: &mut App, label: &str) {
         }
     }
     eprintln!("memory,{label},{peak:?}");
+    driver::summary(app, label);
 }
 
-fn gpu(app: &mut App, label: &str, path: Path) {
+fn gpu(app: &mut App, label: &str, path: Path, samples: usize) {
     // Ignore stale High spans left in the store after the trial took over.
     let mut names = vec!["main_opaque_pass_3d".to_owned()];
     if path == Path::High {
@@ -457,22 +472,22 @@ fn gpu(app: &mut App, label: &str, path: Path) {
         }
         names.extend(["rectangle_scan", "surface_blend"].map(str::to_owned));
     }
-    gpu_spans(app, label, &names);
+    gpu_spans(app, label, &names, samples);
 }
 
-fn gpu_spans(app: &mut App, label: &str, names: &[String]) {
+fn gpu_spans(app: &mut App, label: &str, names: &[String], samples: usize) {
     let pages = app
         .sub_app(RenderApp)
         .world()
         .get_resource::<Fixed>()
         .map_or(0, |fixed| {
-            // Exclude warm-up and keep only the first SAMPLES entries, before drain.
+            // Exclude warm-up. Only the requested frames count, before drain.
             fixed.prep.lock().unwrap().clear();
             fixed.layout.pages.len()
         });
     let first = driver::completed(app) + 1;
-    let mut batch = profile::Batch::new(first, SAMPLES, names, pages);
-    for _ in 0..SAMPLES + profile::DRAIN {
+    let mut batch = profile::Batch::new(first, samples, names, pages);
+    for _ in 0..samples + profile::DRAIN {
         app.update();
         batch.observe(
             app.world().resource::<DiagnosticsStore>(),

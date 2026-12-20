@@ -498,9 +498,10 @@ fn surface_cost_camera_colour() {
         }
         let label = format!("{}x{},{round},{explicit}", size.x, size.y);
         if profile {
-            gpu_spans(&mut app, &label, &paths);
+            gpu_spans(&mut app, &label, &paths, SAMPLES);
         } else {
-            serial_latency(&mut app, &label);
+            serial_latency(&mut app, &label, SAMPLES);
+            driver::summary(&mut app, &label);
             if let Some(report) = app
                 .sub_app(RenderApp)
                 .world()

@@ -1,0 +1,206 @@
+"""Supervise one opt-in benchmark case. Stop the series on any nonzero exit."""
+
+import argparse
+import json
+import math
+import os
+import subprocess
+import sys
+import time
+from dataclasses import asdict, dataclass
+from datetime import datetime, timezone
+from pathlib import Path
+
+from process_tree import exclusive, launch
+from telemetry import Budget, Monitor, Stop
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+@dataclass(frozen=True)
+class Timing:
+    interval: float = 0.25
+    stall: float = 15
+    deadline: float = 180
+    grace: float = 2
+    recovery: float = 10
+
+    def __post_init__(self):
+        if not all(math.isfinite(t) and t > 0 for t in asdict(self).values()):
+            raise ValueError("All deadlines must be finite and positive")
+
+
+class Run:
+    def __init__(self, directory, case, backend, command, budget, monitor, timing=Timing()):
+        self.directory = directory.resolve()
+        self.command = command
+        self.case = case
+        self.budget = budget
+        self.monitor = monitor
+        self.timing = timing
+        self.backend = backend
+        self.result = {
+            "case": case, "backend": backend, "command": command, "budget_mib": asdict(budget),
+            "timing_seconds": asdict(timing), "pacing": "serial", "peak_used_mib": 0,
+            "last_frame": None, "stop_reason": None, "exit_code": None, "recovered": None,
+            "settings": {key: os.environ[key] for key in (
+                "RWR_CAMERA_HDR", "RWR_SURFACE_GPU"
+            ) if key in os.environ},
+        }
+        self.request = 0
+        self.progress = 0
+        self.warned = False
+
+    def sample(self, phase):
+        gpu = self.monitor.sample()
+        self.result["peak_used_mib"] = max(self.result["peak_used_mib"], gpu.used)
+        row = {
+            **asdict(gpu), "phase": phase, "utc": datetime.now(timezone.utc).isoformat(),
+            "elapsed_s": time.monotonic() - self.start, "request": self.request,
+            "frame": self.result["last_frame"],
+        }
+        with (self.directory / "telemetry.jsonl").open("a", encoding="utf-8") as log:
+            log.write(json.dumps(row) + "\n")
+        if phase != "recovery" and self.budget.check(gpu) and not self.warned:
+            self.warned = True
+            print(f"Warning: {gpu.used} of {gpu.total} MiB dedicated memory used", file=sys.stderr)
+        return gpu
+
+    def admit(self, fields, gpu):
+        _, sequence, backend, vendor, device, bus, name, label = fields
+        if int(sequence) != self.request + 1 or backend.lower() != self.backend:
+            raise Stop("Unexpected case sequence or graphics backend")
+        self.monitor.match(int(vendor), int(device), bus, self.backend)
+        self.budget.check(gpu, preflight=True)
+        self.request += 1
+        self.progress = 0
+        self.result.update(adapter=name, last_case=label, request=self.request, last_frame=None)
+        (self.directory / f"go-{self.request}").touch(exist_ok=False)
+
+    def record_frame(self, fields):
+        _, sequence, frame = fields
+        if not self.request or int(sequence) != self.request or int(frame) <= self.progress:
+            raise Stop("Invalid frame progress")
+        self.progress = int(frame)
+        self.result["last_frame"] = self.progress
+
+    def watch(self, process):
+        last = time.monotonic()
+        previous = last
+        with (self.directory / "events.tsv").open("rb") as events:
+            while True:
+                tick = time.monotonic()
+                if tick - previous > 1:
+                    raise Stop("Telemetry sampling stalled")
+                previous = tick
+                code = process.poll()
+                # Only consume complete records. The child can be mid-write.
+                request = None
+                while True:
+                    position = events.tell()
+                    line = events.readline(4096)
+                    if len(line) == 4096:
+                        raise Stop("Oversized progress record")
+                    if not line.endswith(b"\n"):
+                        events.seek(position)
+                        break
+                    fields = line.decode().rstrip("\r\n").split("\t")
+                    if fields[0] == "request" and request is None:
+                        request = fields
+                    elif fields[0] == "frame" and request is None:
+                        self.record_frame(fields)
+                        last = tick
+                    else:
+                        raise Stop("Malformed benchmark progress")
+                gpu = self.sample("running")
+                now = time.monotonic()
+                if now - self.start >= self.timing.deadline:
+                    raise Stop("Elapsed deadline exceeded")
+                if now - last >= self.timing.stall:
+                    raise Stop("Benchmark stalled")
+                if request:
+                    if code is not None:
+                        raise Stop("Child exited before admission")
+                    self.admit(request, gpu)
+                    last = now
+                if code is not None:
+                    self.result["exit_code"] = code
+                    if code != 0 or not self.progress:
+                        raise Stop(f"Incomplete workload or nonzero exit ({code})")
+                    return
+                time.sleep(max(0, self.timing.interval - (time.monotonic() - tick)))
+
+    def recover(self, baseline):
+        end = time.monotonic() + self.timing.recovery
+        self.result["recovered"] = False
+        while True:
+            reading = self.sample("recovery")
+            if reading.used <= baseline.used + 256:
+                self.result["recovered"] = True
+                return
+            if time.monotonic() >= end:
+                raise Stop("VRAM did not return within 256 MiB of idle")
+            time.sleep(self.timing.interval)
+
+    def run(self):
+        self.directory.mkdir(parents=True, exist_ok=False)
+        (self.directory / "events.tsv").touch()
+        self.start = time.monotonic()
+        failures = []
+        started = False
+        try:
+            self.result["revision"] = subprocess.check_output(
+                ["git", "rev-parse", "HEAD"], text=True, cwd=ROOT, timeout=5).strip()
+            baseline = self.sample("idle")
+            self.result["idle_adapter"] = asdict(baseline)
+            self.budget.check(baseline, preflight=True)
+            with launch(self.command, self.directory, self.backend, self.timing.grace, self.case) as process:
+                started = True
+                self.watch(process)
+        except (Stop, OSError, ValueError, subprocess.SubprocessError, KeyboardInterrupt) as error:
+            failures.append(str(error) or type(error).__name__)
+        finally:
+            if started:
+                self.result["exit_code"] = process.poll()
+                try:
+                    self.recover(baseline)
+                except (Stop, OSError, ValueError, subprocess.SubprocessError) as error:
+                    failures.append(f"Recovery: {error}")
+            self.result["stop_reason"] = "; ".join(failures) or None
+            (self.directory / "result.json").write_text(
+                json.dumps(self.result, indent=2) + "\n", encoding="utf-8")
+        if failures:
+            raise Stop(self.result["stop_reason"])
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--case", required=True, help="Passed to the workload as RWR_GPU_CASE")
+    parser.add_argument("--backend", required=True, choices=["vulkan", "dx12"])
+    parser.add_argument("--gpu-uuid")
+    parser.add_argument("--peak-mib", type=int, required=True)
+    parser.add_argument("--resize-mib", type=int, required=True)
+    parser.add_argument("--reserve-mib", type=int, default=2048)
+    parser.add_argument("--stall", type=float, default=15)
+    parser.add_argument("--deadline", type=float, default=180)
+    parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("command", nargs=argparse.REMAINDER)
+    args = parser.parse_args()
+    if args.command[:1] != ["--"] or len(args.command) < 2:
+        parser.error("supply -- followed by the instrumented executable and arguments")
+    output = args.output.resolve()
+    if (ROOT / "target").resolve() not in output.parents:
+        parser.error("choose a fresh directory below target/")
+    command = args.command[1:]
+    command[0] = str(Path(command[0]).resolve(strict=True))
+    with exclusive(ROOT / "target" / "gpu-benchmark.lock"):
+        Run(output, args.case, args.backend, command,
+            Budget(args.peak_mib, args.resize_mib, args.reserve_mib), Monitor(args.gpu_uuid),
+            Timing(stall=args.stall, deadline=args.deadline)).run()
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (Stop, OSError, ValueError) as exc:
+        sys.exit(f"Stopped: {exc}")

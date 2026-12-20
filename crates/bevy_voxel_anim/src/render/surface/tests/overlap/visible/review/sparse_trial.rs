@@ -238,68 +238,159 @@ fn sparse_ties_survive_reversed_pages() {
     }
 }
 
+// Each process owns exactly one case. Never default to a series or 4K.
+#[derive(Debug, PartialEq)]
+struct Case {
+    scene: Scene,
+    size: UVec2,
+    tile: Option<u32>,
+    warmup: u32,
+    samples: usize,
+}
+
+impl Case {
+    fn parse(label: &str) -> Option<Self> {
+        let [scene, width, height, storage, warmup, samples] =
+            label.split(',').collect::<Vec<_>>().try_into().ok()?;
+        let scene = match scene {
+            "single" => Scene::Single,
+            "partial" => Scene::Partial,
+            "full" => Scene::Full,
+            _ => return None,
+        };
+        let tile = match storage {
+            "dense" => None,
+            "8" => Some(8),
+            "4" if scene == Scene::Full => Some(4),
+            _ => return None,
+        };
+        let size = UVec2::new(width.parse().ok()?, height.parse().ok()?);
+        let warmup = warmup.parse().ok()?;
+        let samples = samples.parse().ok()?;
+        if !(1..=1920).contains(&size.x)
+            || !(1..=1080).contains(&size.y)
+            || !(1..=60).contains(&warmup)
+            || !(1..=SAMPLES).contains(&samples)
+        {
+            return None;
+        }
+        Some(Self {
+            scene,
+            size,
+            tile,
+            warmup,
+            samples,
+        })
+    }
+}
+
+#[test]
+fn one_explicit_surface_case() {
+    assert_eq!(
+        Case::parse("single,256,256,dense,3,8"),
+        Some(Case {
+            scene: Scene::Single,
+            size: UVec2::splat(256),
+            tile: None,
+            warmup: 3,
+            samples: 8,
+        })
+    );
+    assert_eq!(
+        Case::parse("full,1920,1080,4,60,120").unwrap().tile,
+        Some(4)
+    );
+    assert_eq!(Case::parse("partial,512,512,8,1,1").unwrap().tile, Some(8));
+}
+
+#[test]
+fn reject_unbounded_or_invalid_cases() {
+    for label in [
+        "",
+        "single,256,256,dense",
+        "all,256,256,dense,3,8",
+        "single,256,256,4,3,8",
+        "single,256,256,dense,3,8,full",
+        "single,0,256,dense,3,8",
+        "full,3840,2160,8,3,8",
+        "single,256,256,dense,0,8",
+        "single,256,256,dense,3,0",
+        "single,256,256,dense,61,8",
+        "single,256,256,dense,3,121",
+    ] {
+        assert!(Case::parse(label).is_none(), "{label}");
+    }
+}
+
+fn allocation(app: &App, phase: &str) {
+    let device = app.sub_app(RenderApp).world().resource::<RenderDevice>();
+    let bytes = device
+        .wgpu_device()
+        .generate_allocator_report()
+        .map(|r| r.total_allocated_bytes);
+    eprintln!("allocator_bytes,{phase},{bytes:?}");
+}
+
 #[test]
 #[ignore = "fixed release timings with installed vanilla content and idle GPU"]
 fn sparse_surface_cost() {
+    assert!(
+        std::env::var_os("RWR_GPU_GUARD").is_some(),
+        "launch via tools/gpu-benchmark/supervise.py"
+    );
+    let label = std::env::var("RWR_GPU_CASE").expect("missing supervisor case");
+    let case = Case::parse(&label).expect("use --case scene,width,height,dense|8|4,warmup,samples");
     assert!(std::env::var_os("RWR_CAMERA_HDR").is_some());
     let profile = std::env::var_os("RWR_SURFACE_GPU").is_some();
-    let round = std::env::var("RWR_SPARSE_ROUND")
-        .unwrap()
-        .parse::<usize>()
+    let (mut app, camera, expected) = scene(Path::Trial, profile, case.scene);
+    let adapter = app
+        .sub_app(RenderApp)
+        .world()
+        .resource::<RenderAdapterInfo>();
+    eprintln!(
+        "adapter,{}, {:?},profile={profile}",
+        adapter.name, adapter.backend
+    );
+    let scan = if case.scene == Scene::Full {
+        Scan::Tile16
+    } else {
+        Scan::Full
+    };
+    resize_view(&mut app, camera, case.size);
+    supervision::admit(&mut app, &label);
+    let tiles = case.tile.map(|side| (side, calibrate(&mut app, side)));
+    let fixed = fixture(&app, scan, tiles);
+    let status = app
+        .world()
+        .resource::<VoxelRenderStatus>()
+        .view(camera)
         .unwrap();
-    assert!((1..=3).contains(&round));
-    for grid in [Scene::Full, Scene::Partial, Scene::Single] {
-        let (mut app, camera, _) = scene(Path::Trial, profile, grid);
-        let adapter = app
-            .sub_app(RenderApp)
-            .world()
-            .resource::<RenderAdapterInfo>();
-        eprintln!(
-            "adapter,{}, {:?},profile={profile}",
-            adapter.name, adapter.backend
-        );
-        let scan = if grid == Scene::Full {
-            Scan::Tile16
-        } else {
-            Scan::Full
-        };
-        for size in [UVec2::new(1920, 1080), UVec2::new(3840, 2160)] {
-            resize_view(&mut app, camera, size);
-            let mut variants = vec![None, Some((8, calibrate(&mut app, 8)))];
-            if grid == Scene::Full {
-                variants.push(Some((4, calibrate(&mut app, 4))));
-            }
-            let shift = (round - 1) % variants.len();
-            variants.rotate_left(shift);
-            for tiles in variants {
-                let fixed = fixture(&app, scan, tiles);
-                let status = app
-                    .world()
-                    .resource::<VoxelRenderStatus>()
-                    .view(camera)
-                    .unwrap();
-                assert_eq!(status.submitted(), 0, "draws escaped the atlas");
-                assert!(!fixed.draws.is_empty());
-                assert_eq!(fixed.draws.len(), status.expected);
-                let label = format!("{grid:?},{},{},{}", size.x, tiles.map_or(0, |v| v.0), round);
-                app.sub_app_mut(RenderApp).insert_resource(fixed);
-                // Bound the offscreen queue at 4K. Apply the same completion
-                // wait to every variant, both warm-up and measured frames.
-                for _ in 0..60 {
-                    app.update();
-                }
-                let world = app.sub_app(RenderApp).world();
-                check_pool(world, world.resource::<Fixed>());
-                if profile {
-                    gpu(&mut app, &label, Path::Trial);
-                } else {
-                    wall(&mut app, &label);
-                }
-                let fixed = take(&mut app);
-                check_pool(app.sub_app(RenderApp).world(), &fixed);
-            }
-        }
+    assert_eq!(status.submitted(), 0, "draws escaped the atlas");
+    assert!(!fixed.draws.is_empty());
+    assert_eq!(fixed.draws.len(), status.expected);
+    // Grid visibility can change with the aspect ratio.
+    if case.scene == Scene::Single {
+        assert_eq!(fixed.draws.len(), expected);
     }
+    app.sub_app_mut(RenderApp).insert_resource(fixed);
+    let setup = driver::completed(&app);
+    for _ in 0..case.warmup {
+        app.update();
+    }
+    assert_eq!(driver::completed(&app), setup + case.warmup);
+    let world = app.sub_app(RenderApp).world();
+    check_pool(world, world.resource::<Fixed>());
+    driver::summary(&mut app, "warmup");
+    allocation(&app, "before");
+    if profile {
+        gpu(&mut app, &label, Path::Trial, case.samples);
+    } else {
+        serial_latency(&mut app, &label, case.samples);
+        driver::summary(&mut app, &label);
+    }
+    allocation(&app, "after");
+    let fixed = take(&mut app);
+    check_pool(app.sub_app(RenderApp).world(), &fixed);
 }
 
 #[test]

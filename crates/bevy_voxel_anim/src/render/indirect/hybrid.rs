@@ -207,8 +207,32 @@ impl Hybrid {
     }
 }
 
-// The trial reuses High's kernels only within a screen-aligned page of
-// disjoint rectangles. Fresh scratch prevents a nearer page masking a ghost.
+// One depth/mask buffer per fixed view. Pages run in order on one encoder.
+// Job tables, remaps and commands still belong to individual pages.
+#[cfg(test)]
+pub(in crate::render) fn surface_budget(
+    size: UVec2,
+    members: &[Member],
+    pages: &[Vec<usize>],
+    ranges: &[Range<u32>],
+    limits: &WgpuLimits,
+) -> Option<(u64, u64)> {
+    let mut jobs = Vec::new();
+    let mut largest = 0;
+    let mut compaction = 0_u64;
+    for page in pages {
+        let draws = page
+            .iter()
+            .map(|&i| members.get(i).cloned())
+            .collect::<Option<Vec<_>>>()?;
+        let (capacity, words) = plan(&mut jobs, size, &draws, ranges, limits)?;
+        largest = largest.max(words);
+        // Each job and each indexed indirect command occupies five words.
+        compaction = compaction.checked_add(4 * (capacity as u64 + 10 * jobs.len() as u64))?;
+    }
+    (largest > 0).then_some((4 * u64::from(largest), compaction))
+}
+
 #[cfg(test)]
 impl Hybrid {
     pub(in crate::render) fn surface_variant(
@@ -228,6 +252,7 @@ impl Hybrid {
         view: &ExtractedView,
         pipeline: &RenderPipeline,
         members: &[Member],
+        scratch: &Buffer,
         encoder: &mut bevy::render::render_resource::CommandEncoder,
     ) -> Ready {
         let device = world.resource::<RenderDevice>();
@@ -243,24 +268,24 @@ impl Hybrid {
             &device.limits(),
         )
         .unwrap();
-        let scratch = device.create_buffer(&BufferDescriptor {
-            label: Some("Independent surface visibility"),
-            size: u64::from(words) * 4,
-            usage: BufferUsages::STORAGE | BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
+        let bytes = u64::from(words) * 4;
+        assert!(
+            bytes <= scratch.size(),
+            "rebuild the fixed view after layout growth"
+        );
         let compact = Compaction::new(device, &jobs, capacity);
-        encoder.clear_buffer(&scratch, 0, None);
+        // Clear depth and every live mask after the preceding page's consumers.
+        encoder.clear_buffer(scratch, 0, Some(bytes));
         visibility::Dispatch {
             device,
             view,
             rows,
             centres,
-            scratch: &scratch,
+            scratch,
             compact: &compact,
         }
         .record(encoder, visible, &jobs, None);
-        compact.dispatch(device, encoder, scan, &scratch);
+        compact.dispatch(device, encoder, scan, scratch);
         Ready {
             pipeline: pipeline.clone(),
             rows: self.bind_rows(device, world.resource(), rows, &compact.remap),
@@ -483,6 +508,42 @@ fn try_dispatch(
         commands: compact.commands.clone(),
     });
     None
+}
+
+#[test]
+fn surface_pages_budget_one_maximum_and_separate_commands() {
+    let members = [31, 33, 64]
+        .into_iter()
+        .enumerate()
+        .map(|(slot, count)| Member {
+            main: Entity::from_bits(1).into(),
+            slot: u32::try_from(slot).unwrap(),
+            index_count: count * 6,
+        })
+        .collect::<Vec<_>>();
+    let budget = |size, pages: &[Vec<usize>], limit| {
+        surface_budget(
+            size,
+            &members,
+            pages,
+            &[0..31, 31..64, 64..128],
+            &WgpuLimits {
+                max_buffer_size: limit,
+                ..default()
+            },
+        )
+    };
+    let pages = [vec![0, 1], vec![2]];
+    let size = UVec2::new(8, 4);
+    // 128 depth words plus max(1+2, 2) mask words. Remaps use the
+    // original centre offsets. Reversing pages must give the same budget.
+    let expected = Some((524, 4 * (64 + 128 + 30)));
+    assert_eq!(budget(size, &pages, 524), expected);
+    assert_eq!(budget(size, &[vec![2], vec![0, 1]], 524), expected);
+    assert_eq!(budget(size, &pages, 523), None);
+    assert_eq!(budget(size * 2, &pages, 524), None);
+    assert_eq!(budget(size, &[vec![3]], 524), None);
+    assert_eq!(budget(size, &[], 524), None);
 }
 
 #[test]

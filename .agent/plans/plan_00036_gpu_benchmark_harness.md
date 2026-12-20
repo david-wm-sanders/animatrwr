@@ -1,6 +1,6 @@
 # animatrwr — Common GPU benchmark harness
 
-**Status** — Stage 1 complete on CPU · Stage 2 next · [Plan 35 · 3D.2](plan_00035_surface_storage.md#3d2--prototype-whole-occupied-tiles) GPU timings paused
+**Status** — [Checkpoint A approved](#review-log) · [Dense pilot accepted](#vulkan-dense-pilot) · 8 × 8 sparse pilot next · [Plan 35 · 3D.2](plan_00035_surface_storage.md#3d2--prototype-whole-occupied-tiles) comparative timings paused
 
 A rendering experiment should describe its scene, variants and measurements once. The harness should bound GPU work, watch memory independently and reject incomplete runs. A benchmark that stalls must leave enough evidence to explain where it stopped.
 
@@ -9,8 +9,8 @@ A rendering experiment should describe its scene, variants and measurements once
 | Stage | Deliverable | Status |
 | --- | --- | --- |
 | 1 | [Bound frame submission](#stage-1--bound-frame-submission) | [CPU checks passed](#stage-1-results) |
-| 2 | [Supervise memory and progress](#stage-2--supervise-memory-and-progress) | Next · Checkpoint A |
-| 3 | [Qualify the first workload](#stage-3--qualify-the-first-workload) | Pending · Checkpoint B |
+| 2 | [Supervise memory and progress](#stage-2--supervise-memory-and-progress) | [Checkpoint A approved](#stage-2-results) |
+| 3 | [Qualify the first workload](#stage-3--qualify-the-first-workload) | In progress · Checkpoint B |
 | 4 | [Extend to other benchmarks](#stage-4--extend-to-other-benchmarks) | Pending · Checkpoint C |
 
 ## Build on the headless benchmark work
@@ -64,19 +64,69 @@ The [collector](../../crates/bevy_voxel_anim/src/render/surface/tests/overlap/vi
 
 ## Stage 2 — Supervise memory and progress
 
-- [ ] Launch one owned process tree at a time. Identify the actual rendering adapter and match it to the monitor. Start with NVIDIA telemetry on the development machine. Record device identity, backend, dedicated capacity, idle use, driver and sampling cadence. Distinguish whole-adapter use, process figures where available and requested buffer bytes.
-- [ ] Preflight the next case against free memory, estimated peak including resize overlap and a configurable reserve. Refuse large runs if the adapter is ambiguous, telemetry is stale or missing, or headroom is inadequate.
-- [ ] Propose initial guardrails for review. Sample every 250 ms, warn at 75% of dedicated capacity and stop at 85% or less than 2 GiB free, whichever comes first. Check arithmetic on smaller adapters. These are provisional limits. Polling can miss short spikes, so keep the submission bound and allocation checks in force.
-- [ ] Monitor independently of the Rust frame loop. Stop on a memory breach, lost telemetry, stalled progress or elapsed deadline. Request clean shutdown, then terminate only the owned process tree after a short grace period. Cancel remaining pairs, preserve partial logs, return failure and verify memory recovery. Never restart automatically. Record utilisation separately. A busy GPU alone is expected under load.
-- [ ] Save the revision, executable, arguments, case, pacing, adapter, budgets, timestamped readings, sampled peak, last completed frame and stop reason under `target/`. Exercise the supervisor with fake telemetry and disposable child processes, including a hung child and an unrelated process that must survive.
+- [x] Launch one owned process tree at a time. Identify the actual rendering adapter and match it to the monitor. Start with NVIDIA telemetry on the development machine. Record device identity, backend, dedicated capacity, idle use, driver and sampling cadence. Distinguish whole-adapter use, process figures where available and requested buffer bytes.
+- [x] Preflight the next case against free memory, estimated peak including resize overlap and a configurable reserve. Refuse large runs if the adapter is ambiguous, telemetry is stale or missing, or headroom is inadequate.
+- [x] Propose initial guardrails for review. Sample every 250 ms, warn at 75% of dedicated capacity and stop at 85% or less than 2 GiB free, whichever comes first. Check arithmetic on smaller adapters. These are provisional limits. Polling can miss short spikes, so keep the submission bound and allocation checks in force.
+- [x] Monitor independently of the Rust frame loop. Stop on a memory breach, lost telemetry, stalled progress or elapsed deadline. Request clean shutdown, then terminate only the owned process tree after a short grace period. Cancel remaining pairs, preserve partial logs, return failure and verify memory recovery. Never restart automatically. Record utilisation separately. A busy GPU alone is expected under load.
+- [x] Save the revision, executable, arguments, case, pacing, adapter, budgets, timestamped readings, sampled peak, last completed frame and stop reason under `target/`. Exercise the supervisor with fake telemetry and disposable child processes, including a hung child and an unrelated process that must survive.
 
 **Checkpoint A** — Review the CPU-only tests, proposed thresholds and [Plan 35 scratch reuse](plan_00035_surface_storage.md#3d2-restart-checklist). Agree the smallest supervised GPU smoke test before running it.
 
+### Stage 2 results
+
+Based on `fc4e057`. The [Python supervisor](../../tools/gpu-benchmark/supervise.py) runs one instrumented executable per invocation. Its checkout lock covers preflight through recovery. The [process wrapper](../../tools/gpu-benchmark/process_tree.py) waits for Windows Job Object membership before launching the workload. Closing the job terminates remaining descendants. The POSIX fallback uses a new process group and has not been exercised here.
+
+The [Rust handshake](../../crates/bevy_voxel_anim/src/render/surface/tests/overlap/visible/review/supervision.rs) requests admission after device creation and before the first frame, each target change and each sparse timing variant. The sparse timing test requires supervision. [NVIDIA telemetry](../../tools/gpu-benchmark/telemetry.py) matches the selected UUID to Bevy’s backend, vendor, device and available PCI location. A missing bus requires a unique matching model. With DX12 reject identical boards even with a bus because wgpu-hal 30.0.2 looks up a location by vendor and device ID. The UUID selects the monitor. It cannot force Bevy onto that GPU.
+
+| Approved policy | Initial setting |
+| --- | --- |
+| Admission | Add the declared incremental peak and extra resize overlap to current use. Enforce both limits before launch and again at each request. |
+| Dedicated memory | Warn at 75%, stop at 85% or below 2 GiB free, whichever occurs first. An idle 4 GiB adapter with 1 GiB used can admit at most 1 GiB extra under this reserve. |
+| Monitoring | Aim for 250 ms intervals. Reject stale or missing readings. A one-second query timeout bounds a blocked telemetry command. GPU utilisation alone never triggers shutdown. |
+| Progress | Fail after 15 s without progress or 180 s total by default. Give the child 2 s to honour the stop file before terminating the owned tree. |
+| Recovery | Allow 10 s to return within 256 MiB of initial use. A failed check or lost telemetry invalidates the run. Never retry automatically. |
+
+Use `python -B tools/gpu-benchmark/supervise.py --help` for arguments. Choose a fresh directory under `target/`. Keep `result.json`, `telemetry.jsonl`, `events.tsv`, stdout and stderr together. The report records the last observed frame, with periodic progress and explicit timing boundaries. Memory readings cover the whole board, including other applications. Estimated workload bytes and logged scratch allocations are separate. The sampled peak can miss short spikes. Budget estimates remain caller-supplied. A failed invocation returns nonzero. Series orchestration stays in Stage 4.
+
+**Verification on Windows.** `python -B -m unittest discover -s tools/gpu-benchmark` passed all 17 [CPU tests](../../tools/gpu-benchmark/test_supervise.py). Synthetic data exercised ambiguous adapters, stale telemetry, thresholds, a second admission refusal, stalls, deadline, recovery and CLI output. A hung descendant stopped while an unrelated child survived. The plugin suite passed 89 tests with 60 ignored. Workspace formatting, plugin all-target checks and strict plugin Clippy passed. No hardware query, GPU trial or real VRAM measurement took place.
+
+**Approved first pilot.** Add Stage 3 single-case controls first. Start on Vulkan with the single paused cowboy, 256 × 256, 4× MSAA, dense storage, three warm-up frames and eight serial latency samples. Review the trace and recovery before an 8 × 8 sparse counterpart. No full matrix or 4K run is authorised at this checkpoint.
+
 ## Stage 3 — Qualify the first workload
 
-- [ ] Expose single-case selection and a short sample count. Start with one small surface fixture. Exercise an intentionally low stop threshold safely, inspect the report and confirm no orphan process remains.
+- [x] Expose single-case selection and a short sample count. Reject missing or invalid settings before creating a device.
+- [x] Run the approved dense pilot. Record completion, memory and recovery.
+- [x] Review the dense trace together before the 8 × 8 sparse counterpart.
+- [ ] Run the matched 256 × 256 Vulkan sparse pilot. Check tile occupancy, allocation stability, completion and memory recovery.
+- [ ] Exercise an intentionally low stop threshold safely, inspect the report and confirm no orphan process remains.
 - [ ] Compare dense and sparse storage with the same guard at small sizes, then 1080p. Include a two-page case and resize. Verify image parity, complete samples, stable allocations after warm-up and recovery between cases on Vulkan and DX12.
 - [ ] Review the measured headroom and projected 4K peak before authorising one short 4K case. Inspect its trace before releasing the full matrix. Any failed guard or unexplained sustained growth pauses progression.
+
+### Single-case qualification
+
+The supervisor passes its recorded `--case` string to the child as `RWR_GPU_CASE`. The [surface trial](../../crates/bevy_voxel_anim/src/render/surface/tests/overlap/visible/review/sparse_trial.rs) reads `scene,width,height,storage,warmup,samples`. Use `single`, `partial` or `full`, up to 1920 × 1080, `dense` or tile side `8` (`4` for full grid only), 1–60 warm-ups and 1–120 samples. The old `RWR_SPARSE_ROUND` loop is retired. Rotate variants across supervised processes when paired runs resume. Only sparse cases calibrate a tile pool. Allocator readings bracket sampling without extra probe frames.
+
+Based on `fc4e057` with Stage 2 and 3 edits. Workspace formatting, strict all-target plugin Clippy, 91 plugin tests (60 ignored) and 17 CPU supervisor tests passed, including command-line case propagation and rejection of malformed cases and 4K requests.
+
+### Vulkan dense pilot
+
+20 December 2026 · RTX 5070 Ti, driver 617.42. One paused vanilla pink cowboy, `running` at zero, 4× MSAA and a linear camera. All three admissions passed. The release test exited successfully and the first recovery reading passed.
+
+| Observation | Result |
+| --- | --- |
+| Serial updates | 8 startup + 10 target replacement + 3 warm-up + 8 measured. All 29 attempted, submitted and completed, zero timeouts. |
+| Whole-board VRAM | 1,745 MiB idle, 1,966 MiB sampled peak (+221 MiB), 1,744 MiB after exit. Minimum sampled free memory 14,030 MiB. |
+| Allocations | One page, one 1,048,820-byte visibility allocation and 7,732 compaction bytes per frame. The allocator reported 61,297,584 bytes both before and after sampling. |
+| Serial latency | Median 1.148 ms, P95 1.457 ms. Eight frames verify the measurement path only. The 250 ms monitor can miss peaks inside this short interval. |
+
+**Reproduction.** Build with `cargo test --locked --release -p bevy_voxel_anim --lib --no-run`. Set `$exe` to that test executable, `RWR_DIR` to the game, `RWR_CAMERA_HDR=1` and leave `RWR_SURFACE_GPU` unset. The original logs are in `target/gpu-benchmark/dense-cowboy-256/`. Use a fresh output directory for any approved repeat.
+
+```powershell
+python -B tools/gpu-benchmark/supervise.py --case 'single,256,256,dense,3,8' --backend vulkan `
+    --peak-mib 2048 --resize-mib 128 --output target/gpu-benchmark/dense-cowboy-256 -- `
+    $exe 'render::surface::tests::overlap::visible::review::sparse_trial::sparse_surface_cost' `
+    --exact --ignored --test-threads=1 --nocapture
+```
 
 **Checkpoint B** — Record the approved adapters, workload limits and pacing. Return to [Plan 35 · 3D.2](plan_00035_surface_storage.md#3d2-restart-checklist) for fresh paired timings. Broader migration can follow independently.
 
@@ -92,6 +142,6 @@ The [collector](../../crates/bevy_voxel_anim/src/render/surface/tests/overlap/vi
 
 | Checkpoint | Evidence and decision |
 | --- | --- |
-| A · Safety before GPU work | Pending |
+| A · Safety before GPU work | Approved the [Stage 2 safeguards](#stage-2-results), [scratch reuse](plan_00035_surface_storage.md#3d2-restart-checklist) and one supervised Vulkan dense pilot. Sample every 250 ms, warn at 75%, stop at 85% usage or the 2 GiB reserve, with a 15 s stall limit. |
 | B · Resume 3D.2 timings | Pending |
 | C · Wider adoption | Pending |
