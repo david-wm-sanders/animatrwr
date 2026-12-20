@@ -1,6 +1,6 @@
 # animatrwr — Common GPU benchmark harness
 
-**Status** — [Stage 3 · Synchronised readings verified at 256 × 256](#synchronised-memory-readings) · Checkpoint B pending · [Plan 35 · 3D.2](plan_00035_surface_storage.md#3d2--prototype-whole-occupied-tiles) comparative timings paused
+**Status** — Checkpoint B approved · [Plan 35 · 3D.2](plan_00035_surface_storage.md#3d2-restart-checklist) comparative timings cleared through 1080p · Stage 4 pending
 
 A rendering experiment should describe its scene, variants and measurements once. The harness should bound GPU work, watch memory independently and reject incomplete runs. A benchmark that stalls must leave enough evidence to explain where it stopped.
 
@@ -10,7 +10,7 @@ A rendering experiment should describe its scene, variants and measurements once
 | --- | --- | --- |
 | 1 | [Bound frame submission](#stage-1--bound-frame-submission) | [CPU checks passed](#stage-1-results) |
 | 2 | [Supervise memory and progress](#stage-2--supervise-memory-and-progress) | [Checkpoint A approved](#stage-2-results) |
-| 3 | [Qualify the first workload](#stage-3--qualify-the-first-workload) | In progress · Checkpoint B |
+| 3 | [Qualify the first workload](#stage-3--qualify-the-first-workload) | [Checkpoint B approved](#synchronised-4k-pilot) |
 | 4 | [Extend to other benchmarks](#stage-4--extend-to-other-benchmarks) | Pending · Checkpoint C |
 
 ## Build on the headless benchmark work
@@ -108,7 +108,8 @@ Use `python -B tools/gpu-benchmark/supervise.py --help` for arguments. Choose a 
 - [x] Estimate 4K headroom from the guarded 1080p runs.
 - [x] Review the estimate together and approve one short, supervised Vulkan 4K dense full-grid profiling case.
 - [x] Run the isolated dense Vulkan 4K pilot and check completion, scratch allocation, timestamp sets and recovery.
-- [ ] Review the trace together and decide how to capture live VRAM before releasing the full matrix. Any failed guard or unexplained sustained growth pauses progression.
+- [x] Review the gap in periodic telemetry, add synchronised readings and repeat the single guarded Vulkan 4K case.
+- [x] Review the synchronised trace together and agree the limits for paired timings. Any failed guard or unexplained sustained growth pauses progression.
 
 ### Single-case qualification
 
@@ -247,6 +248,24 @@ Both runs acknowledged request 3 twice, had zero timeouts and returned to baseli
 
 `python -B -m unittest discover -s tools/gpu-benchmark` passed 24 tests. The plugin library passed 92 tests with 61 ignored. Workspace formatting and strict all-target Clippy for `bevy_voxel_anim` passed.
 
+### Synchronised 4K pilot
+
+20 December 2026 · `0cbbe23` · RTX 5070 Ti, driver 617.42. Ran the [same Vulkan command](#4k-headroom-review) once with `--output target/gpu-benchmark/pilot-4k-0cbbe23`. The release executable SHA-256 was `BC78A94EC1D075BAE298A88FB173BB45C598FE322316B839164DA13DCF957F56`.
+
+| Whole-board reading | Used | Change from idle |
+| --- | ---: | ---: |
+| Idle | 2,121 MiB | — |
+| Before full-grid admission | 2,861 MiB | +740 MiB |
+| Warm-up complete, frame 21 | 3,631 MiB | +1,510 MiB |
+| GPU drained, frame 31 | 3,631 MiB | +1,510 MiB |
+| First recovery poll | 2,126 MiB | +5 MiB |
+
+Both acknowledgements for request 3 captured the fixture with 12,365 MiB free. The sampled increase was 770 MiB higher than the pre-admission reading on this run. The 250 ms watchdog stayed active. These readings can still miss shorter peaks. Recovery passed within the 256 MiB allowance and both processes exited.
+
+All 31 updates completed without timeouts. All eight GPU timestamp sets arrived, with two stale reports discarded and zero missing. The sum of GPU spans had a median of 7.062 ms and p95 of 7.416 ms. This short run verifies collection only. The two-page scratch and dense winner sizes matched the [first pilot](#vulkan-4k-pilot-results). Allocator usage held at 1,418,605,264 bytes at both boundaries.
+
+**Approved limits.** Resume serially paced comparisons up to 1920 × 1080 on the qualified Vulkan and DX12 paths. Retain the existing watchdog, [1080p memory limits](#1080p-qualification) and one outstanding frame. Keep 4K restricted to the isolated Vulkan dense pilot. Sparse 4K and DX12 4K remain unqualified.
+
 **Checkpoint B** — Record the approved adapters, workload limits and pacing. Return to [Plan 35 · 3D.2](plan_00035_surface_storage.md#3d2-restart-checklist) for fresh paired timings. Broader migration can follow independently.
 
 ## Stage 4 — Extend to other benchmarks
@@ -262,5 +281,5 @@ Both runs acknowledged request 3 twice, had zero timeouts and returned to baseli
 | Checkpoint | Evidence and decision |
 | --- | --- |
 | A · Safety before GPU work | Approved the [Stage 2 safeguards](#stage-2-results), [scratch reuse](plan_00035_surface_storage.md#3d2-restart-checklist) and one supervised Vulkan dense pilot. Sample every 250 ms, warn at 75%, stop at 85% usage or the 2 GiB reserve, with a 15 s stall limit. |
-| B · Resume 3D.2 timings | [4K pilot](#vulkan-4k-pilot-results) collected all eight timestamp sets. [Synchronised readings](#synchronised-memory-readings) verified on both small Vulkan timing paths. Pending review before another 4K run. |
+| B · Resume 3D.2 timings | Approved after the [synchronised 4K pilot](#synchronised-4k-pilot) at `0cbbe23`. Compare Vulkan and DX12 through 1080p with one outstanding frame and the existing safeguards. |
 | C · Wider adoption | Pending |
