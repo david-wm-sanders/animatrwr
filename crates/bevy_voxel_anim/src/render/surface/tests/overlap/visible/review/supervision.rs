@@ -26,6 +26,22 @@ impl Guard {
         );
     }
 
+    fn wait_for(&self, acknowledgement: &str) {
+        let grant = self.directory.join(acknowledgement);
+        let start = Instant::now();
+        loop {
+            self.check_stop();
+            assert!(
+                start.elapsed() < Duration::from_secs(10),
+                "supervisor did not acknowledge {acknowledgement}"
+            );
+            if grant.try_exists().unwrap() {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
     pub(super) fn progress(&mut self, frame: u32, force: bool) {
         if let Some((time, last)) = self.last
             && (last == frame || (!force && time.elapsed() < Duration::from_millis(250)))
@@ -39,6 +55,28 @@ impl Guard {
 }
 
 pub(super) fn admit(app: &mut App, label: &str) {
+    request_admission(app, label, "request");
+}
+
+pub(super) fn admit_timing(app: &mut App, label: &str) {
+    request_admission(app, label, "timing");
+}
+
+// Hold the live fixture until the supervisor has sampled this exact frame.
+// Both callers are outside the measured loop, after a GPU completion wait.
+pub(super) fn boundary(app: &mut App, phase: &str) {
+    let frame = driver::completed(app);
+    let mut guard = app
+        .sub_app_mut(RenderApp)
+        .world_mut()
+        .resource_mut::<Guard>();
+    guard.progress(frame, true);
+    let request = guard.request;
+    writeln!(guard.events, "boundary\t{request}\t{phase}\t{frame}").unwrap();
+    guard.wait_for(&format!("sampled-{request}-{phase}"));
+}
+
+fn request_admission(app: &mut App, label: &str, kind: &str) {
     static NEXT: AtomicU32 = AtomicU32::new(1);
     let Some(path) = std::env::var_os("RWR_GPU_GUARD") else {
         return;
@@ -60,22 +98,10 @@ pub(super) fn admit(app: &mut App, label: &str) {
     let name = &adapter.name;
     writeln!(
         guard.events,
-        "request\t{request}\t{:?}\t{}\t{}\t{bus}\t{name}\t{label}",
+        "{kind}\t{request}\t{:?}\t{}\t{}\t{bus}\t{name}\t{label}",
         adapter.backend, adapter.vendor, adapter.device
     )
     .unwrap();
-    let grant = guard.directory.join(format!("go-{request}"));
-    let start = Instant::now();
-    loop {
-        guard.check_stop();
-        assert!(
-            start.elapsed() < Duration::from_secs(10),
-            "supervisor did not admit {label}"
-        );
-        if grant.try_exists().unwrap() {
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(10));
-    }
+    guard.wait_for(&format!("go-{request}"));
     render.insert_resource(guard);
 }

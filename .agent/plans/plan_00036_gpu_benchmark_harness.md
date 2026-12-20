@@ -1,6 +1,6 @@
 # animatrwr — Common GPU benchmark harness
 
-**Status** — [Stage 3 · Review the Vulkan 4K pilot](#vulkan-4k-pilot-results) · Live memory reading missed · [Plan 35 · 3D.2](plan_00035_surface_storage.md#3d2--prototype-whole-occupied-tiles) comparative timings paused
+**Status** — [Stage 3 · Synchronised readings verified at 256 × 256](#synchronised-memory-readings) · Checkpoint B pending · [Plan 35 · 3D.2](plan_00035_surface_storage.md#3d2--prototype-whole-occupied-tiles) comparative timings paused
 
 A rendering experiment should describe its scene, variants and measurements once. The harness should bound GPU work, watch memory independently and reject incomplete runs. A benchmark that stalls must leave enough evidence to explain where it stopped.
 
@@ -228,7 +228,24 @@ python -B tools/gpu-benchmark/supervise.py --case 'full,3840,2160,dense,3,8' --b
 
 **Telemetry gap.** The highest sampled board reading was 2,771 MiB (+736 MiB) at 1.854 s, before admission of the full-grid fixture. By 2.098 s the log showed frame 31 and the board had returned to baseline. The 250 ms poll missed the live fixture. Allocator bytes measure a different quantity and cannot establish peak board usage. Keep the current budget and the full matrix on hold.
 
-**Recommendation for review.** Before more 4K work, request a fresh supervisor reading after warm-up and again after draining, while the fixture is held. Wait for acknowledgement outside measured intervals, retain the regular watchdog and reject missing readings. Verify with CPU fixtures and a small supervised case first. Boundary readings establish live usage but can still miss transient peaks.
+### Synchronised memory readings
+
+- [x] Require fresh readings after warm-up and after draining while the timed fixture is held. Keep both waits outside measured intervals and retain the periodic watchdog.
+- [x] Test successful acknowledgement, missing and invalid requests, memory pressure and telemetry loss with CPU fixtures.
+- [x] Verify live readings in a small supervised Vulkan case before Checkpoint B. Leave further 4K work paused. Boundary readings establish live usage but can still miss transient peaks.
+
+**Verification on top of `0a0ee9e`.** The timing fixture reports the completed frame and waits up to 10 s for the supervisor to acknowledge each reading. The supervisor checks the request, frame, order and live memory limits before releasing the fixture. Both readings appear in `result.json` under `boundaries`, with timestamps in `telemetry.jsonl`. Missing readings invalidate a timed run even if the child exits successfully.
+
+The release `sparse_surface_cost` test ran twice on the RTX 5070 Ti with `RWR_CAMERA_HDR=1` and `supervise.py --case single,256,256,dense,3,8 --backend vulkan --peak-mib 2048 --resize-mib 128`. Each row used three warm-ups, eight samples and a fresh directory under `target/gpu-benchmark/`.
+
+| Run | Completed frames at readings | Board usage before / after | Idle / recovered |
+| --- | --- | --- | --- |
+| GPU timestamps · `RWR_SURFACE_GPU=1` · `sync-gpu-0a0ee9e` | 21 / 31 | 2,170 / 2,170 MiB | 1,947 / 1,947 MiB |
+| Serial latency · `RWR_SURFACE_GPU` unset · `sync-serial-0a0ee9e` | 21 / 29 | 2,169 / 2,169 MiB | 1,947 / 1,947 MiB |
+
+Both runs acknowledged request 3 twice, had zero timeouts and returned to baseline on the first recovery poll. The GPU run collected all eight timestamp sets and discarded two stale reports during collection. Allocator totals stayed constant within each run. Neither run establishes the live 4K footprint. Review a repeat of the single guarded 4K pilot before releasing the matrix.
+
+`python -B -m unittest discover -s tools/gpu-benchmark` passed 24 tests. The plugin library passed 92 tests with 61 ignored. Workspace formatting and strict all-target Clippy for `bevy_voxel_anim` passed.
 
 **Checkpoint B** — Record the approved adapters, workload limits and pacing. Return to [Plan 35 · 3D.2](plan_00035_surface_storage.md#3d2-restart-checklist) for fresh paired timings. Broader migration can follow independently.
 
@@ -245,5 +262,5 @@ python -B tools/gpu-benchmark/supervise.py --case 'full,3840,2160,dense,3,8' --b
 | Checkpoint | Evidence and decision |
 | --- | --- |
 | A · Safety before GPU work | Approved the [Stage 2 safeguards](#stage-2-results), [scratch reuse](plan_00035_surface_storage.md#3d2-restart-checklist) and one supervised Vulkan dense pilot. Sample every 250 ms, warn at 75%, stop at 85% usage or the 2 GiB reserve, with a 15 s stall limit. |
-| B · Resume 3D.2 timings | [4K pilot](#vulkan-4k-pilot-results) collected all eight timestamp sets. Pending review of live memory coverage before expanding. |
+| B · Resume 3D.2 timings | [4K pilot](#vulkan-4k-pilot-results) collected all eight timestamp sets. [Synchronised readings](#synchronised-memory-readings) verified on both small Vulkan timing paths. Pending review before another 4K run. |
 | C · Wider adoption | Pending |

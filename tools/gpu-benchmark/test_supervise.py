@@ -28,15 +28,28 @@ mode = sys.argv[1]
 def event(*fields):
     with (root / "events.tsv").open("a", encoding="utf-8") as log:
         print(*fields, sep="\t", file=log)
-def wait_for_go(seq):
-    event("request", seq, "Vulkan", 0x10DE, 0x2C05, "0000:01:00.0", "NVIDIA test", "pilot")
-    while not (root / f"go-{seq}").exists():
+def wait_for(name):
+    while not (root / name).exists():
         if (root / "STOP").exists():
             sys.exit(1)
         time.sleep(0.005)
+def wait_for_go(seq, kind="request"):
+    event(kind, seq, "Vulkan", 0x10DE, 0x2C05, "0000:01:00.0", "NVIDIA test", "pilot")
+    wait_for(f"go-{seq}")
 wait_for_go(1)
 event("frame", 1, 1)
-if mode == "success":
+if mode.startswith("timed"):
+    wait_for_go(2, "timing")
+    event("frame", 2, 21)
+    if mode == "timed-no-readings":
+        sys.exit(0)
+    event("boundary", 2, "before", 21)
+    wait_for("sampled-2-before")
+    event("frame", 2, 31)
+    if mode != "timed-no-after":
+        event("boundary", 2, "after", 31)
+        wait_for("sampled-2-after")
+elif mode == "success":
     wait_for_go(2)
     event("frame", 2, 21)
 elif mode == "failure":
@@ -163,6 +176,62 @@ class SupervisorTests(unittest.TestCase):
         self.assertIsNone(report["stop_reason"])
         with self.assertRaises(FileExistsError):
             run.run()
+
+    def test_live_readings_are_fresh_and_bracket_timing(self):
+        def query():
+            if not (self.output / "go-2").exists() or (self.output / "sampled-2-after").exists():
+                return [GPU]
+            # The live values fit even though a second admission would fail.
+            growth = 11510 if (self.output / "sampled-2-before").exists() else 11500
+            return [replace(GPU, used=GPU.used + growth, free=GPU.free - growth)]
+
+        self.trial("timed", query).run()
+        result = self.result()
+        self.assertEqual(result["boundaries"], {
+            "before": {"request": 2, "frame": 21, "used_mib": 13500, "free_mib": 2500},
+            "after": {"request": 2, "frame": 31, "used_mib": 13510, "free_mib": 2490},
+        })
+        rows = (self.output / "telemetry.jsonl").read_text(encoding="utf-8").splitlines()
+        self.assertEqual([(r["phase"], r["frame"], r["used"]) for r in map(json.loads, rows)
+                          if r["phase"] in ("before", "after")],
+                         [("before", 21, 13500), ("after", 31, 13510)])
+        self.assertTrue(result["recovered"])
+
+    def test_missing_live_readings_reject_clean_exit(self):
+        for mode in ("timed-no-readings", "timed-no-after"):
+            with self.subTest(mode=mode):
+                self.output = self.output.parent / mode
+                with self.assertRaisesRegex(Stop, "Missing synchronised"):
+                    self.trial(mode).run()
+                self.assertEqual(self.result()["exit_code"], 0)
+
+    def test_boundary_requires_current_request_and_advancing_frames(self):
+        run = self.trial()
+        run.timing_request = run.request = 2
+        run.record_frame(["frame", "2", "21"])
+        for event in ("1 before 21", "2 before 20", "2 after 21", "2 unknown 21"):
+            with self.subTest(event=event), self.assertRaises(Stop):
+                run.boundary_phase(["boundary", *event.split()])
+        run.boundaries["before"] = {"frame": 21}
+        for phase in ("before", "after"):
+            with self.subTest(phase=phase), self.assertRaises(Stop):
+                run.boundary_phase(["boundary", "2", phase, "21"])
+
+    def test_no_acknowledgement_on_unsafe_or_missing_telemetry(self):
+        for failure, reason in (([HOT], "VRAM limit"), ([], "telemetry")):
+            with self.subTest(reason=reason):
+                self.output = self.output.parent / reason
+
+                def query():
+                    if (self.output / "sampled-2-before").exists() and not (self.output / "STOP").exists():
+                        return failure
+                    return [GPU]
+
+                with self.assertRaisesRegex(Stop, reason):
+                    self.trial("timed", query).run()
+                self.assertFalse((self.output / "sampled-2-after").exists())
+                self.assertEqual(list(self.result()["boundaries"]), ["before"])
+                self.assertTrue(self.result()["recovered"])
 
     def test_exclusive_until_recovery(self):
         lock = self.output.parent / "guard.lock"

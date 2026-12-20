@@ -43,11 +43,14 @@ class Run:
         self.monitor = monitor
         self.timing = timing
         self.backend = backend
+        self.timing_request = None
+        self.boundaries = {}
         self.result = {
             "case": case, "backend": backend, "command": command, "budget_mib": asdict(budget),
             "timing_seconds": asdict(timing), "pacing": "serial", "peak_used_mib": 0,
             "last_frame": None, "stop_reason": None, "exit_code": None, "recovered": None,
             "test_stop_growth_mib": test_stop_growth_mib,
+            "boundaries": self.boundaries,
             "settings": {key: os.environ[key] for key in (
                 "RWR_CAMERA_HDR", "RWR_SURFACE_GPU"
             ) if key in os.environ},
@@ -72,22 +75,47 @@ class Run:
         return gpu
 
     def admit(self, fields, gpu):
-        _, sequence, backend, vendor, device, bus, name, label = fields
+        kind, sequence, backend, vendor, device, bus, name, label = fields
+        if self.timing_request is not None:
+            raise Stop("Unexpected admission after timing began")
         if int(sequence) != self.request + 1 or backend.lower() != self.backend:
             raise Stop("Unexpected case sequence or graphics backend")
         self.monitor.match(int(vendor), int(device), bus, self.backend)
         self.budget.check(gpu, preflight=True)
         self.request += 1
+        if kind == "timing":
+            self.timing_request = self.request
+            self.result["timing_request"] = self.request
         self.progress = 0
         self.result.update(adapter=name, last_case=label, request=self.request, last_frame=None)
         (self.directory / f"go-{self.request}").touch(exist_ok=False)
 
     def record_frame(self, fields):
         _, sequence, frame = fields
-        if not self.request or int(sequence) != self.request or int(frame) <= self.progress:
+        if ("after" in self.boundaries or not self.request
+                or int(sequence) != self.request or int(frame) <= self.progress):
             raise Stop("Invalid frame progress")
         self.progress = int(frame)
         self.result["last_frame"] = self.progress
+
+    def boundary_phase(self, fields):
+        _, sequence, phase, frame = fields
+        if (int(sequence) != self.timing_request or not self.progress
+                or int(frame) != self.progress):
+            raise Stop("Memory boundary does not match the active timing frame")
+        expected = "after" if "before" in self.boundaries else "before"
+        if phase != expected or phase in self.boundaries:
+            raise Stop("Unexpected memory boundary order")
+        if phase == "after" and self.progress <= self.boundaries["before"]["frame"]:
+            raise Stop("No completed frames between memory boundaries")
+        return phase
+
+    def acknowledge(self, phase, gpu):
+        self.boundaries[phase] = {
+            "request": self.request, "frame": self.progress,
+            "used_mib": gpu.used, "free_mib": gpu.free,
+        }
+        (self.directory / f"sampled-{self.request}-{phase}").touch(exist_ok=False)
 
     def watch(self, process, baseline):
         last = time.monotonic()
@@ -110,14 +138,18 @@ class Run:
                         events.seek(position)
                         break
                     fields = line.decode().rstrip("\r\n").split("\t")
-                    if fields[0] == "request" and request is None:
+                    if fields[0] in ("request", "timing", "boundary") and request is None:
                         request = fields
                     elif fields[0] == "frame" and request is None:
                         self.record_frame(fields)
                         last = tick
                     else:
                         raise Stop("Malformed benchmark progress")
-                gpu = self.sample("running")
+                # Query after the request while the child holds its resources.
+                # Check live limits without charging the admission estimate again.
+                boundary = request is not None and request[0] == "boundary"
+                phase = self.boundary_phase(request) if boundary else "running"
+                gpu = self.sample(phase)
                 now = time.monotonic()
                 if now - self.start >= self.timing.deadline:
                     raise Stop("Elapsed deadline exceeded")
@@ -129,14 +161,19 @@ class Run:
                         and gpu.used - baseline.used >= self.test_stop_growth_mib):
                     raise Stop(f"Test VRAM growth limit reached ({self.test_stop_growth_mib} MiB)")
                 if request:
-                    if code is not None:
-                        raise Stop("Child exited before admission")
-                    self.admit(request, gpu)
+                    if process.poll() is not None:
+                        raise Stop("Child exited before supervisor acknowledgement")
+                    if boundary:
+                        self.acknowledge(phase, gpu)
+                    else:
+                        self.admit(request, gpu)
                     last = now
                 if code is not None:
                     self.result["exit_code"] = code
                     if code != 0 or not self.progress:
                         raise Stop(f"Incomplete workload or nonzero exit ({code})")
+                    if self.timing_request is not None and "after" not in self.boundaries:
+                        raise Stop("Missing synchronised memory readings")
                     if self.test_stop_growth_mib is not None:
                         raise Stop("Workload finished without triggering the test stop")
                     return

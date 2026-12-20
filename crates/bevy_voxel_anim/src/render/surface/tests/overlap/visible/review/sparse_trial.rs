@@ -420,13 +420,14 @@ fn reject_unbounded_or_invalid_cases() {
     }
 }
 
-fn allocation(app: &App, phase: &str) {
+fn memory_readings(app: &mut App, phase: &str) {
     let device = app.sub_app(RenderApp).world().resource::<RenderDevice>();
     let bytes = device
         .wgpu_device()
         .generate_allocator_report()
         .map(|r| r.total_allocated_bytes);
     eprintln!("allocator_bytes,{phase},{bytes:?}");
+    supervision::boundary(app, phase);
 }
 
 fn supervised_case() -> String {
@@ -486,7 +487,7 @@ fn run_cost(label: &str, case: &Case, profile: bool) {
     );
     let scan = scene_scan(case.scene);
     resize_view(&mut app, camera, case.size);
-    supervision::admit(&mut app, label);
+    supervision::admit_timing(&mut app, label);
     let tiles = case.tile.map(|side| (side, calibrate(&mut app, side)));
     let fixed = fixture(&app, scan, tiles);
     let status = app
@@ -510,14 +511,14 @@ fn run_cost(label: &str, case: &Case, profile: bool) {
     let world = app.sub_app(RenderApp).world();
     check_pool(world, world.resource::<Fixed>());
     driver::summary(&mut app, "warmup");
-    allocation(&app, "before");
+    memory_readings(&mut app, "before");
     if profile {
         gpu(&mut app, label, Path::Trial, case.samples);
     } else {
         serial_latency(&mut app, label, case.samples);
         driver::summary(&mut app, label);
     }
-    allocation(&app, "after");
+    memory_readings(&mut app, "after");
     let fixed = take(&mut app);
     check_pool(app.sub_app(RenderApp).world(), &fixed);
 }
