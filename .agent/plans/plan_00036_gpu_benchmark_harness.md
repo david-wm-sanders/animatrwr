@@ -1,6 +1,6 @@
 # animatrwr — Common GPU benchmark harness
 
-**Status** — [Stage 3 · Controlled stop verified](#controlled-stop-on-vulkan) · Small-case parity next · [Plan 35 · 3D.2](plan_00035_surface_storage.md#3d2--prototype-whole-occupied-tiles) comparative timings paused
+**Status** — [Stage 3 · Small-case parity passed](#small-case-image-parity) · 1080p qualification next · [Plan 35 · 3D.2](plan_00035_surface_storage.md#3d2--prototype-whole-occupied-tiles) comparative timings paused
 
 A rendering experiment should describe its scene, variants and measurements once. The harness should bound GPU work, watch memory independently and reject incomplete runs. A benchmark that stalls must leave enough evidence to explain where it stopped.
 
@@ -99,7 +99,10 @@ Use `python -B tools/gpu-benchmark/supervise.py --help` for arguments. Choose a 
 - [x] Review the dense trace together before the 8 × 8 sparse counterpart.
 - [x] Run the matched 256 × 256 Vulkan sparse pilot. Check tile occupancy, allocation stability, completion and memory recovery.
 - [x] Exercise an intentionally low stop threshold safely, inspect the report and confirm no orphan process remains.
-- [ ] Compare dense and sparse storage with the same guard at small sizes, then 1080p. Include a two-page case and resize. Verify image parity, complete samples, stable allocations after warm-up and recovery between cases on Vulkan and DX12.
+- [x] Isolate one supervised parity fixture per invocation. Check unfiltered dense results against both compacted storage paths.
+- [x] Verify small Vulkan cases, including a resized two-page overlap and both tile sizes on the full grid.
+- [x] Repeat the same small cases on DX12. Keep per-backend references separate.
+- [ ] Qualify 1080p and complete paired sampling checks with the same guard. Verify image parity, complete samples, stable allocations after warm-up and recovery between cases on Vulkan and DX12.
 - [ ] Review the measured headroom and projected 4K peak before authorising one short 4K case. Inspect its trace before releasing the full matrix. Any failed guard or unexplained sustained growth pauses progression.
 
 ### Single-case qualification
@@ -149,6 +152,30 @@ The two pilots verify pacing and recovery on one small Vulkan case. Image parity
 - The supervisor wrote `STOP` and withheld the resize grant. The Rust test acknowledged shutdown via its guard assertion and exited 101. The supervisor returned 1 with the expected test reason. No timed samples were collected.
 - The first recovery reading was 6,309 MiB. The wrapper PID and test executable were both absent afterwards. No forced termination or retry was needed.
 - All 20 CPU tests passed with `python -B -m unittest discover -s tools/gpu-benchmark`, including preflight refusal, a controlled stop after progress and a missed trigger.
+
+### Small-case image parity
+
+Based on `b197176`. The [parity fixture](../../crates/bevy_voxel_anim/src/render/surface/tests/overlap/visible/review/sparse_trial.rs) accepts one supervised `scene,width,height,tile` request. It replaces the previous automatic 1080p and 4K loop. The CPU tests reject a missing case, invalid scene, extra timing fields, a zero dimension and 4K. All 92 plugin tests passed (60 ignored), along with workspace formatting and strict plugin Clippy.
+
+Use the [dense pilot command](#vulkan-dense-pilot) with the exact test ending in `::sparse_trial::sparse_surfaces_match_hardware`, one fresh output directory per case and the chosen backend. The linear camera, 4× MSAA, paused pose and 16 px cutoff stay fixed. Keep profiling disabled. Check the unfiltered dense reference first. This bypasses the shared visibility scratch, so matching errors in the two compacted paths cannot hide stale masks. Compare occupied winners and empty depths before sorting, then packed overlay bits and resolved RGBA bytes. Reconstruct sparse slots by draw, pixel and sample lane.
+
+**Results · 20 December 2026.** RTX 5070 Ti, driver 617.42, same release binary on Vulkan and DX12. All five cases passed on each backend. Each backend checked 1,949,568 sample lanes per storage path, including empty depths. All 40 file comparisons matched their own backend's unfiltered reference exactly (two files × two layouts × five cases × two backends).
+
+| `--case` | Draws / pages | Occupied / reserved tiles | Dense winners | Sparse pool + directory | Change |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `single,256,256,8` | 1 / 1 | 138 / 152 | 0.88 MiB | 0.59 MiB | −32.7% |
+| `overlap,513,387,8` | 2 / 2 | 538 / 592 | 3.71 MiB | 2.32 MiB | −37.6% |
+| `partial,512,512,8` | 42 / 1 | 1,518 / 1,670 | 9.12 MiB | 6.53 MiB | −28.4% |
+| `full,512,512,8` | 266 / 2 | 2,197 / 2,417 | 8.02 MiB | 9.46 MiB | +17.9% |
+| `full,512,512,4` | 266 / 2 | 5,547 / 6,102 | 8.02 MiB | 6.00 MiB | −25.2% |
+
+**Why 8 × 8 grows on the full grid.** Dense storage covers 131,351 pixel positions summed across the 266 clipped character rectangles. Each occupied tile reserves all 64 positions for one character, even at its edges. The 2,197 occupied tiles already cover 140,608 positions (+7.0%). At four samples of 16 bytes each per pixel, each tile costs 4 KiB. The 220 spare tiles add 880 KiB and the directory adds 14,800 bytes. Together these explain the 17.9% increase in winner storage. The [earlier 1080p and 4K cases](plan_00035_surface_storage.md#3d2-correctness-and-storage) had larger projected characters and saved space with both tile sizes.
+
+Both backends completed 143/143 updates each with zero timeouts. All ten processes passed all three admissions and the first recovery reading. Maximum sampled board growth above each run's initial usage was 227 MiB on Vulkan and 464 MiB on DX12. The largest positive post-exit difference was 26 MiB. These are correctness runs with readbacks. They establish neither throughput nor a safe 4K budget.
+
+**Backend difference.** Resolved and packed alpha matched across backends. Resolved RGB was identical for the single view. The overlap (194 pixels) and each full grid (422 pixels) differed by at most one channel level. Of 249 differing partial-grid pixels, only (336, 322) exceeded one level. Vulkan produced RGB (122, 124, 117), DX12 (111, 111, 111). The first packed sample at that pixel was coloured on Vulkan and opaque black on DX12 before resolve. The discrepancy already exists in the unfiltered controls. Keep separate references and track this sample independently of scratch reuse.
+
+**Evidence.** Logs and captures under `target/gpu-benchmark/parity-small-b197176/<backend>/<case>/` use hyphens in place of commas. The [capture skill](../skills/smart-cargo-target-dir-cleaning-strategy/SKILL.md#compare-experiment-captures) recorded the `reference/` files and compared `dense/` and `sparse/`. Settings, hashes and comparison reports are under `experiments/gpu-benchmark/parity-small-b197176/<backend>/<case>/`. The release executable hash is in the settings. Installed XML inputs were shared locally and were not independently hashed.
 
 **Checkpoint B** — Record the approved adapters, workload limits and pacing. Return to [Plan 35 · 3D.2](plan_00035_surface_storage.md#3d2-restart-checklist) for fresh paired timings. Broader migration can follow independently.
 
