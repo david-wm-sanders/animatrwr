@@ -44,6 +44,7 @@ pub(super) enum Dialog {
     Closed,
     Help,
     Languages,
+    Opacity,
     ConfirmQuit,
 }
 
@@ -60,6 +61,7 @@ shortcuts!(
     ToggleColours,
     CycleRotation,
     CycleVisibility,
+    ShowOpacity,
     TakePhoto,
     TogglePlayback,
     PreviousClip,
@@ -96,6 +98,7 @@ pub(super) enum Control {
     Colours,
     Rotation,
     Diagnostics,
+    Opacity,
     Play,
     Previous,
     Next,
@@ -156,6 +159,7 @@ impl Control {
             Self::Colours => &[KeyCode::KeyC],
             Self::Rotation => &[KeyCode::F6],
             Self::Diagnostics => &[KeyCode::F7],
+            Self::Opacity => &[KeyCode::F8],
             Self::Play => &[KeyCode::Space],
             Self::Previous => &[KeyCode::KeyP, KeyCode::ArrowLeft],
             Self::Next => &[KeyCode::KeyN, KeyCode::ArrowRight],
@@ -215,7 +219,7 @@ pub(super) struct Availability<'w, 's> {
 impl Availability<'_, '_> {
     pub fn reason(&self, id: Control) -> Option<Unavailable> {
         match id {
-            Control::Photo | Control::PrevModel | Control::NextModel
+            Control::Photo | Control::Opacity | Control::PrevModel | Control::NextModel
                 if *self.mode != ViewerMode::SingleModel =>
             {
                 Some(Unavailable::SingleOnly)
@@ -282,6 +286,7 @@ impl Frame {
                 Control::Grid,
                 Control::Search,
                 Control::Help,
+                Control::Opacity,
                 Control::Language,
             ]
             .into_iter()
@@ -388,7 +393,7 @@ fn menu_bindings() -> impl Scene {
             --
             Action::<Dismiss>::new()
             ActionSettings {consume_input:true}
-            Bindings [ Binding(KeyCode::Escape) -- Binding(KeyCode::F1) ]
+            Bindings [ Binding(KeyCode::Escape) -- Binding(KeyCode::F1) -- Binding(KeyCode::F8) ]
         ]
         Toolbar
         ContextPriority::<Toolbar>::new(5)
@@ -405,6 +410,7 @@ fn menu_bindings() -> impl Scene {
 pub(super) struct OptionalControls<'w> {
     cycle: Option<Res<'w, super::ShowRotationCycle>>,
     diagnostics: Option<Res<'w, bevy_voxel_anim::diagnostics::VisibilityDiagnostics>>,
+    preferences: Res<'w, bevy_voxel_anim::VoxelRenderPreferences>,
 }
 
 impl OptionalControls<'_> {
@@ -412,8 +418,35 @@ impl OptionalControls<'_> {
         match control {
             Control::Rotation => self.cycle.is_some(),
             Control::Diagnostics => self.diagnostics.is_some(),
+            Control::Opacity => {
+                self.preferences.path() == bevy_voxel_anim::VoxelPath::ComputeDirect
+            }
             _ => true,
         }
+    }
+}
+
+fn single_bindings<F: FnMut(Control) -> CustomInput>(
+    bind: &mut F,
+    show_opacity: bool,
+) -> impl Scene + use<F> {
+    let opacity = show_opacity.then(|| {
+        bsn_list! {
+            @shortcut::<ShowOpacity>(Control::Opacity, bind(Control::Opacity))
+        }
+    });
+    bsn! {
+        SingleView
+        ContextPriority::<SingleView>::new(2)
+        Actions<SingleView> [
+            {opacity}
+            --
+            @shortcut::<TakePhoto>(Control::Photo, bind(Control::Photo))
+            --
+            @shortcut::<PrevModel>(Control::PrevModel, bind(Control::PrevModel))
+            --
+            @shortcut::<NextModel>(Control::NextModel, bind(Control::NextModel))
+        ]
     }
 }
 
@@ -439,6 +472,7 @@ fn spawn_controller(
             @shortcut::<CycleRotation>(Control::Rotation, bind(Control::Rotation))
         }
     });
+    let single = single_bindings(&mut bind, optional.enabled(Control::Opacity));
     let camera = motion::bindings(&mut bind);
     let picker = picker::bindings();
     let faster = bind(Control::Faster);
@@ -493,15 +527,7 @@ fn spawn_controller(
             --
             @shortcut::<StepForward>(Control::Step, bind(Control::Step))
         ]
-        SingleView
-        ContextPriority::<SingleView>::new(2)
-        Actions<SingleView> [
-            @shortcut::<TakePhoto>(Control::Photo, bind(Control::Photo))
-            --
-            @shortcut::<PrevModel>(Control::PrevModel, bind(Control::PrevModel))
-            --
-            @shortcut::<NextModel>(Control::NextModel, bind(Control::NextModel))
-        ]
+        @single
         GridView
         ContextPriority::<GridView>::new(3)
         Actions<GridView> [
@@ -685,9 +711,14 @@ fn revalidate(
     dismiss: Single<&TriggerState, With<Action<Dismiss>>>,
     keys: Res<ButtonInput<KeyCode>>,
 ) {
-    if matches!(*dialog, Dialog::Help | Dialog::Languages)
+    let close_key = match *dialog {
+        Dialog::Opacity => KeyCode::F8,
+        Dialog::Help | Dialog::Languages => KeyCode::F1,
+        Dialog::Closed | Dialog::ConfirmQuit => KeyCode::Escape,
+    };
+    if !matches!(*dialog, Dialog::Closed | Dialog::ConfirmQuit)
         && **dismiss == TriggerState::Fired
-        && keys.any_just_pressed([KeyCode::F1, KeyCode::Escape])
+        && keys.any_just_pressed([close_key, KeyCode::Escape])
     {
         *dialog = Dialog::Closed;
     }
@@ -697,12 +728,15 @@ fn revalidate(
         frame
             .requests
             .retain(|&id| availability.reason(id).is_none());
-        if frame.has(Control::Help) || frame.has(Control::Language) {
-            *dialog = if frame.has(Control::Help) {
-                Dialog::Help
-            } else {
-                Dialog::Languages
-            };
+        if let Some(open) = [
+            (Control::Help, Dialog::Help),
+            (Control::Language, Dialog::Languages),
+            (Control::Opacity, Dialog::Opacity),
+        ]
+        .into_iter()
+        .find_map(|(control, target)| frame.has(control).then_some(target))
+        {
+            *dialog = open;
             frame.requests.clear();
         }
     }

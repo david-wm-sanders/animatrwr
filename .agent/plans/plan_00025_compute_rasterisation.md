@@ -74,6 +74,14 @@ The branches are alternatives. Both retain the [8-byte source record](../../crat
 - [ ] Compare coverage masks at one and four samples per pixel. Check sample placement and edge rules on each backend. Preserve individual owners until shading and resolve. Inspect slow camera motion for holes, shimmer and unstable ties.
 - [ ] Compare direct per-point footprint traversal with tiled processing for large close-ups. Include binning, temporary storage and worst-case overlap in the cost.
 
+### Analytical coverage for screen-aligned billboards
+
+**Future experiment after the 4× reference.** For an isolated axis-aligned square, intersect its projected bounds with the unit pixel. The horizontal overlap length multiplied by the vertical overlap length gives the exact fraction of the pixel covered. Test whether this improves moving edges or reduces storage at comparable quality.
+
+- [ ] Start with isolated squares, subpixel motion, corners and clipped edges. Compare against a densely supersampled reference and reuse [Plan 18’s 2× and 4× comparisons](plan_00018_voxel_rendering.md#compare-2x-and-4x-msaa). Check the projected footprint before assuming axis alignment.
+- [ ] Test adjacent and overlapping points, biased outlines and opaque blockers. Two half-covered squares may cover the same half of a pixel or opposite halves. A scalar coverage fraction alone cannot distinguish those cases. Compare exact visible subregions with a fallback to sampled ownership in ambiguous pixels.
+- [ ] Keep geometric coverage separate from authored opacity. Preserve [independent cloud winners](../../crates/bevy_voxel_anim/docs/render-architecture.md#surface-opacity-contract) and verify composition against scene depth. Measure edge stability, GPU time, scratch storage and the fraction of pixels needing fallback before considering integration.
+
 ### Coarse visibility and atomic contention
 
 Use the [Plan 18 footprint measurements and cache experiments](plan_00018_voxel_rendering.md#visibility-reuse-and-projected-footprint) to guide Stages 3–4. The following are research options. A hybrid draw can keep extra points for hardware to resolve. A compute rasteriser that supplies final colour must still resolve the actual winning samples at full resolution.
@@ -167,6 +175,8 @@ Repeated characters can share source bytes. Each independently posed instance cu
 
 ## Stage 9 — Integrate with Bevy
 
+- [ ] Follow the host’s [camera colour policy](plan_00027_point_cloud_render_strategies.md#camera-colour-policy). Test native linear blending into `Rgba16Float` alongside the 8-bit sRGB path. Reuse [Plan 35’s transparent panel check](plan_00035_surface_storage.md#sampleable-camera-colour) after voxel composition and verify the final SDR conversion. Account for the camera attachments separately from compute scratch when comparing staged and fused skinning.
+
 **Preferred architecture** — Run the voxel rasteriser between Bevy’s opaque and transparent passes. Read the current view’s completed opaque depth so walls and other solid meshes can reject hidden work. Composite opaque voxel colour and depth into the same view before Bevy draws transparent objects. Keep the [Stage 5 fade](#stage-5--restore-outlines-and-surface-opacity) in the transparent phase.
 
 **Control and fallback** — Keep a simpler route that computes winners without reading scene depth and queues opaque composition in `Opaque3d`. Use it for comparisons, devices without suitable depth access and isolated Photographrwr views with no external occluders. Both routes depth-test the final composition.
@@ -218,6 +228,11 @@ flowchart TD
 
 ### 9.4 — Investigate overlapping transparency
 
+**[D.6 cost reference](plan_00018_voxel_rendering.md#7c7d6-results).** The full-grid hardware trial spends more GPU time gathering winners and scanning rectangles than drawing owners on both backends. Time the tile directory, batched gather and rasteriser independently. A faster compositor could benefit both approaches. Compare rasterisers with the same candidate lists, sample order and composition rules so changes in those costs stay visible.
+
+**A → C handover.** Use [High's hardware atlas and compute compositor](plan_00035_surface_storage.md#stage-2a--pack-hardware-surfaces-into-an-atlas) as the comparison for fully tiled compute. Replace hardware winner selection first, keeping the same composition rules. Compare per-sample owners, depths and colours before considering fusion inside a workgroup.
+
+- [ ] Start with the [two-ghost reference](plan_00035_surface_storage.md#stage-2--establish-the-overlap-reference), then test [sparse tiled independent surfaces](plan_00035_surface_storage.md#stage-3--prototype-sparse-tiled-independent-surfaces). Bin by cloud instance and tile. Preserve the nearest point or outline per cloud at each sample before sorting. A tile may have one workgroup and many independent surfaces.
 - [ ] Reverse the camera around two fading characters and intersect them with a transparent Bevy mesh. Record where back-to-front item sorting fails because the nearest surface changes across the image. A single fullscreen transparent item has only one sort position.
 - [ ] Compare bounded character layers, a limited number of depth layers per sample and Bevy’s order-independent transparency support. Check custom shader integration, MSAA compatibility, overflow, memory and ordering with non-voxel objects. Feed only each character’s winning surface into blending to avoid opacity accumulation through the body.
 - [ ] Document the supported overlap cases and fallback before extending the experiment beyond a single fading character.

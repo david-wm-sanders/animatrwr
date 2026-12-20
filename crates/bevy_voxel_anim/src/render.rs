@@ -12,6 +12,7 @@ mod queue;
 mod shared_index_buffer;
 mod skinning;
 pub(crate) mod status;
+mod surface;
 #[cfg(test)]
 mod uniform_tests;
 pub(crate) mod visibility;
@@ -139,6 +140,9 @@ fn register_paths(app: &mut App) {
     if compute {
         bevy::asset::embedded_asset!(app, "skin_centres.wesl");
     }
+    if request.path() == VoxelPath::ComputeDirect {
+        bevy::asset::embedded_asset!(app, "surface_composite.wesl");
+    }
     if visibility {
         bevy::asset::embedded_asset!(app, "voxel_visibility.wesl");
     }
@@ -162,7 +166,8 @@ fn register_paths(app: &mut App) {
         }
         VoxelPath::ComputeIndirect => indirect::register(render),
         VoxelPath::GpuIndirect => indirect::gpu::register(render),
-        VoxelPath::ComputeDirect | VoxelPath::VertexDirect => {}
+        VoxelPath::ComputeDirect => surface::register(render),
+        VoxelPath::VertexDirect => {}
     }
 }
 
@@ -253,6 +258,10 @@ fn startup_only_installs_requested_render_resources() {
         );
         let world = app.sub_app_mut(RenderApp).world_mut();
         world.run_schedule(RenderStartup);
+        assert_eq!(
+            world.contains_resource::<surface::Surfaces>(),
+            path == ComputeDirect
+        );
         assert_eq!(
             world.contains_resource::<indirect::hybrid::Hybrid>(),
             compact

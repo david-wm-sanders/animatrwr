@@ -1,7 +1,7 @@
 use super::*;
 use crate::plugins::viewer::input::ToggleColours;
 use crate::plugins::viewer::{
-    i18n,
+    ShowRotationCycle, i18n,
     tests::{embedded_viewer_with, type_key, with_catalog},
 };
 use bevy::{ecs::system::RunSystemOnce, input_focus::InputDispatchPlugin};
@@ -452,7 +452,7 @@ fn rotation_controls_are_absent_without_opt_in() {
             .any(|&c| c == Control::Rotation)
     );
     for grid in [false, true] {
-        let (left, right) = menu::reference(world.resource::<Controls>(), grid, false, false);
+        let (left, right) = menu::reference(world.resource::<Controls>(), grid, |_| false);
         assert!(!left.contains("F6") && !right.contains("F6"));
     }
     type_key(&mut app, KeyCode::F6, "");
@@ -1174,12 +1174,9 @@ fn translated_help_distinguishes_shared_keys_and_disabled_controls() {
         let messages = world.resource::<Controls>();
         assert!(help.contains(&messages.msg_model_no_alternatives()));
         for grid in [false, true] {
-            let (left, right) = menu::reference(
-                messages,
-                grid,
-                world.contains_resource::<ShowRotationCycle>(),
-                false,
-            );
+            let (left, right) = menu::reference(messages, grid, |id| {
+                id == Control::Rotation && world.contains_resource::<ShowRotationCycle>()
+            });
             let help = format!("{left}\n{right}");
             let (m, q, e) = if grid {
                 (
@@ -1273,12 +1270,9 @@ fn every_registered_control_has_translated_help_in_its_view() {
         let world = app.world();
         let messages = world.resource::<Controls>();
         for grid in [false, true] {
-            let (left, right) = menu::reference(
-                messages,
-                grid,
-                world.contains_resource::<ShowRotationCycle>(),
-                false,
-            );
+            let (left, right) = menu::reference(messages, grid, |id| {
+                id == Control::Rotation && world.contains_resource::<ShowRotationCycle>()
+            });
             let help = format!("{left}\n{right}");
             for id in registered_controls(world) {
                 let title = presentation::title(id, grid, messages);

@@ -1,0 +1,2 @@
+# Keep the replay checksum stable and preserve diff context on blank lines.
+surface73.patch text eol=lf whitespace=-blank-at-eol

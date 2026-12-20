@@ -90,6 +90,23 @@ rotation-corrected-slerp = Corrected SLERP
 # $high (String)
 rotation-local-transport = Local transport ({ $low }°–{ $high }°)
 
+## Surface opacity
+## Single-view preview. Closing the panel leaves the current effect in place.
+
+opacity-title = Surface opacity
+opacity-uniform = Uniform
+opacity-sweep = Boots to hat
+opacity-reveal = Reveal (%)
+opacity-fade-in = Fade in
+opacity-fade-out = Fade out
+opacity-duration = Duration (s)
+# Time spent accelerating and decelerating at each end.
+opacity-easing = Easing (ms)
+# Width is a multiple of character height. Padding is in local model units.
+opacity-width = Band width (×)
+opacity-padding = Padding (units)
+opacity-reset = Off / reset
+
 ## Photography
 
 photo-save = Save photograph

@@ -20,6 +20,7 @@ const CORAL: Pixel = [255, 117, 102, 255];
 pub(super) enum Icon {
     Bone,
     Rotation,
+    Opacity,
     Camera,
     Play,
     Pause,
@@ -63,6 +64,7 @@ impl Icons {
         let variants = [
             Icon::Bone,
             Icon::Rotation,
+            Icon::Opacity,
             Icon::Camera,
             Icon::Play,
             Icon::Pause,
@@ -140,6 +142,12 @@ impl Icon {
                 GOLD
             }
             Self::Rotation => sprite(x, y, 0x381c_2221_8142_3c00, MINT),
+            // A half-dithered disc remains legible at the smallest toolbar size.
+            Self::Opacity => match radius {
+                37..=49 => LIGHT,
+                0..=36 if x < 8 || (x + y) % 2 == 0 => MINT,
+                _ => CLEAR,
+            },
             Self::Play if (4..=13).contains(&x) && (2 * y - 15).abs() <= 17 - x => MINT,
             Self::Pause if (3..=12).contains(&y) && matches!(x,3..=6|9..=12) => GOLD,
             Self::Replay if (2..=7).contains(&x) && (2..=7).contains(&y) && y >= x => LIGHT,

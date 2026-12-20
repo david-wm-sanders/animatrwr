@@ -159,6 +159,8 @@ python tools/voxel-visibility/sweep/sweep.py --output target/voxel-visibility/21
 
 ## Stage 5 — Try reduced-resolution depth
 
+Keep 4× MSAA fixed for this experiment. [Plan 18’s deferred 2× versus 4× comparison](plan_00018_voxel_rendering.md#compare-2x-and-4x-msaa) changes the sample count at full resolution separately.
+
 Start with a 400 × 300 visibility grid for an 800 × 600 image. A quarter as many cells does not guarantee a fourfold speedup. Keep the hardware draw at full resolution.
 
 | Variant | Conservative rule | What it can save |
@@ -178,6 +180,8 @@ Start with a 400 × 300 visibility grid for an 800 × 600 image. A quarter as ma
 **Checkpoint C** — Choose whether tile ownership is worth its setup cost. Record adapter requirements and the fallback. Revisit fusion only if scan time or intermediate traffic remains material.
 
 ## Stage 7 — Give each tile one owner
+
+Here the owner is the workgroup responsible for opaque visibility. Exclude fading clouds from the opaque occluder depth. [Plan 35](plan_00035_surface_storage.md#stage-3--prototype-sparse-tiled-independent-surfaces) can reuse the binning work, but overlapping translucent clouds each need an independent winner per sample.
 
 - [ ] Bin projected bounds into 8 × 8 and 16 × 16 pixel tiles. Give each tile one workgroup and each sample one owner. Resolve the tile locally and write completed depths once.
 - [ ] Include bin construction, duplicated large footprints, list storage, imbalance and overflow recovery. Force a hotspot and list overflow. Fall back safely without consuming partial results.

@@ -1,0 +1,1079 @@
+diff --git a/Cargo.toml b/Cargo.toml
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -45,7 +45,7 @@
+ visibility-probe = ["bevy_voxel_anim/visibility-probe"]
+ 
+ [[example]]
+-name = "voxel_visibility"
++name = "surface73"
+ path = "tools/voxel-visibility/main.rs"
+ required-features = ["visibility-probe"]
+ 
+diff --git a/crates/bevy_voxel_anim/src/render/diagnostics/fade.rs b/crates/bevy_voxel_anim/src/render/diagnostics/fade.rs
+new file mode 100644
+--- /dev/null
++++ b/crates/bevy_voxel_anim/src/render/diagnostics/fade.rs
+@@ -0,0 +1,242 @@
++use super::{Draw, Inputs, VisibilityProbe};
++use bevy::{
++    prelude::*,
++    render::{render_resource::*, renderer::RenderDevice},
++};
++const COLOR: TextureFormat = TextureFormat::Rgba8UnormSrgb;
++const DEPTH: TextureFormat = bevy::core_pipeline::core_3d::CORE_3D_DEPTH_FORMAT;
++pub(super) struct Pipes {
++    ids: CachedRenderPipelineId,
++    control: CachedRenderPipelineId,
++    compose: RenderPipeline,
++    _shader: Handle<Shader>,
++}
++fn pipe(device: &RenderDevice) -> RenderPipeline {
++    let module = device.create_and_validate_shader_module(ShaderModuleDescriptor {
++        label: Some("per sample surface opacity"),
++        source: ShaderSource::Wgsl(include_str!("fade.wgsl").into()),
++    });
++    device.create_render_pipeline(&RawRenderPipelineDescriptor {
++        label: Some("surface opacity"),
++        layout: None,
++        vertex: RawVertexState {
++            module: &module,
++            entry_point: Some("vs"),
++            buffers: &[],
++            compilation_options: default(),
++        },
++        fragment: Some(RawFragmentState {
++            module: &module,
++            entry_point: Some("fs"),
++            targets: &[Some(COLOR.into())],
++            compilation_options: default(),
++        }),
++        primitive: default(),
++        depth_stencil: None,
++        multisample: MultisampleState {
++            count: 4,
++            ..default()
++        },
++        multiview_mask: None,
++        cache: None,
++    })
++}
++pub(super) fn measure(
++    req: Res<VisibilityProbe>,
++    mut pipelines: Local<Option<Pipes>>,
++    inputs: Inputs,
++) {
++    let Some((mode, progress, result)) = &req.fade else {
++        return;
++    };
++    if result.get().is_some() {
++        return;
++    }
++    let Some((view, group, _)) = inputs
++        .views
++        .iter()
++        .find(|(v, ..)| v.viewport.zw() == req.size)
++    else {
++        return;
++    };
++    let Some((base, draws)) = inputs.draws(view, false) else {
++        return;
++    };
++    let Some(front) = draws.iter().find(|d| d.count == 1923 * 6) else {
++        return;
++    };
++    let Some(rear) = draws.iter().find(|d| d.count == 2009 * 6) else {
++        return;
++    };
++    assert_eq!(front.page.id(), rear.page.id());
++    let Some(rows) = inputs.table.probe_buffer() else {
++        return;
++    };
++    let Some((centres, ranges)) = inputs.scratch.posed_centres() else {
++        return;
++    };
++    let cache = &inputs.cache;
++    let device = &inputs.device;
++    let p = pipelines.get_or_insert_with(|| {
++        let shader: Handle<Shader> = inputs
++            .server
++            .load("embedded://bevy_voxel_anim/render/diagnostics/owners.wesl");
++        let mut desc = cache.get_render_pipeline_descriptor(base).clone();
++        assert_eq!(desc.multisample.count, 4);
++        desc.fragment.as_mut().unwrap().targets = vec![Some(COLOR.into())];
++        let control = cache.queue_render_pipeline(desc.clone());
++        desc.vertex.shader_defs.push("VISIBILITY_PROBE".into());
++        let fs = desc.fragment.as_mut().unwrap();
++        fs.shader = shader.clone();
++        fs.entry_point = Some("fragment".into());
++        fs.targets = vec![Some(TextureFormat::R32Uint.into())];
++        Pipes {
++            control,
++            ids: cache.queue_render_pipeline(desc),
++            compose: pipe(device),
++            _shader: shader,
++        }
++    });
++    let Some(owners) = cache.get_render_pipeline(p.ids) else {
++        return;
++    };
++    let Some(control) = cache.get_render_pipeline(p.control) else {
++        return;
++    };
++    let size = Extent3d {
++        width: 512,
++        height: 512,
++        depth_or_array_layers: 1,
++    };
++    let texture = |format, sample_count| {
++        device.create_texture(&TextureDescriptor {
++            label: None,
++            size,
++            mip_level_count: 1,
++            sample_count,
++            dimension: TextureDimension::D2,
++            format,
++            usage: TextureUsages::RENDER_ATTACHMENT
++                | if sample_count == 1 {
++                    TextureUsages::COPY_SRC
++                } else {
++                    TextureUsages::TEXTURE_BINDING
++                },
++            view_formats: &[],
++        })
++    };
++    let mut enc = device.create_command_encoder(&default());
++    let view4 = |fmt| texture(fmt, 4).create_view(&default());
++    let [front_id, rear_id] = [(); 2].map(|_| view4(TextureFormat::R32Uint));
++    let [front_z, rear_z] = [(); 2].map(|_| view4(DEPTH));
++    let color = view4(COLOR);
++    let resolved = texture(COLOR, 1);
++    let target = resolved.create_view(&default());
++    let mut draw = |points: &[&Draw],
++                    pipeline: &RenderPipeline,
++                    attachment: &TextureView,
++                    depth: &TextureView,
++                    resolve: bool| {
++        let mut pass = enc.begin_render_pass(&RenderPassDescriptor {
++            color_attachments: &[Some(RenderPassColorAttachment {
++                view: attachment,
++                depth_slice: None,
++                resolve_target: if resolve { Some(&*target) } else { None },
++                ops: Operations {
++                    load: LoadOp::Clear(default()),
++                    store: StoreOp::Store,
++                },
++            })],
++            depth_stencil_attachment: Some(RenderPassDepthStencilAttachment {
++                view: depth,
++                depth_ops: Some(Operations {
++                    load: LoadOp::Clear(0.),
++                    store: StoreOp::Store,
++                }),
++                stencil_ops: None,
++            }),
++            ..default()
++        });
++        pass.set_pipeline(pipeline);
++        pass.set_bind_group(0, &*group.main, &group.main_offsets);
++        pass.set_bind_group(1, &*group.binding_array, &[]);
++        for d in points {
++            pass.set_bind_group(2, &**d.table, &[]);
++            pass.set_bind_group(3, &**d.group, &[]);
++            pass.set_index_buffer(*d.index.slice(..), d.format);
++            pass.draw_indexed(0..d.count, 0, d.instances.clone());
++        }
++    };
++    if *mode == 0 {
++        draw(&[front], control, &color, &front_z, true);
++    } else if *mode == 8 {
++        draw(&[rear, front], control, &color, &front_z, true);
++    } else {
++        draw(&[front], owners, &front_id, &front_z, false);
++        draw(&[rear], owners, &rear_id, &rear_z, false);
++        let data = [
++            *mode,
++            progress.to_bits(),
++            ranges[front.slot as usize].start,
++            0,
++        ];
++        let params = device.create_buffer_with_data(&BufferInitDescriptor {
++            label: None,
++            usage: BufferUsages::UNIFORM,
++            contents: bytemuck::cast_slice(&data),
++        });
++        let layout = BindGroupLayout::from(p.compose.get_bind_group_layout(0));
++        let bind = device.create_bind_group(
++            "surface layers",
++            &layout,
++            &BindGroupEntries::sequential((
++                &front_id,
++                &front_z,
++                &rear_id,
++                &rear_z,
++                rows.as_entire_binding(),
++                front.page.as_entire_binding(),
++                centres.as_entire_binding(),
++                params.as_entire_binding(),
++            )),
++        );
++        let mut pass = enc.begin_render_pass(&RenderPassDescriptor {
++            color_attachments: &[Some(RenderPassColorAttachment {
++                view: &color,
++                depth_slice: None,
++                resolve_target: Some(&target),
++                ops: Operations {
++                    load: LoadOp::Clear(default()),
++                    store: StoreOp::Store,
++                },
++            })],
++            ..default()
++        });
++        pass.set_pipeline(&p.compose);
++        pass.set_bind_group(0, &*bind, &[]);
++        pass.draw(0..3, 0..1);
++    }
++    let out = device.create_buffer(&BufferDescriptor {
++        label: None,
++        size: 512 * 512 * 4,
++        usage: BufferUsages::MAP_READ | BufferUsages::COPY_DST,
++        mapped_at_creation: false,
++    });
++    enc.copy_texture_to_buffer(
++        resolved.as_image_copy(),
++        TexelCopyBufferInfo {
++            buffer: &out,
++            layout: TexelCopyBufferLayout {
++                offset: 0,
++                bytes_per_row: Some(512 * 4),
++                rows_per_image: Some(512),
++            },
++        },
++        size,
++    );
++    inputs.queue.submit([enc.finish()]);
++    out.slice(..).map_async(MapMode::Read, |r| r.unwrap());
++    device.poll(PollType::wait_indefinitely()).unwrap();
++    let pixels = out.slice(..).get_mapped_range().unwrap().to_vec();
++    result.set(pixels).unwrap();
++}
+diff --git a/crates/bevy_voxel_anim/src/render/diagnostics/fade.wgsl b/crates/bevy_voxel_anim/src/render/diagnostics/fade.wgsl
+new file mode 100644
+--- /dev/null
++++ b/crates/bevy_voxel_anim/src/render/diagnostics/fade.wgsl
+@@ -0,0 +1,95 @@
++// Isolated 4x MSAA character. Geometry and depth arbitration happen before opacity.
++// Read each winning point once and blend it over the matching opaque scene sample.
++struct Character {
++    transform: mat3x4<f32>,
++    outline: u32,
++    flags: u32,
++    base: u32,
++    widths: u32,
++}
++struct Params {
++    mode: u32,
++    progress: f32,
++    centre_start: u32,
++    pad: u32,
++}
++@group(0) @binding(0) var front_id: texture_multisampled_2d<u32>;
++@group(0) @binding(1) var front_z: texture_depth_multisampled_2d;
++@group(0) @binding(2) var scene_id: texture_multisampled_2d<u32>;
++@group(0) @binding(3) var scene_z: texture_depth_multisampled_2d;
++@group(0) @binding(4) var<storage,read> characters:array<Character>;
++@group(0) @binding(5) var<storage,read> points:array<vec2<u32>>;
++@group(0) @binding(6) var<storage,read> centres:array<vec4<f32>>;
++@group(0) @binding(7) var<uniform> settings:Params;
++@vertex fn vs(@builtin(vertex_index) i:u32)->@builtin(position) vec4<f32>{
++    let p=array<vec2<f32>,3>(vec2(-1.,-1.),vec2(3.,-1.),vec2(-1.,3.));
++    return vec4(p[i],0.,1.);
++}
++fn colour(id:u32)->vec4<f32>{
++    let item=id-1u;
++    let ch=characters[item>>15u];
++    let pt=points[ch.base+((item>>1u)&16383u)];
++    let main=unpack4x8unorm(pt.y);
++    let outline=unpack4x8unorm(ch.outline);
++    return select(main,vec4(outline.rgb,main.a*outline.a),(item&1u)!=0u);
++}
++@fragment fn fs(@builtin(position) pos:vec4<f32>,@builtin(sample_index) lane:u32)->@location(0) vec4<f32>{
++    let p=vec2<i32>(pos.xy);
++    let s=i32(lane);
++    let id=textureLoad(front_id,p,s).x;
++    let z=textureLoad(front_z,p,s);
++    var dst=vec4<f32>(0.);
++    var depth=0.;
++    // Scene test. The second actor is opaque. An analytic foreground slab
++    // covers part of the boots and has an explicit depth in front of both.
++    if settings.mode==4u || settings.mode==5u || settings.mode==9u || settings.mode==10u {
++        let rear=textureLoad(scene_id,p,s).x;
++        depth=textureLoad(scene_z,p,s);
++        dst=vec4(0.012,0.022,0.045,1.);
++        if settings.mode==10u {dst=vec4(0.);}
++        if rear!=0u { dst=colour(rear); }
++        if settings.mode!=10u && p.y>=379 && p.y<408 && p.x>=140 && p.x<282 {
++            depth=0.9;
++            dst=vec4(0.03,0.42,0.48,1.);
++        }
++        if settings.mode==9u { return dst; }
++    }
++    if settings.mode==6u {dst=vec4(1.);}
++    if settings.mode==7u {dst=vec4(0.,0.,0.,1.);}
++    if id==0u || z<depth {return dst;}
++    let pt=((id-1u)>>1u)&16383u;
++    let src=colour(id);
++    var mask=settings.progress;
++    if settings.mode==2u || settings.mode==3u || settings.mode==5u {
++        var height=centres[settings.centre_start+pt].y;
++        if settings.mode==3u {
++            let row=characters[(id-1u)>>15u];
++            height=f32((points[row.base+pt].x>>9u)&511u)-256.;
++        }
++        // Fixed range -7..65, band 6 world units, 3 extra units at each end.
++        let boundary=mix(-10.,68.,settings.progress);
++        mask=1.-smoothstep(boundary-3.,boundary+3.,height);
++    }
++    if settings.mode>=11u && settings.mode<=17u {
++        // Fix the boot and hat levels through the stride so a lifted foot
++        // cannot shift the gradient on the whole body.
++        let h=clamp(centres[settings.centre_start+pt].y/55.,0.,1.);
++        let width=2.+0.5*f32(settings.mode-11u);
++        let travel=settings.progress*(width+1.);
++        mask=smoothstep(0.,width,travel-h);
++    }
++    if settings.mode==18u {
++        // Keep a 3x-height transition independent of the clearance.
++        // Start the leading edge below the boots and finish the trailing
++        // edge above the hat. Both levels stay fixed through the stride.
++        let boots=0.;
++        let hat=55.;
++        let padding=6.;
++        let width=3.*(hat-boots);
++        let edge=mix(boots-padding,hat+padding+width,settings.progress);
++        let height=centres[settings.centre_start+pt].y;
++        mask=smoothstep(0.,width,edge-height);
++    }
++    let a=src.a*mask;
++    return vec4(src.rgb*a,a)+(1.-a)*dst;
++}
+\ No newline at end of file
+diff --git a/crates/bevy_voxel_anim/src/render/diagnostics/mod.rs b/crates/bevy_voxel_anim/src/render/diagnostics/mod.rs
+--- a/crates/bevy_voxel_anim/src/render/diagnostics/mod.rs
++++ b/crates/bevy_voxel_anim/src/render/diagnostics/mod.rs
+@@ -1,3 +1,4 @@
++#![allow(dead_code, missing_docs)]
+ //! Opt-in per-sample visibility comparisons for the headless research example.
+ //! Diagnostic passes use private targets, synchronise with the GPU and never time draws.
+ use super::{
+@@ -31,6 +32,7 @@
+ /// Install before `VoxelAnimPlugin`, without a `VisibilityProbe`.
+ #[derive(Resource)]
+ pub struct CompactBenchmark;
++mod fade;
+ mod pipelines;
+ mod redraw;
+ use pipelines::Pipelines;
+@@ -48,6 +50,7 @@
+     tile: u32,
+     redraw: bool,
+     expect_empty: bool,
++    pub fade: Option<(u32, f32, Arc<OnceLock<Vec<u8>>>)>,
+     pending: Option<Arc<OnceLock<Frame>>>,
+ }
+ 
+@@ -55,13 +58,17 @@
+     /// The tile is the maximum billboard footprint, in pixels along one axis.
+     /// The diagnostic supports the two reference resolutions and three tile sizes.
+     pub fn new(size: UVec2, tile: u32) -> Self {
+-        assert!(matches!(size.to_array(), [800, 600] | [1920, 1080]));
++        assert!(matches!(
++            size.to_array(),
++            [800, 600] | [1920, 1080] | [512, 512]
++        ));
+         assert!(matches!(tile, 8 | 16 | 64));
+         Self {
+             size,
+             tile,
+             redraw: false,
+             expect_empty: false,
++            fade: None,
+             pending: None,
+         }
+     }
+@@ -186,7 +193,7 @@
+     bevy::asset::embedded_asset!(app, "owners.wesl");
+     app.sub_app_mut(RenderApp)
+         .add_systems(ExtractSchedule, copy_request)
+-        .add_systems(Render, measure.in_set(RenderSystems::Cleanup));
++        .add_systems(Render, fade::measure.in_set(RenderSystems::Cleanup));
+ }
+ 
+ fn copy_request(mut commands: Commands, probe: Extract<Res<VisibilityProbe>>) {
+@@ -198,6 +205,8 @@
+     slot: u32,
+     entity: Entity,
+     count: u32,
++    page: &'a Buffer,
++    table: &'a BindGroup,
+     group: &'a BindGroup,
+     posed: &'a BindGroup,
+     index: &'a Buffer,
+@@ -365,6 +374,8 @@
+                     slot,
+                     entity: main.id(),
+                     count,
++                    page: &points.buffer,
++                    table: self.table.draw(entity)?.group,
+                     group,
+                     index,
+                     format,
+diff --git a/tools/voxel-visibility/main.rs b/tools/voxel-visibility/main.rs
+--- a/tools/voxel-visibility/main.rs
++++ b/tools/voxel-visibility/main.rs
+@@ -1,10 +1,5 @@
+-//! A headless, deterministic 4× MSAA comparison. See README.md for the complete matrix.
+-mod metrics;
+-
+-use animatrwr::{
+-    ViewerPlugin,
+-    plugins::viewer::{AnimationViewer, ToggleGrid},
+-};
++mod output;
++use animatrwr::{ViewerPlugin, plugins::viewer::AnimationViewer};
+ use bevy::{
+     app::ScheduleRunnerPlugin,
+     camera::RenderTarget,
+@@ -16,281 +11,265 @@
+ use bevy_voxel_anim::{
+     VoxelFallback, VoxelPath, VoxelRenderPreferences, diagnostics::VisibilityProbe, prelude::*,
+ };
+-use clap::{Parser, ValueEnum};
+ use rwr_catalog::integration::{CatalogLoading, LoadedCatalog, try_configure_rwr_source};
+ use std::{
+     path::PathBuf,
+     time::{Duration, Instant},
+ };
+-
+-const GRID: usize = 266;
+-const WARMUP: u32 = 40;
+-
+-#[derive(Resource, Parser)]
+-struct Options {
+-    #[arg(value_enum)]
+-    scene: Scene,
+-    #[arg(value_enum)]
+-    size: Size,
+-    /// Fresh directory for this scene.
+-    output: PathBuf,
+-    /// Replay compacted indirect commands against unfiltered posed billboards.
+-    #[arg(long)]
+-    redraw: bool,
+-}
+-
+-#[derive(Clone, Copy, ValueEnum)]
+-enum Size {
+-    Small,
+-    Large,
+-}
+-impl Size {
+-    fn pixels(self) -> UVec2 {
+-        match self {
+-            Self::Small => UVec2::new(800, 600),
+-            Self::Large => UVec2::new(1920, 1080),
+-        }
+-    }
+-}
+-
+-#[derive(Clone, Copy, ValueEnum, PartialEq, Eq)]
+-enum Scene {
+-    Near,
+-    Far,
+-    Full,
+-    Partial,
+-    Controls,
+-}
+-
+-impl Scene {
+-    fn count(self) -> usize {
+-        match self {
+-            Self::Full | Self::Partial => GRID,
+-            Self::Controls => 2,
+-            _ => 1,
+-        }
+-    }
+-    fn tile(self) -> u32 {
+-        match self {
+-            Self::Full => 8,
+-            Self::Partial => 16,
+-            _ => 64,
+-        }
+-    }
+-    fn offset(self) -> Vec3 {
+-        let grid = Vec3::new(0.65, 0.8, 0.65);
+-        match self {
+-            Self::Full => grid * 1933.75,
+-            Self::Partial => grid * (1933.75 * 0.3),
+-            Self::Near => Vec3::Z * 82.,
+-            Self::Far => Vec3::Z * 215.,
+-            Self::Controls => Vec3::Z * 106.,
+-        }
+-    }
+-    fn pose(self, i: u16, redraw: bool) -> Option<(String, f32, f32)> {
+-        if self == Self::Controls {
+-            if !redraw && i >= 4 {
+-                return None;
+-            }
+-            let label =
+-                ["isolated", "hidden", "tied", "front", "empty", "restored"].get(usize::from(i))?;
+-            return Some(((*label).to_owned(), 0., 0.));
+-        }
+-        match i {
+-            0..=1 => Some((format!("pause{i}"), 0., 0.)),
+-            2..=13 => Some((format!("play{:02}", i - 1), f32::from(i - 1) / 30., 0.)),
+-            14..=25 => Some((
+-                format!("orbit{:02}", i - 13),
+-                12. / 30.,
+-                f32::from(i - 13) * 1.5,
+-            )),
+-            _ => None,
+-        }
+-    }
+-}
+-
+ #[derive(Resource, Default)]
+ struct Run {
+-    ready: bool,
++    front: Option<Entity>,
+     wait: u32,
+-    tick: u16,
+-    other: Option<Entity>,
+-    pending: Option<String>,
+-}
+-
++    index: usize,
++    shots: Vec<(String, u32, f32, f32)>,
++    dir: PathBuf,
++}
+ fn setup(
+     mut cmd: Commands,
+     mut images: ResMut<Assets<Image>>,
+     cam: Single<Entity, With<Camera3d>>,
+-    opts: Res<Options>,
+ ) {
+-    let size = opts.size.pixels();
+     let target = images.add(Image::new_target_texture(
+-        size.x,
+-        size.y,
++        512,
++        512,
+         TextureFormat::Rgba8UnormSrgb,
+         None,
+     ));
+-    let mut camera = cmd.entity(*cam);
+-    camera.insert((RenderTarget::Image(target.into()), Msaa::Sample4));
+-    if opts.redraw {
+-        camera.remove::<NoIndirectDrawing>();
+-    } else {
+-        camera.insert(NoIndirectDrawing);
+-    }
+-}
+-
++    cmd.entity(*cam).insert((
++        RenderTarget::Image(target.into()),
++        Msaa::Sample4,
++        NoIndirectDrawing,
++    ));
++}
+ fn init(
++    mut models: ResMut<Assets<VoxelModelAsset>>,
+     mut cmd: Commands,
+     mut state: ResMut<Run>,
+-    opts: Res<Options>,
+-    (loading, catalog): (Res<CatalogLoading>, Res<LoadedCatalog>),
+-    models: Res<Assets<VoxelModelAsset>>,
+-    mut players: Query<(&VoxelModelRef, &AnimationSet, &mut AnimationPlayer)>,
+-    mut grid: MessageWriter<ToggleGrid>,
+-) -> Result {
+-    if state.ready || !loading.finished {
+-        return Ok(());
+-    }
+-    let Ok((model, set, mut player)) = players.single_mut() else {
+-        return Ok(());
++    loading: Res<CatalogLoading>,
++    catalog: Res<LoadedCatalog>,
++    mut players: Query<(&AnimationSet, &mut AnimationPlayer, &mut Transform)>,
++) {
++    if state.front.is_some() || !loading.finished {
++        return;
++    }
++    let Ok((set, mut player, mut t)) = players.single_mut() else {
++        return;
+     };
+-    let Some((name, _)) = catalog.models.iter().find(|(_, h)| h == &model.0) else {
+-        return Err("missing vanilla model".into());
+-    };
+-    if catalog.models.len() != GRID
+-        || name != "soldier_agent_female"
+-        || models.get(&model.0).map(|m| m.point_count) != Some(2009)
+-    {
+-        return Err(
+-            "the reference requires 266 vanilla models and soldier_agent_female with 2,009 voxels"
+-                .into(),
+-        );
+-    }
+     player.playing = false;
++    player.clip_name = "running".into();
+     player.time = 0.35;
+-    "running".clone_into(&mut player.clip_name);
+-    match opts.scene {
+-        Scene::Full | Scene::Partial => {
+-            grid.write(ToggleGrid);
+-        }
+-        Scene::Controls => {
+-            state.other = Some(spawn_voxel_character_with_playback(
+-                &mut cmd,
+-                model.0.clone(),
+-                set.0.clone(),
+-                Transform::from_xyz(0., 0., -26.),
+-                player.clone(),
+-            ));
+-        }
+-        Scene::Near | Scene::Far => {}
+-    }
+-    state.ready = true;
+-    Ok(())
+-}
+-
+-fn control_position(tick: u16, rear: bool) -> Vec3 {
+-    match (tick, rear) {
+-        (0, false) | (3 | 5, true) | (4, _) => Vec3::X * 500.,
+-        (2, _) | (_, false) => Vec3::ZERO,
+-        (_, true) => -Vec3::Z * 26.,
+-    }
+-}
+-
++    t.translation = Vec3::new(-12., 0., -43.);
++    let h = catalog
++        .models
++        .iter()
++        .find(|(n, _)| n == "soldier_cowboy_pink")
++        .unwrap();
++    let mut handle = h.1.clone();
++    if let Ok(a) = std::env::var("ALPHA73") {
++        let mut m = models.get(&handle).unwrap().clone();
++        let alpha = a.parse::<u8>().unwrap() as f32 / 255.;
++        for point in &mut m.points {
++            point.color.alpha = alpha;
++        }
++        handle = models.add(m);
++    }
++    state.front = Some(spawn_voxel_character_with_playback(
++        &mut cmd,
++        handle,
++        set.0.clone(),
++        Transform::IDENTITY,
++        player.clone(),
++    ));
++}
+ fn frame(
+     mut probe: ResMut<VisibilityProbe>,
+     mut state: ResMut<Run>,
+-    opts: Res<Options>,
+     mut players: Query<
+         (Entity, &AnimationSet, &mut AnimationPlayer, &mut Transform),
+         Without<Camera3d>,
+     >,
+     assets: Res<Assets<VoxelAnimationAsset>>,
+-    mut camera: Single<&mut Transform, With<Camera3d>>,
++    mut camera: Single<(&mut Transform, &mut Projection), With<Camera3d>>,
+     mut exit: MessageWriter<AppExit>,
+ ) -> Result {
+-    let scene = opts.scene;
+-    if !state.ready || players.iter().len() != scene.count() {
++    let Some(front) = state.front else {
+         return Ok(());
+-    }
+-    if let Some(label) = &state.pending {
+-        let Some(result) = probe.frame() else {
++    };
++    if players.iter().len() != 2 {
++        return Ok(());
++    }
++    if let Some((_, _, pending)) = &probe.fade {
++        let Some(bytes) = pending.get() else {
+             return Ok(());
+         };
+-        let expected = match scene {
+-            Scene::Partial => result.draws.len(),
+-            Scene::Controls if state.tick == 4 => 0,
+-            Scene::Controls if matches!(state.tick, 0 | 3 | 5) => 1,
+-            _ => scene.count(),
+-        };
+-        assert_eq!(result.draws.len(), expected);
+-        if scene == Scene::Full {
+-            assert_eq!(result.draws.iter().map(|d| d.points).sum::<u32>(), 562_442);
+-        }
+-        assert_eq!(result.redraw.is_some(), opts.redraw);
+-        metrics::save(
+-            &opts.output,
+-            label,
+-            result,
+-            scene == Scene::Controls || state.tick < 2,
+-        )?;
+-        state.pending = None;
+-        state.tick += 1;
+-    }
+-    let Some((label, dt, angle)) = scene.pose(state.tick, opts.redraw) else {
++        let name = &state.shots[state.index].0;
++        let path = state.dir.join(format!("{name}.png"));
++        let mut pixels = bytes.clone();
++        output::save(&path, false, 512, 512, &mut pixels)?;
++        if !name.contains('/') {
++            std::fs::write(path.with_extension("rgba"), bytes)?;
++        }
++        state.index += 1;
++        probe.fade = None;
++    }
++    let Some((_, mode, progress, t)) = state.shots.get(state.index) else {
+         exit.write(AppExit::Success);
+         return Ok(());
+     };
+-    for (id, set, mut player, mut pose) in &mut players {
+-        let lib = assets.get(&set.0).ok_or("missing animation library")?;
+-        let clip = &lib.clips[*lib
+-            .name_to_index
+-            .get("running")
+-            .ok_or("missing running clip")?];
+-        "running".clone_into(&mut player.clip_name);
+-        player.playing = false;
+-        player.time = (0.35 + dt * clip.speed).rem_euclid(clip.end_time);
+-        if scene == Scene::Controls {
+-            pose.translation = control_position(state.tick, Some(id) == state.other);
+-        }
+-    }
+-    let centre = Vec3::Y * 27.5;
+-    **camera = Transform::from_translation(
+-        centre + Quat::from_rotation_y(angle.to_radians()) * scene.offset(),
+-    )
+-    .looking_at(centre, Vec3::Y);
+-    if state.wait < WARMUP {
++    for (entity, set, mut p, mut pose) in &mut players {
++        let lib = &assets.get(&set.0).unwrap();
++        let clip = &lib.clips[*lib.name_to_index.get("running").unwrap()];
++        p.playing = false;
++        p.clip_name = "running".into();
++        p.time = if entity == front {
++            (t * clip.speed).rem_euclid(clip.end_time)
++        } else {
++            0.35
++        };
++        pose.translation = if entity == front {
++            Vec3::ZERO
++        } else if std::env::var_os("CROSS73").is_some() {
++            Vec3::new(-8., -1., 6.)
++        } else {
++            Vec3::new(-12., 0., -43.)
++        };
++    }
++    let (transform, projection) = &mut *camera;
++    **transform = Transform::from_xyz(0., 29., 108.);
++    **projection = Projection::Perspective(PerspectiveProjection {
++        fov: 38f32.to_radians(),
++        aspect_ratio: 1.,
++        near: 0.1,
++        far: 1000.,
++        ..default()
++    });
++    if state.wait < 48 {
+         state.wait += 1;
+         return Ok(());
+     }
+-    if label == "empty" {
+-        probe.capture_empty();
+-    } else {
+-        probe.capture();
+-    }
+-    state.pending = Some(label);
++    probe.fade = Some((*mode, *progress, default()));
+     Ok(())
+ }
+-
+ fn main() -> Result<AppExit> {
+-    let opts = Options::parse();
+-    std::fs::create_dir(&opts.output)?;
++    let dir = PathBuf::from(std::env::args().nth(1).unwrap());
++    std::fs::create_dir(&dir)?;
++    let mut shots = vec![];
++    for (name, mode, progress) in [
++        ("reference", 0, 1.),
++        ("empty", 1, 0.),
++        ("half", 1, 0.5),
++        ("opaque", 1, 1.),
++        ("reveal0", 2, 0.),
++        ("reveal50", 2, 0.5),
++        ("reveal100", 2, 1.),
++        ("scene", 9, 0.),
++        ("scene0", 4, 0.),
++        ("scene50", 4, 0.5),
++        ("scene100", 4, 1.),
++        ("white", 6, 0.5),
++        ("black", 7, 0.5),
++        ("bind50", 3, 0.5),
++        ("control_both", 8, 1.),
++        ("layer_both", 10, 1.),
++    ] {
++        shots.push((name.into(), mode, progress, 0.));
++    }
++    if std::env::var_os("SHORT73").is_none() {
++        for (key, mode) in [("paint", 2), ("scene", 5), ("uniform", 1), ("bind", 3)] {
++            for i in 0..120 {
++                let t = i as f32 / 30.;
++                let p = if i < 48 {
++                    i as f32 / 47.
++                } else if i < 72 {
++                    1.
++                } else {
++                    (119 - i) as f32 / 47.
++                };
++                shots.push((format!("{key}/{:04}", i + 1), mode, p, t));
++            }
++        }
++        for i in 0..12 {
++            let t = i as f32 / 30.;
++            for (kind, mode, p) in [
++                ("hardware", 0, 1.),
++                ("sweep", 2, 1.),
++                ("zero", 2, 0.),
++                ("fifty", 1, 0.5),
++                ("combined", 8, 1.),
++                ("layers", 10, 1.),
++            ] {
++                shots.push((format!("{kind}/{:04}", i + 1), mode, p, t));
++            }
++        }
++    }
++    if std::env::var_os("WIDE73").is_some() {
++        let times: Vec<_> = shots
++            .iter()
++            .filter(|(_, mode, _, _)| *mode == 2)
++            .filter(|(name, _, _, _)| name.starts_with("paint/"))
++            .map(|(_, _, progress, t)| (*progress, *t))
++            .collect();
++        assert_eq!(times.len(), 120);
++        shots.clear();
++        let variants: &[(&str, u32)] = if std::env::var_os("FIVE73").is_some() {
++            &[("w5", 17)]
++        } else {
++            &[("w2", 11), ("w25", 12), ("w3", 13)]
++        };
++        for &(key, mode) in variants {
++            for (i, &(progress, t)) in times.iter().enumerate() {
++                shots.push((format!("{key}/{:04}", i + 1), mode, progress, t));
++            }
++        }
++    }
++    let five_seconds = std::env::var_os("EASE5S73").is_some();
++    if five_seconds || std::env::var_os("SLOW73").is_some() {
++        shots.clear();
++        // Hold for 0.8 s between sweeps. Only the reveal clock changes.
++        let fade_frames = if five_seconds { 150 } else { 60 };
++        let total = 2 * fade_frames + 24;
++        for i in 0..total {
++            let t = i as f32 / 30.;
++            let u = (i.min(total - i) as f32 / fade_frames as f32).min(1.);
++            // Ramp velocity over the first and last quarter-second.
++            let ramp = 7.5 / fade_frames as f32;
++            let x = u.min(1. - u);
++            let travelled = if x < ramp {
++                0.5 * x * x / ramp
++            } else {
++                x - 0.5 * ramp
++            } / (1. - ramp);
++            let eased = if u < 0.5 { travelled } else { 1. - travelled };
++            if five_seconds {
++                shots.push((format!("eased/{:04}", i + 1), 18, eased, t));
++                continue;
++            }
++            let original = (i.min(119 - i) as f32 / 47.).clamp(0., 1.);
++            for (key, mode, progress) in [
++                ("original", 13, original),
++                ("linear", 18, u),
++                ("eased", 18, eased),
++            ] {
++                shots.push((format!("{key}/{:04}", i + 1), mode, progress, t));
++            }
++        }
++    }
+     let mut app = App::new();
+-    let root = std::env::var_os("RWR_DIR").map(PathBuf::from);
+-    try_configure_rwr_source(&mut app, root.as_deref())?;
++    try_configure_rwr_source(
++        &mut app,
++        std::env::var_os("RWR_DIR").map(PathBuf::from).as_deref(),
++    )?;
+     let start = Instant::now();
+-    let probe = VisibilityProbe::new(opts.size.pixels(), opts.scene.tile());
+     app.insert_resource(VoxelRenderPreferences::new(
+         VoxelPath::ComputeDirect,
+         VoxelFallback::RequireRequested,
+     ))
+-    .insert_resource(if opts.redraw {
+-        probe.with_redraw()
+-    } else {
+-        probe
++    .insert_resource(VisibilityProbe::new(UVec2::splat(512), 64))
++    .insert_resource(Run {
++        dir,
++        shots,
++        ..default()
+     })
+-    .insert_resource(opts)
+-    .init_resource::<Run>()
+     .add_plugins((
+         DefaultPlugins
+             .set(WindowPlugin {
+@@ -299,7 +278,7 @@
+                 ..default()
+             })
+             .disable::<WinitPlugin>(),
+-        ScheduleRunnerPlugin::run_loop(Duration::from_millis(12)),
++        ScheduleRunnerPlugin::run_loop(Duration::from_millis(4)),
+         VoxelAnimPlugin,
+         ViewerPlugin,
+     ))
+@@ -321,7 +300,7 @@
+         ),
+     )
+     .add_systems(Last, move || {
+-        assert!(start.elapsed() < Duration::from_secs(90), "audit timeout");
++        assert!(start.elapsed() < Duration::from_secs(140), "timeout");
+     });
+     Ok(app.run())
+ }
+diff --git a/tools/voxel-visibility/output.rs b/tools/voxel-visibility/output.rs
+new file mode 100644
+--- /dev/null
++++ b/tools/voxel-visibility/output.rs
+@@ -0,0 +1,121 @@
++//! Encode a validated capture and publish only a complete PNG.
++use bevy::color::{ColorToPacked, LinearRgba, Srgba};
++use std::{
++    fs,
++    io::{self, Write},
++    path::Path,
++};
++use tempfile::NamedTempFile;
++
++// MSAA averages opaque samples with transparent black in linear light. PNG
++// stores straight RGB, so undo that coverage weighting before encoding.
++fn straighten_alpha(rgba: &mut [u8]) {
++    for pixel in rgba.as_chunks_mut::<4>().0 {
++        match pixel[3] {
++            0 => pixel.fill(0),
++            255 => {}
++            _ => {
++                let mut color = LinearRgba::from(Srgba::from_u8_array(*pixel));
++                color.red /= color.alpha;
++                color.green /= color.alpha;
++                color.blue /= color.alpha;
++                // Bevy clamps and rounds when packing the sRGB channels.
++                *pixel = Srgba::from(color).to_u8_array();
++            }
++        }
++    }
++}
++
++fn encode(out: impl Write, width: u32, height: u32, rgba: &mut [u8]) -> io::Result<()> {
++    straighten_alpha(rgba);
++    let mut encoder = png::Encoder::new(out, width, height);
++    encoder.set_color(png::ColorType::Rgba);
++    encoder.set_depth(png::BitDepth::Eight);
++    encoder.set_source_srgb(png::SrgbRenderingIntent::Perceptual);
++    let mut writer = encoder.write_header().map_err(io::Error::other)?;
++    writer.write_image_data(rgba).map_err(io::Error::other)?;
++    writer.finish().map_err(io::Error::other)
++}
++
++pub fn save(
++    path: &Path,
++    overwrite: bool,
++    width: u32,
++    height: u32,
++    rgba: &mut [u8],
++) -> io::Result<()> {
++    let parent = path
++        .parent()
++        .filter(|p| !p.as_os_str().is_empty())
++        .unwrap_or_else(|| Path::new("."));
++    fs::create_dir_all(parent)?;
++    let mut file = NamedTempFile::new_in(parent)?;
++    encode(&mut file, width, height, rgba)?;
++    file.flush()?;
++    // Enforce the policy at publication even if another process created the
++    // destination after CLI validation.
++    if overwrite {
++        file.persist(path)?;
++    } else {
++        file.persist_noclobber(path)?;
++    }
++    Ok(())
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use std::io::Cursor;
++
++    #[test]
++    fn rgba_round_trip_preserves_partial_alpha_and_clears_hidden_colour() {
++        let mut bytes = Vec::new();
++        let mut pixels = [12, 34, 56, 255, 40, 50, 60, 128, 77, 88, 99, 0];
++        encode(&mut bytes, 3, 1, &mut pixels).unwrap();
++        let mut reader = png::Decoder::new(Cursor::new(bytes)).read_info().unwrap();
++        assert_eq!(
++            reader.info().srgb,
++            Some(png::SrgbRenderingIntent::Perceptual)
++        );
++        let mut result = [0; 12];
++        let info = reader.next_frame(&mut result).unwrap();
++        assert_eq!((info.width, info.height), (3, 1));
++        assert_eq!(info.color_type, png::ColorType::Rgba);
++        assert_eq!(info.bit_depth, png::BitDepth::Eight);
++        assert_eq!(result, [12, 34, 56, 255, 58, 71, 85, 128, 0, 0, 0, 0]);
++    }
++
++    #[test]
++    fn resolved_red_edges_recover_full_colour_without_changing_coverage() {
++        let mut pixels = [137, 0, 0, 64, 225, 0, 0, 191, 0, 0, 0, 127, 255, 0, 0, 1];
++        straighten_alpha(&mut pixels);
++        assert_eq!(
++            pixels,
++            [255, 0, 0, 64, 255, 0, 0, 191, 0, 0, 0, 127, 255, 0, 0, 1]
++        );
++    }
++
++    #[test]
++    fn publication_protects_existing_files_and_cleans_up_on_failure() {
++        let dir = tempfile::tempdir().unwrap();
++        let parent = dir.path().join("nested");
++        let path = parent.join("image.png");
++        save(&path, false, 1, 1, &mut [255; 4]).unwrap();
++        let original = fs::read(&path).unwrap();
++        assert!(save(&path, false, 1, 1, &mut [0; 4]).is_err());
++        assert!(save(&path, true, 1, 1, &mut [0; 3]).is_err());
++        assert_eq!(fs::read(&path).unwrap(), original);
++        assert_eq!(fs::read_dir(&parent).unwrap().count(), 1);
++        save(&path, true, 1, 1, &mut [0; 4]).unwrap();
++        assert_ne!(fs::read(&path).unwrap(), original);
++        assert!(save(&path.join("invalid.png"), false, 1, 1, &mut [0; 4]).is_err());
++        assert!(save(&parent, true, 1, 1, &mut [0; 4]).is_err());
++        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
++    }
++
++    #[test]
++    fn encoder_propagates_write_errors() {
++        let mut short = [0; 16];
++        assert!(encode(&mut short[..], 1, 1, &mut [255; 4]).is_err());
++    }
++}

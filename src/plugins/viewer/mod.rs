@@ -7,6 +7,7 @@ mod controls;
 mod debug;
 mod i18n;
 mod input;
+mod opacity;
 mod photo;
 mod stress_test;
 mod switch;
@@ -18,6 +19,7 @@ use bevy_voxel_anim::{LoopMode, VoxelAnimSet};
 pub use camera::setup_scene;
 pub use catalog::{DemoCharacter, ViewerStartup};
 pub use i18n::ViewerLanguage;
+pub use opacity::{OpacityAction, OpacityMode};
 pub use stress_test::ToggleGrid;
 
 /// Opt in at startup to the F6 shortcut, rotation button and corresponding help.
@@ -103,6 +105,7 @@ impl Plugin for ViewerPlugin {
         i18n::register(app);
         input::register(app);
         ui::register(app);
+        opacity::register(app);
         photo::register(app);
     }
 }

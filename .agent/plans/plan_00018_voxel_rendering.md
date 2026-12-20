@@ -1,12 +1,12 @@
 # animatrwr — Voxel rendering and GPU draw strategies
 
-**Status** — High available on Vulkan and DX12 · 7C.7 next · 16 px retained · 7C.6 deferred · Bevy 0.20.1
+**Status** — 7C.7D.6 accepted as baseline · High available on Vulkan and DX12 · 16 px retained · 7C.6 deferred · Bevy 0.20.1
 
 Can we render the existing voxel point buffers directly, keep the depth-aware outlines and sustain 60 FPS in a fully visible LAB BENCH grid? Investigate frame time, geometry memory and grid entry cost separately.
 
 **Decision** — Keep the [shared index buffer](#c3--share-one-index-buffer-across-models), D2's shared pose table and [8-byte point records](#52-results) at `1256e24`. Use [`8e98d58`](#pre-64--verify-and-establish-the-pooling-reference) as the full-detail reference for pooling. Keep direct indexed draws. [hollowrwr](archive/plan_00019_hollowrwr.md) lets authors optimise a copy of a model offline. Neither that tool nor further draw experiments block pooling. Stage 4 remains deferred.
 
-**Next** — [Preview surface opacity in the viewer](#7c7--preview-surface-opacity-in-the-viewer). Keep the 16 px cutoff from the [matched camera sweep](plan_00034_voxel_visibility_optimisation.md#controlled-camera-sweep) and leave Auto on vertex/direct.
+**Next** — Compare [batched winner gathering in Plan 35](plan_00035_surface_storage.md#3a--batch-winner-gathering) with [D.6](#7c7d6-results). Keep the 16 px cutoff from the [matched camera sweep](plan_00034_voxel_visibility_optimisation.md#controlled-camera-sweep) and leave Auto on vertex/direct.
 
 **Research order** — [Interactive opacity](#7c7--preview-surface-opacity-in-the-viewer) → [Stage 8](#stage-8--verify-and-decide). Use the promoted renderer as the baseline for independent [visibility shader experiments](plan_00034_voxel_visibility_optimisation.md#stage-3--test-both-layers-together). Then pursue [screen-space outlines](plan_00033_screen_space_outlines.md) and [Ultra compute rasterisation](plan_00025_compute_rasterisation.md#relationship-to-plan-00018).
 
@@ -41,7 +41,7 @@ Can we render the existing voxel point buffers directly, keep the depth-aware ou
 | 7C.6 | [Reuse or bypass compaction](#7c6--reuse-or-bypass-compaction) | Deferred |
 | Pre-7C.7 | [Promote voxel visibility](#pre-7c7--promote-voxel-visibility) | Complete · [Signed off](#c--verify-and-review) |
 | Pre-7C.7D | [Investigate DX12 compatibility for High](#pre-7c7d--investigate-dx12-compatibility-for-high) | [Approved](#d3--measure-and-decide) · Vulkan preferred, DX12 available |
-| 7C.7 | [Preview surface opacity in the viewer](#7c7--preview-surface-opacity-in-the-viewer) | Option E selected · Implementation and visual review pending |
+| 7C.7 | [Preview surface opacity in the viewer](#7c7--preview-surface-opacity-in-the-viewer) | [7C.7D.6 results](#7c7d6-results) · Accepted as baseline |
 | 8 | [Verify and decide](#stage-8--verify-and-decide) | Pending · Checkpoint C |
 | Future | [Parallel CPU and GPU pose evaluation](#parallel-cpu-and-gpu-pose-evaluation) | Unscheduled · Keep CPU poses fixed in 6D and 7A |
 
@@ -2989,10 +2989,553 @@ Both debug `benchmark --headless --graphics high` Quick smoke runs selected nati
 
 #### 7C.7 — Preview surface opacity in the viewer
 
-- [ ] Preserve a reproducible [7C.3](#7c3--fade-the-winning-surface) reference before integrating the effect. Start with one fading character on an ordinary opaque scene. Resolve its own winning point and depth per sample, compare against scene depth and composite once before MSAA resolve. Fade outline-only samples too. Exclude the fading character from opaque occluders so the background remains available.
-- [ ] Start with unfiltered billboards. Check that the effect works independently of High, then test compaction of the opaque scene. Preserve the ordinary opaque draw when effects are disabled. Defer multiple overlapping translucent characters until their ordering is verified.
-- [ ] Offer a manual uniform opacity preview and a reversible boots-to-hat sweep. Use stable per-character height limits, editable width, padding, duration and easing. Compare the two- and five-second 3× presets. Try a selection reveal separately with an off switch and a reduced-motion alternative.
-- [ ] Repeat endpoint, thickness, outline, foreground and rear-character checks in the viewer. Measure extra passes and storage. Review F12 expectations before changing capture behaviour. Share the per-sample surface findings with [Plan 33](plan_00033_screen_space_outlines.md#stage-2--capture-a-reusable-surface) and [Plan 25](plan_00025_compute_rasterisation.md#stage-5--restore-outlines-and-surface-opacity).
+7C.7A–C started from `7c1e9d4` on `feature/surface-opacity` with **one character** and retained ordinary opaque drawing when the effect was off. 7C.7D investigates independent surfaces for every visible character in High. Leave F12, CLI exports and timed benchmarks unchanged during the trial.
+
+| Step | Review question |
+| --- | --- |
+| [7C.7A](#7c7a--preserve-the-reference-and-choose-a-render-pass) | Where can we composite against Bevy scene depth before MSAA resolve? |
+| [7C.7B](#7c7b--fade-one-character) | Do thin limbs, thick torsos and outlines fade consistently? |
+| [7C.7C](#7c7c--preview-and-reverse-the-effect) | Can we inspect the fade independently of playback? |
+| [7C.7D](#7c7d--verify-high-and-measure-cost) | Can High resolve overlapping characters correctly without tracking which ones are fading? |
+| [7C.7E](#7c7e--near-camera-surface-fade) | Can the camera pass through a character without revealing its interior? |
+
+##### 7C.7A — Preserve the reference and choose a render pass
+
+- [x] Check the ignored [7C.3 prototype and fixtures](#7c3-results--based-on-93aaea3). Reproduce the running cowboy at 512 × 512, the rear agent and the foreground blocker. Record inputs, commands and expected output for 0%, 50% and 100%. Identify missing evidence before replacing it. Decide what needs tracking for a fresh checkout.
+- [x] Trace the [opaque draw](../../crates/bevy_voxel_anim/src/render/draw.rs) through Bevy's main pass. Locate the last point with usable multisampled scene colour and depth. Check load, store and resolve operations, depth access and sample counts. Compare hardware depth testing with sampling scene depth in a separate pass. Avoid reading and writing the same attachment simultaneously.
+- [x] Sketch per-view resource ownership, attachment sizes and the point where the character leaves the ordinary opaque draw list. Specify how to keep drawing normally until every required pipeline and attachment is ready.
+
+###### Reference replay · `476c75e`
+
+Rebuilt the [original experiment](../../experiments/voxel-rendering/93aaea3/7c3/) and current Photographrwr on the RTX 5070 Ti, Vulkan 617.42. All fixtures were present. The new opaque shot matched both the old Photographrwr PNG and the prototype. **940 prototype PNGs and 64 raw RGBA buffers matched byte for byte** across the default run, crossing agent, two authored alpha controls and 324-frame eased sweep. Reran the numerical checks against the fresh captures and the earlier sweep and WebP controls. No new WebP encoding was needed.
+
+Use vanilla `running`, 512 × 512, 4× MSAA, camera at (0, 29, 108) facing −Z, 38° vertical FOV, near 0.1, far 1,000. Cowboy at the origin, playback time zero for stills. The agent uses clip time 0.35 at (−12, 0, −43), or (−8, −1, 6) for the crossing case. A teal blocker occupies pixels [140, 282) × [379, 408) at reverse-Z depth 0.9. This blocker is synthetic. Live Bevy depth remains to be tested.
+
+| Reference | Acceptance for the viewer |
+| --- | --- |
+| [0%](../../target/voxel-rendering/7c1e9d4/7c7a/final/scene0.png) | Scene equals the absent-character control. The isolated character is transparent black. |
+| [50%](../../target/voxel-rendering/7c1e9d4/7c7a/final/scene50.png) | All 31,051 fully covered pixels had alpha 127, including 1,773 black outline pixels. Half coverage stayed within one byte over 12 poses. Scene colour matched the linear midpoint within one encoded channel value. |
+| [100%](../../target/voxel-rendering/7c1e9d4/7c7a/final/scene100.png) | Opaque draws match the isolated and combined controls, including the [crossing agent](../../target/voxel-rendering/7c1e9d4/7c7a/crossing/scene50.png). Blocker unchanged at all three settings. |
+| Authored alpha | Source 192 gave 96 at half opacity and 192 at full opacity. Source zero removed the outline too. |
+
+From the workspace root, use a fresh output directory. A shared Cargo target initially reused a plugin without `VisibilityProbe.fade`. The package override below forced a distinct build of the historical plugin while keeping the shared dependencies.
+
+```powershell
+$env:WGPU_BACKEND = 'vulkan'
+$x = 'experiments/voxel-rendering/93aaea3/7c3'
+$out = 'target/voxel-rendering/7c1e9d4/7c7a'
+cargo build --locked --bin animatrwr
+if ($LASTEXITCODE) { throw 'Viewer build failed' }
+& ./target/debug/animatrwr.exe render shot soldier_cowboy_pink -a running -t 0 --target '0,29,0' --distance 108 --fov 38 --size 512x512 -o "$out/original.png"
+if ($LASTEXITCODE) { throw 'Opaque control failed' }
+cargo build --locked --manifest-path "$x/Cargo.toml" --target-dir target --config profile.dev.package.bevy_voxel_anim.opt-level=2 --features visibility-probe --example surface73 --jobs 5
+if ($LASTEXITCODE) { throw 'Reference build failed' }
+$exe = './target/debug/examples/surface73.exe'
+& $exe "$out/final"
+```
+
+Use fresh processes for the remaining runs. Set `SHORT73=1` with `CROSS73=1`, `ALPHA73=0` or `ALPHA73=192` individually. Use `EASE5S73=1` alone for the five-second preset. The [original verifier](../../experiments/voxel-rendering/93aaea3/7c3/verify.py) hardcodes the old directory. Point the raw and PNG checks at the new directory and keep its comparison sweep and WebP inputs at the old location.
+
+###### Keeping the reference
+
+The [preserved replay patch](ref/7c7a/surface73.patch) applies to `927d692` on main. The six-file patch is 37.5 kB. It contains the example and renderer changes, without installed assets or generated frames. The following restore matched all 195 build inputs after line-ending normalisation. The renders above used the original local sources. The two scratch Python helpers are outside the patch.
+
+```powershell
+$patch = '.agent/plans/ref/7c7a/surface73.patch'
+$out = 'target/voxel-rendering/7c1e9d4/fresh-replay'
+New-Item -ItemType Directory -Path $out | Out-Null
+$root = "$out/replay"
+git -c core.autocrlf=false archive --format=zip -o "$out/base.zip" 927d692 Cargo.toml Cargo.lock build.rs assets src tools crates examples
+Expand-Archive -LiteralPath "$out/base.zip" -DestinationPath $root
+git -c core.autocrlf=false apply --directory=$root --check $patch
+if ($LASTEXITCODE) { throw 'Reference patch did not apply' }
+git -c core.autocrlf=false apply --directory=$root $patch
+# Use $root as $x in the reference build. Keep captures in a fresh directory.
+```
+
+SHA-256 fingerprints for the local replay and installed vanilla inputs
+
+```text
+surface73.patch           b85b2c7b0e787936b8a399e3aa928e474daa1c5d0aabe1948cdc7b61dcd6bf37
+soldier_cowboy_pink.xml   fa18d6f432acaf5dd2c67b44461d52cb710c64e61c770c047479f69d628be21d
+soldier_agent_female.xml  983467bf72091b4629b80201c62a9d6c13f5d110f252632540294bb3d0051cab
+soldier_animations.xml    23f7486195fc4cb532b56bc89e6dbd64bcc3488c02cc79195b024fa7e141e5b5
+original.png              9e4d8c75c9a698c19f395f683b6e2f8703f6f0fdcc2326c799f780b2c6de2775
+```
+
+###### Where to composite in Bevy 0.20.1
+
+The [billboard pipeline](../../crates/bevy_voxel_anim/src/render/pipeline.rs) writes reverse-Z depth with `GreaterEqual`. The [draw command](../../crates/bevy_voxel_anim/src/render/draw.rs) submits surface and outline together in `Opaque3d`. Blending each voxel there would accumulate opacity through a torso. The prototype instead selects one winner per sample, but it renders the background itself and reads back synchronously. Only the winner selection and colour rules carry over.
+
+| Pinned source under each crate's `src/` | Consequence for 7C.7B |
+| --- | --- |
+| `bevy_core_pipeline/core_3d/mod.rs` lines 144–166 and both `main_*_pass_3d_node.rs` files | `Core3dSystems::MainPass` chains opaque then transparent. Opaque draws alpha masks and the skybox too. Transparent can skip an empty phase. Schedule our own system between them, even with no transparent items. |
+| `bevy_render/view/mod.rs` lines 907–925 and `texture/texture_attachment.rs` lines 41–58 | At 4×, opaque already resolves colour **and stores the multisampled attachment**. A second `get_color_attachment()` loads those samples and resolves again. Composite into those samples before this second resolve. A single-sample post-process has lost the coverage information. |
+| `bevy_camera/components.rs` lines 29–36, `bevy_core_pipeline/core_3d/mod.rs` lines 667–731 and `bevy_render/texture/texture_attachment.rs` lines 322–345 | Scene depth defaults to attachment use. Bevy creates `Depth32Float` at the camera sample count. Opaque stores it and the next stored attachment loads it. Reuse it with depth writes disabled. |
+| `bevy_pbr/transmission/mod.rs` lines 48–55 and `atmosphere/mod.rs` lines 197–200 | Other systems can run in the same gap. Order explicitly before the transmissive pass for the initial opaque-only fixture. Defer atmosphere, transmission and interleaved transparent geometry until their ordering is tested. |
+
+**Proposed pass order for one live camera**
+
+```mermaid
+flowchart TD
+    R{All resources ready for this view?}
+    R -->|No| N[Ordinary opaque path including character]
+    R -->|Yes| O[Opaque scene excluding fading character]
+    O --> W[Draw character into private 4x owner and depth]
+    W --> C[Load scene samples and depth-test one winner per sample]
+    C --> B[Blend once and resolve colour again]
+    N --> T[Bevy transparent phase and post-processing]
+    B --> T
+```
+
+1. **Prepare once per view.** Start with a full 4× perspective view and compute/direct, without compaction. Keep the character visible to [skinning](../../crates/bevy_voxel_anim/src/render/skinning.rs) and in the [cached opaque phase](../../crates/bevy_voxel_anim/src/render/queue.rs). After skinning preparation, decide readiness in `RenderGraphSystems::Begin` before [indirect run construction](../../crates/bevy_voxel_anim/src/render/indirect.rs). Require a matching camera, device generation, target format and dimensions, both pipelines, valid point page, character row, pose, indices, bind groups and attachments. Keep that decision fixed for the frame.
+2. **Route exactly one draw.** Only when ready, skip the selected draw in that camera's direct command. Key by view and draw entity, never by voxel count as in the fixture. Preserve the other cameras and count the private submission once in [render diagnostics](../../crates/bevy_voxel_anim/src/render/status.rs). If the actor is the only character, an empty opaque list is valid. Limit the prototype to supported paths and retain normal drawing on pending or unsupported frames.
+3. **Resolve self-occlusion.** Clear a private multisampled `R32Uint` owner and `Depth32Float` depth pair to zero. Reuse the unfiltered two-instance geometry, outline bias and depth comparison. Store both textures for sampling without resolving them. Reserve owner zero for empty space. With one known character the ID needs only point index and layer. Check format and 4× support. Reuse allocations per view, invalidate on resize or device change, release on removal or disable.
+4. **Composite in the main pass.** In a second pass load Bevy's colour and depth. Draw a fullscreen triangle instanced once per sample. Read the private ID and depth for that instance and use a one-bit output mask to select the matching scene sample. See the [DX12 comparison](#7c7b3--composite-against-scene-depth). Discard empty samples. Emit the winning depth as `frag_depth` with `GreaterEqual` and depth writes disabled. Use premultiplied source-over blending on linear values. Hardware reads destination colour through blending. Neither active scene attachment is sampled by the shader. Keep the original outline depth for testing and the unbiased centre for later distance fades. Test exact depth ties because an equal-depth winner drawn last can change the original draw order.
+
+| Scene depth option | Benefit | Cost or limitation |
+| --- | --- | --- |
+| **Hardware comparison first** | Works with the default depth attachment and avoids a scene copy. | Writing fragment depth can limit early rejection. Verify depth ties and fullscreen cost. |
+| Sample scene depth explicitly | Compare before fetching material data and inspect depth differences. | Request `TEXTURE_BINDING` before depth allocation, verify multisample support and omit the scene depth attachment in this pass. Adds a sample load and changes host camera requirements. |
+
+The private pair costs **32 bytes per pixel** at 4× before allocation overhead. That is 8 MiB at 512 × 512, 63.3 MiB at 1920 × 1080 and 253.1 MiB at 3840 × 2160 per active view. No private background or scene colour copy is planned. Measure the additional resolve and bandwidth separately. A scissor can reduce fragment work but cannot shrink the allocated textures.
+
+###### Architecture review
+
+**Approved requirement.** Follow the [surface opacity contract](../../crates/bevy_voxel_anim/docs/render-architecture.md#surface-opacity-contract). Each translucent cloud instance resolves its own nearest surface per sample, then those winners blend in depth order over the opaque scene. Keep one viewport-sized 32-bit owner/depth pair for the single fading actor in 7C.7B. Never collapse overlapping ghosts into a single winner. [Plan 35](plan_00035_surface_storage.md) takes sparse independent tile layers forward for multiple clouds, with optional grouping where coverage is disjoint.
+
+**Signed off · `f8e0081` working tree.** The user approved all three decisions. Live rendering and performance checks begin in 7C.7B.
+
+- [x] Use hardware scene depth testing with depth writes disabled during composition.
+- [x] Keep ordinary opaque drawing while the effect is disabled, pending or unsupported.
+- [x] Preserve the [historical replay patch](ref/7c7a/surface73.patch) and keep generated images local. Verified its SHA-256 and restored all 195 build inputs from a fresh export of `927d692`.
+
+##### 7C.7B — Fade one character
+
+**Scope** — Prove the [approved pass order](#where-to-composite-in-bevy-0201) on one full-viewport 4× MSAA camera using Medium compute/direct and unfiltered billboards. Drive opacity from a controlled test fixture. Keep interactive controls for [7C.7C](#7c7c--preview-and-reverse-the-effect), High integration for [7C.7D](#7c7d--verify-high-and-measure-cost) and overlapping translucent clouds for [Plan 35](plan_00035_surface_storage.md). Leave F12, CLI exports and timed benchmarks unchanged.
+
+**MSAA decision** — Keep 7C.7 fixed at four samples per pixel. Require matching 4× scene and private attachments. Use ordinary opaque rendering for other sample counts. Defer configurable sample counts, extra shader variants and CLI settings to the [future MSAA comparison](#compare-2x-and-4x-msaa).
+
+| Step | Deliverable | Status |
+| --- | --- | --- |
+| [7C.7B.1](#7c7b1--prepare-per-view-attachments) | Allocate and reuse one owner/depth pair | Complete |
+| [7C.7B.2](#7c7b2--capture-the-winning-surface) | Verify private ownership and self-occlusion | Complete |
+| [7C.7B.3](#7c7b3--composite-against-scene-depth) | Route one draw and blend its surface into the live view | Complete |
+| [7C.7B.4](#7c7b4--verify-image-parity) | Compare opacity endpoints, outlines and occlusion | Complete |
+| [7C.7B.5](#7c7b5--verify-recovery-and-cost) | Exercise fallback and measure the baseline | Complete · Approved for single-view trial |
+
+###### 7C.7B.1 — Prepare per-view attachments
+
+- [x] Pass a private test request through extraction with the target camera, selected draw and uniform opacity. Distinguish disabled from enabled at zero opacity. Keep the viewer and its input bindings outside the reusable renderer.
+- [x] Check the view, physical dimensions, sample count, format support, texture usages and device limits before allocation. Use checked size arithmetic. Leave zero-sized, unsupported and unrelated views on their ordinary path.
+- [x] Prepare one viewport-sized `R32Uint` owner and `Depth32Float` depth pair per eligible view. Both require four samples, render attachment and texture binding usage. Reuse matching allocations. Invalidate stale bindings on resize or device replacement and release ownership on disable or camera removal.
+- [x] Test eligibility and size calculations, then exercise allocation, reuse, resize and release in a headless view. Confirm 8 MiB of logical payload at 512 × 512 and no new allocation when disabled. No draw is diverted in this step.
+
+**Exit** — The fixture can prepare the pair without changing the opaque image or submission counts.
+
+**Results · working tree based on `a970251`.** The [private request and attachments](../../crates/bevy_voxel_anim/src/render/surface.rs) are scoped to compute/direct. Only the [headless fixture](../../crates/bevy_voxel_anim/src/render/surface/tests.rs) sends requests. The [7C.3 fade](#7c3--fade-the-winning-surface) supplies the visual reference. This step leaves both textures unwritten and all draws opaque.
+
+- The paused arm rendered byte-identical 512 × 512 images with the request absent, at zero opacity and at 50%. Each view still submitted one compute/direct draw in one call. No private textures existed when disabled. Enabling a second camera gave it a separate pair.
+- Each pair uses **8 MiB** of logical texture data at 512 × 512. Changing opacity reused both texture IDs. Switching to 384 × 256 replaced both when Bevy reported the new physical size. Disabling MSAA, removing the request or despawning the camera released the pair. Reinitialising the resource with a second device cleared the map.
+- Five focused checks passed on each backend with `WGPU_BACKEND=vulkan` and `WGPU_BACKEND=dx12` using `cargo test --locked --workspace --lib -- render::surface render::startup_only_installs_requested_render_resources --include-ignored --test-threads=1`. Workspace formatting, locked all-target checks, both strict Clippy checks and `cargo test --workspace --locked` passed (354 passed, 52 ignored).
+
+- `cargo check --locked -p bevy_voxel_anim --tests` passed independently. The five `photographrwr_` and five `f12_preserves` ignored tests passed on Vulkan with `--test-threads=1`. Repeated app startup logged duplicate global logger registration messages.
+
+###### 7C.7B.2 — Capture the winning surface
+
+- [x] Specialise a private ownership pipeline from the [billboard pipeline](../../crates/bevy_voxel_anim/src/render/pipeline.rs). Reuse the posed centres, camera bindings, shared indices, two instances and existing outline bias. Select by camera and draw identity, including two characters sharing a model.
+- [x] Clear both private attachments to zero. Store the nearest point and main/outline bit per sample with reverse-Z `GreaterEqual` and depth writes enabled. Reserve ID zero for empty space, validate encoding bounds and retain the unbiased point centre for later fades.
+- [x] Capture the private pair alongside the ordinary image in the fixture only. Inspect per-sample IDs and depth at silhouette edges, the hat brim and a hand crossing the torso. Confirm that even a zero-alpha winner hides deeper points from the same character. Keep readbacks out of the live path.
+
+**Exit** — The private draw identifies the correct winner independently of opacity. The ordinary view remains intact while composition is unavailable.
+
+**Results · working tree based on `a334b61`.** The [ownership pass](../../crates/bevy_voxel_anim/src/render/surface/ownership.rs) runs after opaque rendering and before transmission and transparency. Only the test fixture requests this extra draw. Its single character uses `1 + 2 × local point + layer`, with main 0 and outline 1. ID zero and depth zero mean empty. In 7C.7B.3 subtract one before decoding and fetch the unbiased posed centre through the selected character’s slot and local point.
+
+The [headless tests](../../crates/bevy_voxel_anim/src/render/surface/tests/owners.rs) read all four samples per pixel. On both Vulkan and DX12 the 512 × 512 cowboy produced **113,006 main and 13,388 outline samples**. Every pixel matched the coverage of the 7C.3 opaque reference within one alpha byte. For each nonempty sample the ID resolved to a posed point whose projected depth matched within 0.00000001, including the 2.5 unit outline bias. The ordinary camera image stayed byte-identical. These checks cover ownership. Colour blending follows in 7C.7B.3.
+
+| Pixel (x, y) | Sample IDs in lane order | Reverse-Z depths |
+| --- | --- | --- |
+| Hat brim (260, 94) | 3623, 3623, 3621, 3623 | 0.0010779613 except lane 2 at 0.0010780969 |
+| Hand over torso (266, 215) | 3341 in all four lanes | 0.0010866666 |
+| Silhouette (270, 59) | 3842, 0, 3842, 3844 | 0.0009926074, 0, 0.0009926074, 0.0009924927 |
+
+Two copies of the same arm model selected independently. A transparent front point won over two opaque points on the optical axis. Changing the request from full to zero opacity preserved every ID and depth. Switching the selected draw cleared the previous silhouette. The [readback shader](../../crates/bevy_voxel_anim/src/render/surface/tests/readback.wgsl) runs only in tests.
+
+Set `RWR_DIR` to the installation root and repeat with `WGPU_BACKEND` set to `vulkan` and `dx12`. The optional reference comes from [7C.7A](#keeping-the-reference).
+
+```powershell
+$env:RWR_SURFACE_REFERENCE = (Resolve-Path 'target/voxel-rendering/7c1e9d4/7c7a/final/reference.rgba').Path
+cargo test --locked --workspace --lib -- render::surface render::startup_only_installs_requested_render_resources --include-ignored --test-threads=1 --nocapture
+```
+
+Eight focused checks passed on each backend. Workspace formatting, locked all-target checks, both strict Clippy checks and the `voxel_visibility` example check passed. The workspace suite passed 355 tests with 54 ignored. All ten explicitly run Photographrwr and F12 tests passed. Repeating the 7C.7A `render shot` command with `--graphics medium` produced a [cowboy PNG](../../target/voxel-rendering/a334b61/7c7b2/cowboy.png) byte-identical to the original.
+
+###### 7C.7B.3 — Composite against scene depth
+
+- [x] Freeze one readiness decision per view and frame after skinning preparation. Require the current camera, draw, device, buffers, attachments, bindings and both compiled pipelines. Only then skip that character in the affected [opaque draw](../../crates/bevy_voxel_anim/src/render/draw.rs). Keep its skinning inputs and cached phase entry. Count the private submission exactly once.
+- [x] Schedule private capture and composition after Bevy’s opaque pass and before transmission and transparency. Handle an otherwise empty scene. Load the stored multisampled colour and depth, leaving the opaque background available behind the character.
+- [x] Compare `sample_index` with explicit sample masks for fullscreen composition. Discard empty samples, emit the winning `frag_depth` and compare with `GreaterEqual` without writing scene depth. Test equal-depth ties explicitly. Avoid sampling active scene attachments.
+- [x] Multiply authored point alpha by the effect mask and, for outline winners, outline alpha. Blend premultiplied linear colour once per sample and resolve again. Keep zero-opacity output colour and depth identical to the absent-character reference.
+
+**Exit** — A single character can fade over a live opaque scene without doubled colours, missing draws or interior bleed-through.
+
+**Results · working tree based on `72bee0c`.** [Ownership](../../crates/bevy_voxel_anim/src/render/surface/ownership.rs) checks the view, selected phase entry, prepared skinning inputs and both pipelines before the opaque pass. Only a ready view diverts its selected character. The audit counts one voxel geometry draw. The [composite](../../crates/bevy_voxel_anim/src/render/surface/composite.rs) adds one fullscreen draw and a second colour resolve. The private request remains confined to the test fixtures.
+
+**DX12 comparison.** With blending and `sample_index`, 1,605 pixels in the 512 × 512 full-opacity cowboy differed from the ordinary DX12 draw. One hat edge yielded grey 118 instead of 174, consistent with averaging encoded channels. Disabling blending removed the difference. Changing to straight alpha, adding another resolve or combining `sample_index` with a mask did not. The underlying driver or API cause is unconfirmed.
+
+The [shader](../../crates/bevy_voxel_anim/src/surface_composite.wesl) now draws four instances of the same fullscreen triangle. Each reads one private sample and writes only the matching scene sample through `sample_mask`. Both Vulkan and DX12 matched their own ordinary full-opacity cowboy byte for byte. No additional textures or backend-specific pipelines were needed.
+
+The ten focused checks passed on each backend using the [7C.7B.2 command](#7c7b2--capture-the-winning-surface). The [blend tests](../../crates/bevy_voxel_anim/src/render/surface/tests/composite.rs) verified these cases.
+
+- At 50%, red over opaque blue produced the linear midpoint, within one byte of sRGB `(188, 0, 188)`. The surface won an exact depth tie. A nearer opaque character stayed blue. All stored scene depth samples remained bit-identical across opacity changes.
+- Point alpha 192 at 50% yielded alpha 96. An outline with alpha 128 yielded 48. Mixed edges matched a linear four-sample reference within one byte. A fully transparent front point still hid its own interior. At zero opacity the cleared image matched the absent character exactly.
+
+Formatting, locked workspace all-target checks, both strict Clippy checks and the `voxel_visibility` example check passed. The workspace suite passed 355 tests with 56 ignored. All ten explicitly run Photographrwr and F12 tests passed. Repeating the 7C.7A Medium shot produced a [cowboy PNG](../../target/voxel-rendering/72bee0c/7c7b3/cowboy.png) byte-identical to the original. These checks cover a fixed pose and synthetic controls. Moving scenes and timing follow separately.
+
+###### 7C.7B.4 — Verify image parity
+
+- [x] Recreate the [7C.7A reference](#reference-replay--476c75e) camera, pose times and fixtures on Vulkan and DX12 where available. Match each backend against its own ordinary draw. Use a real opaque Bevy obstacle alongside the historical synthetic blocker.
+- [x] Compare 0% with the actor absent and 100% with the opaque fixture. Require exact colour matches for equivalent controls. At 50%, compare against the linear midpoint over black, white and the rear agent. Report maximum channel error and inspect differences beyond the original one-byte result.
+- [x] Repeat the 12 moving poses, crossing agent and authored alpha 0 and 192 controls. Inspect outline-only samples, boots, brim, hands and torso. Check scene depth stays unchanged during composition and that foreground geometry still wins. Save matched evidence under `target/voxel-rendering/<revision>/7c7b/`.
+
+**Exit** — Explain every mismatch before accepting the images. Verify that thickness never increases the contribution of a single cloud.
+
+**Results · working tree based on `f8f2f3d`.** The [headless replay](../../crates/bevy_voxel_anim/src/render/surface/tests/parity.rs) uses the 7C.7A camera and verified vanilla inputs. It samples `running` at playback times 0/30 through 11/30 seconds, applying the clip’s 1.6× speed. On the RTX 5070 Ti all **519 raw RGBA pairs** matched byte for byte between Vulkan and DX12, including the optional motion sequences. The renderer itself is unchanged.
+
+| Check | Result on both backends |
+| --- | --- |
+| 12 poses × five backgrounds | All 60 zero-opacity images matched the absent actor. All 60 full-opacity images matched the ordinary draw. Stored scene depth matched bit for bit at 0%, 50% and 100%. |
+| Half opacity | Peak channel difference from the linear midpoint was one level on transparent, black, white and crossing-agent scenes. The rear agent reached two levels on 148 mixed pixels across the 12 poses. |
+| Thickness and outlines | All 370,494 fully covered pixel observations across the isolated poses had alpha 127 at half opacity. The first pose included 1,773 solid outline pixels. Authored alpha 192 yielded 96 and 192 at half and full opacity. Zero yielded transparent black throughout. |
+| Foreground | An unlit Bevy rectangle covered the same 4,118 pixels as the synthetic blocker at reverse-Z depth 0.9. Turning off tone mapping and dithering on the test camera preserved the original teal. The mesh stayed opaque at every setting. |
+
+**Rounding investigation.** The midpoint calculation decodes two resolved sRGB8 images. The live pass blends against stored scene samples and writes sRGB8 again before resolving. All 148 two-level differences occurred in red at 3-to-1 sample boundaries. The only observed combinations of absent, full, expected half and actual half were `34/241/178/180` (60 pixels), `217/241/229/231` (62) and `119/255/202/204` (26). Resolving the observed solid half-colours for those sample combinations reproduces each within one level. The test permits two levels only at mixed owners in the two-character fixtures. Alpha and single-character comparisons retain a one-level limit.
+
+The historical synthetic pass blended before storing the background. Its stills matched the new scene and crossing endpoints exactly. At 50% the historical and live images differed by at most two levels over the agents and one over white. The black, isolated and authored-alpha stills matched exactly. All 12 isolated poses matched the historical full and half alpha coverage. Frame inspection showed no internal build-up, trails or foreground leaks around the brim, hands, torso and boots.
+
+**Local archive · 20 December 2026.** Vulkan and DX12 independently produced 519 captures each (245 pose controls, 270 motion frames and four alpha controls). Each resolved 512 × 512 RGBA8 image occupied 1 MiB. All 519 corresponding pairs matched byte for byte. The [lossless ZIP](../../experiments/voxel-rendering/f8f2f3d/7c7b/surface-opacity.zip) retains all 1,038 original files under their backend names, including repeated frames. It also contains both SHA-256 manifests and render contexts. Full extraction reproduced every digest before removal of the loose RGBA files. All 147 preview PNGs and both WebPs remain unchanged.
+
+The ZIP occupies 10.22 MiB (10,711,572 bytes), down from 1,038 MiB of raw captures. This archive is local and Git-ignored. Its SHA-256 is `3d2ef61ce4d2b431b0a402d83a638a967551d989d5d63af2e7be97cc23371aa3`. The [Vulkan](../../experiments/voxel-rendering/f8f2f3d/7c7b/Vulkan.json) and [DX12](../../experiments/voxel-rendering/f8f2f3d/7c7b/Dx12.json) manifests beside it allow [hash-first comparisons](../skills/smart-cargo-target-dir-cleaning-strategy/SKILL.md#compare-experiment-captures) without extraction.
+
+To inspect the originals, restore into a fresh directory and check both sets.
+
+```powershell
+$archive = 'experiments/voxel-rendering/f8f2f3d/7c7b/surface-opacity.zip'
+$restore = 'target/voxel-rendering/f8f2f3d/7c7b-restored'
+if (Test-Path -LiteralPath $restore) { throw 'Choose a fresh restore directory' }
+if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -ne '3d2ef61ce4d2b431b0a402d83a638a967551d989d5d63af2e7be97cc23371aa3') { throw 'Unexpected archive' }
+Expand-Archive -LiteralPath $archive -DestinationPath $restore
+foreach ($backend in 'Vulkan', 'Dx12') {
+    python -B .agent/skills/smart-cargo-target-dir-cleaning-strategy/cargo_target.py compare-captures "$restore/$backend.json" "$restore/$backend" --context "$restore/$backend.context.json"
+    if ($LASTEXITCODE) { throw "Restore verification failed on $backend" }
+}
+```
+
+**Replay.** Set `RWR_DIR` as in 7C.7B.2. Omit `RWR_SURFACE_OUTPUT` for assertions alone. For evidence, choose a fresh absolute output directory per run. Both backends can share its root.
+
+```powershell
+$env:RWR_SURFACE_OUTPUT = Join-Path $PWD 'target/voxel-rendering/f8f2f3d/7c7b-replay'
+foreach ($backend in 'vulkan', 'dx12') {
+    $env:WGPU_BACKEND = $backend
+    cargo test --locked --workspace --lib -- render::surface render::startup_only_installs_requested_render_resources --include-ignored --skip render::surface::tests::cost --test-threads=1 --nocapture
+    if ($LASTEXITCODE) { throw "Surface replay failed on $backend" }
+}
+```
+
+Local lossless WebPs made with FFmpeg and `Convert-Sequence.ps1` show the [rear and crossing scenes](../../target/voxel-rendering/f8f2f3d/7c7b/fade.webp) side by side at 30 FPS for 4.5 s and the [half-opacity poses over black and white](../../target/voxel-rendering/f8f2f3d/7c7b/poses.webp) slowed to 10 FPS for inspection. The twelve focused checks passed per backend. Workspace formatting, locked all-target checks, both strict Clippy checks, 355 workspace tests (58 ignored) and ten separately run capture tests passed. Timing remains for 7C.7B.5.
+
+###### 7C.7B.5 — Verify recovery and cost
+
+- [x] Exercise cold pipeline preparation, missing bindings, unsupported MSAA, resize, minimisation, camera removal, model replacement and repeated enable/disable cycles. Confirm opaque fallback and automatic recovery without stale IDs, duplicate draws or a disappearing actor.
+- [x] Verify the selected camera alone diverts the draw. Check an independent camera, F12 and an ordinary Photographrwr export. Run focused renderer tests, workspace formatting, locked checks and strict Clippy checks.
+- [x] Use a release fixture to compare disabled, fully visible and half-opacity cases at matched settings. Record attachment allocations, steady and peak bytes, private draw and composite costs, the additional resolve and frame-time variation. Keep readback outside timings. Separate measured values from estimates and carry this baseline into 7C.7D.
+
+**Recovery · working tree based on `4acd090`.** The [headless recovery tests](../../crates/bevy_voxel_anim/src/render/surface/tests/recovery.rs) check that the first frame with cold private pipelines still submits one ordinary draw. Withholding posed bindings specifically during the route decision restores the ordinary image byte for byte. Restoring them brings the same faded image back without another request. Five disable/enable cycles, replacing the model while its old draw is still requested, changing MSAA and resizing all preserve the expected route. The camera releases both attachments when disabled or removed. The independent camera and F12 capture marker retain ordinary rendering.
+
+**Minimisation scope.** Tested an inactive camera and a zero-sized target headlessly. Neither retained the pair. Restoring the same unmodified image without a resize event left Bevy’s cached dimensions at zero. Recreating the image delivers the event and restores the original fade. Check native window minimise/restore in the viewer at 7C.7C. A host switching back to an unchanged offscreen target must also refresh camera sizing.
+
+**Verification.** Fifteen focused checks passed per backend on Vulkan and DX12. Formatting, locked workspace all-target checks, both strict Clippy checks and 355 workspace tests passed (63 ignored). All ten separately run Photographrwr and F12 tests passed. The [ordinary Medium export](../../target/voxel-rendering/4acd090/7c7b5/cowboy.png) matched the original 7C.7A PNG by SHA-256. Compare [the moving fade](../../target/voxel-rendering/f8f2f3d/7c7b/fade.webp) and [the black and white controls](../../target/voxel-rendering/f8f2f3d/7c7b/poses.webp) from 7C.7B.4.
+
+**Release baseline for 7C.7D.** The [fixture](../../crates/bevy_voxel_anim/src/render/surface/tests/cost.rs) uses one unfiltered vanilla pink cowboy paused at `running` time zero with the 7C.7A camera, 4× MSAA and Medium compute/direct. Only target size and aspect change between resolutions. No presentation, UI, screenshots or readback during wall timing. Each update verified the route and one voxel geometry draw. Full opacity still runs both private passes. The normal LAB BENCH command cannot request a fade yet.
+
+Set `RWR_DIR` to the installation root. After building, run the comparison in four fresh processes with the GPU otherwise idle. Keep the [local reports](../../target/voxel-rendering/4acd090/7c7b5/) separate from the earlier image checks.
+
+```powershell
+cargo test --release --locked -p bevy_voxel_anim --lib --no-run
+if ($LASTEXITCODE) { throw 'Release fixture build failed' }
+foreach ($backend in 'vulkan', 'dx12', 'dx12', 'vulkan') {
+    $env:WGPU_BACKEND = $backend
+    cargo test --release --locked -p bevy_voxel_anim --lib -- render::surface::tests::cost --ignored --test-threads=1 --nocapture
+    if ($LASTEXITCODE) { throw "Surface timing failed on $backend" }
+}
+```
+
+**Wall time per headless update (ms).** Six orders per process balance each mode in each position. Warm up 120 updates per mode, then sample 360. Cells show median of block medians / median of block p95s across 12 blocks. Paired changes use the disabled block from the same round, so they can differ from subtracting the columns.
+
+| RTX 5070 Ti | Disabled | Full | Half | Paired change full / half | Slower rounds full / half |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Vulkan 512 × 512 | 0.668 / 0.786 | 0.680 / 0.802 | 0.709 / 0.859 | +0.027 / +0.024 | 9 / 11 |
+| Vulkan 1920 × 1080 | 0.684 / 0.831 | 0.715 / 0.863 | 0.675 / 0.826 | +0.031 / +0.013 | 11 / 7 |
+| DX12 512 × 512 | 0.769 / 0.927 | 0.811 / 0.979 | 0.803 / 0.946 | +0.038 / +0.034 | 12 / 12 |
+| DX12 1920 × 1080 | 0.768 / 0.924 | 0.811 / 0.973 | 0.812 / 0.988 | +0.048 / +0.047 | 12 / 12 |
+
+**GPU timestamps (µs).** A separate Bevy diagnostics run collected 360 fresh measurements per enabled mode and size per process. The ranges cover both full and half opacity across repeats. The ownership pass replaces the ordinary character draw. The composite already includes its resolve. An additional empty load/store pass estimates resolve cost in isolation, including pass overhead and possible cache reuse. Do not add that column to the preceding ones.
+
+| Backend and target | Ownership median / p95 | Composite median / p95 | Isolated resolve median / p95 |
+| --- | ---: | ---: | ---: |
+| Vulkan 512 × 512 | 14.8 / 15.1 | 13.3 / 13.3 | 4.9 / 5.1 |
+| Vulkan 1920 × 1080 | 38.9 / 39.4 | 54.5 / 55.0 | 11.3 / 11.5 |
+| DX12 512 × 512 | 13.3–13.6 / 14.3 | 14.1–14.3 / 14.3–14.6 | 5.1 / 5.1 |
+| DX12 1920 × 1080 | 35.3 / 35.6 | 55.3 / 55.8 | 12.0 / 12.3 |
+
+The two active passes together took about 91–93 µs at 1080p. That is their gross GPU time. The smaller wall-time deltas include overlap and normal timing noise. Vulkan half-opacity at 1080p was especially variable. These results do not predict displayed FPS or High’s cost.
+
+**Allocation evidence.** The frame fixture observed zero pairs while disabled and one stable pair per enabled block. Switching directly between full and half reused both IDs. Each resolution used five distinct pairs over six rounds per process as the effect was repeatedly disabled and enabled. Each pair stores 32 bytes per pixel across two four-sample 32-bit textures. The logical steady and fixed-size peak payload is 8 MiB at 512 × 512 or 63.28 MiB at 1080p, plus a 16-byte parameter buffer. An enabled resize that creates the replacement before releasing the old pair can temporarily hold 71.28 MiB combined. These are calculated payloads. Driver allocation, alignment, deferred GPU releases and physical VRAM peaks were not measured.
+
+**Review before 7C.7C approved** — Keep the renderer and expose the effect through a reusable plugin component. The viewer owns timing, presets and controls. Start with Medium compute/direct in single view. Keep F12, CLI exports and timed runs unchanged.
+
+##### 7C.7C — Preview and reverse the effect
+
+- [x] **7C.7C.1 — Plugin API and shader.** Target one character per camera. Apply uniform opacity or a smooth band to the winner's posed local Y, including outlines. Reuse compute skinning and immutable points. Test endpoints, intermediate coverage, invalid requests and ordinary rendering with the component removed.
+- [x] **7C.7C.2 — Viewer state and timing.** Start off. Scrub either mode and reverse mid-transition without jumping, even with playback paused. Compare the [two- and five-second presets](#7c3--fade-the-winning-surface). Default to five seconds, easing for 250 ms at each end. For the cowboy use Y limits 0–55, a 3× band and six units of padding.
+- [x] **7C.7C.3 — Controls.** Open a Feathers panel with F8 or a Special button. Include mode, manual slider, fade in/out, duration, width, padding, easing and Off/reset. Share keyboard and widget actions and update both locales.
+- [x] **7C.7C.4 — Recovery.** Reset on model changes. Test view switches, resize, minimise/restore, resource release and fallback. Leave automatic reveals for a separate opt-in experiment respecting reduced motion.
+- [x] **7C.7C.5 — User review.** Inspect endpoints, reversal, moving and paused poses with `cargo dev -- view soldier_cowboy_pink -a running --graphics medium`. Check native window minimise/restore with the panel open. Agree on tuning before High integration.
+
+###### 7C.7C.1 — Plugin verification
+
+Working tree based on `edf2eaa`. Attach [`VoxelSurfaceOpacity`](../../crates/bevy_voxel_anim/src/components.rs) to a full-viewport 4× MSAA compute/direct camera and supply the character root. Remove it for ordinary drawing. The host supplies progress. The [composite](../../crates/bevy_voxel_anim/src/surface_composite.wesl) reuses the posed centre buffer and distinguishes its range from the immutable point page. The parameter block grew from 16 to 32 bytes. No extra textures or point copies. The cowboy preset uses a width of 165 local units and moves the leading edge from −6 to 226.
+
+On the RTX 5070 Ti, the [7C.7B replay command](#7c7b4--verify-image-parity) passed 17 focused checks per backend on Vulkan and DX12. The new [arm test](../../crates/bevy_voxel_anim/src/render/surface/tests/composite.rs) translated the root, bent the arm and checked the two endpoints and expected alpha from all four winning samples at halfway, including outlines. The [uniform fade controls](#7c7b4--verify-image-parity) matched 519/519 hashes per backend with `compare-captures`. [Local logs, contexts and reports](../../experiments/voxel-rendering/edf2eaa/7c7c1/) retain the results. Temporary candidate images were discarded. The original manifests omit some settings and source hashes.
+
+`cargo fmt --all --check`, locked workspace all-target checks, both strict Clippy checks, `cargo test --workspace --locked` and `cargo doc -p bevy_voxel_anim --no-deps --locked` passed. No viewer controls or timing changes yet. The 7C.7B.5 cost measurements predate the new bindings.
+
+###### 7C.7C.2 — Viewer timing verification
+
+Working tree based on `e5f1304`. The [viewer preview](../../src/plugins/viewer/opacity.rs) starts off. It accepts `OpacityAction` messages for the selected character or embedded demo in single view on Medium compute/direct. From Off, Fade In starts hidden and Fade Out starts visible. Scrubbing holds the requested opacity or sweep progress. Reversing follows the same curve back. Off removes the camera component and restores the five-second sweep with fixed Y limits 0–55, 165 units of width and six units of padding.
+
+The [timing tests](../../src/plugins/viewer/opacity/tests.rs) compare both presets in 25 ms steps. After the first 250 ms of acceleration, a two-second reveal reaches 7.14% and a five-second reveal reaches 2.63%. Both reach 50% halfway through and decelerate over the last 250 ms. The slider uses the inverse curve so changing duration or easing preserves the displayed fraction. A paused embedded character reached half progress after 2.5 s of real time on the viewer camera alone.
+
+All six `cargo test --locked -p animatrwr --lib plugins::viewer::opacity` tests passed. `cargo test --workspace --locked` passed 362 tests with 64 ignored. Formatting, the locked workspace all-target check, both strict Clippy checks and `cargo doc -p animatrwr --no-deps --locked` passed. These tests exercise viewer state and camera components without GPU readback. F8 and visual review follow in 7C.7C.3–5.
+
+###### 7C.7C.3 — Viewer controls
+
+Working tree based on `feca10a`. In single view with Medium compute/direct requested, F8 and the Special button share one [Enhanced Input action](../../src/plugins/viewer/input.rs). The [Feathers panel](../../src/plugins/viewer/ui/tools/menu/opacity.rs) opens on the right with focus on Reveal. Tab moves between controls. Arrow keys adjust the selected slider. Closing with F8, Esc or Close leaves the preview running. Off / reset restores normal drawing and all defaults.
+
+| Control | Range | Keyboard step |
+| --- | --- | --- |
+| Reveal | 0–100% | 1 percentage point |
+| Duration | 1–10 s | 0.5 s |
+| Easing at each end | 0–500 ms | 25 ms |
+| Sweep width | 0.5–5× reference height | 0.1× |
+| Sweep padding | 0–20 local units | 1 unit |
+
+Uniform disables both sweep settings. The [windowless tests](../../src/plugins/viewer/ui/tools/menu/opacity/tests.rs) exercise F8, Special, both locales, F1 help, camera state, mode changes, automatic progress, reversal, reset and dismissal. They also check exclusion from LAB BENCH and other render paths. Device fallback, window recovery and visual review remain for 7C.7C.4–5.
+
+`cargo test -p animatrwr --lib --locked ui::tools::menu::opacity` passed all three panel tests. `cargo test --workspace --locked` passed 365 tests with 64 ignored. Formatting, the locked workspace all-target check, both strict Clippy checks and `cargo doc -p animatrwr --no-deps --locked` passed. The user confirmed the controls worked in `cargo dev` on 20 December 2026.
+
+###### 7C.7C.4 — Preview recovery
+
+Working tree based on `0ae0377`. A [viewer regression test](../../src/plugins/viewer/ui/tools/menu/opacity/tests.rs) reproduced a two-second duration surviving a model switch before the first fade. The [preview](../../src/plugins/viewer/opacity.rs) now remembers which character owns the settings independently of the camera effect. A replacement clears the previous settings and any queued input for that character. Pausing keeps the held fraction. Switching models or entering LAB BENCH resets the preview. Returning to single view leaves the new character fully visible. Automatic reveals remain deferred.
+
+The [GPU recovery tests](../../crates/bevy_voxel_anim/src/render/surface/tests/recovery.rs) and [attachment lifetime test](../../crates/bevy_voxel_anim/src/render/surface/tests.rs) passed on Vulkan and DX12. Simulating unavailable surface formats by setting the device limit for these attachments to zero released the pair and reproduced the ordinary image byte for byte. Restoring support reproduced the same held sweep. The checks also cover missing bindings, an inactive camera, a zero-sized target, resize, unsupported MSAA, frozen capture, replacement and repeated removal. They verify release of renderer-owned resources. Physical VRAM reclamation was not measured.
+
+The open panel held the same slider and 35% sweep through 800 × 600 → 960 × 540 → zero-sized target → 800 × 600 on the RTX 5070 Ti with both backends. This test uses the embedded demo and recreates the offscreen image on restore. It simulates minimisation without opening a native window. Six GPU tests passed per backend.
+
+```powershell
+cargo test --locked -p animatrwr --lib opacity
+foreach ($backend in 'vulkan', 'dx12') {
+    $env:WGPU_BACKEND = $backend
+    cargo test --locked --workspace --lib -- render::surface::tests::recovery render::surface::tests::headless_surface_lifetime --ignored --test-threads=1
+    cargo test --locked -p animatrwr --lib open_opacity_panel -- --ignored --test-threads=1
+}
+```
+
+All 11 focused viewer tests passed. `cargo test --workspace --locked` passed 367 tests with 66 ignored by default. Formatting, the locked workspace all-target check and both strict Clippy checks passed.
+
+##### 7C.7D — Verify High and measure cost
+
+**Approved direction · A → C.** Start with hardware rasterisation and depth testing inside each character, followed by compute composition across characters. Later compare fully tiled compute rasterisation against the same reference. [Plan 35](plan_00035_surface_storage.md) owns the storage experiments. Keep current High as the opaque baseline and Medium compute/direct as the single-character fade reference.
+
+- [x] **7C.7D.1 · Reference.** Give two instances independent full-viewport 4× MSAA owner/depth pairs. Use the [two-ghost cases](plan_00035_surface_storage.md#stage-2--establish-the-overlap-reference) to establish expected winners and colours independently of GPU composition. Include intersecting limbs, outline-only samples and a wall between the characters.
+- [x] **7C.7D.2 · Compute composition.** For each sample, reject each winner behind Bevy's opaque depth, evaluate its point alpha and effect, then blend the surviving winners in depth order in linear colour. Preserve the four samples through composition. A zero-alpha winner reveals the next character while hiding its own interior. Verify against D.1 before packing surfaces.
+- [x] **7C.7D.3 · Hardware atlas.** Pack projected character bounds into independent regions of shared owner/depth attachments. Compare sample ownership, depth and colour against D.1–2. Exercise clipping, outline padding, resize and capacity limits.
+- [x] **7C.7D.4 · All visible instances.** Route every character surviving view culling through the trial, with an opacity multiplier of 1 by default. No CPU list of fading characters. Avoid duplicate opaque draws and cross-character rejection by High's shared visibility pass. Preserve instance identity across indirect runs and shared poses.
+- [x] **7C.7D.5 · Optimisation.** Measure single-winner samples and early termination at full opacity. Compare unfiltered input with safe within-character compaction. Use atlas occupancy and overlap to guide [sparse tiled storage](plan_00035_surface_storage.md#stage-3--prototype-sparse-tiled-independent-surfaces). Keep the exact reference available.
+- [x] **7C.7D.6 · Review.** Compare current High, Medium indirect and the trial on Vulkan and DX12 at matched release settings. Record opaque parity, overlapping fades, passes, GPU time and peak memory for single view and grids. Check warm-up, bypass, view switches, model replacement, resize and F12. Share evidence with [Plan 33](plan_00033_screen_space_outlines.md#stage-2--capture-a-reusable-surface) and [Plan 25](plan_00025_compute_rasterisation.md#94--investigate-overlapping-transparency).
+
+**Review points** — Review the two-character result after D.2 before introducing the atlas. Review cost and correctness after D.6 before changing High defaults or implementing the fully compute-based path.
+
+###### 7C.7D.1 results
+
+Based on `72092df`. The [headless fixture](../../crates/bevy_voxel_anim/src/render/surface/tests/overlap.rs) uses two synchronised 256 × 256 views, each with its own 4× MSAA owner/depth pair. Render layers isolate two instances of the same paused arm asset. Both cameras see the opaque green wall. Hardware selects each instance's surface. The CPU uses the recorded sample depths to calculate expected linear colour over the wall. Equal depths favour the later instance in the fixed input order.
+
+On the RTX 5070 Ti, Vulkan and DX12 both found **98 pixels** where the nearest red or blue surface changed between samples, **7,259 samples** with two outlines and **5,700 samples** with two thin tips. The crossing count requires a depth difference above 0.000001 to exclude near ties. This threshold only selects test evidence. Two half-opacity surfaces contributed 50% front, 25% rear and 25% wall. Moving the wall between them removed the rear contribution without changing either private raster. Reversing the camera reversed instance order.
+
+Run in separate processes with `WGPU_BACKEND=vulkan` and `WGPU_BACKEND=dx12` using `cargo test --locked -p bevy_voxel_anim --lib surface::tests::overlap -- --include-ignored --test-threads=1 --nocapture`. Both tests passed on each backend. The plugin library suite passed 73 tests with 37 ignored. All 11 headless surface checks independent of installed content and timing passed separately. Workspace formatting and strict all-target plugin Clippy passed.
+
+This fixture uses Medium compute/direct for ownership. D.2 still needs to verify GPU composition against the reference. No change to live High, compaction or viewer controls.
+
+###### 7C.7D.2 results
+
+Based on `750105d`. The [headless trial](../../crates/bevy_voxel_anim/src/render/surface/tests/overlap/compute.rs) sets the existing single-view effects to zero so the hardware still captures both private surfaces and leaves the wall visible. The [compute shader](../../crates/bevy_voxel_anim/src/render/surface/tests/overlap/compute.wgsl) reads both winners, Bevy's opaque depth, pooled point colours and posed centres. It produces a premultiplied overlay per sample. A masked fullscreen draw blends that overlay into the stored scene colour before hardware resolve. This avoids sampling the attachment-only MSAA colour texture.
+
+**Results · RTX 5070 Ti.** Vulkan and DX12 each checked 3,407,872 samples across ten arm cases and three vanilla poses at 256 × 256 with 4× MSAA. All owner IDs and depths matched the independent readback exactly. The largest absolute linear RGBA difference was 0.00000030. Cases include zero and partial point alpha, outline alpha, depth ties, camera reversal, an intervening wall and opposite height sweeps on the pink cowboy and female agent.
+
+Arm images differed from the CPU prediction by at most one sRGB level. In the last vanilla pose 16 green values differed by three levels on each backend. Only green carries the wall colour. Those values matched within one level when the reference rounded the destination blend factor to 8 bits. This is consistent with quantisation, without establishing the hardware's exact arithmetic. Keep the linear comparison independent and require the additional green check for differences above two levels.
+
+**Review captures.** The three raw RGBA8 images matched byte for byte across backends. The wall is deliberately green to expose residual transmission. The agent moves from behind the cowboy to in front while fading away. The cowboy fades in.
+
+| Pose | SHA-256 of raw RGBA8 on both backends |
+| --- | --- |
+| [Agent behind](../../target/voxel-rendering/750105d/7c7d2/agent-behind.png) | `3CD6D5894714093E22F25ACEBBB9C2345E8796BD776A07108252D8447BB45209` |
+| [Crossing](../../target/voxel-rendering/750105d/7c7d2/crossing.png) | `9472262E3A87185AB5AD6A62C2096DEDACDB9FB322C8AD31817C60B41F3B96C3` |
+| [Agent ahead](../../target/voxel-rendering/750105d/7c7d2/agent-ahead.png) | `EA0BFCC877FA1756F00CF0A751E156B66C36AB28B24C5B9CC1FE5726400275F3` |
+
+Repeat the D.1 command with `RWR_DIR` pointing at the installed game. Set `RWR_SURFACE_OUTPUT` to a fresh absolute directory for optional `<backend>/overlap/*.rgba` files. All four overlap tests passed on both backends. The plugin suite passed 73 tests with 39 ignored by default. Eleven additional headless surface tests, workspace formatting and strict all-target plugin Clippy passed.
+
+**Review approved.** Carry the two-instance reference and diagnostic readback into D.3. The viewer still uses the existing renderer. Performance, atlas packing, compacted indices and mixed point layouts remain unverified.
+
+###### 7C.7D.3 results
+
+Based on `6c0a8d1`. The [atlas fixture](../../crates/bevy_voxel_anim/src/render/surface/tests/overlap/atlas.rs) projects posed bone bounds with the wider billboard extent, adds a one-pixel guard and clips to the viewport. A near-plane crossing reserves the full view for that instance. The smaller of two horizontal and vertical layouts wins. Capacity overflow keeps both dense pairs for one ordered composition.
+
+**Keep the original projection.** Adjusting clip XY in a separate vertex shader changed the agent's winning ID from 2511 to 2593 at pixel 20137, sample 3. Instead, translate the hardware viewport by whole pixels and scissor each allocation. This reuses the [original indexed draw](../../crates/bevy_voxel_anim/src/render/surface/ownership.rs) twice in one ownership pass. The [compositor](../../crates/bevy_voxel_anim/src/render/surface/tests/overlap/compute.wgsl) maps each sample into both rectangles, treating coordinates outside each rectangle as empty.
+
+**Verification.** Repeated the D.2 commands on the RTX 5070 Ti. Six overlap tests passed on each of Vulkan and DX12. Dense and packed paths matched every owner ID and depth bit, met the same CPU linear RGBA checks and produced byte-identical resolved images. All six vanilla outputs matched the three approved hashes above. Extra cases covered wider clipped outlines, 256 × 256 → 192 × 137 → 256 × 256, the near plane, checked arithmetic and forced capacity failure. Workspace formatting, strict all-target plugin Clippy, 74 plugin tests and 11 additional headless surface checks passed.
+
+See [Plan 35 for storage measurements](plan_00035_surface_storage.md#two-instance-atlas-results). The atlas is test-only and allocated per trial. The reference textures remain live for comparison. D.4 needs an allocation policy for many instances, including an exact overflow path and stable ordering across pages. The experiment makes no claim about live GPU memory or frame rate.
+
+###### 7C.7D.4 results
+
+Based on `a2bbd98`. The [headless High trial](../../crates/bevy_voxel_anim/src/render/surface/tests/overlap/visible.rs) checks every indirect member against the camera's opaque phase and character row before taking the complete view. It bypasses shared compaction and duplicate opaque draws. Hardware rasterises the full points of each visible instance using the existing posed centres. Each instance supplies its own effect, defaulting to multiplier 1. The route never tests opacity.
+
+**Grid finding.** The D.3 integer viewport shift changed three pixels on the distant vanilla grid on Vulkan, with a maximum channel difference of 123. Drawing each instance at its original viewport coordinates removed all three differences. The retained reference packs disjoint screen rectangles together and reuses one screen-aligned pair across passes. The [compute shader](../../crates/bevy_voxel_anim/src/render/surface/tests/overlap/visible.wgsl) gathers independent winners before clearing each page, rejects winners behind scene depth and orders the remaining contributions per sample. Ties follow the original draw order. See [Plan 35](plan_00035_surface_storage.md#screen-aligned-pages) for storage and occupancy.
+
+**RTX 5070 Ti · Vulkan and DX12 · 256 × 256 · 4× MSAA.** Both opaque fixtures matched their ordinary compacted High images byte for byte on each backend. Reversing page execution preserved mixed-opacity output exactly.
+
+- Four overlapping arms used three indirect runs and four pages. Two shared a pose and model. The centre sample gave premultiplied RGBA `(0.5, 0.125, 0.25, 0.875)` with three half-opacity winners and a fourth at zero. Checked equal depths, an offscreen fifth instance and removal of the front arm by culling.
+- All 266 vanilla characters in a fixed 19 × 14 grid at the start of `running` used three pages. The mixed case gave every other character half opacity. Only 24.5% of the reserved sample records contained a winner.
+
+Repeated the D.1 overlap command with `RWR_DIR` set. All nine tests passed on each backend. Workspace formatting, strict all-target plugin Clippy, 75 plugin library tests and 11 additional headless surface checks passed.
+
+**Limits.** This is a single-view, original-colour correctness fixture. The test harness runs composition after the headless frame and reads it back. It rejects oversized scratch allocations. Live High, Auto and F12 remain unchanged. D.5 should retain this reference while measuring single-winner frequency and safe compaction. D.6 owns release timings, live integration checks and fallback review.
+
+###### 7C.7D.5 results
+
+Based on `85fd40c`. The [trial](../../crates/bevy_voxel_anim/src/render/surface/tests/overlap/visible.rs) now runs D.4 and the candidate on the same frame. High's existing visibility and compaction kernels work on one screen-aligned page at a time. Rectangles on a page are disjoint and each page starts with clear depth, so an overlapping character cannot mask another. Each scissored draw uses its own indirect command and the original point remap. Keep the 16 px cutoff.
+
+The [compositor](../../crates/bevy_voxel_anim/src/render/surface/tests/overlap/visible.wgsl) avoids linked-list writes for a single winner. For overlap it starts the far-to-near blend at the nearest exactly opaque winner, preserving later depth ties and all translucent layers in front. This saves blends only. Every candidate still needs a depth check and overlaps still need ordering.
+
+**Work counts · RTX 5070 Ti · 256 × 256 · 4× MSAA.** Vulkan and DX12 agreed. Single winners count covered samples after the scene-depth test. A point survives if either its main or outline layer might contribute.
+
+| Case | Points drawn / input | Single / covered samples | Blends skipped / reference |
+| --- | ---: | ---: | ---: |
+| 266 models, opaque | 45,333 / 562,442 | 41,783 / 41,784 | 1 / 41,785 |
+| Same grid, alternating half opacity | 45,333 / 562,442 | 41,783 / 41,784 | 0 / 41,785 |
+| Four close arms, opaque | 116 / 116 | 47,143 / 104,315 | 141,037 / 245,352 |
+| Four close arms, mixed translucent | 116 / 116 | 47,143 / 104,315 | 0 / 245,352 |
+| Distant arms, opaque middle | 44 / 116 | 219 / 2,299 | 3,871 / 8,250 |
+| Distant arms, middle one float step below 1 | 44 / 116 | 219 / 2,299 | 0 / 8,250 |
+
+The [audit](../../crates/bevy_voxel_anim/src/render/surface/tests/overlap/visible/audit.rs) matched every occupied sample's original point/layer ID, depth, colour and alpha. Coverage and linear RGBA matched bit for bit after composition. At the centre of the distant arms, the opaque middle hid two rear contributions while preserving the half-opacity front. At `1.0_f32.next_down()` the rear green contribution remained visible numerically.
+
+**Verification.** With `RWR_DIR` set, repeated the D.1 overlap command on Vulkan and DX12. All nine tests passed on each. Workspace formatting, strict all-target plugin Clippy, 75 library tests and 11 additional headless surface checks passed. The viewer and live High path are unchanged.
+
+**D.6 handover.** Use release builds with the reference replay, readback and counters disabled for timing. Measure the cost of page clears, temporary remaps, individual scissored draws and the full-view rectangle scan. The 91.9% reduction in submitted grid points is relative to the unfiltered D.4 trial at this resolution. It establishes neither a speedup nor an advantage over current High. [Plan 35's tile counts](plan_00035_surface_storage.md#tile-estimates-from-the-hardware-reference) favour testing a candidate directory with clipped storage before paying for whole tile layers.
+
+###### 7C.7D.6 results
+
+Based on `bd5a684`. [Release comparison](../../crates/bevy_voxel_anim/src/render/surface/tests/overlap/visible/review.rs) with the D.5 cameras and installed vanilla assets.
+
+- [x] Separate the optimised trial from reference replay, diagnostic counters and readback. Run it inside Bevy's camera schedule after the main pass. Cache the projected rectangles for stationary poses only.
+- [x] Measure matched Medium indirect, High and trial costs on Vulkan and DX12.
+- [x] Compare resolved images, independent overlaps, transitions and capture isolation.
+- [x] Share results with Plans 25, 33 and 35.
+- [x] Agree on the next experiment before changing any defaults. D.6 accepted as the fixed reference for Plan 35 Stage 3A.
+
+**Correctness.** On both backends the scheduled trial matched Medium indirect and High byte for byte on all six opaque views per backend. Half opacity changed every case. The separate D.1–5 cases confirmed independent overlapping layers, scene-depth rejection, zero-alpha self-occlusion and stable ties. The trial now declines unsupported MSAA. Tested switching from 4× to off and back, switching cameras, replacing the cowboy draw, restoring the original image and resizing between 256² and 512². This is a fixed-layout test fixture. It does not implement live scene invalidation or route F12 into the trial.
+
+**Checks.** Passed `cargo fmt --all --check`, strict locked all-target plugin Clippy and 75 default plugin tests. Per backend, 17 ignored surface tests covered ownership, recovery and overlap, plus two new `visible::review` correctness checks and five existing `f12_preserves` tests on the normal capture paths. Used separate test-profile GPU checks for correctness and 108 release processes for the accepted timing series. No viewer or CLI behaviour changed.
+
+**Recommendation for review.** Keep the trial as a correctness reference. Current High wins every comparison with the opaque trial. At 512² on the full grid, the trial takes 4.6× High’s measured GPU time on Vulkan and 4.7× on DX12. Switching to half opacity on alternating characters changes little. The expense comes largely from preparing and traversing independent surfaces even when every winner is opaque.
+
+On the 512² full grid, gather and rectangle scanning together account for about 73% of measured GPU time on both backends. The 266 scissored draws and attachment clears together take only 0.075–0.082 ms. Reducing the view to 42 characters brings gather down to about 0.1 ms. For one cowboy, visibility and remapping alone account for over 80% at 512². The experiment does not establish the cause of the larger DX12 wall intervals.
+
+Try [batched gathering and a tile directory](plan_00035_surface_storage.md#stage-3--prototype-sparse-tiled-independent-surfaces) independently before replacing hardware rasterisation. Preserve compact clipped storage. [Plan 25](plan_00025_compute_rasterisation.md#94--investigate-overlapping-transparency) and [Plan 33](plan_00033_screen_space_outlines.md#stage-2--capture-a-reusable-surface) share the same sample reference.
+
+**Method.** RTX 5070 Ti, RGBA8 sRGB, 4× MSAA, 16 px cutoff. Pause `running` at zero on the pink cowboy (camera Z 100) and the 19 × 14 vanilla grid (Z 1,250 or 375). The partial view keeps 42 of 266 characters. The trial starts from warmed High and diverts one complete camera. All three paths use the same posed centres. Charge the trial for visibility, remaps, owner/depth clears, rasterisation, gathering, ordering, blending and the second resolve. Exclude CPU rectangle layout and persistent allocation setup. Rebuild page remaps, individual gather bindings and winners every frame.
+
+Build the test executable with `cargo test --release --locked -p bevy_voxel_anim --lib --no-run`. Run its `review::surface_cost --ignored --test-threads=1 --nocapture` with `RWR_DIR` pointing at the installation. Use a fresh process for each combination. Exclude the first partial series, which overlapped GPU regression checks. Use its isolated repeat under `isolated/`. Logs stay under `target/d6-surface-bd5a684/`.
+
+| Setting | Values |
+| --- | --- |
+| `WGPU_BACKEND` | `vulkan`, `dx12` |
+| `RWR_SURFACE_PATH` | `medium` (compute indirect), `high` (compacted indirect), `trial` |
+| `RWR_SURFACE_GRID` | unset for cowboy, `1` for full grid, `partial` for closer grid |
+| `RWR_SURFACE_GPU` | unset for wall time and subsequent allocator sampling, `1` for GPU timestamps |
+
+Rotate path order over three rounds. Each process tests 256² then 512². At each size the trial also repeats at half opacity for every other character, starting with the first. Warm 60 updates then measure 120. Report the median of three medians and the median of three p95s. GPU time sums same-frame opaque and additional voxel spans, excluding unrelated engine work. Wall time measures headless `App::update` throughput with queries disabled. GPU and CPU can overlap. Neither metric predicts displayed FPS.
+
+**Pass accounting.** Medium indirect submits the grid in the main opaque pass. High adds a scratch clear and two compute passes (depth and mask dispatches together, then scan and remap). The trial repeats those steps per page, adds a cleared scissored owner/depth pass and a gather pass per page, then one compute scan across all rectangles and one fullscreen sample-masked blend. One page handles the cowboy or closer grid. The full grid needs three at 256² and two at 512². Across pages each visible character still needs its own indexed draw and gather dispatch.
+
+**GPU time in ms · median (p95).** Scene labels give backend, visible characters and square viewport size. Mixed opacity uses the trial alone. Medium indirect and current High are opaque controls.
+
+| Scene | Medium indirect | High | Trial opaque | Trial mixed |
+| --- | ---: | ---: | ---: | ---: |
+| Vulkan · 1 · 256² | 0.006 (0.006) | 0.159 (0.160) | 0.206 (0.210) | 0.207 (0.210) |
+| DX12 · 1 · 256² | 0.007 (0.007) | 0.194 (0.197) | 0.236 (0.239) | 0.236 (0.238) |
+| Vulkan · 1 · 512² | 0.011 (0.011) | 0.486 (0.489) | 0.587 (0.675) | 0.618 (0.788) |
+| DX12 · 1 · 512² | 0.012 (0.013) | 0.653 (0.662) | 0.757 (0.845) | 0.783 (0.941) |
+| Vulkan · 266 · 256² | 0.497 (0.498) | 0.183 (0.185) | 0.856 (0.980) | 0.843 (0.973) |
+| DX12 · 266 · 256² | 0.498 (0.499) | 0.219 (0.227) | 1.019 (1.037) | 1.020 (1.039) |
+| Vulkan · 266 · 512² | 0.313 (0.315) | 0.284 (0.287) | 1.310 (1.319) | 1.360 (1.410) |
+| DX12 · 266 · 512² | 0.314 (0.316) | 0.323 (0.326) | 1.515 (1.534) | 1.527 (1.536) |
+| Vulkan · 42 · 256² | 0.045 (0.046) | 0.086 (0.088) | 0.217 (0.226) | 0.218 (0.228) |
+| DX12 · 42 · 256² | 0.045 (0.046) | 0.098 (0.100) | 0.220 (0.252) | 0.218 (0.239) |
+| Vulkan · 42 · 512² | 0.077 (0.078) | 0.219 (0.223) | 0.457 (0.519) | 0.443 (0.525) |
+| DX12 · 42 · 512² | 0.074 (0.077) | 0.264 (0.270) | 0.617 (0.661) | 0.616 (0.662) |
+
+<details>
+<summary>GPU breakdown, wall time and memory</summary>
+
+**Opaque trial GPU spans in ms.** Sum page medians per column. These need not add up to the median of same-frame totals above. Compaction includes scratch clear and temporary point remaps. Raster includes attachment clears and scissored draws. Gather includes the individual dispatches. Blend includes resolve.
+
+| Scene | Compact | Raster | Gather | Rectangle scan | Blend |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Vulkan · 1 · 256² | 0.157 | 0.009 | 0.009 | 0.019 | 0.012 |
+| DX12 · 1 · 256² | 0.193 | 0.012 | 0.004 | 0.012 | 0.015 |
+| Vulkan · 1 · 512² | 0.482 | 0.012 | 0.017 | 0.045 | 0.030 |
+| DX12 · 1 · 512² | 0.650 | 0.015 | 0.009 | 0.049 | 0.034 |
+| Vulkan · 266 · 256² | 0.208 | 0.042 | 0.472 | 0.120 | 0.013 |
+| DX12 · 266 · 256² | 0.234 | 0.056 | 0.503 | 0.205 | 0.015 |
+| Vulkan · 266 · 512² | 0.251 | 0.075 | 0.573 | 0.377 | 0.034 |
+| DX12 · 266 · 512² | 0.290 | 0.082 | 0.498 | 0.612 | 0.034 |
+| Vulkan · 42 · 256² | 0.075 | 0.018 | 0.077 | 0.033 | 0.013 |
+| DX12 · 42 · 256² | 0.083 | 0.022 | 0.063 | 0.036 | 0.015 |
+| Vulkan · 42 · 512² | 0.196 | 0.032 | 0.101 | 0.093 | 0.033 |
+| DX12 · 42 · 512² | 0.238 | 0.035 | 0.092 | 0.216 | 0.037 |
+
+**Wall time and memory.** Each cell lists Medium indirect / High / opaque trial / mixed trial. Sample wgpu’s `total_allocated_bytes` after each of 16 additional updates per round. Report the highest observed allocation across rounds in decimal MB. This includes the headless app, in-flight buffers, any storage retained from warm-up and the trial’s 32-byte output stride. It does not measure driver residency, CPU working set or an absolute peak between samples.
+
+| Scene | Median ms | p95 ms | Peak allocated MB |
+| --- | ---: | ---: | ---: |
+| Vulkan · 1 · 256² | 0.59 / 0.65 / 0.71 / 0.71 | 0.79 / 0.75 / 0.89 / 0.90 | 52.9 / 54.0 / 66.4 / 66.4 |
+| DX12 · 1 · 256² | 0.79 / 0.85 / 0.94 / 0.95 | 1.11 / 1.14 / 1.24 / 1.37 | 78.9 / 80.5 / 100.1 / 100.0 |
+| Vulkan · 1 · 512² | 0.61 / 0.67 / 0.72 / 0.72 | 0.78 / 0.85 / 0.98 / 0.93 | 61.5 / 66.7 / 117.5 / 122.6 |
+| DX12 · 1 · 512² | 0.78 / 0.86 / 0.99 / 0.97 | 1.07 / 1.17 / 1.36 / 1.42 | 77.1 / 84.5 / 141.6 / 141.4 |
+| Vulkan · 266 · 256² | 0.83 / 0.88 / 2.46 / 2.51 | 1.06 / 1.11 / 3.18 / 3.13 | 67.1 / 70.5 / 93.5 / 93.5 |
+| DX12 · 266 · 256² | 1.02 / 1.08 / 5.13 / 4.76 | 1.33 / 1.42 / 6.66 / 5.94 | 92.1 / 95.9 / 167.4 / 165.8 |
+| Vulkan · 266 · 512² | 0.84 / 0.87 / 2.44 / 2.65 | 1.07 / 1.09 / 3.03 / 3.24 | 75.8 / 82.3 / 142.4 / 142.4 |
+| DX12 · 266 · 512² | 1.01 / 1.09 / 4.57 / 4.58 | 1.38 / 1.53 / 5.51 / 5.46 | 90.6 / 98.0 / 203.7 / 201.9 |
+| Vulkan · 42 · 256² | 0.80 / 0.83 / 1.11 / 1.12 | 1.02 / 1.12 / 1.53 / 1.44 | 67.1 / 70.5 / 85.0 / 85.0 |
+| DX12 · 42 · 256² | 0.98 / 1.04 / 1.66 / 1.63 | 1.35 / 1.47 / 2.38 / 2.25 | 92.1 / 95.9 / 124.2 / 123.5 |
+| Vulkan · 42 · 512² | 0.79 / 0.83 / 1.11 / 1.10 | 1.05 / 1.09 / 1.46 / 1.41 | 75.8 / 82.2 / 135.2 / 135.2 |
+| DX12 · 42 · 512² | 0.96 / 1.05 / 1.63 / 1.67 | 1.31 / 1.46 / 2.34 / 2.33 | 90.6 / 98.0 / 162.3 / 162.0 |
+
+</details>
+
+**Camera colour follow-up.** The [stock Bevy control](plan_00035_surface_storage.md#sampleable-camera-colour) reproduced the DX12 sRGB discrepancy without voxel draws. Medium and High now use [native blending into a linear camera target](plan_00027_point_cloud_render_strategies.md#camera-colour-policy). Keep D.6 timings tied to their original format. Track the [DX12 GPU-counted submission issue](#d2--verify-coverage-and-image-parity) independently.
 
 ##### 7C.7E — Near-camera surface fade
 
@@ -3016,6 +3559,16 @@ Both debug `benchmark --headless --graphics high` Quick smoke runs selected nati
 **Checkpoint C** — Confirm the promoted High path still passes its checks. Decide separately whether to revisit reuse or bypass and retain interactive opacity. Record supported devices, limitations, skipped experiments and reasons. Review any change to Auto separately. Carry the reference images and findings into Plans 33 and 25.
 
 ## Future research outside the initial comparison
+
+### Compare 2x and 4x MSAA
+
+**Deferred until the 4× path is stable.** Could 2× reduce memory and frame time while retaining readable outlines and stable motion? The RTX 5070 Ti Vulkan driver reported 2× and 4× support for sampled `R32Uint` and `Depth32Float` attachments. This was a format query only. Verify actual wgpu pipelines on each backend before drawing conclusions.
+
+- [ ] Prototype matched 2× scene, owner, depth and composite passes. Keep the existing matched 4× path as the control. Start with Medium, then validate High’s sample locations, depth storage and visibility loops on Vulkan and DX12. Check each compacted image against its own unfiltered reference at the same sample count.
+- [ ] Compare close-ups, distant grids, slow camera movement and playback at the same poses and resolutions. Inspect thin limbs, hat brims, internal outlines, shimmer and 50% opacity over contrasting backgrounds. Review 2× and 4× side by side in motion.
+- [ ] Run matched release comparisons with the same camera, workload and 16 px cutoff. Record median and p95 frame times, GPU pass timings where available, retained points and memory. At 1080p the private pair would fall from 63.3 MiB to 31.6 MiB. Measure actual savings and run-to-run variation before recommending a viewer option or default change.
+
+Compare [analytical coverage](plan_00025_compute_rasterisation.md#analytical-coverage-for-screen-aligned-billboards) separately so changes to sampling and rasterisation can be evaluated independently.
 
 ### Visibility reuse and projected footprint
 
@@ -3160,4 +3713,7 @@ flowchart LR
 | 7C · Interactive High | [7C.4](#7c4--try-high-in-the-viewer) · User reported at most 3 ms during zoom in the [16 px trial](plan_00034_voxel_visibility_optimisation.md#16-px-trial). Extreme close-ups still looked unusual. | Keep 16 px for comparison. Pursue Option E for appearance separately from adaptive bypass. |
 | Pre-7C.7 · [Promote High](#pre-7c7--promote-voxel-visibility) | `8408af3` → `4a17ab4` · 31 matching captures · 60 Standard runs · User reports `cargo dev` good | [Signed off](#c--verify-and-review) · High opt-in, Auto unchanged. Track early rejection of unsupported strict runs separately. |
 | Pre-7C.7D · [DX12 compatibility](#pre-7c7d--investigate-dx12-compatibility-for-high) | `639c934` trial · No missing winners · 31 captures per backend · 48 Standard runs | [Approved](#d3--measure-and-decide) · Prefer Vulkan, allow DX12 High. Keep DX12 GPU-counted submission separate. |
+| 7C.7A · [Surface pass design](#architecture-review) | `476c75e` → `f8e0081` · 940 PNGs and 64 raw buffers reproduced · 195 historical build inputs recovered | Signed off. Use hardware depth testing, opaque fallback and the preserved replay patch. [Plan 35](plan_00035_surface_storage.md) will test independent winners for overlapping clouds. |
+| 7C.7C · [Viewer opacity preview](#7c7c--preview-and-reverse-the-effect) | Recovery changes based on `0ae0377` · [Six GPU checks per backend](#7c7c4--preview-recovery) · User reported `cargo dev` good on 20 December 2026 | Signed off. Retain the current Medium defaults for comparison with High. |
+| 7C.7D · [Cost and correctness](#7c7d6-results) | Based on `bd5a684` · 12 matched opaque scenes · 108 timed processes | Accepted as baseline. Keep High unchanged and test batched gathering first. |
 | C · Production recommendation | | |

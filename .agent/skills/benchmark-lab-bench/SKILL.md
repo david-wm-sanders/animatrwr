@@ -16,7 +16,7 @@ Use [Compare-LabBench.ps1](../../../scripts/Compare-LabBench.ps1) for comparison
 | How much do skeletons cost? | Use `-CompareOverlay` with one binary. Only the B runs of the A/B series enable sticks. |
 | Does culling help? | Compare full and partial grids in separate series. Confirm windowed. Moving closer also changes projected size and overdraw. |
 | Does the change affect presentation or transitions? | Use `-Windowed`. Keep the window visible, avoid input and let each process exit. |
-| Did a rendering change alter the image? | Run the [viewer regression checks](../photographrwr/SKILL.md#viewer-regression-checks) separately from timings. |
+| Did a rendering change alter the image? | [Compare deterministic captures](#compare-deterministic-captures) outside timed runs. |
 
 **Headless scope.** The script defaults to an 800 × 600 image. Full-grid `playing` and `paused` medians were calibrated on the RTX 5070 Ti with Vulkan, 4× MSAA and the vanilla roster. Treat headless partial grids, p95 and transitions as exploratory. Confirm marginal results windowed and recalibrate after changing hardware or workload. Keep image and window series separate. Offscreen intervals cannot predict displayed FPS.
 
@@ -37,6 +37,15 @@ $exe = '.\target\release\animatrwr.exe'
 ```
 
 For catalogue or cache changes, first run `cargo test --locked -p animatrwr --lib installed_catalog_and_grid -- --ignored --nocapture`. Set `RWR_DIR` for the test if needed. The CLI takes `--rwr-dir` and the other [discovery options](../../../README.md#packages-and-workshop).
+
+## Compare deterministic captures
+
+Use this workflow when an experiment also needs evidence of rendering correctness. `Compare-LabBench.ps1` hashes executables to identify builds. Capture hashes answer a separate question about the rendered bytes. Neither measures performance.
+
+1. Look in the owning plan for an approved manifest. If none exists, [record a reviewed baseline](../smart-cargo-target-dir-cleaning-strategy/SKILL.md#compare-experiment-captures) before replacing build A. Keep GPU readbacks, screenshots and hashing outside timed runs.
+2. Capture B with the same case paths and inputs. Record the actual backend, camera, resolution, MSAA and other settings for each run. Prefer raw RGBA when available. Keep runs from different backends independent even if their pixels match.
+3. Compare B with the manifest. On a match, skip rebuilding A for image checks. On a difference, check the inventory and settings first. Use the [viewer regression checks](../photographrwr/SKILL.md#viewer-regression-checks) for pixels and the [visibility comparator](../../../tools/voxel-visibility/compare.py) for counters and slot mappings.
+4. Record the manifest and comparison paths, matched cases, exceptions and conclusion in the plan. Keep timing CSVs, logs and run settings separately. [Archive independent captures](../smart-cargo-target-dir-cleaning-strategy/references/captures.md#archive-and-restore-captures) when the original files matter.
 
 ## Run matched comparisons
 

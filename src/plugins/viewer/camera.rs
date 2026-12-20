@@ -9,6 +9,13 @@ use bevy::camera_controller::{
 };
 mod grid;
 use bevy::prelude::*;
+use bevy::render::{
+    render_resource::{
+        TextureFormat, TextureFormatFeatureFlags, TextureFormatFeatures, TextureUsages,
+    },
+    renderer::RenderAdapter,
+    view::{DebandDither, Tonemapping},
+};
 pub(super) use grid::PointerLock;
 
 use super::{
@@ -17,7 +24,7 @@ use super::{
     stress_test,
 };
 use bevy_rwr_assets::VoxelModelAsset;
-use bevy_voxel_anim::{VoxelAnimSet, components::VoxelModelRef};
+use bevy_voxel_anim::{VoxelAnimSet, VoxelPath, VoxelRenderPreferences, components::VoxelModelRef};
 use rwr_catalog::integration::LoadedCatalog;
 
 pub(super) struct ViewerCameraPlugin;
@@ -44,6 +51,7 @@ impl Plugin for ViewerCameraPlugin {
                     .in_set(RunFixedMainLoopSystems::BeforeFixedMainLoop),
             )
             .add_systems(Startup, setup_scene)
+            .add_systems(PostStartup, configure_camera_colour)
             .add_systems(
                 PreUpdate,
                 pan_orbit_input
@@ -245,6 +253,49 @@ fn pan_orbit_input(
     }
 }
 
+fn supports_linear_colour(features: TextureFormatFeatures) -> bool {
+    features
+        .allowed_usages
+        .contains(TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING)
+        && features.flags.contains(
+            TextureFormatFeatureFlags::BLENDABLE | TextureFormatFeatureFlags::MULTISAMPLE_RESOLVE,
+        )
+        && features.flags.sample_count_supported(4)
+}
+
+// Select once from the requested profile. Compaction bypasses and opacity
+// changes must not replace the target. Capture cameras keep their SDR path.
+pub(super) fn configure_camera_colour(
+    mut commands: Commands,
+    camera: Single<Entity, With<ViewerCamera>>,
+    adapter: Option<Res<RenderAdapter>>,
+    preferences: Res<VoxelRenderPreferences>,
+    benchmark: Option<Res<super::BenchmarkPreset>>,
+    mut exit: MessageWriter<AppExit>,
+) {
+    if preferences.path() == VoxelPath::VertexDirect {
+        return;
+    }
+    let Some(adapter) = adapter else { return };
+    if !supports_linear_colour(adapter.get_texture_format_features(TextureFormat::Rgba16Float)) {
+        if benchmark.is_some() {
+            error!(
+                "LAB BENCH requires 4× MSAA and RGBA16F blending for Medium and High. Try --graphics low."
+            );
+            exit.write(AppExit::error());
+        } else {
+            warn!("4× RGBA16F blending unavailable, keeping the viewer camera on sRGB");
+        }
+        return;
+    }
+    // Keep native blending linear through the MSAA resolve without changing
+    // the voxel palette or requiring an HDR display.
+    commands
+        .entity(*camera)
+        .insert((bevy::camera::Hdr, Tonemapping::None, DebandDither::Disabled));
+    info!("Viewer camera uses linear RGBA16F with 4× MSAA");
+}
+
 /// Creates the orbit camera with both voxel draws sharing colour and depth.
 /// Installed automatically by [`super::ViewerPlugin`].
 pub fn setup_scene(mut commands: Commands, mut gizmo_configs: ResMut<GizmoConfigStore>) {
@@ -267,6 +318,27 @@ mod tests {
     use super::*;
     use crate::plugins::viewer::tests::{embedded_viewer, send_world_key};
     use bevy::input::ButtonState::{Pressed, Released};
+
+    #[test]
+    fn linear_camera_requires_blending_and_four_sample_resolve() {
+        let usages = TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING;
+        let flags = TextureFormatFeatureFlags::BLENDABLE
+            | TextureFormatFeatureFlags::MULTISAMPLE_X4
+            | TextureFormatFeatureFlags::MULTISAMPLE_RESOLVE;
+        let supported = |allowed_usages, flags| {
+            supports_linear_colour(TextureFormatFeatures {
+                allowed_usages,
+                flags,
+            })
+        };
+        assert!(supported(usages, flags));
+        for usage in usages.iter() {
+            assert!(!supported(usages - usage, flags));
+        }
+        for flag in flags.iter() {
+            assert!(!supported(usages, flags - flag));
+        }
+    }
 
     #[test]
     fn orbit_and_zoom_scale_with_time_but_wheel_steps_ignore_time_and_shift() {

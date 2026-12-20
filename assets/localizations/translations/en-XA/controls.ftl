@@ -88,6 +88,21 @@ rotation-corrected-slerp = [Cörréctéd··· SLERP]
 # The lower and upper angles come without degree symbols.
 rotation-local-transport = [Löcål· trånspört··· ({ $low }°–{ $high }°)]
 
+## Surface opacity
+## Single-view preview. Closing the panel leaves the current effect in place.
+
+opacity-title = [Sürfåcé öpåçïty····]
+opacity-uniform = [Ünïförm··]
+opacity-sweep = [Bööts tö håt···]
+opacity-reveal = [Révéål (%)··]
+opacity-fade-in = [Fådé ïn··]
+opacity-fade-out = [Fådé öüt···]
+opacity-duration = [Düråtïön (s)···]
+opacity-easing = [Éåsïng (ms)···]
+opacity-width = [Bånd wïdth (×)···]
+opacity-padding = [Påddïng (ünïts)···]
+opacity-reset = [Öff / rését···]
+
 ## Photography
 
 photo-save = [Såvé· phötögråph···]

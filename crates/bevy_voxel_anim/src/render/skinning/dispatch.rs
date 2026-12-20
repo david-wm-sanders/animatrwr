@@ -22,8 +22,8 @@ use bevy::{
             BindGroupLayoutEntries, Buffer, BufferId, BufferInitDescriptor, BufferUsages,
             CachedComputePipelineId, CachedRenderPipelineId, ComputePipelineDescriptor,
             ComputePipelineId, DynamicBindGroupEntries, DynamicBindGroupLayoutEntries,
-            PipelineCache, RenderPipeline, RenderPipelineId, ShaderStages,
-            SpecializedRenderPipeline,
+            PipelineCache, RenderPipeline, RenderPipelineDescriptor, RenderPipelineId,
+            ShaderStages, SpecializedRenderPipeline,
             binding_types::{storage_buffer, storage_buffer_read_only},
         },
         renderer::{RenderDevice, RenderQueue},
@@ -115,6 +115,18 @@ impl Pipelines {
         cache.get_render_pipeline(*self.variants.get(&direct)?)
     }
 
+    pub(in crate::render) fn posed_descriptor(
+        &self,
+        pipeline: &BillboardPipeline,
+        key: MeshPipelineKey,
+    ) -> RenderPipelineDescriptor {
+        let mut descriptor = pipeline.specialize(key);
+        descriptor.label = Some("voxel posed billboards".into());
+        descriptor.layout[3] = self.draw_layout.clone();
+        descriptor.vertex.shader_defs.push("POSED_CENTRES".into());
+        descriptor
+    }
+
     pub(in crate::render) fn specialize(
         &mut self,
         cache: &PipelineCache,
@@ -122,14 +134,9 @@ impl Pipelines {
         pipeline: &BillboardPipeline,
         key: MeshPipelineKey,
     ) {
-        if self.compute.is_some() {
-            self.variants.entry(direct).or_insert_with(|| {
-                let mut descriptor = pipeline.specialize(key);
-                descriptor.label = Some("voxel posed billboards".into());
-                descriptor.layout[3] = self.draw_layout.clone();
-                descriptor.vertex.shader_defs.push("POSED_CENTRES".into());
-                cache.queue_render_pipeline(descriptor)
-            });
+        if self.compute.is_some() && !self.variants.contains_key(&direct) {
+            let id = cache.queue_render_pipeline(self.posed_descriptor(pipeline, key));
+            self.variants.insert(direct, id);
         }
     }
 }
@@ -256,6 +263,22 @@ pub(in crate::render) struct Prepared {
     batches: HashMap<Pair, Batch>,
     #[cfg(test)]
     submissions: usize,
+}
+
+impl Prepared {
+    /// The direct path has no indirect entity table. Look up just the selected
+    /// draw among this frame's validated jobs, even if several share a model.
+    pub(in crate::render) fn surface_input(
+        &self,
+        entity: Entity,
+        slot: u32,
+    ) -> Option<(&BindGroup, u32)> {
+        let input = self
+            .inputs
+            .iter()
+            .find(|i| i.entity == entity && i.slot == slot)?;
+        Some((&self.batches.get(&input.pair)?.draw, input.job.z))
+    }
 }
 
 #[derive(SystemParam)]

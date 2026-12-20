@@ -25,6 +25,16 @@ Keep pending assets eligible for another update. Report terminal failures throug
 3. The [queue](../src/render/queue.rs) adds visible characters to each camera's opaque 3D phase. The [pipeline](../src/render/pipeline.rs) specialises for that view's bindings, target format and sample count.
 4. The [draw command](../src/render/draw.rs) uses two instances per character for the surface and its wider, depth-biased outline. The [billboard shader](../src/skinned_billboard.wesl) derives the point and corner from the vertex index and the character and layer from the instance index. It transforms the posed centre into world space before expanding the square. Both layers write scene depth in the main pass.
 
+## Surface opacity contract
+
+**Resolve self-occlusion independently for each translucent cloud instance at each camera sample.** Preserve each contributing cloud’s nearest surface, including outline-only coverage. Apply opacity once to that winner, then composite the winners in depth order over the opaque scene before MSAA resolve. Two characters sharing the same model still have independent surfaces.
+
+An opaque wall can hide both ghosts. A fading ghost must leave the ghost behind it visible through the fade while hiding its own interior. At full sample coverage, two 50% opaque ghosts over a wall contribute 50% front, 25% rear and 25% wall in linear colour. Exclude fading clouds from opaque depth and High’s shared occluder pass.
+
+The [current implementation](../src/render/surface.rs) supports one fading character per full-viewport 4× MSAA camera on compute/direct. Insert `VoxelSurfaceOpacity::uniform(character, 0.5)` on the camera using the character root entity. For a bottom-up reveal, set its `fade` to `SurfaceFade::Sweep` and drive progress from the host. The [composite](../src/surface_composite.wesl) reads the winning point's posed local height for both fill and outline. Removing the component restores ordinary opaque drawing. Unsupported or pending views remain opaque.
+
+Multiple overlapping fades and High integration remain [planned work](../../../.agent/plans/plan_00018_voxel_rendering.md#architecture-review). [Surface storage](../../../.agent/plans/plan_00035_surface_storage.md) can be shared wherever independent winners are preserved.
+
 ## Where skinning runs
 
 Since 0.5.0 all four paths compile together. Remove `experimental-compute-skinning` and `experimental-multi-draw` from manifests and build commands. Keep explicit startup preferences. Hosts matching `VoxelRenderIssue` can drop the old `NotCompiled` arm.

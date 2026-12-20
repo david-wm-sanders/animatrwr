@@ -6,7 +6,7 @@ This Rust and Bevy workspace previews and renders Running With Rifles voxel char
 
 | Area | Where to resume |
 | --- | --- |
-| Rendering | [00018 · 7C.7](.agent/plans/plan_00018_voxel_rendering.md#7c7--preview-surface-opacity-in-the-viewer) — Preview surface opacity. High supports Vulkan and DX12. Investigate the [separate DX12 GPU-counted failure](.agent/plans/plan_00018_voxel_rendering.md#d2--verify-coverage-and-image-parity). Keep Auto and the 16 px cutoff unchanged. |
+| Rendering | [00036 · Bound frame submission](.agent/plans/plan_00036_gpu_benchmark_harness.md#stage-1--bound-frame-submission) — Start with CPU-only checks. Keep [sparse surface timings paused](.agent/plans/plan_00035_surface_storage.md#3d2-restart-checklist) until scratch reuse and benchmark safeguards are verified. Track the [separate DX12 GPU-counted failure](.agent/plans/plan_00018_voxel_rendering.md#d2--verify-coverage-and-image-parity). |
 | Agent workflow | [00023 · Stage 1](.agent/plans/plan_00023_agent_guidance.md#stage-1--map-existing-guidance) — Review guidance and handovers. |
 
 Follow the user's current request. Refresh these links when priorities change or plans move.
@@ -22,6 +22,7 @@ Follow the user's current request. Refresh these links when priorities change or
 ## Verification
 
 - Run focused tests from the workspace root. Rebuild after changing embedded assets, shaders or translations. Use release builds for timings.
+- For deterministic rendering experiments, [compare capture hashes](.agent/skills/smart-cargo-target-dir-cleaning-strategy/SKILL.md#compare-experiment-captures) against an approved manifest before restoring or regenerating historical frames. Measure performance separately.
 - For wider changes run `cargo fmt --all --check`, `cargo check --workspace --all-targets --locked`, `cargo test --workspace --locked` and [both Clippy checks](README.md#rust-and-clippy-checks).
 - **Leave interactive `cargo dev` checks to the user unless requested.** Give a short [visual or input checklist](README.md#rendering-checklist). Distinguish automated results from user observations.
 

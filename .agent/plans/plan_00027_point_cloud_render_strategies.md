@@ -36,6 +36,18 @@ Aim for the same opaque image on every path. Standard builds offer Auto, Low and
 
 The [current renderer](../../crates/bevy_voxel_anim/docs/render-architecture.md) evaluates animation and bone matrices on the CPU. All strategies can consume that pose. Moving [keyframe sampling and pose evaluation](plan_00018_voxel_rendering.md#parallel-cpu-and-gpu-pose-evaluation) to compute is a separate experiment. A static cloud can skip pose evaluation and skinning entirely.
 
+### Camera colour policy
+
+**Adopted in animatrwr 0.5.1.** [Plan 35](plan_00035_surface_storage.md#camera-adoption-review) records the colour, memory and timing checks on Vulkan and DX12. The [viewer camera](../../src/plugins/viewer/camera.rs) applies this policy to single view and LAB BENCH at startup.
+
+| Resolved profile | Internal camera colour |
+| --- | --- |
+| Low, including today’s Auto | Retain 8-bit sRGB. Preserve the low-memory reference. |
+| Medium and High | Use linear `Rgba16Float` with 4× MSAA for opaque and fading scenes alike, independent of submission method. Warn and retain sRGB on unsupported adapters in interactive mode. Reject timed runs that would fall back. |
+| Future Ultra | Reuse the host’s colour target through [Plan 25](plan_00025_compute_rasterisation.md#stage-9--integrate-with-bevy). |
+
+animatrwr owns the camera settings. Keep the window SDR and PNGs 8-bit RGBA. A temporary compaction bypass or opacity change must leave the camera format stable. Keep `bevy_voxel_anim` compatible with both formats by specialising its pipelines against the host view. Leave camera creation, tone mapping and profile selection to the host.
+
 ### Where multi-draw fits
 
 | Submission | Intended use | If unavailable |
@@ -309,7 +321,7 @@ The last two aliases need their own implementations. Avoid an unrestricted blank
 ## Stage 4 — Integrate compute rasterisation
 
 - [ ] Use [Plan 00025](plan_00025_compute_rasterisation.md) for the rasteriser experiments. Compare [separate and fused skinning](plan_00025_compute_rasterisation.md#stage-6--fuse-skinning-and-rasterisation) under the same strategy. Fusing can save the centre buffer. Separate centres can be reused across cameras and paused frames.
-- [ ] Verify [Bevy composition](plan_00025_compute_rasterisation.md#stage-9--integrate-with-bevy) per view. Test readable opaque depth, the alternative final depth test, MSAA, outline ties, winning-surface opacity and capture completion. Budget winner and depth storage by viewport and sample count.
+- [ ] Verify [Bevy composition](plan_00025_compute_rasterisation.md#stage-9--integrate-with-bevy) per view. Test readable opaque depth, the alternative final depth test, MSAA, outline ties and capture completion. Require [independent surface winners](../../crates/bevy_voxel_anim/docs/render-architecture.md#surface-opacity-contract) for overlapping translucent instances, including shared models and mixed layouts. Keep [tile allocation and grouping](plan_00035_surface_storage.md) independent of typed point and pose formats.
 - [ ] Select one owner for each view's voxel output before submission. If the rasteriser cannot handle all visible formats or required effects together, prefer a complete compatible billboard view or an explicit error. Defer mixing different rasterisers within one view until depth and overlap are proven.
 - [ ] Compare single models, the full grid, dense clouds, heavy occlusion and multiple cameras. Include composition and scratch allocations in the results. Record which cases justify exposing Ultra.
 

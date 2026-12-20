@@ -1,4 +1,6 @@
 //! Exercise the viewer camera and UI together on a real image target.
+mod colour;
+
 use crate::plugins::viewer::{
     DemoCharacter, ViewerLanguage, ViewerPlugin,
     benchmark::{BenchmarkProgress, Phase},

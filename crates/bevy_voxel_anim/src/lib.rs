@@ -56,6 +56,7 @@ pub use bevy_rwr_assets::{VoxelPoint, VoxelPosition, VoxelPositionError};
 pub use bounds::BoneBounds;
 pub use cache::{VoxelCount, VoxelGeometryCache};
 use components::AnimationFinished;
+pub use components::{SurfaceFade, VoxelSurfaceOpacity};
 pub use error::{
     AllocationError, BillboardError, BoundsError, SnapshotError, TransportRangeError,
     VoxelSpawnError,
@@ -72,8 +73,9 @@ pub use spawn::{spawn_voxel_character, spawn_voxel_character_with_playback};
 /// [`VoxelAnimSet::Animate`]. Rendering and cache internals are available at the crate root.
 pub mod prelude {
     pub use crate::{
-        LoopMode, PoseSampler, RotationMethod, RotationSettings, TransportRange, VoxelAnimPlugin,
-        VoxelAnimSet, VoxelPlaybackPlugin, VoxelRenderSettings, VoxelSpawnError, VoxelSpawnSet,
+        LoopMode, PoseSampler, RotationMethod, RotationSettings, SurfaceFade, TransportRange,
+        VoxelAnimPlugin, VoxelAnimSet, VoxelPlaybackPlugin, VoxelRenderSettings, VoxelSpawnError,
+        VoxelSpawnSet, VoxelSurfaceOpacity,
         components::{
             AnimationFinished, AnimationPlayer, AnimationSet, ClipTransition,
             PendingVoxelCharacter, SkeletonData, VoxelModelRef, VoxelSpawnFailed,

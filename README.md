@@ -98,6 +98,7 @@ Hover over an icon or use **Tab** and **Shift+Tab** for three seconds of help. A
 | | `V` | Toggle VSync | Toggle VSync |
 | **Special** | `F6` | Cycle bone rotation with `--show-rot-cycle` | Same |
 | | `F7` | High only · Counts → retained point colours → depth → off | Same |
+| | `F8` | Medium with direct draws · Surface opacity preview | — |
 | | `F12` | Save a transparent PNG | — |
 | **Bottom right** | `X` | Enter LAB BENCH | Return to selected model |
 | | `F11` | Toggle fullscreen | Toggle fullscreen |
@@ -113,6 +114,12 @@ Clip changes cross-fade over 0.2 seconds. Stepping pauses playback and moves by 
 In single view, click a tab or use Tab / Shift+Tab to cycle through **Models & Clips**, **Packages** and **Libraries**. The Packages and Libraries tabs show each name and catalogue key, its origin and the animation library status. Open Libraries directly to change animations for the current roster. Matching models and clips alternate, starting with a model. Each group is alphabetical. Type to highlight the first match or use `↑` / `↓` to browse. Press Enter or click to select, or Esc to cancel. Drag the scrollbar, click its track, or scroll with the wheel or Page Up/Down. Home and End jump to the top and bottom.
 
 While a replacement loads, the current scene stays visible. The viewer reports rejections and switches to the compatible models. If none work, it keeps the previous scene. Return to single view to change packages or libraries.
+
+### Surface opacity
+
+Start single view with `--graphics medium` and the default direct submission. Press **F8** or choose **Surface opacity** under Special. **Uniform** fades the whole character evenly. **Boots to hat** moves a soft band up the character. Drag **Reveal** to hold a position, or press **Fade in** or **Fade out** to start or reverse the transition. The fade clock runs even when the pose is paused.
+
+Use Tab to move between controls and the arrow keys to adjust a slider. **F8** or **Esc** closes the panel and keeps the preview. Choose **Off / reset** to restore normal drawing and the five-second default. Changing models or entering LAB BENCH also resets the preview. If the renderer cannot prepare the effect, the character stays opaque. F12 and headless exports exclude this preview.
 
 ### Bone rotation
 
@@ -148,6 +155,8 @@ These three billboard paths are available at startup for `view`, `benchmark` and
 | `--graphics medium --submission indirect` | Compute | CPU-built multi-draw indirect |
 
 Both flags default to `auto`. Auto currently selects vertex skinning and direct draws. The viewer can fall back to direct draws or vertex skinning and reports persistent changes. F12 follows the live skinning method. Timed benchmarks and CLI exports require the selected path.
+
+**Camera colour.** Medium and High use linear RGBA16F with 4× MSAA in the viewer and LAB BENCH to preserve colour at translucent edges. This adds about 50 MiB of GPU allocations at 1080p. Low and Auto retain 8-bit sRGB. If the adapter lacks the required blending or resolve support, the viewer warns and keeps sRGB. Timed Medium and High runs stop. An SDR display is sufficient. F12 and Photographrwr still save 8-bit RGBA PNGs.
 
 **Experimental GPU submission.** For `view` and `benchmark` only, try `--graphics medium --submission gpu-indirect`. The GPU skips characters outside all active cameras and builds the visible draws and their counts separately for each view. This requires native indirect count support. On DX12, use `--submission indirect` instead because GPU-counted draws can lose visible characters. F12 uses direct draws on its capture camera.
 

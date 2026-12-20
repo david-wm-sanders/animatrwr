@@ -36,6 +36,7 @@ pub(super) struct DrawBindings<'w> {
     audit: Res<'w, super::status::Audit>,
     cache: Res<'w, PipelineCache>,
     skinning: Option<skinning::DrawState<'w>>,
+    surfaces: Option<Res<'w, super::surface::Surfaces>>,
     indirect: Option<Res<'w, indirect::DrawGroups>>,
     gpu: Option<Res<'w, indirect::gpu::Commands>>,
 }
@@ -47,20 +48,39 @@ pub(super) struct DrawView {
     no_indirect: Has<bevy::render::view::NoIndirectDrawing>,
 }
 
-fn submit_gpu<'w>(
-    view: Entity,
-    counts: Option<&super::status::Counts>,
-    commands: Option<Res<'w, indirect::gpu::Commands>>,
-    pass: &mut TrackedRenderPass<'w>,
-) -> bool {
-    if let Some(counts) = counts.filter(|c| c.gpu())
-        && let Some(commands) = commands
-        && let Some(calls) = commands.into_inner().submit(view, pass)
-    {
-        counts.record_gpu(calls);
-        return true;
+impl<'w> DrawBindings<'w> {
+    // Leave the cached phase entry and skinning job intact when a private
+    // pass or a GPU-built batch handles this draw.
+    fn handled_elsewhere(
+        &mut self,
+        view: Entity,
+        draw: Entity,
+        pass: &mut TrackedRenderPass<'w>,
+    ) -> bool {
+        #[cfg(test)]
+        if self
+            .indirect
+            .as_deref()
+            .is_some_and(|groups| groups.atlas_view == Some(view))
+        {
+            return true;
+        }
+        if self
+            .surfaces
+            .as_deref()
+            .is_some_and(|s| s.diverts(view, draw))
+        {
+            return true;
+        }
+        if let Some(commands) = self.gpu.take()
+            && let Some(counts) = self.audit.view(view).filter(|c| c.gpu())
+            && let Some(calls) = commands.into_inner().submit(view, pass)
+        {
+            counts.record_gpu(calls);
+            return true;
+        }
+        false
     }
-    false
 }
 
 impl RenderCommand<Opaque3d> for DrawCharacter {
@@ -78,13 +98,13 @@ impl RenderCommand<Opaque3d> for DrawCharacter {
         draw: &Opaque3d,
         view: DrawViewItem<'w, '_>,
         item: Option<&'w BillboardBuffers>,
-        (characters, indices, uploads, groups, pages): SystemParamItem<'w, '_, Self::Param>,
+        (characters, indices, uploads, mut groups, pages): SystemParamItem<'w, '_, Self::Param>,
         pass: &mut TrackedRenderPass<'w>,
     ) -> RenderCommandResult {
-        let counts = groups.audit.view(view.entity);
-        if submit_gpu(view.entity, counts, groups.gpu, pass) {
+        if groups.handled_elsewhere(view.entity, draw.entity(), pass) {
             return RenderCommandResult::Success;
         }
+        let counts = groups.audit.view(view.entity);
         let candidate = groups
             .indirect
             .filter(|_| !view.no_indirect && counts.is_some_and(super::status::Counts::indirect))

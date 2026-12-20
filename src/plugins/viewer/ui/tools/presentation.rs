@@ -202,6 +202,7 @@ pub(super) fn rotation_label(c: &Controls, settings: RotationSettings) -> String
 pub(super) fn icon(id: Control, grid: bool) -> Icon {
     match id {
         Control::Photo => Icon::Camera,
+        Control::Opacity => Icon::Opacity,
         Control::Play => Icon::Pause,
         Control::Colours => Icon::Bone,
         Control::Rotation => Icon::Rotation,
@@ -266,6 +267,7 @@ pub(super) fn title(id: Control, grid: bool, c: &Controls) -> String {
         Control::Previous => c.msg_playback_previous_clip(),
         Control::Next => c.msg_playback_next_clip(),
         Control::Photo => c.msg_photo_save(),
+        Control::Opacity => c.msg_opacity_title(),
         Control::Help => c.msg_help_keyboard_shortcuts(),
         Control::Hud => c.msg_view_toggle_controls(),
         Control::Skeleton => c.msg_display_show_skeleton(),

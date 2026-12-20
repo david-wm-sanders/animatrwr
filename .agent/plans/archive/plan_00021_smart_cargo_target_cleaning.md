@@ -72,7 +72,7 @@ flowchart LR
 
 [The tool](../../skills/smart-cargo-target-dir-cleaning-strategy/cargo_target.py) requires Python 3.11 or later. The default probe matched the independent survey above. It identified 75 hashed test executable and PDB pairs with workspace fingerprints. Four lacked a matching current target name. Preserve those pending separate investigation. No live builds were run, so the counts establish no deletion budget.
 
-All eight [tests](../../skills/smart-cargo-target-dir-cleaning-strategy/test_cargo_target.py) passed on Windows with Python 3.14.2. The end-to-end test compiled a disposable Cargo package offline, protected its live test executable, removed a selected obsolete dependency cache and verified retained links. Other checks covered test symbols, unexpected files, busy processes, directory links, missing locks, stale metadata, changed manifests, tracked files, invalid IDs, replay and confirmation.
+All eight [tests](../../skills/smart-cargo-target-dir-cleaning-strategy/tests/) passed on Windows with Python 3.14.2. The end-to-end test compiled a disposable Cargo package offline, protected its live test executable, removed a selected obsolete dependency cache and verified retained links. Other checks covered test symbols, unexpected files, busy processes, directory links, missing locks, stale metadata, changed manifests, tracked files, invalid IDs, replay and confirmation.
 
 ```text
 python .agent/skills/smart-cargo-target-dir-cleaning-strategy/cargo_target.py probe --limit 10

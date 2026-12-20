@@ -53,7 +53,7 @@ pub struct VoxelViewReport {
     pub indirect: u32,
     /// Indirect members drawn with the per-point remap on this camera.
     pub compacted: u32,
-    /// Total draw API calls.
+    /// Voxel geometry draw calls, excluding fullscreen composition.
     pub calls: u32,
     /// Frame-wide compute work.
     pub work: VoxelSkinningWork,

@@ -144,6 +144,8 @@ pub(super) struct DrawGroups {
     members: Vec<Member>,
     arguments: RawBufferVec<DrawIndexedIndirectArgs>,
     compact: Option<hybrid::Ready>,
+    #[cfg(test)]
+    pub(super) atlas_view: Option<Entity>,
 }
 
 const ARGUMENT_BYTES: usize = size_of::<DrawIndexedIndirectArgs>();
@@ -182,6 +184,8 @@ impl DrawGroups {
             members: Vec::new(),
             arguments,
             compact: None,
+            #[cfg(test)]
+            atlas_view: None,
         }
     }
 }
@@ -202,6 +206,23 @@ impl Member {
 }
 
 impl DrawGroups {
+    // The headless atlas trial takes a complete single view before High
+    // builds a shared visibility mask. Preserve the opaque phase's tie order.
+    #[cfg(test)]
+    pub(super) fn atlas_runs(&self, camera: Entity) -> Option<Vec<&[Member]>> {
+        self.runs
+            .iter()
+            .map(|run| (run.key.view == camera).then(|| &self.members[run.range.clone()]))
+            .collect()
+    }
+
+    #[cfg(test)]
+    pub(super) fn divert_to_atlas(&mut self, camera: Entity) {
+        self.atlas_view = Some(camera);
+        self.members.clear();
+        self.runs.clear();
+    }
+
     pub(super) fn lookup(&self, view: Entity, main: MainEntity) -> Option<Group<'_>> {
         let run = self.runs.get(*self.by_draw.get(&(view, main))?)?;
         let members = self.members.get(run.range.clone())?;
@@ -317,6 +338,10 @@ fn prepare(
 ) {
     groups.members.clear();
     groups.runs.clear();
+    #[cfg(test)]
+    {
+        groups.atlas_view = None;
+    }
     if !state.has_batches() {
         return;
     }

@@ -33,7 +33,7 @@ fn playback_button(id: Control) -> bool {
     )
 }
 
-pub(super) fn display_tools(icons: &Icons, show_rot_cycle: bool) -> impl Scene {
+pub(super) fn display_tools(icons: &Icons, show_rot_cycle: bool, show_opacity: bool) -> impl Scene {
     bsn! {
         ToolPanel TabGroup Hovered
         Node {position_type:PositionType::Absolute,width:percent(100),height:percent(100)}
@@ -54,7 +54,7 @@ pub(super) fn display_tools(icons: &Icons, show_rot_cycle: bool) -> impl Scene {
                 ]
             ]
             --
-            @rail(icons, show_rot_cycle)
+            @rail(icons, show_rot_cycle, show_opacity)
             --
             @playback(icons)
             --
@@ -77,9 +77,10 @@ pub(super) fn display_tools(icons: &Icons, show_rot_cycle: bool) -> impl Scene {
     }
 }
 
-fn rail(icons: &Icons, show_rot_cycle: bool) -> impl Scene {
+fn rail(icons: &Icons, show_rot_cycle: bool, show_opacity: bool) -> impl Scene {
     let special = Part::Special { show_rot_cycle };
     let rotation = show_rot_cycle.then(|| bsn_list! { @tool_button(icons, Control::Rotation) });
+    let opacity = show_opacity.then(|| bsn_list! { @tool_button(icons, Control::Opacity) });
     bsn! {
         @part(Part::Rail)
         Node {position_type:PositionType::Absolute,right:px(12),top:px(96),bottom:px(96),justify_content:JustifyContent::Center,flex_direction:FlexDirection::Column}
@@ -141,6 +142,8 @@ fn rail(icons: &Icons, show_rot_cycle: bool) -> impl Scene {
                 --
                 @row() @part(special) Children [
                     {rotation}
+                    --
+                    {opacity}
                     --
                     @tool_button(icons,Control::Photo)
                 ]
@@ -260,7 +263,9 @@ pub(super) fn arrange(
         let hide = match part {
             Part::GridOnly => !grid,
             Part::Special { show_rot_cycle } => grid && !show_rot_cycle,
-            Part::Button(Control::PrevModel | Control::NextModel | Control::Photo) => grid,
+            Part::Button(
+                Control::PrevModel | Control::NextModel | Control::Photo | Control::Opacity,
+            ) => grid,
             Part::Button(_) => false,
             _ => continue,
         };

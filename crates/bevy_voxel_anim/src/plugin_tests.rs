@@ -7,11 +7,11 @@ use bevy::{
 use bevy_rwr_assets::{RwrAssetPlugin, parse_animation_asset, parse_voxel_model};
 use std::time::Duration;
 
-fn arm() -> VoxelModelAsset {
+pub(crate) fn arm() -> VoxelModelAsset {
     parse_voxel_model(include_str!("../examples/assets/arm.model")).unwrap()
 }
 
-fn clips() -> VoxelAnimationAsset {
+pub(crate) fn clips() -> VoxelAnimationAsset {
     parse_animation_asset(include_str!("../examples/assets/arm.animations")).unwrap()
 }
 
@@ -103,7 +103,7 @@ fn standalone_rejects_missing_clip_without_publishing_a_player() {
     assert!(world.get::<AnimationPlayer>(root).is_none());
 }
 
-fn spawn_paused_arm(world: &mut World) -> Entity {
+pub(crate) fn spawn_paused_arm(world: &mut World) -> Entity {
     let mut animations = clips();
     let mut once = animations.clips[0].clone();
     once.looped = false;

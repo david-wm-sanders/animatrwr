@@ -177,3 +177,49 @@ pub struct AnimationFinished {
     /// Name or numeric alias used by its player.
     pub clip_name: String,
 }
+
+/// Fade the visible surface of one character in this camera only.
+///
+/// Insert on a full-viewport `Camera3d` with 4× MSAA and compute/direct rendering.
+/// Remove to return to ordinary opaque rendering. Invalid parameters, missing
+/// characters and unsupported views leave the ordinary draw in place.
+/// Playback, timing and easing are controlled by the host.
+#[derive(Component, Clone, Copy, Debug, PartialEq)]
+pub struct VoxelSurfaceOpacity {
+    /// Root returned by [`spawn_voxel_character`](crate::spawn_voxel_character).
+    #[entities]
+    pub character: Entity,
+    /// Applied once per winning sample, including the outline.
+    pub fade: SurfaceFade,
+}
+
+impl VoxelSurfaceOpacity {
+    /// Multiply the authored surface alpha by a value in `0..=1`.
+    pub const fn uniform(character: Entity, opacity: f32) -> Self {
+        Self {
+            character,
+            fade: SurfaceFade::Uniform(opacity),
+        }
+    }
+}
+
+/// Opacity of an already posed character. All parameters must be finite.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum SurfaceFade {
+    /// Constant multiplier in `0..=1`.
+    Uniform(f32),
+    /// Sweep upwards in posed model space. Keep the height limits fixed
+    /// during motion to avoid shifting the band when a character lifts a foot.
+    Sweep {
+        /// Increase from 0 (hidden) to 1 (revealed), or decrease to reverse.
+        progress: f32,
+        /// Lower Y limit in local units.
+        bottom: f32,
+        /// Upper Y limit, strictly above `bottom`.
+        top: f32,
+        /// Positive transition width in local units, e.g. `3.0 * (top - bottom)`.
+        width: f32,
+        /// Extra travel below and above the limits in local units, at least zero.
+        padding: f32,
+    },
+}

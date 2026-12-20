@@ -1,4 +1,5 @@
-//! Help, language selection and quit confirmation share one modal layer.
+//! Help, language selection, opacity and quit confirmation share one modal layer.
+mod opacity;
 use super::*;
 use crate::plugins::viewer::i18n::{LanguageSwitch, Languages, Locale, choices, native_name};
 use bevy::{
@@ -16,6 +17,7 @@ enum Choice {
 }
 
 pub(super) fn register(app: &mut App) {
+    opacity::register(app);
     app.add_message::<Choice>()
         .add_systems(
             Update,
@@ -50,6 +52,10 @@ fn show_menu(
         Dialog::Closed => return,
         Dialog::Help => controls.msg_help_keyboard_shortcuts(),
         Dialog::Languages => controls.msg_language_picker(),
+        Dialog::Opacity => {
+            opacity::open(&mut commands, &controls, &mut focus);
+            return;
+        }
         Dialog::ConfirmQuit => controls.msg_quit_confirm_title(),
     };
     focus.clear();
@@ -83,12 +89,7 @@ fn show_menu(
         return;
     }
     if *dialog == Dialog::Help {
-        let (left, right) = reference(
-            &controls,
-            grid,
-            optional.enabled(Control::Rotation),
-            optional.enabled(Control::Diagnostics),
-        );
+        let (left, right) = reference(&controls, grid, |id| optional.enabled(id));
         commands.spawn_scene(bsn! {
             ChildOf(body)
             Node {column_gap:px(26)}
@@ -190,8 +191,7 @@ fn apply_choice(
 pub(super) fn reference(
     c: &Controls,
     grid: bool,
-    show_rot_cycle: bool,
-    high: bool,
+    enabled: impl Fn(Control) -> bool,
 ) -> (String, String) {
     let mut left = Vec::new();
     let mut right = Vec::new();
@@ -224,13 +224,16 @@ pub(super) fn reference(
         ]
         .map(describe),
     );
-    if show_rot_cycle {
+    if enabled(Control::Rotation) {
         left.push(describe(Control::Rotation));
     }
-    if high {
+    if enabled(Control::Diagnostics) {
         left.push(describe(Control::Diagnostics));
     }
     if !grid {
+        if enabled(Control::Opacity) {
+            left.push(describe(Control::Opacity));
+        }
         left.push(describe(Control::Photo));
     }
     right.push(c.msg_camera_heading());

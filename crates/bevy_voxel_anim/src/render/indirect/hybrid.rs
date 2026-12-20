@@ -47,6 +47,20 @@ pub(in crate::render) fn register(app: &mut SubApp) {
         );
 }
 
+#[cfg(test)]
+pub(in crate::render) fn before_compaction<M>(
+    app: &mut SubApp,
+    system: impl IntoScheduleConfigs<bevy::ecs::system::ScheduleSystem, M>,
+) {
+    app.add_systems(
+        RenderGraph,
+        system
+            .in_set(RenderGraphSystems::Begin)
+            .after(super::prepare)
+            .before(dispatch),
+    );
+}
+
 fn exchange(mut main: ResMut<MainWorld>, hybrid: Option<ResMut<Hybrid>>) {
     if let Some(mut hybrid) = hybrid {
         hybrid.live.exchange(&mut main);
@@ -56,7 +70,7 @@ fn exchange(mut main: ResMut<MainWorld>, hybrid: Option<ResMut<Hybrid>>) {
 pub(in crate::render) struct Ready {
     pub(in crate::render) pipeline: RenderPipeline,
     pub(in crate::render) rows: BindGroup,
-    pub(super) commands: Buffer,
+    pub(in crate::render) commands: Buffer,
 }
 
 #[derive(Resource)]
@@ -189,6 +203,68 @@ impl Hybrid {
                 usage,
                 mapped_at_creation: false,
             }));
+        }
+    }
+}
+
+// The trial reuses High's kernels only within a screen-aligned page of
+// disjoint rectangles. Fresh scratch prevents a nearer page masking a ghost.
+#[cfg(test)]
+impl Hybrid {
+    pub(in crate::render) fn surface_variant(
+        &self,
+        cache: &PipelineCache,
+        owner: CachedRenderPipelineId,
+    ) -> CachedRenderPipelineId {
+        let mut desc = cache.get_render_pipeline_descriptor(owner).clone();
+        desc.layout[2] = self.layout.clone();
+        desc.vertex.shader_defs.push("COMPACTED_POINTS".into());
+        cache.queue_render_pipeline(desc)
+    }
+
+    pub(in crate::render) fn surface_page(
+        &self,
+        world: &World,
+        view: &ExtractedView,
+        pipeline: &RenderPipeline,
+        members: &[Member],
+        encoder: &mut bevy::render::render_resource::CommandEncoder,
+    ) -> Ready {
+        let device = world.resource::<RenderDevice>();
+        let rows = world.resource::<CharacterTable>().row_buffer().unwrap();
+        let (centres, ranges) = world.resource::<SkinningScratch>().posed_centres().unwrap();
+        let (visible, scan) = self.kernels.as_ref().unwrap();
+        let mut jobs = Vec::new();
+        let (capacity, words) = plan(
+            &mut jobs,
+            view.viewport.zw(),
+            members,
+            ranges,
+            &device.limits(),
+        )
+        .unwrap();
+        let scratch = device.create_buffer(&BufferDescriptor {
+            label: Some("Independent surface visibility"),
+            size: u64::from(words) * 4,
+            usage: BufferUsages::STORAGE | BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let compact = Compaction::new(device, &jobs, capacity);
+        encoder.clear_buffer(&scratch, 0, None);
+        visibility::Dispatch {
+            device,
+            view,
+            rows,
+            centres,
+            scratch: &scratch,
+            compact: &compact,
+        }
+        .record(encoder, visible, &jobs, None);
+        compact.dispatch(device, encoder, scan, &scratch);
+        Ready {
+            pipeline: pipeline.clone(),
+            rows: self.bind_rows(device, world.resource(), rows, &compact.remap),
+            commands: compact.commands,
         }
     }
 }

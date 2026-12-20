@@ -62,6 +62,8 @@ flowchart TD
 
 ## Stage 2 — Capture a reusable surface
 
+[D.6](plan_00018_voxel_rendering.md#7c7d6-results) measured the cost of gathering each character's winners into GPU storage. Test a shared gather dispatch per point buffer page before adding another per-character pass for contours. Keep instance, point, depth and main/outline identity until the contour decision. A resolved colour alone loses overlapping independent winners. Measure a main-only control separately because the reference includes both layers.
+
 Compare the exact per-sample character, point and depth from [7C.3](plan_00018_voxel_rendering.md#7c3--fade-the-winning-surface) with the main-only target below. Test whether both effects can fetch colour from the same point record. High’s conservative mask can contain several candidates for a sample. The contour pass still needs the winner, including when compaction is bypassed. Check that fading a character also fades its internal and external outlines.
 
 - [ ] Retain the two-layer control. Add a diagnostic main-only path using the same projection, clipping, reverse-Z comparisons, tie order and camera. Track visible character instance, local point, depth and coverage. Reserve background explicitly and test identical models with different poses.
@@ -105,9 +107,11 @@ A pixel lies 8 px from a red character with a 12 px outline and 4 px from a blue
 
 ## Stage 7 — Combine internal and external outlines
 
+- [ ] Compare contour colour, translucent edges and glow on both [camera formats](plan_00027_point_cloud_render_strategies.md#camera-colour-policy). Check the final SDR image and transparent captures for clipping or fringes. Keep brightness effects optional so the reference palette survives unchanged.
 - [ ] Composite the main surface, internal contours and external field with explicit depth and ownership rules. Check character contacts, walls, viewport edges and transparent backgrounds. Include a character just outside the viewport whose expanded outline could reach it.
 - [ ] Scale external width using projected character height, with adjustable limits. Compare a stable model extent against animated bounds to avoid pulsing as limbs move. Check camera fitting, culling margins, resolution changes and F12 framing.
 - [ ] Resolve a fading character's surface before applying opacity once per sample. Fade its outlines with their owner. Keep the background available and check for black remnants at zero opacity. Follow [Plan 25 · Stage 9](plan_00025_compute_rasterisation.md#stage-9--integrate-with-bevy) for overlapping transparency and Bevy scene depth.
+- [ ] Test [two overlapping ghosts](plan_00035_surface_storage.md#stage-2--establish-the-overlap-reference) whose bodies are disjoint but expanded outlines overlap. Include animated width and halo extent in tile bounds. Where both contribute, preserve both owners through expansion and composition.
 - [ ] For [near-camera fading](plan_00018_voxel_rendering.md#7c7e--near-camera-surface-fade), derive internal and external contour opacity from the owning point’s unbiased view depth. Test an expanded edge over a distant character. The background depth at the outline pixel must not control its fade.
 
 ## Stage 8 — Animate appearance and test accessibility

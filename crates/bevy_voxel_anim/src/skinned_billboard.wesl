@@ -53,7 +53,7 @@ struct VertexInput {
 struct VertexOutput {
     @builtin(position) clip_position: vec4<f32>,
     @location(0) color: vec4<f32>,
-    @if(VISIBILITY_PROBE)
+    @if(VISIBILITY_PROBE || SURFACE_OWNER)
     @location(1) @interpolate(flat) owner: u32,
 }
 
@@ -154,6 +154,11 @@ fn vertex(in: VertexInput) -> VertexOutput {
     out.color = vec4<f32>(vec3<f32>(clamp(1.0 - log2(1.0 + max(distance_to_layer, 0.0)) / 14.0, 0.0, 1.0)), 1.0);
     @if(VISIBILITY_PROBE)
     out.owner = 1u + (slot << 15u) + (local_point << 1u) + (in.instance_index & 1u);
+    // One selected character per private surface. Zero means empty. The
+    // remaining bits identify the original point and main (0) or outline (1).
+    // Both layers still address the same unbiased posed centre for fading.
+    @if(SURFACE_OWNER)
+    out.owner = 1u + (local_point << 1u) + (in.instance_index & 1u);
     return out;
 }
 
@@ -164,7 +169,15 @@ fn skin(word: u32, slot: u32) -> vec4<f32> {
     return poses[slot][word >> 27u] * vec4<f32>(position, 1.0);
 }
 
+@if(!SURFACE_OWNER)
 @fragment
 fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     return in.color;
+}
+
+// Opacity is applied later. Even a transparent winner must hide its interior.
+@if(SURFACE_OWNER)
+@fragment
+fn surface_fragment(in: VertexOutput) -> @location(0) u32 {
+    return in.owner;
 }
