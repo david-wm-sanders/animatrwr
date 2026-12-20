@@ -17,7 +17,9 @@ fn read<T: bytemuck::Pod>(world: &World, source: &Buffer, size: u64) -> Vec<T> {
     encoder.copy_buffer_to_buffer(source, 0, &staging, 0, size);
     world.resource::<RenderQueue>().submit([encoder.finish()]);
     staging.slice(..).map_async(MapMode::Read, |r| r.unwrap());
-    device.poll(PollType::wait_indefinitely()).unwrap();
+    device
+        .poll(driver::readback_wait())
+        .expect("sparse readback timed out");
     let data = staging.slice(..).get_mapped_range().unwrap();
     bytemuck::cast_slice(&data).to_vec()
 }
@@ -271,19 +273,27 @@ fn sparse_surface_cost() {
             variants.rotate_left(shift);
             for tiles in variants {
                 let fixed = fixture(&app, scan, tiles);
+                let status = app
+                    .world()
+                    .resource::<VoxelRenderStatus>()
+                    .view(camera)
+                    .unwrap();
+                assert_eq!(status.submitted(), 0, "draws escaped the atlas");
+                assert!(!fixed.draws.is_empty());
+                assert_eq!(fixed.draws.len(), status.expected);
                 let label = format!("{grid:?},{},{},{}", size.x, tiles.map_or(0, |v| v.0), round);
                 app.sub_app_mut(RenderApp).insert_resource(fixed);
                 // Bound the offscreen queue at 4K. Apply the same completion
                 // wait to every variant, both warm-up and measured frames.
                 for _ in 0..60 {
-                    camera_colour::complete_frame(&mut app);
+                    app.update();
                 }
                 let world = app.sub_app(RenderApp).world();
                 check_pool(world, world.resource::<Fixed>());
                 if profile {
-                    gpu(&mut app, &label, Path::Trial, camera_colour::complete_frame);
+                    gpu(&mut app, &label, Path::Trial);
                 } else {
-                    wall(&mut app, &label, camera_colour::complete_frame);
+                    wall(&mut app, &label);
                 }
                 let fixed = take(&mut app);
                 check_pool(app.sub_app(RenderApp).world(), &fixed);

@@ -766,7 +766,7 @@ At 4K, four samples × four bytes × 3840 × 2160 costs **126.6 MiB per page** b
 
 ##### 3D.2 restart checklist
 
-1. [ ] **Bound frame submission.** The local edit applies the camera completion wait to warm-up and both timing loops. It has had no GPU verification. Finish [Plan 36 · Stage 1](plan_00036_gpu_benchmark_harness.md#stage-1--bound-frame-submission), including readiness, resize, calibration and teardown. Never rerun the unbounded control.
+1. [x] **Bound frame submission.** [Plan 36 · Stage 1](plan_00036_gpu_benchmark_harness.md#stage-1-results) covers the complete review schedule, including readiness, resize and calibration. CPU simulations passed. Verify native completion during the supervised pilot. Never rerun the unbounded control.
 2. [ ] **Reuse visibility scratch.** Allocate once per independent view for the largest page including masks. Record a clear before each use. Preserve command order so every consumer finishes before the next overwrite. Keep concurrent views and opaque work isolated. Check growth, device limits, resize and release. Audit compaction jobs, remaps and commands separately. Count allocations and verify steady-state reuse across pages and frames in both variants.
 3. [ ] **Guard VRAM and stalls.** Complete [Plan 36 · Stage 2](plan_00036_gpu_benchmark_harness.md#stage-2--supervise-memory-and-progress). Review simulated failures and the scratch design at Checkpoint A before running GPU cases.
 4. [ ] **Use the common harness.** Complete [Plan 36 · Stage 3](plan_00036_gpu_benchmark_harness.md#stage-3--qualify-the-first-workload). Recheck parity after reuse, including stale masks, two pages, overlap and resize. Review a bounded pilot before the full matrix.

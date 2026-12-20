@@ -1,6 +1,6 @@
 # animatrwr — Common GPU benchmark harness
 
-**Status** — Proposed · First consumer [Plan 35 · 3D.2](plan_00035_surface_storage.md#3d2--prototype-whole-occupied-tiles) · GPU timings paused
+**Status** — Stage 1 complete on CPU · Stage 2 next · [Plan 35 · 3D.2](plan_00035_surface_storage.md#3d2--prototype-whole-occupied-tiles) GPU timings paused
 
 A rendering experiment should describe its scene, variants and measurements once. The harness should bound GPU work, watch memory independently and reject incomplete runs. A benchmark that stalls must leave enough evidence to explain where it stopped.
 
@@ -8,8 +8,8 @@ A rendering experiment should describe its scene, variants and measurements once
 
 | Stage | Deliverable | Status |
 | --- | --- | --- |
-| 1 | [Bound frame submission](#stage-1--bound-frame-submission) | Next · CPU checks first |
-| 2 | [Supervise memory and progress](#stage-2--supervise-memory-and-progress) | Pending · Checkpoint A |
+| 1 | [Bound frame submission](#stage-1--bound-frame-submission) | [CPU checks passed](#stage-1-results) |
+| 2 | [Supervise memory and progress](#stage-2--supervise-memory-and-progress) | Next · Checkpoint A |
 | 3 | [Qualify the first workload](#stage-3--qualify-the-first-workload) | Pending · Checkpoint B |
 | 4 | [Extend to other benchmarks](#stage-4--extend-to-other-benchmarks) | Pending · Checkpoint C |
 
@@ -30,12 +30,37 @@ Start with private test support beside the [surface fixtures](../../crates/bevy_
 
 ## Stage 1 — Bound frame submission
 
-- [ ] Inventory every update and submission in the [sparse trial](../../crates/bevy_voxel_anim/src/render/surface/tests/overlap/visible/review/sparse_trial.rs). Include startup, readiness, resize, pool calibration, warm-up, sampling, readback, transitions and teardown. Identify the render submission associated with each update.
-- [ ] Extract the [camera trial’s completion wait](../../crates/bevy_voxel_anim/src/render/surface/tests/overlap/visible/review/camera_colour.rs) into one driver. Start with one outstanding frame. Wait for its submitted work with a finite deadline before advancing. Confirm the render world has submitted the intended frame before waiting. Drain before replacing resources or switching cases.
-- [ ] Count attempted updates, submitted and completed frames, fresh complete timestamp sets, stale or missing sets and timeouts separately. Attribute delayed reports to their source case and frame. Bound retries and drain time. Reject incomplete samples and failed render-path assertions.
-- [ ] Test simulated slow completion, stale reports, missing spans, resize and timeout without a GPU. Prove the outstanding limit and that a failure prevents subsequent cases from starting.
+- [x] Inventory every update and submission in the [sparse trial](../../crates/bevy_voxel_anim/src/render/surface/tests/overlap/visible/review/sparse_trial.rs). Include startup, readiness, resize, pool calibration, warm-up, sampling, readback, transitions and teardown. Identify the render submission associated with each update.
+- [x] Extract the [camera trial’s completion wait](../../crates/bevy_voxel_anim/src/render/surface/tests/overlap/visible/review/camera_colour.rs) into one driver. Start with one outstanding frame. Wait for its submitted work with a finite deadline before advancing. Confirm the render world has submitted the intended frame before waiting. Drain before replacing resources or switching cases.
+- [x] Count attempted updates, submitted and completed frames, fresh complete timestamp sets, stale or missing sets and timeouts separately. Attribute delayed reports to their source case and frame. Bound retries and drain time. Reject incomplete samples and failed render-path assertions.
+- [x] Test simulated slow completion, stale reports, missing spans, resize and timeout without a GPU. Prove the outstanding limit and that a failure prevents subsequent cases from starting.
 
 **Timing contract.** Label a wall interval including the wait as serial frame latency. Collect GPU spans in separate profiling runs. Keep setup, readback and reporting outside timed intervals. Rebaseline both variants with identical pacing. Historic unpaced timings and LAB BENCH throughput answer different questions.
+
+### Submission inventory · `6922699`
+
+The [headless fixture](../../crates/bevy_voxel_anim/src/render/surface/tests.rs) builds Bevy 0.20.1 without pipelined rendering. Startup finishes plugins before the first update. Each update runs the render sub-app synchronously. Bevy submits the graph, runs its finish systems, then submits screenshot and readback commands. Wait after both submissions. GPU diagnostics arrive later through the next render recorder cycle and main-world `PreUpdate`.
+
+| Phase | Original path and risk |
+| --- | --- |
+| Readiness | `scene`, partial-grid repositioning, `ready` and atlas routing use `update_until` with up to 300 updates per call. A sleep cannot guarantee completion. |
+| Resize and calibration | Ten updates per target change, then one pilot update per tile size before reading the reservation counter. |
+| Timing | Per variant, 60 warm-up updates followed by 120 host samples and 16 allocator probes, or up to 480 profiling attempts for 120 complete sets. Only these loops used the camera wait. |
+| Correctness and readbacks | Screenshots advance via `update_until`. The overflow test advances once. Separate staging copies for counters, winners, slots and overlays submit directly and wait for mapping. |
+| Transitions and exit | Replacing the fixed fixture, changing target, advancing to the next scene and dropping the app rely on the previous update and any staging copies having finished. |
+
+### Stage 1 results
+
+Based on `6922699`. The [driver](../../crates/bevy_voxel_anim/src/render/surface/tests/overlap/visible/review/driver.rs) runs only in the surface review fixtures. Extraction records the main frame number. After graph submission it checks for unsubmitted encoders and verifies that a configured trial pass recorded exactly once for that frame. After rendering and cleanup, a native device wait covers the latest submission, including screenshot copies. Timeout aborts the test before another case can start. Frame waits and separate sparse staging readbacks each have a 10 s limit.
+
+The [collector](../../crates/bevy_voxel_anim/src/render/surface/tests/overlap/visible/review/profile.rs) tags profiling frames with `record_u32`. Only the case’s 120 source frames are eligible. Up to eight additional updates allow delayed reports to arrive. Reject duplicates, warm-up frames, mismatched timestamps, incomplete gathers and non-finite spans. An incomplete case lists missing frame IDs and fails. Counters report attempted, submitted and completed updates, timeouts, fresh sets, stale sets and missing observations. The `serial_frame_ms` interval includes the wait. Rebaseline the sparse, camera-colour and earlier D.6 timing fixtures that share this setup.
+
+**CPU verification.** Eight new tests cover simulated slow completion, two target changes through Bevy extraction and render schedules, attempts to overtake an outstanding frame, missed submission, timeout stopping the next case, delayed reports, mixed spans and incomplete drain. The simulated app initially replaced the graph after installing its hooks. Registering the base graph first, as Bevy does, corrected the fixture.
+
+- `cargo test --locked -p bevy_voxel_anim --lib --quiet` passed 88 tests with 60 ignored.
+- `cargo fmt --all --check`, `cargo check --locked -p bevy_voxel_anim --all-targets` and `cargo clippy --locked -p bevy_voxel_anim --all-targets -- -D warnings` passed.
+
+**Limits.** No GPU workload ran. Real submission, diagnostic delivery, memory recovery and timing remain unverified. An in-process wait cannot protect against a blocked driver call or a single oversized allocation. Complete Stage 2 and [scratch reuse](plan_00035_surface_storage.md#3d2-restart-checklist) before Checkpoint A.
 
 ## Stage 2 — Supervise memory and progress
 
