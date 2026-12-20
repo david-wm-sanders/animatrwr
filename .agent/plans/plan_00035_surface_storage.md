@@ -1,6 +1,6 @@
 # animatrwr — Surface storage for point clouds
 
-**Status** — [3D.2 parity passed before scratch reuse](#3d2-correctness-and-storage) · [Timings paused](#3d2-timing-interruption) pending [Plan 36 qualification](plan_00036_gpu_benchmark_harness.md#stage-2-results)
+**Status** — [3D.2 paired timings complete](#3d2-paired-timings) · [Layout review](#3d2-layout-review) before moving scenes
 
 How can a viewer see one ghost through another without seeing either ghost’s internal voxels? Follow the [renderer’s surface opacity contract](../../crates/bevy_voxel_anim/docs/render-architecture.md#surface-opacity-contract). Preserve one winner per translucent cloud instance per sample, then blend in depth order. Keep 32-bit ownership and depth throughout the first comparison.
 
@@ -34,7 +34,7 @@ How can a viewer see one ghost through another without seeing either ghost’s i
 | 3B | [Index candidates by screen tile](#3b--index-candidates-by-screen-tile) | [16 × 16 for full-grid trials](#3b-results) |
 | 3C | [Compact the compositor output](#3c--compact-the-compositor-output) | [Accepted](#3c-results) · 16 bytes per sample |
 | 3C.2 | [Investigate packed RGBA16F](#3c2--investigate-packed-rgba16f) | [Accepted for 3D](#3c2-results) · 8 bytes per sample |
-| 3D | [Evaluate sparse allocation](#3d--evaluate-sparse-allocation) | [3D.2 restart checklist](#3d2-restart-checklist) · Timings paused |
+| 3D | [Evaluate sparse allocation](#3d--evaluate-sparse-allocation) | [1080p comparisons complete](#3d2-paired-timings) · Layout review |
 | 3E | [Verify moving scenes](#3e--verify-moving-scenes) | Review before wider integration |
 | 4 | [Group disjoint coverage](#stage-4--group-disjoint-coverage) | Optional |
 | 5 | [Verify correctness and cost](#stage-5--verify-correctness-and-cost) | Review |
@@ -649,7 +649,7 @@ For the full grid at 512², median GPU totals changed from 0.4390 to 0.4145 ms o
 
 ### 3D — Evaluate sparse allocation
 
-Set `RWR_SURFACE_OUTPUT=packed` on both sides of each allocation comparison to isolate the effect of storage changes. Account for the shared 8-byte output separately from the 16-byte winner records stored per character per sample. Use `compact` for full-precision checks.
+The [3D.2 fixture](../../crates/bevy_voxel_anim/src/render/surface/tests/overlap/visible/review/sparse_trial.rs) selects `OutputLayout::Packed` for all variants. Account for the shared 8-byte output separately from the 16-byte winner records stored per character per sample. The earlier 3C.2 comparison uses `RWR_SURFACE_OUTPUT=packed` or `compact` for full precision.
 
 Use the [tile estimates](#tile-estimates-from-the-hardware-reference) to decide whether changing storage is worthwhile. At 256², dropping every empty 8 × 8 tile could save at most 12.7% of clipped area before metadata. The table below describes raw owner and depth storage only. A gathered winner at 16 bytes per sample costs twice as much.
 
@@ -770,13 +770,68 @@ At 4K, four samples × four bytes × 3840 × 2160 costs **126.6 MiB per page** b
 2. [x] **Reuse visibility scratch.** Allocate once per fixed view for its largest page including masks. Clear the live prefix before each use on the same encoder. Keep independent views and ordinary opaque work isolated. Check growth and device limits. Audit compaction storage separately.
 3. [x] **Guard VRAM and stalls.** [Plan 36 · Stage 2](plan_00036_gpu_benchmark_harness.md#stage-2-results) passed simulated failures. Checkpoint A approved one supervised 256 × 256 Vulkan dense pilot.
 4. [x] **Use the common harness.** Approved [Plan 36 · Stage 3](plan_00036_gpu_benchmark_harness.md#stage-3--qualify-the-first-workload). [Small cases](plan_00036_gpu_benchmark_harness.md#small-case-image-parity) matched the unfiltered control on both backends after scratch reuse, including two-page overlap and resize. At 512 × 512 the full grid used 17.9% more winner storage with 8 × 8 tiles and 25.2% less with 4 × 4. [1080p qualification](plan_00036_gpu_benchmark_harness.md#1080p-qualification) passed on Vulkan and DX12 with 11.0% and 36.1% savings respectively for 8 × 8 and 4 × 4. The [synchronised 4K Vulkan dense pilot](plan_00036_gpu_benchmark_harness.md#synchronised-4k-pilot) measured +1,510 MiB at both boundaries and +5 MiB after exit. Checkpoint B approved serially paced Vulkan and DX12 comparisons through 1920 × 1080. Keep 4K isolated.
-5. [ ] After Checkpoint B, rerun dense, 8 × 8 and full-grid 4 × 4 with identical pacing and rotating order. Use 60 warm-up frames and 120 valid samples per case. Separate GPU spans from serial wall latency. Record median, p95, sampled VRAM peak, scratch allocations and completion counts by backend. Decide on the layout before 3E.
+5. [x] After Checkpoint B, rerun dense, 8 × 8 and full-grid 4 × 4 with identical pacing and rotating order. Use 60 warm-up frames and 120 valid samples per case. Separate GPU spans from serial wall latency. Record median, p95, sampled VRAM peak, scratch allocations and completion counts by backend.
+6. [ ] Agree the [layout to take into 3E](#3d2-layout-review).
 
 **Decision** — Keep clipped rectangles if sparse allocation saves too little after overhead. Proceed to 3E with the best verified layout either way.
 
 **Scratch changes for Checkpoint A · based on `fc4e057`.** The [test-only budget](../../crates/bevy_voxel_anim/src/render/indirect/hybrid.rs) checks every page with the existing visibility planner. The [fixed fixture](../../crates/bevy_voxel_anim/src/render/surface/tests/overlap/visible.rs) owns one buffer until it is dropped or rebuilt. Depth and masks are cleared before each page’s compute, raster and gather sequence. Both dense and sparse trials use it. Page jobs, remaps and indirect arguments remain independent and are budgeted per frame. Each construction logs requested visibility and compaction bytes and the page count.
 
 For the interrupted two-page 4K example, the old depth request was 253.1 MiB per frame. The guarded dense pilot logged one reusable 126.63 MiB allocation including the largest mask prefix. Actual peak VRAM is unknown. The CPU test checks reversed page order, unequal mask sizes, invalid membership, growth and exact device limits. The supervised checks through 1080p found no stale-mask differences against the unfiltered controls.
+
+##### 3D.2 paired timings
+
+**Method · `f22d6a0`.** The [Plan 36 release executable](plan_00036_gpu_benchmark_harness.md#synchronised-4k-pilot) ran the frozen mixed-opacity views on an RTX 5070 Ti, driver 617.42. Use the installed vanilla assets, `RWR_CAMERA_HDR=1` and the supervised command below. Set `RWR_SURFACE_GPU=1` for timestamp collection and unset it for serial wall latency. Each process completes before the next begins.
+
+```powershell
+python -B tools/gpu-benchmark/supervise.py --case "$scene,1920,1080,$layout,60,120" `
+    --backend $backend --peak-mib 3072 --resize-mib 256 --output $out -- `
+    $exe 'render::surface::tests::overlap::visible::review::sparse_trial::sparse_surface_cost' `
+    --exact --ignored --test-threads=1 --nocapture
+```
+
+Each round measures serial latency then GPU spans, Vulkan then DX12 within each mode, and single, partial then full grid within each backend. For single and partial, alternate dense and 8 × 8 in AB, BA, AB order. For full, rotate dense, 8 × 8 and 4 × 4 so each layout runs first once. Sparse calibration and both memory handshakes sit outside the 120 samples. Each variant has 60 warm-up frames.
+
+**Results · 20 December 2026.** Each timing cell shows the median of three run medians followed by the median of their p95s in milliseconds. GPU time sums the recorded spans. Serial time covers an entire update including the GPU wait. Each Δ is the median of the three within-round differences in median time, tiled minus dense. Negative values favour tiles. Peak is the largest sampled whole-board usage across both modes and all rounds, in MiB.
+
+| Backend | View | Storage | GPU median / p95 | GPU Δ | Serial median / p95 | Serial Δ | Peak |
+| --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Vulkan | Single | Dense | 1.653 / 1.928 | — | 2.617 / 3.101 | — | 2,778 |
+| Vulkan | Single | 8 × 8 | 1.603 / 1.806 | −0.050 | 2.558 / 2.924 | −0.089 | 2,800 |
+| Vulkan | Partial | Dense | 2.917 / 3.405 | — | 4.226 / 4.707 | — | 2,869 |
+| Vulkan | Partial | 8 × 8 | 2.691 / 3.037 | −0.226 | 3.967 / 4.613 | −0.268 | 2,872 |
+| Vulkan | Full | Dense | 1.840 / 2.222 | — | 3.254 / 3.858 | — | 2,843 |
+| Vulkan | Full | 8 × 8 | 1.841 / 2.248 | +0.001 | 3.257 / 3.829 | +0.003 | 2,828 |
+| Vulkan | Full | 4 × 4 | 1.819 / 2.150 | −0.021 | 3.243 / 3.750 | −0.011 | 2,828 |
+| DX12 | Single | Dense | 2.076 / 2.449 | — | 3.375 / 4.075 | — | 2,801 |
+| DX12 | Single | 8 × 8 | 2.019 / 2.443 | −0.055 | 3.388 / 3.963 | +0.013 | 2,788 |
+| DX12 | Partial | Dense | 3.437 / 3.942 | — | 5.162 / 5.767 | — | 2,785 |
+| DX12 | Partial | 8 × 8 | 3.324 / 3.864 | −0.115 | 5.076 / 5.647 | −0.132 | 2,785 |
+| DX12 | Full | Dense | 2.355 / 2.798 | — | 4.305 / 4.852 | — | 2,760 |
+| DX12 | Full | 8 × 8 | 2.297 / 2.754 | −0.057 | 4.211 / 4.843 | −0.093 | 2,705 |
+| DX12 | Full | 4 × 4 | 2.247 / 2.706 | −0.108 | 4.228 / 5.050 | −0.115 | 2,705 |
+
+**Completion and memory.** All 84 supervised runs passed on the first recovery poll. Each backend completed 8,418 of 8,418 updates with zero timeouts, including 2,520 timed serial intervals and 2,520 fresh GPU timestamp sets. Each profiled run discarded two stale sets and missed none. No allocator total changed between the two readings within a run. Maximum sampled growth over each run’s idle reading reached 906 MiB on Vulkan and 755 MiB on DX12. The largest positive differences after exit were 174 and 60 MiB respectively. Board usage includes other programs and can miss transient peaks.
+
+The same layouts reproduced the [1080p winner sizes](#3d2-correctness-and-storage) on both backends. Visibility scratch includes the largest page mask. Compaction budgets matched within every paired comparison. The full grid’s per-page remap capacity depends on the highest addressed point range on each page. All variants used a separate 63.28 MiB packed output and the same candidate search within a view.
+
+| View | Characters / pages | Reused visibility | Compaction per frame | Winner storage saved vs dense |
+| --- | ---: | ---: | ---: | --- |
+| Single | 1 / 1 | 31.64 MiB | 7.55 KiB | 6.62 MiB with 8 × 8 |
+| Partial | 78 / 1 | 31.66 MiB | 638.71 KiB | 35.72 MiB with 8 × 8 |
+| Full | 266 / 2 | 31.71 MiB | 4.14–4.16 MiB | 3.34 MiB with 8 × 8 or 10.95 MiB with 4 × 4 |
+
+**Evidence.** See `target/gpu-benchmark/paired-1080-f22d6a0/{runs,pairs,summary}.csv` and the individual logs under `r{1,2,3}/{serial,gpu}/{vulkan,dx12}/<scene>-<layout>/`. The three dense repetitions give a measure of run-to-run variation. There was no separate A/A series. These are frozen headless measurements, so viewer FPS and moving-scene memory remain open.
+
+##### 3D.2 layout review
+
+**Recommendation.** Carry 8 × 8 into single and partial trials and 4 × 4 into full-grid trials. Keep dense rectangles as the reference and fallback. Treat the choice as provisional until motion tests establish how occupancy varies. The 4 × 4 path has only been measured on the full grid.
+
+- **Partial** gave the clearest result. Every 8 × 8 pair improved both median and p95 in both modes on both backends. Median paired GPU reductions were 7.74% on Vulkan and 3.35% on DX12. On Vulkan the gather and rectangle scan each saved about 0.11 ms.
+- **Full** favoured 4 × 4 for storage. Its GPU median beat dense in all six pairs, by 1.14% on Vulkan and 4.57% on DX12 across the paired medians. Vulkan 8 × 8 was within 1 µs of dense. Full-grid serial p95 varied, particularly on DX12. Keep the 16 × 16 candidate search independent of storage tile size.
+- **Single** saved 43.9% of winner storage with 8 × 8. GPU medians improved in all six pairs. DX12 serial latency went both ways. No reliable single-view wall-time benefit is established.
+
+Before 3E, agree how to handle a changing pool requirement. The frozen calibration adds 10% spare capacity and cannot guarantee coverage in motion. Verify the remaining bin, sort and allocation limits before expanding scene size. Keep the [Plan 36 limits](plan_00036_gpu_benchmark_harness.md#synchronised-4k-pilot) until separately reviewed.
 
 ### 3E — Verify moving scenes
 
