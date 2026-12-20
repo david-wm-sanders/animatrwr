@@ -174,12 +174,16 @@ fn compose_layers(world: &World, ctx: &mut RenderContext, fixed: &Fixed) {
     let diag = recorder.as_deref();
     let encoder = ctx.command_encoder();
     let comp = &fixed.compositor;
-    let stats = frame.gather(encoder, comp, fixed.gather, true, diag);
+    // Only the untimed reference draws every voxel without visibility compaction.
+    let capture = world.get_resource::<sparse_trial::BeforeSort>();
+    let compact = capture.is_none_or(|pass| pass.compact);
+    let stats = frame.gather(encoder, comp, fixed.gather, compact, diag);
     fixed.stats.get_or_init(|| stats);
     // Sorting reuses the owner word for links. Preserve it only in the
     // untimed sparse comparison, after all pages have been gathered.
-    if let Some(copy) = world.get_resource::<sparse_trial::BeforeSort>() {
-        encoder.copy_buffer_to_buffer(&fixed.scratch.winners, 0, &copy.0, 0, copy.0.size());
+    if let Some(pass) = capture {
+        let copy = &pass.winners;
+        encoder.copy_buffer_to_buffer(&fixed.scratch.winners, 0, copy, 0, copy.size());
     }
     let directory = fixed.candidates(world.resource(), diag.is_some());
     let span = diag.time_span(encoder, "rectangle_scan");

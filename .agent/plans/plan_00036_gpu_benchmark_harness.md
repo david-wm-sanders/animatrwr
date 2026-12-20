@@ -1,6 +1,6 @@
 # animatrwr — Common GPU benchmark harness
 
-**Status** — [Stage 3 · Small-case parity passed](#small-case-image-parity) · 1080p qualification next · [Plan 35 · 3D.2](plan_00035_surface_storage.md#3d2--prototype-whole-occupied-tiles) comparative timings paused
+**Status** — [Stage 3 · Review the Vulkan 4K pilot](#vulkan-4k-pilot-results) · Live memory reading missed · [Plan 35 · 3D.2](plan_00035_surface_storage.md#3d2--prototype-whole-occupied-tiles) comparative timings paused
 
 A rendering experiment should describe its scene, variants and measurements once. The harness should bound GPU work, watch memory independently and reject incomplete runs. A benchmark that stalls must leave enough evidence to explain where it stopped.
 
@@ -102,8 +102,13 @@ Use `python -B tools/gpu-benchmark/supervise.py --help` for arguments. Choose a 
 - [x] Isolate one supervised parity fixture per invocation. Check unfiltered dense results against both compacted storage paths.
 - [x] Verify small Vulkan cases, including a resized two-page overlap and both tile sizes on the full grid.
 - [x] Repeat the same small cases on DX12. Keep per-backend references separate.
-- [ ] Qualify 1080p and complete paired sampling checks with the same guard. Verify image parity, complete samples, stable allocations after warm-up and recovery between cases on Vulkan and DX12.
-- [ ] Review the measured headroom and projected 4K peak before authorising one short 4K case. Inspect its trace before releasing the full matrix. Any failed guard or unexplained sustained growth pauses progression.
+- [x] Check 1080p image parity and recovery on Vulkan.
+- [x] Repeat the 1080p image checks on DX12 with independent hashes.
+- [x] Verify bounded serial and GPU sampling, stable allocations after warm-up and recovery on both backends. Include full-grid dense, 8 × 8 and 4 × 4 cases.
+- [x] Estimate 4K headroom from the guarded 1080p runs.
+- [x] Review the estimate together and approve one short, supervised Vulkan 4K dense full-grid profiling case.
+- [x] Run the isolated dense Vulkan 4K pilot and check completion, scratch allocation, timestamp sets and recovery.
+- [ ] Review the trace together and decide how to capture live VRAM before releasing the full matrix. Any failed guard or unexplained sustained growth pauses progression.
 
 ### Single-case qualification
 
@@ -177,6 +182,54 @@ Both backends completed 143/143 updates each with zero timeouts. All ten process
 
 **Evidence.** Logs and captures under `target/gpu-benchmark/parity-small-b197176/<backend>/<case>/` use hyphens in place of commas. The [capture skill](../skills/smart-cargo-target-dir-cleaning-strategy/SKILL.md#compare-experiment-captures) recorded the `reference/` files and compared `dense/` and `sparse/`. Settings, hashes and comparison reports are under `experiments/gpu-benchmark/parity-small-b197176/<backend>/<case>/`. The release executable hash is in the settings. Installed XML inputs were shared locally and were not independently hashed.
 
+### 1080p qualification
+
+Based on `89aa7fa` with the same local fixture and release executable as the small parity checks. Keep the 2 GiB reserve and 75% warning / 85% stop policy. Allow 3 GiB of incremental peak plus 256 MiB for target replacement at admission. Use fresh processes and check recovery before each next case. Factorio was running during qualification. These checks assess correctness and sample collection only.
+
+**Image parity · 20 December 2026.** Repeated all five [small cases](#small-case-image-parity) at 1920 × 1080, including the two-page overlap. Each backend passed 143/143 updates with zero timeouts and checked 11,855,716 sample lanes per layout. All 40 overlay and image hash comparisons matched their respective unfiltered controls. Across Vulkan and DX12 the packed and resolved alpha matched. Resolved RGB differed by at most one channel level, including the partial grid. The larger outlier at 512 × 512 did not recur at this resolution.
+
+**Collection check.** Use the dense pilot command with `--peak-mib 3072 --resize-mib 256` and `--case 'full,1920,1080,dense,3,8'`. Substitute `8` or `4` for `dense`. Run each backend and layout once with `RWR_SURFACE_GPU` absent, then in separate processes with it set to `1`. All cases used 266 characters and two pages. Each backend completed 184/184 updates. All 48 serial intervals and 48 fresh GPU timestamp sets were collected. Each profiling run discarded two stale reports, drained two additional frames and missed zero sets. All 12 allocator reports were unchanged between the warm-up and final boundaries. Occupied slot counts stayed fixed.
+
+| Full grid | Winner storage including directory | Change | Vulkan allocator · serial | DX12 allocator · serial |
+| --- | ---: | ---: | ---: | ---: |
+| Dense | 30.33 MiB | — | 390.97 MiB | 405.94 MiB |
+| 8 × 8 | 26.99 MiB | −11.0% | 387.63 MiB | 399.06 MiB |
+| 4 × 4 | 19.38 MiB | −36.1% | 380.01 MiB | 391.44 MiB |
+
+**Recovery.** All 22 invocations passed on their first recovery reading. Peak sampled increases over each process's baseline reached 749 MiB on Vulkan and 817 MiB on DX12 during image checks, or 540 MiB and 696 MiB respectively during sampling. The largest positive post-exit difference was 208 MiB after DX12 partial-grid readback. A subsequent board reading was 6,279 MiB against 6,274 MiB before the first run. These are whole-board measurements with other applications running.
+
+**Evidence.** See `target/gpu-benchmark/parity-1080-89aa7fa/`, per-backend hashes under `experiments/gpu-benchmark/parity-1080-89aa7fa/` and `target/gpu-benchmark/samples-1080-89aa7fa/{serial,gpu}/`. Same RTX 5070 Ti and driver 617.42 as the pilots. No historical captures were regenerated.
+
+### 4K headroom review
+
+**Estimate only.** Scaling the largest observed 1080p increase (817 MiB) by the pixel ratio of four gives 3,268 MiB extra, or approximately 9.32 GiB total at the 6,279 MiB snapshot. This includes readback overhead and scales fixed costs too. It cannot bound transient spikes, changes in tile occupancy or backend allocation granularity. The 4K packed overlay alone requires a 253.1 MiB binding. Keep the device-limit checks and one outstanding frame.
+
+**Approved pilot.** One supervised Vulkan full-grid dense profiling case, 3840 × 2160, three warm-ups and eight samples. This targets the [original interruption](plan_00035_surface_storage.md#3d2-timing-interruption). Keep parity and ordinary timing selectors capped at 1080p. Use `--peak-mib 4096 --resize-mib 512` and recheck headroom at launch and each admission. Inspect fresh timestamp counts, scratch reuse, memory and recovery together before any additional 4K work.
+
+Use the release test executable from the [dense pilot instructions](#vulkan-dense-pilot), with `RWR_DIR` set to the installation, `RWR_CAMERA_HDR=1` and `RWR_SURFACE_GPU=1`. The dedicated ignored test accepts only the following case and backend. The ordinary selector's negative tests now include the exact pilot label. Workspace formatting, strict all-target plugin Clippy and 92 plugin CPU tests passed (61 ignored).
+
+```powershell
+python -B tools/gpu-benchmark/supervise.py --case 'full,3840,2160,dense,3,8' --backend vulkan `
+    --peak-mib 4096 --resize-mib 512 --output target/gpu-benchmark/pilot-4k-89aa7fa -- `
+    $exe 'render::surface::tests::overlap::visible::review::sparse_trial::dense_4k_gpu_pilot' `
+    --exact --ignored --test-threads=1 --nocapture
+```
+
+### Vulkan 4K pilot results
+
+20 December 2026 · `89aa7fa` plus local fixture changes · RTX 5070 Ti, driver 617.42 · Factorio closed. The [dedicated pilot](../../crates/bevy_voxel_anim/src/render/surface/tests/overlap/visible/review/sparse_trial.rs) ran once. All three admissions passed. The supervisor and child exited successfully. Logs are in `target/gpu-benchmark/pilot-4k-89aa7fa/`. Release executable SHA-256 `0A5130E2E0C0AD1E4BCA7D85614E2C5AA16E45905075CE5B6A714A746206564A`.
+
+| Check | Evidence |
+| --- | --- |
+| Completion | 31 attempted, submitted and completed. Eight startup updates, ten target replacement updates, three warm-ups, eight profiled frames and two drain updates. Zero timeouts. |
+| GPU timestamps | All eight requested sets arrived for frames 22–29. Two stale reports discarded, zero missing. Median sum of recorded spans 7.053 ms, P95 7.603 ms. The largest median spans were rectangle scan (3.395 ms) and first-page compaction (2.157 ms). Eight samples only qualify collection. |
+| Allocation | 266 characters across two pages. One 126.63 MiB visibility allocation, 3.84 MiB of compaction data per frame and 112.14 MiB of dense winners. The device allocator reported exactly 1,418,605,264 bytes (1,352.89 MiB) at both sampling boundaries. |
+| Recovery | Whole-board memory started at 2,035 MiB and returned to 2,035 MiB on the first recovery reading. No wrapper or test process remained. |
+
+**Telemetry gap.** The highest sampled board reading was 2,771 MiB (+736 MiB) at 1.854 s, before admission of the full-grid fixture. By 2.098 s the log showed frame 31 and the board had returned to baseline. The 250 ms poll missed the live fixture. Allocator bytes measure a different quantity and cannot establish peak board usage. Keep the current budget and the full matrix on hold.
+
+**Recommendation for review.** Before more 4K work, request a fresh supervisor reading after warm-up and again after draining, while the fixture is held. Wait for acknowledgement outside measured intervals, retain the regular watchdog and reject missing readings. Verify with CPU fixtures and a small supervised case first. Boundary readings establish live usage but can still miss transient peaks.
+
 **Checkpoint B** — Record the approved adapters, workload limits and pacing. Return to [Plan 35 · 3D.2](plan_00035_surface_storage.md#3d2-restart-checklist) for fresh paired timings. Broader migration can follow independently.
 
 ## Stage 4 — Extend to other benchmarks
@@ -192,5 +245,5 @@ Both backends completed 143/143 updates each with zero timeouts. All ten process
 | Checkpoint | Evidence and decision |
 | --- | --- |
 | A · Safety before GPU work | Approved the [Stage 2 safeguards](#stage-2-results), [scratch reuse](plan_00035_surface_storage.md#3d2-restart-checklist) and one supervised Vulkan dense pilot. Sample every 250 ms, warn at 75%, stop at 85% usage or the 2 GiB reserve, with a 15 s stall limit. |
-| B · Resume 3D.2 timings | Pending |
+| B · Resume 3D.2 timings | [4K pilot](#vulkan-4k-pilot-results) collected all eight timestamp sets. Pending review of live memory coverage before expanding. |
 | C · Wider adoption | Pending |

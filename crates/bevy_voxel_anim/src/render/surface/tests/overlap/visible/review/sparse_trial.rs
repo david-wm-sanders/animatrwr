@@ -3,7 +3,10 @@ use super::*;
 use bevy::render::renderer::RenderQueue;
 
 #[derive(Resource)]
-pub(super) struct BeforeSort(pub Buffer);
+pub(super) struct BeforeSort {
+    pub(super) winners: Buffer,
+    pub(super) compact: bool,
+}
 
 fn read<T: bytemuck::Pod>(world: &World, source: &Buffer, size: u64) -> Vec<T> {
     let device = world.resource::<RenderDevice>();
@@ -92,7 +95,7 @@ struct Evidence {
     layout: Layout,
 }
 
-fn capture(app: &mut App, camera: Entity, fixed: Fixed) -> Evidence {
+fn capture(app: &mut App, camera: Entity, fixed: Fixed, compact: bool) -> Evidence {
     let device = app.sub_app(RenderApp).world().resource::<RenderDevice>();
     let copy = device.create_buffer(&BufferDescriptor {
         label: Some("sparse owner comparison"),
@@ -101,7 +104,10 @@ fn capture(app: &mut App, camera: Entity, fixed: Fixed) -> Evidence {
         mapped_at_creation: false,
     });
     app.sub_app_mut(RenderApp)
-        .insert_resource(BeforeSort(copy))
+        .insert_resource(BeforeSort {
+            winners: copy,
+            compact,
+        })
         .insert_resource(fixed);
     let image = screenshot(app, camera);
     let fixed = take(app);
@@ -110,7 +116,7 @@ fn capture(app: &mut App, camera: Entity, fixed: Fixed) -> Evidence {
         .world_mut()
         .remove_resource::<BeforeSort>()
         .unwrap()
-        .0;
+        .winners;
     let world = render.world();
     check_pool(world, &fixed);
     let output = &fixed.compositor.trial.output;
@@ -172,46 +178,119 @@ fn verify(dense: &Evidence, tiled: &Evidence, side: u32) {
     }
 }
 
-fn check_view(app: &mut App, camera: Entity, scan: Scan, side: u32, ties: bool) {
-    let capacity = calibrate(app, side);
-    let mut dense = fixture(app, scan, None);
-    let mut tiled = fixture(app, scan, Some((side, capacity)));
-    if ties {
-        // Two coincident opaque arms of different colours and a zero-alpha
-        // surface. Reversing atlas order must preserve the original tie.
-        for f in [&mut dense, &mut tiled] {
-            f.fades.fill(SurfaceFade::Uniform(1.));
-            f.fades[1] = SurfaceFade::Uniform(0.);
-        }
-        tiled.layout.pages.reverse();
+// Keep each image under the supervisor's fresh output directory. Packed
+// overlays have the same address space even when tile IDs differ.
+impl Evidence {
+    fn save(&self, name: &str) {
+        let dir = std::path::PathBuf::from(std::env::var_os("RWR_GPU_GUARD").unwrap()).join(name);
+        std::fs::create_dir(&dir).unwrap();
+        std::fs::write(dir.join("resolved.rgba"), &self.image).unwrap();
+        std::fs::write(dir.join("overlay.bits"), &self.overlay).unwrap();
     }
-    let reference = capture(app, camera, dense);
-    let candidate = capture(app, camera, tiled);
-    verify(&reference, &candidate, side);
+}
+
+#[derive(Debug, PartialEq)]
+enum Subject {
+    Standard(Scene),
+    Overlap,
+}
+
+// One size and tile width per process. Never fall through to the historical
+// 1080p/4K matrix when a case is missing or misspelled.
+fn parity_case(label: &str) -> Option<(Subject, UVec2, u32)> {
+    let [name, width, height, tile] = label.split(',').collect::<Vec<_>>().try_into().ok()?;
+    let (subject, side) = if (name, tile) == ("overlap", "8") {
+        (Subject::Overlap, 8)
+    } else {
+        let (scene, side) = scene_storage(name, tile)?;
+        (Subject::Standard(scene), side?)
+    };
+    Some((subject, bounded_size(width, height)?, side))
 }
 
 #[test]
-#[ignore = "requires High, vanilla assets, a linear camera and 4K scratch capacity"]
-fn sparse_surfaces_match_hardware() {
-    assert!(std::env::var_os("RWR_CAMERA_HDR").is_some());
-    for grid in [Scene::Single, Scene::Partial, Scene::Full] {
-        let (mut app, camera, _) = scene(Path::Trial, false, grid);
-        let scan = if grid == Scene::Full {
-            Scan::Tile16
-        } else {
-            Scan::Full
-        };
-        for size in [UVec2::new(1920, 1080), UVec2::new(3840, 2160)] {
-            resize_view(&mut app, camera, size);
-            check_view(&mut app, camera, scan, 8, false);
-            if grid == Scene::Full {
-                check_view(&mut app, camera, scan, 4, false);
-            }
-        }
+fn parity_requires_one_bounded_view() {
+    assert_eq!(
+        parity_case("overlap,513,387,8"),
+        Some((Subject::Overlap, UVec2::new(513, 387), 8))
+    );
+    assert!(parity_case("full,512,512,4").is_some());
+    for case in [
+        "",
+        "all,512,512,8",
+        "single,256,256,4",
+        "full,3840,2160,8",
+        "single,256,256,8,3,8",
+        "full,0,512,8",
+    ] {
+        assert_eq!(parity_case(case), None);
     }
-    let (mut app, camera) = output::overlapping_cowboys();
-    resize_view(&mut app, camera, UVec2::new(513, 387));
-    check_view(&mut app, camera, Scan::Full, 8, false);
+}
+
+#[test]
+#[ignore = "requires supervision, High, vanilla assets and a linear camera"]
+fn sparse_surfaces_match_hardware() {
+    let label = supervised_case();
+    let (subject, size, tile) = parity_case(&label).expect("use --case scene,width,height,8|4");
+    let (mut app, camera, scan) = match subject {
+        Subject::Standard(grid) => {
+            let (app, camera, _) = scene(Path::Trial, false, grid);
+            (app, camera, scene_scan(grid))
+        }
+        Subject::Overlap => {
+            let (app, camera) = output::overlapping_cowboys();
+            (app, camera, Scan::Full)
+        }
+    };
+    resize_view(&mut app, camera, size);
+    supervision::admit(&mut app, &label);
+    let control = fixture(&app, scan, None);
+    let status = app
+        .world()
+        .resource::<VoxelRenderStatus>()
+        .view(camera)
+        .unwrap();
+    assert_eq!(status.submitted(), 0, "draws escaped the atlas");
+    assert_eq!(control.draws.len(), status.expected);
+    if subject == Subject::Overlap {
+        assert_eq!(control.layout.pages.len(), 2);
+    }
+    let reference = capture(&mut app, camera, control, false);
+    assert_eq!(reference.image.len(), size.element_product() as usize * 4);
+    assert!(
+        reference
+            .image
+            .chunks_exact(4)
+            .any(|pixel| pixel != [0, 255, 0, 255]),
+        "only background"
+    );
+    assert!(
+        reference.overlay.iter().any(|&byte| byte != 0),
+        "empty overlay"
+    );
+    reference.save("reference");
+
+    // First isolate any depth or visibility masks left by a preceding page.
+    let dense = fixture(&app, scan, None);
+    let dense = capture(&mut app, camera, dense, true);
+    dense.save("dense");
+    identical(&reference.image, &dense.image);
+    identical(&reference.overlay, &dense.overlay);
+    assert_eq!(reference.layout.words, dense.layout.words);
+    audit::compare_winners(&reference.winners, &dense.winners);
+    drop(dense);
+
+    let capacity = calibrate(&mut app, tile);
+    let tiled = fixture(&app, scan, Some((tile, capacity)));
+    let tiled = capture(&mut app, camera, tiled, true);
+    tiled.save("sparse");
+    verify(&reference, &tiled, tile);
+    eprintln!(
+        "parity,{label},lanes={},pages={}",
+        reference.winners.len(),
+        reference.layout.pages.len()
+    );
+    driver::summary(&mut app, &label);
 }
 
 #[test]
@@ -234,8 +313,41 @@ fn sparse_ties_survive_reversed_pages() {
     }
     ready(&mut app, Path::Trial, camera, 3);
     for side in [8, 4] {
-        check_view(&mut app, camera, Scan::Full, side, true);
+        let capacity = calibrate(&mut app, side);
+        let mut dense = fixture(&app, Scan::Full, None);
+        let mut tiled = fixture(&app, Scan::Full, Some((side, capacity)));
+        // Two coincident opaque arms of different colours and a zero-alpha
+        // surface. Reversing atlas order must preserve the original tie.
+        for f in [&mut dense, &mut tiled] {
+            f.fades.fill(SurfaceFade::Uniform(1.));
+            f.fades[1] = SurfaceFade::Uniform(0.);
+        }
+        tiled.layout.pages.reverse();
+        let reference = capture(&mut app, camera, dense, true);
+        let candidate = capture(&mut app, camera, tiled, true);
+        verify(&reference, &candidate, side);
     }
+}
+
+fn bounded_size(width: &str, height: &str) -> Option<UVec2> {
+    let size = UVec2::new(width.parse().ok()?, height.parse().ok()?);
+    ((1..=1920).contains(&size.x) && (1..=1080).contains(&size.y)).then_some(size)
+}
+
+fn scene_storage(name: &str, storage: &str) -> Option<(Scene, Option<u32>)> {
+    let scene = match name {
+        "single" => Scene::Single,
+        "partial" => Scene::Partial,
+        "full" => Scene::Full,
+        _ => return None,
+    };
+    let tile = match storage {
+        "dense" => None,
+        "8" => Some(8),
+        "4" if scene == Scene::Full => Some(4),
+        _ => return None,
+    };
+    Some((scene, tile))
 }
 
 // Each process owns exactly one case. Never default to a series or 4K.
@@ -252,26 +364,11 @@ impl Case {
     fn parse(label: &str) -> Option<Self> {
         let [scene, width, height, storage, warmup, samples] =
             label.split(',').collect::<Vec<_>>().try_into().ok()?;
-        let scene = match scene {
-            "single" => Scene::Single,
-            "partial" => Scene::Partial,
-            "full" => Scene::Full,
-            _ => return None,
-        };
-        let tile = match storage {
-            "dense" => None,
-            "8" => Some(8),
-            "4" if scene == Scene::Full => Some(4),
-            _ => return None,
-        };
-        let size = UVec2::new(width.parse().ok()?, height.parse().ok()?);
+        let (scene, tile) = scene_storage(scene, storage)?;
+        let size = bounded_size(width, height)?;
         let warmup = warmup.parse().ok()?;
         let samples = samples.parse().ok()?;
-        if !(1..=1920).contains(&size.x)
-            || !(1..=1080).contains(&size.y)
-            || !(1..=60).contains(&warmup)
-            || !(1..=SAMPLES).contains(&samples)
-        {
+        if !(1..=60).contains(&warmup) || !(1..=SAMPLES).contains(&samples) {
             return None;
         }
         Some(Self {
@@ -312,6 +409,7 @@ fn reject_unbounded_or_invalid_cases() {
         "single,256,256,4,3,8",
         "single,256,256,dense,3,8,full",
         "single,0,256,dense,3,8",
+        "full,3840,2160,dense,3,8",
         "full,3840,2160,8,3,8",
         "single,256,256,dense,0,8",
         "single,256,256,dense,3,0",
@@ -331,17 +429,52 @@ fn allocation(app: &App, phase: &str) {
     eprintln!("allocator_bytes,{phase},{bytes:?}");
 }
 
-#[test]
-#[ignore = "fixed release timings with installed vanilla content and idle GPU"]
-fn sparse_surface_cost() {
+fn supervised_case() -> String {
     assert!(
         std::env::var_os("RWR_GPU_GUARD").is_some(),
         "launch via tools/gpu-benchmark/supervise.py"
     );
-    let label = std::env::var("RWR_GPU_CASE").expect("missing supervisor case");
-    let case = Case::parse(&label).expect("use --case scene,width,height,dense|8|4,warmup,samples");
     assert!(std::env::var_os("RWR_CAMERA_HDR").is_some());
+    std::env::var("RWR_GPU_CASE").expect("missing supervisor case")
+}
+
+fn scene_scan(grid: Scene) -> Scan {
+    if grid == Scene::Full {
+        Scan::Tile16
+    } else {
+        Scan::Full
+    }
+}
+
+#[test]
+#[ignore = "fixed release timings with installed vanilla content and idle GPU"]
+fn sparse_surface_cost() {
+    let label = supervised_case();
+    let case = Case::parse(&label).expect("use --case scene,width,height,dense|8|4,warmup,samples");
     let profile = std::env::var_os("RWR_SURFACE_GPU").is_some();
+    run_cost(&label, &case, profile);
+}
+
+// Plan 36: keep the interrupted workload separate from the ordinary 1080p
+// selectors. The supervisor also checks the actual adapter before admission.
+#[test]
+#[ignore = "one supervised Vulkan 4K profiling pilot on an idle GPU"]
+fn dense_4k_gpu_pilot() {
+    let label = supervised_case();
+    assert_eq!(label, "full,3840,2160,dense,3,8");
+    assert_eq!(std::env::var("WGPU_BACKEND").as_deref(), Ok("vulkan"));
+    assert_eq!(std::env::var("RWR_SURFACE_GPU").as_deref(), Ok("1"));
+    let case = Case {
+        scene: Scene::Full,
+        size: UVec2::new(3840, 2160),
+        tile: None,
+        warmup: 3,
+        samples: 8,
+    };
+    run_cost(&label, &case, true);
+}
+
+fn run_cost(label: &str, case: &Case, profile: bool) {
     let (mut app, camera, expected) = scene(Path::Trial, profile, case.scene);
     let adapter = app
         .sub_app(RenderApp)
@@ -351,13 +484,9 @@ fn sparse_surface_cost() {
         "adapter,{}, {:?},profile={profile}",
         adapter.name, adapter.backend
     );
-    let scan = if case.scene == Scene::Full {
-        Scan::Tile16
-    } else {
-        Scan::Full
-    };
+    let scan = scene_scan(case.scene);
     resize_view(&mut app, camera, case.size);
-    supervision::admit(&mut app, &label);
+    supervision::admit(&mut app, label);
     let tiles = case.tile.map(|side| (side, calibrate(&mut app, side)));
     let fixed = fixture(&app, scan, tiles);
     let status = app
@@ -383,10 +512,10 @@ fn sparse_surface_cost() {
     driver::summary(&mut app, "warmup");
     allocation(&app, "before");
     if profile {
-        gpu(&mut app, &label, Path::Trial, case.samples);
+        gpu(&mut app, label, Path::Trial, case.samples);
     } else {
-        serial_latency(&mut app, &label, case.samples);
-        driver::summary(&mut app, &label);
+        serial_latency(&mut app, label, case.samples);
+        driver::summary(&mut app, label);
     }
     allocation(&app, "after");
     let fixed = take(&mut app);
