@@ -124,9 +124,10 @@ class SupervisorTests(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.output = Path(tmp.name) / "run"
 
-    def trial(self, mode="success", query=lambda: [GPU], timing=FAST, backend="vulkan"):
+    def trial(self, mode="success", query=lambda: [GPU], timing=FAST, backend="vulkan",
+              *, test_stop_growth_mib=None):
         return Run(self.output, "fixture", backend, [sys.executable, "-B", "-c", CHILD, mode],
-                   Budget(256), Monitor(query=query), timing)
+                   Budget(256), Monitor(query=query), timing, test_stop_growth_mib=test_stop_growth_mib)
 
     def result(self):
         return json.loads((self.output / "result.json").read_text(encoding="utf-8"))
@@ -200,6 +201,36 @@ class SupervisorTests(unittest.TestCase):
         self.assertTrue((self.output / "cooperative").exists())
         self.assertEqual(self.result()["peak_used_mib"], HOT.used)
         self.assertTrue(self.result()["recovered"])
+
+    def test_controlled_stop_waits_for_progress_and_recovers(self):
+        elevated = replace(GPU, used=GPU.used + 32, free=GPU.free - 32)
+
+        def query():
+            # Rise before admission and recover when the stop file appears.
+            return [elevated if run.monitor.previous and not (self.output / "STOP").exists() else GPU]
+
+        run = self.trial("busy", query, test_stop_growth_mib=32)
+        with self.assertRaisesRegex(Stop, "Test VRAM growth limit reached"):
+            run.run()
+        result = self.result()
+        self.assertGreaterEqual(result["last_frame"], 1)
+        self.assertEqual(result["test_stop_growth_mib"], 32)
+        self.assertTrue((self.output / "cooperative").exists())
+        self.assertTrue(result["recovered"])
+
+    def test_controlled_stop_cannot_report_success_if_missed(self):
+        with self.assertRaises(ValueError):
+            self.trial(test_stop_growth_mib=0)
+        with self.assertRaisesRegex(Stop, "without triggering"):
+            self.trial(test_stop_growth_mib=32).run()
+        self.assertEqual(self.result()["exit_code"], 0)
+
+    def test_controlled_stop_preserves_normal_admission(self):
+        # Below 85% now, above it once the declared peak is included.
+        tight = replace(GPU, used=13500, free=2500)
+        with self.assertRaisesRegex(Stop, "preflight"):
+            self.trial(query=lambda: [tight], test_stop_growth_mib=32).run()
+        self.assertFalse((self.output / "stdout.log").exists())
 
     def test_lost_monitor_records_failed_recovery(self):
         def query():

@@ -1,6 +1,6 @@
 # animatrwr — Common GPU benchmark harness
 
-**Status** — [Checkpoint A approved](#review-log) · [Dense pilot accepted](#vulkan-dense-pilot) · 8 × 8 sparse pilot next · [Plan 35 · 3D.2](plan_00035_surface_storage.md#3d2--prototype-whole-occupied-tiles) comparative timings paused
+**Status** — [Stage 3 · Controlled stop verified](#controlled-stop-on-vulkan) · Small-case parity next · [Plan 35 · 3D.2](plan_00035_surface_storage.md#3d2--prototype-whole-occupied-tiles) comparative timings paused
 
 A rendering experiment should describe its scene, variants and measurements once. The harness should bound GPU work, watch memory independently and reject incomplete runs. A benchmark that stalls must leave enough evidence to explain where it stopped.
 
@@ -97,8 +97,8 @@ Use `python -B tools/gpu-benchmark/supervise.py --help` for arguments. Choose a 
 - [x] Expose single-case selection and a short sample count. Reject missing or invalid settings before creating a device.
 - [x] Run the approved dense pilot. Record completion, memory and recovery.
 - [x] Review the dense trace together before the 8 × 8 sparse counterpart.
-- [ ] Run the matched 256 × 256 Vulkan sparse pilot. Check tile occupancy, allocation stability, completion and memory recovery.
-- [ ] Exercise an intentionally low stop threshold safely, inspect the report and confirm no orphan process remains.
+- [x] Run the matched 256 × 256 Vulkan sparse pilot. Check tile occupancy, allocation stability, completion and memory recovery.
+- [x] Exercise an intentionally low stop threshold safely, inspect the report and confirm no orphan process remains.
 - [ ] Compare dense and sparse storage with the same guard at small sizes, then 1080p. Include a two-page case and resize. Verify image parity, complete samples, stable allocations after warm-up and recovery between cases on Vulkan and DX12.
 - [ ] Review the measured headroom and projected 4K peak before authorising one short 4K case. Inspect its trace before releasing the full matrix. Any failed guard or unexplained sustained growth pauses progression.
 
@@ -127,6 +127,28 @@ python -B tools/gpu-benchmark/supervise.py --case 'single,256,256,dense,3,8' --b
     $exe 'render::surface::tests::overlap::visible::review::sparse_trial::sparse_surface_cost' `
     --exact --ignored --test-threads=1 --nocapture
 ```
+
+### Vulkan sparse pilot
+
+20 December 2026 · `ae46ede`. Reused the [dense pilot](#vulkan-dense-pilot) release executable and settings, changing only `--case 'single,256,256,8,3,8'` and `--output target/gpu-benchmark/sparse-cowboy-256`. All three admissions passed. All 30 updates completed with no timeouts. The extra update calibrated the pool before warm-up. The two scratch records correspond to calibration and the measured fixture.
+
+| Observation | Result |
+| --- | --- |
+| Occupied tiles | 138 of 152 slots at both boundaries. The 8 × 8 pool used 622,592 bytes plus a 1,104-byte directory. |
+| Winner storage | 623,696 bytes versus 926,400 dense, saving 295.6 KiB (32.7%) for this pose. The allocator held at 60,994,880 bytes, exactly 302,704 bytes below dense. |
+| Whole-board VRAM | 6,272 MiB before launch, 6,494 MiB sampled peak (+222 MiB), 6,273 MiB at first recovery. Minimum sampled free memory 9,502 MiB. The higher starting use predates this process. |
+| Serial latency | Median 1.094 ms, P95 1.523 ms over eight samples. Different background usage and short runs preclude a speed comparison. |
+
+The two pilots verify pacing and recovery on one small Vulkan case. Image parity after scratch reuse and larger workloads remain open.
+
+### Controlled stop on Vulkan
+
+20 December 2026 · `ae46ede` plus supervisor edits. Reused the [dense pilot](#vulkan-dense-pilot) command with `--test-stop-growth-mib 32` and `--output target/gpu-benchmark/stop-cowboy-256`. The extra threshold checks whole-board growth above the initial reading once the child reports a completed frame. All ordinary admission, live and recovery limits remain active. This mode always rejects the run as timing evidence, even if the child finishes before the threshold triggers.
+
+- Startup passed. At the first reported frame, the supervisor measured 6,531 MiB against 6,312 MiB initially (+219 MiB). The test threshold is a sampled trigger, not an allocation cap.
+- The supervisor wrote `STOP` and withheld the resize grant. The Rust test acknowledged shutdown via its guard assertion and exited 101. The supervisor returned 1 with the expected test reason. No timed samples were collected.
+- The first recovery reading was 6,309 MiB. The wrapper PID and test executable were both absent afterwards. No forced termination or retry was needed.
+- All 20 CPU tests passed with `python -B -m unittest discover -s tools/gpu-benchmark`, including preflight refusal, a controlled stop after progress and a missed trigger.
 
 **Checkpoint B** — Record the approved adapters, workload limits and pacing. Return to [Plan 35 · 3D.2](plan_00035_surface_storage.md#3d2-restart-checklist) for fresh paired timings. Broader migration can follow independently.
 

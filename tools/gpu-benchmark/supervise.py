@@ -31,7 +31,11 @@ class Timing:
 
 
 class Run:
-    def __init__(self, directory, case, backend, command, budget, monitor, timing=Timing()):
+    def __init__(self, directory, case, backend, command, budget, monitor, timing=Timing(),
+                 *, test_stop_growth_mib=None):
+        if test_stop_growth_mib is not None and test_stop_growth_mib <= 0:
+            raise ValueError("Test stop growth must be positive")
+        self.test_stop_growth_mib = test_stop_growth_mib
         self.directory = directory.resolve()
         self.command = command
         self.case = case
@@ -43,6 +47,7 @@ class Run:
             "case": case, "backend": backend, "command": command, "budget_mib": asdict(budget),
             "timing_seconds": asdict(timing), "pacing": "serial", "peak_used_mib": 0,
             "last_frame": None, "stop_reason": None, "exit_code": None, "recovered": None,
+            "test_stop_growth_mib": test_stop_growth_mib,
             "settings": {key: os.environ[key] for key in (
                 "RWR_CAMERA_HDR", "RWR_SURFACE_GPU"
             ) if key in os.environ},
@@ -84,7 +89,7 @@ class Run:
         self.progress = int(frame)
         self.result["last_frame"] = self.progress
 
-    def watch(self, process):
+    def watch(self, process, baseline):
         last = time.monotonic()
         previous = last
         with (self.directory / "events.tsv").open("rb") as events:
@@ -118,6 +123,11 @@ class Run:
                     raise Stop("Elapsed deadline exceeded")
                 if now - last >= self.timing.stall:
                     raise Stop("Benchmark stalled")
+                # Exercise live shutdown without weakening admission or the real VRAM limit.
+                # Require progress so device creation alone cannot satisfy the drill.
+                if (self.test_stop_growth_mib is not None and self.progress and code is None
+                        and gpu.used - baseline.used >= self.test_stop_growth_mib):
+                    raise Stop(f"Test VRAM growth limit reached ({self.test_stop_growth_mib} MiB)")
                 if request:
                     if code is not None:
                         raise Stop("Child exited before admission")
@@ -127,6 +137,8 @@ class Run:
                     self.result["exit_code"] = code
                     if code != 0 or not self.progress:
                         raise Stop(f"Incomplete workload or nonzero exit ({code})")
+                    if self.test_stop_growth_mib is not None:
+                        raise Stop("Workload finished without triggering the test stop")
                     return
                 time.sleep(max(0, self.timing.interval - (time.monotonic() - tick)))
 
@@ -156,7 +168,8 @@ class Run:
             self.budget.check(baseline, preflight=True)
             with launch(self.command, self.directory, self.backend, self.timing.grace, self.case) as process:
                 started = True
-                self.watch(process)
+                self.result["wrapper_pid"] = process.pid
+                self.watch(process, baseline)
         except (Stop, OSError, ValueError, subprocess.SubprocessError, KeyboardInterrupt) as error:
             failures.append(str(error) or type(error).__name__)
         finally:
@@ -181,6 +194,9 @@ def main():
     parser.add_argument("--peak-mib", type=int, required=True)
     parser.add_argument("--resize-mib", type=int, required=True)
     parser.add_argument("--reserve-mib", type=int, default=2048)
+    parser.add_argument("--test-stop-growth-mib", type=int,
+                        help="Shutdown test only. Stop after a completed frame at this rise "
+                             "above idle VRAM. Always returns failure.")
     parser.add_argument("--stall", type=float, default=15)
     parser.add_argument("--deadline", type=float, default=180)
     parser.add_argument("--output", type=Path, required=True)
@@ -196,7 +212,8 @@ def main():
     with exclusive(ROOT / "target" / "gpu-benchmark.lock"):
         Run(output, args.case, args.backend, command,
             Budget(args.peak_mib, args.resize_mib, args.reserve_mib), Monitor(args.gpu_uuid),
-            Timing(stall=args.stall, deadline=args.deadline)).run()
+            Timing(stall=args.stall, deadline=args.deadline),
+            test_stop_growth_mib=args.test_stop_growth_mib).run()
 
 
 if __name__ == "__main__":
