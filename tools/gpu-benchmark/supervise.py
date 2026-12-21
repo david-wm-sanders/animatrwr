@@ -170,6 +170,8 @@ class Run:
                     last = now
                 if code is not None:
                     self.result["exit_code"] = code
+                    if code == 0 and not self.request:
+                        raise Stop("Missing supervisor handshake. Legacy binaries are unsupported")
                     if code != 0 or not self.progress:
                         raise Stop(f"Incomplete workload or nonzero exit ({code})")
                     if self.timing_request is not None and "after" not in self.boundaries:

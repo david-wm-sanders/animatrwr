@@ -71,9 +71,9 @@ class Monitor:
         if len(selected) != 1:
             raise Stop("Missing or ambiguous GPU telemetry. Select a unique NVIDIA UUID")
         gpu = selected[0]
-        if self.previous and (self.previous.bus, self.previous.total, self.previous.pci_id) != (
-                gpu.bus, gpu.total, gpu.pci_id):
-            raise Stop("Monitored adapter changed")
+        if self.previous and any(getattr(self.previous, key) != getattr(gpu, key)
+                                 for key in ("uuid", "bus", "total", "pci_id", "name", "driver")):
+            raise Stop("Monitored adapter changed or driver updated")
         self.uuid = gpu.uuid
         self.previous = gpu
         return gpu

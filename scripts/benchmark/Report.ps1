@@ -200,6 +200,16 @@ function Assert-BenchMatch($Reference, $Run, [switch] $CompareOverlay, [switch] 
     }
 }
 
+function Read-BenchAttempt($Directory, $Job, $Code, $Reference) {
+    $stdout = [IO.File]::ReadAllText((Join-Path $Directory 'stdout.log'))
+    $stderr = [IO.File]::ReadAllText((Join-Path $Directory 'stderr.log'))
+    $run = Read-BenchReport $stdout $stderr $Code $Job.Target $Job.Preset $Job.Grid $Job.Skeleton $Job.Binary.Build $Job.RenderPath
+    if ($Reference) {
+        Assert-BenchMatch $Reference $run -CompareOverlay:$Job.CompareOverlay -ComparePath:$Job.ComparePath -CompareBuild:$Job.CompareBuild
+    }
+    return $run
+}
+
 function Get-BenchPair($A, $B, [string] $Series, [int] $Pair, [string] $Order) {
     foreach ($name in $A.Metrics.Keys) {
         foreach ($metric in 'median_ms','p95_ms') {

@@ -1,6 +1,6 @@
 # animatrwr — Common GPU benchmark harness
 
-**Status** — [4B CPU checks passed](#4b-results--a84a5bc) · [4C · Supervise and resume comparisons](#4c--supervise-and-resume-comparisons) next · [GPU runs paused](#stage-4--extend-to-other-benchmarks)
+**Status** — [4C CPU checks passed](#4c-results--896412e) · [Review before 4D](#proposed-first-live-run) · GPU runs paused
 
 A rendering experiment should describe its scene, variants and measurements once. The harness should bound GPU work, watch memory independently and reject incomplete runs. A benchmark that stalls must leave enough evidence to explain where it stopped.
 
@@ -14,8 +14,8 @@ A rendering experiment should describe its scene, variants and measurements once
 | 4 | [Extend to other benchmarks](#stage-4--extend-to-other-benchmarks) | In progress · Checkpoint C |
 | 4A | [Audit GPU workloads](#4a--audit-gpu-workloads) | [Complete](#4a-results--a84a5bc) |
 | 4B | [Share Rust benchmark support](#4b--share-rust-benchmark-support) | [CPU checks passed](#4b-results--a84a5bc) |
-| 4C | [Supervise and resume comparisons](#4c--supervise-and-resume-comparisons) | Next |
-| 4D | [Calibrate bounded LAB BENCH throughput](#4d--calibrate-bounded-lab-bench-throughput) | Pending |
+| 4C | [Supervise and resume comparisons](#4c--supervise-and-resume-comparisons) | [CPU checks passed](#4c-results--896412e) |
+| 4D | [Calibrate bounded LAB BENCH throughput](#4d--calibrate-bounded-lab-bench-throughput) | Awaiting live pilot approval |
 | 4E | [Document the workflow](#4e--document-the-workflow) | Pending |
 | 4F | [Verify recovery and reporting](#4f--verify-recovery-and-reporting) | Pending · Checkpoint C |
 
@@ -342,14 +342,37 @@ The private [gpu_benchmark crate](../../tools/gpu-benchmark/Cargo.toml) depends 
 
 Keep [Compare-LabBench.ps1](../../scripts/Compare-LabBench.ps1) responsible for A/A noise, A/B order, matching and reporting. Let [supervise.py](../../tools/gpu-benchmark/supervise.py) own each supervised process tree, admission, telemetry, deadlines and recovery. Use one supervisor per attempt.
 
-- [ ] Connect the two tools while preserving argument quoting, exit codes, logs and the existing report parser. Require child success, complete samples, the expected render path and supervisor recovery before accepting a run. Identify unsupported legacy binaries explicitly.
-- [ ] Extend `comparison.json` with a versioned series manifest. Freeze the planned order, pair IDs, intended difference, executable hashes, arguments, workload identity, adapter, driver, backend, target, pacing and safety limits. Record observed settings with each attempt.
-- [ ] Preserve the fresh-output default. Add explicit resume from a manifest. Write progress atomically, store every attempt in a fresh directory and retain failed evidence. A crash while writing progress must leave a recoverable state.
-- [ ] On resume, verify the manifest, hashes, environment and saved evidence. Repeat admission against current memory. Require a new series if comparison conditions changed. Keep complete validated pairs, rerun both sides of an interrupted pair in the original order and preserve the original ordering of pending pairs.
-- [ ] For independent cases, retain validated cases and resume at the first gap. For paired series, finish A/A before A/B. Mark resumptions and session boundaries in metadata. Rebuild `pairs.csv` and `summary.csv` from accepted evidence only. Clearly label partial reports and suppress a final verdict until the series is complete.
-- [ ] Exercise missing logs, corrupted state, binary drift, duplicate attempts and a zero-exit child with failed recovery using disposable CPU fixtures. Include the 13-of-20 interruption without assuming those historical logs form a resumable manifest.
+- [x] Connect the two tools while preserving argument quoting, exit codes, logs and the existing report parser. Require child success, complete samples, the expected render path and supervisor recovery before accepting a run. Identify unsupported legacy binaries explicitly.
+- [x] Extend `comparison.json` with a versioned series manifest. Freeze the planned order, pair IDs, intended difference, executable hashes, arguments, workload identity, adapter, driver, backend, target, pacing and safety limits. Record observed settings with each attempt.
+- [x] Preserve the fresh-output default. Add explicit resume from a manifest. Write progress atomically, store every attempt in a fresh directory and retain failed evidence. A crash while writing progress must leave a recoverable state.
+- [x] On resume, verify the manifest, hashes, environment and saved evidence. Repeat admission against current memory. Require a new series if comparison conditions changed. Keep complete validated pairs, rerun both sides of an interrupted pair in the original order and preserve the original ordering of pending pairs.
+- [x] For independent cases, retain validated cases and resume at the first gap. For paired series, finish A/A before A/B. Mark resumptions and session boundaries in metadata. Rebuild `pairs.csv` and `summary.csv` from accepted evidence only. Clearly label partial reports and suppress a final verdict until the series is complete.
+- [x] Exercise missing logs, corrupted state, binary drift, duplicate attempts and a zero-exit child with failed recovery using disposable CPU fixtures. Include the 13-of-20 interruption without assuming those historical logs form a resumable manifest.
 
 **Review before live runs** — Demonstrate a dry run and interrupted resume. Agree on the adapter, idle conditions, resource budgets, queue depths and pilot size. Keep Checkpoint B's limits for existing trials. Wider queues need separate qualification.
+
+#### 4C results · `896412e`
+
+The [comparison script](../../scripts/Compare-LabBench.ps1) generates the same ordered jobs for both launch modes. Ordinary runs retain their pacing and CSV columns. Add `-Supervised -PeakMiB N -ResizeMiB M` to opt into serial pacing and explicit headroom estimates. Use a fresh directory under `target/`. Repeat the original command with `-Resume` after reviewing an interruption. Add `-DryRun` to either command to preview the order offline. Only a real resume rechecks live adapter identity and available memory.
+
+- [Series management](../../tools/gpu-benchmark/series.py) records a versioned, checksummed `comparison.json` by atomic replacement. Each side gets a new directory, a fresh supervisor and its own command, logs, telemetry and result. The manifest records session boundaries, the planned workload, executable hashes, graphics backend, adapter, driver, relevant environment hashes, pacing and budgets. Rejected attempts remain inspectable. A conflicting plan, changed executable or missing or modified accepted evidence blocks reuse.
+- The supervised deadline is 300 s with a 15 s progress limit. The independent supervisor owns cancellation, tree shutdown and the 10 s recovery period. The ordinary runner retains its 330 s timeout and bounds the subsequent kill and stream waits. A legacy binary without the timing handshake cannot qualify.
+- [Report validation](../../scripts/benchmark/SeriesReport.ps1) uses the existing parser and matching rules. Accept each pair only after both processes exit successfully, acknowledge both memory boundaries, recover and pass all workload checks. `pairs.partial.csv` and `summary.partial.csv` contain complete pairs only and suppress verdicts. On completion, rebuild `pairs.csv` and `summary.csv` from verified logs. Independent cases use singleton groups with an optional repeated case selector.
+
+**CPU evidence** — `python -B -m unittest discover -s tools/gpu-benchmark -v` passed 31 tests. [PowerShell report checks](../../scripts/benchmark/Test-Report.ps1) passed. Dry runs with placeholder binaries verified controls, overlay, path and build comparisons. No GPU telemetry or benchmark binaries were used. [Disposable fixtures](../../tools/gpu-benchmark/test_series.py) exercised the actual process supervisor, simulated readings and Windows PowerShell 5.1.
+
+| Interruption | Verified outcome |
+| --- | --- |
+| Second A/A pair, B then A, child exit 0 but simulated recovery 300 MiB above idle | Stopped before A/B. Only pair 1 contributed its ten metric rows. Offline resume left the manifest unchanged. |
+| Explicit resume | Retained pair 1, repeated B then A, then ran both A/B pairs in order. Four accepted pairs produced 40 rows. Rebuilding a deleted summary yielded identical bytes and no new attempts. |
+| Independent 13-of-20 case | Retained 13 validated cases and resumed at case 14. Historical Plan 35 logs were untouched. |
+| Interrupted manifest replacement, duplicate attempt, corrupt state, changed budget, driver, executable or log | Previous checkpoint remained readable on failed replacement. Invalid evidence stopped reuse before another child ran. |
+
+#### Proposed first live run
+
+**Awaiting approval.** Start with one supervised release process using the [4A pilot](#4a-results--a84a5bc) on the idle RTX 5070 Ti, Vulkan, Quick, full vanilla grid, Low vertex-direct, skeleton off, 800 × 600 and 4× MSAA. Use [supervise.py](../../tools/gpu-benchmark/supervise.py) directly for one process. Even a single comparison pair would launch twice.
+
+Propose 3,072 MiB peak plus 256 MiB overlap and a 2,048 MiB reserve, borrowing the conservative [1080p allowances](#1080p-qualification) until LAB BENCH has measurements of its own. Keep one frame outstanding, the 75% warning, 85% stop and recovery within 256 MiB of idle. Review both memory readings, renderer coverage, completion counts and recovery before any wider queue or comparison series.
 
 ### 4D — Calibrate bounded LAB BENCH throughput
 

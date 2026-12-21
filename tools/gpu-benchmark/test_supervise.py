@@ -145,6 +145,14 @@ class SupervisorTests(unittest.TestCase):
     def result(self):
         return json.loads((self.output / "result.json").read_text(encoding="utf-8"))
 
+    def test_legacy_zero_exit_without_handshake_is_rejected(self):
+        case = self.trial()
+        case.command = [sys.executable, "-B", "-c", "print('legacy')"]
+        with self.assertRaisesRegex(Stop, "Legacy binaries"):
+            case.run()
+        self.assertEqual(self.result()["exit_code"], 0)
+        self.assertTrue(self.result()["recovered"])
+
     def test_cli_records_the_case_and_raw_streams(self):
         (ROOT / "target").mkdir(exist_ok=True)
         with tempfile.TemporaryDirectory(dir=ROOT / "target") as tmp:
