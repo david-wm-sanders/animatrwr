@@ -1,6 +1,6 @@
 # animatrwr — Common GPU benchmark harness
 
-**Status** — Checkpoint B approved · [Plan 35 · 3D.2](plan_00035_surface_storage.md#3d2-restart-checklist) comparative timings cleared through 1080p · Stage 4 pending
+**Status** — Checkpoint B approved · [4A · Audit GPU workloads](#4a--audit-gpu-workloads) next · [GPU runs paused](#stage-4--extend-to-other-benchmarks)
 
 A rendering experiment should describe its scene, variants and measurements once. The harness should bound GPU work, watch memory independently and reject incomplete runs. A benchmark that stalls must leave enough evidence to explain where it stopped.
 
@@ -11,7 +11,13 @@ A rendering experiment should describe its scene, variants and measurements once
 | 1 | [Bound frame submission](#stage-1--bound-frame-submission) | [CPU checks passed](#stage-1-results) |
 | 2 | [Supervise memory and progress](#stage-2--supervise-memory-and-progress) | [Checkpoint A approved](#stage-2-results) |
 | 3 | [Qualify the first workload](#stage-3--qualify-the-first-workload) | [Checkpoint B approved](#synchronised-4k-pilot) |
-| 4 | [Extend to other benchmarks](#stage-4--extend-to-other-benchmarks) | Pending · Checkpoint C |
+| 4 | [Extend to other benchmarks](#stage-4--extend-to-other-benchmarks) | Planned · Checkpoint C |
+| 4A | [Audit GPU workloads](#4a--audit-gpu-workloads) | Next |
+| 4B | [Share Rust benchmark support](#4b--share-rust-benchmark-support) | Pending |
+| 4C | [Supervise and resume comparisons](#4c--supervise-and-resume-comparisons) | Pending |
+| 4D | [Calibrate bounded LAB BENCH throughput](#4d--calibrate-bounded-lab-bench-throughput) | Pending |
+| 4E | [Document the workflow](#4e--document-the-workflow) | Pending |
+| 4F | [Verify recovery and reporting](#4f--verify-recovery-and-reporting) | Pending · Checkpoint C |
 
 ## Build on the headless benchmark work
 
@@ -270,11 +276,63 @@ All 31 updates completed without timeouts. All eight GPU timestamp sets arrived,
 
 ## Stage 4 — Extend to other benchmarks
 
-- [ ] Audit remaining headless GPU benchmarks and migrate unbounded loops. Share the supervisor with the comparison script. Keep ordinary viewer playback, F12 and Photographrwr exports unchanged.
-- [ ] For LAB BENCH throughput, test a bounded queue with completion waits at the limit and a final drain. Recheck A/A noise and headless versus windowed results against Plan 14 before changing defaults. Preserve existing CSV consumers and record pacing in run metadata.
-- [ ] Update the [benchmark skill](../skills/benchmark-lab-bench/SKILL.md) with one safe entry point, failure examples, hash-first correctness checks and separate timing instructions. Document how to register a new case without copying a frame loop.
+Use [LAB BENCH](../../src/plugins/viewer/benchmark.rs) as the second workload. Keep ordinary viewer playback, interactive LAB BENCH, F12 and Photographrwr exports unchanged. Preserve the existing benchmark CSV formats.
 
-**Checkpoint C** — Demonstrate a second workload, an intentional abort and a complete paired report. Record remaining exceptions and calibration limits.
+**GPU work remains paused.** In [Plan 35 · 3E.4](plan_00035_surface_storage.md#3e4-results) the DX12 trim process exited successfully but the supervisor rejected recovery. Thirteen of twenty timing runs passed. Use that interruption as a CPU fixture for resumption. Complete the audit, extraction and simulated comparisons first. Review before any live GPU trial. Plan 35 owns the outstanding timings.
+
+### 4A — Audit GPU workloads
+
+- [ ] Inventory headless benchmark entry points in the application, crates, examples and scripts. Trace each update loop through submission, completion, readback and teardown. Distinguish throughput measurements, serial latency probes and correctness checks.
+- [ ] Record each workload's current frame limit, timeout, memory estimate, render-path checks, output contract and supervision coverage. Include startup, target replacement, warm-up, transitions, failures and early exits.
+- [ ] Prioritise unbounded loops. Select the smallest LAB BENCH case that exercises a real grid and identify any workloads that need a different completion signal or should remain separate.
+
+**Deliverable** — A short table linking each loop to its risk, migration step or reason for exclusion. Identify which changes could affect historical measurements.
+
+### 4B — Share Rust benchmark support
+
+- [ ] Extract the reusable parts of the [frame driver](../../crates/bevy_voxel_anim/src/render/surface/tests/overlap/visible/review/driver.rs) and [supervisor handshake](../../crates/bevy_voxel_anim/src/render/surface/tests/overlap/visible/review/supervision.rs). Prefer a small private workspace crate if both consumers can share it without a dependency cycle. Keep renderer internals and process management out of its API.
+- [ ] Let a workload supply case identity, resource estimates, readiness checks, phase boundaries, metrics and validation. Centralise finite waits, progress, cancellation, final drain and rejection of incomplete results. Keep surface-specific layouts, retry rules and timestamp spans local.
+- [ ] Migrate the existing serial surface fixture first. Connect the timed LAB BENCH path and the unbounded loops identified in 4A. Preserve one outstanding frame for the qualified surface path.
+- [ ] Run CPU tests for delayed submission, slow completion, resize, stale reports, missing acknowledgements and cancellation. Check that an error drains or terminates within the deadline and prevents the next case from starting.
+
+**Acceptance** — Both callers use the same completion and supervision contracts. A new case can reuse the driver without copying a frame loop.
+
+### 4C — Supervise and resume comparisons
+
+Keep [Compare-LabBench.ps1](../../scripts/Compare-LabBench.ps1) responsible for A/A noise, A/B order, matching and reporting. Let [supervise.py](../../tools/gpu-benchmark/supervise.py) own each supervised process tree, admission, telemetry, deadlines and recovery. Use one supervisor per attempt.
+
+- [ ] Connect the two tools while preserving argument quoting, exit codes, logs and the existing report parser. Require child success, complete samples, the expected render path and supervisor recovery before accepting a run. Identify unsupported legacy binaries explicitly.
+- [ ] Extend `comparison.json` with a versioned series manifest. Freeze the planned order, pair IDs, intended difference, executable hashes, arguments, workload identity, adapter, driver, backend, target, pacing and safety limits. Record observed settings with each attempt.
+- [ ] Preserve the fresh-output default. Add explicit resume from a manifest. Write progress atomically, store every attempt in a fresh directory and retain failed evidence. A crash while writing progress must leave a recoverable state.
+- [ ] On resume, verify the manifest, hashes, environment and saved evidence. Repeat admission against current memory. Require a new series if comparison conditions changed. Keep complete validated pairs, rerun both sides of an interrupted pair in the original order and preserve the original ordering of pending pairs.
+- [ ] For independent cases, retain validated cases and resume at the first gap. For paired series, finish A/A before A/B. Mark resumptions and session boundaries in metadata. Rebuild `pairs.csv` and `summary.csv` from accepted evidence only. Clearly label partial reports and suppress a final verdict until the series is complete.
+- [ ] Exercise missing logs, corrupted state, binary drift, duplicate attempts and a zero-exit child with failed recovery using disposable CPU fixtures. Include the 13-of-20 interruption without assuming those historical logs form a resumable manifest.
+
+**Review before live runs** — Demonstrate a dry run and interrupted resume. Agree on the adapter, idle conditions, resource budgets, queue depths and pilot size. Keep Checkpoint B's limits for existing trials. Wider queues need separate qualification.
+
+### 4D — Calibrate bounded LAB BENCH throughput
+
+- [ ] After approval, qualify one small supervised headless run with a single outstanding frame. Confirm the active renderer, grid size, submitted and completed counts, timing boundaries and post-exit recovery.
+- [ ] Compare serial latency with a bounded throughput queue, initially two outstanding frames if approved. Wait for the oldest submission at the limit. Drain before changing workload or resources and include completion of the final measured work in throughput accounting. Record actual queue depth and waits.
+- [ ] Rebaseline both sides with identical pacing. Repeat A/A noise checks and matched headless and windowed controls against [Plan 14's calibration](archive/plan_00014_headless_benchmarking.md#checkpoint-c-decision). Keep GPU profiling separate from wall timings.
+- [ ] Report full-grid playing and paused medians, variation, p95, memory peaks and recovery. Keep partial grids and transitions exploratory until separately calibrated. Confirm marginal results windowed.
+
+**Decision** — Review the evidence before changing any pacing default. Keep serial, bounded throughput and historical unpaced results in separate series.
+
+### 4E — Document the workflow
+
+- [ ] Update the [benchmark skill](../skills/benchmark-lab-bench/SKILL.md) with one recommended supervised entry point, prerequisites, release build commands, a small paired example and explicit resume instructions.
+- [ ] Show how to interpret admission rejection, stalls, failed recovery and partial reports. Explain how to identify outstanding cases and when changed settings require a fresh series.
+- [ ] Keep hash-first correctness comparisons, serial latency, throughput and GPU profiling distinct. Include a minimal example of registering a new workload and specifying its budget, completion signal and checks.
+
+### 4F — Verify recovery and reporting
+
+- [ ] Run the Rust, Python and comparison-script tests. Check existing CSV readers, manifest recovery and reproducibility of reports rebuilt from saved evidence.
+- [ ] Demonstrate an intentional low-threshold abort on the approved second workload. Confirm the owned processes exit, later cases stay blocked and the failed attempt remains inspectable. Use the [controlled stop](#controlled-stop-on-vulkan) approach without exhausting VRAM.
+- [ ] After recovery and review, resume explicitly. Complete an order-balanced A/A and A/B comparison, verifying that each pair appears once, no rejected sample contributes and the summary matches the accepted evidence.
+- [ ] Record revisions, commands, output locations, adapter and pacing limits, calibration findings, remaining exceptions and any deferred workloads in the review log.
+
+**Checkpoint C — Stop for sign-off.** Review the second workload, intentional abort, resumed paired report and recommended defaults together. Seek approval before archiving the plan.
 
 ## Review log
 
