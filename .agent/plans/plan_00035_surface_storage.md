@@ -1,6 +1,6 @@
 # animatrwr — Surface storage for point clouds
 
-**Status** — [3E.3 · Retained memory measured](#3e3--retained-memory-after-a-close-up) · [3E.4 · Returning to close-up](#3e4--returning-to-close-up) next
+**Status** — [3E.4 · Returning to close-up](#3e4--returning-to-close-up) · Image checks passed · [Timing series paused after recovery guard](#3e4-results)
 
 How can a viewer see one ghost through another without seeing either ghost’s internal voxels? Follow the [renderer’s surface opacity contract](../../crates/bevy_voxel_anim/docs/render-architecture.md#surface-opacity-contract). Preserve one winner per translucent cloud instance per sample, then blend in depth order. Keep 32-bit ownership and depth throughout the first comparison.
 
@@ -36,7 +36,7 @@ How can a viewer see one ghost through another without seeing either ghost’s i
 | 3C.2 | [Investigate packed RGBA16F](#3c2--investigate-packed-rgba16f) | [Accepted for 3D](#3c2-results) · 8 bytes per sample |
 | 3D | [Evaluate sparse allocation](#3d--evaluate-sparse-allocation) | [1080p comparisons complete](#3d2-paired-timings) · [Tile demand](#tile-demand-before-3e) |
 | 3E | [Verify moving scenes](#3e--verify-moving-scenes) | [Moving overlap](#3e2--continuous-motion-and-invalidation) and [retention](#3e3--retained-memory-after-a-close-up) measured through 1080p |
-| 3E.4 | [Returning to close-up](#3e4--returning-to-close-up) | Next · Compare three hybrid policies |
+| 3E.4 | [Returning to close-up](#3e4--returning-to-close-up) | All five policies verified · 13 of 20 timing runs accepted · Paused for review |
 | 4 | [Group disjoint coverage](#stage-4--group-disjoint-coverage) | Optional |
 | 5 | [Verify correctness and cost](#stage-5--verify-correctness-and-cost) | Review |
 
@@ -938,13 +938,62 @@ Can we reclaim the 102.1 MiB saved in [3E.3](#3e3--retained-memory-after-a-close
 
 **Prediction from the recorded trace.** Replaying the six trimmed 1080p logs from 3E.3 predicts one hybrid retry at step 8. Demand reaches 5,476 tiles against 4,910 allocated. Restoring 31,047 slots covers the next two demands of 13,362 and 28,224. Trim alone predicts three retries and retain predicts zero. Verify these predictions on the GPU.
 
-- [ ] **3E.4A** — Extend the [retention fixture](../../crates/bevy_voxel_anim/src/render/surface/tests/overlap/visible/review/sparse_trial/motion/continuous/retention.rs) with a second zoom and repeated cycles. Test growth beyond the remembered peak, independent views and resetting history when a view is destroyed or its tile layout becomes incompatible.
-- [ ] **3E.4B** — Alternate rapid cuts with long holds. Compare cooldown against immediate eligibility for shrinking. Record the cooldown duration in frames and elapsed time.
-- [ ] **3E.4C** — Include near-plane crossings and empty coverage inside full-screen bounds. Charge prediction work to the measured frame and record how much extra memory false predictions retain.
+- [x] **3E.4A** — Extend the [retention fixture](../../crates/bevy_voxel_anim/src/render/surface/tests/overlap/visible/review/sparse_trial/motion/continuous/retention.rs) with a second zoom and repeated cycles. Test growth beyond the remembered peak, independent views and resetting history when a view is destroyed or its tile layout becomes incompatible.
+- [x] **3E.4B** — Alternate rapid cuts with long holds. Compare cooldown against immediate eligibility for shrinking. Record the cooldown duration in frames and elapsed time.
+- [x] **3E.4C** — Include near-plane crossings and empty coverage inside full-screen bounds. Charge prediction work to the measured frame and record how much extra memory false predictions retain.
 - [ ] Run paired, order-balanced Vulkan and DX12 comparisons under [Plan 36 supervision](plan_00036_gpu_benchmark_harness.md#synchronised-4k-pilot) through 1080p. Separate return-to-close-up latency from steady playback. Report median, p95 and worst frame, retries, allocations, peak and retained winner bytes, allocator totals and synchronised board readings.
-- [ ] Verify per-sample winners and packed output against the dense reference outside timing. Enforce the current device and 128 MiB trial limits on every request. Discard incomplete output and preserve the same-frame dense retry where it fits. Report unsupported frames explicitly.
+- [x] Verify per-sample winners and packed output against the dense reference outside timing. Enforce the current device and 128 MiB trial limits on every request. Discard incomplete output and preserve the same-frame dense retry where it fits. Report unsupported frames explicitly.
 
 **Review** — Choose the simplest policy justified by measured memory savings and return latency. Keep the high-water policy until review. Defer peak decay and memory-pressure-aware shrinking.
+
+##### 3E.4 method
+
+The [repeated zoom fixture](../../crates/bevy_voxel_anim/src/render/surface/tests/overlap/visible/review/sparse_trial/motion/continuous/returns.rs) uses the [per-view policies](../../crates/bevy_voxel_anim/src/render/surface/tests/overlap/visible/review/sparse_trial/motion/policy.rs) only in the supervised tests. The pool owns its history for the lifetime of one view and tile layout. The CPU checks cover independent pools, recreation, growth beyond a remembered peak, cooldown and the prediction threshold.
+
+After the verified 20-frame opening and 40 more warm-ups, repeat the exact poses from steps 8–11 four times. The first zoom follows 120 distant frames including warm-up. Subsequent holds last 12, 72, 132, 128 and 130 frames, with a direct cut to the empty step 11 after the 132-frame hold. At 30 Hz these holds span 0.4 to 4.4 seconds of simulated time. Each run covers 571 measured or verification updates. Diagnostic wall time differs from simulation time.
+
+Cooldown waits 60 frames (2 s of simulation) from the first successful regrown allocation before starting the 60-frame low-demand window. Prediction uses this same cooldown. Before allocation it scales the previous occupied count by the ratio of current to previous candidate tiles across projected rectangles. If coverage grows and the estimate exceeds the requested capacity, restore the remembered peak subject to the usual limits. A prediction counts as unnecessary when observed demand fits the smaller request.
+
+##### 3E.4 results
+
+All ten 1080p verification runs passed on the RTX 5070 Ti, driver 617.42. Across Vulkan and DX12, 470 selected poses including the opening, allocation changes, returns, near-plane crossings and empty cuts matched the dense reference for sample winners and packed overlays. Both backends reproduced the same demand. The first return confirmed the predicted **0 / 3 / 1** retries for retain, trim and hybrid. No frame required storage beyond the trial limits.
+
+| Policy | Dense retries over four returns | Sparse allocations | Mean retained MiB | Final retained MiB |
+| --- | ---: | ---: | ---: | ---: |
+| Retain | 0 | 0 | 121.3 | 121.3 |
+| Trim | 9 | 13 | 57.5 | 19.1 |
+| Hybrid | 3 | 7 | 58.8 | 19.1 |
+| Cooldown | 2 | 5 | 71.7 | 19.3 |
+| Predictive | 0 | 7 | 93.4 | 19.3 |
+
+These are per-run figures from the 571 updates after warm-up. Mean retained bytes count the sparse buffer held **between** frames. A discarded pool counts as zero on a dense retry. Peak sparse storage reached 121.3 MiB for every policy. The largest dense retry used 126.6 MiB. Preparation, prediction, reallocation, submission and GPU waits all contribute to serial time.
+
+The 12-frame hold kept the large buffer under every policy. The 72-frame hold triggered shrinking under hybrid. Cooldown avoided that shrink and regrowth. Prediction avoided both remaining cooldown retries with no missed overflow. Its third prediction was unnecessary. At sample 308 (zero-based), an empty full-screen bound expanded 4,901 slots to 31,047, holding an extra 102.1 MiB for 120 updates (4 simulated seconds). The next real zoom followed just nine frames after shrinking again.
+
+**Forward round only · based on `73cc992`.** Times are median / nearest-rank p95 / worst in ms over 554 distant frames and 12 occupied return frames per run. With only 12 returns, p95 equals the maximum. The five empty frames are excluded from both timing columns. Allocator and whole-board readings bracket the run. Peak is sampled whole-board usage. The serial test measures through packed composition, excluding scene blending and display.
+
+| Backend | Policy | Distant ms | Return ms | Allocator MiB | Board MiB (forward) | Peak MiB |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Vulkan | retain | 2.69/3.60/5.28 | 2.73/3.66/3.66 | 434.0→434.0 | 2718→2733 | 2733 |
+| Vulkan | trim | 2.66/3.40/4.54 | 4.18/5.64/5.64 | 434.0→331.9 | 2689→2683 | 2705 |
+| Vulkan | hybrid | 2.73/3.53/5.19 | 3.16/3.77/3.77 | 434.0→331.9 | 2689→2681 | 2690 |
+| Vulkan | cooldown | 2.73/3.50/30.20 | 3.02/4.01/4.01 | 434.0→332.0 | 2695→2685 | 2717 |
+| Vulkan | predict | 2.83/3.87/5.78 | 3.13/3.45/3.45 | 434.0→332.0 | 2821→2936 | 2938 |
+| DX12 | retain | 3.70/4.71/5.40 | 3.38/4.35/4.35 | 441.9→441.9 | 2772→2857 | 2857 |
+| DX12 | trim | 3.52/4.42/4.99 | 4.58/6.85/6.85 | 441.9→339.8 | 2738→2718 | 2781 |
+| DX12 | hybrid | 3.59/4.43/5.01 | 3.77/4.79/4.79 | 441.9→339.8 | 2739→2723 | 2739 |
+| DX12 | cooldown | 3.50/4.37/5.15 | 3.54/4.25/4.25 | 441.9→339.9 | 2745→2731 | 2751 |
+| DX12 | predict | 3.69/4.57/5.21 | 3.50/3.88/3.88 | 441.9→339.9 | 2718→2774 | 2955 |
+
+Across cooldown and predict, each 60-frame delay accounted for 156–183 ms of measured serial time on Vulkan and 216–230 ms on DX12. The 30.20 ms Vulkan cooldown outlier occurred on distant sample 432. Preparation took 26.84 ms without a retry or winner reallocation. Its cause is unresolved. The drop in live allocator bytes did not consistently translate to lower whole-board usage.
+
+**Partial reverse round.** DX12 predict, cooldown and hybrid passed in that order. The return medians were 3.41, 3.52 and 3.85 ms respectively. All three reproduced the forward allocation and retry counts. Keep these separate from the complete forward round. The order-balanced comparison remains incomplete.
+
+**Guard stop.** The reverse-order DX12 trim workload completed 649 updates and exited with code zero. The supervisor excluded it because board usage remained 286–383 MiB above its 1,896 MiB starting point during the recovery window, exceeding the 256 MiB allowance. The game process started at 00:58:47 UTC during the case (00:58:43–00:59:02 UTC). Its contribution cannot be isolated from board readings. The test's allocator dropped from 441.9 to 339.8 MiB. Both wrapper and child exited. Board usage later returned within the recovery allowance. At the user's request GPU testing stopped here. The outstanding reverse cases are DX12 trim and retain, then all five Vulkan policies.
+
+**Recommendation.** Keep retain as the default until review. Hybrid is the simplest compromise for further trials. It needed three retries instead of nine with trim, averaging only 1.3 MiB more retained storage. Cooldown saved one additional retry at a cost of 12.9 MiB more on average. Prediction avoided all retries in this trace but held 34.6 MiB more on average than hybrid. These results establish a memory and recovery trade-off. The incomplete timing series cannot establish a throughput winner.
+
+**Reproduction.** Use the [paired timing command](#3d2-paired-timings) with `RWR_SURFACE_GPU` unset, test suffix `sparse_trial::motion::continuous::returns::repeated_zoom` and case `overlap,1920,1080,8,<policy>,<mode>`. Run `verify` separately from `time`. Use retain, trim, hybrid, cooldown and predict in that order on Vulkan then DX12, reversing both orders for the second timing round. Logs under `target/gpu-benchmark/zoom-73cc992/`. Executable SHA-256 `A668A9B3C35A0267CE9BBFED5F5A8FAA1E5E4B0E4BD4583AA73C78E7436D4A30`. Formatting, strict plugin Clippy and all 100 CPU tests passed.
 
 #### Remaining motion checks
 

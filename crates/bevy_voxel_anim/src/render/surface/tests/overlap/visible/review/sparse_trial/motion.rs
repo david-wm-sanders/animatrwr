@@ -1,6 +1,7 @@
 //! Verify per-view growth on held poses and consecutive animation updates.
 //! Accept the private offscreen target only after checking the reservation count.
 mod continuous;
+mod policy;
 use super::*;
 use std::sync::{Arc, OnceLock};
 
@@ -81,6 +82,7 @@ fn grow(used: u32) -> u32 {
 }
 
 struct ViewPool {
+    history: policy::History,
     view: Entity,
     side: u32,
     requested: u32,
@@ -91,8 +93,16 @@ struct ViewPool {
 
 impl ViewPool {
     fn new(app: &App, side: u32) -> Self {
+        Self::for_view(
+            app.sub_app(RenderApp).world().resource::<Route>().view,
+            side,
+        )
+    }
+
+    fn for_view(view: Entity, side: u32) -> Self {
         Self {
-            view: app.sub_app(RenderApp).world().resource::<Route>().view,
+            history: policy::History::default(),
+            view,
             side,
             // Deliberately exercise recovery on the opening frame without
             // a synchronous calibration pass or a model-specific estimate.
@@ -117,6 +127,10 @@ impl ViewPool {
         } else {
             sparse::directory(&mut layout, self.side, &limits)
         };
+        if let Some(words) = words {
+            // The first directory word holds the reservation counter.
+            self.requested = self.history.predict(self.requested, words - 1);
+        }
         let plan = choose(
             layout.bytes,
             words,
@@ -158,8 +172,10 @@ impl ViewPool {
 
     fn accept(&mut self, scratch: &Scratch, used: u32, dense_bytes: u64) -> bool {
         let pool = scratch.pool.as_ref().unwrap();
+        if let Some(next) = self.history.observe(pool.capacity, used) {
+            self.requested = next;
+        }
         if used > pool.capacity {
-            self.requested = self.requested.max(grow(used));
             self.retries += 1;
             eprintln!(
                 "retry,{},{used},{},{dense_bytes}",

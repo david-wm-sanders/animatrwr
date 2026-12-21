@@ -1,6 +1,8 @@
 //! Check both paths against one extraction, before advancing the simulation.
 //! The synchronous readbacks are for parity only. Never time them as playback.
 mod retention;
+mod returns;
+use super::policy::Policy;
 use super::*;
 use crate::components::AnimationPlayer;
 
@@ -222,7 +224,31 @@ fn moving_overlap() {
     driver::summary(&mut app, &label);
 }
 
-fn opening(label: &str) -> (App, [Entity; 2], Pipelines, ViewPool) {
+struct Zoom {
+    camera: Entity,
+    // Sample the same animation times even after a long hold.
+    times: [f32; 4],
+}
+
+impl Zoom {
+    fn position(&self, app: &mut App, step: u8) {
+        let z = match step {
+            0..=2 => 155.,
+            8 => 65.,
+            9 => 30.,
+            10 => 14.,
+            11 => 3.,
+            _ => 100.,
+        };
+        let x = if step == 10 { 12. } else { 0. };
+        app.world_mut()
+            .get_mut::<Transform>(self.camera)
+            .unwrap()
+            .translation = Vec3::new(x, 28., z);
+    }
+}
+
+fn opening(label: &str) -> (App, [Entity; 2], Pipelines, ViewPool, Zoom) {
     use bevy::time::TimeUpdateStrategy;
     use std::time::Duration;
     let (Subject::Overlap, size, tile) = parity_case(label).unwrap() else {
@@ -252,21 +278,16 @@ fn opening(label: &str) -> (App, [Entity; 2], Pipelines, ViewPool) {
         1. / 30.,
     )));
     let start = driver::completed(&app);
+    let mut zoom = Zoom {
+        camera,
+        times: [0.; 4],
+    };
     for step in 0..20_u8 {
-        let z = match step {
-            0..=2 => 155.,
-            8 => 65.,
-            9 => 30.,
-            10 => 14.,
-            11 => 3.,
-            _ => 100.,
-        };
-        let x = if step == 10 { 12. } else { 0. };
-        app.world_mut()
-            .get_mut::<Transform>(camera)
-            .unwrap()
-            .translation = Vec3::new(x, 28., z);
+        zoom.position(&mut app, step);
         let previous = app.world().get::<AnimationPlayer>(first).unwrap().time;
+        if (8..=11).contains(&step) {
+            zoom.times[usize::from(step - 8)] = previous;
+        }
         animate(&mut app, first, step, 1.);
         if step == 8 {
             app.world_mut().despawn(second.take().unwrap());
@@ -307,5 +328,5 @@ fn opening(label: &str) -> (App, [Entity; 2], Pipelines, ViewPool) {
         assert_eq!(driver::completed(&app), start + u32::from(step) + 1);
     }
     assert!(pool.retries > 1);
-    (app, [first, second.unwrap()], pipelines, pool)
+    (app, [first, second.unwrap()], pipelines, pool, zoom)
 }
