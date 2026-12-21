@@ -1,6 +1,6 @@
 # animatrwr — Surface storage for point clouds
 
-**Status** — [3E.3 · Retained memory measured](#3e3--retained-memory-after-a-close-up) · Review the return to close-up before changing policy
+**Status** — [3E.3 · Retained memory measured](#3e3--retained-memory-after-a-close-up) · [3E.4 · Returning to close-up](#3e4--returning-to-close-up) next
 
 How can a viewer see one ghost through another without seeing either ghost’s internal voxels? Follow the [renderer’s surface opacity contract](../../crates/bevy_voxel_anim/docs/render-architecture.md#surface-opacity-contract). Preserve one winner per translucent cloud instance per sample, then blend in depth order. Keep 32-bit ownership and depth throughout the first comparison.
 
@@ -35,7 +35,8 @@ How can a viewer see one ghost through another without seeing either ghost’s i
 | 3C | [Compact the compositor output](#3c--compact-the-compositor-output) | [Accepted](#3c-results) · 16 bytes per sample |
 | 3C.2 | [Investigate packed RGBA16F](#3c2--investigate-packed-rgba16f) | [Accepted for 3D](#3c2-results) · 8 bytes per sample |
 | 3D | [Evaluate sparse allocation](#3d--evaluate-sparse-allocation) | [1080p comparisons complete](#3d2-paired-timings) · [Tile demand](#tile-demand-before-3e) |
-| 3E | [Verify moving scenes](#3e--verify-moving-scenes) | [Moving overlap](#3e2--continuous-motion-and-invalidation) verified through 1080p · [Retention trial](#3e3--retained-memory-after-a-close-up) ready for review |
+| 3E | [Verify moving scenes](#3e--verify-moving-scenes) | [Moving overlap](#3e2--continuous-motion-and-invalidation) and [retention](#3e3--retained-memory-after-a-close-up) measured through 1080p |
+| 3E.4 | [Returning to close-up](#3e4--returning-to-close-up) | Next · Compare three hybrid policies |
 | 4 | [Group disjoint coverage](#stage-4--group-disjoint-coverage) | Optional |
 | 5 | [Verify correctness and cost](#stage-5--verify-correctness-and-cost) | Review |
 
@@ -925,9 +926,27 @@ The columns summarise three rounds in AB, BA, AB order, with A retaining capacit
 
 **Reproduction.** Use the [paired timing command](#3d2-paired-timings) with `RWR_SURFACE_GPU` unset, test suffix `sparse_trial::motion::continuous::retention::moving_retention` and cases `overlap,1920,1080,8,retain` and `overlap,1920,1080,8,trim`. Logs under `target/gpu-benchmark/retention-6afb9d1/`. RTX 5070 Ti, driver 617.42. Release executable SHA-256 `783209AE8FC16FF438692C7D591E21248AF27BAC830D74C4F89FF873599B2D8E`. Workspace formatting, strict all-target plugin Clippy and 96 CPU tests passed.
 
-#### Remaining motion checks
+#### 3E.4 — Returning to close-up
 
-- [ ] Review whether to test a remembered peak alongside retain and trim on repeated camera cuts. Measure the latency of returning to close-up separately from steady playback.
+Can we reclaim the 102.1 MiB saved in [3E.3](#3e3--retained-memory-after-a-close-up) and avoid repeated retries when the camera moves back in? Keep **retain** and **trim** as controls. Run the following experiments in order, changing one decision at a time.
+
+| Step | Policy | What to test |
+| --- | --- | --- |
+| 3E.4A | Hybrid | Remember the largest successful sparse capacity per view as a tile count. Shrink using the 3E.3 rule. On overflow, request `max(grow(used), remembered_peak)` for the next sparse allocation. |
+| 3E.4B | Hybrid with cooldown | After regrowth, wait before starting another 60-frame low-demand window. Compare short and sustained zoom-outs. Record how long the larger allocation stays resident and how many reallocations the delay avoids. |
+| 3E.4C | Predictive hybrid | Use growth in projected character bounds to restore capacity before submitting the visibility pass. Compare against the same policy with prediction disabled. Count avoided retries, missed overflows and unnecessary allocations when bounds expand but occupied tiles do not. |
+
+**Prediction from the recorded trace.** Replaying the six trimmed 1080p logs from 3E.3 predicts one hybrid retry at step 8. Demand reaches 5,476 tiles against 4,910 allocated. Restoring 31,047 slots covers the next two demands of 13,362 and 28,224. Trim alone predicts three retries and retain predicts zero. Verify these predictions on the GPU.
+
+- [ ] **3E.4A** — Extend the [retention fixture](../../crates/bevy_voxel_anim/src/render/surface/tests/overlap/visible/review/sparse_trial/motion/continuous/retention.rs) with a second zoom and repeated cycles. Test growth beyond the remembered peak, independent views and resetting history when a view is destroyed or its tile layout becomes incompatible.
+- [ ] **3E.4B** — Alternate rapid cuts with long holds. Compare cooldown against immediate eligibility for shrinking. Record the cooldown duration in frames and elapsed time.
+- [ ] **3E.4C** — Include near-plane crossings and empty coverage inside full-screen bounds. Charge prediction work to the measured frame and record how much extra memory false predictions retain.
+- [ ] Run paired, order-balanced Vulkan and DX12 comparisons under [Plan 36 supervision](plan_00036_gpu_benchmark_harness.md#synchronised-4k-pilot) through 1080p. Separate return-to-close-up latency from steady playback. Report median, p95 and worst frame, retries, allocations, peak and retained winner bytes, allocator totals and synchronised board readings.
+- [ ] Verify per-sample winners and packed output against the dense reference outside timing. Enforce the current device and 128 MiB trial limits on every request. Discard incomplete output and preserve the same-frame dense retry where it fits. Report unsupported frames explicitly.
+
+**Review** — Choose the simplest policy justified by measured memory savings and return latency. Keep the high-water policy until review. Defer peak decay and memory-pressure-aware shrinking.
+
+#### Remaining motion checks
 
 - [ ] Repeat the fixed views, then test odd sizes, 1080p and 4K where supported. Include resize peaks and verify explicit fallback at resource limits. Complete the outstanding [Stage 1 comparisons](#stage-1--measure-the-shared-surface) alongside these runs.
 - [ ] Compare matched frames with the hardware reference, including zero-alpha winners, outlines and equal-depth crossings. Record CPU layout and upload costs, GPU spans, peak allocations and median and p95 intervals against D.6 where comparable. Use current High and Medium indirect as opaque controls.
