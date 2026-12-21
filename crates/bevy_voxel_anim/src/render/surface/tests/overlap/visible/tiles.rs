@@ -13,6 +13,8 @@ pub(super) enum Scan {
     Full,
     Tile8,
     Tile16,
+    Listed16,
+    Masked16,
 }
 
 impl Scan {
@@ -22,8 +24,12 @@ impl Scan {
         match self {
             Self::Full => 1, // shader specialisation for the original scan
             Self::Tile8 => 8,
-            Self::Tile16 => 16,
+            Self::Tile16 | Self::Listed16 | Self::Masked16 => 16,
         }
+    }
+
+    pub fn listed(self) -> bool {
+        matches!(self, Self::Listed16 | Self::Masked16)
     }
 
     pub fn directory(self, device: &RenderDevice, layout: &Layout) -> Option<Directory> {
@@ -34,7 +40,11 @@ impl Scan {
         let bytes = limits
             .max_storage_buffer_binding_size
             .min(limits.max_buffer_size);
-        build(&layout.regions, layout.size, self.side(), bytes)
+        let mut bins = build(&layout.regions, layout.size, self.side(), bytes)?;
+        if self.listed() {
+            bins.append_list(bytes, limits.max_compute_workgroups_per_dimension)?;
+        }
+        Some(bins)
     }
 }
 
@@ -42,15 +52,87 @@ pub(super) struct Directory {
     // Absolute offsets [0..=tiles] followed by the concatenated lists.
     words: Vec<u32>,
     tiles: usize,
+    listed: Option<u32>,
+}
+
+pub(super) struct Uploaded {
+    pub buffer: Buffer,
+    pub listed: Option<u32>,
 }
 
 impl Directory {
-    pub fn upload(&self, device: &RenderDevice) -> Buffer {
-        device.create_buffer_with_data(&BufferInitDescriptor {
+    pub fn masked_pixel(&self, viewport: UVec2, x: u32, y: u32) -> bool {
+        let side = Scan::Masked16.side();
+        let i = (y / side * viewport.x.div_ceil(side) + x / side) as usize;
+        self.words[i] == self.words[i + 1]
+    }
+
+    // Append one screen index per nonempty tile to the existing upload.
+    // Preserve the original absolute offsets and per-tile draw order. An
+    // oversized list must never silently drop a tile from the dispatch.
+    fn append_list(&mut self, bytes: u64, groups: u32) -> Option<()> {
+        let start = self.words.len();
+        let limit = usize::try_from(bytes / 4).unwrap_or(usize::MAX);
+        self.words
+            .try_reserve_exact(self.tiles.min(limit.checked_sub(start)?))
+            .ok()?;
+        for tile in 0..self.tiles {
+            if self.words[tile] != self.words[tile + 1] {
+                if self.words.len() == limit {
+                    return None;
+                }
+                self.words.push(u32::try_from(tile).ok()?);
+            }
+        }
+        let count = u32::try_from(self.words.len() - start).ok()?;
+        if count == 0 || count > groups || groups < 4 {
+            return None;
+        }
+        self.listed = Some(count);
+        Some(())
+    }
+
+    pub fn upload(&self, device: &RenderDevice) -> Uploaded {
+        let buffer = device.create_buffer_with_data(&BufferInitDescriptor {
             label: Some("surface tile candidates"),
             contents: bytemuck::cast_slice(&self.words),
             usage: BufferUsages::STORAGE,
-        })
+        });
+        Uploaded {
+            buffer,
+            listed: self.listed,
+        }
+    }
+
+    // Readback only. Keep every candidate pixel, even a transparent one.
+    // Convert undefined gaps to transparent black for whole-buffer hashes.
+    // The fixed checks seed these bytes and verify that B2 left them alone.
+    pub fn materialise_gaps(
+        &self,
+        viewport: UVec2,
+        bytes: &mut [u8],
+        sentinel: Option<&[u8]>,
+    ) -> usize {
+        const PIXEL: usize = 4 * 8;
+        let width = viewport.x as usize;
+        let side = Scan::Masked16.side() as usize;
+        let columns = width.div_ceil(side);
+        assert_eq!(self.tiles, columns * (viewport.y as usize).div_ceil(side));
+        assert_eq!(bytes.len(), width * viewport.y as usize * PIXEL);
+        let mut skipped = 0;
+        for (y, row) in bytes.chunks_exact_mut(width * PIXEL).enumerate() {
+            for (x, span) in row.chunks_mut(side * PIXEL).enumerate() {
+                let i = y / side * columns + x;
+                if self.words[i] == self.words[i + 1] {
+                    if let Some(white) = sentinel {
+                        assert!(span.chunks_exact(PIXEL).all(|pixel| pixel == white));
+                    }
+                    skipped += span.len() / PIXEL;
+                    span.fill(0);
+                }
+            }
+        }
+        skipped
     }
 
     pub fn report(&self) {
@@ -64,7 +146,7 @@ impl Directory {
         eprintln!(
             "tiles,{},{occupied},{peak},{},{}",
             self.tiles,
-            self.words.len() - self.tiles - 1,
+            self.words[self.tiles] as usize - self.tiles - 1,
             self.words.len() * 4
         );
     }
@@ -121,6 +203,7 @@ fn build(regions: &[Region], viewport: UVec2, side: u32, bytes: u64) -> Option<D
     Some(Directory {
         words,
         tiles: tiles as usize,
+        listed: None,
     })
 }
 
@@ -173,4 +256,48 @@ fn tile_ranges_preserve_ties_and_clip_to_odd_edges() {
         assert!(build(&regions, viewport, side, bytes - 1).is_none());
     }
     assert!(build(&regions, UVec2::splat(u32::MAX), 8, u64::MAX).is_none());
+}
+
+#[test]
+fn listed_tiles_keep_one_entry_per_nonempty_tile_with_exact_limits() {
+    let regions = [
+        URect::new(0, 0, 1, 1),
+        URect::new(0, 0, 2, 2),
+        URect::new(34, 18, 35, 19),
+    ]
+    .map(|screen| Region {
+        screen,
+        origin: screen.min,
+    });
+    let bins = || build(&regions, UVec2::new(35, 19), 16, 48).unwrap();
+    let mut listed = bins();
+    listed.append_list(48, 4).unwrap();
+    assert_eq!(listed.listed, Some(2));
+    assert_eq!(listed.words[..10], bins().words);
+    assert_eq!(listed.words[10..], [0, 5]);
+    assert!(bins().append_list(47, 4).is_none());
+    let all = [Region {
+        screen: URect::new(0, 0, 35, 19),
+        origin: UVec2::ZERO,
+    }];
+    let mut over = build(&all, UVec2::new(35, 19), 16, 128).unwrap();
+    assert!(over.append_list(128, 5).is_none());
+}
+
+#[test]
+fn skipped_samples_are_materialised_only_in_empty_tiles() {
+    let size = UVec2::new(35, 19);
+    let region = Region {
+        screen: URect::new(34, 18, 35, 19),
+        origin: UVec2::ZERO,
+    };
+    let bins = build(&[region], size, 16, 128).unwrap();
+    let mut output = vec![1; 35 * 19 * 32];
+    assert_eq!(
+        bins.materialise_gaps(size, &mut output, Some(&[1; 32])),
+        35 * 19 - 9
+    );
+    for (i, pixel) in output.chunks_exact(32).enumerate() {
+        assert_eq!(pixel, [u8::from(i % 35 >= 32 && i / 35 >= 16); 32]);
+    }
 }

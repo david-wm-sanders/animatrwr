@@ -38,7 +38,7 @@ The [current renderer](../../crates/bevy_voxel_anim/docs/render-architecture.md)
 
 ### Camera colour policy
 
-**Adopted in animatrwr 0.5.1.** [Plan 35](plan_00035_surface_storage.md#camera-adoption-review) records the colour, memory and timing checks on Vulkan and DX12. The [viewer camera](../../src/plugins/viewer/camera.rs) applies this policy to single view and LAB BENCH at startup.
+**Adopted in animatrwr 0.5.1.** [Plan 35](archive/plan_00035_surface_storage.md#camera-adoption-review) records the colour, memory and timing checks on Vulkan and DX12. The [viewer camera](../../src/plugins/viewer/camera.rs) applies this policy to single view and LAB BENCH at startup.
 
 | Resolved profile | Internal camera colour |
 | --- | --- |
@@ -320,14 +320,21 @@ The last two aliases need their own implementations. Avoid an unrestricted blank
 
 ## Stage 4 — Integrate compute rasterisation
 
+**Capability boundary.** [Unified transparency](plan_00037_unified_transparency.md) is required to promise correct intersections with participating transparent meshes. It does not block Stage 3, opaque compute, cloud-only fades or evaluating extraction. A reusable pipeline can expose these independently. Keep the renderer’s internal winner stride and mesh capture strategy out of the host’s point and pose types.
+
+- [ ] Distinguish opaque, independently fading cloud and mixed mesh support per view. Report the active capability, supported materials, sample count and fallback. Require [Plan 37’s crossing checks](plan_00037_unified_transparency.md#stage-4--bound-cost-and-verify-integration) before advertising mixed ordering. Do not silently disable MSAA or approximate a requested exact effect.
+- [ ] Let hosts constrain a shared memory budget. Test [resolution-aware admission](archive/plan_00035_surface_storage.md#stage-6--resolution-aware-winner-budgets) and [8-byte winners](archive/plan_00035_surface_storage.md#stage-7--compact-winner-records) with different layouts, simultaneous views and device limits. Revisit the provisional 3 GiB shared winner cap with compact records and [sparse-first recovery](archive/plan_00035_surface_storage.md#6c2--prefer-a-bounded-sparse-replay) before recommending production defaults. Use the smallest verified budgets for the target device. A storage-policy change must preserve point and pose inputs.
+
 - [ ] Use [Plan 00025](plan_00025_compute_rasterisation.md) for the rasteriser experiments. Compare [separate and fused skinning](plan_00025_compute_rasterisation.md#stage-6--fuse-skinning-and-rasterisation) under the same strategy. Fusing can save the centre buffer. Separate centres can be reused across cameras and paused frames.
-- [ ] Verify [Bevy composition](plan_00025_compute_rasterisation.md#stage-9--integrate-with-bevy) per view. Test readable opaque depth, the alternative final depth test, MSAA, outline ties and capture completion. Require [independent surface winners](../../crates/bevy_voxel_anim/docs/render-architecture.md#surface-opacity-contract) for overlapping translucent instances, including shared models and mixed layouts. Keep [tile allocation and grouping](plan_00035_surface_storage.md) independent of typed point and pose formats.
+- [ ] Verify [Bevy composition](plan_00025_compute_rasterisation.md#stage-9--integrate-with-bevy) per view. Test readable opaque depth, the alternative final depth test, MSAA, outline ties and capture completion. Require [independent surface winners](../../crates/bevy_voxel_anim/docs/render-architecture.md#surface-opacity-contract) for overlapping translucent instances, including shared models and mixed layouts. Keep [tile allocation and grouping](archive/plan_00035_surface_storage.md) independent of typed point and pose formats.
 - [ ] Select one owner for each view's voxel output before submission. If the rasteriser cannot handle all visible formats or required effects together, prefer a complete compatible billboard view or an explicit error. Defer mixing different rasterisers within one view until depth and overlap are proven.
 - [ ] Compare single models, the full grid, dense clouds, heavy occlusion and multiple cameras. Include composition and scratch allocations in the results. Record which cases justify exposing Ultra.
 
 **Checkpoint D** — Decide whether compute rasterisation remains experimental, becomes opt-in or qualifies for an automatic preference. Preserve the lower-cost paths where they remain useful.
 
 ## Stage 5 — Decide whether to extract a crate
+
+**Optional composition boundary.** Evaluate [Plan 37’s reusable MSAA OIT plugin](plan_00037_unified_transparency.md#stage-5--reusable-bevy-plugin-and-upstream-review) separately from point-cloud extraction. The point renderer supplies independent winners. A shared compositor could own mesh capture, tile ordering and final resolve for participating views. Prove that a mesh-only application needs no point-cloud dependencies and that a cloud-only application needs no mesh fragment buffers. Keep the existing composition path available until the shared path qualifies.
 
 Coordinate with [Plan 00025, Stage 10](plan_00025_compute_rasterisation.md#stage-10--evaluate-a-reusable-renderer). Start with a private module. Extract only after a second consumer works without RWR dependencies.
 

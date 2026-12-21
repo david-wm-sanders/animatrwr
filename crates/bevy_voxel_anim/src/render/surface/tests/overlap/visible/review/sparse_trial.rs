@@ -1,8 +1,13 @@
 //! Supervised sparse storage trials. Keep image checks outside timings.
+mod controls;
+mod correctness;
+mod integration;
 mod motion;
+mod readback;
+mod uhd;
 use super::*;
 use bevy::render::renderer::RenderQueue;
-pub(super) use motion::Demand;
+pub(super) use motion::{Demand, SharedBudget};
 
 #[derive(Resource)]
 pub(super) struct BeforeSort {
@@ -10,22 +15,7 @@ pub(super) struct BeforeSort {
 }
 
 fn read<T: bytemuck::Pod>(world: &World, source: &Buffer, size: u64) -> Vec<T> {
-    let device = world.resource::<RenderDevice>();
-    let staging = device.create_buffer(&BufferDescriptor {
-        label: Some("sparse trial readback"),
-        size,
-        usage: BufferUsages::MAP_READ | BufferUsages::COPY_DST,
-        mapped_at_creation: false,
-    });
-    let mut encoder = device.create_command_encoder(&default());
-    encoder.copy_buffer_to_buffer(source, 0, &staging, 0, size);
-    world.resource::<RenderQueue>().submit([encoder.finish()]);
-    staging.slice(..).map_async(MapMode::Read, |r| r.unwrap());
-    device
-        .poll(driver::readback_wait())
-        .expect("sparse readback timed out");
-    let data = staging.slice(..).get_mapped_range().unwrap();
-    bytemuck::cast_slice(&data).to_vec()
+    readback::Reader::new(world, size).values(world, source, size)
 }
 
 fn count(world: &World, pool: &sparse::Pool) -> u32 {
@@ -102,7 +92,32 @@ struct Evidence {
 }
 
 fn capture(app: &mut App, camera: Entity, mut fixed: Fixed, compact: bool) -> Evidence {
-    fixed.compact = compact;
+    if compact {
+        fixed.enable_compaction(app);
+    }
+    // Opaque white in all four samples of a skipped corner. Any unscissored
+    // blend would leak this into the resolved image.
+    let sentinel = [0x00, 0x3c].repeat(16);
+    let skipped = fixed
+        .scratch
+        .dispatch
+        .as_ref()
+        .is_some_and(|region| region.pixels.min != UVec2::ZERO);
+    if fixed.scan.listed() {
+        // Poison every sample so stale gaps inside the scissor cannot pass
+        // the dense overlay and resolved-image comparisons by accident.
+        let output = &fixed.compositor.trial.output;
+        let bytes = usize::try_from(output.size()).unwrap();
+        app.sub_app(RenderApp)
+            .world()
+            .resource::<RenderQueue>()
+            .write_buffer(output, 0, &sentinel.repeat(bytes / sentinel.len()));
+    } else if skipped {
+        app.sub_app(RenderApp)
+            .world()
+            .resource::<RenderQueue>()
+            .write_buffer(&fixed.compositor.trial.output, 0, &sentinel);
+    }
     let device = app.sub_app(RenderApp).world().resource::<RenderDevice>();
     let copy = device.create_buffer(&BufferDescriptor {
         label: Some("sparse owner comparison"),
@@ -124,9 +139,28 @@ fn capture(app: &mut App, camera: Entity, mut fixed: Fixed, compact: bool) -> Ev
     let world = render.world();
     check_pool(world, &fixed);
     let output = &fixed.compositor.trial.output;
+    let mut overlay = read(world, output, output.size());
+    if fixed.scan == Scan::Masked16 {
+        let bins = fixed
+            .scan
+            .directory(world.resource(), &fixed.layout)
+            .unwrap();
+        let pixels = bins.materialise_gaps(fixed.layout.size, &mut overlay, Some(&sentinel));
+        eprintln!("untouched_pixels,{pixels}");
+    }
+    if let Some(dispatch) = &fixed.scratch.dispatch {
+        if skipped {
+            assert_eq!(
+                &overlay[..32],
+                &sentinel,
+                "skipped samples were overwritten"
+            );
+        }
+        dispatch.materialise(fixed.layout.size, &mut overlay);
+    }
     Evidence {
         image,
-        overlay: read(world, output, output.size()),
+        overlay,
         winners: read(world, &copy, copy.size()),
         slots: fixed
             .scratch
@@ -576,7 +610,9 @@ fn run_cost(label: &str, case: &Case, profile: bool) {
     resize_view(&mut app, camera, case.size);
     supervision::admit_timing(&mut app, label).unwrap();
     let tiles = case.tile.map(|side| (side, calibrate(&mut app, side)));
-    let fixed = fixture(&app, scan, tiles);
+    // Preserve the original dense versus sparse cost comparison.
+    let mut fixed = fixture(&app, scan, tiles);
+    fixed.enable_compaction(&app);
     let status = app
         .world()
         .resource::<VoxelRenderStatus>()

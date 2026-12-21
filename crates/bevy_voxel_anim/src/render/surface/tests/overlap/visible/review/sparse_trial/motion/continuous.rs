@@ -1,17 +1,57 @@
 //! Check both paths against one extraction, before advancing the simulation.
 //! The synchronous readbacks are for parity only. Never time them as playback.
+mod budgets;
+pub(in super::super) use budgets::compare_overlay;
+mod decode;
+mod resize;
 mod retention;
 mod returns;
+mod stream;
+
+struct Comparison {
+    owners: blake3::Hash,
+    overlay: blake3::Hash,
+}
 use super::policy::Policy;
 use super::*;
 use crate::components::AnimationPlayer;
 
 struct Pipelines {
+    reader: std::cell::OnceCell<(readback::Reader, shared::Lease)>,
+    regional: bool,
+    list_scan: Option<Scan>,
     dense: Compositor,
     tiled: Compositor,
+    _output: shared::Lease,
 }
 
 impl Pipelines {
+    fn new(app: &App, size: UVec2, tile: u32) -> Self {
+        let world = app.sub_app(RenderApp).world();
+        let device = world.resource::<RenderDevice>();
+        let output = world
+            .resource::<SharedBudget>()
+            .packed_output(size, &device.limits())
+            .expect("packed output budget");
+        // Both kernels serve the same serial view. A failed gather never
+        // composes, and each successful result is consumed before reuse.
+        let dense = Compositor::build(app, Some(size), OutputLayout::Packed, 1);
+        let tiled = Compositor::with_trial(device, dense.trial.clone(), OutputLayout::Packed, tile);
+        Self {
+            _output: output,
+            reader: default(),
+            regional: false,
+            list_scan: None,
+            dense,
+            tiled,
+        }
+    }
+
+    fn output(&self) -> &Buffer {
+        debug_assert!(Arc::ptr_eq(&self.dense.trial, &self.tiled.trial));
+        &self.dense.trial.output
+    }
+
     fn for_scratch(&self, scratch: &Scratch) -> &Compositor {
         if scratch.pool.is_some() {
             &self.tiled
@@ -20,11 +60,11 @@ impl Pipelines {
         }
     }
 
-    fn gather(&self, frame: &Frame, compact: bool) -> Option<u32> {
+    fn gather(&self, frame: &Frame) -> Option<u32> {
         let device = frame.world.resource::<RenderDevice>();
         let mut encoder = device.create_command_encoder(&default());
         let pipeline = self.for_scratch(frame.scratch);
-        frame.gather(&mut encoder, pipeline, Gather::Batched, compact, None);
+        frame.gather(&mut encoder, pipeline, Gather::Batched, None, None);
         let demand = Demand::default();
         if let Some(pool) = &frame.scratch.pool {
             demand.record(device, &mut encoder, pool);
@@ -36,47 +76,71 @@ impl Pipelines {
         device
             .poll(driver::readback_wait())
             .expect("motion gather timed out");
-        frame.scratch.pool.as_ref().map(|_| {
-            demand
-                .0
-                .get()
-                .copied()
-                .flatten()
-                .expect("missing tile count")
-        })
+        demand.0.get().copied().flatten()
     }
 
-    fn compose(&self, world: &World, scratch: &Scratch) {
+    fn compose(
+        &self,
+        world: &World,
+        scratch: &Scratch,
+        directory: Option<(Scan, &tiles::Uploaded)>,
+    ) {
         let pipeline = self.for_scratch(scratch);
         let device = world.resource::<RenderDevice>();
         let mut encoder = device.create_command_encoder(&default());
-        pipeline.compose(
-            world,
-            world.resource::<Route>().view,
-            &mut encoder,
-            scratch,
-            true,
-            None,
-        );
+        pipeline.compose(world, &mut encoder, scratch, true, directory, None);
         world.resource::<RenderQueue>().submit([encoder.finish()]);
     }
 
-    fn inspect(&self, world: &World, layout: Layout, scratch: &Scratch) -> Evidence {
-        // Read owners before composition overwrites their IDs with sorted links.
-        let winners = read(world, &scratch.winners, scratch.winners.size());
-        self.compose(world, scratch);
-        let output = &self.for_scratch(scratch).trial.output;
+    fn reader(&self, world: &World) -> &readback::Reader {
+        &self
+            .reader
+            .get_or_init(|| {
+                let charge = world
+                    .resource::<SharedBudget>()
+                    .auxiliary(readback::LIMIT)
+                    .expect("verification staging budget");
+                (readback::Reader::new(world, readback::LIMIT), charge)
+            })
+            .0
+    }
+
+    fn inspect(
+        &self,
+        world: &World,
+        layout: &Layout,
+        scratch: &Scratch,
+        scan: Scan,
+        check_tie: bool,
+    ) -> (stream::Samples, blake3::Hash) {
+        // Composition overwrites owner IDs with links. Complete every
+        // chunk of the unsorted comparison before submitting that work.
+        let reader = self.reader(world);
+        world
+            .resource::<SharedBudget>()
+            .report_readback(world.resource());
+        let winners = if let Some(pool) = &scratch.pool {
+            stream::Samples::tiled(reader, world, layout, &scratch.winners, pool)
+        } else {
+            stream::Samples::dense(reader, world, layout, &scratch.winners, check_tie)
+        };
+        let device = world.resource::<RenderDevice>();
+        let bins = scan.directory(device, layout);
+        let directory = bins.as_ref().map(|b| b.upload(device));
+        assert_eq!(directory.is_some(), scan != Scan::Full);
+        self.compose(
+            world,
+            scratch,
+            directory.as_ref().map(|buffer| (scan, buffer)),
+        );
+        let output = self.output();
         // The overlay read waits for the preceding composition as well.
-        Evidence {
-            image: Vec::new(), // No screenshot updates between successive poses.
-            overlay: read(world, output, output.size()),
+        let mask = bins.as_ref().filter(|_| scan == Scan::Masked16);
+        let region = scratch.dispatch.as_ref().map(|d| d.pixels);
+        (
             winners,
-            slots: scratch
-                .pool
-                .as_ref()
-                .map_or_else(Vec::new, |p| read(world, &p.slots, p.slots.size())),
-            layout,
-        }
+            stream::overlay(reader, world, output, layout.size, mask, region),
+        )
     }
 
     fn effects(app: &App) -> Vec<SurfaceFade> {
@@ -101,23 +165,21 @@ impl Pipelines {
         pool: &mut ViewPool,
         fades: &[SurfaceFade],
         trace: Option<u8>,
+        work: Work<'_>,
     ) -> Collected {
-        let mut used = 0;
         let mut prepare = std::time::Duration::ZERO;
-        for retry in [false, true] {
+        pool.recover(|pool, attempt| {
+            let retry = matches!(attempt, Attempt::Replay(_));
             let start = Instant::now();
-            let (layout, scratch) = pool.prepare_storage(app, retry).expect("unsupported frame");
+            let (layout, scratch, grant) = pool.prepare_storage(app, attempt, work)?;
             prepare += start.elapsed();
-            let demand = self.gather(
-                &Frame {
-                    world: app.sub_app(RenderApp).world(),
-                    layout: &layout,
-                    scratch: &scratch,
-                    fades,
-                    audit: None,
-                },
-                true,
-            );
+            let demand = self.gather(&Frame {
+                world: app.sub_app(RenderApp).world(),
+                layout: &layout,
+                scratch: &scratch,
+                fades,
+                audit: None,
+            });
             if let Some(step) = trace {
                 eprintln!(
                     "gather,{step},{retry},{},{}",
@@ -125,62 +187,139 @@ impl Pipelines {
                     layout.bytes
                 );
             }
-            if let Some(count) = demand {
-                assert!(!retry);
-                used = count;
-                if !pool.accept(&scratch, count, layout.bytes) {
-                    continue;
-                }
-            }
-            return Collected {
+            let used = if let Some(tiles) = &scratch.pool {
+                let count = demand.ok_or(FrameError::MissingCount)?;
+                pool.accept(attempt, tiles, &scratch.winners, count, &grant)?;
+                count
+            } else if let Attempt::Replay(count) = attempt {
+                count
+            } else {
+                0
+            };
+            Ok(Collected {
                 layout,
                 scratch,
+                grant,
                 used,
                 retry,
                 prepare,
-            };
-        }
-        unreachable!("the second attempt always uses dense storage");
+            })
+        })
+        .expect("incomplete surface frame")
     }
 
-    fn check(&self, app: &App, pool: &mut ViewPool, step: u8) -> Vec<u8> {
+    fn check(&self, app: &App, pool: &mut ViewPool, step: u8) -> blake3::Hash {
+        self.compare(app, pool, &Self::effects(app), Some(step), Scan::Full)
+    }
+
+    fn compare(
+        &self,
+        app: &App,
+        pool: &mut ViewPool,
+        fades: &[SurfaceFade],
+        step: Option<u8>,
+        scan: Scan,
+    ) -> blake3::Hash {
         let world = app.sub_app(RenderApp).world();
         let route = world.resource::<Route>();
-        let fades = Self::effects(app);
+        // Include the reader in admission even on the first gather.
+        self.reader(world);
         let Collected {
+            grant,
             layout,
-            scratch,
+            mut scratch,
             used,
             retry,
             ..
-        } = self.collect(app, pool, &fades, Some(step));
-        let actual = self.inspect(world, layout, &scratch);
+        } = self.collect(
+            app,
+            pool,
+            fades,
+            step,
+            Work::Readback(self.list_scan.unwrap_or(scan)),
+        );
+        if self.regional && scratch.pool.is_some() {
+            scratch.dispatch = Dispatch::new(world.resource(), &layout, layout.bounds());
+            eprintln!(
+                "regional_pose,{:?}",
+                scratch.dispatch.as_ref().map(|d| d.groups)
+            );
+        }
+        let scan = if scratch.pool.is_some() {
+            self.list_scan.unwrap_or(scan)
+        } else {
+            scan
+        };
+        let actual = {
+            let (samples, overlay) = self.inspect(world, &layout, &scratch, scan, false);
+            Comparison {
+                owners: samples.digest(&layout),
+                overlay,
+            }
+        };
+        // inspect waits for the last readback. Only the accepted winner
+        // can remain charged while the independent dense control runs.
         drop(scratch);
+        drop(grant);
         let view = world.get::<ExtractedView>(route.view).unwrap();
         let layout = route.layout(app.world(), world, view);
-        assert!(layout.bytes <= MAX_WINNER_BYTES);
-        if matches!(step, 10 | 11) {
+        // The independent dense verification readback can be larger than
+        // the retained sparse pool. Apply the same limits as a dense retry.
+        assert_eq!(
+            dense_storage(
+                layout.bytes,
+                pool.budget.recovery_bytes(layout.size),
+                &world.resource::<RenderDevice>().limits()
+            ),
+            Some(Storage::Dense)
+        );
+        if matches!(step, Some(10 | 11)) {
             assert_eq!(layout.regions[0].screen.size(), layout.size);
         }
+        let _reference = world
+            .resource::<SharedBudget>()
+            .admit(&layout, &Storage::Dense, Work::Readback(Scan::Full), None)
+            .expect("dense comparison budget");
         let scratch = Scratch::new(world, &layout, None, None);
         let frame = Frame {
             world,
             layout: &layout,
             scratch: &scratch,
-            fades: &fades,
+            fades,
             audit: None,
         };
-        assert_eq!(self.gather(&frame, false), None);
-        let dense = self.inspect(world, layout, &scratch);
-        // The camera passes the torso on step 11. The conservative rectangle
-        // still spans the viewport, but the previous winners must be gone.
-        assert_eq!(used == 0, step == 11);
+        assert_eq!(self.gather(&frame), None);
+        let (dense, overlay) = self.inspect(world, &layout, &scratch, Scan::Full, step == Some(4));
+        assert_eq!(used == 0, step == Some(11));
+        assert_eq!(used, dense.occupied(pool.side));
         assert_eq!(
-            u64::from(used),
-            audit::tiles(&dense.layout, &dense.winners, pool.side).occupied
+            actual.owners,
+            dense.digest(&layout),
+            "decoded winner mismatch at {step:?}"
         );
-        verify_samples(&dense, &actual, pool.side);
-        eprintln!("motion,{step},{},{used},{retry}", fades.len());
+        assert_eq!(actual.overlay, overlay, "overlay mismatch at {step:?}");
+        eprintln!(
+            "parity,{step:?},winners={},overlay={}",
+            actual.owners, overlay
+        );
+        if layout.size == uhd::SIZE_4K {
+            eprintln!(
+                "motion_4k,draws={},used={used},dense_bytes={},retry={retry}",
+                layout.regions.len(),
+                layout.bytes
+            );
+        }
+        if !retry && layout.size == UVec2::new(1920, 1080) {
+            controls::report_motion(layout.size, dense.masks(), pool.side, used, step);
+        }
+        if let Some(step) = step {
+            eprintln!("motion,{step},{},{used},{retry}", fades.len());
+        }
+        if step == Some(0) {
+            assert!(dense.transparent, "expected a transparent front winner");
+        } else if step == Some(4) {
+            assert!(dense.tie, "expected an occupied depth tie");
+        }
         actual.overlay
     }
 }
@@ -188,6 +327,7 @@ impl Pipelines {
 struct Collected {
     layout: Layout,
     scratch: Scratch,
+    grant: shared::Grant,
     used: u32,
     retry: bool,
     prepare: std::time::Duration,
@@ -265,15 +405,12 @@ fn opening(label: &str) -> (App, [Entity; 2], Pipelines, ViewPool, Zoom) {
     let mut second = Some(spawn(&mut app));
     let first = spawn(&mut app);
     ready(&mut app, Path::Trial, camera, 2);
-    resize_view(&mut app, camera, size);
+    let mut pool = ViewPool::new(&app, tile);
+    pool.resize(&mut app, camera, size);
     supervision::admit(&mut app, label).unwrap();
     let old = reuse::binding(&app, second.unwrap());
     let steady = reuse::binding(&app, first);
-    let mut pool = ViewPool::new(&app, tile);
-    let pipelines = Pipelines {
-        dense: Compositor::build(&app, Some(size), OutputLayout::Packed, 1),
-        tiled: Compositor::build(&app, Some(size), OutputLayout::Packed, tile),
-    };
+    let pipelines = Pipelines::new(&app, size, tile);
     app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(
         1. / 30.,
     )));

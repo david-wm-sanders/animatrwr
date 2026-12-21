@@ -196,6 +196,7 @@ impl Atlas {
             encoder,
             &atlas,
             size,
+            true,
             None,
             regions.into_iter().zip(views).map(|(region, id)| {
                 let ready = world.resource::<Surfaces>().views[&id]
@@ -221,6 +222,7 @@ pub(super) fn draw_page<'a>(
     encoder: &mut CommandEncoder,
     atlas: &Attachments,
     size: UVec2,
+    clear: bool,
     compact: Option<&'a crate::render::indirect::hybrid::Ready>,
     draws: impl Iterator<
         Item = (
@@ -237,7 +239,11 @@ pub(super) fn draw_page<'a>(
             resolve_target: None,
             depth_slice: None,
             ops: Operations {
-                load: LoadOp::Clear(default()),
+                load: if clear {
+                    LoadOp::Clear(default())
+                } else {
+                    LoadOp::Load
+                },
                 store: StoreOp::Store,
             },
         })],
@@ -245,7 +251,11 @@ pub(super) fn draw_page<'a>(
             view: &atlas.depth.default_view,
             stencil_ops: None,
             depth_ops: Some(Operations {
-                load: LoadOp::Clear(0.),
+                load: if clear {
+                    LoadOp::Clear(0.)
+                } else {
+                    LoadOp::Load
+                },
                 store: StoreOp::Store,
             }),
         }),

@@ -16,7 +16,7 @@ struct Params {
     centre_start: u32,
     edge: f32,
     width: f32,
-    pad: u32,
+    point_page: u32, // used only by cross-page composition
 }
 struct Winner {
     depth: f32,
@@ -24,6 +24,13 @@ struct Winner {
     alpha: f32,
     next: u32, // original owner until composition needs a link
 }
+// 7A stores the hardware depth and the original model-local point/layer.
+// The instance comes from the job, never from the order of tile reservations.
+struct DepthOwner {
+    depth: f32,
+    owner: u32,
+}
+@group(0) @binding(13) var<storage, read_write> compact_winners: array<DepthOwner>;
 const END: u32 = 0xffffffffu;
 @group(0) @binding(0) var owners: texture_multisampled_2d<u32>;
 @group(0) @binding(1) var depths: texture_depth_multisampled_2d;
@@ -65,8 +72,21 @@ fn write_winner(params: Params, p: vec2<i32>, lane: u32, index: u32, owner: u32)
         winners[index].depth = -1.;
         return;
     }
+    winners[index] = shade(params, DepthOwner(textureLoad(depths, p, i32(lane)), owner));
+}
+
+// Decode against the same draw's point page and posed range. The sampled
+// hardware depth already includes the outline bias. Fades use the original Y.
+fn shade(params: Params, hit: DepthOwner) -> Winner {
+    if hit.depth < 0. || hit.owner == 0u { return Winner(-1., 0u, 0., 0u); }
+    let local = (hit.owner - 1u) >> 1u;
+    return shade_point(params, hit, points[params.point_offset + local]);
+}
+
+fn shade_point(params: Params, hit: DepthOwner, point: vec2<u32>) -> Winner {
+    let owner = hit.owner;
     let local = (owner - 1u) >> 1u;
-    let colour = points[params.point_offset + local].y;
+    let colour = point.y;
     let outline = ((owner - 1u) & 1u) != 0u;
     // Preserve the exact opacity cutoff. On DX12 multiplying by unpacked
     // 255 rounded the float immediately below 1 to 1 on the uniform path.
@@ -80,8 +100,11 @@ fn write_winner(params: Params, p: vec2<i32>, lane: u32, index: u32, owner: u32)
         alpha *= smoothstep(0., params.width, params.edge - y);
     }
     // Compare the original owner before sorting reuses its word as a link.
-    winners[index] = Winner(textureLoad(depths, p, i32(lane)),
-        select(colour, params.outline, outline), alpha, owner);
+    var rgba = select(colour, params.outline, outline);
+    if !outline && (params.flags & FLAG_BONE_COLOR) != 0u {
+        rgba = pack4x8unorm(constraint_color(point.x >> 27u));
+    }
+    return Winner(hit.depth, rgba, alpha, owner);
 }
 
 // Each instance owns a contiguous directory of screen-aligned tiles. Slot
@@ -112,9 +135,12 @@ fn tile_address(slot: u32, pixel: vec2<u32>, lane: u32) -> u32 {
 // One workgroup per (job, tile), one invocation per sample. Ignore padding
 // from the largest job in a batch and pixels outside this instance's rect.
 // Every invocation must reach both barriers, including padded lanes.
-@compute @workgroup_size(STORAGE_SIDE, STORAGE_SIDE, 4)
-fn gather_tiles(@builtin(workgroup_id) group: vec3<u32>,
-                @builtin(local_invocation_id) local: vec3<u32>) {
+struct TileHit {
+    pixel: vec2<i32>,
+    index: u32,
+    owner: u32,
+}
+fn reserve_tile(group: vec3<u32>, local: vec3<u32>, capacity: u32) -> TileHit {
     let params = jobs[group.z];
     let r = params.rect;
     let tile = r.bounds.xy / STORAGE_SIDE + group.xy;
@@ -130,16 +156,73 @@ fn gather_tiles(@builtin(workgroup_id) group: vec3<u32>,
         shared_slot = END;
         if atomicLoad(&occupied) != 0u {
             let slot = atomicAdd(&reservations[0], 1u);
-            if slot < arrayLength(&winners) / tile_samples() { shared_slot = slot; }
+            if slot < capacity { shared_slot = slot; }
         }
         if all(tile * STORAGE_SIDE < r.bounds.zw) {
             atomicStore(&reservations[tile_entry(r, tile)], shared_slot);
         }
     }
     workgroupBarrier();
+    var index = END;
     if valid && shared_slot != END {
-        write_winner(params, vec2<i32>(pixel), local.z, tile_address(shared_slot, pixel, local.z), owner);
+        index = tile_address(shared_slot, pixel, local.z);
     }
+    return TileHit(vec2<i32>(pixel), index, owner);
+}
+
+@compute @workgroup_size(STORAGE_SIDE, STORAGE_SIDE, 4)
+fn gather_tiles(@builtin(workgroup_id) group: vec3<u32>,
+                @builtin(local_invocation_id) local: vec3<u32>) {
+    let hit = reserve_tile(group, local, arrayLength(&winners) / tile_samples());
+    if hit.index != END {
+        write_winner(jobs[group.z], hit.pixel, local.z, hit.index, hit.owner);
+    }
+}
+
+fn save_hit(pixel: vec2<i32>, lane: u32, index: u32, owner: u32) {
+    let depth = select(-1., textureLoad(depths, pixel, i32(lane)), owner != 0u);
+    compact_winners[index] = DepthOwner(depth, owner);
+}
+
+@compute @workgroup_size(STORAGE_SIDE, STORAGE_SIDE, 4)
+fn gather_compact_tiles(@builtin(workgroup_id) group: vec3<u32>,
+                        @builtin(local_invocation_id) local: vec3<u32>) {
+    let hit = reserve_tile(group, local, arrayLength(&compact_winners) / tile_samples());
+    if hit.index != END {
+        save_hit(hit.pixel, local.z, hit.index, hit.owner);
+    }
+}
+
+@compute @workgroup_size(8, 8)
+fn gather_compact(@builtin(global_invocation_id) id: vec3<u32>) {
+    let r = jobs[id.z / 4u].rect;
+    if any(id.xy >= r.bounds.zw - r.bounds.xy) { return; }
+    let p = vec2<i32>(r.origin + id.xy);
+    let lane = id.z % 4u;
+    save_hit(p, lane, address(r, id.xy, lane), textureLoad(owners, p, i32(lane)).x);
+}
+
+// Small parity fixture only. Decode after all atlas pages have been reused.
+// Write the dense control layout so the CPU can compare in original draw
+// order. Stage 7B will consume the compact input directly during composition.
+@compute @workgroup_size(8, 8)
+fn decode_compact(@builtin(global_invocation_id) id: vec3<u32>) {
+    let params = jobs[id.z / 4u];
+    let r = params.rect;
+    if any(id.xy >= r.bounds.zw - r.bounds.xy) { return; }
+    let lane = id.z % 4u;
+    let dst = address(r, id.xy, lane);
+    var src = dst;
+    if STORAGE_SIDE > 1u {
+        let pixel = r.bounds.xy + id.xy;
+        let slot = slots[tile_entry(r, pixel / STORAGE_SIDE)];
+        if slot == END {
+            winners[dst] = Winner(-1., 0u, 0., 0u);
+            return;
+        }
+        src = tile_address(slot, pixel, lane);
+    }
+    winners[dst] = shade(params, compact_winners[src]);
 }
 
 // A single invocation owns all the links for one screen sample. Walk
@@ -262,11 +345,38 @@ fn compose(@builtin(global_invocation_id) id: vec3<u32>) {
 // Only this entry point uses the 8-byte view of binding 8. Quantise after
 // sorting and blending so rounding cannot affect the opaque cutoff.
 @group(0) @binding(8) var<storage, read_write> packed_output: array<vec2<u32>>;
-@compute @workgroup_size(8, 8)
-fn compose_packed(@builtin(global_invocation_id) id: vec3<u32>) {
+fn write_packed(id: vec3<u32>) {
     let size = textureDimensions(scene);
     if any(id.xy >= size) { return; }
     let rgba = compose_sample(id, size).overlay;
     let index = (id.y * size.x + id.x) * 4u + id.z;
     packed_output[index] = vec2<u32>(pack2x16float(rgba.rg), pack2x16float(rgba.ba));
+}
+
+@compute @workgroup_size(8, 8)
+fn compose_packed(@builtin(global_invocation_id) id: vec3<u32>) {
+    write_packed(id);
+}
+
+// The workgroup grid starts at the rounded-down blend bounds. Restore
+// absolute screen pixels before any depth, tile or packed output lookup.
+// The z coordinate still selects one of the four independent MSAA samples.
+@group(0) @binding(12) var<uniform> screen_origin: vec2<u32>;
+@compute @workgroup_size(8, 8)
+fn compose_region(@builtin(global_invocation_id) local: vec3<u32>) {
+    write_packed(vec3<u32>(screen_origin + local.xy, local.z));
+}
+
+// Dispatch B appends unique nonempty 16x16 screen tile IDs to the candidate
+// directory. X selects a tile, Y selects one of its four 8x8 quadrants,
+// and Z remains the MSAA lane. Partial edge tiles clip in write_packed.
+@compute @workgroup_size(8, 8)
+fn compose_listed(@builtin(workgroup_id) group: vec3<u32>,
+                  @builtin(num_workgroups) count: vec3<u32>,
+                  @builtin(local_invocation_id) local: vec3<u32>) {
+    let tile = directory[arrayLength(&directory) - count.x + group.x];
+    let columns = (textureDimensions(scene).x + TILE_SIDE - 1u) / TILE_SIDE;
+    let origin = vec2<u32>(tile % columns, tile / columns) * TILE_SIDE;
+    let quadrant = vec2<u32>(group.y % 2u, group.y / 2u);
+    write_packed(vec3<u32>(origin + quadrant * 8u + local.xy, group.z));
 }

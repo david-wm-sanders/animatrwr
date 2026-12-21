@@ -181,7 +181,7 @@ fn compact_samples_match_audit_before_and_after_blend() {
     clippy::float_cmp,
     reason = "Check exact representability and rounding to binary16 neighbours"
 )]
-fn inspect_packing(reference: &[[u32; 4]], packed: &[[u32; 4]]) {
+pub(super) fn inspect_packing(reference: &[[u32; 4]], packed: &[[u32; 4]]) {
     assert_eq!(reference.len(), packed.len());
     let mut peak = [0.0_f32; 4];
     let mut endpoints = [0_usize; 2];

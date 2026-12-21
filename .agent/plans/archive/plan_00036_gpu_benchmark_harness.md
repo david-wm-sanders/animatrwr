@@ -23,7 +23,7 @@ A rendering experiment should describe its scene, variants and measurements once
 
 [Plan 14](plan_00014_headless_benchmarking.md) established windowless startup, [timing calibration](plan_00014_headless_benchmarking.md#checkpoint-c-decision) and paired comparisons. Keep [Compare-LabBench.ps1](../../../scripts/Compare-LabBench.ps1) for A/A noise, alternating A/B order and reporting. Its fresh processes isolate trials, but one process can still submit frames faster than the GPU completes them.
 
-The [3D.2 incident](../plan_00035_surface_storage.md#3d2-timing-interruption) exposed two independent risks. A loop can run ahead of the GPU, and a single frame can allocate large temporary buffers repeatedly. This plan owns pacing and supervision. Plan 35 owns atlas scratch lifetime and rendering correctness.
+The [3D.2 incident](plan_00035_surface_storage.md#3d2-timing-interruption) exposed two independent risks. A loop can run ahead of the GPU, and a single frame can allocate large temporary buffers repeatedly. This plan owns pacing and supervision. Plan 35 owns atlas scratch lifetime and rendering correctness.
 
 | Owner | Responsibility |
 | --- | --- |
@@ -66,7 +66,7 @@ The [collector](../../../tools/gpu-benchmark/src/timestamps.rs) tags profiling f
 - `cargo test --locked -p bevy_voxel_anim --lib --quiet` passed 88 tests with 60 ignored.
 - `cargo fmt --all --check`, `cargo check --locked -p bevy_voxel_anim --all-targets` and `cargo clippy --locked -p bevy_voxel_anim --all-targets -- -D warnings` passed.
 
-**Limits.** No GPU workload ran. Real submission, diagnostic delivery, memory recovery and timing remain unverified. An in-process wait cannot protect against a blocked driver call or a single oversized allocation. Complete Stage 2 and [scratch reuse](../plan_00035_surface_storage.md#3d2-restart-checklist) before Checkpoint A.
+**Limits.** No GPU workload ran. Real submission, diagnostic delivery, memory recovery and timing remain unverified. An in-process wait cannot protect against a blocked driver call or a single oversized allocation. Complete Stage 2 and [scratch reuse](plan_00035_surface_storage.md#3d2-restart-checklist) before Checkpoint A.
 
 ## Stage 2 — Supervise memory and progress
 
@@ -76,7 +76,7 @@ The [collector](../../../tools/gpu-benchmark/src/timestamps.rs) tags profiling f
 - [x] Monitor independently of the Rust frame loop. Stop on a memory breach, lost telemetry, stalled progress or elapsed deadline. Request clean shutdown, then terminate only the owned process tree after a short grace period. Cancel remaining pairs, preserve partial logs, return failure and verify memory recovery. Never restart automatically. Record utilisation separately. A busy GPU alone is expected under load.
 - [x] Save the revision, executable, arguments, case, pacing, adapter, budgets, timestamped readings, sampled peak, last completed frame and stop reason under `target/`. Exercise the supervisor with fake telemetry and disposable child processes, including a hung child and an unrelated process that must survive.
 
-**Checkpoint A** — Review the CPU-only tests, proposed thresholds and [Plan 35 scratch reuse](../plan_00035_surface_storage.md#3d2-restart-checklist). Agree the smallest supervised GPU smoke test before running it.
+**Checkpoint A** — Review the CPU-only tests, proposed thresholds and [Plan 35 scratch reuse](plan_00035_surface_storage.md#3d2-restart-checklist). Agree the smallest supervised GPU smoke test before running it.
 
 ### Stage 2 results
 
@@ -181,7 +181,7 @@ Use the [dense pilot command](#vulkan-dense-pilot) with the exact test ending in
 | `full,512,512,8` | 266 / 2 | 2,197 / 2,417 | 8.02 MiB | 9.46 MiB | +17.9% |
 | `full,512,512,4` | 266 / 2 | 5,547 / 6,102 | 8.02 MiB | 6.00 MiB | −25.2% |
 
-**Why 8 × 8 grows on the full grid.** Dense storage covers 131,351 pixel positions summed across the 266 clipped character rectangles. Each occupied tile reserves all 64 positions for one character, even at its edges. The 2,197 occupied tiles already cover 140,608 positions (+7.0%). At four samples of 16 bytes each per pixel, each tile costs 4 KiB. The 220 spare tiles add 880 KiB and the directory adds 14,800 bytes. Together these explain the 17.9% increase in winner storage. The [earlier 1080p and 4K cases](../plan_00035_surface_storage.md#3d2-correctness-and-storage) had larger projected characters and saved space with both tile sizes.
+**Why 8 × 8 grows on the full grid.** Dense storage covers 131,351 pixel positions summed across the 266 clipped character rectangles. Each occupied tile reserves all 64 positions for one character, even at its edges. The 2,197 occupied tiles already cover 140,608 positions (+7.0%). At four samples of 16 bytes each per pixel, each tile costs 4 KiB. The 220 spare tiles add 880 KiB and the directory adds 14,800 bytes. Together these explain the 17.9% increase in winner storage. The [earlier 1080p and 4K cases](plan_00035_surface_storage.md#3d2-correctness-and-storage) had larger projected characters and saved space with both tile sizes.
 
 Both backends completed 143/143 updates each with zero timeouts. All ten processes passed all three admissions and the first recovery reading. Maximum sampled board growth above each run's initial usage was 227 MiB on Vulkan and 464 MiB on DX12. The largest positive post-exit difference was 26 MiB. These are correctness runs with readbacks. They establish neither throughput nor a safe 4K budget.
 
@@ -211,7 +211,7 @@ Based on `89aa7fa` with the same local fixture and release executable as the sma
 
 **Estimate only.** Scaling the largest observed 1080p increase (817 MiB) by the pixel ratio of four gives 3,268 MiB extra, or approximately 9.32 GiB total at the 6,279 MiB snapshot. This includes readback overhead and scales fixed costs too. It cannot bound transient spikes, changes in tile occupancy or backend allocation granularity. The 4K packed overlay alone requires a 253.1 MiB binding. Keep the device-limit checks and one outstanding frame.
 
-**Approved pilot.** One supervised Vulkan full-grid dense profiling case, 3840 × 2160, three warm-ups and eight samples. This targets the [original interruption](../plan_00035_surface_storage.md#3d2-timing-interruption). Keep parity and ordinary timing selectors capped at 1080p. Use `--peak-mib 4096 --resize-mib 512` and recheck headroom at launch and each admission. Inspect fresh timestamp counts, scratch reuse, memory and recovery together before any additional 4K work.
+**Approved pilot.** One supervised Vulkan full-grid dense profiling case, 3840 × 2160, three warm-ups and eight samples. This targets the [original interruption](plan_00035_surface_storage.md#3d2-timing-interruption). Keep parity and ordinary timing selectors capped at 1080p. Use `--peak-mib 4096 --resize-mib 512` and recheck headroom at launch and each admission. Inspect fresh timestamp counts, scratch reuse, memory and recovery together before any additional 4K work.
 
 Use the release test executable from the [dense pilot instructions](#vulkan-dense-pilot), with `RWR_DIR` set to the installation, `RWR_CAMERA_HDR=1` and `RWR_SURFACE_GPU=1`. The dedicated ignored test accepts only the following case and backend. The ordinary selector's negative tests now include the exact pilot label. Workspace formatting, strict all-target plugin Clippy and 92 plugin CPU tests passed (61 ignored).
 
@@ -272,13 +272,13 @@ All 31 updates completed without timeouts. All eight GPU timestamp sets arrived,
 
 **Approved limits.** Resume serially paced comparisons up to 1920 × 1080 on the qualified Vulkan and DX12 paths. Retain the existing watchdog, [1080p memory limits](#1080p-qualification) and one outstanding frame. Keep 4K restricted to the isolated Vulkan dense pilot. Sparse 4K and DX12 4K remain unqualified.
 
-**Checkpoint B** — Record the approved adapters, workload limits and pacing. Return to [Plan 35 · 3D.2](../plan_00035_surface_storage.md#3d2-restart-checklist) for fresh paired timings. Broader migration can follow independently.
+**Checkpoint B** — Record the approved adapters, workload limits and pacing. Return to [Plan 35 · 3D.2](plan_00035_surface_storage.md#3d2-restart-checklist) for fresh paired timings. Broader migration can follow independently.
 
 ## Stage 4 — Extend to other benchmarks
 
 Use [LAB BENCH](../../../src/plugins/viewer/benchmark.rs) as the second workload. Keep ordinary viewer playback, interactive LAB BENCH, F12 and Photographrwr exports unchanged. Preserve the existing benchmark CSV formats.
 
-**Scope of the earlier pause.** In [Plan 35 · 3E.4](../plan_00035_surface_storage.md#3e4-results) the DX12 trim process exited successfully but the supervisor rejected recovery. Thirteen of twenty timing runs passed. Stage 4C used that interruption as a CPU fixture. The later approved LAB BENCH trials ran separately. Plan 35 owns the outstanding timings.
+**Scope of the earlier pause.** In [Plan 35 · 3E.4](plan_00035_surface_storage.md#3e4-results) the DX12 trim process exited successfully but the supervisor rejected recovery. Thirteen of twenty timing runs passed. Stage 4C used that interruption as a CPU fixture. The later approved LAB BENCH trials ran separately. Plan 35 owns the outstanding timings.
 
 ### 4A — Audit GPU workloads
 
@@ -526,6 +526,6 @@ The overlay produced a consistent signal above A/A variation in this Quick contr
 
 | Checkpoint | Evidence and decision |
 | --- | --- |
-| A · Safety before GPU work | Approved the [Stage 2 safeguards](#stage-2-results), [scratch reuse](../plan_00035_surface_storage.md#3d2-restart-checklist) and one supervised Vulkan dense pilot. Sample every 250 ms, warn at 75%, stop at 85% usage or the 2 GiB reserve, with a 15 s stall limit. |
+| A · Safety before GPU work | Approved the [Stage 2 safeguards](#stage-2-results), [scratch reuse](plan_00035_surface_storage.md#3d2-restart-checklist) and one supervised Vulkan dense pilot. Sample every 250 ms, warn at 75%, stop at 85% usage or the 2 GiB reserve, with a 15 s stall limit. |
 | B · Resume 3D.2 timings | Approved after the [synchronised 4K pilot](#synchronised-4k-pilot) at `0cbbe23`. Compare Vulkan and DX12 through 1080p with one outstanding frame and the existing safeguards. |
 | C · Wider adoption | **Approved 21 December 2026.** [4D calibration](#4d-windowed-aa-calibration) and [4F drill](#4f-recovery-drill--503ceb5) on Windows, RTX 5070 Ti, Vulkan 617.42, 800 × 600, 4× MSAA. Keep supervised serial by default, depth two opt-in, 3,072 MiB peak estimate plus 256 MiB overlap for this workload and 2 GiB reserve. Keep the 75% warning, 85% stop and recovery guard. The controlled abort surfaced as a Bevy panic. A cleaner cancellation path remains a possible refinement. Standard throughput, other adapters, DX12, partial grids and transitions need separate qualification. Plan 35's remaining trim trials were untouched. |

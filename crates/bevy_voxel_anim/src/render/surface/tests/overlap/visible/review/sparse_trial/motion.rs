@@ -1,8 +1,16 @@
 //! Verify per-view growth on held poses and consecutive animation updates.
 //! Accept the private offscreen target only after checking the reservation count.
 mod continuous;
+pub(super) use continuous::compare_overlay;
+mod limits;
+mod overlap;
 mod policy;
+mod recovery;
+use recovery::{Attempt, FrameError, Recovery};
+mod shared;
 use super::*;
+pub(in super::super) use shared::SharedBudget;
+use shared::Work;
 use std::sync::{Arc, OnceLock};
 
 // Share the encoder and the harness's existing submission-completion wait.
@@ -43,9 +51,35 @@ impl Demand {
     }
 }
 
-// This is a limit on winner storage (including the tile directory), separate
-// from the supervisor's whole-board reserve and the packed compositor output.
-const MAX_WINNER_BYTES: u64 = 128 * 1024 * 1024;
+// The control keeps its original supervisor estimates. Larger ceilings
+// require an explicit trial and never determine the starting allocation.
+const FIXED_POOL_BYTES: u64 = 256 * 1024 * 1024;
+const FIXED_RECOVERY_BYTES: u64 = 2 * FIXED_POOL_BYTES;
+
+#[derive(Clone, Copy)]
+enum BudgetPolicy {
+    Fixed,
+    ResolutionAware,
+}
+
+impl BudgetPolicy {
+    // Use physical area so rotating a viewport cannot change its budget.
+    // Both dimensions are u32, so their product always fits in u64.
+    fn pool_bytes(self, size: UVec2) -> u64 {
+        let pixels = u64::from(size.x) * u64::from(size.y);
+        match self {
+            Self::Fixed => FIXED_POOL_BYTES,
+            Self::ResolutionAware if pixels <= 1920 * 1080 => FIXED_POOL_BYTES,
+            Self::ResolutionAware if pixels <= 2560 * 1440 => 2 * FIXED_POOL_BYTES,
+            Self::ResolutionAware => 4 * FIXED_POOL_BYTES,
+        }
+    }
+
+    // Only a failed reservation can use this temporary dense buffer.
+    fn recovery_bytes(self, size: UVec2) -> u64 {
+        2 * self.pool_bytes(size)
+    }
+}
 
 #[derive(Debug, PartialEq)]
 enum Storage {
@@ -54,6 +88,7 @@ enum Storage {
 }
 
 fn choose(
+    format: WinnerFormat,
     dense_bytes: u64,
     words: Option<u32>,
     side: u32,
@@ -68,39 +103,81 @@ fn choose(
         && matches!(side, 4 | 8)
     {
         let available = limit.saturating_sub(u64::from(words) * 4).min(binding);
-        let bytes_per_tile = u64::from(side * side) * 4 * 16;
+        let bytes_per_tile = u64::from(side * side) * 4 * format.stride();
         let slots = u32::try_from(available / bytes_per_tile).unwrap_or(u32::MAX);
-        if let Some(plan) = sparse::retained_budget(words, side, requested.min(slots), limits) {
+        if let Some(plan) =
+            sparse::retained_budget(words, side, requested.min(slots), format, limits)
+        {
             return Some(Storage::Tiled(plan));
         }
     }
-    (dense_bytes <= limit.min(binding)).then_some(Storage::Dense)
+    dense_storage(dense_bytes, limit, limits)
+}
+
+fn dense_storage(bytes: u64, limit: u64, limits: &WgpuLimits) -> Option<Storage> {
+    (bytes <= limit
+        && bytes <= limits.max_storage_buffer_binding_size
+        && bytes <= limits.max_buffer_size)
+        .then_some(Storage::Dense)
 }
 
 fn grow(used: u32) -> u32 {
     used.saturating_add(used.div_ceil(10))
 }
 
+struct Retained {
+    buffer: Buffer,
+    lease: shared::Lease,
+}
+
 struct ViewPool {
+    camera: Option<shared::Lease>,
+    budget: BudgetPolicy,
+    recovery: Recovery,
+    format: WinnerFormat,
     history: policy::History,
     view: Entity,
     side: u32,
     requested: u32,
-    retained: Option<Buffer>,
+    retained: Option<Retained>,
     retries: usize,
     allocations: usize,
 }
 
 impl ViewPool {
     fn new(app: &App, side: u32) -> Self {
-        Self::for_view(
-            app.sub_app(RenderApp).world().resource::<Route>().view,
-            side,
-        )
+        let world = app.sub_app(RenderApp).world();
+        let view = world.resource::<Route>().view;
+        let viewport = world.get::<ExtractedView>(view).unwrap().viewport.zw();
+        let mut pool = Self::for_view(view, side);
+        pool.camera = Some(
+            world
+                .resource::<SharedBudget>()
+                .camera(viewport)
+                .expect("camera budget"),
+        );
+        pool
+    }
+
+    // Keep the old target charged through the harness's completed resize
+    // updates. Refuse an unaffordable replacement before changing the view.
+    fn resize(&mut self, app: &mut App, camera: Entity, size: UVec2) {
+        let next = app
+            .sub_app(RenderApp)
+            .world()
+            .resource::<SharedBudget>()
+            .camera(size)
+            .expect("camera replacement budget");
+        resize_view(app, camera, size);
+        self.camera = Some(next);
     }
 
     fn for_view(view: Entity, side: u32) -> Self {
         Self {
+            camera: None,
+            budget: BudgetPolicy::Fixed,
+            recovery: Recovery::SparseFirst,
+            format: WinnerFormat::Shaded,
             history: policy::History::default(),
             view,
             side,
@@ -113,86 +190,149 @@ impl ViewPool {
         }
     }
 
-    fn prepare_storage(&mut self, app: &App, retry: bool) -> Option<(Layout, Scratch)> {
-        let world = app.sub_app(RenderApp).world();
-        let route = world.resource::<Route>();
-        assert_eq!(route.view, self.view);
-        let view = world.get::<ExtractedView>(self.view)?;
-        let device = world.resource::<RenderDevice>();
-        let limits = device.limits();
-        OutputLayout::Packed.bytes(view.viewport.zw(), &limits)?;
-        let mut layout = route.try_layout(app.world(), world, view, u64::MAX)?;
-        let words = if retry {
-            None
-        } else {
-            sparse::directory(&mut layout, self.side, &limits)
-        };
+    // Plan the opening gather or an explicitly dense diagnostic control.
+    fn plan(&mut self, layout: &mut Layout, limits: &WgpuLimits, dense: bool) -> Option<Storage> {
+        OutputLayout::Packed.bytes(layout.size, limits)?;
+        if layout.format == WinnerFormat::DepthOwner && !compact::supported(limits) {
+            return None;
+        }
+        if dense {
+            return dense_storage(
+                layout.bytes,
+                self.budget.recovery_bytes(layout.size),
+                limits,
+            );
+        }
+        let words = sparse::directory(layout, self.side, limits);
         if let Some(words) = words {
             // The first directory word holds the reservation counter.
             self.requested = self.history.predict(self.requested, words - 1);
         }
-        let plan = choose(
+        choose(
+            layout.format,
             layout.bytes,
             words,
             self.side,
             self.requested,
-            MAX_WINNER_BYTES,
-            &limits,
-        )?;
-        let mut prior = self.retained.take();
+            self.budget.pool_bytes(layout.size),
+            limits,
+        )
+    }
+
+    fn prepare_storage(
+        &mut self,
+        app: &App,
+        attempt: Attempt,
+        work: Work<'_>,
+    ) -> Result<(Layout, Scratch, shared::Grant), FrameError> {
+        let world = app.sub_app(RenderApp).world();
+        let route = world.resource::<Route>();
+        assert_eq!(route.view, self.view);
+        let view = world
+            .get::<ExtractedView>(self.view)
+            .ok_or(FrameError::Unsupported)?;
+        let device = world.resource::<RenderDevice>();
+        let mut layout = route
+            .try_layout(app.world(), world, view, self.format, u64::MAX)
+            .ok_or(FrameError::Unsupported)?;
+        let shared = world.resource::<SharedBudget>();
+        let (plan, grant) = if let Attempt::Replay(used) = attempt {
+            let admitted = self.replay(&mut layout, &device.limits(), shared, work, used)?;
+            eprintln!("replay,{used},{:?}", admitted.0);
+            admitted
+        } else {
+            let plan = self
+                .plan(
+                    &mut layout,
+                    &device.limits(),
+                    attempt == Attempt::DenseControl,
+                )
+                .ok_or(FrameError::Unsupported)?;
+            let grant = shared
+                .admit(
+                    &layout,
+                    &plan,
+                    work,
+                    self.retained.as_ref().map(|held| &held.lease),
+                )
+                .ok_or(FrameError::Unsupported)?;
+            (plan, grant)
+        };
+        let prior = self
+            .retained
+            .take()
+            .filter(|_| grant.reuse)
+            .map(|held| held.buffer);
         let pool = match plan {
-            Storage::Dense => {
-                drop(prior.take());
-                None
-            }
+            Storage::Dense => None,
             Storage::Tiled(budget) => {
-                if prior
-                    .as_ref()
-                    .is_some_and(|buffer| buffer.size() != budget.bytes)
-                {
-                    drop(prior.take());
-                }
                 if prior.is_none() {
                     self.allocations += 1;
                 }
                 Some(sparse::Pool::allocate(device, self.side, budget))
             }
         };
-        let scratch = Scratch::new(world, &layout, pool, prior);
-        Some((layout, scratch))
+        let retained = match work {
+            Work::Retained(_, pair) => Some(pair),
+            _ => None,
+        };
+        let scratch = Scratch::with_atlas(world, &layout, pool, prior, retained);
+        Ok((layout, scratch, grant))
     }
 
-    fn prepare(&mut self, app: &App, scan: Scan, retry: bool) -> Option<Fixed> {
-        let (layout, scratch) = self.prepare_storage(app, retry)?;
+    fn prepare(
+        &mut self,
+        app: &App,
+        scan: Scan,
+        attempt: Attempt,
+    ) -> Result<(Fixed, shared::Grant), FrameError> {
+        let (layout, scratch, grant) =
+            self.prepare_storage(app, attempt, Work::Screenshot(scan))?;
         let mut fixed = Fixed::assemble(app, true, OutputLayout::Packed, layout, scratch);
         fixed.gather = Gather::Batched;
         fixed.scan = scan;
-        Some(fixed)
+        Ok((fixed, grant))
     }
 
-    fn accept(&mut self, scratch: &Scratch, used: u32, dense_bytes: u64) -> bool {
-        let pool = scratch.pool.as_ref().unwrap();
+    fn accept(
+        &mut self,
+        attempt: Attempt,
+        pool: &sparse::Pool,
+        winners: &Buffer,
+        used: u32,
+        grant: &shared::Grant,
+    ) -> Result<(), FrameError> {
+        let result = attempt.check(used, pool.capacity, pool.slots.size() / 4 - 1);
+        if matches!(result, Err(FrameError::Overflow(_))) && attempt == Attempt::Initial {
+            self.requested = self
+                .history
+                .observe(pool.capacity, used)
+                .expect("overflow requests growth");
+        }
+        result?;
+        // Do not immediately request rejected headroom on the next frame.
+        if matches!(attempt, Attempt::Replay(_)) {
+            self.requested = pool.capacity;
+        }
         if let Some(next) = self.history.observe(pool.capacity, used) {
             self.requested = next;
         }
-        if used > pool.capacity {
-            self.retries += 1;
-            eprintln!(
-                "retry,{},{used},{},{dense_bytes}",
-                pool.capacity, self.requested
-            );
-            return false;
-        }
-        self.retained = Some(scratch.winners.clone());
-        true
+        self.retained = Some(Retained {
+            buffer: winners.clone(),
+            lease: grant.winner.clone(),
+        });
+        Ok(())
     }
 
-    // The simulation and camera are held until one complete image is returned.
-    // Drop the failed allocation before admitting the one allowed dense retry.
-    fn render(&mut self, app: &mut App, camera: Entity, scan: Scan) -> Option<(Vec<u8>, u32)> {
-        let mut used = 0;
-        for retry in [false, true] {
-            let fixed = self.prepare(app, scan, retry)?;
+    // Only a complete private capture can escape the frozen screenshot trial.
+    fn render(
+        &mut self,
+        app: &mut App,
+        camera: Entity,
+        scan: Scan,
+    ) -> Result<(Vec<u8>, u32), FrameError> {
+        self.recover(|view, attempt| {
+            let (fixed, grant) = view.prepare(app, scan, attempt)?;
             let render = app.sub_app_mut(RenderApp);
             if fixed.scratch.pool.is_some() {
                 render.insert_resource(Demand::default());
@@ -200,19 +340,22 @@ impl ViewPool {
             render.insert_resource(fixed);
             let image = screenshot(app, camera);
             let fixed = take(app);
-            if fixed.scratch.pool.is_some() {
-                let demand = app
+            let used = if let Some(pool) = &fixed.scratch.pool {
+                let count = app
                     .sub_app_mut(RenderApp)
                     .world_mut()
-                    .remove_resource::<Demand>()?;
-                used = demand.0.get().copied().flatten()?;
-                if !self.accept(&fixed.scratch, used, fixed.layout.bytes) {
-                    continue;
-                }
-            }
-            return Some((image, used));
-        }
-        None
+                    .remove_resource::<Demand>()
+                    .and_then(|d| d.0.get().copied().flatten())
+                    .ok_or(FrameError::MissingCount)?;
+                view.accept(attempt, pool, &fixed.scratch.winners, count, &grant)?;
+                count
+            } else if let Attempt::Replay(count) = attempt {
+                count
+            } else {
+                0
+            };
+            Ok((image, used))
+        })
     }
 }
 
@@ -222,7 +365,17 @@ fn capacity_respects_directory_device_and_retry_limits() {
         max_storage_buffer_binding_size: 8192,
         ..default()
     };
-    let plan = |words, bytes| choose(8192, words, 8, grow(2), bytes, &limits);
+    let plan = |words, bytes| {
+        choose(
+            WinnerFormat::Shaded,
+            8192,
+            words,
+            8,
+            grow(2),
+            bytes,
+            &limits,
+        )
+    };
     // Three directory entries plus the counter cost 16 bytes.
     assert!(matches!(
         plan(Some(4), 8208),
@@ -239,7 +392,10 @@ fn capacity_respects_directory_device_and_retry_limits() {
         plan(Some(2), 8208),
         Some(Storage::Tiled(sparse::Budget { capacity: 2, .. }))
     ));
-    assert_eq!(choose(8193, None, 8, 1, u64::MAX, &limits), None);
+    assert_eq!(
+        choose(WinnerFormat::Shaded, 8193, None, 8, 1, u64::MAX, &limits),
+        None
+    );
     assert_eq!(grow(3569), 3926);
     assert_eq!(grow(u32::MAX), u32::MAX);
 }
@@ -256,11 +412,21 @@ fn recover_moving_tiles() {
             .render(app, camera, scan)
             .expect("unsupported surface frame");
         assert!(used > 0);
-        let mut reference = fixture(app, scan, None);
-        reference.compact = false;
+        let world = app.sub_app(RenderApp).world();
+        let layout = world.resource::<Route>().layout(
+            app.world(),
+            world,
+            world.get::<ExtractedView>(view.view).unwrap(),
+        );
+        let reference_budget = world
+            .resource::<SharedBudget>()
+            .admit(&layout, &Storage::Dense, Work::Screenshot(scan), None)
+            .expect("reference budget");
+        let reference = fixture(app, scan, None);
         app.sub_app_mut(RenderApp).insert_resource(reference);
         let dense = screenshot(app, camera);
         drop(take(app));
+        drop(reference_budget);
         identical(&dense, &image);
         // A repeated cut should now use the larger sparse buffer successfully.
         if view.retries > retries {

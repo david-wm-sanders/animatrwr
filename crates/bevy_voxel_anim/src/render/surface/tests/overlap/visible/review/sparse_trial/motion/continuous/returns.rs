@@ -3,7 +3,7 @@
 use super::*;
 
 #[derive(Clone, Copy)]
-enum Shot {
+pub(super) enum Shot {
     Far(u8),
     Near(u8),
 }
@@ -20,7 +20,7 @@ fn sequence() -> Vec<Shot> {
 }
 
 impl Shot {
-    fn update(self, app: &mut App, [first, second]: [Entity; 2], zoom: &Zoom) {
+    pub(super) fn update(self, app: &mut App, [first, second]: [Entity; 2], zoom: &Zoom) {
         let visibility = match self {
             Self::Far(step) => {
                 zoom.position(app, step);
@@ -49,7 +49,7 @@ impl Shot {
 }
 
 fn capacity(pool: &ViewPool) -> u64 {
-    pool.retained.as_ref().map_or(0, |buffer| buffer.size())
+    pool.retained.as_ref().map_or(0, |held| held.buffer.size())
 }
 
 impl Shot {
@@ -85,7 +85,10 @@ fn repeated_zoom() {
         "time" => false,
         _ => panic!("use verify or time"),
     };
-    let (mut app, actors, pipelines, mut pool, zoom) = opening(case);
+    let (mut app, actors, mut pipelines, mut pool, zoom) = opening(case);
+    if !verify {
+        pipelines.reader.take();
+    }
     pool.history.begin_comparison(policy);
     if verify {
         supervision::admit(&mut app, &label).unwrap();

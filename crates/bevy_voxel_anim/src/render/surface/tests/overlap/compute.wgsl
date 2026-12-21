@@ -130,11 +130,30 @@ fn blend(input: Input) -> Fragment {
 // Only the packed trial reads binding 0 as pairs. Keep all four MSAA
 // samples independent until the same hardware blend and resolve.
 @group(0) @binding(0) var<storage, read> packed_lanes: array<vec2<u32>>;
-@fragment
-fn blend_packed(input: Input) -> Fragment {
+fn packed_sample(input: Input) -> Fragment {
     let p = vec2<u32>(input.pos.xy);
     let index = (p.y * textureDimensions(scene).x + p.x) * 4u + input.lane;
     let words = packed_lanes[index];
     let rgba = vec4<f32>(unpack2x16float(words.x), unpack2x16float(words.y));
     return Fragment(1u << input.lane, rgba);
+}
+
+@fragment
+fn blend_packed(input: Input) -> Fragment {
+    return packed_sample(input);
+}
+
+// Dispatch B2 leaves empty tiles untouched. Use the same 16x16 directory
+// as compose_listed. Equal offsets mean no draw could write this tile.
+// Mask all lanes before looking up potentially stale packed samples.
+@group(0) @binding(11) var<storage, read> candidates: array<u32>;
+@fragment
+fn blend_masked(input: Input) -> Fragment {
+    let tile = vec2<u32>(input.pos.xy) / 16u;
+    let columns = (textureDimensions(scene).x + 15u) / 16u;
+    let index = tile.y * columns + tile.x;
+    if candidates[index] == candidates[index + 1u] {
+        return Fragment(0u, vec4<f32>(0.));
+    }
+    return packed_sample(input);
 }

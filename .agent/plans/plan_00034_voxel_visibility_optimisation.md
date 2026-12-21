@@ -181,7 +181,7 @@ Start with a 400 × 300 visibility grid for an 800 × 600 image. A quarter as ma
 
 ## Stage 7 — Give each tile one owner
 
-Here the owner is the workgroup responsible for opaque visibility. Exclude fading clouds from the opaque occluder depth. [Plan 35](plan_00035_surface_storage.md#stage-3--prototype-sparse-tiled-independent-surfaces) can reuse the binning work, but overlapping translucent clouds each need an independent winner per sample.
+Here the owner is the workgroup responsible for opaque visibility. Exclude fading clouds from the opaque occluder depth. [Plan 35](archive/plan_00035_surface_storage.md#stage-3--prototype-sparse-tiled-independent-surfaces) can reuse the binning work, but overlapping translucent clouds each need an independent winner per sample.
 
 - [ ] Bin projected bounds into 8 × 8 and 16 × 16 pixel tiles. Give each tile one workgroup and each sample one owner. Resolve the tile locally and write completed depths once.
 - [ ] Include bin construction, duplicated large footprints, list storage, imbalance and overflow recovery. Force a hotspot and list overflow. Fall back safely without consuming partial results.

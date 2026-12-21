@@ -36,7 +36,8 @@ enum Path {
 #[derive(Resource)]
 struct Fixed {
     recorded: std::sync::atomic::AtomicU32,
-    compact: bool,
+    scissor: Option<URect>,
+    visibility: Option<Buffer>,
     gather: Gather,
     scan: Scan,
     prep: std::sync::Mutex<Vec<[f64; 2]>>,
@@ -55,7 +56,17 @@ impl Fixed {
     }
 
     fn with_output(app: &App, mixed: bool, output: OutputLayout) -> Self {
-        Self::with_storage(app, mixed, output, None)
+        // Preserve the historical D.6 dense profiling fixtures.
+        let mut fixed = Self::with_storage(app, mixed, output, None);
+        fixed.enable_compaction(app);
+        fixed
+    }
+
+    fn enable_compaction(&mut self, app: &App) {
+        self.visibility = Some(Scratch::compaction_buffer(
+            app.sub_app(RenderApp).world(),
+            &self.layout,
+        ));
     }
 
     fn with_storage(
@@ -100,7 +111,8 @@ impl Fixed {
         );
         Self {
             recorded: default(),
-            compact: true,
+            scissor: None,
+            visibility: None,
             gather: if scratch.pool.is_some() {
                 Gather::Batched
             } else {
@@ -121,7 +133,7 @@ impl Fixed {
 impl Fixed {
     // Charge every frame for the same work a changed pose would require
     // once the common clipping and atlas layout are available.
-    fn candidates(&self, device: &RenderDevice, profile: bool) -> Option<Buffer> {
+    fn candidates(&self, device: &RenderDevice, profile: bool) -> Option<tiles::Uploaded> {
         if self.scan == Scan::Full {
             return None;
         }
@@ -139,14 +151,14 @@ impl Fixed {
         Some(buffer)
     }
 
-    fn report_tiles(&self, label: &str) {
+    fn report_tiles(&self, label: &str, count: usize) {
         let times = self.prep.lock().unwrap();
         if times.is_empty() {
             return;
         }
         for (i, kind) in ["build_cpu", "upload_cpu"].into_iter().enumerate() {
-            let mut samples: Vec<_> = times.iter().take(SAMPLES).map(|t| t[i]).collect();
-            assert_eq!(samples.len(), SAMPLES);
+            let mut samples: Vec<_> = times.iter().take(count).map(|t| t[i]).collect();
+            assert_eq!(samples.len(), count);
             report(kind, label, &mut samples);
         }
     }
@@ -158,19 +170,33 @@ fn record(world: &World, mut ctx: RenderContext) {
     let Some(fixed) = world.get_resource::<Fixed>() else {
         return;
     };
-    compose_layers(world, &mut ctx, fixed);
+    let mask = compose_layers(world, &mut ctx, fixed);
     let recorder = ctx.diagnostic_recorder();
     let encoder = ctx.command_encoder();
     let diag = recorder.as_deref();
     let span = diag.time_span(encoder, "surface_blend");
+    let view = world.resource::<Route>().view;
+    let split = world.contains_resource::<SplitPasses>();
     fixed
         .compositor
         .trial
-        .blend(world, world.resource::<Route>().view, encoder);
+        .blend_region(world, view, encoder, fixed.scissor, split, mask.as_ref());
     span.end(encoder);
+    if split {
+        let span = diag.time_span(encoder, "surface_resolve");
+        let target = world.get::<bevy::render::view::ViewTarget>(view).unwrap();
+        let colour = target.get_color_attachment();
+        assert!(colour.resolve_target.is_some());
+        drop(encoder.begin_render_pass(&RenderPassDescriptor {
+            label: Some("isolated surface resolve"),
+            color_attachments: &[Some(colour)],
+            ..default()
+        }));
+        span.end(encoder);
+    }
 }
 
-fn compose_layers(world: &World, ctx: &mut RenderContext, fixed: &Fixed) {
+fn compose_layers(world: &World, ctx: &mut RenderContext, fixed: &Fixed) -> Option<Buffer> {
     let id = driver::attempted(world);
     assert_ne!(
         fixed
@@ -193,9 +219,8 @@ fn compose_layers(world: &World, ctx: &mut RenderContext, fixed: &Fixed) {
     let diag = recorder.as_deref();
     let encoder = ctx.command_encoder();
     let comp = &fixed.compositor;
-    // Only the untimed reference draws every voxel without visibility compaction.
     let capture = world.get_resource::<sparse_trial::BeforeSort>();
-    let stats = frame.gather(encoder, comp, fixed.gather, fixed.compact, diag);
+    let stats = frame.gather(encoder, comp, fixed.gather, fixed.visibility.as_ref(), diag);
     fixed.stats.get_or_init(|| stats);
     if let Some(reading) = world.get_resource::<sparse_trial::Demand>() {
         reading.record(
@@ -211,16 +236,20 @@ fn compose_layers(world: &World, ctx: &mut RenderContext, fixed: &Fixed) {
         encoder.copy_buffer_to_buffer(&fixed.scratch.winners, 0, copy, 0, copy.size());
     }
     let directory = fixed.candidates(world.resource(), diag.is_some());
-    let span = diag.time_span(encoder, "rectangle_scan");
+    assert!(
+        !fixed.scan.listed() || directory.is_some(),
+        "missing dispatch list"
+    );
     comp.compose(
         world,
-        route.view,
         encoder,
         &fixed.scratch,
         true,
         directory.as_ref().map(|data| (fixed.scan, data)),
+        diag,
     );
-    span.end(encoder);
+    // Keep the exact buffer that drove this dispatch alive for the blend.
+    (fixed.scan == Scan::Masked16).then(|| directory.unwrap().buffer)
 }
 
 fn verify_trial(world: &World) {
@@ -250,6 +279,7 @@ fn setup(path: Path, profile: bool) -> App {
         }
         if path == Path::Trial {
             let render = app.sub_app_mut(RenderApp);
+            render.init_resource::<sparse_trial::SharedBudget>();
             hybrid::before_compaction(render, redirect);
             render.add_systems(
                 bevy::render::renderer::RenderGraph,
@@ -443,7 +473,7 @@ fn run(path: Path, profile: bool, grid: Scene) {
             }
             let render = app.sub_app_mut(RenderApp);
             if let Some(fixed) = render.world_mut().remove_resource::<Fixed>() {
-                fixed.report_tiles(&label);
+                fixed.report_tiles(&label, SAMPLES);
                 let stats = fixed.stats.get().unwrap();
                 eprintln!(
                     "gather,{label},{gather:?},{},{}",
@@ -511,9 +541,23 @@ fn gpu(app: &mut App, label: &str, path: Path, samples: usize) {
     } else if path == Path::Trial {
         let fixed = app.sub_app(RenderApp).world().resource::<Fixed>();
         for i in 0..fixed.layout.pages.len() {
-            names.extend(["compact", "raster", "gather"].map(|pass| format!("page{i}_{pass}")));
+            if fixed.visibility.is_some() {
+                names.push(format!("page{i}_compact"));
+            }
+            names.extend(["raster", "gather"].map(|pass| format!("page{i}_{pass}")));
+        }
+        if fixed.scan == Scan::Listed16 {
+            names.push("output_clear".into());
         }
         names.extend(["rectangle_scan", "surface_blend"].map(str::to_owned));
+        if app
+            .sub_app(RenderApp)
+            .world()
+            .contains_resource::<SplitPasses>()
+        {
+            names.extend((0..fixed.layout.pages.len()).map(|i| format!("page{i}_clear")));
+            names.push("surface_resolve".into());
+        }
     }
     gpu_spans(app, label, &names, samples);
 }

@@ -41,6 +41,18 @@ impl Batch {
             push(name, *value);
         }
         push("sum", gpu.iter().sum());
+        // Sum each frame before computing percentiles across frames.
+        for suffix in ["_compact", "_clear", "_raster"] {
+            let mut pages = self
+                .gpu_names
+                .iter()
+                .zip(gpu)
+                .filter(|(name, _)| name.starts_with("page") && name.ends_with(suffix))
+                .map(|(_, &ms)| ms);
+            if let Some(first) = pages.next() {
+                push(&format!("pages{suffix}"), first + pages.sum::<f64>());
+            }
+        }
         if !gathers.is_empty() {
             push("gather_cpu", gathers.iter().step_by(2).sum());
             push("gather_gpu", gathers.iter().skip(1).step_by(2).sum());
@@ -62,12 +74,19 @@ impl Batch {
 #[test]
 fn surface_spans_exclude_gathers_and_count_each_source_frame_once() {
     use bevy::diagnostic::{Diagnostic, DiagnosticMeasurement};
-    let mut batch = Batch::new(61, 1, &["scene".into()], 2);
+    let mut batch = Batch::new(
+        61,
+        1,
+        &["scene".into(), "page0_clear".into(), "page1_clear".into()],
+        2,
+    );
     let time = Instant::now();
     let mut store = DiagnosticsStore::default();
     for (name, value) in [
         (driver::TAG, 61.),
         ("render/scene/elapsed_gpu", 2.),
+        ("render/page0_clear/elapsed_gpu", 7.),
+        ("render/page1_clear/elapsed_gpu", 8.),
         ("render/page0_gather/elapsed_cpu", 1.),
         ("render/page0_gather/elapsed_gpu", 3.),
         ("render/page1_gather/elapsed_cpu", 4.),
@@ -80,7 +99,8 @@ fn surface_spans_exclude_gathers_and_count_each_source_frame_once() {
     batch.observe(&store, 63);
     batch.observe(&store, 64);
     assert!(batch.complete());
-    assert_eq!(batch.values["sum"], [2.]);
+    assert_eq!(batch.values["sum"], [17.]);
+    assert_eq!(batch.values["pages_clear"], [15.]);
     assert_eq!(batch.values["gather_cpu"], [5.]);
     assert_eq!(batch.values["gather_gpu"], [9.]);
 }

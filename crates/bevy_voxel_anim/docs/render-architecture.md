@@ -33,7 +33,7 @@ An opaque wall can hide both ghosts. A fading ghost must leave the ghost behind 
 
 The [current implementation](../src/render/surface.rs) supports one fading character per full-viewport 4× MSAA camera on compute/direct. Insert `VoxelSurfaceOpacity::uniform(character, 0.5)` on the camera using the character root entity. For a bottom-up reveal, set its `fade` to `SurfaceFade::Sweep` and drive progress from the host. The [composite](../src/surface_composite.wesl) reads the winning point's posed local height for both fill and outline. Removing the component restores ordinary opaque drawing. Unsupported or pending views remain opaque.
 
-Multiple overlapping fades and High integration remain [planned work](../../../.agent/plans/plan_00018_voxel_rendering.md#architecture-review). [Surface storage](../../../.agent/plans/plan_00035_surface_storage.md) can be shared wherever independent winners are preserved.
+Multiple overlapping fades and High integration remain [planned work](../../../.agent/plans/plan_00018_voxel_rendering.md#architecture-review). [Surface storage](../../../.agent/plans/archive/plan_00035_surface_storage.md) can be shared wherever independent winners are preserved.
 
 ## Where skinning runs
 

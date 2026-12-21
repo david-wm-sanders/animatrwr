@@ -38,9 +38,9 @@ pub(super) fn render(
     start: Instant,
 ) -> Sample {
     let fades = Pipelines::effects(app);
-    let frame = pipelines.collect(app, pool, &fades, None);
+    let frame = pipelines.collect(app, pool, &fades, None, Work::Timing);
     let world = app.sub_app(RenderApp).world();
-    pipelines.compose(world, &frame.scratch);
+    pipelines.compose(world, &frame.scratch, None);
     world
         .resource::<RenderDevice>()
         .poll(driver::readback_wait())
@@ -65,7 +65,9 @@ fn moving_retention() {
         "trim" => Policy::Trim,
         _ => panic!("use overlap,width,height,8,retain|trim"),
     };
-    let (mut app, actors, pipelines, mut pool, _) = opening(case);
+    let (mut app, actors, mut pipelines, mut pool, _) = opening(case);
+    // Retire the opening verification buffer before measuring playback.
+    pipelines.reader.take();
     pool.history.begin_comparison(policy);
     supervision::admit_timing(&mut app, &label).unwrap();
     // Start the observation window after the 20 verified poses. Keep the
@@ -75,7 +77,7 @@ fn moving_retention() {
         advance(&mut app, actors, &pipelines, &mut pool, step);
     }
     assert_eq!(driver::completed(&app), start + 40);
-    let before = pool.retained.as_ref().unwrap().size();
+    let before = pool.retained.as_ref().unwrap().buffer.size();
     let allocations = pool.allocations;
     memory_readings(&mut app, "before");
     let mut guard = app
@@ -97,7 +99,7 @@ fn moving_retention() {
             s.used, s.bytes, s.retry, s.elapsed, s.prepare
         );
     }
-    let after = pool.retained.as_ref().unwrap().size();
+    let after = pool.retained.as_ref().unwrap().buffer.size();
     eprintln!(
         "winner_bytes,{before},{after},allocations,{}",
         pool.allocations - allocations
@@ -116,9 +118,16 @@ fn moving_retention() {
     // Check the actual final timed overlay before the independent replay
     // overwrites it. No extra animation update or screenshot is needed.
     let world = app.sub_app(RenderApp).world();
-    let output = &pipelines.tiled.trial.output;
-    let last = read(world, output, output.size());
+    let output = pipelines.output();
+    let last = stream::overlay(
+        pipelines.reader(world),
+        world,
+        output,
+        world.get::<ExtractedView>(pool.view).unwrap().viewport.zw(),
+        None,
+        None,
+    );
     let reference = pipelines.check(&app, &mut pool, 179);
-    identical(&last, &reference);
+    assert_eq!(last, reference);
     driver::summary(&mut app, &label).unwrap();
 }

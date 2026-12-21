@@ -1,6 +1,10 @@
 //! 7C.7D.4. One High view, with its whole opaque voxel phase redirected
 //! before compaction. Keep the run order even when an atlas page fills up.
 mod audit;
+mod compact;
+use compact::WinnerFormat;
+mod dispatch;
+use dispatch::Dispatch;
 mod gather;
 mod reuse;
 mod review;
@@ -43,7 +47,13 @@ use bevy::{
 };
 use bevy_rwr_assets::VoxelModelAsset;
 use gather::{Gather, GatherStats};
+use std::sync::Arc;
 use tiles::Scan;
+
+// Profiling only. Splitting attachment operations introduces extra pass
+// boundaries, so never use these runs to rank the actual implementations.
+#[derive(Resource)]
+struct SplitPasses;
 
 #[derive(Resource)]
 struct Route {
@@ -94,6 +104,7 @@ fn high() -> App {
 // Share one screen-aligned page between disjoint rectangles. The original
 // draw index determines the scratch address and tie order on every page.
 struct Layout {
+    format: WinnerFormat,
     size: UVec2,
     pages: Vec<Vec<usize>>,
     regions: Vec<Region>,
@@ -101,7 +112,35 @@ struct Layout {
     bytes: u64,
 }
 
+impl Layout {
+    // Both storage paths need every rectangle, at least one batched job,
+    // and a full-screen 8x8 dispatch with one Z group per sample. A failed
+    // candidate bin can use a full scan, but that still reads all rectangles.
+    fn fits(&self, limits: &WgpuLimits) -> bool {
+        let binding = limits
+            .max_storage_buffer_binding_size
+            .min(limits.max_buffer_size);
+        let groups = self.size.max_element().div_ceil(8).max(4);
+        self.size.max_element() <= limits.max_texture_dimension_2d
+            && groups <= limits.max_compute_workgroups_per_dimension
+            && limits.max_compute_workgroup_size_x >= 8
+            && limits.max_compute_workgroup_size_y >= 8
+            && limits.max_compute_invocations_per_workgroup >= 64
+            && size_of::<gather::Job>() as u64 <= binding
+            && size_of_val(self.words.as_slice()) as u64 <= binding
+    }
+}
+
 fn pack(rects: impl Iterator<Item = URect>, size: UVec2, max_bytes: u64) -> Option<Layout> {
+    pack_for(rects, size, max_bytes, WinnerFormat::Shaded)
+}
+
+fn pack_for(
+    rects: impl Iterator<Item = URect>,
+    size: UVec2,
+    max_bytes: u64,
+    format: WinnerFormat,
+) -> Option<Layout> {
     let mut samples = 0u32;
     let mut pages: Vec<Vec<usize>> = Vec::new();
     let mut regions: Vec<Region> = Vec::new();
@@ -129,11 +168,12 @@ fn pack(rects: impl Iterator<Item = URect>, size: UVec2, max_bytes: u64) -> Opti
         words.push(data);
         regions.push(region);
     }
-    let bytes = u64::from(samples) * 16;
+    let bytes = u64::from(samples) * format.stride();
     if bytes == 0 || bytes > max_bytes {
         return None;
     }
     Some(Layout {
+        format,
         size,
         pages,
         regions,
@@ -174,6 +214,7 @@ impl Route {
             main,
             world,
             view,
+            WinnerFormat::Shaded,
             limits
                 .max_storage_buffer_binding_size
                 .min(limits.max_buffer_size),
@@ -186,11 +227,12 @@ impl Route {
         main: &World,
         world: &World,
         view: &ExtractedView,
+        format: WinnerFormat,
         max_bytes: u64,
     ) -> Option<Layout> {
         let size = view.viewport.zw();
         let projection = CameraData::new(view);
-        pack(
+        pack_for(
             self.draws.iter().map(|(draw, _)| {
                 let rect = projection.bounds(main, root(main, world, *draw), size);
                 // An intersecting culling box can still project outside the viewport.
@@ -202,23 +244,28 @@ impl Route {
             }),
             size,
             max_bytes,
+            format,
         )
+        .filter(|layout| layout.fits(&world.resource::<RenderDevice>().limits()))
     }
 }
 
 struct Compositor {
-    trial: Trial,
+    trial: Arc<Trial>,
     gather: ComputePipeline,
     batched: ComputePipeline,
     compose: [ComputePipeline; 2],
     tiled: [ComputePipeline; 2],
+    regional: Option<[ComputePipeline; 3]>,
+    listed: Option<ComputePipeline>,
 }
 
 struct Scratch {
-    visibility: Buffer,
+    format: WinnerFormat,
     atlas: Attachments,
     winners: Buffer,
     rects: Buffer,
+    dispatch: Option<Dispatch>,
     pool: Option<sparse::Pool>,
 }
 
@@ -233,9 +280,24 @@ impl Compositor {
         let view = world
             .get::<ExtractedView>(world.resource::<Route>().view)
             .unwrap();
+        let trial = Arc::new(Trial::with_output(
+            device,
+            timed,
+            view.target_format,
+            output,
+        ));
+        Self::with_trial(device, trial, output, side)
+    }
+
+    fn with_trial(
+        device: &RenderDevice,
+        trial: Arc<Trial>,
+        output: OutputLayout,
+        side: u32,
+    ) -> Self {
         let shader = device.create_and_validate_shader_module(ShaderModuleDescriptor {
             label: Some("all visible instances"),
-            source: ShaderSource::Wgsl(include_str!("visible.wgsl").into()),
+            source: ShaderSource::Wgsl(compact::shader_source().into()),
         });
         let pipeline = |name, shortcuts: bool, scan: Scan| {
             device.create_compute_pipeline(&RawComputePipelineDescriptor {
@@ -265,7 +327,7 @@ impl Compositor {
             "compose"
         };
         Self {
-            trial: Trial::with_output(device, timed, view.target_format, output),
+            trial,
             gather: pipeline("gather", false, Scan::Full),
             batched: pipeline(
                 if side == 1 {
@@ -278,6 +340,12 @@ impl Compositor {
             ),
             compose: [false, true].map(|fast| pipeline(compose, fast, Scan::Full)),
             tiled: Scan::TILED.map(|scan| pipeline(compose, true, scan)),
+            listed: (side > 1 && output == OutputLayout::Packed)
+                .then(|| pipeline("compose_listed", true, Scan::Listed16)),
+            regional: (side > 1 && output == OutputLayout::Packed).then(|| {
+                [Scan::Full, Scan::Tile8, Scan::Tile16]
+                    .map(|scan| pipeline("compose_region", true, scan))
+            }),
         }
     }
 
@@ -307,6 +375,7 @@ impl Compositor {
         }
 
         let scratch = Scratch::new(world, &layout, None, None);
+        let visibility = Scratch::compaction_buffer(world, &layout);
         let audit = audit::Audit::new(device, &layout);
         let fades = route
             .draws
@@ -334,9 +403,9 @@ impl Compositor {
             } else {
                 Gather::Individual
             };
-            frame.gather(&mut encoder, self, mode, fast, None);
+            frame.gather(&mut encoder, self, mode, fast.then_some(&visibility), None);
             audit.winners(&mut encoder, fast, &scratch.winners);
-            self.compose(world, camera, &mut encoder, &scratch, fast, None);
+            self.compose(world, &mut encoder, &scratch, fast, None, None);
             if !fast {
                 audit.reference(&mut encoder, &self.trial.output);
             }
@@ -348,11 +417,11 @@ impl Compositor {
             let directory = scan.directory(device, &layout).unwrap().upload(device);
             self.compose(
                 world,
-                camera,
                 &mut encoder,
                 &scratch,
                 true,
                 Some((scan, &directory)),
+                None,
             );
         }
         self.trial.finish(world, camera, encoder, |lanes, image, _| {
@@ -368,14 +437,11 @@ impl Compositor {
 }
 
 impl Scratch {
-    fn new(
-        world: &World,
-        layout: &Layout,
-        pool: Option<sparse::Pool>,
-        reuse: Option<Buffer>,
-    ) -> Self {
-        let size = layout.size;
+    // Only the compacted control needs the per-sample depth plane and
+    // point mask. Reuse the largest page allocation across its draws.
+    fn compaction_buffer(world: &World, layout: &Layout) -> Buffer {
         let device = world.resource::<RenderDevice>();
+        let size = layout.size;
         let route = world.resource::<Route>();
         let (_, ranges) = world.resource::<SkinningScratch>().posed_centres().unwrap();
         let (bytes, compaction) = hybrid::surface_budget(
@@ -396,14 +462,43 @@ impl Scratch {
             "scratch,visibility_bytes={bytes},compaction_bytes_per_frame={compaction},pages={}",
             layout.pages.len()
         );
-        let atlas = Attachments::new(
-            device,
-            Extent3d {
-                width: size.x,
-                height: size.y,
-                depth_or_array_layers: 1,
-            },
-        );
+        visibility
+    }
+
+    fn new(
+        world: &World,
+        layout: &Layout,
+        pool: Option<sparse::Pool>,
+        reuse: Option<Buffer>,
+    ) -> Self {
+        Self::with_atlas(world, layout, pool, reuse, None)
+    }
+
+    fn with_atlas(
+        world: &World,
+        layout: &Layout,
+        pool: Option<sparse::Pool>,
+        reuse: Option<Buffer>,
+        retained: Option<&Attachments>,
+    ) -> Self {
+        let device = world.resource::<RenderDevice>();
+        let extent = Extent3d {
+            width: layout.size.x,
+            height: layout.size.y,
+            depth_or_array_layers: 1,
+        };
+        let atlas = if let Some(previous) = retained {
+            assert_eq!(previous.owner.texture.size(), extent);
+            assert_eq!(previous.depth.texture.size(), extent);
+            Attachments {
+                owner: previous.owner.clone(),
+                depth: previous.depth.clone(),
+                bindings: None,
+                ready: None,
+            }
+        } else {
+            Attachments::new(device, extent)
+        };
         let winner_bytes = pool.as_ref().map_or(layout.bytes, |p| p.bytes);
         let winners = reuse.unwrap_or_else(|| {
             device.create_buffer(&BufferDescriptor {
@@ -420,10 +515,11 @@ impl Scratch {
             usage: BufferUsages::STORAGE,
         });
         Self {
-            visibility,
+            format: layout.format,
             atlas,
             winners,
             rects,
+            dispatch: None,
             pool,
         }
     }
@@ -433,17 +529,32 @@ impl Compositor {
     fn compose(
         &self,
         world: &World,
-        camera: Entity,
         encoder: &mut CommandEncoder,
         scratch: &Scratch,
         fast: bool,
-        directory: Option<(Scan, &Buffer)>,
+        directory: Option<(Scan, &tiles::Uploaded)>,
+        diag: Option<&DiagnosticsRecorder>,
     ) {
+        // The reference sort overwrites the owner word. Compact winners
+        // require the separate owner-preserving order path in Stage 7B.
+        assert_eq!(scratch.format, WinnerFormat::Shaded);
+        let camera = world.resource::<Route>().view;
+        let listed = directory.and_then(|(_, bins)| bins.listed);
+        if matches!(directory, Some((Scan::Listed16, _))) {
+            // Gaps inside the scissor are read by the blend. Charge the
+            // entire clear to B, including samples outside the scissor.
+            let clear = diag.time_span(encoder, "output_clear");
+            encoder.clear_buffer(&self.trial.output, 0, None);
+            clear.end(encoder);
+        }
+        let span = diag.time_span(encoder, "rectangle_scan");
         // Fall back as a whole if the view cannot fit. The full pipeline
         // shares the layout but never dereferences binding 10.
         let (pipeline, candidates) = match directory {
-            Some((Scan::Tile8, data)) => (&self.tiled[0], data),
-            Some((Scan::Tile16, data)) => (&self.tiled[1], data),
+            Some((Scan::Tile8, data)) => (&self.tiled[0], &data.buffer),
+            Some((Scan::Tile16 | Scan::Listed16 | Scan::Masked16, data)) => {
+                (&self.tiled[1], &data.buffer)
+            }
             _ => (&self.compose[usize::from(fast)], &scratch.rects),
         };
         let device = world.resource::<RenderDevice>();
@@ -453,32 +564,49 @@ impl Compositor {
             .unwrap()
             .texture()
             .create_view(&default());
+        let mut entries = DynamicBindGroupEntries::new_with_indices((
+            (5, scratch.winners.as_entire_binding()),
+            (6, &depth),
+            (7, scratch.rects.as_entire_binding()),
+            (8, self.trial.output.as_entire_binding()),
+            (10, candidates.as_entire_binding()),
+            // Dense variants never index this binding.
+            (
+                11,
+                scratch
+                    .pool
+                    .as_ref()
+                    .map_or(&scratch.rects, |p| &p.slots)
+                    .as_entire_binding(),
+            ),
+        ));
+        let (pipeline, groups) = if let Some(count) = listed {
+            assert!(fast && scratch.pool.is_some() && scratch.dispatch.is_none());
+            (self.listed.as_ref().unwrap(), UVec2::new(count, 4))
+        } else if let Some(region) = &scratch.dispatch {
+            assert!(fast && scratch.pool.is_some());
+            let index = match directory {
+                Some((Scan::Tile8, _)) => 1,
+                Some((Scan::Tile16, _)) => 2,
+                _ => 0,
+            };
+            entries = entries.extend_with_indices(((12, region.origin.as_entire_binding()),));
+            (&self.regional.as_ref().unwrap()[index], region.groups)
+        } else {
+            (pipeline, dispatch::groups(size))
+        };
         let group = device.create_bind_group(
             "all independent winners",
             &pipeline.get_bind_group_layout(0).into(),
-            &BindGroupEntries::with_indices((
-                (5, scratch.winners.as_entire_binding()),
-                (6, &depth),
-                (7, scratch.rects.as_entire_binding()),
-                (8, self.trial.output.as_entire_binding()),
-                (10, candidates.as_entire_binding()),
-                // Dense variants never index this binding.
-                (
-                    11,
-                    scratch
-                        .pool
-                        .as_ref()
-                        .map_or(&scratch.rects, |p| &p.slots)
-                        .as_entire_binding(),
-                ),
-            )),
+            &entries,
         );
         {
             let mut pass = encoder.begin_compute_pass(&default());
             pass.set_pipeline(pipeline);
             pass.set_bind_group(0, &*group, &[]);
-            pass.dispatch_workgroups(size.x.div_ceil(8), size.y.div_ceil(8), 4);
+            pass.dispatch_workgroups(groups.x, groups.y, 4);
         }
+        span.end(encoder);
     }
 }
 
@@ -496,7 +624,23 @@ impl Frame<'_> {
         encoder: &mut CommandEncoder,
         compositor: &Compositor,
         mode: Gather,
-        filter: bool,
+        visibility: Option<&Buffer>,
+        recorder: Option<&DiagnosticsRecorder>,
+    ) -> GatherStats {
+        assert_eq!(self.layout.format, WinnerFormat::Shaded);
+        let kernel = match mode {
+            Gather::Individual => &compositor.gather,
+            Gather::Batched => &compositor.batched,
+        };
+        self.gather_with(encoder, kernel, mode, visibility, recorder)
+    }
+
+    fn gather_with(
+        &self,
+        encoder: &mut CommandEncoder,
+        kernel: &ComputePipeline,
+        mode: Gather,
+        visibility: Option<&Buffer>,
         recorder: Option<&DiagnosticsRecorder>,
     ) -> GatherStats {
         let (world, layout) = (self.world, self.layout);
@@ -507,10 +651,6 @@ impl Frame<'_> {
         let size = view.viewport.zw();
         let mesh = world.get::<MeshViewBindGroup>(camera).unwrap();
 
-        let kernel = match mode {
-            Gather::Individual => &compositor.gather,
-            Gather::Batched => &compositor.batched,
-        };
         let mut stats = GatherStats::default();
         let gather_layout = kernel.get_bind_group_layout(0).into();
         let mut offset = 0;
@@ -518,8 +658,8 @@ impl Frame<'_> {
             let span = |encoder: &mut CommandEncoder, name: &str| {
                 recorder.time_span(encoder, format!("page{index}_{name}"))
             };
-            let compact_time = span(encoder, "compact");
-            let compact = if filter {
+            let compact = if let Some(visibility) = visibility {
+                let compact_time = span(encoder, "compact");
                 let members = page
                     .iter()
                     .map(|&i| route.members[i].clone())
@@ -529,24 +669,39 @@ impl Frame<'_> {
                     view,
                     route.compact.as_ref().unwrap(),
                     &members,
-                    &self.scratch.visibility,
+                    visibility,
                     encoder,
                 );
                 if let Some(audit) = self.audit {
                     audit.commands(encoder, offset, &batch.commands);
                 }
                 offset += batch.commands.size();
+                compact_time.end(encoder);
                 Some(batch)
             } else {
                 None
             };
-            compact_time.end(encoder);
+            let split = world.contains_resource::<SplitPasses>();
+            if split {
+                let clear = span(encoder, "clear");
+                atlas::draw_page(
+                    device,
+                    encoder,
+                    &self.scratch.atlas,
+                    size,
+                    true,
+                    None,
+                    std::iter::empty(),
+                );
+                clear.end(encoder);
+            }
             let raster = span(encoder, "raster");
             atlas::draw_page(
                 device,
                 encoder,
                 &self.scratch.atlas,
                 size,
+                !split,
                 compact.as_ref(),
                 page.iter()
                     .copied()
@@ -561,7 +716,14 @@ impl Frame<'_> {
                 // reservation counter must be cleared between frames.
                 encoder.clear_buffer(&pool.slots, 0, Some(4));
             }
-            self.dispatch_page(encoder, kernel, &gather_layout, mode, page, &mut stats);
+            self.dispatch_page(
+                encoder,
+                kernel,
+                &gather_layout,
+                gather::Operation::Gather(mode),
+                page,
+                &mut stats,
+            );
             gather.end(encoder);
         }
         stats

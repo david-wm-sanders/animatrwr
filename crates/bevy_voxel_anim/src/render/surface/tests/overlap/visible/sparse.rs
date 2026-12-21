@@ -49,9 +49,21 @@ pub(super) struct Budget {
     pub directory_bytes: u64,
 }
 
-fn budget(words: u32, side: u32, requested: u32, limits: &WgpuLimits) -> Option<Budget> {
+fn budget(
+    words: u32,
+    side: u32,
+    requested: u32,
+    format: WinnerFormat,
+    limits: &WgpuLimits,
+) -> Option<Budget> {
     // A fixed view never needs more slots than its directory has entries.
-    retained_budget(words, side, requested.min(words.checked_sub(1)?), limits)
+    retained_budget(
+        words,
+        side,
+        requested.min(words.checked_sub(1)?),
+        format,
+        limits,
+    )
 }
 
 // Allow an existing allocation to survive a temporary reduction in visible tiles.
@@ -59,13 +71,14 @@ pub(super) fn retained_budget(
     words: u32,
     side: u32,
     capacity: u32,
+    format: WinnerFormat,
     limits: &WgpuLimits,
 ) -> Option<Budget> {
     if words <= 1 || !matches!(side, 4 | 8) {
         return None;
     }
     let samples = capacity.checked_mul(side * side * 4)?;
-    let bytes = u64::from(samples) * 16;
+    let bytes = u64::from(samples) * format.stride();
     let directory_bytes = u64::from(words) * 4;
     let limit = limits
         .max_storage_buffer_binding_size
@@ -89,7 +102,7 @@ impl Pool {
         Some(Self::allocate(
             device,
             side,
-            budget(words, side, capacity, &limits)?,
+            budget(words, side, capacity, layout.format, &limits)?,
         ))
     }
 
@@ -116,6 +129,9 @@ impl Pool {
 
 #[test]
 fn tile_budget_checks_both_bindings_and_sort_addresses() {
+    let budget = |words, side, requested, limits: &WgpuLimits| {
+        self::budget(words, side, requested, WinnerFormat::Shaded, limits)
+    };
     let mut limits = WgpuLimits {
         max_storage_buffer_binding_size: 4096,
         max_buffer_size: 8192,

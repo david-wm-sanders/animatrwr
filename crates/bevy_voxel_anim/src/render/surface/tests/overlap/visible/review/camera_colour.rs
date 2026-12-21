@@ -115,7 +115,7 @@ fn camera_pass(
         phase.render(&mut pass, world, id).unwrap();
     }
     span.end(ctx.command_encoder());
-    compose_layers(world, &mut ctx, fixed);
+    assert!(compose_layers(world, &mut ctx, fixed).is_none());
     let span = diag.time_span(ctx.command_encoder(), "scene_blend");
     if mode.explicit {
         mode.write_back(&mut ctx, target);

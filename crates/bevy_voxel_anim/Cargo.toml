@@ -20,6 +20,11 @@ half = "2.7.1"
 thiserror.workspace = true
 
 [dev-dependencies]
+blake3 = "1.8"
+# Validate the trial WGSL without opening a device. Match wgpu's Naga.
+naga = { version = "30", features = ["wgsl-in"] }
+# Query sets for offscreen command encoders outside Bevy's diagnostic scope.
+wgpu = { version = "30", default-features = false }
 gpu_benchmark = { path = "../../tools/gpu-benchmark" }
 # The workspace enables LightPlugin's gizmo systems even in a headless test.
 bevy = { workspace = true, features = ["bevy_gizmos"] }

@@ -16,7 +16,7 @@ pub(super) struct GatherStats {
 }
 
 // Matches Params in visible.wgsl. The first half is Rect in screen space.
-type Job = [[u32; 8]; 2];
+pub(super) type Job = [[u32; 8]; 2];
 
 struct Batch<K> {
     key: K,
@@ -64,39 +64,64 @@ fn batches<K: Eq>(
     groups
 }
 
+pub(super) enum Operation<'a> {
+    Gather(Gather),
+    Decode(&'a Buffer),
+}
+
+// Both passes resolve the original draw, even when two pages have
+// identical model-local point indices or a character slot was reused.
+pub(super) fn point_page(
+    world: &World,
+    draw: Entity,
+) -> AssetId<bevy::render::storage::ShaderBuffer> {
+    world.get::<BillboardBuffers>(draw).unwrap().points.id()
+}
+
 impl Frame<'_> {
+    // The same original draw addresses the same model, current character
+    // and posed range in gather, decode and cross-page composition.
+    pub(super) fn jobs(&self) -> impl Fn(usize) -> Job + '_ {
+        let route = self.world.resource::<Route>();
+        let table = self.world.resource::<CharacterTable>();
+        let (_, ranges) = self
+            .world
+            .resource::<SkinningScratch>()
+            .posed_centres()
+            .unwrap();
+        move |i: usize| {
+            let draw = route.draws[i].0;
+            let (slot, row, _) = table.ready_row(draw).unwrap();
+            let request = SurfaceRequest::new(draw, self.fades[i]).unwrap();
+            [
+                self.layout.words[i],
+                parameters(row, &request, ranges[slot as usize].start),
+            ]
+        }
+    }
+
     pub(super) fn dispatch_page(
         &self,
         encoder: &mut CommandEncoder,
         kernel: &ComputePipeline,
         gather_layout: &BindGroupLayout,
-        mode: Gather,
+        operation: Operation<'_>,
         page: &[usize],
         stats: &mut GatherStats,
     ) {
         let (world, layout) = (self.world, self.layout);
+        let (mode, decode) = match operation {
+            Operation::Gather(mode) => (mode, None),
+            Operation::Decode(output) => (Gather::Batched, Some(output)),
+        };
         let device = world.resource::<RenderDevice>();
         let route = world.resource::<Route>();
-        let table = world.resource::<CharacterTable>();
         let pages = world.resource::<RenderAssets<GpuShaderBuffer>>();
-        let (centres, ranges) = world.resource::<SkinningScratch>().posed_centres().unwrap();
+        let (centres, _) = world.resource::<SkinningScratch>().posed_centres().unwrap();
         let mut pass = encoder.begin_compute_pass(&default());
         pass.set_pipeline(kernel);
-        let points_for = |i: usize| {
-            world
-                .get::<BillboardBuffers>(route.draws[i].0)
-                .unwrap()
-                .points
-                .id()
-        };
-        let job = |i: usize| {
-            let draw = route.draws[i].0;
-            let (slot, row, _) = table.ready_row(draw).unwrap();
-            let fade = self.fades[i];
-            let request = SurfaceRequest::new(draw, fade).unwrap();
-            let words = parameters(row, &request, ranges[slot as usize].start);
-            [layout.words[i], words]
-        };
+        let points_for = |i: usize| point_page(world, route.draws[i].0);
+        let job = self.jobs();
         let mut dispatch = |key, jobs: &[Job], rect: UVec2| {
             let points = &pages.get(key).unwrap().buffer;
             let (binding, usage) = match mode {
@@ -108,15 +133,41 @@ impl Frame<'_> {
                 contents: bytemuck::cast_slice(jobs),
                 usage,
             });
+            let compact = layout.format == WinnerFormat::DepthOwner;
             let mut entries = DynamicBindGroupEntries::new_with_indices((
-                (0, &self.scratch.atlas.owner.default_view),
-                (1, &self.scratch.atlas.depth.default_view),
-                (2, points.as_entire_binding()),
-                (3, centres.as_entire_binding()),
                 (binding, params.as_entire_binding()),
-                (5, self.scratch.winners.as_entire_binding()),
+                (
+                    if compact { 13 } else { 5 },
+                    self.scratch.winners.as_entire_binding(),
+                ),
             ));
-            let groups = if let Some(pool) = &self.scratch.pool {
+            if let Some(output) = decode {
+                // Dense jobs never index the directory. Supply a valid
+                // read-only binding for the shared sparse shader signature.
+                let slots = self
+                    .scratch
+                    .pool
+                    .as_ref()
+                    .map_or(&self.scratch.rects, |p| &p.slots);
+                entries = entries.extend_with_indices((
+                    (5, output.as_entire_binding()),
+                    (11, slots.as_entire_binding()),
+                ));
+            } else {
+                entries = entries.extend_with_indices((
+                    (0, &self.scratch.atlas.owner.default_view),
+                    (1, &self.scratch.atlas.depth.default_view),
+                ));
+            }
+            if !compact || decode.is_some() {
+                entries = entries.extend_with_indices((
+                    (2, points.as_entire_binding()),
+                    (3, centres.as_entire_binding()),
+                ));
+            }
+            let groups = if let Some(pool) = &self.scratch.pool
+                && decode.is_none()
+            {
                 assert!(matches!(mode, Gather::Batched));
                 entries = entries.extend_with_indices(((11, pool.slots.as_entire_binding()),));
                 let extent = jobs

@@ -1722,10 +1722,13 @@ version = "0.5.0"
 dependencies = [
  "bevy",
  "bevy_rwr_assets",
+ "blake3",
  "bytemuck",
  "gpu_benchmark",
  "half",
+ "naga",
  "thiserror 2.0.20",
+ "wgpu",
 ]
 
 [[package]]

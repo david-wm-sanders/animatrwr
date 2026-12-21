@@ -43,6 +43,7 @@ pub(super) struct Lane {
 pub(super) struct Trial {
     compose: ComputePipeline,
     blend: RenderPipeline,
+    masked: Option<RenderPipeline>,
     pub output: Buffer,
     staging: Option<Buffer>,
 }
@@ -129,7 +130,10 @@ impl OutputLayout {
         } else {
             u64::from(self.full_precision_vectors()) * size_of::<[f32; 4]>() as u64
         };
-        let bytes = (u64::from(size.x) * u64::from(size.y)).checked_mul(4 * stride)?;
+        // The shader indexes vectors with u32 even on devices with larger buffers.
+        let samples = size.x.checked_mul(size.y)?.checked_mul(4)?;
+        samples.checked_mul(self.full_precision_vectors())?;
+        let bytes = u64::from(samples) * stride;
         (bytes > 0
             && bytes
                 <= limits
@@ -186,44 +190,42 @@ impl Trial {
             compilation_options: default(),
             cache: None,
         });
-        let blend = device.create_render_pipeline(&RawRenderPipelineDescriptor {
-            label: Some("blend surface samples"),
-            layout: None,
-            vertex: RawVertexState {
-                module: &shader,
-                entry_point: Some("triangle"),
-                compilation_options: default(),
-                buffers: &[],
-            },
-            fragment: Some(RawFragmentState {
-                module: &shader,
-                entry_point: Some(if layout == OutputLayout::Packed {
-                    "blend_packed"
-                } else {
-                    "blend"
+        let blend_pipeline = |entry| {
+            device.create_render_pipeline(&RawRenderPipelineDescriptor {
+                label: Some("blend surface samples"),
+                layout: None,
+                vertex: RawVertexState {
+                    module: &shader,
+                    entry_point: Some("triangle"),
+                    compilation_options: default(),
+                    buffers: &[],
+                },
+                fragment: Some(RawFragmentState {
+                    module: &shader,
+                    entry_point: Some(entry),
+                    compilation_options: PipelineCompilationOptions {
+                        constants: &[(
+                            "VECTORS_PER_SAMPLE",
+                            f64::from(layout.full_precision_vectors()),
+                        )],
+                        ..default()
+                    },
+                    targets: &[Some(ColorTargetState {
+                        format,
+                        blend: Some(BlendState::PREMULTIPLIED_ALPHA_BLENDING),
+                        write_mask: default(),
+                    })],
                 }),
-                compilation_options: PipelineCompilationOptions {
-                    constants: &[(
-                        "VECTORS_PER_SAMPLE",
-                        f64::from(layout.full_precision_vectors()),
-                    )],
+                multisample: MultisampleState {
+                    count: 4,
                     ..default()
                 },
-                targets: &[Some(ColorTargetState {
-                    format,
-                    blend: Some(BlendState::PREMULTIPLIED_ALPHA_BLENDING),
-                    write_mask: default(),
-                })],
-            }),
-            multisample: MultisampleState {
-                count: 4,
-                ..default()
-            },
-            primitive: default(),
-            depth_stencil: None,
-            multiview_mask: None,
-            cache: None,
-        });
+                primitive: default(),
+                depth_stencil: None,
+                multiview_mask: None,
+                cache: None,
+            })
+        };
         let allocate = |size, usage| {
             device.create_buffer(&BufferDescriptor {
                 label: None,
@@ -234,8 +236,17 @@ impl Trial {
         };
         Self {
             compose,
-            blend,
-            output: allocate(bytes, BufferUsages::STORAGE | BufferUsages::COPY_SRC),
+            blend: blend_pipeline(if layout == OutputLayout::Packed {
+                "blend_packed"
+            } else {
+                "blend"
+            }),
+            masked: (layout == OutputLayout::Packed).then(|| blend_pipeline("blend_masked")),
+            // Test captures can seed skipped pixels to detect stale reads.
+            output: allocate(
+                bytes,
+                BufferUsages::STORAGE | BufferUsages::COPY_SRC | BufferUsages::COPY_DST,
+            ),
             staging: timed.is_none().then(|| {
                 allocate(
                     MAX_LANE_BYTES + MAX_IMAGE_BYTES * u64::from(pixel_bytes(format) / 4),
@@ -391,6 +402,18 @@ impl Trial {
     }
 
     pub fn blend(&self, world: &World, scene: Entity, encoder: &mut CommandEncoder) {
+        self.blend_region(world, scene, encoder, None, false, None);
+    }
+
+    pub fn blend_region(
+        &self,
+        world: &World,
+        scene: Entity,
+        encoder: &mut CommandEncoder,
+        scissor: Option<URect>,
+        defer_resolve: bool,
+        directory: Option<&Buffer>,
+    ) {
         let device = world.resource::<RenderDevice>();
         let target = world.get::<ViewTarget>(scene).unwrap();
         let depth = world
@@ -398,17 +421,36 @@ impl Trial {
             .unwrap()
             .texture()
             .create_view(&default());
+        let mut entries = DynamicBindGroupEntries::new_with_indices((
+            (0, self.output.as_entire_binding()),
+            (4, &depth),
+        ));
+        let pipeline = if let Some(bins) = directory {
+            entries = entries.extend_with_indices(((11, bins.as_entire_binding()),));
+            self.masked
+                .as_ref()
+                .expect("masked blend requires packed output")
+        } else {
+            &self.blend
+        };
         let group = device.create_bind_group(
             "surface overlays",
-            &self.blend.get_bind_group_layout(0).into(),
-            &BindGroupEntries::with_indices(((0, self.output.as_entire_binding()), (4, &depth))),
+            &pipeline.get_bind_group_layout(0).into(),
+            &entries,
         );
         {
+            let mut attachment = target.get_color_attachment();
+            if defer_resolve {
+                attachment.resolve_target = None;
+            }
             let mut pass = encoder.begin_render_pass(&RenderPassDescriptor {
-                color_attachments: &[Some(target.get_color_attachment())],
+                color_attachments: &[Some(attachment)],
                 ..default()
             });
-            pass.set_pipeline(&self.blend);
+            if let Some(rect) = scissor {
+                pass.set_scissor_rect(rect.min.x, rect.min.y, rect.width(), rect.height());
+            }
+            pass.set_pipeline(pipeline);
             pass.set_bind_group(0, &*group, &[]);
             pass.draw(0..3, 0..4);
         }
