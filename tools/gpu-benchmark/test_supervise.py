@@ -36,6 +36,19 @@ def wait_for(name):
 def wait_for_go(seq, kind="request"):
     event(kind, seq, "Vulkan", 0x10DE, 0x2C05, "0000:01:00.0", "NVIDIA test", "pilot")
     wait_for(f"go-{seq}")
+if mode.startswith("bounded"):
+    assert os.environ["RWR_GPU_QUEUE_DEPTH"] == "2"
+    wait_for_go(1, "timing2")
+    event("frame", 1, 3)
+    event("boundary", 1, "before", 3)
+    wait_for("sampled-1-before")
+    if mode != "bounded-missing":
+        event("queue", 1, 15, 14 if mode == "bounded-pending" else 15, 2, 6, 2, 101, 8)
+    final = 16 if mode == "bounded-mismatch" else 15
+    event("frame", 1, final)
+    event("boundary", 1, "after", final)
+    wait_for("sampled-1-after")
+    sys.exit(0)
 wait_for_go(1)
 event("frame", 1, 1)
 if mode.startswith("timed"):
@@ -138,12 +151,32 @@ class SupervisorTests(unittest.TestCase):
         self.output = Path(tmp.name) / "run"
 
     def trial(self, mode="success", query=lambda: [GPU], timing=FAST, backend="vulkan",
-              *, test_stop_growth_mib=None):
+              *, test_stop_growth_mib=None, queue_depth=1):
         return Run(self.output, "fixture", backend, [sys.executable, "-B", "-c", CHILD, mode],
-                   Budget(256), Monitor(query=query), timing, test_stop_growth_mib=test_stop_growth_mib)
+                   Budget(256), Monitor(query=query), timing, test_stop_growth_mib=test_stop_growth_mib,
+                   queue_depth=queue_depth)
 
     def result(self):
         return json.loads((self.output / "result.json").read_text(encoding="utf-8"))
+
+    def test_two_frame_pacing_records_final_drain(self):
+        self.trial("bounded", queue_depth=2).run()
+        report = self.result()
+        self.assertEqual(report["pacing"], "bounded-2")
+        self.assertEqual(report["queue"], {
+            "submitted": 15, "completed": 15, "peak_depth": 2, "oldest_waits": 6,
+            "drains": 2, "oldest_us": 101, "drain_us": 8,
+        })
+        self.assertTrue(report["recovered"])
+
+    def test_bounded_trial_requires_matching_runner_and_drained_frames(self):
+        for mode in ("success", "bounded-missing", "bounded-pending", "bounded-mismatch"):
+            with self.subTest(mode=mode):
+                self.output = self.output.parent / mode
+                with self.assertRaisesRegex(Stop, "queue"):
+                    self.trial(mode, queue_depth=2).run()
+                self.assertNotIn("after", self.result()["boundaries"])
+                self.assertTrue(self.result()["recovered"])
 
     def test_legacy_zero_exit_without_handshake_is_rejected(self):
         case = self.trial()

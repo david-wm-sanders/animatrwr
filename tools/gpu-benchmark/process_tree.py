@@ -82,9 +82,9 @@ def exclusive(path):
 
 
 @contextmanager
-def launch(command, directory, backend, grace, case):
+def launch(command, directory, backend, grace, case, queue_depth=1):
     env = {**os.environ, "WGPU_BACKEND": backend, "RWR_GPU_GUARD": str(directory),
-           "RWR_GPU_CASE": case}
+           "RWR_GPU_CASE": case, "RWR_GPU_QUEUE_DEPTH": str(queue_depth)}
     with (directory / "stdout.log").open("xb") as out, (directory / "stderr.log").open("xb") as err:
         # Gate the wrapper itself so even a fast child cannot start outside
         # the job. No shell, name-based killing or process enumeration.

@@ -1,6 +1,6 @@
 # animatrwr — Common GPU benchmark harness
 
-**Status** — [4C CPU checks passed](#4c-results--896412e) · [Review before 4D](#proposed-first-live-run) · GPU runs paused
+**Status** — [4D two-frame pilot passed](#4d-two-frame-pilot) · Review before paired calibration
 
 A rendering experiment should describe its scene, variants and measurements once. The harness should bound GPU work, watch memory independently and reject incomplete runs. A benchmark that stalls must leave enough evidence to explain where it stopped.
 
@@ -15,7 +15,7 @@ A rendering experiment should describe its scene, variants and measurements once
 | 4A | [Audit GPU workloads](#4a--audit-gpu-workloads) | [Complete](#4a-results--a84a5bc) |
 | 4B | [Share Rust benchmark support](#4b--share-rust-benchmark-support) | [CPU checks passed](#4b-results--a84a5bc) |
 | 4C | [Supervise and resume comparisons](#4c--supervise-and-resume-comparisons) | [CPU checks passed](#4c-results--896412e) |
-| 4D | [Calibrate bounded LAB BENCH throughput](#4d--calibrate-bounded-lab-bench-throughput) | Awaiting live pilot approval |
+| 4D | [Calibrate bounded LAB BENCH throughput](#4d--calibrate-bounded-lab-bench-throughput) | [Both pilots passed](#4d-two-frame-pilot) · Paired calibration next |
 | 4E | [Document the workflow](#4e--document-the-workflow) | Pending |
 | 4F | [Verify recovery and reporting](#4f--verify-recovery-and-reporting) | Pending · Checkpoint C |
 
@@ -370,18 +370,70 @@ The [comparison script](../../scripts/Compare-LabBench.ps1) generates the same o
 
 #### Proposed first live run
 
-**Awaiting approval.** Start with one supervised release process using the [4A pilot](#4a-results--a84a5bc) on the idle RTX 5070 Ti, Vulkan, Quick, full vanilla grid, Low vertex-direct, skeleton off, 800 × 600 and 4× MSAA. Use [supervise.py](../../tools/gpu-benchmark/supervise.py) directly for one process. Even a single comparison pair would launch twice.
+**Approved for one process.** Run a supervised release build using the [4A pilot](#4a-results--a84a5bc) on the idle RTX 5070 Ti, Vulkan, Quick, full vanilla grid, Low vertex-direct, skeleton off, 800 × 600 and 4× MSAA. Use [supervise.py](../../tools/gpu-benchmark/supervise.py) directly for one process. Even a single comparison pair would launch twice.
 
-Propose 3,072 MiB peak plus 256 MiB overlap and a 2,048 MiB reserve, borrowing the conservative [1080p allowances](#1080p-qualification) until LAB BENCH has measurements of its own. Keep one frame outstanding, the 75% warning, 85% stop and recovery within 256 MiB of idle. Review both memory readings, renderer coverage, completion counts and recovery before any wider queue or comparison series.
+Allow 3,072 MiB peak plus 256 MiB overlap and a 2,048 MiB reserve, borrowing the conservative [1080p allowances](#1080p-qualification) until LAB BENCH has measurements of its own. Keep one frame outstanding, the 75% warning, 85% stop and recovery within 256 MiB of idle. Review both memory readings, renderer coverage, completion counts and recovery before any wider queue or comparison series.
 
 ### 4D — Calibrate bounded LAB BENCH throughput
 
-- [ ] After approval, qualify one small supervised headless run with a single outstanding frame. Confirm the active renderer, grid size, submitted and completed counts, timing boundaries and post-exit recovery.
-- [ ] Compare serial latency with a bounded throughput queue, initially two outstanding frames if approved. Wait for the oldest submission at the limit. Drain before changing workload or resources and include completion of the final measured work in throughput accounting. Record actual queue depth and waits.
+- [x] After approval, qualify one small supervised headless run with a single outstanding frame. Confirm the active renderer, grid size, submitted and completed counts, timing boundaries and post-exit recovery.
+- [x] Compare serial latency with a bounded throughput queue, initially two outstanding frames if approved. Wait for the oldest submission at the limit. Drain before changing workload or resources and include completion of the final measured work in throughput accounting. Record actual queue depth and waits.
 - [ ] Rebaseline both sides with identical pacing. Repeat A/A noise checks and matched headless and windowed controls against [Plan 14's calibration](archive/plan_00014_headless_benchmarking.md#checkpoint-c-decision). Keep GPU profiling separate from wall timings.
 - [ ] Report full-grid playing and paused medians, variation, p95, memory peaks and recovery. Keep partial grids and transitions exploratory until separately calibrated. Confirm marginal results windowed.
 
 **Decision** — Review the evidence before changing any pacing default. Keep serial, bounded throughput and historical unpaced results in separate series.
+
+#### 4D serial pilot · `a95eb04`
+
+21 December 2026 · One approved process on the RTX 5070 Ti, driver 617.42. Built the default release executable with `cargo build --release --locked --bin animatrwr`. SHA-256 `EB3E4A2270ACAB1D3CB133DCE56270D7658DEE6CBB3891EC8715F0A96A8C212D`.
+
+```powershell
+python -B tools/gpu-benchmark/supervise.py --case lab-quick-low-full --backend vulkan `
+    --peak-mib 3072 --resize-mib 256 --reserve-mib 2048 --deadline 300 `
+    --output target/gpu-benchmark/lab-quick-low-a95eb04 -- ./target/release/animatrwr.exe `
+    benchmark --headless --package game/vanilla --preset quick --grid full `
+    --skeleton off --graphics low --submission direct
+```
+
+[Read-BenchReport](../../scripts/benchmark/Report.ps1) accepted all five rows. The 800 × 600 image used Vulkan, 4× MSAA and vertex-direct throughout. The full grid held 266 models and 562,442 voxels on both the first and last entry. The two measured states accounted for 133,000 direct draws (266 × 500), with 35 transition frames checked separately. No missing draws or fallback.
+
+The supervisor received the first frame and both synchronised boundaries in `events.tsv`. The [serial frame checks](../../tools/gpu-benchmark/src/lib.rs) require consecutive submissions and a successful wait before reporting each completed frame. The final event therefore confirms 802 submitted and 802 completed render updates including setup, warm-up and transitions. These counts follow from the frame checks, not a count of individual GPU command buffers.
+
+| Whole-board reading | Used | Change from idle |
+| --- | ---: | ---: |
+| Before launch | 1,778 MiB | — |
+| Playing warm-up, frame 47 | 1,991 MiB | +213 MiB |
+| Final drain, frame 802 | 2,000 MiB | +222 MiB |
+| First recovery sample | 1,779 MiB | +1 MiB |
+
+Both processes exited successfully. The peak across 29 samples was 2,000 MiB with at least 13,996 MiB free. The 256 MiB recovery guard passed immediately. Sampling can miss brief peaks and includes desktop activity. GPU utilisation was 20% at admission.
+
+| Serial update interval | Samples | Median | p95 |
+| --- | ---: | ---: | ---: |
+| Playing | 250 | 1.864 ms | 2.469 ms |
+| Paused | 250 | 1.807 ms | 2.422 ms |
+
+**Review before widening the queue** — Approved one opt-in two-frame pilot with the same workload and guards. Verify depth, oldest-submission waits and final drain before scheduling paired runs.
+
+#### 4D two-frame pilot
+
+- [x] Add `--queue-depth 2` to the [single-process supervisor](../../tools/gpu-benchmark/supervise.py). Keep serial as the supervised default. Reject a runner without the matching handshake, missing or inconsistent drain counters, and a completion count that differs from the final boundary.
+- [x] Limit overlap to [playing and paused measurement windows](../../src/plugins/viewer/benchmark.rs). Loading, warm-up and grid transitions stay serial. Bevy discards its submission indices, so the [harness](../../tools/gpu-benchmark/src/lib.rs) adds an empty queue submission after the final encoder of each frame it defers. At depth two, wait for the oldest marker. On the last render of each state, also wait for the latest submission before the next update records the final interval. Include that wait in the state total.
+- [x] Run CPU checks. Passed 12 harness tests, 15 viewer benchmark tests and 33 Python tests, including timeouts on either wait, Quick and Standard boundaries, serial runner rejection and incomplete summaries. The offline PowerShell report checks, workspace format check and strict all-target Clippy for `gpu_benchmark` and `animatrwr` passed.
+- [x] Qualify one supervised Quick run. Check 498 oldest-frame waits and two tail drains for 500 measured frames. The depth counter measures submitted frames awaiting confirmation. It cannot establish how often the hardware was still busy when polled.
+
+21 December 2026 · `a95eb04` plus the 4D queue changes. Used the [serial build and run commands](#4d-serial-pilot--a95eb04) with `--queue-depth 2` on the supervisor and `--output target/gpu-benchmark/lab-quick-low-depth2-a95eb04`. Release SHA-256 `ECE1558BE63A6604AD278759C7CE919A1153D45E4B912CEDA00DF9ACA62ABF96`.
+
+[Read-BenchReport and Assert-BenchMatch](../../scripts/benchmark/Report.ps1) accepted the Vulkan Quick reports. Both used 266 models, 562,442 voxels and 133,000 vertex-direct draws across the two states. No missing draws or fallback. The bounded run confirmed all 802 submissions complete, peak depth two, 498 oldest-frame waits totalling 3.777 ms and two final waits totalling 1.201 ms. No timeout. The wait times exclude the cost of submitting the extra markers.
+
+| Full grid · 250 intervals each | Serial median / p95 | Two-frame median / p95 | Two-frame elapsed including drain |
+| --- | ---: | ---: | ---: |
+| Playing | 1.864 / 2.469 ms | 1.269 / 1.752 ms | 337.919 ms |
+| Paused | 1.807 / 2.422 ms | 1.180 / 1.503 ms | 308.055 ms |
+
+Whole-board usage rose from 1,746 MiB to 1,967 MiB at frame 47 and 1,968 MiB at frame 802. Peak growth across 17 samples was 222 MiB, the same as the serial pilot. At least 14,028 MiB remained free. Both processes exited successfully and the first recovery reading was 1,747 MiB.
+
+**Review before paired calibration** — The shorter intervals are encouraging. Each mode ran once, with different builds and 20% versus 9% background GPU utilisation at admission. The two-frame intervals include CPU/GPU overlap. Keep serial as the supervised default. Next, carry the depth choice through the comparison manifest, validate the expected waits and drains per preset and run a matched headless A/A noise check at depth two. Review before windowed controls or any default change.
 
 ### 4E — Document the workflow
 

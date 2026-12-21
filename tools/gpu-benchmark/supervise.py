@@ -32,7 +32,10 @@ class Timing:
 
 class Run:
     def __init__(self, directory, case, backend, command, budget, monitor, timing=Timing(),
-                 *, test_stop_growth_mib=None):
+                 *, test_stop_growth_mib=None, queue_depth=1):
+        if queue_depth not in (1, 2):
+            raise ValueError("Only serial and two-frame pacing are supported")
+        self.queue_depth = queue_depth
         if test_stop_growth_mib is not None and test_stop_growth_mib <= 0:
             raise ValueError("Test stop growth must be positive")
         self.test_stop_growth_mib = test_stop_growth_mib
@@ -47,7 +50,8 @@ class Run:
         self.boundaries = {}
         self.result = {
             "case": case, "backend": backend, "command": command, "budget_mib": asdict(budget),
-            "timing_seconds": asdict(timing), "pacing": "serial", "peak_used_mib": 0,
+            "timing_seconds": asdict(timing), "pacing": "serial" if queue_depth == 1 else "bounded-2",
+            "peak_used_mib": 0,
             "last_frame": None, "stop_reason": None, "exit_code": None, "recovered": None,
             "test_stop_growth_mib": test_stop_growth_mib,
             "boundaries": self.boundaries,
@@ -76,6 +80,8 @@ class Run:
 
     def admit(self, fields, gpu):
         kind, sequence, backend, vendor, device, bus, name, label = fields
+        if (kind == "timing2") != (self.queue_depth == 2):
+            raise Stop("Child does not support the requested queue depth")
         if self.timing_request is not None:
             raise Stop("Unexpected admission after timing began")
         if int(sequence) != self.request + 1 or backend.lower() != self.backend:
@@ -83,7 +89,7 @@ class Run:
         self.monitor.match(int(vendor), int(device), bus, self.backend)
         self.budget.check(gpu, preflight=True)
         self.request += 1
-        if kind == "timing":
+        if kind in ("timing", "timing2"):
             self.timing_request = self.request
             self.result["timing_request"] = self.request
         self.progress = 0
@@ -98,6 +104,20 @@ class Run:
         self.progress = int(frame)
         self.result["last_frame"] = self.progress
 
+    def record_queue(self, fields):
+        _, sequence, *counters = fields
+        if (self.queue_depth != 2 or int(sequence) != self.timing_request
+                or "queue" in self.result or set(self.boundaries) != {"before"}):
+            raise Stop("Unexpected queue summary")
+        submitted, completed, peak, waits, drains, oldest_us, drain_us = map(int, counters)
+        if (submitted != completed or peak != 2 or not 0 < drains <= waits
+                or waits + drains > completed or min(oldest_us, drain_us) < 0):
+            raise Stop("Invalid queue depth, waits or final drain")
+        self.result["queue"] = {
+            "submitted": submitted, "completed": completed, "peak_depth": peak,
+            "oldest_waits": waits, "drains": drains, "oldest_us": oldest_us, "drain_us": drain_us,
+        }
+
     def boundary_phase(self, fields):
         _, sequence, phase, frame = fields
         if (int(sequence) != self.timing_request or not self.progress
@@ -108,6 +128,9 @@ class Run:
             raise Stop("Unexpected memory boundary order")
         if phase == "after" and self.progress <= self.boundaries["before"]["frame"]:
             raise Stop("No completed frames between memory boundaries")
+        if (phase == "after" and self.queue_depth == 2
+                and self.result.get("queue", {}).get("completed") != self.progress):
+            raise Stop("Missing or mismatched queue summary at final drain")
         return phase
 
     def acknowledge(self, phase, gpu):
@@ -138,8 +161,10 @@ class Run:
                         events.seek(position)
                         break
                     fields = line.decode().rstrip("\r\n").split("\t")
-                    if fields[0] in ("request", "timing", "boundary") and request is None:
+                    if fields[0] in ("request", "timing", "timing2", "boundary") and request is None:
                         request = fields
+                    elif fields[0] == "queue" and request is None:
+                        self.record_queue(fields)
                     elif fields[0] == "frame" and request is None:
                         self.record_frame(fields)
                         last = tick
@@ -205,7 +230,8 @@ class Run:
             baseline = self.sample("idle")
             self.result["idle_adapter"] = asdict(baseline)
             self.budget.check(baseline, preflight=True)
-            with launch(self.command, self.directory, self.backend, self.timing.grace, self.case) as process:
+            with launch(self.command, self.directory, self.backend, self.timing.grace,
+                        self.case, self.queue_depth) as process:
                 started = True
                 self.result["wrapper_pid"] = process.pid
                 self.watch(process, baseline)
@@ -230,6 +256,8 @@ def main():
     parser.add_argument("--case", required=True, help="Passed to the workload as RWR_GPU_CASE")
     parser.add_argument("--backend", required=True, choices=["vulkan", "dx12"])
     parser.add_argument("--gpu-uuid")
+    parser.add_argument("--queue-depth", type=int, choices=(1, 2), default=1,
+                        help="LAB BENCH only: overlap two measured frames, default serial")
     parser.add_argument("--peak-mib", type=int, required=True)
     parser.add_argument("--resize-mib", type=int, required=True)
     parser.add_argument("--reserve-mib", type=int, default=2048)
@@ -252,7 +280,7 @@ def main():
         Run(output, args.case, args.backend, command,
             Budget(args.peak_mib, args.resize_mib, args.reserve_mib), Monitor(args.gpu_uuid),
             Timing(stall=args.stall, deadline=args.deadline),
-            test_stop_growth_mib=args.test_stop_growth_mib).run()
+            test_stop_growth_mib=args.test_stop_growth_mib, queue_depth=args.queue_depth).run()
 
 
 if __name__ == "__main__":

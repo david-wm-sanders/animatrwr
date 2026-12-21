@@ -123,7 +123,28 @@ impl Plugin for LabBenchPlugin {
 
 // Freeze the live grid for the first memory sample during warm-up, before
 // any playing interval. Close the window only after the full report passed.
-fn timing_boundaries(run: Res<Run>, preset: Res<BenchmarkPreset>, mut phase: ResMut<TimingPhase>) {
+fn timing_boundaries(
+    run: Res<Run>,
+    preset: Res<BenchmarkPreset>,
+    mut phase: ResMut<TimingPhase>,
+    window: Option<ResMut<supervision::QueueWindow>>,
+) {
+    if let Some(mut window) = window {
+        // drive() records the interval on the NEXT update. Drain on the last
+        // measured render so that its wait is charged to the correct state.
+        window.allow_overlap = matches!(run.stage, Stage::Playing | Stage::Paused)
+            && (preset.warmup()..preset.warmup() + preset.frames() - 1).contains(&run.frame);
+        if run.reported.load(Ordering::Relaxed) {
+            for (state, intervals) in [("playing", &run.playing), ("paused", &run.paused)] {
+                let total: Duration = intervals.iter().sum();
+                eprintln!(
+                    "LAB BENCH bounded {state} frames={} elapsed_us={}",
+                    intervals.len(),
+                    total.as_micros()
+                );
+            }
+        }
+    }
     if run.reported.load(Ordering::Relaxed) {
         *phase = TimingPhase::Finished;
     } else if matches!(run.stage, Stage::Playing) && run.frame == preset.warmup() / 2 {
@@ -539,6 +560,41 @@ fn validate_workload(animation: &bevy_rwr_assets::VoxelAnimationAsset) -> Result
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn queue_drains_on_last_render_before_each_state_change() {
+        let mut app = App::new();
+        app.init_resource::<TimingPhase>()
+            .init_resource::<supervision::QueueWindow>()
+            .init_resource::<Run>()
+            .init_resource::<BenchmarkPreset>()
+            .add_systems(Last, timing_boundaries);
+        for preset in [BenchmarkPreset::Quick, BenchmarkPreset::Standard] {
+            app.insert_resource(preset);
+            let start = preset.warmup();
+            let last = start + preset.frames() - 1;
+            for stage in [Stage::Playing, Stage::Paused, Stage::Enter, Stage::Exit] {
+                let measured = matches!(stage, Stage::Playing | Stage::Paused);
+                for (frame, overlap) in [
+                    (start - 1, false),
+                    (start, measured),
+                    (last - 1, measured),
+                    (last, false),
+                ] {
+                    let mut run = app.world_mut().resource_mut::<Run>();
+                    run.stage = stage;
+                    run.frame = frame;
+                    app.update();
+                    assert_eq!(
+                        app.world()
+                            .resource::<supervision::QueueWindow>()
+                            .allow_overlap,
+                        overlap
+                    );
+                }
+            }
+        }
+    }
 
     #[test]
     fn supervisor_tracks_the_grid_until_report_validation() {

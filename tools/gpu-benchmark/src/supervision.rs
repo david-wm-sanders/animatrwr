@@ -23,6 +23,13 @@ pub enum Phase {
     Finished,
 }
 
+/// Only present for the supervised two-frame trial. Leave false on the
+/// final update of each batch to finish both frames before changing state.
+#[derive(Resource, Default, Clone, Copy)]
+pub struct QueueWindow {
+    pub allow_overlap: bool,
+}
+
 /// For runner-driven apps. A normal launch keeps the existing pacing.
 pub fn install_if_supervised(app: &mut App) -> bool {
     if std::env::var_os("RWR_GPU_GUARD").is_none() {
@@ -30,6 +37,17 @@ pub fn install_if_supervised(app: &mut App) -> bool {
     }
     crate::install(app, false);
     app.init_resource::<Phase>();
+    if std::env::var("RWR_GPU_QUEUE_DEPTH").as_deref() == Ok("2") {
+        app.init_resource::<QueueWindow>();
+        app.sub_app_mut(RenderApp)
+            .init_resource::<QueueWindow>()
+            .add_systems(
+                ExtractSchedule,
+                |mut dst: ResMut<QueueWindow>, src: Extract<Res<QueueWindow>>| {
+                    *dst = **src;
+                },
+            );
+    }
     app.sub_app_mut(RenderApp)
         .add_systems(RenderStartup, admit_runner)
         .add_systems(
@@ -43,7 +61,12 @@ pub fn install_if_supervised(app: &mut App) -> bool {
 
 fn admit_runner(world: &mut World) -> Result {
     let label = std::env::var("RWR_GPU_CASE")?;
-    request_admission(world, &label, "timing")?;
+    let kind = if world.contains_resource::<QueueWindow>() {
+        "timing2"
+    } else {
+        "timing"
+    };
+    request_admission(world, &label, kind)?;
     Ok(())
 }
 
@@ -57,6 +80,22 @@ pub struct Guard {
 }
 
 impl Guard {
+    pub(super) fn queue_summary(&mut self, frames: &crate::Frames) -> io::Result<()> {
+        assert_eq!(frames.submitted, frames.completed);
+        writeln!(
+            self.events,
+            "queue\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
+            self.request,
+            frames.submitted,
+            frames.completed,
+            frames.peak_depth,
+            frames.oldest_waits,
+            frames.drains,
+            frames.oldest_time.as_micros(),
+            frames.drain_time.as_micros()
+        )
+    }
+
     fn check_stop(&self) -> io::Result<()> {
         if self.directory.join("STOP").try_exists()? {
             return Err(io::Error::other("supervisor requested shutdown"));
