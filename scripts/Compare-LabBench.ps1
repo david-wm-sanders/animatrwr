@@ -35,6 +35,10 @@ Repeat the supervised command with -Resume. Verify completed pairs and
 retry both sides of an interrupted pair. Keep the original arguments.
 .PARAMETER DryRun
 Show the supervised process order without telemetry, launches or output.
+.PARAMETER TestStopAt
+Recovery drill for a fresh supervised series. Add a 32 MiB growth stop to
+one job label from -DryRun (e.g. AA-02-A). The attempt always fails.
+Inspect recovery, then omit this switch when resuming the original plan.
 .PARAMETER LegacyCompact
 Use the old Medium indirect --compact-voxels spelling for compact-indirect
 runs when comparing against a pre-promotion visibility-probe build.
@@ -71,6 +75,7 @@ param(
     [ValidateRange(1,2)][int] $QueueDepth = 1,
     [switch] $Resume,
     [switch] $DryRun,
+    [ValidateNotNullOrEmpty()][string] $TestStopAt,
     [ValidateSet('vulkan','dx12')][string] $Backend = 'vulkan',
     [string] $GpuUuid,
     [ValidateRange(1,2147483647)][int] $PeakMiB,
@@ -151,7 +156,7 @@ function Invoke-BenchProcess($Binary, [string[]] $Arguments, [string] $Directory
     return $record.ExitCode
 }
 
-$safetyOptions = 'Resume','DryRun','Backend','GpuUuid','PeakMiB','ResizeMiB','ReserveMiB','QueueDepth'
+$safetyOptions = 'Resume','DryRun','Backend','GpuUuid','PeakMiB','ResizeMiB','ReserveMiB','QueueDepth','TestStopAt'
 if (!$Supervised -and $safetyOptions.Where({ $PSBoundParameters.ContainsKey($_) }).Count) {
     throw 'Safety, dry run and resume parameters require -Supervised.'
 }
@@ -240,6 +245,7 @@ if ($Supervised) {
         $options = @('--plan',$inputFile,'--output',$root,'--shell',(Get-Process -Id $PID).Path)
         if ($Resume) { $options += '--resume' }
         if ($DryRun) { $options += '--dry-run' }
+        if ($TestStopAt) { $options += @('--test-stop-at',$TestStopAt) }
         $python = if (Get-Command python -ErrorAction SilentlyContinue) { 'python' } else { 'python3' }
         & $python -B "$PSScriptRoot/../tools/gpu-benchmark/series.py" @options
         if ($LASTEXITCODE) { throw "Supervised comparison failed (exit $LASTEXITCODE). See $root." }

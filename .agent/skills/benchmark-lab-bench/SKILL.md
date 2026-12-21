@@ -54,7 +54,7 @@ Use this workflow when an experiment also needs evidence of rendering correctnes
 
 Use PowerShell, Python 3.11+ (`python` or `python3`), a current instrumented release and NVIDIA's `nvidia-smi` on PATH. Run from the repository root. Vulkan is the default. Select `-Backend dx12` in a separate series. On multi-GPU systems, use `nvidia-smi -L` and `-GpuUuid` to select the monitor. The renderer must independently match that board. Stop if telemetry is unavailable or ambiguous.
 
-**Budget first.** Estimate the largest additional allocation across both variants (`-PeakMiB`) and any extra overlap while replacing resources (`-ResizeMiB`, explicitly zero if none). Use [the qualified Low full-grid example](../../plans/plan_00036_gpu_benchmark_harness.md#4d-serial-pilot--a95eb04) below only for a comparable workload. For new workloads, estimate memory and qualify one small case before a series. Never lower an estimate just to pass admission.
+**Budget first.** Estimate the largest additional allocation across both variants (`-PeakMiB`) and any extra overlap while replacing resources (`-ResizeMiB`, explicitly zero if none). Use [the qualified Low full-grid example](../../plans/archive/plan_00036_gpu_benchmark_harness.md#4d-serial-pilot--a95eb04) below only for a comparable workload. For new workloads, estimate memory and qualify one small case before a series. Never lower an estimate just to pass admission.
 
 ```powershell
 $compare = '.\scripts\Compare-LabBench.ps1'
@@ -103,6 +103,8 @@ $state.Attempts | Format-Table Number,Group,Session,Status,Error
 ```
 
 After resolving the cause and reviewing the preview, run `& $compare @trial -Resume`. A changed executable, plan, budget, queue depth, backend, driver, device, working directory or tracked environment requires a fresh series. Start fresh if the installed assets changed, accepted evidence is damaged or no manifest exists. Preserve the original evidence.
+
+**Recovery drills only.** For a fresh supervised series, `-TestStopAt AA-02-A` targets an exact job label from the preview. It adds a 32 MiB sampled growth trigger after frame progress while keeping every normal safeguard. The attempt always fails, even if the trigger is missed. Verify the test stop reason, process exit, recovery and partial reports. Omit `-TestStopAt` on resume. The whole interrupted pair must run again.
 
 ### Read the reports
 

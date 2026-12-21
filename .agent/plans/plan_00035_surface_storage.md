@@ -767,10 +767,10 @@ At 4K, four samples × four bytes × 3840 × 2160 costs **126.6 MiB per page** b
 
 ##### 3D.2 restart checklist
 
-1. [x] **Bound frame submission.** [Plan 36 · Stage 1](plan_00036_gpu_benchmark_harness.md#stage-1-results) covers the complete review schedule, including readiness, resize and calibration. CPU simulations passed. The [Vulkan dense pilot](plan_00036_gpu_benchmark_harness.md#vulkan-dense-pilot) confirmed native completion for all 29 updates. Never rerun the unbounded control.
+1. [x] **Bound frame submission.** [Plan 36 · Stage 1](archive/plan_00036_gpu_benchmark_harness.md#stage-1-results) covers the complete review schedule, including readiness, resize and calibration. CPU simulations passed. The [Vulkan dense pilot](archive/plan_00036_gpu_benchmark_harness.md#vulkan-dense-pilot) confirmed native completion for all 29 updates. Never rerun the unbounded control.
 2. [x] **Reuse visibility scratch.** Allocate once per fixed view for its largest page including masks. Clear the live prefix before each use on the same encoder. Keep independent views and ordinary opaque work isolated. Check growth and device limits. Audit compaction storage separately.
-3. [x] **Guard VRAM and stalls.** [Plan 36 · Stage 2](plan_00036_gpu_benchmark_harness.md#stage-2-results) passed simulated failures. Checkpoint A approved one supervised 256 × 256 Vulkan dense pilot.
-4. [x] **Use the common harness.** Approved [Plan 36 · Stage 3](plan_00036_gpu_benchmark_harness.md#stage-3--qualify-the-first-workload). [Small cases](plan_00036_gpu_benchmark_harness.md#small-case-image-parity) matched the unfiltered control on both backends after scratch reuse, including two-page overlap and resize. At 512 × 512 the full grid used 17.9% more winner storage with 8 × 8 tiles and 25.2% less with 4 × 4. [1080p qualification](plan_00036_gpu_benchmark_harness.md#1080p-qualification) passed on Vulkan and DX12 with 11.0% and 36.1% savings respectively for 8 × 8 and 4 × 4. The [synchronised 4K Vulkan dense pilot](plan_00036_gpu_benchmark_harness.md#synchronised-4k-pilot) measured +1,510 MiB at both boundaries and +5 MiB after exit. Checkpoint B approved serially paced Vulkan and DX12 comparisons through 1920 × 1080. Keep 4K isolated.
+3. [x] **Guard VRAM and stalls.** [Plan 36 · Stage 2](archive/plan_00036_gpu_benchmark_harness.md#stage-2-results) passed simulated failures. Checkpoint A approved one supervised 256 × 256 Vulkan dense pilot.
+4. [x] **Use the common harness.** Approved [Plan 36 · Stage 3](archive/plan_00036_gpu_benchmark_harness.md#stage-3--qualify-the-first-workload). [Small cases](archive/plan_00036_gpu_benchmark_harness.md#small-case-image-parity) matched the unfiltered control on both backends after scratch reuse, including two-page overlap and resize. At 512 × 512 the full grid used 17.9% more winner storage with 8 × 8 tiles and 25.2% less with 4 × 4. [1080p qualification](archive/plan_00036_gpu_benchmark_harness.md#1080p-qualification) passed on Vulkan and DX12 with 11.0% and 36.1% savings respectively for 8 × 8 and 4 × 4. The [synchronised 4K Vulkan dense pilot](archive/plan_00036_gpu_benchmark_harness.md#synchronised-4k-pilot) measured +1,510 MiB at both boundaries and +5 MiB after exit. Checkpoint B approved serially paced Vulkan and DX12 comparisons through 1920 × 1080. Keep 4K isolated.
 5. [x] After Checkpoint B, rerun dense, 8 × 8 and full-grid 4 × 4 with identical pacing and rotating order. Use 60 warm-up frames and 120 valid samples per case. Separate GPU spans from serial wall latency. Record median, p95, sampled VRAM peak, scratch allocations and completion counts by backend.
 6. [x] Agree the [layout to take into 3E](#3d2-layout-review).
 
@@ -782,7 +782,7 @@ For the interrupted two-page 4K example, the old depth request was 253.1 MiB per
 
 ##### 3D.2 paired timings
 
-**Method · `f22d6a0`.** The [Plan 36 release executable](plan_00036_gpu_benchmark_harness.md#synchronised-4k-pilot) ran the frozen mixed-opacity views on an RTX 5070 Ti, driver 617.42. Use the installed vanilla assets, `RWR_CAMERA_HDR=1` and the supervised command below. Set `RWR_SURFACE_GPU=1` for timestamp collection and unset it for serial wall latency. Each process completes before the next begins.
+**Method · `f22d6a0`.** The [Plan 36 release executable](archive/plan_00036_gpu_benchmark_harness.md#synchronised-4k-pilot) ran the frozen mixed-opacity views on an RTX 5070 Ti, driver 617.42. Use the installed vanilla assets, `RWR_CAMERA_HDR=1` and the supervised command below. Set `RWR_SURFACE_GPU=1` for timestamp collection and unset it for serial wall latency. Each process completes before the next begins.
 
 ```powershell
 python -B tools/gpu-benchmark/supervise.py --case "$scene,1920,1080,$layout,60,120" `
@@ -832,7 +832,7 @@ The same layouts reproduced the [1080p winner sizes](#3d2-correctness-and-storag
 - **Full** favoured 4 × 4 for storage. Its GPU median beat dense in all six pairs, by 1.14% on Vulkan and 4.57% on DX12 across the paired medians. Vulkan 8 × 8 was within 1 µs of dense. Full-grid serial p95 varied, particularly on DX12. Keep the 16 × 16 candidate search independent of storage tile size.
 - **Single** saved 43.9% of winner storage with 8 × 8. GPU medians improved in all six pairs. DX12 serial latency went both ways. No reliable single-view wall-time benefit is established.
 
-Before 3E, agree how to handle a changing pool requirement. The frozen calibration adds 10% spare capacity and cannot guarantee coverage in motion. Verify the remaining bin, sort and allocation limits before expanding scene size. Keep the [Plan 36 limits](plan_00036_gpu_benchmark_harness.md#synchronised-4k-pilot) until separately reviewed.
+Before 3E, agree how to handle a changing pool requirement. The frozen calibration adds 10% spare capacity and cannot guarantee coverage in motion. Verify the remaining bin, sort and allocation limits before expanding scene size. Keep the [Plan 36 limits](archive/plan_00036_gpu_benchmark_harness.md#synchronised-4k-pilot) until separately reviewed.
 
 ##### Tile demand before 3E
 
@@ -860,7 +860,7 @@ Both backends agreed on all 45 counts and visible draw totals. Every sampled pos
 
 - [x] Retain the winner buffer per view. Bound growth by the device and trial budgets, including directory bytes. Test sparse, dense and unsupported outcomes.
 - [x] Collect tile demand on the existing submission. On overflow, discard the failed output, hold the inputs and retry dense before accepting any image. Revisit the same demand and confirm reuse.
-- [x] Compare with dense reference frames for both approved tile sizes under [Plan 36 supervision](plan_00036_gpu_benchmark_harness.md#synchronised-4k-pilot). Report retry counts, growth, peak memory and limitations.
+- [x] Compare with dense reference frames for both approved tile sizes under [Plan 36 supervision](archive/plan_00036_gpu_benchmark_harness.md#synchronised-4k-pilot). Report retry counts, growth, peak memory and limitations.
 
 **Trial policy.** The [capacity test](../../crates/bevy_voxel_anim/src/render/surface/tests/overlap/visible/review/sparse_trial/motion.rs) starts deliberately undersized at one tile. On overflow, request the observed count plus 10%, rounded up. Keep the higher request through zoom-outs. Reuse the winner buffer while it fits and rebuild the directory for each pose. Cap winners plus directory at 128 MiB for this experiment, also respecting each device binding limit. This cap is separate from the Plan 36 whole-board safeguards. If a dense retry cannot fit, reject that frame. CPU tests cover exact fit, a one-byte shortfall, keeping spare slots across smaller directories, device limits and saturated arithmetic.
 
@@ -941,7 +941,7 @@ Can we reclaim the 102.1 MiB saved in [3E.3](#3e3--retained-memory-after-a-close
 - [x] **3E.4A** — Extend the [retention fixture](../../crates/bevy_voxel_anim/src/render/surface/tests/overlap/visible/review/sparse_trial/motion/continuous/retention.rs) with a second zoom and repeated cycles. Test growth beyond the remembered peak, independent views and resetting history when a view is destroyed or its tile layout becomes incompatible.
 - [x] **3E.4B** — Alternate rapid cuts with long holds. Compare cooldown against immediate eligibility for shrinking. Record the cooldown duration in frames and elapsed time.
 - [x] **3E.4C** — Include near-plane crossings and empty coverage inside full-screen bounds. Charge prediction work to the measured frame and record how much extra memory false predictions retain.
-- [ ] Run paired, order-balanced Vulkan and DX12 comparisons under [Plan 36 supervision](plan_00036_gpu_benchmark_harness.md#synchronised-4k-pilot) through 1080p. Separate return-to-close-up latency from steady playback. Report median, p95 and worst frame, retries, allocations, peak and retained winner bytes, allocator totals and synchronised board readings.
+- [ ] Run paired, order-balanced Vulkan and DX12 comparisons under [Plan 36 supervision](archive/plan_00036_gpu_benchmark_harness.md#synchronised-4k-pilot) through 1080p. Separate return-to-close-up latency from steady playback. Report median, p95 and worst frame, retries, allocations, peak and retained winner bytes, allocator totals and synchronised board readings.
 - [x] Verify per-sample winners and packed output against the dense reference outside timing. Enforce the current device and 128 MiB trial limits on every request. Discard incomplete output and preserve the same-frame dense retry where it fits. Report unsupported frames explicitly.
 
 **Review** — [Basic hybrid accepted](#3e4-decision). Defer peak decay and memory-pressure-aware shrinking.

@@ -23,6 +23,7 @@ from telemetry import Budget, Monitor, Stop
 
 REPORT = ROOT / "scripts/benchmark/SeriesReport.ps1"
 VERSION = 1
+DRILL_GROWTH_MIB = 32
 
 
 def utc():
@@ -62,7 +63,7 @@ def verify_binary(binary):
         raise Stop(f"Executable changed: {binary['Path']}")
 
 
-def validate_plan(plan):
+def validate_plan(plan, test_stop_at=None):
     if plan["Backend"] not in ("vulkan", "dx12"):
         raise Stop("Unsupported graphics backend")
     paired = plan["Mode"] == "lab"
@@ -91,6 +92,8 @@ def validate_plan(plan):
             if key not in checked:
                 verify_binary(binary)
                 checked.add(key)
+    if test_stop_at is not None and (not paired or test_stop_at not in labels):
+        raise Stop("Recovery drill requires an exact LAB BENCH job label from the dry run")
 
 
 def bounded_evidence(queue, metrics, stderr):
@@ -210,8 +213,10 @@ class Series:
         # Repeated independent trials can share an RWR_GPU_CASE selector
         # while keeping a unique label and directory for each repetition.
         selector = job.get("Case", job["Label"])
+        drill = self.state["Sessions"][-1].get("TestStopAt") == job["Label"]
         case = Run(directory, selector, backend, command, self.budget, self.monitor, self.timing,
-                   queue_depth=self.queue_depth)
+                   queue_depth=self.queue_depth,
+                   test_stop_growth_mib=DRILL_GROWTH_MIB if drill else None)
         try:
             case.run()
         finally:
@@ -269,8 +274,10 @@ class Series:
             self.state["Status"] = "complete"
         self.checkpoint()
 
-    def run(self, resume=False):
-        validate_plan(self.plan)
+    def run(self, resume=False, *, test_stop_at=None):
+        validate_plan(self.plan, test_stop_at)
+        if resume and test_stop_at is not None:
+            raise Stop("A recovery drill requires a fresh series")
         if not resume and self.root.exists():
             raise FileExistsError(f"Choose a fresh output directory or resume {self.manifest}")
         conditions = self.conditions()
@@ -281,6 +288,10 @@ class Series:
             self.state = {"Version": VERSION, "Plan": self.plan, "Conditions": conditions,
                           "Status": "running", "Sessions": [], "Attempts": []}
         session = {"StartedUtc": utc(), "Resume": resume, "Retained": self.accepted}
+        # The drill can only reject an attempt. Never change the workload
+        # or the real resource limits when replaying the interrupted pair.
+        if test_stop_at is not None:
+            session["TestStopAt"] = test_stop_at
         self.state["Sessions"].append(session)
         if self.accepted < len(self.groups):
             self.state["Status"] = "running"
@@ -301,7 +312,9 @@ def main():
     parser.add_argument("--plan", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--shell", default="pwsh")
-    parser.add_argument("--resume", action="store_true")
+    start = parser.add_mutually_exclusive_group()
+    start.add_argument("--resume", action="store_true")
+    start.add_argument("--test-stop-at", metavar="LABEL", help="Recovery drill on one LAB BENCH job")
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args()
     root = args.output.resolve()
@@ -313,7 +326,7 @@ def main():
         os.environ.pop("RUST_LOG", None)
     series = Series(root, plan, Monitor(plan.get("GpuUuid") or None), reports)
     if args.dry_run:
-        validate_plan(plan)
+        validate_plan(plan, args.test_stop_at)
         if args.resume:
             # Offline preview checks stored evidence. Live device identity
             # and memory admission are always checked again on real resume.
@@ -323,12 +336,14 @@ def main():
         elif root.exists():
             raise Stop("Choose a fresh directory or supply --resume")
         print(f"Dry run, {plan['Backend']}, {series.pacing}, {series.budget}")
+        if args.test_stop_at:
+            print(f"Recovery drill: reject {args.test_stop_at} at {DRILL_GROWTH_MIB} MiB growth")
         for group in series.groups[series.accepted:]:
             for job in group["Runs"]:
                 print(job["Label"], job["Binary"]["Path"], json.dumps(job["Arguments"]))
         return
     with exclusive(ROOT / "target" / "gpu-benchmark.lock"):
-        series.run(args.resume)
+        series.run(args.resume, test_stop_at=args.test_stop_at)
 
 
 if __name__ == "__main__":

@@ -165,6 +165,8 @@ def event(*fields):
         print(*fields, sep="\t", file=log)
 def wait(name):
     while not (root / name).exists():
+        if (root / "STOP").exists():
+            sys.exit(1)
         time.sleep(0.005)
 bounded = os.environ["RWR_GPU_QUEUE_DEPTH"] == "2"
 event("timing2" if bounded else "timing",1,"Vulkan",0x10DE,0x2C05,"0000:01:00.0","Test GPU",os.environ["RWR_GPU_CASE"])
@@ -195,8 +197,13 @@ def fixture_main():
         raise ValueError("Not the disposable CPU fixture")
 
     class FakeRecovery(Run):
+        def sample(self, phase):
+            if phase == "before" and self.test_stop_growth_mib is not None:
+                self.monitor.query = lambda: [replace(GPU, used=GPU.used+32, free=GPU.free-32)]
+            return super().sample(phase)
+
         def recover(self, baseline):
-            if self.directory.name == "attempt-0002-2":
+            if self.directory.parent.name == "results" and self.directory.name == "attempt-0002-2":
                 self.monitor.query = lambda: [replace(GPU, used=GPU.used+300, free=GPU.free-300)]
             super().recover(baseline)
 
@@ -222,11 +229,17 @@ if ($env:FIX_RESUME -eq 'direct') {
     & "$env:FIX_ROOT/scripts/Compare-LabBench.ps1" -Baseline $env:FIX_EXE -Pairs 1 -Output direct -BenchmarkArgs @('--rwr-dir','C:\Games and "Spaces"\')
     return
 }
-if ($env:FIX_RESUME -in 'bounded','changed') {
+if ($env:FIX_RESUME -in 'invalid','drill','bounded','changed') {
     $depth = if ($env:FIX_RESUME -eq 'bounded') { 2 } else { 1 }
+    $options = @{ Resume = $true }
+    if ($env:FIX_RESUME -in 'invalid','drill') {
+        $depth = 2
+        $options = @{ TestStopAt = 'AA-01-B' }
+        if ($env:FIX_RESUME -eq 'invalid') { $options.TestStopAt = 'AA-03-A' }
+    }
     & "$env:FIX_ROOT/scripts/Compare-LabBench.ps1" -Baseline $env:FIX_EXE -Pairs 1 -Output bounded `
         -BenchmarkArgs @('--rwr-dir','C:\Games and "Spaces"\') -Supervised -QueueDepth $depth `
-        -PeakMiB 128 -ResizeMiB 0 -Resume:($depth -eq 1)
+        -PeakMiB 128 -ResizeMiB 0 @options
     return
 }
 & "$env:FIX_ROOT/scripts/Compare-LabBench.ps1" -Baseline $env:FIX_EXE -Pairs 2 -CompareOverlay `
@@ -244,14 +257,30 @@ if ($env:FIX_RESUME -in 'bounded','changed') {
             direct = invoke("direct")
             self.assertEqual(direct.returncode, 0, direct.stdout + direct.stderr)
             self.assertTrue((base / "direct/AA-01-A/parsed.json").is_file())
+            invalid = invoke("invalid")
+            self.assertNotEqual(invalid.returncode, 0)
+            self.assertIn("exact LAB BENCH job label", invalid.stderr)
+            self.assertFalse((base / "bounded").exists())
+            drill = invoke("drill")
+            self.assertNotEqual(drill.returncode, 0)
+            self.assertIn("Test VRAM growth limit reached", drill.stderr)
+            manifest = base / "bounded/comparison.json"
+            failed = read(manifest)
+            self.assertEqual(failed["Sessions"][0]["TestStopAt"], "AA-01-B")
+            self.assertEqual(failed["Attempts"][0]["Status"], "failed")
+            self.assertFalse((base / "bounded/pairs.csv").exists())
+            rejected = read(base / "bounded/attempt-0001-2/result.json")
+            self.assertTrue(rejected["recovered"])
+            self.assertEqual(rejected["test_stop_growth_mib"], 32)
             bounded = invoke("bounded")
             self.assertEqual(bounded.returncode, 0, bounded.stdout + bounded.stderr)
             self.assertIn("complete | bounded-2", bounded.stdout)
-            manifest = base / "bounded/comparison.json"
             state = read(manifest)
+            self.assertEqual([a["Status"] for a in state["Attempts"]], ["failed", "accepted"])
+            self.assertNotIn("TestStopAt", state["Sessions"][1])
             self.assertEqual(state["Plan"]["QueueDepth"], 2)
             self.assertEqual(state["Conditions"]["Pacing"], "bounded-2")
-            for entry in state["Attempts"][0]["Runs"]:
+            for entry in state["Attempts"][1]["Runs"]:
                 self.assertEqual(entry["Observed"]["queue"]["oldest_waits"], 498)
                 self.assertEqual(entry["Observed"]["queue"]["elapsed_us"]["paused"], 300000)
             changed = invoke("changed")
@@ -280,14 +309,20 @@ if ($env:FIX_RESUME -in 'bounded','changed') {
             self.assertEqual([[r["Label"] for r in a["Runs"]] for a in state["Attempts"]], [
                 ["AA-01-A", "AA-01-B"], ["AA-02-B", "AA-02-A"], ["AA-02-B", "AA-02-A"],
                 ["AB-01-A", "AB-01-B"], ["AB-02-B", "AB-02-A"]])
-            with (output / "pairs.csv").open(encoding="utf-8-sig") as stream:
-                self.assertEqual(len(list(csv.DictReader(stream))), 40)
+            pairs = output / "pairs.csv"
+            with pairs.open(encoding="utf-8-sig") as stream:
+                rows = list(csv.DictReader(stream))
+                self.assertEqual(len(rows), 40)
+                self.assertEqual(len({(r["Series"], r["Pair"], r["Scenario"], r["Metric"])
+                                      for r in rows}), 40)
+            original_pairs = pairs.read_bytes()
             summary = output / "summary.csv"
             original = summary.read_bytes()
             summary.unlink()
             rebuilt = invoke("yes")
             self.assertEqual(rebuilt.returncode, 0, rebuilt.stdout + rebuilt.stderr)
             self.assertEqual(original, summary.read_bytes())
+            self.assertEqual(original_pairs, pairs.read_bytes())
             self.assertEqual(len(read(output / "comparison.json")["Attempts"]), 5)
 
 
