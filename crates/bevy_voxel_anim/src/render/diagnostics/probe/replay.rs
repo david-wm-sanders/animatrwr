@@ -472,7 +472,12 @@ fn wait_for_readback(device: &RenderDevice, results: &Buffer) {
         assert!(r.is_ok(), "probe map failed: {r:?}");
     });
     assert!(
-        device.poll(PollType::wait_indefinitely()).is_ok(),
+        device
+            .poll(PollType::Wait {
+                submission_index: None,
+                timeout: Some(std::time::Duration::from_secs(10)),
+            })
+            .is_ok_and(|status| status.wait_finished()),
         "probe poll failed"
     );
 }

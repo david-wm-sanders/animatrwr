@@ -55,7 +55,7 @@ fn read_samples(world: &World, layout: OutputLayout, blocked: bool) -> Vec<[u32;
     encoder.copy_buffer_to_buffer(buffer, 0, &staging, 0, buffer.size());
     world.resource::<RenderQueue>().submit([encoder.finish()]);
     staging.slice(..).map_async(MapMode::Read, |r| r.unwrap());
-    device.poll(PollType::wait_indefinitely()).unwrap();
+    device.poll(gpu_benchmark::readback_wait()).unwrap();
     let data = staging.slice(..).get_mapped_range().unwrap();
     if layout == OutputLayout::Packed {
         let halves: &[[u16; 4]] = bytemuck::cast_slice(&data);

@@ -6,7 +6,7 @@ This Rust and Bevy workspace previews and renders Running With Rifles voxel char
 
 | Area | Where to resume |
 | --- | --- |
-| Rendering | [00036 · Bound frame submission](.agent/plans/plan_00036_gpu_benchmark_harness.md#stage-1--bound-frame-submission) — Start with CPU-only checks. Keep [sparse surface timings paused](.agent/plans/plan_00035_surface_storage.md#3d2-restart-checklist) until scratch reuse and benchmark safeguards are verified. Track the [separate DX12 GPU-counted failure](.agent/plans/plan_00018_voxel_rendering.md#d2--verify-coverage-and-image-parity). |
+| Rendering | [00035 · Remaining motion checks](.agent/plans/plan_00035_surface_storage.md#remaining-motion-checks) — Review the [paused GPU timings](.agent/plans/plan_00035_surface_storage.md#3e4-results) before resuming. Use the [approved GPU benchmark harness](.agent/plans/archive/plan_00036_gpu_benchmark_harness.md#review-log). Track the [separate DX12 GPU-counted failure](.agent/plans/plan_00018_voxel_rendering.md#d2--verify-coverage-and-image-parity). |
 | Agent workflow | [00023 · Stage 1](.agent/plans/plan_00023_agent_guidance.md#stage-1--map-existing-guidance) — Review guidance and handovers. |
 
 Follow the user's current request. Refresh these links when priorities change or plans move.

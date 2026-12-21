@@ -20,5 +20,6 @@ half = "2.7.1"
 thiserror.workspace = true
 
 [dev-dependencies]
+gpu_benchmark = { path = "../../tools/gpu-benchmark" }
 # The workspace enables LightPlugin's gizmo systems even in a headless test.
 bevy = { workspace = true, features = ["bevy_gizmos"] }

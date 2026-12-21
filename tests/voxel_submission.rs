@@ -11,7 +11,7 @@ use bevy::{
     prelude::*,
     render::{
         Render, RenderApp, RenderSystems,
-        render_resource::{BufferDescriptor, BufferUsages, MapMode, PollType, TextureFormat},
+        render_resource::{BufferDescriptor, BufferUsages, MapMode, TextureFormat},
         renderer::{RenderDevice, RenderQueue},
         view::{
             NoIndirectDrawing,
@@ -80,7 +80,7 @@ fn verify_masks(
     queue.submit([encoder.finish()]);
     let slice = staging.slice(..);
     slice.map_async(MapMode::Read, |result| assert!(result.is_ok()));
-    assert!(device.poll(PollType::wait_indefinitely()).is_ok());
+    assert!(device.poll(gpu_benchmark::readback_wait()).is_ok());
     let mapped = slice.get_mapped_range();
     assert!(mapped.is_ok());
     let Ok(bytes) = mapped else {

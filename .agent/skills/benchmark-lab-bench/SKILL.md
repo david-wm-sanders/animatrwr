@@ -1,16 +1,19 @@
 ---
 name: benchmark-lab-bench
-description: Run animatrwr LAB BENCH and compare prebuilt releases with Compare-LabBench.ps1. Use for headless A/A noise checks, matched A/B timings, windowed controls, culling, skeleton overlay cost and geometry cache investigations.
+description: Run and resume supervised animatrwr LAB BENCH comparisons with Compare-LabBench.ps1. Use for serial latency, bounded throughput, headless A/A noise checks, matched A/B timings, windowed controls, culling, skeleton overlay cost and geometry cache investigations.
 ---
 
 # Benchmark LAB BENCH
 
-Use [Compare-LabBench.ps1](../../../scripts/Compare-LabBench.ps1) for comparisons. Use `animatrwr benchmark` for a single run. Both require a GPU and a compatible installed catalogue. Pressing `X` in the viewer opens the interactive grid without collecting samples.
+Start with [Compare-LabBench.ps1](../../../scripts/Compare-LabBench.ps1) and `-Supervised` for [matched comparisons](#run-matched-comparisons). Live runs require a GPU and a compatible installed catalogue. Pressing `X` in the viewer opens the interactive grid without collecting samples.
 
 ## Choose the measurement
 
 | Question | Recommended run |
 | --- | --- |
+| How long does one update take with the GPU drained? | Use supervised serial pacing, the default. Each update waits for its submitted work. |
+| How quickly can updates overlap? | Add `-QueueDepth 2` for bounded throughput. Playing and paused samples can overlap. Each window includes its final drain. Setup, warm-up and transitions stay serial. |
+| Which GPU pass is expensive? | Collect [GPU timestamps](../../../tools/gpu-benchmark/src/timestamps.rs) in a separate profiling run. Keep diagnostics out of wall timings. |
 | How noisy is this build today? | Supply `-Baseline` alone for A/A pairs of the same executable. |
 | Did a change affect performance? | Add `-Candidate` and `-Difference`. The runner measures A/A first, then A/B. |
 | How much do skeletons cost? | Use `-CompareOverlay` with one binary. Only the B runs of the A/B series enable sticks. |
@@ -49,46 +52,82 @@ Use this workflow when an experiment also needs evidence of rendering correctnes
 
 ## Run matched comparisons
 
-Use a fresh output directory per invocation. These PowerShell examples assume Windows release paths. Replace the two saved executable paths and example change description with the actual comparison.
+Use PowerShell, Python 3.11+ (`python` or `python3`), a current instrumented release and NVIDIA's `nvidia-smi` on PATH. Run from the repository root. Vulkan is the default. Select `-Backend dx12` in a separate series. On multi-GPU systems, use `nvidia-smi -L` and `-GpuUuid` to select the monitor. The renderer must independently match that board. Stop if telemetry is unavailable or ambiguous.
+
+**Budget first.** Estimate the largest additional allocation across both variants (`-PeakMiB`) and any extra overlap while replacing resources (`-ResizeMiB`, explicitly zero if none). Use [the qualified Low full-grid example](../../plans/archive/plan_00036_gpu_benchmark_harness.md#4d-serial-pilot--a95eb04) below only for a comparable workload. For new workloads, estimate memory and qualify one small case before a series. Never lower an estimate just to pass admission.
 
 ```powershell
 $compare = '.\scripts\Compare-LabBench.ps1'
-$out = "target/headless-review/$(git rev-parse --short HEAD)/$(Get-Date -Format yyyyMMdd-HHmmss)"
-
-# Choose one. Both comparison modes already include their own A/A controls.
-& $compare -Baseline $exe -Output "$out/noise"
-& $compare -Baseline $exe -CompareOverlay -Output "$out/overlay"
-& $compare -Baseline .\target\baseline.exe -Candidate .\target\candidate.exe `
-    -Difference 'Change cache allocation' -Output "$out/cache"
+$out = "target/gpu-benchmark/aa-$(Get-Date -Format yyyyMMdd-HHmmss)"
+$trial = @{
+    Supervised = $true
+    Baseline = $exe
+    Output = $out
+    RenderPath = 'vertex-direct'
+    BenchmarkArgs = @('--package','game/vanilla')
+    Preset = 'quick'
+    Pairs = 2
+    PeakMiB = 3072
+    ResizeMiB = 256
+    ReserveMiB = 2048
+}
+& $compare @trial -DryRun
 ```
 
+The preview checks the plan and executable hashes offline. Review the order and flags, then run `& $compare @trial` for four headless processes, AB then BA, with the same build on both sides. Live admission checks memory before launch and at the child's request. Two pairs suffice for a smoke check. Use four for an order-balanced noise estimate.
+
+- For a new throughput series, set `$trial.QueueDepth = 2` **before** the preview. Keep pacing identical across both sides. Use a fresh output directory under `target/` for every new series.
+- Add `-CompareOverlay` to test sticks, or `-Candidate .\target\candidate.exe -Difference 'Change cache allocation'` for another build. Include the same options in the preview and any resume. Check the budget for the heavier variant.
 - The default is three Quick pairs per series, alternating AB, BA, AB. That makes six fresh processes for A/A alone or twelve with A/B. Use `-Pairs` to change repetitions and `-Preset standard` to increase samples per run.
-- Use `-Grid partial` or `-Skeleton overlay` for **both** sides. Pass other shared options as individual arguments, for example `-BenchmarkArgs @('--package','game/vanilla.winter','--animations-from','game/vanilla')`.
+- Use `-Grid partial` or `-Skeleton overlay` for **both** sides. Replace shared arguments together, for example `$trial.BenchmarkArgs = @('--package','game/vanilla.winter','--animations-from','game/vanilla')`.
 - Supply `-BaselineRevision`, `-CandidateRevision`, `-BaselineBuild` and `-CandidateBuild` when known. The script hashes binaries and checks for changes before each launch. The output directory name alone cannot identify the binaries.
-- For older window-only builds, use `-Windowed` for the whole series. If only the legacy adapter log is available, verify actual viewport, MSAA and locale separately. Older output formats may require manual comparison.
+- Older binaries without the supervisor handshake require a separate legacy comparison. Keep unsupervised, serial and two-frame timings in separate reports. Never retry a rejected supervised workload by silently removing its safeguards.
+
+### Stop and resume
+
+Stop on any failed attempt. Check `comparison.json` for the last attempt's error and inspect its directory. Keep the logs, events, telemetry and manifests together. A zero child exit alone cannot establish success.
+
+| Signal | Action |
+| --- | --- |
+| Admission rejected | Check the adapter and idle VRAM. Current use plus peak and overlap must stay below 85% and leave at least the reserve (minimum 2 GiB). A preflight failure can occur before any child logs exist. |
+| Memory warning or stop | At 75% review whole-board use. At 85% or below the free reserve the supervisor stops the owned workload. Sampled peaks can miss short spikes. |
+| Stalled or incomplete | Check `events.tsv` for the last completed frame and boundaries, then both logs. Allow 15 s without progress and 300 s per supervised comparison process. Treat missing telemetry or a missing handshake as failures. |
+| Recovery failed | Inspect `result.json` and `telemetry.jsonl`. Board use must return to within 256 MiB above idle within 10 s. Check other applications and wait for stable readings before considering a retry. |
+
+Reuse the **original** `$out` and arguments. Reconstruct them from the saved plan if the shell changed. The offline preview verifies the accepted prefix and lists outstanding jobs. On live resume an interrupted pair starts again in its original order. A previously accepted pair is reused only if its evidence matches.
+
+```powershell
+$state = Get-Content -Raw -LiteralPath "$out/comparison.json" | ConvertFrom-Json
+$state.Attempts | Format-Table Number,Group,Session,Status,Error
+& $compare @trial -Resume -DryRun
+```
+
+After resolving the cause and reviewing the preview, run `& $compare @trial -Resume`. A changed executable, plan, budget, queue depth, backend, driver, device, working directory or tracked environment requires a fresh series. Start fresh if the installed assets changed, accepted evidence is damaged or no manifest exists. Preserve the original evidence.
+
+**Recovery drills only.** For a fresh supervised series, `-TestStopAt AA-02-A` targets an exact job label from the preview. It adds a 32 MiB sampled growth trigger after frame progress while keeping every normal safeguard. The attempt always fails, even if the trigger is missed. Verify the test stop reason, process exit, recovery and partial reports. Omit `-TestStopAt` on resume. The whole interrupted pair must run again.
 
 ### Read the reports
 
-1. Check `comparison.json` and each run's `command.json`, `stdout.log`, `stderr.log` and `parsed.json`. Verify the intended change, package and library, adapter, driver, target, locale, model count and grid points. On rejection, inspect the failed run, correct the cause and start a fresh series. Never discard a slow pair just because it is slow.
-2. Read `pairs.csv` for individual A and B timings. The change is **B − A**, so positive means slower even in BA execution order. Percentages use A as the denominator.
-3. Read `summary.csv` for the median paired change, ranges and faster/slower/tied counts. `NoiseMs` is the largest absolute A/A change for that scenario and statistic. Fewer than three pairs or a change within noise is inconclusive. Check direction consistency and repeat with Standard before claiming a regression. The report is advisory.
+1. Require `Status=complete` in `comparison.json`. Only accepted pairs contribute. A partial series can have `pairs.partial.csv` and `summary.partial.csv` or no reports yet. Withhold conclusions until completion. Never discard a slow pair.
+2. Check each run's `command.json`, `stdout.log`, `stderr.log`, `result.json` and `parsed.json`. Verify package and library, adapter, driver, target, locale, model count, grid points, pacing, both memory boundaries and recovery. At depth two, `Observed.queue` records 498 oldest waits for Quick or 998 for Standard, two drains and elapsed microseconds per state.
+3. Read `pairs.csv` for individual A and B timings. The change is **B − A**, so positive means slower even in BA execution order. Percentages use A as the denominator.
+4. Read `summary.csv` for the median paired change, ranges and faster/slower/tied counts. `NoiseMs` is the largest absolute A/A change for that scenario and statistic. Fewer than three pairs or a change within noise is inconclusive. Check direction consistency and repeat with Standard before claiming a regression. The report is advisory.
 
 ```powershell
-# Full-grid overlay example. NoiseMs comes from the matching A/A controls.
-Import-Csv "$out/overlay/summary.csv" |
-    Where-Object { $_.Series -eq 'AB' -and $_.Metric -eq 'median_ms' -and $_.Scenario -in 'playing','paused' } |
-    Format-Table Scenario, DeltaMs, DeltaPct, NoiseMs, Faster, Slower, Assessment
+Import-Csv "$out/summary.csv" |
+    Where-Object { $_.Metric -eq 'median_ms' -and $_.Scenario -in 'playing','paused' } |
+    Format-Table Series, Scenario, DeltaMs, DeltaPct, NoiseMs, Faster, Slower, Assessment
 ```
 
 ### Verify renderer selection
 
-Current releases include all billboard paths. For a same-binary comparison pass `-BaselinePath vertex-direct -CandidatePath compute-direct` or `-BaselinePath compute-direct -CandidatePath compute-indirect` alongside `-Baseline` and a fresh `-Output`. The script runs the A/A control on the baseline path. Keep graphics flags out of `-BenchmarkArgs`. Check the requested and active paths, support, member count, calls, dispatches and reuse in each parsed report.
+For a same-binary comparison replace `-RenderPath` with `-BaselinePath vertex-direct -CandidatePath compute-direct` or `-BaselinePath compute-direct -CandidatePath compute-indirect`. If using the example above, remove the shared path with `$trial.Remove('RenderPath')` first. The script runs the A/A control on the baseline path. Keep graphics flags out of `-BenchmarkArgs`. Check the requested and active paths, support, member count, calls, dispatches and reuse in each parsed report.
 
 For two builds of the same renderer, use `-Baseline`, `-Candidate`, `-Difference` and a shared `-RenderPath gpu-indirect` (or another explicit path). This holds the renderer fixed across both A/A and A/B.
 
 Compare Medium indirect with High using `-BaselinePath compute-indirect -CandidatePath compact-indirect`. High uses `--graphics high` in standard builds. Check for `active=compute-indirect` on both sides and `compacted_members` equal to `members` on High. These count submitted character commands, including empty draws. Use [F7](../../../tools/voxel-visibility/README.md#live-visibility-diagnostics) outside timed runs for retained voxel counts. A bypass during measured frames or transitions invalidates a High run.
 
-For an older probe binary, use `-RenderPath compact-indirect -LegacyCompact` in a two-build comparison. The script then passes `--graphics medium --submission indirect --compact-voxels` to both builds. Keep the original feature flags in that binary’s build description.
+For historical comparisons only, `-LegacyCompact` is incompatible with `-Supervised`. With `-RenderPath compact-indirect` it passes `--graphics medium --submission indirect --compact-voxels` to both older probe binaries. Keep their original feature flags in each build description.
 
 Compare CPU-built and GPU-built commands with `-BaselinePath compute-indirect -CandidatePath gpu-indirect`. The latter requires native indirect count support. Its call count records submitted API calls. Its member total is the CPU visibility reference, so use a separate GPU readback test when verifying exact counts.
 
@@ -98,7 +137,20 @@ Check dispatch during playback, centre reuse while paused, vertex fallback and d
 
 ## Run a single benchmark
 
-The CLI defaults to a visible window with `AutoNoVsync`. Add `--headless` for an image with no presentation. The aliases `bench` and `lab` accept the same options.
+To qualify one process before pairing, run [supervise.py](../../../tools/gpu-benchmark/supervise.py) directly with a fresh output path. This example uses the Low pilot budget. Require a zero exit, both boundaries in `result.json`, no stop reason and successful recovery. Check the workload report separately.
+
+```powershell
+$out = "target/gpu-benchmark/pilot-$(Get-Date -Format yyyyMMdd-HHmmss)"
+python -B tools/gpu-benchmark/supervise.py --case lab-quick-low-full --backend vulkan `
+    --peak-mib 3072 --resize-mib 256 --reserve-mib 2048 --deadline 300 --output $out -- `
+    $exe benchmark --headless --preset quick --grid full --skeleton off `
+    --package game/vanilla --graphics low --submission direct
+if ($LASTEXITCODE) { throw "Stopped. Inspect $out before another run." }
+```
+
+### Ordinary CLI runs
+
+Direct CLI runs use the application's usual pacing without external memory supervision. The CLI defaults to a visible window with `AutoNoVsync`. Add `--headless` for an image with no presentation. The aliases `bench` and `lab` accept the same options.
 
 | Preset | Example using the release executable | Warmup per state | Samples per state | Grid cycles |
 | --- | --- | ---: | ---: | ---: |
@@ -107,9 +159,10 @@ The CLI defaults to a visible window with `AutoNoVsync`. Add `--headless` for an
 
 Append `--grid partial` to move to 30% of the full-grid camera distance. All characters still animate. Append `--skeleton overlay` to draw the green sticks.
 
-For a single run, save both streams under a fresh `$out`. In PowerShell, inspect the native exit code immediately. Bevy writes normal diagnostics to stderr.
+Save both streams under a fresh `$out`. In PowerShell, inspect the native exit code immediately. Bevy writes normal diagnostics to stderr.
 
 ```powershell
+$out = "target/gpu-benchmark/ordinary-$(Get-Date -Format yyyyMMdd-HHmmss)"
 New-Item -ItemType Directory -Path $out -ErrorAction Stop | Out-Null
 & $exe benchmark --headless > "$out/stdout.log" 2> "$out/stderr.log"
 if ($LASTEXITCODE) { throw "Benchmark failed. Inspect $out/stderr.log" }
@@ -117,6 +170,33 @@ Get-Content "$out/stdout.log"
 ```
 
 Require `LAB BENCH target=image` for headless or `target=window` for the visible control. Check size, scale, MSAA and all five timing rows. Reject missing or incomplete summaries even if a window closed normally. Keep screenshots and image comparisons in a different run.
+
+## Register a new workload
+
+For a custom serial fixture, follow the [surface trial](../../../crates/bevy_voxel_anim/src/render/surface/tests/overlap/visible/review/sparse_trial.rs). Run one instrumented release executable through the single-process supervisor. Replace the command after `--` and give the case a distinct label. Estimate peak buffers, attachments and scratch space in MiB, rounding up. Count old allocations that survive a resize separately. For example, 512 MiB of peak growth with 128 MiB of additional overlap uses `--peak-mib 512 --resize-mib 128`.
+
+Install the [driver](../../../tools/gpu-benchmark/src/lib.rs) on a synchronous Bevy app after render setup and before its first update. Request [admission](../../../tools/gpu-benchmark/src/supervision.rs) before allocating or resizing targets. The final timing request covers one fixed workload. In a fixture returning `std::io::Result<()>` with `app: &mut App` and a ready renderer, the core sequence is
+
+```rust
+use gpu_benchmark::{completed, install, supervision};
+
+assert!(std::env::var_os("RWR_GPU_GUARD").is_some());
+install(app, false);
+supervision::admit(app, "startup")?;
+// Allocate the scene here. Call admit again before each target change.
+supervision::admit_timing(app, "steady")?;
+for _ in 0..30 { app.update(); }
+let start = completed(app);
+supervision::boundary(app, "before")?;
+let clock = std::time::Instant::now();
+for _ in 0..250 { app.update(); }
+let elapsed = clock.elapsed();
+assert_eq!(completed(app), start + 250);
+supervision::boundary(app, "after")?;
+eprintln!("250 serial updates in {elapsed:?}");
+```
+
+Gate sampling on readiness and verify the expected draws, feature path and results in the fixture. Fail on missing work. The harness reports completed frames after the GPU wait. Keep setup, boundary acknowledgements and readbacks outside timing. For a runner-driven app, see [LAB BENCH](../../../src/plugins/viewer/benchmark.rs) for `install_if_supervised`, phase changes and queue windows. Independent fixtures remain serial.
 
 ## Interpret the measurements
 
@@ -147,6 +227,6 @@ Include the commands, package and library keys, conditions, repetitions and any 
 | --- | --- | --- | --- | ---: | ---: | ---: |
 | | | | | | | |
 
-For comparisons, include the target, binary identities, evidence directory, pair count, median paired change in ms and percent, A/A noise and direction consistency. State which submission paths were verified and any outstanding limits. Report cache changes and paused writes when measured.
+For comparisons, include the target, pacing, binary identities, evidence directory, pair count, median paired change in ms and percent, A/A noise and direction consistency. For supervised runs include the budget, peak growth over idle, recovery and any interrupted attempts. State which submission paths were verified and any outstanding limits. Report cache changes and paused writes when measured.
 
 See the [benchmark implementation](../../../src/plugins/viewer/benchmark.rs) for measurement boundaries, the [runtime cache](../../../crates/bevy_voxel_anim/src/cache.rs) for payload accounting and the [README](../../../README.md#benchmark-lab-bench) for user commands.

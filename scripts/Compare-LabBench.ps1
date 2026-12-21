@@ -23,6 +23,22 @@ Check legacy submission paths separately on the actual binaries.
 For legacy builds only, include experimental-compute-skinning or
 experimental-multi-draw in -BaselineBuild and -CandidateBuild to require
 the corresponding device capability logs.
+.PARAMETER Supervised
+Use the GPU harness with current binaries. Supply -PeakMiB and
+-ResizeMiB for the workload and any overlapping allocations. Use a fresh
+directory under target/. Defaults to Vulkan and a 2048 MiB reserve.
+.PARAMETER QueueDepth
+Supervised comparisons default to serial pacing (1). Select 2 to overlap
+measured frames on both sides. Changing depth requires a new series.
+.PARAMETER Resume
+Repeat the supervised command with -Resume. Verify completed pairs and
+retry both sides of an interrupted pair. Keep the original arguments.
+.PARAMETER DryRun
+Show the supervised process order without telemetry, launches or output.
+.PARAMETER TestStopAt
+Recovery drill for a fresh supervised series. Add a 32 MiB growth stop to
+one job label from -DryRun (e.g. AA-02-A). The attempt always fails.
+Inspect recovery, then omit this switch when resuming the original plan.
 .PARAMETER LegacyCompact
 Use the old Medium indirect --compact-voxels spelling for compact-indirect
 runs when comparing against a pre-promotion visibility-probe build.
@@ -39,6 +55,8 @@ param(
     [Parameter(Mandatory)][string] $Baseline,
     [Parameter(Mandatory, ParameterSetName='Build')][string] $Candidate,
     [Parameter(Mandatory, ParameterSetName='Build')][ValidatePattern('\S')][string] $Difference,
+    [Parameter(ParameterSetName='Control')]
+    [Parameter(ParameterSetName='Overlay')]
     [Parameter(ParameterSetName='Build')]
     [ValidateSet('vertex-direct','compute-direct','compute-indirect','gpu-indirect','compact-indirect')][string] $RenderPath,
     [Parameter(Mandatory, ParameterSetName='Overlay')][switch] $CompareOverlay,
@@ -53,6 +71,16 @@ param(
     [ValidateSet('off','overlay')][string] $Skeleton = 'off',
     [switch] $Windowed,
     [switch] $LegacyCompact,
+    [switch] $Supervised,
+    [ValidateRange(1,2)][int] $QueueDepth = 1,
+    [switch] $Resume,
+    [switch] $DryRun,
+    [ValidateNotNullOrEmpty()][string] $TestStopAt,
+    [ValidateSet('vulkan','dx12')][string] $Backend = 'vulkan',
+    [string] $GpuUuid,
+    [ValidateRange(1,2147483647)][int] $PeakMiB,
+    [ValidateRange(0,2147483647)][int] $ResizeMiB,
+    [ValidateRange(2048,2147483647)][int] $ReserveMiB = 2048,
     [string[]] $BenchmarkArgs = @(),
     [string] $BaselineRevision,
     [string] $BaselineBuild,
@@ -112,10 +140,12 @@ function Invoke-BenchProcess($Binary, [string[]] $Arguments, [string] $Directory
         if (!$process.WaitForExit(330000)) {
             $record.TimedOut = $true
             $process.Kill()
-            $process.WaitForExit()
+            if (!$process.WaitForExit(5000)) { throw 'Benchmark process failed to stop.' }
         }
         $record.ExitCode = $process.ExitCode
-        [Threading.Tasks.Task]::WaitAll(@($outTask, $errTask))
+        if (![Threading.Tasks.Task]::WaitAll([Threading.Tasks.Task[]]@($outTask, $errTask), 5000)) {
+            throw 'Benchmark output streams did not close.'
+        }
     } finally {
         if ($stdout) { $stdout.Dispose() }
         if ($stderr) { $stderr.Dispose() }
@@ -126,6 +156,16 @@ function Invoke-BenchProcess($Binary, [string[]] $Arguments, [string] $Directory
     return $record.ExitCode
 }
 
+$safetyOptions = 'Resume','DryRun','Backend','GpuUuid','PeakMiB','ResizeMiB','ReserveMiB','QueueDepth','TestStopAt'
+if (!$Supervised -and $safetyOptions.Where({ $PSBoundParameters.ContainsKey($_) }).Count) {
+    throw 'Safety, dry run and resume parameters require -Supervised.'
+}
+if ($Supervised) {
+    if ($LegacyCompact) { throw 'Legacy binaries lack the supervised timing protocol.' }
+    if (!$PeakMiB -or !$PSBoundParameters.ContainsKey('ResizeMiB')) {
+        throw 'Supply -PeakMiB and -ResizeMiB (zero if no overlap) for supervised runs.'
+    }
+}
 if ($CompareOverlay -and $Skeleton -ne 'off') { throw 'Overlay trial requires a sticks-off baseline.' }
 if ($LegacyCompact -and 'compact-indirect' -notin @($RenderPath, $BaselinePath, $CandidatePath)) {
     throw '-LegacyCompact requires a compact-indirect render path.'
@@ -140,12 +180,14 @@ $common += $BenchmarkArgs
 $a = Get-BenchBinary $Baseline $BaselineRevision $BaselineBuild
 $b = $a
 $series = @('AA')
-if ($Candidate) {
-    $b = Get-BenchBinary $Candidate $CandidateRevision $CandidateBuild
+if ($RenderPath) {
     $BaselinePath = $RenderPath
     $CandidatePath = $RenderPath
+}
+if ($Candidate) {
+    $b = Get-BenchBinary $Candidate $CandidateRevision $CandidateBuild
     $series += 'AB'
-} elseif ($CandidatePath) {
+} elseif ($PSCmdlet.ParameterSetName -eq 'Path') {
     if ($BaselinePath -eq $CandidatePath) { throw 'Choose different render paths for A/B.' }
     $Difference = "$BaselinePath vs $CandidatePath"
     $series += 'AB'
@@ -157,47 +199,85 @@ if ($Candidate) {
 }
 
 $root = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Output)
-if (Test-Path -LiteralPath $root) { throw "Choose a fresh output directory. '$root' already exists." }
-[void] (New-Item -ItemType Directory -Path $root)
-[ordered]@{ Baseline=$a; Candidate=$b; Difference=$Difference; Pairs=$Pairs; Target=$target
+$plan = [ordered]@{ Baseline=$a; Candidate=$b; Difference=$Difference; Pairs=$Pairs; Target=$target
     Arguments=$common; Skeleton=$Skeleton; CompareOverlay=$CompareOverlay.IsPresent
     BaselinePath=$BaselinePath; CandidatePath=$CandidatePath
-} | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $root 'comparison.json') -Encoding UTF8
+}
 
-$reference = $null
-$results = foreach ($kind in $series) {
+# Generate the same jobs for direct and supervised runs. One group is the
+# smallest reusable unit. Both members share a session and execution order.
+$groups = foreach ($kind in $series) {
     for ($i = 1; $i -le $Pairs; $i++) {
         $order = if ($i % 2) { 'AB' } else { 'BA' }
-        $runs = @{}
-        foreach ($side in $order.ToCharArray()) {
-            $label = '{0}-{1:D2}-{2}' -f $kind,$i,$side
-            $dir = Join-Path $root $label
-            [void] (New-Item -ItemType Directory -Path $dir)
+        $id = '{0}-{1:D2}' -f $kind,$i
+        $jobs = foreach ($side in $order.ToCharArray()) {
             $trial = $kind -eq 'AB' -and $side -eq 'B'
             $binary = if ($trial) { $b } else { $a }
             $overlay = if ($trial -and $CompareOverlay) { 'overlay' } else { $Skeleton.ToLowerInvariant() }
-            Write-Host "Running $label ($target, $Preset, $Grid, sticks $overlay)"
-            try {
-                $path = if ($trial) { $CandidatePath } else { $BaselinePath }
-                $arguments = $common + @('--skeleton',$overlay)
-                if ($path) { $arguments += Get-RenderArguments $path -LegacyCompact:$LegacyCompact }
-                $code = Invoke-BenchProcess $binary $arguments $dir
-                $stdout = [IO.File]::ReadAllText((Join-Path $dir 'stdout.log'))
-                $stderr = [IO.File]::ReadAllText((Join-Path $dir 'stderr.log'))
-                $run = Read-BenchReport $stdout $stderr $code $target $Preset $Grid $overlay $binary.Build $path
-                $run | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $dir 'parsed.json') -Encoding UTF8
-                if ($reference) {
-                    Assert-BenchMatch $reference $run -CompareOverlay:$CompareOverlay -ComparePath:($trial -and $PSCmdlet.ParameterSetName -eq 'Path') -CompareBuild:([bool]$Candidate)
-                }
-                if (!$reference -or !$reference.Display) { $reference = $run }
-                if (!$run.Display) { Write-Warning "$label uses legacy window metadata. Verify actual viewport, MSAA and locale separately." }
-                $runs[[string]$side] = $run
-            } catch {
-                throw "Invalid run $label in '$dir'. $($_.Exception.Message)"
+            $path = if ($trial) { $CandidatePath } else { $BaselinePath }
+            $arguments = $common + @('--skeleton',$overlay)
+            if ($path) { $arguments += Get-RenderArguments $path -LegacyCompact:$LegacyCompact }
+            [ordered]@{
+                Label="$id-$side"; Side=[string]$side; Binary=$binary; Arguments=$arguments
+                Target=$target; Preset=$Preset; Grid=$Grid; Skeleton=$overlay; RenderPath=$path
+                ComparePath=($trial -and $PSCmdlet.ParameterSetName -eq 'Path')
+                CompareBuild=[bool]$Candidate; CompareOverlay=$CompareOverlay.IsPresent
             }
         }
-        Get-BenchPair $runs.A $runs.B $kind $i $order
+        [ordered]@{ Id=$id; Series=$kind; Pair=$i; Order=$order; Runs=@($jobs) }
     }
+}
+
+if ($Supervised) {
+    $plan.Groups = @($groups)
+    $plan.Backend = $Backend.ToLowerInvariant()
+    $plan.GpuUuid = $GpuUuid
+    $plan.Budget = @{ peak=$PeakMiB; resize=$ResizeMiB; reserve=$ReserveMiB }
+    $plan.Grid = $Grid
+    $plan.Mode = 'lab'
+    # Preserve existing serial manifests, which predate the depth option.
+    if ($QueueDepth -ne 1) { $plan.QueueDepth = $QueueDepth }
+    # Pass the full argv arrays as JSON. Windows PowerShell's native argument
+    # quoting can otherwise change empty strings, quotes or trailing slashes.
+    $inputFile = [IO.Path]::GetTempFileName()
+    try {
+        [IO.File]::WriteAllText($inputFile, ($plan | ConvertTo-Json -Depth 12))
+        $options = @('--plan',$inputFile,'--output',$root,'--shell',(Get-Process -Id $PID).Path)
+        if ($Resume) { $options += '--resume' }
+        if ($DryRun) { $options += '--dry-run' }
+        if ($TestStopAt) { $options += @('--test-stop-at',$TestStopAt) }
+        $python = if (Get-Command python -ErrorAction SilentlyContinue) { 'python' } else { 'python3' }
+        & $python -B "$PSScriptRoot/../tools/gpu-benchmark/series.py" @options
+        if ($LASTEXITCODE) { throw "Supervised comparison failed (exit $LASTEXITCODE). See $root." }
+    } finally {
+        Remove-Item -LiteralPath $inputFile
+    }
+    return
+}
+
+if (Test-Path -LiteralPath $root) { throw "Choose a fresh output directory. '$root' already exists." }
+[void] (New-Item -ItemType Directory -Path $root)
+$plan | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $root 'comparison.json') -Encoding UTF8
+$reference = $null
+$results = foreach ($group in $groups) {
+    $runs = @{}
+    foreach ($job in $group.Runs) {
+        $label = $job.Label
+        $dir = Join-Path $root $label
+        [void] (New-Item -ItemType Directory -Path $dir)
+        Write-Host "Running $label ($target, $Preset, $Grid, sticks $($job.Skeleton))"
+        try {
+            $code = Invoke-BenchProcess $job.Binary $job.Arguments $dir
+            $run = Read-BenchAttempt $dir $job $code $reference
+            $run | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $dir 'parsed.json') -Encoding UTF8
+            if (!$reference -or !$reference.Display) { $reference = $run }
+            if (!$run.Display) { Write-Warning "$label uses legacy window metadata. Verify actual viewport, MSAA and locale separately." }
+            $runs[$job.Side] = $run
+        } catch {
+            throw "Invalid run $label in '$dir'. $($_.Exception.Message)"
+        }
+    }
+    Get-BenchPair $runs.A $runs.B $group.Series $group.Pair $group.Order
 }
 
 $results | Export-Csv -LiteralPath (Join-Path $root 'pairs.csv') -NoTypeInformation -Encoding UTF8

@@ -149,6 +149,7 @@ dependencies = [
  "bevy_voxel_anim",
  "clap",
  "clap_lex",
+ "gpu_benchmark",
  "png",
  "rwr_catalog",
  "sys-locale",
@@ -1722,6 +1723,7 @@ dependencies = [
  "bevy",
  "bevy_rwr_assets",
  "bytemuck",
+ "gpu_benchmark",
  "half",
  "thiserror 2.0.20",
 ]
@@ -2652,6 +2654,14 @@ dependencies = [
  "presser",
  "thiserror 2.0.20",
  "windows",
+]
+
+[[package]]
+name = "gpu_benchmark"
+version = "0.1.0"
+dependencies = [
+ "bevy",
+ "tempfile",
 ]
 
 [[package]]

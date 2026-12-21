@@ -84,19 +84,12 @@ impl Audit {
         ] {
             buffer.slice(..).map_async(MapMode::Read, |r| r.unwrap());
         }
-        device.poll(PollType::wait_indefinitely()).unwrap();
+        device.poll(gpu_benchmark::readback_wait()).unwrap();
         let full = self.winners[0].slice(..).get_mapped_range().unwrap();
         let compact = self.winners[1].slice(..).get_mapped_range().unwrap();
         let samples: &[[u32; 4]] = bytemuck::cast_slice(&full);
         let filtered: &[[u32; 4]] = bytemuck::cast_slice(&compact);
-        for (i, (a, b)) in samples.iter().zip(filtered).enumerate() {
-            // Empty samples define depth only. Occupied samples include
-            // depth bits, colour, alpha and the original point/layer ID.
-            assert_eq!(a[0], b[0], "depth at sample {i}");
-            if a[0] != (-1f32).to_bits() {
-                assert_eq!(a, b, "winner at sample {i}");
-            }
-        }
+        compare_winners(samples, filtered);
         let reference = self.reference.slice(..).get_mapped_range().unwrap();
         // The final readback is the 16 px scan. Compare the 3A full scan
         // and 8 px scan, including counters and linear overlay bits.
@@ -143,6 +136,18 @@ impl Audit {
 
 pub(super) fn skipped(lane: &Lane) -> u32 {
     bytemuck::cast_ref::<Lane, [u32; 8]>(lane)[3]
+}
+
+pub(super) fn compare_winners(samples: &[[u32; 4]], filtered: &[[u32; 4]]) {
+    assert_eq!(samples.len(), filtered.len());
+    for (i, (a, b)) in samples.iter().zip(filtered).enumerate() {
+        // Empty samples define depth only. Occupied samples include
+        // depth bits, colour, alpha and the original point/layer ID.
+        assert_eq!(a[0], b[0], "depth at sample {i}");
+        if a[0] != (-1f32).to_bits() {
+            assert_eq!(a, b, "winner at sample {i}");
+        }
+    }
 }
 
 // Matches visible.wgsl. The last four words are the linear overlay bits.

@@ -321,7 +321,7 @@ fn inspect(app: &App, camera: Entity, glass: bool) -> [usize; 2] {
     world.resource::<RenderQueue>().submit([encoder.finish()]);
     let samples = crate::render::surface::tests::readback::with_depth(world, atlas, &depth);
     staging.slice(..).map_async(MapMode::Read, |r| r.unwrap());
-    device.poll(PollType::wait_indefinitely()).unwrap();
+    device.poll(gpu_benchmark::readback_wait()).unwrap();
     let data = staging.slice(..).get_mapped_range().unwrap();
     let (images, overlay) = data.split_at(2 * usize::try_from(bytes).unwrap());
     let overlays = fixed.map(|_| {
@@ -474,17 +474,6 @@ fn stock_scene(hdr: bool) {
     assert_eq!(failed, [0; 2]);
 }
 
-// An offscreen loop lacks presentation backpressure. Measure one complete
-// frame at a time, including the wait in the reported host interval.
-pub(super) fn complete_frame(app: &mut App) {
-    app.update();
-    app.sub_app(RenderApp)
-        .world()
-        .resource::<RenderDevice>()
-        .poll(PollType::wait_indefinitely())
-        .unwrap();
-}
-
 // Separate release processes for host intervals and GPU timestamps. Both
 // modes retain the same allocations and render the same static geometry.
 #[test]
@@ -505,19 +494,14 @@ fn surface_cost_camera_colour() {
     {
         set_mode(&mut app, explicit);
         for _ in 0..60 {
-            complete_frame(&mut app);
+            app.update();
         }
         let label = format!("{}x{},{round},{explicit}", size.x, size.y);
         if profile {
-            gpu_spans(&mut app, &label, &paths, complete_frame);
+            gpu_spans(&mut app, &label, &paths, SAMPLES);
         } else {
-            let mut times = Vec::with_capacity(SAMPLES);
-            for _ in 0..SAMPLES {
-                let now = Instant::now();
-                complete_frame(&mut app);
-                times.push(now.elapsed().as_secs_f64() * 1000.);
-            }
-            report("wall", &label, &mut times);
+            serial_latency(&mut app, &label, SAMPLES);
+            driver::summary(&mut app, &label).unwrap();
             if let Some(report) = app
                 .sub_app(RenderApp)
                 .world()

@@ -6,11 +6,11 @@ use crate::plugins::viewer::{
 };
 use bevy::{
     app::PluginsState,
-    diagnostic::{DiagnosticPath, DiagnosticsStore},
+    diagnostic::DiagnosticPath,
     render::{
         RenderApp,
         diagnostic::RenderDiagnosticsPlugin,
-        render_resource::{PollType, TextureFormat},
+        render_resource::TextureFormat,
         renderer::{RenderAdapterInfo, RenderDevice},
         sync_world::RenderEntity,
         view::ViewTarget,
@@ -24,14 +24,6 @@ use std::{env, path::PathBuf};
 
 const HD: UVec2 = UVec2::new(1920, 1080);
 const QHD: UVec2 = UVec2::new(2560, 1440);
-
-fn update(app: &mut App) {
-    app.update();
-    app.world()
-        .resource::<RenderDevice>()
-        .poll(PollType::wait_indefinitely())
-        .unwrap();
-}
 
 fn start(prefs: VoxelRenderPreferences, gpu: bool) -> (App, Entity) {
     let mut app = App::new();
@@ -63,18 +55,20 @@ fn start(prefs: VoxelRenderPreferences, gpu: bool) -> (App, Entity) {
     if gpu {
         app.add_plugins(RenderDiagnosticsPlugin);
     }
+    gpu_benchmark::install(&mut app, gpu);
     while app.plugins_state() == PluginsState::Adding {
         bevy::tasks::tick_global_task_pools_on_main_thread();
     }
     app.finish();
     app.cleanup();
+    gpu_benchmark::supervision::admit(&mut app, "camera colour").unwrap();
     let begin = Instant::now();
     loop {
         assert!(
             begin.elapsed().as_secs() < 60,
             "catalogue startup timed out"
         );
-        update(&mut app);
+        app.update();
         let world = app.world_mut();
         if !world
             .resource::<rwr_catalog::integration::CatalogLoading>()
@@ -101,6 +95,7 @@ fn start(prefs: VoxelRenderPreferences, gpu: bool) -> (App, Entity) {
 }
 
 fn resize(app: &mut App, camera: Entity, size: UVec2) {
+    gpu_benchmark::supervision::admit(app, &format!("resize {size}")).unwrap();
     let image = Image::new_target_texture(size.x, size.y, TextureFormat::Rgba8UnormSrgb, None);
     let handle = app.world_mut().resource_mut::<Assets<Image>>().add(image);
     app.world_mut()
@@ -156,7 +151,7 @@ struct Pixels(Vec<u8>);
 
 fn capture(app: &mut App, camera: Entity, name: &str) {
     for _ in 0..32 {
-        update(app);
+        app.update();
     }
     let image = app
         .world()
@@ -171,7 +166,7 @@ fn capture(app: &mut App, camera: Entity, name: &str) {
         },
     );
     for _ in 0..120 {
-        update(app);
+        app.update();
         if let Some(Pixels(data)) = app.world_mut().remove_resource::<Pixels>() {
             let path = PathBuf::from(env::var_os("RWR_CAMERA_OUTPUT").unwrap());
             std::fs::create_dir_all(&path).unwrap();
@@ -232,28 +227,25 @@ fn measure(app: &mut App, label: &str, pass: &str) {
     // GPU timings cover the opaque pass only. Host intervals include the
     // rest of the view, UI, final SDR conversion and the completion wait.
     let path = DiagnosticPath::new("render/main_opaque_pass_3d/elapsed_gpu");
-    let mut previous = None;
     let mut samples = Vec::new();
-    for _ in 0..480 {
-        let start = Instant::now();
-        update(app);
-        match pass {
-            "wall" => samples.push(start.elapsed().as_secs_f64() * 1000.),
-            "gpu" => {
-                let m = app
-                    .world()
-                    .resource::<DiagnosticsStore>()
-                    .get_measurement(&path)
-                    .unwrap();
-                if previous != Some(m.time) {
-                    previous = Some(m.time);
-                    samples.push(m.value);
+    if pass == "gpu" {
+        let mut batch = gpu_benchmark::timestamps::Samples::next(app, 120, vec![path]);
+        for _ in 0..120 + gpu_benchmark::timestamps::DRAIN {
+            app.update();
+            if let Some(row) = batch.read(app) {
+                samples.push(row[0]);
+                if batch.complete() {
+                    break;
                 }
             }
-            _ => unreachable!(),
         }
-        if samples.len() == 120 {
-            break;
+        batch.verify(label);
+    } else {
+        assert_eq!(pass, "wall");
+        for _ in 0..120 {
+            let start = Instant::now();
+            app.update();
+            samples.push(start.elapsed().as_secs_f64() * 1000.);
         }
     }
     assert_eq!(samples.len(), 120);
@@ -281,7 +273,7 @@ fn camera_colour_review() {
         if scene == "partial" {
             app.world_mut().write_message(ToggleGrid);
             for _ in 0..20 {
-                update(&mut app);
+                app.update();
             }
             app.insert_resource(PartialGrid);
         }
@@ -300,7 +292,7 @@ fn camera_colour_review() {
             }
             let mut peak = 0;
             for _ in 0..60 {
-                update(&mut app);
+                app.update();
                 if pass == "memory" {
                     peak = peak.max(allocated(&app));
                 }

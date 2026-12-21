@@ -5,6 +5,7 @@ members = [
     "crates/rwr_data",
     "crates/bevy_rwr_assets",
     "crates/bevy_voxel_anim",
+    "tools/gpu-benchmark",
     "tools/hollowrwr",
 ]
 
@@ -62,6 +63,7 @@ catalog = "assets/localizations/localization.toml"
 workspace = true
 
 [dependencies]
+gpu_benchmark = { path = "tools/gpu-benchmark" }
 thiserror.workspace = true
 bevy_enhanced_input = { version = "0.27.2", default-features = false }
 bevy_fluent_typed = { version = "0.5.0", features = ["codegen"] }

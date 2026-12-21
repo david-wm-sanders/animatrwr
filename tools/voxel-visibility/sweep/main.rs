@@ -8,9 +8,9 @@ use bevy::{
     diagnostic::DiagnosticsStore,
     prelude::*,
     render::{
-        Extract, ExtractSchedule, Render, RenderApp, RenderSystems,
+        Extract, ExtractSchedule, RenderApp,
         diagnostic::{DiagnosticsRecorder, RecordDiagnostics, RenderDiagnosticsPlugin},
-        render_resource::{Buffer, BufferInitDescriptor, BufferUsages, PollType},
+        render_resource::{Buffer, BufferInitDescriptor, BufferUsages},
         renderer::{PendingCommandBuffers, RenderDevice, RenderGraph, RenderGraphSystems},
     },
 };
@@ -115,8 +115,9 @@ fn main() -> Result<AppExit, Box<dyn std::error::Error>> {
     // There is no swapchain to limit queued work. Without this fence a slow
     // close-up can still be rendering when the host reaches the next grid.
     // Use the same single-flight policy for every path and measurement mode.
-    app.sub_app_mut(RenderApp)
-        .add_systems(Render, wait_for_gpu.in_set(RenderSystems::Cleanup));
+    if !gpu_benchmark::supervision::install_if_supervised(&mut app) {
+        gpu_benchmark::install(&mut app, false);
+    }
     app.sub_app_mut(RenderApp).insert_resource(VisibilitySweep {
         cutoff_px: opts.cutoff,
         count_work: opts.mode == Mode::Counts,
@@ -153,18 +154,6 @@ fn main() -> Result<AppExit, Box<dyn std::error::Error>> {
             },
         );
     Ok(app.run())
-}
-
-fn wait_for_gpu(device: Res<RenderDevice>) {
-    assert!(
-        device
-            .poll(PollType::Wait {
-                submission_index: None,
-                timeout: Some(Duration::from_secs(10)),
-            })
-            .is_ok(),
-        "Sweep GPU wait failed"
-    );
 }
 
 // Record a source-frame marker through the same asynchronous readback as
@@ -238,6 +227,7 @@ struct Scene<'w, 's> {
 
 fn drive(
     opts: Res<Options>,
+    mut timing: Option<ResMut<gpu_benchmark::supervision::Phase>>,
     mut sweep: ResMut<Sweep>,
     mut tag: ResMut<Tag>,
     mut scene: Scene,
@@ -255,10 +245,19 @@ fn drive(
     tag.0 = 0;
     let index = sweep.point;
     let n = opts.distances.len();
+    if index == 0
+        && sweep.frame == START / 2
+        && let Some(phase) = timing.as_deref_mut()
+    {
+        *phase = gpu_benchmark::supervision::Phase::Measuring;
+    }
     if index == n + 2 {
         // Drain outstanding GPU diagnostics before writing the file.
         sweep.frame += 1;
         if sweep.frame == 16 {
+            if let Some(mut phase) = timing {
+                *phase = gpu_benchmark::supervision::Phase::Finished;
+            }
             exit.write(AppExit::Success);
         }
         return;

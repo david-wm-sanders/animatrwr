@@ -360,7 +360,7 @@ impl Probe {
         self.staging
             .slice(..)
             .map_async(MapMode::Read, |r| r.unwrap());
-        device.poll(PollType::wait_indefinitely()).unwrap();
+        device.poll(gpu_benchmark::readback_wait()).unwrap();
     }
 }
 

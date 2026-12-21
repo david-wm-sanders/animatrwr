@@ -1,8 +1,10 @@
 //! D.6. Fixed poses only. Cache the screen layout, never a visibility result.
 //! Run each path in its own release test process on the same idle adapter.
 mod camera_colour;
+use gpu_benchmark::{self as driver, supervision};
 mod occupancy;
 mod output;
+mod profile;
 mod sparse_trial;
 
 use super::*;
@@ -33,6 +35,8 @@ enum Path {
 
 #[derive(Resource)]
 struct Fixed {
+    recorded: std::sync::atomic::AtomicU32,
+    compact: bool,
     gather: Gather,
     scan: Scan,
     prep: std::sync::Mutex<Vec<[f64; 2]>>,
@@ -64,13 +68,24 @@ impl Fixed {
         let route = world.resource::<Route>();
         let view = world.get::<ExtractedView>(route.view).unwrap();
         let mut layout = route.layout(app.world(), world, view);
-        let size = view.viewport.zw();
         let pool = tiles.map(|(side, capacity)| {
             sparse::Pool::new(world.resource(), &mut layout, side, capacity)
                 .expect("unsupported sparse surface budget or device limits")
         });
-        let storage_side = pool.as_ref().map_or(1, |p| p.side);
-        let scratch = Scratch::new(world.resource(), size, &layout, pool);
+        let scratch = Scratch::new(world, &layout, pool, None);
+        Self::assemble(app, mixed, output, layout, scratch)
+    }
+
+    fn assemble(
+        app: &App,
+        mixed: bool,
+        output: OutputLayout,
+        layout: Layout,
+        scratch: Scratch,
+    ) -> Self {
+        let route = app.sub_app(RenderApp).world().resource::<Route>();
+        let storage_side = scratch.pool.as_ref().map_or(1, |p| p.side);
+        let size = layout.size;
         let compositor = Compositor::build(app, Some(size), output, storage_side);
         let draws = route.draws.iter().map(|(id, _)| *id).collect::<Vec<_>>();
         let fades = (0..draws.len())
@@ -84,7 +99,9 @@ impl Fixed {
             layout.bytes
         );
         Self {
-            gather: if tiles.is_some() {
+            recorded: default(),
+            compact: true,
+            gather: if scratch.pool.is_some() {
                 Gather::Batched
             } else {
                 Gather::Individual
@@ -128,7 +145,7 @@ impl Fixed {
             return;
         }
         for (i, kind) in ["build_cpu", "upload_cpu"].into_iter().enumerate() {
-            let mut samples: Vec<_> = times.iter().rev().take(SAMPLES).map(|t| t[i]).collect();
+            let mut samples: Vec<_> = times.iter().take(SAMPLES).map(|t| t[i]).collect();
             assert_eq!(samples.len(), SAMPLES);
             report(kind, label, &mut samples);
         }
@@ -154,6 +171,14 @@ fn record(world: &World, mut ctx: RenderContext) {
 }
 
 fn compose_layers(world: &World, ctx: &mut RenderContext, fixed: &Fixed) {
+    let id = driver::attempted(world);
+    assert_ne!(
+        fixed
+            .recorded
+            .swap(id, std::sync::atomic::Ordering::Relaxed),
+        id,
+        "duplicate trial pass"
+    );
     let route = world.resource::<Route>();
     assert!(route.draws.iter().map(|(id, _)| id).eq(&fixed.draws));
     assert_eq!(world.resource::<DrawGroups>().atlas_view, Some(route.view));
@@ -168,12 +193,22 @@ fn compose_layers(world: &World, ctx: &mut RenderContext, fixed: &Fixed) {
     let diag = recorder.as_deref();
     let encoder = ctx.command_encoder();
     let comp = &fixed.compositor;
-    let stats = frame.gather(encoder, comp, fixed.gather, true, diag);
+    // Only the untimed reference draws every voxel without visibility compaction.
+    let capture = world.get_resource::<sparse_trial::BeforeSort>();
+    let stats = frame.gather(encoder, comp, fixed.gather, fixed.compact, diag);
     fixed.stats.get_or_init(|| stats);
+    if let Some(reading) = world.get_resource::<sparse_trial::Demand>() {
+        reading.record(
+            world.resource(),
+            encoder,
+            fixed.scratch.pool.as_ref().unwrap(),
+        );
+    }
     // Sorting reuses the owner word for links. Preserve it only in the
     // untimed sparse comparison, after all pages have been gathered.
-    if let Some(copy) = world.get_resource::<sparse_trial::BeforeSort>() {
-        encoder.copy_buffer_to_buffer(&fixed.scratch.winners, 0, &copy.0, 0, copy.0.size());
+    if let Some(pass) = capture {
+        let copy = &pass.winners;
+        encoder.copy_buffer_to_buffer(&fixed.scratch.winners, 0, copy, 0, copy.size());
     }
     let directory = fixed.candidates(world.resource(), diag.is_some());
     let span = diag.time_span(encoder, "rectangle_scan");
@@ -188,13 +223,24 @@ fn compose_layers(world: &World, ctx: &mut RenderContext, fixed: &Fixed) {
     span.end(encoder);
 }
 
+fn verify_trial(world: &World) {
+    if let Some(fixed) = world.get_resource::<Fixed>() {
+        assert_eq!(
+            fixed.recorded.load(std::sync::atomic::Ordering::Relaxed),
+            driver::attempted(world),
+            "trial pass skipped"
+        );
+    }
+}
+
 fn setup(path: Path, profile: bool) -> App {
     let prefs = if path == Path::Medium {
         VoxelRenderPreferences::new(VoxelPath::ComputeIndirect, default())
     } else {
         VoxelRenderPreferences::compacted()
     };
-    headless_path(prefs, |app| {
+    let mut app = headless_path(prefs, |app| {
+        driver::install(app, profile);
         if profile {
             app.add_plugins(RenderDiagnosticsPlugin);
             app.sub_app_mut(RenderApp).insert_resource(VisibilitySweep {
@@ -206,13 +252,19 @@ fn setup(path: Path, profile: bool) -> App {
             let render = app.sub_app_mut(RenderApp);
             hybrid::before_compaction(render, redirect);
             render.add_systems(
+                bevy::render::renderer::RenderGraph,
+                verify_trial.after(bevy::render::renderer::RenderGraphSystems::Submit),
+            );
+            render.add_systems(
                 Core3d,
                 record
                     .after(Core3dSystems::MainPass)
                     .before(Core3dSystems::EarlyPostProcess),
             );
         }
-    })
+    });
+    supervision::admit(&mut app, "startup").unwrap();
+    app
 }
 
 fn single(app: &mut App) -> Entity {
@@ -312,17 +364,24 @@ fn resize(app: &mut App, camera: Entity, side: u32) {
 }
 
 fn resize_view(app: &mut App, camera: Entity, size: UVec2) {
-    let image = target(app, size.x, size.y);
-    app.world_mut().entity_mut(camera).insert(image);
-    for _ in 0..10 {
-        app.update();
-    }
+    replace_target(app, camera, size);
     let view = app.world().get::<RenderEntity>(camera).unwrap().id();
     let world = app.sub_app(RenderApp).world();
     assert_eq!(
         world.get::<ExtractedView>(view).unwrap().viewport.zw(),
         size
     );
+}
+
+fn replace_target(app: &mut App, camera: Entity, size: UVec2) {
+    supervision::admit(app, &format!("resize {}x{}", size.x, size.y)).unwrap();
+    let start = driver::completed(app);
+    let image = target(app, size.x, size.y);
+    app.world_mut().entity_mut(camera).insert(image);
+    for _ in 0..10 {
+        app.update();
+    }
+    assert_eq!(driver::completed(app), start + 10);
 }
 
 fn run(path: Path, profile: bool, grid: Scene) {
@@ -378,9 +437,9 @@ fn run(path: Path, profile: bool, grid: Scene) {
                 app.update();
             }
             if profile {
-                gpu(&mut app, &label, path, App::update);
+                gpu(&mut app, &label, path, SAMPLES);
             } else {
-                wall(&mut app, &label, App::update);
+                wall(&mut app, &label);
             }
             let render = app.sub_app_mut(RenderApp);
             if let Some(fixed) = render.world_mut().remove_resource::<Fixed>() {
@@ -403,27 +462,48 @@ fn report(kind: &str, label: &str, values: &mut [f64]) {
     eprintln!("sample,{label},{kind},{median:.6},{p95:.6}");
 }
 
-fn wall(app: &mut App, label: &str, step: fn(&mut App)) {
-    let mut times = Vec::new();
-    for _ in 0..SAMPLES {
+fn serial_latency(app: &mut App, label: &str, samples: usize) {
+    let start = driver::completed(app);
+    // Keep the supervisor's file I/O outside the measured interval.
+    let mut guard = app
+        .sub_app_mut(RenderApp)
+        .world_mut()
+        .remove_resource::<supervision::Guard>();
+    let mut times = Vec::with_capacity(samples);
+    for _ in 0..samples {
         let now = Instant::now();
-        step(app);
+        app.update();
         times.push(now.elapsed().as_secs_f64() * 1000.);
+        if let Some(guard) = &mut guard {
+            guard.progress(driver::completed(app), false).unwrap();
+        }
     }
-    report("wall", label, &mut times);
+    if let Some(guard) = guard {
+        app.sub_app_mut(RenderApp).insert_resource(guard);
+    }
+    assert_eq!(
+        usize::try_from(driver::completed(app) - start).unwrap(),
+        samples
+    );
+    report("serial_frame_ms", label, &mut times);
+}
+
+fn wall(app: &mut App, label: &str) {
+    serial_latency(app, label, SAMPLES);
     // Collect allocator peaks outside both timing loops.
     let mut peak = None;
     for _ in 0..16 {
-        step(app);
+        app.update();
         let device = app.sub_app(RenderApp).world().resource::<RenderDevice>();
         if let Some(r) = device.wgpu_device().generate_allocator_report() {
             peak = peak.max(Some(r.total_allocated_bytes));
         }
     }
     eprintln!("memory,{label},{peak:?}");
+    driver::summary(app, label).unwrap();
 }
 
-fn gpu(app: &mut App, label: &str, path: Path, step: fn(&mut App)) {
+fn gpu(app: &mut App, label: &str, path: Path, samples: usize) {
     // Ignore stale High spans left in the store after the trial took over.
     let mut names = vec!["main_opaque_pass_3d".to_owned()];
     if path == Path::High {
@@ -435,68 +515,33 @@ fn gpu(app: &mut App, label: &str, path: Path, step: fn(&mut App)) {
         }
         names.extend(["rectangle_scan", "surface_blend"].map(str::to_owned));
     }
-    gpu_spans(app, label, &names, step);
+    gpu_spans(app, label, &names, samples);
 }
 
-fn gpu_spans(app: &mut App, label: &str, names: &[String], step: fn(&mut App)) {
-    let mut spans = BTreeMap::<String, Vec<f64>>::new();
-    let mut last = None;
-    for _ in 0..SAMPLES * 4 {
-        step(app);
-        let store = app.world().resource::<DiagnosticsStore>();
-        let mut samples = Vec::new();
-        for name in names {
-            let key = DiagnosticPath::new(format!("render/{name}/elapsed_gpu"));
-            let m = store
-                .get(&key)
-                .and_then(|d| d.measurement())
-                .unwrap_or_else(|| panic!("missing GPU timestamp for {name}"));
-            samples.push((name, m));
-        }
-        let Some((_, first)) = samples.first() else {
-            continue;
-        };
-        if Some(first.time) == last || samples.iter().any(|(_, m)| m.time != first.time) {
-            continue;
-        }
-        last = Some(first.time);
-        let total = samples.iter().map(|(_, m)| m.value).sum();
-        if let Some(fixed) = app.sub_app(RenderApp).world().get_resource::<Fixed>() {
-            let mut cpu = 0.;
-            let mut gpu = 0.;
-            for i in 0..fixed.layout.pages.len() {
-                let span = format!("render/page{i}_gather/elapsed_");
-                let duration = |kind: &str| {
-                    let measurement = store
-                        .get(&DiagnosticPath::new(format!("{span}{kind}")))
-                        .unwrap()
-                        .measurement()
-                        .unwrap();
-                    assert_eq!(measurement.time, first.time);
-                    measurement.value
-                };
-                cpu += duration("cpu");
-                gpu += duration("gpu");
-            }
-            spans.entry("gather_cpu".into()).or_default().push(cpu);
-            spans.entry("gather_gpu".into()).or_default().push(gpu);
-        }
-        for (name, m) in samples {
-            spans.entry(name.clone()).or_default().push(m.value);
-        }
-        let totals = spans.entry("sum".into()).or_default();
-        totals.push(total);
-        if totals.len() == SAMPLES {
+fn gpu_spans(app: &mut App, label: &str, names: &[String], samples: usize) {
+    let pages = app
+        .sub_app(RenderApp)
+        .world()
+        .get_resource::<Fixed>()
+        .map_or(0, |fixed| {
+            // Exclude warm-up. Only the requested frames count, before drain.
+            fixed.prep.lock().unwrap().clear();
+            fixed.layout.pages.len()
+        });
+    let first = driver::completed(app) + 1;
+    let mut batch = profile::Batch::new(first, samples, names, pages);
+    for _ in 0..samples + profile::DRAIN {
+        app.update();
+        batch.observe(
+            app.world().resource::<DiagnosticsStore>(),
+            driver::completed(app),
+        );
+        if batch.complete() {
             break;
         }
     }
-    let gather_totals =
-        usize::from(app.sub_app(RenderApp).world().contains_resource::<Fixed>()) * 2;
-    assert_eq!(spans.len(), names.len() + 1 + gather_totals);
-    for (name, mut values) in spans {
-        assert_eq!(values.len(), SAMPLES);
-        report(&name, label, &mut values);
-    }
+    driver::summary(app, label).unwrap();
+    batch.report(label);
 }
 
 // Exercise the exact in-schedule path used by the timing fixture, including

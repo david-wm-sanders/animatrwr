@@ -1,4 +1,4 @@
-//! Opt-in release fixture. Wall samples use the normal renderer. Collect GPU
+//! Opt-in release fixture. Wall samples include a serial GPU wait. Collect GPU
 //! spans separately so queries and the extra resolve control cannot affect them.
 use super::{
     headless_with, ids,
@@ -8,7 +8,7 @@ use super::{
 use crate::{VoxelPath, VoxelRenderStatus, VoxelSurfaceOpacity};
 use bevy::{
     core_pipeline::schedule::{Core3d, Core3dSystems},
-    diagnostic::{DiagnosticPath, DiagnosticsStore},
+    diagnostic::DiagnosticPath,
     prelude::*,
     render::{
         RenderApp,
@@ -57,6 +57,7 @@ struct Fixture {
 impl Fixture {
     fn new(profile: bool) -> Self {
         let mut app = headless_with(|app| {
+            gpu_benchmark::install(app, profile);
             if profile {
                 app.add_plugins(RenderDiagnosticsPlugin);
                 app.sub_app_mut(RenderApp).add_systems(
@@ -67,12 +68,13 @@ impl Fixture {
                 );
             }
         });
+        gpu_benchmark::supervision::admit(&mut app, "surface cost").unwrap();
         let adapter = app
             .sub_app(RenderApp)
             .world()
             .resource::<RenderAdapterInfo>();
         eprintln!(
-            "Surface timing on {} {:?}, GPU diagnostics={profile}",
+            "Surface timing on {} {:?}, GPU diagnostics={profile}, pacing=serial",
             adapter.name, adapter.backend
         );
         let camera = reference_camera(&mut app);
@@ -98,6 +100,7 @@ impl Fixture {
     }
 
     fn resize(&mut self, size: UVec2) {
+        gpu_benchmark::supervision::admit(&mut self.app, &format!("resize {size}")).unwrap();
         let image = target(&mut self.app, size.x, size.y);
         self.app.world_mut().entity_mut(self.camera).insert(image);
         update_until(&mut self.app, |a| {
@@ -219,29 +222,21 @@ fn surface_gpu_spans() {
         for (name, opacity) in MODES.into_iter().skip(1) {
             scene.warm(opacity);
             let mut spans = [const { Vec::new() }; 3];
-            let mut previous = None;
-            for _ in 0..COUNT * 3 {
+            let mut batch =
+                gpu_benchmark::timestamps::Samples::next(&scene.app, COUNT, paths.to_vec());
+            for _ in 0..COUNT + gpu_benchmark::timestamps::DRAIN {
                 scene.app.update();
                 scene.verify(true);
-                let store = scene.app.world().resource::<DiagnosticsStore>();
-                let measurements = paths.each_ref().map(|path| {
-                    store
-                        .get(path)
-                        .and_then(|d| d.measurement())
-                        .expect("GPU timestamps required")
-                });
-                let time = measurements[0].time;
-                if previous == Some(time) || measurements.iter().any(|v| v.time != time) {
-                    continue;
-                }
-                previous = Some(time);
-                for (span, m) in spans.iter_mut().zip(measurements) {
-                    span.push(m.value);
-                }
-                if spans[0].len() == COUNT {
-                    break;
+                if let Some(row) = batch.read(&scene.app) {
+                    for (span, value) in spans.iter_mut().zip(row) {
+                        span.push(value);
+                    }
+                    if batch.complete() {
+                        break;
+                    }
                 }
             }
+            batch.verify(name);
             for (values, path) in spans.iter_mut().zip(&paths) {
                 assert_eq!(values.len(), COUNT);
                 let (median, p95) = summary(values);

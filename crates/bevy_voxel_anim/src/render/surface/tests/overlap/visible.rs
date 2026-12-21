@@ -169,10 +169,27 @@ fn root(main: &World, world: &World, draw: Entity) -> Entity {
 
 impl Route {
     fn layout(&self, main: &World, world: &World, view: &ExtractedView) -> Layout {
+        let limits = world.resource::<RenderDevice>().limits();
+        self.try_layout(
+            main,
+            world,
+            view,
+            limits
+                .max_storage_buffer_binding_size
+                .min(limits.max_buffer_size),
+        )
+        .expect("complete visible set must fit the trial budget")
+    }
+
+    fn try_layout(
+        &self,
+        main: &World,
+        world: &World,
+        view: &ExtractedView,
+        max_bytes: u64,
+    ) -> Option<Layout> {
         let size = view.viewport.zw();
         let projection = CameraData::new(view);
-        let device = world.resource::<RenderDevice>();
-        let limits = device.limits();
         pack(
             self.draws.iter().map(|(draw, _)| {
                 let rect = projection.bounds(main, root(main, world, *draw), size);
@@ -184,11 +201,8 @@ impl Route {
                 }
             }),
             size,
-            limits
-                .max_storage_buffer_binding_size
-                .min(limits.max_buffer_size),
+            max_bytes,
         )
-        .expect("complete visible set must fit the trial budget")
     }
 }
 
@@ -201,6 +215,7 @@ struct Compositor {
 }
 
 struct Scratch {
+    visibility: Buffer,
     atlas: Attachments,
     winners: Buffer,
     rects: Buffer,
@@ -291,7 +306,7 @@ impl Compositor {
             layout.pages.reverse();
         }
 
-        let scratch = Scratch::new(device, size, &layout, None);
+        let scratch = Scratch::new(world, &layout, None, None);
         let audit = audit::Audit::new(device, &layout);
         let fades = route
             .draws
@@ -354,11 +369,33 @@ impl Compositor {
 
 impl Scratch {
     fn new(
-        device: &RenderDevice,
-        size: UVec2,
+        world: &World,
         layout: &Layout,
         pool: Option<sparse::Pool>,
+        reuse: Option<Buffer>,
     ) -> Self {
+        let size = layout.size;
+        let device = world.resource::<RenderDevice>();
+        let route = world.resource::<Route>();
+        let (_, ranges) = world.resource::<SkinningScratch>().posed_centres().unwrap();
+        let (bytes, compaction) = hybrid::surface_budget(
+            size,
+            &route.members,
+            &layout.pages,
+            ranges,
+            &device.limits(),
+        )
+        .expect("unsupported surface visibility budget");
+        let visibility = device.create_buffer(&BufferDescriptor {
+            label: Some("Shared atlas page visibility"),
+            size: bytes,
+            usage: BufferUsages::STORAGE | BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        eprintln!(
+            "scratch,visibility_bytes={bytes},compaction_bytes_per_frame={compaction},pages={}",
+            layout.pages.len()
+        );
         let atlas = Attachments::new(
             device,
             Extent3d {
@@ -367,18 +404,23 @@ impl Scratch {
                 depth_or_array_layers: 1,
             },
         );
-        let winners = device.create_buffer(&BufferDescriptor {
-            label: Some("all page winners"),
-            size: pool.as_ref().map_or(layout.bytes, |p| p.bytes),
-            usage: BufferUsages::STORAGE | BufferUsages::COPY_SRC,
-            mapped_at_creation: false,
+        let winner_bytes = pool.as_ref().map_or(layout.bytes, |p| p.bytes);
+        let winners = reuse.unwrap_or_else(|| {
+            device.create_buffer(&BufferDescriptor {
+                label: Some("all page winners"),
+                size: winner_bytes,
+                usage: BufferUsages::STORAGE | BufferUsages::COPY_SRC,
+                mapped_at_creation: false,
+            })
         });
+        assert_eq!(winners.size(), winner_bytes);
         let rects = device.create_buffer_with_data(&BufferInitDescriptor {
             label: Some("Surface bounds in draw order"),
             contents: bytemuck::cast_slice(&layout.words),
             usage: BufferUsages::STORAGE,
         });
         Self {
+            visibility,
             atlas,
             winners,
             rects,
@@ -487,6 +529,7 @@ impl Frame<'_> {
                     view,
                     route.compact.as_ref().unwrap(),
                     &members,
+                    &self.scratch.visibility,
                     encoder,
                 );
                 if let Some(audit) = self.audit {
