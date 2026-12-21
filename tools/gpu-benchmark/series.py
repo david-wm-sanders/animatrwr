@@ -9,6 +9,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -67,6 +68,9 @@ def validate_plan(plan):
     paired = plan["Mode"] == "lab"
     if not paired and plan["Mode"] != "independent":
         raise Stop("Unknown series mode")
+    depth = plan.get("QueueDepth", 1)
+    if type(depth) is not int or depth not in (1, 2) or (not paired and depth != 1):
+        raise Stop("Only LAB BENCH supports queue depth two")
     groups = plan["Groups"]
     if not groups or len({group["Id"] for group in groups}) != len(groups):
         raise Stop("Expected unique ordered groups")
@@ -87,6 +91,23 @@ def validate_plan(plan):
             if key not in checked:
                 verify_binary(binary)
                 checked.add(key)
+
+
+def bounded_evidence(queue, metrics, stderr):
+    # The report parser already checks sample counts against Quick or Standard.
+    # Each measured state waits for N-1 old frames and drains the final frame.
+    states = ("playing", "paused")
+    waits = sum(metrics[state]["samples"] - 1 for state in states)
+    if queue["oldest_waits"] != waits or queue["drains"] != len(states):
+        raise Stop("Queue waits or drains do not match the measured states")
+    totals = {}
+    for state in states:
+        lines = re.findall(rf"^LAB BENCH bounded {state} frames=(\d+) elapsed_us=(\d+)$",
+                           stderr, re.MULTILINE)
+        if len(lines) != 1 or int(lines[0][0]) != metrics[state]["samples"] or int(lines[0][1]) <= 0:
+            raise Stop(f"Missing or invalid bounded timing total for {state}")
+        totals[state] = int(lines[0][1])
+    return {**queue, "elapsed_us": totals}
 
 
 class LabReports:
@@ -110,6 +131,8 @@ class Series:
         self.manifest = root / "comparison.json"
         self.plan = plan
         self.groups = plan["Groups"]
+        self.queue_depth = plan.get("QueueDepth", 1)
+        self.pacing = "serial" if self.queue_depth == 1 else "bounded-2"
         self.budget = Budget(**plan["Budget"])
         self.timing = Timing(deadline=300)
         self.monitor = monitor
@@ -124,7 +147,7 @@ class Series:
 
     def conditions(self):
         return {
-            "WorkingDirectory": str(Path.cwd()), "Pacing": "serial",
+            "WorkingDirectory": str(Path.cwd()), "Pacing": self.pacing,
             "Adapter": identity(asdict(self.monitor.sample())), "Timing": asdict(self.timing),
             "Budget": asdict(self.budget),
             "EnvironmentHashes": {key: digest(value) for key, value in os.environ.items()
@@ -182,12 +205,13 @@ class Series:
         verify_binary(binary)
         backend = self.plan["Backend"]
         command = [str(Path(binary["Path"]).resolve(strict=True)), *job["Arguments"]]
-        record = {**job, "Backend": backend, "StartedUtc": utc(),
+        record = {**job, "Backend": backend, "QueueDepth": self.queue_depth, "StartedUtc": utc(),
                   "WorkingDirectory": str(Path.cwd()), "ExitCode": None}
         # Repeated independent trials can share an RWR_GPU_CASE selector
         # while keeping a unique label and directory for each repetition.
         selector = job.get("Case", job["Label"])
-        case = Run(directory, selector, backend, command, self.budget, self.monitor, self.timing)
+        case = Run(directory, selector, backend, command, self.budget, self.monitor, self.timing,
+                   queue_depth=self.queue_depth)
         try:
             case.run()
         finally:
@@ -199,7 +223,7 @@ class Series:
                     "exit_code", "recovered", "stop_reason", "peak_used_mib")}
         result = case.result
         if (result["exit_code"] != 0 or result["stop_reason"] or result["recovered"] is not True
-                or not result["last_frame"] or result["backend"] != backend
+                or not result["last_frame"] or result["backend"] != backend or result["pacing"] != self.pacing
                 or identity(result["idle_adapter"]) != self.state["Conditions"]["Adapter"]):
             raise Stop("Incomplete workload, changed device or failed recovery")
         if self.reports:
@@ -207,6 +231,10 @@ class Series:
                     or set(result["boundaries"]) != {"before", "after"}):
                 raise Stop("Missing supervised timing handshake. Legacy builds are unsupported")
             report = self.reports.validate(directory, self.first)
+            if self.queue_depth == 2:
+                entry["Observed"]["queue"] = bounded_evidence(
+                    result["queue"], report["Metrics"],
+                    (directory / "stderr.log").read_text(encoding="utf-8"))
             entry["Observed"].update({k: report[k] for k in (
                 "Display", "Package", "Rotation", "Renderer", "Points")})
         entry.update(Status="validated", Evidence=self.evidence(directory))
@@ -294,7 +322,7 @@ def main():
             print(f"Would retain {series.accepted} groups, pending live environment checks")
         elif root.exists():
             raise Stop("Choose a fresh directory or supply --resume")
-        print(f"Dry run, {plan['Backend']}, serial, {series.budget}")
+        print(f"Dry run, {plan['Backend']}, {series.pacing}, {series.budget}")
         for group in series.groups[series.accepted:]:
             for job in group["Runs"]:
                 print(job["Label"], job["Binary"]["Path"], json.dumps(job["Arguments"]))

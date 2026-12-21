@@ -1,6 +1,6 @@
 # animatrwr — Common GPU benchmark harness
 
-**Status** — [4D two-frame pilot passed](#4d-two-frame-pilot) · Review before paired calibration
+**Status** — [4E documentation complete](#4e--document-the-workflow) · [4F recovery and reporting](#4f--verify-recovery-and-reporting) next
 
 A rendering experiment should describe its scene, variants and measurements once. The harness should bound GPU work, watch memory independently and reject incomplete runs. A benchmark that stalls must leave enough evidence to explain where it stopped.
 
@@ -15,8 +15,8 @@ A rendering experiment should describe its scene, variants and measurements once
 | 4A | [Audit GPU workloads](#4a--audit-gpu-workloads) | [Complete](#4a-results--a84a5bc) |
 | 4B | [Share Rust benchmark support](#4b--share-rust-benchmark-support) | [CPU checks passed](#4b-results--a84a5bc) |
 | 4C | [Supervise and resume comparisons](#4c--supervise-and-resume-comparisons) | [CPU checks passed](#4c-results--896412e) |
-| 4D | [Calibrate bounded LAB BENCH throughput](#4d--calibrate-bounded-lab-bench-throughput) | [Both pilots passed](#4d-two-frame-pilot) · Paired calibration next |
-| 4E | [Document the workflow](#4e--document-the-workflow) | Pending |
+| 4D | [Calibrate bounded LAB BENCH throughput](#4d--calibrate-bounded-lab-bench-throughput) | [Quick controls complete](#4d-windowed-aa-calibration) · Pacing approved |
+| 4E | [Document the workflow](#4e--document-the-workflow) | Complete · Examples checked offline |
 | 4F | [Verify recovery and reporting](#4f--verify-recovery-and-reporting) | Pending · Checkpoint C |
 
 ## Build on the headless benchmark work
@@ -378,8 +378,8 @@ Allow 3,072 MiB peak plus 256 MiB overlap and a 2,048 MiB reserve, borrowing the
 
 - [x] After approval, qualify one small supervised headless run with a single outstanding frame. Confirm the active renderer, grid size, submitted and completed counts, timing boundaries and post-exit recovery.
 - [x] Compare serial latency with a bounded throughput queue, initially two outstanding frames if approved. Wait for the oldest submission at the limit. Drain before changing workload or resources and include completion of the final measured work in throughput accounting. Record actual queue depth and waits.
-- [ ] Rebaseline both sides with identical pacing. Repeat A/A noise checks and matched headless and windowed controls against [Plan 14's calibration](archive/plan_00014_headless_benchmarking.md#checkpoint-c-decision). Keep GPU profiling separate from wall timings.
-- [ ] Report full-grid playing and paused medians, variation, p95, memory peaks and recovery. Keep partial grids and transitions exploratory until separately calibrated. Confirm marginal results windowed.
+- [x] Rebaseline both sides with identical pacing. Repeat A/A noise checks and matched headless and windowed controls against [Plan 14's calibration](archive/plan_00014_headless_benchmarking.md#checkpoint-c-decision). Keep GPU profiling separate from wall timings.
+- [x] Report full-grid playing and paused medians, variation, p95, memory peaks and recovery. Keep partial grids and transitions exploratory until separately calibrated. Confirm marginal results windowed.
 
 **Decision** — Review the evidence before changing any pacing default. Keep serial, bounded throughput and historical unpaced results in separate series.
 
@@ -435,11 +435,57 @@ Whole-board usage rose from 1,746 MiB to 1,967 MiB at frame 47 and 1,968 MiB at 
 
 **Review before paired calibration** — The shorter intervals are encouraging. Each mode ran once, with different builds and 20% versus 9% background GPU utilisation at admission. The two-frame intervals include CPU/GPU overlap. Keep serial as the supervised default. Next, carry the depth choice through the comparison manifest, validate the expected waits and drains per preset and run a matched headless A/A noise check at depth two. Review before windowed controls or any default change.
 
+#### 4D headless A/A calibration
+
+- [x] Carry `-QueueDepth 2` from [Compare-LabBench.ps1](../../scripts/Compare-LabBench.ps1) through the [comparison manifest](../../tools/gpu-benchmark/series.py) and every supervised process. Keep existing serial plans resumable. Check the requested and observed pacing, two drains, 498 Quick or 998 Standard oldest-frame waits, and both elapsed totals against the validated report.
+- [x] Verify both presets with synthetic counters and reject changed depth on resume. All 35 Python tests and the offline PowerShell report checks passed. The dry run confirmed four matching Quick pairs in AB, BA, AB, BA order.
+- [x] Measure full-grid playing and paused variation with one release executable on both sides. Review before windowed controls.
+
+21 December 2026 · `5ed12a4` with the comparison script changes. Reused the [two-frame release executable](#4d-two-frame-pilot) after verifying the same SHA-256. Ran the following with `-DryRun`, then live, then with `-Resume -DryRun` to verify the recorded hashes offline. The preview retained all four groups.
+
+```powershell
+./scripts/Compare-LabBench.ps1 -Supervised -QueueDepth 2 -Pairs 4 -Preset quick `
+    -Grid full -Skeleton off -RenderPath vertex-direct -BenchmarkArgs @('--package','game/vanilla') `
+    -Baseline ./target/release/animatrwr.exe -BaselineRevision 5ed12a4 `
+    -BaselineBuild 'cargo build --release --locked --bin animatrwr' -Backend vulkan `
+    -PeakMiB 3072 -ResizeMiB 256 -ReserveMiB 2048 -Output target/gpu-benchmark/lab-aa-depth2-5ed12a4
+```
+
+All eight headless processes used the RTX 5070 Ti, Vulkan 617.42, 800 × 600, 4× MSAA and the same 266-model grid with 562,442 voxels. Each completed 802/802 updates, 498 oldest-frame waits and two drains. All 133,000 measured draws per run used vertex-direct. Peak board usage was 1,914 MiB. Growth over each idle reading ranged from 214 to 232 MiB. All eight recovered on the first sample, within 10 MiB of idle.
+
+| Full grid | Median of eight runs | Range across runs | Signed B − A by pair, ms | Largest absolute gap |
+| --- | ---: | ---: | --- | ---: |
+| Playing median | 1.281 ms | 1.249–1.341 ms | −0.009, −0.062, −0.054, +0.031 | 0.062 ms |
+| Paused median | 1.2455 ms | 1.172–1.290 ms | +0.007, +0.044, −0.118, −0.002 | 0.118 ms |
+| Playing p95 | 1.810 ms | 1.706–2.066 ms | −0.094, −0.095, −0.088, +0.317 | 0.317 ms |
+| Paused p95 | 1.7595 ms | 1.530–1.877 ms | +0.210, +0.064, −0.242, +0.115 | 0.242 ms |
+
+**Review** — Pair 3 accounts for the largest paused median gap. Keep all four pairs. These gaps describe variation for this Quick workload only. Collect fresh A/A controls with each comparison and treat p95 as exploratory.
+
+#### 4D windowed A/A calibration
+
+21 December 2026 · `5ed12a4` with the same comparison script changes and release SHA-256 as the [headless series](#4d-headless-aa-calibration). Repeated its command with `-Windowed` and `-Output target/gpu-benchmark/lab-aa-depth2-window-5ed12a4`. The dry run confirmed AB, BA, AB, BA order. The offline `-Resume -DryRun` verified all four accepted pairs.
+
+All eight windows used AutoNoVsync, 800 × 600 at scale 1, Vulkan 617.42, 4× MSAA and the same vanilla full grid. Each confirmed 802/802 completed updates, 133,000 vertex-direct draws, 498 oldest-frame waits and two drains. Peak whole-board usage was 1,926 MiB. Sampled growth ranged from 229 to 242 MiB. Every process recovered on the first reading, between 11 MiB below and 10 MiB above its starting usage.
+
+| Full grid | Median of eight runs | Range across runs | Signed B − A by pair, ms | Largest absolute gap |
+| --- | ---: | ---: | --- | ---: |
+| Playing median | 1.5705 ms | 1.547–1.594 ms | +0.012, 0.000, +0.009, +0.003 | 0.012 ms |
+| Paused median | 1.529 ms | 1.513–1.607 ms | +0.023, +0.075, +0.013, −0.020 | 0.075 ms |
+| Playing p95 | 2.233 ms | 2.193–2.314 ms | +0.004, +0.057, −0.029, +0.121 | 0.121 ms |
+| Paused p95 | 2.116 ms | 2.067–2.195 ms | +0.047, +0.018, +0.055, −0.058 | 0.058 ms |
+
+**Pacing review** — Windowed medians exceeded headless by about 0.29 ms playing and 0.28 ms paused. The windowed pairs varied less in both states this session. As in [Plan 14](archive/plan_00014_headless_benchmarking.md#stage-3-timing-controls--cf71ec9), compare variants within one target. The series ran separately and the historical runs used different pacing. These controls establish repeatability for Quick full-grid Low on this machine. They do not establish a renderer speedup or predict presented FPS.
+
+**Approved** — Keep supervised serial pacing as the default for latency and `-QueueDepth 2` as an explicit throughput option. Confirm marginal signals with Standard windowed controls. Keep partial grids, transitions and headless p95 exploratory.
+
 ### 4E — Document the workflow
 
-- [ ] Update the [benchmark skill](../skills/benchmark-lab-bench/SKILL.md) with one recommended supervised entry point, prerequisites, release build commands, a small paired example and explicit resume instructions.
-- [ ] Show how to interpret admission rejection, stalls, failed recovery and partial reports. Explain how to identify outstanding cases and when changed settings require a fresh series.
-- [ ] Keep hash-first correctness comparisons, serial latency, throughput and GPU profiling distinct. Include a minimal example of registering a new workload and specifying its budget, completion signal and checks.
+- [x] Update the [benchmark skill](../skills/benchmark-lab-bench/SKILL.md#run-matched-comparisons) with one recommended supervised entry point, prerequisites, release build commands, a small paired example and explicit resume instructions.
+- [x] Show how to interpret [admission rejection, stalls, failed recovery and partial reports](../skills/benchmark-lab-bench/SKILL.md#stop-and-resume). Explain how to identify outstanding cases and when changed settings require a fresh series.
+- [x] Keep hash-first correctness comparisons, serial latency, throughput and GPU profiling distinct. Include a minimal example of [registering a new workload](../skills/benchmark-lab-bench/SKILL.md#register-a-new-workload) and specifying its budget, completion signal and checks.
+
+**Offline verification · 21 December 2026** — Used `5ed12a4` plus the 4D comparison changes. Parsed all six PowerShell blocks and checked the skill's 20 links. The documented `-DryRun` preview selected serial pacing and four jobs in AB, BA order. Restoring the [headless A/A settings](#4d-headless-aa-calibration) and using `-Resume -DryRun` verified all four saved pairs. The report example returned the recorded 0.062 ms playing and 0.118 ms paused noise. The Rust example type-checked with `rustc --emit=metadata` against the harness and its matching Bevy build. No live workload or recovery drill ran during 4E.
 
 ### 4F — Verify recovery and reporting
 

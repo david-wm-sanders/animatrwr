@@ -84,6 +84,12 @@ class IndependentTests(unittest.TestCase):
         self.simulate(True)
         self.assertEqual(len(self.launched), 20)
 
+    def test_independent_cases_remain_serial(self):
+        self.plan["QueueDepth"] = 2
+        with self.assertRaisesRegex(Stop, "LAB BENCH"):
+            self.simulate()
+        self.assertEqual(self.launched, [])
+
     def test_reject_corrupt_manifest_and_duplicate_attempts(self):
         self.simulate()
         path = self.root / "comparison.json"
@@ -124,6 +130,24 @@ class IndependentTests(unittest.TestCase):
         self.assertEqual(len(self.launched), 20)
 
 
+class QueueTests(unittest.TestCase):
+    def test_quick_and_standard_require_both_windows_and_all_waits(self):
+        for frames in (250, 500):
+            metrics = {state: {"samples": frames} for state in ("playing", "paused")}
+            queue = {"oldest_waits": 2 * (frames - 1), "drains": 2}
+            stderr = "".join(f"LAB BENCH bounded {s} frames={frames} elapsed_us=125000\n"
+                             for s in metrics)
+            evidence = series.bounded_evidence(queue, metrics, stderr)
+            self.assertEqual(evidence["elapsed_us"], {"playing": 125000, "paused": 125000})
+            for mismatch in ({"oldest_waits": 2 * frames}, {"drains": 1}):
+                with self.assertRaisesRegex(Stop, "waits or drains"):
+                    series.bounded_evidence({**queue, **mismatch}, metrics, stderr)
+            for invalid in ("", stderr * 2, stderr.replace("125000", "0"),
+                            stderr.replace(f"frames={frames}", "frames=42")):
+                with self.assertRaisesRegex(Stop, "timing total"):
+                    series.bounded_evidence(queue, metrics, invalid)
+
+
 # An executable fixture named "benchmark" makes Python accept the production
 # command line. The real supervisor still owns the tree, event files and logs.
 CHILD = r"""
@@ -142,9 +166,14 @@ def event(*fields):
 def wait(name):
     while not (root / name).exists():
         time.sleep(0.005)
-event("timing",1,"Vulkan",0x10DE,0x2C05,"0000:01:00.0","Test GPU",os.environ["RWR_GPU_CASE"])
+bounded = os.environ["RWR_GPU_QUEUE_DEPTH"] == "2"
+event("timing2" if bounded else "timing",1,"Vulkan",0x10DE,0x2C05,"0000:01:00.0","Test GPU",os.environ["RWR_GPU_CASE"])
 wait("go-1")
 for phase, frame in (("before", 45), ("after", 800)):
+    if phase == "after" and bounded:
+        event("queue", 1, 800, 800, 2, 498, 2, 2200, 800)
+        for state in ("playing", "paused"):
+            print(f"LAB BENCH bounded {state} frames=250 elapsed_us=300000", file=sys.stderr)
     event("frame",1,frame)
     event("boundary",1,phase,frame)
     wait("sampled-1-" + phase)
@@ -193,6 +222,13 @@ if ($env:FIX_RESUME -eq 'direct') {
     & "$env:FIX_ROOT/scripts/Compare-LabBench.ps1" -Baseline $env:FIX_EXE -Pairs 1 -Output direct -BenchmarkArgs @('--rwr-dir','C:\Games and "Spaces"\')
     return
 }
+if ($env:FIX_RESUME -in 'bounded','changed') {
+    $depth = if ($env:FIX_RESUME -eq 'bounded') { 2 } else { 1 }
+    & "$env:FIX_ROOT/scripts/Compare-LabBench.ps1" -Baseline $env:FIX_EXE -Pairs 1 -Output bounded `
+        -BenchmarkArgs @('--rwr-dir','C:\Games and "Spaces"\') -Supervised -QueueDepth $depth `
+        -PeakMiB 128 -ResizeMiB 0 -Resume:($depth -eq 1)
+    return
+}
 & "$env:FIX_ROOT/scripts/Compare-LabBench.ps1" -Baseline $env:FIX_EXE -Pairs 2 -CompareOverlay `
     -Output results -BenchmarkArgs @('--rwr-dir','C:\Games and "Spaces"\') -Supervised `
     -PeakMiB 128 -ResizeMiB 0 -Resume:($env:FIX_RESUME -ne 'no') -DryRun:($env:FIX_RESUME -eq 'preview')
@@ -208,11 +244,26 @@ if ($env:FIX_RESUME -eq 'direct') {
             direct = invoke("direct")
             self.assertEqual(direct.returncode, 0, direct.stdout + direct.stderr)
             self.assertTrue((base / "direct/AA-01-A/parsed.json").is_file())
+            bounded = invoke("bounded")
+            self.assertEqual(bounded.returncode, 0, bounded.stdout + bounded.stderr)
+            self.assertIn("complete | bounded-2", bounded.stdout)
+            manifest = base / "bounded/comparison.json"
+            state = read(manifest)
+            self.assertEqual(state["Plan"]["QueueDepth"], 2)
+            self.assertEqual(state["Conditions"]["Pacing"], "bounded-2")
+            for entry in state["Attempts"][0]["Runs"]:
+                self.assertEqual(entry["Observed"]["queue"]["oldest_waits"], 498)
+                self.assertEqual(entry["Observed"]["queue"]["elapsed_us"]["paused"], 300000)
+            changed = invoke("changed")
+            self.assertNotEqual(changed.returncode, 0)
+            self.assertIn("conditions changed", changed.stderr)
+            self.assertEqual(state, read(manifest))
             failed = invoke("no")
             self.assertNotEqual(failed.returncode, 0)
             self.assertIn("VRAM did not return", failed.stderr, failed.stdout + failed.stderr)
             state = read(output / "comparison.json")
             self.assertEqual(state["Status"], "partial")
+            self.assertEqual(state["Conditions"]["Pacing"], "serial")
             self.assertEqual(state["Attempts"][-1]["Runs"][-1]["Observed"]["exit_code"], 0)
             self.assertFalse((output / "summary.csv").exists())
             partial = (output / "summary.partial.csv").read_text(encoding="utf-8-sig")

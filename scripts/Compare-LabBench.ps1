@@ -24,9 +24,12 @@ For legacy builds only, include experimental-compute-skinning or
 experimental-multi-draw in -BaselineBuild and -CandidateBuild to require
 the corresponding device capability logs.
 .PARAMETER Supervised
-Use the serial GPU harness with current binaries. Supply -PeakMiB and
+Use the GPU harness with current binaries. Supply -PeakMiB and
 -ResizeMiB for the workload and any overlapping allocations. Use a fresh
 directory under target/. Defaults to Vulkan and a 2048 MiB reserve.
+.PARAMETER QueueDepth
+Supervised comparisons default to serial pacing (1). Select 2 to overlap
+measured frames on both sides. Changing depth requires a new series.
 .PARAMETER Resume
 Repeat the supervised command with -Resume. Verify completed pairs and
 retry both sides of an interrupted pair. Keep the original arguments.
@@ -65,6 +68,7 @@ param(
     [switch] $Windowed,
     [switch] $LegacyCompact,
     [switch] $Supervised,
+    [ValidateRange(1,2)][int] $QueueDepth = 1,
     [switch] $Resume,
     [switch] $DryRun,
     [ValidateSet('vulkan','dx12')][string] $Backend = 'vulkan',
@@ -147,7 +151,7 @@ function Invoke-BenchProcess($Binary, [string[]] $Arguments, [string] $Directory
     return $record.ExitCode
 }
 
-$safetyOptions = 'Resume','DryRun','Backend','GpuUuid','PeakMiB','ResizeMiB','ReserveMiB'
+$safetyOptions = 'Resume','DryRun','Backend','GpuUuid','PeakMiB','ResizeMiB','ReserveMiB','QueueDepth'
 if (!$Supervised -and $safetyOptions.Where({ $PSBoundParameters.ContainsKey($_) }).Count) {
     throw 'Safety, dry run and resume parameters require -Supervised.'
 }
@@ -226,6 +230,8 @@ if ($Supervised) {
     $plan.Budget = @{ peak=$PeakMiB; resize=$ResizeMiB; reserve=$ReserveMiB }
     $plan.Grid = $Grid
     $plan.Mode = 'lab'
+    # Preserve existing serial manifests, which predate the depth option.
+    if ($QueueDepth -ne 1) { $plan.QueueDepth = $QueueDepth }
     # Pass the full argv arrays as JSON. Windows PowerShell's native argument
     # quoting can otherwise change empty strings, quotes or trailing slashes.
     $inputFile = [IO.Path]::GetTempFileName()

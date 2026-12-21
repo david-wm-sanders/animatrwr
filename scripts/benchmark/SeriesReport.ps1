@@ -46,5 +46,5 @@ if ($state.Status -ne 'complete') {
 }
 $rows | Export-Csv -LiteralPath (Join-Path $Root "pairs$suffix.csv") -NoTypeInformation -Encoding UTF8
 $summary | Export-Csv -LiteralPath (Join-Path $Root "summary$suffix.csv") -NoTypeInformation -Encoding UTF8
-Write-Host "$($state.Status) | serial | $($reference.Adapter) | $($reference.Package)"
+Write-Host "$($state.Status) | $($state.Conditions.Pacing) | $($reference.Adapter) | $($reference.Package)"
 $summary | Format-Table Series,Scenario,Metric,DeltaMs,DeltaPct,NoiseMs,Faster,Slower,Assessment -AutoSize
