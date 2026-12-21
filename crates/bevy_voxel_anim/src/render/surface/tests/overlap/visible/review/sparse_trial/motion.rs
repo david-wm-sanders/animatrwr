@@ -1,5 +1,6 @@
-//! 3E.1: verify per-view growth on paused snapshots. Nothing from the private
-//! offscreen target is accepted until the reservation count has been checked.
+//! Verify per-view growth on held poses and consecutive animation updates.
+//! Accept the private offscreen target only after checking the reservation count.
+mod continuous;
 use super::*;
 use std::sync::{Arc, OnceLock};
 
@@ -102,7 +103,7 @@ impl ViewPool {
         }
     }
 
-    fn prepare(&mut self, app: &App, scan: Scan, retry: bool) -> Option<Fixed> {
+    fn prepare_storage(&mut self, app: &App, retry: bool) -> Option<(Layout, Scratch)> {
         let world = app.sub_app(RenderApp).world();
         let route = world.resource::<Route>();
         assert_eq!(route.view, self.view);
@@ -144,10 +145,30 @@ impl ViewPool {
             }
         };
         let scratch = Scratch::new(world, &layout, pool, prior);
+        Some((layout, scratch))
+    }
+
+    fn prepare(&mut self, app: &App, scan: Scan, retry: bool) -> Option<Fixed> {
+        let (layout, scratch) = self.prepare_storage(app, retry)?;
         let mut fixed = Fixed::assemble(app, true, OutputLayout::Packed, layout, scratch);
         fixed.gather = Gather::Batched;
         fixed.scan = scan;
         Some(fixed)
+    }
+
+    fn accept(&mut self, scratch: &Scratch, used: u32, dense_bytes: u64) -> bool {
+        let pool = scratch.pool.as_ref().unwrap();
+        if used > pool.capacity {
+            self.requested = self.requested.max(grow(used));
+            self.retries += 1;
+            eprintln!(
+                "retry,{},{used},{},{dense_bytes}",
+                pool.capacity, self.requested
+            );
+            return false;
+        }
+        self.retained = Some(scratch.winners.clone());
+        true
     }
 
     // The simulation and camera are held until one complete image is returned.
@@ -163,22 +184,15 @@ impl ViewPool {
             render.insert_resource(fixed);
             let image = screenshot(app, camera);
             let fixed = take(app);
-            if let Some(pool) = fixed.scratch.pool {
+            if fixed.scratch.pool.is_some() {
                 let demand = app
                     .sub_app_mut(RenderApp)
                     .world_mut()
                     .remove_resource::<Demand>()?;
                 used = demand.0.get().copied().flatten()?;
-                if used > pool.capacity {
-                    self.requested = self.requested.max(grow(used));
-                    self.retries += 1;
-                    eprintln!(
-                        "retry,{},{used},{},{}",
-                        pool.capacity, self.requested, fixed.layout.bytes
-                    );
+                if !self.accept(&fixed.scratch, used, fixed.layout.bytes) {
                     continue;
                 }
-                self.retained = Some(fixed.scratch.winners);
             }
             return Some((image, used));
         }

@@ -137,11 +137,21 @@ fn capture(app: &mut App, camera: Entity, mut fixed: Fixed, compact: bool) -> Ev
     }
 }
 
+fn verify(dense: &Evidence, tiled: &Evidence, side: u32) {
+    identical(&dense.image, &tiled.image);
+    verify_samples(dense, tiled, side);
+}
+
 // The atomic slot order is arbitrary. Reconstruct the dense location by
 // instance, pixel and MSAA lane and compare the original hardware results.
-fn verify(dense: &Evidence, tiled: &Evidence, side: u32) {
+fn verify_samples(dense: &Evidence, tiled: &Evidence, side: u32) {
     identical(&dense.overlay, &tiled.overlay);
-    identical(&dense.image, &tiled.image);
+    if tiled.slots.is_empty() {
+        // A dense retry keeps the original order. Empty samples only define depth.
+        assert_eq!(dense.layout.words, tiled.layout.words);
+        audit::compare_winners(&dense.winners, &tiled.winners);
+        return;
+    }
     let occupied = tiled.slots[0];
     let mut ids = tiled.slots[1..]
         .iter()

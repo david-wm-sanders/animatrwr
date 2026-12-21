@@ -1,6 +1,6 @@
 # animatrwr — Surface storage for point clouds
 
-**Status** — [3E.1 · Capacity and recovery verified on held poses](#3e1--capacity-and-recovery) · [Continuous motion and invalidation checks next](#remaining-motion-checks)
+**Status** — [3E.3 · Retained memory measured](#3e3--retained-memory-after-a-close-up) · Review the return to close-up before changing policy
 
 How can a viewer see one ghost through another without seeing either ghost’s internal voxels? Follow the [renderer’s surface opacity contract](../../crates/bevy_voxel_anim/docs/render-architecture.md#surface-opacity-contract). Preserve one winner per translucent cloud instance per sample, then blend in depth order. Keep 32-bit ownership and depth throughout the first comparison.
 
@@ -35,7 +35,7 @@ How can a viewer see one ghost through another without seeing either ghost’s i
 | 3C | [Compact the compositor output](#3c--compact-the-compositor-output) | [Accepted](#3c-results) · 16 bytes per sample |
 | 3C.2 | [Investigate packed RGBA16F](#3c2--investigate-packed-rgba16f) | [Accepted for 3D](#3c2-results) · 8 bytes per sample |
 | 3D | [Evaluate sparse allocation](#3d--evaluate-sparse-allocation) | [1080p comparisons complete](#3d2-paired-timings) · [Tile demand](#tile-demand-before-3e) |
-| 3E | [Verify moving scenes](#3e--verify-moving-scenes) | [Capacity and recovery](#3e1--capacity-and-recovery) verified on held poses |
+| 3E | [Verify moving scenes](#3e--verify-moving-scenes) | [Moving overlap](#3e2--continuous-motion-and-invalidation) verified through 1080p · [Retention trial](#3e3--retained-memory-after-a-close-up) ready for review |
 | 4 | [Group disjoint coverage](#stage-4--group-disjoint-coverage) | Optional |
 | 5 | [Verify correctness and cost](#stage-5--verify-correctness-and-cost) | Review |
 
@@ -877,9 +877,58 @@ All 1,632 render updates completed without timeouts. At 1080p the highest sample
 
 **Scope.** The counter copy shares the render encoder and maps on submission. The offscreen harness already waits for GPU completion and screenshot delivery. A retry preserves the same logical image across additional render updates. The trial verifies resolved pixels. Per-sample identity and recovery inside a single live presentation interval remain unverified. The viewer is unchanged. Measure continuous playback, retry latency and resize peaks separately before integration.
 
+#### 3E.2 — Continuous motion and invalidation
+
+- [x] Rebuild the layout on every animation update. Complete any dense retry against that same extracted frame.
+- [x] Exercise repeated models, moving overlaps, changing opacity, animated outline widths, camera cuts and a near-plane crossing. Check draw removal and slot reuse.
+- [x] Compare individual sample winners and packed output against dense hardware results on Vulkan and DX12. Record recovery latency separately from verification readback.
+
+The [motion test](../../crates/bevy_voxel_anim/src/render/surface/tests/overlap/visible/review/sparse_trial/motion/continuous.rs) runs two pink cowboys with shared geometry and animation assets at a fixed 30 Hz simulation step. One Bevy update produces each pose. Both the compacted trial and unfiltered dense reference use that extraction. The test rebuilds the visible rectangles and tile directory and keeps the winner buffer across frames when capacity permits. A failed reservation discards the attempt before composition. The retry uses the same pose, camera and draw identities.
+
+The initial odd-size Vulkan run stopped on step 10 because the test assumed every intersecting bounding box produced samples. The camera had passed the moving torso. The revised path deliberately frames the torso up close, then checks for an empty result inside a conservative full-viewport rectangle. The failed pilot recovered under supervision and is excluded from the results.
+
+**Results · based on `6afb9d1`.** All 80 accepted frames matched their own backend's dense reference for occupancy, depth bits, winning point and layer, colour, alpha and the packed overlay at 4× MSAA. This includes 22 dense retries. The two actors coincided at step 4, one despawned at step 8 and a new draw reused its slot at step 12. Opacity ran from zero to one and outline offsets varied from 0.1 to 0.5. At 1080p the close-up, empty view and replacement occupied 28,224 → 0 → 3,647 tiles. At 513 × 387 they occupied 3,050 → 0 → 537. The survivor kept its slot throughout.
+
+| View | Backend | Retries / 20 | First retry | Subsequent retry range | Peak board usage (above idle) |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 513 × 387 | Vulkan | 5 | 0.86 ms | 0.46–1.38 ms | 2,068 MiB (+221) |
+| 513 × 387 | DX12 | 5 | 1.00 ms | 0.48–1.60 ms | 2,030 MiB (+183) |
+| 1920 × 1080 | Vulkan | 6 | 5.09 ms | 0.88–1.79 ms | 2,580 MiB (+743) |
+| 1920 × 1080 | DX12 | 6 | 6.62 ms | 1.04–3.07 ms | 2,788 MiB (+941) |
+
+Retry times measure the extra dense allocation, layout, compacted gather, submission and completion wait. They exclude the failed attempt, composition and verification readbacks. Each case ran once. The first retry always follows the deliberately undersized start. All four supervised processes completed 38 updates each including setup, with zero timeouts and successful memory recovery. The 1080p close-up grew the retained pool to 31,047 tiles (121.3 MiB of winners), even after returning to about 4,000 tiles. Track retained capacity after camera cuts alongside peak allocation in the next comparison.
+
+**Reproduction.** Build with `cargo test --locked --release -p bevy_voxel_anim --lib --no-run`. Use the 3E.1 supervision settings with test suffix `sparse_trial::motion::continuous::moving_overlap`, cases `overlap,513,387,8` and `overlap,1920,1080,8`, one process per case and backend. Logs under `target/gpu-benchmark/motion-6afb9d1-b/`. Release executable SHA-256 `7782BF2B9E6ADCF540D273D12D5AE6E9E0641D435AD32D32CB53BE201279BD1F`. Workspace formatting, strict plugin Clippy and 95 CPU tests passed.
+
+**Scope.** This checks consecutive extracted poses before final scene blending. The serial verification waits preclude claims about live presentation, cross-backend pixel equality or playback throughput. The production renderer is unchanged.
+
+#### 3E.3 — Retained memory after a close-up
+
+- [x] Implement the test-only alternative to the approved high-water allocation. After 60 consecutive frames below a quarter of capacity, request the highest observed demand in that window plus 10%. Restart the window on growth or renewed pressure.
+- [x] Replay the same close-up and withdrawal. Measure 120 further moving frames per case at 1080p with the supervisor's synchronised memory readings. Include reallocation and any retries. Check packed output outside timing.
+- [x] Record the savings, serial intervals and trade-off on a return to the close-up. Review before changing the default policy.
+
+The [retention comparison](../../crates/bevy_voxel_anim/src/render/surface/tests/overlap/visible/review/sparse_trial/motion/continuous/retention.rs) begins with the 20 verified 3E.2 frames. Both variants then run 40 more warm-ups and 120 measured moving frames at the same camera distance. Start tracking demand after the verified opening. A full qualifying window therefore changes the buffer on timed sample 21. An empty-only window leaves the buffer alone. The CPU test checks the exact quarter boundary, pressure, interrupted windows, spare capacity and empty frames.
+
+**Results · based on `6afb9d1`.** The 513 × 387 Vulkan pilot passed. All 12 supervised 1080p runs recovered with 198 updates each and zero timeouts. Demand matched frame by frame across the 1,440 timed samples, ranging from 3,718 to 4,461 tiles. Neither policy needed a timed retry. Every run's last packed overlay matched the dense reference on that backend. The 20 opening poses and last pose also passed the per-sample checks.
+
+Each trim run replaced the buffer once, from 31,047 to 4,910 tiles. **Live winner storage fell from 121.3 to 19.2 MiB per view**, saving 102.1 MiB (84%). The wgpu allocator reported a 102.1 MiB drop on both backends. The retained controls held steady. Synchronised whole-board readings stayed flat in five of the six trim runs and fell by 17 MiB in one. The experiment establishes a reduction in allocated bytes. It cannot establish how much memory the driver returned to the OS.
+
+| Backend | Retain median / p95 | Trim median / p95 | Paired median Δ | Trim faster |
+| --- | ---: | ---: | ---: | ---: |
+| Vulkan | 2.560 / 3.373 ms | 2.507 / 3.172 ms | +0.016 ms | 1 of 3 |
+| DX12 | 3.508 / 4.407 ms | 3.506 / 4.156 ms | −0.047 ms | 2 of 3 |
+
+The columns summarise three rounds in AB, BA, AB order, with A retaining capacity. Each timing is the median of the corresponding run statistics. The paired Δ uses each round's trim minus retain median. The direction varied. Serial intervals cover the animation update, layout, allocation, gather, reservation check, packed composition and GPU waits. They exclude final scene blending, validation readbacks and supervisor handshakes. Preparation alone took 0.21–0.22 ms on Vulkan and 0.10–0.13 ms on DX12 across run medians. These numbers describe the diagnostic path and cannot predict viewer FPS.
+
+**Return to close-up.** Replaying each log's first 20 demand counts against its final capacity predicts three retries for trim at steps 8, 9 and 10 (5,476 → 13,362 → 28,224 tiles). Retain predicts none. This was an arithmetic replay. The GPU did not perform a second zoom. Keep the high-water policy for now. Before adopting trimming, measure repeated close-ups and consider remembering the previous peak so the first renewed overflow can restore it in one growth step.
+
+**Reproduction.** Use the [paired timing command](#3d2-paired-timings) with `RWR_SURFACE_GPU` unset, test suffix `sparse_trial::motion::continuous::retention::moving_retention` and cases `overlap,1920,1080,8,retain` and `overlap,1920,1080,8,trim`. Logs under `target/gpu-benchmark/retention-6afb9d1/`. RTX 5070 Ti, driver 617.42. Release executable SHA-256 `783209AE8FC16FF438692C7D591E21248AF27BAC830D74C4F89FF873599B2D8E`. Workspace formatting, strict all-target plugin Clippy and 96 CPU tests passed.
+
 #### Remaining motion checks
 
-- [ ] Replace the fixed D.6 layout with per-frame updates. Exercise animation, camera cuts, zoom through the near plane, repeated models, moving overlaps, changing opacity and animated outline widths. Verify invalidation when a draw disappears or a slot is reused.
+- [ ] Review whether to test a remembered peak alongside retain and trim on repeated camera cuts. Measure the latency of returning to close-up separately from steady playback.
+
 - [ ] Repeat the fixed views, then test odd sizes, 1080p and 4K where supported. Include resize peaks and verify explicit fallback at resource limits. Complete the outstanding [Stage 1 comparisons](#stage-1--measure-the-shared-surface) alongside these runs.
 - [ ] Compare matched frames with the hardware reference, including zero-alpha winners, outlines and equal-depth crossings. Record CPU layout and upload costs, GPU spans, peak allocations and median and p95 intervals against D.6 where comparable. Use current High and Medium indirect as opaque controls.
 

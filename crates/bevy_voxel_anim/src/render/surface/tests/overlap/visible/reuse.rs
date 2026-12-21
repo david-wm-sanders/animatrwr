@@ -4,14 +4,14 @@ use super::{super::compute::palette, *};
 use crate::{PointAllocation, components::PendingVoxelCharacter, plugin_tests};
 use std::ops::Range;
 
-struct Binding {
-    draw: Entity,
-    slot: u32,
-    points: PointAllocation,
+pub(super) struct Binding {
+    pub(super) draw: Entity,
+    pub(super) slot: u32,
+    pub(super) points: PointAllocation,
     centres: Range<u32>,
 }
 
-fn binding(app: &App, actor: Entity) -> Binding {
+pub(super) fn binding(app: &App, actor: Entity) -> Binding {
     let world = app.sub_app(RenderApp).world();
     let route = world.resource::<Route>();
     let &(draw, _) = route
