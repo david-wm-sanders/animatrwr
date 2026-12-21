@@ -1,6 +1,6 @@
 # animatrwr — Surface storage for point clouds
 
-**Status** — [3D.2 paired timings complete](#3d2-paired-timings) · [Layout review](#3d2-layout-review) before moving scenes
+**Status** — [3E.1 · Capacity and recovery verified on held poses](#3e1--capacity-and-recovery) · [Continuous motion and invalidation checks next](#remaining-motion-checks)
 
 How can a viewer see one ghost through another without seeing either ghost’s internal voxels? Follow the [renderer’s surface opacity contract](../../crates/bevy_voxel_anim/docs/render-architecture.md#surface-opacity-contract). Preserve one winner per translucent cloud instance per sample, then blend in depth order. Keep 32-bit ownership and depth throughout the first comparison.
 
@@ -34,8 +34,8 @@ How can a viewer see one ghost through another without seeing either ghost’s i
 | 3B | [Index candidates by screen tile](#3b--index-candidates-by-screen-tile) | [16 × 16 for full-grid trials](#3b-results) |
 | 3C | [Compact the compositor output](#3c--compact-the-compositor-output) | [Accepted](#3c-results) · 16 bytes per sample |
 | 3C.2 | [Investigate packed RGBA16F](#3c2--investigate-packed-rgba16f) | [Accepted for 3D](#3c2-results) · 8 bytes per sample |
-| 3D | [Evaluate sparse allocation](#3d--evaluate-sparse-allocation) | [1080p comparisons complete](#3d2-paired-timings) · Layout review |
-| 3E | [Verify moving scenes](#3e--verify-moving-scenes) | Review before wider integration |
+| 3D | [Evaluate sparse allocation](#3d--evaluate-sparse-allocation) | [1080p comparisons complete](#3d2-paired-timings) · [Tile demand](#tile-demand-before-3e) |
+| 3E | [Verify moving scenes](#3e--verify-moving-scenes) | [Capacity and recovery](#3e1--capacity-and-recovery) verified on held poses |
 | 4 | [Group disjoint coverage](#stage-4--group-disjoint-coverage) | Optional |
 | 5 | [Verify correctness and cost](#stage-5--verify-correctness-and-cost) | Review |
 
@@ -771,7 +771,7 @@ At 4K, four samples × four bytes × 3840 × 2160 costs **126.6 MiB per page** b
 3. [x] **Guard VRAM and stalls.** [Plan 36 · Stage 2](plan_00036_gpu_benchmark_harness.md#stage-2-results) passed simulated failures. Checkpoint A approved one supervised 256 × 256 Vulkan dense pilot.
 4. [x] **Use the common harness.** Approved [Plan 36 · Stage 3](plan_00036_gpu_benchmark_harness.md#stage-3--qualify-the-first-workload). [Small cases](plan_00036_gpu_benchmark_harness.md#small-case-image-parity) matched the unfiltered control on both backends after scratch reuse, including two-page overlap and resize. At 512 × 512 the full grid used 17.9% more winner storage with 8 × 8 tiles and 25.2% less with 4 × 4. [1080p qualification](plan_00036_gpu_benchmark_harness.md#1080p-qualification) passed on Vulkan and DX12 with 11.0% and 36.1% savings respectively for 8 × 8 and 4 × 4. The [synchronised 4K Vulkan dense pilot](plan_00036_gpu_benchmark_harness.md#synchronised-4k-pilot) measured +1,510 MiB at both boundaries and +5 MiB after exit. Checkpoint B approved serially paced Vulkan and DX12 comparisons through 1920 × 1080. Keep 4K isolated.
 5. [x] After Checkpoint B, rerun dense, 8 × 8 and full-grid 4 × 4 with identical pacing and rotating order. Use 60 warm-up frames and 120 valid samples per case. Separate GPU spans from serial wall latency. Record median, p95, sampled VRAM peak, scratch allocations and completion counts by backend.
-6. [ ] Agree the [layout to take into 3E](#3d2-layout-review).
+6. [x] Agree the [layout to take into 3E](#3d2-layout-review).
 
 **Decision** — Keep clipped rectangles if sparse allocation saves too little after overhead. Proceed to 3E with the best verified layout either way.
 
@@ -825,7 +825,7 @@ The same layouts reproduced the [1080p winner sizes](#3d2-correctness-and-storag
 
 ##### 3D.2 layout review
 
-**Recommendation.** Carry 8 × 8 into single and partial trials and 4 × 4 into full-grid trials. Keep dense rectangles as the reference and fallback. Treat the choice as provisional until motion tests establish how occupancy varies. The 4 × 4 path has only been measured on the full grid.
+**Approved for trials.** Carry 8 × 8 into single and partial trials and 4 × 4 into full-grid trials. Keep dense rectangles as the reference and fallback. Treat the choice as provisional until motion tests establish how occupancy varies. The 4 × 4 path has only been measured on the full grid.
 
 - **Partial** gave the clearest result. Every 8 × 8 pair improved both median and p95 in both modes on both backends. Median paired GPU reductions were 7.74% on Vulkan and 3.35% on DX12. On Vulkan the gather and rectangle scan each saved about 0.11 ms.
 - **Full** favoured 4 × 4 for storage. Its GPU median beat dense in all six pairs, by 1.14% on Vulkan and 4.57% on DX12 across the paired medians. Vulkan 8 × 8 was within 1 µs of dense. Full-grid serial p95 varied, particularly on DX12. Keep the 16 × 16 candidate search independent of storage tile size.
@@ -833,7 +833,51 @@ The same layouts reproduced the [1080p winner sizes](#3d2-correctness-and-storag
 
 Before 3E, agree how to handle a changing pool requirement. The frozen calibration adds 10% spare capacity and cannot guarantee coverage in motion. Verify the remaining bin, sort and allocation limits before expanding scene size. Keep the [Plan 36 limits](plan_00036_gpu_benchmark_harness.md#synchronised-4k-pilot) until separately reviewed.
 
+##### Tile demand before 3E
+
+- [x] Check candidate lists, pool size and sort addresses on the CPU. The [candidate directory](../../crates/bevy_voxel_anim/src/render/surface/tests/overlap/visible/tiles.rs) keeps 266 overlapping draws in order or rejects the entire list when one byte short. The [pool budget](../../crates/bevy_voxel_anim/src/render/surface/tests/overlap/visible/sparse.rs) checks both bindings, workgroup dimensions and 32-bit sample indices. These checks do not qualify larger workloads.
+- [x] Measure demand across the run cycle and two camera cuts. Compare with the opening pose plus 10% and check the return to that pose.
+- [x] Agree the capacity and overflow policy before using a moving pool. Never present the rejected overlay as a valid frame.
+
+**Sizing probe · based on `e38402a`.** The [untimed test](../../crates/bevy_voxel_anim/src/render/surface/tests/overlap/visible/review/sparse_trial.rs) freezes 12 evenly spaced phases of vanilla `running`, excluding the duplicate loop endpoint. At phase zero it also changes camera distance to 75%, then 125%, then restores the initial view. Each sample rebuilds the layout and reads only the four-byte reservation count from an intentionally undersized pool. The shader discards the overlay. This measures demand independently of a growth policy. Pixel parity and continuous playback still need 3E.
+
+| Starting view | Opening slots | Capacity with 10% spare | Cycle min–max | Closer | Further | Return |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Single · 8 × 8 | 1,965 | 2,162 | 1,881–2,024 | **3,569** | 1,260 | 1,965 |
+| Partial · 8 × 8 | 9,576 | 10,534 | 9,040–9,576 | 10,001 | **10,785** | 9,576 |
+| Full · 4 × 4 | 17,913 | 19,705 | 17,315–18,358 | **25,621** | 12,301 | 17,913 |
+
+Both backends agreed on all 45 counts and visible draw totals. Every sampled pose at the original distance fit. **One camera cut exceeded each view's opening budget.** Moving closer increased single-view demand by 81.6% and full-grid demand by 43.0% even as visible draws fell from 266 to 233. Moving further back in the partial grid admitted 136 draws instead of 78 and raised demand by 12.6%. Neither camera distance nor character count alone predicts the peak.
+
+**Reproduction.** Use the [paired timing command](#3d2-paired-timings) with the test suffix `sparse_trial::surface_tile_demand`, `RWR_SURFACE_GPU` unset and no warm-up or sample fields. Run `single,1920,1080,8`, `partial,1920,1080,8` and `full,1920,1080,4` separately on Vulkan and DX12. Logs are under `target/gpu-benchmark/demand-e38402a/<backend>/<case>/`. Release executable SHA-256 `38943B8FB1950B47C0F0CE9AEF37EEECAE1EB2461F2FC55E73E059BF035C8D1F`. All six runs passed recovery, with 147 updates per backend. Workspace formatting, strict plugin Clippy and 94 CPU tests passed.
+
+**Approved for 3E.** Keep a per-view capacity across frames. On overflow, hold the same pose and camera, discard the incomplete pass and retry with dense storage if it fits the approved budget. Use the observed demand to grow the next sparse allocation within checked device and memory limits. Report an unsupported frame if no complete path fits. Measure retries and resize peaks separately. Avoid a blocking counter readback in the normal live path.
+
 ### 3E — Verify moving scenes
+
+#### 3E.1 — Capacity and recovery
+
+- [x] Retain the winner buffer per view. Bound growth by the device and trial budgets, including directory bytes. Test sparse, dense and unsupported outcomes.
+- [x] Collect tile demand on the existing submission. On overflow, discard the failed output, hold the inputs and retry dense before accepting any image. Revisit the same demand and confirm reuse.
+- [x] Compare with dense reference frames for both approved tile sizes under [Plan 36 supervision](plan_00036_gpu_benchmark_harness.md#synchronised-4k-pilot). Report retry counts, growth, peak memory and limitations.
+
+**Trial policy.** The [capacity test](../../crates/bevy_voxel_anim/src/render/surface/tests/overlap/visible/review/sparse_trial/motion.rs) starts deliberately undersized at one tile. On overflow, request the observed count plus 10%, rounded up. Keep the higher request through zoom-outs. Reuse the winner buffer while it fits and rebuild the directory for each pose. Cap winners plus directory at 128 MiB for this experiment, also respecting each device binding limit. This cap is separate from the Plan 36 whole-board safeguards. If a dense retry cannot fit, reject that frame. CPU tests cover exact fit, a one-byte shortfall, keeping spare slots across smaller directories, device limits and saturated arithmetic.
+
+**Results · based on `e38402a`.** All 12 supervised runs on the RTX 5070 Ti, driver 617.42, recovered successfully. Each used the [15 demand samples](#tile-demand-before-3e). In every run the one-tile start and one camera cut required dense recovery. The test dropped the rejected frame and retried once with the camera and animation held. The next sparse attempt at each of those same poses succeeded. All 180 accepted images and 24 additional sparse repeats matched the unfiltered dense render byte for byte within their respective backend. Every run used three sparse winner allocations, including the one-tile start.
+
+| View | Tile | 1080p slots after startup → after cut | 513 × 387 slots after startup → after cut |
+| --- | --- | ---: | ---: |
+| Single | 8 × 8 | 2,162 → 3,926 | 319 → 560 |
+| Partial | 8 × 8 | 10,534 → 11,864 | 1,490 → 1,671 |
+| Full | 4 × 4 | 19,705 → 28,184 | 4,085 → 5,356 |
+
+All 1,632 render updates completed without timeouts. At 1080p the highest sampled whole-board usage was 3,092 MiB on Vulkan and 2,973 MiB on DX12. Maximum increases over idle were 929 MiB and 799 MiB respectively. At 513 × 387 the sampled peaks were 2,500 and 2,445 MiB. These include reference rendering and screenshots. Periodic polling cannot isolate short retry or resize peaks.
+
+**Reproduction.** Use the sizing probe command with the test suffix `sparse_trial::motion::recover_moving_tiles` and both resolutions. See `target/gpu-benchmark/recovery-e38402a/` and `target/gpu-benchmark/recovery-odd-e38402a/` for 1080p and odd-size logs respectively. Release executable SHA-256 `A355CFEECCABFF41827AFE3AD4526AC46CC3C476BE0AD3E45FA7FC3076A03FA4`. Workspace formatting, strict plugin Clippy and 95 CPU tests passed.
+
+**Scope.** The counter copy shares the render encoder and maps on submission. The offscreen harness already waits for GPU completion and screenshot delivery. A retry preserves the same logical image across additional render updates. The trial verifies resolved pixels. Per-sample identity and recovery inside a single live presentation interval remain unverified. The viewer is unchanged. Measure continuous playback, retry latency and resize peaks separately before integration.
+
+#### Remaining motion checks
 
 - [ ] Replace the fixed D.6 layout with per-frame updates. Exercise animation, camera cuts, zoom through the near plane, repeated models, moving overlaps, changing opacity and animated outline widths. Verify invalidation when a draw disappears or a slot is reused.
 - [ ] Repeat the fixed views, then test odd sizes, 1080p and 4K where supported. Include resize peaks and verify explicit fallback at resource limits. Complete the outstanding [Stage 1 comparisons](#stage-1--measure-the-shared-surface) alongside these runs.

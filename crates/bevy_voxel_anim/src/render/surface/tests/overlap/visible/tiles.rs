@@ -125,6 +125,22 @@ fn build(regions: &[Region], viewport: UVec2, side: u32, bytes: u64) -> Option<D
 }
 
 #[test]
+fn crowded_tile_keeps_every_draw_or_rejects_the_whole_directory() {
+    let viewport = UVec2::splat(16);
+    let regions: Vec<_> = (0..266)
+        .map(|_| Region {
+            screen: URect::new(0, 0, 16, 16),
+            origin: UVec2::ZERO,
+        })
+        .collect();
+    let bytes = 4 * (2 + 266);
+    let directory = build(&regions, viewport, 16, bytes).unwrap();
+    assert_eq!(directory.words[..2], [2, 268]);
+    assert!(directory.words[2..].iter().copied().eq(0..266));
+    assert!(build(&regions, viewport, 16, bytes - 1).is_none());
+}
+
+#[test]
 fn tile_ranges_preserve_ties_and_clip_to_odd_edges() {
     let viewport = UVec2::new(35, 19);
     let first = URect::new(0, 0, 8, 8);

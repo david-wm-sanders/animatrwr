@@ -37,6 +37,7 @@ enum Path {
 #[derive(Resource)]
 struct Fixed {
     recorded: std::sync::atomic::AtomicU32,
+    compact: bool,
     gather: Gather,
     scan: Scan,
     prep: std::sync::Mutex<Vec<[f64; 2]>>,
@@ -68,13 +69,24 @@ impl Fixed {
         let route = world.resource::<Route>();
         let view = world.get::<ExtractedView>(route.view).unwrap();
         let mut layout = route.layout(app.world(), world, view);
-        let size = view.viewport.zw();
         let pool = tiles.map(|(side, capacity)| {
             sparse::Pool::new(world.resource(), &mut layout, side, capacity)
                 .expect("unsupported sparse surface budget or device limits")
         });
-        let storage_side = pool.as_ref().map_or(1, |p| p.side);
-        let scratch = Scratch::new(world, size, &layout, pool);
+        let scratch = Scratch::new(world, &layout, pool, None);
+        Self::assemble(app, mixed, output, layout, scratch)
+    }
+
+    fn assemble(
+        app: &App,
+        mixed: bool,
+        output: OutputLayout,
+        layout: Layout,
+        scratch: Scratch,
+    ) -> Self {
+        let route = app.sub_app(RenderApp).world().resource::<Route>();
+        let storage_side = scratch.pool.as_ref().map_or(1, |p| p.side);
+        let size = layout.size;
         let compositor = Compositor::build(app, Some(size), output, storage_side);
         let draws = route.draws.iter().map(|(id, _)| *id).collect::<Vec<_>>();
         let fades = (0..draws.len())
@@ -89,7 +101,8 @@ impl Fixed {
         );
         Self {
             recorded: default(),
-            gather: if tiles.is_some() {
+            compact: true,
+            gather: if scratch.pool.is_some() {
                 Gather::Batched
             } else {
                 Gather::Individual
@@ -176,9 +189,15 @@ fn compose_layers(world: &World, ctx: &mut RenderContext, fixed: &Fixed) {
     let comp = &fixed.compositor;
     // Only the untimed reference draws every voxel without visibility compaction.
     let capture = world.get_resource::<sparse_trial::BeforeSort>();
-    let compact = capture.is_none_or(|pass| pass.compact);
-    let stats = frame.gather(encoder, comp, fixed.gather, compact, diag);
+    let stats = frame.gather(encoder, comp, fixed.gather, fixed.compact, diag);
     fixed.stats.get_or_init(|| stats);
+    if let Some(reading) = world.get_resource::<sparse_trial::Demand>() {
+        reading.record(
+            world.resource(),
+            encoder,
+            fixed.scratch.pool.as_ref().unwrap(),
+        );
+    }
     // Sorting reuses the owner word for links. Preserve it only in the
     // untimed sparse comparison, after all pages have been gathered.
     if let Some(pass) = capture {

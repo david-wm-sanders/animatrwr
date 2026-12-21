@@ -1,11 +1,12 @@
-//! Fixed-scene sparse storage trial. All counter readback is outside timings.
+//! Supervised sparse storage trials. Keep image checks outside timings.
+mod motion;
 use super::*;
 use bevy::render::renderer::RenderQueue;
+pub(super) use motion::Demand;
 
 #[derive(Resource)]
 pub(super) struct BeforeSort {
     pub(super) winners: Buffer,
-    pub(super) compact: bool,
 }
 
 fn read<T: bytemuck::Pod>(world: &World, source: &Buffer, size: u64) -> Vec<T> {
@@ -38,10 +39,9 @@ fn take(app: &mut App) -> Fixed {
         .unwrap()
 }
 
-// These scenes are frozen. Count with an intentionally tiny pool, discard
-// the rejected overlay, then reserve 10% spare space outside the timed loop.
-// Never infer the capacity of a moving scene from this calibration.
-fn calibrate(app: &mut App, side: u32) -> u32 {
+// Count with an intentionally tiny pool and discard the rejected overlay.
+// Only the four-byte reservation counter is read back.
+fn required_tiles(app: &mut App, side: u32) -> u32 {
     let pilot = Fixed::with_storage(app, true, OutputLayout::Packed, Some((side, 1)));
     app.sub_app_mut(RenderApp).insert_resource(pilot);
     app.update();
@@ -51,6 +51,12 @@ fn calibrate(app: &mut App, side: u32) -> u32 {
         pilot.scratch.pool.as_ref().unwrap(),
     );
     assert!(n > 0);
+    n
+}
+
+// Frozen scenes reserve 10% spare space outside the timed loop.
+fn calibrate(app: &mut App, side: u32) -> u32 {
+    let n = required_tiles(app, side);
     n.checked_add(n.div_ceil(10)).unwrap()
 }
 
@@ -95,7 +101,8 @@ struct Evidence {
     layout: Layout,
 }
 
-fn capture(app: &mut App, camera: Entity, fixed: Fixed, compact: bool) -> Evidence {
+fn capture(app: &mut App, camera: Entity, mut fixed: Fixed, compact: bool) -> Evidence {
+    fixed.compact = compact;
     let device = app.sub_app(RenderApp).world().resource::<RenderDevice>();
     let copy = device.create_buffer(&BufferDescriptor {
         label: Some("sparse owner comparison"),
@@ -104,10 +111,7 @@ fn capture(app: &mut App, camera: Entity, fixed: Fixed, compact: bool) -> Eviden
         mapped_at_creation: false,
     });
     app.sub_app_mut(RenderApp)
-        .insert_resource(BeforeSort {
-            winners: copy,
-            compact,
-        })
+        .insert_resource(BeforeSort { winners: copy })
         .insert_resource(fixed);
     let image = screenshot(app, camera);
     let fixed = take(app);
@@ -445,6 +449,79 @@ fn scene_scan(grid: Scene) -> Scan {
     } else {
         Scan::Full
     }
+}
+
+// Untimed sizing evidence only. Freeze each pose through extraction and the
+// counter pass, so a camera cut cannot mix two views in one measurement.
+#[test]
+#[ignore = "requires supervision, High, vanilla assets and a linear camera"]
+fn surface_tile_demand() {
+    visit_poses(|app, _, _, tile| required_tiles(app, tile));
+}
+
+fn visit_poses(mut measure: impl FnMut(&mut App, Entity, Scene, u32) -> u32) {
+    use crate::components::{AnimationPlayer, AnimationSet};
+    use bevy_rwr_assets::VoxelAnimationAsset;
+
+    let label = supervised_case();
+    let (Subject::Standard(grid), size, tile) = parity_case(&label).unwrap() else {
+        panic!("use single, partial or full");
+    };
+    let (mut app, camera, _) = scene(Path::Trial, false, grid);
+    resize_view(&mut app, camera, size);
+    supervision::admit(&mut app, &label);
+    let distance = app.world().get::<Transform>(camera).unwrap().translation.z;
+    let mut players = app
+        .world_mut()
+        .query::<(&AnimationSet, &mut AnimationPlayer)>();
+    let library = players.iter(app.world()).next().unwrap().0;
+    let clips = app
+        .world()
+        .resource::<Assets<VoxelAnimationAsset>>()
+        .get(&library.0)
+        .unwrap();
+    let duration = clips.clips[clips.name_to_index["running"]].end_time;
+    assert!(duration.is_finite() && duration > 0.);
+
+    // One cycle at the original distance, then repeat the opening pose at
+    // two distances and return home to check for stale camera or pose data.
+    let poses = (0_u8..12)
+        .map(|i| (i, 1.))
+        .chain([(0, 0.75), (0, 1.25), (0, 1.)]);
+    let mut first = None;
+    let mut last = 0;
+    for (phase, scale) in poses {
+        let z = distance * scale;
+        app.world_mut()
+            .get_mut::<Transform>(camera)
+            .unwrap()
+            .translation
+            .z = z;
+        for (_, mut player) in players.iter_mut(app.world_mut()) {
+            assert!(!player.playing && player.clip_name == "running");
+            player.time = duration * f32::from(phase) / 12.;
+        }
+        app.update();
+        // Extract publishes the preceding frame's report. Read it after
+        // the counter pass so it describes this pose, including camera cuts.
+        last = measure(&mut app, camera, grid, tile);
+        let status = app
+            .world()
+            .resource::<VoxelRenderStatus>()
+            .view(camera)
+            .unwrap();
+        let draws = app
+            .sub_app(RenderApp)
+            .world()
+            .resource::<Route>()
+            .draws
+            .len();
+        assert!(draws > 0 && status.submitted() == 0 && draws == status.expected);
+        first.get_or_insert(last);
+        eprintln!("demand,{label},{phase},{z},{draws},{last}");
+    }
+    assert_eq!(first, Some(last), "tile demand changed on return");
+    driver::summary(&mut app, &label);
 }
 
 #[test]
