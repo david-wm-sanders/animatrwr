@@ -4,9 +4,10 @@ use super::*;
 
 #[derive(Clone, Copy, Default, PartialEq)]
 pub(super) enum Policy {
-    #[default]
     Retain,
     Trim,
+    /// Shrink on sustained low demand and remember the peak for the next overflow.
+    #[default]
     Hybrid,
     Cooldown,
     Predictive,
@@ -14,7 +15,7 @@ pub(super) enum Policy {
 
 #[derive(Default)]
 pub(super) struct History {
-    pub policy: Policy,
+    policy: Policy,
     peak: u32,
     last_capacity: u32,
     cooldown: u8,
@@ -25,6 +26,15 @@ pub(super) struct History {
 }
 
 impl History {
+    // Every comparison starts its observation window after the verified
+    // opening, even when the selected policy matches the default. Keep the
+    // peak and the last frame's coverage for regrowth and prediction.
+    pub fn begin_comparison(&mut self, policy: Policy) {
+        self.policy = policy;
+        self.low = LowDemand::default();
+        self.cooldown = 0;
+    }
+
     // Apply the previous occupancy ratio to the new projected rectangles.
     // Cross multiplication keeps the estimate exact for u32 counts. The
     // ordinary budget check still caps the resulting allocation.
@@ -166,10 +176,7 @@ fn shrink_needs_a_full_low_demand_window() {
 
 #[test]
 fn remember_only_successful_allocations_and_allow_larger_demand() {
-    let mut history = History {
-        policy: Policy::Hybrid,
-        ..default()
-    };
+    let mut history = History::default();
     assert_eq!(history.observe(1, 200), Some(220));
     assert_eq!(history.observe(100, 80), None);
     for _ in 0..59 {
@@ -181,26 +188,50 @@ fn remember_only_successful_allocations_and_allow_larger_demand() {
 }
 
 #[test]
+fn default_replays_the_first_return_with_one_retry() {
+    let mut history = History::default();
+    // The verified opening ends with nine low-demand frames.
+    for _ in 0..9 {
+        assert_eq!(history.observe(31_047, 4_000), None);
+    }
+    history.begin_comparison(Policy::default());
+    for _ in 0..59 {
+        assert_eq!(history.observe(31_047, 4_463), None);
+    }
+    assert_eq!(history.observe(31_047, 4_000), Some(4_910));
+    assert_eq!(history.observe(4_910, 4_000), None);
+    assert_eq!(history.observe(4_910, 5_476), Some(31_047));
+    assert_eq!(history.observe(31_047, 13_362), None);
+    assert_eq!(history.observe(31_047, 28_224), None);
+    // Basic hybrid starts counting immediately after regrowth.
+    for _ in 0..59 {
+        assert_eq!(history.observe(31_047, 4_000), None);
+    }
+    assert_eq!(history.observe(31_047, 4_000), Some(4_400));
+}
+
+#[test]
 fn separate_views_and_recreated_layouts_have_independent_peaks() {
     let mut world = World::new();
     let view = world.spawn_empty().id();
     let other = world.spawn_empty().id();
-    let new = |view, side| {
-        let mut pool = ViewPool::for_view(view, side);
-        pool.history.policy = Policy::Hybrid;
-        pool
-    };
-    let mut a = new(view, 8);
-    let mut b = new(other, 8);
+    let mut a = ViewPool::for_view(view, 8);
+    let mut b = ViewPool::for_view(other, 8);
     a.history.observe(100, 80);
     b.history.observe(50, 41);
     assert_eq!(a.history.observe(10, 11), Some(100));
     assert_eq!(b.history.observe(10, 11), Some(50));
     drop(a);
-    assert_eq!(new(view, 4).history.observe(10, 11), Some(13));
+    assert_eq!(
+        ViewPool::for_view(view, 4).history.observe(10, 11),
+        Some(13)
+    );
     world.despawn(other);
     drop(b);
     let replacement = world.spawn_empty().id();
     assert_ne!(other, replacement);
-    assert_eq!(new(replacement, 8).history.observe(10, 11), Some(13));
+    assert_eq!(
+        ViewPool::for_view(replacement, 8).history.observe(10, 11),
+        Some(13)
+    );
 }

@@ -66,7 +66,7 @@ fn moving_retention() {
         _ => panic!("use overlap,width,height,8,retain|trim"),
     };
     let (mut app, actors, pipelines, mut pool, _) = opening(case);
-    pool.history.policy = policy;
+    pool.history.begin_comparison(policy);
     supervision::admit_timing(&mut app, &label);
     // Start the observation window after the 20 verified poses. Keep the
     // same pool for 40 further warm-ups and all 120 timed frames.

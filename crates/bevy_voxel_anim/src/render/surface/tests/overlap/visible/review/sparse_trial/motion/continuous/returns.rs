@@ -86,7 +86,7 @@ fn repeated_zoom() {
         _ => panic!("use verify or time"),
     };
     let (mut app, actors, pipelines, mut pool, zoom) = opening(case);
-    pool.history.policy = policy;
+    pool.history.begin_comparison(policy);
     if verify {
         supervision::admit(&mut app, &label);
     } else {

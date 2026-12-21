@@ -1,6 +1,6 @@
 # animatrwr — Surface storage for point clouds
 
-**Status** — [3E.4 · Returning to close-up](#3e4--returning-to-close-up) · Image checks passed · [Timing series paused after recovery guard](#3e4-results)
+**Status** — [3E.4 · Basic hybrid adopted for moving surface trials](#3e4-decision) · [GPU timings remain paused](#3e4-results)
 
 How can a viewer see one ghost through another without seeing either ghost’s internal voxels? Follow the [renderer’s surface opacity contract](../../crates/bevy_voxel_anim/docs/render-architecture.md#surface-opacity-contract). Preserve one winner per translucent cloud instance per sample, then blend in depth order. Keep 32-bit ownership and depth throughout the first comparison.
 
@@ -36,7 +36,7 @@ How can a viewer see one ghost through another without seeing either ghost’s i
 | 3C.2 | [Investigate packed RGBA16F](#3c2--investigate-packed-rgba16f) | [Accepted for 3D](#3c2-results) · 8 bytes per sample |
 | 3D | [Evaluate sparse allocation](#3d--evaluate-sparse-allocation) | [1080p comparisons complete](#3d2-paired-timings) · [Tile demand](#tile-demand-before-3e) |
 | 3E | [Verify moving scenes](#3e--verify-moving-scenes) | [Moving overlap](#3e2--continuous-motion-and-invalidation) and [retention](#3e3--retained-memory-after-a-close-up) measured through 1080p |
-| 3E.4 | [Returning to close-up](#3e4--returning-to-close-up) | All five policies verified · 13 of 20 timing runs accepted · Paused for review |
+| 3E.4 | [Returning to close-up](#3e4--returning-to-close-up) | [Basic hybrid approved](#3e4-decision) · 13 of 20 timing runs accepted |
 | 4 | [Group disjoint coverage](#stage-4--group-disjoint-coverage) | Optional |
 | 5 | [Verify correctness and cost](#stage-5--verify-correctness-and-cost) | Review |
 
@@ -922,7 +922,7 @@ Each trim run replaced the buffer once, from 31,047 to 4,910 tiles. **Live winne
 
 The columns summarise three rounds in AB, BA, AB order, with A retaining capacity. Each timing is the median of the corresponding run statistics. The paired Δ uses each round's trim minus retain median. The direction varied. Serial intervals cover the animation update, layout, allocation, gather, reservation check, packed composition and GPU waits. They exclude final scene blending, validation readbacks and supervisor handshakes. Preparation alone took 0.21–0.22 ms on Vulkan and 0.10–0.13 ms on DX12 across run medians. These numbers describe the diagnostic path and cannot predict viewer FPS.
 
-**Return to close-up.** Replaying each log's first 20 demand counts against its final capacity predicts three retries for trim at steps 8, 9 and 10 (5,476 → 13,362 → 28,224 tiles). Retain predicts none. This was an arithmetic replay. The GPU did not perform a second zoom. Keep the high-water policy for now. Before adopting trimming, measure repeated close-ups and consider remembering the previous peak so the first renewed overflow can restore it in one growth step.
+**Return to close-up.** Replaying each log's first 20 demand counts against its final capacity predicts three retries for trim at steps 8, 9 and 10 (5,476 → 13,362 → 28,224 tiles). Retain predicts none. This was an arithmetic replay. [3E.4](#3e4-results) subsequently tested repeated close-ups on the GPU.
 
 **Reproduction.** Use the [paired timing command](#3d2-paired-timings) with `RWR_SURFACE_GPU` unset, test suffix `sparse_trial::motion::continuous::retention::moving_retention` and cases `overlap,1920,1080,8,retain` and `overlap,1920,1080,8,trim`. Logs under `target/gpu-benchmark/retention-6afb9d1/`. RTX 5070 Ti, driver 617.42. Release executable SHA-256 `783209AE8FC16FF438692C7D591E21248AF27BAC830D74C4F89FF873599B2D8E`. Workspace formatting, strict all-target plugin Clippy and 96 CPU tests passed.
 
@@ -944,7 +944,7 @@ Can we reclaim the 102.1 MiB saved in [3E.3](#3e3--retained-memory-after-a-close
 - [ ] Run paired, order-balanced Vulkan and DX12 comparisons under [Plan 36 supervision](plan_00036_gpu_benchmark_harness.md#synchronised-4k-pilot) through 1080p. Separate return-to-close-up latency from steady playback. Report median, p95 and worst frame, retries, allocations, peak and retained winner bytes, allocator totals and synchronised board readings.
 - [x] Verify per-sample winners and packed output against the dense reference outside timing. Enforce the current device and 128 MiB trial limits on every request. Discard incomplete output and preserve the same-frame dense retry where it fits. Report unsupported frames explicitly.
 
-**Review** — Choose the simplest policy justified by measured memory savings and return latency. Keep the high-water policy until review. Defer peak decay and memory-pressure-aware shrinking.
+**Review** — [Basic hybrid accepted](#3e4-decision). Defer peak decay and memory-pressure-aware shrinking.
 
 ##### 3E.4 method
 
@@ -991,9 +991,17 @@ Across cooldown and predict, each 60-frame delay accounted for 156–183 ms of m
 
 **Guard stop.** The reverse-order DX12 trim workload completed 649 updates and exited with code zero. The supervisor excluded it because board usage remained 286–383 MiB above its 1,896 MiB starting point during the recovery window, exceeding the 256 MiB allowance. The game process started at 00:58:47 UTC during the case (00:58:43–00:59:02 UTC). Its contribution cannot be isolated from board readings. The test's allocator dropped from 441.9 to 339.8 MiB. Both wrapper and child exited. Board usage later returned within the recovery allowance. At the user's request GPU testing stopped here. The outstanding reverse cases are DX12 trim and retain, then all five Vulkan policies.
 
-**Recommendation.** Keep retain as the default until review. Hybrid is the simplest compromise for further trials. It needed three retries instead of nine with trim, averaging only 1.3 MiB more retained storage. Cooldown saved one additional retry at a cost of 12.9 MiB more on average. Prediction avoided all retries in this trace but held 34.6 MiB more on average than hybrid. These results establish a memory and recovery trade-off. The incomplete timing series cannot establish a throughput winner.
+**Trade-off.** Hybrid needed three retries instead of nine with trim, averaging only 1.3 MiB more retained storage. Cooldown saved one additional retry at a cost of 12.9 MiB more on average. Prediction avoided all retries in this trace but held 34.6 MiB more on average than hybrid. The incomplete timing series cannot establish a throughput winner.
 
 **Reproduction.** Use the [paired timing command](#3d2-paired-timings) with `RWR_SURFACE_GPU` unset, test suffix `sparse_trial::motion::continuous::returns::repeated_zoom` and case `overlap,1920,1080,8,<policy>,<mode>`. Run `verify` separately from `time`. Use retain, trim, hybrid, cooldown and predict in that order on Vulkan then DX12, reversing both orders for the second timing round. Logs under `target/gpu-benchmark/zoom-73cc992/`. Executable SHA-256 `A668A9B3C35A0267CE9BBFED5F5A8FAA1E5E4B0E4BD4583AA73C78E7436D4A30`. Formatting, strict plugin Clippy and all 100 CPU tests passed.
+
+##### 3E.4 decision
+
+**21 December 2026 · Approved after `6060374`.** Use [basic hybrid](../../crates/bevy_voxel_anim/src/render/surface/tests/overlap/visible/review/sparse_trial/motion/policy.rs) by default for per-view sparse winner storage in moving surface trials. After 60 consecutive frames below 25% utilisation, shrink to the busiest frame in that window plus 10%. Keep the allocation for an entirely empty window. Remember the largest successful sparse capacity for this view and tile layout. On overflow, retry the same frame densely if supported, then request the greater of that peak or current demand plus 10%, subject to the existing limits.
+
+Retain, trim, cooldown and prediction remain explicit comparison options. Named comparisons start a fresh observation window after the 20 opening poses while keeping the measured peak. The production viewer is unchanged. Carry this policy into subsequent surface trials. The remaining reverse timings stay paused.
+
+**Verification.** `cargo fmt --all --check`, `cargo clippy --locked -p bevy_voxel_anim --all-targets -- -D warnings` and `cargo test --locked -p bevy_voxel_anim --lib --quiet` passed (101 passed, 66 ignored). The new CPU test checks window reset, one recovery from 4,910 to 31,047 slots and immediate eligibility for the next shrink window. No further GPU runs.
 
 #### Remaining motion checks
 
