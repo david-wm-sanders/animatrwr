@@ -6,6 +6,7 @@ mod target;
 use super::{ViewerMode, ViewerSet, catalog::CatalogSelection};
 use bevy::{prelude::*, winit::WinitSettings};
 use bevy_voxel_anim::{VoxelCount, VoxelGeometryCache, components::AnimationPlayer};
+use gpu_benchmark::supervision::{self, Phase as TimingPhase};
 use rwr_catalog::integration::{ActivePackage, CatalogLoading};
 use std::{
     sync::{
@@ -112,6 +113,21 @@ impl Plugin for LabBenchPlugin {
             .add_systems(Last, report_geometry);
         RenderProgress::register(app);
         renderer::register(app);
+        if app.get_sub_app(bevy::render::RenderApp).is_some()
+            && supervision::install_if_supervised(app)
+        {
+            app.add_systems(Last, timing_boundaries);
+        }
+    }
+}
+
+// Freeze the live grid for the first memory sample during warm-up, before
+// any playing interval. Close the window only after the full report passed.
+fn timing_boundaries(run: Res<Run>, preset: Res<BenchmarkPreset>, mut phase: ResMut<TimingPhase>) {
+    if run.reported.load(Ordering::Relaxed) {
+        *phase = TimingPhase::Finished;
+    } else if matches!(run.stage, Stage::Playing) && run.frame == preset.warmup() / 2 {
+        *phase = TimingPhase::Measuring;
     }
 }
 
@@ -523,6 +539,37 @@ fn validate_workload(animation: &bevy_rwr_assets::VoxelAnimationAsset) -> Result
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn supervisor_tracks_the_grid_until_report_validation() {
+        let mut app = App::new();
+        app.init_resource::<TimingPhase>()
+            .init_resource::<Run>()
+            .init_resource::<BenchmarkPreset>()
+            .add_systems(Last, timing_boundaries);
+        let mut run = app.world_mut().resource_mut::<Run>();
+        run.stage = Stage::Playing;
+        run.frame = BenchmarkPreset::Quick.warmup() / 2 - 1;
+        app.update();
+        assert_eq!(*app.world().resource::<TimingPhase>(), TimingPhase::Warmup);
+        app.world_mut().resource_mut::<Run>().frame += 1;
+        app.update();
+        app.world_mut().resource_mut::<Run>().begin(Stage::Enter);
+        app.update();
+        assert_eq!(
+            *app.world().resource::<TimingPhase>(),
+            TimingPhase::Measuring
+        );
+        app.world()
+            .resource::<Run>()
+            .reported
+            .store(true, Ordering::Relaxed);
+        app.update();
+        assert_eq!(
+            *app.world().resource::<TimingPhase>(),
+            TimingPhase::Finished
+        );
+    }
 
     #[test]
     fn missing_renderer_and_early_success_are_both_failures() {

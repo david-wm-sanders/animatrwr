@@ -84,7 +84,7 @@ impl Audit {
         ] {
             buffer.slice(..).map_async(MapMode::Read, |r| r.unwrap());
         }
-        device.poll(PollType::wait_indefinitely()).unwrap();
+        device.poll(gpu_benchmark::readback_wait()).unwrap();
         let full = self.winners[0].slice(..).get_mapped_range().unwrap();
         let compact = self.winners[1].slice(..).get_mapped_range().unwrap();
         let samples: &[[u32; 4]] = bytemuck::cast_slice(&full);

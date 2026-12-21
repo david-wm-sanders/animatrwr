@@ -36,7 +36,7 @@ fn report(world: &World, label: &str, fixed: &Fixed) {
     encoder.copy_buffer_to_buffer(winners, 0, &staging, 0, winners.size());
     world.resource::<RenderQueue>().submit([encoder.finish()]);
     staging.slice(..).map_async(MapMode::Read, |r| r.unwrap());
-    device.poll(PollType::wait_indefinitely()).unwrap();
+    device.poll(gpu_benchmark::readback_wait()).unwrap();
     let data = staging.slice(..).get_mapped_range().unwrap();
     let samples: &[[u32; 4]] = bytemuck::cast_slice(&data);
     let hits = samples

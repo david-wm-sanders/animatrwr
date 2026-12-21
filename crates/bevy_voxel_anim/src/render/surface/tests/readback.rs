@@ -5,7 +5,7 @@ use bevy::{
     prelude::*,
     render::{
         render_resource::{
-            BindGroupEntries, BindGroupLayout, BufferDescriptor, BufferUsages, MapMode, PollType,
+            BindGroupEntries, BindGroupLayout, BufferDescriptor, BufferUsages, MapMode,
             RawComputePipelineDescriptor, ShaderModuleDescriptor, ShaderSource, TextureView,
         },
         renderer::{RenderDevice, RenderQueue},
@@ -75,7 +75,7 @@ pub(super) fn with_depth(
     staging
         .slice(..)
         .map_async(MapMode::Read, |result| result.unwrap());
-    device.poll(PollType::wait_indefinitely()).unwrap();
+    device.poll(gpu_benchmark::readback_wait()).unwrap();
     let mapped = staging.slice(..).get_mapped_range().unwrap();
     bytemuck::cast_slice(&mapped).to_vec()
 }

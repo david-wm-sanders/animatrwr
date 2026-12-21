@@ -1,12 +1,11 @@
 //! D.6. Fixed poses only. Cache the screen layout, never a visibility result.
 //! Run each path in its own release test process on the same idle adapter.
 mod camera_colour;
-mod driver;
+use gpu_benchmark::{self as driver, supervision};
 mod occupancy;
 mod output;
 mod profile;
 mod sparse_trial;
-mod supervision;
 
 use super::*;
 use crate::{
@@ -172,7 +171,14 @@ fn record(world: &World, mut ctx: RenderContext) {
 }
 
 fn compose_layers(world: &World, ctx: &mut RenderContext, fixed: &Fixed) {
-    driver::record_trial(world, fixed);
+    let id = driver::attempted(world);
+    assert_ne!(
+        fixed
+            .recorded
+            .swap(id, std::sync::atomic::Ordering::Relaxed),
+        id,
+        "duplicate trial pass"
+    );
     let route = world.resource::<Route>();
     assert!(route.draws.iter().map(|(id, _)| id).eq(&fixed.draws));
     assert_eq!(world.resource::<DrawGroups>().atlas_view, Some(route.view));
@@ -217,6 +223,16 @@ fn compose_layers(world: &World, ctx: &mut RenderContext, fixed: &Fixed) {
     span.end(encoder);
 }
 
+fn verify_trial(world: &World) {
+    if let Some(fixed) = world.get_resource::<Fixed>() {
+        assert_eq!(
+            fixed.recorded.load(std::sync::atomic::Ordering::Relaxed),
+            driver::attempted(world),
+            "trial pass skipped"
+        );
+    }
+}
+
 fn setup(path: Path, profile: bool) -> App {
     let prefs = if path == Path::Medium {
         VoxelRenderPreferences::new(VoxelPath::ComputeIndirect, default())
@@ -236,6 +252,10 @@ fn setup(path: Path, profile: bool) -> App {
             let render = app.sub_app_mut(RenderApp);
             hybrid::before_compaction(render, redirect);
             render.add_systems(
+                bevy::render::renderer::RenderGraph,
+                verify_trial.after(bevy::render::renderer::RenderGraphSystems::Submit),
+            );
+            render.add_systems(
                 Core3d,
                 record
                     .after(Core3dSystems::MainPass)
@@ -243,7 +263,7 @@ fn setup(path: Path, profile: bool) -> App {
             );
         }
     });
-    supervision::admit(&mut app, "startup");
+    supervision::admit(&mut app, "startup").unwrap();
     app
 }
 
@@ -354,7 +374,7 @@ fn resize_view(app: &mut App, camera: Entity, size: UVec2) {
 }
 
 fn replace_target(app: &mut App, camera: Entity, size: UVec2) {
-    supervision::admit(app, &format!("resize {}x{}", size.x, size.y));
+    supervision::admit(app, &format!("resize {}x{}", size.x, size.y)).unwrap();
     let start = driver::completed(app);
     let image = target(app, size.x, size.y);
     app.world_mut().entity_mut(camera).insert(image);
@@ -455,7 +475,7 @@ fn serial_latency(app: &mut App, label: &str, samples: usize) {
         app.update();
         times.push(now.elapsed().as_secs_f64() * 1000.);
         if let Some(guard) = &mut guard {
-            guard.progress(driver::completed(app), false);
+            guard.progress(driver::completed(app), false).unwrap();
         }
     }
     if let Some(guard) = guard {
@@ -480,7 +500,7 @@ fn wall(app: &mut App, label: &str) {
         }
     }
     eprintln!("memory,{label},{peak:?}");
-    driver::summary(app, label);
+    driver::summary(app, label).unwrap();
 }
 
 fn gpu(app: &mut App, label: &str, path: Path, samples: usize) {
@@ -520,7 +540,7 @@ fn gpu_spans(app: &mut App, label: &str, names: &[String], samples: usize) {
             break;
         }
     }
-    driver::summary(app, label);
+    driver::summary(app, label).unwrap();
     batch.report(label);
 }
 

@@ -2,7 +2,7 @@ use super::*;
 use bevy::ecs::system::SystemState;
 use bevy::render::{
     render_asset::RenderAsset,
-    render_resource::{BufferDescriptor, BufferUsages, MapMode, PollType},
+    render_resource::{BufferDescriptor, BufferUsages, MapMode},
     renderer::initialize_renderer,
     settings::{RenderResources, WgpuSettings},
     storage::RenderChangedShaderBuffers,
@@ -174,7 +174,7 @@ pub(crate) fn read_buffer(
     gpu.1.submit([encoder.finish()]);
     let slice = staging.slice(..);
     slice.map_async(MapMode::Read, |result| result.unwrap());
-    gpu.0.poll(PollType::wait_indefinitely()).unwrap();
+    gpu.0.poll(gpu_benchmark::readback_wait()).unwrap();
     slice.get_mapped_range().unwrap().to_vec()
 }
 

@@ -1,6 +1,6 @@
 # animatrwr — Common GPU benchmark harness
 
-**Status** — Checkpoint B approved · [4A · Audit GPU workloads](#4a--audit-gpu-workloads) next · [GPU runs paused](#stage-4--extend-to-other-benchmarks)
+**Status** — [4B CPU checks passed](#4b-results--a84a5bc) · [4C · Supervise and resume comparisons](#4c--supervise-and-resume-comparisons) next · [GPU runs paused](#stage-4--extend-to-other-benchmarks)
 
 A rendering experiment should describe its scene, variants and measurements once. The harness should bound GPU work, watch memory independently and reject incomplete runs. A benchmark that stalls must leave enough evidence to explain where it stopped.
 
@@ -11,10 +11,10 @@ A rendering experiment should describe its scene, variants and measurements once
 | 1 | [Bound frame submission](#stage-1--bound-frame-submission) | [CPU checks passed](#stage-1-results) |
 | 2 | [Supervise memory and progress](#stage-2--supervise-memory-and-progress) | [Checkpoint A approved](#stage-2-results) |
 | 3 | [Qualify the first workload](#stage-3--qualify-the-first-workload) | [Checkpoint B approved](#synchronised-4k-pilot) |
-| 4 | [Extend to other benchmarks](#stage-4--extend-to-other-benchmarks) | Planned · Checkpoint C |
-| 4A | [Audit GPU workloads](#4a--audit-gpu-workloads) | Next |
-| 4B | [Share Rust benchmark support](#4b--share-rust-benchmark-support) | Pending |
-| 4C | [Supervise and resume comparisons](#4c--supervise-and-resume-comparisons) | Pending |
+| 4 | [Extend to other benchmarks](#stage-4--extend-to-other-benchmarks) | In progress · Checkpoint C |
+| 4A | [Audit GPU workloads](#4a--audit-gpu-workloads) | [Complete](#4a-results--a84a5bc) |
+| 4B | [Share Rust benchmark support](#4b--share-rust-benchmark-support) | [CPU checks passed](#4b-results--a84a5bc) |
+| 4C | [Supervise and resume comparisons](#4c--supervise-and-resume-comparisons) | Next |
 | 4D | [Calibrate bounded LAB BENCH throughput](#4d--calibrate-bounded-lab-bench-throughput) | Pending |
 | 4E | [Document the workflow](#4e--document-the-workflow) | Pending |
 | 4F | [Verify recovery and reporting](#4f--verify-recovery-and-reporting) | Pending · Checkpoint C |
@@ -57,9 +57,9 @@ The [headless fixture](../../crates/bevy_voxel_anim/src/render/surface/tests.rs)
 
 ### Stage 1 results
 
-Based on `6922699`. The [driver](../../crates/bevy_voxel_anim/src/render/surface/tests/overlap/visible/review/driver.rs) runs only in the surface review fixtures. Extraction records the main frame number. After graph submission it checks for unsubmitted encoders and verifies that a configured trial pass recorded exactly once for that frame. After rendering and cleanup, a native device wait covers the latest submission, including screenshot copies. Timeout aborts the test before another case can start. Frame waits and separate sparse staging readbacks each have a 10 s limit.
+Based on `6922699`. The [driver](../../tools/gpu-benchmark/src/lib.rs) runs only in the surface review fixtures. Extraction records the main frame number. After graph submission it checks for unsubmitted encoders and verifies that a configured trial pass recorded exactly once for that frame. After rendering and cleanup, a native device wait covers the latest submission, including screenshot copies. Timeout aborts the test before another case can start. Frame waits and separate sparse staging readbacks each have a 10 s limit.
 
-The [collector](../../crates/bevy_voxel_anim/src/render/surface/tests/overlap/visible/review/profile.rs) tags profiling frames with `record_u32`. Only the case’s 120 source frames are eligible. Up to eight additional updates allow delayed reports to arrive. Reject duplicates, warm-up frames, mismatched timestamps, incomplete gathers and non-finite spans. An incomplete case lists missing frame IDs and fails. Counters report attempted, submitted and completed updates, timeouts, fresh sets, stale sets and missing observations. The `serial_frame_ms` interval includes the wait. Rebaseline the sparse, camera-colour and earlier D.6 timing fixtures that share this setup.
+The [collector](../../tools/gpu-benchmark/src/timestamps.rs) tags profiling frames with `record_u32`. Only the case’s 120 source frames are eligible. Up to eight additional updates allow delayed reports to arrive. Reject duplicates, warm-up frames, mismatched timestamps, incomplete gathers and non-finite spans. An incomplete case lists missing frame IDs and fails. Counters report attempted, submitted and completed updates, timeouts, fresh sets, stale sets and missing observations. The `serial_frame_ms` interval includes the wait. Rebaseline the sparse, camera-colour and earlier D.6 timing fixtures that share this setup.
 
 **CPU verification.** Eight new tests cover simulated slow completion, two target changes through Bevy extraction and render schedules, attempts to overtake an outstanding frame, missed submission, timeout stopping the next case, delayed reports, mixed spans and incomplete drain. The simulated app initially replaced the graph after installing its hooks. Registering the base graph first, as Bevy does, corrected the fixture.
 
@@ -82,7 +82,7 @@ The [collector](../../crates/bevy_voxel_anim/src/render/surface/tests/overlap/vi
 
 Based on `fc4e057`. The [Python supervisor](../../tools/gpu-benchmark/supervise.py) runs one instrumented executable per invocation. Its checkout lock covers preflight through recovery. The [process wrapper](../../tools/gpu-benchmark/process_tree.py) waits for Windows Job Object membership before launching the workload. Closing the job terminates remaining descendants. The POSIX fallback uses a new process group and has not been exercised here.
 
-The [Rust handshake](../../crates/bevy_voxel_anim/src/render/surface/tests/overlap/visible/review/supervision.rs) requests admission after device creation and before the first frame, each target change and each sparse timing variant. The sparse timing test requires supervision. [NVIDIA telemetry](../../tools/gpu-benchmark/telemetry.py) matches the selected UUID to Bevy’s backend, vendor, device and available PCI location. A missing bus requires a unique matching model. With DX12 reject identical boards even with a bus because wgpu-hal 30.0.2 looks up a location by vendor and device ID. The UUID selects the monitor. It cannot force Bevy onto that GPU.
+The [Rust handshake](../../tools/gpu-benchmark/src/supervision.rs) requests admission after device creation and before the first frame, each target change and each sparse timing variant. The sparse timing test requires supervision. [NVIDIA telemetry](../../tools/gpu-benchmark/telemetry.py) matches the selected UUID to Bevy’s backend, vendor, device and available PCI location. A missing bus requires a unique matching model. With DX12 reject identical boards even with a bus because wgpu-hal 30.0.2 looks up a location by vendor and device ID. The UUID selects the monitor. It cannot force Bevy onto that GPU.
 
 | Approved policy | Initial setting |
 | --- | --- |
@@ -282,20 +282,61 @@ Use [LAB BENCH](../../src/plugins/viewer/benchmark.rs) as the second workload. K
 
 ### 4A — Audit GPU workloads
 
-- [ ] Inventory headless benchmark entry points in the application, crates, examples and scripts. Trace each update loop through submission, completion, readback and teardown. Distinguish throughput measurements, serial latency probes and correctness checks.
-- [ ] Record each workload's current frame limit, timeout, memory estimate, render-path checks, output contract and supervision coverage. Include startup, target replacement, warm-up, transitions, failures and early exits.
-- [ ] Prioritise unbounded loops. Select the smallest LAB BENCH case that exercises a real grid and identify any workloads that need a different completion signal or should remain separate.
+- [x] Inventory headless benchmark entry points in the application, crates, examples and scripts. Trace each update loop through submission, completion, readback and teardown. Distinguish throughput measurements, serial latency probes and correctness checks.
+- [x] Record each workload's current frame limit, timeout, memory estimate, render-path checks, output contract and supervision coverage. Include startup, target replacement, warm-up, transitions, failures and early exits.
+- [x] Prioritise unbounded loops. Select the smallest LAB BENCH case that exercises a real grid and identify any workloads that need a different completion signal or should remain separate.
 
 **Deliverable** — A short table linking each loop to its risk, migration step or reason for exclusion. Identify which changes could affect historical measurements.
 
+#### 4A results · `a84a5bc`
+
+Source audit only. Traced tracked Rust entry points and their launchers using `git ls-files`, `git grep` and `rg` for runners, updates, queue submissions, device polls, diagnostics and child exits. A finite sample count can still leave unlimited work queued by the application or a device wait with no deadline. Only the supervised surface cases below currently require external memory admission and recovery.
+
+| Workload | Current limits, evidence and gaps | Next step |
+| --- | --- | --- |
+| [Timed LAB BENCH](../../src/plugins/viewer/benchmark.rs) · throughput | The [offscreen viewer](../../src/plugins/viewer/mod.rs) replaces the target once at startup with an 800 × 600 image. [Render cleanup](../../src/plugins/viewer/benchmark/target.rs) checks progress at phase boundaries. No explicit in-flight cap, final GPU drain or image readback. Geometry and shared index bytes cover part of the allocation. | First new consumer in 4B. Associate each update with submission and completion. Preserve [path checks](../../src/plugins/viewer/benchmark/renderer.rs) and stdout reports. |
+| [Comparison runner](../../scripts/Compare-LabBench.ps1) · process series | One release process at a time. After 330 s it kills the child and waits without a further deadline. Keeps arguments and logs, parses reports and matches pairs before writing CSVs. No independent GPU budget, recovery gate or resume. | 4C. Bound tree exit and log collection. Require recovery even after exit code zero. Keep older binaries identifiable. |
+| [Surface cost](../../crates/bevy_voxel_anim/src/render/surface/tests/cost.rs) · historical update intervals and GPU spans | 512² and 1080p. [Readiness and resize](../../crates/bevy_voxel_anim/src/render/surface/tests.rs) allow 300 updates per wait. Then 120 warm-up and 360 samples, up to 1,080 timestamp attempts. Checks compute-direct, one draw and surface routing. Prints median and p95. No queue cap, wait deadline, admission estimate or final drain. | High priority in 4B. Bound setup as well as sampling. Drain before each target or opacity change. Tag delayed spans with their source frame. |
+| [Camera colour review](../../src/plugins/viewer/tests/offscreen/colour.rs) · serial wall time or opaque GPU span | Each update polls indefinitely, including during the 60 s startup check, grid switches and 1080p / 1440p resize. Checks path, format and 4× MSAA after 60 warm-ups. Collects 120 samples within 480 attempts. Separate PNG and allocator peak modes. | High priority in 4B. Replace indefinite waits and attribute timestamps across switches. Allocator readings alone cannot admit a case. Qualify 1440p separately. |
+| [Surface review](../../crates/bevy_voxel_anim/src/render/surface/tests/overlap/visible/review.rs) · serial latency, GPU spans and parity | [Driver](#stage-1-results) limits updates to one in flight with a 10 s wait. Common timing loop uses 60 warm-ups, 120 samples and up to eight extra profiling updates. [Sparse cases](../../crates/bevy_voxel_anim/src/render/surface/tests/overlap/visible/review/sparse_trial.rs) require the guard for selected workloads, including motion and capacity trials. Other reviews can run without it. | Extract first. Preserve [qualified limits](#synchronised-4k-pilot), case budgets, span labels, counters, parity evidence and separate copy waits. Audit direct readbacks even when frames are paced. |
+| [Visibility sweep](../../tools/voxel-visibility/sweep/main.rs) · serial intervals, GPU spans or counts | 800 × 600 or 1080p. Cleanup fence waits 10 s. Warm 80 updates at startup and grid entry, 16 elsewhere. Take 1–500 samples per stop, drain diagnostics for 16 updates. Checks native indirect, path, roster and 4× MSAA. 240 s loop check and [270 s child limit](../../tools/voxel-visibility/sweep/sweep.py). CSV output, no admission estimate. | Reuse finite waits and supervision after the unpaced cases. Keep frame tags and separate counter runs. |
+| [Visibility replay](../../tools/voxel-visibility/main.rs) · correctness | 40 warm-up updates, 26 poses or 4–6 controls. [Replay](../../crates/bevy_voxel_anim/src/render/diagnostics/probe/replay.rs) checks buffer limits and draw records, then waits indefinitely for mapping. 90 s in-app check and [120 s child timeout](../../tools/voxel-visibility/compare.py). Outputs per-pose metrics and winner evidence. | Keep completion tied to the requested capture. Bound the mapping wait independently. Exclude replay overhead from throughput. |
+
+**Waits outside the timing loop.** `git grep -n wait_indefinitely -- '*.rs'` found 12 calls. One is the per-update colour review above. Eight are [surface test](../../crates/bevy_voxel_anim/src/render/surface/tests/) readbacks, including three under the paced review fixture. The remaining three are visibility replay, [point-pool tests](../../crates/bevy_voxel_anim/src/point_pool/tests.rs) and [submission mask verification](../../tests/voxel_submission.rs). Give copies their own finite wait and verify successful mapping before consuming bytes. A frame fence cannot cover a later queue submission. Preserve the [motion trial's extra submissions](../../crates/bevy_voxel_anim/src/render/surface/tests/overlap/visible/review/sparse_trial/motion/continuous.rs) and its existing bounded readbacks.
+
+**Separate correctness checks.** [Outline references](../../examples/outline_references.rs) wait for eight tagged screenshots with a 90 s check. The [viewer](../../src/plugins/viewer/tests/offscreen.rs), [F12](../../src/plugins/viewer/photo.rs), [shared index](../../tests/shared_index_buffer.rs) and [submission](../../tests/voxel_submission.rs) tests check pixels, state or draw reports with 30–60 s in-app limits. Preserve their assertions and callback-driven exits. Keep [Photographrwr's progress watchdog](../../src/plugins/photographrwr/shutdown.rs) and PNG publication separate. These checks have no harness memory budget. CPU playback, asset loading, offline report checks and media conversion need no GPU frame driver.
+
+**First proposed pilot for 4D** — One release process on Vulkan, after review. Use `animatrwr benchmark --headless --package game/vanilla --preset quick --grid full --skeleton off --graphics low`. Verify vertex-direct, 4× MSAA, the expected vanilla roster and the full grid. Partial moves the camera and still spawns the roster. Low exercises real grid creation without requiring compute or indirect support.
+
+- Keep the 60 s catalogue limit and 30 s renderer readiness check. Warm single, playing and paused for 30 updates each. Require 250 intervals per playback state and three exit/entry cycles with five transition and 30 settling updates per leg. Standard uses 120 warm-ups, 500 intervals and ten cycles. Preserve first entry separately.
+- Before admission, budget startup and grid peaks, including targets, geometry, transient uploads and overlapping allocations. The final RGBA8 image alone occupies 1.92 MB. No current LAB BENCH estimate covers the whole process. Agree headroom before launch.
+- Require the final measured submission to complete before accepting output. Preserve rejection on missing render app, stalls, path changes, aborts and premature success. Reconcile the [180 s supervisor default](../../tools/gpu-benchmark/supervise.py), [300 s app watchdog](../../src/main.rs) and 330 s script timeout in 4C. Leave time for cancellation, log collection and recovery.
+- Serial waits change CPU/GPU overlap. Queue limits, transition drains and final completion accounting can change medians and tails. Rebaseline both sides under identical pacing. Keep [historical calibration](archive/plan_00014_headless_benchmarking.md#checkpoint-c-decision) scoped to full-grid playing and paused medians.
+
 ### 4B — Share Rust benchmark support
 
-- [ ] Extract the reusable parts of the [frame driver](../../crates/bevy_voxel_anim/src/render/surface/tests/overlap/visible/review/driver.rs) and [supervisor handshake](../../crates/bevy_voxel_anim/src/render/surface/tests/overlap/visible/review/supervision.rs). Prefer a small private workspace crate if both consumers can share it without a dependency cycle. Keep renderer internals and process management out of its API.
-- [ ] Let a workload supply case identity, resource estimates, readiness checks, phase boundaries, metrics and validation. Centralise finite waits, progress, cancellation, final drain and rejection of incomplete results. Keep surface-specific layouts, retry rules and timestamp spans local.
-- [ ] Migrate the existing serial surface fixture first. Connect the timed LAB BENCH path and the unbounded loops identified in 4A. Preserve one outstanding frame for the qualified surface path.
-- [ ] Run CPU tests for delayed submission, slow completion, resize, stale reports, missing acknowledgements and cancellation. Check that an error drains or terminates within the deadline and prevents the next case from starting.
+- [x] Extract the reusable parts of the [frame driver](../../tools/gpu-benchmark/src/lib.rs) and [supervisor handshake](../../tools/gpu-benchmark/src/supervision.rs). Prefer a small private workspace crate if both consumers can share it without a dependency cycle. Keep renderer internals and process management out of its API.
+- [x] Let a workload supply case identity, resource estimates, readiness checks, phase boundaries, metrics and validation. Centralise finite waits, progress, cancellation, final drain and rejection of incomplete results. Keep surface-specific layouts, retry rules and timestamp spans local.
+- [x] Migrate the existing serial surface fixture first. Connect the timed LAB BENCH path and the unbounded loops identified in 4A. Preserve one outstanding frame for the qualified surface path.
+- [x] Run CPU tests for delayed submission, slow completion, resize, stale reports, missing acknowledgements and cancellation. Check that an error drains or terminates within the deadline and prevents the next case from starting.
 
 **Acceptance** — Both callers use the same completion and supervision contracts. A new case can reuse the driver without copying a frame loop.
+
+#### 4B results · `a84a5bc`
+
+The private [gpu_benchmark crate](../../tools/gpu-benchmark/Cargo.toml) depends on Bevy. The app uses it for timed benchmarks and the renderer takes it as a development dependency. Each update checks extraction, submission and completion in order. Waits for the frame, separate staging copies and supervisor acknowledgements have a 10 s deadline. The [timestamp collector](../../tools/gpu-benchmark/src/timestamps.rs) accepts only complete source frames, with eight updates for delayed reports. Trial-pass assertions, gather totals, memory layouts and retry decisions stay in the renderer.
+
+- [LAB BENCH](../../src/plugins/viewer/benchmark.rs) opts into serial pacing when launched with `RWR_GPU_GUARD`. The supervisor supplies `RWR_GPU_CASE` and checks the caller's peak and resize estimates. The first synchronised reading is halfway through playing warm-up. The second follows report validation and completion of the final update. A CSV alone cannot prove success. Require the child exit and supervisor result in 4C.
+- Ordinary LAB BENCH keeps its pacing and CSV format. The [camera sweep](../../tools/voxel-visibility/sweep/main.rs) stays serial and retains its stop tags. The legacy surface cost and camera colour fixtures now use the driver for startup, resize and measurement. Rebaseline serial intervals before comparing costs. All 12 indefinite Rust waits identified in 4A are gone. Visibility replay keeps a local finite poll so it can run independently of the harness.
+- CPU verification passed. The first incremental viewer test selected an older plugin library missing the surface API. A non-incremental run passed, then invalidating that one Cargo fingerprint restored the normal test command. No GPU workload ran. Live admission, memory readings, throughput calibration and recovery remain subject to the review before 4D.
+
+| Check | Result |
+| --- | --- |
+| `cargo test --locked -p gpu_benchmark --lib` | 10 passed, including simulated submission, timeout, resize, cancellation, missing acknowledgements and stale diagnostics |
+| `cargo test --locked -p animatrwr --features visibility-probe --lib plugins::viewer::benchmark::` | 14 passed, including warm-up, path rejection, interruption and final report gating |
+| `cargo test --locked -p bevy_voxel_anim --features visibility-probe --lib surface_spans_exclude_gathers_and_count_each_source_frame_once` | 1 passed |
+| `python -B tools/gpu-benchmark/test_supervise.py` | 24 passed with fake telemetry and disposable processes |
+| `cargo fmt --all --check`, `cargo check --workspace --all-targets --locked` and strict workspace Clippy on all targets | Passed. Clippy also passed with `--features visibility-probe` |
 
 ### 4C — Supervise and resume comparisons
 

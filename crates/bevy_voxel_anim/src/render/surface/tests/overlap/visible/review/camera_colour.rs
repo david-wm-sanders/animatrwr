@@ -321,7 +321,7 @@ fn inspect(app: &App, camera: Entity, glass: bool) -> [usize; 2] {
     world.resource::<RenderQueue>().submit([encoder.finish()]);
     let samples = crate::render::surface::tests::readback::with_depth(world, atlas, &depth);
     staging.slice(..).map_async(MapMode::Read, |r| r.unwrap());
-    device.poll(PollType::wait_indefinitely()).unwrap();
+    device.poll(gpu_benchmark::readback_wait()).unwrap();
     let data = staging.slice(..).get_mapped_range().unwrap();
     let (images, overlay) = data.split_at(2 * usize::try_from(bytes).unwrap());
     let overlays = fixed.map(|_| {
@@ -501,7 +501,7 @@ fn surface_cost_camera_colour() {
             gpu_spans(&mut app, &label, &paths, SAMPLES);
         } else {
             serial_latency(&mut app, &label, SAMPLES);
-            driver::summary(&mut app, &label);
+            driver::summary(&mut app, &label).unwrap();
             if let Some(report) = app
                 .sub_app(RenderApp)
                 .world()

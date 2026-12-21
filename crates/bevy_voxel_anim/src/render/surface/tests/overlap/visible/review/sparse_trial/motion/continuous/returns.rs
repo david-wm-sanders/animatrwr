@@ -88,9 +88,9 @@ fn repeated_zoom() {
     let (mut app, actors, pipelines, mut pool, zoom) = opening(case);
     pool.history.begin_comparison(policy);
     if verify {
-        supervision::admit(&mut app, &label);
+        supervision::admit(&mut app, &label).unwrap();
     } else {
-        supervision::admit_timing(&mut app, &label);
+        supervision::admit_timing(&mut app, &label).unwrap();
     }
     let shots = sequence();
     let (warmup, measured) = shots.split_at(40);
@@ -128,7 +128,7 @@ fn repeated_zoom() {
                 pool.history.predicted_from.unwrap_or(0),
             ));
         }
-        guard.progress(driver::completed(&app), false);
+        guard.progress(driver::completed(&app), false).unwrap();
     }
     app.sub_app_mut(RenderApp).insert_resource(guard);
     assert_eq!(
@@ -148,5 +148,5 @@ fn repeated_zoom() {
             );
         }
     }
-    driver::summary(&mut app, &label);
+    driver::summary(&mut app, &label).unwrap();
 }

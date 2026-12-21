@@ -182,7 +182,7 @@ fn readback(world: &World, mut encoder: CommandEncoder, targets: &[Texture; 4], 
     }
     world.resource::<RenderQueue>().submit([encoder.finish()]);
     staging.slice(..).map_async(MapMode::Read, |r| r.unwrap());
-    device.poll(PollType::wait_indefinitely()).unwrap();
+    device.poll(gpu_benchmark::readback_wait()).unwrap();
     let data = staging.slice(..).get_mapped_range().unwrap();
     let (buffers, control) = data.split_at(BYTES as usize * 3);
     let (native, rest) = buffers.split_at(BYTES as usize);

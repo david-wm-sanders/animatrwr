@@ -1,18 +1,25 @@
-//! Serial pacing for the synchronous, offscreen review app. A wait in the
-//! render schedule covers readiness, screenshots and resize loops as well as
-//! explicit benchmark steps. No production app installs these systems.
-use super::*;
+//! Serial GPU benchmark support. Only install in a synchronous benchmark app.
+//! Workloads own readiness, measurement windows and result validation. The
+//! launcher supplies peak and resize estimates to the external supervisor.
+pub mod supervision;
+pub mod timestamps;
+
 use bevy::{
     diagnostic::FrameCount,
+    prelude::*,
     render::{
-        Extract, ExtractSchedule, Render, RenderSystems,
-        renderer::{PendingCommandBuffers, RenderGraph, RenderGraphSystems, RenderQueue},
+        Extract, ExtractSchedule, Render, RenderApp, RenderSystems,
+        diagnostic::{DiagnosticsRecorder, RecordDiagnostics},
+        render_resource::{Buffer, BufferDescriptor, BufferUsages, PollType},
+        renderer::{
+            PendingCommandBuffers, RenderDevice, RenderGraph, RenderGraphSystems, RenderQueue,
+        },
     },
 };
-use std::{sync::atomic::Ordering, time::Duration};
+use std::time::Duration;
 
 const WAIT: Duration = Duration::from_secs(10);
-pub(super) const TAG: &str = "render/benchmark_frame";
+pub const TAG: &str = "render/benchmark_frame";
 
 #[derive(Resource, Debug, Default)]
 struct Frames {
@@ -35,7 +42,7 @@ impl Frames {
         self.submitted = id;
     }
 
-    fn finish(&mut self, wait: impl FnOnce(Duration) -> bool) {
+    fn finish(&mut self, wait: impl FnOnce(Duration) -> bool) -> std::io::Result<()> {
         assert_eq!(
             self.submitted, self.attempted,
             "missing submission: {self:?}"
@@ -43,13 +50,19 @@ impl Frames {
         assert_eq!(self.completed + 1, self.submitted);
         if !wait(WAIT) {
             self.timeouts += 1;
-            panic!("GPU completion deadline expired: {self:?}");
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::TimedOut,
+                format!("GPU completion failed or timed out: {self:?}"),
+            ));
         }
         self.completed = self.submitted;
+        Ok(())
     }
 }
 
-pub(super) fn install(app: &mut App, profile: bool) {
+/// Pace every update, including setup, resize and teardown. Profiling requires
+/// Bevy's render diagnostics plugin. Register before the first update.
+pub fn install(app: &mut App, profile: bool) {
     install_with_wait(app, profile, complete);
 }
 
@@ -104,32 +117,17 @@ fn tag(
     pending.push_encoder(encoder, "benchmark_frame");
 }
 
-pub(super) fn record_trial(world: &World, fixed: &Fixed) {
-    let id = world.resource::<Frames>().attempted;
-    assert_ne!(
-        fixed.recorded.swap(id, Ordering::Relaxed),
-        id,
-        "duplicate trial pass"
-    );
+/// The current source frame for workload-specific pass assertions.
+pub fn attempted(world: &World) -> u32 {
+    world.resource::<Frames>().attempted
 }
 
-fn submitted(
-    mut frames: ResMut<Frames>,
-    pending: Res<PendingCommandBuffers>,
-    fixed: Option<Res<Fixed>>,
-) {
+fn submitted(mut frames: ResMut<Frames>, pending: Res<PendingCommandBuffers>) {
     assert!(
         pending.is_empty(),
         "render graph did not submit all encoders"
     );
     let id = frames.attempted;
-    if let Some(fixed) = fixed {
-        assert_eq!(
-            fixed.recorded.load(Ordering::Relaxed),
-            id,
-            "trial pass skipped"
-        );
-    }
     frames.submit(id);
 }
 
@@ -137,7 +135,8 @@ fn complete(
     mut frames: ResMut<Frames>,
     device: Res<RenderDevice>,
     guard: Option<ResMut<supervision::Guard>>,
-) {
+    phase: Option<Res<supervision::Phase>>,
+) -> Result {
     frames.finish(|timeout| {
         // Native wgpu waits for the latest submission on this app's queue.
         device
@@ -146,13 +145,14 @@ fn complete(
                 timeout: Some(timeout),
             })
             .is_ok_and(|status| status.wait_finished())
-    });
+    })?;
     if let Some(mut guard) = guard {
-        guard.progress(frames.completed, false);
+        guard.observe(frames.completed, phase.as_deref().copied())?;
     }
+    Ok(())
 }
 
-pub(super) fn completed(app: &App) -> u32 {
+pub fn completed(app: &App) -> u32 {
     let frames = app.sub_app(RenderApp).world().resource::<Frames>();
     assert_eq!(
         frames.completed,
@@ -162,17 +162,19 @@ pub(super) fn completed(app: &App) -> u32 {
     frames.completed
 }
 
-pub(super) fn summary(app: &mut App, label: &str) {
+pub fn summary(app: &mut App, label: &str) -> std::io::Result<()> {
     let world = app.sub_app_mut(RenderApp).world_mut();
     let frames = world.resource::<Frames>();
     eprintln!("serial,{label},cumulative,{frames:?}");
     let id = frames.completed;
     if let Some(mut guard) = world.get_resource_mut::<supervision::Guard>() {
-        guard.progress(id, true);
+        guard.progress(id, true)?;
     }
+    Ok(())
 }
 
-pub(super) fn readback_wait() -> PollType {
+/// Use after a separate staging copy, which the preceding frame wait cannot cover.
+pub fn readback_wait() -> PollType {
     PollType::Wait {
         submission_index: None,
         timeout: Some(WAIT),
@@ -213,12 +215,27 @@ mod tests {
             );
         // As in RenderPlugin, install the base graph before registering hooks.
         install_with_wait(&mut app, false, |mut frames: ResMut<Frames>| {
-            frames.finish(|budget| budget >= Duration::from_millis(3));
+            frames
+                .finish(|budget| budget >= Duration::from_millis(3))
+                .unwrap();
         });
         app.init_resource::<Assets<Image>>();
         let camera = app.world_mut().spawn_empty().id();
-        replace_target(&mut app, camera, UVec2::splat(256));
-        replace_target(&mut app, camera, UVec2::splat(512));
+        for size in [256, 512] {
+            let target = Image::new_target_texture(
+                size,
+                size,
+                bevy::render::render_resource::TextureFormat::Rgba8UnormSrgb,
+                None,
+            );
+            let handle = app.world_mut().resource_mut::<Assets<Image>>().add(target);
+            app.world_mut()
+                .entity_mut(camera)
+                .insert(bevy::camera::RenderTarget::Image(handle.into()));
+            for _ in 0..10 {
+                app.update();
+            }
+        }
         assert_eq!(completed(&app), 20);
     }
 
@@ -237,12 +254,14 @@ mod tests {
                 frames.begin(id);
                 pending.push((id, size));
                 frames.submit(id);
-                frames.finish(|limit| {
-                    assert!(limit >= Duration::from_millis(3));
-                    ticks += 3;
-                    assert_eq!(pending.len(), 1);
-                    pending.pop() == Some((id, size))
-                });
+                frames
+                    .finish(|limit| {
+                        assert!(limit >= Duration::from_millis(3));
+                        ticks += 3;
+                        assert_eq!(pending.len(), 1);
+                        pending.pop() == Some((id, size))
+                    })
+                    .unwrap();
             }
         }
         assert_eq!(ticks, 18);
@@ -266,22 +285,22 @@ mod tests {
     fn skipped_graph_cannot_be_mistaken_for_completion() {
         let mut frames = Frames::default();
         frames.begin(1);
-        frames.finish(|_| panic!("must not wait for another frame"));
+        frames
+            .finish(|_| panic!("must not wait for another frame"))
+            .unwrap();
     }
 
     #[test]
     fn timeout_aborts_remaining_cases() {
         let mut frames = Frames::default();
         let mut cases = Vec::new();
-        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            for case in ["dense", "sparse"] {
-                cases.push(case);
-                frames.begin(1);
-                frames.submit(1);
-                frames.finish(|deadline| Duration::from_secs(11) <= deadline);
-            }
-        }));
-        assert!(result.is_err());
+        let result = ["dense", "sparse"].into_iter().try_for_each(|case| {
+            cases.push(case);
+            frames.begin(1);
+            frames.submit(1);
+            frames.finish(|deadline| Duration::from_secs(11) <= deadline)
+        });
+        assert_eq!(result.unwrap_err().kind(), std::io::ErrorKind::TimedOut);
         assert_eq!(cases, ["dense"]);
         assert_eq!(
             (frames.submitted, frames.completed, frames.timeouts),

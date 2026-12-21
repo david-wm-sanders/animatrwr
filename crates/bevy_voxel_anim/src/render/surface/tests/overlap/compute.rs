@@ -446,7 +446,7 @@ impl Trial {
         );
         world.resource::<RenderQueue>().submit([encoder.finish()]);
         staging.slice(..).map_async(MapMode::Read, |r| r.unwrap());
-        device.poll(PollType::wait_indefinitely()).unwrap();
+        device.poll(gpu_benchmark::readback_wait()).unwrap();
         let result = {
             let data = staging.slice(..).get_mapped_range().unwrap();
             let (lanes, image) = data[..usize::try_from(lane_bytes + image_bytes).unwrap()]

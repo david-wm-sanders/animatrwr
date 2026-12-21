@@ -221,7 +221,7 @@ fn animate(app: &mut App, actor: Entity, step: u8, direction: f32) {
 fn moving_overlap() {
     let label = supervised_case();
     let (mut app, ..) = opening(&label);
-    driver::summary(&mut app, &label);
+    driver::summary(&mut app, &label).unwrap();
 }
 
 struct Zoom {
@@ -266,7 +266,7 @@ fn opening(label: &str) -> (App, [Entity; 2], Pipelines, ViewPool, Zoom) {
     let first = spawn(&mut app);
     ready(&mut app, Path::Trial, camera, 2);
     resize_view(&mut app, camera, size);
-    supervision::admit(&mut app, label);
+    supervision::admit(&mut app, label).unwrap();
     let old = reuse::binding(&app, second.unwrap());
     let steady = reuse::binding(&app, first);
     let mut pool = ViewPool::new(&app, tile);

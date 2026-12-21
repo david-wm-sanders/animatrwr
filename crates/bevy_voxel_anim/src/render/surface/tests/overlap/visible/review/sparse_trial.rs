@@ -257,7 +257,7 @@ fn sparse_surfaces_match_hardware() {
         }
     };
     resize_view(&mut app, camera, size);
-    supervision::admit(&mut app, &label);
+    supervision::admit(&mut app, &label).unwrap();
     let control = fixture(&app, scan, None);
     let status = app
         .world()
@@ -304,7 +304,7 @@ fn sparse_surfaces_match_hardware() {
         reference.winners.len(),
         reference.layout.pages.len()
     );
-    driver::summary(&mut app, &label);
+    driver::summary(&mut app, &label).unwrap();
 }
 
 #[test]
@@ -441,7 +441,7 @@ fn memory_readings(app: &mut App, phase: &str) {
         .generate_allocator_report()
         .map(|r| r.total_allocated_bytes);
     eprintln!("allocator_bytes,{phase},{bytes:?}");
-    supervision::boundary(app, phase);
+    supervision::boundary(app, phase).unwrap();
 }
 
 fn supervised_case() -> String {
@@ -479,7 +479,7 @@ fn visit_poses(mut measure: impl FnMut(&mut App, Entity, Scene, u32) -> u32) {
     };
     let (mut app, camera, _) = scene(Path::Trial, false, grid);
     resize_view(&mut app, camera, size);
-    supervision::admit(&mut app, &label);
+    supervision::admit(&mut app, &label).unwrap();
     let distance = app.world().get::<Transform>(camera).unwrap().translation.z;
     let mut players = app
         .world_mut()
@@ -531,7 +531,7 @@ fn visit_poses(mut measure: impl FnMut(&mut App, Entity, Scene, u32) -> u32) {
         eprintln!("demand,{label},{phase},{z},{draws},{last}");
     }
     assert_eq!(first, Some(last), "tile demand changed on return");
-    driver::summary(&mut app, &label);
+    driver::summary(&mut app, &label).unwrap();
 }
 
 #[test]
@@ -574,7 +574,7 @@ fn run_cost(label: &str, case: &Case, profile: bool) {
     );
     let scan = scene_scan(case.scene);
     resize_view(&mut app, camera, case.size);
-    supervision::admit_timing(&mut app, label);
+    supervision::admit_timing(&mut app, label).unwrap();
     let tiles = case.tile.map(|side| (side, calibrate(&mut app, side)));
     let fixed = fixture(&app, scan, tiles);
     let status = app
@@ -597,13 +597,13 @@ fn run_cost(label: &str, case: &Case, profile: bool) {
     assert_eq!(driver::completed(&app), setup + case.warmup);
     let world = app.sub_app(RenderApp).world();
     check_pool(world, world.resource::<Fixed>());
-    driver::summary(&mut app, "warmup");
+    driver::summary(&mut app, "warmup").unwrap();
     memory_readings(&mut app, "before");
     if profile {
         gpu(&mut app, label, Path::Trial, case.samples);
     } else {
         serial_latency(&mut app, label, case.samples);
-        driver::summary(&mut app, label);
+        driver::summary(&mut app, label).unwrap();
     }
     memory_readings(&mut app, "after");
     let fixed = take(&mut app);

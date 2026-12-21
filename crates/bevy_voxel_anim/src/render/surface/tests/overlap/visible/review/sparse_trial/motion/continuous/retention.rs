@@ -67,7 +67,7 @@ fn moving_retention() {
     };
     let (mut app, actors, pipelines, mut pool, _) = opening(case);
     pool.history.begin_comparison(policy);
-    supervision::admit_timing(&mut app, &label);
+    supervision::admit_timing(&mut app, &label).unwrap();
     // Start the observation window after the 20 verified poses. Keep the
     // same pool for 40 further warm-ups and all 120 timed frames.
     let start = driver::completed(&app);
@@ -86,7 +86,7 @@ fn moving_retention() {
     let mut samples = Vec::with_capacity(SAMPLES);
     for step in 60..180 {
         samples.push(advance(&mut app, actors, &pipelines, &mut pool, step));
-        guard.progress(driver::completed(&app), false);
+        guard.progress(driver::completed(&app), false).unwrap();
     }
     app.sub_app_mut(RenderApp).insert_resource(guard);
     assert_eq!(driver::completed(&app), start + 160);
@@ -120,5 +120,5 @@ fn moving_retention() {
     let last = read(world, output, output.size());
     let reference = pipelines.check(&app, &mut pool, 179);
     identical(&last, &reference);
-    driver::summary(&mut app, &label);
+    driver::summary(&mut app, &label).unwrap();
 }
