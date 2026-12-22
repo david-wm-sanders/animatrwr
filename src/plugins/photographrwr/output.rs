@@ -85,6 +85,72 @@ mod tests {
         assert_eq!(result, [12, 34, 56, 255, 58, 71, 85, 128, 0, 0, 0, 0]);
     }
 
+    // The render plugin supplies premultiplied sRGBA without depending on
+    // this application. Keep all PNG conversion in the real encoder.
+    #[test]
+    #[ignore = "set RWR_MIXED_RGBA to the scene_and_export fixture readback"]
+    fn mixed_transparency_png() {
+        let path = std::path::PathBuf::from(std::env::var_os("RWR_MIXED_RGBA").unwrap());
+        let source = fs::read(&path).unwrap();
+        assert_eq!(source.len(), 256 * 256 * 4);
+        let mut png = Vec::new();
+        encode(&mut png, 256, 256, &mut source.clone()).unwrap();
+        let mut reader = png::Decoder::new(Cursor::new(&png)).read_info().unwrap();
+        assert_eq!(
+            reader.info().srgb,
+            Some(png::SrgbRenderingIntent::Perceptual)
+        );
+        let mut decoded = vec![0; source.len()];
+        let info = reader.next_frame(&mut decoded).unwrap();
+        assert_eq!((info.width, info.height), (256, 256));
+        assert_eq!(info.color_type, png::ColorType::Rgba);
+        assert_eq!(info.bit_depth, png::BitDepth::Eight);
+
+        let linear = |pixel| LinearRgba::from(Srgba::from_u8_array(pixel));
+        let mut histogram = [0_u32; 256];
+        let mut worst = 0.0_f32;
+        for (&before, &after) in source
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .zip(decoded.as_chunks::<4>().0)
+        {
+            assert_eq!(before[3], after[3]);
+            histogram[usize::from(after[3])] += 1;
+            if after[3] == 0 {
+                assert_eq!(after, [0; 4]);
+            }
+            // Equal alpha means the background term cancels on any backdrop.
+            // Compare the linear contribution after 8-bit straight RGB rounding.
+            let src = linear(before);
+            let dst = linear(after);
+            for (original, straight) in [
+                (src.red, dst.red),
+                (src.green, dst.green),
+                (src.blue, dst.blue),
+            ] {
+                worst = worst.max((original - straight * dst.alpha).abs());
+            }
+        }
+        assert!(worst <= 0.005, "linear round trip error {worst}");
+        // Empty, partially covered, half-opacity, two layers and opaque.
+        for alpha in [0, 64, 128, 191, 255] {
+            assert!(histogram[alpha] > 0, "missing alpha {alpha}");
+        }
+        eprintln!(
+            "mixed PNG: max linear error {worst}, clear {}, fractional {}, opaque {}",
+            histogram[0],
+            histogram[1..255].iter().sum::<u32>(),
+            histogram[255]
+        );
+        if let Some(output) = std::env::var_os("RWR_MIXED_PNG") {
+            fs::File::create_new(output)
+                .unwrap()
+                .write_all(&png)
+                .unwrap();
+        }
+    }
+
     #[test]
     fn resolved_red_edges_recover_full_colour_without_changing_coverage() {
         let mut pixels = [137, 0, 0, 64, 225, 0, 0, 191, 0, 0, 0, 127, 255, 0, 0, 1];

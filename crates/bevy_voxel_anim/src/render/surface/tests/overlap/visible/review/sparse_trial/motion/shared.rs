@@ -29,9 +29,9 @@ impl Default for SharedBudget {
 
 // A retained buffer, a submitted frame and its completion guard may refer
 // to the same allocation. Only the last owner returns its bytes.
-pub(super) type Lease = Arc<Charge>;
+pub(in super::super) type Lease = Arc<Charge>;
 
-pub(super) struct Charge {
+pub(in super::super) struct Charge {
     live: Arc<Mutex<Bytes>>,
     bytes: Bytes,
 }
@@ -71,7 +71,7 @@ impl SharedBudget {
         *self.peak.lock().unwrap() = live;
     }
 
-    pub(super) fn trial_peak(&self) -> (u64, u64) {
+    pub(in super::super) fn trial_peak(&self) -> (u64, u64) {
         let peak = *self.peak.lock().unwrap();
         (peak.winners, peak.total)
     }

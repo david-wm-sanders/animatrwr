@@ -1,7 +1,14 @@
 //! Stage 5C. Intersect two half-transparent arms with one ordinary Bevy mesh.
+mod capture;
+mod native;
+mod reference;
 use super::*;
 
-fn sloping_wall(app: &mut App, mode: AlphaMode) {
+fn wall_transform() -> Transform {
+    Transform::from_xyz(0., 1., 0.).with_rotation(Quat::from_rotation_y(80_f32.to_radians()))
+}
+
+fn sloping_wall(app: &mut App, mode: AlphaMode) -> Entity {
     let world = app.world_mut();
     let mesh = world
         .resource_mut::<Assets<Mesh>>()
@@ -16,11 +23,9 @@ fn sloping_wall(app: &mut App, mode: AlphaMode) {
             cull_mode: None,
             ..default()
         });
-    world.spawn((
-        Mesh3d(mesh),
-        MeshMaterial3d(material),
-        Transform::from_xyz(0., 1., 0.).with_rotation(Quat::from_rotation_y(80_f32.to_radians())),
-    ));
+    world
+        .spawn((Mesh3d(mesh), MeshMaterial3d(material), wall_transform()))
+        .id()
 }
 
 fn matches_colour(actual: &[u8], rgb: Vec3) -> bool {
@@ -65,7 +70,13 @@ fn check_wall(app: &mut App, camera: Entity, eye: f32, blend: bool) {
     {
         let start = (4 * (SIZE / 2 * SIZE + x)) as usize;
         let pixel = &frame.image[start..start + 4];
-        ordered[i] = matches_colour(pixel, expected[i]);
+        let reference = reference::wall(app, camera, &frame, x, blend);
+        assert!(
+            reference.abs_diff_eq(expected[i], 1e-6),
+            "{reference:?} vs {:?}",
+            expected[i]
+        );
+        ordered[i] = matches_colour(pixel, reference);
         eprintln!(
             "wall,eye={eye},x={x},pixel={pixel:?},ordered={}",
             ordered[i]
@@ -73,10 +84,7 @@ fn check_wall(app: &mut App, camera: Entity, eye: f32, blend: bool) {
         // Characterise the known limitation separately from unexpected errors.
         assert!(ordered[i] || (blend && matches_colour(pixel, behind)));
     }
-    assert!(ordered[2]);
-    if !blend {
-        assert!(ordered.into_iter().all(|v| v));
-    }
+    assert_eq!(ordered, [!blend, !blend, true]);
 }
 
 #[test]
@@ -101,5 +109,34 @@ fn intersecting_mesh() {
     for eye in [12., -12.] {
         check_wall(&mut app, camera, eye, mode == AlphaMode::Blend);
     }
+    driver::summary(&mut app, &label).unwrap();
+}
+
+#[test]
+#[ignore = "requires supervision, vanilla models and a linear 4x MSAA camera"]
+fn character_pair() {
+    let label = supervised_case();
+    assert_eq!(label, "character-pair");
+    let mut app = setup(Path::Trial, false);
+    let view = Transform::from_xyz(0., 28., 120.);
+    let camera = camera(&mut app, view);
+    app.world_mut().entity_mut(camera).insert(bevy::camera::Hdr);
+    let actors = [single(&mut app), single(&mut app)];
+    for (actor, z) in actors.into_iter().zip([24., -24.]) {
+        app.world_mut()
+            .get_mut::<crate::components::PendingVoxelCharacter>(actor)
+            .unwrap()
+            .transform
+            .translation
+            .z = z;
+    }
+    ready(&mut app, Path::Trial, camera, 2);
+    supervision::admit(&mut app, &label).unwrap();
+    let frame = correctness::compare_half_opacity(&mut app, camera);
+    let clip = app.world().get::<Camera>(camera).unwrap().clip_from_view();
+    reference::pair(
+        &frame,
+        clip.project_point3(Vec3::NEG_Z * view.translation.z).z,
+    );
     driver::summary(&mut app, &label).unwrap();
 }

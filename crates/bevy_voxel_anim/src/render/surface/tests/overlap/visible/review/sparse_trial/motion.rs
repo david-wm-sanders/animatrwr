@@ -3,6 +3,7 @@
 mod continuous;
 pub(super) use continuous::compare_overlay;
 mod limits;
+pub(super) mod mixed;
 mod overlap;
 mod policy;
 mod recovery;

@@ -58,8 +58,8 @@ struct Variant {
 const APPROVED: Variant = Variant {
     name: "middle",
     policy: BudgetPolicy::ResolutionAware,
-    winners: 1536,
-    total: 3072,
+    winners: mixed::WINNER_MIB,
+    total: mixed::TOTAL_MIB,
 };
 
 const VARIANTS: [Variant; 4] = [

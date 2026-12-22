@@ -54,7 +54,12 @@ pub fn pipeline(device: &RenderDevice, cutoff_px: f64, count_work: bool) -> Comp
     })
 }
 
-pub(super) fn camera(view: &ExtractedView, size: UVec2, tile: u32, id: u32) -> [u32; 36] {
+pub(in crate::render) fn camera(
+    view: &ExtractedView,
+    size: UVec2,
+    tile: u32,
+    id: u32,
+) -> [u32; 36] {
     let world = view.world_from_view.to_matrix();
     let clip = view
         .clip_from_world
