@@ -3,6 +3,7 @@ mod controls;
 mod correctness;
 mod integration;
 mod motion;
+mod outlines;
 mod readback;
 mod uhd;
 use super::*;

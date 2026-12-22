@@ -245,6 +245,23 @@ fn freeze(
 }
 
 impl Raster {
+    // Frozen offscreen trials only. Preserve the character slot in both modes.
+    #[cfg(test)]
+    pub(super) fn select_layers(&mut self, main_only: bool) {
+        self.instances.end = self.instances.start + if main_only { 1 } else { 2 };
+    }
+
+    #[cfg(test)]
+    pub(super) fn draw_colour<'a>(
+        &'a self,
+        pass: &mut TrackedRenderPass<'a>,
+        group: &'a MeshViewBindGroup,
+        colour: &'a RenderPipeline,
+    ) {
+        self.bind(pass, group, colour, &self.rows);
+        pass.draw_indexed(0..self.count, 0, self.instances.clone());
+    }
+
     pub(super) fn draw_into<'a>(
         &'a self,
         pass: &mut TrackedRenderPass<'a>,

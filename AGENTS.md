@@ -6,7 +6,7 @@ This Rust and Bevy workspace previews and renders Running With Rifles voxel char
 
 | Area | Where to resume |
 | --- | --- |
-| Rendering | Review [00033 · Stage 1 results](.agent/plans/plan_00033_screen_space_outlines.md#stage-1-results) before [Stage 2 · Surface ownership](.agent/plans/plan_00033_screen_space_outlines.md#stage-2--capture-a-reusable-surface). Keep [00025 · Compute rasterisation](.agent/plans/plan_00025_compute_rasterisation.md) after Checkpoint E. Use the [GPU benchmark harness](.agent/plans/archive/plan_00036_gpu_benchmark_harness.md#review-log). Track the [separate DX12 GPU-counted failure](.agent/plans/plan_00018_voxel_rendering.md#d2--verify-coverage-and-image-parity). |
+| Rendering | Start [00033 · Stage 3 · Internal contours](.agent/plans/plan_00033_screen_space_outlines.md#stage-3--draw-internal-contours) using the [approved surface](.agent/plans/plan_00033_screen_space_outlines.md#stage-2-results). Keep [00025 · Compute rasterisation](.agent/plans/plan_00025_compute_rasterisation.md) after Checkpoint E. Use the [GPU benchmark harness](.agent/plans/archive/plan_00036_gpu_benchmark_harness.md#review-log). Track the [separate DX12 GPU-counted failure](.agent/plans/plan_00018_voxel_rendering.md#d2--verify-coverage-and-image-parity). |
 | Agent workflow | [00023 · Stage 1](.agent/plans/plan_00023_agent_guidance.md#stage-1--map-existing-guidance) — Review guidance and handovers. |
 
 Follow the user's current request. Refresh these links when priorities change or plans move.

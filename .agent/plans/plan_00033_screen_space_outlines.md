@@ -1,6 +1,6 @@
 # animatrwr — Screen-space outlines and character effects
 
-**Status** — Stage 1 verified · [Reference review](#stage-1-results) pending · Baseline `6cc58e2`
+**Status** — [Checkpoint A](#stage-2-results) approved · Stage 3 next
 
 Can we draw one billboard per voxel, keep the arm readable against the torso and give distant characters a clear silhouette? Investigate **local depth-aware contours (D)** for internal edges and **a bounded screen-space distance field (E)** for external outlines and effects. Compare each separately and together. Keep the current renderer available throughout.
 
@@ -11,8 +11,8 @@ Can we draw one billboard per voxel, keep the arm readable against the torso and
 | 1A | [Capture current outlines](#1a--capture-current-outlines) | Verified · 72 views |
 | 1B | [Disable outline geometry](#1b--disable-outline-geometry) | Verified · Direct only |
 | 1C | [Compare matched images](#1c--compare-matched-images) | Verified · 72 pairs |
-| 1D | [Measure the outline budget](#1d--measure-the-outline-budget) | Verified · Review pending |
-| 2 | [Capture a reusable surface](#stage-2--capture-a-reusable-surface) | A · Surface ownership |
+| 1D | [Measure the outline budget](#1d--measure-the-outline-budget) | Verified · Proceed to Stage 2 |
+| 2 | [Capture a reusable surface](#stage-2--capture-a-reusable-surface) | Verified · [Checkpoint A approved](#stage-2-results) |
 | 3 | [Draw internal contours](#stage-3--draw-internal-contours) | Pending |
 | 4 | [Compare tiling and separable dilation](#stage-4--compare-tiling-and-separable-dilation) | B · Limb separation |
 | 5 | [Build the external distance field](#stage-5--build-the-external-distance-field) | Pending |
@@ -131,8 +131,13 @@ Both grid GPU savings repeated in both orders. The single-character serial resul
 
 Use the [hardware visibility experiment](archive/plan_00035_surface_storage.md#3e5e--hardware-visibility) to supply main-only samples first. Keep geometry, pose, camera, clipping and tie order fixed. High’s compaction mask identifies possible contributors. The contour pass needs the actual winning surface even when compaction is bypassed.
 
-- [ ] Render the same scene with the current two layers and with one main billboard per point. Compare the main-only surface against an independent main-only hardware colour and depth reference. Simply discarding outline winners from the two-layer image can hide the main samples behind them.
-- [ ] Record the following information for each covered sample. Demonstrate that the compact representation and its lookup tables can supply it. Document any extra storage and the cost of reading neighbouring tiles.
+**2A · Independent hardware control**
+
+- [x] Render the same scene with the current two layers and with one main billboard per point. Compare the main-only surface against an independent main-only hardware colour and depth reference. Simply discarding outline winners from the two-layer image can hide the main samples behind them.
+
+**2B · Per-sample ownership**
+
+- [x] Record the following information for each covered sample. Demonstrate that the compact representation and its lookup tables can supply it. Document any extra storage and the cost of reading neighbouring tiles.
 
 | Information | Rule to verify |
 | --- | --- |
@@ -142,10 +147,66 @@ Use the [hardware visibility experiment](archive/plan_00035_surface_storage.md#3
 | Independent contributions | Preserve one nearest point per cloud per sample before applying opacity. Zero opacity reveals other clouds behind it while deeper voxels of the same cloud stay hidden. |
 | Outline source | Track main versus outline in the two-layer reference. For a generated edge, retain its source owner, sample and depth separately from the destination. |
 
-- [ ] Compare thin edges, touching characters, empty tiles, two overlapping fades and wall occlusion. Map missing outline-only coverage separately from incorrect main ownership. Identify silhouette gaps where a point has no main sample to seed an outline.
-- [ ] Measure the cost of producing and reading winners against the current path before adding contour work. Include directory, winner and output allocations. Compare shared gathering with [D.6](plan_00018_voxel_rendering.md#7c7d6-results) only under matched conditions.
+**2C · Coverage and occlusion**
+
+- [x] Compare thin edges, touching characters, empty tiles, two overlapping fades and wall occlusion. Map missing outline-only coverage separately from incorrect main ownership. Identify silhouette gaps where a point has no main sample to seed an outline.
+
+**2D · GPU cost and memory**
+
+- [x] Measure the cost of producing and reading winners against the current path before adding contour work. Include directory, winner and output allocations. Compare shared gathering with [D.6](plan_00018_voxel_rendering.md#7c7d6-results) only under matched conditions.
 
 **Checkpoint A** — Review the sample data, main-only parity, lost outline coverage and memory budget. Agree which differences the contours should recover. Keep [surface opacity](plan_00018_voxel_rendering.md#7c3--fade-the-winning-surface) independent of compaction.
+
+### Stage 2 results
+
+**Recommendation for Checkpoint A.** Keep the 8-byte per-cloud winner and all four MSAA lanes. Start the Stage 3 reference on covered pixels, with neighbour access across tile boundaries. Compare against the two-layer control at every distance. Keep the existing path available and test a restricted composition region before considering adoption. The cost of scanning and writing a full viewport already exceeds the single-character budget before any contour work.
+
+#### What survived the hardware comparison
+
+The [offscreen trial](../../crates/bevy_voxel_anim/src/render/surface/tests/overlap/visible/review/sparse_trial/outlines.rs) freezes one extraction. It draws the existing two instances, then shortens each range to the even main instance, preserving the character slot. A separate unscissored draw uses the ordinary posed colour pipeline with its own RGBA16F and Depth32Float attachments. The candidate uses hardware owner/depth, sparse gathering and compact ordering from Plan 35. It diverts the visible draws before compaction. Both paths share the same poses and vertex math, so this checks surface handling rather than skinning.
+
+- **16 cases at two sizes.** All 81,715,200 viewport sample locations passed. Front depth matched bit for bit. Visible linear channels matched the hardware reference quantised back to RGBA8 within 0.0005 after half-float storage. Empty and wall-rejected overlay samples were zero. Individual draws in the two-cloud cases also matched isolated hardware depths. Only the frontmost combined depth was checked against hardware on the grids.
+- **Ownership.** Each 8 × 8 tile spans 256 samples. The per-view draw job maps screen tile to slot, point page, point offset, character and posed centres. Each 8-byte entry stores f32 reverse Z and u32 owner. Negative depth means empty, zero can be valid. Subtract one from a nonzero owner, then shift right once for the local point. The low bit distinguishes the original layers. A generated contour will still need to retain its source separately from the destination.
+- **Depth.** For infinite reverse-Z perspective, positive view distance is the projection near value divided by positive device depth. Handle zero separately. Use the main surface for contours and the original posed height for fades. An isolated one-sample CPU check covered reverse-Z reconstruction, empty and zero depth, ties and an outline hiding a main sample. GPU checks used 4× throughout.
+- **Opacity and obstruction.** At 1080p the agent and panda shared 60,123 samples. Two half-opacity layers, then each cloud hidden independently, agreed with CPU composition in camera-depth order. The synthetic arms checked touching edges and exact ties. The later draw won ties. The opaque wall blocked 362,751 front samples and left 456,549 overlapping lanes visible. The [lookup probe](../../crates/bevy_voxel_anim/src/render/surface/tests/overlap/visible/review/sparse_trial/outlines/neighbours.wgsl) matched CPU checksums including 5,069,288 occupied neighbour reads across tile boundaries.
+
+#### Coverage lost when the outline geometry is removed
+
+Open `target/screen-space-outlines/1b2402c/review.html` locally. Amber marks main samples exposed underneath the original outline. Cyan marks samples that became empty. Pink means both changes occurred at one pixel. Classify independently per cloud before wall rejection or opacity. A point with no main winner anywhere cannot supply its own colour or identity to a new outline, although another nearby point may cover the gap.
+
+| 1920 × 1080 | Main samples exposed | Samples left empty | Points winning only as outlines |
+| --- | ---: | ---: | ---: |
+| Near agent | 24,148 | 49,509 | 0 |
+| Distant agent | 2,903 | 6,650 | 3 |
+| Agent and panda | 32,019 | 59,222 | 2 |
+| Full grid · 274 visible | 7,540 | 14,114 | 7,786 |
+| Partial grid · 211 visible | 53,370 | 103,594 | 1,538 |
+
+[Coverage metrics and allocation summaries](ref/plan_00033_2c.csv) include SHA-256 hashes of the raw byte maps. At 800 × 600 the full grid loses 5,874 outline-only points. Retain the forearm boundary and separation at the boots as visual goals. Judge distant outlines by legibility, since exact source recovery from main winners alone is impossible in some places.
+
+#### GPU cost before generating contours
+
+All times in ms. Each figure averages two block medians. Direct draws use a single full-view hardware colour and depth target. Gather includes the independent hardware owner rasters and sparse writes. Order reads winners and writes the packed four-lane overlay across the viewport. Surface measures gather through order together. The last column is a separate centre-plus-four-neighbours checksum pass over allocated tiles.
+
+| View | Direct two layers | Direct main | Gather main | Order main | Surface main | Five lookups |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 800 × 600 · near | 0.0214 | 0.0168 | 0.0243 | 0.0511 | 0.0754 | 0.0141 |
+| 800 × 600 · full | 0.4317 | 0.1663 | 0.1963 | 0.0512 | 0.2475 | 0.0142 |
+| 800 × 600 · partial | 0.2598 | 0.1099 | 0.1614 | 0.0531 | 0.2142 | 0.0224 |
+| 1920 × 1080 · near | 0.0427 | 0.0366 | 0.0507 | 0.2006 | 0.2514 | 0.0219 |
+| 1920 × 1080 · full | 0.3885 | 0.1662 | 0.1980 | 0.1976 | 0.3956 | 0.0193 |
+| 1920 × 1080 · partial | 0.5572 | 0.2248 | 0.3607 | 0.2703 | 0.6312 | 0.0613 |
+
+Adding four neighbour reads to the centre probe cost about 0.0060 ms on the 1080p full grid. Partial-grid deltas ranged from 0.0015 to 0.0137 ms as probe order changed. This measures lookups with checksum writes, not a finished filter. The surface path still needs final blending. These isolated GPU intervals exclude CPU work, skinning, presentation and the rest of the camera. Do not add them to Stage 1 timings or extrapolate to live High. D.6 used different draws and storage, so use the in-process controls here.
+
+**Memory.** At 1080p the reused owner and depth attachments cost 63.28 MiB together. The packed output costs another 63.28 MiB. At 800 × 600 each allocation is 14.65 MiB. The 1080p full and partial grids reserve 4.79 and 19.37 MiB for winners respectively, plus 15,180 / 69,956 bytes for instance slots, 38,288 / 54,028 bytes for screen bins and 8,768 / 6,752 bytes for rectangles. Gather and ordering also upload 64 bytes per draw per job table. The reference attachments, audit buffers and checksum scratch are diagnostic costs. The probe reserves four bytes per sample for checksums. No extra per-winner field was needed for these reads.
+
+#### Stage 2 reproduction
+
+- Revision `1b2402c` plus test changes, release test binary SHA-256 `d2ec98cc6efb7c5ab731c8fc177f508162b67fb88c7d6abaceee2429106dd748`. RTX 5070 Ti, Vulkan 617.42, 4× MSAA. The installed vanilla roster had 274 characters. Use `cargo test --release --locked -p bevy_voxel_anim --features visibility-probe --lib --no-run`. Set `RWR_DIR`, `RWR_CAMERA_HDR=1`, `RWR_OUTLINE_HEIGHT=600|1080`, `RWR_OUTLINE_CASE=near|far|full|partial|pair|touch|tie|wall` and `RWR_OUTLINE_PASS=audit|gpu`. Optional `RWR_OUTLINE_MAP` names a fresh binary map for audit. Its pixel bits are unchanged main (1), exposed main (2) and empty (4).
+- Run `python tools/gpu-benchmark/supervise.py --case <label> --backend vulkan --peak-mib 4096 --resize-mib 512 --reserve-mib 2048 --deadline 240 --output <fresh-directory> -- <test-exe> --ignored outline_surface_trial --nocapture --test-threads=1`. Start with a 513 × 387 pilot using height 387. A pilot without synchronised memory boundaries was rejected. After adding the boundaries the pilot, 16 audits and six profiles passed and recovered.
+- [GPU block medians and p95s](ref/plan_00033_2d.csv) use 12 warm-ups and 48 measured replays in each of four blocks, two layers → main → main → two layers. Reverse the lookup order halfway through. Both modes share the larger measured tile demand plus 10% spare. The supervisor brackets manual submissions with completed Bevy updates. No frame readback inside the measured intervals.
+- Formatting and default release library checks passed. The release plugin suite passed 171 tests with 106 ignored. Targeted Clippy finished with existing warnings. The interactive viewer and DX12 were outside this Vulkan experiment.
 
 ## Stage 3 — Draw internal contours
 
@@ -236,8 +297,8 @@ At 4K, five full-screen jumps with nine reads and one write of four bytes per pi
 
 | Checkpoint | Revision and evidence | Decision |
 | --- | --- | --- |
-| Stage 1 · References and cost | [Results](#stage-1-results) · `6cc58e2` plus diagnostics | Awaiting visual targets and cost review before Stage 2. |
-| A · Surface ownership | | |
+| Stage 1 · References and cost | [Results](#stage-1-results) · `6cc58e2` plus diagnostics | Proceed to Stage 2 at the user’s request. Keep the proposed widths provisional. |
+| A · Surface ownership | [Results](#stage-2-results) · `1b2402c` plus diagnostics | Approved. Keep 8-byte winners and four lanes, test contours on occupied tiles and investigate bounded composition. Keep the hardware fallback. |
 | B · Limb separation | | |
 | C · Ownership and quality | | |
 | D · Visual review | | |

@@ -991,6 +991,12 @@ fn vanilla_grid() {
 }
 
 fn spawn_grid(app: &mut App) -> Vec<Entity> {
+    let actors = installed_grid(app);
+    assert_eq!(actors.len(), 266);
+    actors
+}
+
+fn installed_grid(app: &mut App) -> Vec<Entity> {
     use bevy_rwr_assets::{parse_animation_asset, parse_voxel_model};
     let clips = parse_animation_asset(&owners::vanilla("soldier_animations.xml")).unwrap();
     let clips = app.world_mut().resource_mut::<Assets<_>>().add(clips);
@@ -1025,7 +1031,6 @@ fn spawn_grid(app: &mut App) -> Vec<Entity> {
             .y = (f32::from(i / 19) - 6.5) * 66.;
         actors.push(actor);
     }
-    assert_eq!(actors.len(), 266);
     actors
 }
 
