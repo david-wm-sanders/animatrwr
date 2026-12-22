@@ -320,6 +320,8 @@ The last two aliases need their own implementations. Avoid an unrestricted blank
 
 ## Stage 4 — Integrate compute rasterisation
 
+**Research order.** Evaluate [screen-space outlines on hardware](plan_00033_screen_space_outlines.md#stage-10--benchmark-and-decide) first. Use the [handover](plan_00033_screen_space_outlines.md#handover-to-compute-rasterisation) to compare the [compute producer](plan_00025_compute_rasterisation.md#stage-5--restore-outlines-and-surface-opacity) at equivalent sample ownership and visual quality. Keep outline support independent of the graphics preset until the cost and fallback are known.
+
 **Capability boundary.** [Unified transparency](archive/plan_00037_unified_transparency.md) is required to promise correct intersections with participating transparent meshes. It does not block Stage 3, opaque compute, cloud-only fades or evaluating extraction. A reusable pipeline can expose these independently. Keep the renderer’s internal winner stride and mesh capture strategy out of the host’s point and pose types.
 
 **Plan 37 · Checkpoint D approved.** [Plan 37 · 4G](archive/plan_00037_unified_transparency.md#4g-results--3f921cf-plus-trial) supports testing opt-in 4× RGBA16F views with explicitly participating, unlit constant-colour alpha triangles. Keep ordinary and cloud-only routes independent. Reject an incomplete mixed result on overflow or unsupported inputs. Ordinary blending is a degraded fallback for intersections (4/12 probes). The 4K crossing fixture took 6.37 ms Vulkan and 6.58 ms DX12 per serial frame, with a projected view charge of 1,208 MiB. Require separate evidence for textures, lighting, moving bounds or broad glass coverage before enabling a graphics preset.

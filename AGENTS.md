@@ -6,7 +6,7 @@ This Rust and Bevy workspace previews and renders Running With Rifles voxel char
 
 | Area | Where to resume |
 | --- | --- |
-| Rendering | Choose between [screen-space outlines](.agent/plans/plan_00033_screen_space_outlines.md) and [compute rasterisation](.agent/plans/plan_00025_compute_rasterisation.md). Keep the [archived 00037 · 5J.4 baseline](.agent/plans/archive/plan_00037_unified_transparency.md#5j4-results) for mixed transparency. Use the [approved GPU benchmark harness](.agent/plans/archive/plan_00036_gpu_benchmark_harness.md#review-log). Track the [separate DX12 GPU-counted failure](.agent/plans/plan_00018_voxel_rendering.md#d2--verify-coverage-and-image-parity). |
+| Rendering | Start [00033 · Stage 1](.agent/plans/plan_00033_screen_space_outlines.md#stage-1--define-the-visual-references) with hardware outline references. Review the [outline results](.agent/plans/plan_00033_screen_space_outlines.md#stage-10--benchmark-and-decide) before [00025 · Compute rasterisation](.agent/plans/plan_00025_compute_rasterisation.md). Use the [GPU benchmark harness](.agent/plans/archive/plan_00036_gpu_benchmark_harness.md#review-log). Track the [separate DX12 GPU-counted failure](.agent/plans/plan_00018_voxel_rendering.md#d2--verify-coverage-and-image-parity). |
 | Agent workflow | [00023 · Stage 1](.agent/plans/plan_00023_agent_guidance.md#stage-1--map-existing-guidance) — Review guidance and handovers. |
 
 Follow the user's current request. Refresh these links when priorities change or plans move.

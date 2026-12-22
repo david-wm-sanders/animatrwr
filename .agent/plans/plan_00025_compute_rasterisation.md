@@ -1,16 +1,16 @@
 # animatrwr — Compute rasterisation for animated point clouds
 
-**Status** — Proposed · Stage 1 next within this investigation · Based on `25f6608`
+**Status** — Queued after [Plan 33 · Checkpoint E](plan_00033_screen_space_outlines.md#stage-10--benchmark-and-decide) · Stage 1 pending
 
 Can we render **10 million animated points at 60 FPS** while keeping the silhouettes, colours, internal outlines and transparent captures of the billboard renderer? Treat this as a research target. Establish how the cost changes with point count, screen coverage, animation and camera count before choosing a production path.
 
-**Priority experiment** — [Fuse skinning and rasterisation](#stage-6--fuse-skinning-and-rasterisation) in one compute shader. Transform a point, project it and compete for visible samples while the posed centre is still local to the invocation. Eliminating the intermediate centre buffer would avoid **16 bytes per allocated point**, about **152.6 MiB at 10 million points**. Measure the net VRAM change including the new visibility buffers.
+**Stage 6 priority** — [Fuse skinning and rasterisation](#stage-6--fuse-skinning-and-rasterisation) in one compute shader. Transform a point, project it and compete for visible samples while the posed centre is still local to the invocation. Eliminating the intermediate centre buffer would avoid **16 bytes per allocated point**, about **152.6 MiB at 10 million points**. Measure the net VRAM change including the new visibility buffers.
 
 ## Progress
 
 | Stage | Deliverable | Review |
 | --- | --- | --- |
-| 1 | [Measure visibility and define the workload](#stage-1--measure-visibility-and-define-the-workload) | Pending · A |
+| 1 | [Measure visibility and define the workload](#stage-1--measure-visibility-and-define-the-workload) | After the [outline handover](plan_00033_screen_space_outlines.md#handover-to-compute-rasterisation) · A |
 | 2 | [Build a minimal compute rasteriser](#stage-2--build-a-minimal-compute-rasteriser) | Pending |
 | 3 | [Resolve depth and contention](#stage-3--resolve-depth-and-contention) | Pending |
 | 4 | [Match billboard coverage and MSAA](#stage-4--match-billboard-coverage-and-msaa) | Pending |
@@ -25,7 +25,9 @@ Pause at each lettered checkpoint. Record the evidence and adjust the remaining 
 
 ## Relationship to Plan 00018
 
-- Complete [7B.3](plan_00018_voxel_rendering.md#7b3--measure-and-review), [Plan 27’s runtime selection](plan_00027_point_cloud_render_strategies.md#stage-1--define-the-strategy-contract) and [7A](plan_00018_voxel_rendering.md#stage-7a--gpu-built-indirect-commands-and-counts) first. Preserve [conventional rendering on less capable hardware](plan_00018_voxel_rendering.md#hardware-coverage-and-fallback). Reuse visibility results where useful. The compute prototype can start with CPU-visible characters and needs no multi-draw support.
+- Start after [Plan 33](plan_00033_screen_space_outlines.md) evaluates single-layer hardware outlines, including motion, transparency, frame time and peak memory. Reuse the accepted sample rules even if the two-layer renderer wins. Keep the same shading and composition when comparing rasterisers.
+- Reuse [compute skinning](plan_00018_voxel_rendering.md#7b3--measure-and-review), [runtime selection](plan_00027_point_cloud_render_strategies.md#stage-1--define-the-strategy-contract) and [submission research](plan_00018_voxel_rendering.md#stage-7a--gpu-built-indirect-commands-and-counts). Preserve [conventional rendering on less capable hardware](plan_00018_voxel_rendering.md#hardware-coverage-and-fallback). The compute prototype can start with CPU-visible characters and needs no multi-draw support.
+
 - Share one [7C.1 visibility audit](plan_00018_voxel_rendering.md#7c1--measure-which-voxels-contribute) with Stage 1. Use [7C.2](plan_00018_voxel_rendering.md#7c2--compare-compute-visibility-paths) for the hybrid alternative that draws surviving billboards. This plan develops the path that colours winning samples directly. Link results across plans instead of repeating runs.
 - Keep [6C direct billboards](plan_00018_voxel_rendering.md#6c4d--compare-and-decide) as the production image and timing control. Use [7B.2](plan_00018_voxel_rendering.md#7b2--skin-once-and-reuse-both-layers) to isolate the cost of replacing billboard expansion with compute. [High](plan_00027_point_cloud_render_strategies.md#opt-in-high) keeps possible contributors for hardware rasterisation. Ultra must resolve the actual winning samples in compute. Compare at matched camera distances and record whether High compacted, reused or bypassed. Evaluate Ultra independently of indirect submission.
 
@@ -50,6 +52,7 @@ The branches are alternatives. Both retain the [8-byte source record](../../crat
 
 ## Stage 1 — Measure visibility and define the workload
 
+- [ ] Import the [Plan 33 references](plan_00033_screen_space_outlines.md#handover-to-compute-rasterisation). Check the revision, scene, pose, projection, backend, sample layout and hashes before reusing results. Repeat only missing or changed controls. Keep the original two-layer images and main-only hardware winners separately.
 - [ ] Capture the vanilla grid of 266 characters and 562,442 bound points, a partial grid and a close-up character. Fix clip, time, camera, resolution, sample count and device. Include overlapping limbs, identical models in different poses and an empty view.
 - [ ] Record final sample ownership with integer IDs in the reference renderer. Distinguish character, local point and main or outline layer. Count fully hidden points separately from clipped points and those covering no samples. Measure footprint sizes, overdraw and changes between frames.
 - [ ] Define the scale target before tuning. Start with 1920 × 1080, 4× MSAA, both layers, all character bounds in view, independent playback and no point reduction. Retain 800 × 600 for historical LAB BENCH comparisons. Record actual point coverage in both.
@@ -107,9 +110,9 @@ Keep the original draw priority for equal depths regardless of bin order. Check 
 
 ## Stage 5 — Restore outlines and surface opacity
 
-Use [Plan 33](plan_00033_screen_space_outlines.md) as a separate comparison. Feed the same surface IDs, coverage and depth from hardware and compute rasterisation into its outline stages. Compare the two-layer control first so changes in rasterisation and contour generation can be evaluated independently.
+Use [Plan 33](plan_00033_screen_space_outlines.md) as a separate comparison. Feed the same surface IDs, coverage and depth from hardware and compute rasterisation into its outline stages. First compare the producers at matching main-only sample ownership and depth, then feed both through the same accepted contour passes. If Plan 33 retains the two-layer method, use that as the visual target and keep main-only comparisons diagnostic. Test mixed meshes separately using the [Plan 37 provider](archive/plan_00037_unified_transparency.md#5e-results).
 
-- [ ] Match both precomputed widths and the outline's depth adjustment without shrinking its projected square. Keep outline-only contributors. Compare [reference contours](../../docs/outline-baseline/README.md) at wrists, shoulders and overlapping characters. Review screen-space outlines separately if exact coverage proves costly.
+- [ ] Match both precomputed widths and the outline's depth adjustment without shrinking its projected square. Keep outline-only contributors. Compare [reference contours](../../docs/outline-baseline/README.md) at wrists, shoulders and overlapping characters. Report this compatibility comparison separately from the cost of screen-space effects.
 - [ ] Reuse [7C.3’s opacity references](plan_00018_voxel_rendering.md#7c3--fade-the-winning-surface) and [7C.7’s viewer cases](plan_00018_voxel_rendering.md#7c7--preview-surface-opacity-in-the-viewer). Resolve the frontmost surface per character and sample, then apply opacity once. Preserve the background behind a fading character. A single scene-wide winner loses that information. Check an isolated character layer first.
 - [ ] Sweep a soft height mask from boots to hat and back. Fade the owning outline too. Compare thin and thick regions at 50%, verify both endpoints and inspect transparent PNGs over light and dark backgrounds.
 - [ ] Match [Plan 18’s near-camera surface fade](plan_00018_voxel_rendering.md#7c7e--near-camera-surface-fade). Keep the winning point’s unbiased view depth available or reconstruct it from its posed centre. Verify the same opacity with separate and fused skinning. Resolve self-occlusion before fading so deeper voxels never fill a transparent surface.
