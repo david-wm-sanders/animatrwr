@@ -57,14 +57,14 @@ impl Reference {
 
 // The slot reservation order can change with every replay. Compare the
 // same draw, screen position and lane, never a raw index between runs.
-struct Snapshot {
+pub(super) struct Snapshot {
     slots: Vec<u32>,
     hits: Vec<DepthOwner>,
-    overlay: Vec<[u16; 4]>,
+    pub(super) overlay: Vec<[u16; 4]>,
 }
 
 impl Snapshot {
-    fn new(world: &World, surface: &Surface) -> Self {
+    pub(super) fn new(world: &World, surface: &Surface) -> Self {
         let mut encoder = world
             .resource::<RenderDevice>()
             .create_command_encoder(&default());
@@ -105,7 +105,7 @@ impl Snapshot {
         let index = ((slot * TILE + y % TILE) * TILE + x % TILE) * 4 + lane;
         Some(index as usize)
     }
-    fn at(&self, rect: [u32; 8], x: u32, y: u32, lane: u32) -> Option<DepthOwner> {
+    pub(super) fn at(&self, rect: [u32; 8], x: u32, y: u32, lane: u32) -> Option<DepthOwner> {
         let hit = self.hits[self.index(rect, x, y, lane)?];
         if hit.depth < 0. {
             return None;
@@ -115,7 +115,7 @@ impl Snapshot {
     }
 }
 
-fn rgba(sample: [u16; 4]) -> [f32; 4] {
+pub(super) fn rgba(sample: [u16; 4]) -> [f32; 4] {
     sample.map(|value| half::f16::from_bits(value).to_f32())
 }
 

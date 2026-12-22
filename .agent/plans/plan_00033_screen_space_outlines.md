@@ -1,6 +1,6 @@
 # animatrwr — Screen-space outlines and character effects
 
-**Status** — [Checkpoint A](#stage-2-results) approved · Stage 3 next
+**Status** — [Checkpoint A](#stage-2-results) approved · Stage 3 verified · Stage 4 next
 
 Can we draw one billboard per voxel, keep the arm readable against the torso and give distant characters a clear silhouette? Investigate **local depth-aware contours (D)** for internal edges and **a bounded screen-space distance field (E)** for external outlines and effects. Compare each separately and together. Keep the current renderer available throughout.
 
@@ -13,8 +13,8 @@ Can we draw one billboard per voxel, keep the arm readable against the torso and
 | 1C | [Compare matched images](#1c--compare-matched-images) | Verified · 72 pairs |
 | 1D | [Measure the outline budget](#1d--measure-the-outline-budget) | Verified · Proceed to Stage 2 |
 | 2 | [Capture a reusable surface](#stage-2--capture-a-reusable-surface) | Verified · [Checkpoint A approved](#stage-2-results) |
-| 3 | [Draw internal contours](#stage-3--draw-internal-contours) | Pending |
-| 4 | [Compare tiling and separable dilation](#stage-4--compare-tiling-and-separable-dilation) | B · Limb separation |
+| 3 | [Draw internal contours](#stage-3--draw-internal-contours) | [Reference verified](#stage-3-results) |
+| 4 | [Compare tiling and separable dilation](#stage-4--compare-tiling-and-separable-dilation) | Next · B · Limb separation |
 | 5 | [Build the external distance field](#stage-5--build-the-external-distance-field) | Pending |
 | 6 | [Resolve competing outlines](#stage-6--resolve-competing-outlines) | C · Ownership and quality |
 | 7 | [Combine internal and external outlines](#stage-7--combine-internal-and-external-outlines) | Pending |
@@ -210,9 +210,44 @@ Adding four neighbour reads to the centre probe cost about 0.0060 ms on the 1080
 
 ## Stage 3 — Draw internal contours
 
-- [ ] Build an exhaustive local reference up to 5 px. Compare linear view depths within one character. Let a nearer forearm place a contour on a farther torso, preserving the forearm's own colour.
-- [ ] Test depth gap, slope rejection and projected voxel spacing. Use bone identity as a diagnostic cue. Check for false seams on continuous surfaces and instability at oblique angles. The existing depth bias and a depth-gap threshold need separate calibration.
-- [ ] Retain a D-only external dilation control at 2, 5 and 10 px to measure what the distance field adds.
+- [x] Build an exhaustive local reference up to 5 px. Compare linear view depths within one character. Let a nearer forearm place a contour on a farther torso, preserving the forearm's own colour.
+- [x] Test depth gap, slope rejection and projected voxel spacing. Use bone identity as a diagnostic cue. Check for false seams on continuous surfaces and instability at oblique angles. The existing depth bias and a depth-gap threshold need separate calibration.
+- [x] Retain a D-only external dilation control at 2, 5 and 10 px to measure what the distance field adds.
+
+### Stage 3 results
+
+**User review.** The contours and outlines are good enough to compare implementations. Defer visual tuning until later.
+
+**Carry a 2.5 world-unit gap into Stage 4.** Compare the same round search at fixed radii of 2 px at 800 × 600 and 3 px at 1920 × 1080. Include 5 px as a stress case. Keep projected spacing as a separate comparison during zoom. These settings give us repeatable controls while we assess which edges to preserve at Checkpoint B.
+
+[Open the local comparison](../../target/screen-space-outlines/a71a1f5/review.html) in a browser. The left panel shows both hardware layers. The centre starts from the main layer alone. Turn Internal and Exterior off to verify the clean input, then enable them separately. The right panel distinguishes bone changes, overlap with the original internal edges and the untouched main layer. Use 1× to inspect pixels. The offline page reconstructs linear colour from the captured samples over a dark background. Its stepped strips cannot establish stability at playback speed.
+
+#### Where the line goes
+
+The [test shader](../../crates/bevy_voxel_anim/src/render/surface/tests/overlap/visible/review/sparse_trial/outlines/contours.wgsl) searches the original sparse winners of one character, independently in each of four MSAA lanes. An internal mark requires a covered destination and a nearer source with enough linear view-depth separation. A forearm can draw on the torso without masking the forearm itself. The nearest qualifying source wins, with ties resolved by depth then row order. Bone identity only colours the diagnostic. An empty destination can receive an exterior mark from the separate 10 px search, including across tile boundaries.
+
+The [capture manifest](ref/plan_00033_3a.csv) records sample counts, CPU comparisons and SHA-256 for each binary capture. The [radius sweep](ref/plan_00033_3b.csv) compares each mask with the equivalent hardware samples. The table gives mean intersection over union across seven stills per resolution. Agreement measures similarity to the old look. It cannot identify the most readable result on its own.
+
+| Internal rule | 800 × 600 | 1920 × 1080 |
+| --- | ---: | ---: |
+| 1.5 units, 2 px | 0.440 | 0.405 |
+| 2.5 units, 2 px | 0.748 | 0.560 |
+| 2.5 units, 3 px | 0.612 | 0.748 |
+| 4 units, 2 px | 0.513 | 0.359 |
+| 2.5 units, 20% of projected voxel spacing clamped to 1–5 px | 0.625 | 0.776 |
+
+- **Oblique and crossed limbs.** A gap of 1.5 adds speckles on the cap and seams along the arm. At 4 the hand loses detail. At 2.5 and 2 px the crossed pose shares 3,965 of 4,412 old internal samples at 600p. The cowboy brim also needs same-bone edges. Rejecting all such edges would erase useful detail.
+- **Slope.** Raising the gap by one unit per projected spacing beyond the first removed 457 of 94,491 internal samples at 5 px across the 600p stills and none at 1080p. Keep the simpler rule for now. The old billboard depth bias remains independently configured.
+- **Motion.** At 600p the fixed 2 px rule averaged 0.807 on orbit and 0.800 on running. Scaling improved zoom overlap from 0.611 to 0.698, but the last two zoom steps jumped from 2,377 to 4,858 marks against 4,082 to 7,147 hardware marks. Test finer zoom steps around discrete disk radii before adopting this rule.
+- **Exterior control.** The 2, 5 and 10 px masks use squared distance to the closest occupied sample. At 600p the 5 px cowboy outline emphasises the brim and the 10 px panda outline thickens the entire silhouette. Keep all three for comparison with the future distance field.
+
+#### Stage 3 reproduction
+
+Use the [Stage 2 release build and supervisor](#stage-2-reproduction) with `RWR_OUTLINE_PASS=contours` and `RWR_CONTOURS` set to a fresh output file. Choose `near`, `far`, `oblique`, `side`, `crossed`, `cowboy` or `panda` at heights 600 and 1080. For motion use `orbit-0` through `orbit-6`, `zoom-0` through `zoom-6` and `play-0` through `play-6` at height 600. Each 20-byte diagnostic record stores lane index, main and original linear RGBA bytes, six squared distances, destination bone and original outline flag. Distance zero means no source. Bit 7 on an internal distance indicates a different bone. The production winner remains 8 bytes.
+
+- `a71a1f5` plus test changes, Vulkan on RTX 5070 Ti, 4× MSAA. Binary SHA-256 `6cc44648ab9c0b503714f334d565e7fd7dfb04e95ad461d552f122dc24fb95a8`. The odd-size pilot, 35 cases and repeat completed. The four near/far coverage hashes matched Stage 2. Repeating the 600p near capture gave identical bytes.
+- The CPU checked eligibility of all returned sources and independently searched 741,059 sampled cases across the six variants. No mismatches. The release plugin suite passed 173 tests with 106 ignored. Formatting passed. Clippy completed with existing warnings.
+- Local helpers under `experiments/screen-space-outlines/a71a1f5/` generated the offline page and tables. This isolated Vulkan reference leaves the viewer, exports and production shaders unchanged. Timing the alternatives, testing multiple clouds and checking DX12 remain separate work.
 
 ## Stage 4 — Compare tiling and separable dilation
 

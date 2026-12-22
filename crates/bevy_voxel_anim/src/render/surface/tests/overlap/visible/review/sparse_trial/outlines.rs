@@ -1,6 +1,7 @@
 //! Plan 33. Freeze a real extraction, then replay the exact same draw order
 //! with both billboard layers and with the main instance alone. No live routes.
 mod audit;
+mod contours;
 mod profile;
 use super::*;
 use bevy::render::render_phase::TrackedRenderPass;
@@ -31,7 +32,11 @@ fn actors(app: &mut App, scene: &str) -> Vec<Entity> {
     }
     let clips = parse_animation_asset(&owners::vanilla("soldier_animations.xml")).unwrap();
     let clips = app.world_mut().resource_mut::<Assets<_>>().add(clips);
-    let mut stems = vec!["soldier_agent_female.xml"];
+    let mut stems = vec![match scene {
+        "cowboy" => "soldier_cowboy_pink.xml",
+        "panda" => "costume_panda.xml",
+        _ => "soldier_agent_female.xml",
+    }];
     if scene == "pair" {
         stems.push("costume_panda.xml");
     }
@@ -43,6 +48,13 @@ fn actors(app: &mut App, scene: &str) -> Vec<Entity> {
             owners::spawn(app, model, clips.clone(), "running", 0.)
         })
         .collect()
+}
+
+// Match the seven Stage 1 poses in each motion strip.
+fn step(scene: &str) -> f32 {
+    let i = scene.split_once('-').unwrap().1.parse::<u16>().unwrap();
+    assert!(i <= 6);
+    f32::from(i)
 }
 
 fn fixture_view(scene: &str, size: UVec2) -> (App, RenderPipeline) {
@@ -59,7 +71,11 @@ fn fixture_view(scene: &str, size: UVec2) -> (App, RenderPipeline) {
             .unwrap();
         let sign = if i == 0 { -1. } else { 1. };
         if pending.clip_name == "running" {
-            pending.time = 0.35;
+            pending.time = match scene {
+                "side" | "crossed" | "oblique" => 0.1,
+                name if name.starts_with("play-") => 0.09 + step(name) * 1.6 / 30.,
+                _ => 0.35,
+            };
         }
         pending.transform.translation = match scene {
             "full" | "partial" => {
@@ -70,7 +86,12 @@ fn fixture_view(scene: &str, size: UVec2) -> (App, RenderPipeline) {
             _ => Vec3::ZERO,
         };
     }
-    let target = Vec3::Y * 27.5;
+    let target = Vec3::Y
+        * if matches!(scene, "side" | "crossed" | "oblique") {
+            26.
+        } else {
+            27.5
+        };
     let offset = match scene {
         "full" | "partial" => {
             Vec3::new(0.65, 0.8, 0.65)
@@ -78,6 +99,16 @@ fn fixture_view(scene: &str, size: UVec2) -> (App, RenderPipeline) {
                 * if scene == "full" { 1. } else { 0.3 }
         }
         "near" => Vec3::Z * 82.,
+        "oblique" => Vec3::new(57., 30., 58.),
+        "side" => Vec3::new(84., 0., 7.),
+        "crossed" => Vec3::new(-72., 0., 40.),
+        "cowboy" => Vec3::new(28., 9., 92.),
+        "panda" => Vec3::Z * 106.,
+        name if name.starts_with("orbit-") => {
+            Quat::from_rotation_y((1.5 * step(name)).to_radians()) * Vec3::Z * 92.
+        }
+        name if name.starts_with("play-") => Vec3::Z * 92.,
+        name if name.starts_with("zoom-") => Vec3::Z * (215. - step(name) * 22.),
         "far" => Vec3::Z * 215.,
         "pair" => Vec3::Z * 106.,
         "touch" | "tie" | "wall" => Vec3::Z * 12.,
@@ -344,7 +375,8 @@ fn outline_surface_trial() {
     match std::env::var("RWR_OUTLINE_PASS").as_deref() {
         Ok("audit") => audit::check(&mut app, &mut surface, &reference, &scene),
         Ok("gpu") => profile::measure(&mut app, &surface, &reference),
-        _ => panic!("choose audit or gpu"),
+        Ok("contours") => contours::draw(&mut app, &surface),
+        _ => panic!("choose audit, gpu or contours"),
     }
     driver::summary(&mut app, "outlines").unwrap();
 }
