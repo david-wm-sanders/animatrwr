@@ -1,6 +1,6 @@
 # animatrwr — Screen-space outlines and character effects
 
-**Status** — Next rendering investigation · Stage 1 pending · Planning baseline `15d13fe` · No implementation started
+**Status** — Stage 1 verified · [Reference review](#stage-1-results) pending · Baseline `6cc58e2`
 
 Can we draw one billboard per voxel, keep the arm readable against the torso and give distant characters a clear silhouette? Investigate **local depth-aware contours (D)** for internal edges and **a bounded screen-space distance field (E)** for external outlines and effects. Compare each separately and together. Keep the current renderer available throughout.
 
@@ -8,7 +8,10 @@ Can we draw one billboard per voxel, keep the arm readable against the torso and
 
 | Stage | Deliverable | Review |
 | --- | --- | --- |
-| 1 | [Define the visual references](#stage-1--define-the-visual-references) | Next · Hardware controls |
+| 1A | [Capture current outlines](#1a--capture-current-outlines) | Verified · 72 views |
+| 1B | [Disable outline geometry](#1b--disable-outline-geometry) | Verified · Direct only |
+| 1C | [Compare matched images](#1c--compare-matched-images) | Verified · 72 pairs |
+| 1D | [Measure the outline budget](#1d--measure-the-outline-budget) | Verified · Review pending |
 | 2 | [Capture a reusable surface](#stage-2--capture-a-reusable-surface) | A · Surface ownership |
 | 3 | [Draw internal contours](#stage-3--draw-internal-contours) | Pending |
 | 4 | [Compare tiling and separable dilation](#stage-4--compare-tiling-and-separable-dilation) | B · Limb separation |
@@ -61,10 +64,68 @@ flowchart TD
 
 ## Stage 1 — Define the visual references
 
-- [ ] Record the actual revision, backend, camera, graphics path, compaction state and clip time. Start with the paused [7C.1 views](plan_00018_voxel_rendering.md#7c1--measure-which-voxels-contribute) using `running` at 0.35 s of clip time. Use the [hash comparison workflow](../skills/smart-cargo-target-dir-cleaning-strategy/SKILL.md#compare-experiment-captures) for matched controls. Establish new references where inputs differ.
-- [ ] Use the [existing outline views](../../docs/outline-baseline/README.md) and capture fresh controls with the current [billboard shader](../../crates/bevy_voxel_anim/src/skinned_billboard.wesl). Record both widths, depth bias, pose, projection, viewport and sample count.
-- [ ] Include arms over torsos, crossed legs, sloping shoulders, hat brims, gaps between boots, two overlapping characters in both orders and a foreground wall. Include poses where an internal line should be absent.
-- [ ] Compare single, full and partial grids at 800 × 600 and 1920 × 1080. Include a slow orbit, zoom, playback and a pause. Track outline width in pixels and visible gaps at distance. Mark representative crops and record the expected internal and external edges before tuning either method.
+### 1A · Capture current outlines
+
+- [x] Record the actual revision, backend, camera, graphics path, compaction state and clip time. Start with the paused [7C.1 views](plan_00018_voxel_rendering.md#7c1--measure-which-voxels-contribute) using `running` at 0.35 s of clip time. Use the [hash comparison workflow](../skills/smart-cargo-target-dir-cleaning-strategy/SKILL.md#compare-experiment-captures) for matched controls. Establish new references where inputs differ.
+- [x] Use the [existing outline views](../../docs/outline-baseline/README.md) and capture fresh controls with the current [billboard shader](../../crates/bevy_voxel_anim/src/skinned_billboard.wesl). Record both widths, depth bias, pose, projection, viewport and sample count.
+- [x] Include arms over torsos, crossed legs, sloping shoulders, hat brims, gaps between boots, two overlapping characters in both orders and a foreground wall. Include poses where an internal line should be absent.
+- [x] Compare single, full and partial grids at 800 × 600 and 1920 × 1080. Include a slow orbit, zoom, playback and a pause. Track outline width in pixels and visible gaps at distance. Mark representative crops and record the expected internal and external edges before tuning either method.
+
+**1A findings · `6cc58e2`.** The installed vanilla catalogue now contains 274 characters and 560 clips. The first pilot stopped at the old 266-model assertion and recovered. Preserve that historical check in the Plan 35 test. Treat these as fresh controls, including the eight historical camera setups at 0.1 s. The full grid submitted 274 characters, partial 181 at 800 × 600 and 211 at 1920 × 1080. Use the forearm against the shirt and crossed legs for internal lines, the sloped cap for false seams, the cowboy brim and panda ears for distant silhouettes and the wall for occlusion. Inspect both orders of the agent and panda.
+
+### 1B · Disable outline geometry
+
+- [x] Add an isolated direct-draw control. Preserve the even first instance for each character and submit exactly one instance. Keep the same shader, point sizes, culling bounds and camera. Do not hide outlines with colour, alpha or zero width.
+- [x] Verify the submitted ranges for different character slots. Check the control is opt-in and record unsupported paths. Leave indirect commands, compaction and production defaults alone.
+
+### 1C · Compare matched images
+
+- [x] Capture main-only with the identical scene list and repeat the two-layer control. Check counts, settings and hashes, then compare decoded pixels. Inspect silhouette losses, internal contours, overlap and motion.
+- [x] Produce a local browser comparison with zoom, a draggable divider and difference views. Keep both controls available for Stage 2.
+
+### 1D · Measure the outline budget
+
+- [x] Use the [supervised GPU harness](archive/plan_00036_gpu_benchmark_harness.md#review-log) for matched release controls and alternating comparisons. Measure serial frames and GPU opaque time separately from captures. Record variation, median, p95, memory and recovery.
+- [x] Estimate the time removed with the second instance for each view. Compare future surface capture, contour and composition costs against that saving.
+
+**Reference review — Stop before Stage 2.** Agree on visual targets, lost edges and the performance budget. Checkpoint A remains the later review of ownership and sample precision.
+
+### Stage 1 results
+
+**For review.** Use the current silhouettes as a close-up control and improve separation at range. Start with 2 px external and 1 px internal lines at distance. Try 4 px external on the near 1080p agent before exploring the 10 px maximum. Preserve the gap between the boots, the black line where the forearm crosses the shirt and the wall’s straight edge. Reject a continuous seam across a sloping shoulder. Check that the panda’s dark limbs remain distinct from the background throughout the overlap.
+
+**Coverage.** [Visual pairs and hashes](ref/plan_00033_1c.csv) cover 36 views per size. Each original matched the diagnostic build with the marker absent. All 72 main-only images differed. The unchanged control adds a median 2 px per side to the near agent at 800 × 600 and 4 px at 1080p. At distance 215 the median is 1 px in both, with no extra width on 29.1% of sampled sides at 800 × 600. Measure first and last non-background pixel on each row containing the agent in both images. These are silhouette extensions after resolve, not stroke widths at every sample.
+
+| View | Changed pixels · 800 × 600 | Changed pixels · 1080p | Neighbour pixels still background · 800 × 600 / 1080p |
+| --- | ---: | ---: | ---: |
+| Near agent | 7,734 | 22,250 | 0% / 0% |
+| Distant agent | 1,421 | 3,717 | 27.4% / 0% |
+| Full grid | 5,693 | 17,385 | 89.9% / 82.3% |
+| Partial grid | 29,272 | 100,924 | 71.2% / 50.6% |
+
+For the last column, take distinct background pixels immediately above, below, left or right of a main-only foreground pixel. Count the share that remain the clear colour in the original. This measures how far the outline extends beyond the resolved silhouette. A partly covered foreground pixel can still darken without reaching a neighbour. The panda legs and dark equipment are especially hard to separate without the outline. The orbit, zoom and running sets are seven stepped poses each. They support inspection of continuity, not a live playback verdict.
+
+**Cost in ms.** A draws main and outline together. B submits only the even instance. Both issue one direct indexed draw per visible character. Each entry gives median / p95 across the two run summaries. Saving is A minus B for the median, with the absolute gap between two independent A controls in brackets. GPU timestamps cover the opaque pass. Serial timing covers a full update including the GPU wait.
+
+| Size and view | Opaque GPU · A | Opaque GPU · B | GPU saving | Serial · A | Serial · B | Serial saving |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 800 × 600 · single | 0.0156 / 0.0157 | 0.0115 / 0.0118 | 0.0041 (0.0000) | 1.609 / 2.613 | 1.630 / 2.599 | -0.020 (0.060) |
+| 800 × 600 · full | 0.4239 / 0.4255 | 0.1606 / 0.1620 | 0.2633 (0.0000) | 2.132 / 2.948 | 1.779 / 2.453 | 0.353 (0.010) |
+| 800 × 600 · partial | 0.2545 / 0.2568 | 0.1057 / 0.1073 | 0.1487 (0.0003) | 1.837 / 2.686 | 1.767 / 2.528 | 0.071 (0.052) |
+| 1080p · single | 0.0289 / 0.0292 | 0.0228 / 0.0230 | 0.0061 (0.0000) | 1.553 / 2.285 | 1.607 / 2.379 | -0.053 (0.138) |
+| 1080p · full | 0.3786 / 0.3808 | 0.1547 / 0.1573 | 0.2239 (0.0003) | 2.068 / 2.832 | 1.750 / 2.514 | 0.317 (0.065) |
+| 1080p · partial | 0.5398 / 0.5434 | 0.2130 / 0.2153 | 0.3268 (0.0010) | 2.298 / 3.026 | 1.889 / 2.629 | 0.409 (0.010) |
+
+Both grid GPU savings repeated in both orders. The single-character serial result changed sign and was within control variation. The 800 × 600 partial serial saving fell to 0.009 ms in reverse order. Treat the GPU deltas as provisional break-even estimates for **all** additional work, including surface capture and composition. At 1080p, compare against 0.224 ms full and 0.327 ms partial. At 0.006 ms for one character, try restricting work to the projected bounds plus outline reach before assuming the new path will save time. Keep the current path available for small workloads. A more readable outline may still justify an explicit quality option.
+
+#### Stage 1 reproduction
+
+- [Headless fixture](../../src/plugins/viewer/tests/offscreen/colour/outlines.rs) and [direct draw](../../crates/bevy_voxel_anim/src/render/draw.rs) at `6cc58e2` plus the working changes. RTX 5070 Ti, Vulkan 617.42, 4× MSAA, 45° vertical FOV, sRGB target. Vertex skinning, direct submission, no compaction, dark viewer background, UI and sticks hidden. Widths 1.5 and 1.9 world units, bias 2.5. Only the diagnostic render camera receives `MainOnlyBillboards` in B. No change to indirect, ownership replay, surface opacity or normal viewer settings.
+- Build with `cargo test --release --locked -p animatrwr --features visibility-probe --lib --no-run`. Set `RWR_DIR`, `RWR_OUTLINE_HEIGHT=600|1080`, `RWR_OUTLINE_MODE=reference|main`, `RWR_CAMERA_PASS=visual|wall|gpu` and a fresh `RWR_CAMERA_OUTPUT` for visual runs. Use `python tools/gpu-benchmark/supervise.py --case <label> --backend vulkan --peak-mib 3328 --resize-mib 512 --reserve-mib 2048 --deadline 240 --output <fresh-target-dir> -- <test-exe> --ignored hardware_outlines --nocapture --test-threads=1`. Allow the 3,072 MiB Low workload plus 256 MiB for HD targets and staging, with an additional 512 MiB resize allowance.
+- [Timing CSV](ref/plan_00033_1d.csv). For each resolution and pass, run A/A, A/B, B/A in fresh processes. Measure 120 frames per scene after 60 settling frames. No capture during timing. All 24 timing processes recovered, peaking at 510 MiB above idle. The profiles collected 4,320 fresh GPU samples with no missing timestamps. The paused single view hides the other 273 grid characters, so its CPU cost includes the loaded grid. These measurements do not predict displayed FPS. DX12, High and interactive checks remain outside this reference.
+- Open `target/screen-space-outlines/6cc58e2/review/index.html` locally with its two PNG directories. Raw captures and supervision logs are beside `review/`. The [original manifest](ref/plan_00033_1a.json) uses paths relative to `original/vulkan/reference/`. Use the [capture workflow](../skills/smart-cargo-target-dir-cleaning-strategy/SKILL.md#compare-experiment-captures) with `experiments/screen-space-outlines/6cc58e2/settings.json` and `--input animations=<vanilla-models>/soldier_animations.xml`. The timing binary SHA-256 was `ac0e653c5d04fe7440986524c10e3dced0f8cd05a9b6e59c279327d6d73927f5`.
+
+**Final verification.** After the draw helper and trace cleanup, test binary `4f6d3eea6a5970da56ee1f38b5a1be1bdb696f6a20981790a08555165b910eba` reproduced all 72 two-layer and 72 main-only captures byte for byte. The plugin test run passed 170 tests with 105 ignored. Formatting and the default release library check passed. Targeted Clippy still reports existing warnings. Timings above use the earlier paired build.
 
 ## Stage 2 — Capture a reusable surface
 
@@ -175,6 +236,7 @@ At 4K, five full-screen jumps with nine reads and one write of four bytes per pi
 
 | Checkpoint | Revision and evidence | Decision |
 | --- | --- | --- |
+| Stage 1 · References and cost | [Results](#stage-1-results) · `6cc58e2` plus diagnostics | Awaiting visual targets and cost review before Stage 2. |
 | A · Surface ownership | | |
 | B · Limb separation | | |
 | C · Ownership and quality | | |

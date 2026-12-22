@@ -1,5 +1,8 @@
 //! Plan 35. Use separate processes for screenshots, allocation samples,
 //! synchronised update intervals and GPU timestamps. No window or input.
+#[cfg(feature = "visibility-probe")]
+mod outlines;
+
 use super::*;
 use crate::plugins::viewer::{
     AnimationViewer, OpacityAction, PartialGrid, ToggleGrid, ViewerStartup,
@@ -77,13 +80,6 @@ fn start(prefs: VoxelRenderPreferences, gpu: bool) -> (App, Entity) {
         {
             continue;
         }
-        assert_eq!(
-            world
-                .resource::<rwr_catalog::integration::LoadedCatalog>()
-                .models
-                .len(),
-            266
-        );
         let camera = world
             .query_filtered::<Entity, With<ViewerCamera>>()
             .single(world)
@@ -138,10 +134,14 @@ fn check(app: &App, camera: Entity, scene: &str) {
         .physical_viewport_size()
         .unwrap();
     eprintln!("active,{scene},{}x{},{format:?},{report:?}", size.x, size.y);
+    let total = world
+        .resource::<rwr_catalog::integration::LoadedCatalog>()
+        .models
+        .len();
     match scene {
         "single" => assert_eq!(report.expected, 1),
-        "full" => assert_eq!(report.expected, 266),
-        "partial" => assert!((2..266).contains(&report.expected)),
+        "full" => assert_eq!(report.expected, total),
+        "partial" => assert!((2..total).contains(&report.expected)),
         _ => unreachable!(),
     }
 }
@@ -269,6 +269,14 @@ fn camera_colour_review() {
     };
     let pass = env::var("RWR_CAMERA_PASS").unwrap();
     let (mut app, camera) = start(prefs, pass == "gpu");
+    // Keep Plan 35 tied to its original catalogue. Other experiments record their own roster.
+    assert_eq!(
+        app.world()
+            .resource::<rwr_catalog::integration::LoadedCatalog>()
+            .models
+            .len(),
+        266
+    );
     for scene in ["single", "full", "partial"] {
         if scene == "partial" {
             app.world_mut().write_message(ToggleGrid);

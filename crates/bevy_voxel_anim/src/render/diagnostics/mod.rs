@@ -22,3 +22,10 @@ pub(super) use probe::register;
 pub use probe::{CharacterDraw, Frame, RedrawStats, VisibilityProbe};
 #[cfg(feature = "visibility-probe")]
 pub use visibility::VisibilitySweep;
+
+/// Render-world camera marker for the Plan 33 main-only reference.
+/// Only affects direct opaque draws. Indirect, surface and probe passes
+/// have independent instance ranges and must stay off for this comparison.
+#[cfg(feature = "visibility-probe")]
+#[derive(bevy::prelude::Component)]
+pub struct MainOnlyBillboards;

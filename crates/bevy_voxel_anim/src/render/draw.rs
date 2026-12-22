@@ -46,6 +46,8 @@ pub(super) struct DrawView {
     entity: Entity,
     capture: Option<Read<BillboardCapture>>,
     no_indirect: Has<bevy::render::view::NoIndirectDrawing>,
+    #[cfg(feature = "visibility-probe")]
+    main_only: Has<super::diagnostics::MainOnlyBillboards>,
 }
 
 impl<'w> DrawBindings<'w> {
@@ -181,12 +183,6 @@ impl RenderCommand<Opaque3d> for DrawCharacter {
             }
             return RenderCommandResult::Success;
         }
-        trace!(
-            "Direct voxel draw view={:?} main={:?} slot={} index_count={count}",
-            view.entity,
-            draw.main_entity(),
-            character.instances.start / 2
-        );
         let path = if posed_pipeline.is_some() {
             crate::VoxelPath::ComputeDirect
         } else {
@@ -195,7 +191,7 @@ impl RenderCommand<Opaque3d> for DrawCharacter {
         if counts.is_some_and(|counts| !counts.permits(path)) {
             return RenderCommandResult::Skip;
         }
-        pass.draw_indexed(0..count, 0, character.instances);
+        view.draw_direct(pass, count, character.instances, draw.main_entity().id());
         if let Some(counts) = counts {
             counts.record(path, 1);
         }
@@ -203,5 +199,48 @@ impl RenderCommand<Opaque3d> for DrawCharacter {
             capture.record(draw.main_entity().id());
         }
         RenderCommandResult::Success
+    }
+}
+
+impl DrawViewItem<'_, '_> {
+    fn draw_direct(
+        &self,
+        pass: &mut TrackedRenderPass<'_>,
+        count: u32,
+        instances: std::ops::Range<u32>,
+        character: Entity,
+    ) {
+        #[cfg(feature = "visibility-probe")]
+        let instances = if self.main_only {
+            main_layer(instances)
+        } else {
+            instances
+        };
+        trace!(
+            "Direct voxel draw view={:?} main={character:?} slot={} index_count={count} instances={instances:?}",
+            self.entity,
+            instances.start / 2
+        );
+        pass.draw_indexed(0..count, 0, instances);
+    }
+}
+
+// Preserve the character slot in the upper bits of the instance index.
+// Only the first (even) instance expands the main billboard.
+#[cfg(feature = "visibility-probe")]
+fn main_layer(layers: std::ops::Range<u32>) -> std::ops::Range<u32> {
+    debug_assert_eq!(layers.start & 1, 0);
+    debug_assert_eq!(layers.len(), 2);
+    layers.start..layers.start + 1
+}
+
+#[cfg(all(test, feature = "visibility-probe"))]
+#[test]
+fn main_only_preserves_slot_and_removes_the_odd_instance() {
+    for slot in [0, 1, 274, (u32::MAX / 2) - 1] {
+        let main = main_layer(characters::instances(slot).unwrap());
+        assert_eq!(main.len(), 1);
+        assert_eq!(main.start >> 1, slot);
+        assert_eq!(main.start & 1, 0);
     }
 }

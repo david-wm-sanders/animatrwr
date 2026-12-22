@@ -1,0 +1,606 @@
+{
+  "cases": {
+    "1080/agent-front.rgba": {
+      "bytes": 8294400,
+      "fields": {
+        "height": 1080,
+        "width": 1920
+      },
+      "sha256": "fda785477c6ccaf46f17b45f536d7278fd6cc2fa2bd43eae24622cb474d2451d"
+    },
+    "1080/close.rgba": {
+      "bytes": 8294400,
+      "fields": {
+        "height": 1080,
+        "width": 1920
+      },
+      "sha256": "da679b6acfbe4c7e1af7674a37d5d07e66ad2c57acc251c47f2a2663b7ad1832"
+    },
+    "1080/cowboy.rgba": {
+      "bytes": 8294400,
+      "fields": {
+        "height": 1080,
+        "width": 1920
+      },
+      "sha256": "5635b017a41a74b98e7bfd3fa72c67cbd7fa483cc4b3db3633c3b197c1ae2a7e"
+    },
+    "1080/crossed.rgba": {
+      "bytes": 8294400,
+      "fields": {
+        "height": 1080,
+        "width": 1920
+      },
+      "sha256": "40fe27b7d4eea1488697737fc028d9b7696bdb4e232c89ab5ecd0944a6adbae1"
+    },
+    "1080/distant.rgba": {
+      "bytes": 8294400,
+      "fields": {
+        "height": 1080,
+        "width": 1920
+      },
+      "sha256": "b83336c67c008138b143ffd118a601590d6169200a6bc1006cff2d4320c22aab"
+    },
+    "1080/far.rgba": {
+      "bytes": 8294400,
+      "fields": {
+        "height": 1080,
+        "width": 1920
+      },
+      "sha256": "af4dad08ccb9c6a4437acab1eddbfedd2f703013c73956ef8f0a6e5d35a55fc4"
+    },
+    "1080/full.rgba": {
+      "bytes": 8294400,
+      "fields": {
+        "height": 1080,
+        "width": 1920
+      },
+      "sha256": "d76ea2ab6085519870d045707edd891f8e4eb48302da104f64e4430429177b9c"
+    },
+    "1080/grid.rgba": {
+      "bytes": 8294400,
+      "fields": {
+        "height": 1080,
+        "width": 1920
+      },
+      "sha256": "6c7658b6af1afc6e6b64aae3bc0778ceece20fd497a6f03b344a272a181ece64"
+    },
+    "1080/oblique.rgba": {
+      "bytes": 8294400,
+      "fields": {
+        "height": 1080,
+        "width": 1920
+      },
+      "sha256": "1452801351d1fad56f731b6b3972e3e90646ff4ada3bf8f50a385175760eaa2c"
+    },
+    "1080/orbit-0.rgba": {
+      "bytes": 8294400,
+      "fields": {
+        "height": 1080,
+        "width": 1920
+      },
+      "sha256": "00dfe9775069aa9942e47e9902707c721ab705e51753b6ad5a652c7832705d79"
+    },
+    "1080/orbit-1.rgba": {
+      "bytes": 8294400,
+      "fields": {
+        "height": 1080,
+        "width": 1920
+      },
+      "sha256": "f3f4d46609d08d27848e4d833a2347a446726948d2e34115860a620e4fc73464"
+    },
+    "1080/orbit-2.rgba": {
+      "bytes": 8294400,
+      "fields": {
+        "height": 1080,
+        "width": 1920
+      },
+      "sha256": "e485209f930a9c7aef561bf91e4b80708dc059ff8193a1330a8b812aaee605ee"
+    },
+    "1080/orbit-3.rgba": {
+      "bytes": 8294400,
+      "fields": {
+        "height": 1080,
+        "width": 1920
+      },
+      "sha256": "501b5b21c7a6c39d00c5a26f3080719ab807f742f0d290467b709540b14e773a"
+    },
+    "1080/orbit-4.rgba": {
+      "bytes": 8294400,
+      "fields": {
+        "height": 1080,
+        "width": 1920
+      },
+      "sha256": "e22ac98a53f5459e27dc5f7d0ec1abdf4cee9adbdc551deeb525cf2918daab30"
+    },
+    "1080/orbit-5.rgba": {
+      "bytes": 8294400,
+      "fields": {
+        "height": 1080,
+        "width": 1920
+      },
+      "sha256": "698ceee0518ac75084cabdbf40247c1b3f5a3c17902dd06c2bcf0b785ec2e867"
+    },
+    "1080/orbit-6.rgba": {
+      "bytes": 8294400,
+      "fields": {
+        "height": 1080,
+        "width": 1920
+      },
+      "sha256": "16a67aa92d802fdc131f2cbc0425ca0a6578a300644c49ef1ff6f82d7af5bbc1"
+    },
+    "1080/panda-front.rgba": {
+      "bytes": 8294400,
+      "fields": {
+        "height": 1080,
+        "width": 1920
+      },
+      "sha256": "4b0bbb52f760eeb6de19baffe8194ae3ce5fed378e541fd853c710ed8e382523"
+    },
+    "1080/panda.rgba": {
+      "bytes": 8294400,
+      "fields": {
+        "height": 1080,
+        "width": 1920
+      },
+      "sha256": "a0b37a8a9e234cc9fc67095f0c8b43f286a61474badda36fbfec90366afc1f9c"
+    },
+    "1080/partial.rgba": {
+      "bytes": 8294400,
+      "fields": {
+        "height": 1080,
+        "width": 1920
+      },
+      "sha256": "af70e06ad6d728cb3a5c1fdee2ffbeaceb3204d2912c80a5058ef4e351480594"
+    },
+    "1080/play-0.rgba": {
+      "bytes": 8294400,
+      "fields": {
+        "height": 1080,
+        "width": 1920
+      },
+      "sha256": "be8092daf17029993448db34207dc1838b61d27f132d3cba7d0732aa77e05495"
+    },
+    "1080/play-1.rgba": {
+      "bytes": 8294400,
+      "fields": {
+        "height": 1080,
+        "width": 1920
+      },
+      "sha256": "942132d66089ea7bfafe2d047e7f48eb1b9de75468f9f6b6a4e5dae4df576d1c"
+    },
+    "1080/play-2.rgba": {
+      "bytes": 8294400,
+      "fields": {
+        "height": 1080,
+        "width": 1920
+      },
+      "sha256": "d007b46733af815cee0545a71c9aad425265bf04b2bfd75796e2a66c3c1202af"
+    },
+    "1080/play-3.rgba": {
+      "bytes": 8294400,
+      "fields": {
+        "height": 1080,
+        "width": 1920
+      },
+      "sha256": "ecb5d5bd7ed7a8f4b39145d8ee212f6c9b6c861782c3f186ff3c7f88fd0fab7d"
+    },
+    "1080/play-4.rgba": {
+      "bytes": 8294400,
+      "fields": {
+        "height": 1080,
+        "width": 1920
+      },
+      "sha256": "c5151bb602b1049425e7acd8c97281af4024f7f627bbb15b8ac16a894d3c6689"
+    },
+    "1080/play-5.rgba": {
+      "bytes": 8294400,
+      "fields": {
+        "height": 1080,
+        "width": 1920
+      },
+      "sha256": "229c9813bda8bc7c1dc5a606dee3d5f1e139de9ba3ed0232201111feac4f5235"
+    },
+    "1080/play-6.rgba": {
+      "bytes": 8294400,
+      "fields": {
+        "height": 1080,
+        "width": 1920
+      },
+      "sha256": "c182c7f19349f8921192d9daded7ebffa478cbbd5c6bfff01638201c9f6a1033"
+    },
+    "1080/side.rgba": {
+      "bytes": 8294400,
+      "fields": {
+        "height": 1080,
+        "width": 1920
+      },
+      "sha256": "e0f3a06655d3fcf221616dd20076f1064fea9888aa3655a35893a1c305bd8ec4"
+    },
+    "1080/single.rgba": {
+      "bytes": 8294400,
+      "fields": {
+        "height": 1080,
+        "width": 1920
+      },
+      "sha256": "77df198cc3643c594e5055093f946d25fc85ebe12f21c8f36bf9acd35fafe473"
+    },
+    "1080/wall.rgba": {
+      "bytes": 8294400,
+      "fields": {
+        "height": 1080,
+        "width": 1920
+      },
+      "sha256": "2ccb83730ec312cbf27b6f573bdc99cb50fce6ea711b962d31b544bca240976a"
+    },
+    "1080/zoom-0.rgba": {
+      "bytes": 8294400,
+      "fields": {
+        "height": 1080,
+        "width": 1920
+      },
+      "sha256": "af4dad08ccb9c6a4437acab1eddbfedd2f703013c73956ef8f0a6e5d35a55fc4"
+    },
+    "1080/zoom-1.rgba": {
+      "bytes": 8294400,
+      "fields": {
+        "height": 1080,
+        "width": 1920
+      },
+      "sha256": "7196bb588e385f94647c776f46af8f9a88f2311d653521a283ce1a7033fb1de2"
+    },
+    "1080/zoom-2.rgba": {
+      "bytes": 8294400,
+      "fields": {
+        "height": 1080,
+        "width": 1920
+      },
+      "sha256": "cb2b8f963a93d04a8fa89a59e6fd24d91fec1b6a6a910e567c99aaeaa6a46b8a"
+    },
+    "1080/zoom-3.rgba": {
+      "bytes": 8294400,
+      "fields": {
+        "height": 1080,
+        "width": 1920
+      },
+      "sha256": "642ab3ccc8e01c1c53fdc275274b8e627235962a67ae8d49859aae422eabc24e"
+    },
+    "1080/zoom-4.rgba": {
+      "bytes": 8294400,
+      "fields": {
+        "height": 1080,
+        "width": 1920
+      },
+      "sha256": "a19aa8e33a647fd9c5099834b9859569a49e72f4bd1799af3145a5d30e7a5d76"
+    },
+    "1080/zoom-5.rgba": {
+      "bytes": 8294400,
+      "fields": {
+        "height": 1080,
+        "width": 1920
+      },
+      "sha256": "3a3221c8ee196cdd0102cedf5e81545af9c69692c8df1bd20007d84590d0847c"
+    },
+    "1080/zoom-6.rgba": {
+      "bytes": 8294400,
+      "fields": {
+        "height": 1080,
+        "width": 1920
+      },
+      "sha256": "821a40e87ced27badb74c783ec0997981dbeb9608969abfdae6a658178d80757"
+    },
+    "600/agent-front.rgba": {
+      "bytes": 1920000,
+      "fields": {
+        "height": 600,
+        "width": 800
+      },
+      "sha256": "1c6b74b2e408cb9a266fd00f98ba4fe3fe2d103c0e742efa7c14f3bb105503ae"
+    },
+    "600/close.rgba": {
+      "bytes": 1920000,
+      "fields": {
+        "height": 600,
+        "width": 800
+      },
+      "sha256": "c90fcb65c2e304c4bf368ddc23c69e3a58fe94ca97909b6ff523f77e5bb9c565"
+    },
+    "600/cowboy.rgba": {
+      "bytes": 1920000,
+      "fields": {
+        "height": 600,
+        "width": 800
+      },
+      "sha256": "eeb68607e1738b5283d35ee9e7db980b43542fddabf1df25791af694fec16409"
+    },
+    "600/crossed.rgba": {
+      "bytes": 1920000,
+      "fields": {
+        "height": 600,
+        "width": 800
+      },
+      "sha256": "2feca389f3e3e1076c7085b9426ac6b6f8612ba9707f1a16c83c84bc30d5eecd"
+    },
+    "600/distant.rgba": {
+      "bytes": 1920000,
+      "fields": {
+        "height": 600,
+        "width": 800
+      },
+      "sha256": "ab7344e57f63de047c6dbf92baa2372f3ab934e8a9ca157c8ac5a6ec8fde7a8f"
+    },
+    "600/far.rgba": {
+      "bytes": 1920000,
+      "fields": {
+        "height": 600,
+        "width": 800
+      },
+      "sha256": "8bd5a87ee84b7c745e3d26efb894c30f61169a8db9adfed95a945c14092ab692"
+    },
+    "600/full.rgba": {
+      "bytes": 1920000,
+      "fields": {
+        "height": 600,
+        "width": 800
+      },
+      "sha256": "c1e6b3fc3a28567ddbadc0991bf09123c9d21c8bc52ca8b96b8a8edeb3672b9c"
+    },
+    "600/grid.rgba": {
+      "bytes": 1920000,
+      "fields": {
+        "height": 600,
+        "width": 800
+      },
+      "sha256": "19823d7fe9165efc68c5e82312d06d36dbe6c0a2aa1d44d150a522aaeb2b46fd"
+    },
+    "600/oblique.rgba": {
+      "bytes": 1920000,
+      "fields": {
+        "height": 600,
+        "width": 800
+      },
+      "sha256": "9bb1e7c84c4481f2b64d0a1e0bf09ae58624f556ad68afeb1220392f4c532e25"
+    },
+    "600/orbit-0.rgba": {
+      "bytes": 1920000,
+      "fields": {
+        "height": 600,
+        "width": 800
+      },
+      "sha256": "acc0353f0a5bc6f6241a39cc997f95b2e2d2e6e635580e8059dacde280aca9b3"
+    },
+    "600/orbit-1.rgba": {
+      "bytes": 1920000,
+      "fields": {
+        "height": 600,
+        "width": 800
+      },
+      "sha256": "911628b31656d30ac95529b69c62fefcfc56270a0ee7ecc5eaf0c36ef9a96411"
+    },
+    "600/orbit-2.rgba": {
+      "bytes": 1920000,
+      "fields": {
+        "height": 600,
+        "width": 800
+      },
+      "sha256": "733ff508f4325c305f31ad3d57d722204ed2dc718996e4c07ffa5b8e780ef6eb"
+    },
+    "600/orbit-3.rgba": {
+      "bytes": 1920000,
+      "fields": {
+        "height": 600,
+        "width": 800
+      },
+      "sha256": "de88c10f98a158098b95eaacfe86535e9bd3ca77d29d20e4ef93f67630b4f7cb"
+    },
+    "600/orbit-4.rgba": {
+      "bytes": 1920000,
+      "fields": {
+        "height": 600,
+        "width": 800
+      },
+      "sha256": "9d154881bd8c5081c43dc0b0a8037ad87ad98827281f8654314d08694bfa45ae"
+    },
+    "600/orbit-5.rgba": {
+      "bytes": 1920000,
+      "fields": {
+        "height": 600,
+        "width": 800
+      },
+      "sha256": "48085227639b19dd7e96a64391abfb3bfa307b6f487eac1eaa555232d592accb"
+    },
+    "600/orbit-6.rgba": {
+      "bytes": 1920000,
+      "fields": {
+        "height": 600,
+        "width": 800
+      },
+      "sha256": "7960173433fc44315aa6ca27b0441035fde5a945863d3e6886ae26d4a7aae296"
+    },
+    "600/panda-front.rgba": {
+      "bytes": 1920000,
+      "fields": {
+        "height": 600,
+        "width": 800
+      },
+      "sha256": "39eaaab8384b7cfb3c0a726d4f5e231ad05e3daf18471eb901a451129affe3da"
+    },
+    "600/panda.rgba": {
+      "bytes": 1920000,
+      "fields": {
+        "height": 600,
+        "width": 800
+      },
+      "sha256": "b9a6e6738a4813d5a1cfbf79e4d985a2eb4c7b9b836f75ca3531d0d00320a096"
+    },
+    "600/partial.rgba": {
+      "bytes": 1920000,
+      "fields": {
+        "height": 600,
+        "width": 800
+      },
+      "sha256": "d9173e26345a24303dace25bbdd47d934252536cf47a407ee81caf56ec5ef08d"
+    },
+    "600/play-0.rgba": {
+      "bytes": 1920000,
+      "fields": {
+        "height": 600,
+        "width": 800
+      },
+      "sha256": "375ff31b72c076625d14468ce5f791a6cc8e66ab78820db21a77c7dc0262e1f5"
+    },
+    "600/play-1.rgba": {
+      "bytes": 1920000,
+      "fields": {
+        "height": 600,
+        "width": 800
+      },
+      "sha256": "98c0194b6316114640aa3f4239edab711f63d079adc0d8b12ab5988e2fc630b8"
+    },
+    "600/play-2.rgba": {
+      "bytes": 1920000,
+      "fields": {
+        "height": 600,
+        "width": 800
+      },
+      "sha256": "4a4e32de720af7ee1e21d1b9d9a8f21069a430a9f5d458f7d934229b5c0c6e88"
+    },
+    "600/play-3.rgba": {
+      "bytes": 1920000,
+      "fields": {
+        "height": 600,
+        "width": 800
+      },
+      "sha256": "1c76094cee42a84dc4227e77e6ebb88b021ff0ee18de28c9ae91e4e0c310e6a3"
+    },
+    "600/play-4.rgba": {
+      "bytes": 1920000,
+      "fields": {
+        "height": 600,
+        "width": 800
+      },
+      "sha256": "8cc8d21f4e284a7983e003b0544e78bd7f9f14a521db6951841e47798195c871"
+    },
+    "600/play-5.rgba": {
+      "bytes": 1920000,
+      "fields": {
+        "height": 600,
+        "width": 800
+      },
+      "sha256": "45392caea16fc40bed1cf99c87d8bc2be2ebd74d2f2e3367b6898c77d10c5522"
+    },
+    "600/play-6.rgba": {
+      "bytes": 1920000,
+      "fields": {
+        "height": 600,
+        "width": 800
+      },
+      "sha256": "2b20ccce48d7eddc2f1c624130077213c27d899a17375d9f810743b8f982c937"
+    },
+    "600/side.rgba": {
+      "bytes": 1920000,
+      "fields": {
+        "height": 600,
+        "width": 800
+      },
+      "sha256": "fac04d24c7c5a7b75626cf93198c02f3820129d3c56198c8cea65f6cc86d0bc5"
+    },
+    "600/single.rgba": {
+      "bytes": 1920000,
+      "fields": {
+        "height": 600,
+        "width": 800
+      },
+      "sha256": "4751bae6e16470ae5b0176931ca814ff637b149dad5a6d5515c3dd20b8a72214"
+    },
+    "600/wall.rgba": {
+      "bytes": 1920000,
+      "fields": {
+        "height": 600,
+        "width": 800
+      },
+      "sha256": "39feea0c0683aeb5ce6557af5260562db94d13fb02fcfbe9dd9a49f646ff149b"
+    },
+    "600/zoom-0.rgba": {
+      "bytes": 1920000,
+      "fields": {
+        "height": 600,
+        "width": 800
+      },
+      "sha256": "8bd5a87ee84b7c745e3d26efb894c30f61169a8db9adfed95a945c14092ab692"
+    },
+    "600/zoom-1.rgba": {
+      "bytes": 1920000,
+      "fields": {
+        "height": 600,
+        "width": 800
+      },
+      "sha256": "e2dd47275fe81de8c457b2c1864241c9c3e3a95b2ac097769ff2673cc7c023dd"
+    },
+    "600/zoom-2.rgba": {
+      "bytes": 1920000,
+      "fields": {
+        "height": 600,
+        "width": 800
+      },
+      "sha256": "b411f2424860dcc7fc075b8a19c4a465a0074b4b9361e67ce18060eb4b2d72df"
+    },
+    "600/zoom-3.rgba": {
+      "bytes": 1920000,
+      "fields": {
+        "height": 600,
+        "width": 800
+      },
+      "sha256": "9f353742e1d9bfa5ce5e19ee7f4fbe9845c201712f6b27aaf8daeb2f49f7293e"
+    },
+    "600/zoom-4.rgba": {
+      "bytes": 1920000,
+      "fields": {
+        "height": 600,
+        "width": 800
+      },
+      "sha256": "ccbf22651b0cc50f995a9616342360e57a12ff0dc12431e1a0c268d50d030f48"
+    },
+    "600/zoom-5.rgba": {
+      "bytes": 1920000,
+      "fields": {
+        "height": 600,
+        "width": 800
+      },
+      "sha256": "f0206a50a29088d45823f13d47677ece4741fb0825314dc7df6525e96461ac61"
+    },
+    "600/zoom-6.rgba": {
+      "bytes": 1920000,
+      "fields": {
+        "height": 600,
+        "width": 800
+      },
+      "sha256": "f23c47a47840a2b3a6c12da7d70a28d0de90cec5de929546403edae54c89cab3"
+    }
+  },
+  "context": {
+    "backend": "Vulkan",
+    "camera": null,
+    "command": null,
+    "driver": "617.42",
+    "features": null,
+    "format": "RGBA8 sRGB",
+    "frame": null,
+    "gpu": "RTX 5070 Ti",
+    "height": null,
+    "pass": null,
+    "patches": null,
+    "revision": "6cc58e2",
+    "samples": 4,
+    "scene": null,
+    "settings": {
+      "scene": "Plan 33 Stage 1A, 274 models, running, vertex-direct, no compaction, original outlines"
+    },
+    "toolchain": null,
+    "view": null,
+    "width": null
+  },
+  "inputs": {
+    "animations": "781b5499250074a1c36baec32046aee3dfe16e56eb4e15ab9e0b885afb77d06c"
+  },
+  "schema": "animatrwr/capture-sha256/v1"
+}
