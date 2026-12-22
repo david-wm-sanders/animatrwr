@@ -1,6 +1,6 @@
 # animatrwr — Screen-space outlines and character effects
 
-**Status** — [Checkpoint A](#stage-2-results) approved · Stage 3 verified · Stage 4 next
+**Status** — [Checkpoint A](#stage-2-results) approved · [Checkpoint B](#stage-4-results) approved · Edge comparison next
 
 Can we draw one billboard per voxel, keep the arm readable against the torso and give distant characters a clear silhouette? Investigate **local depth-aware contours (D)** for internal edges and **a bounded screen-space distance field (E)** for external outlines and effects. Compare each separately and together. Keep the current renderer available throughout.
 
@@ -14,8 +14,8 @@ Can we draw one billboard per voxel, keep the arm readable against the torso and
 | 1D | [Measure the outline budget](#1d--measure-the-outline-budget) | Verified · Proceed to Stage 2 |
 | 2 | [Capture a reusable surface](#stage-2--capture-a-reusable-surface) | Verified · [Checkpoint A approved](#stage-2-results) |
 | 3 | [Draw internal contours](#stage-3--draw-internal-contours) | [Reference verified](#stage-3-results) |
-| 4 | [Compare tiling and separable dilation](#stage-4--compare-tiling-and-separable-dilation) | Next · B · Limb separation |
-| 5 | [Build the external distance field](#stage-5--build-the-external-distance-field) | Pending |
+| 4 | [Compare tiling and separable dilation](#stage-4--compare-tiling-and-separable-dilation) | Verified · [Checkpoint B approved](#stage-4-results) |
+| 5 | [Build the external distance field](#stage-5--build-the-external-distance-field) | Next · [Edge comparison](#compare-edge-sharpness) |
 | 6 | [Resolve competing outlines](#stage-6--resolve-competing-outlines) | C · Ownership and quality |
 | 7 | [Combine internal and external outlines](#stage-7--combine-internal-and-external-outlines) | Pending |
 | 8 | [Animate appearance and test accessibility](#stage-8--animate-appearance-and-test-accessibility) | D · Visual review |
@@ -55,8 +55,8 @@ flowchart TD
 
 | Parameter | First experiment |
 | --- | --- |
-| External thickness per side | 2–5 physical px at range, up to 10 px close up |
-| Internal thickness | 1–3 px, test up to 5 px |
+| External thickness per side | Try 2–4 physical px, with 4 px as the provisional maximum for ordinary outlines |
+| Internal thickness | Try 1–2 physical px with tiled direct search |
 | Internal depth gap | Start at 2.5 world units and tune against the references |
 | Maximum effect reach | 16 px, extend to 32 px for wide glows |
 | Workgroup | 16 × 16, compare 8 × 8 and 32 × 8 |
@@ -251,16 +251,62 @@ Use the [Stage 2 release build and supervisor](#stage-2-reproduction) with `RWR_
 
 ## Stage 4 — Compare tiling and separable dilation
 
-- [ ] Compare direct neighbourhood search, tiled direct search, horizontal then vertical dilation, and a fused tiled version. Separate edge detection from expansion. Check owner and depth at the destination. A single horizontal winner can discard a valid vertical candidate.
-- [ ] For a 16 × 16 output tile and radius 5, cooperatively load a 26 × 26 region including the halo. Synchronise, produce 16 × 26 horizontal results, synchronise again and write the vertical result. Keep partial tiles participating in barriers. Test odd viewport sizes and tile boundaries.
-- [ ] At eight bytes per element, the two shared arrays need 8,736 bytes before extra state or padding. Check per-workgroup limits independently of VRAM. Compare 676 input loads per tile with 30,976 naive lookups. Measure actual time, cache effects and occupancy where available.
-- [ ] Compare a square mask with a round reference. Two 11-tap passes reproduce square binary dilation. Test depth-aware ownership and round corners separately.
+- [x] Compare direct neighbourhood search, tiled direct search, horizontal then vertical dilation, and a fused tiled version. Separate edge detection from expansion. Check owner and depth at the destination. A single horizontal winner can discard a valid vertical candidate.
+- [x] For a 16 × 16 output tile and radius 5, cooperatively load a 26 × 26 region including the halo. Synchronise, produce 16 × 26 horizontal results, synchronise again and write the vertical result. Keep partial tiles participating in barriers. Test odd viewport sizes and tile boundaries.
+- [x] At eight bytes per element, the two shared arrays need 8,736 bytes before extra state or padding. Check per-workgroup limits independently of VRAM. Compare 676 input loads per tile with 30,976 naive lookups. Measure actual time, cache effects and occupancy where available.
+- [x] Compare a square mask with a round reference. Two 11-tap passes reproduce square binary dilation. Test depth-aware ownership and round corners separately.
 
 See NVIDIA's [Image Convolution with CUDA](https://developer.download.nvidia.com/assets/cuda/files/convolutionSeparable.pdf) for cooperative tile loading and halo reuse. Dilation selects candidates, whereas convolution accumulates weighted samples. See also the [WGSL barrier rules](https://www.w3.org/TR/WGSL/#workgroupBarrier-builtin).
 
 **Checkpoint B** — Choose the simplest internal method that preserves the accepted contours in stills and motion. Retain tiled direct search if separability loses important edges.
 
+### Stage 4 results
+
+**Checkpoint B approved.** Carry tiled direct search forward for internal contours. It preserved every source pixel and cut the isolated search time by 29–45% across the 16 measured pose, resolution and radius combinations. Keep the exhaustive disk as the oracle. Retain the fused variant for comparison where exact source selection matters less. Leave visual tuning for later.
+
+[Open the local comparison](../../target/screen-space-outlines/b570783/review.html). The left panel shows the exact disk, the middle shows the separable result and the right highlights missing samples in amber and changed source pixels in cyan. Try Distant agent at the reference radius and Running 1/7 at 5 px with Missing marks. The latter exposes gaps along the underside of the arm. Exterior starts off and uses the same Stage 3 mask in both panels when enabled.
+
+#### Accuracy and cost
+
+The [test kernels](../../crates/bevy_voxel_anim/src/render/surface/tests/overlap/visible/review/sparse_trial/outlines/contours/dilation.wgsl) read one frozen main-only character per case. Each sample lane retains its own source. All four methods check the 2.5-unit depth gap at the final destination. Direct and tiled direct inspect every eligible offset. Split and fused keep the frontmost source per row. Split writes these rows to a separate buffer, while fused shares them within the workgroup.
+
+- **Exact disk.** The [70 comparisons](ref/plan_00033_4a.csv) cover all 35 Stage 3 captures at the reference width (2 px at 600p or 3 px at 1080p) and 5 px. The saved Stage 3 hashes matched before comparison. All disk destinations and squared distances matched the saved masks. Direct and tiled direct agreed with the Stage 3 source lookup, including 129,103 marks across 16 px tile boundaries.
+- **Separable disk.** Split and fused agreed exactly with one another. At the reference widths they missed 3,330 of 225,976 marked samples (1.47%) and switched the source voxel on 11,460 others. At 5 px they missed 11,527 of 535,117 (2.15%) and switched 71,229. The largest loss was 6.49% on Running 1/7 at 5 px. A foreground corner outside the disk can win a row and displace an eligible inner source. The vertical check discards the corner after the inner source is gone.
+- **Square control.** At a fixed depth gap the frontmost row choice preserved the square mask in every case. It still selected a different voxel on 98,644 samples. Square corners added 110,558 marks relative to the disks across both widths. A black line can conceal a change that would affect per-voxel colour or opacity.
+
+[GPU timestamps](ref/plan_00033_4b.csv) below are medians of four block medians in microseconds for the round search. Each block used 12 warm-ups and 48 measured repetitions, balancing position and predecessor. The split interval includes both dispatches. The frozen extraction, gathering, readback, shading and presentation are outside the intervals. These figures apply to one cloud on Vulkan and do not predict whole-frame or grid performance.
+
+| Scene | Height | Radius | Direct | Tiled direct | Split | Fused |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Near | 600 px | 2 px | 28.53 | 16.16 | 35.66 | 18.24 |
+| Far | 600 px | 2 px | 14.11 | 10.08 | 16.18 | 10.00 |
+| Near | 1080 px | 3 px | 123.87 | 75.79 | 84.38 | 47.41 |
+| Crossed | 1080 px | 3 px | 125.30 | 83.95 | 113.76 | 65.30 |
+| Near | 1080 px | 5 px | 301.84 | 165.86 | 103.44 | 67.65 |
+
+At radius 5 a 16 × 16 group loads 676 halo entries per lane. The 30,976 figure assumes all 256 destinations read an entire 11 × 11 square. The actual direct disk has 81 sites including its centre, skips empty destinations and prunes by best distance. The lookup ratio therefore overstates the timing benefit. The fused arrays reserve 5,408 + 3,328 = 8,736 bytes of workgroup storage. The fixture checks device limits separately. Split needs 32 bytes of intermediate storage per rectangle pixel at 4× MSAA. Cache and occupancy counters were unavailable, so timings alone cannot attribute the gain to either.
+
+#### Stage 4 reproduction
+
+Use the [Stage 2 build and supervisor](#stage-2-reproduction) and [Stage 3 cases](#stage-3-reproduction). Revision `b570783` plus test changes, RTX 5070 Ti, Vulkan 617.42, 4× MSAA. Release test SHA-256 `fb86961f83b121d43dc745cb28c73baa0663eb7146d56ca6efb131b2d75a99d5`.
+
+- Set `RWR_OUTLINE_PASS=dilation` and optionally `RWR_CONTOURS=<fresh-directory>/samples.bin`. The [test](../../crates/bevy_voxel_anim/src/render/surface/tests/overlap/visible/review/sparse_trial/outlines/contours/dilation.rs) saves `samples.rN.bin` with three little-endian u32 words per exact mark, in order of screen sample. They hold destination pixel × 4 + lane, exact source pixel and separable source pixel (u32 maximum if absent).
+- Use `RWR_OUTLINE_PASS=dilation-gpu` separately for near, far, oblique and crossed at both resolutions. The first correctness pilot requested a timing boundary without timing admission. The supervisor stopped it and confirmed recovery. After restricting those boundaries to timing runs, both 513 × 387 pilots, all 35 comparisons and eight timing runs passed and recovered. The correctness pilot included a 159 × 320 rectangle with partial workgroups.
+- Local helpers and the offline page live under `experiments/screen-space-outlines/b570783/` and `target/screen-space-outlines/b570783/`. Formatting passed. The release plugin suite with `visibility-probe` passed 175 tests with 106 ignored. Clippy completed with existing warnings and none in the changed modules. Production rendering is unchanged.
+
 ## Stage 5 — Build the external distance field
+
+### Compare edge sharpness
+
+The [original shader](../../crates/bevy_voxel_anim/src/skinned_billboard.wesl) rasterises larger axis-aligned squares around the same projected centres. The Stage 3 reference expands sampled coverage with a disk. At 1 px the disk includes four axial neighbours and omits all four diagonals. This can cut corners. A square can also close intentional gaps. The cause of the reported roughness still needs a matched comparison.
+
+- [ ] Compare the original quads, main only, tiled disk and tiled square at native 1× and integer magnification. Avoid fractional Fit scaling for judgement. Keep the same camera, pose, four sample lanes and 2.5-unit internal gap across the new variants. Disable the hardware outline layer for all new variants. Inspect internal and external edges independently.
+- [ ] Try 1 and 2 px internal and 2, 3 and 4 px external per side. Match width along straight edges before judging corners. Check the cowboy brim, diagonal forearm, shoulder and boot gap in stills and slow motion. Separate missing corners, false interior seams and shimmer. Keep wider masks as stress controls or effects.
+- [ ] If sampled edges still break up, use the winning voxel ID to recover its projected centre and half-width. Test the expanded square against actual sample positions before resolving colour. Check hidden and offscreen seeds against the hardware control. A point without a winning main sample cannot seed this path.
+
+### Distance field experiment
+
+Keep exact local expansion as the narrow-outline control. Measure whether the field is worthwhile at 2–4 px separately from its value for wider effects.
 
 - [ ] Extract visible boundary seeds. Store screen coordinates so composition can retrieve owner, depth and colour from the original surface. Define how a seed identifies the correct sample at mixed-coverage pixels.
 - [ ] Implement bounded [jump flooding](https://www.comp.nus.edu.sg/~tants/jfa/i3d06.pdf) with one nearest seed. Start with jumps of 16, 8, 4, 2 and 1 px. Clamp final reach to 16 px. Compare Euclidean and square distances for the voxel aesthetic.
@@ -334,7 +380,7 @@ At 4K, five full-screen jumps with nine reads and one write of four bytes per pi
 | --- | --- | --- |
 | Stage 1 · References and cost | [Results](#stage-1-results) · `6cc58e2` plus diagnostics | Proceed to Stage 2 at the user’s request. Keep the proposed widths provisional. |
 | A · Surface ownership | [Results](#stage-2-results) · `1b2402c` plus diagnostics | Approved. Keep 8-byte winners and four lanes, test contours on occupied tiles and investigate bounded composition. Keep the hardware fallback. |
-| B · Limb separation | | |
+| B · Limb separation | [Results](#stage-4-results) · `b570783` plus diagnostics | Approved tiled direct for internal contours. The user finds the new edges rougher than the enlarged quads. Compare edge shape before tuning widths. |
 | C · Ownership and quality | | |
 | D · Visual review | | |
 | E · Recommendation | | |

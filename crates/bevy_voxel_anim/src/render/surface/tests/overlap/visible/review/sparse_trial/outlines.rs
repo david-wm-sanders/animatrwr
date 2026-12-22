@@ -376,7 +376,8 @@ fn outline_surface_trial() {
         Ok("audit") => audit::check(&mut app, &mut surface, &reference, &scene),
         Ok("gpu") => profile::measure(&mut app, &surface, &reference),
         Ok("contours") => contours::draw(&mut app, &surface),
-        _ => panic!("choose audit, gpu or contours"),
+        Ok("dilation" | "dilation-gpu") => contours::dilation::run(&mut app, &surface),
+        _ => panic!("choose audit, gpu, contours, dilation or dilation-gpu"),
     }
     driver::summary(&mut app, "outlines").unwrap();
 }

@@ -1,5 +1,6 @@
 //! Plan 33 Stage 3. Test-only, one cloud and one frozen camera. Gather
 //! the control first, then keep only the unmodified main winners on the GPU.
+pub(super) mod dilation;
 use super::*;
 use audit::Snapshot;
 use std::io::Write;
