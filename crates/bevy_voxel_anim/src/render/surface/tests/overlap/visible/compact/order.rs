@@ -2,7 +2,7 @@
 //! descriptor indexing. Larger page sets must keep the shaded control.
 use super::*;
 
-fn fits(limits: &WgpuLimits, pages: usize, draws: usize) -> bool {
+pub(in super::super) fn fits(limits: &WgpuLimits, pages: usize, draws: usize) -> bool {
     (1..=2).contains(&pages)
         && draws > 0
         && limits.max_storage_buffers_per_shader_stage >= 8

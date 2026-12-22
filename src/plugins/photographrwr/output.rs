@@ -90,6 +90,18 @@ mod tests {
     #[test]
     #[ignore = "set RWR_MIXED_RGBA to the scene_and_export fixture readback"]
     fn mixed_transparency_png() {
+        mixed_round_trip(&[128]);
+    }
+
+    #[test]
+    #[ignore = "set RWR_MIXED_RGBA to camera.rgba from the supervised oit-live fixture"]
+    fn mixed_camera_png() {
+        // Half opacity lies between two bytes. The camera can round down
+        // where the CPU conversion of the same linear samples rounds up.
+        mixed_round_trip(&[127, 128]);
+    }
+
+    fn mixed_round_trip(half: &[usize]) {
         let path = std::path::PathBuf::from(std::env::var_os("RWR_MIXED_RGBA").unwrap());
         let source = fs::read(&path).unwrap();
         assert_eq!(source.len(), 256 * 256 * 4);
@@ -134,7 +146,11 @@ mod tests {
         }
         assert!(worst <= 0.005, "linear round trip error {worst}");
         // Empty, partially covered, half-opacity, two layers and opaque.
-        for alpha in [0, 64, 128, 191, 255] {
+        assert!(
+            half.iter().any(|&a| histogram[a] > 0),
+            "missing half opacity"
+        );
+        for alpha in [0, 64, 191, 255] {
             assert!(histogram[alpha] > 0, "missing alpha {alpha}");
         }
         eprintln!(

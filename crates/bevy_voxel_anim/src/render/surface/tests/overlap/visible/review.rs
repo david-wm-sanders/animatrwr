@@ -263,12 +263,17 @@ fn verify_trial(world: &World) {
 }
 
 fn setup(path: Path, profile: bool) -> App {
+    setup_with(path, profile, |_| {})
+}
+
+fn setup_with(path: Path, profile: bool, configure: impl FnOnce(&mut App)) -> App {
     let prefs = if path == Path::Medium {
         VoxelRenderPreferences::new(VoxelPath::ComputeIndirect, default())
     } else {
         VoxelRenderPreferences::compacted()
     };
     let mut app = headless_path(prefs, |app| {
+        configure(app);
         driver::install(app, profile);
         if profile {
             app.add_plugins(RenderDiagnosticsPlugin);

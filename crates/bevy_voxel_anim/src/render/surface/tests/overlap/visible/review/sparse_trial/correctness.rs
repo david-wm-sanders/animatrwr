@@ -75,7 +75,10 @@ fn centre_overlap(frame: &Evidence, tied: bool) -> usize {
 }
 
 pub(super) fn coloured_arms() -> (App, Entity, [Entity; 2]) {
-    let mut app = setup(Path::Trial, false);
+    spawn_arms(setup(Path::Trial, false))
+}
+
+pub(super) fn spawn_arms(mut app: App) -> (App, Entity, [Entity; 2]) {
     let camera = camera(&mut app, Transform::from_xyz(0., 1., 12.));
     app.world_mut().entity_mut(camera).insert(bevy::camera::Hdr);
     let clips = app

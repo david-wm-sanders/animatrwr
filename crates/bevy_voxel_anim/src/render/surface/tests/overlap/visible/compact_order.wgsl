@@ -4,40 +4,10 @@
 @group(0) @binding(14) var<storage, read> second_page: array<vec2<u32>>;
 override LOCAL_FOUR: bool = false;
 
-struct Candidate {
-    depth: f32,
-    draw: u32,
-    index: u32,
-}
-const NONE = Candidate(-1., END, END);
-
 // Reverse Z. Later draws blend last at equal depth, exactly as in the
 // linked control. Neither a tile reservation nor a point ID breaks ties.
 fn earlier(a: Candidate, b: Candidate) -> bool {
     return a.depth < b.depth || (a.depth == b.depth && a.draw < b.draw);
-}
-
-fn candidate_at(id: vec3<u32>, draw: u32, wall: f32) -> Candidate {
-    let r = jobs[draw].rect;
-    if any(id.xy < r.bounds.xy) || any(id.xy >= r.bounds.zw) { return NONE; }
-    var index = address(r, id.xy - r.bounds.xy, id.z);
-    if STORAGE_SIDE > 1u {
-        let slot = slots[tile_entry(r, id.xy / STORAGE_SIDE)];
-        if slot == END { return NONE; }
-        index = tile_address(slot, id.xy, id.z);
-    }
-    let depth = ordered_input[index].depth;
-    if depth < 0. || depth < wall { return NONE; }
-    return Candidate(depth, draw, index);
-}
-
-// Keep full byte channels and every intermediate value rounded to f32
-// before premultiplication. Compare positive float bits to prevent DX12
-// from folding normalisation into the alpha multiply.
-fn compact_over(w: Winner, back: vec4<f32>) -> vec4<f32> {
-    let rgba = vec4<f32>(unpack4x8unorm(w.colour).rgb, 1.);
-    let bounded = min(bitcast<vec4<u32>>(rgba), vec4<u32>(bitcast<u32>(1.)));
-    return bitcast<vec4<f32>>(bounded) * w.alpha + back * (1. - w.alpha);
 }
 
 fn blend_candidate(c: Candidate, back: vec4<f32>) -> vec4<f32> {
@@ -77,6 +47,11 @@ fn draw_at(i: u32) -> u32 {
 }
 
 fn ordered_sample(id: vec3<u32>) -> vec4<f32> {
+    // A missing reservation invalidates every sample, including tiles that
+    // fit. Write transparent black over the entire previous packed output.
+    if STORAGE_SIDE > 1u && slots[0] > arrayLength(&ordered_input) / tile_samples() {
+        return vec4<f32>(0.);
+    }
     var span = vec2<u32>(0u, arrayLength(&jobs));
     if TILE_SIDE > 1u {
         let tile = id.xy / TILE_SIDE;

@@ -1,0 +1,19 @@
+[package]
+name = "bevy_msaa_oit"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Experimental multisampled order-independent transparency for Bevy"
+
+[lints]
+workspace = true
+
+[dependencies]
+bevy = { workspace = true, features = ["bevy_render", "bevy_core_pipeline", "bevy_pbr"] }
+thiserror.workspace = true
+bytemuck = { version = "1.25.2", features = ["derive"] }
+
+[dev-dependencies]
+bevy = { workspace = true, features = ["bevy_window", "bevy_gizmos"] }
+gpu_benchmark = { path = "../../tools/gpu-benchmark" }
+naga = { version = "30", features = ["wgsl-in"] }

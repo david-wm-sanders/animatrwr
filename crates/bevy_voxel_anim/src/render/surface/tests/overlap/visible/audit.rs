@@ -150,7 +150,7 @@ pub(super) fn compare_winners(samples: &[[u32; 4]], filtered: &[[u32; 4]]) {
     }
 }
 
-// Matches visible.wgsl. The last four words are the linear overlay bits.
+// Matches compact/decode.wgsl. The last four words are the linear overlay bits.
 fn report(reference: &[[u32; 8]], fast: &[[u32; 8]]) {
     assert_eq!(reference.len(), fast.len());
     let (mut covered, mut single, mut blends, mut skipped, mut cutoff) = (0, 0, 0, 0, 0);

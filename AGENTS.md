@@ -6,7 +6,7 @@ This Rust and Bevy workspace previews and renders Running With Rifles voxel char
 
 | Area | Where to resume |
 | --- | --- |
-| Rendering | [00037 · Stage 5](.agent/plans/plan_00037_unified_transparency.md#stage-5--reusable-bevy-plugin-and-upstream-review) — Use [triangle-driven binning](.agent/plans/plan_00037_unified_transparency.md#4h-results--d5d6c82-plus-trial) as the reference. Keep buffer reuse experimental. Explore a private Bevy plugin with explicit opt-in and whole-view rejection on failure. See the [4G results](.agent/plans/plan_00037_unified_transparency.md#4g-results--3f921cf-plus-trial). Keep production defaults unchanged. Use the [approved GPU benchmark harness](.agent/plans/archive/plan_00036_gpu_benchmark_harness.md#review-log). Track the [separate DX12 GPU-counted failure](.agent/plans/plan_00018_voxel_rendering.md#d2--verify-coverage-and-image-parity). |
+| Rendering | Choose between [screen-space outlines](.agent/plans/plan_00033_screen_space_outlines.md) and [compute rasterisation](.agent/plans/plan_00025_compute_rasterisation.md). Keep the [archived 00037 · 5J.4 baseline](.agent/plans/archive/plan_00037_unified_transparency.md#5j4-results) for mixed transparency. Use the [approved GPU benchmark harness](.agent/plans/archive/plan_00036_gpu_benchmark_harness.md#review-log). Track the [separate DX12 GPU-counted failure](.agent/plans/plan_00018_voxel_rendering.md#d2--verify-coverage-and-image-parity). |
 | Agent workflow | [00023 · Stage 1](.agent/plans/plan_00023_agent_guidance.md#stage-1--map-existing-guidance) — Review guidance and handovers. |
 
 Follow the user's current request. Refresh these links when priorities change or plans move.

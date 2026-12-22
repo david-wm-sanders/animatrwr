@@ -4,6 +4,7 @@ members = [
     "crates/rwr_catalog",
     "crates/rwr_data",
     "crates/bevy_rwr_assets",
+    "crates/bevy_msaa_oit",
     "crates/bevy_voxel_anim",
     "tools/gpu-benchmark",
     "tools/hollowrwr",

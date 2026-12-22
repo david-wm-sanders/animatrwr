@@ -20,6 +20,8 @@ half = "2.7.1"
 thiserror.workspace = true
 
 [dev-dependencies]
+# Plan 37 mixed transparency trial. Keep the production renderer independent.
+bevy_msaa_oit = { path = "../bevy_msaa_oit" }
 blake3 = "1.8"
 # Validate the trial WGSL without opening a device. Match wgpu's Naga.
 naga = { version = "30", features = ["wgsl-in"] }

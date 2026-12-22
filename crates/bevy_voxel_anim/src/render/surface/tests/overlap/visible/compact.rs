@@ -1,7 +1,8 @@
 //! 7A. Winner addresses are in samples. Only byte counts depend on the format.
 use super::*;
+pub(super) mod oit;
 mod order;
-pub(super) use order::Kernels;
+pub(super) use order::{Kernels, fits as order_fits};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum WinnerFormat {
@@ -29,7 +30,7 @@ pub(super) struct DepthOwner {
 
 // The standalone WGSL trial has no WESL import resolver. Reuse the actual
 // palette and flag from the billboard shader, including its default colour.
-pub(super) fn shader_source() -> String {
+fn decoder() -> String {
     let shader = include_str!("../../../../../skinned_billboard.wesl");
     let flag = shader
         .lines()
@@ -37,11 +38,11 @@ pub(super) fn shader_source() -> String {
         .unwrap();
     let start = shader.find("fn constraint_color(").unwrap();
     let (palette, _) = shader[start..].split_once("@vertex").unwrap();
-    format!(
-        "{flag}\n{palette}\n{}\n{}",
-        include_str!("../visible.wgsl"),
-        include_str!("compact_order.wgsl")
-    )
+    format!("{flag}\n{palette}\n{}", include_str!("compact/decode.wgsl"))
+}
+
+pub(super) fn shader_source() -> String {
+    decoder() + "\n" + include_str!("../visible.wgsl") + "\n" + include_str!("compact_order.wgsl")
 }
 
 pub(super) fn supported(limits: &WgpuLimits) -> bool {

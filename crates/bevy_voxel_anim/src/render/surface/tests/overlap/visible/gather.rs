@@ -15,7 +15,7 @@ pub(super) struct GatherStats {
     pub bytes: usize,
 }
 
-// Matches Params in visible.wgsl. The first half is Rect in screen space.
+// Matches Params in compact/decode.wgsl. The first half is Rect in screen space.
 pub(super) type Job = [[u32; 8]; 2];
 
 struct Batch<K> {

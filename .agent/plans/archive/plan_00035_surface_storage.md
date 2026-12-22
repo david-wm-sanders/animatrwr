@@ -2,7 +2,7 @@
 
 **Status** — Closed at `0602958` · [Checkpoint D approved](#7d--handover) · [Shared output verified](#shared-output)
 
-Retain the 8-byte compact winners and shared output for offscreen research. The shaded control remains available. Production integration is a separate decision. [Plan 37](../plan_00037_unified_transparency.md#stage-3--merge-by-sample) owns mixed GPU composition and [verification of the mesh storage estimates](../plan_00037_unified_transparency.md#stage-4--bound-cost-and-verify-integration). Unchecked research items below remain deferred, including disjoint grouping, additional hardware and cross-backend investigations.
+Retain the 8-byte compact winners and shared output for offscreen research. The shaded control remains available. Production integration is a separate decision. [Plan 37](plan_00037_unified_transparency.md#stage-3--merge-by-sample) owns mixed GPU composition and [verification of the mesh storage estimates](plan_00037_unified_transparency.md#stage-4--bound-cost-and-verify-integration). Unchecked research items below remain deferred, including disjoint grouping, additional hardware and cross-backend investigations.
 
 How can a viewer see one ghost through another without seeing either ghost’s internal voxels? Follow the [renderer’s surface opacity contract](../../../crates/bevy_voxel_anim/docs/render-architecture.md#surface-opacity-contract). Preserve one winner per translucent cloud instance per sample, then blend in depth order. Keep 32-bit ownership and depth throughout the first comparison.
 
@@ -53,7 +53,7 @@ How can a viewer see one ghost through another without seeing either ghost’s i
 | 5D | [Review](#5d--review) | Complete · Checkpoint B approved |
 | 6 | [Resolution-aware winner budgets](#stage-6--resolution-aware-winner-budgets) | [6A verified](#6a--admission) · [6B verified](#6b--shared-budget) · [6C.1 verified](#6c1-results) · [6C.2 verified](#6c2-results) · [7B verified](#7b-results) · [6D verified](#6d-results) · Checkpoint C approved |
 | 7 | [Compact winner records](#stage-7--compact-winner-records) | [7A CPU checks passed](#7a--layout-and-decode) · [7B verified on GPU](#7b-results) · [7C verified](#7c-results) · [7D](#7d--handover) approved · [Shared output](#shared-output) |
-| Related | [Unified transparency](../plan_00037_unified_transparency.md) | Separate research with Plans 25 and 27 |
+| Related | [Unified transparency](plan_00037_unified_transparency.md) | Separate research with Plans 25 and 27 |
 
 ## Stage 1 — Measure the shared surface
 
@@ -1708,7 +1708,7 @@ The [budget tests](../../../crates/bevy_voxel_anim/src/render/surface/tests/over
 
 **Checkpoint B signed off · `624e67d`.** Retain direct hardware winner draws, sparse independent storage, A for single characters, B2 for grids, 4× MSAA and 32-bit ownership. Keep the allocation policy inside the renderer. These are the experimental references for Plan 18. No viewer defaults change.
 
-[5A](#5a-results) matched 14 files and 112 moving poses. [5B](#5b-results) saved 36–52% of winner storage, with the partial-grid scan still the largest cost. [5C](#5c-results) verified 32 overlapping instances, opaque blocking and complete-frame rejection, but ordinary transparent meshes ordered correctly at only four of 12 probes. Defer mixed ordering to [Plan 37](../plan_00037_unified_transparency.md). Bring the compact winner prototype forward so its measured costs can inform Checkpoint C.
+[5A](#5a-results) matched 14 files and 112 moving poses. [5B](#5b-results) saved 36–52% of winner storage, with the partial-grid scan still the largest cost. [5C](#5c-results) verified 32 overlapping instances, opaque blocking and complete-frame rejection, but ordinary transparent meshes ordered correctly at only four of 12 probes. Defer mixed ordering to [Plan 37](plan_00037_unified_transparency.md). Bring the compact winner prototype forward so its measured costs can inform Checkpoint C.
 
 ## Stage 6 — Resolution-aware winner budgets
 
@@ -1747,7 +1747,7 @@ The [CPU tests](../../../crates/bevy_voxel_anim/src/render/surface/tests/overlap
 ### 6B — Shared budget
 
 - [x] Add one configurable winner cap and one total admission limit shared by the trial views in a render world. Count retained winners, live directories and dense retries.
-- [x] Charge the atlas, packed outputs, camera, bins and any [mesh fragments](../plan_00037_unified_transparency.md#stage-3--merge-by-sample) separately. Count reused storage once and keep pending releases charged until GPU completion.
+- [x] Charge the atlas, packed outputs, camera, bins and any [mesh fragments](plan_00037_unified_transparency.md#stage-3--merge-by-sample) separately. Count reused storage once and keep pending releases charged until GPU completion.
 - [x] Test overlapping cameras, exact limits, failed replacement, resize and shrinking with the [basic hybrid](#3e4-decision).
 
 **6B implementation · `3559b0f` plus trial changes.** The [shared budget](../../../crates/bevy_voxel_anim/src/render/surface/tests/overlap/visible/review/sparse_trial/motion/shared.rs) lives in the test render world. Set both byte limits with `SharedBudget::new` before creating trial views. These provisional defaults are for evaluation at Checkpoint C.
@@ -2054,7 +2054,7 @@ Both compact blocks beat both shaded blocks for every full-screen pair. The 4K p
 - [x] Recalculate capacity using the actual winner strides, directories and 7C playback allocations. Retain the independent cloud-only trial.
 - [x] Compare the complete shaded and compact paths. Reconsider 12 bytes only if a separate sort link becomes necessary.
 - [x] Define the cloud input and estimate the cost of both producers, shared tiles and overflow. Keep coverage and depth gradients on the mesh side.
-- [x] Transfer verification of actual mixed GPU allocations and composition to [Plan 37 Stage 3](../plan_00037_unified_transparency.md#stage-3--merge-by-sample) after that plan selects a mesh producer at Checkpoint B.
+- [x] Transfer verification of actual mixed GPU allocations and composition to [Plan 37 Stage 3](plan_00037_unified_transparency.md#stage-3--merge-by-sample) after that plan selects a mesh producer at Checkpoint B.
 
 #### Cloud input for Plan 37
 
@@ -2105,7 +2105,7 @@ The original [CPU checks](../../../crates/bevy_voxel_anim/src/render/surface/tes
 | 1440p | 112.50 MiB | 1,029.98 / 782.48 MiB | 1,536.28 / 1,288.78 MiB |
 | 4K | 253.13 MiB | 2,216.20 / 1,709.95 MiB | 3,355.39 / 2,849.14 MiB |
 
-**Handover.** These are peak logical charges at matched cloud capacities. The compact 4K case leaves a projected 222.86 MiB under the 3,072 MiB limit with one full mesh layer. The shaded control still exceeds it. Validate the mesh column in [Plan 37](../plan_00037_unified_transparency.md#stage-4--bound-cost-and-verify-integration) once the producer exists. No coverage-mask saving is assumed.
+**Handover.** These are peak logical charges at matched cloud capacities. The compact 4K case leaves a projected 222.86 MiB under the 3,072 MiB limit with one full mesh layer. The shaded control still exceeds it. Validate the mesh column in [Plan 37](plan_00037_unified_transparency.md#stage-4--bound-cost-and-verify-integration) once the producer exists. No coverage-mask saving is assumed.
 
 **Reproduce.** Use the [6D guards](#6d--compare) and [7C supervisor setup](#7c-matched-slots) with GPU timestamps off. Run `budgets::handover::shared_output_replay` with `shared-output`, `budgets::order::matched_slots` with `matched,grid,small`, `matched,stack,small` and `matched,layers,SIZE`, and `budgets::compare_budgets` with `budget,grid,SIZE` under `sparse_trial::motion::continuous`. Use `1080`, `1440` and `4k` for SIZE. Include [5A’s grazing test](#5a-results). Logs under `target/gpu-benchmark/shared-output-2f7e0bd-a/`. Release SHA-256 `346EBA01391BC213DA900E8232EDB43FD3F9DD35F94E3410058ED2357AFE0EA`. Formatting, strict plugin Clippy and 143 default release tests passed (77 ignored, including the new supervised replay).
 

@@ -1150,6 +1150,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "bff34eb29ff4b8a8688bc7299f14fb6b597461ca80fec03ed7d22939ab33e48f"
 
 [[package]]
+name = "bevy_msaa_oit"
+version = "0.1.0"
+dependencies = [
+ "bevy",
+ "bytemuck",
+ "gpu_benchmark",
+ "naga",
+ "thiserror 2.0.20",
+]
+
+[[package]]
 name = "bevy_pbr"
 version = "0.20.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1721,6 +1732,7 @@ name = "bevy_voxel_anim"
 version = "0.5.0"
 dependencies = [
  "bevy",
+ "bevy_msaa_oit",
  "bevy_rwr_assets",
  "blake3",
  "bytemuck",
