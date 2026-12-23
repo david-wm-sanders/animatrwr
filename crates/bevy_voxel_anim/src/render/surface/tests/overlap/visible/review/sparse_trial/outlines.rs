@@ -377,7 +377,8 @@ fn outline_surface_trial() {
         Ok("gpu") => profile::measure(&mut app, &surface, &reference),
         Ok("contours") => contours::draw(&mut app, &surface),
         Ok("dilation" | "dilation-gpu" | "edges") => contours::dilation::run(&mut app, &surface),
-        _ => panic!("choose audit, gpu, contours, dilation, dilation-gpu or edges"),
+        Ok("field" | "field-gpu") => contours::field::run(&mut app, &surface),
+        _ => panic!("unknown outline pass"),
     }
     driver::summary(&mut app, "outlines").unwrap();
 }

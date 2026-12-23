@@ -378,7 +378,9 @@ pub(in super::super) fn run(app: &mut App, surface: &Surface) {
                     square: false,
                 },
             );
-            measure(world, &trial, radius);
+            measure(world, METHODS, radius, 48, |encoder, method| {
+                trial.dispatch(encoder, method);
+            });
         }
     } else {
         let reference = Search::new(world, surface).run(world, surface, rule);
@@ -394,9 +396,14 @@ pub(in super::super) fn run(app: &mut App, surface: &Surface) {
 
 // Balanced positions and predecessors. Each interval includes all dispatches
 // for one path. Compilation, readback and the frozen input are outside it.
-fn measure(world: &World, trial: &Trial, radius: u32) {
-    const FRAMES: u32 = 48;
-    const MARKS: u32 = FRAMES * 5;
+pub(super) fn measure(
+    world: &World,
+    methods: [&str; 4],
+    radius: u32,
+    frames: u32,
+    dispatch: impl Fn(&mut CommandEncoder, usize),
+) {
+    let marks = frames * 5;
     let device = world.resource::<RenderDevice>();
     let queue = world.resource::<RenderQueue>();
     let gpu = device.wgpu_device();
@@ -408,11 +415,11 @@ fn measure(world: &World, trial: &Trial, radius: u32) {
     let stamps = gpu.create_query_set(&wgpu::QuerySetDescriptor {
         label: Some("outline search intervals"),
         ty: wgpu::QueryType::Timestamp,
-        count: MARKS,
+        count: marks,
     });
     let result = device.create_buffer(&BufferDescriptor {
         label: Some("outline timestamps"),
-        size: u64::from(MARKS) * 8,
+        size: u64::from(marks) * 8,
         usage: BufferUsages::QUERY_RESOLVE | BufferUsages::COPY_SRC,
         mapped_at_creation: false,
     });
@@ -420,7 +427,7 @@ fn measure(world: &World, trial: &Trial, radius: u32) {
         .into_iter()
         .enumerate()
     {
-        for frame in 0..FRAMES + 12 {
+        for frame in 0..frames + 12 {
             let mut encoder = device.create_command_encoder(&default());
             let mark = |encoder: &mut CommandEncoder, column: u32| {
                 if frame >= 12 {
@@ -429,14 +436,14 @@ fn measure(world: &World, trial: &Trial, radius: u32) {
             };
             mark(&mut encoder, 0);
             for (i, method) in order.into_iter().enumerate() {
-                trial.dispatch(&mut encoder, method);
+                dispatch(&mut encoder, method);
                 mark(&mut encoder, u32::try_from(i + 1).unwrap());
             }
             queue.submit([encoder.finish()]);
             gpu.poll(driver::readback_wait()).unwrap();
         }
         let mut encoder = device.create_command_encoder(&default());
-        encoder.resolve_query_set(&stamps, 0..MARKS, &result, 0);
+        encoder.resolve_query_set(&stamps, 0..marks, &result, 0);
         queue.submit([encoder.finish()]);
         let values = read::<u64>(world, &result, result.size());
         for (i, method) in order.into_iter().enumerate() {
@@ -450,7 +457,7 @@ fn measure(world: &World, trial: &Trial, radius: u32) {
                     f64::from(ticks) * f64::from(queue.get_timestamp_period()) / 1e6
                 })
                 .collect::<Vec<_>>();
-            report(METHODS[method], &format!("{radius},{block},{i}"), &mut ms);
+            report(methods[method], &format!("{radius},{block},{i}"), &mut ms);
         }
     }
 }

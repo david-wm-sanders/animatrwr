@@ -1,6 +1,6 @@
 # animatrwr — Screen-space outlines and character effects
 
-**Status** — [Checkpoint A](#stage-2-results) approved · [Checkpoint B](#stage-4-results) approved · Square dilation approved · External distance field next
+**Status** — [Checkpoint A](#stage-2-results) approved · [Checkpoint B](#stage-4-results) approved · Stage 5 approved · Competing outlines next
 
 Can we draw one billboard per voxel, keep the arm readable against the torso and give distant characters a clear silhouette? Investigate **local depth-aware contours (D)** for internal edges and **a bounded screen-space distance field (E)** for external outlines and effects. Compare each separately and together. Keep the current renderer available throughout.
 
@@ -15,7 +15,7 @@ Can we draw one billboard per voxel, keep the arm readable against the torso and
 | 2 | [Capture a reusable surface](#stage-2--capture-a-reusable-surface) | Verified · [Checkpoint A approved](#stage-2-results) |
 | 3 | [Draw internal contours](#stage-3--draw-internal-contours) | [Reference verified](#stage-3-results) |
 | 4 | [Compare tiling and separable dilation](#stage-4--compare-tiling-and-separable-dilation) | Verified · [Checkpoint B approved](#stage-4-results) |
-| 5 | [Build the external distance field](#stage-5--build-the-external-distance-field) | [Square dilation approved](#square-dilation-results) · [Distance field next](#distance-field-experiment) |
+| 5 | [Build the external distance field](#stage-5--build-the-external-distance-field) | [Square dilation approved](#square-dilation-results) · [Distance field strategy approved](#distance-field-results) |
 | 6 | [Resolve competing outlines](#stage-6--resolve-competing-outlines) | C · Ownership and quality |
 | 7 | [Combine internal and external outlines](#stage-7--combine-internal-and-external-outlines) | Pending |
 | 8 | [Animate appearance and test accessibility](#stage-8--animate-appearance-and-test-accessibility) | D · Visual review |
@@ -334,9 +334,55 @@ The square increased internal agreement in 62 of 70 pose and width comparisons. 
 
 Keep exact tiled square dilation as the narrow-outline control. Measure whether the field is worthwhile at 2–4 px separately from its value for wider effects.
 
-- [ ] Extract visible boundary seeds. Store screen coordinates so composition can retrieve owner, depth and colour from the original surface. Define how a seed identifies the correct sample at mixed-coverage pixels.
-- [ ] Implement bounded [jump flooding](https://www.comp.nus.edu.sg/~tants/jfa/i3d06.pdf) with one nearest seed. Start with jumps of 16, 8, 4, 2 and 1 px. Clamp final reach to 16 px. Compare Euclidean and square distances for the voxel aesthetic.
-- [ ] Build a slow exhaustive reference over the same radius with deterministic ties. Compare distance error, missed outlines, incorrect owners and frame-to-frame flicker. JFA is approximate.
+- [x] Extract visible boundary seeds. Store screen coordinates so composition can retrieve owner, depth and colour from the original surface. Define how a seed identifies the correct sample at mixed-coverage pixels.
+- [x] Implement bounded [jump flooding](https://www.comp.nus.edu.sg/~tants/jfa/i3d06.pdf) with one nearest seed. Start with jumps of 16, 8, 4, 2 and 1 px. Clamp final reach to 16 px. Compare Euclidean and square distances for the voxel aesthetic.
+- [x] Build a slow exhaustive reference over the same radius with deterministic ties. Compare distance error, missed outlines, incorrect owners and frame-to-frame flicker. JFA is approximate.
+
+### Distance field results
+
+**Stage 5 decision.** Use exact tiled dilation for ordinary contours and reserve jump flooding for wide glows and selection effects where a small error is acceptable. Keep square dilation for internal contours. Prefer Euclidean distance for exterior edges and glows, retaining square as the sharp-corner comparison. Test competing characters in Stage 6 before choosing how to assign styles. This experiment used one character at a time and left the viewer and exports unchanged.
+
+[Open the local comparison](../../target/screen-space-outlines/2c08fe2/review.html) · [Accuracy and capture hashes](ref/plan_00033_5b.csv) · [GPU timings](ref/plan_00033_5c.csv)
+
+The page previews solid colour or an illustrative glow over saved main-only samples. For a visible error, select Orbit 1/7, 16 px, Square, Solid and 8×. Centre on pixel (352, 263) at 800 × 600. The red mark identifies one missing MSAA sample at the outer limit. The other square miss was at the same pixel in Running 6/7, in a different lane.
+
+#### Accuracy on 35 poses
+
+| Radius | Metric | Exact exterior samples | Missed | Different seed | Different voxel | Farther | Largest excess |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 2 px | Square | 541,642 | 0 | 29 | 6 | 0 | 0 px |
+| 4 px | Square | 1,055,036 | 0 | 68 | 14 | 0 | 0 px |
+| 16 px | Square | 3,973,442 | 2 | 375 | 106 | 0 | 0 px |
+| 2 px | Euclidean | 490,531 | 0 | 0 | 0 | 0 | 0 px |
+| 4 px | Euclidean | 947,002 | 0 | 29 | 6 | 29 | 0.592 px |
+| 16 px | Euclidean | 3,508,403 | 1 | 197 | 130 | 157 | 0.877 px |
+
+No false positives. Seed, voxel and distance differences overlap and exclude misses. A different source pixel can belong to the same voxel. Equal square distance preserves uniform shading but can change per-voxel styling.
+
+Across the three seven-pose strips, compare only screen samples inside the exact outline in both successive poses. Square misses appeared or disappeared 0, 0 and 3 times at radii 2, 4 and 16 px, respectively. Voxel disagreement changed 4, 8 and 103 times where both outputs were present. These are indicators of possible flicker. The strips do not measure perceived flicker during continuous playback.
+
+#### GPU cost
+
+Median GPU time across eight cases for both metrics, in microseconds. The ratio uses paired cases. All eight agreed on the faster method at each radius, for both metrics.
+
+| Radius | Metric | Exact tiled | Jump flood including seeds | Median jump / exact |
+| --- | --- | ---: | ---: | ---: |
+| 2 px | Euclidean | 16.3 µs | 54.2 µs | 3.32 |
+| 4 px | Euclidean | 23.4 µs | 76.2 µs | 3.29 |
+| 16 px | Euclidean | 600.3 µs | 147.5 µs | 0.27 |
+| 2 px | Square | 18.3 µs | 54.3 µs | 3.09 |
+| 4 px | Square | 29.5 µs | 76.8 µs | 2.69 |
+| 16 px | Square | 583.2 µs | 149.6 µs | 0.28 |
+
+Near, distant, crossed and oblique poses at 800 × 600 and 1920 × 1080. Each case uses the median of four block medians with balanced ordering, 12 warm-ups and 12 measured iterations per block. GPU timestamps cover field construction on a frozen surface. They exclude gathering, shading, readback and the rest of the frame. The exact kernel returns a source pixel as well as coverage. A mask alone may cost less. The crossover between 4 and 16 px remains unmeasured.
+
+#### Method and reproduction
+
+- Use the [Stage 3 cases](#stage-3-reproduction) with `RWR_OUTLINE_PASS=field` for accuracy and `field-gpu` for timings. Give `RWR_CONTOURS` a fresh path such as `samples.bin`. The [test](../../crates/bevy_voxel_anim/src/render/surface/tests/overlap/visible/review/sparse_trial/outlines/contours/field.rs) writes `samples.r{2,4,16}.bin`. Each record holds six little-endian u32 values. First comes pixel × 4 + lane, then exact and approximate source pixel IDs for Euclidean and square distances, then changed-voxel bits 0 and 1 respectively. A missing ID is `u32::MAX`. Both metric rows share a hash and CPU check count.
+- The [shader](../../crates/bevy_voxel_anim/src/render/surface/tests/overlap/visible/review/sparse_trial/outlines/contours/field.wgsl) keeps the original 4× MSAA lane. The exact 16 × 16 tile search reads all occupied samples in reach. Jump flooding seeds covered samples with an exposed axial neighbour, then halves the step from the requested radius through 1 px. Propagate through the body and reject occupied or out-of-range destinations at the end. Break square ties by Euclidean distance, then use the lowest screen pixel ID for both metrics.
+- Clip the expanded character rectangle to the viewport. One seed buffer costs 16 bytes per pixel across four lanes. Jump flooding alternates two buffers. The largest tested rectangle, 829 × 886, needed 11.2 MiB per buffer or 22.4 MiB together. The supervised series peaked 747 MiB above whole-board idle including other allocations. All runs passed recovery.
+- `2c08fe2` plus test changes, RTX 5070 Ti, Vulkan 617.42. Release test binary SHA-256 `31cf2828ed7f8dde07f2a686313ad0195d8ac50e12e13b91a5f7538912bf50f6`. The two 513 × 387 pilots passed. All 70 saved Stage 3 and 5A inputs matched their hashes. Exact 2 and 4 px masks matched Stage 5A. All 238,671 sampled CPU comparisons passed. The near 600p repeat matched byte-for-byte at every radius.
+- Formatting passed. Release plugin tests with `visibility-probe` passed 177 with 106 ignored. Clippy reported existing warnings outside the changed files. Local analysis and capture scripts are under `experiments/screen-space-outlines/2c08fe2/`. DX12 and multi-character interactions remain untested here.
 
 ## Stage 6 — Resolve competing outlines
 
@@ -362,6 +408,7 @@ A pixel lies 8 px from a red character with a 12 px outline and 4 px from a blue
 ## Stage 8 — Animate appearance and test accessibility
 
 - [ ] Prototype a per-character appearance table with independent internal and external colour, width, glow, opacity and effect controls. Change one character sharing geometry with another. Preserve the 8-byte point format and snapshot the effective appearance for F12.
+- [ ] For a softer Euclidean glow, compare the preview's quadratic falloff with a Gaussian profile tapered to zero at the limit. If the silhouette still looks stepped, test a 1 px separable blur on premultiplied glow colour and alpha alone. Keep the solid edge crisp, preserve depth and ownership, and check for light leaking across foreground objects.
 - [ ] Try a red damage flash with a widening silhouette and steady internal contours, a selection halo, an expanding ring, a soft glow and a boots-to-hat reveal. Test localised hits using a position and radius before adding per-bone or sparse per-voxel overrides.
 - [ ] Coordinate with [Plan 26](plan_00026_viewer_accessibility.md). Compare high-contrast presets, adjustable line thickness and distinct ring patterns for friendly and hostile characters. Provide static alternatives to flashing and motion. Test readability without colour and against bright and dark backgrounds.
 
