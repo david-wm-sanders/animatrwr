@@ -3,6 +3,7 @@
 mod combined;
 mod fused;
 mod relative;
+mod reuse;
 mod tiles;
 
 const STEPS: [u32; 6] = [0, 16, 8, 4, 2, 1];
@@ -269,7 +270,7 @@ pub(super) fn run(app: &mut App, surface: &Surface, reference: &Reference) {
     let task = std::env::var("RWR_OUTLINE_PASS").unwrap();
     let timing = matches!(
         task.as_str(),
-        "compete-gpu" | "tiles-gpu" | "relative-gpu" | "fused-gpu"
+        "compete-gpu" | "tiles-gpu" | "relative-gpu" | "fused-gpu" | "reuse-gpu"
     );
     if timing {
         supervision::admit_timing(app, "competing outlines").unwrap();
@@ -284,13 +285,14 @@ pub(super) fn run(app: &mut App, surface: &Surface, reference: &Reference) {
     let world = app.sub_app(RenderApp).world();
     let scene = if matches!(
         task.as_str(),
-        "probes" | "tiles-probes" | "relative-probes" | "fused-probes"
+        "probes" | "tiles-probes" | "relative-probes" | "fused-probes" | "reuse-probes"
     ) {
         Scene::probes()
     } else {
         Scene::capture(world, surface, reference, !timing)
     };
     match task.as_str() {
+        "reuse" | "reuse-gpu" | "reuse-probes" => reuse::run(world, scene, timing),
         "fused" | "fused-gpu" | "fused-probes" => fused::run(world, &scene, timing),
         "relative" | "relative-gpu" | "relative-probes" => relative::run(world, &scene, timing),
         "tiles" | "tiles-gpu" | "tiles-probes" => {

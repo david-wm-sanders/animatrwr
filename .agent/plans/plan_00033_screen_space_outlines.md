@@ -1,6 +1,6 @@
 # animatrwr — Screen-space outlines and character effects
 
-**Status** — [Checkpoint A](#stage-2-results) approved · [Checkpoint B](#stage-4-results) approved · Stage 5 approved · [Checkpoint C](#stage-6-results) approved · [Stage 7 reference complete](#stage-7-results) · [Stage 8.5 · C approved](#distance-scaling-results) · [Checkpoint D approved](#stage-8-results) · [Stage 9A complete](#stage-9a-results) · [9B complete](#stage-9b-results) · [9C complete](#stage-9c-results) · 9D next
+**Status** — [Checkpoint A](#stage-2-results) approved · [Checkpoint B](#stage-4-results) approved · Stage 5 approved · [Checkpoint C](#stage-6-results) approved · [Stage 7 reference complete](#stage-7-results) · [Stage 8.5 · C approved](#distance-scaling-results) · [Checkpoint D approved](#stage-8-results) · [Stage 9A complete](#stage-9a-results) · [9B complete](#stage-9b-results) · [9C complete](#stage-9c-results) · [9D complete](#stage-9d-results) · 9E next
 
 Can we draw one billboard per voxel, keep the arm readable against the torso and give distant characters a clear silhouette? Investigate **local depth-aware contours (D)** for internal edges and **a bounded screen-space distance field (E)** for external outlines and effects. Compare each separately and together. Keep the current renderer available throughout.
 
@@ -20,7 +20,7 @@ Can we draw one billboard per voxel, keep the arm readable against the torso and
 | 7 | [Combine internal and external outlines](#stage-7--combine-internal-and-external-outlines) | [Reference complete](#stage-7-results) |
 | 8 | [Animate appearance and test accessibility](#stage-8--animate-appearance-and-test-accessibility) | [Checkpoint D approved](#stage-8-results) |
 | 8.5 | [Scale outlines with distance](#stage-85--scale-outlines-with-distance) | [C · Projected voxel width approved](#distance-scaling-results) |
-| 9 | [Reduce bandwidth and reuse work](#stage-9--reduce-bandwidth-and-reuse-work) | [9A complete](#stage-9a-results) · [9B complete](#stage-9b-results) · [9C complete](#stage-9c-results) · 9D next |
+| 9 | [Reduce bandwidth and reuse work](#stage-9--reduce-bandwidth-and-reuse-work) | [9A complete](#stage-9a-results) · [9B complete](#stage-9b-results) · [9C complete](#stage-9c-results) · [9D complete](#stage-9d-results) · 9E next |
 | 10 | [Benchmark and decide](#stage-10--benchmark-and-decide) | E · Decision and [Plan 25 handover](#handover-to-compute-rasterisation) |
 
 Stop at each checkpoint and record the decision below. Keep experiments under `experiments/` and rebuildable evidence under `target/screen-space-outlines/<revision>/`. Agree on production changes separately.
@@ -599,7 +599,7 @@ The standalone HTML replays captured samples locally. Edge decoded all 32 cases,
 - [x] **A · Classify 8 × 8 tiles before propagation.** Count distinct owners from conservative bounds expanded for maximum width, glow and filter support. Include neighbouring source tiles and each jump’s propagation dependencies. Skip empty tiles, specialise one-owner regions and use two slots where two can contribute. For three or more, test the approved two-owner approximation for optional effects and independent expansion for exact coverage. Never infer a safe upper bound from an already truncated list. Measure classification cost, tile occupancy, indirect dispatches and boundary errors.
 - [x] **B · Pack relative seeds.** Compare the current 8-bit owner and 24-bit pixel index with a 20-bit owner and two signed 6-bit offsets. A 16 → 8 → 4 → 2 → 1 chain travels up to 31 px per axis. Rebase offsets at each jump. Test ±31, origin, negative offsets, no-seed sentinels and larger reaches. Fall back before overflow. Measure avoided coordinate division against rebasing cost. Consider a 16-bit variant with tile-local owners only if cross-tile remapping stays correct.
 - [x] **C · Fuse late jumps in workgroup memory.** Compare 4 → 2 → 1 against separate dispatches. A 16 × 16 output plus a 7 px halo uses two 30 × 30 arrays, 14,400 bytes per lane with two four-byte candidates. Shrink the valid area after each barrier. Measure redundant halo reads, occupancy and bandwidth. Test clipped and partially active tiles.
-- [ ] **D · Reuse geometric fields.** Animate tint, opacity, intensity and width within the reserved reach without rebuilding when eligibility and geometry stay fixed. Invalidate on pose, projection, viewport, depth, sample layout, coverage or ownership changes. Recompute width-weighted lists when widths change. Test paused views and moving occluders.
+- [x] **D · Reuse geometric fields.** Animate tint, opacity, intensity and width within the reserved reach without rebuilding when eligibility and geometry stay fixed. Invalidate on pose, projection, viewport, depth, sample layout, coverage or ownership changes. Recompute width-weighted lists when widths change. Test paused views and moving occluders.
 - [ ] **E · Specialise the two-owner kernel.** Compare two explicit seed and score pairs with the current override-specialised loop. Preserve deduplication and deterministic ties. Check generated code or timings before assuming a gain.
 
 - [ ] Compare dispatches in one ordered encoder with separate passes. Record intermediate writes and queue submissions independently. Feed findings on tile size, shared memory and contention into Plan 25's point projection experiments.
@@ -701,6 +701,39 @@ Across the clipped windows, 96.1–99.2% of launched threads produced a final pi
 **Reproduction.** Base `dd45ff4` plus diagnostics. Release test SHA-256 `d83cf06de8d07b4c2c5a3577a01f8ddbae84d471f9d6dd1ef646281b6ce24326`, RTX 5070 Ti 617.42, Vulkan 4× MSAA. Use the [Stage 9A harness](#stage-9a-results) with `RWR_OUTLINE_PASS=fused` for the 387 pair pilot and the 600 near, pair and trio captures, `fused-probes` for the 387 pair board and `fused-gpu` for timings. Local scripts and logs use `experiments/screen-space-outlines/dd45ff4-fused/` and `target/screen-space-outlines/dd45ff4-fused/`. All 18 trial processes and four regression processes recovered. Peak sampled growth was 741 MiB.
 
 The two scene orders used four balanced blocks each, 12 warm-ups and eight timed replays per block. Each cell uses the median of eight block medians. Tail timings start from a frozen copy of the 8 px result. Compare within this build, which shares the candidate replacement code between paths. The timing excludes capture, host checks, readback, composition and presentation. Block p95s were noisy. DX12 and viewer frame times remain unmeasured. Release library tests passed 184 with 106 ignored. Formatting passed and Clippy retained 44 pre-existing warnings outside these changes.
+
+### Stage 9D — Reuse geometric fields
+
+- [x] Keep the final dense relative field per view. Separate safe appearance changes from view, pose, owner, coverage, depth, sample layout, eligibility and reach changes. Include width in the weighted policy.
+- [x] Compare reused seeds and shaded effect samples with forced rebuilds. Exercise paused appearance changes, a moving wall and disappearing owners. Check geometric and weighted fields against Stage 6.
+- [x] Profile warm reuse and forced rebuilding with the same appearance pass. Report miss behaviour, retained memory, timings and the scope of the invalidation tests.
+
+#### Stage 9D results
+
+**Recommendation.** Retain the last dense relative field for optional effects while a view is unchanged. A hit skips initialisation and all five jumps, then shades the candidates with the current appearance. A miss runs the full separate chain and the same shading pass. Rebuild whenever an input is uncertain. A paused animation alone says nothing about camera motion or an intervening wall.
+
+[Replay and key](../../crates/bevy_voxel_anim/src/render/surface/tests/overlap/visible/review/sparse_trial/outlines/competition/reuse.rs) · [Candidate shading](../../crates/bevy_voxel_anim/src/render/surface/tests/overlap/visible/review/sparse_trial/outlines/competition/reuse.wgsl) · [Block medians and p95](ref/plan_00033_9d.csv)
+
+| Viewport and scene | Rebuild + shade µs | Reuse + shade µs | Reduction | Retained field MB |
+| --- | ---: | ---: | ---: | ---: |
+| 800 × 600 solo | 131.9 | 16.2 | 87.7% | 2.39 |
+| 800 × 600 pair | 258.0 | 34.7 | 86.6% | 4.72 |
+| 800 × 600 trio | 293.0 | 38.8 | 86.8% | 5.29 |
+| 1920 × 1080 solo | 299.7 | 32.7 | 89.1% | 7.07 |
+| 1920 × 1080 pair | 602.7 | 86.1 | 85.7% | 13.73 |
+| 1920 × 1080 trio | 680.0 | 99.2 | 85.4% | 15.61 |
+
+**Invalidation.** Each replay owns a fixed view, crop and candidate count. Retaining the final ping-pong buffer costs 16 bytes per cropped pixel per candidate at 4× MSAA. No copy is needed. A live implementation must keep that buffer exclusive until invalidated. The experiment allocates another pair solely for the forced rebuild control.
+
+- Tint, positive opacity, intensity and geometric width through the reserved 16 px reach can change on hits. Reject widths beyond that reservation. Changing a width used to rank candidates requires rebuilding. The 600p pair and trio changed 28,006 and 56,566 weighted slots respectively across five width transitions.
+- Remove an owner at zero opacity before limiting the candidate list. Rebuild on disappearance and return. Moving an opaque wall across the view and clearing it also forced rebuilds. Each subsequent hit matched the updated scene and clearing restored the original field.
+- Unit tests changed the pose, projection, viewport, depth, sample layout, coverage and ownership revisions individually. The fixture supplies these revisions explicitly. Live change detection, cross-view lifetimes and cache hit rates remain untested.
+
+**Verification.** Each correctness scene exercised nine geometric hits and six rebuilds, then six weighted hits and six rebuilds. Every seed and premultiplied RGBA8 effect sample matched a separate forced rebuild. All 21 [Stage 6 hashes](ref/plan_00033_6c.csv) matched across the five-owner board, pair and trio. The solo case used the one-owner control. The two-owner approximation still has its known overlap limits. Independent transparent surfaces and final composition remain unchanged.
+
+**Reproduction.** Base `c7831b2` plus diagnostics, release test SHA-256 `2e4809e06aafb30612205f31eaf93c2a10efb006547af69ca5502f86914a814d`, RTX 5070 Ti 617.42, Vulkan 4× MSAA. Follow the [Stage 9A harness](#stage-9a-results) with `RWR_OUTLINE_PASS=reuse` for 600 near, pair and trio, `reuse-probes` for the 387 pair board and `reuse-gpu` for timings. The first 387 pair correctness pilot preceded an assertion-only cleanup. All 18 supervised processes recovered. Peak sampled growth was 763 MiB. Local scripts and logs are under `experiments/screen-space-outlines/c7831b2-reuse/` and `target/screen-space-outlines/c7831b2-reuse/`.
+
+Run both scene orders with four balanced blocks each, 12 warm-ups and eight timed replays per block. Each cell summarises 16 block medians across two prebound styles, a 2 px base and a 12 px flash. Hits won all 96 paired comparisons. GPU timestamps cover propagation when required and candidate shading. They exclude capture, CPU setup, readback, composition and presentation. DX12 and viewer frame times remain unmeasured. Release library tests passed 186 with 106 ignored. Formatting passed and Clippy retained 44 pre-existing warnings outside these changes.
 
 ### Scratch estimates
 
