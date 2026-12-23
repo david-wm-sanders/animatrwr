@@ -1,6 +1,6 @@
 # animatrwr — Compute rasterisation for animated point clouds
 
-**Status** — Queued after [Plan 33 · Checkpoint E](plan_00033_screen_space_outlines.md#stage-10--benchmark-and-decide) · Stage 1 pending
+**Status** — Stage 1 ready · [Plan 33 · Checkpoint E approved](plan_00033_screen_space_outlines.md#stage-10-results)
 
 Can we render **10 million animated points at 60 FPS** while keeping the silhouettes, colours, internal outlines and transparent captures of the billboard renderer? Treat this as a research target. Establish how the cost changes with point count, screen coverage, animation and camera count before choosing a production path.
 
@@ -10,7 +10,7 @@ Can we render **10 million animated points at 60 FPS** while keeping the silhoue
 
 | Stage | Deliverable | Review |
 | --- | --- | --- |
-| 1 | [Measure visibility and define the workload](#stage-1--measure-visibility-and-define-the-workload) | After the [outline handover](plan_00033_screen_space_outlines.md#handover-to-compute-rasterisation) · A |
+| 1 | [Measure visibility and define the workload](#stage-1--measure-visibility-and-define-the-workload) | Next · [Outline handover](plan_00033_screen_space_outlines.md#handover-to-compute-rasterisation) · A |
 | 2 | [Build a minimal compute rasteriser](#stage-2--build-a-minimal-compute-rasteriser) | Pending |
 | 3 | [Resolve depth and contention](#stage-3--resolve-depth-and-contention) | Pending |
 | 4 | [Match billboard coverage and MSAA](#stage-4--match-billboard-coverage-and-msaa) | Pending |
@@ -25,7 +25,7 @@ Pause at each lettered checkpoint. Record the evidence and adjust the remaining 
 
 ## Relationship to Plan 00018
 
-- Start after [Plan 33](plan_00033_screen_space_outlines.md) evaluates single-layer hardware outlines, including motion, transparency, frame time and peak memory. Reuse the accepted sample rules even if the two-layer renderer wins. Keep the same shading and composition when comparing rasterisers.
+- [Plan 33](plan_00033_screen_space_outlines.md#stage-10-results) retained Classic as the default and fallback. Use its two layers as the hardware baseline. Revisit Standard and Enhanced once the compute path can supply per-character surfaces. Keep the same shading and composition when comparing rasterisers.
 - Reuse [compute skinning](plan_00018_voxel_rendering.md#7b3--measure-and-review), [runtime selection](plan_00027_point_cloud_render_strategies.md#stage-1--define-the-strategy-contract) and [submission research](plan_00018_voxel_rendering.md#stage-7a--gpu-built-indirect-commands-and-counts). Preserve [conventional rendering on less capable hardware](plan_00018_voxel_rendering.md#hardware-coverage-and-fallback). The compute prototype can start with CPU-visible characters and needs no multi-draw support.
 
 - Share one [7C.1 visibility audit](plan_00018_voxel_rendering.md#7c1--measure-which-voxels-contribute) with Stage 1. Use [7C.2](plan_00018_voxel_rendering.md#7c2--compare-compute-visibility-paths) for the hybrid alternative that draws surviving billboards. This plan develops the path that colours winning samples directly. Link results across plans instead of repeating runs.
@@ -70,6 +70,8 @@ The branches are alternatives. Both retain the [8-byte source record](../../crat
 - [ ] Match reverse-Z and the [current depth comparison](../../crates/bevy_voxel_anim/src/render.rs). Define a deterministic priority for equal depths that follows reference draw order, including the two layers. Test coincident points, near and far planes, background clearing and repeated frames.
 - [ ] Start with separate 32-bit atomic depth and winner passes. Allow only candidates matching the final depth to compete for the ID. Test a packed 64-bit depth and priority operation only where the adapter, shader compiler and Bevy device support it. Check bit budgets and any precision loss at scale.
 - [ ] Compare sparse points, dense overlap and an extreme single-pixel hotspot. Measure clears, repeated projections, atomic contention and resolve time. Consider tile-local reduction if contention dominates. Verify overflow handling before trusting a result.
+
+**Hardware baseline.** [Plan 33 · Stage 10](plan_00033_screen_space_outlines.md#stage-10-results) measured 0.391 / 0.385 ms for Classic and 0.667 / 1.183 ms for Standard on the frozen 1080p full grid (Vulkan / DX12). Separate the cost of obtaining surfaces from that of filtering and delivery when a compute rasteriser already has per-owner winners. Include the near-threshold reverse-depth case in parity checks. Subtracting rounded camera distances changed a contour on DX12.
 
 **Outline experiments to revisit during projection.** [Plan 33, Stage 9](plan_00033_screen_space_outlines.md#stage-9--reduce-bandwidth-and-reuse-work) tested neighbouring reads and distinct output slots. Scatter to contended depth and owner addresses needs its own measurements.
 

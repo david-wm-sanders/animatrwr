@@ -11,6 +11,16 @@ impl Reference {
         let device = world.resource::<RenderDevice>();
         let mut encoder = device.create_command_encoder(&default());
         self.draw(world, &mut encoder, only);
+        self.read_lanes(world, size, encoder)
+    }
+
+    pub(super) fn read_lanes(
+        &self,
+        world: &World,
+        size: UVec2,
+        mut encoder: CommandEncoder,
+    ) -> Vec<Native> {
+        let device = world.resource::<RenderDevice>();
         let module = device.create_and_validate_shader_module(ShaderModuleDescriptor {
             label: Some("outline reference lanes"),
             source: ShaderSource::Wgsl(include_str!("reference.wgsl").into()),

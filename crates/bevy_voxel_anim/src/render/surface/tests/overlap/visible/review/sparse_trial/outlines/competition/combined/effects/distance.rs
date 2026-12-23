@@ -84,13 +84,30 @@ fn shell(inside: bool, d2: u32) -> Option<u32> {
     }
 }
 
-fn coverage(width: f32, radius: u32) -> f32 {
+pub(in super::super::super::super) fn coverage(width: f32, radius: u32) -> f32 {
     (width + 1. - f32::from(u8::try_from(radius).unwrap())).clamp(0., 1.)
 }
 
 type Tap = [u32; 4]; // screen sample, draw, internal/external, shell
 
-fn contours(surface: &Surface, main: &audit::Snapshot, near: f32, native: &[[u32; 4]]) -> Vec<Tap> {
+pub(in super::super::super::super) fn widths(app: &App) -> Vec<f32> {
+    let world = app.sub_app(RenderApp).world();
+    let route = world.resource::<Route>();
+    let view = world.get::<ExtractedView>(route.view).unwrap();
+    route
+        .draws
+        .iter()
+        .map(|&(draw, _)| Rule::Point.widths(Projection::measure(app, view, draw))[1])
+        .collect()
+}
+
+pub(in super::super::super::super) fn contours(
+    surface: &Surface,
+    main: &audit::Snapshot,
+    near: f32,
+    native: &[[u32; 4]],
+    precise: bool,
+) -> Vec<Tap> {
     let size = surface.layout.size;
     let mut taps = Vec::new();
     for (draw, &rect) in surface.layout.words.iter().enumerate() {
@@ -102,7 +119,10 @@ fn contours(surface: &Surface, main: &audit::Snapshot, near: f32, native: &[[u32
             opacity: 1.,
             edge: 0,
         };
-        for (i, (d2, src)) in seeds(&layer, extent, near, search).into_iter().enumerate() {
+        for (i, (d2, src)) in seed_search(&layer, extent, near, search, precise)
+            .into_iter()
+            .enumerate()
+        {
             let inside = layer[i][0] != 0;
             let Some(radius) = shell(inside, d2) else {
                 continue;
@@ -179,7 +199,7 @@ pub(super) fn review(app: &App, surface: &Surface, reference: &Reference) {
         .iter()
         .map(|&(draw, _)| Projection::measure(app, view, draw))
         .collect();
-    let taps = contours(surface, &main, view.clip_from_view.w_axis.z, &native);
+    let taps = contours(surface, &main, view.clip_from_view.w_axis.z, &native, false);
     let body: Vec<_> = native
         .iter()
         .enumerate()

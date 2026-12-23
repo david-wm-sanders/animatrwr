@@ -3,6 +3,7 @@
 mod audit;
 mod competition;
 mod contours;
+mod decision;
 mod profile;
 use super::*;
 use bevy::render::render_phase::TrackedRenderPass;
@@ -407,6 +408,9 @@ fn outline_surface_trial() {
         surface.scratch.rects.size()
     );
     match std::env::var("RWR_OUTLINE_PASS").as_deref() {
+        Ok("decision" | "decision-gpu" | "decision-serial") => {
+            decision::run(&mut app, &surface, &reference);
+        }
         Ok("audit") => audit::check(&mut app, &mut surface, &reference, &scene),
         Ok("gpu") => profile::measure(&mut app, &surface, &reference),
         Ok("contours") => contours::draw(&mut app, &surface),

@@ -76,6 +76,20 @@ impl Frame<'_> {
         );
         assert_eq!(kernels.scan == Scan::Tile16, bins.is_some());
         let kernel = &kernels.order;
+        let group = self.order_bindings(kernel, output, bins);
+        let groups = dispatch::groups(self.layout.size);
+        let mut pass = encoder.begin_compute_pass(&default());
+        pass.set_pipeline(kernel);
+        pass.set_bind_group(0, &*group, &[]);
+        pass.dispatch_workgroups(groups.x, groups.y, 4);
+    }
+
+    pub(in super::super) fn order_bindings(
+        &self,
+        kernel: &ComputePipeline,
+        output: &Buffer,
+        bins: Option<&tiles::Uploaded>,
+    ) -> BindGroup {
         assert_eq!(self.layout.format, WinnerFormat::DepthOwner);
         let world = self.world;
         let device = world.resource::<RenderDevice>();
@@ -133,16 +147,11 @@ impl Frame<'_> {
             (13, self.scratch.winners.as_entire_binding()),
             (14, points(ids.len() - 1).as_entire_binding()),
         ));
-        let group = device.create_bind_group(
+        device.create_bind_group(
             "compact sample ordering",
             &kernel.get_bind_group_layout(0).into(),
             &entries,
-        );
-        let groups = dispatch::groups(self.layout.size);
-        let mut pass = encoder.begin_compute_pass(&default());
-        pass.set_pipeline(kernel);
-        pass.set_bind_group(0, &*group, &[]);
-        pass.dispatch_workgroups(groups.x, groups.y, 4);
+        )
     }
 }
 

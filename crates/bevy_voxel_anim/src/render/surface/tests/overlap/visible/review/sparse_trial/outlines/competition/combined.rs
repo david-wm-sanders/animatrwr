@@ -1,8 +1,8 @@
 //! Reference composition only. Keep independent expansion on the host so
 //! neither the approximate owner budget nor a live view can hide an error.
 use super::*;
-pub(super) mod effects;
-mod gpu;
+pub(in super::super) mod effects;
+pub(in super::super) mod gpu;
 
 // Device depth bits, straight linear RGB8, opacity bits, diagnostic kind.
 type Hit = [u32; 4];
@@ -39,6 +39,16 @@ fn fade(distance: f32) -> f32 {
 // Scatter boundary samples into the same sample lane. Never recursively
 // dilate the result. Ties use the front seed then the first raster address.
 fn seeds(layer: &Layer, size: UVec2, near: f32, style: Style) -> Vec<(u32, usize)> {
+    seed_search(layer, size, near, style, false)
+}
+
+fn seed_search(
+    layer: &Layer,
+    size: UVec2,
+    near: f32,
+    style: Style,
+    precise: bool,
+) -> Vec<(u32, usize)> {
     let stride = size.x as usize * 4;
     let mut best = vec![(u32::MAX, 0usize); layer.len()];
     for (i, &[z, _, _]) in layer.iter().enumerate() {
@@ -82,7 +92,13 @@ fn seeds(layer: &Layer, size: UVec2, near: f32, style: Style) -> Vec<(u32, usize
                     }
                 } else if z <= dst
                     || dx.abs().max(dy.abs()) > style.inner
-                    || near / f32::from_bits(dst) - distance < 2.5
+                    || if precise {
+                        f64::from(near) / f64::from(f32::from_bits(dst))
+                            - f64::from(near) / f64::from(f32::from_bits(z))
+                            < 2.5
+                    } else {
+                        near / f32::from_bits(dst) - distance < 2.5
+                    }
                 {
                     continue;
                 }

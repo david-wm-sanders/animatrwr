@@ -1,6 +1,6 @@
 //! Stage 6 replays the same exposed samples through four candidate budgets.
 //! Timings exclude capture, CPU preparation, readback and the reference.
-mod combined;
+pub(super) mod combined;
 mod fused;
 mod relative;
 mod reuse;

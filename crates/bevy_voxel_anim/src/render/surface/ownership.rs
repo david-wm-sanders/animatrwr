@@ -56,6 +56,8 @@ pub(super) struct Raster {
     format: IndexFormat,
     count: u32,
     instances: Range<u32>,
+    #[cfg(test)]
+    trial_args: Option<Buffer>,
 }
 
 // Two layers per point, plus the reserved empty ID. This bound is independent
@@ -221,6 +223,8 @@ impl Inputs<'_, '_> {
             format,
             count,
             instances,
+            #[cfg(test)]
+            trial_args: None,
         })
     }
 }
@@ -248,6 +252,7 @@ impl Raster {
     // Frozen offscreen trials only. Preserve the character slot in both modes.
     #[cfg(test)]
     pub(super) fn select_layers(&mut self, main_only: bool) {
+        self.trial_args = None;
         self.instances.end = self.instances.start + if main_only { 1 } else { 2 };
     }
 
@@ -259,7 +264,34 @@ impl Raster {
         colour: &'a RenderPipeline,
     ) {
         self.bind(pass, group, colour, &self.rows);
-        pass.draw_indexed(0..self.count, 0, self.instances.clone());
+        self.draw_trial(pass);
+    }
+
+    #[cfg(test)]
+    pub(super) fn prepare_indirect(
+        &mut self,
+        device: &bevy::render::renderer::RenderDevice,
+        main: bool,
+    ) {
+        use bevy::render::render_resource::{BufferInitDescriptor, BufferUsages};
+        let count = self.instances.end - self.instances.start;
+        assert_eq!(count, if main { 1 } else { 2 });
+        assert!(self.instances.start.is_multiple_of(2));
+        let words = [self.count, count, 0, 0, self.instances.start];
+        self.trial_args = Some(device.create_buffer_with_data(&BufferInitDescriptor {
+            label: Some("Plan 33 single indexed command"),
+            usage: BufferUsages::INDIRECT,
+            contents: bytemuck::cast_slice(&words),
+        }));
+    }
+
+    #[cfg(test)]
+    fn draw_trial<'a>(&'a self, pass: &mut TrackedRenderPass<'a>) {
+        if let Some(args) = &self.trial_args {
+            pass.multi_draw_indexed_indirect(args, 0, 1);
+        } else {
+            pass.draw_indexed(0..self.count, 0, self.instances.clone());
+        }
     }
 
     pub(super) fn draw_into<'a>(
@@ -268,6 +300,9 @@ impl Raster {
         group: &'a MeshViewBindGroup,
     ) {
         self.bind(pass, group, &self.owner, &self.rows);
+        #[cfg(test)]
+        self.draw_trial(pass);
+        #[cfg(not(test))]
         pass.draw_indexed(0..self.count, 0, self.instances.clone());
     }
 

@@ -61,6 +61,22 @@ pub(super) struct Uploaded {
 }
 
 impl Directory {
+    // The outline footprint can extend beyond the raster rectangle.
+    // Keep the original rect for sparse lookup and pad only the draw list.
+    pub fn outlines(layout: &Layout, near: f32, widths: &[f32], limit: u64) -> Self {
+        assert_eq!(widths.len(), layout.regions.len());
+        let mut regions = layout.regions.clone();
+        for r in &mut regions {
+            r.screen.min = r.screen.min.saturating_sub(UVec2::splat(4));
+            r.screen.max = (r.screen.max + 4).min(layout.size);
+        }
+        let mut bins = build(&regions, layout.size, 16, limit).unwrap();
+        bins.words.push(near.to_bits());
+        bins.words.extend(widths.iter().map(|w| w.to_bits()));
+        assert!(bins.words.len() as u64 * 4 <= limit);
+        bins
+    }
+
     pub fn masked_pixel(&self, viewport: UVec2, x: u32, y: u32) -> bool {
         let side = Scan::Masked16.side();
         let i = (y / side * viewport.x.div_ceil(side) + x / side) as usize;

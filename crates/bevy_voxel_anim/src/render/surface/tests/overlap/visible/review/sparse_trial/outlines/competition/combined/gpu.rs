@@ -4,7 +4,7 @@ use super::*;
 use bevy_msaa_oit::experimental::ResolveShader;
 use wgpu as w;
 
-fn pipeline(
+pub(in super::super::super) fn pipeline(
     device: &w::Device,
     module: &w::ShaderModule,
     fmt: Option<w::TextureFormat>,

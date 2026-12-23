@@ -3,7 +3,7 @@
 use super::*;
 use crate::{VoxelDraws, VoxelSnapshot};
 use bevy::ecs::system::RunSystemOnce;
-mod distance;
+pub(in super::super::super) mod distance;
 mod grid;
 mod paint;
 use paint::*;

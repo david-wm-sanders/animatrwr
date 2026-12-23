@@ -1,6 +1,6 @@
 # animatrwr — Screen-space outlines and character effects
 
-**Status** — [Checkpoint A](#stage-2-results) approved · [Checkpoint B](#stage-4-results) approved · Stage 5 approved · [Checkpoint C](#stage-6-results) approved · [Stage 7 reference complete](#stage-7-results) · [Stage 8.5 · C approved](#distance-scaling-results) · [Checkpoint D approved](#stage-8-results) · [Stage 9A complete](#stage-9a-results) · [9B complete](#stage-9b-results) · [9C complete](#stage-9c-results) · [9D complete](#stage-9d-results) · [9E complete](#stage-9e-results) · [9F complete](#stage-9f-results) · Stage 10 next
+**Status** — [Checkpoint A](#stage-2-results) approved · [Checkpoint B](#stage-4-results) approved · Stage 5 approved · [Checkpoint C](#stage-6-results) approved · [Stage 7 reference complete](#stage-7-results) · [Stage 8.5 · C approved](#distance-scaling-results) · [Checkpoint D approved](#stage-8-results) · [Stage 9A complete](#stage-9a-results) · [9B complete](#stage-9b-results) · [9C complete](#stage-9c-results) · [9D complete](#stage-9d-results) · [9E complete](#stage-9e-results) · [9F complete](#stage-9f-results) · [Checkpoint E approved](#stage-10-results)
 
 Can we draw one billboard per voxel, keep the arm readable against the torso and give distant characters a clear silhouette? Investigate **local depth-aware contours (D)** for internal edges and **a bounded screen-space distance field (E)** for external outlines and effects. Compare each separately and together. Keep the current renderer available throughout.
 
@@ -20,8 +20,8 @@ Can we draw one billboard per voxel, keep the arm readable against the torso and
 | 7 | [Combine internal and external outlines](#stage-7--combine-internal-and-external-outlines) | [Reference complete](#stage-7-results) |
 | 8 | [Animate appearance and test accessibility](#stage-8--animate-appearance-and-test-accessibility) | [Checkpoint D approved](#stage-8-results) |
 | 8.5 | [Scale outlines with distance](#stage-85--scale-outlines-with-distance) | [C · Projected voxel width approved](#distance-scaling-results) |
-| 9 | [Reduce bandwidth and reuse work](#stage-9--reduce-bandwidth-and-reuse-work) | [9A complete](#stage-9a-results) · [9B complete](#stage-9b-results) · [9C complete](#stage-9c-results) · [9D complete](#stage-9d-results) · [9E complete](#stage-9e-results) · [9F complete](#stage-9f-results) · Stage 10 next |
-| 10 | [Benchmark and decide](#stage-10--benchmark-and-decide) | E · Decision and [Plan 25 handover](#handover-to-compute-rasterisation) |
+| 9 | [Reduce bandwidth and reuse work](#stage-9--reduce-bandwidth-and-reuse-work) | [9A complete](#stage-9a-results) · [9B complete](#stage-9b-results) · [9C complete](#stage-9c-results) · [9D complete](#stage-9d-results) · [9E complete](#stage-9e-results) · [9F complete](#stage-9f-results) |
+| 10 | [Benchmark and decide](#stage-10--benchmark-and-decide) | [Results](#stage-10-results) · Checkpoint E approved · [Plan 25 handover](#handover-to-compute-rasterisation) |
 
 Stop at each checkpoint and record the decision below. Keep experiments under `experiments/` and rebuildable evidence under `target/screen-space-outlines/<revision>/`. Agree on production changes separately.
 
@@ -808,18 +808,97 @@ At 4K, five full-screen jumps with nine reads and one write of four bytes per pi
 
 ## Stage 10 — Benchmark and decide
 
-- [ ] Use the [supervised GPU harness](archive/plan_00036_gpu_benchmark_harness.md#review-log) for release comparisons on Vulkan and DX12. Estimate peak allocations including all views, MSAA lanes, effect buffers and resize overlap before scaling resolution. Use repeated identical controls and alternate run order. Keep serial timings separate from profiling.
-- [ ] Follow the [LAB BENCH](../skills/benchmark-lab-bench/SKILL.md) and [Photographrwr](../skills/photographrwr/SKILL.md) workflows. Compare the current renderer, main-only control, D alone, E alone and D + E. Hold skinning, submission, camera, resolution, MSAA and clip constant. Report missing visual features in each control.
-- [ ] Verify the [preset instance counts](#outline-presets) on direct and indirect paths. Compare vertex-skinned Low with compute-skinned Medium and High where supported. Exercise live width changes, the compatibility fallback and High with compaction bypassed.
-- [ ] Test small and large projected characters, sparse and crowded views, overlapping effects, playback and pause. Include 4K where practical. Record per-pass GPU time where available, end-to-end median and p95, scratch memory, draw calls and dispatches. Keep readbacks and diagnostic captures outside timings.
-- [ ] Compare contour continuity, incorrect owner counts, uncovered gaps, temporal instability and alpha against the agreed references. Report the cost of adding D to E and E to D separately. Confirm which results transfer to [Plan 25](plan_00025_compute_rasterisation.md).
+- [x] Use the [supervised GPU harness](archive/plan_00036_gpu_benchmark_harness.md#review-log) for release comparisons on Vulkan and DX12. Estimate peak allocations including all views, MSAA lanes, effect buffers and resize overlap before scaling resolution. Use repeated identical controls and alternate run order. Keep serial timings separate from profiling.
+- [x] Follow the [LAB BENCH](../skills/benchmark-lab-bench/SKILL.md) and [Photographrwr](../skills/photographrwr/SKILL.md) workflows. Compare the current renderer, main-only control, D alone, E alone and D + E. Hold skinning, submission, camera, resolution, MSAA and clip constant. Report missing visual features in each control.
+- [x] Verify the [preset instance counts](#outline-presets) in frozen direct and indirect controls, exercise width changes on one extraction and compare the production Classic paths on Low, Medium and High.
+- [ ] **Conditional on viewer integration.** Exercise live width changes, the compatibility fallback and High with compaction bypassed in a live Standard view. See [integration limits](#integration-checks-and-limits).
+- [x] Test small and large projected characters, sparse and crowded views, overlapping effects, playback and pause. Include 4K where practical. Record per-pass GPU time where available, end-to-end median and p95, scratch memory, draw calls and dispatches. Keep readbacks and diagnostic captures outside timings.
+- [x] Compare contour continuity, incorrect owner counts, uncovered gaps, temporal instability and alpha against the agreed references. Report the cost of adding D to E and E to D separately. Confirm which results transfer to [Plan 25](plan_00025_compute_rasterisation.md).
+
+### Stage 10 comparison protocol
+
+- [x] **10A · Assemble the controls.** Keep the viewer unchanged. Extend the frozen hardware trial with an opaque GPU implementation of the Stage 8.5 reference. Compare Classic, main only, internal D, external E and Standard D + E, including delivery to the same four-sample colour target. Keep selected glows separate from the narrow line comparison.
+- [x] **10B · Verify the images.** Check the independent CPU masks against GPU samples before timing. Include the approved 1.25 px floor, motion, grid, overlap and varying widths. Check sample alpha separately from resolved appearance.
+- [x] **10C · Measure.** Run supervised Vulkan and DX12 release pilots first. Keep paired GPU profiling and serial measurements separate. Track storage, calls, robust timing summaries and the effect of each added filter.
+- [x] **10D · Review integration.** Check submission, skinning, bypass and fallback capabilities. Record limits and recommend how to proceed at Checkpoint E.
+
+**Admission estimate.** One frozen view per process, no concurrent resize or glow allocation. At 1080p the four-sample RGBA16F and Depth32Float reference costs 95 MiB, owner/depth and packed output 64 MiB each. Allow 128 MiB each for winners and lane readback, 64 MiB for tables and staging overhead, plus 3,072 MiB for the headless app. Use the Stage 9 guard of 4,096 MiB peak growth, 512 MiB resize allowance and 2,048 MiB reserve. Recheck before expanding. A four-lane 4K output alone needs 253 MiB and the audit buffer 506 MiB. Check binding limits before attempting either.
+
+### Stage 10 results
+
+**Checkpoint E approved.** Keep Classic as the default and fallback. Standard improves distant silhouette control, but removing the second instance did not pay for generating and delivering the new contours in these tests. Keep Standard and Enhanced as research references. Revisit them when the renderer already has reusable per-character surfaces. The viewer, Photographrwr and graphics presets are unchanged.
+
+#### Matched opaque controls
+
+Base `b169c1d` plus [test-only diagnostics](../../crates/bevy_voxel_anim/src/render/surface/tests/overlap/visible/review/sparse_trial/outlines/decision.rs). All five paths use the same frozen posed points, camera, direct submission, RGBA16F target and four MSAA lanes. Classic draws both billboard instances. Main only drops all outlines. D adds only limb separation. E adds only the silhouette. Standard combines them. The optional Enhanced glow and Stage 9 jump propagation are outside these measurements.
+
+The [filter](../../crates/bevy_voxel_anim/src/render/surface/tests/overlap/visible/review/sparse_trial/outlines/decision/lines.wgsl) visits every overlapping owner in a padded tile. Each 16 × 16 workgroup loads a 24 × 24 depth patch for one owner and lane at a time. Internal lines use a square neighbourhood and the 2.5-unit depth gap. External lines use bounded Euclidean distance. Keep the [approved width rule](#distance-scaling-results), a quarter of projected voxel width clamped to 1.25–4 px outside and half that width inside. The nearest body wins, with later draws winning equal depths. Only black lines in front contribute. Multiplication of their transmittances is specific to this opaque black-ink comparison.
+
+**Correctness.** The [sample audit](ref/plan_00033_10_samples.csv) covers 99 comparisons and 374,556,744 lane checks. No RGBA channel exceeded the existing 1.1 byte tolerance. Peak absolute error was 0.603 byte or less. The audit compares GPU output to independent CPU masks over the main-only hardware colour and alpha. Classic has a different silhouette by design. They cannot distinguish two owners contributing identical black ink. Keep the [ownership diagnostics](#stage-6-results) and [transparent overlap controls](#stage-7-results) for that purpose.
+
+- Both backends passed near, far, overlapping pair, full and partial grid controls. Standard covered 219,546 samples on the 1080p full grid and 543,170 on the partial grid on both backends. A one-character width pulse in the 800 × 600 trio changed Standard coverage from 52,004 to 54,106 samples and back to 52,004. It rebuilt the style bindings on the same extraction. Live animation of widths in the viewer remains untested.
+- Checked seven playback poses, three zoom positions and two additional orbit views on Vulkan, plus the middle playback pose on DX12. These samples check gaps and coverage at specific poses. Continuous motion and perceived shimmer still need viewer review if adopted.
+- The first DX12 full grid failed at one lane and reproduced on a second run. At (952, 832), lane 0, draw 44, subtracting two rounded view distances gave 2.5 for a gap of 2.499938. The difference added a false internal line in the CPU reference. Compare positive reverse depths with `near × (source − centre) ≥ 2.5 × centre × source` in WGSL and use double precision distances for the CPU check. Both backends passed without relaxing tolerance. Reproduce the threshold discrepancy with `RWR_LEGACY_GAP=1`.
+
+#### Timing and storage
+
+GPU times in ms. The last two columns measure the additional cost of each filter when the other is present. They are differences of medians between otherwise matched render chains.
+
+| Backend and view | Classic | Main only | D | E | Standard | Add D to E | Add E to D |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Vulkan 800 × 600 full | 0.432 | 0.166 | 0.278 | 0.291 | 0.437 | 0.146 | 0.159 |
+| Vulkan 1080p near | 0.041 | 0.037 | 0.328 | 0.328 | 0.374 | 0.046 | 0.047 |
+| Vulkan 1080p pair | 0.063 | 0.044 | 0.359 | 0.359 | 0.445 | 0.086 | 0.086 |
+| Vulkan 1080p full | 0.391 | 0.167 | 0.478 | 0.493 | 0.667 | 0.174 | 0.189 |
+| Vulkan 1080p partial | 0.558 | 0.224 | 0.708 | 0.754 | 1.277 | 0.523 | 0.569 |
+| DX12 800 × 600 full | 0.429 | 0.163 | 0.301 | 0.475 | 0.527 | 0.052 | 0.226 |
+| DX12 1080p near | 0.041 | 0.029 | 0.943 | 0.948 | 0.954 | 0.006 | 0.011 |
+| DX12 1080p pair | 0.059 | 0.037 | 0.979 | 0.982 | 0.993 | 0.011 | 0.014 |
+| DX12 1080p full | 0.385 | 0.163 | 1.075 | 1.128 | 1.183 | 0.054 | 0.108 |
+| DX12 1080p partial | 0.536 | 0.217 | 1.369 | 1.487 | 1.732 | 0.245 | 0.363 |
+
+**Where the time went.** The 1080p full grid saved 0.224 ms on Vulkan and 0.222 ms on DX12 by removing the second instance. In Vulkan / DX12 order, Standard spent 0.200 / 0.191 ms gathering surfaces, 0.395 / 0.880 ms filtering and 0.072 / 0.112 ms delivering the four lanes. The filter still covers the viewport for one character and visits more owner lists in crowded tiles. On the 800 × 600 Vulkan grid the difference between Classic and Standard was only 0.005 ms. Repeating both grid sizes in fresh processes preserved the result. Separate profiling cannot establish the cause of the DX12 difference.
+
+Serial ms from encoder creation through submission and completion. Each pair is median / p95. [Per-block results](ref/plan_00033_10_cost.csv) include all controls, timestamps, calls and allocation counts. Draws and dispatches below apply to D, E and Standard. Classic and main only use one indexed draw per visible character and zero outline dispatches.
+
+| View | Vulkan Classic | Vulkan Standard | DX12 Classic | DX12 Standard | Draws + dispatches | Working buffers |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 800 × 600 full | 0.523 / 0.833 | 0.653 / 2.301 | 0.600 / 1.581 | 0.885 / 3.126 | 275 + 4 | 17.1 MiB |
+| 1080p near | 0.105 / 0.221 | 0.497 / 0.694 | 0.124 / 0.613 | 1.310 / 3.972 | 2 + 2 | 69.7 MiB |
+| 1080p pair | 0.110 / 0.149 | 0.571 / 0.895 | 0.152 / 0.398 | 1.336 / 4.063 | 3 + 3 | 71.3 MiB |
+| 1080p full | 0.533 / 1.290 | 0.882 / 1.753 | 0.537 / 1.406 | 1.567 / 4.185 | 275 + 3 | 68.1 MiB |
+| 1080p partial | 0.653 / 0.970 | 1.535 / 2.223 | 0.707 / 2.657 | 2.208 / 4.526 | 212 + 4 | 82.8 MiB |
+
+The working subtotal includes winners, slots, rectangles, expanded bins and packed output. Attachments, other fixture resources and staging are additional. The output alone costs 63.3 MiB at 1080p. Peak observed whole-board growth across the 57 successful supervised runs was 996 MiB. All recovered. The two earlier threshold failures are excluded from timings. Defer 4K until the 253 MiB output and 506 MiB audit readback can be safely split or qualified against binding limits.
+
+**Reproduction.** Use the [Stage 2 supervisor](#stage-2-reproduction) and admission settings above on the RTX 5070 Ti, driver 617.42. Set `RWR_CAMERA_HDR=1` and run `RWR_OUTLINE_PASS=decision` for the 513 × 387 pilot and lane checks, then `decision-gpu` and `decision-serial` separately. Use fresh output paths. The measured release test executable had SHA-256 `d097845bbcdabe2db1da13014c95da137eb73324b463ad1f3d8a7d19b83fdcdc`. Local logs are under `target/screen-space-outlines/b169c1d-decision/`.
+
+Each process ran the five controls forwards then backwards with 12 warmups and 24 measured samples per control per block. Both full grids ran twice for four blocks each. Tables use the median of block medians and median of block p95s. Timestamp resolution and readbacks run outside the measured work. These isolated render chains exclude skinning, building bins and widths, Bevy updates and presentation. Desktop activity and serial tails limit small comparisons. Do not translate the differences into viewer FPS.
+
+#### Integration checks and limits
+
+`cargo fmt --all --check` passed. `cargo test --release --locked -p bevy_voxel_anim --features visibility-probe --lib` passed 187 tests with 106 ignored. The focused release Clippy check with `--lib --tests --no-deps` completed with 44 existing test-build warnings including three library duplicates. After renaming local bounds in the failure report, the final binary passed a fresh 1080p full grid on both backends with 71,344 internal, 148,202 external and 219,546 combined samples each. These two confirmations are separate from the timing series.
+
+- With `RWR_OUTLINE_INDIRECT=1`, all native samples matched direct drawing for both one and two instances on 274 draws at 800 × 600 on both backends. The test preserves the even character slot and submits one indexed indirect command per character. Production multi-draw grouping and the compacted argument writer still draw two instances. `RWR_OUTLINE_PULSE=1` enables the width test.
+- Build with `cargo build --release --locked --bin animatrwr`. Under the same supervisor run `animatrwr benchmark --headless --preset quick --grid full --skeleton off --package game/vanilla` with the options below. Each Vulkan Classic control completed 250 playing and 250 paused frames at 800 × 600, 4× MSAA, 274 models, 577,013 points and zero missing or fallback frames. All three recovered. One run per profile confirms routing and playback only.
+
+| Options | Active path | Playing median / p95 (ms) | Paused median / p95 (ms) |
+| --- | --- | ---: | ---: |
+| `--graphics low --submission direct` | Vertex direct | 2.167 / 3.352 | 2.135 / 3.285 |
+| `--graphics medium --submission indirect` | Compute indirect | 2.143 / 3.211 | 2.145 / 3.271 |
+| `--graphics high` | Compute indirect, 137,000 compacted members | 1.961 / 3.177 | 1.947 / 3.022 |
+
+The frozen trial takes the posed geometry before High compaction. Release tests cover compaction bypass for unsupported cameras, jobs, limits and capacity. No unsupported hardware was forced. Keep Classic when surface storage, compute or MSAA support is missing. Before offering a viewer switch, verify live fallback, Low vertex-skinned capture, High bypass and compacted multi-draw, transparency, moving width changes and Enhanced effects together. Do not infer these from the opaque trial.
+
+**Carry forward to Plan 25.** Preserve per-character, per-lane depth and identity, stable tie handling, independent translucent surfaces and the threshold regression. Use the [hardware references](#stage-2-results) and [overlap captures](#stage-7-results) to check geometry first. Compare incremental filter and delivery costs with surfaces already available before deciding whether to replace Classic.
 
 **Checkpoint E** — Compare the cost of the second billboard layer with the full cost of surface capture, outline generation and composition. Decide whether to retain the current renderer, offer a screen-space option or pursue a replacement. Review hardware requirements and fallback behaviour with [Plan 27](plan_00027_point_cloud_render_strategies.md) before changing defaults.
 
 ### Handover to compute rasterisation
 
-- [ ] Record the Checkpoint E choice, accepted visual differences and hardware fallback. Include the sample fields, depth and tie rules, test scenes, reference hashes, ownership diagnostics and measured frame and memory costs. Distinguish requirements from implementation details such as an 8-byte record or a specific tile size.
-- [ ] Start [Plan 25 · Stage 1](plan_00025_compute_rasterisation.md#stage-1--measure-visibility-and-define-the-workload) with those references. Compare hardware and compute winners before changing the outline algorithm. If D or E is rejected, carry the two-layer reference and failure cases forward. Production adoption is a separate decision.
+- [x] Retain Classic for its sharp edges, lower measured cost and hardware compatibility. Accept its thinner silhouettes at range for now. Keep the [1.25–4 px exterior](#distance-scaling-results) and [optional glow](#glow-comparison) as visual targets for later experiments.
+- [x] Carry the [paired image hashes](ref/plan_00033_1c.csv), [hardware depth and coverage](#stage-2-results), [owner diagnostics](#stage-6-results), [overlap tests](#stage-7-results) and [time and memory costs](#timing-and-storage) into Plan 25. Preserve character and point identity, depth and deterministic ties per MSAA lane. The 8-byte record and tile dimensions can change.
+- [ ] Start [Plan 25 · Stage 1](plan_00025_compute_rasterisation.md#stage-1--measure-visibility-and-define-the-workload) with those references. Compare hardware and compute winners before changing the outline algorithm. Carry the two-layer reference and failure cases forward. Production adoption is a separate decision.
 
 ## Review log
 
@@ -830,4 +909,4 @@ At 4K, five full-screen jumps with nine reads and one write of four bytes per pi
 | B · Limb separation | [Results](#stage-4-results) · `b570783` plus diagnostics | Approved tiled direct for internal contours. The user finds the new edges rougher than the enlarged quads. Compare edge shape before tuning widths. |
 | C · Ownership and quality | [Results](#stage-6-results) · `b63dd82` plus diagnostics | Approved two distinct owners for approximate effects and independent expansion for exact transparency. |
 | D · Visual review | [Stage 8](#stage-8-results) and [distance scaling](#distance-scaling-results) · `f83e39f` plus diagnostics | C approved for ordinary width, with a 1.25–4 px exterior. [Preset design](#outline-presets) accepted. Checkpoint D signed off. Keep the Stage 8 glow and static cues for comparison and revisit tuning in the viewer. |
-| E · Recommendation | | |
+| E · Recommendation | [Stage 10 results](#stage-10-results) · `b169c1d` plus diagnostics | Approved. Retain Classic as default and fallback. Carry Standard and Enhanced into Plan 25 as research references. |
