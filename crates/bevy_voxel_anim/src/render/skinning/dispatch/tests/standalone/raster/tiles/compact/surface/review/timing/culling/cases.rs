@@ -1,6 +1,7 @@
 //! Correctness first. Keep the control and both trial allocations independent
 //! during transitions so that one path cannot seed another's centres.
 mod bones;
+mod clusters;
 use super::*;
 use bevy_rwr_assets::VoxelPosition;
 

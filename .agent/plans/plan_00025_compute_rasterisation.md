@@ -1,6 +1,6 @@
 # animatrwr — Compute rasterisation for animated point clouds
 
-**Status** — [Stage 0 verified](#0c--verify-parity) · [Stage 1 measured](#stage-1-results) · Checkpoint A approved · [Stage 2 verified](#stage-2-results) · [Stage 3 verified](#stage-3-results) · [Stage 3.5B measured](#35b-results) · [Windows release verified](#windows-release-verification) · [Stage 4C measured](#4c-results) · [4D approved](#4d2-results) · [Stage 5 complete · Checkpoint B approved](#stage-5-results) · [6A verified](#6a-results) · [6B verified](#6b-results) · [6B.5 A retained](#6b5-results) · [6C verified](#6c-results) · [6D measured](#6d-results) · [Checkpoint C approved](#checkpoint-c-decision) · [7A measured](#7a-results) · [7A.5 reviewed](#7a5-results) · [7B reviewed](#7b-results) · [Plan 33 · Checkpoint E approved](archive/plan_00033_screen_space_outlines.md#stage-10-results)
+**Status** — [Stage 0 verified](#0c--verify-parity) · [Stage 1 measured](#stage-1-results) · Checkpoint A approved · [Stage 2 verified](#stage-2-results) · [Stage 3 verified](#stage-3-results) · [Stage 3.5B measured](#35b-results) · [Windows release verified](#windows-release-verification) · [Stage 4C measured](#4c-results) · [4D approved](#4d2-results) · [Stage 5 complete · Checkpoint B approved](#stage-5-results) · [6A verified](#6a-results) · [6B verified](#6b-results) · [6B.5 A retained](#6b5-results) · [6C verified](#6c-results) · [6D measured](#6d-results) · [Checkpoint C approved](#checkpoint-c-decision) · [7A measured](#7a-results) · [7A.5 reviewed](#7a5-results) · [7B reviewed](#7b-results) · [7C reviewed](#7c-results) · [Plan 33 · Checkpoint E approved](archive/plan_00033_screen_space_outlines.md#stage-10-results)
 
 Can we render **10 million animated points at 60 FPS** while keeping the silhouettes, colours, internal outlines and transparent captures of the billboard renderer? Treat this as a research target. Establish how the cost changes with point count, screen coverage, animation and camera count before choosing a production path.
 
@@ -31,8 +31,8 @@ Can we render **10 million animated points at 60 FPS** while keeping the silhoue
 | 7A | [Cull whole characters](#7a--cull-whole-characters) | [Measured](#7a-results) |
 | 7A.5 | [Coarse CPU culling and GPU refinement](#7a5--coarse-cpu-culling-and-gpu-refinement) | [Reviewed · Retain posed boxes](#7a5-results) |
 | 7B | [Cull individual bones](#7b--cull-individual-bones) | [Reviewed · Keep 7A](#7b-results) |
-| 7C | [Group nearby points within each bone](#7c--group-nearby-points-within-each-bone) | Next · Review before 7D |
-| 7D | [Test hierarchical depth rejection](#7d--test-hierarchical-depth-rejection) | Pending |
+| 7C | [Group nearby points within each bone](#7c--group-nearby-points-within-each-bone) | [Reviewed · Keep 7A](#7c-results) |
+| 7D | [Test hierarchical depth rejection](#7d--test-hierarchical-depth-rejection) | Next |
 | 7E | [Explore distance-based reduction](#7e--explore-distance-based-reduction) | Optional · Reduced detail |
 | 8 | [Scale to millions of points](#stage-8--scale-to-millions-of-points) | Pending · D |
 | 9 | [Integrate with Bevy](#stage-9--integrate-with-bevy) | Conditional |
@@ -396,11 +396,7 @@ Ran the 3.5A Photographrwr shot from that directory with just the Windows system
 
 **Local evidence at `452bb0a`.** On the RTX 5070 Ti, `vulkaninfo` reported 32 lanes per [Vulkan subgroup](https://docs.vulkan.org/guide/latest/subgroups.html), compute and fragment support, and 11 operation categories including arithmetic, ballot, shuffle, vote and partitioned operations. It also reported `shaderSubgroupExtendedTypes = true`. Treat 32 as a measurement on this device. Use the actual subgroup size in the shader.
 
-After Stage 4, try one WESL implementation across Vulkan and DX12 with DXC. Keep Stage 3.5 timings independent of this experiment.
-
-- [ ] Check [wgpu subgroup support](https://docs.rs/wgpu/30.0.0/wgpu/struct.Features.html#associatedconstant.SUBGROUP) on each adapter and device. Compile and run small probes for 64-bit reductions and grouping lanes by destination. Native Vulkan support and successful 64-bit atomics alone do not establish that these operations work through WESL, Naga and both backends.
-- [ ] When active lanes share a pixel **and MSAA sample**, reduce the packed winning keys and issue one global atomic from an elected lane. If 64-bit reduction is unavailable, reduce depth first, then priority among matching depths. For mixed destinations, keep individual writes until grouping by address proves worthwhile.
-- [ ] Compare winner IDs, depths and atomic counts with the portable reference. Measure grouping overhead on sparse, dense and hotspot cases and real billboard footprints.
+[Plan 38](plan_00038_subgroup_and_wave_research.md) owns the future capability probes and experiments with projection, compaction, winner reduction and mask writes. Keep these separate from Stage 3.5 timings and the 7D baseline.
 
 ## Stage 4 — Match billboard coverage and MSAA
 
@@ -1081,12 +1077,45 @@ The raised hand kept 774 points, the hat 1,050 and crossed limbs all 1,923. Addi
 
 ### 7C — Group nearby points within each bone
 
-- [ ] Build immutable clusters within one rigid bone. Start with 64 points, then compare 32 and 128 at the same point count. Record partially filled groups, bound sizes and metadata bytes per model. Share static data across instances.
-- [ ] Compare original order with a spatial order such as Morton order. Time reordering alone with rejection disabled, then enable cluster tests. Preserve the original point ID, character, layer and tie priority through an explicit remap. Keep the source model unchanged.
-- [ ] Compare a visibility bit per cluster with a compact list of surviving jobs. Try one workgroup per cluster first. Consider GPU-written dispatch counts only if empty workgroups are costly. Exercise empty lists, tails, page boundaries and capacity overflow.
-- [ ] Test a dense torso, thin limbs, scattered points, repeated models with independent poses and equal-depth points in different clusters. Include a fully visible grid where every cluster survives.
+- [x] Build immutable clusters within one rigid bone. Start with 64 points, then compare 32 and 128 at the same point count. Record partially filled groups, bound sizes and metadata bytes per model. Share static data across instances.
+- [x] Compare original order with a spatial order such as Morton order. Time reordering alone with rejection disabled, then enable cluster tests. Preserve the original point ID, character, layer and tie priority through an explicit remap. Keep the source model unchanged.
+- [x] Compare a visibility bit per cluster with a compact list of surviving jobs. Try one workgroup per cluster first. Consider GPU-written dispatch counts only if empty workgroups are costly. Exercise empty lists, tails, page boundaries and capacity overflow.
+- [x] Test a dense torso, thin limbs, scattered points, repeated models with independent poses and equal-depth points in different clusters. Include a fully visible grid where every cluster survives.
 
 **Review before 7D** — Select the simplest full-detail strategy supported by the timings. Record the point distribution, survivor fraction, list traffic and worst regression. Carry the unculled control forward even if no cluster size wins.
+
+#### 7C results
+
+**Review decision · Carry 7A’s posed character boxes into 7D.** Keep the unculled control. None of the cluster sizes earned back its projection cost on the partial grid or disjoint cameras. Keep clusters available for the opaque wall experiment where one occluder could hide much more of a model. Defer GPU-written dispatch counts. Even the compact list with zero empty groups and its preparation excluded was slower on the grids. [Plan 38](plan_00038_subgroup_and_wave_research.md#stage-2--revisit-projection-and-culling) can revisit this with contiguous projection and wave operations.
+
+**Method.** The [layout](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/tests/standalone/raster/tiles/compact/surface/review/timing/culling/cases/clusters/layout.rs) partitions each rigid bone in source order or in stable Morton order using nine bits per axis. Instances sharing a source range reuse its immutable boxes, spans and local IDs. Poses and skin destinations stay independent. The [replay](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/tests/standalone/raster/tiles/compact/surface/review/timing/culling/cases/clusters.rs) tests 64, 32 and 128 points per group. For each width and order, run all groups first. Then test boxes against the remaining planes on the CPU with 7B’s near plane, outline shift and padding. Compare a packed visibility bit per job with a compact CPU list that launches only survivors. The [shader](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/tests/standalone/raster/tiles/compact/surface/review/timing/culling/cases/clusters.wesl) skins the union and writes both projection layers at their original point ranks.
+
+**Static cost for 274 models and 577,013 points.** Includes 4 bytes per local ID, 8 per span and 32 per CPU box. Excludes allocator overhead and per-instance work. Diagonals are means in model units. See [layout data](ref/plan_00025_clusters_layout.csv).
+
+| Width | Clusters | Short groups | Mean diagonal, source → Morton | Static MB | Per model, bytes |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 64 | 11,271 | 4,591 | 11.18 → 10.41 | 2.76 | 2,172–28,016 |
+| 32 | 20,300 | 4,524 | 10.08 → 8.53 | 3.12 | 2,292–31,696 |
+| 128 | 7,013 | 4,608 | 11.79 → 11.40 | 2.59 | 2,148–26,176 |
+
+**GPU time through projection, µs.** Source order with 64-point groups. Each cell gives Vulkan / DX12. Average of forward and reverse medians except for the full grid, where the forward A/A controls differed by 813 µs on Vulkan and 307 µs on DX12. Use the reverse run alone for that row. [Timing data](ref/plan_00025_clusters_timing.csv) retains both directions, serial latency, phase timings and every size and ordering.
+
+| Scene | Points retained | 7A | Grouped, no rejection | Mask | Compact |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Torso | 1,149 / 1,923 (59.8%) | 15.0 / 8.5 | 13.5 / 6.5 | 18.2 / 8.3 | 17.8 / 8.2 |
+| Boots | 335 / 1,923 (17.4%) | 14.7 / 8.3 | 13.3 / 6.4 | 18.0 / 8.4 | 17.6 / 8.2 |
+| Full grid | 577,013 / 577,013 (100.0%) | 473.1 / 411.5 | 587.3 / 521.1 | 647.9 / 612.1 | 603.1 / 567.2 |
+| Partial grid | 405,531 / 436,478 (92.9%) | 379.2 / 363.7 | 474.5 / 447.6 | 500.5 / 458.4 | 458.8 / 430.0 |
+| Disjoint views | 154,472 / 172,489 (89.6%) | 184.2 / 292.7 | 216.3 / 346.7 | 222.4 / 358.5 | 213.2 / 335.7 |
+
+- **Partial grid.** The compact list kept 7,961 of 8,558 clusters. Morton kept 7,958, saving just 62 more points. With source order, Vulkan skinning fell from 18.2 to 15.8 µs while projection rose from 360.4 to 445.3 µs. DX12 skinning fell from 13.2 to 10.3 µs while projection rose from 350.0 to 419.7 µs. The no-rejection control shows the overhead was already present with grouping, extra lookups and changed workgroup scheduling.
+- **List costs.** For that view the skin and projection lists together occupied 127,376 bytes compact or 139,068 bytes masked, with one projection job shared by both layers. Median CPU construction across runs took 51.6 and 59.6 µs respectively (200 builds per run). Inputs were resident during GPU and serial timings. Live uploads and rebuilding bind groups would cost extra. See [work counts and preparation time](ref/plan_00025_clusters_work.csv).
+- **Close views.** Grouping alone improved the small GPU intervals. With rejection enabled, skipped ranks require cleared projection records. Even skipping 82.6% of boots transforms did not produce a consistent benefit across both backends.
+- **Worst regressions.** Excluding the unstable 64-point full-grid pair, the largest increases over the matching 7A medians were 37.8% on Vulkan (partial, 128-point Morton mask) and 55.1% on DX12 (full, 128-point source mask). The full grid kept every cluster at every width.
+
+**Correctness.** All [fixtures](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/tests/standalone/raster/tiles/compact/surface/review/timing/culling/cases/clusters/fixtures.rs) matched the same-backend unculled projection records byte for byte, including rank, depth, coverage, colour and layer. Checked retained and cleared centres separately. The synthetic fixture crosses index 65,535, puts equal-depth colours in separate source groups, exercises tails and a thin limb, and reuses one model with independent poses and two cameras. An empty view issued no skin jobs. The capacity test accepts the exact limit and rejects one group beyond it, selecting the posed fallback in the harness. Final raster and composition remain outside these timings.
+
+**Reproduction · `f99d999` plus 7C.** Follow [7A’s release and guard settings](#7a-results) with `profile_cluster_culling`. Both pilots and all four measured runs recovered on the RTX 5070 Ti. Peak measured growth above idle was 325 MiB on Vulkan and 567 MiB on DX12. Logs live under `target/compute-rasterisation/f99d999/`. The historical 6C staged captures matched all 23 manifest cases per backend with declared settings and four source hashes (`experiments/compute-rasterisation/f99d999/hash-*.json`). Fresh projection checks establish 7C parity separately. Release library tests passed (210 active, 134 ignored), workspace formatting passed and focused release Clippy retained 45 existing warnings.
 
 ### 7D — Test hierarchical depth rejection
 

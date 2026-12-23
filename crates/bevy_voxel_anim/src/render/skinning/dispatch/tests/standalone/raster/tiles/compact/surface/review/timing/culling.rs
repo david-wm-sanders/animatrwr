@@ -162,11 +162,44 @@ fn count(n: usize) -> u32 {
 enum ProjectionMode<'a> {
     Normal,
     Character,
+    Clusters {
+        kernel: &'a ComputePipeline,
+        bindings: &'a [(u32, &'a Buffer)],
+        ranges: &'a [[u32; 2]],
+        rejects: bool,
+    },
     Bones {
         kernel: &'a ComputePipeline,
         masks: &'a Buffer,
         ranges: Option<&'a [Buffer; 2]>,
     },
+}
+
+impl ProjectionMode<'_> {
+    // The spare phase word carries the address or plane bits expected
+    // by this variant. Cluster dispatches can skip an entire draw.
+    fn dispatch(
+        &self,
+        selected: &Masks,
+        view: usize,
+        slot: usize,
+        draws: &[Instance],
+    ) -> (u32, u32) {
+        let index = view * draws.len() + slot;
+        let phase = match self {
+            Self::Clusters { ranges, .. } => return ranges[index].into(),
+            Self::Bones { .. } => count(index + draws.len()),
+            _ if selected.planes.is_empty() => count((view + 1) * selected.stride * 32 + slot),
+            _ => u32::from(selected.planes[index]),
+        };
+        let groups = match self {
+            Self::Bones {
+                ranges: Some(_), ..
+            } => count(MAX_BONES),
+            _ => count(draws[slot].points.len()).div_ceil(THREADS),
+        };
+        (phase, groups)
+    }
 }
 
 impl Scratch {
@@ -311,7 +344,9 @@ impl Scratch {
         let pipeline = match mode {
             ProjectionMode::Normal => &pipes.project[0],
             ProjectionMode::Character => &pipes.project[1],
-            ProjectionMode::Bones { kernel, .. } => kernel,
+            ProjectionMode::Bones { kernel, .. } | ProjectionMode::Clusters { kernel, .. } => {
+                kernel
+            }
         }
         .clone();
         let mut groups = Vec::new();
@@ -323,13 +358,19 @@ impl Scratch {
             replay.bytes += records.size();
             // A rejected draw must leave zero footprints for the flat bin scan.
             // Skip clearing only when every rank is overwritten unconditionally.
-            if !matches!(mode, ProjectionMode::Normal)
-                || (0..draws.len()).any(|i| !selected.has(v + 1, i))
+            if !matches!(
+                mode,
+                ProjectionMode::Normal | ProjectionMode::Clusters { rejects: false, .. }
+            ) || (0..draws.len()).any(|i| !selected.has(v + 1, i))
             {
                 clear.push(records.clone());
             }
             for (i, d) in draws.iter().enumerate() {
                 if !selected.has(v + 1, i) {
+                    continue;
+                }
+                let (phase, groups_x) = mode.dispatch(selected, v, i, draws);
+                if groups_x == 0 {
                     continue;
                 }
                 let params = Draw {
@@ -341,15 +382,7 @@ impl Scratch {
                     centre_start_or_layers: self.starts[i],
                     count: count(d.points.len()),
                     flags: d.flags,
-                    // Only the GPU selection shader reads the slot address.
-                    // Carry 7A.5 plane bits in the same word for future refinement.
-                    phase: if matches!(mode, ProjectionMode::Bones { .. }) {
-                        count((v + 1) * draws.len() + i)
-                    } else if selected.planes.is_empty() {
-                        count((v + 1) * selected.stride * 32 + i)
-                    } else {
-                        u32::from(selected.planes[v * draws.len() + i])
-                    },
+                    phase,
                     rank_start: self.starts[i] * 2,
                     outline_shift: (*transform.forward() * 2.5).to_array(),
                     outline_color: 0xff00_0000,
@@ -366,15 +399,16 @@ impl Scratch {
                     (2, &self.points),
                     (3, records),
                 ];
-                let mut groups_x = count(d.points.len()).div_ceil(THREADS);
                 match mode {
                     ProjectionMode::Normal => {}
+                    ProjectionMode::Clusters { bindings, .. } => {
+                        inputs.extend_from_slice(bindings);
+                    }
                     ProjectionMode::Character => inputs.push((15, &self.masks)),
                     ProjectionMode::Bones { masks, ranges, .. } => {
                         inputs.push((5, masks));
                         if let Some([spans, ids]) = ranges {
                             inputs.extend([(8, spans), (9, ids)]);
-                            groups_x = count(MAX_BONES);
                         }
                     }
                 }

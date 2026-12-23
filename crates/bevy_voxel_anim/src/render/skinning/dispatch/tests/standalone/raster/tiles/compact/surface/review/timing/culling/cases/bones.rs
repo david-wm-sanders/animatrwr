@@ -77,7 +77,7 @@ impl Layout {
     }
 }
 
-fn remaining(actor: &Character, view: &View) -> u32 {
+pub(super) fn remaining(actor: &Character, view: &View) -> u32 {
     let Some(bounds) = actor.bounds else {
         return u32::from(coarse::ALL);
     };
@@ -462,7 +462,7 @@ impl TrialB<'_> {
     }
 }
 
-fn compare(gpu: &RenderResources, scratch: &Scratch, reference: &[Vec<u8>], name: &str) {
+pub(super) fn compare(gpu: &RenderResources, scratch: &Scratch, reference: &[Vec<u8>], name: &str) {
     for (v, buf) in scratch.records.iter().enumerate() {
         let got = read_buffer(gpu, buf);
         if let Some(i) = got.iter().zip(&reference[v]).position(|(x, y)| x != y) {

@@ -180,7 +180,7 @@ Start with a 400 × 300 visibility grid for an 800 × 600 image. A quarter as ma
 
 - [ ] Compare spread-out and stacked footprints with matched sample visits. Measure updates per distinct pixel and sample, plus mask writes per word. Use timings to establish whether collisions actually stall the GPU.
 - [ ] Try an atomic load before `atomicMax` to skip already beaten depth updates. Measure the extra load on sparse scenes. Preserve equal-depth ownership rules in any diagnostic path.
-- [ ] Where supported, combine depths targeting the same pixel **and sample** within a subgroup. Separately combine mask bits targeting the same word. Compare each with the portable implementation.
+- [ ] Where supported, combine depths targeting the same pixel **and sample** within a subgroup. Separately combine mask bits targeting the same word. Compare each with the portable implementation. Coordinate the shader probes and matched workloads with [Plan 38](plan_00038_subgroup_and_wave_research.md#stage-3--reduce-atomic-contention).
 
 **Checkpoint C** — Choose whether tile ownership is worth its setup cost. Record adapter requirements and the fallback. Revisit fusion only if scan time or intermediate traffic remains material.
 
