@@ -66,7 +66,7 @@ impl BoneBounds {
         Ok(corners)
     }
 
-    fn posed(&self, matrices: &[Mat4; MAX_BONES]) -> Aabb {
+    pub(super) fn posed(&self, matrices: &[Mat4; MAX_BONES]) -> Aabb {
         let mut min = Vec3A::INFINITY;
         let mut max = Vec3A::NEG_INFINITY;
         for &(bone, bounds) in self.0.iter() {
@@ -81,7 +81,7 @@ impl BoneBounds {
     }
 }
 
-fn padded(mut bounds: Aabb, transform: &GlobalTransform, size: f32) -> Option<Aabb> {
+pub(super) fn padded(mut bounds: Aabb, transform: &GlobalTransform, size: f32) -> Option<Aabb> {
     // The shader adds a world-space square after the character transform.
     // Its half diagonal encloses all corners for any camera orientation.
     let basis = transform.affine().matrix3;

@@ -49,13 +49,13 @@ pub(super) fn register(render: &mut SubApp, masked: bool) {
 // The x axis's fourth component distinguishes a box from a sphere alone.
 #[repr(C)]
 #[derive(Clone, Copy, Default, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
-struct Bounds {
+pub(super) struct Bounds {
     sphere: Vec4,
     axes: [Vec4; 3],
 }
 
 impl Bounds {
-    fn new(
+    pub(super) fn new(
         world: &GlobalTransform,
         aabb: Option<&Aabb>,
         sphere: Option<&Sphere>,

@@ -1,0 +1,369 @@
+//! Stage 7A. Compare whole-character rejection before staged skinning
+//! and projection. The control keeps every eligible draw in original order.
+mod cases;
+use super::*;
+use crate::{
+    bounds::{BoneBounds, padded},
+    render::visibility::Bounds,
+};
+use bevy::camera::primitives::{Aabb, Frustum, Sphere};
+use std::time::Instant;
+
+const VISIBILITY: &str = include_str!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/src/voxel_visibility.wesl"
+));
+// Projection-only replay. Use the otherwise empty binning clock channel.
+const MASK: usize = BIN;
+
+#[derive(Clone, Copy, PartialEq)]
+enum Selection {
+    All,
+    Cpu,
+    Gpu,
+}
+
+struct View {
+    camera: Camera,
+    frustum: Frustum,
+    eligible: Vec<bool>,
+}
+
+impl View {
+    fn new(camera: Camera, eligible: Vec<bool>) -> Self {
+        let frustum = camera
+            .projection
+            .compute_frustum(&GlobalTransform::from(camera.view));
+        Self {
+            camera,
+            frustum,
+            eligible,
+        }
+    }
+}
+
+struct Character {
+    world: GlobalTransform,
+    bounds: Option<Aabb>,
+}
+
+impl Character {
+    fn posed(draw: &Instance, bones: &BoneBounds) -> Self {
+        let world = GlobalTransform::from(draw.world);
+        let size = crate::SkinnedUniforms::default()
+            .dimensions()
+            .unwrap()
+            .max_width();
+        Self {
+            world,
+            bounds: padded(bones.posed(&draw.pose), &world, size),
+        }
+    }
+
+    fn intersects(&self, frustum: &Frustum) -> bool {
+        let Some(bounds) = &self.bounds else {
+            return true;
+        };
+        let affine = self.world.affine();
+        let sphere = Sphere {
+            center: affine.transform_point3a(bounds.center),
+            radius: self.world.radius_vec3a(bounds.half_extents),
+        };
+        frustum.intersects_sphere(&sphere, false)
+            && frustum.intersects_obb(bounds, &affine, true, false)
+    }
+}
+
+struct Masks {
+    stride: usize,
+    bits: Vec<u32>,
+}
+
+impl Masks {
+    fn build(views: &[View], actors: &[Character], test: bool) -> Self {
+        let stride = actors.len().div_ceil(32);
+        let mut bits = vec![0; (views.len() + 1) * stride];
+        for (v, view) in views.iter().enumerate() {
+            assert_eq!(view.eligible.len(), actors.len());
+            for (slot, actor) in actors.iter().enumerate() {
+                if view.eligible[slot] && (!test || actor.intersects(&view.frustum)) {
+                    let bit = 1 << (slot % 32);
+                    bits[slot / 32] |= bit;
+                    bits[(v + 1) * stride + slot / 32] |= bit;
+                }
+            }
+        }
+        Self { stride, bits }
+    }
+
+    fn has(&self, row: usize, slot: usize) -> bool {
+        self.bits[row * self.stride + slot / 32] & (1 << (slot % 32)) != 0
+    }
+}
+
+struct Pipelines {
+    renderer: Rasteriser,
+    visibility: ComputePipeline,
+    masked_skin: ComputePipeline,
+    project: [ComputePipeline; 2],
+}
+
+impl Pipelines {
+    fn new(renderer: Rasteriser) -> Self {
+        let gpu = &renderer.gpu;
+        Self {
+            visibility: kernel(gpu, VISIBILITY, "visibility", None),
+            masked_skin: kernel(gpu, SKIN_CENTRES, "skin_centres", Some("MASKED_SKINNING")),
+            project: [None, Some("CULL")].map(|feature| kernel(gpu, SOURCE, "project", feature)),
+            renderer,
+        }
+    }
+}
+
+// Reuse these allocations across turns, reveals and slot replacements.
+// Centre ranges follow draw order, even for two poses of one source page.
+struct Scratch {
+    points: Buffer,
+    centres: Buffer,
+    masks: Buffer,
+    records: Vec<Buffer>,
+    starts: Vec<u32>,
+}
+
+fn count(n: usize) -> u32 {
+    u32::try_from(n).unwrap()
+}
+
+impl Scratch {
+    fn new(r: &Rasteriser, points: &[VoxelPoint], draws: &[Instance], views: usize) -> Self {
+        let mut total = 0;
+        let starts = draws
+            .iter()
+            .map(|d| {
+                let start = total;
+                total += count(d.points.len());
+                start
+            })
+            .collect();
+        let allocate = |size| {
+            r.gpu.0.create_buffer(&BufferDescriptor {
+                label: None,
+                size,
+                mapped_at_creation: false,
+                usage: BufferUsages::STORAGE | BufferUsages::COPY_SRC | BufferUsages::COPY_DST,
+            })
+        };
+        Self {
+            points: r.storage(bytemuck::cast_slice(&pack_points(points))),
+            centres: allocate(u64::from(total) * 16),
+            masks: allocate(u64::from(count(draws.len().div_ceil(32) * (views + 1))) * 4),
+            records: (0..views)
+                .map(|_| allocate(u64::from(total) * 2 * RECORD))
+                .collect(),
+            starts,
+        }
+    }
+
+    fn visibility(
+        &self,
+        replay: &mut Replay,
+        pipes: &Pipelines,
+        views: &[View],
+        actors: &[Character],
+        eligible: &Masks,
+    ) {
+        let r = &pipes.renderer;
+        let bounds: Vec<_> = actors
+            .iter()
+            .map(|c| Bounds::new(&c.world, c.bounds.as_ref(), None, false))
+            .collect();
+        let planes: Vec<_> = views
+            .iter()
+            .flat_map(|v| {
+                v.frustum.half_spaces[..5]
+                    .iter()
+                    .map(bevy::shape::HalfSpace::normal_d)
+            })
+            .collect();
+        let mut header = vec![count(actors.len()), count(eligible.stride)];
+        header.extend_from_slice(&eligible.bits[eligible.stride..]);
+        let inputs = [
+            r.storage(bytemuck::cast_slice(&bounds)),
+            r.storage(bytemuck::cast_slice(&planes)),
+            r.storage(bytemuck::cast_slice(&header)),
+        ];
+        let pipeline = pipes.visibility.clone();
+        let group = bind(
+            &r.gpu,
+            &pipeline,
+            &[
+                (0, &inputs[0]),
+                (1, &inputs[1]),
+                (2, &inputs[2]),
+                (3, &self.masks),
+            ],
+        );
+        let masks = self.masks.clone();
+        let groups = UVec3::new(count(actors.len()).div_ceil(64), count(views.len()), 1);
+        replay.bytes += inputs.iter().map(|b| b.size()).sum::<u64>() + masks.size();
+        replay.calls += 1;
+        replay.labels.push(MASK);
+        replay.steps.push(Box::new(move |e, stamp| {
+            e.clear_buffer(&masks, 0, None);
+            dispatch(e, &pipeline, &group, groups);
+            stamp(e);
+        }));
+    }
+
+    fn skin<'a>(
+        &self,
+        replay: &mut Replay<'a>,
+        pipes: &'a Pipelines,
+        draws: &[Instance],
+        selected: &Masks,
+        masked: bool,
+    ) {
+        let r = &pipes.renderer;
+        let mut jobs = Vec::new();
+        let mut groups = 0;
+        for (i, d) in draws.iter().enumerate() {
+            if !selected.has(0, i) {
+                continue;
+            }
+            jobs.extend([
+                count(d.points.start),
+                self.starts[i],
+                count(d.points.len()),
+                count(i),
+            ]);
+            if masked {
+                jobs.push(count(i));
+            }
+            groups += 1;
+        }
+        if groups == 0 {
+            return;
+        }
+        let poses: Vec<_> = draws.iter().map(|d| d.pose).collect();
+        let bones = r.storage(bytemuck::cast_slice(&poses));
+        let jobs = r.storage(bytemuck::cast_slice(&jobs));
+        let mut bindings = vec![
+            (0, &self.points),
+            (1, &bones),
+            (2, &jobs),
+            (3, &self.centres),
+        ];
+        let pipeline = if masked {
+            bindings.push((4, &self.masks));
+            &pipes.masked_skin
+        } else {
+            r.skin.as_ref().unwrap()
+        };
+        replay.bytes += bones.size() + jobs.size();
+        replay.pass(SKIN, pipeline, bind(&r.gpu, pipeline, &bindings), groups);
+    }
+
+    fn project(
+        &self,
+        replay: &mut Replay,
+        pipes: &Pipelines,
+        draws: &[Instance],
+        views: &[View],
+        selected: &Masks,
+        masked: bool,
+    ) {
+        let gpu = &pipes.renderer.gpu;
+        let pipeline = pipes.project[usize::from(masked)].clone();
+        let mut groups = Vec::new();
+        let mut clear = Vec::new();
+        for (v, view) in views.iter().enumerate() {
+            let camera = &view.camera;
+            let transform = camera.view;
+            let records = &self.records[v];
+            replay.bytes += records.size();
+            // A rejected draw must leave zero footprints for the flat bin scan.
+            // Skip clearing only when every rank is overwritten unconditionally.
+            if masked || (0..draws.len()).any(|i| !selected.has(v + 1, i)) {
+                clear.push(records.clone());
+            }
+            for (i, d) in draws.iter().enumerate() {
+                if !selected.has(v + 1, i) {
+                    continue;
+                }
+                let params = Draw {
+                    clip_from_world: camera.projection.get_clip_from_view()
+                        * transform.to_matrix().inverse(),
+                    world_from_local: d.world,
+                    size: camera.size,
+                    point_start: count(d.points.start),
+                    centre_start_or_layers: self.starts[i],
+                    count: count(d.points.len()),
+                    flags: d.flags,
+                    phase: count((v + 1) * selected.stride * 32 + i),
+                    rank_start: self.starts[i] * 2,
+                    outline_shift: (*transform.forward() * 2.5).to_array(),
+                    outline_color: 0xff00_0000,
+                    right: transform.right().to_array(),
+                    widths: d.widths,
+                    up: transform.up().to_array(),
+                    samples: SAMPLES,
+                }
+                .uniform(&gpu.0);
+                replay.bytes += params.size();
+                let mut inputs = vec![
+                    (0, &params),
+                    (1, &self.centres),
+                    (2, &self.points),
+                    (3, records),
+                ];
+                if masked {
+                    inputs.push((15, &self.masks));
+                }
+                groups.push((
+                    bind(gpu, &pipeline, &inputs),
+                    count(d.points.len()).div_ceil(THREADS),
+                ));
+            }
+        }
+        replay.calls += count(groups.len());
+        replay.labels.push(PROJECT_VIEW);
+        replay.steps.push(Box::new(move |e, stamp| {
+            for b in &clear {
+                e.clear_buffer(b, 0, None);
+            }
+            let mut pass = e.begin_compute_pass(&default());
+            pass.set_pipeline(&pipeline);
+            for (group, n) in &groups {
+                pass.set_bind_group(0, &**group, &[]);
+                pass.dispatch_workgroups(*n, 2, 1);
+            }
+            drop(pass);
+            stamp(e);
+        }));
+    }
+}
+
+#[test]
+fn projection_reads_only_its_own_view_mask() {
+    let module = validate(SOURCE, Some("CULL")).unwrap();
+    assert_eq!(kernel_bindings(&module, "project"), [0, 1, 2, 3, 15]);
+    assert_eq!(
+        kernel_bindings(&validate(VISIBILITY, None).unwrap(), "visibility"),
+        [0, 1, 2, 3]
+    );
+}
+
+#[test]
+#[ignore = "supervised release GPU replay with vanilla assets and Stage 1 draw CSVs"]
+fn profile_character_culling() {
+    assert!(std::env::var_os("RWR_GPU_GUARD").is_some());
+    let renderer = Rasteriser::build(grid::axes(), false);
+    let mut app = supervised(&renderer.gpu);
+    supervision::admit(&mut app, "startup").unwrap();
+    app.update();
+    let pipes = Pipelines::new(renderer);
+    supervision::admit_timing(&mut app, "character-culling").unwrap();
+    supervision::boundary(&mut app, "before").unwrap();
+    cases::run(&mut app, &pipes);
+    supervision::boundary(&mut app, "after").unwrap();
+}

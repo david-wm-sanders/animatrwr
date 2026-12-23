@@ -2,6 +2,7 @@
 //! winners. Only the timed staged path submits the extra skinning pass.
 //! Frozen or paused inputs retain the centres prepared before warm-up.
 mod clock;
+mod culling;
 mod fixtures;
 mod slots;
 

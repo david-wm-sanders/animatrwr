@@ -8,7 +8,7 @@ use std::path::PathBuf;
 const TARGET: Vec3 = Vec3::new(0., 27.5, 0.);
 const HD: UVec2 = UVec2::new(1920, 1080);
 
-fn camera(scale: f32) -> Transform {
+pub(super) fn camera(scale: f32) -> Transform {
     // 274 models on a 17 x 17 viewer grid, with 65 world units per cell.
     let distance = 17. * 65. * 0.5 * 3.5;
     let position = TARGET + Vec3::new(0.65, 0.8, 0.65) * (distance * scale);

@@ -1,6 +1,6 @@
 # animatrwr — Compute rasterisation for animated point clouds
 
-**Status** — [Stage 0 verified](#0c--verify-parity) · [Stage 1 measured](#stage-1-results) · Checkpoint A approved · [Stage 2 verified](#stage-2-results) · [Stage 3 verified](#stage-3-results) · [Stage 3.5B measured](#35b-results) · [Windows release verified](#windows-release-verification) · [Stage 4C measured](#4c-results) · [4D approved](#4d2-results) · [Stage 5 complete · Checkpoint B approved](#stage-5-results) · [6A verified](#6a-results) · [6B verified](#6b-results) · [6B.5 A retained](#6b5-results) · [6C verified](#6c-results) · [6D measured](#6d-results) · [Checkpoint C approved](#checkpoint-c-decision) · [7A next](#7a--cull-whole-characters) · [Plan 33 · Checkpoint E approved](archive/plan_00033_screen_space_outlines.md#stage-10-results)
+**Status** — [Stage 0 verified](#0c--verify-parity) · [Stage 1 measured](#stage-1-results) · Checkpoint A approved · [Stage 2 verified](#stage-2-results) · [Stage 3 verified](#stage-3-results) · [Stage 3.5B measured](#35b-results) · [Windows release verified](#windows-release-verification) · [Stage 4C measured](#4c-results) · [4D approved](#4d2-results) · [Stage 5 complete · Checkpoint B approved](#stage-5-results) · [6A verified](#6a-results) · [6B verified](#6b-results) · [6B.5 A retained](#6b5-results) · [6C verified](#6c-results) · [6D measured](#6d-results) · [Checkpoint C approved](#checkpoint-c-decision) · [7A measured](#7a-results) · [7A.5 next](#7a5--coarse-cpu-culling-and-gpu-refinement) · [Plan 33 · Checkpoint E approved](archive/plan_00033_screen_space_outlines.md#stage-10-results)
 
 Can we render **10 million animated points at 60 FPS** while keeping the silhouettes, colours, internal outlines and transparent captures of the billboard renderer? Treat this as a research target. Establish how the cost changes with point count, screen coverage, animation and camera count before choosing a production path.
 
@@ -28,7 +28,8 @@ Can we render **10 million animated points at 60 FPS** while keeping the silhoue
 | 6E | [Test local sharing and selective caching](#6e--test-local-sharing-and-selective-caching) | Deferred after 6D |
 | 6F | [Select the architecture](#6f--select-the-architecture) | [Approved](#checkpoint-c-decision) |
 | 7 | [Cull and cluster points](#stage-7--cull-and-cluster-points) | [Verification and handover](#stage-7-verification-and-handover) |
-| 7A | [Cull whole characters](#7a--cull-whole-characters) | Next |
+| 7A | [Cull whole characters](#7a--cull-whole-characters) | [Measured](#7a-results) |
+| 7A.5 | [Coarse CPU culling and GPU refinement](#7a5--coarse-cpu-culling-and-gpu-refinement) | Next · Review before 7B |
 | 7B | [Cull individual bones](#7b--cull-individual-bones) | Pending |
 | 7C | [Group nearby points within each bone](#7c--group-nearby-points-within-each-bone) | Pending · Review before 7D |
 | 7D | [Test hierarchical depth rejection](#7d--test-hierarchical-depth-rejection) | Pending |
@@ -903,8 +904,10 @@ How much work can we skip **before skinning** while preserving every visible sam
 
 ```mermaid
 flowchart TD
-    A[Eligible characters per view] --> B[7A · Character frustum test]
-    B --> C[7B · Bone bounds]
+    A[Eligible characters per view] --> B{7A posed or 7A.5 coarse CPU bound}
+    B -->|Outside| X[Skip for this view]
+    B -->|Fully inside| E
+    B -->|Intersecting planes| C[7B · GPU bone bounds]
     C --> D[7C · Spatial clusters]
     D --> E[7D · Optional opaque depth test]
     E --> F[Union of required points per pose]
@@ -918,20 +921,80 @@ Start with 7A alone. Enable one additional test at a time and keep a switch to b
 
 ### 7A — Cull whole characters
 
-- [ ] Reuse [Plan 18’s visibility masks](plan_00018_voxel_rendering.md#stage-7a--gpu-built-indirect-commands-and-counts), [frustum tests](../../crates/bevy_voxel_anim/src/voxel_visibility.wesl) and [masked skinning](../../crates/bevy_voxel_anim/src/skin_centres.wesl). Trace eligibility, the four side planes and near plane, outline padding, per-view bits and the shared union. Keep the uncullable fallback.
-- [ ] Build the unculled control from the **full eligible roster** for both grid cameras. The [6D partial replay](#6d-results) already submits 211 of 274 characters. Use that list to cross-check the fixed reference pose, never as the input to the culler. Preserve original draw order and include empty and fully visible views.
-- [ ] Compare unculled, existing CPU selection and GPU masks. Skip projection per view. Skip staged skinning only when no consuming view needs the same source and pose. A frozen capture with a different pose needs its own centres.
-- [ ] Pan a paused grid across a frustum edge. Test rapid turns, disjoint cameras, a changed pose, slot reuse and an outline alone entering the frame. On the first visible frame, initialise any previously skipped centres before reading them.
+- [x] Reuse [Plan 18’s visibility masks](plan_00018_voxel_rendering.md#stage-7a--gpu-built-indirect-commands-and-counts), [frustum tests](../../crates/bevy_voxel_anim/src/voxel_visibility.wesl) and [masked skinning](../../crates/bevy_voxel_anim/src/skin_centres.wesl). Trace eligibility, the four side planes and near plane, outline padding, per-view bits and the shared union. Keep the uncullable fallback.
+- [x] Build the unculled control from the **full eligible roster** for both grid cameras. The [6D partial replay](#6d-results) already submits 211 of 274 characters. Use that list to cross-check the fixed reference pose, never as the input to the culler. Preserve original draw order and include empty and fully visible views.
+- [x] Compare unculled, existing CPU selection and GPU masks. Skip projection per view. Skip staged skinning only when no consuming view needs the same source and pose. A frozen capture with a different pose needs its own centres.
+- [x] Pan a paused grid across a frustum edge. Test rapid turns, disjoint cameras, a changed pose, slot reuse and an outline alone entering the frame. On the first visible frame, initialise any previously skipped centres before reading them.
 
 **Review** — Reconcile candidates, per-view survivors and union counts. Show the cost of the all-visible case alongside the partial-grid saving. Record which work is still issued for rejected characters.
 
+#### 7A results
+
+**Use CPU selection as the baseline for [7A.5](#7a5--coarse-cpu-culling-and-gpu-refinement).** It matched the control and skipped 63 projection dispatches on the partial grid. GPU masks saved the same point transforms but kept every eligible projection dispatch. Retain that path for a later comparison with a batched work list. Keep the unculled replay as the correctness control.
+
+The [standalone trial](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/tests/standalone/raster/tiles/compact/surface/review/timing/culling.rs) uses staged skinning, Classic main and outline layers, 4× sampling and 1920 × 1080 per grid view. The production renderer and public API are unchanged.
+
+- [Extraction](../../crates/bevy_voxel_anim/src/render/visibility.rs) checks active views, inherited visibility, layers and range before testing bounds. The trial supplies eligibility explicitly. Both grid cameras start with the same **274 characters and 577,013 points** from the full Stage 1 roster, running at 0.35 s. The partial CSV only checks the survivors in original order.
+- Bevy’s CPU sphere and oriented box tests and the existing GPU kernel use four sides and the near plane. The posed boxes include the larger billboard’s half diagonal and safety margin. Classic’s depth bias leaves XY unchanged. Missing bounds stay visible. The production skip flags bypass the frustum test.
+- Each view selects projection independently. The union selects one skin job per draw across cameras. Two poses of the same source have separate centre ranges. CPU selection omits rejected work. GPU selection still launches one skin workgroup per eligible slot and one guarded projection dispatch per eligible draw and view. Both preserve original ranks. Partially written outputs need clearing before reuse. The GPU variant also pays that cost on a fully visible frame.
+
+**Correctness.** Both backends matched every GPU mask word to the CPU oracle, every visible centre to the unculled control and every projected record byte for byte, including rejected ranges. These records fix coverage, original rank, layer, depth bits and RGBA. The [sample counter](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/tests/standalone/raster/tiles/compact/surface/review/timing/culling/cases.rs) replayed depth and rank ties once on the matching input. Counts below use a single opaque view and show main / outline separately. This comparison ends before GPU binning and composition. It does not measure independent transparent surfaces or final frame time.
+
+| View | Visible characters | Points projected | Nonempty footprints | Distinct winning points | Winning samples |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Full and first reveal | 274 | 577,013 | 577,013 / 577,013 | 101,136 / 20,042 | 150,720 / 21,654 |
+| Partial | 211 | 436,478 | 399,864 / 400,012 | 121,841 / 51,764 | 1,192,166 / 155,927 |
+| Paused pan | 211 | 437,274 | 399,897 / 399,979 | 122,206 / 51,799 | 1,205,833 / 155,175 |
+| Turn away | 0 | 0 | 0 / 0 | 0 / 0 | 0 / 0 |
+| Disjoint left | 44 | 75,476 | 60,700 / 60,830 | 9,908 / 4,601 | 1,992,786 / 224,879 |
+| Disjoint right | 44 | 97,013 | 84,911 / 84,983 | 10,381 / 4,837 | 1,936,040 / 231,458 |
+
+The two disjoint views skinned 88 characters and 172,489 points once. Single-view skin counts equal projected points. The 65-unit pan changed membership at constant count. Empty-view buffers stayed cleared and the first frame back rebuilt every centre. First-reveal serial checks took 0.95–1.15 ms for CPU selection and 1.10–1.26 ms for GPU masks across four runs. These isolated observations include first-use effects. The 128 × 128 fixture retained 147 outline samples with zero main coverage and checked a frozen pose, hidden pose change, slot reuse and missing bounds.
+
+**GPU median and serial p95 in µs.** Each cell gives unculled / CPU selection / GPU masks, averaged across forward and reverse runs. [Per-run timings, allocation and dispatch counts](ref/plan_00025_frustum.csv) include A/A, repeat controls and separate mask, skin and projection timings. Serial measurements include encoding, submission and synchronous app update.
+
+| Workload | Vulkan GPU | DX12 GPU | Vulkan serial p95 | DX12 serial p95 |
+| --- | ---: | ---: | ---: | ---: |
+| Full | 471 / 472 / 549 | 412 / 412 / 518 | 959 / 1,052 / 1,198 | 1,077 / 1,039 / 1,197 |
+| Partial | 465 / 377 / 496 | 407 / 364 / 467 | 1,058 / 837 / 1,095 | 918 / 964 / 1,064 |
+| Empty | 411 / 17 / 335 | 354 / 45 / 312 | 955 / 385 / 850 | 763 / 556 / 928 |
+| Disjoint pair | 838 / 199 / 937 | 981 / 293 / 853 | 1,810 / 547 / 1,849 | 1,750 / 690 / 1,728 |
+
+- Partial culling skipped 140,535 transforms (24.4%). CPU selection saved 19% of GPU time on Vulkan and 11% on DX12. DX12 serial p95 rose on this workload. All-visible CPU selection was within the observed A/A spread (up to 4 µs). GPU masks cost an extra 78 / 106 µs when all were visible. The mask pass itself took about 11 / 5 µs. Projection including clears dominated. A GPU work list that omits rejected dispatches is worth comparing before choosing a live path.
+- One view used nine 32-bit words per mask, 72 bytes with the union or 108 bytes for two views. No compact draw list was built. All paths reserved 26.4 MiB of candidate records per view and 8.8 MiB of shared centres. GPU masks added 18,828 bytes to the single-view control. Peak board memory above idle reached 479 MiB Vulkan and 437 MiB DX12 with all three variants resident. All guards recovered.
+- Inputs, jobs and bind groups were prepared before timing. Rebuilding posed bounds separately took 13–15 µs for the roster and CPU selection 0.6–3.8 µs for a single view. Charge changing uploads, list construction and any extra barriers when comparing dynamic scheduling. These measurements do not establish a crossover for switching at runtime.
+
+**Reproduction · `93147c9` plus 7A.** RTX 5070 Ti, driver 617.42. Run `cargo test --release --locked -p bevy_voxel_anim --features visibility-probe,bevy/statically-linked-dxc --lib` (205 passed, 131 ignored). Workspace formatting passed. Focused release Clippy reported 45 existing warnings outside the trial. Historical staged hashes matched 23/23 retained files per backend by bytes only. Fresh controls above establish parity.
+
+Use the [guarded harness](archive/plan_00036_gpu_benchmark_harness.md#review-log) with `RWR_DIR` and `RWR_GRID_FRAMES=target/compute-rasterisation/4323330/workload-run2-1080/frames`. Run the release test executable with `--ignored --nocapture --test-threads=1 profile_character_culling`. Qualify `RWR_RASTER_PILOT=1` on both APIs first. Unset it for forward Vulkan then DX12, then set `RWR_REVERSE=1` for DX12 then Vulkan. Each variant uses 12 warm-ups, 36 endpoint samples and 36 separate phase samples. Guard limits were 2,048 MiB growth, 512 MiB resize allowance, 2,048 MiB reserve and 300 s deadline. Local logs are under `target/compute-rasterisation/93147c9/`.
+
+### 7A.5 — Coarse CPU culling and GPU refinement
+
+Can a conservative character bound save more CPU time than the extra GPU work it admits? In [7A](#7a-results), rebuilding posed boxes took 13–15 µs for 274 characters. Testing them took only 0.6–3.8 µs per view. Measure the cost of the extra survivors before replacing the posed boxes.
+
+- [ ] **Bound the motion.** Precompute a model-space sphere per model for a documented range of poses. Bound joint travel and the reach of attached voxels through rotations, interpolation and blends. Include the bind pose, conservative world scale and the widest active billboard’s half diagonal in world units. Sampled keyframes alone cannot guarantee containment. Fall back to 7A’s posed bounds for unsupported clips, custom poses or invalidated data. Keep the draw if neither bound is reliable.
+- [ ] **Classify each eligible draw per view.** Test the four sides and near plane. Keep a small tolerance at the boundary. Preserve slot identity, draw order and the union of required poses across views.
+- [ ] **Pass on the remaining planes.** Give each survivor a five-bit mask in the existing frustum plane order. Check it against an all-planes reference in the standalone harness. Verify that a missing bound cannot accidentally grant a fully inside classification. Leave the GPU bone tests to [7B](#7b--cull-individual-bones).
+- [ ] **Check correctness.** Replay 7A’s full, partial, empty, pan, reveal and disjoint views. Add a near-plane crossing, an extended limb, a blend and an outline-only edge. Require exact same-backend parity with the unculled control. Count additional survivors relative to 7A separately from draws that contribute no visible samples.
+- [ ] **Measure the trade-off.** Compare against 7A CPU selection on Vulkan and DX12. Record precomputation costs, per-frame bounds and selection time, classification counts, mask uploads, extra skinning and projection work, GPU time and serial p95. Include the all-visible case and first reveal.
+
+| Classification | CPU action | GPU frustum work |
+| --- | --- | --- |
+| Outside any plane | Omit the draw for this view | None |
+| Fully inside all five planes | Submit with zero mask | Skip finer frustum tests |
+| Intersecting or touching | Submit with the relevant bits set | Test only those planes in 7B and 7C |
+
+**Review before 7B** — Choose the coarse sphere or 7A’s posed boxes as the CPU baseline. Retain 7A if savings fall within run-to-run variation or extra GPU work outweighs them. Either bound can provide the plane mask. A zero mask skips frustum checks only. Depth testing and [7D](#7d--test-hierarchical-depth-rejection) remain independent.
+
 ### 7B — Cull individual bones
+
+- [ ] Start with the [7A.5 review choice](#7a5--coarse-cpu-culling-and-gpu-refinement). Compare GPU bone tests using all five planes with testing only the indicated planes. Skip fully inside draws when building frustum masks. A bone needed by any consuming view still needs skinning.
 
 - [ ] Reuse the bind-space boxes in [BoneBounds](../../crates/bevy_voxel_anim/src/bounds.rs). Transform each occupied bone’s box by its current skin and world matrices. Cover the wider billboard footprint and the outline depth shift. Check skinning bypass, non-uniform scale and invalid transforms.
 - [ ] Start with a per-bone visibility mask and stable point indices. Distinguish reading a point to identify its bone from actually transforming it. Compare skipping lanes with scheduling only the visible bone ranges if the masked pass still does substantial work.
 - [ ] Zoom the running pink cowboy until only the torso fills the frame. Check a raised hand, crossed limbs, the hat, boots, edge-only outlines and animation blends. Repeat with a second camera that still sees the hidden limbs.
 
-**Review** — Compare with 7A alone. Count bounds tested, point records read, transformations skipped and the cost of building and uploading masks. Keep the simpler path if whole-character rejection already captures the benefit.
+**Review** — Compare with the chosen CPU baseline alone and retain 7A as a reference. Count bounds tested, point records read, transformations skipped and the cost of building and uploading masks. Keep the simpler path if whole-character rejection already captures the benefit.
 
 ### 7C — Group nearby points within each bone
 
@@ -967,6 +1030,8 @@ Start with 7A alone. Enable one additional test at a time and keep a switch to b
 - [ ] **Stage 8 handover.** Record the selected levels, fallback, measured crossover where supported, and worst all-visible overhead. Carry an unculled full-detail baseline into scaling. Recheck with a few dense models and many independently posed characters.
 
 ## Stage 8 — Scale to millions of points
+
+- [ ] If CPU selection becomes significant at scale, compare a spatial hierarchy of character groups with [7A.5’s per-character tests](#7a5--coarse-cpu-culling-and-gpu-refinement). Include hierarchy updates for moving characters.
 
 - [ ] At a fixed point budget, vary the number of independent skeletons. Compare a few dense characters with many smaller ones at similar screen coverage. Use the [pose evaluation workloads](plan_00018_voxel_rendering.md#establish-the-cpu-reference) to separate animation cost from rasterisation throughput. Record the evaluator used even when it remains on the CPU.
 - [ ] Increase through 1, 5 and 10 million points. Attempt 25, 50 and 100 million only as resources permit. Check device limits, binding sizes, dispatch dimensions, ID capacity and memory budgets before allocation. Split work into bounded pages and stop cleanly at the first unsupported tier.

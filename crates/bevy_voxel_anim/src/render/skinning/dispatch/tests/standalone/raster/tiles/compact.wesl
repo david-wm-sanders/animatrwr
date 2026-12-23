@@ -27,9 +27,17 @@ struct Header {
 @group(0) @binding(9) var<storage, read_write> hits: array<vec4<u32>>;
 @group(0) @binding(10) var<storage, read_write> colors: array<u32>;
 
+// Stage 7A keeps the original rank ranges. The caller clears unused
+// ranges before binning. In this variant phase is the absolute view bit
+// (the shared skinning union is the first row of the same mask).
+@if(CULL)
+@group(0) @binding(15) var<storage, read> visibility: array<u32>;
+
 @compute @workgroup_size(128)
 fn project(@builtin(global_invocation_id) thread: vec3<u32>) {
     if thread.x >= draw.count { return; }
+    @if(CULL)
+    if (visibility[draw.phase >> 5u] & (1u << (draw.phase & 31u))) == 0u { return; }
     let id = draw.rank_start + thread.y * draw.count + thread.x;
     records[id] = project_candidate(thread.x, thread.y);
 }
