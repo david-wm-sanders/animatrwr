@@ -28,6 +28,10 @@ fn compile(entry: &str, feature: Option<&str>, decoder: Option<&str>) -> Result<
         "bevy_voxel_anim::trial::footprint".parse().unwrap(),
         include_str!("standalone/raster/footprint.wesl").into(),
     );
+    resolver.add_module(
+        "bevy_voxel_anim::trial::candidate".parse().unwrap(),
+        include_str!("standalone/raster/candidate.wesl").into(),
+    );
     if let Some(source) = decoder {
         resolver.add_module(MODULE.parse().unwrap(), source.into());
     }

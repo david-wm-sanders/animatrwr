@@ -1,6 +1,6 @@
 # animatrwr — Compute rasterisation for animated point clouds
 
-**Status** — [Stage 0 verified](#0c--verify-parity) · [Stage 1 measured](#stage-1-results) · Checkpoint A approved · [Stage 2 verified](#stage-2-results) · [Stage 3 verified](#stage-3-results) · [Stage 3.5B measured](#35b-results) · [Windows release verified](#windows-release-verification) · [Stage 4C measured](#4c-results) · [4D next](#stage-4d--compact-tile-lists) · [Plan 33 · Checkpoint E approved](archive/plan_00033_screen_space_outlines.md#stage-10-results)
+**Status** — [Stage 0 verified](#0c--verify-parity) · [Stage 1 measured](#stage-1-results) · Checkpoint A approved · [Stage 2 verified](#stage-2-results) · [Stage 3 verified](#stage-3-results) · [Stage 3.5B measured](#35b-results) · [Windows release verified](#windows-release-verification) · [Stage 4C measured](#4c-results) · [4D approved](#4d2-results) · [Plan 33 · Checkpoint E approved](archive/plan_00033_screen_space_outlines.md#stage-10-results)
 
 Can we render **10 million animated points at 60 FPS** while keeping the silhouettes, colours, internal outlines and transparent captures of the billboard renderer? Treat this as a research target. Establish how the cost changes with point count, screen coverage, animation and camera count before choosing a production path.
 
@@ -16,8 +16,8 @@ Can we render **10 million animated points at 60 FPS** while keeping the silhoue
 | 3 | [Resolve depth and contention](#stage-3--resolve-depth-and-contention) | [Packed 64-bit selection approved](#stage-3-results) |
 | 3.5 | [Test static DXC and repeat the GPU profile](#stage-35--test-static-dxc-and-repeat-the-gpu-profile) | [3.5A verified](#35a-results) · [3.5B measured](#35b-results) · [Windows release verified](#windows-release-verification) |
 | 4 | [Match billboard coverage and MSAA](#stage-4--match-billboard-coverage-and-msaa) | [4A and 4B verified](#4a-and-4b-results) · [4C measured](#4c-results) |
-| 4D | [Compact tile lists](#stage-4d--compact-tile-lists) | [A · Flat lists](#4d1--a--flat-compact-lists) next · Review · [E · Two levels](#4d2--e--two-level-spatial-binning) |
-| 5 | [Restore outlines and surface opacity](#stage-5--restore-outlines-and-surface-opacity) | Pending · B |
+| 4D | [Compact tile lists](#stage-4d--compact-tile-lists) | [A · Flat lists](#4d1--a--flat-compact-lists) · [A accepted](#4d1-results) · [E · Two levels](#4d2--e--two-level-spatial-binning) · [E approved](#4d2-results) |
+| 5 | [Restore outlines and surface opacity](#stage-5--restore-outlines-and-surface-opacity) | Next · B |
 | 6 | [Fuse skinning and rasterisation](#stage-6--fuse-skinning-and-rasterisation) | Pending · C |
 | 7 | [Cull and cluster points](#stage-7--cull-and-cluster-points) | Conditional |
 | 8 | [Scale to millions of points](#stage-8--scale-to-millions-of-points) | Pending · D |
@@ -483,24 +483,83 @@ Can we keep [4C’s close-up performance](#4c-results) while scaling storage wit
 
 ### 4D.1 — A · Flat compact lists
 
-- [ ] Project each point and layer once using the shared footprint code. Count every touched tile, run an exclusive prefix sum to obtain offsets, then scatter the original 32-bit ranks into one shared list. Store an offset and count per tile. Empty tiles still write background samples.
-- [ ] Check counts, offsets, total capacity and device limits before scatter. Force an undersized buffer and an overflowing scan. Reject the whole trial safely and report the cause. Never drop candidates or publish partial output.
-- [ ] Reuse the 4C sample test and compare winners by reverse depth, then original rank. Atomic insertion order can vary. Verify exact depth, owner and colour at 1× and 4× across repeated runs, clipped tiles, zero candidates, tied layers and a stack concentrated in one tile.
-- [ ] Measure actual intersections, nonempty tiles and median, p95 and maximum list lengths. Compare list payload `8 × tiles + 4 × intersections` with dense masks. Report projected records, scan scratch, cursors, spare capacity and peak allocation separately. The 4C normal and close agent counts predict 82.5 kB and 137.6 kB of list payload at 512 × 512.
+- [x] Project each point and layer once using the shared footprint code. Count every touched tile, run an exclusive prefix sum to obtain offsets, then scatter the original 32-bit ranks into one shared list. Store an offset and count per tile. Empty tiles still write background samples.
+- [x] Check counts, offsets, total capacity and device limits before scatter. Force an undersized buffer and an overflowing scan. Reject the whole trial safely and report the cause. Never drop candidates or publish partial output.
+- [x] Reuse the 4C sample test and compare winners by reverse depth, then original rank. Atomic insertion order can vary. Verify exact depth, owner and colour at 1× and 4× across repeated runs, clipped tiles, zero candidates, tied layers and a stack concentrated in one tile.
+- [x] Measure actual intersections, nonempty tiles and median, p95 and maximum list lengths. Compare list payload `8 × tiles + 4 × intersections` with dense masks. Report projected records, scan scratch, cursors, spare capacity and peak allocation separately. The 4C normal and close agent counts predict 82.5 kB and 137.6 kB of list payload at 512 × 512.
 
-**Review A before E.** Record where list construction or traversal dominates, including the small Vulkan case. Use the measured distribution to choose a coarse tile size.
+### 4D.1 results
+
+**Flat lists reduced grid memory and time. Dense masks still won close-ups.** Base `32adda3` plus the [4D.1 test harness](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/tests/standalone/raster/tiles/compact.rs). The [shader](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/tests/standalone/raster/tiles/compact.wesl) scans 256 tiles per block, scans the block totals on one invocation, then adds the block offsets. Counts double as scatter cursors. Each sample compares reverse depth and original rank explicitly. Production rendering is unchanged.
+
+[All 24 comparisons](ref/plan_00025_compact_lists.csv) include forward and reverse medians, combined p95, phase medians and byte counts. The table shows **control → flat** median GPU time in µs. The six 512 × 512 cases use dense masks as the control. Both 1080p grids use direct traversal with packed selection on Vulkan and static DXC, split on FXC. Dense masks alone would need 2.34 GB for the full grid and 1.77 GB for the partial grid. Neither was allocated.
+
+| 4× MSAA · main only | Vulkan | DX12 static DXC | DX12 FXC |
+| --- | ---: | ---: | ---: |
+| 64 small squares | 56 → 88 | 39 → 61 | 40 → 60 |
+| Agent | 85 → 95 | 101 → 72 | 91 → 70 |
+| Close agent | 130 → 254 | 147 → 243 | 129 → 231 |
+| Full grid | 2,890 → 1,688 | 3,250 → 2,309 | 4,777 → 2,228 |
+| Partial grid | 5,482 → 1,999 | 7,530 → 1,908 | 12,186 → 1,910 |
+
+| Scene | Intersections | Nonempty tiles | List lengths · median / p95 / max among nonempty tiles | Payload | Peak list allocation |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Agent | 12,422 | 675 / 4,096 | 17 / 43 / 54 | 82.5 kB | 229 kB |
+| Close agent | 26,197 | 2,521 / 4,096 | 10 / 24 / 33 | 138 kB | 229 kB |
+| Full grid | 702,868 | 2,234 / 32,400 | 152 / 1,191 / 2,324 | 3.07 MB | 18.43 MB |
+| Partial grid | 701,671 | 8,612 / 32,400 | 46 / 282 / 759 | 3.07 MB | 15.06 MB |
+
+Peak per view includes projected records, cursors, scan scratch, status and spare IDs. The full grid adds 13.85 MB of records, 129.6 kB of cursors, 512 bytes for scan and status, and 1.38 MB of spare IDs to its payload. The 1080p outputs common to both methods cost another 99.53 MB. The fixed trial capacities were 32,768 IDs for small cases and 1,048,576 for grids. For a 4K pilot, provisionally budget four times the measured full-grid intersections at double linear resolution, about 12.28 MB for IDs and headers and 398 MB for outputs. Check actual counts and binding limits before admission. This estimate is neither a capacity guarantee nor a measured 4K result.
+
+**Correctness.** The 512 × 512 cases matched every dense tile’s membership. All cases matched direct depth, owner and colour exactly within each configuration. Forced failures left both the list and output sentinels untouched. The [grid replay](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/tests/standalone/raster/tiles/compact/grid.rs) used the Stage 1 main-only draw CSVs verified against the [original hashes](ref/plan_00025_workload.csv). Relative to Stage 1 hardware, occupied sample totals differed by 0 full and +3 partial on Vulkan and DXC, −1 full and +1 partial on FXC. These are net counts. Exact hardware parity on the grids remains open. The discrepancy was already present in direct traversal.
+
+**Verification.** Use the [4C procedure](#4c-results) with filter `profile_flat_lists`. Leave `RWR_GRID_FRAMES` unset for pilots and 512 × 512. For 1080p point it at the Stage 1 frames directory containing `full-main/draws.csv` and `partial-main/draws.csv`. Local input was `target/compute-rasterisation/4323330/workload-run2-1080/frames/`. The [profiler](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/tests/standalone/raster/tiles/compact/profile.rs) rotates the control, flat and separate phase replay. Each has 12 warm-ups and 36 samples per run, repeated in reverse backend order. Combined p95 uses nearest rank over 72 samples. All 15 guarded trials recovered, with 182–695 MiB peak growth and final usage within 4 MiB of idle. The release suite passed 196 tests and all ten standalone GPU checks passed on each configuration. Formatting passed and focused Clippy retained the existing 44 warnings. Local logs under `target/compute-rasterisation/32adda3/`.
+
+**Review A approved.** Retain flat lists as the grid baseline. On Vulkan, close-up scatter alone took 135 µs and shading took 47 µs. Four giant squares spent 221 µs scattering. Try 64 × 64 px regions first so one coarse entry can distribute up to 64 fine-tile references across a workgroup. Preserve A as a control. Grid scatter took only 32–39 µs on Vulkan, while shading took 0.97–1.44 ms. Check whether the extra level earns its cost on those views. Retain dense masks for bounded comparisons and the small Vulkan packed control. Proceed with 4D.2.
 
 ### 4D.2 — E · Two-level spatial binning
 
-- [ ] Bin projected squares into coarse screen regions first. Start with 64 × 64 px as a candidate. Assign each region’s candidates to its 8 × 8 px tiles, retaining A’s final list format and sample shader. Keep projection, clipping, rank and sample positions fixed.
-- [ ] Compare each fine tile’s membership with A independent of list order. Include squares straddling region corners, full-screen squares, dense stacks and partial edge regions. Check capacity at both levels and repeat the winner comparisons.
-- [ ] Measure coarse references, duplicate work, region imbalance, extra synchronisation and peak live storage. Determine whether distributing large footprints across regions offsets the second binning pass.
+- [x] Bin projected squares into coarse screen regions first. Start with 64 × 64 px as a candidate. Assign each region’s candidates to its 8 × 8 px tiles, retaining A’s final list format and sample shader. Keep projection, clipping, rank and sample positions fixed.
+- [x] Compare each fine tile’s membership with A independent of list order. Include squares straddling region corners, full-screen squares, dense stacks and partial edge regions. Check capacity at both levels and repeat the winner comparisons.
+- [x] Measure coarse references, duplicate work, region imbalance, extra synchronisation and peak live storage. Determine whether distributing large footprints across regions offsets the second binning pass.
 
 ### Comparison and handover
 
 Repeat the [4C supervised runs](#4c-results) for both steps. Time clears, projection, counts, scans, scatter and shading separately and end to end. Compare medians and p95 on Vulkan and DX12 with both supported compilers. After guarded pilots, use the [Stage 1 full and partial grids](#stage-1-results) at 1080p. Estimate memory from measured counts before attempting 4K. Skip any reference allocation that exceeds the guard.
 
-**Review before Stage 5.** Choose the simplest verified path for each workload. Carry E forward only where its measured benefit justifies the extra passes and storage.
+### 4D.2 results
+
+**Use flat lists for grids. Keep two-level binning for large close-ups.** Both backend orders agreed on the faster method in all 24 comparisons. Base `32adda3` plus the 4D trials. No production changes.
+
+The [region pass](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/tests/standalone/raster/tiles/compact/regions.rs) uses A’s checked scan again for 64 × 64 px regions. Within each region, 64 workgroups take interleaved slices of its list. Each group has one lane per 8 × 8 px tile. The [shader](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/tests/standalone/raster/tiles/compact.wesl) tests each coarse reference against up to 64 tiles in both count and scatter. A and E share projected records, status, fine list buffers and sample shading. Each method includes its own clear and projection in the timing.
+
+[All paired measurements](ref/plan_00025_two_level.csv) include forward and reverse medians, combined p95, phase medians, occupancy and peak list storage. Times below are **flat → two-level** median GPU µs for 4× MSAA. The first four scenes use 512 × 512. The grids use 1920 × 1080.
+
+| Scene | Vulkan | DX12 static DXC | DX12 FXC |
+| --- | ---: | ---: | ---: |
+| 64 small squares | 88 → 119 | 58 → 83 | 58 → 82 |
+| Four giant squares | 357 → 119 | 365 → 87 | 345 → 87 |
+| Agent | 95 → 130 | 69 → 93 | 68 → 92 |
+| Close agent | 252 → 125 | 241 → 92 | 229 → 90 |
+| Full grid | 1,779 → 2,131 | 2,334 → 2,834 | 2,273 → 2,750 |
+| Partial grid | 2,027 → 2,304 | 1,926 → 2,251 | 1,934 → 2,255 |
+
+**Where the time went.** The close agent had 2,236 region references for 26,197 fine entries. The two scatter passes together took 20.4 µs on Vulkan, down from 135 µs in 4D.1. The four giant squares needed only 64 coarse references for 4,096 entries. By contrast, the full grid needed 591,402 coarse references for just 702,868 fine entries. Its second count and scatter took 172 and 193 µs. These passes did little to distribute work that already ran in parallel. The extra level adds five dispatches and pass boundaries, including a second three-dispatch scan.
+
+| Scene | Occupied regions | Coarse references | Median / p95 / max per occupied region | Peak flat → two-level |
+| --- | ---: | ---: | ---: | ---: |
+| Agent | 19 / 64 | 2,818 | 138 / 373 / 373 | 229 → 360 kB |
+| Close agent | 49 / 64 | 2,236 | 41 / 115 / 122 | 229 → 360 kB |
+| Full grid | 77 / 510 | 591,402 | 8,018 / 14,338 / 15,984 | 18.43 → 22.63 MB |
+| Partial grid | 384 / 510 | 431,921 | 1,052 / 3,004 / 5,250 | 15.06 → 19.26 MB |
+
+Peak includes spare capacity and counts shared buffers once. The second level reserves the same ID capacity as A, adding 132 kB or 4.20 MB per view. Coarse payloads used 9.46 kB for the close agent and 2.37 MB for the full grid. No 4K run. Recheck both capacities before scaling beyond 1080p.
+
+**Verification.** Every fine tile matched A after sorting IDs on readback. Depth, owner and colour matched exactly within each configuration. The 4D.1 hardware count discrepancy remains unchanged. At 1× and 4×, repeated 139 × 131 tests covered 257 tied points and their outlines straddling a region corner, a full-screen square and partial edge regions. Exactly 2,065 region and 2,362 tile references fit. Reducing either capacity by one rejected the draw without changing final IDs or samples.
+
+**Reproduction.** Use the [4D.1 procedure](#4d1-results) with `profile_two_levels`. The same release build ran 15 supervised trials with 181–707 MiB growth and recovery within 5 MiB of idle. The 196 release tests and 11 standalone GPU checks per configuration passed. Formatting passed and focused Clippy retained 44 existing warnings. Local evidence under `target/compute-rasterisation/32adda3/two-level/`.
+
+**Stage 4D approved.** Retain A for grids and normal views and E for close-ups and giant footprints. Keep selection explicit until a camera sweep identifies a stable crossover. Character count alone cannot predict the cost. Carry the shared 4× sample test into Stage 5. [Analytical coverage](#analytical-coverage-for-screen-aligned-billboards) remains a separate research option.
 
 **Future exploration**
 

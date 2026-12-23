@@ -52,7 +52,7 @@ fn grid(renderer: &Rasteriser, side: u16, cells: i16, width: f32, stacked: bool)
     )
 }
 
-fn cases(renderer: &Rasteriser, kernels: &Kernels, pilot: bool) -> Vec<Case> {
+pub(super) fn fixtures(renderer: &Rasteriser, pilot: bool) -> [(&'static str, Frame); 6] {
     let side = if pilot { 128u16 } else { 512 };
     let width = f32::from(side) / 8.;
     let viewport = UVec2::splat(u32::from(side));
@@ -80,34 +80,40 @@ fn cases(renderer: &Rasteriser, kernels: &Kernels, pilot: bool) -> Vec<Case> {
         ("agent", agent(82.)),
         ("close", agent(32.)),
     ]
-    .into_iter()
-    .map(|(name, frame)| {
-        let tiled = kernels.prepare(renderer, &frame);
-        let expected = renderer.verified(&frame);
-        kernels.check(renderer, &frame, &tiled, &expected);
-        let occupied = expected.iter().filter(|p| p.owner != 0).count();
-        assert!(occupied > 0);
-        let total = viewport.element_product() as usize * 4;
-        match name {
-            "spread" | "giant" => assert_eq!(occupied, total),
-            "stack" => {
-                assert_eq!(occupied, total / 64);
-                assert!(expected.iter().all(|p| matches!(p.owner, 0 | 64)));
+}
+
+fn cases(renderer: &Rasteriser, kernels: &Kernels, pilot: bool) -> Vec<Case> {
+    fixtures(renderer, pilot)
+        .into_iter()
+        .map(|(name, frame)| {
+            let viewport = frame.size;
+            let side = viewport.x;
+            let tiled = kernels.prepare(renderer, &frame);
+            let expected = renderer.verified(&frame);
+            kernels.check(renderer, &frame, &tiled, &expected);
+            let occupied = expected.iter().filter(|p| p.owner != 0).count();
+            assert!(occupied > 0);
+            let total = viewport.element_product() as usize * 4;
+            match name {
+                "spread" | "giant" => assert_eq!(occupied, total),
+                "stack" => {
+                    assert_eq!(occupied, total / 64);
+                    assert!(expected.iter().all(|p| matches!(p.owner, 0 | 64)));
+                }
+                _ => {}
             }
-            _ => {}
-        }
-        let hits: u32 = read_buffer(&renderer.gpu, &tiled.masks)
-            .iter()
-            .map(|v| v.count_ones())
-            .sum();
-        eprintln!(
-            "tile_check,{name},{side},{occupied},{hits},{},{}",
-            tiled.masks.size(),
-            tiled.records.size()
-        );
-        Case { name, frame, tiled }
-    })
-    .collect()
+            let hits: u32 = read_buffer(&renderer.gpu, &tiled.masks)
+                .iter()
+                .map(|v| v.count_ones())
+                .sum();
+            eprintln!(
+                "tile_check,{name},{side},{occupied},{hits},{},{}",
+                tiled.masks.size(),
+                tiled.records.size()
+            );
+            Case { name, frame, tiled }
+        })
+        .collect()
 }
 
 #[derive(Clone, Copy, Debug)]

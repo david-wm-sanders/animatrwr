@@ -1,6 +1,7 @@
 //! Dense tile mask control for small, heavily overlapping scenes. One bit
 //! per priority means a tile never drops a point or requires an overflow pass.
 
+mod compact;
 mod profile;
 
 use super::*;
@@ -200,5 +201,6 @@ fn tile_edges_and_rank_boundaries() {
         }
         let tiled = kernels.prepare(&renderer, &frame);
         kernels.check(&renderer, &frame, &tiled, &expected);
+        compact::check_edges(&renderer, &frame, &tiled, &expected);
     }
 }

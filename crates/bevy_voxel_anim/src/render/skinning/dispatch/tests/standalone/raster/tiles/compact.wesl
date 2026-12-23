@@ -1,0 +1,193 @@
+// Flat bins for the isolated raster experiment. A record retains its original
+// zero-based rank, even when clipped. Only scatter order is nondeterministic.
+import bevy_voxel_anim::trial::footprint::{draw, sample_xy};
+import bevy_voxel_anim::trial::candidate::{Candidate, project_candidate};
+
+const TILE = 8u;
+const BLOCK = 256u;
+
+struct Header {
+    offset: u32,
+    count: u32,
+}
+@group(0) @binding(3) var<storage, read_write> records: array<Candidate>;
+@group(0) @binding(11) var<storage, read> rejected: u32;
+// Count first, then reset in the local scan and reuse as scatter cursors.
+@group(0) @binding(4) var<storage, read_write> cursors: array<atomic<u32>>;
+@group(0) @binding(5) var<storage, read_write> headers: array<Header>;
+@group(0) @binding(6) var<storage, read_write> sums: array<u32>;
+// 0 = ready, 1 = sum overflow, 2 = insufficient list capacity.
+@group(0) @binding(7) var<storage, read_write> failed: atomic<u32>;
+@group(0) @binding(8) var<storage, read_write> ids: array<u32>;
+@group(0) @binding(9) var<storage, read_write> keys: array<vec2<u32>>;
+@group(0) @binding(10) var<storage, read_write> colors: array<u32>;
+
+@compute @workgroup_size(128)
+fn project(@builtin(global_invocation_id) thread: vec3<u32>) {
+    if thread.x >= draw.count { return; }
+    let id = draw.rank_start + thread.y * draw.count + thread.x;
+    records[id] = project_candidate(thread.x, thread.y);
+}
+
+fn tile_id(tile: vec2<u32>, side: u32) -> u32 {
+    return tile.y * ((draw.size.x + side - 1u) / side) + tile.x;
+}
+
+// Identical bounds on both visits. One rank can touch a tile only once,
+// so the per-tile count is bounded by the checked record count.
+fn visit(id: u32, scatter: bool, side: u32) {
+    if id >= arrayLength(&records) { return; }
+    let b = records[id];
+    if any(b.hi <= b.lo) { return; }
+    let start = b.lo / (256u * side);
+    let last = (b.hi - vec2<u32>(1u)) / (256u * side);
+    for (var y = start.y; y <= last.y; y++) {
+        for (var x = start.x; x <= last.x; x++) {
+            let tile = tile_id(vec2<u32>(x, y), side);
+            let slot = atomicAdd(&cursors[tile], 1u);
+            if scatter { ids[headers[tile].offset + slot] = id; }
+        }
+    }
+}
+
+@compute @workgroup_size(128)
+fn count_tiles(@builtin(global_invocation_id) thread: vec3<u32>) {
+    visit(thread.x, false, TILE);
+}
+
+fn checked_sum(a: u32, b: u32) -> u32 {
+    let sum = a + b;
+    if sum < a { atomicStore(&failed, 1u); }
+    return sum;
+}
+
+var<workgroup> prefix: array<u32, BLOCK>;
+
+// Inclusive scan within a block, padded with zeroes up to the next 256.
+// Keep all lanes at the barriers, including the partial final block.
+@compute @workgroup_size(256)
+fn local_scan(@builtin(global_invocation_id) thread: vec3<u32>,
+              @builtin(local_invocation_index) lane: u32) {
+    let i = thread.x;
+    var n = 0u;
+    if i < arrayLength(&headers) {
+        n = atomicLoad(&cursors[i]);
+        atomicStore(&cursors[i], 0u);
+    }
+    prefix[lane] = n;
+    for (var stride = 1u; stride < BLOCK; stride *= 2u) {
+        workgroupBarrier();
+        var left = 0u;
+        if lane >= stride { left = prefix[lane - stride]; }
+        workgroupBarrier();
+        prefix[lane] = checked_sum(prefix[lane], left);
+    }
+    if i < arrayLength(&headers) { headers[i] = Header(prefix[lane] - n, n); }
+    if lane == BLOCK - 1u { sums[i / BLOCK] = prefix[lane]; }
+}
+
+// At 1080p there are 127 block totals. Check the full range before any
+// scatter writes. No CPU round trip is needed between passes.
+@compute @workgroup_size(1)
+fn scan_sums() {
+    var sum = 0u;
+    for (var i = 0u; i < arrayLength(&sums); i++) {
+        let n = sums[i];
+        sums[i] = sum;
+        sum = checked_sum(sum, n);
+    }
+    if atomicLoad(&failed) == 0u && sum > arrayLength(&ids) {
+        atomicStore(&failed, 2u);
+    }
+}
+
+@compute @workgroup_size(256)
+fn global_offsets(@builtin(global_invocation_id) thread: vec3<u32>) {
+    let i = thread.x;
+    if i < arrayLength(&headers) && rejected == 0u {
+        headers[i].offset += sums[i / BLOCK];
+    }
+}
+
+@compute @workgroup_size(128)
+fn fill_tiles(@builtin(global_invocation_id) thread: vec3<u32>) {
+    if rejected == 0u { visit(thread.x, true, TILE); }
+}
+
+// The same 8 x 8 sample layout as the dense control. Rank breaks ties
+// explicitly because atomic insertion can permute the list on every run.
+@compute @workgroup_size(8, 8)
+fn shade_lists(@builtin(global_invocation_id) thread: vec3<u32>) {
+    if any(thread.xy >= draw.size) || rejected != 0u { return; }
+    let p = sample_xy(thread.xy, thread.z);
+    let header = headers[tile_id(thread.xy / TILE, TILE)];
+    var key = vec2<u32>(0u);
+    var color = 0u;
+    for (var j = 0u; j < header.count; j++) {
+        let id = ids[header.offset + j];
+        let b = records[id];
+        let wins = b.depth > key.y || (b.depth == key.y && id + 1u > key.x);
+        if wins && all(p >= b.lo) && all(p < b.hi) {
+            key = vec2<u32>(id + 1u, b.depth);
+            color = b.color;
+        }
+    }
+    let index = (thread.y * draw.size.x + thread.x) * draw.samples + thread.z;
+    keys[index] = key;
+    colors[index] = color;
+}
+
+// Stage 4D.2. Coarse bins use the same count, checked scan and scatter as
+// flat lists. The list in each region contains original point ranks.
+const REGION = 64u;
+@compute @workgroup_size(128)
+fn count_regions(@builtin(global_invocation_id) thread: vec3<u32>) {
+    visit(thread.x, false, REGION);
+}
+
+@compute @workgroup_size(128)
+fn fill_regions(@builtin(global_invocation_id) thread: vec3<u32>) {
+    if rejected == 0u { visit(thread.x, true, REGION); }
+}
+
+@group(0) @binding(12) var<storage, read> region_headers: array<Header>;
+@group(0) @binding(13) var<storage, read> region_ids: array<u32>;
+
+// One lane per fine tile. Each Z slice handles a disjoint subset of
+// the region list, so busy regions can run on several workgroups.
+// Counts and IDs use the same half-open intersection on both visits.
+fn refine(tile: vec2<u32>, group: vec3<u32>, slices: u32, scatter: bool) {
+    let lo = tile * (TILE * 256u);
+    if any(lo >= draw.size * 256u) || rejected != 0u { return; }
+    let hi = lo + vec2<u32>(TILE * 256u);
+    let region = region_headers[tile_id(group.xy, REGION)];
+    let index = tile_id(tile, TILE);
+    var count = 0u;
+    for (var i = group.z; i < region.count; i += slices) {
+        let id = region_ids[region.offset + i];
+        let b = records[id];
+        if all(b.lo < hi) && all(b.hi > lo) {
+            if scatter {
+                let slot = atomicAdd(&cursors[index], 1u);
+                ids[headers[index].offset + slot] = id;
+            } else {
+                count++;
+            }
+        }
+    }
+    if count != 0u { atomicAdd(&cursors[index], count); }
+}
+
+@compute @workgroup_size(8, 8)
+fn count_children(@builtin(global_invocation_id) thread: vec3<u32>,
+                  @builtin(workgroup_id) group: vec3<u32>,
+                  @builtin(num_workgroups) groups: vec3<u32>) {
+    refine(thread.xy, group, groups.z, false);
+}
+
+@compute @workgroup_size(8, 8)
+fn fill_children(@builtin(global_invocation_id) thread: vec3<u32>,
+                 @builtin(workgroup_id) group: vec3<u32>,
+                 @builtin(num_workgroups) groups: vec3<u32>) {
+    refine(thread.xy, group, groups.z, true);
+}
