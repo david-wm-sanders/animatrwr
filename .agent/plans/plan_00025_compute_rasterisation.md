@@ -1,6 +1,6 @@
 # animatrwr — Compute rasterisation for animated point clouds
 
-**Status** — [Stage 0 verified](#0c--verify-parity) · [Stage 1 measured](#stage-1-results) · Checkpoint A approved · Stage 2 next · [Plan 33 · Checkpoint E approved](archive/plan_00033_screen_space_outlines.md#stage-10-results)
+**Status** — [Stage 0 verified](#0c--verify-parity) · [Stage 1 measured](#stage-1-results) · Checkpoint A approved · [Stage 2 verified](#stage-2-results) · Stage 3 next · [Plan 33 · Checkpoint E approved](archive/plan_00033_screen_space_outlines.md#stage-10-results)
 
 Can we render **10 million animated points at 60 FPS** while keeping the silhouettes, colours, internal outlines and transparent captures of the billboard renderer? Treat this as a research target. Establish how the cost changes with point count, screen coverage, animation and camera count before choosing a production path.
 
@@ -12,7 +12,7 @@ Can we render **10 million animated points at 60 FPS** while keeping the silhoue
 | --- | --- | --- |
 | 0 | [Modular shader foundations](#stage-0--modular-shader-foundations) | [0A verified](#0a-results) · [0B verified](#0b-results) · [0C approved](#0c--verify-parity) |
 | 1 | [Measure visibility and define the workload](#stage-1--measure-visibility-and-define-the-workload) | [Measured](#stage-1-results) · [Outline handover](archive/plan_00033_screen_space_outlines.md#handover-to-compute-rasterisation) · A approved |
-| 2 | [Build a minimal compute rasteriser](#stage-2--build-a-minimal-compute-rasteriser) | Pending |
+| 2 | [Build a minimal compute rasteriser](#stage-2--build-a-minimal-compute-rasteriser) | [Verified on Vulkan and DX12](#stage-2-results) |
 | 3 | [Resolve depth and contention](#stage-3--resolve-depth-and-contention) | Pending |
 | 4 | [Match billboard coverage and MSAA](#stage-4--match-billboard-coverage-and-msaa) | Pending |
 | 5 | [Restore outlines and surface opacity](#stage-5--restore-outlines-and-surface-opacity) | Pending · B |
@@ -194,9 +194,32 @@ The two serial runs under `target/compute-rasterisation/4323330/workload-run2-{6
 
 ## Stage 2 — Build a minimal compute rasteriser
 
-- [ ] Start offscreen with one camera, one posed character and one sample per pixel. Read [7B.2 centres](../../crates/bevy_voxel_anim/src/render/skinning/dispatch.rs), apply the world and camera transforms and project a single sample per point. Reject invalid, behind-camera and out-of-viewport projections before addressing memory.
-- [ ] Write a winning ID and depth, then fetch the source colour in a separate pass. Reserve an empty value. Verify repeated models, multiple point pages, bone colours and independent character transforms on small deterministic fixtures.
-- [ ] Compare against a hand-checked single-pixel fixture first. Expand to real footprints in Stage 4 before judging visual quality or production performance.
+- [x] Start offscreen with one camera, one posed character and one sample per pixel. Read [7B.2 centres](../../crates/bevy_voxel_anim/src/render/skinning/dispatch.rs), apply the world and camera transforms and project a single sample per point. Reject invalid, behind-camera and out-of-viewport projections before addressing memory.
+- [x] Write a winning ID and depth, then fetch the source colour in a separate pass. Reserve an empty value. Verify repeated models, multiple point pages, bone colours and independent character transforms on small deterministic fixtures.
+- [x] Compare against a hand-checked single-pixel fixture first. Expand to real footprints in Stage 4 before judging visual quality or production performance.
+
+### Stage 2 results
+
+**Method.** Base `57d9b94` plus the Stage 2 test code. The [standalone rasteriser](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/tests/standalone/raster.wesl) consumes the GPU buffer written by the existing [skinning kernel](../../crates/bevy_voxel_anim/src/skin_centres.wesl). Each draw supplies a page slice, pose and world transform. All draws finish reverse-Z depth selection before the ID pass. Only matching depths can claim a pixel. The third pass uses the winner’s page and point to write linear RGBA8 or the bone palette colour. Only the finished 12-byte pixels return to the CPU.
+
+The ID is one plus the posed centre index, unique across these instances even if two use the same source points. Zero means empty. Later centres provisionally win exact depth ties. Stage 3 must check this against hardware ordering and measure contention. Each point contributes at most one pixel. The viewer and hardware control are unchanged.
+
+**Checks.** The [offscreen tests](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/tests/standalone/raster.rs) ran on an RTX 5070 Ti with both Vulkan and DX12. An empty 8 × 6 image stayed clear. Skinning (−1, 0, 0) to (0, 0, 0.5) lit only column 4, row 3 with ID 1, depth 0.5 and white. The boundary fixture included the top-left corner and rejected invalid, behind-camera, clipped and right/bottom edge points. A shared model at two transforms and a second page produced the three expected colours. A later, farther point lost to the nearer one.
+
+The near agent used Stage 1’s `soldier_agent_female`, `running` at 0.35 s, 2,009 points, distance 82 and vertical FOV 45°. Both backends matched the serial CPU depth buffer on every ID and colour, including the background. The hashes cover each pixel’s little-endian ID and packed colour in row order. Depth is compared separately in floating-point steps (ULP).
+
+| Size | Occupied pixels | Maximum depth difference | BLAKE3 on both backends |
+| --- | ---: | ---: | --- |
+| 800 × 600 | 1,916 | 2 ULP | `20f1afd94215296281506d667c579702e492e612d2c6c5727a7f65ef72107ccb` |
+| 1920 × 1080 | 1,966 | 2 ULP | `c5a4d5682bae8314b8df9227f375b8a330623891feed3b96d9ba5a641204caf3` |
+
+**Reproduce.** Set `RWR_DIR` to the game installation and `WGPU_BACKEND` to `vulkan` or `dx12`. Run each backend separately. The four GPU checks are opt-in. The WESL layout check runs without a device.
+
+```powershell
+cargo test --release --locked -p bevy_voxel_anim --features visibility-probe --lib standalone::raster:: -- --ignored --nocapture --test-threads=1
+```
+
+The release suite passed 191 plugin and 14 playback checks. All four raster tests and the existing standalone skinning check passed on each backend. Formatting passed. Focused release Clippy reported existing warnings only. Billboard coverage and performance remain open.
 
 ## Stage 3 — Resolve depth and contention
 

@@ -1,7 +1,10 @@
-//! Compile the real skinning entry point without Bevy's asset server or pipeline cache.
+//! Compile standalone WESL compute kernels without Bevy's asset server or pipeline cache.
+mod raster;
+
 use super::*;
 use bevy::render::render_resource::{
-    BindGroupLayout, RawComputePipelineDescriptor, ShaderModuleDescriptor, ShaderSource,
+    BindGroupLayout, ComputePipeline, RawComputePipelineDescriptor, ShaderModuleDescriptor,
+    ShaderSource,
 };
 use wesl::{CompileOptions, resolver::VirtualResolver};
 
@@ -16,6 +19,10 @@ fn compile(entry: &str, masked: bool, decoder: Option<&str>) -> Result<String, S
             .parse()
             .unwrap(),
         SKINNING.into(),
+    );
+    resolver.add_module(
+        "bevy_voxel_anim::shaders::common::colour".parse().unwrap(),
+        include_str!("../../../../shaders/common/colour.wesl").into(),
     );
     if let Some(source) = decoder {
         resolver.add_module(MODULE.parse().unwrap(), source.into());
@@ -108,24 +115,31 @@ fn standalone_skinning_decodes_a_packed_point() {
     }
 }
 
+fn kernel(gpu: &RenderResources, entry: &str, name: &str, masked: bool) -> ComputePipeline {
+    let source = compile(entry, masked, Some(DECODER)).unwrap();
+    let shader = gpu
+        .0
+        .create_and_validate_shader_module(ShaderModuleDescriptor {
+            label: Some(name),
+            source: ShaderSource::Wgsl(source.into()),
+        });
+    gpu.0
+        .create_compute_pipeline(&RawComputePipelineDescriptor {
+            label: Some(name),
+            layout: None,
+            module: &shader,
+            entry_point: Some(name),
+            compilation_options: default(),
+            cache: None,
+        })
+}
+
 fn dispatch(gpu: &RenderResources, masked: bool) {
     use crate::point_buffer::pack_points;
     use bevy_rwr_assets::VoxelPosition;
 
-    let source = compile(SKIN_CENTRES, masked, Some(DECODER)).unwrap();
+    let kernel = kernel(gpu, SKIN_CENTRES, "skin_centres", masked);
     let device = &gpu.0;
-    let shader = device.create_and_validate_shader_module(ShaderModuleDescriptor {
-        label: Some("Standalone WESL skinning"),
-        source: ShaderSource::Wgsl(source.into()),
-    });
-    let kernel = device.create_compute_pipeline(&RawComputePipelineDescriptor {
-        label: Some("Standalone WESL skinning"),
-        layout: None,
-        module: &shader,
-        entry_point: Some("skin_centres"),
-        compilation_options: default(),
-        cache: None,
-    });
     let storage = |contents: &[u8]| {
         device.create_buffer_with_data(&BufferInitDescriptor {
             label: None,
