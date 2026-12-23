@@ -1,26 +1,8 @@
 // Test-only centre and billboard rasterisers. All draws finish a phase before the next phase
 // starts, so depth, owner and colour can never come from different points.
+import bevy_voxel_anim::trial::footprint::{draw, centres, depth_in_range, biased_z, project_square, sample_xy};
 import bevy_voxel_anim::shaders::formats::voxel8::{VoxelPoint8, voxel_bone};
 import bevy_voxel_anim::shaders::common::colour::{constraint_color, use_bone_color};
-
-struct Draw {
-    clip_from_world: mat4x4<f32>,
-    world_from_local: mat4x4<f32>,
-    size: vec2<u32>,
-    point_start: u32,
-    centre_start: u32,
-    count: u32,
-    flags: u32,
-    phase: u32,
-    rank_start: u32,
-    // World-space forward vector scaled by the outline depth bias.
-    outline_shift: vec3<f32>,
-    outline_color: u32,
-    right: vec3<f32>,
-    widths: u32,
-    up: vec3<f32>,
-    samples: u32,
-}
 
 // Least-significant word first so both paths share clearing and resolve.
 // The packed pass needs only storage atomicMax, never a 64-bit atomic load.
@@ -29,8 +11,6 @@ struct Winner {
     depth: atomic<u32>,
 }
 
-@group(0) @binding(0) var<uniform> draw: Draw;
-@group(0) @binding(1) var<storage, read> centres: array<vec4<f32>>;
 @if(PACKED)
 @group(0) @binding(3) var<storage, read_write> keys: array<atomic<u64>>;
 @if(!PACKED)
@@ -39,24 +19,6 @@ struct Winner {
 @group(0) @binding(3) var<storage, read_write> winners: array<Winner>;
 @if(!PACKED)
 @group(0) @binding(4) var<storage, read_write> colors: array<u32>;
-
-fn depth_in_range(clip: vec4<f32>) -> bool {
-    // Reject non-finite components before division or integer conversion.
-    let exponent = bitcast<vec4<u32>>(clip) & vec4<u32>(0x7f800000u);
-    return all(exponent != vec4<u32>(0x7f800000u)) && clip.w > 0.0
-        && clip.z >= 0.0 && clip.z <= clip.w;
-}
-
-fn biased_z(clip: vec4<f32>, world: vec4<f32>, outline: bool) -> f32 {
-    if outline && any(draw.outline_shift != vec3<f32>(0.0)) {
-        // Match Classic's depth bias without moving the projected centre.
-        let biased = draw.clip_from_world * (world + vec4<f32>(draw.outline_shift, 0.0));
-        if biased.w > 0.0 {
-            return clamp((biased.z / biased.w) * clip.w, 0.0, clip.z);
-        }
-    }
-    return clip.z;
-}
 
 @compute @workgroup_size(128)
 fn raster(@builtin(global_invocation_id) thread: vec3<u32>) {
@@ -110,46 +72,22 @@ fn compete(pixel: u32, depth: u32, rank: u32, i: u32, outline: bool) {
     }
 }
 
-// Plan 18's Vulkan and DX12 sample positions in 1/256 pixel units.
-// A pixel owns its top and left boundaries. The shared quad diagonal is
-// internal, so no triangle edge products or width cutoffs are needed here.
-const locations = array<vec2<u32>, 4>(
-    vec2<u32>(96, 32), vec2<u32>(224, 96), vec2<u32>(32, 160), vec2<u32>(160, 224),
-);
-
-fn screen(clip: vec4<f32>) -> vec2<u32> {
-    let extent = vec2<f32>(draw.size) * 0.5;
-    let xy = fma(clip.xy / clip.w, vec2<f32>(extent.x, -extent.y), extent);
-    // Clip in floating point before converting very large coordinates.
-    return vec2<u32>(round(clamp(xy, vec2<f32>(0.0), vec2<f32>(draw.size)) * 256.0));
-}
-
 @compute @workgroup_size(128)
 fn billboards(@builtin(global_invocation_id) thread: vec3<u32>) {
     let i = thread.x;
     if i >= draw.count { return; }
-    let world = draw.world_from_local * centres[draw.centre_start + i];
-    let clip = draw.clip_from_world * world;
-    // View-parallel squares have constant depth. A centre outside XY can
-    // still cover samples. Clip the projected corners instead of the centre.
-    if !depth_in_range(clip) { return; }
+    let b = project_square(i, thread.y);
+    if any(b.hi <= b.lo) { return; }
     let outline = thread.y == 1u;
-    let width = unpack2x16float(draw.widths)[thread.y] * 0.1;
-    let corner = vec4<f32>((draw.up - draw.right) * (0.5 * width), 0.0);
-    let lo = screen(draw.clip_from_world * (world + corner));
-    let hi = screen(draw.clip_from_world * (world - corner));
-    if any(hi <= lo) { return; }
-    let depth = bitcast<u32>(biased_z(clip, world, outline) / clip.w) & 0x7fffffffu;
     let rank = draw.rank_start + thread.y * draw.count + i + 1u;
-    let end = (hi + vec2<u32>(255u)) / 256u;
-    for (var y = lo.y / 256u; y < end.y; y++) {
-        for (var x = lo.x / 256u; x < end.x; x++) {
-            let origin = vec2<u32>(x, y) * 256u;
+    let end = (b.hi + vec2<u32>(255u)) / 256u;
+    for (var y = b.lo.y / 256u; y < end.y; y++) {
+        for (var x = b.lo.x / 256u; x < end.x; x++) {
             let first = (y * draw.size.x + x) * draw.samples;
             for (var lane = 0u; lane < draw.samples; lane++) {
-                let p = origin + select(vec2<u32>(128u), locations[lane], draw.samples == 4u);
-                if all(p >= lo) && all(p < hi) {
-                    compete(first + lane, depth, rank, i, outline);
+                let p = sample_xy(vec2<u32>(x, y), lane);
+                if all(p >= b.lo) && all(p < b.hi) {
+                    compete(first + lane, b.depth, rank, i, outline);
                 }
             }
         }

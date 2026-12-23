@@ -24,6 +24,10 @@ fn compile(entry: &str, feature: Option<&str>, decoder: Option<&str>) -> Result<
         "bevy_voxel_anim::shaders::common::colour".parse().unwrap(),
         include_str!("../../../../shaders/common/colour.wesl").into(),
     );
+    resolver.add_module(
+        "bevy_voxel_anim::trial::footprint".parse().unwrap(),
+        include_str!("standalone/raster/footprint.wesl").into(),
+    );
     if let Some(source) = decoder {
         resolver.add_module(MODULE.parse().unwrap(), source.into());
     }

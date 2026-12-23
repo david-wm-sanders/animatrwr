@@ -2,6 +2,7 @@
 //! visibility mask. Read back the winners after every layer has competed.
 mod coverage;
 mod profile;
+mod tiles;
 
 use super::*;
 use crate::point_buffer::pack_points;
@@ -176,6 +177,7 @@ struct Rasteriser {
 }
 
 struct Batch {
+    points: Buffer,
     count: u32,
     params: Buffer,
     layers: u32,
@@ -184,6 +186,7 @@ struct Batch {
 }
 
 struct Frame {
+    size: UVec2,
     centres: Buffer,
     winners: Buffer,
     colors: Buffer,
@@ -349,6 +352,14 @@ impl Rasteriser {
         (centres, winners, colors)
     }
 
+    fn storage(&self, contents: &[u8]) -> Buffer {
+        self.gpu.0.create_buffer_with_data(&BufferInitDescriptor {
+            label: None,
+            usage: BufferUsages::STORAGE | BufferUsages::COPY_SRC,
+            contents,
+        })
+    }
+
     fn prepare(
         &self,
         size: UVec2,
@@ -358,16 +369,9 @@ impl Rasteriser {
     ) -> Frame {
         let device = &self.gpu.0;
         let (centres, winners, colors) = self.allocate_targets(size, pages, draws);
-        let storage = |contents: &[u8]| {
-            device.create_buffer_with_data(&BufferInitDescriptor {
-                label: None,
-                usage: BufferUsages::STORAGE | BufferUsages::COPY_SRC,
-                contents,
-            })
-        };
         let buffers: Vec<_> = pages
             .iter()
-            .map(|page| storage(bytemuck::cast_slice(&pack_points(page))))
+            .map(|page| self.storage(bytemuck::cast_slice(&pack_points(page))))
             .collect();
         let (right, up) = self.coverage.axes();
         let mut rank_start = 0;
@@ -378,8 +382,8 @@ impl Rasteriser {
             let point_start = u32::try_from(draw.points.start).unwrap();
             let count = u32::try_from(draw.points.len()).unwrap();
             let points = &buffers[draw.page];
-            let poses = storage(bytemuck::bytes_of(&draw.pose));
-            let job = storage(bytemuck::bytes_of(&[point_start, centre_start, count, 0]));
+            let poses = self.storage(bytemuck::bytes_of(&draw.pose));
+            let job = self.storage(bytemuck::bytes_of(&[point_start, centre_start, count, 0]));
             let bindings = device.create_bind_group(
                 "Skin one instance",
                 &BindGroupLayout::from(self.skin.get_bind_group_layout(0)),
@@ -440,6 +444,7 @@ impl Rasteriser {
                 )
             });
             batches.push(Batch {
+                points: points.clone(),
                 count,
                 params: uniforms[0].clone(),
                 layers: draw.layers(),
@@ -451,6 +456,7 @@ impl Rasteriser {
         }
         self.gpu.1.submit([encoder.finish()]);
         Frame {
+            size,
             centres,
             winners,
             colors,

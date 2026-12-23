@@ -8,10 +8,10 @@ use bevy::{
 use gpu_benchmark::supervision;
 
 const MARKS: u32 = 6;
-const WARMUP: u32 = 12;
+pub(super) const WARMUP: u32 = 12;
 const SAMPLES: u32 = 48;
 
-fn supervised(gpu: &RenderResources) -> App {
+pub(super) fn supervised(gpu: &RenderResources) -> App {
     let mut app = App::new();
     app.add_plugins((
         MinimalPlugins,
