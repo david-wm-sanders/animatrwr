@@ -21,6 +21,9 @@ fn effect_bindings_validate() {
     assert_eq!(kernel_bindings(&fused, "collect_projected"), [5, 6, 7]);
     assert_eq!(kernel_bindings(&active, "collect_projected"), [5, 6, 7]);
     assert_eq!(kernel_bindings(&fused, "collect"), [0, 2, 5, 6, 7, 14]);
+    assert_eq!(kernel_bindings(&staged, "pack_surface"), [0, 5, 16]);
+    assert_eq!(kernel_bindings(&staged, "unpack_surface"), [0, 1, 3, 7, 16]);
+    assert_eq!(kernel_bindings(&fused, "unpack_surface"), [0, 3, 7, 16]);
     // A uniform or capsule fade must not depend on centres or matrices.
     assert_eq!(kernel_bindings(&staged, "collect_static"), [0, 2, 5, 7]);
 }
@@ -61,6 +64,14 @@ enum Collection {
     Posed,
     Bind,
     Projected(Option<[f32; 2]>),
+}
+
+impl Collection {
+    fn projected([opacity, edge, band, near]: Effect) -> (Self, Effect) {
+        assert_eq!(near, 0.);
+        let sweep = (band > 0.).then_some([edge, band]);
+        (Self::Projected(sweep), [opacity, 0., 0., 0.])
+    }
 }
 
 struct Trial {
@@ -154,16 +165,11 @@ impl Trial {
 
     // Fold only the height curve into the colour. The remaining opacity
     // includes any character-wide capsule fade and is applied at resolve.
-    fn projected_surface(
-        &self,
-        frame: &Frame,
-        path: Pathway,
-        [opacity, edge, band, near]: Effect,
-    ) -> (Surface, Effect) {
-        assert!(frame.centres.is_none() && near == 0.);
-        let sweep = (band > 0.).then_some([edge, band]);
-        let surface = self.inspect_surface(frame, path, Collection::Projected(sweep), |_, _, _| {});
-        (surface, [opacity, 0., 0., 0.])
+    fn projected_surface(&self, frame: &Frame, path: Pathway, effect: Effect) -> (Surface, Effect) {
+        assert!(frame.centres.is_none());
+        let (collection, uniform) = Collection::projected(effect);
+        let surface = self.inspect_surface(frame, path, collection, |_, _, _| {});
+        (surface, uniform)
     }
 
     fn inspect_surface(

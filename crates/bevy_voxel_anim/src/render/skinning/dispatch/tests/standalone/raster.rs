@@ -288,12 +288,15 @@ impl Rasteriser {
     }
 
     fn build(coverage: Coverage, fused: bool) -> Self {
+        Self::on_device(coverage, fused, new_device())
+    }
+
+    fn on_device(coverage: Coverage, fused: bool, gpu: RenderResources) -> Self {
         assert!(!fused || matches!(coverage, Coverage::Billboards { .. }));
         let entry = match coverage {
             Coverage::Centre => "raster",
             Coverage::Billboards { .. } => "billboards",
         };
-        let gpu = new_device();
         let features = wgpu::Features::SHADER_INT64 | wgpu::Features::SHADER_INT64_ATOMIC_MIN_MAX;
         let supported = gpu.3.features().contains(features) && gpu.0.features().contains(features);
         eprintln!(

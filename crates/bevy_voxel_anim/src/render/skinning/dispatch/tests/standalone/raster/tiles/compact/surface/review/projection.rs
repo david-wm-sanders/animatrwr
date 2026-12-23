@@ -6,6 +6,16 @@ use bevy_rwr_assets::VoxelPosition;
 const ROUNDING: f32 = 0.5 / 255. + 2e-6;
 
 fn compare_samples(reference: &Surface, projected: &Surface, fx: Effect, points: u32) {
+    assert!(check_samples(reference, projected, fx, points)[0] > 0);
+}
+
+// A close camera can miss an entire cloud during the capsule flight.
+pub(super) fn check_samples(
+    reference: &Surface,
+    projected: &Surface,
+    fx: Effect,
+    points: u32,
+) -> [usize; 2] {
     assert_eq!(reference.hits.len(), projected.hits.len());
     let mut layers = [0_usize; 2];
     for (i, ((a, b), (&before, &after))) in reference
@@ -34,16 +44,16 @@ fn compare_samples(reference: &Surface, projected: &Surface, fx: Effect, points:
             "sample {i}"
         );
     }
-    assert!(layers[0] > 0);
     eprintln!(
         "layers,points={points},main={},outline={},sweep={}",
         layers[0],
         layers[1],
         fx[2] > 0.
     );
+    layers
 }
 
-fn compare_image(name: &str, reference: &[Vec4], projected: &[Vec4], swept: bool) {
+pub(super) fn compare_image(name: &str, reference: &[Vec4], projected: &[Vec4], swept: bool) {
     let mut max_linear = 0_f32;
     let mut changed = 0;
     let mut alpha_changes = 0;

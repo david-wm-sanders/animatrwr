@@ -3,6 +3,7 @@
 mod budget;
 mod capsule;
 mod motion;
+mod parity;
 mod projection;
 use super::super::super::super::profile::supervised;
 use super::*;

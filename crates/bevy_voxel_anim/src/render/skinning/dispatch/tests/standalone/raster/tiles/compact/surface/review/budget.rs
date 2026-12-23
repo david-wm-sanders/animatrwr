@@ -190,7 +190,14 @@ fn profile_projected_effects() {
     profile_budget(Audit::Projection);
 }
 
+#[test]
+#[ignore = "supervised staged and fused parity with installed vanilla assets"]
+fn profile_surface_parity() {
+    profile_budget(Audit::Parity);
+}
+
 enum Audit {
+    Parity,
     Staged,
     Fused,
     Projection,
@@ -223,14 +230,20 @@ fn profile_budget(audit: Audit) {
     app.update();
     let mut trial = Trial::new(renderer);
     let label = match audit {
+        Audit::Parity => "surface-parity",
         Audit::Staged => "staged-budget",
         Audit::Fused => "fused-budget",
         Audit::Projection => "projected-effects",
     };
     supervision::admit_timing(&mut app, label).unwrap();
     supervision::boundary(&mut app, "before").unwrap();
-    if matches!(audit, Audit::Projection) {
-        projection::review(&mut app, &mut trial, [&agent, &panda, &cowboy], clip);
+    if matches!(audit, Audit::Projection | Audit::Parity) {
+        let review = if matches!(audit, Audit::Parity) {
+            parity::review
+        } else {
+            projection::review
+        };
+        review(&mut app, &mut trial, [&agent, &panda, &cowboy], clip);
         supervision::boundary(&mut app, "after").unwrap();
         return;
     }

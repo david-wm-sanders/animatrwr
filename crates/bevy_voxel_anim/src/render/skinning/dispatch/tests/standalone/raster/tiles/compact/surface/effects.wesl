@@ -130,3 +130,43 @@ fn resolve_pair(@builtin(global_invocation_id) thread: vec3<u32>) {
     }
     output[pixel] = sum * 0.25;
 }
+
+// Stage 6C verification bridge. Translate only after the layer-major tie
+// break. Each draw owns a separate surface, so the owner is model-local.
+// Like Plan 35, depth zero is valid and a negative depth means empty.
+struct DepthOwner {
+    depth: f32,
+    owner: u32,
+}
+
+@group(0) @binding(16) var<storage, read_write> winners: array<DepthOwner>;
+
+@compute @workgroup_size(128)
+fn pack_surface(@builtin(global_invocation_id) thread: vec3<u32>) {
+    let i = thread.x;
+    if i >= arrayLength(&keys) { return; }
+    let key = keys[i];
+    if key.x == 0u { winners[i] = DepthOwner(-1.0, 0u); return; }
+    let rank = key.x - 1u;
+    let owner = 1u + 2u * (rank % draw.count) + rank / draw.count;
+    winners[i] = DepthOwner(bitcast<f32>(key.y), owner);
+}
+
+// Expand for the existing compositor and compare with its original Hit.
+// Resolve colour from this draw's candidates independently of colors[i].
+@compute @workgroup_size(128)
+fn unpack_surface(@builtin(global_invocation_id) thread: vec3<u32>) {
+    let i = thread.x;
+    if i >= arrayLength(&winners) { return; }
+    let hit = winners[i];
+    if hit.depth < 0.0 || hit.owner == 0u { hits[i] = Hit(); return; }
+    let point = (hit.owner - 1u) >> 1u;
+    let layer = (hit.owner - 1u) & 1u;
+    let colour = records[layer * draw.count + point].color;
+    @if(FUSED) hits[i] = Hit(hit.depth, colour, 0.0, 0.0);
+    @if(!FUSED) {
+        let centre = centres[draw.centre_start_or_layers + point];
+        let clip = draw.clip_from_world * (draw.world_from_local * centre);
+        hits[i] = Hit(hit.depth, colour, centre.y, clip.w);
+    }
+}

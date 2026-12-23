@@ -1,6 +1,6 @@
 # animatrwr — Compute rasterisation for animated point clouds
 
-**Status** — [Stage 0 verified](#0c--verify-parity) · [Stage 1 measured](#stage-1-results) · Checkpoint A approved · [Stage 2 verified](#stage-2-results) · [Stage 3 verified](#stage-3-results) · [Stage 3.5B measured](#35b-results) · [Windows release verified](#windows-release-verification) · [Stage 4C measured](#4c-results) · [4D approved](#4d2-results) · [Stage 5 complete · Checkpoint B approved](#stage-5-results) · [6A verified](#6a-results) · [6B verified](#6b-results) · [6B.5 A retained](#6b5-results) · [6C next](#6c--verify-surface-and-image-parity) · [Plan 33 · Checkpoint E approved](archive/plan_00033_screen_space_outlines.md#stage-10-results)
+**Status** — [Stage 0 verified](#0c--verify-parity) · [Stage 1 measured](#stage-1-results) · Checkpoint A approved · [Stage 2 verified](#stage-2-results) · [Stage 3 verified](#stage-3-results) · [Stage 3.5B measured](#35b-results) · [Windows release verified](#windows-release-verification) · [Stage 4C measured](#4c-results) · [4D approved](#4d2-results) · [Stage 5 complete · Checkpoint B approved](#stage-5-results) · [6A verified](#6a-results) · [6B verified](#6b-results) · [6B.5 A retained](#6b5-results) · [6C verified](#6c-results) · [6D next](#6d--benchmark-staged-and-fused-rendering) · [Plan 33 · Checkpoint E approved](archive/plan_00033_screen_space_outlines.md#stage-10-results)
 
 Can we render **10 million animated points at 60 FPS** while keeping the silhouettes, colours, internal outlines and transparent captures of the billboard renderer? Treat this as a research target. Establish how the cost changes with point count, screen coverage, animation and camera count before choosing a production path.
 
@@ -23,8 +23,8 @@ Can we render **10 million animated points at 60 FPS** while keeping the silhoue
 | 6A | [Audit allocations and establish the staged baseline](#6a--audit-allocations-and-establish-the-staged-baseline) | [Verified](#6a-results) |
 | 6B | [Remove the posed centre buffer](#6b--remove-the-posed-centre-buffer) | [Verified](#6b-results) |
 | 6B.5 | [Evaluate per-point effects during projection](#6b5--evaluate-per-point-effects-during-projection) | [A retained](#6b5-results) · B deferred |
-| 6C | [Verify surface and image parity](#6c--verify-surface-and-image-parity) | Next |
-| 6D | [Benchmark staged and fused rendering](#6d--benchmark-staged-and-fused-rendering) | Pending |
+| 6C | [Verify surface and image parity](#6c--verify-surface-and-image-parity) | [Verified](#6c-results) |
+| 6D | [Benchmark staged and fused rendering](#6d--benchmark-staged-and-fused-rendering) | Next |
 | 6E | [Test local sharing and selective caching](#6e--test-local-sharing-and-selective-caching) | Conditional on 6D |
 | 6F | [Select the architecture](#6f--select-the-architecture) | Pending · C |
 | 7 | [Cull and cluster points](#stage-7--cull-and-cluster-points) | Conditional |
@@ -785,13 +785,25 @@ On `15cc861` with the 6B.5 working tree, [projection](../../crates/bevy_voxel_an
 
 ### 6C — Verify surface and image parity
 
-- [ ] Reuse [Plan 35’s compact depth and owner record](archive/plan_00035_surface_storage.md#7a--layout-and-decode) on both paths. Keep the 16-byte control. Verify that each winning ID resolves to the correct character, point and layer.
-- [ ] Check the selected 6B.5 variant against the full-precision sweep throughout the reveal and return. Isolate early alpha rounding from visibility differences. Verify unaffected characters remain identical with both variants active in one view.
-- [ ] Compare staged and fused coverage, winner IDs, depth for matching owners and resolved RGBA on Vulkan and DX12. Check the seven reference views, motion, skinning bypass, CPU rotation methods and frozen captures. Use the [capture hash workflow](../skills/smart-cargo-target-dir-cleaning-strategy/SKILL.md#compare-experiment-captures) before regenerating historical evidence.
-- [ ] Replay the full boots-to-hat reveal and return, uniform half opacity, the [12.5–25 unit capsule](#stage-5-follow-up--capsule-fade) and overlapping characters in both orders. Apply opacity once per character’s winning sample before blending independent surfaces as in [Stage 9.4](#94--investigate-overlapping-transparency).
-- [ ] Compare any new differences with the staged result on the same backend. Keep the accepted hardware discrepancies separate from changes introduced by fusion. Investigate new flicker, missing outlines, lost background surfaces or unexpected ties before timing.
+- [x] Reuse [Plan 35’s compact depth and owner record](archive/plan_00035_surface_storage.md#7a--layout-and-decode) on both paths. Keep the 16-byte control. Verify that each winning ID resolves to the correct character, point and layer.
+- [x] Check the selected 6B.5 variant against the full-precision sweep throughout the reveal and return. Isolate early alpha rounding from visibility differences. Verify unaffected characters remain identical with both variants active in one view.
+- [x] Compare staged and fused coverage, winner IDs, depth for matching owners and resolved RGBA on Vulkan and DX12. Check the seven reference views, motion, skinning bypass, CPU rotation methods and frozen captures. Use the [capture hash workflow](../skills/smart-cargo-target-dir-cleaning-strategy/SKILL.md#compare-experiment-captures) before regenerating historical evidence.
+- [x] Replay the full boots-to-hat reveal and return, uniform half opacity, the [12.5–25 unit capsule](#stage-5-follow-up--capsule-fade) and overlapping characters in both orders. Apply opacity once per character’s winning sample before blending independent surfaces as in [Stage 9.4](#94--investigate-overlapping-transparency).
+- [x] Compare any new differences with the staged result on the same backend. Keep the accepted hardware discrepancies separate from changes introduced by fusion. Investigate new flicker, missing outlines, lost background surfaces or unexpected ties before timing.
 
 **Acceptance** — Explain all new mismatches and retain matched evidence for both paths. The Stage 5 exceptions apply only to the measured cases.
+
+#### 6C results
+
+**Verified on `ef554fb` plus the [6C harness](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/tests/standalone/raster/tiles/compact/surface/review/parity.rs).** Each backend completed 442 paired image comparisons covering 538 character surfaces per path. Both paths used one device per run. The harness kept each character’s winners separate, converted the selected rank into Plan 35’s 8-byte depth and point/layer owner, then decoded the winning candidate for the compositor. Every decoded hit matched its path’s original 16-byte control. These conversion passes and readbacks are for verification only. Exclude them from 6D.
+
+- **Selection.** Staged and fused coverage, owner IDs, depth bits and sample RGB matched exactly on each backend, including fully faded winners. Source colours and black outlines matched the owning model and layer. The seven solid and seven half-opacity Classic stills matched their Stage 5 hashes, including both overlap orders. The 90-frame capsule flight matched its tuned reference. When the cowboy vanished the panda alone produced the same image.
+- **Motion.** The staged 324-frame reveal and return matched Stage 5. Fused frame 75 matched 6B.5 A. Across 33,177,600 resolved pixels, early RGBA8 rounding changed 287,269 on Vulkan and 287,270 on DX12 across 264 frames. Maximum alpha difference was one byte step. Maximum premultiplied linear channel difference was 0.001961. In both mixed views the solid panda retained identical sample colours while the agent faded. Resolved bytes differed by at most one step there.
+- **Near transparency.** Unpremultiplication amplifies tiny errors. On frame 292, a sample of the resolved image went from straight RGBA (175, 103, 0, 1) to (0, 0, 0, 1). At zero byte alpha even the full RGB range can differ invisibly. Where both alpha bytes were at least 128, straight RGB differed by at most one step. Keep premultiplied colour and separate alpha checks for fades.
+- **Backend differences.** Of 23 capture files per path only the sweep differed between APIs. Exactly the [same eight pixels as Stage 5](#stage-5-results) differed on both paths at x = 166–169, y = 105 on frames 91 and 226. No new locations appeared. These comparisons used retained hardware evidence and fresh compute runs. No hardware exception was applied to staged versus fused selection.
+- **Playback.** Identity skinning bypass, shortest arc, local transport and corrected SLERP matched on both paths. Reusing each frozen pose after another draw reproduced its original image. This exercised standalone snapshots. Interactive F12 and performance remain outside this check.
+
+**Reproduction.** First checked the Stage 5 and capsule manifests with `compare-captures` (51/51 per backend). Used the [6A release flags](#6a-results) and `profile_surface_parity` under `tools/gpu-benchmark/supervise.py` with a 300 s deadline. Both pilots and full runs recovered on the RTX 5070 Ti, driver 617.42. Sampled whole-board growth was 475 MiB on Vulkan and 437 MiB on DX12 with static DXC. Logs and matched images are under `target/compute-rasterisation/ef554fb/full-{vulkan,dx12}` and sibling `-images` directories. Four local SHA-256 manifests are under `experiments/compute-rasterisation/ef554fb/`. Release library tests passed (202 active, 129 ignored). Formatting passed. Focused release Clippy reported the existing 45 warnings outside the harness.
 
 ### 6D — Benchmark staged and fused rendering
 
