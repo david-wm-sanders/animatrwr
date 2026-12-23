@@ -166,6 +166,7 @@ impl Scene {
 enum SeedPath<'a> {
     Dense,
     Relative,
+    ExplicitPair,
     Tiles(&'a Buffer),
 }
 
@@ -187,7 +188,9 @@ impl Propagation {
     ) -> Self {
         // Oversized jumps retain the absolute format rather than wrapping
         // an offset into the next row or owner. The input mask has 32 bits.
-        let relative = matches!(path, SeedPath::Relative) && relative::fits(&STEPS);
+        let pair = matches!(path, SeedPath::ExplicitPair);
+        let relative = (pair || matches!(path, SeedPath::Relative)) && relative::fits(&STEPS);
+        assert!(!pair || (relative && mode == 2));
         let kernel = device.create_compute_pipeline(&RawComputePipelineDescriptor {
             label: Some(NAMES[mode]),
             layout: None,
@@ -200,6 +203,7 @@ impl Propagation {
             compilation_options: PipelineCompilationOptions {
                 constants: &[
                     ("K", f64::from(COUNTS[mode])),
+                    ("EXPLICIT_PAIR", f64::from(u8::from(pair))),
                     ("RELATIVE", f64::from(u8::from(relative))),
                     ("WEIGHTED", f64::from(u8::from(mode == 1))),
                 ],
@@ -270,7 +274,12 @@ pub(super) fn run(app: &mut App, surface: &Surface, reference: &Reference) {
     let task = std::env::var("RWR_OUTLINE_PASS").unwrap();
     let timing = matches!(
         task.as_str(),
-        "compete-gpu" | "tiles-gpu" | "relative-gpu" | "fused-gpu" | "reuse-gpu"
+        "compete-gpu"
+            | "tiles-gpu"
+            | "relative-gpu"
+            | "fused-gpu"
+            | "reuse-gpu"
+            | "specialised-gpu"
     );
     if timing {
         supervision::admit_timing(app, "competing outlines").unwrap();
@@ -285,13 +294,21 @@ pub(super) fn run(app: &mut App, surface: &Surface, reference: &Reference) {
     let world = app.sub_app(RenderApp).world();
     let scene = if matches!(
         task.as_str(),
-        "probes" | "tiles-probes" | "relative-probes" | "fused-probes" | "reuse-probes"
+        "probes"
+            | "tiles-probes"
+            | "relative-probes"
+            | "fused-probes"
+            | "reuse-probes"
+            | "specialised-probes"
     ) {
         Scene::probes()
     } else {
         Scene::capture(world, surface, reference, !timing)
     };
     match task.as_str() {
+        "specialised" | "specialised-gpu" | "specialised-probes" => {
+            relative::run_pair(world, &scene, timing);
+        }
         "reuse" | "reuse-gpu" | "reuse-probes" => reuse::run(world, scene, timing),
         "fused" | "fused-gpu" | "fused-probes" => fused::run(world, &scene, timing),
         "relative" | "relative-gpu" | "relative-probes" => relative::run(world, &scene, timing),

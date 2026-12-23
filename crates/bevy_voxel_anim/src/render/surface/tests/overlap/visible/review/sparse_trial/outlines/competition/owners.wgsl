@@ -4,6 +4,7 @@
 // destination even across zero. 63 is unused, so EMPTY cannot be a seed.
 override RELATIVE: bool = false;
 const ZERO_OFFSET = 31u * 64u + 31u;
+override EXPLICIT_PAIR: bool = false;
 override K: u32 = 1u;
 override WEIGHTED: bool = false;
 const EMPTY = 0xffffffffu;
@@ -71,6 +72,52 @@ fn offer(seeds: ptr<function, vec4<u32>>, scores: ptr<function, vec4<f32>>,
     }
 }
 
+// Stage 9E. Keep two scalar candidates in their original slots. Sorting
+// them would change the traversal order seen by the next jump.
+struct Candidate {
+    seed: u32,
+    cost: f32,
+}
+
+fn better(a: Candidate, b: Candidate) -> bool {
+    return a.cost < b.cost || (a.cost == b.cost && a.seed < b.seed);
+}
+
+fn offer_pair(a: ptr<function, Candidate>, b: ptr<function, Candidate>, seed: u32) {
+    // Relative geometric seeds carry the distance in their offsets.
+    let next = Candidate(seed, squared_distance(seed, vec2<u32>(0u)));
+    let owner = owner_of(seed);
+    // Replace a duplicate only in its own slot. A new owner challenges
+    // the worse slot, choosing A first when both slots are empty.
+    if owner != owner_of((*a).seed) &&
+       (owner == owner_of((*b).seed) || better(*a, *b)) {
+        if better(next, *b) { *b = next; }
+    } else if better(next, *a) {
+        *a = next;
+    }
+}
+
+fn jump_pair(id: vec3<u32>, index: u32) {
+    var a = Candidate(EMPTY, 1e9);
+    var b = Candidate(EMPTY, 1e9);
+    for (var y=-1; y<=1; y++) {
+        for (var x=-1; x<=1; x++) {
+            let q = id.xy + vec2<u32>(vec2<i32>(x,y))*params.step_px;
+            if any(q >= params.size) { continue; }
+            let base = address(q,id.z)*2u;
+            let first = src[base];
+            if first == EMPTY { continue; }
+            offer_pair(&a,&b,rebase(first,x,y,params.step_px));
+            let second = src[base+1u];
+            if second != EMPTY {
+                offer_pair(&a,&b,rebase(second,x,y,params.step_px));
+            }
+        }
+    }
+    dst[index*2u] = a.seed;
+    dst[index*2u+1u] = b.seed;
+}
+
 @compute @workgroup_size(16,16)
 fn propagate_owners(@builtin(global_invocation_id) id: vec3<u32>) {
     if any(id.xy >= params.size) { return; }
@@ -99,6 +146,9 @@ fn propagate(id: vec3<u32>, stride: u32) {
                               (owner<<12u) | ZERO_OFFSET, RELATIVE);
             mask &= ~(1u<<owner);
         }
+    } else if EXPLICIT_PAIR {
+        jump_pair(id,index);
+        return;
     } else {
         for (var y=-1; y<=1; y++) {
             for (var x=-1; x<=1; x++) {

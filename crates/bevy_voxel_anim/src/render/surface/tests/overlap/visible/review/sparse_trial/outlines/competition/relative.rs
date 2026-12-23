@@ -1,5 +1,5 @@
-//! Plan 33, Stage 9B. Replay the dense jump chain with both coordinate
-//! encodings and compare every decoded seed, including its slot and lane.
+//! Plan 33. Compare coordinate encodings (9B) or two-owner selection
+//! kernels (9E) on the same dense jump chain, preserving slots and lanes.
 use super::*;
 
 const BIAS: u32 = 31;
@@ -28,7 +28,20 @@ pub(super) fn decode(word: u32, at: UVec2, size: UVec2) -> u32 {
     (owner << 24) | (q.y * size.x + q.x)
 }
 
-fn compare(world: &World, size: UVec2, masks: &[u32], mode: usize, timing: bool) -> Vec<u32> {
+#[derive(Clone, Copy)]
+enum Trial {
+    Encoding,
+    Pair,
+}
+
+fn compare(
+    world: &World,
+    size: UVec2,
+    masks: &[u32],
+    mode: usize,
+    timing: bool,
+    trial: Trial,
+) -> Vec<u32> {
     let device = world.resource::<RenderDevice>();
     let queue = world.resource::<RenderQueue>();
     assert!(size.x * size.y < 1 << 24);
@@ -52,23 +65,45 @@ fn compare(world: &World, size: UVec2, masks: &[u32], mode: usize, timing: bool)
             mapped_at_creation: false,
         })
     });
-    let [absolute, relative] = [SeedPath::Dense, SeedPath::Relative]
-        .map(|path| Propagation::new(device, &module, &input, &scratch, size, (mode, 12), path));
-    let capture = |path: &Propagation| {
-        let mut encoder = device.create_command_encoder(&default());
-        path.dispatch(&mut encoder);
-        queue.submit([encoder.finish()]);
-        read::<u32>(world, &scratch[(STEPS.len() - 1) % 2], bytes)
+    let (paths, names) = match trial {
+        Trial::Encoding => (
+            [SeedPath::Dense, SeedPath::Relative],
+            ["absolute", "relative", "absolute-repeat", "relative-repeat"],
+        ),
+        Trial::Pair => (
+            [SeedPath::Relative, SeedPath::ExplicitPair],
+            ["loop", "pair", "loop-repeat", "pair-repeat"],
+        ),
     };
-    let expected = capture(&absolute);
-    let mut decoded = capture(&relative);
+    let paths = paths
+        .map(|path| Propagation::new(device, &module, &input, &scratch, size, (mode, 12), path));
+    let capture = |path: &Propagation, last: usize| {
+        let mut encoder = device.create_command_encoder(&default());
+        path.dispatch_groups(&mut encoder, &path.passes[..=last]);
+        queue.submit([encoder.finish()]);
+        read::<u32>(world, &scratch[last % 2], bytes)
+    };
+    // For 9E replay each prefix from the original masks. A later jump
+    // can discard an earlier difference, even if the final hashes agree.
+    let last = STEPS.len() - 1;
+    let pair = matches!(trial, Trial::Pair);
+    if pair && !timing {
+        for (i, step) in STEPS[..last].iter().enumerate() {
+            let a = capture(&paths[0], i);
+            let b = capture(&paths[1], i);
+            assert!(a == b, "candidate slots diverged at step {step}");
+        }
+    }
+    let expected = capture(&paths[0], last);
+    let mut decoded = capture(&paths[1], last);
     assert_eq!(decoded.len(), expected.len());
     for (i, word) in decoded.iter_mut().enumerate() {
         let pixel = u32::try_from(i / slots / 4).unwrap();
         let at = UVec2::new(pixel % size.x, pixel / size.x);
-        *word = decode(*word, at, size);
+        let packed = *word;
+        *word = decode(packed, at, size);
         assert_eq!(
-            *word,
+            if pair { packed } else { *word },
             expected[i],
             "seed at {at}, lane {}, slot {}",
             i / slots % 4,
@@ -79,21 +114,48 @@ fn compare(world: &World, size: UVec2, masks: &[u32], mode: usize, timing: bool)
     if timing {
         // Every path takes each position once per four-block rotation.
         // Repeats expose within-method variation using the same scratch.
-        contours::dilation::measure(
-            world,
-            ["absolute", "relative", "absolute-repeat", "relative-repeat"],
-            16,
-            8,
-            |encoder, i| {
-                if i.is_multiple_of(2) {
-                    absolute.dispatch(encoder);
-                } else {
-                    relative.dispatch(encoder);
-                }
-            },
-        );
+        contours::dilation::measure(world, names, 16, 8, |encoder, i| {
+            paths[i % 2].dispatch(encoder);
+        });
     }
     decoded
+}
+
+pub(super) fn run_pair(world: &World, scene: &Scene, timing: bool) {
+    assert!(fits(&STEPS));
+    let result = compare(
+        world,
+        scene.size,
+        &scene.boundaries(),
+        2,
+        timing,
+        Trial::Pair,
+    );
+    if timing {
+        return;
+    }
+    combined::save("two-12", bytemuck::cast_slice(&result));
+
+    // At the centre of lane 0 three owners are equidistant. Owner 7
+    // appears twice, so keep its left seed and evict owner 9 for 1.
+    let at = |x: usize, y: usize| (5 * y + x) * 4;
+    let mut masks = [0u32; 5 * 3 * 4];
+    masks[at(2, 0)] = 1 << 9;
+    masks[at(1, 1)] = 1 << 7;
+    masks[at(3, 1)] = 1 << 7;
+    masks[at(2, 2)] = 1 << 1;
+    masks[at(2, 1) + 1] = (1 << 31) | (1 << 16) | 1;
+    masks[at(0, 0) + 3] = 1 << 31;
+    let data = compare(world, UVec2::new(5, 3), &masks, 2, false, Trial::Pair);
+    let centre = at(2, 1) * 2;
+    let mut winners = [data[centre], data[centre + 1]];
+    winners.sort_unstable();
+    let absolute = |owner: u32, pixel: u32| (owner << 24) | pixel;
+    assert_eq!(winners, [absolute(1, 12), absolute(7, 6)]);
+    assert_eq!(
+        &data[centre + 2..centre + 8],
+        &[7, absolute(16, 7), EMPTY, EMPTY, absolute(31, 0), EMPTY]
+    );
 }
 
 pub(super) fn run(world: &World, scene: &Scene, timing: bool) {
@@ -103,11 +165,11 @@ pub(super) fn run(world: &World, scene: &Scene, timing: bool) {
     let masks = scene.boundaries();
     if timing {
         let mode = if scene.layers.len() == 1 { 0 } else { 2 };
-        compare(world, scene.size, &masks, mode, true);
+        compare(world, scene.size, &masks, mode, true, Trial::Encoding);
         return;
     }
     for (mode, name) in NAMES.iter().enumerate() {
-        let result = compare(world, scene.size, &masks, mode, false);
+        let result = compare(world, scene.size, &masks, mode, false, Trial::Encoding);
         combined::save(&format!("{name}-12"), bytemuck::cast_slice(&result));
     }
 
@@ -121,7 +183,7 @@ pub(super) fn run(world: &World, scene: &Scene, timing: bool) {
     test[1] = 1;
     test[index(31, 32) + 2] = 1;
     test[index(33, 32) + 2] = 1;
-    let result = compare(world, size, &test, 0, false);
+    let result = compare(world, size, &test, 0, false, Trial::Encoding);
     for x in [1, 63] {
         for y in [1, 63] {
             assert_eq!(result[index(x, y)], (31 << 24) | (32 * 65 + 32));
