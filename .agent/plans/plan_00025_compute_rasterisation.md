@@ -1,6 +1,6 @@
 # animatrwr — Compute rasterisation for animated point clouds
 
-**Status** — [Stage 0 verified](#0c--verify-parity) · [Stage 1 measured](#stage-1-results) · Checkpoint A approved · [Stage 2 verified](#stage-2-results) · [Stage 3 verified](#stage-3-results) · [Stage 3.5B measured](#35b-results) · Windows release approved · [Plan 33 · Checkpoint E approved](archive/plan_00033_screen_space_outlines.md#stage-10-results)
+**Status** — [Stage 0 verified](#0c--verify-parity) · [Stage 1 measured](#stage-1-results) · Checkpoint A approved · [Stage 2 verified](#stage-2-results) · [Stage 3 verified](#stage-3-results) · [Stage 3.5B measured](#35b-results) · [Windows release verified](#windows-release-verification) · [Stage 4 next](#stage-4--match-billboard-coverage-and-msaa) · [Plan 33 · Checkpoint E approved](archive/plan_00033_screen_space_outlines.md#stage-10-results)
 
 Can we render **10 million animated points at 60 FPS** while keeping the silhouettes, colours, internal outlines and transparent captures of the billboard renderer? Treat this as a research target. Establish how the cost changes with point count, screen coverage, animation and camera count before choosing a production path.
 
@@ -14,8 +14,8 @@ Can we render **10 million animated points at 60 FPS** while keeping the silhoue
 | 1 | [Measure visibility and define the workload](#stage-1--measure-visibility-and-define-the-workload) | [Measured](#stage-1-results) · [Outline handover](archive/plan_00033_screen_space_outlines.md#handover-to-compute-rasterisation) · A approved |
 | 2 | [Build a minimal compute rasteriser](#stage-2--build-a-minimal-compute-rasteriser) | [Verified on Vulkan and DX12](#stage-2-results) |
 | 3 | [Resolve depth and contention](#stage-3--resolve-depth-and-contention) | [Packed 64-bit selection approved](#stage-3-results) |
-| 3.5 | [Test static DXC and repeat the GPU profile](#stage-35--test-static-dxc-and-repeat-the-gpu-profile) | [3.5A verified](#35a-results) · [3.5B measured](#35b-results) · Windows release approved |
-| 4 | [Match billboard coverage and MSAA](#stage-4--match-billboard-coverage-and-msaa) | Pending |
+| 3.5 | [Test static DXC and repeat the GPU profile](#stage-35--test-static-dxc-and-repeat-the-gpu-profile) | [3.5A verified](#35a-results) · [3.5B measured](#35b-results) · [Windows release verified](#windows-release-verification) |
+| 4 | [Match billboard coverage and MSAA](#stage-4--match-billboard-coverage-and-msaa) | Next |
 | 5 | [Restore outlines and surface opacity](#stage-5--restore-outlines-and-surface-opacity) | Pending · B |
 | 6 | [Fuse skinning and rasterisation](#stage-6--fuse-skinning-and-rasterisation) | Pending · C |
 | 7 | [Cull and cluster points](#stage-7--cull-and-cluster-points) | Conditional |
@@ -314,7 +314,7 @@ cargo test --release --locked -p bevy_voxel_anim --features visibility-probe,bev
 
 **Build prerequisites.** The compiler build downloads a 24.91 MiB native archive using `curl.exe` and `tar.exe`. Its SHA-256 matched the crate’s pinned digest. The MSVC 14.44 linker initially failed with `LNK1104` for `atls.lib`. Install the matching **C++ ATL for v143 (x86 & x64)** component for repeatable builds. This trial used the library and matching PDB from a Microsoft package verified against the local Visual Studio catalogue, with `LIB` pointing to the trial’s `atl/` directory for build processes only. To reuse those inputs in a fresh PowerShell build session, run `$env:LIB = (Resolve-Path "target/compute-rasterisation/dbb18c5/atl").Path + ";" + $env:LIB`.
 
-**Before shipping.** Preserve applicable [wrapper](https://github.com/DouglasDwyer/mach-dxcompiler-rs), [native build](https://github.com/DouglasDwyer/mach-dxcompiler/blob/141dd7f/LICENSE), [DXC](https://github.com/hexops-graveyard/DirectXShaderCompiler/blob/4190bb0c90d374c6b4d0b0f2c7b45b604eda24b6/LICENSE.TXT) and [third-party notices](https://github.com/hexops-graveyard/DirectXShaderCompiler/blob/4190bb0c90d374c6b4d0b0f2c7b45b604eda24b6/ThirdPartyNotices.txt). Check [MSVC redistribution terms](https://learn.microsoft.com/en-us/visualstudio/releases/2022/redistribution). Keep static DXC opt-in until the Stage 3.5B review.
+**Before shipping.** Preserve applicable [wrapper](https://github.com/DouglasDwyer/mach-dxcompiler-rs), [native build](https://github.com/DouglasDwyer/mach-dxcompiler/blob/141dd7f/LICENSE), [DXC](https://github.com/hexops-graveyard/DirectXShaderCompiler/blob/4190bb0c90d374c6b4d0b0f2c7b45b604eda24b6/LICENSE.TXT) and [third-party notices](https://github.com/hexops-graveyard/DirectXShaderCompiler/blob/4190bb0c90d374c6b4d0b0f2c7b45b604eda24b6/ThirdPartyNotices.txt). Check [MSVC redistribution terms](https://learn.microsoft.com/en-us/visualstudio/releases/2022/redistribution). See the [approved release workflow](#windows-release-verification) below.
 
 ### 3.5B — Repeat the Stage 3 benchmark
 
@@ -368,8 +368,14 @@ GPU timestamps in µs for the desktop repeat with 262,144 points. First-run medi
 
 **Release review approved.** Ship static DXC in the standard Windows x64 MSVC executable. Accept the extra 21.52 MiB and build prerequisites. Prefer Vulkan and choose packed selection when both required features are available. Preserve the split fallback and `WGPU_DX12_COMPILER=fxc` override. Test realistic contention with full billboard footprints in Stage 4 before considering a workaround for the one-pixel case.
 
-- [ ] Update the [portable Windows build](../../README.md#portable-windows-build) to use `cargo build --release --locked --bin animatrwr --features static-dxc`. Keep `cargo dev` and standalone plugin builds free of the ATL requirement.
-- [ ] Include the applicable compiler notices and smoke-test the distributed executable without the SDK on PATH.
+- [x] Update the [portable Windows build](../../README.md#portable-windows-build) to use `cargo build --release --locked --bin animatrwr --features static-dxc`. Keep `cargo dev` and standalone plugin builds free of the ATL requirement.
+- [x] Include the applicable compiler notices and smoke-test the distributed executable without the SDK on PATH.
+
+### Windows release verification
+
+Built the documented release at `7696937` with the verified Stage 3.5A ATL inputs. Staged only `animatrwr.exe` and [static-dxc.txt](../../docs/notices/static-dxc.txt) under `target/portable-windows-x64/`. The executable was 111.22 MiB. Its imports include the Microsoft Visual C++ v14 runtime and omit DXC and DXIL DLLs. The notices cover the pinned wrapper, native build and compiler sources.
+
+Ran the 3.5A Photographrwr shot from that directory with just the Windows system directories on PATH. Default selection used Vulkan. With `WGPU_BACKEND=dx12`, the log confirmed static DXC, then FXC with the explicit override. All three PNGs matched the baseline SHA-256 `CC556E91066FABBE5456191BF1BD078AD741BF3A113620F8D8E59D5359E2D5DB`. Logs and captures are under `target/compute-rasterisation/7696937/portable/`. This was a local smoke test on the development machine, which has the runtime installed. A clean Windows installation remains untested.
 
 ### Later experiment — Vulkan subgroups and DX12 waves
 

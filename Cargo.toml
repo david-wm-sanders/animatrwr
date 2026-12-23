@@ -44,7 +44,7 @@ version = "0.5.1"
 edition = "2024"
 
 [features]
-# Windows x64 MSVC trial. Keep compiler selection with the application.
+# Portable Windows x64 MSVC releases bundle DXC. Development builds need no ATL.
 static-dxc = ["bevy/statically-linked-dxc"]
 # Offline ownership replay and instrumented camera sweeps only.
 visibility-probe = ["bevy_voxel_anim/visibility-probe"]

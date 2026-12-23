@@ -281,7 +281,23 @@ The default `neighbours` filter requires all 26 adjacent cells on the same stick
 
 ## Portable Windows build
 
-Run `cargo build --release` and distribute just `target/release/animatrwr.exe`. The executable embeds the billboard shader, fallback model, animation and translations. It needs no `assets/` directory and still discovers installed RWR content at launch. Rebuild after editing the shader or translation files.
+The standard Windows x64 MSVC release embeds the DX12 shader compiler (DXC). Vulkan remains preferred. The executable includes shaders, the fallback model, animation and translations, and discovers installed RWR content at launch.
+
+Users need the [Microsoft Visual C++ v14 x64 runtime](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist#latest-supported-redistributable-version). No separate DXC DLLs, Windows SDK or `assets/` directory are required.
+
+For the release build, use Visual Studio 2022 Build Tools 17.11 or later with **C++ ATL for v143 (x86 & x64)**. The compiler dependency uses `curl.exe` and `tar.exe` to fetch and unpack its pinned archive on the first build. Run from the workspace root in PowerShell.
+
+```powershell
+cargo build --release --locked --bin animatrwr --features static-dxc
+if ($LASTEXITCODE) { throw 'Windows release build failed' }
+$out = 'target/portable-windows-x64'
+New-Item -ItemType Directory -Path $out -Force -ErrorAction Stop | Out-Null
+Copy-Item -LiteralPath 'target/release/animatrwr.exe', 'docs/notices/static-dxc.txt' -Destination $out -ErrorAction Stop
+```
+
+Distribute `animatrwr.exe` together with [static-dxc.txt](docs/notices/static-dxc.txt) from that directory. Refresh the notices when updating the compiler. Rebuild after editing embedded shaders or translations.
+
+`cargo dev` and plain `cargo build --release` leave static DXC disabled. For troubleshooting the portable build on DX12, set `WGPU_DX12_COMPILER=fxc` for that process.
 
 ## Plugin setup
 
