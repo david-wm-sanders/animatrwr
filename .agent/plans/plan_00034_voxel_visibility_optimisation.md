@@ -94,9 +94,10 @@ Working tree based on `a5f0ca2`. High and compacted benchmarks use a 16 px per-l
 
 **User review.** The 16 px trial resolved the reported slowdown during interactive zoom. These are development-build observations. No matched release timings or separate grid timings were recorded. The user still saw unusual results very close to or inside a model. The cutoff retains oversized points for drawing, so it does not limit their apparent size.
 
-**Decision · [Option E, near-camera surface fade](plan_00018_voxel_rendering.md#7c7e--near-camera-surface-fade).** Keep the effect off during the cutoff sweep. The fade uses camera-space depth independently of projected billboard width, screen resolution and visibility bypass.
+**Decision · [Option D, uniform capsule fade](plan_00018_voxel_rendering.md#7c7e--near-camera-surface-fade).** Keep the effect off during cutoff measurements. Evaluate camera distance to each character’s capsule axis once per view. The fade is independent of projected width, screen resolution and the 16 px cutoff.
 
-- [ ] Once the fade is available, exclude affected characters from opaque occluders and invalidate cached visibility when membership changes. Verify background winners survive and the composed image matches unfiltered drawing with the same fade. Test in both directions across the fade range and the 16 px cutoff.
+- [ ] Exclude partially faded characters from opaque occluders and skip fully hidden characters for that view. Restore ordinary eligibility at full proximity opacity, respecting other effects. Invalidate cached visibility when occluder membership changes.
+- [ ] Check background winners against unfiltered drawing with the same fade. Cross the fade range and 16 px cutoff independently in both directions. Verify that a second view keeps its own occluders.
 
 ### Controlled camera sweep
 

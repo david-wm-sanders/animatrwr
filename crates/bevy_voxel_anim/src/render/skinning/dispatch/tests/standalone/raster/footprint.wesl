@@ -65,6 +65,10 @@ struct Square {
 
 fn project_square(i: u32, layer: u32) -> Square {
     let world = draw.world_from_local * centres[draw.centre_start + i];
+    return square_at(world, layer);
+}
+
+fn square_at(world: vec4<f32>, layer: u32) -> Square {
     let clip = draw.clip_from_world * world;
     // View-parallel squares have constant depth. A centre outside XY can
     // still cover samples. Clip the projected corners instead of the centre.

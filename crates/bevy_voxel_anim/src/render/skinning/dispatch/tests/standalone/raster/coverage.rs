@@ -13,7 +13,7 @@ fn hardware_reference_validates() {
     }
 }
 
-struct Hardware {
+pub(super) struct Hardware {
     draw: w::RenderPipeline,
     read: ComputePipeline,
     ids: w::TextureView,
@@ -23,7 +23,7 @@ struct Hardware {
 }
 
 impl Hardware {
-    fn new(renderer: &Rasteriser, size: UVec2) -> Self {
+    pub(super) fn new(renderer: &Rasteriser, size: UVec2) -> Self {
         let gpu = &renderer.gpu;
         let device = gpu.0.wgpu_device();
         let count = renderer.coverage.samples();
@@ -85,7 +85,7 @@ impl Hardware {
             output: gpu.0.create_buffer(&w::BufferDescriptor {
                 label: None,
                 usage: BufferUsages::STORAGE | BufferUsages::COPY_SRC,
-                size: u64::from(size.element_product()) * u64::from(count) * 4,
+                size: u64::from(size.element_product()) * u64::from(count) * 8,
                 mapped_at_creation: false,
             }),
             size,
@@ -93,6 +93,13 @@ impl Hardware {
     }
 
     fn owners(&self, gpu: &RenderResources, frame: &Frame) -> Vec<u32> {
+        self.samples(gpu, frame)
+            .into_iter()
+            .map(|[id, _]| id)
+            .collect()
+    }
+
+    pub(super) fn samples(&self, gpu: &RenderResources, frame: &Frame) -> Vec<[u32; 2]> {
         let device = &gpu.0;
         let read_group = device.create_bind_group(
             "Hardware sample readback",
@@ -100,6 +107,7 @@ impl Hardware {
             &BindGroupEntries::with_indices((
                 (1, w::BindingResource::TextureView(&self.ids)),
                 (2, self.output.as_entire_binding()),
+                (3, w::BindingResource::TextureView(&self.depth)),
             )),
         );
         let mut encoder = device.create_command_encoder(&default());
@@ -118,7 +126,7 @@ impl Hardware {
                     view: &self.depth,
                     depth_ops: Some(w::Operations {
                         load: w::LoadOp::Clear(0.),
-                        store: w::StoreOp::Discard,
+                        store: w::StoreOp::Store,
                     }),
                     stencil_ops: None,
                 }),
@@ -147,11 +155,10 @@ impl Hardware {
         }
         gpu.1.submit([encoder.finish()]);
         read_buffer(gpu, &self.output)
-            .as_chunks::<4>()
+            .as_chunks::<8>()
             .0
             .iter()
-            .copied()
-            .map(u32::from_le_bytes)
+            .map(|v| bytemuck::pod_read_unaligned(v))
             .collect()
     }
 }

@@ -1,4 +1,4 @@
-import bevy_voxel_anim::trial::footprint::{draw, project_square};
+import bevy_voxel_anim::trial::footprint::{draw, project_square, Square};
 import bevy_voxel_anim::shaders::formats::voxel8::{VoxelPoint8, voxel_bone};
 import bevy_voxel_anim::shaders::common::colour::{constraint_color, use_bone_color};
 
@@ -12,7 +12,10 @@ struct Candidate {
 @group(0) @binding(2) var<storage, read> points: array<VoxelPoint8>;
 
 fn project_candidate(i: u32, layer: u32) -> Candidate {
-    let b = project_square(i, layer);
+    return colour_square(i, layer, project_square(i, layer));
+}
+
+fn colour_square(i: u32, layer: u32, b: Square) -> Candidate {
     if any(b.hi <= b.lo) { return Candidate(); }
     let point = points[draw.point_start + i];
     var color = point.packed_color;

@@ -178,6 +178,7 @@ struct Rasteriser {
 
 struct Batch {
     points: Buffer,
+    poses: Buffer,
     count: u32,
     params: Buffer,
     layers: u32,
@@ -445,6 +446,7 @@ impl Rasteriser {
             });
             batches.push(Batch {
                 points: points.clone(),
+                poses,
                 count,
                 params: uniforms[0].clone(),
                 layers: draw.layers(),

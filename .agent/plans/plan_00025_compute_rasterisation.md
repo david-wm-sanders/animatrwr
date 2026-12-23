@@ -1,6 +1,6 @@
 # animatrwr — Compute rasterisation for animated point clouds
 
-**Status** — [Stage 0 verified](#0c--verify-parity) · [Stage 1 measured](#stage-1-results) · Checkpoint A approved · [Stage 2 verified](#stage-2-results) · [Stage 3 verified](#stage-3-results) · [Stage 3.5B measured](#35b-results) · [Windows release verified](#windows-release-verification) · [Stage 4C measured](#4c-results) · [4D approved](#4d2-results) · [Plan 33 · Checkpoint E approved](archive/plan_00033_screen_space_outlines.md#stage-10-results)
+**Status** — [Stage 0 verified](#0c--verify-parity) · [Stage 1 measured](#stage-1-results) · Checkpoint A approved · [Stage 2 verified](#stage-2-results) · [Stage 3 verified](#stage-3-results) · [Stage 3.5B measured](#35b-results) · [Windows release verified](#windows-release-verification) · [Stage 4C measured](#4c-results) · [4D approved](#4d2-results) · [Stage 5 measured · Checkpoint B pending](#stage-5-results) · [Plan 33 · Checkpoint E approved](archive/plan_00033_screen_space_outlines.md#stage-10-results)
 
 Can we render **10 million animated points at 60 FPS** while keeping the silhouettes, colours, internal outlines and transparent captures of the billboard renderer? Treat this as a research target. Establish how the cost changes with point count, screen coverage, animation and camera count before choosing a production path.
 
@@ -17,7 +17,8 @@ Can we render **10 million animated points at 60 FPS** while keeping the silhoue
 | 3.5 | [Test static DXC and repeat the GPU profile](#stage-35--test-static-dxc-and-repeat-the-gpu-profile) | [3.5A verified](#35a-results) · [3.5B measured](#35b-results) · [Windows release verified](#windows-release-verification) |
 | 4 | [Match billboard coverage and MSAA](#stage-4--match-billboard-coverage-and-msaa) | [4A and 4B verified](#4a-and-4b-results) · [4C measured](#4c-results) |
 | 4D | [Compact tile lists](#stage-4d--compact-tile-lists) | [A · Flat lists](#4d1--a--flat-compact-lists) · [A accepted](#4d1-results) · [E · Two levels](#4d2--e--two-level-spatial-binning) · [E approved](#4d2-results) |
-| 5 | [Restore outlines and surface opacity](#stage-5--restore-outlines-and-surface-opacity) | Next · B |
+| 4E | [Analytical coverage](#stage-4e--analytical-coverage-for-screen-aligned-billboards) | Deferred · Future research |
+| 5 | [Restore outlines and surface opacity](#stage-5--restore-outlines-and-surface-opacity) | [Baseline verified](#stage-5-results) · [Capsule follow-up](#stage-5-follow-up--capsule-fade) pending · B |
 | 6 | [Fuse skinning and rasterisation](#stage-6--fuse-skinning-and-rasterisation) | Pending · C |
 | 7 | [Cull and cluster points](#stage-7--cull-and-cluster-points) | Conditional |
 | 8 | [Scale to millions of points](#stage-8--scale-to-millions-of-points) | Pending · D |
@@ -446,14 +447,6 @@ GPU time in µs, median per run in forward / reverse backend order. Each method 
 
 **Recommendation for review.** Use tiles for the isolated Stage 5 close-ups. Retain the direct paths as correctness controls and keep the small-footprint Vulkan case. Before testing large grids, try compact tile lists with checked counts, offsets and a bounded overflow path. Revisit subgroup aggregation if atomics become the measured bottleneck. The production hardware renderer remains unchanged.
 
-### Analytical coverage for screen-aligned billboards
-
-**Future experiment after the 4× reference.** For an isolated axis-aligned square, intersect its projected bounds with the unit pixel. The horizontal overlap length multiplied by the vertical overlap length gives the exact fraction of the pixel covered. Test whether this improves moving edges or reduces storage at comparable quality.
-
-- [ ] Start with isolated squares, subpixel motion, corners and clipped edges. Compare against a densely supersampled reference and reuse [Plan 18’s 2× and 4× comparisons](plan_00018_voxel_rendering.md#compare-2x-and-4x-msaa). Check the projected footprint before assuming axis alignment.
-- [ ] Test adjacent and overlapping points, biased outlines and opaque blockers. Two half-covered squares may cover the same half of a pixel or opposite halves. A scalar coverage fraction alone cannot distinguish those cases. Compare exact visible subregions with a fallback to sampled ownership in ambiguous pixels.
-- [ ] Keep geometric coverage separate from authored opacity. Preserve [independent cloud winners](../../crates/bevy_voxel_anim/docs/render-architecture.md#surface-opacity-contract) and verify composition against scene depth. Measure edge stability, GPU time, scratch storage and the fraction of pixels needing fallback before considering integration.
-
 ### Coarse visibility and atomic contention
 
 Use the [Plan 18 footprint measurements and cache experiments](plan_00018_voxel_rendering.md#visibility-reuse-and-projected-footprint) to guide Stages 3–4. The following are research options. A hybrid draw can keep extra points for hardware to resolve. A compute rasteriser that supplies final colour must still resolve the actual winning samples at full resolution.
@@ -559,23 +552,90 @@ Peak includes spare capacity and counts shared buffers once. The second level re
 
 **Reproduction.** Use the [4D.1 procedure](#4d1-results) with `profile_two_levels`. The same release build ran 15 supervised trials with 181–707 MiB growth and recovery within 5 MiB of idle. The 196 release tests and 11 standalone GPU checks per configuration passed. Formatting passed and focused Clippy retained 44 existing warnings. Local evidence under `target/compute-rasterisation/32adda3/two-level/`.
 
-**Stage 4D approved.** Retain A for grids and normal views and E for close-ups and giant footprints. Keep selection explicit until a camera sweep identifies a stable crossover. Character count alone cannot predict the cost. Carry the shared 4× sample test into Stage 5. [Analytical coverage](#analytical-coverage-for-screen-aligned-billboards) remains a separate research option.
+**Stage 4D approved.** Retain A for grids and normal views and E for close-ups and giant footprints. Keep selection explicit until a camera sweep identifies a stable crossover. Character count alone cannot predict the cost. Carry the shared 4× sample test into Stage 5. [Analytical coverage](#stage-4e--analytical-coverage-for-screen-aligned-billboards) remains a separate research option.
 
 **Future exploration**
 
 - **C · Hierarchical masks.** Index nonempty mask words so sparse tiles can skip empty rank ranges. Measure index storage and traversal cost.
 - **D · Hybrid lists and masks.** Use lists for sparse tiles and masks for dense tiles. Derive a crossover from measured occupancy and include the cost of choosing and building each representation.
 
+## Stage 4E — Analytical coverage for screen-aligned billboards
+
+**Deferred for future research.** Stage 5 proceeds with the shared 4× sample test. Either 4D list builder can supply candidates to a future coverage experiment.
+
+| Option | Question |
+| --- | --- |
+| A · Isolated squares | Does exact area improve subpixel motion against the 4× reference? |
+| B · Sampled fallback | Can simple pixels use area coverage while ambiguous overlaps retain per-sample ownership? |
+| C · Exact visible subregions | Can partitioning overlaps by depth preserve visibility at acceptable cost? |
+
+For an isolated axis-aligned square, intersect its projected bounds with the unit pixel. The horizontal overlap length multiplied by the vertical overlap length gives the exact fraction of the pixel covered. Test whether this improves moving edges or reduces storage at comparable quality.
+
+- [ ] Start with isolated squares, subpixel motion, corners and clipped edges. Compare against a densely supersampled reference and reuse [Plan 18’s 2× and 4× comparisons](plan_00018_voxel_rendering.md#compare-2x-and-4x-msaa). Check the projected footprint before assuming axis alignment.
+- [ ] Test adjacent and overlapping points, biased outlines and opaque blockers. Two half-covered squares may cover the same half of a pixel or opposite halves. A scalar coverage fraction alone cannot distinguish those cases. Compare exact visible subregions with a fallback to sampled ownership in ambiguous pixels.
+- [ ] Keep geometric coverage separate from authored opacity. Preserve [independent cloud winners](../../crates/bevy_voxel_anim/docs/render-architecture.md#surface-opacity-contract) and verify composition against scene depth. Measure edge stability, GPU time, scratch storage and the fraction of pixels needing fallback before considering integration.
+
 ## Stage 5 — Restore outlines and surface opacity
 
 Use [Plan 33](archive/plan_00033_screen_space_outlines.md) as a separate comparison. Feed the same surface IDs, coverage and depth from hardware and compute rasterisation into its outline stages. First compare the producers at matching main-only sample ownership and depth, then feed both through the same accepted contour passes. Use Classic as the two-layer visual target and keep main-only comparisons diagnostic. Test mixed meshes separately using the [Plan 37 provider](archive/plan_00037_unified_transparency.md#5e-results).
 
-- [ ] Match both precomputed widths and the outline's depth adjustment without shrinking its projected square. Keep outline-only contributors. Compare [reference contours](../../docs/outline-baseline/README.md) at wrists, shoulders and overlapping characters. Report this compatibility comparison separately from the cost of screen-space effects.
-- [ ] Reuse [7C.3’s opacity references](plan_00018_voxel_rendering.md#7c3--fade-the-winning-surface) and [7C.7’s viewer cases](plan_00018_voxel_rendering.md#7c7--preview-surface-opacity-in-the-viewer). Resolve the frontmost surface per character and sample, then apply opacity once. Preserve the background behind a fading character. A single scene-wide winner loses that information. Check an isolated character layer first.
-- [ ] Sweep a soft height mask from boots to hat and back. Fade the owning outline too. Compare thin and thick regions at 50%, verify both endpoints and inspect transparent PNGs over light and dark backgrounds.
-- [ ] Match [Plan 18’s near-camera surface fade](plan_00018_voxel_rendering.md#7c7e--near-camera-surface-fade). Keep the winning point’s unbiased view depth available or reconstruct it from its posed centre. Verify the same opacity with separate and fused skinning. Resolve self-occlusion before fading so deeper voxels never fill a transparent surface.
+- [x] Match both precomputed widths and the outline's depth adjustment without shrinking its projected square. Keep outline-only contributors. Compare [reference contours](../../docs/outline-baseline/README.md) at wrists, shoulders and overlapping characters. Report this compatibility comparison separately from the cost of screen-space effects.
+- [x] Reuse [7C.3’s opacity references](plan_00018_voxel_rendering.md#7c3--fade-the-winning-surface) and [7C.7’s viewer cases](plan_00018_voxel_rendering.md#7c7--preview-surface-opacity-in-the-viewer). Resolve the frontmost surface per character and sample, then apply opacity once. Preserve the background behind a fading character. A single scene-wide winner loses that information. Check an isolated character layer first.
+- [x] Sweep a soft height mask from boots to hat and back. Fade the owning outline too. Compare thin and thick regions at 50%, verify both endpoints and inspect transparent PNGs over light and dark backgrounds.
+- [x] Test the original per-voxel baseline for [Plan 18’s near-camera surface fade](plan_00018_voxel_rendering.md#7c7e--near-camera-surface-fade). Keep the winning point’s unbiased view depth available or reconstruct it from its posed centre. Verify the same opacity with separate and fused skinning. Resolve self-occlusion before fading so deeper voxels never fill a transparent surface.
 
-**Checkpoint B** — Review matched images, differences and moving previews. Agree which deviations are acceptable before optimising. Keep opaque parity and the optional fade effect separate.
+### Stage 5 results
+
+**Scope · `e28de2d` plus the [surface comparison](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/tests/standalone/raster/tiles/compact/surface.rs).** This is an isolated test of the rasteriser. The viewer and exports are unchanged. Use one dense 4× surface per character and retain both IDs and hardware depth before composition. Use the accepted 4D.1 flat lists for ordinary shots and 4D.2 regions for the close shot and the approaching foreground. No analytical area coverage, performance claims or live renderer integration.
+
+**Still images.** Use the seven individual and paired [reference views](../../docs/outline-baseline/README.md) at 800 × 600 with `running` paused at 0.1 s. Compare hardware and compute on the same current rig and camera. The historical two-camera images guide visual inspection. The separate 267-character grid is outside this comparison.
+
+| Comparison per backend | Result |
+| --- | --- |
+| Classic · 1.5 and 1.9 world units, 2.5 units of outline depth bias | One of 17,280,000 samples differed across nine character draws. At side pixel (203, 216) hardware covered two samples in black and compute covered three. Straight RGBA8 alpha was 128 versus 191, or 64 versus 96 at half opacity. The remaining six views matched exactly. |
+| Main-only inputs to Plan 33 | All 17,280,000 sample IDs and coverage decisions matched. Record depth drift separately from ownership. |
+| [Plan 33 contours](archive/plan_00033_screen_space_outlines.md#stage-10-results) | Both producers fed the same contour kernel with a dense input adapter. All seven output pairs matched within each backend. Cross-backend differences reached one 8-bit code value in both producers. |
+| Independent layers | A half-opacity surface contributed 50% at full coverage even with points behind it. Two half-opacity characters gave 75% in fully overlapping pixels. The agent-front and panda-front shots had 27,212 and 24,487 overlapping samples respectively. |
+| [Plan 37](archive/plan_00037_unified_transparency.md#5e-results) controls | `oit-native` and `oit-wall` passed separately on both APIs. They use the existing hardware provider. Feeding compute winners into a mixed mesh scene remains [Stage 9](#stage-9--integrate-with-bevy). |
+
+**Motion.** Apply opacity once to each character’s winning sample, blend front to back in premultiplied linear colour and average four samples before straight sRGB conversion. The GPU result agreed with the CPU blend of the same hits within 0.000002 per channel. Inspect the transparent PNGs on white and dark grey, especially the forearm, cap, overlap and boots. The Classic outline fades with its owning point. The opaque screen-space pass is a separate comparison.
+
+- [Height sweep](../../target/compute-rasterisation/e28de2d/review/sweep.webp) · 324 frames at 30 FPS. The running pink cowboy appears from boots to hat over 5 s, holds for 0.8 s and fades back down over 5 s. The 165-unit band crosses a fixed 55-unit height with six units of padding and 250 ms easing at each end. Verified transparent and fully opaque endpoints.
+- [Near-camera flight](../../target/compute-rasterisation/e28de2d/review/approach.webp) · 90 frames at 30 FPS. A foreground cowboy and a rear panda had 711,400 overlapping samples fully faded in front and 533,724 partially faded. The two APIs returned identical RGBA8 frames. A controlled stack of one and two points verified 0%, 50% and 100% at 2, 5 and 8 units for the main point and biased outline. The blue point behind the red one never filled a faded winner.
+- **Fusion check only.** The alternate entry point skins directly from points and matrices during projection and reconstructs the winning centre for opacity. It matched separate skinning at six sweep frames, 18 flight frames and the controlled depths. The reference harness still prepares centres. Stage 6 owns allocation removal and timings.
+
+**Differences for Checkpoint B.** All frame numbers below start at zero. Review the [split view and close-ups](../../target/compute-rasterisation/e28de2d/review/index.html) locally.
+
+| Sweep measurement · 132,710,400 samples per API | Vulkan | DX12 · static DXC |
+| --- | ---: | ---: |
+| Coverage differences against native 4× | 0 | 0 |
+| Different winning IDs | 47 in 6 frames | 4 in 1 frame |
+| Changed RGBA8 pixels from resolving those IDs with the same CPU fade | 37 | 4 |
+| Largest depth difference with the same owner | 4 ULP | 4 ULP |
+
+- On frames 91 and 226 the APIs disagreed at x = 166–169, y = 105. Hardware and compute agreed **within** each API on those samples. Vulkan selected more black outline samples (ID 3295) where DX12 selected pink (ID 1310). The discrepancy already exists before the fade. Those eight pixels were the only RGBA8 changes between the two compute sweeps.
+- **Open issue · camera inside the model.** In [frames 44–51](../../target/compute-rasterisation/e28de2d/review/inside.png), a large pink patch briefly appears again over the panda. At frame 47 zero foreground samples had a winning centre beyond two units. At frame 48 there were 55,739. The nearest eligible surface can change abruptly. Trace the near-plane crossing and pose before attributing it to a particular cause. Keep [7C.7E](plan_00018_voxel_rendering.md#7c7e--near-camera-surface-fade) experimental.
+- **Recommendation.** Retain the 4× coverage baseline and per-character composition for Stage 6. Accept the sparse ownership differences as measured exceptions for this research pass if the visual review agrees. Keep the near-camera effect optional and compare the approved capsule policy below.
+
+**Reproduction.** Build with `cargo test --release --locked -p bevy_voxel_anim --features visibility-probe,bevy/statically-linked-dxc --lib`. Set `RWR_DIR` to the installation, `RWR_SURFACE_OUTPUT` to a fresh empty directory and `$exe` to the emitted test binary. Run once per API, setting `$api` to `vulkan` or `dx12` and `$run` to a fresh guard path.
+
+```powershell
+python -B tools/gpu-benchmark/supervise.py --case "surface-$api" --backend $api --peak-mib 2048 --resize-mib 0 --reserve-mib 2048 --deadline 120 --output $run -- $exe --ignored --nocapture --test-threads=1 profile_surface_review
+```
+
+Read straight RGBA8 with FFmpeg using `-f rawvideo -pixel_format rgba -video_size 800x600` for stills. Use 320 × 320 for `motion-*` and `sweep.rgba`, 192 × 192 for `approach.rgba` and `-framerate 30` for both sequences. Encode with `-c:v libwebp_anim -lossless 1 -loop 0`.
+
+**Verification.** On the RTX 5070 Ti with driver 617.42 both final guards recovered. Whole-board peaks rose 445 MiB on Vulkan and 443 MiB on DX12. All 50 raw file hashes per backend matched the first full run. The [cleaning skill](../skills/smart-cargo-target-dir-cleaning-strategy/SKILL.md#compare-experiment-captures) confirmed byte equality for both full repeats per API. Local SHA-256 manifests are under `experiments/compute-rasterisation/e28de2d/` as `vulkan.json` and `dx12.json`. Keep the run settings and guard logs under `target/compute-rasterisation/e28de2d/`. The release library passed 199 tests with 123 ignored by default. Eleven standalone controls passed with the earlier hashes on each of Vulkan, DX12 static DXC and DX12 FXC. The new motion trial used Vulkan and static DXC. Workspace formatting passed. Focused release Clippy reported the same 44 warnings as the previous baseline and none in the standalone tests.
+
+### Stage 5 follow-up — Capsule fade
+
+**Approved direction · [Plan 18, 7C.7E](plan_00018_voxel_rendering.md#7c7e--near-camera-surface-fade).** Replace the per-voxel proximity curve with one uniform factor per character per camera. Keep the measured Stage 5 flight as the control. Use the existing uniform opacity path. Camera proximity alone should require no per-winner centre reconstruction or additional sample storage.
+
+- [ ] Replay the same 90 frames at 192 × 192, 30 FPS and 4× MSAA with the same poses, paths and draw order on Vulkan and DX12. Compare the original flight and capsule side by side. Start with the 8–20 unit centre-line range. Record the local endpoints, camera distance and factor for each character per frame.
+- [ ] Inspect frames 44–51 and the full approach and exit. While the cowboy is inside the invisible radius, require the image to match a panda-only control at the same pose and camera. Check the reveal on exit, including outline-only samples. Outside the outer radius require the original no-proximity-fade image.
+- [ ] Check the midpoint against a uniform 50% reference. Repeat with a manual fade and height sweep to catch double multiplication. Compare staged and fused projection with the same factors. Leave the original 2/5/8-unit per-voxel checks as historical controls.
+
+**Checkpoint B** — Review matched images, differences and moving previews. Agree which deviations are acceptable before optimising. Review the capsule flight separately from opaque parity and the artistic height sweep.
 
 ## Stage 6 — Fuse skinning and rasterisation
 
@@ -597,7 +657,7 @@ Repeated characters can share source bytes. Each independently posed instance cu
 
 ### 6.2 — Preserve depth and transparency without stored centres
 
-**Separate-skinning reference.** [Plan 35’s matched trial](archive/plan_00035_surface_storage.md#7c-matched-slots) retains posed centres. Its compact compositor reads the winning point at blend time and reads the centre’s Y only for a sweep. It never re-skins that point. For a fused variant, count blends that need posed Y, distinct winning points and repeated transforms per point, especially across the four samples of a large billboard. Keep uniform opacity as the zero-extra-transform control. Measure counters outside timed passes. The matched trial’s occupied tile counts bound payload writes but do not count transforms or device memory transactions.
+**Separate-skinning reference.** [Plan 35’s matched trial](archive/plan_00035_surface_storage.md#7c-matched-slots) retains posed centres. Its compact compositor reads the winning point at blend time and reads the centre’s Y only for a sweep. It never re-skins that point. For a fused variant, count blends that need posed Y, distinct winning points and repeated transforms per point, especially across the four samples of a large billboard. Keep uniform opacity as the zero-extra-transform control. The [capsule fade](#stage-5-follow-up--capsule-fade) uses this path even with fused skinning. Measure counters outside timed passes. The matched trial’s occupied tile counts bound payload writes but do not count transforms or device memory transactions.
 
 - [ ] Reuse [Plan 35’s priority 8-byte depth and owner prototype](archive/plan_00035_surface_storage.md#7a--layout-and-decode) with separate and fused skinning. Use its [phase-by-phase memory accounting](archive/plan_00035_surface_storage.md#6c1--bound-verification-memory) to distinguish saved posed centres from winner storage and verification copies. Measure winner reshading, point-page access, repeated transforms, ordering scratch and memory traffic. Keep the 16-byte control. Compare at equal byte budgets and equal capacity.
 
@@ -688,6 +748,7 @@ flowchart TD
 ### 9.3 — Blend one fading character
 
 - [ ] Route the whole fading character, including outlines, into its own surface layer. Leave it out of the opaque winner buffer so a character behind it remains visible. Resolve self-occlusion before applying the effect. Start with a separate target, then restrict storage and drawing to conservative screen bounds.
+- [ ] Apply the [capsule factor](#stage-5-follow-up--capsule-fade) independently per view. Verify that a fully hidden character leaves no colour, depth or outline behind and a second camera retains its own visibility.
 - [ ] Sort the composition item using the character’s position. Apply authored alpha and the height mask once in linear colour space. Test boots-to-hat reveal and reverse fade at 0%, 50% and 100%, including a hand crossing the torso. Check the transition back to opaque rendering for popping and leftover depth.
 - [ ] Verify that a foreground wall still hides the fading character and a rear character shows through it. Compare thin and thick regions against the isolated Stage 5 result. Confirm fully transparent samples leave scene colour and depth untouched.
 
@@ -761,7 +822,7 @@ Sample rejection saves depth competitions after projection. To save skinning wor
 | --- | --- | --- |
 | 0 · Shader parity | [0A import proof](#0a-results) · `96844b7` plus working changes | 0A approved. [0B layout and GPU checks](#0b-results) passed on `d209fe0` plus working changes. [0C comparisons](#0c--verify-parity) passed at `09708fa` plus test changes. Stage 0 signed off. Retain the Bevy shader cache and test-only WESL resolver. Proceed to Stage 1. |
 | A · Visibility and workloads | [Stage 1 measurements](#stage-1-results) · `4323330` plus diagnostics | Approved the reference suite, independent 1080p scale target and separate partial-grid stress case. Proceed to Stage 2. |
-| B · Coverage and appearance | | |
+| B · Coverage and appearance | [Stage 5 results](#stage-5-results) · `e28de2d` plus test harness | Capsule follow-up approved for the reappearing foreground. Review of the new flight, Classic edge and moving winners is pending. |
 | C · Fusion and VRAM | | |
 | D · Scale and frame time | | |
 | E · Integration and reuse | | |

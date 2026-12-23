@@ -3541,15 +3541,17 @@ Rotate path order over three rounds. Each process tests 256² then 512². At eac
 
 ##### 7C.7E — Near-camera surface fade
 
-**Decision · Option E.** Preserve close inspection in single view and unrestricted flight in interactive LAB BENCH. Fade the nearest visible surface as it approaches the camera. Keep the camera’s current near plane and movement limits. The 16 px cutoff controls visibility testing cost and has no role in the fade.
+**Decision · Option D, uniform capsule fade.** Compute one proximity factor for each character and camera. Fade the entire character and its outlines together. Preserve close inspection in single view and unrestricted flight in LAB BENCH. Keep the existing near plane, movement limits and independent 16 px visibility cutoff.
 
-- [ ] Start with one affected character. Resolve its winning point per MSAA sample, including outline-only samples, before applying opacity. Use the winning point centre’s positive forward distance from the camera in world units, measured before outline depth bias. A main voxel and its own outline should fade together.
-- [ ] Trial `smoothstep(2.0, 8.0, view_depth)`. Start fully transparent at 2 units or closer, reach 50% at 5 and full opacity at 8 or farther. Treat these as tuning values. Combine the factor with any other surface opacity once, then composite in linear colour before MSAA resolve.
-- [ ] Keep the affected character out of the opaque scene and High’s occluder depth. Even a fully faded winning sample must hide deeper voxels of the same character during self-occlusion. Composite over the scene behind it, respecting nearer walls. At zero opacity leave scene colour and depth untouched.
-- [ ] Approach, enter and exit the running cowboy, then fly through a foreground character with another behind it. Inspect thin limbs, the torso and contours for popping, opaque outline remnants and visible interior layers. Check the near-plane crossing separately. Compare Medium and High with compaction active and bypassed.
-- [ ] Verify ordinary opaque rendering outside the fade range. Measure the additional cost separately. Review overlapping characters with [Plan 25](plan_00025_compute_rasterisation.md#94--investigate-overlapping-transparency) before extending the single-character prototype. Leave F12, CLI exports and timed benchmarks unchanged during the trial.
+**Why change course?** The [Plan 25 flight](plan_00025_compute_rasterisation.md#stage-5-results) tested the previous per-voxel approach at 2, 5 and 8 units. A pink patch reappeared over the panda after the foreground had cleared. A capsule keeps the factor stable when clipping changes which voxel wins. Retain the old calculation only as a comparison. Skip the centre-only trial and leave per-voxel effects such as the height sweep available independently.
 
-**Visual review** — Tune the near-camera fade range and agree on defaults and controls. Review opacity independently of the promoted opaque path. No automatic reveal or public effect API is assumed.
+- [ ] **Define the capsule.** Start with a stable vertical segment in character-local space, from the lower body towards the head. Derive endpoints from the reference body dimensions once and transform with the character root. Keep swinging limbs and frame-by-frame bounds out of the calculation. Check the fit on short, tall, crouched and non-humanoid models before choosing defaults.
+- [ ] **Evaluate once per view.** Find the closest point on the finite segment to the camera, clamping to either endpoint beyond the segment. A zero-length segment reduces to a sphere. Let `d` be the world-space distance to this closest point. Trial `smoothstep(8, 20, d)` with an invisible capsule of radius 8 and a 12-unit transition beyond it. At 8, 14 and 20 units the factor is 0%, 50% and 100%. Measure from the centre line without subtracting the radius again. These are tuning values.
+- [ ] **Reuse uniform surface opacity.** Keep the factor per view so a second camera can see the same character at full opacity. Resolve self-occlusion as usual, then multiply the winning surface’s existing alpha by the factor once in linear composition. Apply the same factor to its outline. Preserve authored alpha, manual fades and the boots-to-hat sweep. Do not also apply the old proximity curve.
+- [ ] **Route before drawing.** At zero, skip the character’s colour, depth, outline and occluder work for that view. During the transition keep it out of opaque depth and [High visibility occluders](plan_00034_voxel_visibility_optimisation.md). At one, restore the normal route for its existing material and effects. Check the rear character remains independent and nearer walls still occlude the pair.
+- [ ] **Verify the camera path.** Replay the [Plan 25 comparison](plan_00025_compute_rasterisation.md#stage-5-follow-up--capsule-fade) first. Then approach the feet, torso and head, pass through and back out, skim the side and hold still while the model runs. Compare Medium and High with compaction active and bypassed. Check two cameras, visibility changes and the cost of skipping hidden draws. Leave F12, CLI exports and timed benchmarks unchanged during the trial.
+
+**Visual review** — Confirm the character stays hidden throughout the inner capsule, fades smoothly on exit and remains inspectable at ordinary zoom. Agree on capsule fit, range and controls before enabling the effect by default.
 
 ### Stage 8 — Verify and decide
 
@@ -3570,7 +3572,7 @@ Rotate path order over three rounds. Each process tests 256² then 512². At eac
 - [ ] Compare close-ups, distant grids, slow camera movement and playback at the same poses and resolutions. Inspect thin limbs, hat brims, internal outlines, shimmer and 50% opacity over contrasting backgrounds. Review 2× and 4× side by side in motion.
 - [ ] Run matched release comparisons with the same camera, workload and 16 px cutoff. Record median and p95 frame times, GPU pass timings where available, retained points and memory. At 1080p the private pair would fall from 63.3 MiB to 31.6 MiB. Measure actual savings and run-to-run variation before recommending a viewer option or default change.
 
-Compare [analytical coverage](plan_00025_compute_rasterisation.md#analytical-coverage-for-screen-aligned-billboards) separately so changes to sampling and rasterisation can be evaluated independently.
+Compare [analytical coverage](plan_00025_compute_rasterisation.md#stage-4e--analytical-coverage-for-screen-aligned-billboards) separately so changes to sampling and rasterisation can be evaluated independently.
 
 ### Visibility reuse and projected footprint
 
