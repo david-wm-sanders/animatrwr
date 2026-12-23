@@ -102,11 +102,17 @@ fn standalone_skinning_validates_both_binding_layouts() {
 #[test]
 #[ignore = "requires a compute-capable graphics adapter"]
 fn standalone_skinning_decodes_a_packed_point() {
+    let gpu = new_device();
+    for masked in [false, true] {
+        dispatch(&gpu, masked);
+    }
+}
+
+fn dispatch(gpu: &RenderResources, masked: bool) {
     use crate::point_buffer::pack_points;
     use bevy_rwr_assets::VoxelPosition;
 
-    let source = compile(SKIN_CENTRES, false, Some(DECODER)).unwrap();
-    let gpu = new_device();
+    let source = compile(SKIN_CENTRES, masked, Some(DECODER)).unwrap();
     let device = &gpu.0;
     let shader = device.create_and_validate_shader_module(ShaderModuleDescriptor {
         label: Some("Standalone WESL skinning"),
@@ -134,26 +140,38 @@ fn standalone_skinning_decodes_a_packed_point() {
     pose[16] = Mat4::from_translation(Vec3::new(3., -4., 5.));
     let points = storage(bytemuck::cast_slice(&pack_points(&[voxel])));
     let poses = storage(bytemuck::bytes_of(&pose));
-    let jobs = storage(bytemuck::bytes_of(&[0u32, 0, 1, 0]));
-    let centres = storage(bytemuck::bytes_of(&Vec4::ZERO));
+    // Pose zero must not select bit zero. Only character 33 is visible.
+    let jobs: &[u32] = if masked {
+        &[0, 0, 1, 0, 32, 0, 1, 1, 0, 33]
+    } else {
+        &[0, 1, 1, 0]
+    };
+    let jobs = storage(bytemuck::cast_slice(jobs));
+    let centres = storage(bytemuck::bytes_of(&[Vec4::ZERO; 2]));
+    let mut entries = DynamicBindGroupEntries::sequential((
+        points.as_entire_binding(),
+        poses.as_entire_binding(),
+        jobs.as_entire_binding(),
+        centres.as_entire_binding(),
+    ));
+    let visible;
+    if masked {
+        visible = storage(bytemuck::bytes_of(&[0u32, 2]));
+        entries = entries.extend_sequential((visible.as_entire_binding(),));
+    }
     let bindings = device.create_bind_group(
         "Standalone skinning",
         &BindGroupLayout::from(kernel.get_bind_group_layout(0)),
-        &BindGroupEntries::sequential((
-            points.as_entire_binding(),
-            poses.as_entire_binding(),
-            jobs.as_entire_binding(),
-            centres.as_entire_binding(),
-        )),
+        &entries,
     );
     let mut encoder = device.create_command_encoder(&default());
     {
         let mut pass = encoder.begin_compute_pass(&default());
         pass.set_pipeline(&kernel);
         pass.set_bind_group(0, &*bindings, &[]);
-        pass.dispatch_workgroups(1, 1, 1);
+        pass.dispatch_workgroups(if masked { 2 } else { 1 }, 1, 1);
     }
     gpu.1.submit([encoder.finish()]);
-    let result: Vec4 = bytemuck::pod_read_unaligned(&read_buffer(&gpu, &centres));
-    assert_eq!(result, Vec4::new(-253., 251., 4., 1.));
+    let result: [Vec4; 2] = bytemuck::pod_read_unaligned(&read_buffer(gpu, &centres));
+    assert_eq!(result, [Vec4::ZERO, Vec4::new(-253., 251., 4., 1.)]);
 }

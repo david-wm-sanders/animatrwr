@@ -1,6 +1,6 @@
 # animatrwr — Compute rasterisation for animated point clouds
 
-**Status** — [Stage 0A verified](#0a-results) · [0B verified](#0b-results) · [Plan 33 · Checkpoint E approved](archive/plan_00033_screen_space_outlines.md#stage-10-results)
+**Status** — [Stage 0 verified](#0c--verify-parity) · Stage 1 next · [Plan 33 · Checkpoint E approved](archive/plan_00033_screen_space_outlines.md#stage-10-results)
 
 Can we render **10 million animated points at 60 FPS** while keeping the silhouettes, colours, internal outlines and transparent captures of the billboard renderer? Treat this as a research target. Establish how the cost changes with point count, screen coverage, animation and camera count before choosing a production path.
 
@@ -10,7 +10,7 @@ Can we render **10 million animated points at 60 FPS** while keeping the silhoue
 
 | Stage | Deliverable | Review |
 | --- | --- | --- |
-| 0 | [Modular shader foundations](#stage-0--modular-shader-foundations) | [0A verified](#0a-results) · [0B verified](#0b-results) · [Parity review](#0c--verify-parity) |
+| 0 | [Modular shader foundations](#stage-0--modular-shader-foundations) | [0A verified](#0a-results) · [0B verified](#0b-results) · [0C approved](#0c--verify-parity) |
 | 1 | [Measure visibility and define the workload](#stage-1--measure-visibility-and-define-the-workload) | Pending · [Outline handover](archive/plan_00033_screen_space_outlines.md#handover-to-compute-rasterisation) · A |
 | 2 | [Build a minimal compute rasteriser](#stage-2--build-a-minimal-compute-rasteriser) | Pending |
 | 3 | [Resolve depth and contention](#stage-3--resolve-depth-and-contention) | Pending |
@@ -118,9 +118,28 @@ Base `d209fe0` plus working changes. [Rust](../../crates/bevy_voxel_anim/src/poi
 
 ### 0C — Verify parity
 
-- [ ] Parse and validate the generated WGSL with Naga. Exercise the actual Bevy pipelines and raw wgpu bindings for each affected variant. Cover masked and unmasked jobs, vertex and posed centres, normal and bone colours, and main and outline layers.
-- [ ] Check packed coordinate limits, bone extraction, palette values, transformed centres, projected corners and depth ties against independent fixtures. Include the [DX12 threshold case](archive/plan_00033_screen_space_outlines.md#matched-opaque-controls).
-- [ ] Use the [hash-first workflow](../skills/smart-cargo-target-dir-cleaning-strategy/SKILL.md#compare-experiment-captures) with matched [Plan 33 controls](archive/plan_00033_screen_space_outlines.md#handover-to-compute-rasterisation). Compare representative Vulkan and DX12 captures under the [GPU harness](archive/plan_00036_gpu_benchmark_harness.md#review-log). Record the revision, variants, commands and any differences before changing a baseline.
+- [x] Parse and validate the generated WGSL with Naga. Exercise the actual Bevy pipelines and raw wgpu bindings for each affected variant. Cover masked and unmasked jobs, vertex and posed centres, normal and bone colours, and main and outline layers.
+- [x] Check packed coordinate limits, bone extraction, palette values, transformed centres, projected corners and depth ties against independent fixtures. Include the [DX12 threshold case](archive/plan_00033_screen_space_outlines.md#matched-opaque-controls).
+- [x] Use the [hash-first workflow](../skills/smart-cargo-target-dir-cleaning-strategy/SKILL.md#compare-experiment-captures) with matched [Plan 33 controls](archive/plan_00033_screen_space_outlines.md#handover-to-compute-rasterisation). Compare representative Vulkan and DX12 captures under the [GPU harness](archive/plan_00036_gpu_benchmark_harness.md#review-log). Record the revision, variants, commands and any differences before changing a baseline.
+
+#### 0C comparisons · `09708fa`
+
+RTX 5070 Ti, driver 617.42, 4× MSAA, 274 vanilla characters. Used the release `--features visibility-probe` library test executables for `animatrwr` and `bevy_voxel_anim`. The [Plan 33 image](ref/plan_00033_1c.csv) and [coverage](ref/plan_00033_2c.csv) reference hashes matched the 0A inventory. No baseline changed. All 26 supervised runs recovered. Evidence is under `target/compute-rasterisation/09708fa/`.
+
+| Check per backend | Vulkan | DX12 |
+| --- | --- | --- |
+| [Classic and main-only](archive/plan_00033_screen_space_outlines.md#stage-1-reproduction) · 36 views × 2 layer modes × 2 sizes | 144/144 exact | 144/144 exact |
+| [Coverage](archive/plan_00033_screen_space_outlines.md#stage-2-reproduction) · near, tie, wall, pair at 600 and full, partial at 1080 | 6/6 exact | 6/6 exact |
+| [Full-grid threshold](archive/plan_00033_screen_space_outlines.md#matched-opaque-controls) · 1080p, three methods × 8,294,400 lanes | 0 rejected | 0 rejected |
+
+Run `hardware_outlines` with `RWR_CAMERA_PASS=visual`, `RWR_OUTLINE_MODE=reference|main` and `RWR_OUTLINE_HEIGHT=600|1080`. Compare raw RGBA by view name against the two columns in 1C. For `outline_surface_trial` use `RWR_CAMERA_HDR=1` and `RWR_OUTLINE_PASS=audit|decision`. Start each pass with a 513 × 387 near pilot. Both pilot maps matched 0B. The full-grid decision check includes draw 44 at (952, 832), lane 0. Both backends reproduced 71,344 internal, 148,202 external and 219,546 combined samples with maximum error 0.5 byte. Keep the original 1.1-byte limit.
+
+#### 0C independent checks
+
+- [Raw wgpu](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/tests/standalone.rs) dispatched both Naga-validated layouts. The masked fixture uses pose 0 for characters 32 and 33. Only bit 33 is set. The first output stayed zero and the second matched the expected bone-16 translation of (−256, 255, −1). The unmasked job wrote the same second centre.
+- [Bevy projection and colour](../../crates/bevy_voxel_anim/src/render/surface/tests/composite.rs) checked every pixel of a 256 × 256 image against two projected squares, 12 px inside 16 px. The tip moved from (128, 96) to (144, 112). Vertex and compute skinning preserved the authored and bone colours, black outline and empty exterior. Surface composition also passed the bone-colour check. The first fixture expected 188 for the model’s green channel. The [loader](../../crates/bevy_rwr_assets/src/model.rs) reads sRGB, so 0.5 should round to 128. Only the fixture changed. All 17 palette entries and the mode bit matched the source at `96844b7`. The installed animation XML hash matched [1A](ref/plan_00033_1a.json).
+- Repeated the 0B release suite with the new tests. 190 library and 14 playback tests passed, 108 ignored by default. Run the plugin test executable with `--ignored --test-threads=1 render::skinning::dispatch::tests:: startup_only_installs_requested_render_resources render::surface::tests::composite:: selected_instance_owns_samples_even_at_zero_alpha`. Nine passed on Vulkan and nine on DX12, including depth ties. `cargo fmt --all --check` passed. `cargo clippy --release --locked -p bevy_voxel_anim --features visibility-probe --lib --tests --no-deps` reported the existing 44 warnings.
+- Recommend retaining Bevy’s shader cache and the test-only virtual resolver. No production changes were needed in 0C. These are correctness checks on one adapter. They do not establish performance or portability to other devices.
 
 **Stage 0 review** — Confirm that both compilation paths consume the same source and preserve the reference output. Resolve unexplained changes before measuring visibility. Review the module boundaries and compilation approach together. Checkpoint A remains the workload review after Stage 1.
 
@@ -383,7 +402,7 @@ Sample rejection saves depth competitions after projection. To save skinning wor
 
 | Checkpoint | Revision, hardware, commands and evidence | Decision and next steps |
 | --- | --- | --- |
-| 0 · Shader parity | [0A import proof](#0a-results) · `96844b7` plus working changes | 0A approved. [0B layout and GPU checks](#0b-results) passed on `d209fe0` plus working changes. Full parity review follows 0C. |
+| 0 · Shader parity | [0A import proof](#0a-results) · `96844b7` plus working changes | 0A approved. [0B layout and GPU checks](#0b-results) passed on `d209fe0` plus working changes. [0C comparisons](#0c--verify-parity) passed at `09708fa` plus test changes. Stage 0 signed off. Retain the Bevy shader cache and test-only WESL resolver. Proceed to Stage 1. |
 | A · Visibility and workloads | | |
 | B · Coverage and appearance | | |
 | C · Fusion and VRAM | | |

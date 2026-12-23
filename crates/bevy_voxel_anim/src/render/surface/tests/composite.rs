@@ -82,6 +82,101 @@ fn check_pixel(bytes: &[u8], i: usize, expected: [u8; 4]) {
     );
 }
 
+// A single tip leaves every edge observable. At 90 degrees and depth 16
+// the 256-pixel image has eight pixels per unit. Widths 1.5 and 2 cover
+// exactly 12 and 16 pixels, so no sample straddles either boundary.
+fn check_tip(pixels: &[u8], x: usize, y: usize, fill: [u8; 4]) {
+    for i in 0..256 * 256 {
+        let inside = |half: usize| {
+            (x - half..x + half).contains(&(i % 256)) && (y - half..y + half).contains(&(i / 256))
+        };
+        let expected = if inside(6) {
+            fill
+        } else if inside(8) {
+            [0, 0, 0, 255]
+        } else {
+            [0; 4]
+        };
+        check_pixel(pixels, i, expected);
+    }
+}
+
+#[test]
+#[ignore = "requires a 4x MSAA graphics adapter"]
+fn vertex_and_compute_agree_on_tip_corners_palette_and_layers() {
+    use super::{headless_path, screenshot, update_until};
+    use crate::{VoxelPath, VoxelRenderPreferences, VoxelRenderSettings, VoxelRenderStatus};
+    use bevy::core_pipeline::tonemapping::{DebandDither, Tonemapping};
+
+    for path in [VoxelPath::VertexDirect, VoxelPath::ComputeDirect] {
+        let mut app = headless_path(VoxelRenderPreferences::new(path, default()), |_| {});
+        let image = target(&mut app, 256, 256);
+        let camera = app
+            .world_mut()
+            .spawn((
+                Camera3d::default(),
+                Camera {
+                    clear_color: ClearColorConfig::Custom(Color::NONE),
+                    ..default()
+                },
+                Projection::Perspective(PerspectiveProjection {
+                    fov: std::f32::consts::FRAC_PI_2,
+                    ..default()
+                }),
+                Tonemapping::None,
+                DebandDither::Disabled,
+                image,
+                Msaa::Sample4,
+                Transform::from_xyz(0., 0., 16.),
+            ))
+            .id();
+        let mut tip = crate::plugin_tests::arm();
+        tip.points
+            .retain(|p| p.position.as_ivec3() == IVec3::new(0, 4, 0));
+        assert_eq!(tip.points.len(), 1);
+        tip.point_count = 1;
+        let model = app
+            .world_mut()
+            .resource_mut::<Assets<VoxelModelAsset>>()
+            .add(tip);
+        let clips = app
+            .world_mut()
+            .resource_mut::<Assets<VoxelAnimationAsset>>()
+            .add(crate::plugin_tests::clips());
+        let actor = spawn(&mut app, model, clips, "swing", 0.);
+        update_until(&mut app, |app| {
+            app.world()
+                .resource::<VoxelRenderStatus>()
+                .view(camera)
+                .is_some_and(|r| r.active() == Some(path) && r.submitted() == 1)
+        });
+        let draw = app.world().get::<Children>(actor).unwrap()[0];
+        app.world_mut()
+            .get_mut::<SkinnedUniforms>(draw)
+            .unwrap()
+            .outline_offset = 0.25;
+        // Rest tip at (0,4,0), authored sRGB orange (1, 0.5, 0).
+        app.update();
+        check_tip(&screenshot(&mut app, camera), 128, 96, [255, 128, 0, 255]);
+
+        // Swing ends at (2,2,0). Bone 1 has linear colour (1,0.55,0.1).
+        app.world_mut()
+            .get_mut::<AnimationPlayer>(actor)
+            .unwrap()
+            .time = 1.;
+        app.world_mut()
+            .resource_mut::<VoxelRenderSettings>()
+            .bone_colors = true;
+        app.update();
+        let bone = [255, 196, 89, 255];
+        check_tip(&screenshot(&mut app, camera), 144, 112, bone);
+        if path == VoxelPath::ComputeDirect {
+            select(&mut app, camera, actor, 1.);
+            check_tip(&capture_draws(&mut app, camera, 1), 144, 112, bone);
+        }
+    }
+}
+
 #[test]
 #[ignore = "requires a 4x MSAA graphics adapter"]
 fn sweep_follows_the_posed_local_height_of_each_winning_point() {
