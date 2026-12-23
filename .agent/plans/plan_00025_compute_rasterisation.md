@@ -1,6 +1,6 @@
 # animatrwr — Compute rasterisation for animated point clouds
 
-**Status** — [Stage 0 verified](#0c--verify-parity) · [Stage 1 measured](#stage-1-results) · Checkpoint A approved · [Stage 2 verified](#stage-2-results) · [Stage 3 verified](#stage-3-results) · Stage 4 next · [Plan 33 · Checkpoint E approved](archive/plan_00033_screen_space_outlines.md#stage-10-results)
+**Status** — [Stage 0 verified](#0c--verify-parity) · [Stage 1 measured](#stage-1-results) · Checkpoint A approved · [Stage 2 verified](#stage-2-results) · [Stage 3 verified](#stage-3-results) · [Stage 3.5 next](#stage-35--test-static-dxc-and-repeat-the-gpu-profile) · [Plan 33 · Checkpoint E approved](archive/plan_00033_screen_space_outlines.md#stage-10-results)
 
 Can we render **10 million animated points at 60 FPS** while keeping the silhouettes, colours, internal outlines and transparent captures of the billboard renderer? Treat this as a research target. Establish how the cost changes with point count, screen coverage, animation and camera count before choosing a production path.
 
@@ -14,6 +14,7 @@ Can we render **10 million animated points at 60 FPS** while keeping the silhoue
 | 1 | [Measure visibility and define the workload](#stage-1--measure-visibility-and-define-the-workload) | [Measured](#stage-1-results) · [Outline handover](archive/plan_00033_screen_space_outlines.md#handover-to-compute-rasterisation) · A approved |
 | 2 | [Build a minimal compute rasteriser](#stage-2--build-a-minimal-compute-rasteriser) | [Verified on Vulkan and DX12](#stage-2-results) |
 | 3 | [Resolve depth and contention](#stage-3--resolve-depth-and-contention) | [Packed 64-bit selection approved](#stage-3-results) |
+| 3.5 | [Test static DXC and repeat the GPU profile](#stage-35--test-static-dxc-and-repeat-the-gpu-profile) | Next · Compiler review |
 | 4 | [Match billboard coverage and MSAA](#stage-4--match-billboard-coverage-and-msaa) | Pending |
 | 5 | [Restore outlines and surface opacity](#stage-5--restore-outlines-and-surface-opacity) | Pending · B |
 | 6 | [Fuse skinning and rasterisation](#stage-6--fuse-skinning-and-rasterisation) | Pending · C |
@@ -241,7 +242,7 @@ The release suite passed 191 plugin and 14 playback checks. All four raster test
 
 - Verified coincident points, main followed by outline, positive outline bias, a later draw one float step farther away, near and far plane hits, repeated submissions and an empty frame reusing populated buffers. ID zero distinguishes background from a valid depth-zero hit.
 - A synthetic pair reproduced the [Plan 33 threshold](archive/plan_00033_screen_space_outlines.md#stage-9--reduce-bandwidth-and-reuse-work). The higher-precision gap of approximately 2.499938 rounds to 2.5 when subtracting two single-precision camera distances. Both reverse depths survived bit for bit. Compare reverse depths directly. Full sample coverage and contour classification remain for Stages 4 and 5.
-- Reproduced both Stage 2 ID and colour hashes on Vulkan and DX12. The portable path uses two 32-bit atomic maxima with a whole-scene pass boundary. Only exact depth matches compete for priority. Vulkan also ran one 64-bit atomic maximum with the original positive float bits in the upper word and the priority in the lower word. Both paths use the same 8-byte winner, 4-byte colour and 32-bit resolve. Winner, depth and colour agreed exactly between paths. This DX12 adapter and device exposed neither `SHADER_INT64` nor `SHADER_INT64_ATOMIC_MIN_MAX` through wgpu.
+- Reproduced both Stage 2 ID and colour hashes on Vulkan and DX12. The portable path uses two 32-bit atomic maxima with a whole-scene pass boundary. Only exact depth matches compete for priority. Vulkan also ran one 64-bit atomic maximum with the original positive float bits in the upper word and the priority in the lower word. Both paths use the same 8-byte winner, 4-byte colour and 32-bit resolve. Winner, depth and colour agreed exactly between paths. In the original FXC run the DX12 adapter and device exposed neither `SHADER_INT64` nor `SHADER_INT64_ATOMIC_MIN_MAX` through wgpu.
 - Ten million points in two layers need 20 million non-zero priorities (25 bits). The full 32-bit word allows 4,294,967,295 candidates, or 2,147,483,647 two-layer points. This is an encoding limit. Buffer sizes and dispatch dimensions impose separate limits. Checked rank addition and multiplication reject overflow before allocation. No depth rounding is required.
 
 **GPU profile.** The [supervised trial](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/tests/standalone/raster/profile.rs) reuses the same 1024 × 1024 target size and 262,144 skinned points per case. One layer, one sample, equal depth. Sparse hits 262,144 different pixels. Dense hits 4,096 pixels with 64 contenders each. Hotspot sends every point to one pixel. We checked every expected winner before timing. The projection control includes a sequential store and runs separately from each clear-to-resolve interval. Each selection pass and resolve recomputes projection.
@@ -260,7 +261,7 @@ GPU timestamps in µs, first run. Each cell is a median except p95. Packed selec
 | DX12 | Split | Dense | 4.00 | 21.89 | 6.32 | 9.26 | 7.39 | 44.90 | 46.98 | 44.88 |
 | DX12 | Split | Hotspot | 3.97 | 21.89 | 8.19 | 130.10 | 8.46 | 168.48 | 171.01 | 168.43 |
 
-**Approved decision.** Carry packed 64-bit selection into Stage 4 as the preferred compute path wherever the adapter, compiler and Bevy device support it. Keep split 32-bit selection as the fallback and correctness reference, including on the tested DX12 configuration. Compare both at full billboard coverage before making a production decision.
+**Approved decision.** Carry packed 64-bit selection into Stage 4 as the preferred compute path wherever the adapter, compiler and Bevy device support it. Keep split 32-bit selection as the fallback and correctness reference, including on DX12 with FXC. Compare both at full billboard coverage before making a production decision.
 
 **Interpretation.** Packed saved 23–24% on sparse and dense cases and 48% at the hotspot. The DX12 hotspot cost concentrated in the ID pass. The first Vulkan split hotspot p95 fell to 277.82 µs on repeat. Factorio was running and whole-board utilisation was around 10% before profiling, so treat timings as exploratory. These figures exclude skinning, application updates, readback and presentation. They do not predict viewer FPS. Defer workgroup reduction unless realistic footprints show similar contention. First compare a local maximum per distinct pixel against the cost of grouping and synchronisation.
 
@@ -275,6 +276,35 @@ python -B tools/gpu-benchmark/supervise.py --case raster-profile --backend vulka
 ```
 
 Local evidence under `target/compute-rasterisation/b2316ef/` includes timestamps in `stderr.log` and telemetry in `result.json`. The first Vulkan pilot stopped during Bevy setup and recovered. Matching the existing offscreen PBR and gizmo setup fixed startup. Both `pilot2` runs and all four `profile` and `repeat` runs completed both boundaries and recovered. Maximum observed growth was 228 MiB. The three resident cases require 54 MiB for points, centres, winners and colour before readbacks and renderer overhead.
+
+## Stage 3.5 — Test static DXC and repeat the GPU profile
+
+Can we ship the DX12 compiler with animatrwr, enable packed selection on capable devices and reproduce the [Stage 3 results](#stage-3-results) without a Windows SDK on the user’s machine?
+
+**Evidence at `3170873`.** Stage 3 used FXC on DX12. With the same release executable and RTX 5070 Ti, changing `WGPU_DX12_COMPILER` from `fxc` to `dxc` and adding the installed Windows SDK’s x64 directory to the process PATH exposed both required features. All six standalone GPU checks passed with dynamic DXC, including packed selection and both Stage 2 hashes. Static DXC and its performance remain unverified.
+
+### 3.5A — Link and verify the compiler
+
+- [ ] Preserve the release baseline. Trial Bevy’s `statically-linked-dxc` on Windows x64 MSVC for both [animatrwr](../../Cargo.toml) and the [standalone plugin tests](../../crates/bevy_voxel_anim/Cargo.toml). Verify each package’s resolved features independently. Keep compiler policy out of the plugin’s normal dependencies. Check the lockfile, build prerequisites, distribution terms, executable size and build cost.
+- [ ] Verify the default selects `StaticDxc` without a compiler override, adjacent DXC DLLs or the SDK on PATH. Log the compiler and actual adapter/device features. Require `SHADER_INT64` and `SHADER_INT64_ATOMIC_MIN_MAX` for packed selection. Retain the split fallback and Vulkan preference.
+- [ ] Run the six standalone checks on DX12 with FXC and static DXC, then Vulkan. Verify the expected path actually ran, ties and clipping agree, and the two near-agent hashes match Stage 2. Stop on incorrect output or unexpected fallback.
+
+### 3.5B — Repeat the Stage 3 benchmark
+
+Use the same release test binary with process-local compiler selection where possible. Record the executable hash, overrides, adapter, driver and actual method. Keep the GPU idle between trials and remeasure FXC because the original run shared the GPU with Factorio.
+
+| Comparison | Question |
+| --- | --- |
+| DX12 FXC split vs DX12 static DXC split | Does the compiler alone change clears, projection, selection or resolve? |
+| DX12 static DXC split vs packed | What does removing the second selection pass save? |
+| Vulkan split and packed | Do the controls reproduce, and how do the same methods compare across backends? |
+
+- [ ] Follow the [supervised workflow](../skills/benchmark-lab-bench/SKILL.md#register-a-new-workload) and the [Stage 3 profile](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/tests/standalone/raster/profile.rs). Qualify each configuration at 16,384 points. Repeat at 262,144 points on 1024 × 1024 with sparse, dense and hotspot cases, 12 warm-ups and 48 samples per method. Repeat in reverse order with fresh evidence directories and the same memory guards.
+- [ ] Report per-pass medians, clear-to-resolve median and p95, repeat variation, peak growth and recovery. Separate compiler changes from packed selection. Check whether the expensive DX12 hotspot ID pass persists. Keep application FPS claims out of this microbenchmark.
+
+**Review before Stage 4.** Decide whether static DXC should become the Windows default based on compatibility, packaging cost and measurements. Keep the split path available regardless of compiler.
+
+**Later experiment — wave intrinsics.** A wave is a subgroup of shader invocations. When active lanes all target the same pixel and MSAA sample, reduce their winning keys and let one lane issue the global atomic. For mixed addresses, retain individual writes or group by destination first. Check [wgpu subgroup support](https://docs.rs/wgpu/30.0.0/wgpu/struct.Features.html#associatedconstant.SUBGROUP) and supported operand types separately from 64-bit atomics. If necessary, reduce depth first, then priority among matching depths. Measure the grouping cost on real footprints after Stage 4. Leave the Stage 3.5 shaders unchanged for timing.
 
 ## Stage 4 — Match billboard coverage and MSAA
 
