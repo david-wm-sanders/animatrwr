@@ -71,6 +71,12 @@ The branches are alternatives. Both retain the [8-byte source record](../../crat
 - [ ] Start with separate 32-bit atomic depth and winner passes. Allow only candidates matching the final depth to compete for the ID. Test a packed 64-bit depth and priority operation only where the adapter, shader compiler and Bevy device support it. Check bit budgets and any precision loss at scale.
 - [ ] Compare sparse points, dense overlap and an extreme single-pixel hotspot. Measure clears, repeated projections, atomic contention and resolve time. Consider tile-local reduction if contention dominates. Verify overflow handling before trusting a result.
 
+**Outline experiments to revisit during projection.** [Plan 33, Stage 9](plan_00033_screen_space_outlines.md#stage-9--reduce-bandwidth-and-reuse-work) tested neighbouring reads and distinct output slots. Scatter to contended depth and owner addresses needs its own measurements.
+
+- Compare dense 16 × 16 workgroups with 8 × 8 tile lists. Include classification and list building. The outline results depended on occupancy and the cost of the dense control.
+- Account for halo overlap, redundant work, barriers and shared memory per workgroup. [Fusing three jumps](plan_00033_screen_space_outlines.md#stage-9c-results) cut logical global traffic by 80–85% yet slowed two-owner propagation. Check actual contention before adopting tile-local reduction.
+- Where resource usage allows it, [compare one compute pass with multiple passes](plan_00033_screen_space_outlines.md#stage-9f-results) while keeping dependent dispatches and queue submissions fixed. Time CPU recording and GPU execution separately. The roughly 23 µs outline saving on Vulkan is specific to that workload.
+
 ## Stage 4 — Match billboard coverage and MSAA
 
 - [ ] Reproduce the [billboard shader](../../crates/bevy_voxel_anim/src/skinned_billboard.wesl) in screen space. Derive bounds from the camera-facing square, projection and viewport. Cover the full footprint, including partially clipped squares and centres just outside the viewport.

@@ -403,6 +403,17 @@ pub(in super::super) fn measure(
     frames: u32,
     dispatch: impl Fn(&mut CommandEncoder, usize),
 ) {
+    measure_replay(world, methods, radius, frames, false, dispatch);
+}
+
+pub(in super::super) fn measure_replay(
+    world: &World,
+    methods: [&str; 4],
+    radius: u32,
+    frames: u32,
+    record_cpu: bool,
+    dispatch: impl Fn(&mut CommandEncoder, usize),
+) {
     let marks = frames * 5;
     let device = world.resource::<RenderDevice>();
     let queue = world.resource::<RenderQueue>();
@@ -427,6 +438,8 @@ pub(in super::super) fn measure(
         .into_iter()
         .enumerate()
     {
+        let mut cpu =
+            [(); 4].map(|()| Vec::with_capacity(if record_cpu { frames as usize } else { 0 }));
         for frame in 0..frames + 12 {
             let mut encoder = device.create_command_encoder(&default());
             let mark = |encoder: &mut CommandEncoder, column: u32| {
@@ -436,7 +449,15 @@ pub(in super::super) fn measure(
             };
             mark(&mut encoder, 0);
             for (i, method) in order.into_iter().enumerate() {
-                dispatch(&mut encoder, method);
+                // Time recording through pass drop. Exclude timestamp commands,
+                // encoder creation, finish, queue submission and the GPU wait.
+                if record_cpu && frame >= 12 {
+                    let start = std::time::Instant::now();
+                    dispatch(&mut encoder, method);
+                    cpu[i].push(start.elapsed().as_secs_f64() * 1e3);
+                } else {
+                    dispatch(&mut encoder, method);
+                }
                 mark(&mut encoder, u32::try_from(i + 1).unwrap());
             }
             queue.submit([encoder.finish()]);
@@ -457,7 +478,11 @@ pub(in super::super) fn measure(
                     f64::from(ticks) * f64::from(queue.get_timestamp_period()) / 1e6
                 })
                 .collect::<Vec<_>>();
-            report(methods[method], &format!("{radius},{block},{i}"), &mut ms);
+            let label = format!("{radius},{block},{i}");
+            report(methods[method], &label, &mut ms);
+            if record_cpu {
+                report(&format!("cpu-{}", methods[method]), &label, &mut cpu[i]);
+            }
         }
     }
 }

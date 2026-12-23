@@ -256,6 +256,17 @@ impl Propagation {
         self.dispatch_groups(encoder, &self.passes);
     }
 
+    // 9F. Preserve dispatch boundaries between dependent reads and writes.
+    // Only the compute pass and pipeline binding span the whole chain.
+    fn dispatch_single_pass(&self, encoder: &mut CommandEncoder, groups: &[BindGroup]) {
+        let mut pass = encoder.begin_compute_pass(&default());
+        pass.set_pipeline(&self.kernel);
+        for group in groups {
+            pass.set_bind_group(0, &**group, &[]);
+            pass.dispatch_workgroups(self.groups.x, self.groups.y, 4);
+        }
+    }
+
     fn dispatch_groups<'a>(
         &self,
         encoder: &mut CommandEncoder,
@@ -280,6 +291,7 @@ pub(super) fn run(app: &mut App, surface: &Surface, reference: &Reference) {
             | "fused-gpu"
             | "reuse-gpu"
             | "specialised-gpu"
+            | "schedule-gpu"
     );
     if timing {
         supervision::admit_timing(app, "competing outlines").unwrap();
@@ -300,6 +312,7 @@ pub(super) fn run(app: &mut App, surface: &Surface, reference: &Reference) {
             | "fused-probes"
             | "reuse-probes"
             | "specialised-probes"
+            | "schedule-probes"
     ) {
         Scene::probes()
     } else {
@@ -307,7 +320,10 @@ pub(super) fn run(app: &mut App, surface: &Surface, reference: &Reference) {
     };
     match task.as_str() {
         "specialised" | "specialised-gpu" | "specialised-probes" => {
-            relative::run_pair(world, &scene, timing);
+            relative::run_pair(world, &scene, timing, relative::Trial::Pair);
+        }
+        "schedule" | "schedule-gpu" | "schedule-probes" => {
+            relative::run_pair(world, &scene, timing, relative::Trial::Schedule);
         }
         "reuse" | "reuse-gpu" | "reuse-probes" => reuse::run(world, scene, timing),
         "fused" | "fused-gpu" | "fused-probes" => fused::run(world, &scene, timing),

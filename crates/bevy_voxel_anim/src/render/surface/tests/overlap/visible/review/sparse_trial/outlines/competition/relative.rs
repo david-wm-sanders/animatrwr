@@ -1,5 +1,5 @@
 //! Plan 33. Compare coordinate encodings (9B) or two-owner selection
-//! kernels (9E) on the same dense jump chain, preserving slots and lanes.
+//! kernels (9E) or pass schedules (9F) on the same dense jump chain.
 use super::*;
 
 const BIAS: u32 = 31;
@@ -29,9 +29,10 @@ pub(super) fn decode(word: u32, at: UVec2, size: UVec2) -> u32 {
 }
 
 #[derive(Clone, Copy)]
-enum Trial {
+pub(super) enum Trial {
     Encoding,
     Pair,
+    Schedule,
 }
 
 fn compare(
@@ -65,37 +66,54 @@ fn compare(
             mapped_at_creation: false,
         })
     });
-    let (paths, names) = match trial {
+    let (control, alternative, names) = match trial {
         Trial::Encoding => (
-            [SeedPath::Dense, SeedPath::Relative],
+            SeedPath::Dense,
+            Some(SeedPath::Relative),
             ["absolute", "relative", "absolute-repeat", "relative-repeat"],
         ),
         Trial::Pair => (
-            [SeedPath::Relative, SeedPath::ExplicitPair],
+            SeedPath::Relative,
+            Some(SeedPath::ExplicitPair),
             ["loop", "pair", "loop-repeat", "pair-repeat"],
         ),
+        Trial::Schedule => (
+            SeedPath::ExplicitPair,
+            None,
+            ["six", "single", "six-repeat", "single-repeat"],
+        ),
     };
-    let paths = paths
-        .map(|path| Propagation::new(device, &module, &input, &scratch, size, (mode, 12), path));
-    let capture = |path: &Propagation, last: usize| {
+    let make = |path| Propagation::new(device, &module, &input, &scratch, size, (mode, 12), path);
+    let control = make(control);
+    let alternative = alternative.map(make);
+    let dispatch = |encoder: &mut CommandEncoder, index: usize, last: usize| {
+        if index == 0 {
+            control.dispatch_groups(encoder, &control.passes[..=last]);
+        } else if let Some(path) = &alternative {
+            path.dispatch_groups(encoder, &path.passes[..=last]);
+        } else {
+            control.dispatch_single_pass(encoder, &control.passes[..=last]);
+        }
+    };
+    let capture = |index, last: usize| {
         let mut encoder = device.create_command_encoder(&default());
-        path.dispatch_groups(&mut encoder, &path.passes[..=last]);
+        dispatch(&mut encoder, index, last);
         queue.submit([encoder.finish()]);
         read::<u32>(world, &scratch[last % 2], bytes)
     };
-    // For 9E replay each prefix from the original masks. A later jump
+    // For 9E and 9F replay each prefix from the original masks. A later jump
     // can discard an earlier difference, even if the final hashes agree.
     let last = STEPS.len() - 1;
-    let pair = matches!(trial, Trial::Pair);
+    let pair = !matches!(trial, Trial::Encoding);
     if pair && !timing {
         for (i, step) in STEPS[..last].iter().enumerate() {
-            let a = capture(&paths[0], i);
-            let b = capture(&paths[1], i);
+            let a = capture(0, i);
+            let b = capture(1, i);
             assert!(a == b, "candidate slots diverged at step {step}");
         }
     }
-    let expected = capture(&paths[0], last);
-    let mut decoded = capture(&paths[1], last);
+    let expected = capture(0, last);
+    let mut decoded = capture(1, last);
     assert_eq!(decoded.len(), expected.len());
     for (i, word) in decoded.iter_mut().enumerate() {
         let pixel = u32::try_from(i / slots / 4).unwrap();
@@ -114,23 +132,18 @@ fn compare(
     if timing {
         // Every path takes each position once per four-block rotation.
         // Repeats expose within-method variation using the same scratch.
-        contours::dilation::measure(world, names, 16, 8, |encoder, i| {
-            paths[i % 2].dispatch(encoder);
+        let schedule = matches!(trial, Trial::Schedule);
+        let frames = if schedule { 32 } else { 8 };
+        contours::dilation::measure_replay(world, names, 16, frames, schedule, |encoder, i| {
+            dispatch(encoder, i % 2, last);
         });
     }
     decoded
 }
 
-pub(super) fn run_pair(world: &World, scene: &Scene, timing: bool) {
+pub(super) fn run_pair(world: &World, scene: &Scene, timing: bool, trial: Trial) {
     assert!(fits(&STEPS));
-    let result = compare(
-        world,
-        scene.size,
-        &scene.boundaries(),
-        2,
-        timing,
-        Trial::Pair,
-    );
+    let result = compare(world, scene.size, &scene.boundaries(), 2, timing, trial);
     if timing {
         return;
     }
@@ -146,7 +159,7 @@ pub(super) fn run_pair(world: &World, scene: &Scene, timing: bool) {
     masks[at(2, 2)] = 1 << 1;
     masks[at(2, 1) + 1] = (1 << 31) | (1 << 16) | 1;
     masks[at(0, 0) + 3] = 1 << 31;
-    let data = compare(world, UVec2::new(5, 3), &masks, 2, false, Trial::Pair);
+    let data = compare(world, UVec2::new(5, 3), &masks, 2, false, trial);
     let centre = at(2, 1) * 2;
     let mut winners = [data[centre], data[centre + 1]];
     winners.sort_unstable();

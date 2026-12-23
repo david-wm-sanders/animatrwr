@@ -1,6 +1,6 @@
 # animatrwr — Screen-space outlines and character effects
 
-**Status** — [Checkpoint A](#stage-2-results) approved · [Checkpoint B](#stage-4-results) approved · Stage 5 approved · [Checkpoint C](#stage-6-results) approved · [Stage 7 reference complete](#stage-7-results) · [Stage 8.5 · C approved](#distance-scaling-results) · [Checkpoint D approved](#stage-8-results) · [Stage 9A complete](#stage-9a-results) · [9B complete](#stage-9b-results) · [9C complete](#stage-9c-results) · [9D complete](#stage-9d-results) · [9E complete](#stage-9e-results) · Pass scheduling next
+**Status** — [Checkpoint A](#stage-2-results) approved · [Checkpoint B](#stage-4-results) approved · Stage 5 approved · [Checkpoint C](#stage-6-results) approved · [Stage 7 reference complete](#stage-7-results) · [Stage 8.5 · C approved](#distance-scaling-results) · [Checkpoint D approved](#stage-8-results) · [Stage 9A complete](#stage-9a-results) · [9B complete](#stage-9b-results) · [9C complete](#stage-9c-results) · [9D complete](#stage-9d-results) · [9E complete](#stage-9e-results) · [9F complete](#stage-9f-results) · Stage 10 next
 
 Can we draw one billboard per voxel, keep the arm readable against the torso and give distant characters a clear silhouette? Investigate **local depth-aware contours (D)** for internal edges and **a bounded screen-space distance field (E)** for external outlines and effects. Compare each separately and together. Keep the current renderer available throughout.
 
@@ -20,7 +20,7 @@ Can we draw one billboard per voxel, keep the arm readable against the torso and
 | 7 | [Combine internal and external outlines](#stage-7--combine-internal-and-external-outlines) | [Reference complete](#stage-7-results) |
 | 8 | [Animate appearance and test accessibility](#stage-8--animate-appearance-and-test-accessibility) | [Checkpoint D approved](#stage-8-results) |
 | 8.5 | [Scale outlines with distance](#stage-85--scale-outlines-with-distance) | [C · Projected voxel width approved](#distance-scaling-results) |
-| 9 | [Reduce bandwidth and reuse work](#stage-9--reduce-bandwidth-and-reuse-work) | [9A complete](#stage-9a-results) · [9B complete](#stage-9b-results) · [9C complete](#stage-9c-results) · [9D complete](#stage-9d-results) · [9E complete](#stage-9e-results) · Pass scheduling next |
+| 9 | [Reduce bandwidth and reuse work](#stage-9--reduce-bandwidth-and-reuse-work) | [9A complete](#stage-9a-results) · [9B complete](#stage-9b-results) · [9C complete](#stage-9c-results) · [9D complete](#stage-9d-results) · [9E complete](#stage-9e-results) · [9F complete](#stage-9f-results) · Stage 10 next |
 | 10 | [Benchmark and decide](#stage-10--benchmark-and-decide) | E · Decision and [Plan 25 handover](#handover-to-compute-rasterisation) |
 
 Stop at each checkpoint and record the decision below. Keep experiments under `experiments/` and rebuildable evidence under `target/screen-space-outlines/<revision>/`. Agree on production changes separately.
@@ -602,7 +602,7 @@ The standalone HTML replays captured samples locally. Edge decoded all 32 cases,
 - [x] **D · Reuse geometric fields.** Animate tint, opacity, intensity and width within the reserved reach without rebuilding when eligibility and geometry stay fixed. Invalidate on pose, projection, viewport, depth, sample layout, coverage or ownership changes. Recompute width-weighted lists when widths change. Test paused views and moving occluders.
 - [x] **E · Specialise the two-owner kernel.** Compare two explicit seed and score pairs with the current override-specialised loop. Preserve deduplication and deterministic ties. Check generated code or timings before assuming a gain.
 
-- [ ] Compare six ordered dispatches in one compute pass with the current six compute passes. Hold the command encoder, queue submission count and ping-pong buffers fixed. Record intermediate writes and queue submissions independently. Feed findings on tile size, shared memory and contention into Plan 25's point projection experiments.
+- [x] **F · Consolidate compute passes.** Compare six ordered dispatches in one compute pass with the current six compute passes. Hold the command encoder, queue submission count and ping-pong buffers fixed. Record intermediate writes and queue submissions independently. Feed findings on tile size, shared memory and contention into Plan 25's point projection experiments.
 
 ### Stage 9A — Classify before propagation
 
@@ -763,6 +763,36 @@ Explicit pairs won all 64 paired comparisons. At 1080p this saved about 64 µs p
 **Reproduction.** Base `d528a39` plus diagnostics, release test SHA-256 `ebe5ba6be48a5d6bc40131926a2d63d82c8707d8b62b41379f02649fed5e8771`, RTX 5070 Ti 617.42, Vulkan 4× MSAA. Use the [Stage 9A harness](#stage-9a-results) with `RWR_OUTLINE_PASS=specialised` for the 387 pair pilot and each scene above, `specialised-probes` for the 387 pair board and `specialised-gpu` for timings. Local scripts and logs use `experiments/screen-space-outlines/d528a39-pair/` and `target/screen-space-outlines/d528a39-pair/`. All 23 supervised processes recovered including the initial checks before lint cleanup. Peak sampled growth was 832 MiB.
 
 Run the four cases forwards and backwards. Each process rotates two copies of each method through four balanced blocks, with 12 warm-ups and eight timed replays per block. Times are medians of 16 block medians per method. Changes use paired percentages within blocks. Repeat variation is the median absolute percentage change between the two copies of one method. Timings exclude capture, readback, shading, composition and presentation. DX12 and viewer frame times remain unmeasured. Release library tests passed 186 with 106 ignored. Formatting passed and Clippy retained 44 pre-existing warnings outside these changes.
+
+### Stage 9F — Consolidate compute passes
+
+- [x] Run the 9E explicit pair kernel with six passes or a single pass. Share one pipeline and all six bind groups. Keep every dispatch and intermediate field write.
+- [x] Compare both slots at all six steps, including the tie fixture, the five-owner board and the 9E pair and trio. Check archived hashes.
+- [x] Measure host recording and GPU propagation separately. Repeat each method, reverse scene order and report queue submissions and logical writes.
+- [x] [Carry the findings into Plan 25](plan_00025_compute_rasterisation.md#stage-3--resolve-depth-and-contention) and recommend which schedule to take to Stage 10.
+
+#### Stage 9F results
+
+**Decision approved.** Carry a single compute pass per two-owner rebuild into Stage 10. Keep all six ordered dispatches. A hit on the Stage 9D cache still skips the chain. The viewer is unchanged.
+
+[Schedule comparison](../../crates/bevy_voxel_anim/src/render/surface/tests/overlap/visible/review/sparse_trial/outlines/competition/relative.rs) · [Timing harness](../../crates/bevy_voxel_anim/src/render/surface/tests/overlap/visible/review/sparse_trial/outlines/contours/dilation.rs) · [CPU and GPU block medians and p95](ref/plan_00033_9f.csv)
+
+| Scene | CPU recording µs, six → one | GPU propagation µs, six → one | Paired GPU change | Logical writes per chain MB |
+| --- | ---: | ---: | ---: | ---: |
+| 800 × 600 pair | 1.85 → 0.70 | 190.6 → 168.1 | −11.89% | 28.33 |
+| 800 × 600 trio | 1.85 → 0.75 | 213.9 → 190.8 | −10.80% | 31.74 |
+| 1920 × 1080 pair | 2.85 → 1.25 | 453.4 → 430.7 | −5.04% | 82.38 |
+| 1920 × 1080 trio | 2.35 → 0.90 | 532.6 → 509.0 | −4.39% | 93.63 |
+
+The single pass won all 64 paired GPU comparisons. Savings stayed near 23 µs as field size grew, consistent with a fixed cost. This test cannot isolate individual backend barriers or driver operations. Median absolute GPU variation between identical repeats was 0.04–0.34%. CPU recording won 51 of 64 comparisons and had a lower median in every matched scene and recording position. Position strongly affected these short intervals, with 19–79% median absolute variation between repeats. Treat the CPU figures as directional.
+
+**Work accounting.** Both schedules share the 9E pipeline, six bind groups and two scratch buffers. One pass binds the pipeline once instead of six times. Initialisation and five jumps each write a full cropped field of two 32-bit slots across four MSAA lanes, or 32 bytes per pixel per dispatch. Five intermediate fields and one final field give the logical totals above. Physical memory traffic was unmeasured. Each timed replay records four chains into one encoder and submits once for all four. Timestamp resolution and readback use separate commands outside the measurements. Recording time covers opening the pass through closing it, excluding timestamp commands, encoder creation, finish, submission and waiting.
+
+**Verification.** Every prefix matched for both slots on all lanes. The pilot, five-owner board and four scene captures matched the six 9E hash references. The board and both 600p scenes also matched [Stage 6](ref/plan_00033_6c.csv). The tie and eviction fixture passed, as did the 9E loop comparison on the board and 600p pair.
+
+**Reproduction.** Base `d868ed8` plus diagnostics, release test SHA-256 `66f075b267c969e058c87ced798eeb024006b4cf0fb2db88c3628ed7a2b213fe`, RTX 5070 Ti 617.42, Vulkan 4× MSAA. Use the [Stage 9A harness](#stage-9a-results) with `RWR_OUTLINE_PASS=schedule` for the 387 pair pilot and each scene above, `schedule-probes` for the 387 pair board and `schedule-gpu` for timings. Run scenes in both orders with four balanced blocks per process, 12 warm-ups and 32 timed replays per block. Each time is the median of 16 block medians including the repeats. Changes are median paired percentages. The measurements exclude capture, composition and presentation. DX12 and viewer frame times remain for Stage 10.
+
+Local scripts and logs use `experiments/screen-space-outlines/d868ed8-passes/` and `target/screen-space-outlines/d868ed8-passes/`. All 17 processes recovered. Peak sampled growth was 756 MiB. Release library tests passed 186 with 106 ignored. Formatting passed and Clippy reported the same 44 existing warnings.
 
 ### Scratch estimates
 
