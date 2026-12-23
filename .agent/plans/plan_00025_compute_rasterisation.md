@@ -1,6 +1,6 @@
 # animatrwr — Compute rasterisation for animated point clouds
 
-**Status** — [Stage 0 verified](#0c--verify-parity) · [Stage 1 measured](#stage-1-results) · Checkpoint A approved · [Stage 2 verified](#stage-2-results) · [Stage 3 verified](#stage-3-results) · [Stage 3.5B measured](#35b-results) · [Windows release verified](#windows-release-verification) · [Stage 4C measured](#4c-results) · [4D approved](#4d2-results) · [Stage 5 complete · Checkpoint B approved](#stage-5-results) · [6A verified](#6a-results) · [6B verified](#6b-results) · [6B.5 A retained](#6b5-results) · [6C verified](#6c-results) · [6D measured](#6d-results) · [Checkpoint C approved](#checkpoint-c-decision) · [7A measured](#7a-results) · [7A.5 reviewed](#7a5-results) · [7B reviewed](#7b-results) · [7C reviewed](#7c-results) · [Plan 33 · Checkpoint E approved](archive/plan_00033_screen_space_outlines.md#stage-10-results)
+**Status** — [Stage 0 verified](#0c--verify-parity) · [Stage 1 measured](#stage-1-results) · Checkpoint A approved · [Stage 2 verified](#stage-2-results) · [Stage 3 verified](#stage-3-results) · [Stage 3.5B measured](#35b-results) · [Windows release verified](#windows-release-verification) · [Stage 4C measured](#4c-results) · [4D approved](#4d2-results) · [Stage 5 complete · Checkpoint B approved](#stage-5-results) · [6A verified](#6a-results) · [6B verified](#6b-results) · [6B.5 A retained](#6b5-results) · [6C verified](#6c-results) · [6D measured](#6d-results) · [Checkpoint C approved](#checkpoint-c-decision) · [7A measured](#7a-results) · [7A.5 reviewed](#7a5-results) · [7B reviewed](#7b-results) · [7C reviewed](#7c-results) · [7D reviewed](#7d-results) · [Plan 33 · Checkpoint E approved](archive/plan_00033_screen_space_outlines.md#stage-10-results)
 
 Can we render **10 million animated points at 60 FPS** while keeping the silhouettes, colours, internal outlines and transparent captures of the billboard renderer? Treat this as a research target. Establish how the cost changes with point count, screen coverage, animation and camera count before choosing a production path.
 
@@ -32,7 +32,7 @@ Can we render **10 million animated points at 60 FPS** while keeping the silhoue
 | 7A.5 | [Coarse CPU culling and GPU refinement](#7a5--coarse-cpu-culling-and-gpu-refinement) | [Reviewed · Retain posed boxes](#7a5-results) |
 | 7B | [Cull individual bones](#7b--cull-individual-bones) | [Reviewed · Keep 7A](#7b-results) |
 | 7C | [Group nearby points within each bone](#7c--group-nearby-points-within-each-bone) | [Reviewed · Keep 7A](#7c-results) |
-| 7D | [Test hierarchical depth rejection](#7d--test-hierarchical-depth-rejection) | Next |
+| 7D | [Test hierarchical depth rejection](#7d--test-hierarchical-depth-rejection) | [Reviewed · Keep 7A and exact sample tests](#7d-results) |
 | 7E | [Explore distance-based reduction](#7e--explore-distance-based-reduction) | Optional · Reduced detail |
 | 8 | [Scale to millions of points](#stage-8--scale-to-millions-of-points) | Pending · D |
 | 9 | [Integrate with Bevy](#stage-9--integrate-with-bevy) | Conditional |
@@ -1119,12 +1119,50 @@ The raised hand kept 774 points, the hat 1,050 and crossed limbs all 1,923. Addi
 
 ### 7D — Test hierarchical depth rejection
 
-- [ ] Use a controlled, current-frame opaque depth fixture. Compare frustum tests alone, rejection after projection per sample, then rejection before skinning by character, bone or cluster. Use the [coarse visibility rules](#coarse-visibility-and-atomic-contention) and charge pyramid construction and synchronisation to the method.
-- [ ] For reverse-Z, reduce with the minimum across all four samples and child cells, including uncovered samples. Test every cell touched by the expanded bound. Reject only if its nearest possible depth is strictly behind the conservative limit everywhere. Keep ties, near-plane crossings, gaps and uncertain bounds.
-- [ ] Exclude fading and transparent surfaces from opaque occluders. Resolve each character independently so a foreground ghost can reveal a second ghost. A zero-alpha winner still hides deeper points of its own character.
-- [ ] Test solid walls, corners, a one-sample gap, an outline peeking through a doorway, a moving blocker and a paused character revealed in only one view. Check the first exposed frame and compare with an unobstructed grid.
+- [x] Use a controlled, current-frame opaque depth fixture. Compare frustum tests alone, rejection after projection per sample, then rejection before skinning by character, bone or cluster. Use the [coarse visibility rules](#coarse-visibility-and-atomic-contention) and charge pyramid construction and synchronisation to the method.
+- [x] For reverse-Z, reduce with the minimum across all four samples and child cells, including uncovered samples. Test every cell touched by the expanded bound. Reject only if its nearest possible depth is strictly behind the conservative limit everywhere. Keep ties, near-plane crossings, gaps and uncertain bounds.
+- [x] Exclude fading and transparent surfaces from opaque occluders. Resolve each character independently so a foreground ghost can reveal a second ghost. A zero-alpha winner still hides deeper points of its own character.
+- [x] Test solid walls, corners, a one-sample gap, an outline peeking through a doorway, a moving blocker and a paused character revealed in only one view. Check the first exposed frame and compare with an unobstructed grid.
 
 **Review** — Separate savings from early rejection and the cost of acquiring depth. Record which level, if any, justifies a live integration trial in Stage 9.5.
+
+#### 7D results
+
+**Review decision · Retain 7A and the exact per-sample depth test.** Keep the two-level character test as an opt-in [Stage 9.5](#95--cull-whole-characters-and-clusters-before-skinning) trial for scenes with substantial opaque cover and directly readable scene depth. Skip pyramid construction for the normal clear background. Defer finer rejection by bone or cluster. There is no measured threshold yet for switching paths dynamically.
+
+**Method.** Use the [standalone 7D harness](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/tests/standalone/raster/tiles/compact/surface/review/timing/culling/cases/depth.rs) after 7A’s CPU frustum selection. Each selected character supplies one 24-byte query per view. Project all eight corners of its padded posed box, extend the screen rectangle by one pixel and move its nearest reverse depth eight float steps towards the camera as a safety margin. Keep uncertain and near-plane-crossing boxes. The Classic outline can only move depth farther away.
+
+The [compute shader](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/tests/standalone/raster/tiles/compact/surface/review/timing/culling/cases/depth.wesl) takes four opaque samples per pixel from the current frame. A cell’s guarantee is the minimum of every in-view sample, including zero for holes. Each query requires a strictly greater guarantee in **every** touched cell before rejection. Clear the masks each frame. Skin the union and project each camera’s survivors separately. The same 7A draw list is still submitted, so a completely hidden grid retains dispatch and clearing costs.
+
+| Variant | Measured work |
+| --- | --- |
+| Frustum | 7A plus coverage counting without reading scene depth. Useful only as a cost control behind blockers. |
+| Post | Same work with an exact depth test per covered sample. This is the reference for early rejection. |
+| Fine | Reduce 8 × 8 pixel cells, test whole characters before skinning, then apply Post to survivors. |
+| Hierarchy | Also reduce 4 × 4 child cells. Use 32 × 32 pixel cells for bounds wider or taller than 64 px and 8 × 8 cells otherwise. Keep ambiguous draws. |
+| Copy | Fine preceded by a device-local copy of the full four-sample depth buffer. This isolates a possible staging cost. |
+
+**1080p GPU time in µs, Vulkan / DX12.** Average of forward and reverse medians through per-rank coverage counting. Includes reductions, mask reset, queries, dependent passes, skinning and projection. The final column counts characters surviving the hierarchy relative to 7A. [All timings](ref/plan_00025_depth_timing.csv) include separate phase samples, serial latency, p95, repeated controls, dispatch counts and resident payloads.
+
+| Grid and blocker | Frustum | Post | Fine | Hierarchy | Copy | Retained |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Full, open | 512.0 / 546.2 | 517.1 / 577.6 | 614.2 / 702.7 | 632.0 / 709.3 | 693.8 / 768.4 | 274 / 274 |
+| Full, corner | 511.9 / 546.3 | 512.3 / 572.9 | 510.0 / 589.3 | 516.2 / 589.9 | 586.7 / 648.9 | 151 / 274 |
+| Full, wall | 514.5 / 546.0 | 513.0 / 568.0 | 385.3 / 456.8 | 391.6 / 458.4 | 455.0 / 521.5 | 0 / 274 |
+| Partial, open | 477.5 / 462.8 | 505.6 / 602.8 | 558.5 / 666.3 | 576.7 / 673.6 | 705.8 / 729.8 | 211 / 211 |
+| Partial, corner | 440.7 / 463.3 | 463.2 / 592.5 | 499.7 / 760.6 | 433.6 / 522.4 | 577.5 / 824.3 | 102 / 211 |
+| Partial, wall | 456.2 / 463.1 | 461.9 / 581.9 | 386.4 / 624.7 | 316.7 / 385.3 | 463.7 / 688.9 | 0 / 211 |
+
+- **Partial grid, corner.** An L-shaped blocker covers the left half and bottom quarter. The hierarchy saved 30.1 / 69.7 µs forward and 28.9 / 70.7 µs in reverse against Post. It kept 199,921 of 436,478 transforms. Fine kept 192,058 but spent 92.8 / 262.0 µs on mask reset and queries. Coarser cells reduced that to 15.2 / 10.7 µs, at an extra 6.7 / 5.7 µs for reduction. Confirming that a large rectangle is fully hidden requires visiting every touched cell.
+- **Open scenes.** The hierarchy cost an extra 115 / 132 µs on the full grid and 71 / 71 µs on the partial grid. Even rejecting 123 of 274 characters at the full-grid corner left no clear gain. The largest absolute A/A GPU difference was 8.4 µs. A solid wall favoured early rejection on both APIs in both orders.
+- **CPU and transfers.** Additional screen rectangle construction took about 11–16 µs for 211–274 characters, measured separately over 200 builds. Serial timings include the 5,064–6,576 byte query upload. On the partial corner the hierarchy saved 35 µs in forward serial time on Vulkan but lost 8 µs in reverse. DX12 saved 53 and 30 µs. A consistent Vulkan frame-time win remains unproven.
+- **Storage and acquisition.** The 8 × 8 level uses 129,600 bytes and the 32 × 32 level adds 8,160 bytes per view. Copying the 33.18 MB input page alone took 64–78 µs across the measured cases. The controlled input is already GPU resident. Creating or converting a real Bevy depth attachment, scene rendering, independent surface rasterisation and final blending are outside this clock. Measure those costs before adoption.
+
+**Correctness.** The [CPU audit](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/tests/standalone/raster/tiles/compact/surface/review/timing/culling/cases/depth/audit.rs) scans original samples over the expanded cells independently. Every camera mask, shared union, retained centre, retained projection record and per-rank passing sample count matched the same-backend control. Every skipped rank had zero passing samples. [Work counts](ref/plan_00025_depth_work.csv) report the union and individual views. [Sample counts](ref/plan_00025_depth_samples.csv) include separate main and outline winners per character.
+
+The [fixtures](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/tests/standalone/raster/tiles/compact/surface/review/timing/culling/cases/depth/fixtures.rs) preserved 1,600 equal-depth main samples and 100 outline-only doorway samples. A single clear sample let both layers compete. On two successive close/reveal cycles the paused character reappeared immediately in just the second camera using the same allocations. Odd edges, the near plane and missing bounds were also checked. Only opaque fixture data enters the pyramid. A CPU check of two overlapping character surfaces at the centre sample verified that a zero-alpha front winner exposes the second character while hiding its own interior. This is a focused composition check. Full-image GPU resolve parity remains in the Stage 7 handover.
+
+**Reproduction · `d9fad86` plus 7D.** Follow [7A’s release and guard settings](#7a-results) with `profile_depth_rejection`. Both final pilots and all four measured runs recovered on the RTX 5070 Ti. Peak measured growth was 221 MiB on Vulkan and 437 MiB on DX12. See `target/compute-rasterisation/d9fad86/{pilot,forward,reverse}-{vulkan,dx12}/`. The 6C staged archives matched all 23 historical cases per backend with declared settings and source hashes (`experiments/compute-rasterisation/d9fad86/hash-*.json`). Fresh checks above cover 7D separately. Release library tests passed (213 active, 135 ignored), workspace formatting passed and focused release Clippy retained 45 existing warnings.
 
 ### 7E — Explore distance-based reduction
 
@@ -1237,18 +1275,18 @@ flowchart TD
 
 ### 9.5 — Cull whole characters and clusters before skinning
 
-Sample rejection saves depth competitions after projection. To save skinning work, apply the [7D depth tests](#7d--test-hierarchical-depth-rejection) to live Bevy views before transforming individual points. Repeat the standalone fixtures with the actual opaque pass and include the cost of accessing its depth.
+Follow the [7D decision](#7d-results). Use 7A’s posed character bounds and exact per-sample depth testing as the baseline. Trial the two-level character test (8 × 8 and 32 × 32 cells) only as an opt-in comparison for views with substantial opaque cover and directly readable scene depth. Skip the pyramid for clear backgrounds. Repeat the standalone fixtures with the actual opaque pass and include the cost of accessing its depth.
 
 | Level | Test | Work potentially avoided |
 | --- | --- | --- |
 | Character | Entire animated bound hidden by opaque geometry | All voxel transforms and rasterisation for that character in this view |
-| Bone or spatial cluster | Conservative posed bound hidden, including outline expansion | Transforms and rasterisation for a hidden limb or group of points |
+| Bone or spatial cluster (deferred) | Conservative posed bound hidden, including outline expansion | Transforms and rasterisation for a hidden limb or group of points |
 | Sample | Projected depth behind the corresponding opaque sample | Contention and winner updates for that sample |
 
 - [ ] Build a conservative depth pyramid from the current opaque pass. For reverse-Z take the minimum across samples and child texels, including clear values. Cull only when the nearest possible bound depth is strictly behind every covered region. Keep uncertain, near-plane-crossing and partially exposed bounds.
 - [ ] For fused skinning, reject work per view before dispatching or processing a group. For shared staged centres, skip skinning only when every consuming view rejects the group. Include capture cameras. Measure whether waiting for multiple views’ depths costs more than sharing centres saves.
 - [ ] Build a repeatable scene with solid walls, building corners, narrow doorways and moving characters. Include full concealment, a hand or outline peeking out, camera motion revealing a paused character and different visibility in two cameras. Compare colour and depth against the control at 1× and 4× MSAA.
-- [ ] Compare the control, sample rejection alone, then character and cluster rejection incrementally. Record rejected samples, points actually skinned, pyramid construction, copies, synchronisation, composition, peak VRAM and frame p95. Repeat on unobstructed LAB BENCH to quantify overhead. Use the results to decide when to enable each level.
+- [ ] Compare the baseline with early whole-character rejection enabled and disabled. Record rejected samples, points actually skinned, pyramid construction, copies, synchronisation, composition, peak VRAM and frame p95. Repeat on unobstructed LAB BENCH to quantify overhead. Use the results to decide when to enable each level.
 
 ### 9.6 — Verify integration and fallback
 

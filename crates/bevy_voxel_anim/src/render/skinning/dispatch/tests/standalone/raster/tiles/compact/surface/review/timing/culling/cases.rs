@@ -2,6 +2,7 @@
 //! during transitions so that one path cannot seed another's centres.
 mod bones;
 mod clusters;
+mod depth;
 use super::*;
 use bevy_rwr_assets::VoxelPosition;
 
