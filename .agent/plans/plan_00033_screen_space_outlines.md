@@ -15,7 +15,7 @@ Can we draw one billboard per voxel, keep the arm readable against the torso and
 | 2 | [Capture a reusable surface](#stage-2--capture-a-reusable-surface) | Verified · [Checkpoint A approved](#stage-2-results) |
 | 3 | [Draw internal contours](#stage-3--draw-internal-contours) | [Reference verified](#stage-3-results) |
 | 4 | [Compare tiling and separable dilation](#stage-4--compare-tiling-and-separable-dilation) | Verified · [Checkpoint B approved](#stage-4-results) |
-| 5 | [Build the external distance field](#stage-5--build-the-external-distance-field) | [Square dilation approved](#square-dilation-results) · [Distance field strategy approved](#distance-field-results) |
+| 5 | [Build the external distance field](#stage-5--build-the-external-distance-field) | [Square dilation approved](#square-dilation-results) · [Distance field strategy approved](#distance-field-results) · [Glow C approved](#glow-comparison) |
 | 6 | [Resolve competing outlines](#stage-6--resolve-competing-outlines) | C · Ownership and quality |
 | 7 | [Combine internal and external outlines](#stage-7--combine-internal-and-external-outlines) | Pending |
 | 8 | [Animate appearance and test accessibility](#stage-8--animate-appearance-and-test-accessibility) | D · Visual review |
@@ -384,7 +384,39 @@ Near, distant, crossed and oblique poses at 800 × 600 and 1920 × 1080. Each ca
 - `2c08fe2` plus test changes, RTX 5070 Ti, Vulkan 617.42. Release test binary SHA-256 `31cf2828ed7f8dde07f2a686313ad0195d8ac50e12e13b91a5f7538912bf50f6`. The two 513 × 387 pilots passed. All 70 saved Stage 3 and 5A inputs matched their hashes. Exact 2 and 4 px masks matched Stage 5A. All 238,671 sampled CPU comparisons passed. The near 600p repeat matched byte-for-byte at every radius.
 - Formatting passed. Release plugin tests with `visibility-probe` passed 177 with 106 ignored. Clippy reported existing warnings outside the changed files. Local analysis and capture scripts are under `experiments/screen-space-outlines/2c08fe2/`. DX12 and multi-character interactions remain untested here.
 
+### Glow comparison
+
+Use the same frozen main surface, 16 px Euclidean reach and linear cyan tint. Compare only the glow. Retain the exact square internal and Euclidean external contours at full resolution.
+
+- [x] **A** — Full-resolution jump flooding, Gaussian falloff and separable blur.
+- [x] **B** — Half-resolution jump flooding and Gaussian falloff, then bilinear upsampling.
+- [x] **C** — Add a separable blur at half resolution before upsampling.
+- [x] Compare matched PNGs, silhouette preservation and GPU times including reconstruction. Keep a full-resolution unblurred control.
+
+#### Glow results · `2bffe5c` plus test changes
+
+[Near agent](../../renders/glow-2bffe5c/600-near-comparison.png) · [Elbow at 4×](../../renders/glow-2bffe5c/600-near-elbow.png) · [Cowboy](../../renders/glow-2bffe5c/600-cowboy-comparison.png) · [Distant agent](../../renders/glow-2bffe5c/600-far-comparison.png) · [Capture hashes](ref/plan_00033_glow_captures.csv) · [Timing blocks](ref/plan_00033_glow_timings.csv)
+
+**Visual review approved.** Carry C forward for wide glows. Run Euclidean jump flooding and Gaussian falloff at half resolution, apply a separable blur, then upsample bilinearly. Keep solid contours at full resolution. Retain A as the full-resolution reference and B as the unblurred half-resolution control. At native size the differences are small. At 4× the elbow shows a smoother outer corner with C. The solid contours are identical by construction. C had slightly lower mean absolute weight error against A in all three stills, but a larger worst-case error. Check movement, adjacent colours and foreground blockers before adopting a default.
+
+| Path | Median GPU time | Near 600p | Crossed 1080p |
+| --- | ---: | ---: | ---: |
+| A · Full with blur | 185.4 µs | 151.4 µs | 518.0 µs |
+| B · Half with bilinear reconstruction | 69.6 µs | 63.3 µs | 147.5 µs |
+| C · Half with blur and bilinear reconstruction | 86.0 µs | 79.7 µs | 176.3 µs |
+| Full without blur | 153.4 µs | 124.8 µs | 437.5 µs |
+
+B was fastest in all eight cases. C took 24% longer than B and 47% of A's time by median paired ratios. Same eight Vulkan cases as Stage 5, four balanced blocks of 12 warm-ups and 24 measured iterations each. Timestamps include seeding, jump flooding, falloff, optional filters and any reconstruction. They exclude gathering, readback and final colour composition. The experiment reuses two full-size buffers across all variants, so these timings establish no allocation saving.
+
+**Reproduction.** Use the [Stage 3 supervisor and cases](#stage-3-reproduction) with `RWR_OUTLINE_PASS=glow` or `glow-gpu`. With `RWR_CONTOURS=samples.bin` in a fresh output directory the [test](../../crates/bevy_voxel_anim/src/render/surface/tests/overlap/visible/review/sparse_trial/outlines/contours/field/glow.rs) writes `samples.{full-blur,half,half-blur,full}.bin`. Read four f32 weights per pixel in the logged `glow_window` rectangle. The [shader](../../crates/bevy_voxel_anim/src/render/surface/tests/overlap/visible/review/sparse_trial/outlines/contours/field/glow.wgsl) seeds all occupied samples. Half resolution retains any covered source in each viewport-aligned 2 × 2 cell per lane. The Gaussian has σ = 6 px, tapered from 12 to 16 px before filtering. Blur uses [1, 2, 1] / 4 on each axis. Reconstruction uses bilinear storage-buffer taps.
+
+- For the local PNGs, mix linear cyan (0.045, 0.79, 1) over `#1a1a1e` with 90% × weight. Place the saved main and sharp black masks over it per lane, average in linear light and encode sRGB. Internal width is 2 px near and 1 px far. External width is 2 px. The local exporter and checks are under `experiments/screen-space-outlines/2bffe5c/`. Only the glow weight is generated by these GPU trials.
+- Release binary SHA-256 `3cc7f67580a7ff3d28c457d7000b5e43dfeb4a9e647e780d89533e91374a53be` before a formatting-only lint fix. RTX 5070 Ti, Vulkan, 4× MSAA. The initial pilot caught a buffer parity assertion. Corrected the destination after fusing falloff into the last jump. Fresh odd-size capture and timing pilots passed, all runs recovered and the main series peaked 741 MiB above whole-board idle.
+- Verified 18 source hashes, all four near-agent repeats and nine previous field hashes. Independent checks of 16,260 filter outputs agreed within 0.000001. Release plugin tests passed 178 with 106 ignored. Formatting passed. Clippy reported existing warnings outside the changed files.
+
 ## Stage 6 — Resolve competing outlines
+
+Use [glow variant C](#glow-comparison) for soft effects in these comparisons. Keep owner IDs and depth separate from the filtered glow. Checkpoint C remains open until competing owners have been reviewed.
 
 A pixel lies 8 px from a red character with a 12 px outline and 4 px from a blue character with a 2 px outline. Only red reaches the pixel. A nearest-only field can lose red. Repeat with swapped depths, a third character and a blocking wall.
 
@@ -408,7 +440,7 @@ A pixel lies 8 px from a red character with a 12 px outline and 4 px from a blue
 ## Stage 8 — Animate appearance and test accessibility
 
 - [ ] Prototype a per-character appearance table with independent internal and external colour, width, glow, opacity and effect controls. Change one character sharing geometry with another. Preserve the 8-byte point format and snapshot the effective appearance for F12.
-- [ ] For a softer Euclidean glow, compare the preview's quadratic falloff with a Gaussian profile tapered to zero at the limit. If the silhouette still looks stepped, test a 1 px separable blur on premultiplied glow colour and alpha alone. Keep the solid edge crisp, preserve depth and ownership, and check for light leaking across foreground objects.
+- [ ] Extend the [single-colour glow study](#glow-comparison) to adjacent owners. Compare the preview’s quadratic profile with the tapered Gaussian in motion. Filter premultiplied glow colour and alpha together. Keep the solid edge crisp, preserve depth and ownership, and check for light leaking across foreground objects.
 - [ ] Try a red damage flash with a widening silhouette and steady internal contours, a selection halo, an expanding ring, a soft glow and a boots-to-hat reveal. Test localised hits using a position and radius before adding per-bone or sparse per-voxel overrides.
 - [ ] Coordinate with [Plan 26](plan_00026_viewer_accessibility.md). Compare high-contrast presets, adjustable line thickness and distinct ring patterns for friendly and hostile characters. Provide static alternatives to flashing and motion. Test readability without colour and against bright and dark backgrounds.
 
@@ -418,7 +450,7 @@ A pixel lies 8 px from a red character with a 12 px outline and 4 px from a blue
 
 - [ ] Try packing two 16-bit coordinates into one word. Reserve an invalid sentinel without losing the top-left seed. Check viewport and sample limits. Compare against explicit owner storage and validate decoded results.
 - [ ] Profile late JFA jumps fused in workgroup memory. Jumps 4, 2 and 1 need a 7 px halo. Two 30 × 30 arrays of four-byte seeds need 7,200 bytes per 16 × 16 output tile for one candidate. Shrink the valid region after each step and compare against separate dispatches.
-- [ ] Skip empty tiles conservatively, including neighbouring effects within reach. Try half resolution for soft glow only. Reuse unchanged fields while paused. Invalidate on changes to projection, viewport, scene depth, surface owners, sample count or propagation parameters.
+- [ ] Skip empty tiles conservatively, including neighbouring effects within reach. Keep half resolution confined to soft glows. Reuse unchanged fields while paused. Invalidate on changes to projection, viewport, scene depth, surface owners, sample count or propagation parameters.
 - [ ] Compare dispatches in one ordered encoder with separate passes. Record intermediate writes and queue submissions independently. Feed findings on tile size, shared memory and contention into Plan 25's point projection experiments.
 
 ### Scratch estimates

@@ -51,14 +51,11 @@ fn boundary(@builtin(global_invocation_id) id: vec3<u32>) {
     dest[field_index(id.xy,id.z)] = seed;
 }
 
-@compute @workgroup_size(16,16)
-fn propagate(@builtin(global_invocation_id) id: vec3<u32>) {
-    if any(id.xy >= window.extent) { return; }
+fn jump_seed(id: vec3<u32>) -> u32 {
     let p = window.origin + id.xy;
     var best = END;
     var cost = END;
-    // Propagate through occupied samples too. Only the last dispatch
-    // removes the body and crops the field to its requested radius.
+    // Propagate through occupied samples. Crop only on the last jump.
     for (var y = -1; y <= 1; y++) {
         for (var x = -1; x <= 1; x++) {
             let q = id.xy + vec2<u32>(vec2<i32>(x,y)) * window.jump;
@@ -73,7 +70,14 @@ fn propagate(@builtin(global_invocation_id) id: vec3<u32>) {
             }
         }
     }
-    if window.jump == 1u && (!in_range(cost) || field_covered(p,id.z)) { best = END; }
+    return select(best, END, window.jump == 1u && !in_range(cost));
+}
+
+@compute @workgroup_size(16,16)
+fn propagate(@builtin(global_invocation_id) id: vec3<u32>) {
+    if any(id.xy >= window.extent) { return; }
+    var best = jump_seed(id);
+    if window.jump == 1u && field_covered(window.origin + id.xy,id.z) { best = END; }
     dest[field_index(id.xy,id.z)] = best;
 }
 

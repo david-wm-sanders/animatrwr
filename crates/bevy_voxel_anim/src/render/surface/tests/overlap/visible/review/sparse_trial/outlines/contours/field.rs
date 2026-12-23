@@ -1,6 +1,7 @@
 //! Plan 33. One main-only cloud, no competing characters. Compare a bounded
 //! external jump flood with exhaustive tiled search on the same surface.
 use super::*;
+pub(in super::super::super) mod glow;
 
 const METHODS: [&str; 4] = ["exact-disk", "jump-disk", "exact-square", "jump-square"];
 
@@ -25,7 +26,77 @@ struct Inputs<'a> {
     buffers: [Buffer; 2],
 }
 
-impl Inputs<'_> {
+impl<'a> Inputs<'a> {
+    fn new(world: &'a World, surface: &'a Surface, origin: UVec2, size: UVec2) -> Self {
+        let device = world.resource::<RenderDevice>();
+        let bytes = u64::from(size.x) * u64::from(size.y) * 16;
+        assert!(bytes <= device.limits().max_storage_buffer_binding_size);
+        let screen = surface.layout.size;
+        Self {
+            device,
+            surface,
+            jobs: device.create_buffer_with_data(&BufferInitDescriptor {
+                label: Some("field cloud"),
+                contents: bytemuck::bytes_of(&surface.frame(world).jobs()(0)),
+                usage: BufferUsages::STORAGE,
+            }),
+            window: [origin.x, origin.y, size.x, size.y, screen.x, 0],
+            buffers: std::array::from_fn(|_| {
+                device.create_buffer(&BufferDescriptor {
+                    label: Some("per-sample seed IDs"),
+                    size: bytes,
+                    usage: BufferUsages::STORAGE | BufferUsages::COPY_SRC | BufferUsages::COPY_DST,
+                    mapped_at_creation: false,
+                })
+            }),
+        }
+    }
+
+    fn bind(
+        &self,
+        kernel: ComputePipeline,
+        size: UVec2,
+        step: u32,
+        output: usize,
+        surface: bool,
+        read_previous: bool,
+    ) -> (ComputePipeline, BindGroup) {
+        let mut words = self.window;
+        words[2] = size.x;
+        words[3] = size.y;
+        words[5] = step;
+        let uniform = self.device.create_buffer_with_data(&BufferInitDescriptor {
+            label: Some("outline field window"),
+            contents: bytemuck::cast_slice(&words),
+            usage: BufferUsages::UNIFORM,
+        });
+        let scratch = &self.surface.scratch;
+        let mut bindings = vec![(12, &uniform), (15, &self.buffers[output])];
+        if surface {
+            bindings.extend([
+                (9, &self.jobs),
+                (11, &scratch.pool.as_ref().unwrap().slots),
+                (13, &scratch.winners),
+            ]);
+        }
+        if read_previous {
+            bindings.push((16, &self.buffers[1 - output]));
+        }
+        let entries = bindings
+            .into_iter()
+            .map(|(binding, b)| wgpu::BindGroupEntry {
+                binding,
+                resource: b.as_entire_binding(),
+            })
+            .collect::<Vec<_>>();
+        let group = self.device.create_bind_group(
+            "outline field",
+            &kernel.get_bind_group_layout(0).into(),
+            &entries,
+        );
+        (kernel, group)
+    }
+
     fn path(
         &self,
         module: &wgpu::ShaderModule,
@@ -51,37 +122,14 @@ impl Inputs<'_> {
                 })
         };
         let pass = |kernel: ComputePipeline, step: u32, output: usize| {
-            let mut words = self.window;
-            words[5] = step;
-            let uniform = self.device.create_buffer_with_data(&BufferInitDescriptor {
-                label: Some("outline field window"),
-                contents: bytemuck::cast_slice(&words),
-                usage: BufferUsages::UNIFORM,
-            });
-            let scratch = &self.surface.scratch;
-            let mut bindings = vec![
-                (9, &self.jobs),
-                (11, &scratch.pool.as_ref().unwrap().slots),
-                (12, &uniform),
-                (13, &scratch.winners),
-                (15, &self.buffers[output]),
-            ];
-            if step != 0 {
-                bindings.push((16, &self.buffers[1 - output]));
-            }
-            let entries = bindings
-                .into_iter()
-                .map(|(binding, b)| wgpu::BindGroupEntry {
-                    binding,
-                    resource: b.as_entire_binding(),
-                })
-                .collect::<Vec<_>>();
-            let group = self.device.create_bind_group(
-                "outline field",
-                &kernel.get_bind_group_layout(0).into(),
-                &entries,
-            );
-            (kernel, group)
+            self.bind(
+                kernel,
+                UVec2::new(self.window[2], self.window[3]),
+                step,
+                output,
+                true,
+                step != 0,
+            )
         };
         if method.is_multiple_of(2) {
             return vec![pass(pipeline("exact_field"), 0, 0)];
@@ -109,7 +157,6 @@ impl Field {
         let size = (UVec2::new(right, bottom) + radius).min(screen) - origin;
         let bytes = u64::from(size.x) * u64::from(size.y) * 16;
         let limits = device.limits();
-        assert!(bytes <= limits.max_storage_buffer_binding_size);
         assert!(limits.max_compute_workgroup_storage_size >= 48 * 48 * 4);
         assert!(limits.max_compute_invocations_per_workgroup >= 256);
         assert!(
@@ -119,24 +166,7 @@ impl Field {
             label: Some("external field"),
             source: ShaderSource::Wgsl(shader().into()),
         });
-        let inputs = Inputs {
-            device,
-            surface,
-            jobs: device.create_buffer_with_data(&BufferInitDescriptor {
-                label: Some("field cloud"),
-                contents: bytemuck::bytes_of(&surface.frame(world).jobs()(0)),
-                usage: BufferUsages::STORAGE,
-            }),
-            window: [origin.x, origin.y, size.x, size.y, screen.x, 0],
-            buffers: std::array::from_fn(|_| {
-                device.create_buffer(&BufferDescriptor {
-                    label: Some("per-sample seed IDs"),
-                    size: bytes,
-                    usage: BufferUsages::STORAGE | BufferUsages::COPY_SRC | BufferUsages::COPY_DST,
-                    mapped_at_creation: false,
-                })
-            }),
-        };
+        let inputs = Inputs::new(world, surface, origin, size);
         eprintln!("field_window,{radius},{},{},{bytes}", size.x, size.y);
         let paths = std::array::from_fn(|i| inputs.path(&module, radius, i));
         let [result, _] = inputs.buffers;
