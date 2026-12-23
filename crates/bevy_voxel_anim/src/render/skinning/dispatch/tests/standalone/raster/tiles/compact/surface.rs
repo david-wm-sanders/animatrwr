@@ -15,7 +15,11 @@ fn effect_bindings_validate() {
     let staged = validate(EFFECTS, None).unwrap();
     let fused = validate(EFFECTS, Some("FUSED")).unwrap();
     assert_eq!(kernel_bindings(&staged, "collect"), [0, 1, 5, 6, 7]);
+    let active = validate(EFFECTS, Some("FUSED,POINT_EFFECTS")).unwrap();
     assert_eq!(kernel_bindings(&fused, "project_fused"), [0, 2, 3, 14]);
+    assert_eq!(kernel_bindings(&active, "project_fused"), [0, 2, 3, 14, 15]);
+    assert_eq!(kernel_bindings(&fused, "collect_projected"), [5, 6, 7]);
+    assert_eq!(kernel_bindings(&active, "collect_projected"), [5, 6, 7]);
     assert_eq!(kernel_bindings(&fused, "collect"), [0, 2, 5, 6, 7, 14]);
     // A uniform or capsule fade must not depend on centres or matrices.
     assert_eq!(kernel_bindings(&staged, "collect_static"), [0, 2, 5, 7]);
@@ -53,13 +57,20 @@ enum Pathway {
     Fused,
 }
 
+enum Collection {
+    Posed,
+    Bind,
+    Projected(Option<[f32; 2]>),
+}
+
 struct Trial {
     renderer: Rasteriser,
     flat: Compact,
-    fused: Compact,
+    alternate_projection: ComputePipeline,
     two: regions::TwoLevel,
     collect: [ComputePipeline; 2],
     collect_static: ComputePipeline,
+    collect_projected: ComputePipeline,
     resolve: ComputePipeline,
 }
 
@@ -112,13 +123,15 @@ impl Trial {
     fn new(renderer: Rasteriser) -> Self {
         let gpu = &renderer.gpu;
         let mut flat = Compact::new(&renderer);
-        let mut fused = Compact(flat.0.clone());
-        let isolated = renderer.skin.is_none();
-        fused.0[PROJECT] = kernel(gpu, EFFECTS, "project_fused", isolated.then_some("FUSED"));
-        if isolated {
-            // Build both list levels with the fused layout from the start.
-            flat.0[PROJECT] = fused.0[PROJECT].clone();
-        }
+        // Specialise once at setup. The staged trial uses the original
+        // Stage 5 probe. Fused trials switch between plain and swept draws.
+        let alternate_projection = if renderer.skin.is_none() {
+            flat.0[PROJECT] = kernel(gpu, EFFECTS, "project_fused", Some("FUSED"));
+            kernel(gpu, EFFECTS, "project_fused", Some("FUSED,POINT_EFFECTS"))
+        } else {
+            kernel(gpu, EFFECTS, "project_fused", None)
+        };
+        let collect_projected = kernel(gpu, EFFECTS, "collect_projected", None);
         let collect_static = kernel(gpu, EFFECTS, "collect_static", None);
         let collect = [None, Some("FUSED")].map(|feature| kernel(gpu, EFFECTS, "collect", feature));
         let resolve = kernel(gpu, EFFECTS, "resolve_pair", None);
@@ -126,23 +139,38 @@ impl Trial {
         Self {
             renderer,
             flat,
-            fused,
+            alternate_projection,
             two,
             collect,
             collect_static,
+            collect_projected,
             resolve,
         }
     }
 
     fn surface(&self, frame: &Frame, path: Pathway) -> Surface {
-        self.inspect_surface(frame, path, true, |_, _, _| {})
+        self.inspect_surface(frame, path, Collection::Posed, |_, _, _| {})
+    }
+
+    // Fold only the height curve into the colour. The remaining opacity
+    // includes any character-wide capsule fade and is applied at resolve.
+    fn projected_surface(
+        &self,
+        frame: &Frame,
+        path: Pathway,
+        [opacity, edge, band, near]: Effect,
+    ) -> (Surface, Effect) {
+        assert!(frame.centres.is_none() && near == 0.);
+        let sweep = (band > 0.).then_some([edge, band]);
+        let surface = self.inspect_surface(frame, path, Collection::Projected(sweep), |_, _, _| {});
+        (surface, [opacity, 0., 0., 0.])
     }
 
     fn inspect_surface(
         &self,
         frame: &Frame,
         path: Pathway,
-        needs_pose: bool,
+        collection: Collection,
         inspect: impl FnOnce(&Lists, Option<&Lists>, &Buffer),
     ) -> Surface {
         let gpu = &self.renderer.gpu;
@@ -153,37 +181,46 @@ impl Trial {
             panic!("one isolated draw required")
         };
         let mut encoder = gpu.0.create_command_encoder(&default());
-        // Reuse all list stages. Only the source of the point centres changes.
-        let mut lists = self.flat.prepare(&self.renderer, frame, 1 << 20);
+        let uniform;
+        let mode = match collection {
+            Collection::Projected(Some(sweep)) => {
+                uniform = gpu.0.create_buffer_with_data(&BufferInitDescriptor {
+                    label: Some("Sweep edge and width"),
+                    contents: bytemuck::bytes_of(&sweep),
+                    usage: BufferUsages::UNIFORM,
+                });
+                PointProjection::Sweep(&self.alternate_projection, &uniform)
+            }
+            _ if probe => PointProjection::Probe(&self.alternate_projection),
+            _ => PointProjection::Default,
+        };
+        let lists = self
+            .flat
+            .prepare_level(&self.renderer, frame, 1 << 20, None, mode);
         let n = frame.size.element_product() * SAMPLES;
         let data = storage(gpu, u64::from(n) * 16);
-        let mut buffers = vec![(0, &b.params), (5, &frame.winners), (7, &data)];
-        let collect = if fused && !needs_pose {
-            buffers.push((2, &b.points));
-            &self.collect_static
-        } else {
-            buffers.push((6, &frame.colors));
-            if fused {
-                buffers.extend([(2, &b.points), (14, &b.poses)]);
-            } else {
-                buffers.push((1, frame.staged_centres()));
+        let mut buffers = vec![(5, &frame.winners), (7, &data)];
+        let collect = match collection {
+            Collection::Projected(_) => {
+                buffers.push((6, &frame.colors));
+                &self.collect_projected
             }
-            &self.collect[usize::from(fused)]
+            Collection::Bind if fused => {
+                buffers.extend([(0, &b.params), (2, &b.points)]);
+                &self.collect_static
+            }
+            _ => {
+                buffers.extend([(0, &b.params), (6, &frame.colors)]);
+                if fused {
+                    buffers.extend([(2, &b.points), (14, &b.poses)]);
+                } else {
+                    buffers.push((1, frame.staged_centres()));
+                }
+                &self.collect[usize::from(fused)]
+            }
         };
         let mut coarse = None;
-        if probe {
-            lists.projection[0] = bind(
-                gpu,
-                &self.fused.0[PROJECT],
-                &[
-                    (0, &b.params),
-                    (2, &b.points),
-                    (3, &lists.records),
-                    (14, &b.poses),
-                ],
-            );
-            self.fused.run(&mut encoder, frame, &lists, |_, _| {});
-        } else if matches!(path, Pathway::Regions) {
+        if matches!(path, Pathway::Regions) {
             let regions = self.two.prepare(&self.renderer, frame, &lists, 1 << 18);
             self.two
                 .run(&mut encoder, frame, &lists, &regions, |_, _| {});

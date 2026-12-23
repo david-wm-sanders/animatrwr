@@ -96,7 +96,12 @@ fn scene(
     for ((model, draw), effect) in actors.iter().zip(effects) {
         let frame = cam.frame(&mut trial.renderer, &model.points, draw, true);
         let needs_pose = effect[2] > 0. || effect[3] > 0.;
-        let cloud = trial.inspect_surface(&frame, path, needs_pose, |fine, coarse, hits| {
+        let collection = if needs_pose {
+            Collection::Posed
+        } else {
+            Collection::Bind
+        };
+        let cloud = trial.inspect_surface(&frame, path, collection, |fine, coarse, hits| {
             budget.gather(&trial.renderer.gpu, &frame, fine, coarse, hits);
         });
         if trial.renderer.skin.is_none() {
@@ -170,16 +175,29 @@ fn retention(app: &mut App) {
 #[test]
 #[ignore = "supervised, installed vanilla assets, no timing"]
 fn profile_staged_budget() {
-    profile_budget(false);
+    profile_budget(Audit::Staged);
 }
 
 #[test]
 #[ignore = "supervised, installed vanilla assets, no timing"]
 fn profile_fused_budget() {
-    profile_budget(true);
+    profile_budget(Audit::Fused);
 }
 
-fn profile_budget(fused: bool) {
+#[test]
+#[ignore = "supervised, installed vanilla assets, no timing"]
+fn profile_projected_effects() {
+    profile_budget(Audit::Projection);
+}
+
+enum Audit {
+    Staged,
+    Fused,
+    Projection,
+}
+
+fn profile_budget(audit: Audit) {
+    let fused = !matches!(audit, Audit::Staged);
     assert!(std::env::var_os("RWR_GPU_GUARD").is_some());
     let models =
         PathBuf::from(std::env::var_os("RWR_DIR").unwrap()).join("media/packages/vanilla/models");
@@ -204,16 +222,18 @@ fn profile_budget(fused: bool) {
     supervision::admit(&mut app, "startup").unwrap();
     app.update();
     let mut trial = Trial::new(renderer);
-    supervision::admit_timing(
-        &mut app,
-        if fused {
-            "fused-budget"
-        } else {
-            "staged-budget"
-        },
-    )
-    .unwrap();
+    let label = match audit {
+        Audit::Staged => "staged-budget",
+        Audit::Fused => "fused-budget",
+        Audit::Projection => "projected-effects",
+    };
+    supervision::admit_timing(&mut app, label).unwrap();
     supervision::boundary(&mut app, "before").unwrap();
+    if matches!(audit, Audit::Projection) {
+        projection::review(&mut app, &mut trial, [&agent, &panda, &cowboy], clip);
+        supervision::boundary(&mut app, "after").unwrap();
+        return;
+    }
     // The staged retention test itself allocates a centre buffer.
     if !fused {
         retention(&mut app);

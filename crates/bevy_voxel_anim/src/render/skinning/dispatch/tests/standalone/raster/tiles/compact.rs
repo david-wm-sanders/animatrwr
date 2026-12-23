@@ -29,7 +29,49 @@ const ENTRIES: [&str; 7] = [
 
 struct Compact([ComputePipeline; 7]);
 
+// The fine list owns projection, including when a coarse region pass runs
+// first. A surface trial dispatches one character at a time in draw order.
+enum PointProjection<'a> {
+    Default,
+    Probe(&'a ComputePipeline),
+    Sweep(&'a ComputePipeline, &'a Buffer),
+}
+
+impl PointProjection<'_> {
+    fn bindings(
+        self,
+        gpu: &RenderResources,
+        frame: &Frame,
+        records: &Buffer,
+        default_kernel: &ComputePipeline,
+    ) -> (ComputePipeline, Vec<BindGroup>) {
+        let kernel = match self {
+            Self::Default => default_kernel,
+            Self::Probe(kernel) | Self::Sweep(kernel, _) => kernel,
+        };
+        let groups = frame
+            .batches
+            .iter()
+            .map(|b| {
+                let source = match (&frame.centres, &self) {
+                    (Some(centres), Self::Default) => (1, centres),
+                    _ => (14, &b.poses),
+                };
+                let inputs = [(0, &b.params), source, (2, &b.points), (3, records)];
+                if let Self::Sweep(_, sweep) = self {
+                    let [draw, poses, points, output] = inputs;
+                    bind(gpu, kernel, &[draw, poses, points, output, (15, sweep)])
+                } else {
+                    bind(gpu, kernel, &inputs)
+                }
+            })
+            .collect();
+        (kernel.clone(), groups)
+    }
+}
+
 struct Lists {
+    projector: ComputePipeline,
     projection: Vec<BindGroup>,
     groups: [BindGroup; 6],
     dispatch: [UVec3; 6],
@@ -145,7 +187,7 @@ impl Compact {
     }
 
     fn prepare(&self, renderer: &Rasteriser, frame: &Frame, capacity: u32) -> Lists {
-        self.prepare_level(renderer, frame, capacity, None)
+        self.prepare_level(renderer, frame, capacity, None, PointProjection::Default)
     }
 
     fn allocate(renderer: &Rasteriser, bytes: [u64; 6], shared: Option<&Lists>) -> [Buffer; 6] {
@@ -182,6 +224,7 @@ impl Compact {
         frame: &Frame,
         capacity: u32,
         shared: Option<&Lists>,
+        mode: PointProjection,
     ) -> Lists {
         let device = &renderer.gpu.0;
         let side = if shared.is_some() {
@@ -206,24 +249,8 @@ impl Compact {
                 &entries,
             )
         };
-        let projection = frame
-            .batches
-            .iter()
-            .map(|b| {
-                bind(
-                    PROJECT,
-                    &[
-                        (0, &b.params),
-                        frame
-                            .centres
-                            .as_ref()
-                            .map_or((14, &b.poses), |centres| (1, centres)),
-                        (2, &b.points),
-                        (3, &records),
-                    ],
-                )
-            })
-            .collect();
+        let (projector, projection) =
+            mode.bindings(&renderer.gpu, frame, &records, &self.0[PROJECT]);
         let view = &frame.batches[0].params;
         let groups = [
             bind(
@@ -267,6 +294,7 @@ impl Compact {
             ),
         ];
         Lists {
+            projector,
             projection,
             groups,
             dispatch,
@@ -288,16 +316,6 @@ impl Compact {
         );
     }
 
-    fn project(&self, encoder: &mut wgpu::CommandEncoder, frame: &Frame, lists: &Lists) {
-        let mut pass = encoder.begin_compute_pass(&default());
-        pass.set_pipeline(&self.0[PROJECT]);
-        for (b, group) in frame.batches.iter().zip(&lists.projection) {
-            pass.set_bind_group(0, &**group, &[]);
-            let y = if frame.centres.is_some() { b.layers } else { 1 };
-            pass.dispatch_workgroups(b.count.div_ceil(THREADS), y, 1);
-        }
-    }
-
     fn run(
         &self,
         encoder: &mut wgpu::CommandEncoder,
@@ -309,7 +327,7 @@ impl Compact {
         encoder.clear_buffer(&lists.cursors, 0, None);
         encoder.clear_buffer(&lists.status, 0, None);
         mark(encoder, 1);
-        self.project(encoder, frame, lists);
+        lists.project(encoder, frame);
         mark(encoder, 2);
         self.step(encoder, lists, COUNT);
         mark(encoder, 3);
@@ -347,6 +365,16 @@ fn words(gpu: &RenderResources, buf: &Buffer) -> Vec<u32> {
 }
 
 impl Lists {
+    fn project(&self, encoder: &mut wgpu::CommandEncoder, frame: &Frame) {
+        let mut pass = encoder.begin_compute_pass(&default());
+        pass.set_pipeline(&self.projector);
+        for (b, group) in frame.batches.iter().zip(&self.projection) {
+            pass.set_bind_group(0, &**group, &[]);
+            let y = if frame.centres.is_some() { b.layers } else { 1 };
+            pass.dispatch_workgroups(b.count.div_ceil(THREADS), y, 1);
+        }
+    }
+
     fn result(&self, gpu: &RenderResources) -> Result<(), Rejection> {
         match words(gpu, &self.status)[0] {
             0 => Ok(()),

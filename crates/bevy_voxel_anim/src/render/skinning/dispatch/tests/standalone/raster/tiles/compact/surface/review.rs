@@ -3,6 +3,7 @@
 mod budget;
 mod capsule;
 mod motion;
+mod projection;
 use super::super::super::super::profile::supervised;
 use super::*;
 use bevy_rwr_assets::{AnimationClip, VoxelModelAsset, parse_animation_asset, parse_voxel_model};

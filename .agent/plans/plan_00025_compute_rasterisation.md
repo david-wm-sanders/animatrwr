@@ -1,6 +1,6 @@
 # animatrwr — Compute rasterisation for animated point clouds
 
-**Status** — [Stage 0 verified](#0c--verify-parity) · [Stage 1 measured](#stage-1-results) · Checkpoint A approved · [Stage 2 verified](#stage-2-results) · [Stage 3 verified](#stage-3-results) · [Stage 3.5B measured](#35b-results) · [Windows release verified](#windows-release-verification) · [Stage 4C measured](#4c-results) · [4D approved](#4d2-results) · [Stage 5 complete · Checkpoint B approved](#stage-5-results) · [6A verified](#6a-results) · [6B verified](#6b-results) · [6B.5 next](#6b5--evaluate-per-point-effects-during-projection) · [Plan 33 · Checkpoint E approved](archive/plan_00033_screen_space_outlines.md#stage-10-results)
+**Status** — [Stage 0 verified](#0c--verify-parity) · [Stage 1 measured](#stage-1-results) · Checkpoint A approved · [Stage 2 verified](#stage-2-results) · [Stage 3 verified](#stage-3-results) · [Stage 3.5B measured](#35b-results) · [Windows release verified](#windows-release-verification) · [Stage 4C measured](#4c-results) · [4D approved](#4d2-results) · [Stage 5 complete · Checkpoint B approved](#stage-5-results) · [6A verified](#6a-results) · [6B verified](#6b-results) · [6B.5 A retained](#6b5-results) · [6C next](#6c--verify-surface-and-image-parity) · [Plan 33 · Checkpoint E approved](archive/plan_00033_screen_space_outlines.md#stage-10-results)
 
 Can we render **10 million animated points at 60 FPS** while keeping the silhouettes, colours, internal outlines and transparent captures of the billboard renderer? Treat this as a research target. Establish how the cost changes with point count, screen coverage, animation and camera count before choosing a production path.
 
@@ -22,8 +22,8 @@ Can we render **10 million animated points at 60 FPS** while keeping the silhoue
 | 6 | [Fuse skinning and rasterisation](#stage-6--fuse-skinning-and-rasterisation) | Checkpoint C |
 | 6A | [Audit allocations and establish the staged baseline](#6a--audit-allocations-and-establish-the-staged-baseline) | [Verified](#6a-results) |
 | 6B | [Remove the posed centre buffer](#6b--remove-the-posed-centre-buffer) | [Verified](#6b-results) |
-| 6B.5 | [Evaluate per-point effects during projection](#6b5--evaluate-per-point-effects-during-projection) | Next · A first, B optional |
-| 6C | [Verify surface and image parity](#6c--verify-surface-and-image-parity) | Pending |
+| 6B.5 | [Evaluate per-point effects during projection](#6b5--evaluate-per-point-effects-during-projection) | [A retained](#6b5-results) · B deferred |
+| 6C | [Verify surface and image parity](#6c--verify-surface-and-image-parity) | Next |
 | 6D | [Benchmark staged and fused rendering](#6d--benchmark-staged-and-fused-rendering) | Pending |
 | 6E | [Test local sharing and selective caching](#6e--test-local-sharing-and-selective-caching) | Conditional on 6D |
 | 6F | [Select the architecture](#6f--select-the-architecture) | Pending · C |
@@ -750,15 +750,15 @@ At frame 75, the 1,923-point cowboy needed 50,184 additional position evaluation
 
 #### A · Reuse the tiled candidate colour
 
-- [ ] Introduce a small [per-point WESL function](plan_00027_point_cloud_render_strategies.md#per-point-effects) after skinning and before projecting the two Classic footprints. Start with the existing boots-to-hat curve using unbiased, posed model-space Y. Keep bind-space height as a distinct visual experiment.
-- [ ] Compute the fade factor once in floating point. Apply it to the main and outline colours, preserving their respective RGB and source alpha. Pack each result once into the existing 24-byte [candidate](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/tests/standalone/raster/candidate.wesl). Keep source points immutable.
-- [ ] Carry the winning colour from [tile shading](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/tests/standalone/raster/tiles/compact.wesl) through [collection and resolve](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/tests/standalone/raster/tiles/compact/surface/effects.wesl). Bypass the source-colour reload in `collect_static` and the second sweep in `shade`. Apply uniform opacity and the camera capsule factor once at composition. Premultiply once in linear space.
-- [ ] Preserve depth, ownership and tie order even at zero alpha. Only the nearest sample of each character contributes. A fading foreground character must still reveal an independently resolved character behind it.
+- [x] Introduce a small [per-point WESL function](plan_00027_point_cloud_render_strategies.md#per-point-effects) after skinning and before projecting the two Classic footprints. Start with the existing boots-to-hat curve using unbiased, posed model-space Y. Keep bind-space height as a distinct visual experiment.
+- [x] Compute the fade factor once in floating point. Apply it to the main and outline colours, preserving their respective RGB and source alpha. Pack each result once into the existing 24-byte [candidate](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/tests/standalone/raster/candidate.wesl). Keep source points immutable.
+- [x] Carry the winning colour from [tile shading](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/tests/standalone/raster/tiles/compact.wesl) through [collection and resolve](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/tests/standalone/raster/tiles/compact/surface/effects.wesl). Bypass the source-colour reload in `collect_static` and the second sweep in `shade`. Apply uniform opacity and the camera capsule factor once at composition. Premultiply once in linear space.
+- [x] Preserve depth, ownership and tie order even at zero alpha. Only the nearest sample of each character contributes. A fading foreground character must still reveal an independently resolved character behind it.
 
 #### WESL specialisation
 
-- [ ] Compile effects-off and effects-on projection variants using WESL conditional compilation. The off variant must omit effect evaluation and effect-only bindings. Check the compiled entry points and preserve the current no-effect captures.
-- [ ] Select the variant per compatible draw or batch. Keep effect values in character data. Exercise mixed characters and toggling mid-animation without changing draw priority, recompiling for each value or losing a pending effect. Record pipeline count and batch splits.
+- [x] Compile effects-off and effects-on projection variants using WESL conditional compilation. The off variant must omit effect evaluation and effect-only bindings. Check the compiled entry points and preserve the current no-effect captures.
+- [x] Select the variant per compatible draw or batch. Keep effect values in character data. Exercise mixed characters and toggling mid-animation without changing draw priority, recompiling for each value or losing a pending effect. Record pipeline count and batch splits.
 
 #### B · Optional full-precision storage
 
@@ -767,6 +767,19 @@ At frame 75, the 1,923-point cowboy needed 50,184 additional position evaluation
 - [ ] If direct effects or precision require it, try one `f32` fade factor per affected point, shared by both layers. Write it during projection and look it up by winning point ID. For split selection, write only in the first pass. Budget 4 bytes per point and invalidate on pose or effect changes. Compare with A and the 6B reference before adoption.
 
 **Review before 6C** — Check frame 75, a mid-fade edge and an overlap on Vulkan and DX12. Require matching coverage, IDs and depth. Compare linear colour and final alpha against the reference, including quantisation, banding and outline edges. Record additional storage, dispatches and logical transforms. Decide whether A advances alone or B needs a trial.
+
+#### 6B.5 results
+
+**Review approved** — Retain A for tiled rendering. Keep the 6B reference for direct traversal and reserve B for a demonstrated precision or direct rendering need. The source point stays at 8 bytes, each projected candidate at 24 bytes and each independent hit at 16 bytes.
+
+On `15cc861` with the 6B.5 working tree, [projection](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/tests/standalone/raster/tiles/compact/surface/effects.wesl) evaluates the posed height curve once per point. It rounds only the resulting alpha byte for each layer. Tile shading keeps the winning colour even at zero opacity. Collection reads depth and colour alone. The compositor still receives character-wide opacity, with the height curve disabled.
+
+- **Work.** Cowboy frame 75 covered 44,798 main and 5,386 outline samples. The tiled sweep now needs 1,923 logical position evaluations and zero winner transforms, down from 52,107. This is a work count derived from coverage and shader paths. Timings remain in 6D.
+- **Storage and pipelines.** Two precompiled fused projection variants share the list passes and one projected-colour collector. Only an active draw binds the 8-byte edge and width uniform. No new per-point buffer or dispatch. The standalone harness already gathers one character per draw, so switching variants added zero batch splits. Production batching remains untested.
+- **Ownership.** The [comparison](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/tests/standalone/raster/tiles/compact/surface/review/projection.rs) found identical coverage, owner IDs, depth bits and sample RGB across flat and two-level bins. A half fade preserved distinct source and outline alphas. A fully faded red winner hid a deeper blue point in the same cloud and revealed the separate green cloud.
+- **Rounding.** All seven unaffected stills matched their 6A hashes on each backend. Switching the sweep on, off and on again at frames 75–77 preserved the exact inactive image. In frame 75 the RGBA8 result changed 1,085 of 102,400 pixels, including 927 alpha changes. Every channel differed by at most one byte value. Maximum absolute premultiplied linear channel error was 0.001961 across the sweep checks. No obvious new banding or outline change in the inspected frame. Close and overlapping views in both depth orders combined a sweep with 0.625 uniform opacity. Final alpha differed by at most one step. Full motion review remains in 6C.
+
+**Reproduction.** Use the [6A release flags and supervisor limits](#6a-results) with `profile_projected_effects` on the RTX 5070 Ti, Vulkan and DX12 with static DXC. Both pilots and full runs recovered. Verification holds the reference and candidate surfaces concurrently. Logs and images are under `target/compute-rasterisation/15cc861/verified-{vulkan,dx12}` and the corresponding `-images` directories. The verified runs sampled 475 MiB of whole-board growth on Vulkan and 437 MiB on DX12. These include verification overhead. Local capture manifests and hash comparisons under `experiments/compute-rasterisation/15cc861/` identify only `motion-75.rgba` as changed. Release library tests passed (201 active, 128 ignored), formatting passed and focused release Clippy reported the existing 45 warnings outside this harness.
 
 <a id="62--preserve-depth-and-transparency-without-stored-centres"></a>
 

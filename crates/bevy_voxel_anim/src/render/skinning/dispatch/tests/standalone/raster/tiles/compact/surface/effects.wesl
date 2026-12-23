@@ -7,18 +7,39 @@ import bevy_voxel_anim::shaders::common::colour::linear_rgba8;
 
 @group(0) @binding(3) var<storage, read_write> records: array<Candidate>;
 
+// Stage 6B.5. Only active characters bind (edge, band) in posed model units.
+@if(POINT_EFFECTS)
+@group(0) @binding(15) var<uniform> sweep: vec2<f32>;
+
+@if(POINT_EFFECTS)
+fn point_opacity(height: f32) -> f32 {
+    return smoothstep(0.0, sweep.y, sweep.x - height);
+}
+
+@if(POINT_EFFECTS)
+fn faded_rgba8(colour: u32, factor: f32) -> u32 {
+    // Keep straight RGB and the layer's own alpha. Only alpha needs rounding.
+    let alpha = u32(round(f32(colour >> 24u) * factor));
+    return (colour & 0x00ffffffu) | (alpha << 24u);
+}
+
 // A single lane holds both Classic footprints. The earlier Stage 5 probe
 // still supplies a staged frame and dispatches one lane per layer.
 @compute @workgroup_size(128)
 fn project_fused(@builtin(global_invocation_id) thread: vec3<u32>) {
     if thread.x >= draw.count { return; }
-    let world = draw.world_from_local * posed(thread.x);
+    let centre = posed(thread.x);
+    let world = draw.world_from_local * centre;
+    @if(POINT_EFFECTS) let factor = point_opacity(centre.y);
     @if(FUSED) let end = draw.centre_start_or_layers;
     @if(!FUSED) let end = thread.y + 1u;
     for (var layer = thread.y; layer < end; layer++) {
         let b = square_at(world, layer);
         let id = draw.rank_start + layer * draw.count + thread.x;
-        records[id] = colour_square(thread.x, layer, b);
+        var candidate = colour_square(thread.x, layer, b);
+        // Even a fully faded point must occlude deeper points of this cloud.
+        @if(POINT_EFFECTS) { candidate.color = faded_rgba8(candidate.color, factor); }
+        records[id] = candidate;
     }
 }
 
@@ -45,6 +66,15 @@ fn collect(@builtin(global_invocation_id) thread: vec3<u32>) {
     // For these perspective cameras clip.w is positive forward distance.
     let clip = draw.clip_from_world * (draw.world_from_local * centre);
     hits[i] = Hit(bitcast<f32>(key.y), colors[i], centre.y, clip.w);
+}
+
+// Tile shading has already selected the straight RGBA8 for each winner.
+// No point, pose or effect lookup is needed here, even during a sweep.
+@compute @workgroup_size(128)
+fn collect_projected(@builtin(global_invocation_id) thread: vec3<u32>) {
+    let i = thread.x;
+    if i >= arrayLength(&keys) { return; }
+    hits[i] = Hit(bitcast<f32>(keys[i].y), colors[i], 0.0, 0.0);
 }
 
 // Solid, uniform-opacity and per-character capsule fades share this path.
