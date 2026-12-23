@@ -17,8 +17,7 @@ struct Scene {
 }
 
 impl Scene {
-    fn capture(world: &World, surface: &Surface, reference: &Reference, visual: bool) -> Self {
-        let main = audit::Snapshot::new(world, surface);
+    fn window(surface: &Surface) -> (UVec2, UVec2, UVec2) {
         let screen = surface.layout.size;
         let mut start = screen;
         let mut end = UVec2::ZERO;
@@ -30,6 +29,12 @@ impl Scene {
         let origin = start.saturating_sub(pad) / 2 * 2;
         let end = (end + pad).min(screen);
         let size = UVec2::new(end.x.next_multiple_of(2), end.y.next_multiple_of(2)) - origin;
+        (origin, end, size)
+    }
+    fn capture(world: &World, surface: &Surface, reference: &Reference, visual: bool) -> Self {
+        let main = audit::Snapshot::new(world, surface);
+        let screen = surface.layout.size;
+        let (origin, end, size) = Self::window(surface);
         let count = (size.x * size.y * 4) as usize;
         let mut layers = Vec::new();
         let mut wall = vec![0; count];
@@ -51,7 +56,7 @@ impl Scene {
                         }
                     }
                 }
-                let glow = contours::field::glow::halo(world, surface, draw, origin, size);
+                let glow = contours::field::glow::halo(world, surface, draw, origin, size, false);
                 assert_eq!(glow.len(), count);
                 assert!(glow.iter().any(|w| *w > 0.99));
                 for (s, w) in layer.iter_mut().zip(glow) {
@@ -230,6 +235,10 @@ pub(super) fn run(app: &mut App, surface: &Surface, reference: &Reference) {
         memory_readings(app, "before");
     }
     select(app, true);
+    if matches!(task.as_str(), "distance" | "effects") {
+        combined::effects::run(app, surface, reference);
+        return;
+    }
     let world = app.sub_app(RenderApp).world();
     let scene = if task == "probes" {
         Scene::probes()

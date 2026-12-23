@@ -33,6 +33,13 @@ fn actors(app: &mut App, scene: &str) -> Vec<Entity> {
     }
     let clips = parse_animation_asset(&owners::vanilla("soldier_animations.xml")).unwrap();
     let clips = app.world_mut().resource_mut::<Assets<_>>().add(clips);
+    if scene.starts_with("twins-") {
+        let asset = parse_voxel_model(&owners::vanilla("soldier_agent_female.xml")).unwrap();
+        let model = app.world_mut().resource_mut::<Assets<_>>().add(asset);
+        return (0..2)
+            .map(|_| owners::spawn(app, model.clone(), clips.clone(), "running", 0.))
+            .collect();
+    }
     let mut stems = vec![match scene {
         "cowboy" => "soldier_cowboy_pink.xml",
         "panda" => "costume_panda.xml",
@@ -61,6 +68,48 @@ fn step(scene: &str) -> f32 {
     f32::from(i)
 }
 
+fn running_time(scene: &str, actor: u16) -> f32 {
+    match scene {
+        "side" | "crossed" | "oblique" => 0.1,
+        name if name.starts_with("twins-") => {
+            0.09 + step(name) * 1.6 / 30. + f32::from(actor) * 0.125
+        }
+        name if name.starts_with("play-") => 0.09 + step(name) * 1.6 / 30.,
+        _ => 0.35,
+    }
+}
+
+fn camera_offset(scene: &str, columns: u16) -> Vec3 {
+    match scene {
+        "full" | "partial" => {
+            Vec3::new(0.65, 0.8, 0.65)
+                * (f32::from(columns) * 65. * 1.75)
+                * if scene == "full" { 1. } else { 0.3 }
+        }
+        name if name.starts_with("distance-") => {
+            let distance = name.split_once('-').unwrap().1.parse::<u16>().unwrap();
+            assert!((48..=1200).contains(&distance));
+            Vec3::Z * f32::from(distance)
+        }
+        "near" => Vec3::Z * 82.,
+        "oblique" => Vec3::new(57., 30., 58.),
+        "side" => Vec3::new(84., 0., 7.),
+        "crossed" => Vec3::new(-72., 0., 40.),
+        "cowboy" => Vec3::new(28., 9., 92.),
+        "panda" => Vec3::Z * 106.,
+        name if name.starts_with("orbit-") => {
+            Quat::from_rotation_y((1.5 * step(name)).to_radians()) * Vec3::Z * 92.
+        }
+        name if name.starts_with("play-") => Vec3::Z * 92.,
+        name if name.starts_with("zoom-") => Vec3::Z * (215. - step(name) * 22.),
+        "far" => Vec3::Z * 215.,
+        name if name.starts_with("twins-") => Vec3::Z * 106.,
+        "pair" | "trio" => Vec3::Z * 106.,
+        "touch" | "tie" | "wall" => Vec3::Z * 12.,
+        _ => panic!("unknown scene"),
+    }
+}
+
 fn fixture_view(scene: &str, size: UVec2) -> (App, RenderPipeline) {
     let mut app = setup(Path::Trial, false);
     let actors = actors(&mut app, scene);
@@ -75,16 +124,13 @@ fn fixture_view(scene: &str, size: UVec2) -> (App, RenderPipeline) {
             .unwrap();
         let sign = if i == 0 { -1. } else { 1. };
         if pending.clip_name == "running" {
-            pending.time = match scene {
-                "side" | "crossed" | "oblique" => 0.1,
-                name if name.starts_with("play-") => 0.09 + step(name) * 1.6 / 30.,
-                _ => 0.35,
-            };
+            pending.time = running_time(scene, i);
         }
         pending.transform.translation = match scene {
             "full" | "partial" => {
                 Vec3::new(grid(i % columns, columns), 0., grid(i / columns, rows))
             }
+            name if name.starts_with("twins-") => Vec3::new(sign * 8., 0., -sign * 12.),
             "pair" => Vec3::new(sign * 6., 0., -sign * 14.),
             "trio" => [
                 Vec3::new(-11., 0., 5.),
@@ -101,28 +147,7 @@ fn fixture_view(scene: &str, size: UVec2) -> (App, RenderPipeline) {
         } else {
             27.5
         };
-    let offset = match scene {
-        "full" | "partial" => {
-            Vec3::new(0.65, 0.8, 0.65)
-                * (f32::from(columns) * 65. * 1.75)
-                * if scene == "full" { 1. } else { 0.3 }
-        }
-        "near" => Vec3::Z * 82.,
-        "oblique" => Vec3::new(57., 30., 58.),
-        "side" => Vec3::new(84., 0., 7.),
-        "crossed" => Vec3::new(-72., 0., 40.),
-        "cowboy" => Vec3::new(28., 9., 92.),
-        "panda" => Vec3::Z * 106.,
-        name if name.starts_with("orbit-") => {
-            Quat::from_rotation_y((1.5 * step(name)).to_radians()) * Vec3::Z * 92.
-        }
-        name if name.starts_with("play-") => Vec3::Z * 92.,
-        name if name.starts_with("zoom-") => Vec3::Z * (215. - step(name) * 22.),
-        "far" => Vec3::Z * 215.,
-        "pair" | "trio" => Vec3::Z * 106.,
-        "touch" | "tie" | "wall" => Vec3::Z * 12.,
-        _ => panic!("unknown scene"),
-    };
+    let offset = camera_offset(scene, columns);
     let target = if matches!(scene, "touch" | "tie" | "wall") {
         Vec3::Y
     } else {
@@ -388,7 +413,9 @@ fn outline_surface_trial() {
         Ok("dilation" | "dilation-gpu" | "edges") => contours::dilation::run(&mut app, &surface),
         Ok("field" | "field-gpu") => contours::field::run(&mut app, &surface),
         Ok("glow" | "glow-gpu") => contours::field::glow::run(&mut app, &surface),
-        Ok("combined" | "mixed" | "compete" | "compete-gpu" | "probes") => {
+        Ok(
+            "distance" | "effects" | "combined" | "mixed" | "compete" | "compete-gpu" | "probes",
+        ) => {
             competition::run(&mut app, &surface, &reference);
         }
         _ => panic!("unknown outline pass"),

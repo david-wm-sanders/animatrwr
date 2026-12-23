@@ -19,6 +19,7 @@ impl Path {
         size: UVec2,
         scale: u32,
         blur: bool,
+        quadratic: bool,
     ) -> Self {
         let radius = REACH / scale;
         let grid = size / scale;
@@ -35,6 +36,7 @@ impl Path {
                             ("STORAGE_SIDE", f64::from(TILE)),
                             ("REACH", f64::from(radius)),
                             ("SCALE", f64::from(scale)),
+                            ("QUADRATIC", f64::from(u8::from(quadratic))),
                         ],
                         ..default()
                     },
@@ -107,7 +109,7 @@ pub(in super::super::super::super) fn run(app: &mut App, surface: &Surface) {
             source: ShaderSource::Wgsl(shader().into()),
         });
     let paths = [(1, true), (2, false), (2, true), (1, false)]
-        .map(|(scale, blur)| Path::new(&inputs, &module, size, scale, blur));
+        .map(|(scale, blur)| Path::new(&inputs, &module, size, scale, blur, false));
     eprintln!(
         "glow_window,{},{},{},{}",
         origin.x, origin.y, size.x, size.y
@@ -144,6 +146,7 @@ pub(in super::super::super::super) fn halo(
     draw: usize,
     origin: UVec2,
     size: UVec2,
+    quadratic: bool,
 ) -> Vec<f32> {
     let inputs = Inputs::new(world, surface, origin, size, draw);
     let module = inputs
@@ -152,7 +155,7 @@ pub(in super::super::super::super) fn halo(
             label: Some("owner glow"),
             source: ShaderSource::Wgsl(shader().into()),
         });
-    let path = Path::new(&inputs, &module, size, 2, true);
+    let path = Path::new(&inputs, &module, size, 2, true, quadratic);
     let mut encoder = inputs.device.create_command_encoder(&default());
     path.dispatch(&mut encoder);
     world.resource::<RenderQueue>().submit([encoder.finish()]);

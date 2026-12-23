@@ -1,6 +1,6 @@
 # animatrwr — Screen-space outlines and character effects
 
-**Status** — [Checkpoint A](#stage-2-results) approved · [Checkpoint B](#stage-4-results) approved · Stage 5 approved · [Checkpoint C](#stage-6-results) approved · [Stage 7 reference complete](#stage-7-results) · Stage 8 next
+**Status** — [Checkpoint A](#stage-2-results) approved · [Checkpoint B](#stage-4-results) approved · Stage 5 approved · [Checkpoint C](#stage-6-results) approved · [Stage 7 reference complete](#stage-7-results) · [Stage 8.5 · C approved](#distance-scaling-results) · Checkpoint D visual review open
 
 Can we draw one billboard per voxel, keep the arm readable against the torso and give distant characters a clear silhouette? Investigate **local depth-aware contours (D)** for internal edges and **a bounded screen-space distance field (E)** for external outlines and effects. Compare each separately and together. Keep the current renderer available throughout.
 
@@ -18,11 +18,28 @@ Can we draw one billboard per voxel, keep the arm readable against the torso and
 | 5 | [Build the external distance field](#stage-5--build-the-external-distance-field) | [Square dilation approved](#square-dilation-results) · [Distance field strategy approved](#distance-field-results) · [Glow C approved](#glow-comparison) |
 | 6 | [Resolve competing outlines](#stage-6--resolve-competing-outlines) | [Two owners approved · Checkpoint C](#stage-6-results) |
 | 7 | [Combine internal and external outlines](#stage-7--combine-internal-and-external-outlines) | [Reference complete](#stage-7-results) |
-| 8 | [Animate appearance and test accessibility](#stage-8--animate-appearance-and-test-accessibility) | D · Visual review |
+| 8 | [Animate appearance and test accessibility](#stage-8--animate-appearance-and-test-accessibility) | [Awaiting Checkpoint D](#stage-8-results) |
+| 8.5 | [Scale outlines with distance](#stage-85--scale-outlines-with-distance) | [C · Projected voxel width approved](#distance-scaling-results) |
 | 9 | [Reduce bandwidth and reuse work](#stage-9--reduce-bandwidth-and-reuse-work) | Pending |
 | 10 | [Benchmark and decide](#stage-10--benchmark-and-decide) | E · Decision and [Plan 25 handover](#handover-to-compute-rasterisation) |
 
 Stop at each checkpoint and record the decision below. Keep experiments under `experiments/` and rebuildable evidence under `target/screen-space-outlines/<revision>/`. Agree on production changes separately.
+
+## Outline presets
+
+**Accepted design for integration.** Select outline quality independently of vertex or compute skinning and direct or indirect submission. The viewer still draws Classic. The other presets are research targets.
+
+| Preset | Billboard instances per character | Outline source |
+| --- | ---: | --- |
+| Classic | 2 | Existing main and enlarged depth-biased layers. Retain as the compatibility fallback. |
+| Standard | 1 | Main surface only. Generate depth-aware square internal contours and Euclidean external lines using [rule C](#distance-scaling-results). |
+| Enhanced | 1 | Standard plus optional distance-field effects including blurred glows and selection halos. |
+
+Standard and Enhanced must omit the second instance in both direct draws and indirect arguments. Preserve character indexing and main coverage when changing the instance count. Capture depth and owner per sample and per contributing cloud, including when High bypasses compaction. Keep the outline with its owner through opacity and depth ordering.
+
+Low can supply the surface from vertex-skinned geometry. Check the outline pass's compute, attachment and storage requirements separately for each device. Keep Classic available on devices without those capabilities. Consider a fragment-only Standard variant if hardware coverage justifies it.
+
+**Live width changes.** Resolve the base width per view and character. Allow a global scale and a per-character override in the appearance row. For a hit flash, add a temporary exterior width in pixels after distance scaling and leave the internal width at its baseline. Reserve the maximum intended radius when generating masks. Reuse valid distances within that radius when the winning candidates stay valid. Revisit coverage or owner selection if an effect exceeds that reach or changes which owner wins.
 
 ## How the investigations fit together
 
@@ -505,12 +522,71 @@ The [combined probe](../../crates/bevy_voxel_anim/src/render/surface/tests/overl
 
 ## Stage 8 — Animate appearance and test accessibility
 
-- [ ] Prototype a per-character appearance table with independent internal and external colour, width, glow, opacity and effect controls. Change one character sharing geometry with another. Preserve the 8-byte point format and snapshot the effective appearance for F12.
-- [ ] Extend the [single-colour glow study](#glow-comparison) to adjacent owners. Compare the preview’s quadratic profile with the tapered Gaussian in motion. Filter premultiplied glow colour and alpha together. Keep the solid edge crisp, preserve depth and ownership, and check for light leaking across foreground objects.
-- [ ] Try a red damage flash with a widening silhouette and steady internal contours, a selection halo, an expanding ring, a soft glow and a boots-to-hat reveal. Test localised hits using a position and radius before adding per-bone or sparse per-voxel overrides.
-- [ ] Coordinate with [Plan 26](plan_00026_viewer_accessibility.md). Compare high-contrast presets, adjustable line thickness and distinct ring patterns for friendly and hostile characters. Provide static alternatives to flashing and motion. Test readability without colour and against bright and dark backgrounds.
+- [x] Prototype a per-character appearance table with independent internal and external colour, width, glow, opacity and effect controls. Change one character sharing geometry with another. Preserve the 8-byte point format and snapshot the effective appearance for F12.
+- [x] Extend the [single-colour glow study](#glow-comparison) to adjacent owners. Compare the preview’s quadratic profile with the tapered Gaussian in motion. Filter premultiplied glow colour and alpha together. Keep the solid edge crisp, preserve depth and ownership, and check for light leaking across foreground objects.
+- [x] Try a red damage flash with a widening silhouette and steady internal contours, a selection halo, an expanding ring, a soft glow and a boots-to-hat reveal. Test localised hits using a position and radius before adding per-bone or sparse per-voxel overrides.
+- [x] Coordinate with [Plan 26](plan_00026_viewer_accessibility.md). Compare high-contrast presets, adjustable line thickness and distinct ring patterns for friendly and hostile characters. Provide static alternatives to flashing and motion. Test readability without colour and against bright and dark backgrounds.
 
 **Checkpoint D** — Review the distant grid, close-up anatomy, animated overlaps, static accessibility options and transparent captures together. Agree on acceptable visual differences before tuning.
+
+### Stage 8 results
+
+[Open the local comparison](../../renders/outlines-f83e39f/review.html) · [Capture hashes and errors](ref/plan_00033_8.csv) · [Appearance probe](../../crates/bevy_voxel_anim/src/render/surface/tests/overlap/visible/review/sparse_trial/outlines/competition/combined/effects.rs)
+
+**Initial Stage 8 recommendation.** Keep the tapered Gaussian, 2 px ordinary exterior lines on dense grids (revised to 1 px in [Stage 8.5](#distance-scaling-results)) and opt-in single or double high-contrast rims. Retain the wider damage accent for isolated characters. Review the static cues on both backgrounds before deciding how to indicate teams at range.
+
+| Review tab | What to look for | Findings |
+| --- | --- | --- |
+| Effects | Play once or step through the 13 phases. | The damage pulse widens from 2 to 4 px and returns. Internal samples stay fixed. A second hit uses a 10-unit radius around a chest sample in view space. The travelling ring expands from 3 to 15 px. The eased reveal uses the seed height for each line and fades from clear to the original image. |
+| Shared geometry | Compare the cyan and amber halos across seven poses. | Two runners share one allocation of 2,009 points, with a 0.125 s pose offset. Updating one leaves every sample of the other unchanged. Between 4,910 and 10,253 sample locations receive both halos. Only halo samples differ between curves. The Gaussian gives a fuller inner falloff. |
+| Static cues | Switch to greyscale. Identify the friendly single rim and hostile double rim on light and dark backgrounds. | The alternating black and white bands distinguish the two characters better than glow colour alone. They become harder to count at distance. These are visual observations, pending user review. |
+| Anatomy | Compare the elbow, glove and cap at 1 and 2 px inside and 2 and 4 px outside. | The stationary high-contrast rim and steady soft selection give alternatives to movement. The 4 px edge is conspicuous on a single subject. |
+| Grid | Step through 2 px, 4 px and 18 marked characters at 800 × 600. | At half coverage, 2 px produced 245 connected regions, 4 px produced 89 and selective accents produced 216. Wider edges join many neighbours. Counts use 8-connected pixels with resolved alpha ≥128/255 and include detached details. They do not count identifiable people. |
+| Occlusion | Inspect the sloping wall against a checkerboard. | Wall depth rejected 63,556 halo samples and admitted 69,276. No halo crossed the foreground wall in the reviewed images. |
+
+**Implementation boundary.** The test keeps per-draw appearance separate from 8-byte points. The host uses the Stage 7 full-resolution contour seeds. Each owner has one constant glow tint, so filtering alpha and multiplying by that linear tint before compositing is equivalent to filtering premultiplied RGBA. The two profiles use the same 16 px reach, half-resolution jump flooding, blur and reconstruction. The quadratic uses the Stage 5 preview curve with the centre clamped to one. A varying tint would need premultiplied colour taps too. Opaque grids keep only the nearest contribution after independent expansion. The separate overlapping runners retain both layers.
+
+The capture prototype pairs a real `VoxelSnapshot` with a copy of the effective appearance at shutter time. It verifies frozen rows after a live change, with display assistance excluded by default and included by explicit request, following [Plan 26](plan_00026_viewer_accessibility.md). The viewer, F12 handler and Photographrwr are unchanged. The page embeds the transparent frames, preserves crop origins during motion, opens paused and offers a single playback or manual stepping. Playback is slowed for inspection. No new accessibility setting is enabled in the application.
+
+#### Stage 8 verification
+
+- Base `f83e39f` with test changes, RTX 5070 Ti, Vulkan 617.42. Release test binary SHA-256 `cf9327a2c4754eeeabce7d50b0bde2f5e8a53e45d5b494618d8e01df80381e51`. Use the Stage 7 supervised command with `RWR_OUTLINE_PASS=effects`, height 600, scenes `near`, `wall`, `full` and `twins-0` through `twins-6`. Local driver and HTML packer under `experiments/screen-space-outlines/f83e39f/`. Output under `target/screen-space-outlines/f83e39f/`.
+- All four pilots and 11 final supervised cases recovered. The final series peaked at 487 MiB sampled board growth. Both 600p controls matched Stage 7. The 387p pilot deliberately used fixed 2 px lines, so it is excluded from comparisons with Stage 7's scaled width. All eight raw outputs repeated exactly at `twins-3`. Across 88 pairs, the worst absolute linear errors against CPU composition were 0.000608 for RGBA16F and 0.00959 for sRGB8. Both damage variants returned to the plain bytes. The reveal progressed monotonically and matched both endpoints.
+- `cargo fmt --all --check` passed. `cargo test --release --locked -p bevy_voxel_anim --features visibility-probe --lib` passed 179 tests with 106 ignored. The focused release Clippy check retained 44 existing warnings outside the changed files. Headless Edge decoded the embedded images and exercised playback, frame stepping and greyscale. No live viewer, DX12 or performance qualification in this stage.
+
+## Stage 8.5 — Scale outlines with distance
+
+The user found the exterior line heavy on a character about 175 px tall. Compare two continuous rules using the same captured poses, projection and four sample lanes. Skip discrete thresholds (A). Defer per-seed depth scaling (D). Keep the viewer unchanged through Checkpoint D.
+
+- [x] **B · Projected height.** Measure each character's rest height, project at its rest centre and use 0.006 times the height in pixels. Clamp to 1–4 px. Preserve the same width as limbs move at a fixed depth.
+- [x] **C · Projected voxel width.** Use the packed main billboard width at the same centre depth and projection. Start at 0.25 times its pixel width with the same limits. Check different models and the full and partial grids.
+- [x] Interpolate adjacent radius masks for fractional widths. Compare an independently adjustable internal line, initially half the exterior width, with a fixed 1 px and disabled. Preserve the colour under partially covered inner lines. Keep explicit effect overrides separate.
+- [x] Extend the interactive review with sampled camera distances, both scale factors, width limits and internal controls. Check the distant character, grid separation, motion, close crops and the prior 4 px example against reference captures. Record results before choosing a default.
+
+### Distance scaling results
+
+[Interactive comparison](../../renders/outline-scale-f83e39f/review.html) · [Distant agent](../../renders/outline-scale-f83e39f/far.png) · [Close agent](../../renders/outline-scale-f83e39f/close.png) · [Full grid](../../renders/outline-scale-f83e39f/grid.png) · [Capture hashes](ref/plan_00033_8_5.csv)
+
+**Accepted scaling rule.** Use C at 25% of the projected billboard width, clamped to 1–4 px outside and half that inside. It follows the size of the voxel detail without making a hat or a shorter body change the line weight. B gives a slightly finer line on the agent. Try C at 23% in the local review for a similar weight. Leave explicit damage, selection and accessibility overrides independent.
+
+| 800 × 600 view | B · Rest height | C · Voxel width |
+| --- | ---: | ---: |
+| Agent at depth 760 | 1 px | 1 px |
+| Agent at 215, matching the reported example | 1.17 px | 1.26 px |
+| Agent at 92, all seven running poses | 2.74 px | 2.95 px |
+| Agent at 82 | 3.07 px | 3.31 px |
+| Agent at 56 | 4 px | 4 px |
+| Cowboy | 2.52 px | 2.81 px |
+| Panda | 2.33 px | 2.55 px |
+| Full and partial grids | 1 px | 1 px |
+
+The [distance probe](../../crates/bevy_voxel_anim/src/render/surface/tests/overlap/visible/review/sparse_trial/outlines/competition/combined/effects/distance.rs) evaluated B then C on the same four samples per pixel. Each draw uses its transformed rest centre for depth. Interpolating coverage between adjacent radii keeps the square internal and Euclidean external shapes. Both methods held their width across the running poses. Both produced identical HDR captures on each grid. In the full grid, counting eight-connected regions at half opacity gave 267 at 1 px, 245 at 2 px and 89 at 4 px. Merged silhouettes and disconnected parts affect this measure of separation.
+
+**Evidence · `f83e39f` plus diagnostics.** The local harness ran 32 Vulkan cases on the RTX 5070 Ti, including 19 sampled depths, seven poses and two 513 × 387 checks. Example command from the workspace root, with a fresh output tag, `python -B experiments/screen-space-outlines/f83e39f-scale/driver.py review:distance:600:far`. All 35 binary files from five repeated cases matched by SHA-256. The maximum absolute linear error against the CPU reference was 0.00059 or less for RGBA16F and 0.00857 or less for sRGB8.
+
+The standalone HTML replays captured samples locally. Edge decoded all 32 cases, exercised the limits, internal override and reset, and reproduced the distant, close and full-grid comparisons within 0.004 linear error after byte conversion. The distant and grid fixed references were checked against the Stage 7 and 8 manifests. Use **Fit viewport** to see the entire grid. The local HTML and screenshots are ignored.
+
+`cargo fmt --all --check` passed. `cargo test --release --locked -p bevy_voxel_anim --features visibility-probe --lib` passed 180 tests with 106 ignored. Package Clippy with the same profile and feature plus `--lib --tests --no-deps` reported 44 existing warnings outside the changes. This opaque visual trial leaves the viewer and F12 unchanged. DX12, transparent scenes and performance remain unverified for distance scaling.
 
 ## Stage 9 — Reduce bandwidth and reuse work
 
@@ -540,6 +616,7 @@ At 4K, five full-screen jumps with nine reads and one write of four bytes per pi
 
 - [ ] Use the [supervised GPU harness](archive/plan_00036_gpu_benchmark_harness.md#review-log) for release comparisons on Vulkan and DX12. Estimate peak allocations including all views, MSAA lanes, effect buffers and resize overlap before scaling resolution. Use repeated identical controls and alternate run order. Keep serial timings separate from profiling.
 - [ ] Follow the [LAB BENCH](../skills/benchmark-lab-bench/SKILL.md) and [Photographrwr](../skills/photographrwr/SKILL.md) workflows. Compare the current renderer, main-only control, D alone, E alone and D + E. Hold skinning, submission, camera, resolution, MSAA and clip constant. Report missing visual features in each control.
+- [ ] Verify the [preset instance counts](#outline-presets) on direct and indirect paths. Compare vertex-skinned Low with compute-skinned Medium and High where supported. Exercise live width changes, the compatibility fallback and High with compaction bypassed.
 - [ ] Test small and large projected characters, sparse and crowded views, overlapping effects, playback and pause. Include 4K where practical. Record per-pass GPU time where available, end-to-end median and p95, scratch memory, draw calls and dispatches. Keep readbacks and diagnostic captures outside timings.
 - [ ] Compare contour continuity, incorrect owner counts, uncovered gaps, temporal instability and alpha against the agreed references. Report the cost of adding D to E and E to D separately. Confirm which results transfer to [Plan 25](plan_00025_compute_rasterisation.md).
 
@@ -558,5 +635,5 @@ At 4K, five full-screen jumps with nine reads and one write of four bytes per pi
 | A · Surface ownership | [Results](#stage-2-results) · `1b2402c` plus diagnostics | Approved. Keep 8-byte winners and four lanes, test contours on occupied tiles and investigate bounded composition. Keep the hardware fallback. |
 | B · Limb separation | [Results](#stage-4-results) · `b570783` plus diagnostics | Approved tiled direct for internal contours. The user finds the new edges rougher than the enlarged quads. Compare edge shape before tuning widths. |
 | C · Ownership and quality | [Results](#stage-6-results) · `b63dd82` plus diagnostics | Approved two distinct owners for approximate effects and independent expansion for exact transparency. |
-| D · Visual review | | |
+| D · Visual review | [Stage 8](#stage-8-results) and [distance scaling](#distance-scaling-results) · `f83e39f` plus diagnostics | C approved for ordinary width, with a 1–4 px exterior. [Preset design](#outline-presets) accepted. Glow and static cues remain open for visual review. |
 | E · Recommendation | | |

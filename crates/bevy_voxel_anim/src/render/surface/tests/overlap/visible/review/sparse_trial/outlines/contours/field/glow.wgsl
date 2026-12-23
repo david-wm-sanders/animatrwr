@@ -2,6 +2,7 @@
 // A single constant tint lets us filter just the scalar weight in linear
 // light. Only the final composition uses the original full-resolution mask.
 override SCALE: u32 = 1u;
+override QUADRATIC: bool = false;
 
 @compute @workgroup_size(16,16)
 fn glow_seed(@builtin(global_invocation_id) id: vec3<u32>) {
@@ -36,7 +37,13 @@ fn glow_jump(@builtin(global_invocation_id) id: vec3<u32>) {
         let q = vec2<u32>(seed % window.width,seed / window.width);
         let delta = vec2<f32>(window.origin+id.xy) - vec2<f32>(q);
         let d = length(delta)*f32(SCALE);
-        weight = exp(-0.5*d*d/36.)*(1.-smoothstep(12.,16.,d));
+        // Keep the reduction and blur identical when comparing curves.
+        if QUADRATIC {
+            let factor = clamp(1. - (d - 1.)/16., 0., 1.);
+            weight = factor*factor;
+        } else {
+            weight = exp(-0.5*d*d/36.)*(1.-smoothstep(12.,16.,d));
+        }
     }
     dest[i] = bitcast<u32>(weight);
 }
