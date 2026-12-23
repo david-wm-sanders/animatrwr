@@ -1,6 +1,6 @@
 # animatrwr — Compute rasterisation for animated point clouds
 
-**Status** — [Stage 0 verified](#0c--verify-parity) · [Stage 1 measured](#stage-1-results) · Checkpoint A approved · [Stage 2 verified](#stage-2-results) · [Stage 3 verified](#stage-3-results) · [Stage 3.5B next](#stage-35--test-static-dxc-and-repeat-the-gpu-profile) · [Plan 33 · Checkpoint E approved](archive/plan_00033_screen_space_outlines.md#stage-10-results)
+**Status** — [Stage 0 verified](#0c--verify-parity) · [Stage 1 measured](#stage-1-results) · Checkpoint A approved · [Stage 2 verified](#stage-2-results) · [Stage 3 verified](#stage-3-results) · [Stage 3.5B measured](#35b-results) · Windows release approved · [Plan 33 · Checkpoint E approved](archive/plan_00033_screen_space_outlines.md#stage-10-results)
 
 Can we render **10 million animated points at 60 FPS** while keeping the silhouettes, colours, internal outlines and transparent captures of the billboard renderer? Treat this as a research target. Establish how the cost changes with point count, screen coverage, animation and camera count before choosing a production path.
 
@@ -14,7 +14,7 @@ Can we render **10 million animated points at 60 FPS** while keeping the silhoue
 | 1 | [Measure visibility and define the workload](#stage-1--measure-visibility-and-define-the-workload) | [Measured](#stage-1-results) · [Outline handover](archive/plan_00033_screen_space_outlines.md#handover-to-compute-rasterisation) · A approved |
 | 2 | [Build a minimal compute rasteriser](#stage-2--build-a-minimal-compute-rasteriser) | [Verified on Vulkan and DX12](#stage-2-results) |
 | 3 | [Resolve depth and contention](#stage-3--resolve-depth-and-contention) | [Packed 64-bit selection approved](#stage-3-results) |
-| 3.5 | [Test static DXC and repeat the GPU profile](#stage-35--test-static-dxc-and-repeat-the-gpu-profile) | [3.5A verified](#35a-results) · 3.5B next |
+| 3.5 | [Test static DXC and repeat the GPU profile](#stage-35--test-static-dxc-and-repeat-the-gpu-profile) | [3.5A verified](#35a-results) · [3.5B measured](#35b-results) · Windows release approved |
 | 4 | [Match billboard coverage and MSAA](#stage-4--match-billboard-coverage-and-msaa) | Pending |
 | 5 | [Restore outlines and surface opacity](#stage-5--restore-outlines-and-surface-opacity) | Pending · B |
 | 6 | [Fuse skinning and rasterisation](#stage-6--fuse-skinning-and-rasterisation) | Pending · C |
@@ -326,12 +326,50 @@ Use the same release test binary with process-local compiler selection where pos
 | DX12 static DXC split vs packed | What does removing the second selection pass save? |
 | Vulkan split and packed | Do the controls reproduce, and how do the same methods compare across backends? |
 
-- [ ] Follow the [supervised workflow](../skills/benchmark-lab-bench/SKILL.md#register-a-new-workload) and the [Stage 3 profile](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/tests/standalone/raster/profile.rs). Qualify each configuration at 16,384 points. Repeat at 262,144 points on 1024 × 1024 with sparse, dense and hotspot cases, 12 warm-ups and 48 samples per method. Repeat in reverse order with fresh evidence directories and the same memory guards.
-- [ ] Report per-pass medians, clear-to-resolve median and p95, repeat variation, peak growth and recovery. Separate compiler changes from packed selection. Check whether the expensive DX12 hotspot ID pass persists. Keep application FPS claims out of this microbenchmark.
+- [x] Follow the [supervised workflow](../skills/benchmark-lab-bench/SKILL.md#register-a-new-workload) and the [Stage 3 profile](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/tests/standalone/raster/profile.rs). Qualify each configuration at 16,384 points.
+- [x] Repeat at 262,144 points on 1024 × 1024 with sparse, dense and hotspot cases, 12 warm-ups and 48 samples per method. Repeat in reverse order with fresh evidence directories and the same memory guards.
+- [x] Report per-pass medians, clear-to-resolve median and p95, repeat variation, peak growth and recovery. Separate compiler changes from packed selection. Check whether the expensive DX12 hotspot ID pass persists. Keep application FPS claims out of this microbenchmark.
 
-**Windows release preference after 3.5A.** Ship static DXC in the standard Windows x64 MSVC executable. The additional 21.52 MiB and release build prerequisites are acceptable for a self-contained DX12 compiler. Keep Vulkan preferred, retain `WGPU_DX12_COMPILER=fxc` for troubleshooting and use split selection whenever packed support is missing.
+### 3.5B results
 
-**Review before Stage 4.** Check the 3.5B results for regressions before changing the release workflow. If the results support adoption, update the [portable Windows build](../../README.md#portable-windows-build) to use `cargo build --release --locked --bin animatrwr --features static-dxc`, include the required notices and smoke-test the distributed executable without the SDK. Keep `cargo dev` and standalone plugin builds free of the ATL requirement. A Cargo default feature would affect development builds too.
+**Qualification at `70daebc`.** The three 16,384-point pilots passed on the RTX 5070 Ti, driver 617.42. DX12 with FXC ran split only. DX12 with static DXC and Vulkan each ran split and packed. All three verified the winners, crossed both timing boundaries and recovered. Maximum sampled growth was 214 MiB. Factorio was active with 10% whole-board utilisation before each pilot. Exclude pilot timings from the comparison.
+
+**Exploratory profile.** Factorio remained open, with 10–11% whole-board utilisation before each run. The DXC split hotspot took 277.47 and 277.63 µs against 168.64 and 168.48 µs for FXC. Packed DXC saved 11–12% against FXC across all three cases. All six full runs passed winner verification, timing boundaries and recovery. Sampled growth was 171–228 MiB. Final readings were between 14 MiB below and 40 MiB above baseline.
+
+Use the [Stage 3 command](#stage-3-results) with `target/compute-rasterisation/dbb18c5/static/plugin-tests.exe` (SHA-256 `469A0166477CD0C9F9E5CCB4D7D89AB4FE03971A34AA71785B08F83BFAD1A242`). Set `WGPU_DX12_COMPILER=fxc` for DX12 FXC only, then unset it for DX12 static DXC and Vulkan. Repeat in reverse order. The compiler log and actual method counts agreed in all runs. The supervisor allowed 2,048 MiB growth, zero resize overlap and a 2,048 MiB reserve. Local inputs, timings and telemetry are under `target/compute-rasterisation/70daebc/{pilot,profile,repeat}-{fxc,static,vulkan}/`.
+
+**Desktop repeat at `70daebc`.** Factorio was closed. The GPU entered each trial in P8 at 847–960 MHz. Whole-board activity was 13–17% with the desktop running. Baseline memory fell from about 5.8 GiB to 1.6 GiB. All six processes verified the winners, reported the expected compiler and methods, crossed both timing boundaries and recovered to within 5 MiB of baseline. Sampled growth was 182–224 MiB. Use `70daebc/desktop/{profile,repeat}-{fxc,static,vulkan}/` under the same evidence root for this series.
+
+GPU timestamps in µs for the desktop repeat with 262,144 points. First-run medians per pass and clear-to-resolve totals, with nearest-rank p95 and reverse-order totals. The separate projection control is excluded from totals. Each row has 48 samples per run after 12 warm-ups.
+
+| Backend | Method | Case | Project control | Clear | Depth or packed | ID | Resolve | Total | p95 | Repeat total | Repeat p95 |
+| --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| DX12 FXC | Split | Sparse | 3.95 | 21.94 | 6.14 | 9.30 | 7.71 | 45.22 | 45.89 | 45.25 | 46.02 |
+| DX12 FXC | Split | Dense | 3.97 | 21.84 | 6.24 | 9.20 | 7.38 | 44.96 | 46.98 | 44.99 | 47.26 |
+| DX12 FXC | Split | Hotspot | 3.97 | 21.97 | 8.16 | 129.84 | 8.43 | 168.48 | 170.46 | 168.56 | 315.71 |
+| DX12 DXC | Split | Sparse | 3.81 | 21.98 | 6.19 | 9.38 | 7.68 | 45.34 | 46.18 | 45.33 | 45.86 |
+| DX12 DXC | Packed | Sparse | 3.82 | 21.82 | 5.73 | — | 9.09 | 39.23 | 40.38 | 39.04 | 40.16 |
+| DX12 DXC | Split | Dense | 3.81 | 21.92 | 6.32 | 9.38 | 8.13 | 45.09 | 47.20 | 46.06 | 47.46 |
+| DX12 DXC | Packed | Dense | 3.84 | 21.94 | 6.54 | — | 8.83 | 39.02 | 39.62 | 39.46 | 39.90 |
+| DX12 DXC | Split | Hotspot | 3.81 | 22.03 | 117.50 | 129.86 | 8.78 | 278.02 | 280.19 | 278.62 | 280.22 |
+| DX12 DXC | Packed | Hotspot | 3.81 | 21.94 | 117.25 | — | 9.47 | 150.69 | 150.85 | 150.72 | 151.26 |
+| Vulkan | Split | Sparse | 7.65 | 9.84 | 9.86 | 10.27 | 9.92 | 39.90 | 40.90 | 39.94 | 40.13 |
+| Vulkan | Packed | Sparse | 7.73 | 9.79 | 10.85 | — | 8.58 | 30.70 | 31.01 | 30.72 | 30.91 |
+| Vulkan | Split | Dense | 7.79 | 9.89 | 9.90 | 10.27 | 7.90 | 37.89 | 41.09 | 37.97 | 40.00 |
+| Vulkan | Packed | Dense | 7.92 | 9.89 | 10.90 | — | 6.64 | 28.69 | 30.85 | 28.75 | 30.82 |
+| Vulkan | Split | Hotspot | 7.81 | 9.79 | 122.46 | 131.17 | 12.13 | 275.58 | 277.89 | 274.86 | 277.86 |
+| Vulkan | Packed | Hotspot | 7.78 | 9.82 | 121.58 | — | 10.53 | 143.28 | 143.55 | 143.33 | 143.52 |
+
+- **Compiler alone.** DXC split took 65% longer than FXC split when all points hit one pixel. This persisted with Factorio closed. The [depth maximum](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/tests/standalone/raster.wesl) took 117.2–117.5 µs against 8.2–8.5 µs. Both ID passes still cost about 130 µs. Sparse and dense split medians differed by at most 2.4%. The measurements isolate the pass, but the compiler or driver cause remains unknown.
+- **Packed selection.** Removing the separate ID pass saved 13–14% on sparse and dense scenes and 46% at the hotspot against DXC split. Against FXC split, DXC packed saved 12–14% on sparse and dense scenes and 10.6% at the hotspot. Vulkan packed was fastest throughout. Its clear took about 10 µs compared with 22 µs on DX12.
+- **Repeatability.** Reversing order changed median totals by at most 2.2%. Every median was within 2.4% of its earlier exploratory counterpart. DXC split hotspot p95 held near 280 µs. FXC split hotspot p95 rose from 170.46 to 315.71 µs on repeat. Three of 48 samples spiked, two in resolve and one in depth. Neither packed hotspot p95 shifted by more than 0.5 µs. These single-sample, equal-depth timings do not predict viewer FPS or performance on other hardware.
+
+- [x] Rerun the forward and reverse profiles on an idle desktop with Factorio closed. Check the split hotspot depth regression and p95.
+
+**Release review approved.** Ship static DXC in the standard Windows x64 MSVC executable. Accept the extra 21.52 MiB and build prerequisites. Prefer Vulkan and choose packed selection when both required features are available. Preserve the split fallback and `WGPU_DX12_COMPILER=fxc` override. Test realistic contention with full billboard footprints in Stage 4 before considering a workaround for the one-pixel case.
+
+- [ ] Update the [portable Windows build](../../README.md#portable-windows-build) to use `cargo build --release --locked --bin animatrwr --features static-dxc`. Keep `cargo dev` and standalone plugin builds free of the ATL requirement.
+- [ ] Include the applicable compiler notices and smoke-test the distributed executable without the SDK on PATH.
 
 ### Later experiment — Vulkan subgroups and DX12 waves
 
