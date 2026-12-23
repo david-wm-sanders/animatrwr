@@ -1,6 +1,9 @@
 //! Stage 6 replays the same exposed samples through four candidate budgets.
 //! Timings exclude capture, CPU preparation, readback and the reference.
 mod combined;
+mod tiles;
+
+const STEPS: [u32; 6] = [0, 16, 8, 4, 2, 1];
 use super::*;
 use std::io::Write;
 
@@ -170,14 +173,18 @@ impl Propagation {
         input: &Buffer,
         scratch: &[Buffer; 2],
         size: UVec2,
-        mode: usize,
-        pulse: u32,
+        (mode, pulse): (usize, u32),
+        lists: Option<&Buffer>,
     ) -> Self {
         let kernel = device.create_compute_pipeline(&RawComputePipelineDescriptor {
             label: Some(NAMES[mode]),
             layout: None,
             module,
-            entry_point: Some("propagate_owners"),
+            entry_point: Some(if lists.is_some() {
+                "propagate_tiles"
+            } else {
+                "propagate_owners"
+            }),
             compilation_options: PipelineCompilationOptions {
                 constants: &[
                     ("K", f64::from(COUNTS[mode])),
@@ -188,7 +195,7 @@ impl Propagation {
             cache: None,
         });
         let layout = kernel.get_bind_group_layout(0).into();
-        let passes = [0u32, 16, 8, 4, 2, 1]
+        let passes = STEPS
             .into_iter()
             .enumerate()
             .map(|(i, step)| {
@@ -198,6 +205,18 @@ impl Propagation {
                     usage: BufferUsages::UNIFORM,
                 });
                 let src = if i == 0 { input } else { &scratch[(i - 1) % 2] };
+                if let Some(tiles) = lists {
+                    return device.create_bind_group(
+                        "tiled propagation",
+                        &layout,
+                        &BindGroupEntries::sequential((
+                            params.as_entire_binding(),
+                            src.as_entire_binding(),
+                            scratch[i % 2].as_entire_binding(),
+                            tiles.as_entire_binding(),
+                        )),
+                    );
+                }
                 device.create_bind_group(
                     "owner propagation",
                     &layout,
@@ -228,7 +247,7 @@ impl Propagation {
 
 pub(super) fn run(app: &mut App, surface: &Surface, reference: &Reference) {
     let task = std::env::var("RWR_OUTLINE_PASS").unwrap();
-    let timing = task == "compete-gpu";
+    let timing = matches!(task.as_str(), "compete-gpu" | "tiles-gpu");
     if timing {
         supervision::admit_timing(app, "competing outlines").unwrap();
         app.update();
@@ -240,16 +259,34 @@ pub(super) fn run(app: &mut App, surface: &Surface, reference: &Reference) {
         return;
     }
     let world = app.sub_app(RenderApp).world();
-    let scene = if task == "probes" {
+    let scene = if matches!(task.as_str(), "probes" | "tiles-probes") {
         Scene::probes()
     } else {
         Scene::capture(world, surface, reference, !timing)
     };
+    if task.starts_with("tiles") {
+        let masks = tiles::run(world, &scene, timing);
+        if timing {
+            app.update();
+            memory_readings(app, "after");
+        } else if task == "tiles" {
+            combined::run(world, &scene, surface.layout.size, false, Some(&masks));
+        }
+        return;
+    }
     if matches!(task.as_str(), "combined" | "mixed") {
-        combined::run(world, &scene, surface.layout.size, task == "mixed");
+        combined::run(world, &scene, surface.layout.size, task == "mixed", None);
         return;
     }
     assert!(task == "probes" || (2..=3).contains(&scene.layers.len()));
+    compare_budgets(world, &scene, timing);
+    if timing {
+        app.update();
+        memory_readings(app, "after");
+    }
+}
+
+fn compare_budgets(world: &World, scene: &Scene, timing: bool) {
     let size = scene.size;
     let samples = scene.wall.len();
     assert!(samples / 4 < 1 << 24);
@@ -275,13 +312,12 @@ pub(super) fn run(app: &mut App, surface: &Surface, reference: &Reference) {
             mapped_at_creation: false,
         })
     });
-    let build =
-        |mode, pulse| Propagation::new(device, &module, &input, &scratch, size, mode, pulse);
+    let build = |mode, pulse| {
+        Propagation::new(device, &module, &input, &scratch, size, (mode, pulse), None)
+    };
     let paths: [Propagation; 4] = std::array::from_fn(|i| build(i, 12));
     if timing {
         contours::dilation::measure(world, NAMES, 16, 8, |encoder, i| paths[i].dispatch(encoder));
-        app.update();
-        memory_readings(app, "after");
         return;
     }
     let base = std::path::PathBuf::from(std::env::var_os("RWR_CONTOURS").unwrap());

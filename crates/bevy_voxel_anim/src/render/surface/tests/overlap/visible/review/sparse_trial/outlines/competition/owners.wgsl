@@ -36,6 +36,10 @@ fn score(seed: u32, p: vec2<u32>) -> f32 {
 @compute @workgroup_size(16,16)
 fn propagate_owners(@builtin(global_invocation_id) id: vec3<u32>) {
     if any(id.xy >= params.size) { return; }
+    propagate(id,K);
+}
+
+fn propagate(id: vec3<u32>, stride: u32) {
     let index = address(id.xy,id.z);
     var seeds = vec4<u32>(EMPTY);
     var scores = vec4<f32>(1e9);
@@ -61,7 +65,7 @@ fn propagate_owners(@builtin(global_invocation_id) id: vec3<u32>) {
             for (var x=-1; x<=1; x++) {
                 let q = id.xy + vec2<u32>(vec2<i32>(x,y))*params.step_px;
                 if any(q >= params.size) { continue; }
-                let base = address(q,id.z)*K;
+                let base = address(q,id.z)*stride;
                 for (var j=0u; j<K; j++) {
                     let seed = src[base+j];
                     if seed==EMPTY { break; }
@@ -82,7 +86,21 @@ fn propagate_owners(@builtin(global_invocation_id) id: vec3<u32>) {
             }
         }
     }
-    for (var i=0u; i<K; i++) {
-        dst[index*K+i] = seeds[i];
+    for (var i=0u; i<stride; i++) {
+        dst[index*stride+i] = seeds[i];
     }
+}
+
+// One 8x8 workgroup per listed tile and sample lane. All neighbours
+// share a two-word stride, even for the K=1 specialisation.
+@group(0) @binding(3) var<storage, read> lists: array<u32>;
+
+@compute @workgroup_size(8,8)
+fn propagate_tiles(@builtin(workgroup_id) group: vec3<u32>,
+                   @builtin(local_invocation_id) local: vec3<u32>) {
+    let tiles = (params.size + 7u) / 8u;
+    let index = lists[(K - 1u) * tiles.x * tiles.y + group.x];
+    let p = vec2<u32>(index % tiles.x, index / tiles.x) * 8u + local.xy;
+    if any(p >= params.size) { return; }
+    propagate(vec3<u32>(p, group.z), 2u);
 }

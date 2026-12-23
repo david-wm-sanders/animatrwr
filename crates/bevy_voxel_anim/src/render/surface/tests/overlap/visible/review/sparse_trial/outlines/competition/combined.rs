@@ -147,7 +147,7 @@ fn image(scene: &Scene, near: f32, style: Style) -> Vec<Hit> {
     rows
 }
 
-fn save(tag: &str, bytes: &[u8]) {
+pub(super) fn save(tag: &str, bytes: &[u8]) {
     let base = std::path::PathBuf::from(std::env::var_os("RWR_CONTOURS").unwrap());
     std::fs::File::create_new(base.with_extension(format!("{tag}.bin")))
         .unwrap()
@@ -155,7 +155,13 @@ fn save(tag: &str, bytes: &[u8]) {
         .unwrap();
 }
 
-pub(super) fn run(world: &World, scene: &Scene, screen: UVec2, mixed: bool) {
+pub(super) fn run(
+    world: &World,
+    scene: &Scene,
+    screen: UVec2,
+    mixed: bool,
+    tile_masks: Option<&[u32]>,
+) {
     if mixed {
         board(world, true);
         return;
@@ -200,7 +206,27 @@ pub(super) fn run(world: &World, scene: &Scene, screen: UVec2, mixed: bool) {
         glow: false,
         edge: 0,
     };
+    // The exact path keeps every cloud. Compare the independent expansion
+    // against the untruncated tile masks before trusting the GPU resolve.
+    let check_tiles = |rows: &[Hit]| {
+        if let Some(masks) = tile_masks {
+            let stride = scene.size.x as usize;
+            for (owner, hits) in rows[1..].chunks_exact(scene.wall.len()).skip(1).enumerate() {
+                for (i, hit) in hits.iter().enumerate() {
+                    if hit[3] != 0 {
+                        let tile = i / 4 / stride / 8 * stride.div_ceil(8) + i / 4 % stride / 8;
+                        assert_ne!(
+                            masks[tile] & (1 << owner),
+                            0,
+                            "lost owner {owner} at sample {i}"
+                        );
+                    }
+                }
+            }
+        }
+    };
     let plain = image(scene, near, style);
+    check_tiles(&plain);
     gpu::check(world, scene.size, "plain", &plain, None);
     if matches!(name.as_str(), "pair" | "near" | "cowboy" | "wall" | "trio") {
         let ghost = image(
@@ -213,6 +239,7 @@ pub(super) fn run(world: &World, scene: &Scene, screen: UVec2, mixed: bool) {
                 ..style
             },
         );
+        check_tiles(&ghost);
         gpu::check(world, scene.size, "glow", &ghost, None);
         let mut zero = ghost;
         zero[1 + scene.wall.len()..].fill([0; 4]);

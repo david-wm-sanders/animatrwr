@@ -1,6 +1,6 @@
 # animatrwr — Screen-space outlines and character effects
 
-**Status** — [Checkpoint A](#stage-2-results) approved · [Checkpoint B](#stage-4-results) approved · Stage 5 approved · [Checkpoint C](#stage-6-results) approved · [Stage 7 reference complete](#stage-7-results) · [Stage 8.5 · C approved](#distance-scaling-results) · Checkpoint D visual review open
+**Status** — [Checkpoint A](#stage-2-results) approved · [Checkpoint B](#stage-4-results) approved · Stage 5 approved · [Checkpoint C](#stage-6-results) approved · [Stage 7 reference complete](#stage-7-results) · [Stage 8.5 · C approved](#distance-scaling-results) · [Checkpoint D approved](#stage-8-results) · [Stage 9A complete](#stage-9a-results) · 9B next
 
 Can we draw one billboard per voxel, keep the arm readable against the torso and give distant characters a clear silhouette? Investigate **local depth-aware contours (D)** for internal edges and **a bounded screen-space distance field (E)** for external outlines and effects. Compare each separately and together. Keep the current renderer available throughout.
 
@@ -18,9 +18,9 @@ Can we draw one billboard per voxel, keep the arm readable against the torso and
 | 5 | [Build the external distance field](#stage-5--build-the-external-distance-field) | [Square dilation approved](#square-dilation-results) · [Distance field strategy approved](#distance-field-results) · [Glow C approved](#glow-comparison) |
 | 6 | [Resolve competing outlines](#stage-6--resolve-competing-outlines) | [Two owners approved · Checkpoint C](#stage-6-results) |
 | 7 | [Combine internal and external outlines](#stage-7--combine-internal-and-external-outlines) | [Reference complete](#stage-7-results) |
-| 8 | [Animate appearance and test accessibility](#stage-8--animate-appearance-and-test-accessibility) | [Awaiting Checkpoint D](#stage-8-results) |
+| 8 | [Animate appearance and test accessibility](#stage-8--animate-appearance-and-test-accessibility) | [Checkpoint D approved](#stage-8-results) |
 | 8.5 | [Scale outlines with distance](#stage-85--scale-outlines-with-distance) | [C · Projected voxel width approved](#distance-scaling-results) |
-| 9 | [Reduce bandwidth and reuse work](#stage-9--reduce-bandwidth-and-reuse-work) | Pending |
+| 9 | [Reduce bandwidth and reuse work](#stage-9--reduce-bandwidth-and-reuse-work) | [9A complete](#stage-9a-results) · 9B next |
 | 10 | [Benchmark and decide](#stage-10--benchmark-and-decide) | E · Decision and [Plan 25 handover](#handover-to-compute-rasterisation) |
 
 Stop at each checkpoint and record the decision below. Keep experiments under `experiments/` and rebuildable evidence under `target/screen-space-outlines/<revision>/`. Agree on production changes separately.
@@ -527,7 +527,7 @@ The [combined probe](../../crates/bevy_voxel_anim/src/render/surface/tests/overl
 - [x] Try a red damage flash with a widening silhouette and steady internal contours, a selection halo, an expanding ring, a soft glow and a boots-to-hat reveal. Test localised hits using a position and radius before adding per-bone or sparse per-voxel overrides.
 - [x] Coordinate with [Plan 26](plan_00026_viewer_accessibility.md). Compare high-contrast presets, adjustable line thickness and distinct ring patterns for friendly and hostile characters. Provide static alternatives to flashing and motion. Test readability without colour and against bright and dark backgrounds.
 
-**Checkpoint D** — Review the distant grid, close-up anatomy, animated overlaps, static accessibility options and transparent captures together. Agree on acceptable visual differences before tuning.
+**Checkpoint D approved.** Review covered the distant grid, close-up anatomy, animated overlaps, static accessibility options and transparent captures. Proceed to the tile classification experiment.
 
 ### Stage 8 results
 
@@ -596,13 +596,47 @@ The standalone HTML replays captured samples locally. Edge decoded all 32 cases,
 
 **Optimisation shortlist after Stage 7.** Measure A, B and C first. Replay identical scenes and widths against the combined result. Record propagation, composition and complete frame time separately. Retain exact per-owner transparency and compare the [Stage 6 error maps](#stage-6-results) before accepting a speed-up.
 
-- [ ] **A · Classify 8 × 8 tiles before propagation.** Count distinct owners from conservative bounds expanded for maximum width, glow and filter support. Include neighbouring source tiles and each jump’s propagation dependencies. Skip empty tiles, specialise one-owner regions and use two slots where two can contribute. For three or more, test the approved two-owner approximation for optional effects and independent expansion for exact coverage. Never infer a safe upper bound from an already truncated list. Measure classification cost, tile occupancy, indirect dispatches and boundary errors.
+- [x] **A · Classify 8 × 8 tiles before propagation.** Count distinct owners from conservative bounds expanded for maximum width, glow and filter support. Include neighbouring source tiles and each jump’s propagation dependencies. Skip empty tiles, specialise one-owner regions and use two slots where two can contribute. For three or more, test the approved two-owner approximation for optional effects and independent expansion for exact coverage. Never infer a safe upper bound from an already truncated list. Measure classification cost, tile occupancy, indirect dispatches and boundary errors.
 - [ ] **B · Pack relative seeds.** Compare the current 8-bit owner and 24-bit pixel index with a 20-bit owner and two signed 6-bit offsets. A 16 → 8 → 4 → 2 → 1 chain travels up to 31 px per axis. Rebase offsets at each jump. Test ±31, origin, negative offsets, no-seed sentinels and larger reaches. Fall back before overflow. Measure avoided coordinate division against rebasing cost. Consider a 16-bit variant with tile-local owners only if cross-tile remapping stays correct.
 - [ ] **C · Fuse late jumps in workgroup memory.** Compare 4 → 2 → 1 against separate dispatches. A 16 × 16 output plus a 7 px halo uses two 30 × 30 arrays, 14,400 bytes per lane with two four-byte candidates. Shrink the valid area after each barrier. Measure redundant halo reads, occupancy and bandwidth. Test clipped and partially active tiles.
 - [ ] **D · Reuse geometric fields.** Animate tint, opacity, intensity and width within the reserved reach without rebuilding when eligibility and geometry stay fixed. Invalidate on pose, projection, viewport, depth, sample layout, coverage or ownership changes. Recompute width-weighted lists when widths change. Test paused views and moving occluders.
 - [ ] **E · Specialise the two-owner kernel.** Compare two explicit seed and score pairs with the current override-specialised loop. Preserve deduplication and deterministic ties. Check generated code or timings before assuming a gain.
 
 - [ ] Compare dispatches in one ordered encoder with separate passes. Record intermediate writes and queue submissions independently. Feed findings on tile size, shared memory and contention into Plan 25's point projection experiments.
+
+### Stage 9A — Classify before propagation
+
+- [x] Form conservative 8 × 8 tile masks before discarding any owners. Cover the full jump chain and filter support.
+- [x] Generate indirect work lists for single and competing owners. Check skipped tiles after scratch reuse and compare seeds with Stage 6.
+- [x] Verify independent transparent coverage against Stage 7 and measure the classifier and propagation separately and together.
+- [x] Cross-check against the one-owner dense control on solo views and repeat the comparisons in reverse order.
+
+**Initial check.** The small pair pilot skipped 162 of 1,107 tiles. Its classifier and indirect dispatches together took 177 µs against 161 µs for dense propagation. At 1080p the single-character trial appeared faster against a two-owner control, but a known solo character can run one dense candidate directly. Use that control for the decision.
+
+#### Stage 9A results
+
+**Decision approved.** Keep dense propagation for the next comparison. Use one candidate for a known solo character and two for competing optional effects. Keep classified dispatch as a research variant. Only the 1080p pair improved consistently, saving 26 µs. The 1080p trio was effectively tied. There is too little evidence for a runtime switching threshold.
+
+[Block timings and occupancy](ref/plan_00033_9a.csv) · [GPU classifier](../../crates/bevy_voxel_anim/src/render/surface/tests/overlap/visible/review/sparse_trial/outlines/competition/classify.wgsl) · [Indirect replay](../../crates/bevy_voxel_anim/src/render/surface/tests/overlap/visible/review/sparse_trial/outlines/competition/tiles.rs)
+
+| Viewport and scene | Tiles with 0 / 1 / 2 / 3+ possible owners | Dense µs | Classify µs | Indirect µs | Tiled total µs | Change |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| 800 × 600 solo | 699 / 1,677 / 0 / 0 | 139.4 | 22.7 | 183.7 | 211.1 | +51.5% |
+| 800 × 600 pair | 490 / 1,271 / 579 / 0 | 259.5 | 20.7 | 246.5 | 268.5 | +3.5% |
+| 800 × 600 trio | 436 / 1,232 / 778 / 186 | 305.1 | 20.7 | 293.9 | 317.2 | +3.9% |
+| 1920 × 1080 solo | 2,667 / 4,293 / 0 / 0 | 315.3 | 45.6 | 392.7 | 441.1 | +39.9% |
+| 1920 × 1080 pair | 2,031 / 3,698 / 1,069 / 0 | 574.6 | 39.3 | 506.7 | 548.6 | −4.5% |
+| 1920 × 1080 trio | 1,891 / 3,704 / 1,930 / 155 | 700.6 | 39.6 | 661.6 | 703.7 | +0.4% |
+
+**Why the control matters.** The first 1080p solo trial looked promising against dense two-owner propagation (439 versus 532 µs). With one known owner the dense pass can already use one word per sample. Tiling retains a two-word stride for cross-tile reads and incurs classification, list and indirect dispatch costs. Even the propagation interval alone exceeded the dense solo control. For the 1080p pair it saved enough to cover classification in all eight blocks.
+
+**Coverage.** The frozen input records every owner with a main sample in each pixel before occlusion or candidate limits. The GPU unions those bits over 8 × 8 tiles and gathers a four-tile halo. The jump chain travels at most 31 px per axis, covering the 16 px glow and filter support as well as the narrow contours. This conservative bound also covers seeds that visit intermediate neighbours. Each frame resets the argument counts, runs two classification dispatches and issues two indirect dispatches at each of six steps including initialisation. Empty tiles restore both scratch sentinels. Each nonempty work list dispatches four sample lanes. The dense path uses six direct dispatches over the same cropped window.
+
+**Correctness.** GPU masks, lists and counts matched an independent CPU scatter. Every seed word matched the dense two-owner result after poisoning both buffers, including clipped tiles and the five-owner board. All three [Stage 6](ref/plan_00033_6c.csv) two-owner hashes matched. Its known overlap errors therefore remain unchanged. All 24 checked [Stage 7](ref/plan_00033_7.csv) colour hashes matched across solo, pair and trio. Independent expansion checked every contributing owner against the complete mask before compositing, including 186 tiles with at least three possible owners in the 600p trio. Transparency still uses independent expansion.
+
+**Reproduce.** Base `4c5881a` plus diagnostics, RTX 5070 Ti 617.42, Vulkan 4× MSAA. Use the [Stage 2 build and supervisor](#stage-2-reproduction) with `RWR_CAMERA_HDR=1`, fresh `RWR_CONTOURS` paths and the same 4,096 MiB peak, 512 MiB resize and 2,048 MiB reserve. Run a 387 pair pilot first. Use `RWR_OUTLINE_PASS=tiles-probes` with the 387 pair, `tiles` at 600 for near, pair and trio, and `tiles-gpu` for timing. The local launcher and logs are under `experiments/screen-space-outlines/4c5881a-tiles/` and `target/screen-space-outlines/4c5881a-tiles/`. Final release test SHA-256 `dfedee5a871c9e8fd0441cd25ae50d05caf4f27fa2ff51cfc99a68be9788e16e`. All 29 supervised processes including the pilots recovered. Peak board growth was 744 MiB.
+
+**Scope.** Two runs in opposite scene order, four balanced blocks each with 12 warm-ups and eight measured replays. Each column reports the median of eight block medians. The total was measured directly. GPU intervals exclude input preparation, capture, exact composition, readbacks and presentation. Complete frame time and separate composition timing remain integration checks. These few-owner diagnostics use a 32-bit owner mask and fixed-size scratch. No claim about large grids, DX12 or viewer FPS. Release library tests passed 181 with 106 ignored. Formatting passed and Clippy reported 44 existing warnings outside the changes.
 
 ### Scratch estimates
 
@@ -639,5 +673,5 @@ At 4K, five full-screen jumps with nine reads and one write of four bytes per pi
 | A · Surface ownership | [Results](#stage-2-results) · `1b2402c` plus diagnostics | Approved. Keep 8-byte winners and four lanes, test contours on occupied tiles and investigate bounded composition. Keep the hardware fallback. |
 | B · Limb separation | [Results](#stage-4-results) · `b570783` plus diagnostics | Approved tiled direct for internal contours. The user finds the new edges rougher than the enlarged quads. Compare edge shape before tuning widths. |
 | C · Ownership and quality | [Results](#stage-6-results) · `b63dd82` plus diagnostics | Approved two distinct owners for approximate effects and independent expansion for exact transparency. |
-| D · Visual review | [Stage 8](#stage-8-results) and [distance scaling](#distance-scaling-results) · `f83e39f` plus diagnostics | C approved for ordinary width, with a 1.25–4 px exterior. [Preset design](#outline-presets) accepted. Glow and static cues remain open for visual review. |
+| D · Visual review | [Stage 8](#stage-8-results) and [distance scaling](#distance-scaling-results) · `f83e39f` plus diagnostics | C approved for ordinary width, with a 1.25–4 px exterior. [Preset design](#outline-presets) accepted. Checkpoint D signed off. Keep the Stage 8 glow and static cues for comparison and revisit tuning in the viewer. |
 | E · Recommendation | | |
