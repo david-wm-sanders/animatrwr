@@ -415,7 +415,8 @@ fn outline_surface_trial() {
         Ok("glow" | "glow-gpu") => contours::field::glow::run(&mut app, &surface),
         Ok(
             "distance" | "effects" | "combined" | "mixed" | "compete" | "compete-gpu" | "probes"
-            | "tiles" | "tiles-gpu" | "tiles-probes",
+            | "tiles" | "tiles-gpu" | "tiles-probes" | "relative" | "relative-gpu"
+            | "relative-probes",
         ) => {
             competition::run(&mut app, &surface, &reference);
         }

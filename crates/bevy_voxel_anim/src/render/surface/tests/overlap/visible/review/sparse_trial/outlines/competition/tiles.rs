@@ -216,10 +216,11 @@ pub(super) fn run(world: &World, scene: &Scene, timing: bool) -> Vec<u32> {
         contents: bytemuck::cast_slice(&scene.boundaries()),
         usage: BufferUsages::STORAGE,
     });
-    let build =
-        |mode, lists| Propagation::new(device, &module, &input, &scratch, size, (mode, 12), lists);
-    let dense = build(2, None);
-    let tiled = [0, 2].map(|mode| build(mode, Some(&work.lists)));
+    let build = |buffers: &[Buffer; 2], mode, path| {
+        Propagation::new(device, &module, &input, buffers, size, (mode, 12), path)
+    };
+    let dense = build(&scratch, 2, SeedPath::Dense);
+    let tiled = [0, 2].map(|mode| build(&scratch, mode, SeedPath::Tiles(&work.lists)));
     let mut encoder = device.create_command_encoder(&default());
     dense.dispatch(&mut encoder);
     queue.submit([encoder.finish()]);
@@ -255,7 +256,7 @@ pub(super) fn run(world: &World, scene: &Scene, timing: bool) -> Vec<u32> {
         // separate storage so its smaller stride cannot pollute skipped tiles.
         let (baseline, control) = if scene.layers.len() == 1 {
             let solo = allocate(bytes / 2);
-            let path = Propagation::new(device, &module, &input, &solo, size, (0, 12), None);
+            let path = build(&solo, 0, SeedPath::Dense);
             let mut encoder = device.create_command_encoder(&default());
             path.dispatch(&mut encoder);
             queue.submit([encoder.finish()]);

@@ -1,6 +1,7 @@
 //! Stage 6 replays the same exposed samples through four candidate budgets.
 //! Timings exclude capture, CPU preparation, readback and the reference.
 mod combined;
+mod relative;
 mod tiles;
 
 const STEPS: [u32; 6] = [0, 16, 8, 4, 2, 1];
@@ -160,6 +161,12 @@ impl Scene {
     }
 }
 
+enum SeedPath<'a> {
+    Dense,
+    Relative,
+    Tiles(&'a Buffer),
+}
+
 struct Propagation {
     kernel: ComputePipeline,
     passes: Vec<BindGroup>,
@@ -174,13 +181,16 @@ impl Propagation {
         scratch: &[Buffer; 2],
         size: UVec2,
         (mode, pulse): (usize, u32),
-        lists: Option<&Buffer>,
+        path: SeedPath<'_>,
     ) -> Self {
+        // Oversized jumps retain the absolute format rather than wrapping
+        // an offset into the next row or owner. The input mask has 32 bits.
+        let relative = matches!(path, SeedPath::Relative) && relative::fits(&STEPS);
         let kernel = device.create_compute_pipeline(&RawComputePipelineDescriptor {
             label: Some(NAMES[mode]),
             layout: None,
             module,
-            entry_point: Some(if lists.is_some() {
+            entry_point: Some(if matches!(path, SeedPath::Tiles(_)) {
                 "propagate_tiles"
             } else {
                 "propagate_owners"
@@ -188,6 +198,7 @@ impl Propagation {
             compilation_options: PipelineCompilationOptions {
                 constants: &[
                     ("K", f64::from(COUNTS[mode])),
+                    ("RELATIVE", f64::from(u8::from(relative))),
                     ("WEIGHTED", f64::from(u8::from(mode == 1))),
                 ],
                 ..default()
@@ -205,7 +216,7 @@ impl Propagation {
                     usage: BufferUsages::UNIFORM,
                 });
                 let src = if i == 0 { input } else { &scratch[(i - 1) % 2] };
-                if let Some(tiles) = lists {
+                if let SeedPath::Tiles(tiles) = path {
                     return device.create_bind_group(
                         "tiled propagation",
                         &layout,
@@ -247,7 +258,7 @@ impl Propagation {
 
 pub(super) fn run(app: &mut App, surface: &Surface, reference: &Reference) {
     let task = std::env::var("RWR_OUTLINE_PASS").unwrap();
-    let timing = matches!(task.as_str(), "compete-gpu" | "tiles-gpu");
+    let timing = matches!(task.as_str(), "compete-gpu" | "tiles-gpu" | "relative-gpu");
     if timing {
         supervision::admit_timing(app, "competing outlines").unwrap();
         app.update();
@@ -259,27 +270,27 @@ pub(super) fn run(app: &mut App, surface: &Surface, reference: &Reference) {
         return;
     }
     let world = app.sub_app(RenderApp).world();
-    let scene = if matches!(task.as_str(), "probes" | "tiles-probes") {
+    let scene = if matches!(task.as_str(), "probes" | "tiles-probes" | "relative-probes") {
         Scene::probes()
     } else {
         Scene::capture(world, surface, reference, !timing)
     };
-    if task.starts_with("tiles") {
-        let masks = tiles::run(world, &scene, timing);
-        if timing {
-            app.update();
-            memory_readings(app, "after");
-        } else if task == "tiles" {
-            combined::run(world, &scene, surface.layout.size, false, Some(&masks));
+    match task.as_str() {
+        "relative" | "relative-gpu" | "relative-probes" => relative::run(world, &scene, timing),
+        "tiles" | "tiles-gpu" | "tiles-probes" => {
+            let masks = tiles::run(world, &scene, timing);
+            if task == "tiles" {
+                combined::run(world, &scene, surface.layout.size, false, Some(&masks));
+            }
         }
-        return;
+        "combined" | "mixed" => {
+            combined::run(world, &scene, surface.layout.size, task == "mixed", None);
+        }
+        _ => {
+            assert!(task == "probes" || (2..=3).contains(&scene.layers.len()));
+            compare_budgets(world, &scene, timing);
+        }
     }
-    if matches!(task.as_str(), "combined" | "mixed") {
-        combined::run(world, &scene, surface.layout.size, task == "mixed", None);
-        return;
-    }
-    assert!(task == "probes" || (2..=3).contains(&scene.layers.len()));
-    compare_budgets(world, &scene, timing);
     if timing {
         app.update();
         memory_readings(app, "after");
@@ -313,7 +324,15 @@ fn compare_budgets(world: &World, scene: &Scene, timing: bool) {
         })
     });
     let build = |mode, pulse| {
-        Propagation::new(device, &module, &input, &scratch, size, (mode, pulse), None)
+        Propagation::new(
+            device,
+            &module,
+            &input,
+            &scratch,
+            size,
+            (mode, pulse),
+            SeedPath::Dense,
+        )
     };
     let paths: [Propagation; 4] = std::array::from_fn(|i| build(i, 12));
     if timing {

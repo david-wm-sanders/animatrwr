@@ -1,6 +1,9 @@
-// Plan 33. Each lane carries up to K distinct owners. The upper byte of
-// a seed is the style ID, the lower 24 bits are the window pixel index.
-// These are diagnostic limits. Do not use a fixed K for transparency.
+// Plan 33. Each lane carries up to K distinct owners for optional effects.
+// Absolute: [owner:8 | window pixel:24]. Relative: [owner:20 | dy:6 | dx:6].
+// Bias both offsets by 31. Values 0..62 preserve raster tie order at the
+// destination even across zero. 63 is unused, so EMPTY cannot be a seed.
+override RELATIVE: bool = false;
+const ZERO_OFFSET = 31u * 64u + 31u;
 override K: u32 = 1u;
 override WEIGHTED: bool = false;
 const EMPTY = 0xffffffffu;
@@ -21,14 +24,26 @@ fn width(owner: u32) -> u32 {
     return array<u32,5>(params.pulse,2u,5u,3u,4u)[owner];
 }
 
-fn score(seed: u32, p: vec2<u32>) -> f32 {
+fn owner_of(seed: u32) -> u32 {
+    return seed >> select(24u,12u,RELATIVE);
+}
+
+fn squared_distance(seed: u32, p: vec2<u32>) -> f32 {
+    if RELATIVE {
+        let d = vec2<f32>(f32(seed & 63u),f32((seed >> 6u) & 63u)) - 31.0;
+        return dot(d,d);
+    }
     let i = seed & 0xffffffu;
     let q = vec2<u32>(i%params.size.x, i/params.size.x);
     let d = vec2<f32>(max(p,q)-min(p,q));
-    let d2 = dot(d,d);
+    return dot(d,d);
+}
+
+fn score(seed: u32, p: vec2<u32>) -> f32 {
+    let d2 = squared_distance(seed,p);
     if WEIGHTED {
         // Only red pulses. Keep these physical widths in sync with review.
-        return sqrt(d2) - f32(width(seed >> 24u));
+        return sqrt(d2) - f32(width(owner_of(seed)));
     }
     return d2;
 }
@@ -57,7 +72,8 @@ fn propagate(id: vec3<u32>, stride: u32) {
                     left &= left-1u;
                 }
             }
-            seeds[i] = (owner<<24u) | (index/4u);
+            seeds[i] = select((owner<<24u) | (index/4u),
+                              (owner<<12u) | ZERO_OFFSET, RELATIVE);
             mask &= ~(1u<<owner);
         }
     } else {
@@ -67,14 +83,20 @@ fn propagate(id: vec3<u32>, stride: u32) {
                 if any(q >= params.size) { continue; }
                 let base = address(q,id.z)*stride;
                 for (var j=0u; j<K; j++) {
-                    let seed = src[base+j];
+                    var seed = src[base+j];
                     if seed==EMPTY { break; }
+                    if RELATIVE {
+                        // Move from neighbour-relative to destination-relative.
+                        // The bounded chain keeps each final field in 0..62,
+                        // so one unsigned addition rebases both coordinates.
+                        seed += bitcast<u32>(64*y + x) * params.step_px;
+                    }
                     let cost = score(seed,id.xy);
                     // Update the same owner in place, otherwise challenge
                     // the worst slot. Empty slots sort after every seed.
                     var slot = 0u;
                     for (var i=0u; i<K; i++) {
-                        if (seeds[i]>>24u)==(seed>>24u) { slot=i; break; }
+                        if owner_of(seeds[i])==owner_of(seed) { slot=i; break; }
                         if scores[i]>scores[slot] ||
                             (scores[i]==scores[slot] && seeds[i]>seeds[slot]) { slot=i; }
                     }

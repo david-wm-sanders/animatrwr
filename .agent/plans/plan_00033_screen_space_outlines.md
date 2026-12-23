@@ -1,6 +1,6 @@
 # animatrwr — Screen-space outlines and character effects
 
-**Status** — [Checkpoint A](#stage-2-results) approved · [Checkpoint B](#stage-4-results) approved · Stage 5 approved · [Checkpoint C](#stage-6-results) approved · [Stage 7 reference complete](#stage-7-results) · [Stage 8.5 · C approved](#distance-scaling-results) · [Checkpoint D approved](#stage-8-results) · [Stage 9A complete](#stage-9a-results) · 9B next
+**Status** — [Checkpoint A](#stage-2-results) approved · [Checkpoint B](#stage-4-results) approved · Stage 5 approved · [Checkpoint C](#stage-6-results) approved · [Stage 7 reference complete](#stage-7-results) · [Stage 8.5 · C approved](#distance-scaling-results) · [Checkpoint D approved](#stage-8-results) · [Stage 9A complete](#stage-9a-results) · [9B complete](#stage-9b-results) · 9C next
 
 Can we draw one billboard per voxel, keep the arm readable against the torso and give distant characters a clear silhouette? Investigate **local depth-aware contours (D)** for internal edges and **a bounded screen-space distance field (E)** for external outlines and effects. Compare each separately and together. Keep the current renderer available throughout.
 
@@ -20,7 +20,7 @@ Can we draw one billboard per voxel, keep the arm readable against the torso and
 | 7 | [Combine internal and external outlines](#stage-7--combine-internal-and-external-outlines) | [Reference complete](#stage-7-results) |
 | 8 | [Animate appearance and test accessibility](#stage-8--animate-appearance-and-test-accessibility) | [Checkpoint D approved](#stage-8-results) |
 | 8.5 | [Scale outlines with distance](#stage-85--scale-outlines-with-distance) | [C · Projected voxel width approved](#distance-scaling-results) |
-| 9 | [Reduce bandwidth and reuse work](#stage-9--reduce-bandwidth-and-reuse-work) | [9A complete](#stage-9a-results) · 9B next |
+| 9 | [Reduce bandwidth and reuse work](#stage-9--reduce-bandwidth-and-reuse-work) | [9A complete](#stage-9a-results) · [9B complete](#stage-9b-results) · 9C next |
 | 10 | [Benchmark and decide](#stage-10--benchmark-and-decide) | E · Decision and [Plan 25 handover](#handover-to-compute-rasterisation) |
 
 Stop at each checkpoint and record the decision below. Keep experiments under `experiments/` and rebuildable evidence under `target/screen-space-outlines/<revision>/`. Agree on production changes separately.
@@ -597,7 +597,7 @@ The standalone HTML replays captured samples locally. Edge decoded all 32 cases,
 **Optimisation shortlist after Stage 7.** Measure A, B and C first. Replay identical scenes and widths against the combined result. Record propagation, composition and complete frame time separately. Retain exact per-owner transparency and compare the [Stage 6 error maps](#stage-6-results) before accepting a speed-up.
 
 - [x] **A · Classify 8 × 8 tiles before propagation.** Count distinct owners from conservative bounds expanded for maximum width, glow and filter support. Include neighbouring source tiles and each jump’s propagation dependencies. Skip empty tiles, specialise one-owner regions and use two slots where two can contribute. For three or more, test the approved two-owner approximation for optional effects and independent expansion for exact coverage. Never infer a safe upper bound from an already truncated list. Measure classification cost, tile occupancy, indirect dispatches and boundary errors.
-- [ ] **B · Pack relative seeds.** Compare the current 8-bit owner and 24-bit pixel index with a 20-bit owner and two signed 6-bit offsets. A 16 → 8 → 4 → 2 → 1 chain travels up to 31 px per axis. Rebase offsets at each jump. Test ±31, origin, negative offsets, no-seed sentinels and larger reaches. Fall back before overflow. Measure avoided coordinate division against rebasing cost. Consider a 16-bit variant with tile-local owners only if cross-tile remapping stays correct.
+- [x] **B · Pack relative seeds.** Compare the current 8-bit owner and 24-bit pixel index with a 20-bit owner and two signed 6-bit offsets. A 16 → 8 → 4 → 2 → 1 chain travels up to 31 px per axis. Rebase offsets at each jump. Test ±31, origin, negative offsets, no-seed sentinels and larger reaches. Fall back before overflow. Measure avoided coordinate division against rebasing cost. Consider a 16-bit variant with tile-local owners only if cross-tile remapping stays correct.
 - [ ] **C · Fuse late jumps in workgroup memory.** Compare 4 → 2 → 1 against separate dispatches. A 16 × 16 output plus a 7 px halo uses two 30 × 30 arrays, 14,400 bytes per lane with two four-byte candidates. Shrink the valid area after each barrier. Measure redundant halo reads, occupancy and bandwidth. Test clipped and partially active tiles.
 - [ ] **D · Reuse geometric fields.** Animate tint, opacity, intensity and width within the reserved reach without rebuilding when eligibility and geometry stay fixed. Invalidate on pose, projection, viewport, depth, sample layout, coverage or ownership changes. Recompute width-weighted lists when widths change. Test paused views and moving occluders.
 - [ ] **E · Specialise the two-owner kernel.** Compare two explicit seed and score pairs with the current override-specialised loop. Preserve deduplication and deterministic ties. Check generated code or timings before assuming a gain.
@@ -637,6 +637,39 @@ The standalone HTML replays captured samples locally. Edge decoded all 32 cases,
 **Reproduce.** Base `4c5881a` plus diagnostics, RTX 5070 Ti 617.42, Vulkan 4× MSAA. Use the [Stage 2 build and supervisor](#stage-2-reproduction) with `RWR_CAMERA_HDR=1`, fresh `RWR_CONTOURS` paths and the same 4,096 MiB peak, 512 MiB resize and 2,048 MiB reserve. Run a 387 pair pilot first. Use `RWR_OUTLINE_PASS=tiles-probes` with the 387 pair, `tiles` at 600 for near, pair and trio, and `tiles-gpu` for timing. The local launcher and logs are under `experiments/screen-space-outlines/4c5881a-tiles/` and `target/screen-space-outlines/4c5881a-tiles/`. Final release test SHA-256 `dfedee5a871c9e8fd0441cd25ae50d05caf4f27fa2ff51cfc99a68be9788e16e`. All 29 supervised processes including the pilots recovered. Peak board growth was 744 MiB.
 
 **Scope.** Two runs in opposite scene order, four balanced blocks each with 12 warm-ups and eight measured replays. Each column reports the median of eight block medians. The total was measured directly. GPU intervals exclude input preparation, capture, exact composition, readbacks and presentation. Complete frame time and separate composition timing remain integration checks. These few-owner diagnostics use a 32-bit owner mask and fixed-size scratch. No claim about large grids, DX12 or viewer FPS. Release library tests passed 181 with 106 ignored. Formatting passed and Clippy reported 44 existing warnings outside the changes.
+
+### Stage 9B — Pack relative seeds
+
+- [x] Keep the dense control. Store a 20-bit owner and two biased 6-bit displacements in the same four bytes. Preserve owner, row and column tie order and fall back to absolute addressing before an unsupported jump chain.
+- [x] Check signed extremes, zero displacement, empty samples, clipping and ties. Decode every candidate against the dense reference and verify the Stage 6 hashes.
+- [x] Measure the one-owner and two-owner paths separately on identical inputs. Compare repeat timings and decide whether smaller records are worth tile-local remapping.
+
+#### Stage 9B results
+
+**Decision approved.** Carry the dense 32-bit relative format into 9C for the 16 → 8 → 4 → 2 → 1 chain. Keep the absolute control for wider reaches. Relative propagation was 5.8–9.0% faster across the six frozen scenes. Both layouts use four bytes per candidate, so the improvement is in processing time. Scratch size stays the same.
+
+[GPU block medians and p95s](ref/plan_00033_9b.csv) · [Shared shader](../../crates/bevy_voxel_anim/src/render/surface/tests/overlap/visible/review/sparse_trial/outlines/competition/owners.wgsl) · [Comparison and decoder](../../crates/bevy_voxel_anim/src/render/surface/tests/overlap/visible/review/sparse_trial/outlines/competition/relative.rs)
+
+| Viewport and scene | Candidates | Absolute µs | Relative µs | Change |
+| --- | ---: | ---: | ---: | ---: |
+| 800 × 600 solo | 1 | 141.3 | 131.0 | −7.3% |
+| 800 × 600 pair | 2 | 260.2 | 239.6 | −7.9% |
+| 800 × 600 trio | 2 | 305.8 | 278.1 | −9.0% |
+| 1920 × 1080 solo | 1 | 320.5 | 301.1 | −6.1% |
+| 1920 × 1080 pair | 2 | 575.5 | 541.9 | −5.8% |
+| 1920 × 1080 trio | 2 | 701.1 | 651.1 | −7.1% |
+
+**Encoding.** Each target stores the source displacement as `[owner:20 | dy+31:6 | dx+31:6]`. Adding the signed displacement from the target to the neighbour rebases the packed word. Each component stays within 0–62 for this chain. This leaves all ones available for empty, preserves owner then row then column order at a tie, and avoids dividing the source index by the window width in every candidate lookup. The host checks the total jump reach before selecting the shader. The timing probe requires a supported chain to avoid accidentally timing the fallback against itself.
+
+**Correctness.** The decoder compared every slot and lane before timing. All 12 [archived Stage 6 hashes](ref/plan_00033_6c.csv) matched for nearest, weighted at 12 px, two and four candidates across the pair, trio and five-owner board. A 65 × 65 GPU check exercised the four ±31 corners, an empty 32 px ring, origin, owner 31, independent lanes and a tie across zero. CPU tests covered all 3,969 offset pairs, empty sentinels and oversized chains. The existing source mask admits at most 32 owners, so the larger ID space is a property of the record only. Transparency retains independent owner expansion.
+
+**Smaller records.** Defer a 16-bit variant. Keeping both offsets leaves four bits for a local owner. Correct remapping would require a stable dictionary for every tile's entire dependency halo, cross-tile translation at each jump and a fallback for more than 16 owners. The few-owner fixtures cannot establish that cost or coverage for a grid.
+
+**Verification.** Base `cdf31cc` plus diagnostics. RTX 5070 Ti, driver 617.42, Vulkan 4× MSAA. Use the [Stage 9A harness](#stage-9a-results) with `RWR_OUTLINE_PASS=relative` for the 387 pair pilot and the 600 near, pair and trio captures, `relative-probes` for the 387 pair board and `relative-gpu` for timings. Local scripts and logs use `experiments/screen-space-outlines/cdf31cc-relative/` and `target/screen-space-outlines/cdf31cc-relative/`. Timing executable SHA-256 `f49d6128bb4de47091f760ee8f98cfdedbb361a4bf7e531db85c7c37b798dfa5`. All 18 initial supervised runs recovered, peaking at 741 MiB above idle.
+
+Two opposite scene orders, four balanced blocks per run, 12 warm-ups and eight measured replays per block. Both methods ran twice per block. The table reports medians of 16 block medians per method and scene. Every paired median favoured relative offsets. Within-method repeat medians differed by less than 0.4%. The short blocks had noisy tails, with 47 of 192 p95s exceeding 1.5 times the corresponding median. Do not infer sustained p95 or viewer FPS improvements. Input preparation, final decoding, composition and readback are outside these propagation intervals. DX12 and full frames remain unmeasured.
+
+The final build after lint cleanup reproduced all 12 hashes and the Stage 9A two-owner tile probe. All four additional processes recovered. Release plugin tests passed 183 with 106 ignored. Formatting passed and Clippy retained 44 existing warnings outside the changes.
 
 ### Scratch estimates
 
