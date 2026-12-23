@@ -32,7 +32,7 @@ impl BoneBounds {
         )
     }
 
-    fn bind_boxes(&self) -> &[(usize, Aabb)] {
+    pub(super) fn bind_boxes(&self) -> &[(usize, Aabb)] {
         &self.0
     }
 

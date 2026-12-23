@@ -1,5 +1,6 @@
 //! Correctness first. Keep the control and both trial allocations independent
 //! during transitions so that one path cannot seed another's centres.
+mod bones;
 use super::*;
 use bevy_rwr_assets::VoxelPosition;
 
@@ -47,7 +48,18 @@ impl<'a> Scene<'a> {
             Selection::All | Selection::Gpu => &self.eligible,
         };
         scratch.skin(&mut replay, pipes, self.draws, issued, masked);
-        scratch.project(&mut replay, pipes, self.draws, &self.views, issued, masked);
+        scratch.project(
+            &mut replay,
+            pipes,
+            self.draws,
+            &self.views,
+            issued,
+            if masked {
+                ProjectionMode::Character
+            } else {
+                ProjectionMode::Normal
+            },
+        );
         replay
     }
 

@@ -77,7 +77,7 @@ impl Motion {
     }
 }
 
-fn padding(draw: &Instance) -> f32 {
+pub(super) fn padding(draw: &Instance) -> f32 {
     let width = |bits| half::f16::from_bits(bits).to_f32() * 0.1;
     let [a, b, c, d] = draw.widths.to_le_bytes();
     let main = width(u16::from_le_bytes([a, b]));

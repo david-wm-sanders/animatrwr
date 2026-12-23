@@ -1,6 +1,6 @@
 # animatrwr — Compute rasterisation for animated point clouds
 
-**Status** — [Stage 0 verified](#0c--verify-parity) · [Stage 1 measured](#stage-1-results) · Checkpoint A approved · [Stage 2 verified](#stage-2-results) · [Stage 3 verified](#stage-3-results) · [Stage 3.5B measured](#35b-results) · [Windows release verified](#windows-release-verification) · [Stage 4C measured](#4c-results) · [4D approved](#4d2-results) · [Stage 5 complete · Checkpoint B approved](#stage-5-results) · [6A verified](#6a-results) · [6B verified](#6b-results) · [6B.5 A retained](#6b5-results) · [6C verified](#6c-results) · [6D measured](#6d-results) · [Checkpoint C approved](#checkpoint-c-decision) · [7A measured](#7a-results) · [7A.5 reviewed](#7a5-results) · [Plan 33 · Checkpoint E approved](archive/plan_00033_screen_space_outlines.md#stage-10-results)
+**Status** — [Stage 0 verified](#0c--verify-parity) · [Stage 1 measured](#stage-1-results) · Checkpoint A approved · [Stage 2 verified](#stage-2-results) · [Stage 3 verified](#stage-3-results) · [Stage 3.5B measured](#35b-results) · [Windows release verified](#windows-release-verification) · [Stage 4C measured](#4c-results) · [4D approved](#4d2-results) · [Stage 5 complete · Checkpoint B approved](#stage-5-results) · [6A verified](#6a-results) · [6B verified](#6b-results) · [6B.5 A retained](#6b5-results) · [6C verified](#6c-results) · [6D measured](#6d-results) · [Checkpoint C approved](#checkpoint-c-decision) · [7A measured](#7a-results) · [7A.5 reviewed](#7a5-results) · [7B reviewed](#7b-results) · [Plan 33 · Checkpoint E approved](archive/plan_00033_screen_space_outlines.md#stage-10-results)
 
 Can we render **10 million animated points at 60 FPS** while keeping the silhouettes, colours, internal outlines and transparent captures of the billboard renderer? Treat this as a research target. Establish how the cost changes with point count, screen coverage, animation and camera count before choosing a production path.
 
@@ -30,8 +30,8 @@ Can we render **10 million animated points at 60 FPS** while keeping the silhoue
 | 7 | [Cull and cluster points](#stage-7--cull-and-cluster-points) | [Verification and handover](#stage-7-verification-and-handover) |
 | 7A | [Cull whole characters](#7a--cull-whole-characters) | [Measured](#7a-results) |
 | 7A.5 | [Coarse CPU culling and GPU refinement](#7a5--coarse-cpu-culling-and-gpu-refinement) | [Reviewed · Retain posed boxes](#7a5-results) |
-| 7B | [Cull individual bones](#7b--cull-individual-bones) | Next |
-| 7C | [Group nearby points within each bone](#7c--group-nearby-points-within-each-bone) | Pending · Review before 7D |
+| 7B | [Cull individual bones](#7b--cull-individual-bones) | [Reviewed · Keep 7A](#7b-results) |
+| 7C | [Group nearby points within each bone](#7c--group-nearby-points-within-each-bone) | Next · Review before 7D |
 | 7D | [Test hierarchical depth rejection](#7d--test-hierarchical-depth-rejection) | Pending |
 | 7E | [Explore distance-based reduction](#7e--explore-distance-based-reduction) | Optional · Reduced detail |
 | 8 | [Scale to millions of points](#stage-8--scale-to-millions-of-points) | Pending · D |
@@ -1028,13 +1028,56 @@ The largest GPU A/A median difference was 4.3 µs. The Vulkan pair regressed by 
 
 ### 7B — Cull individual bones
 
-- [ ] Start with the [7A.5 review choice](#7a5--coarse-cpu-culling-and-gpu-refinement). Compare GPU bone tests using all five planes with testing only the indicated planes. Skip fully inside draws when building frustum masks. A bone needed by any consuming view still needs skinning.
-
-- [ ] Reuse the bind-space boxes in [BoneBounds](../../crates/bevy_voxel_anim/src/bounds.rs). Transform each occupied bone’s box by its current skin and world matrices. Cover the wider billboard footprint and the outline depth shift. Check skinning bypass, non-uniform scale and invalid transforms.
-- [ ] Start with a per-bone visibility mask and stable point indices. Distinguish reading a point to identify its bone from actually transforming it. Compare skipping lanes with scheduling only the visible bone ranges if the masked pass still does substantial work.
-- [ ] Zoom the running pink cowboy until only the torso fills the frame. Check a raised hand, crossed limbs, the hat, boots, edge-only outlines and animation blends. Repeat with a second camera that still sees the hidden limbs.
+- [x] Start with the [7A.5 review choice](#7a5--coarse-cpu-culling-and-gpu-refinement). Compare GPU bone tests using all five planes with testing only the indicated planes. Skip fully inside draws when building frustum masks. A bone needed by any consuming view still needs skinning.
+- [x] Reuse the bind-space boxes in [BoneBounds](../../crates/bevy_voxel_anim/src/bounds.rs). Transform each occupied bone’s box by its current skin and world matrices. Cover the wider billboard footprint and the outline depth shift. Check skinning bypass, non-uniform scale and invalid transforms.
+- [x] Start with a per-bone visibility mask and stable point indices. Distinguish reading a point to identify its bone from actually transforming it. Compare skipping lanes with scheduling only the visible bone ranges if the masked pass still does substantial work.
+- [x] Zoom the running pink cowboy until only the torso fills the frame. Check a raised hand, crossed limbs, the hat, boots, edge-only outlines and animation blends. Repeat with a second camera that still sees the hidden limbs.
 
 **Review** — Compare with the chosen CPU baseline alone and retain 7A as a reference. Count bounds tested, point records read, transformations skipped and the cost of building and uploading masks. Keep the simpler path if whole-character rejection already captures the benefit.
+
+#### 7B results
+
+**Review decision · Keep 7A’s posed character boxes as the baseline for 7C.** Bone masks preserved the projected records, but even the boots close-up took roughly twice as long after skipping 66% of transforms. Keep the bone tests in the standalone harness. In 7C, measure the cost of grouping and remapping points with rejection disabled first.
+
+**Method.** The [replay](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/tests/standalone/raster/tiles/compact/surface/review/timing/culling/cases/bones.rs) starts from 7A’s surviving draws. The [GPU test](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/tests/standalone/raster/tiles/compact/surface/review/timing/culling/cases/bones.wesl) assigns one 32-lane group per draw and view. Each occupied lane transforms a bind box by the current skin and world matrices, projects its half axes onto each plane normal and includes billboard and outline margins. Keep tangencies and uncertain cases. Use 7A.5’s corrected near plane. Skin the union of all views and project each view’s own mask.
+
+| Variant | Work after CPU selection |
+| --- | --- |
+| Posed | Run 7A unchanged. Repeat the same path for A/A and the in-series control. |
+| Five | Test five planes for every bounded survivor. Read each point’s bone before deciding whether to skin or project it. |
+| Reduced | Seed fully inside draws directly. Test only remaining planes on intersecting draws. Keep all occupied bones when bounds are missing. With no jobs, replay 7A unchanged. |
+| Ranges | Use reduced masks. Launch a group per bone slot for skinning and per slot and layer for projection. Hidden groups exit before point reads. Retained groups read a local ID per point to preserve rank. Static tables cost 4 bytes per point plus 136 bytes per draw. Empty groups still launch. |
+| Refresh | Run reduced with four queue writes per active frame for mask seeds, jobs, planes and world matrices, even when unchanged. |
+
+**Correctness.** All four variants agreed on the per-view masks and their union across 17 [scenes](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/tests/standalone/raster/tiles/compact/surface/review/timing/culling/cases/bones/fixtures.rs) on both backends. Retained centres matched the unculled control and skipped centres stayed cleared. Each view’s 24-byte projection records matched the unculled control byte for byte, including ranks, coverage, depth and colour. The edge fixture kept 854 outline samples with zero main samples. These checks cover the input to rasterisation. They exclude final compositing.
+
+| Scene | Occupied boxes tested, five → reduced | Plane test ceiling, five → reduced | Skin points, posed → retained | Saved |
+| --- | ---: | ---: | ---: | ---: |
+| Torso | 17 → 17 | 85 → 85 | 1,923 → 1,377 | 28.4% |
+| Torso and wide camera | 34 → 17 | 170 → 85 | 1,923 → 1,923 | 0% |
+| Boots | 17 → 17 | 85 → 51 | 1,923 → 654 | 66.0% |
+| Full grid | 4,652 → 0 | 23,260 → 0 | 577,013 → 577,013 | 0% |
+| Partial grid | 3,581 → 527 | 17,905 → 595 | 436,478 → 407,909 | 6.5% |
+| Disjoint views | 1,490 → 408 | 7,450 → 578 | 172,489 → 156,508 | 9.3% |
+
+The raised hand kept 774 points, the hat 1,050 and crossed limbs all 1,923. Adding a wide camera to either the raised hand or torso restored all 1,923 transforms while preserving the cropped view’s mask. The blend, skinning bypass, non-uniform scale, singular fallback and empty selection also passed. See [per-view counts](ref/plan_00025_bones_views.csv) and [work records](ref/plan_00025_bones_work.csv).
+
+**GPU time through projection, µs.** Each cell averages the forward and reverse medians. The first number is Vulkan and the second DX12. Includes mask reset and testing when active, skinning, clears and both Classic projection layers. See [both orders, controls, phase medians, serial latency and p95](ref/plan_00025_bones_timing.csv).
+
+| Scene | Posed | Five | Reduced | Ranges |
+| --- | ---: | ---: | ---: | ---: |
+| Torso | 15.0 / 8.2 | 29.0 / 17.7 | 29.1 / 18.1 | 27.4 / 15.1 |
+| Torso and wide camera | 15.4 / 8.3 | 29.1 / 18.2 | 29.3 / 18.2 | 29.2 / 15.3 |
+| Boots | 15.0 / 8.1 | 29.1 / 16.8 | 29.0 / 16.2 | 27.3 / 15.1 |
+| Partial grid | 401.6 / 363.8 | 412.5 / 389.0 | 427.3 / 386.9 | 717.4 / 693.8 |
+| Disjoint views | 184.0 / 294.6 | 203.9 / 290.7 | 204.2 / 291.3 | 316.0 / 483.7 |
+
+- **Partial grid.** The reduced pass issued 31 jobs for 211 surviving draws. It still inspected 436,478 point records for skinning and the same count per projection layer. Ranges visited 407,909 per pass or layer, plus the ID lookups. These counts describe logical accesses. Physical memory traffic was not measured. Vulkan skinning saved about 1.7 µs, while masking took 12.1 µs and projection grew by about 18 µs. The slowdown held in both orders on both APIs.
+- **Disjoint views.** Reduced saved 3.3 µs on DX12, but serial latency increased from 577 to 591 µs. Vulkan took 20.2 µs longer on the GPU. Neither close-up nor grid measurements justify adopting an extra pass.
+- **Controls.** Whole character and full grid bypass reduced testing. Full-grid A/A medians differed by 254 µs on Vulkan and 314 µs on DX12 in forward order. Exclude those runs from performance conclusions. The [timing CSV](ref/plan_00025_bones_timing.csv) retains them.
+- **Changing inputs.** Reduced job construction took about 2.6 µs on the partial grid, measured separately. Refresh wrote 20,800 bytes, compared with 26,560 bytes of inputs for five. Partial-grid serial latency changed from 741 to 795 µs on DX12 and 848 to 783 µs on Vulkan. Queue writes precede GPU timestamps. The serial comparison includes encode, submit and synchronisation noise, so it cannot isolate transfer time.
+
+**Reproduction · `6e6c6f3` plus 7B.** Follow [7A’s release and guard settings](#7a-results) with `profile_bone_culling` on the RTX 5070 Ti, driver 617.42. Both final pilots and all four measured runs recovered. Peak board memory above idle during measurement was 222 MiB on Vulkan and 455 MiB on DX12. See `target/compute-rasterisation/6e6c6f3/{pilot2,forward,reverse}-{vulkan,dx12}/`. Historical staged captures matched 23/23 retained hashes per backend by bytes only. Release library tests passed (208 passed, 133 ignored), workspace formatting passed and focused release Clippy retained the 45 existing warnings.
 
 ### 7C — Group nearby points within each bone
 

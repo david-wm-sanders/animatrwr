@@ -159,6 +159,16 @@ fn count(n: usize) -> u32 {
     u32::try_from(n).unwrap()
 }
 
+enum ProjectionMode<'a> {
+    Normal,
+    Character,
+    Bones {
+        kernel: &'a ComputePipeline,
+        masks: &'a Buffer,
+        ranges: Option<&'a [Buffer; 2]>,
+    },
+}
+
 impl Scratch {
     fn new(r: &Rasteriser, points: &[VoxelPoint], draws: &[Instance], views: usize) -> Self {
         let mut total = 0;
@@ -295,10 +305,15 @@ impl Scratch {
         draws: &[Instance],
         views: &[View],
         selected: &Masks,
-        masked: bool,
+        mode: ProjectionMode,
     ) {
         let gpu = &pipes.renderer.gpu;
-        let pipeline = pipes.project[usize::from(masked)].clone();
+        let pipeline = match mode {
+            ProjectionMode::Normal => &pipes.project[0],
+            ProjectionMode::Character => &pipes.project[1],
+            ProjectionMode::Bones { kernel, .. } => kernel,
+        }
+        .clone();
         let mut groups = Vec::new();
         let mut clear = Vec::new();
         for (v, view) in views.iter().enumerate() {
@@ -308,7 +323,9 @@ impl Scratch {
             replay.bytes += records.size();
             // A rejected draw must leave zero footprints for the flat bin scan.
             // Skip clearing only when every rank is overwritten unconditionally.
-            if masked || (0..draws.len()).any(|i| !selected.has(v + 1, i)) {
+            if !matches!(mode, ProjectionMode::Normal)
+                || (0..draws.len()).any(|i| !selected.has(v + 1, i))
+            {
                 clear.push(records.clone());
             }
             for (i, d) in draws.iter().enumerate() {
@@ -326,7 +343,9 @@ impl Scratch {
                     flags: d.flags,
                     // Only the GPU selection shader reads the slot address.
                     // Carry 7A.5 plane bits in the same word for future refinement.
-                    phase: if selected.planes.is_empty() {
+                    phase: if matches!(mode, ProjectionMode::Bones { .. }) {
+                        count((v + 1) * draws.len() + i)
+                    } else if selected.planes.is_empty() {
                         count((v + 1) * selected.stride * 32 + i)
                     } else {
                         u32::from(selected.planes[v * draws.len() + i])
@@ -347,13 +366,19 @@ impl Scratch {
                     (2, &self.points),
                     (3, records),
                 ];
-                if masked {
-                    inputs.push((15, &self.masks));
+                let mut groups_x = count(d.points.len()).div_ceil(THREADS);
+                match mode {
+                    ProjectionMode::Normal => {}
+                    ProjectionMode::Character => inputs.push((15, &self.masks)),
+                    ProjectionMode::Bones { masks, ranges, .. } => {
+                        inputs.push((5, masks));
+                        if let Some([spans, ids]) = ranges {
+                            inputs.extend([(8, spans), (9, ids)]);
+                            groups_x = count(MAX_BONES);
+                        }
+                    }
                 }
-                groups.push((
-                    bind(gpu, &pipeline, &inputs),
-                    count(d.points.len()).div_ceil(THREADS),
-                ));
+                groups.push((bind(gpu, &pipeline, &inputs), groups_x));
             }
         }
         replay.calls += count(groups.len());
