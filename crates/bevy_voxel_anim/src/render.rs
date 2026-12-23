@@ -144,7 +144,11 @@ fn register_paths(app: &mut App) {
     if compute {
         bevy::asset::embedded_asset!(app, "skin_centres.wesl");
     }
-    if request.path() == VoxelPath::ComputeDirect {
+    let surfaces = matches!(
+        request.path(),
+        VoxelPath::ComputeDirect | VoxelPath::ComputeIndirect
+    );
+    if surfaces {
         bevy::asset::embedded_asset!(app, "surface_composite.wesl");
     }
     if visibility {
@@ -164,14 +168,16 @@ fn register_paths(app: &mut App) {
     if visibility {
         visibility::register(render, request.gpu_visibility());
     }
+    if surfaces {
+        surface::register(render);
+    }
     match request.path() {
         VoxelPath::ComputeIndirect if request.compacts_voxels() => {
             indirect::hybrid::register(render);
         }
         VoxelPath::ComputeIndirect => indirect::register(render),
         VoxelPath::GpuIndirect => indirect::gpu::register(render),
-        VoxelPath::ComputeDirect => surface::register(render),
-        VoxelPath::VertexDirect => {}
+        VoxelPath::ComputeDirect | VoxelPath::VertexDirect => {}
     }
 }
 
@@ -269,7 +275,7 @@ fn startup_only_installs_requested_render_resources() {
         world.run_schedule(RenderStartup);
         assert_eq!(
             world.contains_resource::<surface::Surfaces>(),
-            path == ComputeDirect
+            matches!(path, ComputeDirect | ComputeIndirect)
         );
         assert_eq!(
             world.contains_resource::<indirect::hybrid::Hybrid>(),

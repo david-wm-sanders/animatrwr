@@ -22,6 +22,7 @@ pub(crate) struct RenderPreparation<'w> {
 struct PreparedDraw {
     slot: PoseSlot,
     bounds: BoneBounds,
+    capsule: crate::proximity::CameraCapsule,
     buffers: BillboardBuffers,
 }
 
@@ -49,6 +50,7 @@ impl RenderPreparation<'_> {
         Ok(Some(PreparedDraw {
             slot,
             bounds: geometry.bounds,
+            capsule: crate::proximity::CameraCapsule::from_model(model),
             buffers: BillboardBuffers {
                 points: geometry.points,
                 poses,
@@ -84,6 +86,7 @@ pub(crate) fn prepare(
         let PreparedDraw {
             slot,
             bounds,
+            capsule,
             buffers,
         } = match render.prepare(&assets, pending) {
             Ok(None) => continue,
@@ -102,6 +105,7 @@ pub(crate) fn prepare(
 
         commands.spawn((
             slot.tag(),
+            capsule,
             SkinnedUniforms::default(),
             BillboardDraw { point_count },
             buffers,

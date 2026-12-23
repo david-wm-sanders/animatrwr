@@ -1,4 +1,4 @@
-//! Private, per-camera surface storage for one fading compute/direct draw.
+//! One private attachment pair per camera, reused by its fading draws.
 //! Freeze the route after preparation so the opaque and private passes agree.
 mod composite;
 mod ownership;
@@ -6,7 +6,7 @@ mod ownership;
 mod tests;
 
 use super::{BillboardBuffers, BillboardDraw};
-use crate::{SurfaceFade, VoxelSurfaceOpacity};
+use crate::{SurfaceFade, VoxelCameraFade, VoxelSurfaceOpacity, proximity::CameraCapsule};
 use bevy::{
     camera::MainPassResolutionOverride,
     core_pipeline::schedule::Core3d,
@@ -38,6 +38,8 @@ struct SurfaceRequest {
     opacity: f32,
     edge: f32,
     width: f32,
+    distance: f32,
+    hidden: bool,
 }
 
 impl SurfaceRequest {
@@ -47,6 +49,8 @@ impl SurfaceRequest {
             opacity,
             edge: 0.,
             width: 0.,
+            distance: 0.,
+            hidden: false,
         };
         match fade {
             SurfaceFade::Uniform(opacity) => {
@@ -76,10 +80,9 @@ impl SurfaceRequest {
                 }
                 let edge = start.lerp(end, progress);
                 edge.is_finite().then_some(Self {
-                    draw,
-                    opacity: 1.,
                     edge,
                     width,
+                    ..uniform(1.)
                 })
             }
         }
@@ -88,21 +91,69 @@ impl SurfaceRequest {
 
 /// Both camera keys and draw IDs refer to render entities after extraction.
 #[derive(Resource, Default)]
-struct Requests(EntityHashMap<SurfaceRequest>);
+struct Requests(EntityHashMap<Vec<SurfaceRequest>>);
+
+type FadeCamera = (
+    RenderEntity,
+    &'static GlobalTransform,
+    Option<&'static VoxelSurfaceOpacity>,
+    Has<VoxelCameraFade>,
+);
+type FadeFilter = (
+    With<Camera3d>,
+    Or<(With<VoxelSurfaceOpacity>, With<VoxelCameraFade>)>,
+    Without<crate::BillboardCapture>,
+);
+type CapsuleDraw = (
+    RenderEntity,
+    &'static CameraCapsule,
+    &'static GlobalTransform,
+);
 
 fn extract(
-    cameras: Extract<Query<(RenderEntity, &VoxelSurfaceOpacity), With<Camera3d>>>,
+    cameras: Extract<Query<FadeCamera, FadeFilter>>,
     characters: Extract<Query<&Children, With<crate::components::SkeletonData>>>,
     draws: Extract<Query<RenderEntity, With<BillboardDraw>>>,
+    capsules: Extract<Query<CapsuleDraw, With<BillboardDraw>>>,
     mut requests: ResMut<Requests>,
 ) {
     requests.0.clear();
-    for (camera, effect) in &cameras {
-        if let Ok(children) = characters.get(effect.character)
-            && let Some(draw) = children.iter().find_map(|child| draws.get(child).ok())
-            && let Some(request) = SurfaceRequest::new(draw, effect.fade)
-        {
-            requests.0.insert(camera, request);
+    for (camera, eye, effect, enabled) in &cameras {
+        let mut manual = effect.and_then(|fx| {
+            let children = characters.get(fx.character).ok()?;
+            let draw = children.iter().find_map(|child| draws.get(child).ok())?;
+            SurfaceRequest::new(draw, fx.fade)
+        });
+        let mut pending = Vec::new();
+        if enabled {
+            for (draw, capsule, world) in &capsules {
+                let distance = capsule.distance(world, eye.translation());
+                if !distance.is_finite() {
+                    continue;
+                }
+                let factor = CameraCapsule::opacity(distance);
+                if let Some(request) = manual.as_mut().filter(|m| m.draw == draw) {
+                    request.opacity *= factor;
+                    request.distance = distance;
+                    request.hidden = factor == 0.;
+                } else if factor < 1. {
+                    pending.push(SurfaceRequest {
+                        draw,
+                        opacity: factor,
+                        edge: 0.,
+                        width: 0.,
+                        distance,
+                        hidden: factor == 0.,
+                    });
+                }
+            }
+        }
+        pending.extend(manual);
+        if enabled || !pending.is_empty() {
+            // In the viewer grid the 65-unit spacing keeps the 25-unit
+            // transition regions disjoint. Order independent actors far first.
+            pending.sort_by(|a, b| b.distance.total_cmp(&a.distance).then(a.draw.cmp(&b.draw)));
+            requests.0.insert(camera, pending);
         }
     }
 }
@@ -131,8 +182,8 @@ fn eligible(size: UVec2, viewport: UVec4, samples: u32, limit: u32) -> bool {
 struct Attachments {
     owner: CachedTexture,
     depth: CachedTexture,
-    bindings: Option<composite::Bindings>,
-    ready: Option<ownership::Ready>,
+    bindings: EntityHashMap<composite::Bindings>,
+    ready: Vec<ownership::Ready>,
 }
 
 impl Attachments {
@@ -156,8 +207,8 @@ impl Attachments {
         Self {
             owner: allocate("Voxel surface owner", OWNER),
             depth: allocate("Voxel surface depth", DEPTH),
-            bindings: None,
-            ready: None,
+            bindings: default(),
+            ready: default(),
         }
     }
 }
@@ -166,14 +217,25 @@ impl Attachments {
 pub(super) struct Surfaces {
     limit: u32,
     views: EntityHashMap<Attachments>,
+    hidden: EntityHashMap<bevy::ecs::entity::EntityHashSet>,
 }
 
 impl Surfaces {
+    pub(super) fn routes(&self, camera: Entity) -> (usize, usize) {
+        (
+            self.hidden.get(&camera).map_or(0, |draws| draws.len()),
+            self.views.get(&camera).map_or(0, |pair| pair.ready.len()),
+        )
+    }
+
     pub(super) fn diverts(&self, camera: Entity, draw: Entity) -> bool {
-        self.views
+        self.hidden
             .get(&camera)
-            .and_then(|pair| pair.ready.as_ref())
-            .is_some_and(|ready| ready.draw == draw)
+            .is_some_and(|draws| draws.contains(&draw))
+            || self
+                .views
+                .get(&camera)
+                .is_some_and(|pair| pair.ready.iter().any(|ready| ready.draw == draw))
     }
 }
 
@@ -204,6 +266,7 @@ impl FromWorld for Surfaces {
                 0
             },
             views: default(),
+            hidden: default(),
         }
     }
 }
@@ -230,7 +293,8 @@ fn prepare(
     >,
     draws: Query<&MainEntity, With<BillboardBuffers>>,
 ) {
-    requests.0.retain(|&camera, request| {
+    surfaces.hidden.clear();
+    requests.0.retain(|&camera, pending| {
         let Ok((camera_data, view, msaa, target, depth, visible)) = views.get(camera) else {
             return false;
         };
@@ -238,9 +302,6 @@ fn prepare(
             camera_data.physical_target_size,
             target.sampled_main_texture(),
         ) else {
-            return false;
-        };
-        let Ok(&main) = draws.get(request.draw) else {
             return false;
         };
         let extent = Extent3d {
@@ -254,11 +315,33 @@ fn prepare(
             || [colour, depth.texture()]
                 .iter()
                 .any(|t| t.sample_count() != SAMPLES || t.size() != extent)
-            || !visible
-                .get::<BillboardDraw>()
-                .is_some_and(|class| class.entity_pair_is_visible(request.draw, main))
         {
             return false;
+        }
+        let Some(class) = visible.get::<BillboardDraw>() else {
+            return false;
+        };
+        pending.retain(|request| {
+            let Ok(&main) = draws.get(request.draw) else {
+                return false;
+            };
+            if !class.entity_pair_is_visible(request.draw, main) {
+                return false;
+            }
+            if request.hidden {
+                surfaces
+                    .hidden
+                    .entry(camera)
+                    .or_default()
+                    .insert(request.draw);
+                return false;
+            }
+            true
+        });
+        if pending.is_empty() {
+            // Warm the camera pipelines without allocating surface textures.
+            surfaces.views.remove(&camera);
+            return true;
         }
         if !surfaces.views.get(&camera).is_some_and(|pair| {
             pair.owner.texture.size() == extent && pair.depth.texture.size() == extent

@@ -34,6 +34,7 @@ enum ViewerMode {
     Interactive {
         window_size: Option<(u32, u32)>,
         show_rot_cycle: bool,
+        near_camera_fade: bool,
     },
     Benchmark {
         headless: bool,
@@ -209,6 +210,22 @@ fn prepare_viewer(app: &mut App, request: &ViewerRequest) -> Result<(), Selectio
     ) {
         app.insert_resource(ShowRotationCycle);
     }
+    if matches!(
+        request.mode,
+        ViewerMode::Interactive {
+            near_camera_fade: true,
+            ..
+        }
+    ) {
+        app.add_systems(
+            PostStartup,
+            |mut commands: Commands, camera: Single<Entity, With<IsDefaultUiCamera>>| {
+                commands
+                    .entity(*camera)
+                    .insert(bevy_voxel_anim::VoxelCameraFade);
+            },
+        );
+    }
     if let Some(language) = request.language {
         app.insert_resource(language);
     }
@@ -296,6 +313,7 @@ mod tests {
         let interactive = |window_size| ViewerMode::Interactive {
             window_size,
             show_rot_cycle: false,
+            near_camera_fade: false,
         };
         let fullscreen = viewer_window(interactive(None));
         assert_eq!(

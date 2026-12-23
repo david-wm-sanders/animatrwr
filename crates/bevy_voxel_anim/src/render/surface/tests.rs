@@ -3,6 +3,7 @@ mod cost;
 mod overlap;
 mod owners;
 mod parity;
+mod proximity;
 mod readback;
 mod recovery;
 mod resolve;
@@ -215,7 +216,7 @@ fn assert_unchanged(app: &mut App, camera: Entity, baseline: &[u8]) {
 
 fn ids(app: &App, camera: Entity, draw: Entity, opacity: f32, size: UVec2) -> [TextureId; 2] {
     let camera = app.world().get::<RenderEntity>(camera).unwrap().id();
-    let request = &app.sub_app(RenderApp).world().resource::<Requests>().0[&camera];
+    let request = &app.sub_app(RenderApp).world().resource::<Requests>().0[&camera][0];
     assert_eq!(
         request.draw,
         app.world().get::<RenderEntity>(draw).unwrap().id()

@@ -42,7 +42,7 @@ pub struct VoxelViewReport {
     pub available: Option<VoxelPath>,
     /// Whether CPU-counted indirect runs can be native.
     pub indirect_support: VoxelIndirectSupport,
-    /// Number of billboards in the view before checking bindings.
+    /// Visible billboards after fully hidden proximity draws are removed.
     pub expected: usize,
     /// Vertex-skinned direct draws.
     pub vertex: u32,
@@ -193,15 +193,29 @@ impl Counts {
         .fetch_add(n, Relaxed);
         self.calls.fetch_add(1, Relaxed);
     }
-    fn finish(&self, work: VoxelSkinningWork, issue: Option<VoxelRenderIssue>) -> VoxelViewReport {
+    fn finish(
+        &self,
+        work: VoxelSkinningWork,
+        issue: Option<VoxelRenderIssue>,
+        hidden: usize,
+        private: usize,
+    ) -> VoxelViewReport {
         let mut r = self.report;
+        r.expected = r.expected.saturating_sub(hidden);
         r.work = work;
         r.vertex = self.vertex.load(Relaxed);
         r.compute = self.compute.load(Relaxed);
         r.indirect = self.indirect.load(Relaxed);
         r.compacted = self.compacted.load(Relaxed);
         r.calls = self.calls.load(Relaxed);
-        if r.expected > 0 && !r.matches_request() && r.issue.is_none() {
+        // An intentional camera fade uses compute/direct for its private
+        // surface even if every opaque draw uses indirect submission.
+        let intentional = private > 0
+            && r.requested == VoxelPath::ComputeIndirect
+            && r.compute as usize == private
+            && r.vertex == 0
+            && r.submitted() == r.expected;
+        if !intentional && r.expected > 0 && !r.matches_request() && r.issue.is_none() {
             r.issue = Some(issue.unwrap_or_else(|| match r.active() {
                 None if r.submitted() == 0 => VoxelRenderIssue::Pending,
                 None if r.submitted() != r.expected => VoxelRenderIssue::Incomplete,
@@ -314,6 +328,7 @@ fn begin(
 fn publish(
     mut main: ResMut<MainWorld>,
     audit: Option<Res<Audit>>,
+    surfaces: Option<Res<super::surface::Surfaces>>,
     prepared: Option<Res<super::skinning::Prepared>>,
 ) {
     let mut status = main.resource_mut::<VoxelRenderStatus>();
@@ -326,10 +341,10 @@ fn publish(
         .map(|p| (p.work, p.issue))
         .unwrap_or_default();
     // Reuse the vector while comparing each report with the same camera last frame.
-    let reports = audit
-        .views
-        .values()
-        .map(|counts| counts.finish(work, issue));
+    let reports = audit.views.iter().map(|(&camera, counts)| {
+        let (hidden, private) = surfaces.as_ref().map_or((0, 0), |s| s.routes(camera));
+        counts.finish(work, issue, hidden, private)
+    });
     for (index, report) in reports.enumerate() {
         if let Some(offset) = status.0[index..]
             .iter()

@@ -160,6 +160,8 @@ Both flags default to `auto`. Auto currently selects vertex skinning and direct 
 
 **Experimental GPU submission.** For `view` and `benchmark` only, try `--graphics medium --submission gpu-indirect`. The GPU skips characters outside all active cameras and builds the visible draws and their counts separately for each view. This requires native indirect count support. On DX12, use `--submission indirect` instead because GPU-counted draws can lose visible characters. F12 uses direct draws on its capture camera.
 
+Try `cargo dev -- view soldier_cowboy_pink -a running --graphics high --near-camera-fade` to fade nearby characters in single view and LAB BENCH. Each character and its outline disappear within 12.5 world units of its vertical body axis and return to full visibility at 25 units. This opt-in trial also works with Medium direct or indirect. F12, CLI exports and timed benchmarks keep their usual rendering.
+
 **High** adds [per-voxel visibility](tools/voxel-visibility/README.md#try-high-in-the-viewer) to Medium indirect in `view` and `benchmark`. Try `cargo dev -- view --graphics high` or `animatrwr benchmark --headless --graphics high`. High selects indirect submission automatically. Compaction requires Vulkan or DX12 with 4× MSAA. The viewer can fall back to ordinary drawing, while timed High runs require compacted draws.
 
 On Windows, Vulkan is preferred when both backends rank equally. To try DX12 in PowerShell, set `$env:WGPU_BACKEND = 'dx12'` before launching. Run `Remove-Item Env:WGPU_BACKEND` to restore automatic selection.

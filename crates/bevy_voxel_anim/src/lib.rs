@@ -32,6 +32,7 @@ mod plugin_tests;
 mod point_buffer;
 mod point_pool;
 mod poses;
+mod proximity;
 mod render;
 mod rotation;
 mod strategy;
@@ -56,7 +57,7 @@ pub use bevy_rwr_assets::{VoxelPoint, VoxelPosition, VoxelPositionError};
 pub use bounds::BoneBounds;
 pub use cache::{VoxelCount, VoxelGeometryCache};
 use components::AnimationFinished;
-pub use components::{SurfaceFade, VoxelSurfaceOpacity};
+pub use components::{SurfaceFade, VoxelCameraFade, VoxelSurfaceOpacity};
 pub use error::{
     AllocationError, BillboardError, BoundsError, SnapshotError, TransportRangeError,
     VoxelSpawnError,
@@ -74,8 +75,8 @@ pub use spawn::{spawn_voxel_character, spawn_voxel_character_with_playback};
 pub mod prelude {
     pub use crate::{
         LoopMode, PoseSampler, RotationMethod, RotationSettings, SurfaceFade, TransportRange,
-        VoxelAnimPlugin, VoxelAnimSet, VoxelPlaybackPlugin, VoxelRenderSettings, VoxelSpawnError,
-        VoxelSpawnSet, VoxelSurfaceOpacity,
+        VoxelAnimPlugin, VoxelAnimSet, VoxelCameraFade, VoxelPlaybackPlugin, VoxelRenderSettings,
+        VoxelSpawnError, VoxelSpawnSet, VoxelSurfaceOpacity,
         components::{
             AnimationFinished, AnimationPlayer, AnimationSet, ClipTransition,
             PendingVoxelCharacter, SkeletonData, VoxelModelRef, VoxelSpawnFailed,

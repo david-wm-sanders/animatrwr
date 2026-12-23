@@ -270,7 +270,7 @@ impl Trial {
         let table = world.resource::<CharacterTable>();
         let pages = world.resource::<RenderAssets<GpuShaderBuffer>>();
         let inputs = [a, b].map(|surface| {
-            let draw = surface.ready.as_ref().unwrap().draw;
+            let draw = surface.ready.first().unwrap().draw;
             let buffers = world.get::<BillboardBuffers>(draw).unwrap();
             let (slot, row, _) = table.ready_row(draw).unwrap();
             let page = &pages.get(buffers.points.id()).unwrap().buffer;

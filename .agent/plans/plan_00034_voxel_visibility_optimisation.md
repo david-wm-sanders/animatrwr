@@ -96,8 +96,12 @@ Working tree based on `a5f0ca2`. High and compacted benchmarks use a 16 px per-l
 
 **Decision · [Option D, uniform capsule fade](plan_00018_voxel_rendering.md#7c7e--near-camera-surface-fade).** Keep the effect off during cutoff measurements. Evaluate camera distance to each character’s capsule axis once per view. The fade is independent of projected width, screen resolution and the 16 px cutoff.
 
-- [ ] Exclude partially faded characters from opaque occluders and skip fully hidden characters for that view. Restore ordinary eligibility at full proximity opacity, respecting other effects. Invalidate cached visibility when occluder membership changes.
-- [ ] Check background winners against unfiltered drawing with the same fade. Cross the fade range and 16 px cutoff independently in both directions. Verify that a second view keeps its own occluders.
+- [x] Exclude partially faded characters from opaque occluders and skip fully hidden characters for that view. Restore ordinary eligibility at full proximity opacity, respecting other effects. Invalidate cached visibility when occluder membership changes.
+- [x] Check background winners against unfiltered drawing with the same fade. Cross the fade range and 16 px cutoff independently in both directions. Verify that a second view keeps its own occluders.
+
+**Original 8–20 unit opt-in check · `a308fa7` plus [7C.7E](plan_00018_voxel_rendering.md#7c7e--near-camera-surface-fade).** The renderer rebuilds indirect membership before compaction every frame. No cached occluders survive a change. The [camera case](../../crates/bevy_voxel_anim/src/render/surface/tests/proximity.rs) crossed 20 → 14 → 8 → 14 → 20 units at 45°, 10° and 45° vertical FOV. At the midpoint the rear panda’s central billboards project to roughly 4 → 21 → 4 px. High compacted both opaque draws at 20 and only the panda at 14 and 8. All captures matched unfiltered Medium direct and indirect on both backends. A second camera restored ordinary indirect submission in both views and retained its own opaque cowboy. The independent 16 px limit is unchanged.
+
+**12.5–25 unit trial.** Repeated the 45° → 10° → 45° check at 25 → 18.75 → 12.5 → 18.75 → 25 units. All 20 camera hashes matched across the same six paths. The 16 px cutoff remains independent.
 
 ### Controlled camera sweep
 

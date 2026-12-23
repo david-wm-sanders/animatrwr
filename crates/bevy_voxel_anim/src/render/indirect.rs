@@ -332,10 +332,11 @@ fn prepare(
     functions: Res<DrawFunctions<Opaque3d>>,
     views: Query<(Entity, &ExtractedView, Has<NoIndirectDrawing>)>,
     state: DrawState,
-    characters: Res<CharacterTable>,
-    indices: Res<SharedIndexBuffer>,
+    geometry: (Res<CharacterTable>, Res<SharedIndexBuffer>),
     mut groups: ResMut<DrawGroups>,
+    surfaces: Res<super::surface::Surfaces>,
 ) {
+    let (characters, indices) = geometry;
     groups.members.clear();
     groups.runs.clear();
     #[cfg(test)]
@@ -363,6 +364,11 @@ fn prepare(
                 continue;
             };
             groups.append_bin(bin.entities.iter().map(|(&main, &entity)| {
+                // Exclude private and hidden draws before both indirect
+                // batching and High's visibility/occluder dispatch.
+                if surfaces.diverts(view, entity) {
+                    return None;
+                }
                 let posed = state.posed_draw(entity)?;
                 let character = characters.draw(entity)?;
                 let (buffer, format, index_count) = indices.prefix(posed.point_count)?;

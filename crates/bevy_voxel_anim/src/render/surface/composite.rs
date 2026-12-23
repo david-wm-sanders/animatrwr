@@ -110,12 +110,13 @@ impl Composite<'_> {
     pub(super) fn bind(
         &self,
         pair: &mut Attachments,
+        draw: Entity,
         page: &Buffer,
         centres: &Buffer,
         words: [u32; 8],
         pipeline: &RenderPipeline,
     ) -> BindGroup {
-        if let Some(bindings) = &mut pair.bindings
+        if let Some(bindings) = pair.bindings.get_mut(&draw)
             && bindings.page == page.id()
             && bindings.centres == centres.id()
         {
@@ -142,13 +143,16 @@ impl Composite<'_> {
                 centres.as_entire_binding(),
             )),
         );
-        pair.bindings = Some(Bindings {
-            page: page.id(),
-            centres: centres.id(),
-            group: group.clone(),
-            buffer,
-            words,
-        });
+        pair.bindings.insert(
+            draw,
+            Bindings {
+                page: page.id(),
+                centres: centres.id(),
+                group: group.clone(),
+                buffer,
+                words,
+            },
+        );
         group
     }
 }

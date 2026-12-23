@@ -32,6 +32,11 @@ pub(super) struct ViewArgs {
     /// Show the rotation button and enable F6.
     #[arg(long)]
     pub show_rot_cycle: bool,
+
+    /// Trial whole-character fading near the camera in single view and LAB BENCH.
+    /// Requires Medium or High with 4x MSAA and direct or indirect submission.
+    #[arg(long, help_heading = "Graphics")]
+    pub near_camera_fade: bool,
 }
 
 impl ViewArgs {
@@ -44,8 +49,21 @@ impl ViewArgs {
         let (package, rotation) = self.character.into_settings(discovery);
         let requested =
             model.is_some() || self.animation.is_some() || self.time.is_some() || self.paused;
+        let preferences = graphics.resolve(bevy_voxel_anim::VoxelFallback::Allow)?;
+        if self.near_camera_fade
+            && !matches!(
+                preferences.path(),
+                bevy_voxel_anim::VoxelPath::ComputeDirect
+                    | bevy_voxel_anim::VoxelPath::ComputeIndirect
+            )
+        {
+            return Err(clap::Error::raw(
+                clap::error::ErrorKind::ArgumentConflict,
+                "Use --near-camera-fade with --graphics medium or high and without --submission gpu-indirect.",
+            ));
+        }
         Ok(ViewerRequest {
-            preferences: graphics.resolve(bevy_voxel_anim::VoxelFallback::Allow)?,
+            preferences,
             requested: graphics.labels(),
             startup: requested.then_some(ViewerStartup {
                 model,
@@ -59,6 +77,7 @@ impl ViewArgs {
             mode: ViewerMode::Interactive {
                 window_size: self.window_size,
                 show_rot_cycle: self.show_rot_cycle,
+                near_camera_fade: self.near_camera_fade,
             },
         })
     }

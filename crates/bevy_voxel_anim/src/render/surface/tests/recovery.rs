@@ -44,7 +44,7 @@ fn active(app: &App, camera: Entity) -> bool {
     surfaces(app)
         .views
         .get(&view)
-        .is_some_and(|p| p.ready.is_some())
+        .is_some_and(|p| !p.ready.is_empty())
 }
 
 #[test]

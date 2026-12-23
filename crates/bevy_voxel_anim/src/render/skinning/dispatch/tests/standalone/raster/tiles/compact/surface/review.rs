@@ -1,5 +1,6 @@
 //! Readable stills and a fixed-rate clip. Raw RGBA8 files are straight sRGB.
 //! Keep the hardware samples, raw compute samples and final images distinct.
+mod capsule;
 mod motion;
 use super::super::super::super::profile::supervised;
 use super::*;
