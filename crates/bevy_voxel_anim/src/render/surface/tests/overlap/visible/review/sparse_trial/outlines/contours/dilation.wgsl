@@ -1,12 +1,12 @@
 // Plan 33 Stage 4. One frozen main-only cloud. Each workgroup handles
-// one MSAA lane. All five entry points use the same half-open rectangle.
+// one MSAA lane. Stage 5 also checks the exterior beyond the cloud rectangle.
 override RADIUS: i32 = 5;
 override SQUARE: bool = false;
 struct Filter {
     width: u32,
     near_plane: f32,
     gap: f32,
-    pad: u32,
+    height: u32,
 }
 struct Seed {
     depth: f32, // hardware reverse Z
@@ -56,8 +56,8 @@ fn expand(best: Choice, dst: Seed, src: Seed, d2: i32) -> Choice {
 var<workgroup> halo: array<Seed, 676>;
 var<workgroup> bands: array<Seed, 416>;
 fn side() -> u32 { return 16u + 2u * u32(RADIUS); }
-fn fill_halo(group: vec3<u32>, thread: u32) {
-    let start = jobs[0].rect.bounds.xy + group.xy * 16u - u32(RADIUS);
+fn fill_halo(origin: vec2<u32>, group: vec3<u32>, thread: u32) {
+    let start = origin + group.xy * 16u - u32(RADIUS);
     for (var i = thread; i < side() * side(); i += 256u) {
         // Wrapped negative coordinates fail candidate_at's bounds check.
         halo[i] = load_seed(start + vec2<u32>(i % side(), i / side()), group.z);
@@ -101,7 +101,7 @@ fn exhaustive(@builtin(global_invocation_id) id: vec3<u32>) {
 fn tiled_search(@builtin(global_invocation_id) id: vec3<u32>,
                 @builtin(workgroup_id) group: vec3<u32>,
                 @builtin(local_invocation_index) thread: u32) {
-    fill_halo(group, thread);
+    fill_halo(jobs[0].rect.bounds.xy, group, thread);
     search(id.xy + jobs[0].rect.bounds.xy, id.z, id.xy % 16u, true);
 }
 
@@ -151,7 +151,7 @@ fn vertical(@builtin(global_invocation_id) id: vec3<u32>) {
 fn fused(@builtin(global_invocation_id) id: vec3<u32>,
          @builtin(workgroup_id) group: vec3<u32>,
          @builtin(local_invocation_index) thread: u32) {
-    fill_halo(group, thread);
+    fill_halo(jobs[0].rect.bounds.xy, group, thread);
     for (var i = thread; i < 16u * side(); i += 256u) {
         let start = (i / 16u) * side() + i % 16u;
         var row = NO_CHOICE;
@@ -174,4 +174,35 @@ fn fused(@builtin(global_invocation_id) id: vec3<u32>,
         }
     }
     source_pixels[offset(p,id.z)] = best.seed.pixel;
+}
+
+// Stage 5 sharpness diagnostic. A mask comparison only, so no source
+// tie-break is needed. Distances come from the same unexpanded winners.
+// The exterior includes destinations beyond the projected cloud rectangle.
+@compute @workgroup_size(16,16)
+fn edge_masks(@builtin(global_invocation_id) id: vec3<u32>,
+              @builtin(workgroup_id) group: vec3<u32>,
+              @builtin(local_invocation_index) thread: u32) {
+    fill_halo(vec2<u32>(0u), group, thread);
+    if id.x >= filter_data.width || id.y >= filter_data.height { return; }
+    let local = id.xy % 16u + u32(RADIUS);
+    let dst = halo[local.y*side() + local.x];
+    let covered = dst.pixel != END;
+    let reach = select(4, 2, covered);
+    var disk2 = 255;
+    var square = 255;
+    for (var y = -reach; y <= reach; y++) {
+        for (var x = -reach; x <= reach; x++) {
+            let q = vec2<u32>(vec2<i32>(local) + vec2<i32>(x,y));
+            let src = halo[q.y*side()+q.x];
+            if src.pixel == END || (covered && !separates(dst,src)) { continue; }
+            // The Euclidean and Chebyshev minima can come from different seeds.
+            disk2 = min(disk2, x*x+y*y);
+            square = min(square, max(abs(x),abs(y)));
+        }
+    }
+    // Keep corner-only destinations. A disk can miss even when the
+    // nearest square reaches this lane at the largest tested radius.
+    let index = (id.y * filter_data.width + id.x) * LANES + id.z;
+    source_pixels[index] = u32(disk2) | (u32(square) << 8u) | select(0u,65536u,covered);
 }

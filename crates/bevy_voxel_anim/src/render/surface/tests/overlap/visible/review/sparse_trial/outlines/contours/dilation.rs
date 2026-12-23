@@ -1,4 +1,4 @@
-//! Plan 33 Stage 4. Compare source pixel IDs before shading or colour resolve.
+//! Plan 33. Compare contour sources and edge masks before colour resolve.
 //! One immutable cloud with the hardware outline disabled, as in Stage 3.
 use super::*;
 
@@ -9,15 +9,27 @@ fn shader() -> String {
     compact::shader_source() + "\n" + include_str!("dilation.wgsl")
 }
 
+enum Comparison {
+    Methods { radius: u32, square: bool },
+    Edges,
+}
+
 struct Trial {
-    paths: [Vec<(ComputePipeline, BindGroup)>; 4],
+    paths: Vec<Vec<(ComputePipeline, BindGroup)>>,
     output: Buffer,
     extent: UVec2,
 }
 
 impl Trial {
-    fn new(world: &World, surface: &Surface, rule: Settings, radius: u32, square: bool) -> Self {
-        let device = world.resource::<RenderDevice>();
+    // Internal searches need just the projected bounds. The paired masks
+    // cover the viewport so the outer edge can extend beyond those bounds.
+    fn checked_extent(
+        device: &RenderDevice,
+        surface: &Surface,
+        size: [u32; 2],
+        radius: u32,
+        edges: bool,
+    ) -> (UVec2, u64) {
         let limits = device.limits();
         assert!(limits.max_compute_workgroup_storage_size >= STORAGE);
         assert!(limits.max_compute_invocations_per_workgroup >= 256);
@@ -26,9 +38,25 @@ impl Trial {
         );
         assert!((1..=5).contains(&radius));
         let [x, y, end_x, end_y, ..] = surface.layout.words[0];
-        let extent = UVec2::new(end_x - x, end_y - y);
+        let extent = if edges {
+            UVec2::from_array(size)
+        } else {
+            UVec2::new(end_x - x, end_y - y)
+        };
         let lanes = u64::from(extent.x) * u64::from(extent.y) * 4;
-        assert!(lanes * 8 <= limits.max_storage_buffer_binding_size);
+        let stride = if edges { 4 } else { 8 };
+        assert!(lanes * stride <= limits.max_storage_buffer_binding_size);
+        (extent, lanes)
+    }
+
+    fn new(world: &World, surface: &Surface, rule: Settings, comparison: Comparison) -> Self {
+        let (radius, square) = match comparison {
+            Comparison::Methods { radius, square } => (radius, square),
+            Comparison::Edges => (4, false),
+        };
+        let edges = matches!(comparison, Comparison::Edges);
+        let device = world.resource::<RenderDevice>();
+        let (extent, lanes) = Self::checked_extent(device, surface, rule.size, radius, edges);
         let module = device.create_and_validate_shader_module(ShaderModuleDescriptor {
             label: Some("outline expansion"),
             source: ShaderSource::Wgsl(shader().into()),
@@ -44,7 +72,7 @@ impl Trial {
                 rule.size[0],
                 rule.near.to_bits(),
                 rule.gap.to_bits(),
-                0,
+                rule.size[1],
             ]),
             usage: BufferUsages::UNIFORM,
         });
@@ -57,7 +85,7 @@ impl Trial {
             })
         };
         let output = buffer("selected pixels", lanes * 4);
-        let rows = buffer("horizontal candidates", lanes * 8);
+        let rows = (!edges).then(|| buffer("horizontal candidates", lanes * 8));
         let kernel = |entry| {
             let pipeline = device.create_compute_pipeline(&RawComputePipelineDescriptor {
                 label: Some(entry),
@@ -85,7 +113,7 @@ impl Trial {
                 buffers.push((15, &output));
             }
             if matches!(entry, "horizontal" | "vertical") {
-                buffers.push((16, &rows));
+                buffers.push((16, rows.as_ref().unwrap()));
             }
             let entries = buffers
                 .into_iter()
@@ -102,12 +130,16 @@ impl Trial {
             (pipeline, group)
         };
         Self {
-            paths: [
-                vec![kernel("exhaustive")],
-                vec![kernel("tiled_search")],
-                vec![kernel("horizontal"), kernel("vertical")],
-                vec![kernel("fused")],
-            ],
+            paths: if edges {
+                vec![vec![kernel("edge_masks")]]
+            } else {
+                vec![
+                    vec![kernel("exhaustive")],
+                    vec![kernel("tiled_search")],
+                    vec![kernel("horizontal"), kernel("vertical")],
+                    vec![kernel("fused")],
+                ]
+            },
             output,
             extent,
         }
@@ -159,7 +191,7 @@ fn verify(
     };
     let mut disk = Vec::new();
     for square in [false, true] {
-        let test = Trial::new(world, surface, rule, radius, square);
+        let test = Trial::new(world, surface, rule, Comparison::Methods { radius, square });
         let direct = test.capture(world, 0);
         let split = test.capture(world, 2);
         for (method, expected) in [(1, &direct), (3, &split)] {
@@ -249,9 +281,76 @@ fn verify(
     }
 }
 
+// One sparse record per covered lane or exterior lane within four pixels.
+// The low bytes hold squared disk distance and square radius. Bit 16 marks
+// internal destinations. A distance of 255 means no eligible seed in range.
+fn compare_edges(world: &World, surface: &Surface, rule: Settings, main: &Snapshot) {
+    let trial = Trial::new(world, surface, rule, Comparison::Edges);
+    let distances = trial.capture(world, 0);
+    let rect = surface.layout.words[0];
+    let width = rule.size[0];
+    let plane = Plane {
+        rect,
+        width,
+        samples: main,
+    };
+    let mut records = Vec::new();
+    for (i, packed) in distances.into_iter().enumerate() {
+        let index = u32::try_from(i).unwrap();
+        let pixel = index / 4;
+        let lane = index % 4;
+        let dst = plane.hit(pixel, lane);
+        assert_eq!(dst.is_some(), packed & 65536 != 0);
+        let square = (packed >> 8) & 255;
+        let disk2 = packed & 255;
+        let radius = if dst.is_some() { 2 } else { 4 };
+        assert!(square == 255 || (1..=radius).contains(&square));
+        assert_eq!(square == 255, disk2 == 255);
+        if square != 255 {
+            assert!((square * square..=2 * square * square).contains(&disk2));
+        }
+        if index.is_multiple_of(997) || (square != 255 && index.is_multiple_of(71)) {
+            let (x, y) = (pixel % width, pixel / width);
+            let mut expected = (255, 255);
+            for row in y.saturating_sub(radius)..=(y + radius).min(rule.size[1] - 1) {
+                for col in x.saturating_sub(radius)..=(x + radius).min(width - 1) {
+                    let Some(src) = plane.hit(row * width + col, lane) else {
+                        continue;
+                    };
+                    let dx = x.abs_diff(col);
+                    let dy = y.abs_diff(row);
+                    let d2 = dx * dx + dy * dy;
+                    if dst.is_none_or(|back| eligible(rule, back.depth, src.depth, d2)) {
+                        expected.0 = expected.0.min(d2);
+                        expected.1 = expected.1.min(dx.max(dy));
+                    }
+                }
+            }
+            assert_eq!((disk2, square), expected, "sample {index}");
+        }
+        if dst.is_some() || square != 255 {
+            records.push([index, packed]);
+        }
+    }
+    assert!(
+        records.iter().any(|r| r[1] & 65536 != 0),
+        "missing character"
+    );
+    assert!(
+        records.iter().any(|r| r[1] & 65536 == 0),
+        "missing exterior"
+    );
+    std::fs::File::create_new(std::env::var_os("RWR_CONTOURS").unwrap())
+        .unwrap()
+        .write_all(bytemuck::cast_slice(&records))
+        .unwrap();
+    eprintln!("edges,{}", records.len());
+}
+
 pub(in super::super) fn run(app: &mut App, surface: &Surface) {
     assert_eq!(surface.fades.len(), 1);
-    let timing = std::env::var("RWR_OUTLINE_PASS").unwrap() == "dilation-gpu";
+    let mode = std::env::var("RWR_OUTLINE_PASS").unwrap();
+    let timing = mode == "dilation-gpu";
     if timing {
         supervision::admit_timing(app, "dilation timings").unwrap();
         app.update();
@@ -264,10 +363,21 @@ pub(in super::super) fn run(app: &mut App, surface: &Surface) {
         .unwrap();
     let rule = Settings::variants(view)[1];
     let main = Snapshot::new(world, surface);
+    if mode == "edges" {
+        return compare_edges(world, surface, rule, &main);
+    }
     let radii = [if rule.size[1] == 1080 { 3 } else { 2 }, 5];
     if timing {
         for radius in radii {
-            let trial = Trial::new(world, surface, rule, radius, false);
+            let trial = Trial::new(
+                world,
+                surface,
+                rule,
+                Comparison::Methods {
+                    radius,
+                    square: false,
+                },
+            );
             measure(world, &trial, radius);
         }
     } else {

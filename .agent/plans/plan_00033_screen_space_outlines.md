@@ -1,6 +1,6 @@
 # animatrwr — Screen-space outlines and character effects
 
-**Status** — [Checkpoint A](#stage-2-results) approved · [Checkpoint B](#stage-4-results) approved · Edge comparison next
+**Status** — [Checkpoint A](#stage-2-results) approved · [Checkpoint B](#stage-4-results) approved · Square dilation approved · External distance field next
 
 Can we draw one billboard per voxel, keep the arm readable against the torso and give distant characters a clear silhouette? Investigate **local depth-aware contours (D)** for internal edges and **a bounded screen-space distance field (E)** for external outlines and effects. Compare each separately and together. Keep the current renderer available throughout.
 
@@ -15,7 +15,7 @@ Can we draw one billboard per voxel, keep the arm readable against the torso and
 | 2 | [Capture a reusable surface](#stage-2--capture-a-reusable-surface) | Verified · [Checkpoint A approved](#stage-2-results) |
 | 3 | [Draw internal contours](#stage-3--draw-internal-contours) | [Reference verified](#stage-3-results) |
 | 4 | [Compare tiling and separable dilation](#stage-4--compare-tiling-and-separable-dilation) | Verified · [Checkpoint B approved](#stage-4-results) |
-| 5 | [Build the external distance field](#stage-5--build-the-external-distance-field) | Next · [Edge comparison](#compare-edge-sharpness) |
+| 5 | [Build the external distance field](#stage-5--build-the-external-distance-field) | [Square dilation approved](#square-dilation-results) · [Distance field next](#distance-field-experiment) |
 | 6 | [Resolve competing outlines](#stage-6--resolve-competing-outlines) | C · Ownership and quality |
 | 7 | [Combine internal and external outlines](#stage-7--combine-internal-and-external-outlines) | Pending |
 | 8 | [Animate appearance and test accessibility](#stage-8--animate-appearance-and-test-accessibility) | D · Visual review |
@@ -298,15 +298,41 @@ Use the [Stage 2 build and supervisor](#stage-2-reproduction) and [Stage 3 cases
 
 ### Compare edge sharpness
 
-The [original shader](../../crates/bevy_voxel_anim/src/skinned_billboard.wesl) rasterises larger axis-aligned squares around the same projected centres. The Stage 3 reference expands sampled coverage with a disk. At 1 px the disk includes four axial neighbours and omits all four diagonals. This can cut corners. A square can also close intentional gaps. The cause of the reported roughness still needs a matched comparison.
+The [original shader](../../crates/bevy_voxel_anim/src/skinned_billboard.wesl) rasterises larger axis-aligned squares around the same projected centres. The Stage 3 reference expands sampled coverage with a disk. At 1 px the disk includes four axial neighbours and omits all four diagonals. This can cut corners. A square can also close intentional gaps. Compare both on the same visible samples.
 
-- [ ] Compare the original quads, main only, tiled disk and tiled square at native 1× and integer magnification. Avoid fractional Fit scaling for judgement. Keep the same camera, pose, four sample lanes and 2.5-unit internal gap across the new variants. Disable the hardware outline layer for all new variants. Inspect internal and external edges independently.
-- [ ] Try 1 and 2 px internal and 2, 3 and 4 px external per side. Match width along straight edges before judging corners. Check the cowboy brim, diagonal forearm, shoulder and boot gap in stills and slow motion. Separate missing corners, false interior seams and shimmer. Keep wider masks as stress controls or effects.
+- [x] Compare the original quads, main only, tiled disk and tiled square at native 1× and integer magnification. Avoid fractional Fit scaling for judgement. Keep the same camera, pose, four sample lanes and 2.5-unit internal gap across the new variants. Disable the hardware outline layer for all new variants. Inspect internal and external edges independently.
+- [x] Try 1 and 2 px internal and 2, 3 and 4 px external per side. Match width along straight edges before judging corners. Check the cowboy brim, diagonal forearm, shoulder and boot gap in stills and slow motion. Separate missing corners, false interior seams and shimmer. Keep wider masks as stress controls or effects.
 - [ ] If sampled edges still break up, use the winning voxel ID to recover its projected centre and half-width. Test the expanded square against actual sample positions before resolving colour. Check hidden and offscreen seeds against the hardware control. A point without a winning main sample cannot seed this path.
+
+#### Square dilation results
+
+**Visual review approved.** Use tiled square dilation as the reference for narrow, pixel-art outlines. Defer projected billboard reconstruction unless visible gaps persist. Start distant characters at 1 px internal and 2 px external. Try 2 and 2 px on the near 600p character, then 2 and 3 px at 1080p. Keep 4 px as a heavier option. Treat these as visual starting points. No automatic distance rule or viewer change was introduced.
+
+[Open the offline comparison](../../target/screen-space-outlines/65a6492/review.html). Drag any panel to pan all three. Try Cowboy at 4× for the hat brim, Near agent at 2× for the forearm and Distant agent with both internal widths. Set Left to Square additions to see which corners restore the original coverage. Turn either line off independently or compare both off against Main only.
+
+The square restored the hard corners at the brim and glove. The diagonal contour follows the individual voxel steps more closely. The oblique shoulder showed no continuous false seam in the inspected poses. At 4 px the near agent's boots still separated, though the outline encroached on the gap. Small surface details still differ from the enlarged quads. The seven-step orbit, zoom and playback strips allow pose comparisons but cannot rule out shimmer at full speed.
+
+[Sample masks and hashes](ref/plan_00033_5a.csv) cover the same 35 inputs as Stage 3. Higher intersection over union means closer agreement with the hardware coverage for that layer. The old width varies with depth. Only the disk and square have identical axial reach. Their diagonal reach differs by design.
+
+| Case | Width | Disk | Square |
+| --- | ---: | ---: | ---: |
+| Near 600p internal | 2 px | 0.749 | 0.849 |
+| Near 600p external | 2 px | 0.856 | 0.920 |
+| Distant 600p internal | 1 px | 0.675 | 0.725 |
+| Distant 600p internal | 2 px | 0.451 | 0.337 |
+| Seven 1080p stills, mean external | 3 px | 0.791 | 0.826 |
+| Seven 1080p stills, mean external | 4 px | 0.743 | 0.714 |
+
+The square increased internal agreement in 62 of 70 pose and width comparisons. On the distant 600p agent both 2 px exterior masks extended beyond the hardware reference, consistent with the goal of a more readable silhouette at range. Similarity to the old outline alone does not decide visual quality.
+
+**Reproduction.** Use the [Stage 3 cases](#stage-3-reproduction) with `RWR_OUTLINE_PASS=edges` and a fresh `RWR_CONTOURS` path. The [paired shader](../../crates/bevy_voxel_anim/src/render/surface/tests/overlap/visible/review/sparse_trial/outlines/contours/dilation.wgsl) reads main-only winners once per tile and measures both distances per MSAA lane, including exterior pixels beyond the character bounds. It stores two little-endian u32 words per retained sample. The first is the viewport pixel index × 4 + lane. The second holds squared Euclidean distance and Chebyshev radius in successive bytes (255 if absent) and bit 16 for main coverage. This is a mask experiment. Source tie-breaking and the cost of each method need separate tests.
+
+- `65a6492` plus diagnostics, Vulkan on RTX 5070 Ti, 4× MSAA. The supervised 513 × 387 pilot, 35 poses and two repeats passed. Stage 3 source hashes matched before reuse. Every tested disk mask matched the corresponding saved samples and all 600p internal 2 px square counts matched Stage 4. The CPU independently checked a subset of the distances.
+- Release test binary SHA-256 `e9ed9e70448a1f40127fb7c86e5f8da25832aa65e1f6c7a1735e5f31307c2609`. The near 600p mask repeated byte-for-byte, including after isolating the extent checks and strengthening assertions. Formatting passed, 175 plugin tests passed and 106 were ignored. Clippy reported existing warnings outside the changed files. Local helpers are under `experiments/screen-space-outlines/65a6492/`.
 
 ### Distance field experiment
 
-Keep exact local expansion as the narrow-outline control. Measure whether the field is worthwhile at 2–4 px separately from its value for wider effects.
+Keep exact tiled square dilation as the narrow-outline control. Measure whether the field is worthwhile at 2–4 px separately from its value for wider effects.
 
 - [ ] Extract visible boundary seeds. Store screen coordinates so composition can retrieve owner, depth and colour from the original surface. Define how a seed identifies the correct sample at mixed-coverage pixels.
 - [ ] Implement bounded [jump flooding](https://www.comp.nus.edu.sg/~tants/jfa/i3d06.pdf) with one nearest seed. Start with jumps of 16, 8, 4, 2 and 1 px. Clamp final reach to 16 px. Compare Euclidean and square distances for the voxel aesthetic.
