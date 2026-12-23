@@ -1,6 +1,6 @@
 # animatrwr — Compute rasterisation for animated point clouds
 
-**Status** — [Stage 0 · Modular shader foundations](#stage-0--modular-shader-foundations) next · [Plan 33 · Checkpoint E approved](archive/plan_00033_screen_space_outlines.md#stage-10-results)
+**Status** — [Stage 0A verified](#0a-results) · 0B next · [Plan 33 · Checkpoint E approved](archive/plan_00033_screen_space_outlines.md#stage-10-results)
 
 Can we render **10 million animated points at 60 FPS** while keeping the silhouettes, colours, internal outlines and transparent captures of the billboard renderer? Treat this as a research target. Establish how the cost changes with point count, screen coverage, animation and camera count before choosing a production path.
 
@@ -10,7 +10,7 @@ Can we render **10 million animated points at 60 FPS** while keeping the silhoue
 
 | Stage | Deliverable | Review |
 | --- | --- | --- |
-| 0 | [Modular shader foundations](#stage-0--modular-shader-foundations) | Next · [Parity review](#0c--verify-parity) |
+| 0 | [Modular shader foundations](#stage-0--modular-shader-foundations) | [0A verified](#0a-results) · Next · [0B](#0b--share-the-calculations) · [Parity review](#0c--verify-parity) |
 | 1 | [Measure visibility and define the workload](#stage-1--measure-visibility-and-define-the-workload) | Pending · [Outline handover](archive/plan_00033_screen_space_outlines.md#handover-to-compute-rasterisation) · A |
 | 2 | [Build a minimal compute rasteriser](#stage-2--build-a-minimal-compute-rasteriser) | Pending |
 | 3 | [Resolve depth and contention](#stage-3--resolve-depth-and-contention) | Pending |
@@ -57,11 +57,42 @@ Use WESL imports to share the maths between the Classic hardware renderer, stand
 
 ### 0A — Prove imports on both paths
 
-- [ ] Record the current shader entry points, Rust layouts, feature flags and reference hashes before moving any code. Trace the [Bevy skinning pipeline](../../crates/bevy_voxel_anim/src/render/skinning/dispatch.rs) and the [raw wgpu visibility trial](../../crates/bevy_voxel_anim/src/render/diagnostics/visibility.rs).
-- [ ] Start with one shared packed-point decoder under `crates/bevy_voxel_anim/src/shaders/`. Register it with Bevy’s `load_shader_library!` in [render setup](../../crates/bevy_voxel_anim/src/render.rs). Verify imports through the native shader cache, including tests that install shaders manually and the embedded asset path without a render world.
-- [ ] Compile a standalone compute entry point importing that same file. Prefer a small test helper using the workspace’s resolved WESL version to emit WGSL for raw wgpu. Consider build-time compilation for fixed variants if runtime resolution proves awkward. Confirm missing imports identify the offending module. Keep compilation outside measured dispatches.
+- [x] Record the current shader entry points, Rust layouts, feature flags and reference hashes before moving any code. Trace the [Bevy skinning pipeline](../../crates/bevy_voxel_anim/src/render/skinning/dispatch.rs) and the [raw wgpu visibility trial](../../crates/bevy_voxel_anim/src/render/diagnostics/visibility.rs).
+- [x] Start with one shared packed-point decoder under `crates/bevy_voxel_anim/src/shaders/`. Register it with Bevy’s `load_shader_library!` in [render setup](../../crates/bevy_voxel_anim/src/render.rs). Verify imports through the native shader cache, including tests that install shaders manually and the embedded asset path without a render world.
+- [x] Compile a standalone compute entry point importing that same file. Prefer a small test helper using the workspace’s resolved WESL version to emit WGSL for raw wgpu. Consider build-time compilation for fixed variants if runtime resolution proves awkward. Confirm missing imports identify the offending module. Keep compilation outside measured dispatches.
+
+#### 0A baseline · `96844b7`
+
+- [Point upload](../../crates/bevy_voxel_anim/src/point_buffer.rs) packs biased XYZ (9 bits each, −256…255) and a 5-bit bone index into word zero. Word one holds linear RGBA8. [Classic](../../crates/bevy_voxel_anim/src/skinned_billboard.wesl) uses `vertex` with `fragment` or `surface_fragment`. The unposed variant decodes the word in `skin`. `POSED_CENTRES` selects stored centres and `COMPACTED_POINTS` adds the remap.
+- [Bevy dispatch](../../crates/bevy_voxel_anim/src/render/skinning/dispatch.rs) queues `skin_centres` through the shader cache. Group 0 binds 8-byte points, 17-matrix pose rows (1,088 bytes), 16-byte jobs and 16-byte posed centres. `MASKED_SKINNING` adds a slot to each job (20 bytes) and binding 4 for visibility words. Each 128-lane group processes one job.
+- [Visibility](../../crates/bevy_voxel_anim/src/render/diagnostics/visibility.rs) concatenates `job.wgsl`, `projection.wgsl` and `visible.wgsl` into a raw `visible` pipeline. Group 0 binds a 144-byte camera, 64-byte character rows, centres, separate 20-byte visibility jobs and atomic scratch. Two dispatches use `VISIBILITY_CUTOFF_PX` and `COUNT_WORK` overrides. The `visibility-probe` feature enables offline probes. Leave this independent control intact for 0A.
+
+SHA-256 of committed bytes (LF) before extraction, checked against the normalised working files. The manifests retain individual capture hashes.
+
+| Input | SHA-256 |
+| --- | --- |
+| `skin_centres.wesl` | `0745841550bfe8cf4a3dbaf1797850af22d5edc7d0f6cd6896d1c3b9023fe3ab` |
+| `skinned_billboard.wesl` | `ab176be21f2b200b3aa9ff31822144ca4eac3ec071f68e991124adc56f216fa9` |
+| [Classic and main-only pairs](ref/plan_00033_1c.csv) | `3ae15983b9172bce1c224534df1292a866ec852d211f8f505031db900b48e308` |
+| [Hardware ownership maps](ref/plan_00033_2c.csv) | `e0215e67bba7e2bc4afd89686e1a18a80ca002d61e245b99da2b83ac4d9ca828` |
+
+#### 0A results
+
+**Approved.** Keep Bevy’s shader cache for the renderer and a test-only WESL virtual resolver for raw wgpu trials. Both compiled the same [skinning entry point](../../crates/bevy_voxel_anim/src/skin_centres.wesl) and [position and bone decoder](../../crates/bevy_voxel_anim/src/shaders/formats/voxel8.wesl). No build script or generated shader files were needed. Before sharing the decoder with Classic in 0B, register the library for vertex-only renderers too.
+
+- Compute paths use `load_shader_library!`. [Asset-only hosts](../../crates/bevy_voxel_anim/tests/playback.rs) embed both files without requesting a shader before its loader exists. [Manual cache tests](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/tests.rs) register separate handles for the library and entry point.
+- The [standalone test](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/tests/standalone.rs) uses the existing WESL 0.6.0 as a dev dependency. It validates both layouts with Naga and checks that a missing import names `bevy_voxel_anim::shaders::formats::voxel8`. Its unmasked GPU dispatch decoded (−256, 255, −1) with bone 16 and returned (−253, 251, 4, 1) after translation. Bevy dispatched both masked and unmasked jobs.
+- Base `96844b7` plus 0A. `cargo test --release --locked -p bevy_voxel_anim --features visibility-probe --test playback --lib` passed 189 library and 14 playback tests with 107 ignored. Run the release library executable with `--ignored --test-threads=1 render::skinning::dispatch::tests:: startup_only_installs_requested_render_resources` and `WGPU_BACKEND` set to `vulkan` then `dx12`. Four tests passed per backend. Formatting and the default release library check passed. Focused release Clippy completed with the same 44 existing warnings as Plan 33.
+- [Plan 33 audit procedure](archive/plan_00033_screen_space_outlines.md#stage-2-reproduction), Vulkan, RTX 5070 Ti 617.42, 4× MSAA, `near`, heights 387 then 600. Both supervised runs recovered with peak growth of 221 and 214 MiB. The 800 × 600 coverage map matched the approved SHA-256 `a1036ddc1eb05e980604405274c0c8db9ba6951a0506b217ad92265a3cd50324`. Local evidence is under `target/compute-rasterisation/96844b7/wesl-near-*/`. The broader two-backend image comparison remains in 0C.
 
 ### 0B — Share the calculations
+
+**Approved type strategy.** Use named records for GPU data and single-field structs selectively for IDs or offsets that are easy to confuse. Keep ordinary arithmetic in primitive types.
+
+- [ ] Move the two-word record into `formats/voxel8.wesl`. Import it in billboard, centre skinning and surface composition. Give the decoders the typed point and use named fields. Check whether skinning still reads only the position and bone word.
+- [ ] Use `VoxelPoint8` for the packed Rust and WESL records, with the suffix explicitly denoting bytes per point. Keep the public [asset-level VoxelPoint](../../crates/bevy_rwr_assets/src/lib.rs) unchanged. Reconcile the proposed name with the `PackedVoxel8` sketch in [Plan 27](plan_00027_point_cloud_render_strategies.md#candidate-rust-interface).
+- [ ] Evaluate deriving `ShaderType` for the packed Rust record in place of `UVec2` binding declarations. Verify field offsets 0 and 4, alignment and 8-byte storage array stride against the shader.
+- [ ] Trial a distinct character slot and pose slot where both appear in a masked skinning job. Verify that swapping them fails shader validation and that the 20-byte job layout survives. Extend the pattern to local point indices and pooled offsets only where it prevents a concrete mix-up.
 
 Introduce modules as a second caller needs them. Keep buffer bindings, address calculations, job formats and entry points with their pipelines. Pass values explicitly to shared functions so a standalone shader can use them without Bevy’s view bindings.
 
@@ -343,7 +374,7 @@ Sample rejection saves depth competitions after projection. To save skinning wor
 
 | Checkpoint | Revision, hardware, commands and evidence | Decision and next steps |
 | --- | --- | --- |
-| 0 · Shader parity | | |
+| 0 · Shader parity | [0A import proof](#0a-results) · `96844b7` plus working changes | 0A approved. Proceed with the shared `VoxelPoint8` record and selective newtypes. Full parity review follows 0C. |
 | A · Visibility and workloads | | |
 | B · Coverage and appearance | | |
 | C · Fusion and VRAM | | |

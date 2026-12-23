@@ -1740,6 +1740,7 @@ dependencies = [
  "half",
  "naga",
  "thiserror 2.0.20",
+ "wesl",
  "wgpu",
 ]
 

@@ -138,6 +138,7 @@ fn register_paths(app: &mut App) {
                 .world()
                 .contains_resource::<visibility::VoxelVisibilityProbe>());
     if compute {
+        bevy::shader::load_shader_library!(app, "shaders/formats/voxel8.wesl");
         bevy::asset::embedded_asset!(app, "skin_centres.wesl");
     }
     if request.path() == VoxelPath::ComputeDirect {
@@ -175,6 +176,9 @@ pub(super) fn register(app: &mut App) {
     // Asset-only hosts can load the billboard shader without a render world.
     bevy::asset::embedded_asset!(app, "skinned_billboard.wesl");
     if app.get_sub_app(RenderApp).is_none() {
+        // Asset-only hosts may install ShaderLoader later. Embed without loading.
+        bevy::asset::embedded_asset!(app, "shaders/formats/voxel8.wesl");
+        bevy::asset::embedded_asset!(app, "skin_centres.wesl");
         return;
     }
     app.add_plugins(SyncComponentPlugin::<BillboardDraw>::default());

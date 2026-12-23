@@ -98,7 +98,7 @@ fn configured_character_reaches_debug_draw_and_visibility_in_one_update() {
 }
 
 #[test]
-fn plugin_embeds_the_billboard_shader() {
+fn plugin_embeds_billboard_and_skinning_shaders_without_a_render_app() {
     use bevy::shader::ShaderLoader;
     use std::time::{Duration, Instant};
 
@@ -106,11 +106,17 @@ fn plugin_embeds_the_billboard_shader() {
     app.init_asset::<Shader>()
         .register_asset_loader(ShaderLoader);
     let server = app.world().resource::<AssetServer>();
-    let shader: Handle<Shader> = server.load("embedded://bevy_voxel_anim/skinned_billboard.wesl");
+    let shaders = [
+        "embedded://bevy_voxel_anim/skinned_billboard.wesl",
+        "embedded://bevy_voxel_anim/skin_centres.wesl",
+        "embedded://bevy_voxel_anim/shaders/formats/voxel8.wesl",
+    ]
+    .map(|path| server.load::<Shader>(path));
     let start = Instant::now();
     loop {
         app.update();
-        if app.world().resource::<Assets<Shader>>().contains(&shader) {
+        let loaded = app.world().resource::<Assets<Shader>>();
+        if shaders.iter().all(|handle| loaded.contains(handle)) {
             break;
         }
         assert!(
