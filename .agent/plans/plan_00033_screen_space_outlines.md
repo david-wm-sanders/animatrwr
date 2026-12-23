@@ -1,6 +1,6 @@
 # animatrwr — Screen-space outlines and character effects
 
-**Status** — [Checkpoint A](#stage-2-results) approved · [Checkpoint B](#stage-4-results) approved · Stage 5 approved · [Checkpoint C](#stage-6-results) approved · [Stage 7 reference complete](#stage-7-results) · [Stage 8.5 · C approved](#distance-scaling-results) · [Checkpoint D approved](#stage-8-results) · [Stage 9A complete](#stage-9a-results) · [9B complete](#stage-9b-results) · 9C next
+**Status** — [Checkpoint A](#stage-2-results) approved · [Checkpoint B](#stage-4-results) approved · Stage 5 approved · [Checkpoint C](#stage-6-results) approved · [Stage 7 reference complete](#stage-7-results) · [Stage 8.5 · C approved](#distance-scaling-results) · [Checkpoint D approved](#stage-8-results) · [Stage 9A complete](#stage-9a-results) · [9B complete](#stage-9b-results) · [9C complete](#stage-9c-results) · 9D next
 
 Can we draw one billboard per voxel, keep the arm readable against the torso and give distant characters a clear silhouette? Investigate **local depth-aware contours (D)** for internal edges and **a bounded screen-space distance field (E)** for external outlines and effects. Compare each separately and together. Keep the current renderer available throughout.
 
@@ -20,7 +20,7 @@ Can we draw one billboard per voxel, keep the arm readable against the torso and
 | 7 | [Combine internal and external outlines](#stage-7--combine-internal-and-external-outlines) | [Reference complete](#stage-7-results) |
 | 8 | [Animate appearance and test accessibility](#stage-8--animate-appearance-and-test-accessibility) | [Checkpoint D approved](#stage-8-results) |
 | 8.5 | [Scale outlines with distance](#stage-85--scale-outlines-with-distance) | [C · Projected voxel width approved](#distance-scaling-results) |
-| 9 | [Reduce bandwidth and reuse work](#stage-9--reduce-bandwidth-and-reuse-work) | [9A complete](#stage-9a-results) · [9B complete](#stage-9b-results) · 9C next |
+| 9 | [Reduce bandwidth and reuse work](#stage-9--reduce-bandwidth-and-reuse-work) | [9A complete](#stage-9a-results) · [9B complete](#stage-9b-results) · [9C complete](#stage-9c-results) · 9D next |
 | 10 | [Benchmark and decide](#stage-10--benchmark-and-decide) | E · Decision and [Plan 25 handover](#handover-to-compute-rasterisation) |
 
 Stop at each checkpoint and record the decision below. Keep experiments under `experiments/` and rebuildable evidence under `target/screen-space-outlines/<revision>/`. Agree on production changes separately.
@@ -598,7 +598,7 @@ The standalone HTML replays captured samples locally. Edge decoded all 32 cases,
 
 - [x] **A · Classify 8 × 8 tiles before propagation.** Count distinct owners from conservative bounds expanded for maximum width, glow and filter support. Include neighbouring source tiles and each jump’s propagation dependencies. Skip empty tiles, specialise one-owner regions and use two slots where two can contribute. For three or more, test the approved two-owner approximation for optional effects and independent expansion for exact coverage. Never infer a safe upper bound from an already truncated list. Measure classification cost, tile occupancy, indirect dispatches and boundary errors.
 - [x] **B · Pack relative seeds.** Compare the current 8-bit owner and 24-bit pixel index with a 20-bit owner and two signed 6-bit offsets. A 16 → 8 → 4 → 2 → 1 chain travels up to 31 px per axis. Rebase offsets at each jump. Test ±31, origin, negative offsets, no-seed sentinels and larger reaches. Fall back before overflow. Measure avoided coordinate division against rebasing cost. Consider a 16-bit variant with tile-local owners only if cross-tile remapping stays correct.
-- [ ] **C · Fuse late jumps in workgroup memory.** Compare 4 → 2 → 1 against separate dispatches. A 16 × 16 output plus a 7 px halo uses two 30 × 30 arrays, 14,400 bytes per lane with two four-byte candidates. Shrink the valid area after each barrier. Measure redundant halo reads, occupancy and bandwidth. Test clipped and partially active tiles.
+- [x] **C · Fuse late jumps in workgroup memory.** Compare 4 → 2 → 1 against separate dispatches. A 16 × 16 output plus a 7 px halo uses two 30 × 30 arrays, 14,400 bytes per lane with two four-byte candidates. Shrink the valid area after each barrier. Measure redundant halo reads, occupancy and bandwidth. Test clipped and partially active tiles.
 - [ ] **D · Reuse geometric fields.** Animate tint, opacity, intensity and width within the reserved reach without rebuilding when eligibility and geometry stay fixed. Invalidate on pose, projection, viewport, depth, sample layout, coverage or ownership changes. Recompute width-weighted lists when widths change. Test paused views and moving occluders.
 - [ ] **E · Specialise the two-owner kernel.** Compare two explicit seed and score pairs with the current override-specialised loop. Preserve deduplication and deterministic ties. Check generated code or timings before assuming a gain.
 
@@ -670,6 +670,37 @@ The standalone HTML replays captured samples locally. Edge decoded all 32 cases,
 Two opposite scene orders, four balanced blocks per run, 12 warm-ups and eight measured replays per block. Both methods ran twice per block. The table reports medians of 16 block medians per method and scene. Every paired median favoured relative offsets. Within-method repeat medians differed by less than 0.4%. The short blocks had noisy tails, with 47 of 192 p95s exceeding 1.5 times the corresponding median. Do not infer sustained p95 or viewer FPS improvements. Input preparation, final decoding, composition and readback are outside these propagation intervals. DX12 and full frames remain unmeasured.
 
 The final build after lint cleanup reproduced all 12 hashes and the Stage 9A two-owner tile probe. All four additional processes recovered. Release plugin tests passed 183 with 106 ignored. Formatting passed and Clippy retained 44 existing warnings outside the changes.
+
+### Stage 9C — Fuse late jumps
+
+- [x] Run the dense relative initialisation and first two jumps unchanged. Stage a 30 × 30 region per sample lane and shrink it to 22 × 22, 18 × 18 and 16 × 16 with uniform barriers. Check the device storage limit.
+- [x] Verify every slot against separate propagation, including clipped groups, sparse inputs, ties, empty lanes and the Stage 6 reference files.
+- [x] Measure the final three jumps and complete propagation separately. Record halo duplication, thread utilisation and storage traffic alongside timing and available hardware counters. Compare solo, pair and trio at both resolutions.
+
+#### Stage 9C results
+
+**Decision approved.** Keep separate dense relative jumps for both budgets. Fusing saved 4.3 µs at 600p and 1.6 µs at 1080p for the solo character. It slowed the two-owner chain in every paired block. Keep the fused variant for research and investigate [field reuse](#stage-9--reduce-bandwidth-and-reuse-work) next.
+
+[Replay and traffic counts](../../crates/bevy_voxel_anim/src/render/surface/tests/overlap/visible/review/sparse_trial/outlines/competition/fused.rs) · [Fused shader](../../crates/bevy_voxel_anim/src/render/surface/tests/overlap/visible/review/sparse_trial/outlines/competition/fused.wgsl) · [Timing blocks and logical bytes](ref/plan_00033_9c.csv)
+
+| Viewport and scene | Separate chain µs | Fused chain µs | Change | Last three jumps µs, separate → fused | Logical traffic for last three jumps, MB |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 800 × 600 solo | 116.6 | 112.3 | −3.7% | 55.1 → 50.0 | 71.1 → 10.5 |
+| 800 × 600 pair | 223.3 | 248.5 | +11.3% | 118.5 → 143.3 | 116.9 → 21.0 |
+| 800 × 600 trio | 256.4 | 292.0 | +13.9% | 138.9 → 173.5 | 135.4 → 23.5 |
+| 1920 × 1080 solo | 264.8 | 263.2 | −0.6% | 116.7 → 114.6 | 211.1 → 31.4 |
+| 1920 × 1080 pair | 518.2 | 591.8 | +14.2% | 255.0 → 329.6 | 311.5 → 61.4 |
+| 1920 × 1080 trio | 617.9 | 711.4 | +15.1% | 306.0 → 403.6 | 367.9 → 69.5 |
+
+**Work and storage.** Both paths initialise and run 16 and 8 px jumps identically. Fusion reduces the full chain from six dispatches to four. Each 16 × 16 workgroup handles one MSAA sample lane, loading a 30 × 30 patch and writing successively smaller 22 × 22, 18 × 18 and 16 × 16 regions. Three uniform barriers separate the phases. Clipped intermediate pixels stay empty. Two local buffers require 7,200 bytes for one candidate or 14,400 for two. Global scratch capacity stays unchanged.
+
+Across the clipped windows, 96.1–99.2% of launched threads produced a final pixel. Overlapping halos loaded each input pixel 3.40–3.47 times on average and repeated 37–38% more jump evaluations than the separate path. The replay counts valid reads using each dense intermediate's first-slot sentinel and counts fused patch reads and output writes from the clipped extents. The resulting 80–85% reduction in logical global traffic excludes local reads, barriers and cache effects. For the 1080p trio this corresponds to 1,202 versus 172 GB/s of logical accesses. Hardware occupancy, cache counters and physical bandwidth were unavailable. The timings cannot isolate the cost of redundant work from synchronisation or occupancy.
+
+**Correctness.** Every packed slot matched the separate path for the full chain and isolated last three jumps. Six [Stage 6 hashes](ref/plan_00033_6c.csv) matched across pair, trio and the five-owner board. A 65 × 33 fixture covered an almost empty corner group, opposite corners, a tie across a workgroup boundary, overlapping owners and an empty sample lane. The shared scoring helpers also passed all 12 earlier relative comparisons and the tiled board check. Exact per-owner transparency is unchanged.
+
+**Reproduction.** Base `dd45ff4` plus diagnostics. Release test SHA-256 `d83cf06de8d07b4c2c5a3577a01f8ddbae84d471f9d6dd1ef646281b6ce24326`, RTX 5070 Ti 617.42, Vulkan 4× MSAA. Use the [Stage 9A harness](#stage-9a-results) with `RWR_OUTLINE_PASS=fused` for the 387 pair pilot and the 600 near, pair and trio captures, `fused-probes` for the 387 pair board and `fused-gpu` for timings. Local scripts and logs use `experiments/screen-space-outlines/dd45ff4-fused/` and `target/screen-space-outlines/dd45ff4-fused/`. All 18 trial processes and four regression processes recovered. Peak sampled growth was 741 MiB.
+
+The two scene orders used four balanced blocks each, 12 warm-ups and eight timed replays per block. Each cell uses the median of eight block medians. Tail timings start from a frozen copy of the 8 px result. Compare within this build, which shares the candidate replacement code between paths. The timing excludes capture, host checks, readback, composition and presentation. Block p95s were noisy. DX12 and viewer frame times remain unmeasured. Release library tests passed 184 with 106 ignored. Formatting passed and Clippy retained 44 pre-existing warnings outside these changes.
 
 ### Scratch estimates
 

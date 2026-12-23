@@ -416,7 +416,7 @@ fn outline_surface_trial() {
         Ok(
             "distance" | "effects" | "combined" | "mixed" | "compete" | "compete-gpu" | "probes"
             | "tiles" | "tiles-gpu" | "tiles-probes" | "relative" | "relative-gpu"
-            | "relative-probes",
+            | "relative-probes" | "fused" | "fused-gpu" | "fused-probes",
         ) => {
             competition::run(&mut app, &surface, &reference);
         }

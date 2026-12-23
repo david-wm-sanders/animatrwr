@@ -1,6 +1,7 @@
 //! Stage 6 replays the same exposed samples through four candidate budgets.
 //! Timings exclude capture, CPU preparation, readback and the reference.
 mod combined;
+mod fused;
 mod relative;
 mod tiles;
 
@@ -247,7 +248,15 @@ impl Propagation {
     }
 
     fn dispatch(&self, encoder: &mut CommandEncoder) {
-        for group in &self.passes {
+        self.dispatch_groups(encoder, &self.passes);
+    }
+
+    fn dispatch_groups<'a>(
+        &self,
+        encoder: &mut CommandEncoder,
+        groups: impl IntoIterator<Item = &'a BindGroup>,
+    ) {
+        for group in groups {
             let mut pass = encoder.begin_compute_pass(&default());
             pass.set_pipeline(&self.kernel);
             pass.set_bind_group(0, &**group, &[]);
@@ -258,7 +267,10 @@ impl Propagation {
 
 pub(super) fn run(app: &mut App, surface: &Surface, reference: &Reference) {
     let task = std::env::var("RWR_OUTLINE_PASS").unwrap();
-    let timing = matches!(task.as_str(), "compete-gpu" | "tiles-gpu" | "relative-gpu");
+    let timing = matches!(
+        task.as_str(),
+        "compete-gpu" | "tiles-gpu" | "relative-gpu" | "fused-gpu"
+    );
     if timing {
         supervision::admit_timing(app, "competing outlines").unwrap();
         app.update();
@@ -270,12 +282,16 @@ pub(super) fn run(app: &mut App, surface: &Surface, reference: &Reference) {
         return;
     }
     let world = app.sub_app(RenderApp).world();
-    let scene = if matches!(task.as_str(), "probes" | "tiles-probes" | "relative-probes") {
+    let scene = if matches!(
+        task.as_str(),
+        "probes" | "tiles-probes" | "relative-probes" | "fused-probes"
+    ) {
         Scene::probes()
     } else {
         Scene::capture(world, surface, reference, !timing)
     };
     match task.as_str() {
+        "fused" | "fused-gpu" | "fused-probes" => fused::run(world, &scene, timing),
         "relative" | "relative-gpu" | "relative-probes" => relative::run(world, &scene, timing),
         "tiles" | "tiles-gpu" | "tiles-probes" => {
             let masks = tiles::run(world, &scene, timing);

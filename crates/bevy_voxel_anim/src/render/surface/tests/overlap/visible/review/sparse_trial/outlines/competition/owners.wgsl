@@ -48,6 +48,29 @@ fn score(seed: u32, p: vec2<u32>) -> f32 {
     return d2;
 }
 
+// Moving from the neighbour to the destination adds the jump to both
+// biased offsets. Their entire range stays in 0..62, without field carry.
+fn rebase(word: u32, x: i32, y: i32, jump: u32) -> u32 {
+    return word + bitcast<u32>(64*y + x)*jump;
+}
+
+// Keep candidate replacement and tie order identical across memory paths.
+fn offer(seeds: ptr<function, vec4<u32>>, scores: ptr<function, vec4<f32>>,
+         seed: u32, cost: f32) {
+    // Update the same owner in place, otherwise challenge
+    // the worst slot. Empty slots sort after every seed.
+    var slot = 0u;
+    for (var i=0u; i<K; i++) {
+        if owner_of((*seeds)[i])==owner_of(seed) { slot=i; break; }
+        if (*scores)[i]>(*scores)[slot] ||
+            ((*scores)[i]==(*scores)[slot] && (*seeds)[i]>(*seeds)[slot]) { slot=i; }
+    }
+    if cost<(*scores)[slot] || (cost==(*scores)[slot] && seed<(*seeds)[slot]) {
+        (*seeds)[slot]=seed;
+        (*scores)[slot]=cost;
+    }
+}
+
 @compute @workgroup_size(16,16)
 fn propagate_owners(@builtin(global_invocation_id) id: vec3<u32>) {
     if any(id.xy >= params.size) { return; }
@@ -85,25 +108,8 @@ fn propagate(id: vec3<u32>, stride: u32) {
                 for (var j=0u; j<K; j++) {
                     var seed = src[base+j];
                     if seed==EMPTY { break; }
-                    if RELATIVE {
-                        // Move from neighbour-relative to destination-relative.
-                        // The bounded chain keeps each final field in 0..62,
-                        // so one unsigned addition rebases both coordinates.
-                        seed += bitcast<u32>(64*y + x) * params.step_px;
-                    }
-                    let cost = score(seed,id.xy);
-                    // Update the same owner in place, otherwise challenge
-                    // the worst slot. Empty slots sort after every seed.
-                    var slot = 0u;
-                    for (var i=0u; i<K; i++) {
-                        if owner_of(seeds[i])==owner_of(seed) { slot=i; break; }
-                        if scores[i]>scores[slot] ||
-                            (scores[i]==scores[slot] && seeds[i]>seeds[slot]) { slot=i; }
-                    }
-                    if cost<scores[slot] || (cost==scores[slot] && seed<seeds[slot]) {
-                        seeds[slot]=seed;
-                        scores[slot]=cost;
-                    }
+                    if RELATIVE { seed = rebase(seed,x,y,params.step_px); }
+                    offer(&seeds,&scores,seed,score(seed,id.xy));
                 }
             }
         }

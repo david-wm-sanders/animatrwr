@@ -14,7 +14,7 @@ pub(super) fn fits(steps: &[u32]) -> bool {
 
 // Reconstruct an absolute point independently of the shader's packed add.
 // The comparison fixtures fit the original 24-bit pixel and 8-bit owner.
-fn decode(word: u32, at: UVec2, size: UVec2) -> u32 {
+pub(super) fn decode(word: u32, at: UVec2, size: UVec2) -> u32 {
     if word == EMPTY {
         return EMPTY;
     }
