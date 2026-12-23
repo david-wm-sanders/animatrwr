@@ -122,7 +122,12 @@ impl PoseSampler {
     }
 }
 
-fn sample(clip: &AnimationClip, time: f32, playing: bool, force_loop: bool) -> Option<Sample<'_>> {
+pub(super) fn sample(
+    clip: &AnimationClip,
+    time: f32,
+    playing: bool,
+    force_loop: bool,
+) -> Option<Sample<'_>> {
     let looping = clip.looped
         || (force_loop && clip.end_time > 0.0 && (playing || (time > 0.0 && time < clip.end_time)));
     Some(Sample {
@@ -206,7 +211,7 @@ fn surrounding_frames(
 }
 
 impl PoseSampler {
-    fn update_bones_blended(
+    pub(super) fn update_bones_blended(
         &mut self,
         skeleton: &mut SkeletonData,
         outgoing: Sample<'_>,

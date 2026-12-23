@@ -54,6 +54,13 @@ pub(super) fn frames(renderer: &mut Rasteriser) -> Vec<(&'static str, Frame)> {
 }
 
 pub(super) fn visit<T>(
+    run: impl FnMut(&'static str, Transform, Mat4, &[VoxelPoint], &[Instance]) -> T,
+) -> Vec<T> {
+    visit_with(|_, _, _| {}, run)
+}
+
+pub(super) fn visit_with<T>(
+    mut inspect: impl FnMut(usize, &bevy_rwr_assets::VoxelModelAsset, &bevy_rwr_assets::AnimationClip),
     mut run: impl FnMut(&'static str, Transform, Mat4, &[VoxelPoint], &[Instance]) -> T,
 ) -> Vec<T> {
     let models =
@@ -69,6 +76,7 @@ pub(super) fn visit<T>(
     for (index, (stem, n)) in roster.into_iter().enumerate() {
         let model = parse_voxel_model(&read(&stem)).unwrap();
         assert_eq!(model.points.len(), n);
+        inspect(points.len(), &model, clip);
         let mut skeleton = crate::components::SkeletonData::default();
         crate::sample_paused_pose(&mut skeleton, &model, clip, 0.35);
         let mut draw = Instance::new(points.len()..points.len() + n);

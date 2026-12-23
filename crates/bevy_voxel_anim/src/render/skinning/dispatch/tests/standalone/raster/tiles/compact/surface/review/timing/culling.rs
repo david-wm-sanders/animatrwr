@@ -1,6 +1,7 @@
 //! Stage 7A. Compare whole-character rejection before staged skinning
 //! and projection. The control keeps every eligible draw in original order.
 mod cases;
+mod coarse;
 use super::*;
 use crate::{
     bounds::{BoneBounds, padded},
@@ -18,6 +19,7 @@ const MASK: usize = BIN;
 
 #[derive(Clone, Copy, PartialEq)]
 enum Selection {
+    Coarse,
     All,
     Cpu,
     Gpu,
@@ -26,6 +28,7 @@ enum Selection {
 struct View {
     camera: Camera,
     frustum: Frustum,
+    raster_planes: [Vec4; 5],
     eligible: Vec<bool>,
 }
 
@@ -34,9 +37,17 @@ impl View {
         let frustum = camera
             .projection
             .compute_frustum(&GlobalTransform::from(camera.view));
+        // Preserve Bevy's planes for the 7A control. Its fifth plane
+        // uses w + z. The standalone reverse-Z raster accepts z <= w,
+        // so fine tests must keep the w - z plane active at the near edge.
+        let clip = camera.projection.get_clip_from_view() * camera.view.to_matrix().inverse();
+        let near = clip.row(3) - clip.row(2);
+        let mut raster_planes = std::array::from_fn(|i| frustum.half_spaces[i].normal_d());
+        raster_planes[4] = near / near.truncate().length();
         Self {
             camera,
             frustum,
+            raster_planes,
             eligible,
         }
     }
@@ -77,23 +88,37 @@ impl Character {
 struct Masks {
     stride: usize,
     bits: Vec<u32>,
+    // Stage 7A.5 only. One five-bit plane mask per view and original slot.
+    planes: Vec<u8>,
 }
 
 impl Masks {
+    fn empty(views: usize, slots: usize) -> Self {
+        let stride = slots.div_ceil(32);
+        Self {
+            stride,
+            bits: vec![0; (views + 1) * stride],
+            planes: Vec::new(),
+        }
+    }
+
+    fn retain(&mut self, view: usize, slot: usize) {
+        let bit = 1 << (slot % 32);
+        self.bits[slot / 32] |= bit;
+        self.bits[(view + 1) * self.stride + slot / 32] |= bit;
+    }
+
     fn build(views: &[View], actors: &[Character], test: bool) -> Self {
-        let stride = actors.len().div_ceil(32);
-        let mut bits = vec![0; (views.len() + 1) * stride];
+        let mut masks = Self::empty(views.len(), actors.len());
         for (v, view) in views.iter().enumerate() {
             assert_eq!(view.eligible.len(), actors.len());
             for (slot, actor) in actors.iter().enumerate() {
                 if view.eligible[slot] && (!test || actor.intersects(&view.frustum)) {
-                    let bit = 1 << (slot % 32);
-                    bits[slot / 32] |= bit;
-                    bits[(v + 1) * stride + slot / 32] |= bit;
+                    masks.retain(v, slot);
                 }
             }
         }
-        Self { stride, bits }
+        masks
     }
 
     fn has(&self, row: usize, slot: usize) -> bool {
@@ -299,7 +324,13 @@ impl Scratch {
                     centre_start_or_layers: self.starts[i],
                     count: count(d.points.len()),
                     flags: d.flags,
-                    phase: count((v + 1) * selected.stride * 32 + i),
+                    // Only the GPU selection shader reads the slot address.
+                    // Carry 7A.5 plane bits in the same word for future refinement.
+                    phase: if selected.planes.is_empty() {
+                        count((v + 1) * selected.stride * 32 + i)
+                    } else {
+                        u32::from(selected.planes[v * draws.len() + i])
+                    },
                     rank_start: self.starts[i] * 2,
                     outline_shift: (*transform.forward() * 2.5).to_array(),
                     outline_color: 0xff00_0000,
@@ -356,6 +387,16 @@ fn projection_reads_only_its_own_view_mask() {
 #[test]
 #[ignore = "supervised release GPU replay with vanilla assets and Stage 1 draw CSVs"]
 fn profile_character_culling() {
+    profile(cases::run);
+}
+
+#[test]
+#[ignore = "supervised release comparison of posed and clip-scoped bounds"]
+fn profile_coarse_culling() {
+    profile(cases::run_coarse);
+}
+
+fn profile(run: fn(&mut App, &Pipelines)) {
     assert!(std::env::var_os("RWR_GPU_GUARD").is_some());
     let renderer = Rasteriser::build(grid::axes(), false);
     let mut app = supervised(&renderer.gpu);
@@ -364,6 +405,6 @@ fn profile_character_culling() {
     let pipes = Pipelines::new(renderer);
     supervision::admit_timing(&mut app, "character-culling").unwrap();
     supervision::boundary(&mut app, "before").unwrap();
-    cases::run(&mut app, &pipes);
+    run(&mut app, &pipes);
     supervision::boundary(&mut app, "after").unwrap();
 }

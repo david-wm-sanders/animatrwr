@@ -1,6 +1,6 @@
 # animatrwr — Compute rasterisation for animated point clouds
 
-**Status** — [Stage 0 verified](#0c--verify-parity) · [Stage 1 measured](#stage-1-results) · Checkpoint A approved · [Stage 2 verified](#stage-2-results) · [Stage 3 verified](#stage-3-results) · [Stage 3.5B measured](#35b-results) · [Windows release verified](#windows-release-verification) · [Stage 4C measured](#4c-results) · [4D approved](#4d2-results) · [Stage 5 complete · Checkpoint B approved](#stage-5-results) · [6A verified](#6a-results) · [6B verified](#6b-results) · [6B.5 A retained](#6b5-results) · [6C verified](#6c-results) · [6D measured](#6d-results) · [Checkpoint C approved](#checkpoint-c-decision) · [7A measured](#7a-results) · [7A.5 next](#7a5--coarse-cpu-culling-and-gpu-refinement) · [Plan 33 · Checkpoint E approved](archive/plan_00033_screen_space_outlines.md#stage-10-results)
+**Status** — [Stage 0 verified](#0c--verify-parity) · [Stage 1 measured](#stage-1-results) · Checkpoint A approved · [Stage 2 verified](#stage-2-results) · [Stage 3 verified](#stage-3-results) · [Stage 3.5B measured](#35b-results) · [Windows release verified](#windows-release-verification) · [Stage 4C measured](#4c-results) · [4D approved](#4d2-results) · [Stage 5 complete · Checkpoint B approved](#stage-5-results) · [6A verified](#6a-results) · [6B verified](#6b-results) · [6B.5 A retained](#6b5-results) · [6C verified](#6c-results) · [6D measured](#6d-results) · [Checkpoint C approved](#checkpoint-c-decision) · [7A measured](#7a-results) · [7A.5 reviewed](#7a5-results) · [Plan 33 · Checkpoint E approved](archive/plan_00033_screen_space_outlines.md#stage-10-results)
 
 Can we render **10 million animated points at 60 FPS** while keeping the silhouettes, colours, internal outlines and transparent captures of the billboard renderer? Treat this as a research target. Establish how the cost changes with point count, screen coverage, animation and camera count before choosing a production path.
 
@@ -29,8 +29,8 @@ Can we render **10 million animated points at 60 FPS** while keeping the silhoue
 | 6F | [Select the architecture](#6f--select-the-architecture) | [Approved](#checkpoint-c-decision) |
 | 7 | [Cull and cluster points](#stage-7--cull-and-cluster-points) | [Verification and handover](#stage-7-verification-and-handover) |
 | 7A | [Cull whole characters](#7a--cull-whole-characters) | [Measured](#7a-results) |
-| 7A.5 | [Coarse CPU culling and GPU refinement](#7a5--coarse-cpu-culling-and-gpu-refinement) | Next · Review before 7B |
-| 7B | [Cull individual bones](#7b--cull-individual-bones) | Pending |
+| 7A.5 | [Coarse CPU culling and GPU refinement](#7a5--coarse-cpu-culling-and-gpu-refinement) | [Reviewed · Retain posed boxes](#7a5-results) |
+| 7B | [Cull individual bones](#7b--cull-individual-bones) | Next |
 | 7C | [Group nearby points within each bone](#7c--group-nearby-points-within-each-bone) | Pending · Review before 7D |
 | 7D | [Test hierarchical depth rejection](#7d--test-hierarchical-depth-rejection) | Pending |
 | 7E | [Explore distance-based reduction](#7e--explore-distance-based-reduction) | Optional · Reduced detail |
@@ -972,11 +972,11 @@ Use the [guarded harness](archive/plan_00036_gpu_benchmark_harness.md#review-log
 
 Can a conservative character bound save more CPU time than the extra GPU work it admits? In [7A](#7a-results), rebuilding posed boxes took 13–15 µs for 274 characters. Testing them took only 0.6–3.8 µs per view. Measure the cost of the extra survivors before replacing the posed boxes.
 
-- [ ] **Bound the motion.** Precompute a model-space sphere per model for a documented range of poses. Bound joint travel and the reach of attached voxels through rotations, interpolation and blends. Include the bind pose, conservative world scale and the widest active billboard’s half diagonal in world units. Sampled keyframes alone cannot guarantee containment. Fall back to 7A’s posed bounds for unsupported clips, custom poses or invalidated data. Keep the draw if neither bound is reliable.
-- [ ] **Classify each eligible draw per view.** Test the four sides and near plane. Keep a small tolerance at the boundary. Preserve slot identity, draw order and the union of required poses across views.
-- [ ] **Pass on the remaining planes.** Give each survivor a five-bit mask in the existing frustum plane order. Check it against an all-planes reference in the standalone harness. Verify that a missing bound cannot accidentally grant a fully inside classification. Leave the GPU bone tests to [7B](#7b--cull-individual-bones).
-- [ ] **Check correctness.** Replay 7A’s full, partial, empty, pan, reveal and disjoint views. Add a near-plane crossing, an extended limb, a blend and an outline-only edge. Require exact same-backend parity with the unculled control. Count additional survivors relative to 7A separately from draws that contribute no visible samples.
-- [ ] **Measure the trade-off.** Compare against 7A CPU selection on Vulkan and DX12. Record precomputation costs, per-frame bounds and selection time, classification counts, mask uploads, extra skinning and projection work, GPU time and serial p95. Include the all-visible case and first reveal.
+- [x] **Bound the motion.** Precompute a model-space sphere per model for a documented range of poses. Bound joint travel and the reach of attached voxels through rotations, interpolation and blends. Include the bind pose, conservative world scale and the widest active billboard’s half diagonal in world units. Sampled keyframes alone cannot guarantee containment. Fall back to 7A’s posed bounds for unsupported clips, custom poses or invalidated data. Keep the draw if neither bound is reliable.
+- [x] **Classify each eligible draw per view.** Test the four sides and near plane. Keep a small tolerance at the boundary. Preserve slot identity, draw order and the union of required poses across views.
+- [x] **Pass on the remaining planes.** Give each survivor a five-bit mask in the existing frustum plane order. Check it against an all-planes reference in the standalone harness. Verify that a missing bound cannot accidentally grant a fully inside classification. Leave the GPU bone tests to [7B](#7b--cull-individual-bones).
+- [x] **Check correctness.** Replay 7A’s full, partial, empty, pan, reveal and disjoint views. Add a near-plane crossing, an extended limb, a blend and an outline-only edge. Require exact same-backend parity with the unculled control. Count additional survivors relative to 7A separately from draws that contribute no visible samples.
+- [x] **Measure the trade-off.** Compare against 7A CPU selection on Vulkan and DX12. Record precomputation costs, per-frame bounds and selection time, classification counts, mask uploads, extra skinning and projection work, GPU time and serial p95. Include the all-visible case and first reveal.
 
 | Classification | CPU action | GPU frustum work |
 | --- | --- | --- |
@@ -985,6 +985,46 @@ Can a conservative character bound save more CPU time than the extra GPU work it
 | Intersecting or touching | Submit with the relevant bits set | Test only those planes in 7B and 7C |
 
 **Review before 7B** — Choose the coarse sphere or 7A’s posed boxes as the CPU baseline. Retain 7A if savings fall within run-to-run variation or extra GPU work outweighs them. Either bound can provide the plane mask. A zero mask skips frustum checks only. Depth testing and [7D](#7d--test-hierarchical-depth-rejection) remain independent.
+
+#### 7A.5 results
+
+**Review decision · Retain 7A’s posed boxes for 7B.** The sphere cut CPU work but admitted enough extra draws to lose the saving on the partial grid and regress both disjoint runs. In 7B, try deriving the same five bits from the posed boxes and compare with all five planes enabled. Keep the sphere as a scaling experiment.
+
+**Method.** The [sphere](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/tests/standalone/raster/tiles/compact/surface/review/timing/culling/coarse.rs) is centred on the model’s rest centre. For each occupied bone, take the greatest distance from that centre to the first joint across covered keys and add the farthest attached voxel’s distance from that joint in bind space. Take the maximum over bones and bind-pose points. Linear interpolation and blends keep the pivot inside the convex hull of the keys. Rigid rotation preserves the offset length even between keys. The grid covers `running` plus bind pose. The trial rebuilds the cache with its immutable inputs. Unknown poses fall back to 7A, retaining all five bits for survivors.
+
+The largest absolute row sum of `AᵀA` bounds squared stretch under the world transform. Add the widest billboard’s half diagonal in world units after scaling. Keep a 0.001-unit margin at contact. A survivor’s five bits travel in the existing draw uniform’s spare `phase` word, with no extra buffer or upload bytes per draw. The harness compares reduced and all-plane decisions on the CPU using actual GPU centres. GPU bone tests begin in 7B.
+
+**Near-plane finding.** Bevy 0.20.1’s `ViewFrustum::from_clip_from_world_no_far` uses `w + z` for plane five. The [standalone rasteriser](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/tests/standalone/raster/footprint.wesl) requires `z ≤ w`. The trial uses normalised `w − z` for bit 4, preserving Bevy’s side planes and the original 7A control. A 0.01-unit sphere at 0.11 units from the camera touches only the 0.1-unit near plane. At 0.05 units it is outside. Carry this correction into finer tests. Production culling is unchanged.
+
+**Correctness.** The [edge cases and replay](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/tests/standalone/raster/tiles/compact/surface/review/timing/culling/cases.rs) matched the unculled control on Vulkan and DX12 for every submitted centre and all projected record bytes. This fixes original ranks, layers, sample coverage, depth bits and colour inputs to the downstream resolver. Full GPU composition was outside this comparison. No reduced-plane decision differed from testing all five. The silhouette-only fixture retained 147 outline samples and zero main samples. The extended limb, interpolated arc, production cross-fade, near-plane crossing, unsupported motion fallback, paused pan and first reveal passed. Historical staged hashes matched 23/23 retained files per backend by bytes only.
+
+| View | Posed → sphere draws | Fully inside | Intersecting | Active plane bits | Extra draws | Sphere draws winning no samples |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Full and reveal | 274 → 274 | 274 | 0 | 0 | 0 | 0 |
+| Partial | 211 → 217 | 177 | 40 | 45 | 6 | 16 |
+| Paused pan | 211 → 216 | 177 | 39 | 44 | 5 | 16 |
+| Empty | 0 → 0 | 0 | 0 | 0 | 0 | 0 |
+| Disjoint left | 44 → 47 | 30 | 17 | 30 | 3 | 8 |
+| Disjoint right | 44 → 48 | 30 | 18 | 35 | 4 | 12 |
+
+The sphere dropped no 7A survivors. The partial view required 13,930 extra transforms and six extra projection dispatches. Only 45 of 1,085 possible character-plane pairs remained active. The disjoint union grew from 88 to 95 characters and from 172,489 to 186,789 transforms. These are [work counts](ref/plan_00025_coarse_work.csv). The benefits of skipping finer tests remain unmeasured.
+
+**Time in µs, posed → sphere.** Average of forward and reverse results. CPU is the separately measured cost of rebuilding bounds and selecting draws. GPU is the warmed median through projection. Serial p95 covers encoding, submission and synchronous app update with resident inputs. It excludes preparing jobs, bind groups and uniforms. Compare the columns separately. [Timing CSV](ref/plan_00025_coarse_timing.csv) includes controls and phase costs.
+
+| View | API | CPU | GPU | Serial p95 |
+| --- | --- | ---: | ---: | ---: |
+| Full | Vulkan | 17.0 → 5.7 | 469.9 → 469.5 | 941 → 1,152 |
+| Full | DX12 | 17.1 → 5.6 | 411.5 → 412.5 | 1,003 → 1,016 |
+| Partial | Vulkan | 17.8 → 6.1 | 377.4 → 389.2 | 860 → 1,033 |
+| Partial | DX12 | 16.9 → 5.5 | 363.8 → 373.6 | 900 → 1,036 |
+| Empty | Vulkan | 15.9 → 5.2 | 16.6 → 16.6 | 422 → 394 |
+| Empty | DX12 | 15.1 → 4.8 | 45.5 → 45.5 | 605 → 541 |
+| Disjoint pair | Vulkan | 17.2 → 5.4 | 197.8 → 294.8 | 530 → 670 |
+| Disjoint pair | DX12 | 16.2 → 5.4 | 293.5 → 306.4 | 707 → 723 |
+
+The largest GPU A/A median difference was 4.3 µs. The Vulkan pair regressed by 95.8 and 98.3 µs across the two orders. Projection including clears rose from 183.3 to 274.4 µs on average. The extra draws are verified. The disproportionate Vulkan cost remains unexplained. Investigate by sweeping the dispatch count at fixed point count before attributing it to a particular driver behaviour. First-reveal serial checks took 0.93–1.06 ms posed and 0.96–1.03 ms coarse.
+
+**Reproduction · `87bb07c` plus 7A.5.** Follow [7A’s release and guard settings](#7a-results) with `profile_coarse_culling`. Both pilots and all four measured runs recovered. See `target/compute-rasterisation/87bb07c/final-*`. Computing 274 spheres took 1.65–1.83 ms once, with 5,480 bytes of optional sphere records and no grid fallbacks. Peak board memory above idle was 480 MiB Vulkan and 441 MiB DX12. Release library tests passed (207 passed, 132 ignored). Workspace formatting passed. Focused Clippy retained the 45 existing warnings.
 
 ### 7B — Cull individual bones
 
