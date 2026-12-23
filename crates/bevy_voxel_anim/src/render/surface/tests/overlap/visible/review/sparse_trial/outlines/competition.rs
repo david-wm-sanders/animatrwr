@@ -1,5 +1,6 @@
 //! Stage 6 replays the same exposed samples through four candidate budgets.
 //! Timings exclude capture, CPU preparation, readback and the reference.
+mod combined;
 use super::*;
 use std::io::Write;
 
@@ -37,6 +38,19 @@ impl Scene {
             let [left, top, right, bottom, ..] = rect;
             let native = visual.then(|| reference.samples(world, screen, Some(draw)));
             if visual {
+                // A wall can also cover the halo outside a character's main rectangle.
+                if draw == 0 {
+                    let data = native.as_ref().unwrap();
+                    for y in origin.y..end.y {
+                        for x in origin.x..end.x {
+                            for lane in 0..4 {
+                                let i =
+                                    (((y - origin.y) * size.x + x - origin.x) * 4 + lane) as usize;
+                                wall[i] = data[((y * screen.x + x) * 4 + lane) as usize][2];
+                            }
+                        }
+                    }
+                }
                 let glow = contours::field::glow::halo(world, surface, draw, origin, size);
                 assert_eq!(glow.len(), count);
                 assert!(glow.iter().any(|w| *w > 0.99));
@@ -57,14 +71,14 @@ impl Scene {
                             let sample = data[((y * screen.x + x) * 4 + lane) as usize];
                             assert_eq!(sample[1], layer[i][0]);
                             layer[i][1] = sample[0];
-                            wall[i] = sample[2];
+                            assert_eq!(wall[i], sample[2]);
                         }
                     }
                 }
             }
             layers.push(layer);
         }
-        assert!((2..=3).contains(&layers.len()));
+        assert!((1..=3).contains(&layers.len()));
         Self { size, layers, wall }
     }
 
@@ -222,6 +236,11 @@ pub(super) fn run(app: &mut App, surface: &Surface, reference: &Reference) {
     } else {
         Scene::capture(world, surface, reference, !timing)
     };
+    if matches!(task.as_str(), "combined" | "mixed") {
+        combined::run(world, &scene, surface.layout.size, task == "mixed");
+        return;
+    }
+    assert!(task == "probes" || (2..=3).contains(&scene.layers.len()));
     let size = scene.size;
     let samples = scene.wall.len();
     assert!(samples / 4 < 1 << 24);

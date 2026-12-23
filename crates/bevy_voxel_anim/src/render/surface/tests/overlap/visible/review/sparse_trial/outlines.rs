@@ -388,7 +388,7 @@ fn outline_surface_trial() {
         Ok("dilation" | "dilation-gpu" | "edges") => contours::dilation::run(&mut app, &surface),
         Ok("field" | "field-gpu") => contours::field::run(&mut app, &surface),
         Ok("glow" | "glow-gpu") => contours::field::glow::run(&mut app, &surface),
-        Ok("compete" | "compete-gpu" | "probes") => {
+        Ok("combined" | "mixed" | "compete" | "compete-gpu" | "probes") => {
             competition::run(&mut app, &surface, &reference);
         }
         _ => panic!("unknown outline pass"),
