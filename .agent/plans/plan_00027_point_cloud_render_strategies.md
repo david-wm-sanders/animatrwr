@@ -303,6 +303,26 @@ The last two aliases need their own implementations. Avoid an unrestricted blank
 
 **Preferred trial** — Register each layout once and return a typed handle such as `CloudHandle<L>`. Require matching `L::Point` and `L::Pose` inputs before converting to GPU buffers. At extraction, retain a compact layout ID with validated ranges. One render schedule can then process mixed clouds. Specialise pipelines by layout, strategy and relevant view state. Group work by actual bound resources. Keep entity identity and individual pose slots out of the pipeline key.
 
+### Rust registration of WESL modules
+
+Build on [Plan 25 · Modular shader foundations](plan_00025_compute_rasterisation.md#stage-0--modular-shader-foundations). Could a host supply a new point decoder or pose implementation while reusing projection, coverage, depth competition and composition?
+
+Extend the sketch above with module paths owned by each format. These identify WESL libraries. The approved `CloudLayout` pair still owns the bindings and compatible entry points.
+
+```rust
+trait PointFormat {
+    const DECODE_MODULE: &'static str;
+}
+
+trait PoseFormat {
+    const SKIN_MODULE: Option<&'static str>;
+}
+```
+
+- [ ] At registration, resolve the libraries and retain their shader handles. Start with explicit WESL entry points that import the selected functions. Rust selects a compatible entry point when specialising the pipeline. A module path alone cannot change a compiled import.
+- [ ] Reuse the packed decoder across 17- and 32-matrix layouts. Let `NoPose` select a static entry point with no skinning import or pose binding. Verify each combination against the existing fixtures below.
+- [ ] If entry points proliferate, compare explicit wrappers with a Rust-generated WESL root or custom resolver. Test a downstream `SurveyCloud` module, missing imports and incompatible bindings. Measure compilation time and cached variant count before deciding at Checkpoint C whether to expose registration publicly.
+
 ### Fixtures and checks
 
 | Fixture | What it proves |

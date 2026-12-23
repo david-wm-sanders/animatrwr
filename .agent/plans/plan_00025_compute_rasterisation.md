@@ -1,6 +1,6 @@
 # animatrwr — Compute rasterisation for animated point clouds
 
-**Status** — Stage 1 ready · [Plan 33 · Checkpoint E approved](archive/plan_00033_screen_space_outlines.md#stage-10-results)
+**Status** — [Stage 0 · Modular shader foundations](#stage-0--modular-shader-foundations) next · [Plan 33 · Checkpoint E approved](archive/plan_00033_screen_space_outlines.md#stage-10-results)
 
 Can we render **10 million animated points at 60 FPS** while keeping the silhouettes, colours, internal outlines and transparent captures of the billboard renderer? Treat this as a research target. Establish how the cost changes with point count, screen coverage, animation and camera count before choosing a production path.
 
@@ -10,7 +10,8 @@ Can we render **10 million animated points at 60 FPS** while keeping the silhoue
 
 | Stage | Deliverable | Review |
 | --- | --- | --- |
-| 1 | [Measure visibility and define the workload](#stage-1--measure-visibility-and-define-the-workload) | Next · [Outline handover](archive/plan_00033_screen_space_outlines.md#handover-to-compute-rasterisation) · A |
+| 0 | [Modular shader foundations](#stage-0--modular-shader-foundations) | Next · [Parity review](#0c--verify-parity) |
+| 1 | [Measure visibility and define the workload](#stage-1--measure-visibility-and-define-the-workload) | Pending · [Outline handover](archive/plan_00033_screen_space_outlines.md#handover-to-compute-rasterisation) · A |
 | 2 | [Build a minimal compute rasteriser](#stage-2--build-a-minimal-compute-rasteriser) | Pending |
 | 3 | [Resolve depth and contention](#stage-3--resolve-depth-and-contention) | Pending |
 | 4 | [Match billboard coverage and MSAA](#stage-4--match-billboard-coverage-and-msaa) | Pending |
@@ -49,6 +50,39 @@ flowchart TD
 The branches are alternatives. Both retain the [8-byte source record](../../crates/bevy_voxel_anim/src/point_buffer.rs), pooled model data, character transforms and pose slots. The fused path can still require separate passes to clear buffers, resolve ties, shade winners and composite with Bevy.
 
 **Recommendation** — Start with separate skinning and rasterisation dispatches for a reference that exposes the intermediate positions. Share shader functions for unpacking, single-bone skinning, projection, footprint coverage and depth competition. Test fusion by changing where those functions run and how they exchange data. Keep the same animation inputs and shading rules in both variants.
+
+## Stage 0 — Modular shader foundations
+
+Use WESL imports to share the maths between the Classic hardware renderer, standalone compute trials and the [fused experiment](#stage-6--fuse-skinning-and-rasterisation). Keep the existing two-layer output as the control. Changing where a calculation runs should leave its inputs and arithmetic easy to compare.
+
+### 0A — Prove imports on both paths
+
+- [ ] Record the current shader entry points, Rust layouts, feature flags and reference hashes before moving any code. Trace the [Bevy skinning pipeline](../../crates/bevy_voxel_anim/src/render/skinning/dispatch.rs) and the [raw wgpu visibility trial](../../crates/bevy_voxel_anim/src/render/diagnostics/visibility.rs).
+- [ ] Start with one shared packed-point decoder under `crates/bevy_voxel_anim/src/shaders/`. Register it with Bevy’s `load_shader_library!` in [render setup](../../crates/bevy_voxel_anim/src/render.rs). Verify imports through the native shader cache, including tests that install shaders manually and the embedded asset path without a render world.
+- [ ] Compile a standalone compute entry point importing that same file. Prefer a small test helper using the workspace’s resolved WESL version to emit WGSL for raw wgpu. Consider build-time compilation for fixed variants if runtime resolution proves awkward. Confirm missing imports identify the offending module. Keep compilation outside measured dispatches.
+
+### 0B — Share the calculations
+
+Introduce modules as a second caller needs them. Keep buffer bindings, address calculations, job formats and entry points with their pipelines. Pass values explicitly to shared functions so a standalone shader can use them without Bevy’s view bindings.
+
+| Proposed module | Responsibility | First comparison |
+| --- | --- | --- |
+| `formats/voxel8.wesl` | Decode biased 9-bit XYZ, the 5-bit bone index and linear RGBA | [Vertex skinning](../../crates/bevy_voxel_anim/src/skinned_billboard.wesl) and [compute skinning](../../crates/bevy_voxel_anim/src/skin_centres.wesl) |
+| `animation/skinning.wesl` | Transform a decoded position with the selected bone matrix | Vertex versus staged centres, then fused skinning in Stage 6 |
+| `common/colour.wesl` | Share the bone palette and colour selection | [Surface composite](../../crates/bevy_voxel_anim/src/surface_composite.wesl) and [standalone winner decoding](../../crates/bevy_voxel_anim/src/render/surface/tests/overlap/visible/compact.rs) |
+| `common/projection.wesl`, `coverage.wesl`, `depth.wesl` | Project corners, evaluate sample coverage and compare reverse depths | [Visibility maths](../../crates/bevy_voxel_anim/src/render/diagnostics/projection.wgsl) and the Stage 1 audit |
+
+- [ ] Move the shared calculations incrementally. Replace the palette source slicing in `compact.rs` and shader concatenation on the pilot path with imports. Preserve historical experiments outside the pilot.
+- [ ] Keep Classic’s point stride, pose slots, layer numbering, sample positions and depth bias unchanged. Keep the independent hardware comparison and CPU expectations separate from the helpers under test.
+- [ ] Prefer explicit imports and small entry points. Reserve `@if` for meaningful pipeline variants such as masked skinning. Document module paths, registration, binding ownership and how to add a variant in the [renderer guide](../../crates/bevy_voxel_anim/docs/render-architecture.md). Defer generic Rust layout registration to [Plan 27 · Stage 3](plan_00027_point_cloud_render_strategies.md#stage-3--prove-typed-point-and-pose-formats).
+
+### 0C — Verify parity
+
+- [ ] Parse and validate the generated WGSL with Naga. Exercise the actual Bevy pipelines and raw wgpu bindings for each affected variant. Cover masked and unmasked jobs, vertex and posed centres, normal and bone colours, and main and outline layers.
+- [ ] Check packed coordinate limits, bone extraction, palette values, transformed centres, projected corners and depth ties against independent fixtures. Include the [DX12 threshold case](archive/plan_00033_screen_space_outlines.md#matched-opaque-controls).
+- [ ] Use the [hash-first workflow](../skills/smart-cargo-target-dir-cleaning-strategy/SKILL.md#compare-experiment-captures) with matched [Plan 33 controls](archive/plan_00033_screen_space_outlines.md#handover-to-compute-rasterisation). Compare representative Vulkan and DX12 captures under the [GPU harness](archive/plan_00036_gpu_benchmark_harness.md#review-log). Record the revision, variants, commands and any differences before changing a baseline.
+
+**Stage 0 review** — Confirm that both compilation paths consume the same source and preserve the reference output. Resolve unexplained changes before measuring visibility. Review the module boundaries and compilation approach together. Checkpoint A remains the workload review after Stage 1.
 
 ## Stage 1 — Measure visibility and define the workload
 
@@ -309,6 +343,7 @@ Sample rejection saves depth competitions after projection. To save skinning wor
 
 | Checkpoint | Revision, hardware, commands and evidence | Decision and next steps |
 | --- | --- | --- |
+| 0 · Shader parity | | |
 | A · Visibility and workloads | | |
 | B · Coverage and appearance | | |
 | C · Fusion and VRAM | | |
