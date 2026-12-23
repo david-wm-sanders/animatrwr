@@ -1,6 +1,6 @@
 # animatrwr — Compute rasterisation for animated point clouds
 
-**Status** — [Stage 0 verified](#0c--verify-parity) · [Stage 1 measured](#stage-1-results) · Checkpoint A approved · [Stage 2 verified](#stage-2-results) · [Stage 3 verified](#stage-3-results) · [Stage 3.5 next](#stage-35--test-static-dxc-and-repeat-the-gpu-profile) · [Plan 33 · Checkpoint E approved](archive/plan_00033_screen_space_outlines.md#stage-10-results)
+**Status** — [Stage 0 verified](#0c--verify-parity) · [Stage 1 measured](#stage-1-results) · Checkpoint A approved · [Stage 2 verified](#stage-2-results) · [Stage 3 verified](#stage-3-results) · [Stage 3.5B next](#stage-35--test-static-dxc-and-repeat-the-gpu-profile) · [Plan 33 · Checkpoint E approved](archive/plan_00033_screen_space_outlines.md#stage-10-results)
 
 Can we render **10 million animated points at 60 FPS** while keeping the silhouettes, colours, internal outlines and transparent captures of the billboard renderer? Treat this as a research target. Establish how the cost changes with point count, screen coverage, animation and camera count before choosing a production path.
 
@@ -14,7 +14,7 @@ Can we render **10 million animated points at 60 FPS** while keeping the silhoue
 | 1 | [Measure visibility and define the workload](#stage-1--measure-visibility-and-define-the-workload) | [Measured](#stage-1-results) · [Outline handover](archive/plan_00033_screen_space_outlines.md#handover-to-compute-rasterisation) · A approved |
 | 2 | [Build a minimal compute rasteriser](#stage-2--build-a-minimal-compute-rasteriser) | [Verified on Vulkan and DX12](#stage-2-results) |
 | 3 | [Resolve depth and contention](#stage-3--resolve-depth-and-contention) | [Packed 64-bit selection approved](#stage-3-results) |
-| 3.5 | [Test static DXC and repeat the GPU profile](#stage-35--test-static-dxc-and-repeat-the-gpu-profile) | Next · Compiler review |
+| 3.5 | [Test static DXC and repeat the GPU profile](#stage-35--test-static-dxc-and-repeat-the-gpu-profile) | [3.5A verified](#35a-results) · 3.5B next |
 | 4 | [Match billboard coverage and MSAA](#stage-4--match-billboard-coverage-and-msaa) | Pending |
 | 5 | [Restore outlines and surface opacity](#stage-5--restore-outlines-and-surface-opacity) | Pending · B |
 | 6 | [Fuse skinning and rasterisation](#stage-6--fuse-skinning-and-rasterisation) | Pending · C |
@@ -281,13 +281,40 @@ Local evidence under `target/compute-rasterisation/b2316ef/` includes timestamps
 
 Can we ship the DX12 compiler with animatrwr, enable packed selection on capable devices and reproduce the [Stage 3 results](#stage-3-results) without a Windows SDK on the user’s machine?
 
-**Evidence at `3170873`.** Stage 3 used FXC on DX12. With the same release executable and RTX 5070 Ti, changing `WGPU_DX12_COMPILER` from `fxc` to `dxc` and adding the installed Windows SDK’s x64 directory to the process PATH exposed both required features. All six standalone GPU checks passed with dynamic DXC, including packed selection and both Stage 2 hashes. Static DXC and its performance remain unverified.
+**Evidence at `3170873`.** Stage 3 used FXC on DX12. With the same release executable and RTX 5070 Ti, changing `WGPU_DX12_COMPILER` from `fxc` to `dxc` and adding the installed Windows SDK’s x64 directory to the process PATH exposed both required features. All six standalone GPU checks passed with dynamic DXC, including packed selection and both Stage 2 hashes. This established the dynamic DXC control for the static trial.
 
 ### 3.5A — Link and verify the compiler
 
-- [ ] Preserve the release baseline. Trial Bevy’s `statically-linked-dxc` on Windows x64 MSVC for both [animatrwr](../../Cargo.toml) and the [standalone plugin tests](../../crates/bevy_voxel_anim/Cargo.toml). Verify each package’s resolved features independently. Keep compiler policy out of the plugin’s normal dependencies. Check the lockfile, build prerequisites, distribution terms, executable size and build cost.
-- [ ] Verify the default selects `StaticDxc` without a compiler override, adjacent DXC DLLs or the SDK on PATH. Log the compiler and actual adapter/device features. Require `SHADER_INT64` and `SHADER_INT64_ATOMIC_MIN_MAX` for packed selection. Retain the split fallback and Vulkan preference.
-- [ ] Run the six standalone checks on DX12 with FXC and static DXC, then Vulkan. Verify the expected path actually ran, ties and clipping agree, and the two near-agent hashes match Stage 2. Stop on incorrect output or unexpected fallback.
+- [x] Preserve the release baseline under `target/compute-rasterisation/dbb18c5/baseline/` with SHA-256 hashes.
+- [x] Trial Bevy’s `statically-linked-dxc` on Windows x64 MSVC for both [animatrwr](../../Cargo.toml) and the [standalone plugin tests](../../crates/bevy_voxel_anim/Cargo.toml). Verify each package’s resolved features independently. Keep compiler policy out of the plugin’s normal dependencies. Check the lockfile, build prerequisites, distribution terms, executable size and build cost.
+- [x] Verify the default selects `StaticDxc` without a compiler override, adjacent DXC DLLs or the SDK on PATH. Log the compiler and actual adapter/device features. Require `SHADER_INT64` and `SHADER_INT64_ATOMIC_MIN_MAX` for packed selection. Retain the split fallback and Vulkan preference.
+- [x] Run the six standalone checks on DX12 with FXC and static DXC, then Vulkan. Verify the expected path actually ran, ties and clipping agree, and the two near-agent hashes match Stage 2. Stop on incorrect output or unexpected fallback.
+
+### 3.5A results
+
+**Verified on Windows x64 MSVC, base `dbb18c5` plus the trial.** The application opts in with `static-dxc`. The standalone suite enables the Bevy feature directly. Independent `cargo tree --locked` checks found the compiler only in the two opt-in graphs. The lockfile adds `mach-dxcompiler-rs 0.1.8+2026.10.26-141dd7f.1` and `lhash 1.2.0`. Backend preference and the plugin’s ordinary dependencies are unchanged.
+
+| RTX 5070 Ti · driver 617.42 | Compiler override | Packed selection | Standalone checks |
+| --- | --- | --- | --- |
+| DX12 | `WGPU_DX12_COMPILER=fxc` | No, both required features absent | 6/6 split |
+| DX12 | Unset, confirmed `StaticDxc` | Yes | 6/6 |
+| Vulkan | Unset | Yes | 6/6 |
+
+The release plugin suite passed 192 tests. Formatting passed. Focused Clippy completed with existing warnings. One test executable ran all three configurations with only Windows system directories on PATH. Both Stage 2 hashes matched in every run, with a maximum depth difference of 2 ULP. The application log confirmed static DXC on DX12. Its 512 × 512 Photographrwr shot matched the FXC PNG byte for byte. Neither static executable imported `dxcompiler.dll` or `dxil.dll`. Executables, SHA-256 manifests, feature trees and logs are local to `target/compute-rasterisation/dbb18c5/`.
+
+```powershell
+cargo build --release --locked --bin animatrwr --features static-dxc
+# Set WGPU_BACKEND per row above and set or clear WGPU_DX12_COMPILER before each run.
+cargo test --release --locked -p bevy_voxel_anim --features visibility-probe,bevy/statically-linked-dxc --lib standalone:: -- --ignored --nocapture --test-threads=1 --skip profile_raster_contention
+# Compare the two DX12 builds with no compiler override and a fresh output path each time.
+./target/release/animatrwr.exe render shot soldier_agent_female -p game/vanilla -a running -t 0.35 -s 512x512 --graphics medium -o shot.png
+```
+
+**Build cost.** The release application grew from 89.70 to 111.22 MiB (+24%). The test executable grew by 21.49 MiB. Cached release application builds took 127 s for the baseline and 123 s for static DXC. Different cache states and an initial link failure preclude a cold-build comparison.
+
+**Build prerequisites.** The compiler build downloads a 24.91 MiB native archive using `curl.exe` and `tar.exe`. Its SHA-256 matched the crate’s pinned digest. The MSVC 14.44 linker initially failed with `LNK1104` for `atls.lib`. Install the matching **C++ ATL for v143 (x86 & x64)** component for repeatable builds. This trial used the library and matching PDB from a Microsoft package verified against the local Visual Studio catalogue, with `LIB` pointing to the trial’s `atl/` directory for build processes only. To reuse those inputs in a fresh PowerShell build session, run `$env:LIB = (Resolve-Path "target/compute-rasterisation/dbb18c5/atl").Path + ";" + $env:LIB`.
+
+**Before shipping.** Preserve applicable [wrapper](https://github.com/DouglasDwyer/mach-dxcompiler-rs), [native build](https://github.com/DouglasDwyer/mach-dxcompiler/blob/141dd7f/LICENSE), [DXC](https://github.com/hexops-graveyard/DirectXShaderCompiler/blob/4190bb0c90d374c6b4d0b0f2c7b45b604eda24b6/LICENSE.TXT) and [third-party notices](https://github.com/hexops-graveyard/DirectXShaderCompiler/blob/4190bb0c90d374c6b4d0b0f2c7b45b604eda24b6/ThirdPartyNotices.txt). Check [MSVC redistribution terms](https://learn.microsoft.com/en-us/visualstudio/releases/2022/redistribution). Keep static DXC opt-in until the Stage 3.5B review.
 
 ### 3.5B — Repeat the Stage 3 benchmark
 
@@ -302,7 +329,9 @@ Use the same release test binary with process-local compiler selection where pos
 - [ ] Follow the [supervised workflow](../skills/benchmark-lab-bench/SKILL.md#register-a-new-workload) and the [Stage 3 profile](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/tests/standalone/raster/profile.rs). Qualify each configuration at 16,384 points. Repeat at 262,144 points on 1024 × 1024 with sparse, dense and hotspot cases, 12 warm-ups and 48 samples per method. Repeat in reverse order with fresh evidence directories and the same memory guards.
 - [ ] Report per-pass medians, clear-to-resolve median and p95, repeat variation, peak growth and recovery. Separate compiler changes from packed selection. Check whether the expensive DX12 hotspot ID pass persists. Keep application FPS claims out of this microbenchmark.
 
-**Review before Stage 4.** Decide whether static DXC should become the Windows default based on compatibility, packaging cost and measurements. Keep the split path available regardless of compiler.
+**Windows release preference after 3.5A.** Ship static DXC in the standard Windows x64 MSVC executable. The additional 21.52 MiB and release build prerequisites are acceptable for a self-contained DX12 compiler. Keep Vulkan preferred, retain `WGPU_DX12_COMPILER=fxc` for troubleshooting and use split selection whenever packed support is missing.
+
+**Review before Stage 4.** Check the 3.5B results for regressions before changing the release workflow. If the results support adoption, update the [portable Windows build](../../README.md#portable-windows-build) to use `cargo build --release --locked --bin animatrwr --features static-dxc`, include the required notices and smoke-test the distributed executable without the SDK. Keep `cargo dev` and standalone plugin builds free of the ATL requirement. A Cargo default feature would affect development builds too.
 
 ### Later experiment — Vulkan subgroups and DX12 waves
 

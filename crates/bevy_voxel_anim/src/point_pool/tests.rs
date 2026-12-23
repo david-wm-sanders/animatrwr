@@ -108,6 +108,10 @@ fn queued_upload_and_capture_pin_a_range_until_the_last_owner_drops() {
 
 pub(crate) fn new_device() -> RenderResources {
     let settings = WgpuSettings::default();
+    eprintln!(
+        "Configured DX12 compiler: {:?}",
+        settings.dx12_shader_compiler
+    );
     bevy::tasks::block_on(initialize_renderer(
         settings.backends.unwrap(),
         None,
