@@ -11,7 +11,7 @@ pub(super) struct TwoLevel {
 }
 
 pub(super) struct Regions {
-    bins: Lists,
+    pub(super) bins: Lists,
     groups: [BindGroup; 2],
     grid: UVec3,
 }

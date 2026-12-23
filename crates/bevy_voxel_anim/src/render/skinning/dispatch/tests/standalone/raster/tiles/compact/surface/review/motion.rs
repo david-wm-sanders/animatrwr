@@ -1,7 +1,7 @@
 //! Height sweeps and near-camera checks on the winning surface.
 use super::*;
 use bevy_rwr_assets::VoxelPosition;
-fn sweep(t: f32) -> Effect {
+pub(super) fn sweep(t: f32) -> Effect {
     // Five seconds each way, with 250 ms acceleration and braking.
     let ramp = t.min(5. - t);
     let d = if ramp < 0.25 {

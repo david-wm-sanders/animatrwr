@@ -142,6 +142,15 @@ impl Trial {
     }
 
     fn surface(&self, frame: &Frame, path: Pathway) -> Surface {
+        self.inspect_surface(frame, path, |_, _, _| {})
+    }
+
+    fn inspect_surface(
+        &self,
+        frame: &Frame,
+        path: Pathway,
+        inspect: impl FnOnce(&Lists, Option<&Lists>, &Buffer),
+    ) -> Surface {
         let gpu = &self.renderer.gpu;
         let fused = matches!(path, Pathway::Fused);
         let [b] = frame.batches.as_slice() else {
@@ -159,6 +168,7 @@ impl Trial {
             (6, &frame.colors),
             (7, &data),
         ];
+        let mut coarse = None;
         if fused {
             lists.projection[0] = bind(
                 gpu,
@@ -177,6 +187,7 @@ impl Trial {
                 let regions = self.two.prepare(&self.renderer, frame, &lists, 1 << 18);
                 self.two
                     .run(&mut encoder, frame, &lists, &regions, |_, _| {});
+                coarse = Some(regions.bins);
             } else {
                 self.flat.run(&mut encoder, frame, &lists, |_, _| {});
             }
@@ -190,6 +201,8 @@ impl Trial {
         );
         gpu.1.submit([encoder.finish()]);
         lists.result(gpu).unwrap();
+        inspect(&lists, coarse.as_ref(), &data);
+        drop(coarse);
         let hits = read(gpu, &data);
         let pixels = frame.read(gpu);
         Surface { data, hits, pixels }

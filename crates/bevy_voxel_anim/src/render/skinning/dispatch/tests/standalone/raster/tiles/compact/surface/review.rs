@@ -1,5 +1,6 @@
 //! Readable stills and a fixed-rate clip. Raw RGBA8 files are straight sRGB.
 //! Keep the hardware samples, raw compute samples and final images distinct.
+mod budget;
 mod capsule;
 mod motion;
 use super::super::super::super::profile::supervised;
@@ -215,6 +216,21 @@ fn profile_surface_review() {
     supervision::admit_timing(&mut app, "surface-correctness").unwrap();
     supervision::boundary(&mut app, "before").unwrap();
     near(&mut review.trial);
+    stills(&agent, &panda, clip, |name, cam, actors, path| {
+        app.update();
+        review.still(name, cam, actors, path);
+    });
+    approach(&mut app, &mut review.trial, &cowboy, &panda, clip);
+    motion(&mut app, &mut review.trial, &cowboy, clip);
+    supervision::boundary(&mut app, "after").unwrap();
+}
+
+fn stills(
+    agent: &VoxelModelAsset,
+    panda: &VoxelModelAsset,
+    clip: &AnimationClip,
+    mut run: impl FnMut(&str, &Camera, &[(&VoxelModelAsset, Instance)], Pathway),
+) {
     let camera = |v| Camera::new(STILLS, Vec3::Y * 26., v);
     for (scene, offset) in [
         ("close", Vec3::Z * 82.),
@@ -223,33 +239,28 @@ fn profile_surface_review() {
         ("side", Vec3::new(84., 0., 7.)),
         ("crossed", Vec3::new(-72., 0., 40.)),
     ] {
-        app.update();
         let path = if scene == "close" {
             Pathway::Regions
         } else {
             Pathway::Flat
         };
-        review.still(
+        run(
             scene,
             &camera(offset),
-            &[(&agent, pose(&agent, clip, 0.1, Vec3::ZERO))],
+            &[(agent, pose(agent, clip, 0.1, Vec3::ZERO))],
             path,
         );
     }
     for (scene, z) in [("agent-front", 14.), ("panda-front", -14.)] {
-        app.update();
         let offset = Vec3::new(-6., 0., z);
-        review.still(
+        run(
             scene,
             &camera(Vec3::Z * 106.),
             &[
-                (&agent, pose(&agent, clip, 0.1, offset)),
-                (&panda, pose(&panda, clip, 0.1, -offset)),
+                (agent, pose(agent, clip, 0.1, offset)),
+                (panda, pose(panda, clip, 0.1, -offset)),
             ],
             Pathway::Flat,
         );
     }
-    approach(&mut app, &mut review.trial, &cowboy, &panda, clip);
-    motion(&mut app, &mut review.trial, &cowboy, clip);
-    supervision::boundary(&mut app, "after").unwrap();
 }

@@ -1,6 +1,6 @@
 # animatrwr — Compute rasterisation for animated point clouds
 
-**Status** — [Stage 0 verified](#0c--verify-parity) · [Stage 1 measured](#stage-1-results) · Checkpoint A approved · [Stage 2 verified](#stage-2-results) · [Stage 3 verified](#stage-3-results) · [Stage 3.5B measured](#35b-results) · [Windows release verified](#windows-release-verification) · [Stage 4C measured](#4c-results) · [4D approved](#4d2-results) · [Stage 5 complete · Checkpoint B approved](#stage-5-results) · [6A next](#6a--audit-allocations-and-establish-the-staged-baseline) · [Plan 33 · Checkpoint E approved](archive/plan_00033_screen_space_outlines.md#stage-10-results)
+**Status** — [Stage 0 verified](#0c--verify-parity) · [Stage 1 measured](#stage-1-results) · Checkpoint A approved · [Stage 2 verified](#stage-2-results) · [Stage 3 verified](#stage-3-results) · [Stage 3.5B measured](#35b-results) · [Windows release verified](#windows-release-verification) · [Stage 4C measured](#4c-results) · [4D approved](#4d2-results) · [Stage 5 complete · Checkpoint B approved](#stage-5-results) · [6A verified](#6a-results) · [6B next](#6b--remove-the-posed-centre-buffer) · [Plan 33 · Checkpoint E approved](archive/plan_00033_screen_space_outlines.md#stage-10-results)
 
 Can we render **10 million animated points at 60 FPS** while keeping the silhouettes, colours, internal outlines and transparent captures of the billboard renderer? Treat this as a research target. Establish how the cost changes with point count, screen coverage, animation and camera count before choosing a production path.
 
@@ -20,8 +20,8 @@ Can we render **10 million animated points at 60 FPS** while keeping the silhoue
 | 4E | [Analytical coverage](#stage-4e--analytical-coverage-for-screen-aligned-billboards) | Deferred · Future research |
 | 5 | [Restore outlines and surface opacity](#stage-5--restore-outlines-and-surface-opacity) | [Baseline verified](#stage-5-results) · [Capsule verified](#stage-5-follow-up--capsule-fade) · B approved |
 | 6 | [Fuse skinning and rasterisation](#stage-6--fuse-skinning-and-rasterisation) | Checkpoint C |
-| 6A | [Audit allocations and establish the staged baseline](#6a--audit-allocations-and-establish-the-staged-baseline) | Next |
-| 6B | [Remove the posed centre buffer](#6b--remove-the-posed-centre-buffer) | Pending |
+| 6A | [Audit allocations and establish the staged baseline](#6a--audit-allocations-and-establish-the-staged-baseline) | [Verified](#6a-results) |
+| 6B | [Remove the posed centre buffer](#6b--remove-the-posed-centre-buffer) | Next |
 | 6C | [Verify surface and image parity](#6c--verify-surface-and-image-parity) | Pending |
 | 6D | [Benchmark staged and fused rendering](#6d--benchmark-staged-and-fused-rendering) | Pending |
 | 6E | [Test local sharing and selective caching](#6e--test-local-sharing-and-selective-caching) | Conditional on 6D |
@@ -663,9 +663,15 @@ Keep CPU-evaluated matrices, the 8-byte source points, Classic outlines, 4× MSA
 
 The [current compute shader](../../crates/bevy_voxel_anim/src/skin_centres.wesl) writes a `vec4<f32>` for each posed point. The [scratch allocator](../../crates/bevy_voxel_anim/src/render/skinning.rs) retains capacity after a large frame. Compare against staged compute. The production vertex path already avoids this allocation.
 
-- [ ] Trace allocation, upload and reuse in the renderer and [Stage 5 harness](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/tests/standalone/raster/tiles/compact/surface.rs). Identify every consumer of posed centres, including projection, shading and verification.
-- [ ] Use [Plan 35’s memory accounting](archive/plan_00035_surface_storage.md#6c1--bound-verification-memory) to record live and reserved bytes for source points, poses, centres, projected records, tile lists, winners, ordering scratch and readbacks. Separate shared, per-character and per-view costs. Sample startup, steady state, peak and retention after returning to a smaller scene.
-- [ ] Record the staged control’s revision, adapter, backend, build flags, cameras, effects, point counts, dispatches and capture hashes. Match the [Checkpoint B fixtures](#stage-5-results) and identify which buffers only exist for verification.
+- [x] Trace allocation, upload and reuse in the renderer and [Stage 5 harness](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/tests/standalone/raster/tiles/compact/surface.rs). Identify every consumer of posed centres, including projection, shading and verification.
+- [x] Use [Plan 35’s memory accounting](archive/plan_00035_surface_storage.md#6c1--bound-verification-memory) to record live and reserved bytes for source points, poses, centres, projected records, tile lists, winners, ordering scratch and readbacks. Separate shared, per-character and per-view costs. Sample startup, steady state, peak and retention after returning to a smaller scene.
+- [x] Record the staged control’s revision, adapter, backend, build flags, cameras, effects, point counts, dispatches and capture hashes. Match the [Checkpoint B fixtures](#stage-5-results) and identify which buffers only exist for verification.
+
+#### 6A allocation trace · `1b49a41`
+
+- **Live compute.** [Range mapping](../../crates/bevy_voxel_anim/src/render/skinning.rs) packs the visible union by character slot. Masked submission reserves candidate ranges. A shared pose does not merge two character ranges. The first allocation fits exactly, later growth uses at least 1.5× the old capacity (rounded down, subject to device limits), and returning to a smaller scene retains capacity.
+- **Dispatch and reuse.** [Preparation](../../crates/bevy_voxel_anim/src/render/skinning/dispatch.rs) builds 16-byte jobs and a 4-byte start offset per addressed slot, including gaps. A changed output, mask binding or input list rebuilds bindings. Unchanged poses, mask contents and kernel permit reuse. [Billboard vertices](../../crates/bevy_voxel_anim/src/skinned_billboard.wesl), High visibility and diagnostic projection read the same centres. [Surface composition](../../crates/bevy_voxel_anim/src/surface_composite.wesl) reads posed Y only for the sweep.
+- **Standalone control.** [Frame preparation](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/tests/standalone/raster.rs) uploads each source page once per frame and a pose and skinning job per draw. It always skins, including in Stage 5’s fused comparison. Direct and packed raster bindings, hardware reference, tile projection and the staged [collector](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/tests/standalone/raster/tiles/compact/surface/effects.wesl) consume centres. The motion oracle also reads them back on differing samples. Keep references separate in 6B so none forces a centre allocation in the fused process.
 
 **Deliverable** — A repeatable staged control and a byte budget for each phase. Distinguish allocations we expect to remove from those both paths still need.
 
@@ -680,6 +686,29 @@ One 16-byte write and one 16-byte read per updated point imply 32 bytes of logic
 | 100 million | 762.94 MiB | 1,525.88 MiB | 192.00 GB/s |
 
 Repeated characters can share source bytes. Each independently posed instance currently needs its own centre range. Screen buffers scale with resolution, samples and concurrent views. For example, one 32-bit depth and one 32-bit ID per sample cost **63.28 MiB** at 1920 × 1080 with 4× MSAA before colour, extra layers and temporary storage.
+
+#### 6A results
+
+The [staged audit](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/tests/standalone/raster/tiles/compact/surface/review/budget.rs) ran on `1b49a41` with the 6A test changes, RTX 5070 Ti, driver 617.42, Vulkan and DX12 with static DXC. Both backends reported identical buffer sizes.
+
+**Retention.** The production scratch allocator started empty. Feeding it 1,923 points allocated 30,768 bytes and repeating that demand reused the buffer. At 2,009 points it used 32,144 bytes of 46,144 reserved. At 562,442 points it allocated 8,999,072 bytes (8.58 MiB). The same allocation survived a return to 1,923 and then zero active points. The grid count was a synthetic capacity request. The separate standalone control allocates each frame afresh.
+
+**Standalone peaks.** The table estimates concurrent GPU buffer payloads from allocation sizes and lifetimes. It excludes driver overhead, CPU mirrors and the hardware comparison path. The last column includes one blocking verification copy at a time. The largest copy holds the independent hits for one character.
+
+| Classic fixture at 4× MSAA | Points | Compute dispatches including resolve | Rendering | With verification |
+| --- | ---: | ---: | ---: | ---: |
+| 320 × 320 cowboy, initial, repeat and return | 1,923 | 10 | 15.09 MiB | 21.34 MiB |
+| 800 × 600 agent, flat bins | 2,009 | 10 | 55.50 MiB | 84.79 MiB |
+| 800 × 600 close agent, two levels | 2,009 | 15 | 56.50 MiB | 84.79 MiB |
+| 800 × 600 agent and panda, either depth order | 2,009 + 2,914 | 19 | 84.85 MiB | 114.15 MiB |
+
+- Each character uses 8 bytes per source point, 16 per centre, a 1,088-byte pose, a 16-byte job and 832 bytes of draw parameters. Classic projects two 24-byte records per point. **Those 48 bytes remain in the tiled comparison** even if 6B removes centres.
+- At 800 × 600 the fine list used 48,344–172,892 bytes of 4 MiB, plus 90,120 bytes of metadata and a 4-byte status. Close range added 24,604 bytes of IDs in 1 MiB and 1,564 bytes of metadata. Both levels share projected records and status.
+- Each gather holds 8 bytes of winner, 4 of colour and 16 of independent hit per sample. The first character’s 29.30 MiB of hits stays live through the second gather. Resolve compares both depths directly and adds 32 bytes of effects and a 7.32 MiB output (16 bytes per pixel). There is no separate sorting buffer.
+
+**Reproduction.** Build with `cargo test --release --locked -p bevy_voxel_anim --features visibility-probe,bevy/statically-linked-dxc --lib`. Run the test executable with `--ignored --nocapture --test-threads=1 profile_staged_budget` through `tools/gpu-benchmark/supervise.py` once per backend. Set `RWR_DIR` and a fresh `RWR_SURFACE_OUTPUT`. Use the 320 × 320 pilot (`RWR_RASTER_PILOT=1`) first, then unset it. The supervisor used a 2,048 MiB peak allowance, 128 MiB resize allowance, 2,048 MiB reserve and 120 s deadline. Both runs recovered. Sampled whole-board growth was 219 MiB on Vulkan and 182 MiB on DX12. These observations cannot establish frame time or per-process VRAM.
+
+**Parity.** The seven solid [Stage 5 stills](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/tests/standalone/raster/tiles/compact/surface/review.rs) use the same cameras and `running` pose at 0.1 s. Frame 75 uses the cowboy’s height sweep at 2.5 s, target `(0, 27.5, 0)` and camera offset `(14, 9, 88)`. All eight RGBA8 hashes per backend matched the corresponding `e28de2d` captures. This checks selected outputs only. Keep the full motion and capsule checks for 6C. Logs live under `target/compute-rasterisation/1b49a41/final-{vulkan,dx12}/` and the input and capture hashes under `experiments/compute-rasterisation/1b49a41/staged-{vulkan,dx12}.json`.
 
 ### 6B — Remove the posed centre buffer
 
