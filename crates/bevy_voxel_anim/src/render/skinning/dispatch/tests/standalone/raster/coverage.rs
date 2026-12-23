@@ -140,7 +140,7 @@ impl Hardware {
                     &layout,
                     &BindGroupEntries::sequential((
                         batch.params.as_entire_binding(),
-                        frame.centres.as_entire_binding(),
+                        frame.staged_centres().as_entire_binding(),
                     )),
                 );
                 pass.set_bind_group(0, &*group, &[]);

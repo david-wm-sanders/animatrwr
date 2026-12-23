@@ -1,6 +1,6 @@
 # animatrwr — Compute rasterisation for animated point clouds
 
-**Status** — [Stage 0 verified](#0c--verify-parity) · [Stage 1 measured](#stage-1-results) · Checkpoint A approved · [Stage 2 verified](#stage-2-results) · [Stage 3 verified](#stage-3-results) · [Stage 3.5B measured](#35b-results) · [Windows release verified](#windows-release-verification) · [Stage 4C measured](#4c-results) · [4D approved](#4d2-results) · [Stage 5 complete · Checkpoint B approved](#stage-5-results) · [6A verified](#6a-results) · [6B next](#6b--remove-the-posed-centre-buffer) · [Plan 33 · Checkpoint E approved](archive/plan_00033_screen_space_outlines.md#stage-10-results)
+**Status** — [Stage 0 verified](#0c--verify-parity) · [Stage 1 measured](#stage-1-results) · Checkpoint A approved · [Stage 2 verified](#stage-2-results) · [Stage 3 verified](#stage-3-results) · [Stage 3.5B measured](#35b-results) · [Windows release verified](#windows-release-verification) · [Stage 4C measured](#4c-results) · [4D approved](#4d2-results) · [Stage 5 complete · Checkpoint B approved](#stage-5-results) · [6A verified](#6a-results) · [6B verified](#6b-results) · [6B.5 next](#6b5--evaluate-per-point-effects-during-projection) · [Plan 33 · Checkpoint E approved](archive/plan_00033_screen_space_outlines.md#stage-10-results)
 
 Can we render **10 million animated points at 60 FPS** while keeping the silhouettes, colours, internal outlines and transparent captures of the billboard renderer? Treat this as a research target. Establish how the cost changes with point count, screen coverage, animation and camera count before choosing a production path.
 
@@ -21,7 +21,8 @@ Can we render **10 million animated points at 60 FPS** while keeping the silhoue
 | 5 | [Restore outlines and surface opacity](#stage-5--restore-outlines-and-surface-opacity) | [Baseline verified](#stage-5-results) · [Capsule verified](#stage-5-follow-up--capsule-fade) · B approved |
 | 6 | [Fuse skinning and rasterisation](#stage-6--fuse-skinning-and-rasterisation) | Checkpoint C |
 | 6A | [Audit allocations and establish the staged baseline](#6a--audit-allocations-and-establish-the-staged-baseline) | [Verified](#6a-results) |
-| 6B | [Remove the posed centre buffer](#6b--remove-the-posed-centre-buffer) | Next |
+| 6B | [Remove the posed centre buffer](#6b--remove-the-posed-centre-buffer) | [Verified](#6b-results) |
+| 6B.5 | [Evaluate per-point effects during projection](#6b5--evaluate-per-point-effects-during-projection) | Next · A first, B optional |
 | 6C | [Verify surface and image parity](#6c--verify-surface-and-image-parity) | Pending |
 | 6D | [Benchmark staged and fused rendering](#6d--benchmark-staged-and-fused-rendering) | Pending |
 | 6E | [Test local sharing and selective caching](#6e--test-local-sharing-and-selective-caching) | Conditional on 6D |
@@ -712,21 +713,67 @@ The [staged audit](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/tes
 
 ### 6B — Remove the posed centre buffer
 
-Stage 5’s [`project_fused`](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/tests/standalone/raster/tiles/compact/surface/effects.wesl) proved that projection can read source points and matrices directly. The harness still prepares centres and its fused collector re-skins every occupied sample. Address both before timing.
+Stage 5’s [`project_fused`](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/tests/standalone/raster/tiles/compact/surface/effects.wesl) proved that projection can read source points and matrices directly. That probe still prepared centres and re-skinned every occupied sample. Keep it for Stage 5 comparisons and isolate the new path before timing.
 
-- [ ] Split frame setup so the fused path can run in a fresh process without creating, binding or populating a centre buffer. Omit the centre offsets and standalone skinning dispatch. Retain the staged path as the control.
-- [ ] Decode XYZ and the bone index, apply the pose, character and camera transforms, then project both footprints from the local centre. For direct rasterisation, compete for samples in that invocation. For tiled rasterisation, retain the matching list passes and account for projected records. Keep binning identical within each comparison.
-- [ ] Keep reverse-Z depth, outline bias and deterministic tie order. Reuse packed 64-bit selection where supported and the split depth and ID passes otherwise. Count any repeated transforms in the second pass.
-- [ ] Fetch winning colours and bind-space heights from the packed point. Uniform opacity and the capsule factor need no further skinning. For a posed-height sweep, re-skin the winning point to recover unbiased Y. A reconstructed sample position can differ from the original centre, especially on an outline.
-- [ ] Prove zero centre allocation, uploads and dispatches with fresh-process counters. Report any replacement storage, including projected-point caches, against 6A.
+- [x] Split frame setup so the fused path can run in a fresh process without creating, binding or populating a centre buffer. Omit the centre offsets and standalone skinning dispatch. Retain the staged path as the control.
+- [x] Decode XYZ and the bone index, apply the pose, character and camera transforms, then project both footprints from the local centre. For direct rasterisation, compete for samples in that invocation. For tiled rasterisation, retain the matching list passes and account for projected records. Keep binning identical within each comparison.
+- [x] Keep reverse-Z depth, outline bias and deterministic tie order. Reuse packed 64-bit selection where supported and the split depth and ID passes otherwise. Count any repeated transforms in the second pass.
+- [x] Fetch winning colours and bind-space heights from the packed point. Uniform opacity and the capsule factor need no further skinning. For a posed-height sweep, re-skin the winning point to recover unbiased Y. A reconstructed sample position can differ from the original centre, especially on an outline.
+- [x] Prove zero centre allocation, uploads and dispatches with fresh-process counters. Report any replacement storage, including projected-point caches, against 6A.
 
 **Acceptance** — An isolated fused run produces a complete frame without a staged preparation pass. Record gross centre bytes avoided and net allocation change separately.
+
+#### 6B results
+
+**Verified in the standalone experiment** on `adc472f` with the 6B working tree. The [fused frame](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/tests/standalone/raster.rs) creates no centre buffer, centre bindings, skinning job uploads or standalone skinning dispatches. The draw uniform uses the former offset word for the layer count. The production renderer is unchanged.
+
+- [Direct traversal](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/tests/standalone/raster.wesl) uses one transform per point for packed selection. The split fallback transforms each point again for owner selection. Both resolve colour by rank without another transform. Direct packed, direct split and tiled results agreed on owner, depth and colour at every tested sample on both backends.
+- [Tiled projection](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/tests/standalone/raster/tiles/compact/surface/effects.wesl) shares one local centre across both footprints. The flat and two-level lists kept identical used and reserved sizes. Classic still needs 48 bytes of projected records per point. The tiled path drops from 10 to 9 dispatches for a flat view, 15 to 14 for close range and 19 to 17 for a pair, excluding verification.
+- Solid frames required zero winner transforms. The pose-free collector reads colour and bind height from the point page. A uniform capsule factor uses the same route. The cowboy sweep at frame 75 required **50,184 additional transforms** for occupied samples after projecting 1,923 points. These are logical counts from dispatch sizes and occupied samples. Measure the cost in 6D.
+
+| Fixture | Gross centre bytes avoided across gathers | Fused render peak | Peak reduction |
+| --- | ---: | ---: | ---: |
+| Cowboy | 30,768 | 15.06 MiB | 30,784 B |
+| Agent, flat | 32,144 | 55.46 MiB | 32,160 B |
+| Agent, two levels | 32,144 | 56.47 MiB | 32,160 B |
+| Agent and panda, either order | 78,768 | 84.81 MiB | 46,640 B |
+
+The peak estimate includes the removed 16-byte job. The pair gathers sequentially, so only the panda’s 46,624 centre bytes overlap the first character’s retained hits. No replacement buffer was needed. Whole-board sampling could not distinguish these small savings.
+
+**Checks.** Used the [6A release build and supervision settings](#6a-results) on the same adapter. Ran `profile_fused_budget` in fresh processes, first the small pilot, then all fixtures. Rechecked `profile_staged_budget` after refactoring the shared bindings. All runs recovered. Each path matched all eight 6A capture hashes and declared settings on each backend. The staged byte budgets reproduced exactly. Logs are under `target/compute-rasterisation/adc472f/` and `compare-captures` reports under `experiments/compute-rasterisation/adc472f/`. Release library tests passed (201 active, 127 ignored), formatting passed and focused release Clippy reported the existing 45 warnings outside the standalone harness. Full motion, capsule and hardware comparisons remain in 6C. No timing conclusion yet.
+
+### 6B.5 — Evaluate per-point effects during projection
+
+**Decision** — Start with A on the fused tiled path. Compile a separate WESL variant for characters without active effects. Keep B available for direct traversal or if early RGBA8 rounding visibly harms fades. Keep [6B](#6b-results) as the full-precision sweep reference.
+
+At frame 75, the 1,923-point cowboy needed 50,184 additional position evaluations because many winning MSAA samples referred to the same point. The projection invocation already knows that point’s posed height. Aim for **1,923 position evaluations and zero additional winner transforms** for this tiled fixture. A evaluates hidden points too. Measure the trade-off in 6D.
+
+#### A · Reuse the tiled candidate colour
+
+- [ ] Introduce a small [per-point WESL function](plan_00027_point_cloud_render_strategies.md#per-point-effects) after skinning and before projecting the two Classic footprints. Start with the existing boots-to-hat curve using unbiased, posed model-space Y. Keep bind-space height as a distinct visual experiment.
+- [ ] Compute the fade factor once in floating point. Apply it to the main and outline colours, preserving their respective RGB and source alpha. Pack each result once into the existing 24-byte [candidate](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/tests/standalone/raster/candidate.wesl). Keep source points immutable.
+- [ ] Carry the winning colour from [tile shading](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/tests/standalone/raster/tiles/compact.wesl) through [collection and resolve](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/tests/standalone/raster/tiles/compact/surface/effects.wesl). Bypass the source-colour reload in `collect_static` and the second sweep in `shade`. Apply uniform opacity and the camera capsule factor once at composition. Premultiply once in linear space.
+- [ ] Preserve depth, ownership and tie order even at zero alpha. Only the nearest sample of each character contributes. A fading foreground character must still reveal an independently resolved character behind it.
+
+#### WESL specialisation
+
+- [ ] Compile effects-off and effects-on projection variants using WESL conditional compilation. The off variant must omit effect evaluation and effect-only bindings. Check the compiled entry points and preserve the current no-effect captures.
+- [ ] Select the variant per compatible draw or batch. Keep effect values in character data. Exercise mixed characters and toggling mid-animation without changing draw priority, recompiling for each value or losing a pending effect. Record pipeline count and batch splits.
+
+#### B · Optional full-precision storage
+
+[Direct rasterisation](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/tests/standalone/raster.wesl) projects a point and immediately competes for each covered sample. The footprint stays local. Only depth and rank survive selection, so the later colour pass has no candidate from which to fetch a baked fade. Keep the current direct reference initially.
+
+- [ ] If direct effects or precision require it, try one `f32` fade factor per affected point, shared by both layers. Write it during projection and look it up by winning point ID. For split selection, write only in the first pass. Budget 4 bytes per point and invalidate on pose or effect changes. Compare with A and the 6B reference before adoption.
+
+**Review before 6C** — Check frame 75, a mid-fade edge and an overlap on Vulkan and DX12. Require matching coverage, IDs and depth. Compare linear colour and final alpha against the reference, including quantisation, banding and outline edges. Record additional storage, dispatches and logical transforms. Decide whether A advances alone or B needs a trial.
 
 <a id="62--preserve-depth-and-transparency-without-stored-centres"></a>
 
 ### 6C — Verify surface and image parity
 
 - [ ] Reuse [Plan 35’s compact depth and owner record](archive/plan_00035_surface_storage.md#7a--layout-and-decode) on both paths. Keep the 16-byte control. Verify that each winning ID resolves to the correct character, point and layer.
+- [ ] Check the selected 6B.5 variant against the full-precision sweep throughout the reveal and return. Isolate early alpha rounding from visibility differences. Verify unaffected characters remain identical with both variants active in one view.
 - [ ] Compare staged and fused coverage, winner IDs, depth for matching owners and resolved RGBA on Vulkan and DX12. Check the seven reference views, motion, skinning bypass, CPU rotation methods and frozen captures. Use the [capture hash workflow](../skills/smart-cargo-target-dir-cleaning-strategy/SKILL.md#compare-experiment-captures) before regenerating historical evidence.
 - [ ] Replay the full boots-to-hat reveal and return, uniform half opacity, the [12.5–25 unit capsule](#stage-5-follow-up--capsule-fade) and overlapping characters in both orders. Apply opacity once per character’s winning sample before blending independent surfaces as in [Stage 9.4](#94--investigate-overlapping-transparency).
 - [ ] Compare any new differences with the staged result on the same backend. Keep the accepted hardware discrepancies separate from changes introduced by fusion. Investigate new flicker, missing outlines, lost background surfaces or unexpected ties before timing.
@@ -745,6 +792,7 @@ Use the [GPU benchmark harness](archive/plan_00036_gpu_benchmark_harness.md#revi
 | Full grid, partial grid and close-up | Point count, projected area and repeated shading of a large winner |
 
 - [ ] Establish run-to-run variation with staged repeats, then alternate staged and fused runs at matching resolution, quality, binning and winner format. Compare 8-byte and 16-byte winner storage separately at equal capacity and equal byte budgets.
+- [ ] Compare 6B with 6B.5 at zero, partial and full effect participation. Record pipeline switches, point evaluations, winner transforms, memory traffic and timing. Include mostly occluded characters and close-ups.
 - [ ] Count dispatches and transforms by view and pass. Record distinct winning points, point-page reads, samples requiring posed Y and repeated transforms per winner. Use uniform opacity as the zero-extra-transform control against the [staged sweep](archive/plan_00035_surface_storage.md#7c-matched-slots).
 - [ ] Report per-pass GPU time, frame median and p95, peak and retained allocation bytes and device-reported VRAM. Record bandwidth, register pressure, occupancy and spills where tools permit. Label estimated traffic separately.
 
@@ -753,7 +801,7 @@ Use the [GPU benchmark harness](archive/plan_00036_gpu_benchmark_harness.md#revi
 ### 6E — Test local sharing and selective caching
 
 - [ ] If neighbouring lanes reuse a transform, test a workgroup-local batch against the per-invocation variant. A batch of 128 four-component centres needs 2 KiB before other scratch. Keep all lanes participating in required barriers.
-- [ ] If repeated winner shading dominates, compare caching only posed height or opacity against re-skinning. If reuse spans views or passes, test bounded chunks of centres. Define cache invalidation for changes to pose, source or effect inputs.
+- [ ] If repeated winner shading still dominates, reuse the [6B.5 option B](#b--optional-full-precision-storage) measurements or trial that buffer before adding a separate height cache. If reuse spans views or passes, test bounded chunks of centres. Define cache invalidation for changes to pose, source or effect inputs.
 - [ ] Repeat the affected 6C and 6D controls. Include scratch, synchronisation and uneven workgroup costs. Retain a variant only if its benefit survives those costs and run-to-run variation.
 
 ### 6F — Select the architecture
@@ -909,5 +957,6 @@ Sample rejection saves depth competitions after projection. To save skinning wor
 
 ## Future possibilities
 
+- **RGBA16F candidates.** Four half floats preserve finer fades and permit RGB above 1.0. The current two `vec2<u32>` bounds require 8-byte alignment. With 4 bytes of depth and 8 of colour the 28-byte payload rounds to a 32-byte array stride, up from 24. Classic stores two records, so this adds 16 bytes per point, about 152.59 MiB at 10 million points. That equals the centre payload removed in 6B. Compare a separate colour plane if the padding matters. Check the shader and host layouts, capacity limits and bandwidth. Preserve precision through winner colour, hit storage and linear composition before output conversion. An RGBA16F camera target alone cannot recover an earlier RGBA8 quantisation.
 - **Hardware subpixel rounding.** Replay the Classic side-view pixel (203, 216). Compare projected edge coordinates and sample inclusion on hardware and compute while shifting the camera by fractions of a pixel. Check whether rounding or an edge inclusion rule explains the extra black sample before changing coverage.
 - **Near-depth ties.** If moving winner differences warrant investigation, capture the competing point IDs, layers and depths at the affected samples. Start with frame 52, where both backends recorded differences against their own hardware. The measured four-ULP maximum covers matching winners only. Establish whether the competing depths are actually close before considering quantisation or a tolerance.

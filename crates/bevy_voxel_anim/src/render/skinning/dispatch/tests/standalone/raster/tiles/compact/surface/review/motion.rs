@@ -61,7 +61,7 @@ fn check_motion(
     // Measure whether a changed owner changes the visible result. Look
     // up both colours and heights independently of the resolve shader.
     if different > 0 {
-        let centres: Vec<Vec4> = read(&trial.renderer.gpu, &frame.centres);
+        let centres: Vec<Vec4> = read(&trial.renderer.gpu, frame.staged_centres());
         let pixel = |ids: &[u32]| {
             let mut sum = Vec4::ZERO;
             for &id in ids {

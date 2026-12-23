@@ -42,7 +42,7 @@ impl Budget {
         };
         let points = batch.points.size();
         let poses = batch.poses.size();
-        let centres = frame.centres.size();
+        let centres = frame.centres.as_ref().map_or(0, |buffer| buffer.size());
         let params = batch.params.size() * batch.passes.len() as u64;
         let keys = frame.winners.size();
         let colors = frame.colors.size();
@@ -51,7 +51,7 @@ impl Budget {
         let base = points + poses + centres + params + keys + colors;
         // Allow the skinning job to remain queued up to the first blocking
         // status read. Header and hit readbacks run after that submission.
-        let job = size_of::<[u32; 4]>() as u64;
+        let job = u64::from(frame.skin_jobs) * size_of::<[u32; 4]>() as u64;
         let (meta, used, capacity) = list_bytes(gpu, fine);
         let fine_bytes = meta + capacity + records + fine.status.size();
         let (extra, region_used, region_capacity) = coarse.map_or((0, 0, 0), |bins| {
@@ -92,14 +92,49 @@ fn scene(
 ) -> Vec<Vec4> {
     let mut budget = Budget::default();
     let mut clouds = Vec::new();
-    for (model, draw) in actors {
+    assert!((1..=2).contains(&actors.len()));
+    for ((model, draw), effect) in actors.iter().zip(effects) {
         let frame = cam.frame(&mut trial.renderer, &model.points, draw, true);
-        clouds.push(trial.inspect_surface(&frame, path, |fine, coarse, hits| {
+        let needs_pose = effect[2] > 0. || effect[3] > 0.;
+        let cloud = trial.inspect_surface(&frame, path, needs_pose, |fine, coarse, hits| {
             budget.gather(&trial.renderer.gpu, &frame, fine, coarse, hits);
-        }));
+        });
+        if trial.renderer.skin.is_none() {
+            verify_fused(trial, &frame, &cloud, needs_pose);
+        }
+        clouds.push(cloud);
     }
     budget.resolve(name, cam.size);
     trial.resolve(&clouds[0], clouds.last().unwrap(), effects)
+}
+
+// Compare direct split and (where supported) packed selection against the
+// tiled result. Reuse targets only after collecting the independent hits.
+fn verify_fused(trial: &Trial, frame: &Frame, cloud: &Surface, needs_pose: bool) {
+    let centre_bytes = frame.centres.as_ref().map_or(0, |buffer| buffer.size());
+    assert!(frame.centres.is_none());
+    assert_eq!(frame.skin_jobs, 0);
+    let renderer = &trial.renderer;
+    let points = frame.batches[0].count;
+    let occupied = cloud.pixels.iter().filter(|p| p.owner != 0).count();
+    assert!(occupied > 0);
+    let direct = renderer.verified(frame);
+    for (i, ((a, b), hit)) in direct
+        .iter()
+        .zip(&cloud.pixels)
+        .zip(&cloud.hits)
+        .enumerate()
+    {
+        assert_eq!(a, b, "direct and tiled winners at sample {i}");
+        assert_eq!(hit.rgba, b.color, "winner colour at sample {i}");
+    }
+    // Logical evaluations, excluding padding lanes and empty samples.
+    let repeated = if needs_pose { occupied } else { 0 };
+    let packed = renderer.packed.as_ref().map(|_| points);
+    eprintln!(
+        "fused,centre_bytes={centre_bytes},skin_jobs={},tiled={points},split={}+{points},packed={packed:?},winner_transforms={repeated}",
+        frame.skin_jobs, points
+    );
 }
 
 // Exercise the live allocator separately. No standalone frame or readback
@@ -135,6 +170,16 @@ fn retention(app: &mut App) {
 #[test]
 #[ignore = "supervised, installed vanilla assets, no timing"]
 fn profile_staged_budget() {
+    profile_budget(false);
+}
+
+#[test]
+#[ignore = "supervised, installed vanilla assets, no timing"]
+fn profile_fused_budget() {
+    profile_budget(true);
+}
+
+fn profile_budget(fused: bool) {
     assert!(std::env::var_os("RWR_GPU_GUARD").is_some());
     let models =
         PathBuf::from(std::env::var_os("RWR_DIR").unwrap()).join("media/packages/vanilla/models");
@@ -147,18 +192,32 @@ fn profile_staged_budget() {
     .map(|name| parse_voxel_model(&xml(name)).unwrap());
     let anim = parse_animation_asset(&xml("soldier_animations")).unwrap();
     let clip = &anim.clips[anim.name_to_index["running"]];
-    let renderer = Rasteriser::with_coverage(Coverage::Billboards {
-        samples: SAMPLES,
-        right: Vec3::X,
-        up: Vec3::Y,
-    });
+    let renderer = Rasteriser::build(
+        Coverage::Billboards {
+            samples: SAMPLES,
+            right: Vec3::X,
+            up: Vec3::Y,
+        },
+        fused,
+    );
     let mut app = supervised(&renderer.gpu);
     supervision::admit(&mut app, "startup").unwrap();
     app.update();
     let mut trial = Trial::new(renderer);
-    supervision::admit_timing(&mut app, "staged-budget").unwrap();
+    supervision::admit_timing(
+        &mut app,
+        if fused {
+            "fused-budget"
+        } else {
+            "staged-budget"
+        },
+    )
+    .unwrap();
     supervision::boundary(&mut app, "before").unwrap();
-    retention(&mut app);
+    // The staged retention test itself allocates a centre buffer.
+    if !fused {
+        retention(&mut app);
+    }
     app.update();
     let cam = Camera::new(UVec2::splat(320), TARGET, Vec3::new(14., 9., 88.));
     let actors = [(

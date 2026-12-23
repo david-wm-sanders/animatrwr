@@ -5,7 +5,9 @@ struct Draw {
     world_from_local: mat4x4<f32>,
     size: vec2<u32>,
     point_start: u32,
-    centre_start: u32,
+    // Staged draws index the centre page. Fused draws use this word for
+    // the number of footprints emitted by one point invocation.
+    centre_start_or_layers: u32,
     count: u32,
     flags: u32,
     phase: u32,
@@ -64,7 +66,7 @@ struct Square {
 }
 
 fn project_square(i: u32, layer: u32) -> Square {
-    let world = draw.world_from_local * centres[draw.centre_start + i];
+    let world = draw.world_from_local * centres[draw.centre_start_or_layers + i];
     return square_at(world, layer);
 }
 

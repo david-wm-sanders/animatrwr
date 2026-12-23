@@ -214,7 +214,10 @@ impl Compact {
                     PROJECT,
                     &[
                         (0, &b.params),
-                        (1, &frame.centres),
+                        frame
+                            .centres
+                            .as_ref()
+                            .map_or((14, &b.poses), |centres| (1, centres)),
                         (2, &b.points),
                         (3, &records),
                     ],
@@ -290,7 +293,8 @@ impl Compact {
         pass.set_pipeline(&self.0[PROJECT]);
         for (b, group) in frame.batches.iter().zip(&lists.projection) {
             pass.set_bind_group(0, &**group, &[]);
-            pass.dispatch_workgroups(b.count.div_ceil(THREADS), b.layers, 1);
+            let y = if frame.centres.is_some() { b.layers } else { 1 };
+            pass.dispatch_workgroups(b.count.div_ceil(THREADS), y, 1);
         }
     }
 

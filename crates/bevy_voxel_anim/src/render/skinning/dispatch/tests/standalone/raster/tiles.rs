@@ -105,7 +105,7 @@ impl Kernels {
                     &layout,
                     &BindGroupEntries::sequential((
                         batch.params.as_entire_binding(),
-                        frame.centres.as_entire_binding(),
+                        frame.staged_centres().as_entire_binding(),
                         batch.points.as_entire_binding(),
                         masks.as_entire_binding(),
                         records.as_entire_binding(),

@@ -14,7 +14,7 @@ Can the same animated character run on a device with vertex storage, take advant
 | 2 | [Select and verify billboard paths](#stage-2--select-and-verify-billboard-paths) | Complete · B approved · [7A.3 signed off](plan_00018_voxel_rendering.md#7a3--submit-and-compare-with-e5) |
 | Plan 18 · 7A.5 | [Make billboard paths permanent](plan_00018_voxel_rendering.md#7a5--make-billboard-paths-permanent) | Complete · Signed off |
 | Plan 18 · Pre-7C.7 | [Opt-in High](#opt-in-high) | [Signed off](plan_00018_voxel_rendering.md#c--verify-and-review) · Auto unchanged |
-| 3 | [Prove typed point and pose formats](#stage-3--prove-typed-point-and-pose-formats) | Proposed · C |
+| 3 | [Prove typed point and pose formats](#stage-3--prove-typed-point-and-pose-formats) · [Per-point effects](#per-point-effects) | Proposed · C |
 | 4 | [Integrate compute rasterisation](#stage-4--integrate-compute-rasterisation) · [Deep transparent stacks](#resolving-deep-transparent-stacks) | Conditional · D |
 | 5 | [Decide whether to extract a crate](#stage-5--decide-whether-to-extract-a-crate) | Conditional · E |
 
@@ -322,6 +322,15 @@ trait PoseFormat {
 - [ ] At registration, resolve the libraries and retain their shader handles. Start with explicit WESL entry points that import the selected functions. Rust selects a compatible entry point when specialising the pipeline. A module path alone cannot change a compiled import.
 - [ ] Reuse the packed decoder across 17- and 32-matrix layouts. Let `NoPose` select a static entry point with no skinning import or pose binding. Verify each combination against the existing fixtures below.
 - [ ] If entry points proliferate, compare explicit wrappers with a Rust-generated WESL root or custom resolver. Test a downstream `SurveyCloud` module, missing imports and incompatible bindings. Measure compilation time and cached variant count before deciding at Checkpoint C whether to expose registration publicly.
+
+### Per-point effects
+
+Treat per-point appearance as an optional shader extension alongside decoding and posing. [Plan 25 · 6B.5](plan_00025_compute_rasterisation.md#6b5--evaluate-per-point-effects-during-projection) will test the interface with a height fade. Leave the public API open until Checkpoint C.
+
+- [ ] Let a registered WESL function consume linear colour, relevant bind, posed or world coordinates and per-character parameters. Provide a bone index only when the layout supports one. A static cloud can use colour and position effects without a pose buffer. Reject incompatible inputs at registration.
+- [ ] Return an appearance change such as a colour or opacity multiplier. Keep coverage, depth, owner selection and composition under renderer control. Evaluate shared factors once per point before expanding main and outline footprints. Test a fade first, then consider damage flashes, recolouring and dissolve.
+- [ ] Compile an effects-free entry point with WESL conditionals alongside the enabled variant. Specialise by compatible shader interface. Keep time, intensity, colour and character identity out of the pipeline key. Check mixed batches, live toggles, variant readiness and frozen F12 effects.
+- [ ] Keep storage private to each strategy. Tiled projection can bake RGBA8 into candidates. Direct traversal may need a separate factor or a compatible fallback. Future HDR output should not require wider source points or a new `CloudLayout` for every effect. Verify the selected path honours requested precision and report unsupported effects explicitly.
 
 ### Fixtures and checks
 

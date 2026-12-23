@@ -1,5 +1,6 @@
 import bevy_voxel_anim::trial::footprint::{draw, project_square, Square};
-import bevy_voxel_anim::shaders::formats::voxel8::{VoxelPoint8, voxel_bone};
+import bevy_voxel_anim::shaders::formats::voxel8::{VoxelPoint8, voxel_position, voxel_bone};
+import bevy_voxel_anim::shaders::animation::skinning::skin_position;
 import bevy_voxel_anim::shaders::common::colour::{constraint_color, use_bone_color};
 
 struct Candidate {
@@ -11,16 +12,29 @@ struct Candidate {
 
 @group(0) @binding(2) var<storage, read> points: array<VoxelPoint8>;
 
+// Binding 14 is free in both the direct and tiled layouts. The pose page
+// belongs to this draw. No centre input is needed for fused projection.
+@group(0) @binding(14) var<storage, read> poses: array<mat4x4<f32>>;
+
+fn posed(i: u32) -> vec4<f32> {
+    let p = points[draw.point_start + i];
+    return skin_position(voxel_position(p), poses[voxel_bone(p)]);
+}
+
 fn project_candidate(i: u32, layer: u32) -> Candidate {
     return colour_square(i, layer, project_square(i, layer));
 }
 
 fn colour_square(i: u32, layer: u32, b: Square) -> Candidate {
     if any(b.hi <= b.lo) { return Candidate(); }
+    return Candidate(b.lo, b.hi, b.depth, point_colour(i, layer));
+}
+
+fn point_colour(i: u32, layer: u32) -> u32 {
     let point = points[draw.point_start + i];
     var color = point.packed_color;
     if use_bone_color(draw.flags) {
         color = pack4x8unorm(constraint_color(voxel_bone(point)));
     }
-    return Candidate(b.lo, b.hi, b.depth, select(color, draw.outline_color, layer == 1u));
+    return select(color, draw.outline_color, layer == 1u);
 }

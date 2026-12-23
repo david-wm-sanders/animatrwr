@@ -40,7 +40,7 @@ fn compile(entry: &str, feature: Option<&str>, decoder: Option<&str>) -> Result<
         visibility: false,
         ..default()
     };
-    if let Some(flag) = feature {
+    for flag in feature.into_iter().flat_map(|flags| flags.split(',')) {
         options.features.flags.insert(flag.into(), true.into());
     }
     wesl::compile(&root, &options, &resolver)

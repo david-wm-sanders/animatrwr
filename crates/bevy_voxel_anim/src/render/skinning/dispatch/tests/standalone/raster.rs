@@ -59,7 +59,7 @@ struct Draw {
     world_from_local: Mat4,
     size: UVec2,
     point_start: u32,
-    centre_start: u32,
+    centre_start_or_layers: u32,
     count: u32,
     flags: u32,
     phase: u32,
@@ -102,6 +102,38 @@ fn priority_fits_the_full_depth_key() {
     assert_eq!(end_rank(0, u32::MAX, 1), Some(u32::MAX));
     assert_eq!(end_rank(1, u32::MAX, 1), None);
     assert_eq!(end_rank(0, 1 << 31, 2), None);
+}
+
+// WESL can keep globals for other entry points (notably the hardware
+// reference). Inspect the actual entry point rather than the whole module.
+fn kernel_bindings(module: &naga::Module, name: &str) -> Vec<u32> {
+    let entry = module
+        .entry_points
+        .iter()
+        .position(|e| e.name == name)
+        .unwrap();
+    let info = naga::valid::Validator::new(
+        naga::valid::ValidationFlags::all(),
+        naga::valid::Capabilities::all(),
+    )
+    .validate(module)
+    .unwrap();
+    let mut bindings: Vec<_> = module
+        .global_variables
+        .iter()
+        .filter(|(id, _)| !info.get_entry_point(entry)[*id].is_empty())
+        .filter_map(|(_, var)| var.binding.as_ref().map(|b| b.binding))
+        .collect();
+    bindings.sort_unstable();
+    bindings
+}
+
+#[test]
+fn fused_billboard_kernels_validate() {
+    let split = validate(RASTER, Some("FUSED")).unwrap();
+    let packed = validate(RASTER, Some("PACKED,FUSED")).unwrap();
+    assert_eq!(kernel_bindings(&split, "billboards"), [0, 2, 3, 4, 14]);
+    assert_eq!(kernel_bindings(&packed, "billboards"), [0, 2, 3, 14]);
 }
 
 #[test]
@@ -168,10 +200,29 @@ impl Coverage {
     }
 }
 
+fn bind(
+    gpu: &RenderResources,
+    pipeline: &ComputePipeline,
+    buffers: &[(u32, &Buffer)],
+) -> BindGroup {
+    let entries: Vec<_> = buffers
+        .iter()
+        .map(|&(binding, b)| wgpu::BindGroupEntry {
+            binding,
+            resource: b.as_entire_binding(),
+        })
+        .collect();
+    gpu.0.create_bind_group(
+        "Raster comparison",
+        &BindGroupLayout::from(pipeline.get_bind_group_layout(0)),
+        &entries,
+    )
+}
+
 struct Rasteriser {
     coverage: Coverage,
     gpu: RenderResources,
-    skin: ComputePipeline,
+    skin: Option<ComputePipeline>,
     raster: ComputePipeline,
     packed: Option<ComputePipeline>,
 }
@@ -188,13 +239,20 @@ struct Batch {
 
 struct Frame {
     size: UVec2,
-    centres: Buffer,
+    centres: Option<Buffer>,
+    skin_jobs: u32,
     winners: Buffer,
     colors: Buffer,
     batches: Vec<Batch>,
 }
 
 impl Frame {
+    fn staged_centres(&self) -> &Buffer {
+        self.centres
+            .as_ref()
+            .expect("this reference requires staged skinning")
+    }
+
     fn clear(&self, encoder: &mut wgpu::CommandEncoder) {
         encoder.clear_buffer(&self.winners, 0, None);
         encoder.clear_buffer(&self.colors, 0, None);
@@ -226,6 +284,11 @@ impl Rasteriser {
     }
 
     fn with_coverage(coverage: Coverage) -> Self {
+        Self::build(coverage, false)
+    }
+
+    fn build(coverage: Coverage, fused: bool) -> Self {
+        assert!(!fused || matches!(coverage, Coverage::Billboards { .. }));
         let entry = match coverage {
             Coverage::Centre => "raster",
             Coverage::Billboards { .. } => "billboards",
@@ -239,9 +302,10 @@ impl Rasteriser {
             features - gpu.0.features()
         );
         eprintln!("{} ({:?}), packed {supported}", gpu.2.name, gpu.2.backend);
-        let skin = kernel(&gpu, SKIN_CENTRES, "skin_centres", None);
-        let raster = kernel(&gpu, RASTER, entry, None);
-        let packed = supported.then(|| kernel(&gpu, RASTER, entry, Some("PACKED")));
+        let skin = (!fused).then(|| kernel(&gpu, SKIN_CENTRES, "skin_centres", None));
+        let raster = kernel(&gpu, RASTER, entry, fused.then_some("FUSED"));
+        let variant = if fused { "PACKED,FUSED" } else { "PACKED" };
+        let packed = supported.then(|| kernel(&gpu, RASTER, entry, Some(variant)));
         Self {
             coverage,
             gpu,
@@ -266,7 +330,14 @@ impl Rasteriser {
                 &batch.passes[phase as usize]
             };
             pass.set_bind_group(0, &**group, &[]);
-            pass.dispatch_workgroups(batch.count.div_ceil(128), batch.layers, 1);
+            if frame.centres.is_some() {
+                pass.dispatch_workgroups(batch.count.div_ceil(128), batch.layers, 1);
+            } else if phase == Phase::Resolve {
+                // One lane per pixel resolves all its winning samples.
+                pass.dispatch_workgroups(frame.size.x.div_ceil(128), frame.size.y, 1);
+            } else {
+                pass.dispatch_workgroups(batch.count.div_ceil(128), 1, 1);
+            }
         }
     }
 
@@ -311,7 +382,7 @@ impl Rasteriser {
         size: UVec2,
         pages: &[&[VoxelPoint]],
         draws: &[Instance],
-    ) -> (Buffer, Buffer, Buffer) {
+    ) -> (Option<Buffer>, Buffer, Buffer) {
         let device = &self.gpu.0;
         for page in pages {
             let bytes = u64::try_from(page.len()).unwrap() * 8;
@@ -347,7 +418,10 @@ impl Rasteriser {
                 .expect("sample address overflow"),
         );
         assert!(area > 0);
-        let centres = allocate(u64::from(count.max(1)) * 16);
+        let centres = self
+            .skin
+            .as_ref()
+            .map(|_| allocate(u64::from(count.max(1)) * 16));
         let winners = allocate(area * 8);
         let colors = allocate(area * 4);
         (centres, winners, colors)
@@ -359,6 +433,38 @@ impl Rasteriser {
             usage: BufferUsages::STORAGE | BufferUsages::COPY_SRC,
             contents,
         })
+    }
+
+    fn direct_bindings(
+        &self,
+        uniforms: &[Buffer; 4],
+        centres: Option<&Buffer>,
+        [points, poses]: [&Buffer; 2],
+        [winners, colors]: [&Buffer; 2],
+    ) -> ([BindGroup; 4], Option<BindGroup>) {
+        let direct = |pipeline: &ComputePipeline, uniform: &Buffer, packed: bool| {
+            let mut entries = vec![(0, uniform), (3, winners)];
+            if let Some(buffer) = centres {
+                entries.push((1, buffer));
+            } else {
+                entries.push((14, poses));
+            }
+            if !packed || centres.is_none() {
+                entries.push((2, points));
+            }
+            if !packed {
+                entries.push((4, colors));
+            }
+            bind(&self.gpu, pipeline, &entries)
+        };
+        let passes = uniforms
+            .each_ref()
+            .map(|uniform| direct(&self.raster, uniform, false));
+        let packed = self
+            .packed
+            .as_ref()
+            .map(|pipeline| direct(pipeline, &uniforms[0], true));
+        (passes, packed)
     }
 
     fn prepare(
@@ -376,29 +482,37 @@ impl Rasteriser {
             .collect();
         let (right, up) = self.coverage.axes();
         let mut rank_start = 0;
-        let mut encoder = device.create_command_encoder(&default());
+        let mut encoder = self
+            .skin
+            .as_ref()
+            .map(|_| device.create_command_encoder(&default()));
         let mut centre_start = 0u32;
+        let mut skin_jobs = 0;
         let mut batches = Vec::new();
         for draw in draws {
             let point_start = u32::try_from(draw.points.start).unwrap();
             let count = u32::try_from(draw.points.len()).unwrap();
             let points = &buffers[draw.page];
             let poses = self.storage(bytemuck::bytes_of(&draw.pose));
-            let job = self.storage(bytemuck::bytes_of(&[point_start, centre_start, count, 0]));
-            let bindings = device.create_bind_group(
-                "Skin one instance",
-                &BindGroupLayout::from(self.skin.get_bind_group_layout(0)),
-                &BindGroupEntries::sequential((
-                    points.as_entire_binding(),
-                    poses.as_entire_binding(),
-                    job.as_entire_binding(),
-                    centres.as_entire_binding(),
-                )),
-            );
-            let mut pass = encoder.begin_compute_pass(&default());
-            pass.set_pipeline(&self.skin);
-            pass.set_bind_group(0, &*bindings, &[]);
-            pass.dispatch_workgroups(1, 1, 1);
+            // No staging commands, offsets or jobs exist in a fused frame.
+            if let Some(skin) = &self.skin {
+                let job = self.storage(bytemuck::bytes_of(&[point_start, centre_start, count, 0]));
+                let bindings = device.create_bind_group(
+                    "Skin one instance",
+                    &BindGroupLayout::from(skin.get_bind_group_layout(0)),
+                    &BindGroupEntries::sequential((
+                        points.as_entire_binding(),
+                        poses.as_entire_binding(),
+                        job.as_entire_binding(),
+                        centres.as_ref().unwrap().as_entire_binding(),
+                    )),
+                );
+                let mut pass = encoder.as_mut().unwrap().begin_compute_pass(&default());
+                pass.set_pipeline(skin);
+                pass.set_bind_group(0, &*bindings, &[]);
+                pass.dispatch_workgroups(1, 1, 1);
+                skin_jobs += 1;
+            }
             let (shift, outline_color) = draw.outline.unwrap_or_default();
             let uniforms = [0, 1, 2, 3].map(|phase| {
                 Draw {
@@ -406,7 +520,11 @@ impl Rasteriser {
                     world_from_local: draw.world,
                     size,
                     point_start,
-                    centre_start,
+                    centre_start_or_layers: if centres.is_some() {
+                        centre_start
+                    } else {
+                        draw.layers()
+                    },
                     count,
                     flags: draw.flags,
                     phase,
@@ -420,30 +538,12 @@ impl Rasteriser {
                 }
                 .uniform(device)
             });
-            let passes = uniforms.each_ref().map(|uniform| {
-                device.create_bind_group(
-                    "Rasterise centres",
-                    &BindGroupLayout::from(self.raster.get_bind_group_layout(0)),
-                    &BindGroupEntries::sequential((
-                        uniform.as_entire_binding(),
-                        centres.as_entire_binding(),
-                        points.as_entire_binding(),
-                        winners.as_entire_binding(),
-                        colors.as_entire_binding(),
-                    )),
-                )
-            });
-            let packed = self.packed.as_ref().map(|pipeline| {
-                device.create_bind_group(
-                    "Packed depth and priority",
-                    &BindGroupLayout::from(pipeline.get_bind_group_layout(0)),
-                    &BindGroupEntries::with_indices((
-                        (0, uniforms[0].as_entire_binding()),
-                        (1, centres.as_entire_binding()),
-                        (3, winners.as_entire_binding()),
-                    )),
-                )
-            });
+            let (passes, packed) = self.direct_bindings(
+                &uniforms,
+                centres.as_ref(),
+                [points, &poses],
+                [&winners, &colors],
+            );
             batches.push(Batch {
                 points: points.clone(),
                 poses,
@@ -454,12 +554,17 @@ impl Rasteriser {
                 packed,
             });
             rank_start += count * draw.layers();
-            centre_start += count;
+            if centres.is_some() {
+                centre_start += count;
+            }
         }
-        self.gpu.1.submit([encoder.finish()]);
+        if let Some(encoder) = encoder {
+            self.gpu.1.submit([encoder.finish()]);
+        }
         Frame {
             size,
             centres,
+            skin_jobs,
             winners,
             colors,
             batches,
