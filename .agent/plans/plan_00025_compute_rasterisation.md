@@ -1,6 +1,6 @@
 # animatrwr — Compute rasterisation for animated point clouds
 
-**Status** — Stage 1 ready · [Plan 33 · Checkpoint E approved](plan_00033_screen_space_outlines.md#stage-10-results)
+**Status** — Stage 1 ready · [Plan 33 · Checkpoint E approved](archive/plan_00033_screen_space_outlines.md#stage-10-results)
 
 Can we render **10 million animated points at 60 FPS** while keeping the silhouettes, colours, internal outlines and transparent captures of the billboard renderer? Treat this as a research target. Establish how the cost changes with point count, screen coverage, animation and camera count before choosing a production path.
 
@@ -10,7 +10,7 @@ Can we render **10 million animated points at 60 FPS** while keeping the silhoue
 
 | Stage | Deliverable | Review |
 | --- | --- | --- |
-| 1 | [Measure visibility and define the workload](#stage-1--measure-visibility-and-define-the-workload) | Next · [Outline handover](plan_00033_screen_space_outlines.md#handover-to-compute-rasterisation) · A |
+| 1 | [Measure visibility and define the workload](#stage-1--measure-visibility-and-define-the-workload) | Next · [Outline handover](archive/plan_00033_screen_space_outlines.md#handover-to-compute-rasterisation) · A |
 | 2 | [Build a minimal compute rasteriser](#stage-2--build-a-minimal-compute-rasteriser) | Pending |
 | 3 | [Resolve depth and contention](#stage-3--resolve-depth-and-contention) | Pending |
 | 4 | [Match billboard coverage and MSAA](#stage-4--match-billboard-coverage-and-msaa) | Pending |
@@ -25,7 +25,7 @@ Pause at each lettered checkpoint. Record the evidence and adjust the remaining 
 
 ## Relationship to Plan 00018
 
-- [Plan 33](plan_00033_screen_space_outlines.md#stage-10-results) retained Classic as the default and fallback. Use its two layers as the hardware baseline. Revisit Standard and Enhanced once the compute path can supply per-character surfaces. Keep the same shading and composition when comparing rasterisers.
+- [Plan 33](archive/plan_00033_screen_space_outlines.md#stage-10-results) retained Classic as the default and fallback. Use its two layers as the hardware baseline. Revisit Standard and Enhanced once the compute path can supply per-character surfaces. Keep the same shading and composition when comparing rasterisers.
 - Reuse [compute skinning](plan_00018_voxel_rendering.md#7b3--measure-and-review), [runtime selection](plan_00027_point_cloud_render_strategies.md#stage-1--define-the-strategy-contract) and [submission research](plan_00018_voxel_rendering.md#stage-7a--gpu-built-indirect-commands-and-counts). Preserve [conventional rendering on less capable hardware](plan_00018_voxel_rendering.md#hardware-coverage-and-fallback). The compute prototype can start with CPU-visible characters and needs no multi-draw support.
 
 - Share one [7C.1 visibility audit](plan_00018_voxel_rendering.md#7c1--measure-which-voxels-contribute) with Stage 1. Use [7C.2](plan_00018_voxel_rendering.md#7c2--compare-compute-visibility-paths) for the hybrid alternative that draws surviving billboards. This plan develops the path that colours winning samples directly. Link results across plans instead of repeating runs.
@@ -52,8 +52,8 @@ The branches are alternatives. Both retain the [8-byte source record](../../crat
 
 ## Stage 1 — Measure visibility and define the workload
 
-- [ ] Import the [Plan 33 references](plan_00033_screen_space_outlines.md#handover-to-compute-rasterisation). Check the revision, scene, pose, projection, backend, sample layout and hashes before reusing results. Repeat only missing or changed controls. Keep the original two-layer images and main-only hardware winners separately.
-- [ ] Capture the vanilla grid of 266 characters and 562,442 bound points, a partial grid and a close-up character. Fix clip, time, camera, resolution, sample count and device. Include overlapping limbs, identical models in different poses and an empty view.
+- [ ] Import the [Plan 33 references](archive/plan_00033_screen_space_outlines.md#handover-to-compute-rasterisation). Check the revision, scene, pose, projection, backend, sample layout and hashes before reusing results. Repeat only missing or changed controls. Keep the original two-layer images and main-only hardware winners separately.
+- [ ] Capture the full vanilla grid, a partial grid and a close-up character. Record the installed roster before comparing runs. [Plan 33](archive/plan_00033_screen_space_outlines.md#integration-checks-and-limits) measured 274 characters and 577,013 points. The earlier 266-character grid had 562,442 bound points. Fix clip, time, camera, resolution, sample count and device. Include overlapping limbs, identical models in different poses and an empty view.
 - [ ] Record final sample ownership with integer IDs in the reference renderer. Distinguish character, local point and main or outline layer. Count fully hidden points separately from clipped points and those covering no samples. Measure footprint sizes, overdraw and changes between frames.
 - [ ] Define the scale target before tuning. Start with 1920 × 1080, 4× MSAA, both layers, all character bounds in view, independent playback and no point reduction. Retain 800 × 600 for historical LAB BENCH comparisons. Record actual point coverage in both.
 
@@ -71,13 +71,13 @@ The branches are alternatives. Both retain the [8-byte source record](../../crat
 - [ ] Start with separate 32-bit atomic depth and winner passes. Allow only candidates matching the final depth to compete for the ID. Test a packed 64-bit depth and priority operation only where the adapter, shader compiler and Bevy device support it. Check bit budgets and any precision loss at scale.
 - [ ] Compare sparse points, dense overlap and an extreme single-pixel hotspot. Measure clears, repeated projections, atomic contention and resolve time. Consider tile-local reduction if contention dominates. Verify overflow handling before trusting a result.
 
-**Hardware baseline.** [Plan 33 · Stage 10](plan_00033_screen_space_outlines.md#stage-10-results) measured 0.391 / 0.385 ms for Classic and 0.667 / 1.183 ms for Standard on the frozen 1080p full grid (Vulkan / DX12). Separate the cost of obtaining surfaces from that of filtering and delivery when a compute rasteriser already has per-owner winners. Include the near-threshold reverse-depth case in parity checks. Subtracting rounded camera distances changed a contour on DX12.
+**Hardware baseline.** [Plan 33 · Stage 10](archive/plan_00033_screen_space_outlines.md#stage-10-results) measured 0.391 / 0.385 ms for Classic and 0.667 / 1.183 ms for Standard on the frozen 1080p full grid (Vulkan / DX12). Separate the cost of obtaining surfaces from that of filtering and delivery when a compute rasteriser already has per-owner winners. Include the near-threshold reverse-depth case in parity checks. Subtracting rounded camera distances changed a contour on DX12.
 
-**Outline experiments to revisit during projection.** [Plan 33, Stage 9](plan_00033_screen_space_outlines.md#stage-9--reduce-bandwidth-and-reuse-work) tested neighbouring reads and distinct output slots. Scatter to contended depth and owner addresses needs its own measurements.
+**Outline experiments to revisit during projection.** [Plan 33, Stage 9](archive/plan_00033_screen_space_outlines.md#stage-9--reduce-bandwidth-and-reuse-work) tested neighbouring reads and distinct output slots. Scatter to contended depth and owner addresses needs its own measurements.
 
 - Compare dense 16 × 16 workgroups with 8 × 8 tile lists. Include classification and list building. The outline results depended on occupancy and the cost of the dense control.
-- Account for halo overlap, redundant work, barriers and shared memory per workgroup. [Fusing three jumps](plan_00033_screen_space_outlines.md#stage-9c-results) cut logical global traffic by 80–85% yet slowed two-owner propagation. Check actual contention before adopting tile-local reduction.
-- Where resource usage allows it, [compare one compute pass with multiple passes](plan_00033_screen_space_outlines.md#stage-9f-results) while keeping dependent dispatches and queue submissions fixed. Time CPU recording and GPU execution separately. The roughly 23 µs outline saving on Vulkan is specific to that workload.
+- Account for halo overlap, redundant work, barriers and shared memory per workgroup. [Fusing three jumps](archive/plan_00033_screen_space_outlines.md#stage-9c-results) cut logical global traffic by 80–85% yet slowed two-owner propagation. Check actual contention before adopting tile-local reduction.
+- Where resource usage allows it, [compare one compute pass with multiple passes](archive/plan_00033_screen_space_outlines.md#stage-9f-results) while keeping dependent dispatches and queue submissions fixed. Time CPU recording and GPU execution separately. The roughly 23 µs outline saving on Vulkan is specific to that workload.
 
 ## Stage 4 — Match billboard coverage and MSAA
 
@@ -118,7 +118,7 @@ Keep the original draw priority for equal depths regardless of bin order. Check 
 
 ## Stage 5 — Restore outlines and surface opacity
 
-Use [Plan 33](plan_00033_screen_space_outlines.md) as a separate comparison. Feed the same surface IDs, coverage and depth from hardware and compute rasterisation into its outline stages. First compare the producers at matching main-only sample ownership and depth, then feed both through the same accepted contour passes. If Plan 33 retains the two-layer method, use that as the visual target and keep main-only comparisons diagnostic. Test mixed meshes separately using the [Plan 37 provider](archive/plan_00037_unified_transparency.md#5e-results).
+Use [Plan 33](archive/plan_00033_screen_space_outlines.md) as a separate comparison. Feed the same surface IDs, coverage and depth from hardware and compute rasterisation into its outline stages. First compare the producers at matching main-only sample ownership and depth, then feed both through the same accepted contour passes. Use Classic as the two-layer visual target and keep main-only comparisons diagnostic. Test mixed meshes separately using the [Plan 37 provider](archive/plan_00037_unified_transparency.md#5e-results).
 
 - [ ] Match both precomputed widths and the outline's depth adjustment without shrinking its projected square. Keep outline-only contributors. Compare [reference contours](../../docs/outline-baseline/README.md) at wrists, shoulders and overlapping characters. Report this compatibility comparison separately from the cost of screen-space effects.
 - [ ] Reuse [7C.3’s opacity references](plan_00018_voxel_rendering.md#7c3--fade-the-winning-surface) and [7C.7’s viewer cases](plan_00018_voxel_rendering.md#7c7--preview-surface-opacity-in-the-viewer). Resolve the frontmost surface per character and sample, then apply opacity once. Preserve the background behind a fading character. A single scene-wide winner loses that information. Check an isolated character layer first.

@@ -751,7 +751,7 @@ The 3D.1 review approved an 8 × 8 trial with a 4 × 4 full-grid comparison. Try
 - [x] Assign checked ranges in a shared pool. Map each layer to an instance, pair ownership with depth and verify ties against hardware. Keep the same compositor for a future [compute rasteriser comparison](../plan_00025_compute_rasterisation.md#94--investigate-overlapping-transparency).
 - [x] Force pool exhaustion, suppress incomplete output and verify an exact retry against the dense reference.
 - [x] [Verify remaining bin, sort and allocation limits](#3e5a-results) before accepting larger scenes. Retry in exact batches of tiles or report an unsupported workload. Never drop rear clouds.
-- [x] Account for persistent winner storage and the directory separately from [workgroup-local reuse](../plan_00033_screen_space_outlines.md#stage-3--draw-internal-contours) and [tiled visibility work](../plan_00034_voxel_visibility_optimisation.md#stage-7--give-each-tile-one-owner).
+- [x] Account for persistent winner storage and the directory separately from [workgroup-local reuse](plan_00033_screen_space_outlines.md#stage-3--draw-internal-contours) and [tiled visibility work](../plan_00034_voxel_visibility_optimisation.md#stage-7--give-each-tile-one-owner).
 
 ##### 3D.2 correctness and storage
 

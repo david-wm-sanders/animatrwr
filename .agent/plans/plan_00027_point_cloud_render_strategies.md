@@ -320,7 +320,7 @@ The last two aliases need their own implementations. Avoid an unrestricted blank
 
 ## Stage 4 — Integrate compute rasterisation
 
-**Research order.** Evaluate [screen-space outlines on hardware](plan_00033_screen_space_outlines.md#stage-10--benchmark-and-decide) first. Use the [handover](plan_00033_screen_space_outlines.md#handover-to-compute-rasterisation) to compare the [compute producer](plan_00025_compute_rasterisation.md#stage-5--restore-outlines-and-surface-opacity) at equivalent sample ownership and visual quality. Keep outline support independent of the graphics preset until the cost and fallback are known.
+**Research order.** [Plan 33](archive/plan_00033_screen_space_outlines.md#stage-10-results) retained Classic as the default and fallback. Use the [handover](archive/plan_00033_screen_space_outlines.md#handover-to-compute-rasterisation) to compare the [compute producer](plan_00025_compute_rasterisation.md#stage-5--restore-outlines-and-surface-opacity) at equivalent sample ownership and visual quality. Keep outline support independent of the graphics preset until the cost and fallback are known.
 
 **Capability boundary.** [Unified transparency](archive/plan_00037_unified_transparency.md) is required to promise correct intersections with participating transparent meshes. It does not block Stage 3, opaque compute, cloud-only fades or evaluating extraction. A reusable pipeline can expose these independently. Keep the renderer’s internal winner stride and mesh capture strategy out of the host’s point and pose types.
 
