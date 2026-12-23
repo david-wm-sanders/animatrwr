@@ -1,5 +1,7 @@
 //! One sample per posed centre. This fixture deliberately uses no viewer, render
 //! graph or visibility mask. The only GPU readback is the finished pixel table.
+mod profile;
+
 use super::*;
 use crate::point_buffer::pack_points;
 use bevy_rwr_assets::VoxelPoint;
@@ -14,9 +16,23 @@ struct Instance {
     pose: [Mat4; MAX_BONES],
     world: Mat4,
     flags: u32,
+    outline: Option<(Vec3, u32)>,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Phase {
+    Depth,
+    Owner,
+    Resolve,
+    Project,
+    Packed,
 }
 
 impl Instance {
+    fn layers(&self) -> u32 {
+        if self.outline.is_some() { 2 } else { 1 }
+    }
+
     fn new(points: Range<usize>) -> Self {
         Self {
             page: 0,
@@ -24,6 +40,7 @@ impl Instance {
             pose: [Mat4::IDENTITY; MAX_BONES],
             world: Mat4::IDENTITY,
             flags: 0,
+            outline: None,
         }
     }
 }
@@ -39,7 +56,9 @@ struct Draw {
     count: u32,
     flags: u32,
     phase: u32,
-    pad: u32,
+    rank_start: u32,
+    outline_shift: [f32; 3],
+    outline_color: u32,
 }
 
 #[repr(C)]
@@ -50,28 +69,51 @@ struct Pixel {
     color: u32,
 }
 
+// Reserve zero for background. Reject an unrepresentable draw before
+// allocating buffers or narrowing the dispatch dimensions.
+fn end_rank(start: u32, count: u32, layers: u32) -> Option<u32> {
+    start.checked_add(count.checked_mul(layers)?)
+}
+
+#[test]
+fn priority_fits_the_full_depth_key() {
+    assert_eq!(end_rank(0, 10_000_000, 2), Some(20_000_000));
+    assert_eq!(end_rank(0, u32::MAX, 1), Some(u32::MAX));
+    assert_eq!(end_rank(1, u32::MAX, 1), None);
+    assert_eq!(end_rank(0, 1 << 31, 2), None);
+}
+
 #[test]
 fn raster_bindings_match_the_host() {
-    let module = validate(RASTER, false).unwrap();
-    assert_eq!(module.entry_points[0].workgroup_size, [128, 1, 1]);
-    for (_, var) in module.global_variables.iter() {
-        let Some(binding) = &var.binding else {
-            continue;
-        };
-        match (&module.types[var.ty].inner, binding.binding) {
-            (naga::TypeInner::Struct { span, .. }, 0) => {
-                assert_eq!(*span as usize, size_of::<Draw>());
+    for feature in [None, Some("PACKED")] {
+        let module = validate(RASTER, feature).unwrap();
+        assert_eq!(module.entry_points[0].workgroup_size, [128, 1, 1]);
+        let mut bindings = Vec::new();
+        for (_, var) in module.global_variables.iter() {
+            let Some(binding) = &var.binding else {
+                continue;
+            };
+            bindings.push(binding.binding);
+            match (&module.types[var.ty].inner, binding.binding) {
+                (naga::TypeInner::Struct { span, .. }, 0) => {
+                    assert_eq!(*span as usize, size_of::<Draw>());
+                }
+                (naga::TypeInner::Array { stride, .. }, 1..=4) => {
+                    let sizes = [size_of::<Vec4>(), size_of::<VoxelPoint8>(), 8, 4];
+                    assert_eq!(*stride as usize, sizes[binding.binding as usize - 1]);
+                }
+                _ => panic!("unexpected binding {binding:?}"),
             }
-            (naga::TypeInner::Array { stride, .. }, 1..=3) => {
-                let sizes = [
-                    size_of::<Vec4>(),
-                    size_of::<VoxelPoint8>(),
-                    size_of::<Pixel>(),
-                ];
-                assert_eq!(*stride as usize, sizes[binding.binding as usize - 1]);
-            }
-            _ => panic!("unexpected binding {binding:?}"),
         }
+        bindings.sort_unstable();
+        assert_eq!(
+            bindings,
+            if feature.is_some() {
+                vec![0, 1, 3]
+            } else {
+                vec![0, 1, 2, 3, 4]
+            }
+        );
     }
 }
 
@@ -79,25 +121,169 @@ struct Rasteriser {
     gpu: RenderResources,
     skin: ComputePipeline,
     raster: ComputePipeline,
+    packed: Option<ComputePipeline>,
+}
+
+struct Batch {
+    groups: u32,
+    layers: u32,
+    passes: [BindGroup; 4],
+    packed: Option<BindGroup>,
+}
+
+struct Frame {
+    winners: Buffer,
+    colors: Buffer,
+    batches: Vec<Batch>,
+}
+
+impl Frame {
+    fn clear(&self, encoder: &mut wgpu::CommandEncoder) {
+        encoder.clear_buffer(&self.winners, 0, None);
+        encoder.clear_buffer(&self.colors, 0, None);
+    }
+
+    fn read(&self, gpu: &RenderResources) -> Vec<Pixel> {
+        let keys = read_buffer(gpu, &self.winners);
+        let colors = read_buffer(gpu, &self.colors);
+        assert_eq!(keys.len(), colors.len() * 2);
+        keys.as_chunks::<8>()
+            .0
+            .iter()
+            .zip(colors.as_chunks::<4>().0)
+            .map(|(key, color)| {
+                let [owner, depth]: [u32; 2] = bytemuck::pod_read_unaligned(key);
+                Pixel {
+                    owner,
+                    depth: f32::from_bits(depth),
+                    color: u32::from_le_bytes(*color),
+                }
+            })
+            .collect()
+    }
 }
 
 impl Rasteriser {
     fn new() -> Self {
         let gpu = new_device();
-        eprintln!("{} ({:?})", gpu.2.name, gpu.2.backend);
-        let skin = kernel(&gpu, SKIN_CENTRES, "skin_centres", false);
-        let raster = kernel(&gpu, RASTER, "raster", false);
-        Self { gpu, skin, raster }
+        let features = wgpu::Features::SHADER_INT64 | wgpu::Features::SHADER_INT64_ATOMIC_MIN_MAX;
+        let supported = gpu.3.features().contains(features) && gpu.0.features().contains(features);
+        eprintln!(
+            "Missing packed features: adapter {:?}, device {:?}",
+            features - gpu.3.features(),
+            features - gpu.0.features()
+        );
+        eprintln!("{} ({:?}), packed {supported}", gpu.2.name, gpu.2.backend);
+        let skin = kernel(&gpu, SKIN_CENTRES, "skin_centres", None);
+        let raster = kernel(&gpu, RASTER, "raster", None);
+        let packed = supported.then(|| kernel(&gpu, RASTER, "raster", Some("PACKED")));
+        Self {
+            gpu,
+            skin,
+            raster,
+            packed,
+        }
+    }
+
+    fn dispatch(&self, encoder: &mut wgpu::CommandEncoder, frame: &Frame, phase: Phase) {
+        let mut pass = encoder.begin_compute_pass(&default());
+        let packed = phase == Phase::Packed;
+        pass.set_pipeline(if packed {
+            self.packed.as_ref().unwrap()
+        } else {
+            &self.raster
+        });
+        for batch in &frame.batches {
+            let group = if packed {
+                batch.packed.as_ref().unwrap()
+            } else {
+                &batch.passes[phase as usize]
+            };
+            pass.set_bind_group(0, &**group, &[]);
+            pass.dispatch_workgroups(batch.groups, batch.layers, 1);
+        }
+    }
+
+    fn run(&self, frame: &Frame, packed: bool) -> Vec<Pixel> {
+        let mut encoder = self.gpu.0.create_command_encoder(&default());
+        frame.clear(&mut encoder);
+        if packed {
+            self.dispatch(&mut encoder, frame, Phase::Packed);
+        } else {
+            self.dispatch(&mut encoder, frame, Phase::Depth);
+            self.dispatch(&mut encoder, frame, Phase::Owner);
+        }
+        self.dispatch(&mut encoder, frame, Phase::Resolve);
+        self.gpu.1.submit([encoder.finish()]);
+        frame.read(&self.gpu)
     }
 
     fn render(
         &self,
         size: UVec2,
-        clip_from_world: Mat4,
+        camera: Mat4,
         pages: &[&[VoxelPoint]],
         draws: &[Instance],
     ) -> Vec<Pixel> {
+        let frame = self.prepare(size, camera, pages, draws);
+        let result = self.run(&frame, false);
+        if self.packed.is_some() {
+            let packed = self.run(&frame, true);
+            for (i, (a, b)) in result.iter().zip(packed).enumerate() {
+                assert_eq!(*a, b, "packed mismatch at {i}");
+            }
+        }
+        result
+    }
+
+    fn allocate_targets(
+        &self,
+        size: UVec2,
+        pages: &[&[VoxelPoint]],
+        draws: &[Instance],
+    ) -> (Buffer, Buffer, Buffer) {
         let device = &self.gpu.0;
+        for page in pages {
+            let bytes = u64::try_from(page.len()).unwrap() * 8;
+            assert!(bytes > 0 && bytes <= device.limits().max_storage_buffer_binding_size);
+        }
+        let mut count = 0u32;
+        let mut ranks = 0u32;
+        for draw in draws {
+            assert!(draw.points.end <= pages[draw.page].len());
+            let n = u32::try_from(draw.points.len()).unwrap();
+            assert!(
+                n > 0 && n.div_ceil(128) <= device.limits().max_compute_workgroups_per_dimension
+            );
+            ranks = end_rank(ranks, n, draw.layers()).expect("point priority overflow");
+            count = count.checked_add(n).unwrap();
+        }
+        let allocate = |bytes: u64| {
+            assert!(bytes <= device.limits().max_storage_buffer_binding_size);
+            device.create_buffer(&bevy::render::render_resource::BufferDescriptor {
+                label: None,
+                size: bytes,
+                usage: BufferUsages::STORAGE | BufferUsages::COPY_SRC | BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            })
+        };
+        let area = u64::from(size.x.checked_mul(size.y).unwrap());
+        assert!(area > 0);
+        let centres = allocate(u64::from(count.max(1)) * 16);
+        let winners = allocate(area * 8);
+        let colors = allocate(area * 4);
+        (centres, winners, colors)
+    }
+
+    fn prepare(
+        &self,
+        size: UVec2,
+        clip_from_world: Mat4,
+        pages: &[&[VoxelPoint]],
+        draws: &[Instance],
+    ) -> Frame {
+        let device = &self.gpu.0;
+        let (centres, winners, colors) = self.allocate_targets(size, pages, draws);
         let storage = |contents: &[u8]| {
             device.create_buffer_with_data(&BufferInitDescriptor {
                 label: None,
@@ -109,17 +295,11 @@ impl Rasteriser {
             .iter()
             .map(|page| storage(bytemuck::cast_slice(&pack_points(page))))
             .collect();
-        let count: usize = draws.iter().map(|draw| draw.points.len()).sum();
-        let centres = storage(bytemuck::cast_slice(&vec![Vec4::ZERO; count.max(1)]));
-        let pixels = storage(bytemuck::cast_slice(&vec![
-            Pixel::default();
-            size.element_product() as usize
-        ]));
+        let mut rank_start = 0;
         let mut encoder = device.create_command_encoder(&default());
         let mut centre_start = 0u32;
         let mut batches = Vec::new();
         for draw in draws {
-            assert!(draw.points.end <= pages[draw.page].len());
             let point_start = u32::try_from(draw.points.start).unwrap();
             let count = u32::try_from(draw.points.len()).unwrap();
             let points = &buffers[draw.page];
@@ -139,61 +319,65 @@ impl Rasteriser {
             pass.set_pipeline(&self.skin);
             pass.set_bind_group(0, &*bindings, &[]);
             pass.dispatch_workgroups(1, 1, 1);
-            batches.push((
-                points,
-                Draw {
-                    clip_from_world,
-                    world_from_local: draw.world,
-                    size,
-                    point_start,
-                    centre_start,
-                    count,
-                    flags: draw.flags,
-                    phase: 0,
-                    pad: 0,
-                },
-            ));
-            centre_start = centre_start.checked_add(count).unwrap();
-        }
-
-        // Each dispatch sees the completed writes of the previous phase across
-        // all point pages. Nothing crosses back to the CPU between phases.
-        let layout = BindGroupLayout::from(self.raster.get_bind_group_layout(0));
-        for phase in 0..3 {
-            let mut pass = encoder.begin_compute_pass(&default());
-            pass.set_pipeline(&self.raster);
-            for (points, draw) in &batches {
-                let params = device.create_buffer_with_data(&BufferInitDescriptor {
+            let (shift, outline_color) = draw.outline.unwrap_or_default();
+            let params = |phase| {
+                device.create_buffer_with_data(&BufferInitDescriptor {
                     label: None,
                     usage: BufferUsages::UNIFORM,
-                    contents: bytemuck::bytes_of(&Draw { phase, ..*draw }),
-                });
-                let bindings = device.create_bind_group(
+                    contents: bytemuck::bytes_of(&Draw {
+                        clip_from_world,
+                        world_from_local: draw.world,
+                        size,
+                        point_start,
+                        centre_start,
+                        count,
+                        flags: draw.flags,
+                        phase,
+                        rank_start,
+                        outline_shift: shift.to_array(),
+                        outline_color,
+                    }),
+                })
+            };
+            let passes = [0, 1, 2, 3].map(|phase| {
+                device.create_bind_group(
                     "Rasterise centres",
-                    &layout,
+                    &BindGroupLayout::from(self.raster.get_bind_group_layout(0)),
                     &BindGroupEntries::sequential((
-                        params.as_entire_binding(),
+                        params(phase).as_entire_binding(),
                         centres.as_entire_binding(),
                         points.as_entire_binding(),
-                        pixels.as_entire_binding(),
+                        winners.as_entire_binding(),
+                        colors.as_entire_binding(),
                     )),
-                );
-                pass.set_bind_group(0, &*bindings, &[]);
-                pass.dispatch_workgroups(draw.count.div_ceil(128), 1, 1);
-            }
+                )
+            });
+            let packed = self.packed.as_ref().map(|pipeline| {
+                device.create_bind_group(
+                    "Packed depth and priority",
+                    &BindGroupLayout::from(pipeline.get_bind_group_layout(0)),
+                    &BindGroupEntries::with_indices((
+                        (0, params(0).as_entire_binding()),
+                        (1, centres.as_entire_binding()),
+                        (3, winners.as_entire_binding()),
+                    )),
+                )
+            });
+            batches.push(Batch {
+                groups: count.div_ceil(128),
+                layers: draw.layers(),
+                passes,
+                packed,
+            });
+            rank_start += count * draw.layers();
+            centre_start += count;
         }
         self.gpu.1.submit([encoder.finish()]);
-        let readback = read_buffer(&self.gpu, &pixels);
-        assert_eq!(
-            readback.len(),
-            size.element_product() as usize * size_of::<Pixel>()
-        );
-        readback
-            .as_chunks::<{ size_of::<Pixel>() }>()
-            .0
-            .iter()
-            .map(|record| bytemuck::pod_read_unaligned(record))
-            .collect()
+        Frame {
+            winners,
+            colors,
+            batches,
+        }
     }
 }
 
@@ -373,4 +557,76 @@ fn raster_near_agent() {
         );
         assert!(hits > 0 && max_ulp <= 4);
     }
+}
+
+#[test]
+#[ignore = "requires a compute-capable graphics adapter"]
+fn raster_depth_order_and_clear() {
+    let renderer = Rasteriser::new();
+    let size = UVec2::ONE;
+    let mut second = point(0);
+    second.color = LinearRgba::BLACK;
+    let page = [point(0), second];
+    let render = |draws: &[Instance]| renderer.render(size, Mat4::IDENTITY, &[&page], draws)[0];
+    let mut layer = Instance::new(0..2);
+    layer.world = Mat4::from_translation(Vec3::Z);
+    // At the near plane the later point wins. At zero bias the last
+    // outline primitive wins instead. A later draw beats both layers.
+    let main = Pixel {
+        depth: 1.,
+        owner: 2,
+        color: 0xff00_0000,
+    };
+    assert_eq!(render(&[layer.clone()]), main);
+    layer.outline = Some((Vec3::ZERO, 0xff00_ffff));
+    let outline = Pixel {
+        depth: 1.,
+        owner: 4,
+        color: 0xff00_ffff,
+    };
+    assert_eq!(render(&[layer.clone()]), outline);
+    let mut next_draw = Instance::new(0..1);
+    next_draw.world = layer.world;
+    assert_eq!(
+        render(&[layer.clone(), next_draw.clone()]),
+        Pixel {
+            depth: 1.,
+            owner: 5,
+            color: u32::MAX
+        }
+    );
+    // A one-ULP difference must beat any priority. No distance subtraction.
+    next_draw.world.w_axis.z = f32::from_bits(1f32.to_bits() - 1);
+    assert_eq!(render(&[layer.clone(), next_draw]), outline);
+    layer.outline = Some((-Vec3::Z * 0.25, 0xff00_ffff));
+    assert_eq!(render(&[layer]), main);
+    // A far-plane hit shares the clear depth but has a nonzero owner.
+    let frame = renderer.prepare(size, Mat4::IDENTITY, &[&page], &[Instance::new(0..1)]);
+    let far = Pixel {
+        depth: 0.,
+        owner: 1,
+        color: u32::MAX,
+    };
+    for _ in 0..2 {
+        assert_eq!(renderer.run(&frame, false), [far]);
+        if renderer.packed.is_some() {
+            assert_eq!(renderer.run(&frame, true), [far]);
+        }
+    }
+
+    // Synthetic Plan 33 threshold: two rounded distances differ by 2.5,
+    // but the preserved reverse depths place the gap just below it.
+    let depths = [0.000_076_916_09_f32, 0.000_076_768_476_f32];
+    let [front, back] = [0, 1].map(|i| {
+        let mut draw = Instance::new(0..1);
+        draw.world.w_axis.z = depths[i];
+        let depth = render(&[draw]).depth;
+        assert_eq!(depth.to_bits(), depths[i].to_bits());
+        depth
+    });
+    assert_eq!((0.1 / back - 0.1 / front).to_bits(), 2.5_f32.to_bits());
+    assert!(0.1 * (front - back) < 2.5 * back * front);
+    let mut empty = frame;
+    empty.batches.clear();
+    assert_eq!(renderer.run(&empty, false), [Pixel::default()]);
 }

@@ -12,18 +12,29 @@ struct Draw {
     count: u32,
     flags: u32,
     phase: u32,
+    rank_start: u32,
+    // World-space forward vector scaled by the outline depth bias.
+    outline_shift: vec3<f32>,
+    outline_color: u32,
 }
 
-struct Pixel {
-    depth: atomic<u32>,
+// Least-significant word first so both paths share clearing and resolve.
+// The packed pass needs only storage atomicMax, never a 64-bit atomic load.
+struct Winner {
     owner: atomic<u32>,
-    color: u32,
+    depth: atomic<u32>,
 }
 
 @group(0) @binding(0) var<uniform> draw: Draw;
 @group(0) @binding(1) var<storage, read> centres: array<vec4<f32>>;
+@if(PACKED)
+@group(0) @binding(3) var<storage, read_write> keys: array<atomic<u64>>;
+@if(!PACKED)
 @group(0) @binding(2) var<storage, read> points: array<VoxelPoint8>;
-@group(0) @binding(3) var<storage, read_write> pixels: array<Pixel>;
+@if(!PACKED)
+@group(0) @binding(3) var<storage, read_write> winners: array<Winner>;
+@if(!PACKED)
+@group(0) @binding(4) var<storage, read_write> colors: array<u32>;
 
 fn inside_frustum(clip: vec4<f32>) -> bool {
     // Reject non-finite components before division or integer conversion.
@@ -38,8 +49,16 @@ fn raster(@builtin(global_invocation_id) thread: vec3<u32>) {
     if i >= draw.count { return; }
     let centre = draw.centre_start + i;
     let world = draw.world_from_local * centres[centre];
-    let clip = draw.clip_from_world * world;
+    var clip = draw.clip_from_world * world;
     if !inside_frustum(clip) { return; }
+    let outline = thread.y == 1u;
+    if outline && any(draw.outline_shift != vec3<f32>(0.0)) {
+        // Match Classic's depth bias without moving the projected centre.
+        let biased = draw.clip_from_world * (world + vec4<f32>(draw.outline_shift, 0.0));
+        if biased.w > 0.0 {
+            clip.z = clamp((biased.z / biased.w) * clip.w, 0.0, clip.z);
+        }
+    }
 
     // Top-left origin. Reject right/bottom edges, including rounding to size.
     let ndc = clip.xyz / clip.w;
@@ -48,27 +67,32 @@ fn raster(@builtin(global_invocation_id) thread: vec3<u32>) {
     let pixel = u32(screen.y) * draw.size.x + u32(screen.x);
     // Positive float bits sort in reverse-Z order. Canonicalise negative zero.
     let depth = bitcast<u32>(ndc.z) & 0x7fffffffu;
-    if draw.phase == 0u {
-        atomicMax(&pixels[pixel].depth, depth);
-        return;
+    // GreaterEqual: later draws, then later instances (outline), then
+    // later primitives win equal depths. Zero remains empty even at z = 0.
+    let rank = draw.rank_start + thread.y * draw.count + i + 1u;
+    @if(PACKED) {
+        atomicMax(&keys[pixel], (u64(depth) << 32u) | u64(rank));
     }
-
-    // A posed centre identifies an instance and point even on a shared page.
-    // Zero is background. Later centres provisionally win exact depth ties.
-    let id = centre + 1u;
-    if draw.phase == 1u {
-        if depth == atomicLoad(&pixels[pixel].depth) {
-            atomicMax(&pixels[pixel].owner, id);
+    @if(!PACKED) {
+        switch draw.phase {
+            case 0u: { atomicMax(&winners[pixel].depth, depth); }
+            case 1u: {
+                if depth == atomicLoad(&winners[pixel].depth) {
+                    atomicMax(&winners[pixel].owner, rank);
+                }
+            }
+            case 2u: {
+                if rank == atomicLoad(&winners[pixel].owner) {
+                    let point = points[draw.point_start + i];
+                    var color = point.packed_color;
+                    if use_bone_color(draw.flags) {
+                        color = pack4x8unorm(constraint_color(voxel_bone(point)));
+                    }
+                    colors[pixel] = select(color, draw.outline_color, outline);
+                }
+            }
+            // Profiling control: project each point but avoid competing writes.
+            default: { colors[rank - 1u] = depth ^ pixel; }
         }
-        return;
-    }
-
-    if id == atomicLoad(&pixels[pixel].owner) {
-        let point = points[draw.point_start + i];
-        var color = point.packed_color;
-        if use_bone_color(draw.flags) {
-            color = pack4x8unorm(constraint_color(voxel_bone(point)));
-        }
-        pixels[pixel].color = color;
     }
 }

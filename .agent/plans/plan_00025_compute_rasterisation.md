@@ -1,6 +1,6 @@
 # animatrwr — Compute rasterisation for animated point clouds
 
-**Status** — [Stage 0 verified](#0c--verify-parity) · [Stage 1 measured](#stage-1-results) · Checkpoint A approved · [Stage 2 verified](#stage-2-results) · Stage 3 next · [Plan 33 · Checkpoint E approved](archive/plan_00033_screen_space_outlines.md#stage-10-results)
+**Status** — [Stage 0 verified](#0c--verify-parity) · [Stage 1 measured](#stage-1-results) · Checkpoint A approved · [Stage 2 verified](#stage-2-results) · [Stage 3 verified](#stage-3-results) · Stage 4 next · [Plan 33 · Checkpoint E approved](archive/plan_00033_screen_space_outlines.md#stage-10-results)
 
 Can we render **10 million animated points at 60 FPS** while keeping the silhouettes, colours, internal outlines and transparent captures of the billboard renderer? Treat this as a research target. Establish how the cost changes with point count, screen coverage, animation and camera count before choosing a production path.
 
@@ -13,7 +13,7 @@ Can we render **10 million animated points at 60 FPS** while keeping the silhoue
 | 0 | [Modular shader foundations](#stage-0--modular-shader-foundations) | [0A verified](#0a-results) · [0B verified](#0b-results) · [0C approved](#0c--verify-parity) |
 | 1 | [Measure visibility and define the workload](#stage-1--measure-visibility-and-define-the-workload) | [Measured](#stage-1-results) · [Outline handover](archive/plan_00033_screen_space_outlines.md#handover-to-compute-rasterisation) · A approved |
 | 2 | [Build a minimal compute rasteriser](#stage-2--build-a-minimal-compute-rasteriser) | [Verified on Vulkan and DX12](#stage-2-results) |
-| 3 | [Resolve depth and contention](#stage-3--resolve-depth-and-contention) | Pending |
+| 3 | [Resolve depth and contention](#stage-3--resolve-depth-and-contention) | [Packed 64-bit selection approved](#stage-3-results) |
 | 4 | [Match billboard coverage and MSAA](#stage-4--match-billboard-coverage-and-msaa) | Pending |
 | 5 | [Restore outlines and surface opacity](#stage-5--restore-outlines-and-surface-opacity) | Pending · B |
 | 6 | [Fuse skinning and rasterisation](#stage-6--fuse-skinning-and-rasterisation) | Pending · C |
@@ -216,16 +216,16 @@ The near agent used Stage 1’s `soldier_agent_female`, `running` at 0.35 s, 2,0
 **Reproduce.** Set `RWR_DIR` to the game installation and `WGPU_BACKEND` to `vulkan` or `dx12`. Run each backend separately. The four GPU checks are opt-in. The WESL layout check runs without a device.
 
 ```powershell
-cargo test --release --locked -p bevy_voxel_anim --features visibility-probe --lib standalone::raster:: -- --ignored --nocapture --test-threads=1
+cargo test --release --locked -p bevy_voxel_anim --features visibility-probe --lib standalone::raster:: -- --ignored --nocapture --test-threads=1 --skip profile_raster_contention
 ```
 
 The release suite passed 191 plugin and 14 playback checks. All four raster tests and the existing standalone skinning check passed on each backend. Formatting passed. Focused release Clippy reported existing warnings only. Billboard coverage and performance remain open.
 
 ## Stage 3 — Resolve depth and contention
 
-- [ ] Match reverse-Z and the [current depth comparison](../../crates/bevy_voxel_anim/src/render.rs). Define a deterministic priority for equal depths that follows reference draw order, including the two layers. Test coincident points, near and far planes, background clearing and repeated frames.
-- [ ] Start with separate 32-bit atomic depth and winner passes. Allow only candidates matching the final depth to compete for the ID. Test a packed 64-bit depth and priority operation only where the adapter, shader compiler and Bevy device support it. Check bit budgets and any precision loss at scale.
-- [ ] Compare sparse points, dense overlap and an extreme single-pixel hotspot. Measure clears, repeated projections, atomic contention and resolve time. Consider tile-local reduction if contention dominates. Verify overflow handling before trusting a result.
+- [x] Match reverse-Z and the [current depth comparison](../../crates/bevy_voxel_anim/src/render.rs). Define a deterministic priority for equal depths that follows reference draw order, including the two layers. Test coincident points, near and far planes, background clearing and repeated frames.
+- [x] Start with separate 32-bit atomic depth and winner passes. Allow only candidates matching the final depth to compete for the ID. Test a packed 64-bit depth and priority operation only where the adapter, shader compiler and Bevy device support it. Check bit budgets and any precision loss at scale.
+- [x] Compare sparse points, dense overlap and an extreme single-pixel hotspot. Measure clears, repeated projections, atomic contention and resolve time. Consider tile-local reduction if contention dominates. Verify overflow handling before trusting a result.
 
 **Hardware baseline.** [Plan 33 · Stage 10](archive/plan_00033_screen_space_outlines.md#stage-10-results) measured 0.391 / 0.385 ms for Classic and 0.667 / 1.183 ms for Standard on the frozen 1080p full grid (Vulkan / DX12). Separate the cost of obtaining surfaces from that of filtering and delivery when a compute rasteriser already has per-owner winners. Include the near-threshold reverse-depth case in parity checks. Subtracting rounded camera distances changed a contour on DX12.
 
@@ -234,6 +234,47 @@ The release suite passed 191 plugin and 14 playback checks. All four raster test
 - Compare dense 16 × 16 workgroups with 8 × 8 tile lists. Include classification and list building. The outline results depended on occupancy and the cost of the dense control.
 - Account for halo overlap, redundant work, barriers and shared memory per workgroup. [Fusing three jumps](archive/plan_00033_screen_space_outlines.md#stage-9c-results) cut logical global traffic by 80–85% yet slowed two-owner propagation. Check actual contention before adopting tile-local reduction.
 - Where resource usage allows it, [compare one compute pass with multiple passes](archive/plan_00033_screen_space_outlines.md#stage-9f-results) while keeping dependent dispatches and queue submissions fixed. Time CPU recording and GPU execution separately. The roughly 23 µs outline saving on Vulkan is specific to that workload.
+
+### Stage 3 results
+
+**Correctness.** Base `b2316ef` plus the [depth fixtures](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/tests/standalone/raster.rs). The [hardware probe](../../crates/bevy_voxel_anim/src/render/diagnostics/probe/project.wgsl) uses submission order for equal depths under `GreaterEqual`. The [compute shader](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/tests/standalone/raster.wesl) assigns `1 + preceding candidate count + layer × points in this draw + local point index`. The last main point wins a main-only tie. A tied outline wins over that main layer, then a later draw wins over both. The shader applies the outline’s depth shift without moving the centre. Ownership is independent of scheduling, page offsets and pose sharing.
+
+- Verified coincident points, main followed by outline, positive outline bias, a later draw one float step farther away, near and far plane hits, repeated submissions and an empty frame reusing populated buffers. ID zero distinguishes background from a valid depth-zero hit.
+- A synthetic pair reproduced the [Plan 33 threshold](archive/plan_00033_screen_space_outlines.md#stage-9--reduce-bandwidth-and-reuse-work). The higher-precision gap of approximately 2.499938 rounds to 2.5 when subtracting two single-precision camera distances. Both reverse depths survived bit for bit. Compare reverse depths directly. Full sample coverage and contour classification remain for Stages 4 and 5.
+- Reproduced both Stage 2 ID and colour hashes on Vulkan and DX12. The portable path uses two 32-bit atomic maxima with a whole-scene pass boundary. Only exact depth matches compete for priority. Vulkan also ran one 64-bit atomic maximum with the original positive float bits in the upper word and the priority in the lower word. Both paths use the same 8-byte winner, 4-byte colour and 32-bit resolve. Winner, depth and colour agreed exactly between paths. This DX12 adapter and device exposed neither `SHADER_INT64` nor `SHADER_INT64_ATOMIC_MIN_MAX` through wgpu.
+- Ten million points in two layers need 20 million non-zero priorities (25 bits). The full 32-bit word allows 4,294,967,295 candidates, or 2,147,483,647 two-layer points. This is an encoding limit. Buffer sizes and dispatch dimensions impose separate limits. Checked rank addition and multiplication reject overflow before allocation. No depth rounding is required.
+
+**GPU profile.** The [supervised trial](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/tests/standalone/raster/profile.rs) reuses the same 1024 × 1024 target size and 262,144 skinned points per case. One layer, one sample, equal depth. Sparse hits 262,144 different pixels. Dense hits 4,096 pixels with 64 contenders each. Hotspot sends every point to one pixel. We checked every expected winner before timing. The projection control includes a sequential store and runs separately from each clear-to-resolve interval. Each selection pass and resolve recomputes projection.
+
+GPU timestamps in µs, first run. Each cell is a median except p95. Packed selection combines depth and priority. Totals come from paired timestamps, so the individual medians need not sum to the total.
+
+| Backend | Method | Case | Project control | Clear | Depth or packed | ID | Resolve | Total | p95 | Repeat total |
+| --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Vulkan | Split | Sparse | 7.82 | 9.82 | 9.95 | 10.26 | 9.98 | 39.97 | 45.18 | 39.95 |
+| Vulkan | Packed | Sparse | 7.74 | 9.82 | 11.01 | — | 8.66 | 30.72 | 33.15 | 30.74 |
+| Vulkan | Split | Dense | 7.90 | 9.87 | 9.86 | 10.27 | 7.95 | 37.95 | 42.02 | 37.92 |
+| Vulkan | Packed | Dense | 7.68 | 9.89 | 10.88 | — | 6.66 | 28.70 | 30.78 | 28.69 |
+| Vulkan | Split | Hotspot | 7.89 | 9.79 | 122.56 | 131.28 | 12.16 | 275.84 | 724.26 | 275.50 |
+| Vulkan | Packed | Hotspot | 7.78 | 9.84 | 121.54 | — | 10.51 | 143.25 | 144.38 | 143.34 |
+| DX12 | Split | Sparse | 4.05 | 21.86 | 6.19 | 9.23 | 7.76 | 45.17 | 46.50 | 45.18 |
+| DX12 | Split | Dense | 4.00 | 21.89 | 6.32 | 9.26 | 7.39 | 44.90 | 46.98 | 44.88 |
+| DX12 | Split | Hotspot | 3.97 | 21.89 | 8.19 | 130.10 | 8.46 | 168.48 | 171.01 | 168.43 |
+
+**Approved decision.** Carry packed 64-bit selection into Stage 4 as the preferred compute path wherever the adapter, compiler and Bevy device support it. Keep split 32-bit selection as the fallback and correctness reference, including on the tested DX12 configuration. Compare both at full billboard coverage before making a production decision.
+
+**Interpretation.** Packed saved 23–24% on sparse and dense cases and 48% at the hotspot. The DX12 hotspot cost concentrated in the ID pass. The first Vulkan split hotspot p95 fell to 277.82 µs on repeat. Factorio was running and whole-board utilisation was around 10% before profiling, so treat timings as exploratory. These figures exclude skinning, application updates, readback and presentation. They do not predict viewer FPS. Defer workgroup reduction unless realistic footprints show similar contention. First compare a local maximum per distinct pixel against the cost of grouping and synchronisation.
+
+**Reproduction.** RTX 5070 Ti, driver 617.42. The release suite passed 192 plugin and 14 playback checks. Six opt-in GPU tests passed per backend including standalone skinning. Both WESL layouts passed Naga validation. Formatting passed and focused Clippy reported existing warnings only.
+
+Run the Stage 2 command with the Stage 3 build. For profiling, supply the release plugin test executable as `$exe`. First set `RWR_RASTER_PILOT=1` for 16,384 points, then unset it. Choose a fresh output directory per backend and run. Use 12 warm-ups and 48 samples per case, rotating scenes and alternating methods. Repeat in reverse backend order.
+
+```powershell
+python -B tools/gpu-benchmark/supervise.py --case raster-profile --backend vulkan `
+    --peak-mib 2048 --resize-mib 0 --reserve-mib 2048 --deadline 120 --output $out -- `
+    $exe --ignored --nocapture --test-threads=1 profile_raster_contention
+```
+
+Local evidence under `target/compute-rasterisation/b2316ef/` includes timestamps in `stderr.log` and telemetry in `result.json`. The first Vulkan pilot stopped during Bevy setup and recovered. Matching the existing offscreen PBR and gizmo setup fixed startup. Both `pilot2` runs and all four `profile` and `repeat` runs completed both boundaries and recovered. Maximum observed growth was 228 MiB. The three resident cases require 54 MiB for points, centres, winners and colour before readbacks and renderer overhead.
 
 ## Stage 4 — Match billboard coverage and MSAA
 
