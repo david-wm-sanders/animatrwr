@@ -1,6 +1,6 @@
 # animatrwr — Compute rasterisation for animated point clouds
 
-**Status** — [Stage 0 verified](#0c--verify-parity) · [Stage 1 measured](#stage-1-results) · Checkpoint A approved · [Stage 2 verified](#stage-2-results) · [Stage 3 verified](#stage-3-results) · [Stage 3.5B measured](#35b-results) · [Windows release verified](#windows-release-verification) · [Stage 4C measured](#4c-results) · [4D approved](#4d2-results) · [Stage 5 measured · Checkpoint B pending](#stage-5-results) · [Plan 33 · Checkpoint E approved](archive/plan_00033_screen_space_outlines.md#stage-10-results)
+**Status** — [Stage 0 verified](#0c--verify-parity) · [Stage 1 measured](#stage-1-results) · Checkpoint A approved · [Stage 2 verified](#stage-2-results) · [Stage 3 verified](#stage-3-results) · [Stage 3.5B measured](#35b-results) · [Windows release verified](#windows-release-verification) · [Stage 4C measured](#4c-results) · [4D approved](#4d2-results) · [Stage 5 complete · Checkpoint B approved](#stage-5-results) · [Plan 33 · Checkpoint E approved](archive/plan_00033_screen_space_outlines.md#stage-10-results)
 
 Can we render **10 million animated points at 60 FPS** while keeping the silhouettes, colours, internal outlines and transparent captures of the billboard renderer? Treat this as a research target. Establish how the cost changes with point count, screen coverage, animation and camera count before choosing a production path.
 
@@ -18,8 +18,8 @@ Can we render **10 million animated points at 60 FPS** while keeping the silhoue
 | 4 | [Match billboard coverage and MSAA](#stage-4--match-billboard-coverage-and-msaa) | [4A and 4B verified](#4a-and-4b-results) · [4C measured](#4c-results) |
 | 4D | [Compact tile lists](#stage-4d--compact-tile-lists) | [A · Flat lists](#4d1--a--flat-compact-lists) · [A accepted](#4d1-results) · [E · Two levels](#4d2--e--two-level-spatial-binning) · [E approved](#4d2-results) |
 | 4E | [Analytical coverage](#stage-4e--analytical-coverage-for-screen-aligned-billboards) | Deferred · Future research |
-| 5 | [Restore outlines and surface opacity](#stage-5--restore-outlines-and-surface-opacity) | [Baseline verified](#stage-5-results) · [Capsule verified](#stage-5-follow-up--capsule-fade) · B pending |
-| 6 | [Fuse skinning and rasterisation](#stage-6--fuse-skinning-and-rasterisation) | Pending · C |
+| 5 | [Restore outlines and surface opacity](#stage-5--restore-outlines-and-surface-opacity) | [Baseline verified](#stage-5-results) · [Capsule verified](#stage-5-follow-up--capsule-fade) · B approved |
+| 6 | [Fuse skinning and rasterisation](#stage-6--fuse-skinning-and-rasterisation) | Next · C |
 | 7 | [Cull and cluster points](#stage-7--cull-and-cluster-points) | Conditional |
 | 8 | [Scale to millions of points](#stage-8--scale-to-millions-of-points) | Pending · D |
 | 9 | [Integrate with Bevy](#stage-9--integrate-with-bevy) | Conditional |
@@ -615,7 +615,6 @@ Use [Plan 33](archive/plan_00033_screen_space_outlines.md) as a separate compari
 
 - On frames 91 and 226 the APIs disagreed at x = 166–169, y = 105. Hardware and compute agreed **within** each API on those samples. Vulkan selected more black outline samples (ID 3295) where DX12 selected pink (ID 1310). The discrepancy already exists before the fade. Those eight pixels were the only RGBA8 changes between the two compute sweeps.
 - **Original per-voxel issue · resolved by the [capsule trial](#stage-5-follow-up--capsule-fade).** In [frames 44–51](../../target/compute-rasterisation/e28de2d/review/inside.png), a large pink patch briefly appears again over the panda. At frame 47 zero foreground samples had a winning centre beyond two units. At frame 48 there were 55,739. The nearest eligible surface can change abruptly. The capsule removes this dependence on the winning centre. Keep [7C.7E](plan_00018_voxel_rendering.md#7c7e--near-camera-surface-fade) experimental.
-- **Recommendation.** Retain the 4× coverage baseline and per-character composition for Stage 6. Accept the sparse ownership differences as measured exceptions for this research pass if the visual review agrees. Keep the near-camera effect optional and compare the approved capsule policy below.
 
 **Reproduction.** Build with `cargo test --release --locked -p bevy_voxel_anim --features visibility-probe,bevy/statically-linked-dxc --lib`. Set `RWR_DIR` to the installation, `RWR_SURFACE_OUTPUT` to a fresh empty directory and `$exe` to the emitted test binary. Run once per API, setting `$api` to `vulkan` or `dx12` and `$run` to a fresh guard path.
 
@@ -641,7 +640,12 @@ Read straight RGBA8 with FFmpeg using `-f rawvideo -pixel_format rgba -video_siz
 
 **12.5–25 unit trial.** On both APIs 56 of 90 frames matched the panda-only control inside the capsule, up from 36. The flight reaches only 20.56 units, so the [viewer camera checks](plan_00018_voxel_rendering.md#7c7e--near-camera-surface-fade) cover the new 25-unit boundary. Compare [both ranges](../../target/compute-rasterisation/a308fa7/fade-ranges.webp) at the same speed, with the new trial on the right.
 
-**Checkpoint B** — Review matched images, differences and moving previews. Agree which deviations are acceptable before optimising. Review the capsule flight separately from opaque parity and the artistic height sweep.
+**Checkpoint B approved · 23 December 2026.** Retain 4× MSAA and per-character composition for Stage 6. Accept the following [Stage 5 results](#stage-5-results) as regression baselines for these fixtures.
+
+- **Classic outline.** Accept the single additional covered sample at side pixel (203, 216) out of 17,280,000 samples per backend.
+- **Moving surfaces.** Coverage matched throughout the sweep. Accept the 47 differing winning IDs on Vulkan and four on DX12, affecting 37 and four resolved pixels respectively. Keep the separate eight-pixel difference between APIs on frames 91 and 226 distinct from each backend’s comparison against hardware.
+
+Keep the 12.5–25 unit capsule fade opt-in. Reopen the [deferred investigations](#future-possibilities) if discrepancies increase materially or visible flicker appears.
 
 ## Stage 6 — Fuse skinning and rasterisation
 
@@ -828,7 +832,12 @@ Sample rejection saves depth competitions after projection. To save skinning wor
 | --- | --- | --- |
 | 0 · Shader parity | [0A import proof](#0a-results) · `96844b7` plus working changes | 0A approved. [0B layout and GPU checks](#0b-results) passed on `d209fe0` plus working changes. [0C comparisons](#0c--verify-parity) passed at `09708fa` plus test changes. Stage 0 signed off. Retain the Bevy shader cache and test-only WESL resolver. Proceed to Stage 1. |
 | A · Visibility and workloads | [Stage 1 measurements](#stage-1-results) · `4323330` plus diagnostics | Approved the reference suite, independent 1080p scale target and separate partial-grid stress case. Proceed to Stage 2. |
-| B · Coverage and appearance | [Stage 5 results](#stage-5-results) · `e28de2d` plus test harness | Capsule flight verified on both APIs. The user preferred 12.5–25 units for the opt-in fade. Classic edge and moving winner differences still need review. |
+| B · Coverage and appearance | [Stage 5 results](#stage-5-results) · `e28de2d` plus test harness | Approved the Classic edge and moving winner exceptions. Retain the [opt-in capsule fade](#stage-5-follow-up--capsule-fade) at 12.5–25 units (`5421dd9`). Proceed to Stage 6. |
 | C · Fusion and VRAM | | |
 | D · Scale and frame time | | |
 | E · Integration and reuse | | |
+
+## Future possibilities
+
+- **Hardware subpixel rounding.** Replay the Classic side-view pixel (203, 216). Compare projected edge coordinates and sample inclusion on hardware and compute while shifting the camera by fractions of a pixel. Check whether rounding or an edge inclusion rule explains the extra black sample before changing coverage.
+- **Near-depth ties.** If moving winner differences warrant investigation, capture the competing point IDs, layers and depths at the affected samples. Start with frame 52, where both backends recorded differences against their own hardware. The measured four-ULP maximum covers matching winners only. Establish whether the competing depths are actually close before considering quantisation or a tolerance.
