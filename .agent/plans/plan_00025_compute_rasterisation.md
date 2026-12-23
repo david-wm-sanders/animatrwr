@@ -1,6 +1,6 @@
 # animatrwr — Compute rasterisation for animated point clouds
 
-**Status** — [Stage 0 verified](#0c--verify-parity) · [Stage 1 measured](#stage-1-results) · Checkpoint A approved · [Stage 2 verified](#stage-2-results) · [Stage 3 verified](#stage-3-results) · [Stage 3.5B measured](#35b-results) · [Windows release verified](#windows-release-verification) · [Stage 4C measured](#4c-results) · [4D approved](#4d2-results) · [Stage 5 complete · Checkpoint B approved](#stage-5-results) · [6A verified](#6a-results) · [6B verified](#6b-results) · [6B.5 A retained](#6b5-results) · [6C verified](#6c-results) · [6D measured](#6d-results) · [Checkpoint C approved](#checkpoint-c-decision) · [Stage 7 next](#stage-7--cull-and-cluster-points) · [Plan 33 · Checkpoint E approved](archive/plan_00033_screen_space_outlines.md#stage-10-results)
+**Status** — [Stage 0 verified](#0c--verify-parity) · [Stage 1 measured](#stage-1-results) · Checkpoint A approved · [Stage 2 verified](#stage-2-results) · [Stage 3 verified](#stage-3-results) · [Stage 3.5B measured](#35b-results) · [Windows release verified](#windows-release-verification) · [Stage 4C measured](#4c-results) · [4D approved](#4d2-results) · [Stage 5 complete · Checkpoint B approved](#stage-5-results) · [6A verified](#6a-results) · [6B verified](#6b-results) · [6B.5 A retained](#6b5-results) · [6C verified](#6c-results) · [6D measured](#6d-results) · [Checkpoint C approved](#checkpoint-c-decision) · [7A next](#7a--cull-whole-characters) · [Plan 33 · Checkpoint E approved](archive/plan_00033_screen_space_outlines.md#stage-10-results)
 
 Can we render **10 million animated points at 60 FPS** while keeping the silhouettes, colours, internal outlines and transparent captures of the billboard renderer? Treat this as a research target. Establish how the cost changes with point count, screen coverage, animation and camera count before choosing a production path.
 
@@ -27,7 +27,12 @@ Can we render **10 million animated points at 60 FPS** while keeping the silhoue
 | 6D | [Benchmark staged and fused rendering](#6d--benchmark-staged-and-fused-rendering) | [Measured](#6d-results) |
 | 6E | [Test local sharing and selective caching](#6e--test-local-sharing-and-selective-caching) | Deferred after 6D |
 | 6F | [Select the architecture](#6f--select-the-architecture) | [Approved](#checkpoint-c-decision) |
-| 7 | [Cull and cluster points](#stage-7--cull-and-cluster-points) | Next |
+| 7 | [Cull and cluster points](#stage-7--cull-and-cluster-points) | [Verification and handover](#stage-7-verification-and-handover) |
+| 7A | [Cull whole characters](#7a--cull-whole-characters) | Next |
+| 7B | [Cull individual bones](#7b--cull-individual-bones) | Pending |
+| 7C | [Group nearby points within each bone](#7c--group-nearby-points-within-each-bone) | Pending · Review before 7D |
+| 7D | [Test hierarchical depth rejection](#7d--test-hierarchical-depth-rejection) | Pending |
+| 7E | [Explore distance-based reduction](#7e--explore-distance-based-reduction) | Optional · Reduced detail |
 | 8 | [Scale to millions of points](#stage-8--scale-to-millions-of-points) | Pending · D |
 | 9 | [Integrate with Bevy](#stage-9--integrate-with-bevy) | Conditional |
 | 10 | [Evaluate a reusable renderer](#stage-10--evaluate-a-reusable-renderer) | Conditional · E |
@@ -894,9 +899,72 @@ Use **staged skinning as the general research baseline** for Stage 7. Retain fus
 
 ## Stage 7 — Cull and cluster points
 
-- [ ] Reuse [7A visibility](plan_00018_voxel_rendering.md#stage-7a--gpu-built-indirect-commands-and-counts) where available. Test per-bone bounds and spatial clusters with conservative expansion for outlines. Verify extreme poses and newly visible geometry during camera motion.
-- [ ] Compare coarse depth rejection and spatial ordering against the same full-detail scene. Include culling overhead when everything is visible. Retain stable source IDs across reordering.
-- [ ] Isolate optional distance-based reduction. Report input, tested, rasterised and contributing point counts. Inspect temporal stability and label reduced-detail results separately.
+How much work can we skip **before skinning** while preserving every visible sample? Start with [Checkpoint C’s staged baseline](#checkpoint-c-decision), compact 8-byte winners, Classic outlines and 4× MSAA. Keep fused A as a separate comparison. Use the standalone harness through Stage 7. Live Bevy depth and scheduling belong to [Stage 9.5](#95--cull-whole-characters-and-clusters-before-skinning).
+
+```mermaid
+flowchart TD
+    A[Eligible characters per view] --> B[7A · Character frustum test]
+    B --> C[7B · Bone bounds]
+    C --> D[7C · Spatial clusters]
+    D --> E[7D · Optional opaque depth test]
+    E --> F[Union of required points per pose]
+    F --> G[Skin once for all consuming views]
+    G --> H[Project each view's survivors]
+    E --> H
+    H --> I[Bin and resolve independent character surfaces]
+```
+
+Start with 7A alone. Enable one additional test at a time and keep a switch to bypass each. A rejected group drops out of that view only. Uncertain bounds, missing data or a failed work list must leave a safe full-detail path.
+
+### 7A — Cull whole characters
+
+- [ ] Reuse [Plan 18’s visibility masks](plan_00018_voxel_rendering.md#stage-7a--gpu-built-indirect-commands-and-counts), [frustum tests](../../crates/bevy_voxel_anim/src/voxel_visibility.wesl) and [masked skinning](../../crates/bevy_voxel_anim/src/skin_centres.wesl). Trace eligibility, the four side planes and near plane, outline padding, per-view bits and the shared union. Keep the uncullable fallback.
+- [ ] Build the unculled control from the **full eligible roster** for both grid cameras. The [6D partial replay](#6d-results) already submits 211 of 274 characters. Use that list to cross-check the fixed reference pose, never as the input to the culler. Preserve original draw order and include empty and fully visible views.
+- [ ] Compare unculled, existing CPU selection and GPU masks. Skip projection per view. Skip staged skinning only when no consuming view needs the same source and pose. A frozen capture with a different pose needs its own centres.
+- [ ] Pan a paused grid across a frustum edge. Test rapid turns, disjoint cameras, a changed pose, slot reuse and an outline alone entering the frame. On the first visible frame, initialise any previously skipped centres before reading them.
+
+**Review** — Reconcile candidates, per-view survivors and union counts. Show the cost of the all-visible case alongside the partial-grid saving. Record which work is still issued for rejected characters.
+
+### 7B — Cull individual bones
+
+- [ ] Reuse the bind-space boxes in [BoneBounds](../../crates/bevy_voxel_anim/src/bounds.rs). Transform each occupied bone’s box by its current skin and world matrices. Cover the wider billboard footprint and the outline depth shift. Check skinning bypass, non-uniform scale and invalid transforms.
+- [ ] Start with a per-bone visibility mask and stable point indices. Distinguish reading a point to identify its bone from actually transforming it. Compare skipping lanes with scheduling only the visible bone ranges if the masked pass still does substantial work.
+- [ ] Zoom the running pink cowboy until only the torso fills the frame. Check a raised hand, crossed limbs, the hat, boots, edge-only outlines and animation blends. Repeat with a second camera that still sees the hidden limbs.
+
+**Review** — Compare with 7A alone. Count bounds tested, point records read, transformations skipped and the cost of building and uploading masks. Keep the simpler path if whole-character rejection already captures the benefit.
+
+### 7C — Group nearby points within each bone
+
+- [ ] Build immutable clusters within one rigid bone. Start with 64 points, then compare 32 and 128 at the same point count. Record partially filled groups, bound sizes and metadata bytes per model. Share static data across instances.
+- [ ] Compare original order with a spatial order such as Morton order. Time reordering alone with rejection disabled, then enable cluster tests. Preserve the original point ID, character, layer and tie priority through an explicit remap. Keep the source model unchanged.
+- [ ] Compare a visibility bit per cluster with a compact list of surviving jobs. Try one workgroup per cluster first. Consider GPU-written dispatch counts only if empty workgroups are costly. Exercise empty lists, tails, page boundaries and capacity overflow.
+- [ ] Test a dense torso, thin limbs, scattered points, repeated models with independent poses and equal-depth points in different clusters. Include a fully visible grid where every cluster survives.
+
+**Review before 7D** — Select the simplest full-detail strategy supported by the timings. Record the point distribution, survivor fraction, list traffic and worst regression. Carry the unculled control forward even if no cluster size wins.
+
+### 7D — Test hierarchical depth rejection
+
+- [ ] Use a controlled, current-frame opaque depth fixture. Compare frustum tests alone, rejection after projection per sample, then rejection before skinning by character, bone or cluster. Use the [coarse visibility rules](#coarse-visibility-and-atomic-contention) and charge pyramid construction and synchronisation to the method.
+- [ ] For reverse-Z, reduce with the minimum across all four samples and child cells, including uncovered samples. Test every cell touched by the expanded bound. Reject only if its nearest possible depth is strictly behind the conservative limit everywhere. Keep ties, near-plane crossings, gaps and uncertain bounds.
+- [ ] Exclude fading and transparent surfaces from opaque occluders. Resolve each character independently so a foreground ghost can reveal a second ghost. A zero-alpha winner still hides deeper points of its own character.
+- [ ] Test solid walls, corners, a one-sample gap, an outline peeking through a doorway, a moving blocker and a paused character revealed in only one view. Check the first exposed frame and compare with an unobstructed grid.
+
+**Review** — Separate savings from early rejection and the cost of acquiring depth. Record which level, if any, justifies a live integration trial in Stage 9.5.
+
+### 7E — Explore distance-based reduction
+
+**Optional, reduced detail.** Keep this branch outside full-quality acceptance and the [Stage 8 scale target](#stage-8--scale-to-millions-of-points).
+
+- [ ] Only pursue if distant points remain expensive after exact culling. Compare full detail with a deterministic subset or cluster representatives chosen from projected footprint. Keep source IDs stable across frames.
+- [ ] Sweep distance in both directions. Inspect silhouette loss, internal outlines, thin limbs, fades, popping and shimmer. Try hysteresis only if transitions require it.
+- [ ] Report quality loss, retained points, frame time and memory separately. Preserve the full-detail control for close views, captures and regressions.
+
+### Stage 7 verification and handover
+
+- [ ] **Correctness.** Follow the [capture hash workflow](../skills/smart-cargo-target-dir-cleaning-strategy/SKILL.md#compare-experiment-captures) and [6C comparisons](#6c-results) on Vulkan and DX12. For 7A–7D require identical visible coverage, original winner IDs, layers, depth bits and resolved RGBA against the same-backend control. For 7D compare after applying the same opaque depth to both sides. Investigate any mismatch before timing.
+- [ ] **Work.** Count eligible, tested, rejected, actually skinned, projected, rasterised and contributing points. Separate unique winning points from winning samples, per-view counts from shared work and main from outline. Record dispatches, mask and list bytes, retained capacity and peak VRAM.
+- [ ] **Cost.** Use [supervised release runs](../skills/benchmark-lab-bench/SKILL.md) with staged repeats, warmed forward and reverse comparisons and separate first-frame reveals. Report GPU pass times, frame median and p95, variability and total cost including bounds, scans, uploads and barriers. Keep counters outside timings. Report grid projection separately until full composition is measured.
+- [ ] **Stage 8 handover.** Record the selected levels, fallback, measured crossover where supported, and worst all-visible overhead. Carry an unculled full-detail baseline into scaling. Recheck with a few dense models and many independently posed characters.
 
 ## Stage 8 — Scale to millions of points
 
@@ -992,7 +1060,7 @@ flowchart TD
 
 ### 9.5 — Cull whole characters and clusters before skinning
 
-Sample rejection saves depth competitions after projection. To save skinning work, test the [Stage 7 bounds](#stage-7--cull-and-cluster-points) before transforming individual points.
+Sample rejection saves depth competitions after projection. To save skinning work, apply the [7D depth tests](#7d--test-hierarchical-depth-rejection) to live Bevy views before transforming individual points. Repeat the standalone fixtures with the actual opaque pass and include the cost of accessing its depth.
 
 | Level | Test | Work potentially avoided |
 | --- | --- | --- |

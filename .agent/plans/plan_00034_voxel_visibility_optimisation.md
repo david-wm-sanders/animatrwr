@@ -190,7 +190,7 @@ Here the owner is the workgroup responsible for opaque visibility. Exclude fadin
 
 - [ ] Bin projected bounds into 8 × 8 and 16 × 16 pixel tiles. Give each tile one workgroup and each sample one owner. Resolve the tile locally and write completed depths once.
 - [ ] Include bin construction, duplicated large footprints, list storage, imbalance and overflow recovery. Force a hotspot and list overflow. Fall back safely without consuming partial results.
-- [ ] Share coverage and contention findings with [Plan 25](plan_00025_compute_rasterisation.md#coarse-visibility-and-atomic-contention). The hybrid draw can leave extra contenders to hardware. A full compute rasteriser must resolve the actual winning sample and draw-order ties.
+- [ ] Share [coverage and contention findings](plan_00025_compute_rasterisation.md#coarse-visibility-and-atomic-contention) with [Plan 25’s hierarchical depth trial](plan_00025_compute_rasterisation.md#7d--test-hierarchical-depth-rejection). Separate points skipped before skinning from projected samples rejected in a tile. The hybrid draw can leave extra contenders to hardware. A full compute rasteriser must resolve the actual winning sample and draw-order ties.
 
 ## Stage 8 — Fuse the mask and compaction
 
