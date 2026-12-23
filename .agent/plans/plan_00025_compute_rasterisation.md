@@ -304,7 +304,15 @@ Use the same release test binary with process-local compiler selection where pos
 
 **Review before Stage 4.** Decide whether static DXC should become the Windows default based on compatibility, packaging cost and measurements. Keep the split path available regardless of compiler.
 
-**Later experiment — wave intrinsics.** A wave is a subgroup of shader invocations. When active lanes all target the same pixel and MSAA sample, reduce their winning keys and let one lane issue the global atomic. For mixed addresses, retain individual writes or group by destination first. Check [wgpu subgroup support](https://docs.rs/wgpu/30.0.0/wgpu/struct.Features.html#associatedconstant.SUBGROUP) and supported operand types separately from 64-bit atomics. If necessary, reduce depth first, then priority among matching depths. Measure the grouping cost on real footprints after Stage 4. Leave the Stage 3.5 shaders unchanged for timing.
+### Later experiment — Vulkan subgroups and DX12 waves
+
+**Local evidence at `452bb0a`.** On the RTX 5070 Ti, `vulkaninfo` reported 32 lanes per [Vulkan subgroup](https://docs.vulkan.org/guide/latest/subgroups.html), compute and fragment support, and 11 operation categories including arithmetic, ballot, shuffle, vote and partitioned operations. It also reported `shaderSubgroupExtendedTypes = true`. Treat 32 as a measurement on this device. Use the actual subgroup size in the shader.
+
+After Stage 4, try one WESL implementation across Vulkan and DX12 with DXC. Keep Stage 3.5 timings independent of this experiment.
+
+- [ ] Check [wgpu subgroup support](https://docs.rs/wgpu/30.0.0/wgpu/struct.Features.html#associatedconstant.SUBGROUP) on each adapter and device. Compile and run small probes for 64-bit reductions and grouping lanes by destination. Native Vulkan support and successful 64-bit atomics alone do not establish that these operations work through WESL, Naga and both backends.
+- [ ] When active lanes share a pixel **and MSAA sample**, reduce the packed winning keys and issue one global atomic from an elected lane. If 64-bit reduction is unavailable, reduce depth first, then priority among matching depths. For mixed destinations, keep individual writes until grouping by address proves worthwhile.
+- [ ] Compare winner IDs, depths and atomic counts with the portable reference. Measure grouping overhead on sparse, dense and hotspot cases and real billboard footprints.
 
 ## Stage 4 — Match billboard coverage and MSAA
 
@@ -338,7 +346,7 @@ For both, test every cell touched by the expanded candidate. Reject only if the 
 | Experiment | Mechanism | Trade-off |
 | --- | --- | --- |
 | Skip redundant depth updates | Read atomically before attempting a max. Skip a depth-only update already beaten by the stored value. Preserve tie arbitration for winner IDs. | Extra loads can lose on sparse views. A stale lower value can cause an extra max. |
-| Combine matching destinations | Within a supported subgroup, reduce depths by identical pixel **and sample** address before issuing one max per address. Separately OR mask bits by destination word. | Grouping has overhead and depends on locality and device support. Compare with portable workgroup code. |
+| [Combine matching destinations](#later-experiment--vulkan-subgroups-and-dx12-waves) | Within a supported subgroup, reduce depths by identical pixel **and sample** address before issuing one max per address. Separately OR mask bits by destination word. | Grouping has overhead and depends on locality and device support. Compare with portable workgroup code. |
 | Give each tile one owner | Bin projected bounds into 8 × 8 or 16 × 16 tiles. Let one workgroup own each tile and lanes own pixels or samples. Test the tile's list locally, then write each result once. | Removes competing global depth writes. Count binning atomics, list memory, duplicated large footprints, load imbalance and overflow fallback. Shared atomics alone can still contend. |
 
 Keep the original draw priority for equal depths regardless of bin order. Check that the hybrid retains all possible winners and that the full rasteriser returns the correct ID for each sample. [NVIDIA's same-key aggregation example](https://developer.nvidia.com/blog/voting-and-shuffling-optimize-atomic-operations/) illustrates the locality trade-off. Verify portability and cost in WGSL before adopting it.
