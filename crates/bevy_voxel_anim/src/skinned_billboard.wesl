@@ -1,19 +1,14 @@
 import bevy_pbr::render::mesh_view_bindings::view;
 import bevy_pbr::render::view_transformations::position_world_to_clip;
+import bevy_voxel_anim::shaders::formats::voxel8::{VoxelPoint8, voxel_position, voxel_bone};
+import bevy_voxel_anim::shaders::animation::skinning::skin_position;
+import bevy_voxel_anim::shaders::common::colour::{constraint_color, use_bone_color, linear_rgba8};
 
 // Keep in sync with bevy_rwr_assets::MAX_BONES.
 const MAX_BONES: u32 = 17u;
 
-// Binding 0 mirrors VoxelGpuPoint in point_buffer.rs.
-// Each 8-byte record stores biased XYZ (9 bits each), a 5-bit bone
-// index and linear RGBA with red in the low byte.
-struct VoxelPoint {
-    position_and_bone: u32,
-    packed_color: u32,
-}
-
 @group(3) @binding(0)
-var<storage, read> voxel_points: array<VoxelPoint>;
+var<storage, read> voxel_points: array<VoxelPoint8>;
 
 @if(!POSED_CENTRES)
 @group(3) @binding(1)
@@ -25,7 +20,6 @@ var<storage, read> poses: array<array<mat4x4<f32>, MAX_BONES>>;
 @group(3) @binding(2) var<storage, read> offsets: array<u32>;
 
 const POSE_SLOT_MASK: u32 = 0xffffu;
-const FLAG_BONE_COLOR: u32 = 1u << 16u;
 const BIAS_SHIFT: u32 = 17u;
 
 // Group 2 mirrors Character in render.rs.
@@ -57,28 +51,6 @@ struct VertexOutput {
     @location(1) @interpolate(flat) owner: u32,
 }
 
-fn constraint_color(index: u32) -> vec4<f32> {
-    switch index {
-        case 0u: { return vec4<f32>(1.0, 0.2, 0.2, 1.0); }
-        case 1u: { return vec4<f32>(1.0, 0.55, 0.1, 1.0); }
-        case 2u: { return vec4<f32>(1.0, 0.9, 0.1, 1.0); }
-        case 3u: { return vec4<f32>(0.55, 1.0, 0.15, 1.0); }
-        case 4u: { return vec4<f32>(0.1, 1.0, 0.4, 1.0); }
-        case 5u: { return vec4<f32>(0.1, 1.0, 0.9, 1.0); }
-        case 6u: { return vec4<f32>(0.1, 0.65, 1.0, 1.0); }
-        case 7u: { return vec4<f32>(0.25, 0.3, 1.0, 1.0); }
-        case 8u: { return vec4<f32>(0.6, 0.25, 1.0, 1.0); }
-        case 9u: { return vec4<f32>(1.0, 0.2, 0.85, 1.0); }
-        case 10u: { return vec4<f32>(0.9, 0.5, 0.6, 1.0); }
-        case 11u: { return vec4<f32>(0.65, 0.75, 0.85, 1.0); }
-        case 12u: { return vec4<f32>(0.7, 0.45, 0.2, 1.0); }
-        case 13u: { return vec4<f32>(0.45, 0.8, 0.25, 1.0); }
-        case 14u: { return vec4<f32>(0.2, 0.7, 0.75, 1.0); }
-        case 15u: { return vec4<f32>(0.35, 0.45, 0.85, 1.0); }
-        default: { return vec4<f32>(1.0, 1.0, 1.0, 1.0); }
-    }
-}
-
 @vertex
 fn vertex(in: VertexInput) -> VertexOutput {
     var out: VertexOutput;
@@ -97,11 +69,10 @@ fn vertex(in: VertexInput) -> VertexOutput {
     let point = voxel_points[character.point_offset + local_point];
     let corner = in.packed_point_index_and_corner & 3u;
     let quad_corner = vec2<f32>(f32(corner & 1u), f32(corner >> 1u)) - vec2<f32>(0.5);
-    let word = point.position_and_bone;
-    let bone_idx = word >> 27u;
+    let bone_idx = voxel_bone(point);
     let packed_pose = character.packed_pose_palette_bias;
     @if(!POSED_CENTRES)
-    let skinned_local = skin(word, packed_pose & POSE_SLOT_MASK);
+    let skinned_local = skin_position(voxel_position(point), poses[packed_pose & POSE_SLOT_MASK][bone_idx]);
     @if(POSED_CENTRES)
     let skinned_local = centres[offsets[slot] + local_point];
     // Apply the character transform after skinning so grid instances stay separate.
@@ -132,13 +103,8 @@ fn vertex(in: VertexInput) -> VertexOutput {
     }
     // Points and outlines use the same linear RGBA8 encoding.
     let packed = select(point.packed_color, character.packed_outline_color, is_outline);
-    out.color = vec4<f32>(
-        f32(packed & 0xffu),
-        f32((packed >> 8u) & 0xffu),
-        f32((packed >> 16u) & 0xffu),
-        f32((packed >> 24u) & 0xffu),
-    ) / 255.0;
-    if !is_outline && (packed_pose & FLAG_BONE_COLOR) != 0u {
+    out.color = linear_rgba8(packed);
+    if !is_outline && use_bone_color(packed_pose) {
         out.color = constraint_color(bone_idx);
     }
     // Colour by original local index so surviving points keep their colour
@@ -160,13 +126,6 @@ fn vertex(in: VertexInput) -> VertexOutput {
     @if(SURFACE_OWNER)
     out.owner = 1u + (local_point << 1u) + (in.instance_index & 1u);
     return out;
-}
-
-@if(!POSED_CENTRES)
-fn skin(word: u32, slot: u32) -> vec4<f32> {
-    let xyz = vec3<u32>(word, word >> 9u, word >> 18u) & vec3<u32>(511u);
-    let position = vec3<f32>(xyz) - vec3<f32>(256.0);
-    return poses[slot][word >> 27u] * vec4<f32>(position, 1.0);
 }
 
 @if(!SURFACE_OWNER)

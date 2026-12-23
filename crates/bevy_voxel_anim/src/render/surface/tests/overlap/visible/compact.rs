@@ -28,17 +28,15 @@ pub(super) struct DepthOwner {
     pub owner: u32,
 }
 
-// The standalone WGSL trial has no WESL import resolver. Reuse the actual
-// palette and flag from the billboard shader, including its default colour.
+// These historical WGSL trials append their own bindings and entry points.
+// Include the complete, binding-free colour module without parsing shader text.
 fn decoder() -> String {
-    let shader = include_str!("../../../../../skinned_billboard.wesl");
-    let flag = shader
-        .lines()
-        .find(|line| line.starts_with("const FLAG_BONE_COLOR:"))
-        .unwrap();
-    let start = shader.find("fn constraint_color(").unwrap();
-    let (palette, _) = shader[start..].split_once("@vertex").unwrap();
-    format!("{flag}\n{palette}\n{}", include_str!("compact/decode.wgsl"))
+    concat!(
+        include_str!("../../../../../shaders/common/colour.wesl"),
+        "\n",
+        include_str!("compact/decode.wgsl")
+    )
+    .to_owned()
 }
 
 pub(super) fn shader_source() -> String {

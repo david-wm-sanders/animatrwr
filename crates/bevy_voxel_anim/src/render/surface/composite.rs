@@ -1,6 +1,6 @@
 //! Blend the selected surface once per covered sample over the stored opaque pass.
 use super::{Attachments, DEPTH, SAMPLES, SurfaceRequest};
-use crate::render::Character;
+use crate::{point_buffer::VoxelPoint8, render::Character};
 use bevy::{
     ecs::system::SystemParam,
     prelude::*,
@@ -65,7 +65,7 @@ impl Composite<'_> {
                 (
                     texture_2d_multisampled(TextureSampleType::Uint),
                     texture_depth_2d_multisampled(),
-                    storage_buffer_read_only::<UVec2>(false),
+                    storage_buffer_read_only::<VoxelPoint8>(false),
                     uniform_buffer::<[UVec4; 2]>(false),
                     storage_buffer_read_only::<Vec4>(false),
                 ),

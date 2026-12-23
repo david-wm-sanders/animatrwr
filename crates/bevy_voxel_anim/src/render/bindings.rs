@@ -1,6 +1,6 @@
 //! Group 3. One immutable binding per pair of resident GPU buffers.
 use super::{BillboardBuffers, BillboardPipeline};
-use crate::{point_buffer::VoxelGpuPoint, poses::Pose};
+use crate::{point_buffer::VoxelPoint8, poses::Pose};
 use bevy::{
     platform::collections::HashMap,
     prelude::*,
@@ -22,7 +22,7 @@ pub(super) fn layout() -> BindGroupLayoutDescriptor {
         &BindGroupLayoutEntries::sequential(
             ShaderStages::VERTEX,
             (
-                storage_buffer_read_only::<UVec2>(false),
+                storage_buffer_read_only::<VoxelPoint8>(false),
                 storage_buffer_read_only::<Pose>(false),
             ),
         ),
@@ -96,7 +96,7 @@ impl VoxelBindGroups {
                 continue;
             }
             if !visible
-                || points.size() < size_of::<VoxelGpuPoint>() as u64
+                || points.size() < size_of::<VoxelPoint8>() as u64
                 || poses.size() < size_of::<Pose>() as u64
                 || !points.usage().contains(BufferUsages::STORAGE)
                 || !poses.usage().contains(BufferUsages::STORAGE)

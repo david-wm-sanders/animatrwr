@@ -3,7 +3,7 @@
 #[cfg(test)]
 pub(crate) mod tests;
 
-use super::point_buffer::{VoxelGpuPoint, pack_points};
+use super::point_buffer::{VoxelPoint8, pack_points};
 use super::{AllocationError, VoxelGeometryCache};
 use bevy::{
     prelude::*,
@@ -20,7 +20,7 @@ use std::{
     sync::{Arc, Weak},
 };
 
-const STRIDE: u64 = size_of::<VoxelGpuPoint>() as u64;
+const STRIDE: u64 = size_of::<VoxelPoint8>() as u64;
 
 /// Strong lease on a model's range. The page can grow without moving the range.
 /// Clones share an identity, even across cache eviction and snapshot capture.
@@ -31,7 +31,7 @@ struct Allocation {
     page: Arc<Handle<ShaderBuffer>>,
     offset: u32,
     // Retain the packed bytes to repopulate a replacement render device.
-    records: Box<[VoxelGpuPoint]>,
+    records: Box<[VoxelPoint8]>,
     revision: u64,
 }
 

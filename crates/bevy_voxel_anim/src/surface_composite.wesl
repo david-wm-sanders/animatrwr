@@ -1,10 +1,11 @@
-import bevy_voxel_anim::skinned_billboard::{VoxelPoint, constraint_color, FLAG_BONE_COLOR};
+import bevy_voxel_anim::shaders::formats::voxel8::{VoxelPoint8, voxel_bone};
+import bevy_voxel_anim::shaders::common::colour::{constraint_color, use_bone_color};
 
 // Only the private attachments are sampled. The hardware depth test compares
 // the winning layer with the active opaque scene at the same MSAA position.
 @group(0) @binding(0) var owners: texture_multisampled_2d<u32>;
 @group(0) @binding(1) var depths: texture_depth_multisampled_2d;
-@group(0) @binding(2) var<storage, read> points: array<VoxelPoint>;
+@group(0) @binding(2) var<storage, read> points: array<VoxelPoint8>;
 
 // Same eight words as composite::parameters. Pooled points and posed centres
 // are packed independently. Both use the winner's model-local point index.
@@ -64,8 +65,8 @@ fn composite(input: Input) -> Output {
         let outline = unpack4x8unorm(surface.outline);
         rgb = outline.rgb;
         alpha *= outline.a;
-    } else if (surface.flags & FLAG_BONE_COLOR) != 0u {
-        rgb = constraint_color(point.position_and_bone >> 27u).rgb;
+    } else if use_bone_color(surface.flags) {
+        rgb = constraint_color(voxel_bone(point)).rgb;
     }
     if alpha == 0.0 { discard; }
     return Output(1u << lane, vec4<f32>(rgb * alpha, alpha), textureLoad(depths, pixel, i32(lane)));

@@ -137,8 +137,11 @@ fn register_paths(app: &mut App) {
             && app
                 .world()
                 .contains_resource::<visibility::VoxelVisibilityProbe>());
+    // Both the vertex-only and compute paths consume these libraries.
+    bevy::shader::load_shader_library!(app, "shaders/formats/voxel8.wesl");
+    bevy::shader::load_shader_library!(app, "shaders/animation/skinning.wesl");
+    bevy::shader::load_shader_library!(app, "shaders/common/colour.wesl");
     if compute {
-        bevy::shader::load_shader_library!(app, "shaders/formats/voxel8.wesl");
         bevy::asset::embedded_asset!(app, "skin_centres.wesl");
     }
     if request.path() == VoxelPath::ComputeDirect {
@@ -178,6 +181,8 @@ pub(super) fn register(app: &mut App) {
     if app.get_sub_app(RenderApp).is_none() {
         // Asset-only hosts may install ShaderLoader later. Embed without loading.
         bevy::asset::embedded_asset!(app, "shaders/formats/voxel8.wesl");
+        bevy::asset::embedded_asset!(app, "shaders/animation/skinning.wesl");
+        bevy::asset::embedded_asset!(app, "shaders/common/colour.wesl");
         bevy::asset::embedded_asset!(app, "skin_centres.wesl");
         return;
     }

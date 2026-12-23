@@ -6,6 +6,7 @@ mod tests;
 use super::{SkinningScratch, characters};
 use crate::{
     VoxelBindGroups,
+    point_buffer::VoxelPoint8,
     point_pool::Uploads,
     poses::Pose,
     render::{BillboardPipeline, POSE_SLOT_MASK, compute::ComputeEncoder},
@@ -67,7 +68,7 @@ impl Pipelines {
         let mut entries = DynamicBindGroupLayoutEntries::sequential(
             ShaderStages::COMPUTE,
             (
-                storage_buffer_read_only::<UVec2>(false),
+                storage_buffer_read_only::<VoxelPoint8>(false),
                 storage_buffer_read_only::<Pose>(false),
                 jobs,
                 storage_buffer::<Vec4>(false),
@@ -84,7 +85,7 @@ impl Pipelines {
             &BindGroupLayoutEntries::sequential(
                 ShaderStages::VERTEX,
                 (
-                    storage_buffer_read_only::<UVec2>(false),
+                    storage_buffer_read_only::<VoxelPoint8>(false),
                     storage_buffer_read_only::<Vec4>(false),
                     storage_buffer_read_only::<u32>(false),
                 ),

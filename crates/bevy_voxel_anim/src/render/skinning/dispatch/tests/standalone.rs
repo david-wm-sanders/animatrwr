@@ -7,10 +7,16 @@ use wesl::{CompileOptions, resolver::VirtualResolver};
 
 const MODULE: &str = "bevy_voxel_anim::shaders::formats::voxel8";
 
-fn compile(masked: bool, decoder: Option<&str>) -> Result<String, String> {
+fn compile(entry: &str, masked: bool, decoder: Option<&str>) -> Result<String, String> {
     let mut resolver = VirtualResolver::new();
     let root: wesl::syntax::ModulePath = "bevy_voxel_anim::skin_centres".parse().unwrap();
-    resolver.add_module(root.clone(), SKIN_CENTRES.into());
+    resolver.add_module(root.clone(), entry.into());
+    resolver.add_module(
+        "bevy_voxel_anim::shaders::animation::skinning"
+            .parse()
+            .unwrap(),
+        SKINNING.into(),
+    );
     if let Some(source) = decoder {
         resolver.add_module(MODULE.parse().unwrap(), source.into());
     }
@@ -32,21 +38,57 @@ fn compile(masked: bool, decoder: Option<&str>) -> Result<String, String> {
 
 #[test]
 fn missing_decoder_names_the_module() {
-    let error = compile(false, None).unwrap_err();
+    let error = compile(SKIN_CENTRES, false, None).unwrap_err();
     assert!(error.contains(MODULE), "{error}");
+}
+
+fn validate(entry: &str, masked: bool) -> Result<naga::Module, String> {
+    let source = compile(entry, masked, Some(DECODER))?;
+    let module = naga::front::wgsl::parse_str(&source).map_err(|e| e.emit_to_string(&source))?;
+    naga::valid::Validator::new(
+        naga::valid::ValidationFlags::all(),
+        naga::valid::Capabilities::all(),
+    )
+    .validate(&module)
+    .map_err(|e| e.emit_to_string(&source))?;
+    Ok(module)
+}
+
+#[test]
+fn pose_slots_cannot_address_the_character_visibility_mask() {
+    let swapped = SKIN_CENTRES.replace("is_visible(job.slot)", "is_visible(job.pose_slot)");
+    assert_ne!(swapped, SKIN_CENTRES);
+    assert!(validate(&swapped, true).is_err());
 }
 
 #[test]
 fn standalone_skinning_validates_both_binding_layouts() {
     for masked in [false, true] {
-        let source = compile(masked, Some(DECODER)).unwrap();
-        let module = naga::front::wgsl::parse_str(&source).unwrap();
-        naga::valid::Validator::new(
-            naga::valid::ValidationFlags::all(),
-            naga::valid::Capabilities::all(),
-        )
-        .validate(&module)
-        .unwrap();
+        let module = validate(SKIN_CENTRES, masked).unwrap();
+        for (binding, expected_stride) in [(0, 8), (2, if masked { 20 } else { 16 })] {
+            let (_, buffer) = module
+                .global_variables
+                .iter()
+                .find(|(_, var)| {
+                    var.binding
+                        .as_ref()
+                        .is_some_and(|b| b.group == 0 && b.binding == binding)
+                })
+                .unwrap();
+            let naga::TypeInner::Array { base, stride, .. } = module.types[buffer.ty].inner else {
+                panic!("expected storage array at binding {binding}");
+            };
+            assert_eq!(stride, expected_stride);
+            let naga::TypeInner::Struct { ref members, .. } = module.types[base].inner else {
+                panic!("expected structured buffer records");
+            };
+            assert!(
+                members
+                    .iter()
+                    .map(|member| member.offset)
+                    .eq((0..stride).step_by(4))
+            );
+        }
         assert_eq!(module.entry_points[0].name, "skin_centres");
         let bindings = module
             .global_variables
@@ -63,7 +105,7 @@ fn standalone_skinning_decodes_a_packed_point() {
     use crate::point_buffer::pack_points;
     use bevy_rwr_assets::VoxelPosition;
 
-    let source = compile(false, Some(DECODER)).unwrap();
+    let source = compile(SKIN_CENTRES, false, Some(DECODER)).unwrap();
     let gpu = new_device();
     let device = &gpu.0;
     let shader = device.create_and_validate_shader_module(ShaderModuleDescriptor {

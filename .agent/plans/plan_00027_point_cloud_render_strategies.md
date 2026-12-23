@@ -282,14 +282,14 @@ trait CloudLayout: Send + Sync + 'static {
 
 struct PointCloudPipeline<L: CloudLayout>(PhantomData<L>);
 
-impl CloudLayout for (PackedVoxel8, MatrixPose<17>) {
-    type Point = PackedVoxel8;
+impl CloudLayout for (VoxelPoint8, MatrixPose<17>) {
+    type Point = VoxelPoint8;
     type Pose = MatrixPose<17>;
     const DESCRIPTOR: LayoutDescriptor = PACKED_17;
 }
 
-type Vanilla = PointCloudPipeline<(PackedVoxel8, MatrixPose<17>)>;
-type Extended = PointCloudPipeline<(PackedVoxel8, MatrixPose<32>)>;
+type Vanilla = PointCloudPipeline<(VoxelPoint8, MatrixPose<17>)>;
+type Extended = PointCloudPipeline<(VoxelPoint8, MatrixPose<32>)>;
 type StaticCloud = PointCloudPipeline<(PositionColour, NoPose)>;
 ```
 

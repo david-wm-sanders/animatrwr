@@ -13,6 +13,7 @@ use bevy::{ecs::system::RunSystemOnce, render::settings::RenderResources};
 use bevy_rwr_assets::MAX_BONES;
 
 const DECODER: &str = include_str!("../../../shaders/formats/voxel8.wesl");
+const SKINNING: &str = include_str!("../../../shaders/animation/skinning.wesl");
 const SKIN_CENTRES: &str = include_str!("../../../skin_centres.wesl");
 
 fn init_world(gpu: &RenderResources, masked: bool) -> World {
@@ -34,6 +35,14 @@ fn init_world(gpu: &RenderResources, masked: bool) -> World {
         Shader::from_wesl(
             DECODER,
             "embedded://bevy_voxel_anim/shaders/formats/voxel8.wesl",
+        ),
+    );
+    let skinning = assets.reserve_handle();
+    cache.set_shader(
+        skinning.id(),
+        Shader::from_wesl(
+            SKINNING,
+            "embedded://bevy_voxel_anim/shaders/animation/skinning.wesl",
         ),
     );
     let shader = assets.reserve_handle();

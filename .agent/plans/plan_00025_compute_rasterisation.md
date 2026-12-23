@@ -1,6 +1,6 @@
 # animatrwr — Compute rasterisation for animated point clouds
 
-**Status** — [Stage 0A verified](#0a-results) · 0B next · [Plan 33 · Checkpoint E approved](archive/plan_00033_screen_space_outlines.md#stage-10-results)
+**Status** — [Stage 0A verified](#0a-results) · [0B verified](#0b-results) · [Plan 33 · Checkpoint E approved](archive/plan_00033_screen_space_outlines.md#stage-10-results)
 
 Can we render **10 million animated points at 60 FPS** while keeping the silhouettes, colours, internal outlines and transparent captures of the billboard renderer? Treat this as a research target. Establish how the cost changes with point count, screen coverage, animation and camera count before choosing a production path.
 
@@ -10,7 +10,7 @@ Can we render **10 million animated points at 60 FPS** while keeping the silhoue
 
 | Stage | Deliverable | Review |
 | --- | --- | --- |
-| 0 | [Modular shader foundations](#stage-0--modular-shader-foundations) | [0A verified](#0a-results) · Next · [0B](#0b--share-the-calculations) · [Parity review](#0c--verify-parity) |
+| 0 | [Modular shader foundations](#stage-0--modular-shader-foundations) | [0A verified](#0a-results) · [0B verified](#0b-results) · [Parity review](#0c--verify-parity) |
 | 1 | [Measure visibility and define the workload](#stage-1--measure-visibility-and-define-the-workload) | Pending · [Outline handover](archive/plan_00033_screen_space_outlines.md#handover-to-compute-rasterisation) · A |
 | 2 | [Build a minimal compute rasteriser](#stage-2--build-a-minimal-compute-rasteriser) | Pending |
 | 3 | [Resolve depth and contention](#stage-3--resolve-depth-and-contention) | Pending |
@@ -89,10 +89,10 @@ SHA-256 of committed bytes (LF) before extraction, checked against the normalise
 
 **Approved type strategy.** Use named records for GPU data and single-field structs selectively for IDs or offsets that are easy to confuse. Keep ordinary arithmetic in primitive types.
 
-- [ ] Move the two-word record into `formats/voxel8.wesl`. Import it in billboard, centre skinning and surface composition. Give the decoders the typed point and use named fields. Check whether skinning still reads only the position and bone word.
-- [ ] Use `VoxelPoint8` for the packed Rust and WESL records, with the suffix explicitly denoting bytes per point. Keep the public [asset-level VoxelPoint](../../crates/bevy_rwr_assets/src/lib.rs) unchanged. Reconcile the proposed name with the `PackedVoxel8` sketch in [Plan 27](plan_00027_point_cloud_render_strategies.md#candidate-rust-interface).
-- [ ] Evaluate deriving `ShaderType` for the packed Rust record in place of `UVec2` binding declarations. Verify field offsets 0 and 4, alignment and 8-byte storage array stride against the shader.
-- [ ] Trial a distinct character slot and pose slot where both appear in a masked skinning job. Verify that swapping them fails shader validation and that the 20-byte job layout survives. Extend the pattern to local point indices and pooled offsets only where it prevents a concrete mix-up.
+- [x] Move the two-word record into `formats/voxel8.wesl`. Import it in billboard, centre skinning and surface composition. Give the decoders the typed point and use named fields. Check whether skinning still reads only the position and bone word.
+- [x] Use `VoxelPoint8` for the packed Rust and WESL records, with the suffix explicitly denoting bytes per point. Keep the public [asset-level VoxelPoint](../../crates/bevy_rwr_assets/src/lib.rs) unchanged. Keep the same name in the layout sketch in [Plan 27](plan_00027_point_cloud_render_strategies.md#candidate-rust-interface).
+- [x] Evaluate deriving `ShaderType` for the packed Rust record in place of `UVec2` binding declarations. Verify field offsets 0 and 4, alignment and 8-byte storage array stride against the shader.
+- [x] Trial a distinct character slot and pose slot where both appear in a masked skinning job. Verify that swapping them fails shader validation and that the 20-byte job layout survives. Extend the pattern to local point indices and pooled offsets only where it prevents a concrete mix-up.
 
 Introduce modules as a second caller needs them. Keep buffer bindings, address calculations, job formats and entry points with their pipelines. Pass values explicitly to shared functions so a standalone shader can use them without Bevy’s view bindings.
 
@@ -103,9 +103,18 @@ Introduce modules as a second caller needs them. Keep buffer bindings, address c
 | `common/colour.wesl` | Share the bone palette and colour selection | [Surface composite](../../crates/bevy_voxel_anim/src/surface_composite.wesl) and [standalone winner decoding](../../crates/bevy_voxel_anim/src/render/surface/tests/overlap/visible/compact.rs) |
 | `common/projection.wesl`, `coverage.wesl`, `depth.wesl` | Project corners, evaluate sample coverage and compare reverse depths | [Visibility maths](../../crates/bevy_voxel_anim/src/render/diagnostics/projection.wgsl) and the Stage 1 audit |
 
-- [ ] Move the shared calculations incrementally. Replace the palette source slicing in `compact.rs` and shader concatenation on the pilot path with imports. Preserve historical experiments outside the pilot.
-- [ ] Keep Classic’s point stride, pose slots, layer numbering, sample positions and depth bias unchanged. Keep the independent hardware comparison and CPU expectations separate from the helpers under test.
-- [ ] Prefer explicit imports and small entry points. Reserve `@if` for meaningful pipeline variants such as masked skinning. Document module paths, registration, binding ownership and how to add a variant in the [renderer guide](../../crates/bevy_voxel_anim/docs/render-architecture.md). Defer generic Rust layout registration to [Plan 27 · Stage 3](plan_00027_point_cloud_render_strategies.md#stage-3--prove-typed-point-and-pose-formats).
+- [x] Move the shared calculations incrementally. Replace the palette source slicing in `compact.rs` and shader concatenation on the pilot path with imports. Preserve historical experiments outside the pilot.
+- [x] Keep Classic’s point stride, pose slots, layer numbering, sample positions and depth bias unchanged. Keep the independent hardware comparison and CPU expectations separate from the helpers under test.
+- [x] Prefer explicit imports and small entry points. Reserve `@if` for meaningful pipeline variants such as masked skinning. Document module paths, registration, binding ownership and how to add a variant in the [renderer guide](../../crates/bevy_voxel_anim/docs/render-architecture.md). Defer generic Rust layout registration to [Plan 27 · Stage 3](plan_00027_point_cloud_render_strategies.md#stage-3--prove-typed-point-and-pose-formats).
+
+#### 0B results
+
+Base `d209fe0` plus working changes. [Rust](../../crates/bevy_voxel_anim/src/point_buffer.rs) and [WESL](../../crates/bevy_voxel_anim/src/shaders/formats/voxel8.wesl) use `VoxelPoint8` for the packed record. The public asset type stays `VoxelPoint`. The two words are at offsets 0 and 4, with 4-byte alignment and 8-byte array stride. The job stride remains 16 bytes unmasked and 20 bytes masked. The [standalone test](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/tests/standalone.rs) checks the generated layouts and rejects a pose slot passed to the character visibility lookup. No further index wrappers were needed.
+
+- The [compute kernel](../../crates/bevy_voxel_anim/src/skin_centres.wesl) reads only `position_and_bone` in source and supplies zero for the unused colour. Actual memory transactions depend on the driver. Vertex and compute skinning import the same rigid transform. Billboard and surface composition share the palette and keep their original RGBA rounding.
+- The Bevy and raw skinning pilots resolve WESL imports. The older WGSL compositor trials still join their own entry points to the complete [colour module](../../crates/bevy_voxel_anim/src/shaders/common/colour.wesl). They no longer extract text from the billboard shader. Keep the hardware projection and CPU expectations independent. Introduce shared projection, coverage and depth modules when the Stage 1 audit supplies another caller.
+- `cargo test --release --locked -p bevy_voxel_anim --features visibility-probe --lib --test playback` passed 190 library and 14 playback tests, 107 ignored. The 0A GPU filters plus `render::surface::tests::composite::` passed seven tests per backend on Vulkan and DX12. The compositor tests ran directly as unit tests. The supervisor rejected an initial Vulkan invocation for a missing benchmark handshake after the tests passed and memory recovered.
+- Both supervised Vulkan coverage runs recovered, with peak growth of 223 MiB each. The 513 × 387 and 800 × 600 hashes matched 0A, including the approved Plan 33 map at 600. Evidence is under `target/compute-rasterisation/d209fe0/wesl-near-*/`. Formatting and the default release library check passed. Focused release Clippy reported the same 44 existing warnings. The full backend and image matrix remains in 0C.
 
 ### 0C — Verify parity
 
@@ -374,7 +383,7 @@ Sample rejection saves depth competitions after projection. To save skinning wor
 
 | Checkpoint | Revision, hardware, commands and evidence | Decision and next steps |
 | --- | --- | --- |
-| 0 · Shader parity | [0A import proof](#0a-results) · `96844b7` plus working changes | 0A approved. Proceed with the shared `VoxelPoint8` record and selective newtypes. Full parity review follows 0C. |
+| 0 · Shader parity | [0A import proof](#0a-results) · `96844b7` plus working changes | 0A approved. [0B layout and GPU checks](#0b-results) passed on `d209fe0` plus working changes. Full parity review follows 0C. |
 | A · Visibility and workloads | | |
 | B · Coverage and appearance | | |
 | C · Fusion and VRAM | | |
