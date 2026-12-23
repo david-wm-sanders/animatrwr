@@ -1,0 +1,312 @@
+//! Stage 6 replays the same exposed samples through four candidate budgets.
+//! Timings exclude capture, CPU preparation, readback and the reference.
+use super::*;
+use std::io::Write;
+
+const NAMES: [&str; 4] = ["nearest", "weighted", "two", "four"];
+const COUNTS: [u32; 4] = [1, 1, 2, 4];
+const SHADER: &str = include_str!("competition/owners.wgsl");
+
+type Layer = Vec<[u32; 3]>; // reverse-Z bits, linear RGBA8, independent C glow bits
+
+struct Scene {
+    size: UVec2,
+    layers: Vec<Layer>,
+    wall: Vec<u32>,
+}
+
+impl Scene {
+    fn capture(world: &World, surface: &Surface, reference: &Reference, visual: bool) -> Self {
+        let main = audit::Snapshot::new(world, surface);
+        let screen = surface.layout.size;
+        let mut start = screen;
+        let mut end = UVec2::ZERO;
+        for &[x, y, r, b, ..] in &surface.layout.words {
+            start = start.min(UVec2::new(x, y));
+            end = end.max(UVec2::new(r, b));
+        }
+        let pad = UVec2::splat(20);
+        let origin = start.saturating_sub(pad) / 2 * 2;
+        let end = (end + pad).min(screen);
+        let size = UVec2::new(end.x.next_multiple_of(2), end.y.next_multiple_of(2)) - origin;
+        let count = (size.x * size.y * 4) as usize;
+        let mut layers = Vec::new();
+        let mut wall = vec![0; count];
+        for (draw, &rect) in surface.layout.words.iter().enumerate() {
+            let mut layer = vec![[0; 3]; count];
+            let [left, top, right, bottom, ..] = rect;
+            let native = visual.then(|| reference.samples(world, screen, Some(draw)));
+            if visual {
+                let glow = contours::field::glow::halo(world, surface, draw, origin, size);
+                assert_eq!(glow.len(), count);
+                assert!(glow.iter().any(|w| *w > 0.99));
+                for (s, w) in layer.iter_mut().zip(glow) {
+                    assert!((0.0..=1.0).contains(&w));
+                    s[2] = w.to_bits();
+                }
+            }
+            for y in top..bottom {
+                for x in left..right {
+                    for lane in 0..4 {
+                        let i = (((y - origin.y) * size.x + x - origin.x) * 4 + lane) as usize;
+                        if let Some(hit) = main.at(rect, x, y, lane) {
+                            assert!(hit.depth > 0.);
+                            layer[i][0] = hit.depth.to_bits();
+                        }
+                        if let Some(data) = &native {
+                            let sample = data[((y * screen.x + x) * 4 + lane) as usize];
+                            assert_eq!(sample[1], layer[i][0]);
+                            layer[i][1] = sample[0];
+                            wall[i] = sample[2];
+                        }
+                    }
+                }
+            }
+            layers.push(layer);
+        }
+        assert!((2..=3).contains(&layers.len()));
+        Self { size, layers, wall }
+    }
+
+    // Independent rows use a single analytical lane pattern, replicated at
+    // 4x. The centre (32,24) is eight pixels from red and four from blue.
+    fn probes() -> Self {
+        let size = UVec2::new(192, 96);
+        let count = (size.x * size.y * 4) as usize;
+        let mut layers = vec![vec![[0; 3]; count]; 5];
+        let mut wall = vec![0; count];
+        for i in 0..count {
+            let x = i32::try_from(i / 4 % 192).unwrap();
+            let y = i32::try_from(i / 4 / 192).unwrap();
+            let case = x / 64 + 3 * (y / 48);
+            let (u, v) = (x % 64 - 32, y % 48 - 24);
+            let mut place = |j: usize, z: f32| layers[j][i] = [z.to_bits(), 0xff80_8080, 0];
+            if (-20..=-8).contains(&u) && v.abs() <= 9 {
+                place(0, if case == 1 { 0.2 } else { 0.8 });
+            }
+            if (4..=16).contains(&u) && v.abs() <= 9 {
+                place(1, 0.5);
+            }
+            if matches!(case, 2 | 4) && u.abs() <= 2 && (-13..=-6).contains(&v) {
+                place(2, 0.3);
+            }
+            if case == 3 && u.abs() <= 1 {
+                wall[i] = 0.9f32.to_bits();
+            }
+            if case == 4 {
+                if u.abs() <= 2 && (5..=12).contains(&v) {
+                    place(3, 0.4);
+                }
+                if u == -7 && v == 0 {
+                    place(4, 0.1);
+                }
+            }
+            // Last cell has matching depths and a second red style on
+            // the same body, closer than the wide red region.
+            if case == 5 {
+                if u <= -8 && layers[0][i][0] != 0 {
+                    layers[0][i][0] = 0.5f32.to_bits();
+                }
+                if (-7..=-3).contains(&u) && v.abs() <= 6 {
+                    layers[4][i] = [0.5f32.to_bits(), 0xff20_80ff, 0];
+                }
+            }
+        }
+        Self { size, layers, wall }
+    }
+
+    fn boundaries(&self) -> Vec<u32> {
+        let mut masks = vec![0; self.wall.len()];
+        let stride = self.size.x as usize * 4;
+        for (j, layer) in self.layers.iter().enumerate() {
+            let visible = |i: usize| layer[i][0] > self.wall[i];
+            for (i, mask) in masks.iter_mut().enumerate() {
+                if visible(i)
+                    && (i % stride < 4
+                        || i % stride >= stride - 4
+                        || i < stride
+                        || i + stride >= layer.len()
+                        || [i - 4, i + 4, i - stride, i + stride]
+                            .iter()
+                            .any(|&n| !visible(n)))
+                {
+                    *mask |= 1 << j;
+                }
+            }
+        }
+        masks
+    }
+}
+
+struct Propagation {
+    kernel: ComputePipeline,
+    passes: Vec<BindGroup>,
+    groups: UVec2,
+}
+
+impl Propagation {
+    fn new(
+        device: &RenderDevice,
+        module: &wgpu::ShaderModule,
+        input: &Buffer,
+        scratch: &[Buffer; 2],
+        size: UVec2,
+        mode: usize,
+        pulse: u32,
+    ) -> Self {
+        let kernel = device.create_compute_pipeline(&RawComputePipelineDescriptor {
+            label: Some(NAMES[mode]),
+            layout: None,
+            module,
+            entry_point: Some("propagate_owners"),
+            compilation_options: PipelineCompilationOptions {
+                constants: &[
+                    ("K", f64::from(COUNTS[mode])),
+                    ("WEIGHTED", f64::from(u8::from(mode == 1))),
+                ],
+                ..default()
+            },
+            cache: None,
+        });
+        let layout = kernel.get_bind_group_layout(0).into();
+        let passes = [0u32, 16, 8, 4, 2, 1]
+            .into_iter()
+            .enumerate()
+            .map(|(i, step)| {
+                let params = device.create_buffer_with_data(&BufferInitDescriptor {
+                    label: None,
+                    contents: bytemuck::cast_slice(&[size.x, size.y, step, pulse]),
+                    usage: BufferUsages::UNIFORM,
+                });
+                let src = if i == 0 { input } else { &scratch[(i - 1) % 2] };
+                device.create_bind_group(
+                    "owner propagation",
+                    &layout,
+                    &BindGroupEntries::sequential((
+                        params.as_entire_binding(),
+                        src.as_entire_binding(),
+                        scratch[i % 2].as_entire_binding(),
+                    )),
+                )
+            })
+            .collect();
+        Self {
+            kernel,
+            passes,
+            groups: UVec2::new(size.x.div_ceil(16), size.y.div_ceil(16)),
+        }
+    }
+
+    fn dispatch(&self, encoder: &mut CommandEncoder) {
+        for group in &self.passes {
+            let mut pass = encoder.begin_compute_pass(&default());
+            pass.set_pipeline(&self.kernel);
+            pass.set_bind_group(0, &**group, &[]);
+            pass.dispatch_workgroups(self.groups.x, self.groups.y, 4);
+        }
+    }
+}
+
+pub(super) fn run(app: &mut App, surface: &Surface, reference: &Reference) {
+    let task = std::env::var("RWR_OUTLINE_PASS").unwrap();
+    let timing = task == "compete-gpu";
+    if timing {
+        supervision::admit_timing(app, "competing outlines").unwrap();
+        app.update();
+        memory_readings(app, "before");
+    }
+    select(app, true);
+    let world = app.sub_app(RenderApp).world();
+    let scene = if task == "probes" {
+        Scene::probes()
+    } else {
+        Scene::capture(world, surface, reference, !timing)
+    };
+    let size = scene.size;
+    let samples = scene.wall.len();
+    assert!(samples / 4 < 1 << 24);
+    eprintln!("competition,{},{},{}", size.x, size.y, scene.layers.len());
+    let device = world.resource::<RenderDevice>();
+    let module = device.create_and_validate_shader_module(ShaderModuleDescriptor {
+        label: Some("distinct outline owners"),
+        source: ShaderSource::Wgsl(SHADER.into()),
+    });
+    let masks = scene.boundaries();
+    let input = device.create_buffer_with_data(&BufferInitDescriptor {
+        label: Some("exposed styles by lane"),
+        contents: bytemuck::cast_slice(&masks),
+        usage: BufferUsages::STORAGE,
+    });
+    let bytes = u64::try_from(samples).unwrap() * 4;
+    assert!(bytes * 4 <= device.limits().max_storage_buffer_binding_size);
+    let scratch: [Buffer; 2] = std::array::from_fn(|_| {
+        device.create_buffer(&BufferDescriptor {
+            label: Some("distinct seed IDs"),
+            size: bytes * 4,
+            usage: BufferUsages::STORAGE | BufferUsages::COPY_SRC,
+            mapped_at_creation: false,
+        })
+    });
+    let build =
+        |mode, pulse| Propagation::new(device, &module, &input, &scratch, size, mode, pulse);
+    let paths: [Propagation; 4] = std::array::from_fn(|i| build(i, 12));
+    if timing {
+        contours::dilation::measure(world, NAMES, 16, 8, |encoder, i| paths[i].dispatch(encoder));
+        app.update();
+        memory_readings(app, "after");
+        return;
+    }
+    let base = std::path::PathBuf::from(std::env::var_os("RWR_CONTOURS").unwrap());
+    let save = |name: &str, data: &[u32]| {
+        std::fs::File::create_new(base.with_extension(format!("{name}.bin")))
+            .unwrap()
+            .write_all(bytemuck::cast_slice(data))
+            .unwrap();
+    };
+    save("wall", &scene.wall);
+    for (i, layer) in scene.layers.iter().enumerate() {
+        save(&format!("layer{i}"), bytemuck::cast_slice(layer));
+    }
+    let capture = |path: &Propagation, mode: usize, pulse: u32| {
+        let mut encoder = device.create_command_encoder(&default());
+        path.dispatch(&mut encoder);
+        world.resource::<RenderQueue>().submit([encoder.finish()]);
+        let data = read::<u32>(world, &scratch[1], bytes * u64::from(COUNTS[mode]));
+        for (i, chunk) in data.chunks_exact(COUNTS[mode] as usize).enumerate() {
+            let mut seen = 0;
+            let mut empty = false;
+            for &seed in chunk {
+                if seed == u32::MAX {
+                    empty = true;
+                    continue;
+                }
+                assert!(
+                    !empty,
+                    "an empty slot terminates the shader's candidate loop"
+                );
+                let bit = 1 << (seed >> 24);
+                assert_eq!(seen & bit, 0);
+                assert_ne!(masks[(seed as usize & 0x00ff_ffff) * 4 + i % 4] & bit, 0);
+                seen |= bit;
+            }
+        }
+        save(&format!("{}-{pulse}", NAMES[mode]), &data);
+    };
+    for (i, path) in paths.iter().enumerate() {
+        capture(path, i, 12);
+    }
+    for pulse in [2, 4, 6, 8, 10] {
+        capture(&build(1, pulse), 1, pulse);
+    }
+}
+
+#[test]
+fn owner_shader_validates() {
+    let module = naga::front::wgsl::parse_str(SHADER).unwrap();
+    naga::valid::Validator::new(
+        naga::valid::ValidationFlags::all(),
+        naga::valid::Capabilities::all(),
+    )
+    .validate(&module)
+    .unwrap();
+}

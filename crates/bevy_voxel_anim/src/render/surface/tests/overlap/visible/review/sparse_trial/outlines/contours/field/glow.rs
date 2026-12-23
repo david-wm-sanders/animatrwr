@@ -99,7 +99,7 @@ pub(in super::super::super::super) fn run(app: &mut App, surface: &Surface) {
     let origin = UVec2::new(x, y).saturating_sub(pad) / 2 * 2;
     let end = (UVec2::new(right, bottom) + pad).min(surface.layout.size);
     let size = UVec2::new(end.x.next_multiple_of(2), end.y.next_multiple_of(2)) - origin;
-    let inputs = Inputs::new(world, surface, origin, size);
+    let inputs = Inputs::new(world, surface, origin, size, 0);
     let module = inputs
         .device
         .create_and_validate_shader_module(ShaderModuleDescriptor {
@@ -134,6 +134,29 @@ pub(in super::super::super::super) fn run(app: &mut App, surface: &Surface) {
                 .unwrap();
         }
     }
+}
+
+// Resolve one independent halo from each real source before comparing
+// candidate lists. Use the same aligned window and a distinct draw job.
+pub(in super::super::super::super) fn halo(
+    world: &World,
+    surface: &Surface,
+    draw: usize,
+    origin: UVec2,
+    size: UVec2,
+) -> Vec<f32> {
+    let inputs = Inputs::new(world, surface, origin, size, draw);
+    let module = inputs
+        .device
+        .create_and_validate_shader_module(ShaderModuleDescriptor {
+            label: Some("owner glow"),
+            source: ShaderSource::Wgsl(shader().into()),
+        });
+    let path = Path::new(&inputs, &module, size, 2, true);
+    let mut encoder = inputs.device.create_command_encoder(&default());
+    path.dispatch(&mut encoder);
+    world.resource::<RenderQueue>().submit([encoder.finish()]);
+    read(world, &inputs.buffers[0], inputs.buffers[0].size())
 }
 
 #[test]

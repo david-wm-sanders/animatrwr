@@ -1,6 +1,6 @@
 # animatrwr — Screen-space outlines and character effects
 
-**Status** — [Checkpoint A](#stage-2-results) approved · [Checkpoint B](#stage-4-results) approved · Stage 5 approved · Competing outlines next
+**Status** — [Checkpoint A](#stage-2-results) approved · [Checkpoint B](#stage-4-results) approved · Stage 5 approved · [Checkpoint C](#stage-6-results) approved · Stage 7 next
 
 Can we draw one billboard per voxel, keep the arm readable against the torso and give distant characters a clear silhouette? Investigate **local depth-aware contours (D)** for internal edges and **a bounded screen-space distance field (E)** for external outlines and effects. Compare each separately and together. Keep the current renderer available throughout.
 
@@ -16,8 +16,8 @@ Can we draw one billboard per voxel, keep the arm readable against the torso and
 | 3 | [Draw internal contours](#stage-3--draw-internal-contours) | [Reference verified](#stage-3-results) |
 | 4 | [Compare tiling and separable dilation](#stage-4--compare-tiling-and-separable-dilation) | Verified · [Checkpoint B approved](#stage-4-results) |
 | 5 | [Build the external distance field](#stage-5--build-the-external-distance-field) | [Square dilation approved](#square-dilation-results) · [Distance field strategy approved](#distance-field-results) · [Glow C approved](#glow-comparison) |
-| 6 | [Resolve competing outlines](#stage-6--resolve-competing-outlines) | C · Ownership and quality |
-| 7 | [Combine internal and external outlines](#stage-7--combine-internal-and-external-outlines) | Pending |
+| 6 | [Resolve competing outlines](#stage-6--resolve-competing-outlines) | [Two owners approved · Checkpoint C](#stage-6-results) |
+| 7 | [Combine internal and external outlines](#stage-7--combine-internal-and-external-outlines) | Next |
 | 8 | [Animate appearance and test accessibility](#stage-8--animate-appearance-and-test-accessibility) | D · Visual review |
 | 9 | [Reduce bandwidth and reuse work](#stage-9--reduce-bandwidth-and-reuse-work) | Pending |
 | 10 | [Benchmark and decide](#stage-10--benchmark-and-decide) | E · Decision and [Plan 25 handover](#handover-to-compute-rasterisation) |
@@ -416,16 +416,63 @@ B was fastest in all eight cases. C took 24% longer than B and 47% of A's time b
 
 ## Stage 6 — Resolve competing outlines
 
-Use [glow variant C](#glow-comparison) for soft effects in these comparisons. Keep owner IDs and depth separate from the filtered glow. Checkpoint C remains open until competing owners have been reviewed.
+Use [glow variant C](#glow-comparison) for soft effects in these comparisons. Keep owner IDs and depth separate from the filtered glow.
+
+**Working rules for Checkpoint C.** Generate one nearest exterior seed per style and sample. Reject wall-hidden sources and destinations. The nearest visible depth wins among eligible opaque contributions. Selection breaks equal-depth ties, then later draw order, then lower source pixel. Give selected objects a separate field if priority must survive truncation. Two regions of one character may compete for style but contribute opacity only once. Composite independent soft glows in depth order with their owners. Do not add light through a foreground blocker.
 
 A pixel lies 8 px from a red character with a 12 px outline and 4 px from a blue character with a 2 px outline. Only red reaches the pixel. A nearest-only field can lose red. Repeat with swapped depths, a third character and a blocking wall.
 
-- [ ] Compare one nearest seed, one weighted by `distance − width`, two nearest **distinct character owners** and four as a stress test. Deduplicate during propagation. Record the cost of looking up IDs or carrying them with the seeds.
-- [ ] Define foreground rejection, selection priority, tie-breaking and whether overlapping glows add or compete. For per-voxel variation, test distinct style regions within one character. Include separate selection fields as an alternative.
-- [ ] Compare every variant with exhaustive results during a pulse. A width change can invalidate weighted propagation. A fixed geometric field can survive appearance changes within its reach, but a limited candidate set can miss a valid owner.
-- [ ] Treat a fixed number of nearest seeds as an approximation for effects. Compare against independent per-owner expansion where several fading outlines reach one sample. Preserve all required contributions for exact transparency or retain the reference path.
+- [x] Compare one nearest seed, one weighted by `distance − width`, two nearest **distinct character owners** and four as a stress test. Deduplicate during propagation. Record the cost of looking up IDs or carrying them with the seeds.
+- [x] Define foreground rejection, selection priority, tie-breaking and whether overlapping glows add or compete. For per-voxel variation, test distinct style regions within one character. Include separate selection fields as an alternative.
+- [x] Compare every variant with exhaustive results during a pulse. A width change can invalidate weighted propagation. A fixed geometric field can survive appearance changes within its reach, but a limited candidate set can miss a valid owner.
+- [x] Treat a fixed number of nearest seeds as an approximation for effects. Compare against independent per-owner expansion where several fading outlines reach one sample. Preserve all required contributions for exact transparency or retain the reference path.
 
 **Checkpoint C** — Review error maps and animated overlaps alongside time and memory. Choose the smallest candidate set that satisfies the agreed visual rules.
+
+### Stage 6 results
+
+**Checkpoint C approved.** Carry the two nearest distinct owners forward for approximate effects. Retain independent expansion per contributing owner for exact transparency. Keep exact tiled search for narrow contours and C for broad glows. Four candidates cost more and still omit a fifth contributor. If using a fast path, establish an upper bound on competing owners from overlapping expanded bounds or tiles *before* discarding seeds. A truncated list cannot reliably report its own omissions.
+
+[Open the standalone pulse and error maps](../../target/screen-space-outlines/b63dd82/review.html) · [Sample counts](ref/plan_00033_6a.csv) · [Timing blocks](ref/plan_00033_6b.csv) · [Raw hashes](ref/plan_00033_6c.csv)
+
+Start with three characters, Weighted, 12 px. Watch the green arm crossing the red cowboy. Switch to Two owners, then 50% opacity. Try Six controlled cases to see where two fail. The pulse changes width on frozen poses. The map compares solid ownership in front and behind even when the preview is opaque. It omits source-only changes.
+
+#### Which samples were lost?
+
+Counts sum six unique widths (2, 4, 6, 8, 10 and 12 px) at 800 × 600, 4× MSAA. A front error means a missing, spurious or wrong front style. A fade error means a different quantised linear RGB sample with every owner at 50% opacity, before MSAA resolve. Pair and trio have 279,356 and 296,066 reference front outline samples respectively.
+
+| Candidates | Pair front | Pair fade | Trio front | Trio fade | Controlled front | Controlled fade |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Nearest | 7,284 | 8,670 | 16,794 | 35,876 | 12,344 | 17,240 |
+| Weighted, rebuilt | 454 | 7,840 | 19,808 | 31,191 | 4,224 | 10,184 |
+| Weighted, frozen at 2 px | 7,284 | 8,670 | 9,354 | 36,486 | 15,096 | 17,016 |
+| Two distinct | 0 | 0 | 0 | 0 | 3,612 | 3,740 |
+| Four distinct | 0 | 0 | 0 | 0 | 256 | 256 |
+
+- Two and four matched the real scenes on these measures. Both still changed the chosen source pixel 14 times on the pair and 12 on the trio. A different pose, depth or colour could expose these changes.
+- Weighting by width can suppress a nearer character that should win on depth. In the trio the wide red cowboy is behind the agent. Rebuilding the weighted field improved some samples and made others worse. Changing the radius on a frozen weighted field also changes which answers it can represent.
+- In the controlled board at 12 px the nearest blue seed missed the only eligible red edge in both depth orders. A closer third character defeated two candidates. The wall rejected the edge. Four candidates missed red behind four closer seeds. Two equal-depth regions of one character required style-level competition followed by one opacity application. A separate exact red field supplying missing red seeds brought nearest-only front errors to zero for the pair but left 12,138 for the trio. It cannot restore missing non-selected styles.
+- The independent CPU reference visits every original sample within 16 px, resolves the closest source per region by squared distance then screen order, and applies the depth and tie rules above. It compares all cloud contributions before and after half-opacity composition. For the real scenes both sides share the same independent C glow weights, with depth from the reference seed inside 16 px. Each cloud contributes its surface, edge or glow once. The synthetic board isolates solid edges without glow. Multi-colour glow rejection during motion remains for later stages.
+
+#### Cost of propagation
+
+Median of four block medians in µs with the red width at 12 px. Each block uses 12 warm-ups and eight measured iterations in balanced order. These GPU spans include initial candidate packing and five jumps. They exclude preparing the boundary masks, glow, readback and composition. There is no full-frame or independent-expansion GPU comparison here.
+
+| View | Window | Nearest | Weighted | Two | Four |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 600p pair | 310 × 476 | 144 | 153 | 261 | 409 |
+| 600p trio | 374 × 442 | 161 | 170 | 309 | 461 |
+| 1080p pair | 522 × 822 | 327 | 344 | 589 | 1,005 |
+| 1080p trio | 640 × 762 | 375 | 396 | 715 | 1,200 |
+
+The [shader](../../crates/bevy_voxel_anim/src/render/surface/tests/overlap/visible/review/sparse_trial/outlines/competition/owners.wgsl) packs the region ID in the upper byte and window pixel in the low 24 bits. The lane stays implicit. No extra owner fetch is needed during propagation. These are test limits. Two alternating buffers require 32 bytes per pixel per candidate at 4× MSAA. The 1080p trio therefore touches up to 14.9, 29.8 or 59.5 MiB of field storage plus 7.4 MiB of input masks. The trial allocates four slots for every run and uses the relevant prefix for each method.
+
+#### Stage 6 reproduction
+
+- Use the [supervised Stage 2 harness](#stage-2-reproduction) with `RWR_OUTLINE_CASE=pair|trio`, height 600 and `RWR_OUTLINE_PASS=compete`. For the controlled board use `probes` with the 387 pair fixture. Use `compete-gpu` separately at 600 and 1080. Give each capture a fresh `RWR_CONTOURS` path ending in `samples.bin`. The [test](../../crates/bevy_voxel_anim/src/render/surface/tests/overlap/visible/review/sparse_trial/outlines/competition.rs) checks source depths against isolated hardware draws, candidate uniqueness and lane membership.
+- Read `competition,width,height,owners` from stderr. In pixel then lane order, layer files hold three little-endian words (reverse-Z f32 bits, linear RGBA8, C weight f32 bits). Wall holds depth bits. Each method file holds one, two or four seed words per sample with all ones for empty. Reuse geometric lists across the pulse. Recompute weighted lists for each width. The local reference, browser template and packer are under `experiments/screen-space-outlines/b63dd82/`.
+- `b63dd82` plus test changes, RTX 5070 Ti, supervised Vulkan, 4× MSAA. Timing build SHA-256 `0c5d1aea11ad97756d1c29996f353276c1d96b4f93cdae4043cd2b52ad34d80d`. The pair repeated byte-for-byte. After refactoring setup and tightening assertions, build `4644b17d6b345462f4891036bd95517574b0ed0b023da975e31d5fcacd554836` reproduced all 40 raw files and the four Stage 5 near glow hashes. Peak whole-board growth over idle was 735 MiB and all runs recovered.
+- Release plugin tests passed 179 with 106 ignored. Formatting passed. Clippy reported existing warnings outside these changes. Headless Edge loaded all scene, method and width combinations and completed a pulse. DX12, continuous character motion, camera motion and live viewer integration were outside this comparison.
 
 ## Stage 7 — Combine internal and external outlines
 
@@ -486,6 +533,6 @@ At 4K, five full-screen jumps with nine reads and one write of four bytes per pi
 | Stage 1 · References and cost | [Results](#stage-1-results) · `6cc58e2` plus diagnostics | Proceed to Stage 2 at the user’s request. Keep the proposed widths provisional. |
 | A · Surface ownership | [Results](#stage-2-results) · `1b2402c` plus diagnostics | Approved. Keep 8-byte winners and four lanes, test contours on occupied tiles and investigate bounded composition. Keep the hardware fallback. |
 | B · Limb separation | [Results](#stage-4-results) · `b570783` plus diagnostics | Approved tiled direct for internal contours. The user finds the new edges rougher than the enlarged quads. Compare edge shape before tuning widths. |
-| C · Ownership and quality | | |
+| C · Ownership and quality | [Results](#stage-6-results) · `b63dd82` plus diagnostics | Approved two distinct owners for approximate effects and independent expansion for exact transparency. |
 | D · Visual review | | |
 | E · Recommendation | | |

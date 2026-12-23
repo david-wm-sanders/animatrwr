@@ -7,7 +7,7 @@ use std::collections::HashSet;
 type Native = [u32; 4];
 
 impl Reference {
-    fn samples(&self, world: &World, size: UVec2, only: Option<usize>) -> Vec<Native> {
+    pub(super) fn samples(&self, world: &World, size: UVec2, only: Option<usize>) -> Vec<Native> {
         let device = world.resource::<RenderDevice>();
         let mut encoder = device.create_command_encoder(&default());
         self.draw(world, &mut encoder, only);

@@ -396,7 +396,7 @@ pub(in super::super) fn run(app: &mut App, surface: &Surface) {
 
 // Balanced positions and predecessors. Each interval includes all dispatches
 // for one path. Compilation, readback and the frozen input are outside it.
-pub(super) fn measure(
+pub(in super::super) fn measure(
     world: &World,
     methods: [&str; 4],
     radius: u32,

@@ -27,7 +27,13 @@ struct Inputs<'a> {
 }
 
 impl<'a> Inputs<'a> {
-    fn new(world: &'a World, surface: &'a Surface, origin: UVec2, size: UVec2) -> Self {
+    fn new(
+        world: &'a World,
+        surface: &'a Surface,
+        origin: UVec2,
+        size: UVec2,
+        draw: usize,
+    ) -> Self {
         let device = world.resource::<RenderDevice>();
         let bytes = u64::from(size.x) * u64::from(size.y) * 16;
         assert!(bytes <= device.limits().max_storage_buffer_binding_size);
@@ -37,7 +43,7 @@ impl<'a> Inputs<'a> {
             surface,
             jobs: device.create_buffer_with_data(&BufferInitDescriptor {
                 label: Some("field cloud"),
-                contents: bytemuck::bytes_of(&surface.frame(world).jobs()(0)),
+                contents: bytemuck::bytes_of(&surface.frame(world).jobs()(draw)),
                 usage: BufferUsages::STORAGE,
             }),
             window: [origin.x, origin.y, size.x, size.y, screen.x, 0],
@@ -166,7 +172,7 @@ impl Field {
             label: Some("external field"),
             source: ShaderSource::Wgsl(shader().into()),
         });
-        let inputs = Inputs::new(world, surface, origin, size);
+        let inputs = Inputs::new(world, surface, origin, size, 0);
         eprintln!("field_window,{radius},{},{},{bytes}", size.x, size.y);
         let paths = std::array::from_fn(|i| inputs.path(&module, radius, i));
         let [result, _] = inputs.buffers;

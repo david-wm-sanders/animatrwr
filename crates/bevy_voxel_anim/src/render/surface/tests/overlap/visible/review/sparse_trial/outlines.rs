@@ -1,6 +1,7 @@
 //! Plan 33. Freeze a real extraction, then replay the exact same draw order
 //! with both billboard layers and with the main instance alone. No live routes.
 mod audit;
+mod competition;
 mod contours;
 mod profile;
 use super::*;
@@ -37,8 +38,11 @@ fn actors(app: &mut App, scene: &str) -> Vec<Entity> {
         "panda" => "costume_panda.xml",
         _ => "soldier_agent_female.xml",
     }];
-    if scene == "pair" {
+    if matches!(scene, "pair" | "trio") {
         stems.push("costume_panda.xml");
+    }
+    if scene == "trio" {
+        stems.push("soldier_cowboy_pink.xml");
     }
     stems
         .into_iter()
@@ -82,6 +86,11 @@ fn fixture_view(scene: &str, size: UVec2) -> (App, RenderPipeline) {
                 Vec3::new(grid(i % columns, columns), 0., grid(i / columns, rows))
             }
             "pair" => Vec3::new(sign * 6., 0., -sign * 14.),
+            "trio" => [
+                Vec3::new(-11., 0., 5.),
+                Vec3::new(10., 0., -6.),
+                Vec3::new(0., -5., -12.),
+            ][usize::from(i)],
             "touch" => Vec3::X * sign * 1.75,
             _ => Vec3::ZERO,
         };
@@ -110,7 +119,7 @@ fn fixture_view(scene: &str, size: UVec2) -> (App, RenderPipeline) {
         name if name.starts_with("play-") => Vec3::Z * 92.,
         name if name.starts_with("zoom-") => Vec3::Z * (215. - step(name) * 22.),
         "far" => Vec3::Z * 215.,
-        "pair" => Vec3::Z * 106.,
+        "pair" | "trio" => Vec3::Z * 106.,
         "touch" | "tie" | "wall" => Vec3::Z * 12.,
         _ => panic!("unknown scene"),
     };
@@ -379,6 +388,9 @@ fn outline_surface_trial() {
         Ok("dilation" | "dilation-gpu" | "edges") => contours::dilation::run(&mut app, &surface),
         Ok("field" | "field-gpu") => contours::field::run(&mut app, &surface),
         Ok("glow" | "glow-gpu") => contours::field::glow::run(&mut app, &surface),
+        Ok("compete" | "compete-gpu" | "probes") => {
+            competition::run(&mut app, &surface, &reference);
+        }
         _ => panic!("unknown outline pass"),
     }
     driver::summary(&mut app, "outlines").unwrap();
