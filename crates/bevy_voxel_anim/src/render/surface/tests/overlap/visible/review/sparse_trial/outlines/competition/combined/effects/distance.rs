@@ -67,7 +67,7 @@ impl Rule {
             Self::Height => 0.006 * p.height,
             Self::Point => 0.25 * p.point,
         }
-        .clamp(1., 4.);
+        .clamp(1.25, 4.);
         [outer * 0.5, outer]
     }
 }
@@ -214,7 +214,6 @@ fn fractional_lines_preserve_integer_masks_and_the_far_floor() {
     assert_eq!(shell(false, 2), Some(2));
     assert_eq!(shell(false, 16), Some(4));
     assert_eq!(shell(false, 17), None);
-    assert_eq!(coverage(1.25, 2), 0.25);
     assert_eq!(coverage(1., 2), 0.);
     assert_eq!(coverage(2., 2), 1.);
     let mut pose = Projection {
@@ -223,7 +222,11 @@ fn fractional_lines_preserve_integer_masks_and_the_far_floor() {
         depth: 1000.,
     };
     for rule in [Rule::Height, Rule::Point] {
-        assert_eq!(rule.widths(pose), [0.5, 1.]);
+        let [inner, outer] = rule.widths(pose);
+        assert_eq!([inner, outer], [0.625, 1.25]);
+        assert_eq!(coverage(inner, 1), 0.625);
+        assert_eq!(coverage(outer, 1), 1.);
+        assert_eq!(coverage(outer, 2), 0.25);
     }
     pose.height = 750.;
     pose.point = 12.;

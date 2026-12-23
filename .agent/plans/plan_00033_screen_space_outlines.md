@@ -533,7 +533,7 @@ The [combined probe](../../crates/bevy_voxel_anim/src/render/surface/tests/overl
 
 [Open the local comparison](../../renders/outlines-f83e39f/review.html) · [Capture hashes and errors](ref/plan_00033_8.csv) · [Appearance probe](../../crates/bevy_voxel_anim/src/render/surface/tests/overlap/visible/review/sparse_trial/outlines/competition/combined/effects.rs)
 
-**Initial Stage 8 recommendation.** Keep the tapered Gaussian, 2 px ordinary exterior lines on dense grids (revised to 1 px in [Stage 8.5](#distance-scaling-results)) and opt-in single or double high-contrast rims. Retain the wider damage accent for isolated characters. Review the static cues on both backgrounds before deciding how to indicate teams at range.
+**Initial Stage 8 recommendation.** Keep the tapered Gaussian, 2 px ordinary exterior lines on dense grids (revised to a 1.25 px minimum in [Stage 8.5](#distance-scaling-results)) and opt-in single or double high-contrast rims. Retain the wider damage accent for isolated characters. Review the static cues on both backgrounds before deciding how to indicate teams at range.
 
 | Review tab | What to look for | Findings |
 | --- | --- | --- |
@@ -558,7 +558,7 @@ The capture prototype pairs a real `VoxelSnapshot` with a copy of the effective 
 
 The user found the exterior line heavy on a character about 175 px tall. Compare two continuous rules using the same captured poses, projection and four sample lanes. Skip discrete thresholds (A). Defer per-seed depth scaling (D). Keep the viewer unchanged through Checkpoint D.
 
-- [x] **B · Projected height.** Measure each character's rest height, project at its rest centre and use 0.006 times the height in pixels. Clamp to 1–4 px. Preserve the same width as limbs move at a fixed depth.
+- [x] **B · Projected height.** Measure each character's rest height, project at its rest centre and use 0.006 times the height in pixels. Use the original 1–4 px comparison range. Preserve the same width as limbs move at a fixed depth.
 - [x] **C · Projected voxel width.** Use the packed main billboard width at the same centre depth and projection. Start at 0.25 times its pixel width with the same limits. Check different models and the full and partial grids.
 - [x] Interpolate adjacent radius masks for fractional widths. Compare an independently adjustable internal line, initially half the exterior width, with a fixed 1 px and disabled. Preserve the colour under partially covered inner lines. Keep explicit effect overrides separate.
 - [x] Extend the interactive review with sampled camera distances, both scale factors, width limits and internal controls. Check the distant character, grid separation, motion, close crops and the prior 4 px example against reference captures. Record results before choosing a default.
@@ -567,7 +567,11 @@ The user found the exterior line heavy on a character about 175 px tall. Compare
 
 [Interactive comparison](../../renders/outline-scale-f83e39f/review.html) · [Distant agent](../../renders/outline-scale-f83e39f/far.png) · [Close agent](../../renders/outline-scale-f83e39f/close.png) · [Full grid](../../renders/outline-scale-f83e39f/grid.png) · [Capture hashes](ref/plan_00033_8_5.csv)
 
-**Accepted scaling rule.** Use C at 25% of the projected billboard width, clamped to 1–4 px outside and half that inside. It follows the size of the voxel detail without making a hat or a shorter body change the line weight. B gives a slightly finer line on the agent. Try C at 23% in the local review for a similar weight. Leave explicit damage, selection and accessibility overrides independent.
+**Accepted scaling rule.** Use C at 25% of the projected billboard width, clamped to **1.25–4 px outside** and half that inside (0.625–2 px). It follows the size of the voxel detail without making a hat or a shorter body change the line weight. B gives a slightly finer line on the agent. Try C at 23% in the local review for a similar weight. Leave explicit damage, selection and accessibility overrides independent.
+
+**Minimum width refinement · `42d1041` plus changes.** The user preferred a more defined distant edge in the reviewer. At the new floor the first exterior band has full coverage and the second has 25%. Replaying the saved full-grid samples at an alpha threshold of 128/255 gave 260 connected regions at 1.25 px, between 267 at 1 px and 245 at 2 px. This is a CPU replay before byte rounding. The focused release test `fractional_lines_preserve_integer_masks_and_the_far_floor` passed. The local reviewer starts and resets at 1.25 px and still permits 1 px for comparison.
+
+The following measurements and GPU capture hashes retain the original 1 px minimum. Set the reviewer minimum to 1 px to reproduce that comparison.
 
 | 800 × 600 view | B · Rest height | C · Voxel width |
 | --- | ---: | ---: |
@@ -635,5 +639,5 @@ At 4K, five full-screen jumps with nine reads and one write of four bytes per pi
 | A · Surface ownership | [Results](#stage-2-results) · `1b2402c` plus diagnostics | Approved. Keep 8-byte winners and four lanes, test contours on occupied tiles and investigate bounded composition. Keep the hardware fallback. |
 | B · Limb separation | [Results](#stage-4-results) · `b570783` plus diagnostics | Approved tiled direct for internal contours. The user finds the new edges rougher than the enlarged quads. Compare edge shape before tuning widths. |
 | C · Ownership and quality | [Results](#stage-6-results) · `b63dd82` plus diagnostics | Approved two distinct owners for approximate effects and independent expansion for exact transparency. |
-| D · Visual review | [Stage 8](#stage-8-results) and [distance scaling](#distance-scaling-results) · `f83e39f` plus diagnostics | C approved for ordinary width, with a 1–4 px exterior. [Preset design](#outline-presets) accepted. Glow and static cues remain open for visual review. |
+| D · Visual review | [Stage 8](#stage-8-results) and [distance scaling](#distance-scaling-results) · `f83e39f` plus diagnostics | C approved for ordinary width, with a 1.25–4 px exterior. [Preset design](#outline-presets) accepted. Glow and static cues remain open for visual review. |
 | E · Recommendation | | |
