@@ -54,6 +54,10 @@ pub(super) fn check_samples(
 }
 
 pub(super) fn compare_image(name: &str, reference: &[Vec4], projected: &[Vec4], swept: bool) {
+    compare_sweeps(name, reference, projected, u8::from(swept));
+}
+
+pub(super) fn compare_sweeps(name: &str, reference: &[Vec4], projected: &[Vec4], swept: u8) {
     let mut max_linear = 0_f32;
     let mut changed = 0;
     let mut alpha_changes = 0;
@@ -69,12 +73,9 @@ pub(super) fn compare_image(name: &str, reference: &[Vec4], projected: &[Vec4], 
     eprintln!(
         "projection,{name},linear={max_linear},rgba={changed},alpha={alpha_changes},max_alpha={max_alpha}"
     );
-    // At most one cloud is swept per fixture. Straight RGB can change more
-    // near zero alpha, so measure colour error before unpremultiplication.
-    assert!(max_linear <= ROUNDING && max_alpha <= 1);
-    if !swept {
-        assert_eq!(max_linear, 0.);
-    }
+    // Each independently swept surface can contribute at most half a
+    // linear byte before unpremultiplication. Unswept views must be exact.
+    assert!(max_linear <= ROUNDING * f32::from(swept) && max_alpha <= swept);
 }
 
 fn scene(

@@ -43,6 +43,19 @@ fn order(scene: &str) -> Vec<(String, usize)> {
 }
 
 pub(super) fn frames(renderer: &mut Rasteriser) -> Vec<(&'static str, Frame)> {
+    visit(|name, view, clip, points, draws| {
+        renderer.coverage = Coverage::Billboards {
+            samples: 4,
+            right: *view.right(),
+            up: *view.up(),
+        };
+        (name, renderer.prepare(HD, clip, &[points], draws))
+    })
+}
+
+pub(super) fn visit<T>(
+    mut run: impl FnMut(&'static str, Transform, Mat4, &[VoxelPoint], &[Instance]) -> T,
+) -> Vec<T> {
     let models =
         PathBuf::from(std::env::var_os("RWR_DIR").unwrap()).join("media/packages/vanilla/models");
     let read = |name: &str| std::fs::read_to_string(models.join(format!("{name}.xml"))).unwrap();
@@ -91,19 +104,12 @@ pub(super) fn frames(renderer: &mut Rasteriser) -> Vec<(&'static str, Frame)> {
         assert_eq!(draws.len(), count);
         assert_eq!(draws.iter().map(|d| d.points.len()).sum::<usize>(), total);
         let view = camera(scale);
-        renderer.coverage = Coverage::Billboards {
-            samples: 4,
-            right: *view.right(),
-            up: *view.up(),
-        };
-        (
+        run(
             name,
-            renderer.prepare(
-                HD,
-                clip_from_view * view.to_matrix().inverse(),
-                &[&points],
-                &draws,
-            ),
+            view,
+            clip_from_view * view.to_matrix().inverse(),
+            &points,
+            &draws,
         )
     })
     .collect()

@@ -219,6 +219,7 @@ fn bind(
     )
 }
 
+#[derive(Clone)]
 struct Rasteriser {
     coverage: Coverage,
     gpu: RenderResources,

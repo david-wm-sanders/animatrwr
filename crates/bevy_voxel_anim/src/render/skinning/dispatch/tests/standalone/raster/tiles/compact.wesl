@@ -19,7 +19,12 @@ struct Header {
 // 0 = ready, 1 = sum overflow, 2 = insufficient list capacity.
 @group(0) @binding(7) var<storage, read_write> failed: atomic<u32>;
 @group(0) @binding(8) var<storage, read_write> ids: array<u32>;
+// The 6D storage isolation writes the final surface directly. Other
+// trials retain the diagnostic rank/depth and separate sample colour.
+@if(!WIDE)
 @group(0) @binding(9) var<storage, read_write> keys: array<vec2<u32>>;
+@if(WIDE)
+@group(0) @binding(9) var<storage, read_write> hits: array<vec4<u32>>;
 @group(0) @binding(10) var<storage, read_write> colors: array<u32>;
 
 @compute @workgroup_size(128)
@@ -133,8 +138,18 @@ fn shade_lists(@builtin(global_invocation_id) thread: vec3<u32>) {
         }
     }
     let index = (thread.y * draw.size.x + thread.x) * draw.samples + thread.z;
-    keys[index] = key;
-    colors[index] = color;
+    @if(!NARROW && !WIDE) {
+        keys[index] = key;
+        colors[index] = color;
+    }
+    @if(NARROW) {
+        let rank = key.x - 1u;
+        let owner = 1u + 2u * (rank % draw.count) + rank / draw.count;
+        let empty = vec2<u32>(bitcast<u32>(-1.0), 0u);
+        keys[index] = select(vec2<u32>(key.y, owner), empty, key.x == 0u);
+    }
+    // Hit with no pending per-point effects. Its last two floats are zero.
+    @if(WIDE) hits[index] = vec4<u32>(key.y, color, 0u, 0u);
 }
 
 // Stage 4D.2. Coarse bins use the same count, checked scan and scatter as

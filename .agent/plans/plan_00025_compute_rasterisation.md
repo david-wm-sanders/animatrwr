@@ -1,10 +1,10 @@
 # animatrwr — Compute rasterisation for animated point clouds
 
-**Status** — [Stage 0 verified](#0c--verify-parity) · [Stage 1 measured](#stage-1-results) · Checkpoint A approved · [Stage 2 verified](#stage-2-results) · [Stage 3 verified](#stage-3-results) · [Stage 3.5B measured](#35b-results) · [Windows release verified](#windows-release-verification) · [Stage 4C measured](#4c-results) · [4D approved](#4d2-results) · [Stage 5 complete · Checkpoint B approved](#stage-5-results) · [6A verified](#6a-results) · [6B verified](#6b-results) · [6B.5 A retained](#6b5-results) · [6C verified](#6c-results) · [6D next](#6d--benchmark-staged-and-fused-rendering) · [Plan 33 · Checkpoint E approved](archive/plan_00033_screen_space_outlines.md#stage-10-results)
+**Status** — [Stage 0 verified](#0c--verify-parity) · [Stage 1 measured](#stage-1-results) · Checkpoint A approved · [Stage 2 verified](#stage-2-results) · [Stage 3 verified](#stage-3-results) · [Stage 3.5B measured](#35b-results) · [Windows release verified](#windows-release-verification) · [Stage 4C measured](#4c-results) · [4D approved](#4d2-results) · [Stage 5 complete · Checkpoint B approved](#stage-5-results) · [6A verified](#6a-results) · [6B verified](#6b-results) · [6B.5 A retained](#6b5-results) · [6C verified](#6c-results) · [6D measured](#6d-results) · [Checkpoint C approved](#checkpoint-c-decision) · [Stage 7 next](#stage-7--cull-and-cluster-points) · [Plan 33 · Checkpoint E approved](archive/plan_00033_screen_space_outlines.md#stage-10-results)
 
 Can we render **10 million animated points at 60 FPS** while keeping the silhouettes, colours, internal outlines and transparent captures of the billboard renderer? Treat this as a research target. Establish how the cost changes with point count, screen coverage, animation and camera count before choosing a production path.
 
-**Stage 6 priority** — [Fuse skinning and rasterisation](#stage-6--fuse-skinning-and-rasterisation) in one compute shader. Transform a point, project it and compete for visible samples while the posed centre is still local to the invocation. Eliminating the intermediate centre buffer would avoid **16 bytes per allocated point**, about **152.6 MiB at 10 million points**. Measure the net VRAM change including the new visibility buffers.
+**Stage 7 priority** — [Cull and cluster points](#stage-7--cull-and-cluster-points) using staged skinning and compact 8-byte winners. Compare against full-detail Classic outlines at 4× MSAA. Keep fused A available for individual animated views.
 
 ## Progress
 
@@ -19,15 +19,15 @@ Can we render **10 million animated points at 60 FPS** while keeping the silhoue
 | 4D | [Compact tile lists](#stage-4d--compact-tile-lists) | [A · Flat lists](#4d1--a--flat-compact-lists) · [A accepted](#4d1-results) · [E · Two levels](#4d2--e--two-level-spatial-binning) · [E approved](#4d2-results) |
 | 4E | [Analytical coverage](#stage-4e--analytical-coverage-for-screen-aligned-billboards) | Deferred · Future research |
 | 5 | [Restore outlines and surface opacity](#stage-5--restore-outlines-and-surface-opacity) | [Baseline verified](#stage-5-results) · [Capsule verified](#stage-5-follow-up--capsule-fade) · B approved |
-| 6 | [Fuse skinning and rasterisation](#stage-6--fuse-skinning-and-rasterisation) | Checkpoint C |
+| 6 | [Fuse skinning and rasterisation](#stage-6--fuse-skinning-and-rasterisation) | [Checkpoint C approved](#checkpoint-c-decision) |
 | 6A | [Audit allocations and establish the staged baseline](#6a--audit-allocations-and-establish-the-staged-baseline) | [Verified](#6a-results) |
 | 6B | [Remove the posed centre buffer](#6b--remove-the-posed-centre-buffer) | [Verified](#6b-results) |
 | 6B.5 | [Evaluate per-point effects during projection](#6b5--evaluate-per-point-effects-during-projection) | [A retained](#6b5-results) · B deferred |
 | 6C | [Verify surface and image parity](#6c--verify-surface-and-image-parity) | [Verified](#6c-results) |
-| 6D | [Benchmark staged and fused rendering](#6d--benchmark-staged-and-fused-rendering) | Next |
-| 6E | [Test local sharing and selective caching](#6e--test-local-sharing-and-selective-caching) | Conditional on 6D |
-| 6F | [Select the architecture](#6f--select-the-architecture) | Pending · C |
-| 7 | [Cull and cluster points](#stage-7--cull-and-cluster-points) | Conditional |
+| 6D | [Benchmark staged and fused rendering](#6d--benchmark-staged-and-fused-rendering) | [Measured](#6d-results) |
+| 6E | [Test local sharing and selective caching](#6e--test-local-sharing-and-selective-caching) | Deferred after 6D |
+| 6F | [Select the architecture](#6f--select-the-architecture) | [Approved](#checkpoint-c-decision) |
+| 7 | [Cull and cluster points](#stage-7--cull-and-cluster-points) | Next |
 | 8 | [Scale to millions of points](#stage-8--scale-to-millions-of-points) | Pending · D |
 | 9 | [Integrate with Bevy](#stage-9--integrate-with-bevy) | Conditional |
 | 10 | [Evaluate a reusable renderer](#stage-10--evaluate-a-reusable-renderer) | Conditional · E |
@@ -816,14 +816,61 @@ Use the [GPU benchmark harness](archive/plan_00036_gpu_benchmark_harness.md#revi
 | Overlapping cameras and a frozen F12-equivalent view | Repeated transforms per view and reuse for identical source and pose inputs |
 | Full grid, partial grid and close-up | Point count, projected area and repeated shading of a large winner |
 
-- [ ] Establish run-to-run variation with staged repeats, then alternate staged and fused runs at matching resolution, quality, binning and winner format. Compare 8-byte and 16-byte winner storage separately at equal capacity and equal byte budgets.
-- [ ] Compare 6B with 6B.5 at zero, partial and full effect participation. Record pipeline switches, point evaluations, winner transforms, memory traffic and timing. Include mostly occluded characters and close-ups.
-- [ ] Count dispatches and transforms by view and pass. Record distinct winning points, point-page reads, samples requiring posed Y and repeated transforms per winner. Use uniform opacity as the zero-extra-transform control against the [staged sweep](archive/plan_00035_surface_storage.md#7c-matched-slots).
-- [ ] Report per-pass GPU time, frame median and p95, peak and retained allocation bytes and device-reported VRAM. Record bandwidth, register pressure, occupancy and spills where tools permit. Label estimated traffic separately.
+- [x] Establish run-to-run variation with staged repeats, then alternate staged and fused runs at matching resolution, quality, binning and winner format. Compare 8-byte and 16-byte winner storage separately at equal capacity and equal byte budgets.
+- [x] Compare 6B with 6B.5 at zero, partial and full effect participation. Record pipeline switches, point evaluations, winner transforms, memory traffic and timing. Include mostly occluded characters and close-ups.
+- [x] Count dispatches and transforms by view and pass. Record distinct winning points, point-page reads, samples requiring posed Y and repeated transforms per winner. Use uniform opacity as the zero-extra-transform control against the [staged sweep](archive/plan_00035_surface_storage.md#7c-matched-slots).
+- [x] Report per-pass GPU time, frame median and p95, peak and retained allocation bytes and device-reported VRAM. Record bandwidth, register pressure, occupancy and spills where tools permit. Label estimated traffic separately.
 
 **Decision** — Proceed to 6E only if the measurements identify repeated work worth sharing or caching. Otherwise record why and proceed to 6F.
 
+#### 6D results
+
+**Fusion helped animated individual views. Staging won grid projection.** The [release replay](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/tests/standalone/raster/tiles/compact/surface/review/timing.rs) used `20c82bb` plus 6D on the RTX 5070 Ti, driver 617.42. [All timings and allocation counts](ref/plan_00025_fusion.csv) include both submission orders. No production renderer changed.
+
+**Warmed GPU median in µs.** Columns show staged / fused with late effects (6B) / fused with baked RGBA8 (6B.5 A). The last two columns show serial p95 in µs for staged → A, including CPU encoding, submission and the synchronous app update. Each row uses the same 4× sample pattern, Classic layers, binning and 16-byte hits. The two grid rows isolate the front of the pipeline.
+
+| Workload | Vulkan GPU | DX12 GPU | Vulkan serial p95 | DX12 serial p95 |
+| --- | ---: | ---: | ---: | ---: |
+| Moving cowboy | 133.8 / 123.4 / 125.8 | 137.2 / 128.8 / 129.2 | 514 → 536 | 633 → 602 |
+| Paused, moving camera | 113.4 / 113.5 / 115.3 | 121.4 / 121.6 / 120.9 | 492 → 427 | 675 → 721 |
+| Two views sharing the pose | 247.1 / 239.4 / 242.9 | 253.1 / 246.5 / 248.5 | 658 → 643 | 754 → 724 |
+| Live and frozen views | 255.4 / 248.2 / 251.4 | 258.8 / 252.1 / 254.2 | 605 → 560 | 708 → 706 |
+| Cowboy sweep | 135.2 / 126.7 / 124.6 | 142.4 / 133.9 / 130.1 | 358 → 502 | 594 → 615 |
+| Close sweep | 204.9 / 196.2 / 195.6 | 183.9 / 196.1 / 172.8 | 519 → 487 | 638 → 673 |
+| Overlap, neither swept | 278.8 / 259.3 / 264.3 | 291.5 / 267.5 / 267.5 | 653 → 617 | 740 → 705 |
+| Overlap, front swept | 280.2 / 262.2 / 262.4 | 296.2 / 274.3 / 269.2 | 745 → 677 | 832 → 742 |
+| Overlap, both swept | 286.0 / 265.6 / 266.5 | 303.4 / 278.7 / 268.7 | 832 → 748 | 689 → 709 |
+| Full grid, projection only | 494.3 / — / 563.4 | 411.5 / — / 506.7 | 1,074 → 1,192 | 996 → 1,149 |
+| Partial grid, projection only | 369.1 / — / 437.5 | 318.7 / — / 389.3 | 860 → 1,046 | 959 → 788 |
+
+**What the replay measures**
+
+- The small scenes alternate two prepared cameras and two CPU-evaluated poses from vanilla `running`. Paused playback fixes the pose. The second view either shares the first view’s staged centres or retains a different frozen pose. The GPU repeats skinning inside each moving staged frame. CPU sampling, asset uploads, interactive F12 and presentation are outside the measurements. The flattened list uses 320 × 320. The close sweep uses two-level bins at 512 × 512.
+- Each character independently projects both layers, builds lists, shades and gathers. One flat animated view takes 10 staged dispatches or 9 fused. Close takes 15 or 14. Two views take 19 or 18 with one live pose. Two independently staged actors take 19 or 17. A paused staged view takes 9. Only the mixed pair changes between the two projection specialisations within a frame, once. Every pair resolves the two surfaces together.
+- Of the rear agent’s 39,626 and 40,418 occupied samples, 36,913 and 37,457 lay behind the panda. Late shading still has to process them when swept. At frame one, sweeping neither, the front, then both required 0, 69,713 and 109,339 extra transforms respectively. A stayed at 4,923 transforms. The two independently rounded alphas produced a maximum observed premultiplied difference of 0.002545 on DX12, within the combined two-surface bound. Inactive outputs stayed exact.
+- The 1,923-point cowboy sweep had 50,184 / 49,783 occupied samples from 708 / 716 distinct points. Close had 354,434 / 339,252 from 507 / 480 points, about 700 uses per winning point. A removed all extra transforms. Late and baked close timings were within the Vulkan noise floor. DX12 saved 23.3 µs in warmed blocks. The size of that gain varied under alternating submissions.
+- Grids reuse Stage 1’s 1080p orders and add Classic outlines. Both paths produced byte-identical candidate arrays. A single batched skinning dispatch served 274 or 211 staged projection calls. Fusion removed that dispatch but lengthened projection by more than it saved. The earlier grid shader selects one global winner, so this test stops before binning to preserve separate character surfaces. These are **front-end costs only**. Full grid compositing and its memory cost remain unmeasured here.
+
+**Memory and traffic**
+
+- One moving view saves 30,784 bytes of live payload by dropping centres and a job. An active A sweep adds 8 bytes. The shared pair saves 29,696 bytes, the frozen pair 60,464 bytes. Full and partial grid projection save 8.81 and 6.66 MiB respectively. The CSV counts active bindings per replay, including reserved lists. It excludes unrelated direct-draw buffers, queued fixture copies, verification and timestamp scratch. Allocation retention across frames is deliberate. The production allocator’s high-water behaviour remains as measured in 6A.
+- Logical traffic estimate for N points and V views of a shared pose, before caches and compiler optimisation. Staging reads N position words on update, writes 16N centre bytes and reads 32NV centre bytes for two layers. A reads NV packed positions and writes no centres. Both write 48NV candidate bytes and read up to two colour words per point per view for valid footprints. Late shading adds one position and bone lookup per swept winning sample. At close range that is 354,434 extra point accesses on the first pose. Inactive 6B reloads source colour and bind height per winner. A reads the winning colour from tile output. Hardware bandwidth, register usage, occupancy and spills were unavailable.
+- The [direct storage test](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/tests/standalone/raster/tiles/compact/surface/review/timing/slots.rs) isolates one baked cowboy sweep. Both variants write their final surface during tile shading. The 8-byte variant resolves colour through the winning candidate. The 16-byte hit carries colour. Both match the reference resolve. At 320 × 320 the compact surface saves 3.13 MiB. At 800 × 600 it saves 14.65 MiB. Reserving double the compact capacity spends the same bytes as wide while touching the same active samples. Unused headroom alone is no reason to allocate more.
+
+| GPU median µs, wide → compact → compact at equal byte budget | Vulkan | DX12 |
+| --- | ---: | ---: |
+| 320 × 320 | 108.4 → 106.0 → 105.2 | 102.1 → 95.8 → 95.4 |
+| 800 × 600 | 144.4 → 138.6 → 132.8 | 143.4 → 124.7 → 124.7 |
+
+**Reproduction and controls.** Use the [6A release features](#6a-results), filter `profile_surface_timing`, the [Stage 4D grid CSVs](#4d2-results) in `RWR_GRID_FRAMES` and the single-process supervisor with `--peak-mib 2048 --resize-mib 512 --reserve-mib 2048 --deadline 300`. Run a small `RWR_RASTER_PILOT=1` first, then unset it. Run Vulkan, DX12, then DX12 and Vulkan with `RWR_REVERSE=1`. Static DXC on DX12. Use fresh processes and unset optional switches when disabled. Local logs live under `target/compute-rasterisation/20c82bb/`.
+
+- Each scene starts with two identical controls. Each variant has 12 warm-ups, 36 endpoint samples and a separate 36-sample phase replay per order. The CSV combines 72 samples for medians and nearest-rank p95. Paired deltas are median differences by matching input and step. The A/A estimate is the largest absolute median paired difference across control pairs and orders. Projection includes clears. Bin time includes counts, scans and scatter. Phase medians need not sum to total time.
+- The initial alternating run (`RWR_INTERLEAVE=1`, binary SHA-256 prefix `09132937`) exposed a first-frame order effect. In the forward DX12 full grid, a duplicate staged control measured about 412 µs after staged and 542 µs after fused. The warmed follow-up (`block-*`, prefix `44FA24F7`) runs each method consecutively. Both orders confirmed the grid slowdown even after warm-up. The warmed full-grid A/A estimate fell below 1 µs on both APIs. Avoid per-frame switching based on this evidence.
+- All pilots and eight full trials recovered. Whole-board growth peaked at 477 MiB on Vulkan and 694 MiB on DX12. After dropping replay resources, the warmed end boundary was within 2 MiB of the pre-suite reading. Release plugin tests passed (203 active, 130 ignored). Formatting passed and focused release Clippy retained the existing 45 warnings outside the harness.
+
 ### 6E — Test local sharing and selective caching
+
+**Deferred after 6D.** A already eliminates repeated winner transforms without sharing or a height cache. Recomputing a second view still beat staging in both two-view tests. The grid penalty appeared with a single projection per point and no winner shading. Chunks cannot remove a repeated transform there. Reopen if a later workload shows a reuse bottleneck. The tasks below remain unrun.
 
 - [ ] If neighbouring lanes reuse a transform, test a workgroup-local batch against the per-invocation variant. A batch of 128 four-component centres needs 2 KiB before other scratch. Keep all lanes participating in required barriers.
 - [ ] If repeated winner shading still dominates, reuse the [6B.5 option B](#b--optional-full-precision-storage) measurements or trial that buffer before adding a separate height cache. If reuse spans views or passes, test bounded chunks of centres. Define cache invalidation for changes to pose, source or effect inputs.
@@ -831,10 +878,19 @@ Use the [GPU benchmark harness](archive/plan_00036_gpu_benchmark_harness.md#revi
 
 ### 6F — Select the architecture
 
-- [ ] Summarise image parity, transforms, dispatches, GPU time, frame p95 and net memory by workload. Record the limitations of each backend and any skipped experiments.
-- [ ] Recommend staged, fused or workload-specific rendering. For a mixed strategy, identify the measured crossover, selection cost and fallback. Keep the existing renderer available throughout research.
+- [x] Summarise image parity, transforms, dispatches, GPU time, frame p95 and net memory by workload. Record the limitations of each backend and any skipped experiments.
+- [x] Recommend staged, fused or workload-specific rendering. For a mixed strategy, identify the measured crossover, selection cost and fallback. Keep the existing renderer available throughout research.
 
-**Checkpoint C** — Review the recommendation together before Stage 7. Decide on memory and frame-time outcomes separately at identical resolution and quality. Recheck the decision at Stage 8 as point counts grow.
+#### Checkpoint C decision
+
+Use **staged skinning as the general research baseline** for Stage 7. Retain fused A for individual animated views and comparison runs. Keep compact 8-byte winners. Preserve the existing viewer and export paths.
+
+- **Quality.** [6C](#6c-results) preserved IDs and depth. A’s early alpha rounding remains bounded per character. Keep the full-precision control for regression checks and leave B reserved.
+- **Frame time.** Fusion saved about 8 µs on the moving cowboy and 9–11 µs on the close sweep. Paused results were flat or slightly slower. Saving GPU time did not consistently lower serial p95. The 274-character and 211-character grids favoured staging by 65–95 µs in projection, even with the skinning pass included. That is the stage affected by fusion. Whole-grid frame time remains open.
+- **Memory.** Prefer compact winners at equal sample capacity. Their 14.65 MiB saving for a single 800 × 600 surface exceeds the entire full-grid centre saving. Keep these choices independent.
+- **Selection.** The measurements bracket a change in preference between the small scenes and the large grids. They do not establish a point-count threshold. Keep selection explicit per fixture, fall back to staged and avoid a dynamic selector. Before revisiting this at Stage 8, vary character count at fixed total points, compare batched projection against one dispatch per character, and include the first frame after changing paths.
+
+**Checkpoint C approved · 23 December 2026.** Defer 6E caching experiments and proceed to Stage 7 with the choices above. Recheck memory and frame time separately in Stage 8 as point counts grow.
 
 ## Stage 7 — Cull and cluster points
 
@@ -976,7 +1032,7 @@ Sample rejection saves depth competitions after projection. To save skinning wor
 | 0 · Shader parity | [0A import proof](#0a-results) · `96844b7` plus working changes | 0A approved. [0B layout and GPU checks](#0b-results) passed on `d209fe0` plus working changes. [0C comparisons](#0c--verify-parity) passed at `09708fa` plus test changes. Stage 0 signed off. Retain the Bevy shader cache and test-only WESL resolver. Proceed to Stage 1. |
 | A · Visibility and workloads | [Stage 1 measurements](#stage-1-results) · `4323330` plus diagnostics | Approved the reference suite, independent 1080p scale target and separate partial-grid stress case. Proceed to Stage 2. |
 | B · Coverage and appearance | [Stage 5 results](#stage-5-results) · `e28de2d` plus test harness | Approved the Classic edge and moving winner exceptions. Retain the [opt-in capsule fade](#stage-5-follow-up--capsule-fade) at 12.5–25 units (`5421dd9`). Proceed to Stage 6. |
-| C · Fusion and VRAM | | |
+| C · Fusion and VRAM | `20c82bb` plus [6D timings](ref/plan_00025_fusion.csv) | [Approved 23 December 2026](#checkpoint-c-decision) · staged baseline, fused A for individual views, compact winners, 6E deferred |
 | D · Scale and frame time | | |
 | E · Integration and reuse | | |
 
