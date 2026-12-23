@@ -41,7 +41,36 @@ pub struct VisibilityProbe {
     tile: u32,
     redraw: bool,
     expect_empty: bool,
-    pending: Option<Arc<OnceLock<Frame>>>,
+    pending: Option<Request>,
+}
+
+#[derive(Clone)]
+enum Request {
+    Compare(Arc<OnceLock<Frame>>),
+    Hardware {
+        main_only: bool,
+        result: Arc<OnceLock<HardwareFrame>>,
+    },
+}
+
+/// Unresolved hardware samples for one frozen view, in raster draw order.
+pub struct HardwareFrame {
+    /// Slot and pre-depth footprint of every submitted character.
+    pub draws: Vec<HardwareDraw>,
+    /// Four IDs per pixel, encoded as in [`Frame::reference`].
+    pub owners: Vec<u32>,
+    /// Reverse-Z float bits in the same lane order.
+    pub depths: Vec<u32>,
+}
+
+/// Point-local sample counts before depth testing.
+pub struct HardwareDraw {
+    /// Main-world billboard child.
+    pub entity: Entity,
+    /// Character table slot encoded in the owner.
+    pub slot: u32,
+    /// One pair per point in main, outline order.
+    pub hits: Vec<[u32; 2]>,
 }
 
 impl VisibilityProbe {
@@ -70,7 +99,7 @@ impl VisibilityProbe {
     /// Request one comparison, releasing the previous result.
     pub fn capture(&mut self) {
         self.expect_empty = false;
-        self.pending = Some(Arc::new(OnceLock::new()));
+        self.pending = Some(Request::Compare(default()));
     }
 
     /// Verify a culled view after a populated redraw. Only redraw counters
@@ -83,7 +112,28 @@ impl VisibilityProbe {
 
     /// Poll the last request. A new request clears this result.
     pub fn frame(&self) -> Option<&Frame> {
-        self.pending.as_ref()?.get()
+        let Request::Compare(frame) = self.pending.as_ref()? else {
+            return None;
+        };
+        frame.get()
+    }
+
+    /// Capture per-layer footprints and winners without running compute visibility.
+    /// Hold the camera and poses fixed until [`Self::hardware_frame`] is ready.
+    pub fn capture_hardware(&mut self, main_only: bool) {
+        self.expect_empty = false;
+        self.pending = Some(Request::Hardware {
+            main_only,
+            result: default(),
+        });
+    }
+
+    /// Poll the most recent hardware-only request.
+    pub fn hardware_frame(&self) -> Option<&HardwareFrame> {
+        let Request::Hardware { result, .. } = self.pending.as_ref()? else {
+            return None;
+        };
+        result.get()
     }
 }
 
@@ -228,7 +278,7 @@ struct Inputs<'w, 's> {
 
 fn measure(req: Res<VisibilityProbe>, mut probe: Local<Option<Pipelines>>, inputs: Inputs) {
     let Some(pending) = &req.pending else { return };
-    if pending.get().is_some() {
+    if req.frame().is_some() || req.hardware_frame().is_some() {
         return;
     }
     let Some((view, group, restricted)) = inputs
@@ -258,7 +308,9 @@ fn measure(req: Res<VisibilityProbe>, mut probe: Local<Option<Pipelines>>, input
         else {
             return;
         };
-        let _ = pending.set(replay::empty(&inputs, &redraw, req.size));
+        if let Request::Compare(frame) = pending {
+            let _ = frame.set(replay::empty(&inputs, &redraw, req.size));
+        }
         return;
     }
     if matches!(inputs.prepared.work, crate::VoxelSkinningWork::None) {
@@ -319,7 +371,14 @@ fn measure(req: Res<VisibilityProbe>, mut probe: Local<Option<Pipelines>>, input
         coverage,
         owners,
     };
-    let _ = pending.set(context.capture(&req));
+    match pending {
+        Request::Compare(frame) => {
+            let _ = frame.set(context.capture(&req));
+        }
+        Request::Hardware { result, .. } => {
+            let _ = result.set(context.hardware(&req));
+        }
+    }
 }
 
 impl Inputs<'_, '_> {

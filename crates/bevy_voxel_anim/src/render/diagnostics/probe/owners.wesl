@@ -24,6 +24,15 @@ fn fragment(in: Fragment, @builtin(sample_mask) mask: u32) -> @location(0) u32 {
     if mask != 0u {
         let item = in.id - 1u;
 
+        // Hardware-only audits use one counter per point and layer. Counting
+        // lanes needs no wrapped tiles and accepts arbitrarily large squares.
+        let tile = atomicLoad(&ledger[512]);
+        if tile == 0u {
+            let offset = atomicLoad(&ledger[item >> 15u]);
+            atomicAdd(&ledger[offset + (item & 32767u)], countOneBits(mask));
+            return in.id;
+        }
+
         // Coarse question — did this point's layer touch any sample anywhere?
         // Each block of 32 points uses two words, main first and outline second.
         // Many fragments may set the same bit. OR makes repeated hits harmless.
@@ -35,7 +44,6 @@ fn fragment(in: Fragment, @builtin(sample_mask) mask: u32) -> @location(0) u32 {
         // At the fragment stage position.xy is in pixels. Wrapping it modulo
         // the power-of-two tile size keeps neighbouring samples distinct as
         // long as the billboard fits, even when it crosses a tile boundary.
-        let tile = atomicLoad(&ledger[512]);
         let xy = vec2<u32>(in.clip_position.xy) & vec2<u32>(tile - 1u);
 
         // Low 15 bits select the point and layer within the slot. Each pixel

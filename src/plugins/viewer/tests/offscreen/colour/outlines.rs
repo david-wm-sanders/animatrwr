@@ -1,5 +1,7 @@
 //! Plan 33. A fixed camera and clip clock isolate outline coverage.
 //! Run each capture, serial interval series and GPU profile in its own process.
+mod workload;
+
 use super::*;
 use bevy_voxel_anim::{SkinnedUniforms, components::VoxelModelRef};
 use rwr_catalog::integration::LoadedCatalog;

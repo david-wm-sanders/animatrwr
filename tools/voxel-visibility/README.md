@@ -2,6 +2,28 @@
 
 Compare hardware billboards with a compute rasteriser before resolving 4× MSAA. Add `--redraw` to check the compacted draw through the hardware colour resolve. The probe blocks on GPU readback, so use [LAB BENCH](../../.agent/skills/benchmark-lab-bench/SKILL.md) for timings.
 
+## Measure Plan 25 hardware coverage
+
+The [workload test](../../src/plugins/viewer/tests/offscreen/colour/outlines/workload.rs) uses the 274-character vanilla roster and the Plan 33 cameras. It captures the unfiltered hardware draws at four samples per pixel. The compute visibility filter and indirect redraw are off. Keep the older 266-character comparison below separate.
+
+Build with `cargo test --release --locked -p animatrwr --features visibility-probe --lib --no-run`. Use the printed test executable for `$exe`. Set `RWR_DIR` to the game installation and choose a fresh `$root`. Run one size at a time using the [supervisor](../../.agent/skills/benchmark-lab-bench/SKILL.md#register-a-new-workload). Check recovery before proceeding to 1080. Allow about 1 GB of disk space for the two sizes.
+
+```powershell
+$height = 600
+$out = "$root/workload-$height"
+$env:RWR_OUTLINE_HEIGHT = "$height"
+$env:RWR_CAMERA_OUTPUT = "$out/frames"
+python tools/gpu-benchmark/supervise.py --case "workload-$height" --backend vulkan `
+    --peak-mib 4096 --resize-mib 512 --reserve-mib 2048 --deadline 240 --output $out `
+    -- $exe --ignored hardware_workload --nocapture --test-threads=1
+```
+
+After both runs, use `python tools/voxel-visibility/workload.py "$root/workload-600" "$root/workload-1080" --output "$root/results.csv"`. Compare the counters and hashes with [Plan 25](../../.agent/plans/plan_00025_compute_rasterisation.md#stage-1--measure-visibility-and-define-the-workload). IDs include allocated slots. Check the draw table before comparing independent processes.
+
+- `draws.csv` lists actors in draw order with slots, clip times and point counts. Each little-endian `points.bin` record has two u32 counts of covered samples before depth rejection and the f32 projected main width in pixels. Negative marks a point whose **whole outline** lies outside the viewport.
+- `owners.bin` and `depth.bin` are four little-endian u32 words per pixel each, in row-major sample order. Depth uses float bits. For a nonzero ID subtract one, then decode the slot above bit 14, local point in bits 1–14 and layer in bit 0. Main-only replays still use the same ID encoding.
+- The summary counts hidden points only when they touched a sample. Width percentiles include in-view points missing all sample positions. Overdraw divides all covered samples before depth rejection by occupied lanes. Changed lanes include transitions to and from background. Empty views have no draw to replay, so verify the cleared RGBA target instead.
+
 ## Reproduce Plan 18
 
 Run from the workspace root with Python 3.10+ and an installed vanilla RWR catalogue. Set `RWR_DIR` to the installation root if automatic discovery fails. The reference uses 266 models, 562,442 points, `soldier_agent_female` and the vanilla `running` clip. It requires no scratch workspace, previous captures or third-party Python packages.

@@ -29,7 +29,16 @@ const HD: UVec2 = UVec2::new(1920, 1080);
 const QHD: UVec2 = UVec2::new(2560, 1440);
 
 fn start(prefs: VoxelRenderPreferences, gpu: bool) -> (App, Entity) {
+    start_with(prefs, gpu, |_| {})
+}
+
+fn start_with(
+    prefs: VoxelRenderPreferences,
+    gpu: bool,
+    configure: impl FnOnce(&mut App),
+) -> (App, Entity) {
     let mut app = App::new();
+    configure(&mut app);
     let root = PathBuf::from(env::var_os("RWR_DIR").expect("set RWR_DIR"));
     rwr_catalog::integration::configure_rwr_source(&mut app, Some(&root));
     app.insert_resource(prefs)

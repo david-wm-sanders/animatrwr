@@ -206,7 +206,17 @@ impl Replay<'_> {
             for d in draws {
                 pass.set_bind_group(3, &**d.group, &[]);
                 pass.set_index_buffer(*d.index.slice(..), d.format);
-                pass.draw_indexed(0..d.count, 0, d.instances.clone());
+                let mut instances = d.instances.clone();
+                if matches!(
+                    req.pending,
+                    Some(super::Request::Hardware {
+                        main_only: true,
+                        ..
+                    })
+                ) {
+                    instances.end = instances.start + 1;
+                }
+                pass.draw_indexed(0..d.count, 0, instances);
             }
         }
         let scan_layout = BindGroupLayout::from(p.scan.get_bind_group_layout(0));
@@ -226,6 +236,82 @@ impl Replay<'_> {
             pass.set_pipeline(&p.scan);
             pass.set_bind_group(0, &*scan_group, &[]);
             pass.dispatch_workgroups(req.size.x.div_ceil(8), req.size.y.div_ceil(8), 1);
+        }
+    }
+
+    // Read counts and the two original sample planes only. A zero tile side
+    // selects counters in owners.wesl instead of the comparison bit ledger.
+    pub(super) fn hardware(&self, req: &VisibilityProbe) -> super::HardwareFrame {
+        let mut header = [0u32; HEADER];
+        let mut words = HEADER;
+        for draw in self.draws {
+            let Ok(start) = u32::try_from(words) else {
+                unreachable!("hardware counter offset exceeds u32")
+            };
+            header[draw.slot as usize] = start;
+            words += draw.count as usize / 3;
+        }
+        let samples = (req.size.x * req.size.y) as usize * MSAA;
+        let alloc = |n| {
+            word_buffer(
+                self.device,
+                n,
+                BufferUsages::STORAGE | BufferUsages::COPY_SRC | BufferUsages::COPY_DST,
+            )
+        };
+        let ledger = alloc(words);
+        self.queue
+            .write_buffer(&ledger, 0, bytemuck::cast_slice(&header));
+        let unused = alloc(1);
+        let winners = alloc(super::MAX_DRAWS as usize * 1024);
+        let ids = alloc(samples);
+        let depths = alloc(samples);
+        let rows = self.device.create_bind_group(
+            "hardware footprint counters",
+            &self.pipelines.layout,
+            &BindGroupEntries::sequential((
+                self.rows.as_entire_binding(),
+                unused.as_entire_binding(),
+                ledger.as_entire_binding(),
+            )),
+        );
+        let results = word_buffer(
+            self.device,
+            words + 2 * samples,
+            BufferUsages::COPY_DST | BufferUsages::MAP_READ,
+        );
+        let mut enc = self.device.create_command_encoder(&default());
+        self.reference(req, &mut enc, &rows, &winners, &ids, &depths);
+        let mut offset = 0;
+        for buffer in [&ledger, &ids, &depths] {
+            enc.copy_buffer_to_buffer(buffer, 0, &results, offset, buffer.size());
+            offset += buffer.size();
+        }
+        self.queue.submit([enc.finish()]);
+        wait_for_readback(self.device, &results);
+        let Ok(raw) = results.slice(..).get_mapped_range() else {
+            unreachable!("hardware readback failed")
+        };
+        let data: &[u32] = bytemuck::cast_slice(&raw);
+        let (counts, planes) = data.split_at(words);
+        let (owners, depths) = planes.split_at(samples);
+        let draws = self
+            .draws
+            .iter()
+            .map(|draw| {
+                let start = header[draw.slot as usize] as usize;
+                let end = start + draw.count as usize / 3;
+                super::HardwareDraw {
+                    entity: draw.entity,
+                    slot: draw.slot,
+                    hits: bytemuck::cast_slice(&counts[start..end]).to_vec(),
+                }
+            })
+            .collect();
+        super::HardwareFrame {
+            draws,
+            owners: owners.to_vec(),
+            depths: depths.to_vec(),
         }
     }
 

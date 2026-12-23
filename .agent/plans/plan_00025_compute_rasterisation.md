@@ -1,6 +1,6 @@
 # animatrwr — Compute rasterisation for animated point clouds
 
-**Status** — [Stage 0 verified](#0c--verify-parity) · Stage 1 next · [Plan 33 · Checkpoint E approved](archive/plan_00033_screen_space_outlines.md#stage-10-results)
+**Status** — [Stage 0 verified](#0c--verify-parity) · [Stage 1 measured](#stage-1-results) · Checkpoint A approved · Stage 2 next · [Plan 33 · Checkpoint E approved](archive/plan_00033_screen_space_outlines.md#stage-10-results)
 
 Can we render **10 million animated points at 60 FPS** while keeping the silhouettes, colours, internal outlines and transparent captures of the billboard renderer? Treat this as a research target. Establish how the cost changes with point count, screen coverage, animation and camera count before choosing a production path.
 
@@ -11,7 +11,7 @@ Can we render **10 million animated points at 60 FPS** while keeping the silhoue
 | Stage | Deliverable | Review |
 | --- | --- | --- |
 | 0 | [Modular shader foundations](#stage-0--modular-shader-foundations) | [0A verified](#0a-results) · [0B verified](#0b-results) · [0C approved](#0c--verify-parity) |
-| 1 | [Measure visibility and define the workload](#stage-1--measure-visibility-and-define-the-workload) | Pending · [Outline handover](archive/plan_00033_screen_space_outlines.md#handover-to-compute-rasterisation) · A |
+| 1 | [Measure visibility and define the workload](#stage-1--measure-visibility-and-define-the-workload) | [Measured](#stage-1-results) · [Outline handover](archive/plan_00033_screen_space_outlines.md#handover-to-compute-rasterisation) · A approved |
 | 2 | [Build a minimal compute rasteriser](#stage-2--build-a-minimal-compute-rasteriser) | Pending |
 | 3 | [Resolve depth and contention](#stage-3--resolve-depth-and-contention) | Pending |
 | 4 | [Match billboard coverage and MSAA](#stage-4--match-billboard-coverage-and-msaa) | Pending |
@@ -145,10 +145,50 @@ Run `hardware_outlines` with `RWR_CAMERA_PASS=visual`, `RWR_OUTLINE_MODE=referen
 
 ## Stage 1 — Measure visibility and define the workload
 
-- [ ] Import the [Plan 33 references](archive/plan_00033_screen_space_outlines.md#handover-to-compute-rasterisation). Check the revision, scene, pose, projection, backend, sample layout and hashes before reusing results. Repeat only missing or changed controls. Keep the original two-layer images and main-only hardware winners separately.
-- [ ] Capture the full vanilla grid, a partial grid and a close-up character. Record the installed roster before comparing runs. [Plan 33](archive/plan_00033_screen_space_outlines.md#integration-checks-and-limits) measured 274 characters and 577,013 points. The earlier 266-character grid had 562,442 bound points. Fix clip, time, camera, resolution, sample count and device. Include overlapping limbs, identical models in different poses and an empty view.
-- [ ] Record final sample ownership with integer IDs in the reference renderer. Distinguish character, local point and main or outline layer. Count fully hidden points separately from clipped points and those covering no samples. Measure footprint sizes, overdraw and changes between frames.
-- [ ] Define the scale target before tuning. Start with 1920 × 1080, 4× MSAA, both layers, all character bounds in view, independent playback and no point reduction. Retain 800 × 600 for historical LAB BENCH comparisons. Record actual point coverage in both.
+- [x] Import the [Plan 33 references](archive/plan_00033_screen_space_outlines.md#handover-to-compute-rasterisation). Check the revision, scene, pose, projection, backend, sample layout and hashes before reusing results. Repeat only missing or changed controls. Keep the original two-layer images and main-only hardware winners separately.
+- [x] Capture the full vanilla grid, a partial grid and a close-up character. Record the installed roster before comparing runs. [Plan 33](archive/plan_00033_screen_space_outlines.md#integration-checks-and-limits) measured 274 characters and 577,013 points. The earlier 266-character grid had 562,442 bound points. Fix clip, time, camera, resolution, sample count and device. Include overlapping limbs, identical models in different poses and an empty view.
+- [x] Record final sample ownership with integer IDs in the reference renderer. Distinguish character, local point and main or outline layer. Count fully hidden points separately from clipped points and those covering no samples. Measure footprint sizes, overdraw and changes between frames.
+- [x] Define the scale target before tuning. Start with 1920 × 1080, 4× MSAA, both layers, all character bounds in view, independent playback and no point reduction. Retain 800 × 600 for historical LAB BENCH comparisons. Record actual point coverage in both.
+
+**Controls.** Reuse the [verified 0C captures](#0c--verify-parity) for the Plan 33 cameras and poses. Their RGBA images and classification maps cannot recover every individual sample ID. Capture that missing evidence separately, retaining both layers and main only. [Plan 18 · 7C.1](plan_00018_voxel_rendering.md#7c1--measure-which-voxels-contribute) used the older 266-character roster. Compare its method only. The scale target is 1920 × 1080 at 4× MSAA, with 800 × 600 as a historical size, all points, independent animation clocks and the entire current grid visible.
+
+**Pilot correction.** The first 800 × 600 attempt confirmed 274 models and 577,013 points. The supervisor rejected a timing-only memory boundary before readback and reported successful recovery. Use ordinary admission for each untimed capture.
+
+### Stage 1 results
+
+**The partial grid covers 6.90× as many samples before depth testing as the full grid at 1080p.** The full grid tests point throughput and subpixel coverage. The partial grid tests footprint cost and overlapping characters. A single near agent also generates 3.21× the full grid’s hits. These are counts of covered lanes, not shader invocation counts or predicted speedups.
+
+[All counts and hashes](ref/plan_00025_workload.csv) · [Capture and analysis commands](../../tools/voxel-visibility/README.md#measure-plan-25-hardware-coverage) · [Fixture](../../src/plugins/viewer/tests/offscreen/colour/outlines/workload.rs)
+
+| Height · scene | Points submitted | Winners | Fully hidden | Clipped | No sample | Main width p10 / p50 / p90 (px) | Hits before depth | Overdraw |
+| --- | ---: | ---: | ---: | ---: | ---: | --- | ---: | ---: |
+| 600 · near | 2,009 | 776 (38.63%) | 1,233 | 0 | 0 | 12.47 / 14.26 / 15.30 | 4.23 M | 19.62× |
+| 600 · full | 577,013 | 50,436 (8.74%) | 493,277 | 0 | 33,300 | 0.41 / 0.46 / 0.53 | 1.32 M | 24.81× |
+| 600 · partial | 369,437 | 89,000 (24.09%) | 241,973 | 38,366 | 98 | 1.04 / 1.30 / 1.95 | 7.18 M | 22.24× |
+| 1080 · near | 2,009 | 786 (39.12%) | 1,223 | 0 | 0 | 22.45 / 25.67 / 27.55 | 13.71 M | 19.63× |
+| 1080 · full | 577,013 | 109,310 (18.94%) | 467,703 | 0 | 0 | 0.74 / 0.83 / 0.96 | 4.28 M | 24.81× |
+| 1080 · partial | 436,478 | 124,927 (28.62%) | 275,040 | 36,465 | 46 | 1.90 / 2.45 / 3.55 | 29.52 M | 21.90× |
+
+**What counts.** Each point appears in one category. A winner owns any sample on either layer. Hidden points touched at least one sample and lost them all. CPU projection separates points whose entire outline lies outside the viewport from those inside but missing all four sample positions. Every submitted centre was within the depth interval. Widths include all points intersecting the viewport. Overdraw divides both layers’ pre-depth hits by occupied lanes. At 1080p, 96.48% of full-grid main widths were below 1 px. The full grid occupied only 2.08% of the viewport’s lanes, versus 16.25% for partial.
+
+**Independent playback.** Keep 274 characters in view. Give each a distinct phase by catalogue index in the 0.9 s running loop, then advance by 1/30 s of playback at authored speed 1.6. Compare exact owner IDs with slots held fixed, including background transitions.
+
+| Height | Winners before → after | Points gained / lost | Changed lanes |
+| --- | --- | --- | --- |
+| 600 | 50,919 → 51,177 | 28,346 / 28,088 | 53,333 |
+| 1080 | 111,400 → 111,918 | 26,903 / 26,385 | 173,119 |
+
+A nearly stable total hides substantial turnover. At 1080p, 23.68% of the first frame’s winning points lost all ownership in one step. Keep both instants. The paused near repeat reproduced the IDs, depth bits, point counts and draw table exactly. Both copies of `soldier_agent_female` won samples at 0.1 and 0.35 s in the overlapping pair. The empty control submitted zero draws and produced one uniform clear colour at both sizes.
+
+**Cross-check with Plan 33.** Reconstruct the [three classification bits](archive/plan_00033_screen_space_outlines.md#stage-2-reproduction) from the Classic and main-only planes. Near and full matched the archived hashes at both sizes. Partial differed as expected for overlapping characters. [Plan 33](../../crates/bevy_voxel_anim/src/render/surface/tests/overlap/visible/review/sparse_trial/outlines/audit.rs) counted main coverage independently per character. One global opaque winner per lane removes 829 duplicate main hits at 600 and 6,767 at 1080. Preserve both references. The global result alone cannot validate transparency. In the 1080p full grid, 8,175 points won exclusively on the outline layer. Removing outlines lost 7,786 distinct points and exposed 5,215 others.
+
+**Reproduction.** Base `4323330` plus diagnostic changes, RTX 5070 Ti, Vulkan 617.42, 4× MSAA. The [probe](../../crates/bevy_voxel_anim/src/render/diagnostics/probe/replay.rs) replays the original direct indexed draws without compute visibility or compaction. A coverage pass counts hardware samples per point and layer. Reverse-Z `GreaterEqual` chooses the final IDs and depths. The actor table disambiguates repeated models. Retain the Plan 33 running pose at clip time 0.35 s, 45° vertical FOV, target (0, 27.5, 0), near distance 82, grid offset (0.65, 0.8, 0.65) × 1933.75 and partial at 30% of that offset. The crossed-limb view uses Plan 33’s 0.1 s pose. The installed vanilla catalogue held 560 clips, 274 characters and 577,013 points. Partial submitted 181 and 211 characters respectively.
+
+The two serial runs under `target/compute-rasterisation/4323330/workload-run2-{600,1080}/` recovered after peak growth of 488 and 490 MiB. Budget 4,096 MiB, resize allowance 512 MiB, reserve 2,048 MiB. The [summary](../../tools/voxel-visibility/workload.py) checks every non-empty owner against hardware coverage and verifies depths, repeats, independent phases and the two-layer comparison. The first pilot interruption is recorded above. No frame timing or 4K results are claimed.
+
+**Verification.** The release `visibility-probe` tests passed 167 application library, 190 plugin library and 14 playback checks. The application suite exposed a stale [Photographrwr palette test](../../src/plugins/photographrwr/sticks.rs) referencing the pre-0B billboard source. It now checks the shared colour module. No rendering code changed for that fix. Formatting, the default plugin release check and focused release Clippy completed. Existing warnings remain. Checked all 22 CSV rows for point conservation and rejected a synthetic main-only hit outside Classic coverage.
+
+**Approved suite.** Start Stage 2 with an empty image and a single hand-checked sample, then the near agent. Use the same-model pair for instance addressing and retain the crossed pose for depth ordering. For later coverage checks, retain full and partial at both sizes, the two independent frames, and the Plan 33 wall, tie and DX12 threshold cases. Use independent 1080p full as the scale target and partial as a separate stress case.
 
 **Checkpoint A** — Review the visible fraction and footprint distribution. Choose representative scenes for a reference image suite. A high hidden fraction alone cannot predict a speedup.
 
@@ -403,7 +443,7 @@ Sample rejection saves depth competitions after projection. To save skinning wor
 | Checkpoint | Revision, hardware, commands and evidence | Decision and next steps |
 | --- | --- | --- |
 | 0 · Shader parity | [0A import proof](#0a-results) · `96844b7` plus working changes | 0A approved. [0B layout and GPU checks](#0b-results) passed on `d209fe0` plus working changes. [0C comparisons](#0c--verify-parity) passed at `09708fa` plus test changes. Stage 0 signed off. Retain the Bevy shader cache and test-only WESL resolver. Proceed to Stage 1. |
-| A · Visibility and workloads | | |
+| A · Visibility and workloads | [Stage 1 measurements](#stage-1-results) · `4323330` plus diagnostics | Approved the reference suite, independent 1080p scale target and separate partial-grid stress case. Proceed to Stage 2. |
 | B · Coverage and appearance | | |
 | C · Fusion and VRAM | | |
 | D · Scale and frame time | | |

@@ -19,7 +19,7 @@ mod probe;
 #[cfg(feature = "visibility-probe")]
 pub(super) use probe::register;
 #[cfg(feature = "visibility-probe")]
-pub use probe::{CharacterDraw, Frame, RedrawStats, VisibilityProbe};
+pub use probe::{CharacterDraw, Frame, HardwareDraw, HardwareFrame, RedrawStats, VisibilityProbe};
 #[cfg(feature = "visibility-probe")]
 pub use visibility::VisibilitySweep;
 
