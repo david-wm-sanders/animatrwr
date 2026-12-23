@@ -147,6 +147,7 @@ impl Pipelines {
 
 // Reuse these allocations across turns, reveals and slot replacements.
 // Centre ranges follow draw order, even for two poses of one source page.
+#[derive(Clone)]
 struct Scratch {
     points: Buffer,
     centres: Buffer,

@@ -141,11 +141,18 @@ struct DepthOwner {
 
 @group(0) @binding(16) var<storage, read_write> winners: array<DepthOwner>;
 
+@if(SCENE_DEPTH) @group(0) @binding(17) var<storage, read> scene_depth: array<u32>;
+
 @compute @workgroup_size(128)
 fn pack_surface(@builtin(global_invocation_id) thread: vec3<u32>) {
     let i = thread.x;
     if i >= arrayLength(&keys) { return; }
     let key = keys[i];
+    // Reverse Z. If the closest cloud sample fails, all interior points
+    // fail as well. Keep exact ties in both the control and early paths.
+    @if(SCENE_DEPTH) {
+        if key.y < scene_depth[i] { winners[i] = DepthOwner(-1.0, 0u); return; }
+    }
     if key.x == 0u { winners[i] = DepthOwner(-1.0, 0u); return; }
     let rank = key.x - 1u;
     let owner = 1u + 2u * (rank % draw.count) + rank / draw.count;

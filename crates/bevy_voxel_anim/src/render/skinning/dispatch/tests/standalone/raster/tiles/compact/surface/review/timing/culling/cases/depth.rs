@@ -21,7 +21,7 @@ impl Path {
     }
 }
 
-struct DepthPipes {
+pub(super) struct DepthPipes {
     fine: ComputePipeline,
     coarse: ComputePipeline,
     select: [ComputePipeline; 2],
@@ -29,7 +29,7 @@ struct DepthPipes {
 }
 
 impl DepthPipes {
-    fn new(gpu: &RenderResources) -> Self {
+    pub(super) fn new(gpu: &RenderResources) -> Self {
         let make = |entry, flag| kernel(gpu, SOURCE_D, entry, flag);
         Self {
             fine: make("reduce8", None),
@@ -230,6 +230,27 @@ impl Page {
     }
 }
 
+pub(super) fn verify<'a>(
+    pipes: &'a Pipelines,
+    kernels: &'a DepthPipes,
+    scratch: &Scratch,
+    scene: Scene<'a>,
+    depth: &[[u32; 4]],
+) -> Replay<'a> {
+    assert_eq!(scene.views.len(), 1);
+    let page = Page::new(&pipes.renderer, &scene, scratch, 0, depth);
+    let info = page.info.size();
+    let mut replay = Trial {
+        pipes,
+        kernels,
+        scene,
+        scratch: scratch.clone(),
+    }
+    .prepare(&[page], Path::Hierarchy, false);
+    replay.bytes += info;
+    replay
+}
+
 struct Trial<'a> {
     pipes: &'a Pipelines,
     kernels: &'a DepthPipes,
@@ -239,6 +260,10 @@ struct Trial<'a> {
 
 impl<'a> Trial<'a> {
     fn replay(&self, pages: &[Page], path: Path) -> Replay<'a> {
+        self.prepare(pages, path, true)
+    }
+
+    fn prepare(&self, pages: &[Page], path: Path, count_samples: bool) -> Replay<'a> {
         let gpu = &self.pipes.renderer.gpu;
         let data = &self.scratch;
         let s = &self.scene;
@@ -284,6 +309,9 @@ impl<'a> Trial<'a> {
             ProjectionMode::Normal
         };
         data.project(&mut replay, self.pipes, s.draws, &s.views, &s.visible, mode);
+        if !count_samples {
+            return replay;
+        }
         let depth = path != Path::Frustum;
         let cover = &k.coverage[usize::from(depth)];
         for (p, records) in pages.iter().zip(&data.records) {

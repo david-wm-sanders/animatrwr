@@ -148,13 +148,13 @@ impl Work {
     }
 }
 
-struct Kernels {
+pub(super) struct Kernels {
     test: ComputePipeline,
     skin: [ComputePipeline; 2],
     project: [ComputePipeline; 2],
 }
 impl Kernels {
-    fn new(gpu: &RenderResources) -> Self {
+    pub(super) fn new(gpu: &RenderResources) -> Self {
         let variants = |name| [None, Some("RANGES")].map(|flag| kernel(gpu, SHADER, name, flag));
         Self {
             test: kernel(gpu, SHADER, "test_bones", None),
@@ -341,6 +341,19 @@ impl<'a> Prepared<'a> {
             upload,
         }
     }
+}
+
+pub(super) fn verify<'a>(
+    pipes: &'a Pipelines,
+    k: &'a Kernels,
+    scratch: &Scratch,
+    scene: &Scene,
+    points: &[VoxelPoint],
+    bounds: &[BoneBounds],
+) -> Replay<'a> {
+    let layout = Layout::new(scene.draws, points, bounds);
+    let work = Work::new(scene, &layout, true);
+    Prepared::new(pipes, k, scratch, scene, &layout, &work, Mode::Lanes).replay
 }
 
 // Compare against full projection, not just a second culling algorithm.

@@ -1,10 +1,10 @@
 # animatrwr — Compute rasterisation for animated point clouds
 
-**Status** — [Stage 0 verified](#0c--verify-parity) · [Stage 1 measured](#stage-1-results) · Checkpoint A approved · [Stage 2 verified](#stage-2-results) · [Stage 3 verified](#stage-3-results) · [Stage 3.5B measured](#35b-results) · [Windows release verified](#windows-release-verification) · [Stage 4C measured](#4c-results) · [4D approved](#4d2-results) · [Stage 5 complete · Checkpoint B approved](#stage-5-results) · [6A verified](#6a-results) · [6B verified](#6b-results) · [6B.5 A retained](#6b5-results) · [6C verified](#6c-results) · [6D measured](#6d-results) · [Checkpoint C approved](#checkpoint-c-decision) · [7A measured](#7a-results) · [7A.5 reviewed](#7a5-results) · [7B reviewed](#7b-results) · [7C reviewed](#7c-results) · [7D reviewed](#7d-results) · [Plan 33 · Checkpoint E approved](archive/plan_00033_screen_space_outlines.md#stage-10-results)
+**Status** — [Stage 0 verified](#0c--verify-parity) · [Stage 1 measured](#stage-1-results) · Checkpoint A approved · [Stage 2 verified](#stage-2-results) · [Stage 3 verified](#stage-3-results) · [Stage 3.5B measured](#35b-results) · [Windows release verified](#windows-release-verification) · [Stage 4C measured](#4c-results) · [4D approved](#4d2-results) · [Stage 5 complete · Checkpoint B approved](#stage-5-results) · [6A verified](#6a-results) · [6B verified](#6b-results) · [6B.5 A retained](#6b5-results) · [6C verified](#6c-results) · [6D measured](#6d-results) · [Checkpoint C approved](#checkpoint-c-decision) · [7A measured](#7a-results) · [7A.5 reviewed](#7a5-results) · [7B reviewed](#7b-results) · [7C reviewed](#7c-results) · [Stage 7 verified](#stage-7-verification-and-handover) · [Plan 33 · Checkpoint E approved](archive/plan_00033_screen_space_outlines.md#stage-10-results)
 
 Can we render **10 million animated points at 60 FPS** while keeping the silhouettes, colours, internal outlines and transparent captures of the billboard renderer? Treat this as a research target. Establish how the cost changes with point count, screen coverage, animation and camera count before choosing a production path.
 
-**Stage 7 priority** — [Cull and cluster points](#stage-7--cull-and-cluster-points) using staged skinning and compact 8-byte winners. Compare against full-detail Classic outlines at 4× MSAA. Keep fused A available for individual animated views.
+**Next · [Stage 8](#stage-8--scale-to-millions-of-points)** — Scale staged skinning with CPU posed boxes, compact 8-byte winners and full-detail Classic outlines at 4× MSAA. Retain the [unculled control](#stage-8-handover).
 
 ## Progress
 
@@ -27,13 +27,13 @@ Can we render **10 million animated points at 60 FPS** while keeping the silhoue
 | 6D | [Benchmark staged and fused rendering](#6d--benchmark-staged-and-fused-rendering) | [Measured](#6d-results) |
 | 6E | [Test local sharing and selective caching](#6e--test-local-sharing-and-selective-caching) | Deferred after 6D |
 | 6F | [Select the architecture](#6f--select-the-architecture) | [Approved](#checkpoint-c-decision) |
-| 7 | [Cull and cluster points](#stage-7--cull-and-cluster-points) | [Verification and handover](#stage-7-verification-and-handover) |
+| 7 | [Cull and cluster points](#stage-7--cull-and-cluster-points) | [Verified](#stage-7-verification-results) · [Stage 8 handover](#stage-8-handover) |
 | 7A | [Cull whole characters](#7a--cull-whole-characters) | [Measured](#7a-results) |
 | 7A.5 | [Coarse CPU culling and GPU refinement](#7a5--coarse-cpu-culling-and-gpu-refinement) | [Reviewed · Retain posed boxes](#7a5-results) |
 | 7B | [Cull individual bones](#7b--cull-individual-bones) | [Reviewed · Keep 7A](#7b-results) |
 | 7C | [Group nearby points within each bone](#7c--group-nearby-points-within-each-bone) | [Reviewed · Keep 7A](#7c-results) |
 | 7D | [Test hierarchical depth rejection](#7d--test-hierarchical-depth-rejection) | [Reviewed · Keep 7A and exact sample tests](#7d-results) |
-| 7E | [Explore distance-based reduction](#7e--explore-distance-based-reduction) | Optional · Reduced detail |
+| 7E | [Explore distance-based reduction](#7e--explore-distance-based-reduction) | Deferred · Reduced detail |
 | 8 | [Scale to millions of points](#stage-8--scale-to-millions-of-points) | Pending · D |
 | 9 | [Integrate with Bevy](#stage-9--integrate-with-bevy) | Conditional |
 | 10 | [Evaluate a reusable renderer](#stage-10--evaluate-a-reusable-renderer) | Conditional · E |
@@ -1160,13 +1160,13 @@ The [compute shader](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/t
 
 **Correctness.** The [CPU audit](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/tests/standalone/raster/tiles/compact/surface/review/timing/culling/cases/depth/audit.rs) scans original samples over the expanded cells independently. Every camera mask, shared union, retained centre, retained projection record and per-rank passing sample count matched the same-backend control. Every skipped rank had zero passing samples. [Work counts](ref/plan_00025_depth_work.csv) report the union and individual views. [Sample counts](ref/plan_00025_depth_samples.csv) include separate main and outline winners per character.
 
-The [fixtures](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/tests/standalone/raster/tiles/compact/surface/review/timing/culling/cases/depth/fixtures.rs) preserved 1,600 equal-depth main samples and 100 outline-only doorway samples. A single clear sample let both layers compete. On two successive close/reveal cycles the paused character reappeared immediately in just the second camera using the same allocations. Odd edges, the near plane and missing bounds were also checked. Only opaque fixture data enters the pyramid. A CPU check of two overlapping character surfaces at the centre sample verified that a zero-alpha front winner exposes the second character while hiding its own interior. This is a focused composition check. Full-image GPU resolve parity remains in the Stage 7 handover.
+The [fixtures](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/tests/standalone/raster/tiles/compact/surface/review/timing/culling/cases/depth/fixtures.rs) preserved 1,600 equal-depth main samples and 100 outline-only doorway samples. A single clear sample let both layers compete. On two successive close/reveal cycles the paused character reappeared immediately in just the second camera using the same allocations. Odd edges, the near plane and missing bounds were also checked. Only opaque fixture data enters the pyramid. A CPU check of two overlapping character surfaces at the centre sample verified that a zero-alpha front winner exposes the second character while hiding its own interior. This is a focused composition check. The [Stage 7 handover](#stage-7-verification-results) adds full-image GPU comparisons.
 
 **Reproduction · `d9fad86` plus 7D.** Follow [7A’s release and guard settings](#7a-results) with `profile_depth_rejection`. Both final pilots and all four measured runs recovered on the RTX 5070 Ti. Peak measured growth was 221 MiB on Vulkan and 437 MiB on DX12. See `target/compute-rasterisation/d9fad86/{pilot,forward,reverse}-{vulkan,dx12}/`. The 6C staged archives matched all 23 historical cases per backend with declared settings and source hashes (`experiments/compute-rasterisation/d9fad86/hash-*.json`). Fresh checks above cover 7D separately. Release library tests passed (213 active, 135 ignored), workspace formatting passed and focused release Clippy retained 45 existing warnings.
 
 ### 7E — Explore distance-based reduction
 
-**Optional, reduced detail.** Keep this branch outside full-quality acceptance and the [Stage 8 scale target](#stage-8--scale-to-millions-of-points).
+**Deferred, reduced detail.** Keep this branch outside full-quality acceptance and the [Stage 8 scale target](#stage-8--scale-to-millions-of-points).
 
 - [ ] Only pursue if distant points remain expensive after exact culling. Compare full detail with a deterministic subset or cluster representatives chosen from projected footprint. Keep source IDs stable across frames.
 - [ ] Sweep distance in both directions. Inspect silhouette loss, internal outlines, thin limbs, fades, popping and shimmer. Try hysteresis only if transitions require it.
@@ -1174,10 +1174,56 @@ The [fixtures](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/tests/s
 
 ### Stage 7 verification and handover
 
-- [ ] **Correctness.** Follow the [capture hash workflow](../skills/smart-cargo-target-dir-cleaning-strategy/SKILL.md#compare-experiment-captures) and [6C comparisons](#6c-results) on Vulkan and DX12. For 7A–7D require identical visible coverage, original winner IDs, layers, depth bits and resolved RGBA against the same-backend control. For 7D compare after applying the same opaque depth to both sides. Investigate any mismatch before timing.
-- [ ] **Work.** Count eligible, tested, rejected, actually skinned, projected, rasterised and contributing points. Separate unique winning points from winning samples, per-view counts from shared work and main from outline. Record dispatches, mask and list bytes, retained capacity and peak VRAM.
-- [ ] **Cost.** Use [supervised release runs](../skills/benchmark-lab-bench/SKILL.md) with staged repeats, warmed forward and reverse comparisons and separate first-frame reveals. Report GPU pass times, frame median and p95, variability and total cost including bounds, scans, uploads and barriers. Keep counters outside timings. Report grid projection separately until full composition is measured.
-- [ ] **Stage 8 handover.** Record the selected levels, fallback, measured crossover where supported, and worst all-visible overhead. Carry an unculled full-detail baseline into scaling. Recheck with a few dense models and many independently posed characters.
+- [x] **Correctness.** Follow the [capture hash workflow](../skills/smart-cargo-target-dir-cleaning-strategy/SKILL.md#compare-experiment-captures) and [6C comparisons](#6c-results) on Vulkan and DX12. For 7A–7D require identical visible coverage, original winner IDs, layers, depth bits and resolved RGBA against the same-backend control. For 7D compare after applying the same opaque depth to both sides. Investigate any mismatch before timing.
+- [x] **Work.** Count eligible, tested, rejected, actually skinned, projected, rasterised and contributing points. Separate unique winning points from winning samples, per-view counts from shared work and main from outline. Record dispatches, mask and list bytes, retained capacity and peak VRAM.
+- [x] **Cost.** Use [supervised release runs](../skills/benchmark-lab-bench/SKILL.md) with staged repeats, warmed forward and reverse comparisons and separate first-frame reveals. Report GPU pass times, frame median and p95, variability and total cost including bounds, scans, uploads and barriers. Keep counters outside timings. Report grid projection separately until full composition is measured.
+- [x] **Stage 8 handover.** Record the selected levels, fallback, measured crossover where supported, and worst all-visible overhead. Carry an unculled full-detail baseline into scaling. Recheck with a few dense models and many independently posed characters.
+
+#### Stage 7 verification results
+
+**Reference integrity.** The 6C staged manifests matched 23/23 saved cases on each backend by bytes, declared settings and input hashes. See `experiments/compute-rasterisation/8866870/hash-{vulkan,dx12}.json`. These are checks on the historical inputs. The comparisons below used fresh controls.
+
+**Full-image check.** The [standalone verification](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/tests/standalone/raster/tiles/compact/surface/review/timing/culling/cases/verify.rs) plays two independent poses of `soldier_cowboy_pink` running, one source of 1,923 points with two separate centre ranges. At 320 × 320, Classic 4× MSAA, compare each 8-byte winner on **both** character surfaces before blending. A zero owner means uncovered. Other owners encode the original point and layer. Depth is compared bit for bit. Then compare all four linear premultiplied float channels per pixel at 60% and 80% character opacity.
+
+- Each backend passed all **36 comparisons** against its own unculled staged control. Compare posed CPU boxes, the clip sphere, GPU character masks, reduced-plane bone lanes, 64-point Morton lists and the 8/32-pixel depth hierarchy. Cover overlap, a cropped actor, an off-screen actor, an opaque wall, a doorway with one clear sample per pixel and a changed pose on reveal.
+- The depth input is identical for all paths. Reject the closest winner if strictly behind opaque reverse Z. Every deeper point of that same character would fail too. Equal depth survives. Only the hierarchy can also reject a whole occluded character before skinning.
+- These checks extend the [7A](#7a-results)–[7D](#7d-results) projection and coverage audits with a bounded pair of complete surfaces. The 274-character results still stop at projection or sample counting. They cannot predict the cost of composing an entire grid.
+
+**Work and capacity.** [Work counts](ref/plan_00025_verification_work.csv) matched across backends and run orders, so each row appears once. Layer 0 is main and 1 is outline. `total_skinned_points` counts written centres across both poses after a clear. Each selected point projects once per layer in this single view. Nonempty records enter the raster bins. Count slot totals once across layers, since one point can win on both.
+
+| Case | Observed work |
+| --- | --- |
+| Overlap | 3,846 eligible points, 1,485 unique surface points across the two poses. Main won 94,419 samples and outline won 10,481 across independent surfaces. |
+| Cropped | Both posed boxes passed. Bone lanes and Morton lists each avoided 100 transforms. |
+| Outside | Posed boxes rejected one of two actors before skinning. The coarse sphere kept both. |
+| Wall | Only the hierarchy skipped the 1,923 hidden transforms. The post-test alone removed all their winners. |
+| Door | Both actors survived. The exposed sample lane on the left saved 6,690 main and 577 outline samples from the first actor. |
+
+The CPU selection mask used 8 bytes including its union. Each surface reserved 1 MiB of tile IDs and used at most 60,572 bytes. The open posed replay used 20 dispatches and 35.35 MB of counted payload. The hierarchy added three dispatches and 6,880 bytes. The payload counts the opaque input once. The harness also holds a second identical depth input for the hierarchy, diagnostic storage and prepared control resources. Peak **whole-board growth over idle** during measured runs was 222 MiB on Vulkan and 183 MiB on DX12.
+
+**Timings in µs.** Each cell averages the forward and reverse GPU median / p95. All three paths include the exact sample test. The unculled control always skins both characters.
+
+| View | Vulkan unculled | Vulkan posed | Vulkan hierarchy | DX12 unculled | DX12 posed | DX12 hierarchy |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Overlap | 246 / 254 | 246 / 253 | 270 / 279 | 245 / 252 | 245 / 253 | 262 / 271 |
+| Cropped | 254 / 263 | 255 / 263 | 278 / 284 | 243 / 253 | 241 / 249 | 261 / 283 |
+| Outside | 216 / 224 | 220 / 228 | 240 / 245 | 199 / 205 | 199 / 210 | 215 / 223 |
+| Wall | 246 / 253 | 246 / 252 | 245 / 250 | 247 / 256 | 247 / 262 | 218 / 235 |
+| Door | 247 / 252 | 247 / 255 | 271 / 276 | 248 / 258 | 247 / 263 | 265 / 278 |
+
+- [Per-run timings](ref/plan_00025_verification_timing.csv) include GPU phases, encoding through synchronous app update, serial p95, dispatch counts and resident payload. Maximum A/A GPU median gaps were 1.0 / 1.8 µs (Vulkan / DX12). The hierarchy saved 1.5–1.9 / 27.0–30.5 µs of GPU time behind the wall. Serial medians changed from 425 to 443 / 554 to 580 µs averaged across orders. There was no consistent serial win. The open overlap cost an extra 24 / 17 µs on the GPU.
+- The clock includes record copies into per-character bins, clears, scans, scatter, barriers, shading, packing, gathering and resolve. Both surfaces run even after rejection. The reduction shares the bin clock and mask work shares the gather clock. Serial latency includes the live rectangle upload. [CPU posed bounds and selection](ref/plan_00025_verification_bounds.csv) took 0.16–0.24 µs separately. Pose generation, resource setup, static job uploads, readbacks and actual Bevy scene depth acquisition are outside the replay.
+- [First reveal](ref/plan_00025_verification_reveal.csv) after the doorway changed the first pose and restored full coverage. Posed selection took 0.48–0.67 / 0.72–0.78 ms serially. These are individual validation submissions with cleared centres and reused projection records, separate from the warmed statistics.
+
+**Reproduction · `8866870` plus verification.** Use [7A’s release command and guard settings](#7a-results) with `profile_verify_culling` on the RTX 5070 Ti. Both final pilots and all four forward/reverse runs recovered. See `target/compute-rasterisation/8866870/{final-pilot,forward,reverse}-{vulkan,dx12}/`. Release library tests passed (214 active, 136 ignored). Workspace formatting passed. Focused release Clippy reported the existing 45 warnings.
+
+#### Stage 8 handover
+
+Carry **staged, full-detail skinning with CPU posed boxes** and the **unculled staged control**. Preserve separate surface winners and exact per-sample opaque depth where available. Keep fused A as the individual-view comparison. Keep uncertain bounds visible and fall back to full work when the selection data is unavailable. Defer 7E so distance-based quality changes cannot affect the scale comparison.
+
+- On the [274-character grid](ref/plan_00025_frustum.csv), 7A’s largest all-visible GPU median penalty in either order was 3.5 µs, within A/A variation. Include 13–15 µs for posed bounds and 0.6–3.8 µs for single-view selection when budgeting CPU time. Skipping 24.4% of points saved 19% / 11% through projection on Vulkan / DX12. Two disjoint cameras skinned their 172,489-point union once.
+- Keep the hierarchy conditional for [Stage 9.5](#95--cull-whole-characters-and-clusters-before-skinning). It cost 115 / 132 µs on the open full grid and saved about 30 / 70 µs on the partial corner. Even rejecting 123 of 274 actors at the full-grid corner gave no clear win. There is no measured universal rejection threshold.
+- Start Stage 8 by holding point count and projected density steady while trading a few dense models for many independent poses. Include changing job uploads and the cost of constructing views. Keep the production renderer unchanged.
 
 ## Stage 8 — Scale to millions of points
 

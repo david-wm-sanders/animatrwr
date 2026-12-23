@@ -13,14 +13,14 @@ fn shader(width: usize) -> String {
     include_str!("clusters.wesl").replace("GROUP_SIZE", &width.to_string())
 }
 
-struct Kernels {
+pub(super) struct Kernels {
     width: usize,
     skin: [ComputePipeline; 2],
     project: [ComputePipeline; 2],
 }
 
 impl Kernels {
-    fn new(gpu: &RenderResources, width: usize) -> Self {
+    pub(super) fn new(gpu: &RenderResources, width: usize) -> Self {
         let source = shader(width);
         let variants = |name| [None, Some("MASK")].map(|flag| kernel(gpu, &source, name, flag));
         Self {
@@ -29,6 +29,23 @@ impl Kernels {
             project: variants("project_clusters"),
         }
     }
+}
+
+pub(super) fn verify<'a>(
+    pipes: &'a Pipelines,
+    k: &'a Kernels,
+    scratch: &Scratch,
+    scene: Scene<'a>,
+    points: &[VoxelPoint],
+) -> Replay<'a> {
+    let data = Layout::new(points, scene.draws, k.width, true);
+    let work = Work::new(&scene, &data, Method::List, MAX_GROUPS).unwrap();
+    Trial {
+        pipes,
+        scene,
+        scratch: scratch.clone(),
+    }
+    .replay(k, &data, &work, Method::List)
 }
 
 struct Trial<'a> {

@@ -3,6 +3,7 @@
 mod bones;
 mod clusters;
 mod depth;
+mod verify;
 use super::*;
 use bevy_rwr_assets::VoxelPosition;
 
