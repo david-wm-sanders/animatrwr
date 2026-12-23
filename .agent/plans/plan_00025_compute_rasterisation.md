@@ -1,6 +1,6 @@
 # animatrwr — Compute rasterisation for animated point clouds
 
-**Status** — [Stage 0 verified](#0c--verify-parity) · [Stage 1 measured](#stage-1-results) · Checkpoint A approved · [Stage 2 verified](#stage-2-results) · [Stage 3 verified](#stage-3-results) · [Stage 3.5B measured](#35b-results) · [Windows release verified](#windows-release-verification) · [Stage 4 next](#stage-4--match-billboard-coverage-and-msaa) · [Plan 33 · Checkpoint E approved](archive/plan_00033_screen_space_outlines.md#stage-10-results)
+**Status** — [Stage 0 verified](#0c--verify-parity) · [Stage 1 measured](#stage-1-results) · Checkpoint A approved · [Stage 2 verified](#stage-2-results) · [Stage 3 verified](#stage-3-results) · [Stage 3.5B measured](#35b-results) · [Windows release verified](#windows-release-verification) · [Stage 4C next](#stage-4--match-billboard-coverage-and-msaa) · [Plan 33 · Checkpoint E approved](archive/plan_00033_screen_space_outlines.md#stage-10-results)
 
 Can we render **10 million animated points at 60 FPS** while keeping the silhouettes, colours, internal outlines and transparent captures of the billboard renderer? Treat this as a research target. Establish how the cost changes with point count, screen coverage, animation and camera count before choosing a production path.
 
@@ -15,7 +15,7 @@ Can we render **10 million animated points at 60 FPS** while keeping the silhoue
 | 2 | [Build a minimal compute rasteriser](#stage-2--build-a-minimal-compute-rasteriser) | [Verified on Vulkan and DX12](#stage-2-results) |
 | 3 | [Resolve depth and contention](#stage-3--resolve-depth-and-contention) | [Packed 64-bit selection approved](#stage-3-results) |
 | 3.5 | [Test static DXC and repeat the GPU profile](#stage-35--test-static-dxc-and-repeat-the-gpu-profile) | [3.5A verified](#35a-results) · [3.5B measured](#35b-results) · [Windows release verified](#windows-release-verification) |
-| 4 | [Match billboard coverage and MSAA](#stage-4--match-billboard-coverage-and-msaa) | Next |
+| 4 | [Match billboard coverage and MSAA](#stage-4--match-billboard-coverage-and-msaa) | [4A and 4B verified](#4a-and-4b-results) · 4C next |
 | 5 | [Restore outlines and surface opacity](#stage-5--restore-outlines-and-surface-opacity) | Pending · B |
 | 6 | [Fuse skinning and rasterisation](#stage-6--fuse-skinning-and-rasterisation) | Pending · C |
 | 7 | [Cull and cluster points](#stage-7--cull-and-cluster-points) | Conditional |
@@ -389,9 +389,28 @@ After Stage 4, try one WESL implementation across Vulkan and DX12 with DXC. Keep
 
 ## Stage 4 — Match billboard coverage and MSAA
 
-- [ ] Reproduce the [billboard shader](../../crates/bevy_voxel_anim/src/skinned_billboard.wesl) in screen space. Derive bounds from the camera-facing square, projection and viewport. Cover the full footprint, including partially clipped squares and centres just outside the viewport.
-- [ ] Compare coverage masks at one and four samples per pixel. Check sample placement and edge rules on each backend. Preserve individual owners until shading and resolve. Inspect slow camera motion for holes, shimmer and unstable ties.
-- [ ] Compare direct per-point footprint traversal with tiled processing for large close-ups. Include binning, temporary storage and worst-case overlap in the cost.
+- [x] **4A · Direct traversal.** Reproduce the [billboard shader](../../crates/bevy_voxel_anim/src/skinned_billboard.wesl) in screen space. Derive bounds from the camera-facing square, projection and viewport. Cover the full footprint, including partially clipped squares and centres just outside the viewport.
+- [x] **4B · Hardware comparison.** Compare coverage masks at one and four samples per pixel. Check sample placement and edge rules on each backend. Preserve individual owners until shading and resolve. Inspect slow camera motion for holes, shimmer and unstable ties.
+- [ ] **4C · Close-up cost.** Compare direct per-point footprint traversal with tiled processing for large close-ups. Include binning, temporary storage and worst-case overlap in the cost.
+
+### 4A and 4B results
+
+**Direct traversal.** Base `fd3c31d` plus test changes. The [standalone shader](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/tests/standalone/raster.wesl) keeps the Stage 3 centre entry point. Its new billboard entry point projects the opposite corners of a view-aligned square, clips them to the viewport and rounds to a 1/256 px grid. The top and left edges are inclusive. Each covered sample has its own reverse depth, owner and colour. The packed and split paths use the same sample addresses and draw priorities. No production renderer changed.
+
+**Hardware comparison.** The [test](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/tests/standalone/raster/coverage.rs) uses the same GPU-skinned centres and draw inputs for compute and hardware. Hardware expands two triangles per point and uses `GreaterEqual` depth testing. [Read back every owner](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/tests/standalone/raster/hardware.wesl) from the `R32Uint` attachment before colour resolve. Compare all lanes, including background, to detect holes and changes in ownership at shared edges.
+
+- All 36 synthetic views per sample count matched hardware. These include a side-on orthographic camera moving in 1/32 px increments, shared edges, tied and farther points, offscreen centres on all four sides, depth clipping, a perspective outline with depth bias and a 192 px square covering the entire 32 × 16 viewport.
+- The vanilla `soldier_agent_female` at `running` 0.35 s used 2,009 points, main layer only. Nine positions span one pixel of camera motion at the character origin at 800 × 600. Each configuration checked 21,600,000 sample locations across both sample counts.
+
+| RTX 5070 Ti · driver 617.42 | Methods | Occupied at 1× | Occupied at 4× | Coverage differences | Owner differences |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Vulkan | Split and packed | 450,750 | 1,802,542 | 0 | 0 |
+| DX12 static DXC | Split and packed | 450,750 | 1,802,542 | 0 | 0 |
+| DX12 FXC | Split | 450,750 | 1,802,542 | 0 | 0 |
+
+**Verification.** Use the [3.5A commands](#35a-results) with `RWR_DIR` set to the game installation. All eight standalone tests passed per configuration. Both Stage 2 centre fingerprints were unchanged. The release plugin suite passed 193 tests, formatting passed and focused release Clippy returned to the previous 44 warnings. Logs are under `target/compute-rasterisation/fd3c31d/`.
+
+**Scope.** These are numerical checks against a hardware reference on one GPU. The pan revealed no additional sample changes relative to hardware. Shimmer shared by both paths, arbitrary camera rotations and final composited motion still need visual review. No close-up timing claim follows from the 192 px coverage check. In 4C keep direct traversal as the reference, verify identical owners before profiling and include the work to build tile lists.
 
 ### Analytical coverage for screen-aligned billboards
 

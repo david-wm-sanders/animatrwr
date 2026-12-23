@@ -1,5 +1,6 @@
-//! One sample per posed centre. This fixture deliberately uses no viewer, render
-//! graph or visibility mask. The only GPU readback is the finished pixel table.
+//! Test-only centre and billboard rasterisers. No viewer, render graph or
+//! visibility mask. Read back the winners after every layer has competed.
+mod coverage;
 mod profile;
 
 use super::*;
@@ -17,6 +18,7 @@ struct Instance {
     world: Mat4,
     flags: u32,
     outline: Option<(Vec3, u32)>,
+    widths: u32,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -41,6 +43,10 @@ impl Instance {
             world: Mat4::IDENTITY,
             flags: 0,
             outline: None,
+            widths: crate::SkinnedUniforms::default()
+                .dimensions()
+                .unwrap()
+                .packed_widths(),
         }
     }
 }
@@ -59,6 +65,10 @@ struct Draw {
     rank_start: u32,
     outline_shift: [f32; 3],
     outline_color: u32,
+    right: [f32; 3],
+    widths: u32,
+    up: [f32; 3],
+    samples: u32,
 }
 
 #[repr(C)]
@@ -67,6 +77,16 @@ struct Pixel {
     depth: f32,
     owner: u32,
     color: u32,
+}
+
+impl Draw {
+    fn uniform(self, device: &RenderDevice) -> Buffer {
+        device.create_buffer_with_data(&BufferInitDescriptor {
+            label: None,
+            usage: BufferUsages::UNIFORM,
+            contents: bytemuck::bytes_of(&self),
+        })
+    }
 }
 
 // Reserve zero for background. Reject an unrepresentable draw before
@@ -87,7 +107,10 @@ fn priority_fits_the_full_depth_key() {
 fn raster_bindings_match_the_host() {
     for feature in [None, Some("PACKED")] {
         let module = validate(RASTER, feature).unwrap();
-        assert_eq!(module.entry_points[0].workgroup_size, [128, 1, 1]);
+        for name in ["raster", "billboards"] {
+            let entry = module.entry_points.iter().find(|e| e.name == name).unwrap();
+            assert_eq!(entry.workgroup_size, [128, 1, 1]);
+        }
         let mut bindings = Vec::new();
         for (_, var) in module.global_variables.iter() {
             let Some(binding) = &var.binding else {
@@ -117,7 +140,35 @@ fn raster_bindings_match_the_host() {
     }
 }
 
+// Centre mode preserves the isolated Stage 3 kernel. The billboard kernel
+// uses the camera basis in world space, independent of character scale.
+#[derive(Clone, Copy)]
+enum Coverage {
+    Centre,
+    Billboards { samples: u32, right: Vec3, up: Vec3 },
+}
+
+impl Coverage {
+    fn axes(self) -> (Vec3, Vec3) {
+        match self {
+            Self::Centre => (Vec3::ZERO, Vec3::ZERO),
+            Self::Billboards { right, up, .. } => (right, up),
+        }
+    }
+
+    fn samples(self) -> u32 {
+        match self {
+            Self::Centre => 1,
+            Self::Billboards { samples, .. } => {
+                assert!(matches!(samples, 1 | 4));
+                samples
+            }
+        }
+    }
+}
+
 struct Rasteriser {
+    coverage: Coverage,
     gpu: RenderResources,
     skin: ComputePipeline,
     raster: ComputePipeline,
@@ -125,13 +176,15 @@ struct Rasteriser {
 }
 
 struct Batch {
-    groups: u32,
+    count: u32,
+    params: Buffer,
     layers: u32,
     passes: [BindGroup; 4],
     packed: Option<BindGroup>,
 }
 
 struct Frame {
+    centres: Buffer,
     winners: Buffer,
     colors: Buffer,
     batches: Vec<Batch>,
@@ -165,6 +218,14 @@ impl Frame {
 
 impl Rasteriser {
     fn new() -> Self {
+        Self::with_coverage(Coverage::Centre)
+    }
+
+    fn with_coverage(coverage: Coverage) -> Self {
+        let entry = match coverage {
+            Coverage::Centre => "raster",
+            Coverage::Billboards { .. } => "billboards",
+        };
         let gpu = new_device();
         let features = wgpu::Features::SHADER_INT64 | wgpu::Features::SHADER_INT64_ATOMIC_MIN_MAX;
         let supported = gpu.3.features().contains(features) && gpu.0.features().contains(features);
@@ -175,9 +236,10 @@ impl Rasteriser {
         );
         eprintln!("{} ({:?}), packed {supported}", gpu.2.name, gpu.2.backend);
         let skin = kernel(&gpu, SKIN_CENTRES, "skin_centres", None);
-        let raster = kernel(&gpu, RASTER, "raster", None);
-        let packed = supported.then(|| kernel(&gpu, RASTER, "raster", Some("PACKED")));
+        let raster = kernel(&gpu, RASTER, entry, None);
+        let packed = supported.then(|| kernel(&gpu, RASTER, entry, Some("PACKED")));
         Self {
+            coverage,
             gpu,
             skin,
             raster,
@@ -200,7 +262,7 @@ impl Rasteriser {
                 &batch.passes[phase as usize]
             };
             pass.set_bind_group(0, &**group, &[]);
-            pass.dispatch_workgroups(batch.groups, batch.layers, 1);
+            pass.dispatch_workgroups(batch.count.div_ceil(128), batch.layers, 1);
         }
     }
 
@@ -226,9 +288,13 @@ impl Rasteriser {
         draws: &[Instance],
     ) -> Vec<Pixel> {
         let frame = self.prepare(size, camera, pages, draws);
-        let result = self.run(&frame, false);
+        self.verified(&frame)
+    }
+
+    fn verified(&self, frame: &Frame) -> Vec<Pixel> {
+        let result = self.run(frame, false);
         if self.packed.is_some() {
-            let packed = self.run(&frame, true);
+            let packed = self.run(frame, true);
             for (i, (a, b)) in result.iter().zip(packed).enumerate() {
                 assert_eq!(*a, b, "packed mismatch at {i}");
             }
@@ -267,7 +333,15 @@ impl Rasteriser {
                 mapped_at_creation: false,
             })
         };
-        let area = u64::from(size.x.checked_mul(size.y).unwrap());
+        // The fixed-point footprint and hardware reference use texture dimensions.
+        assert!(size.max_element() <= device.limits().max_texture_dimension_2d);
+        let area = u64::from(
+            size.x
+                .checked_mul(size.y)
+                .unwrap()
+                .checked_mul(self.coverage.samples())
+                .expect("sample address overflow"),
+        );
         assert!(area > 0);
         let centres = allocate(u64::from(count.max(1)) * 16);
         let winners = allocate(area * 8);
@@ -295,6 +369,7 @@ impl Rasteriser {
             .iter()
             .map(|page| storage(bytemuck::cast_slice(&pack_points(page))))
             .collect();
+        let (right, up) = self.coverage.axes();
         let mut rank_start = 0;
         let mut encoder = device.create_command_encoder(&default());
         let mut centre_start = 0u32;
@@ -320,31 +395,32 @@ impl Rasteriser {
             pass.set_bind_group(0, &*bindings, &[]);
             pass.dispatch_workgroups(1, 1, 1);
             let (shift, outline_color) = draw.outline.unwrap_or_default();
-            let params = |phase| {
-                device.create_buffer_with_data(&BufferInitDescriptor {
-                    label: None,
-                    usage: BufferUsages::UNIFORM,
-                    contents: bytemuck::bytes_of(&Draw {
-                        clip_from_world,
-                        world_from_local: draw.world,
-                        size,
-                        point_start,
-                        centre_start,
-                        count,
-                        flags: draw.flags,
-                        phase,
-                        rank_start,
-                        outline_shift: shift.to_array(),
-                        outline_color,
-                    }),
-                })
-            };
-            let passes = [0, 1, 2, 3].map(|phase| {
+            let uniforms = [0, 1, 2, 3].map(|phase| {
+                Draw {
+                    clip_from_world,
+                    world_from_local: draw.world,
+                    size,
+                    point_start,
+                    centre_start,
+                    count,
+                    flags: draw.flags,
+                    phase,
+                    rank_start,
+                    outline_shift: shift.to_array(),
+                    outline_color,
+                    right: right.to_array(),
+                    widths: draw.widths,
+                    up: up.to_array(),
+                    samples: self.coverage.samples(),
+                }
+                .uniform(device)
+            });
+            let passes = uniforms.each_ref().map(|uniform| {
                 device.create_bind_group(
                     "Rasterise centres",
                     &BindGroupLayout::from(self.raster.get_bind_group_layout(0)),
                     &BindGroupEntries::sequential((
-                        params(phase).as_entire_binding(),
+                        uniform.as_entire_binding(),
                         centres.as_entire_binding(),
                         points.as_entire_binding(),
                         winners.as_entire_binding(),
@@ -357,14 +433,15 @@ impl Rasteriser {
                     "Packed depth and priority",
                     &BindGroupLayout::from(pipeline.get_bind_group_layout(0)),
                     &BindGroupEntries::with_indices((
-                        (0, params(0).as_entire_binding()),
+                        (0, uniforms[0].as_entire_binding()),
                         (1, centres.as_entire_binding()),
                         (3, winners.as_entire_binding()),
                     )),
                 )
             });
             batches.push(Batch {
-                groups: count.div_ceil(128),
+                count,
+                params: uniforms[0].clone(),
                 layers: draw.layers(),
                 passes,
                 packed,
@@ -374,6 +451,7 @@ impl Rasteriser {
         }
         self.gpu.1.submit([encoder.finish()]);
         Frame {
+            centres,
             winners,
             colors,
             batches,
@@ -506,10 +584,7 @@ fn reference(size: UVec2, camera: Mat4, points: &[VoxelPoint], draw: &Instance) 
     pixels
 }
 
-#[test]
-#[ignore = "requires a compute-capable adapter and RWR_DIR pointing to the vanilla installation"]
-fn raster_near_agent() {
-    use bevy::camera::CameraProjection;
+fn near_agent() -> (Vec<VoxelPoint>, Instance) {
     use bevy_rwr_assets::{parse_animation_asset, parse_voxel_model};
     let models = std::path::PathBuf::from(std::env::var_os("RWR_DIR").unwrap())
         .join("media/packages/vanilla/models");
@@ -521,7 +596,14 @@ fn raster_near_agent() {
     crate::sample_paused_pose(&mut skeleton, &model, clip, 0.35);
     let mut draw = Instance::new(0..model.points.len());
     draw.pose = skeleton.skin_matrices;
+    (model.points, draw)
+}
 
+#[test]
+#[ignore = "requires a compute-capable adapter and RWR_DIR pointing to the vanilla installation"]
+fn raster_near_agent() {
+    use bevy::camera::CameraProjection;
+    let (points, draw) = near_agent();
     let renderer = Rasteriser::new();
     for size in [UVec2::new(800, 600), UVec2::new(1920, 1080)] {
         let projection = PerspectiveProjection {
@@ -532,8 +614,8 @@ fn raster_near_agent() {
         };
         let camera =
             projection.get_clip_from_view() * Mat4::from_translation(Vec3::new(0., -27.5, -82.));
-        let expected = reference(size, camera, &model.points, &draw);
-        let actual = renderer.render(size, camera, &[&model.points], std::slice::from_ref(&draw));
+        let expected = reference(size, camera, &points, &draw);
+        let actual = renderer.render(size, camera, &[&points], std::slice::from_ref(&draw));
         assert_eq!(actual.len(), expected.len());
         let mut hits = 0;
         let mut max_ulp = 0;
@@ -552,7 +634,7 @@ fn raster_near_agent() {
         }
         eprintln!(
             "{size}: {} points, {hits} occupied pixels, maximum depth difference {max_ulp} ULP, BLAKE3 {}",
-            model.points.len(),
+            points.len(),
             fingerprint.finalize()
         );
         assert!(hits > 0 && max_ulp <= 4);
