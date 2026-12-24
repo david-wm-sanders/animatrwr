@@ -2,9 +2,9 @@
 
 **Status** — [Stage 0 verified](#0c--verify-parity) · [Stage 1 measured](#stage-1-results) · Checkpoint A approved · [Stage 2 verified](#stage-2-results) · [Stage 3 verified](#stage-3-results) · [Stage 3.5B measured](#35b-results) · [Windows release verified](#windows-release-verification) · [Stage 4C measured](#4c-results) · [4D approved](#4d2-results) · [Stage 5 complete · Checkpoint B approved](#stage-5-results) · [6A verified](#6a-results) · [6B verified](#6b-results) · [6B.5 A retained](#6b5-results) · [6C verified](#6c-results) · [6D measured](#6d-results) · [Checkpoint C approved](#checkpoint-c-decision) · [7A measured](#7a-results) · [7A.5 reviewed](#7a5-results) · [7B reviewed](#7b-results) · [7C reviewed](#7c-results) · [Stage 7 verified](#stage-7-verification-and-handover) · [Plan 33 · Checkpoint E approved](archive/plan_00033_screen_space_outlines.md#stage-10-results)
 
-Can we render **10 million animated points at 60 FPS** while keeping the silhouettes, colours, internal outlines and transparent captures of the billboard renderer? Treat this as a research target. Establish how the cost changes with point count, screen coverage, animation and camera count before choosing a production path.
+Use **10 million animated points at 60 FPS** as a stress test to expose bottlenecks. Choose production behaviour for typical gameplay, where we expect substantially fewer visible points. Weigh readability, effects, frame-time stability and memory on representative scenes. An outline style can justify a higher cost there even if it misses the stress target.
 
-**Next · [Review A and B](#8d3-results)** — Agree on the traversal baseline, then [profile binning and CPU poses](#8d35--profile-binning-and-cpu-poses) before changing tile size.
+**Next · [Review A and B](#8d3-results)** — Agree on the traversal baseline, [profile the existing path](#8d35--profile-binning-and-cpu-poses), then [test main-only rasterisation and screen-space outlines](#8d36--measure-main-only-rasterisation-and-outlines) before implementing any combined-layer binning.
 
 ## Progress
 
@@ -49,6 +49,7 @@ Can we render **10 million animated points at 60 FPS** while keeping the silhoue
 | 8D.2 | [A · Traverse once per pixel](#8d2--a--traverse-once-per-pixel) | [Measured](#8d2-results) |
 | 8D.3 | [B · Distribute candidates across threads](#8d3--b--distribute-candidates-across-threads) | [Measured](#8d3-results) · Review A and B |
 | 8D.3.5 | [Profile binning and CPU poses](#8d35--profile-binning-and-cpu-poses) | Proposed after A/B review |
+| 8D.3.6 | [Measure main-only rasterisation and outlines](#8d36--measure-main-only-rasterisation-and-outlines) | Before shared Classic binning · Review |
 | 8D.4 | [E · Reduce tile size](#8d4--e--reduce-tile-size) | Pending |
 | 8D.5 | [C · Visit nearer depths first](#8d5--c--visit-nearer-depths-first) | Pending |
 | 8D.6 | [D · Reject hidden regions within a character](#8d6--d--reject-hidden-regions-within-a-character) | Pending |
@@ -1247,7 +1248,7 @@ Carry **staged, full-detail skinning with CPU posed boxes** and the **unculled s
 
 ## Stage 8 — Scale to millions of points
 
-Follow the [Stage 7 handover](#stage-8-handover). Keep the standalone staged control, CPU posed boxes, original point IDs, independent character surfaces, exact opaque depth, Classic outlines and 4× MSAA. Keep all detail and report both submitted and visible work. Leave production integration to Stage 9.
+Follow the [Stage 7 handover](#stage-8-handover). Keep the standalone staged control, CPU posed boxes, original point IDs, independent character surfaces, exact opaque depth, Classic outlines as the reference and 4× MSAA. Keep all detail and report both submitted and visible work. Leave production integration to Stage 9.
 
 ### 8A — Budget memory and define workloads
 
@@ -1613,7 +1614,7 @@ Wall time in ms, **median / nearest-rank p95** across 108 measured frames per co
 
 At 1080p with 50 actors, 28,220,004 mean tile references × 64 pixels × 4 samples imply **7.22 billion candidate visits per frame**. About 3.96 million samples were covered, with no overlap between actors. At most that many distinct points could win in this view. A point can win multiple samples. Count distinct winners to measure actual self-occlusion. Measure speedups separately.
 
-**Keep the comparison exact.** Preserve both Classic layers, four fixed sample positions, half-open footprints, reverse Z including equality with opaque depth, and the original rank tie-break regardless of scatter order. Select a surface per actor per sample before compositing. A fading actor must leave the actor behind it available, including across page boundaries.
+**Keep the comparison exact.** Preserve both layers for Classic. Compare other styles with their own references in [8D.3.6](#8d36--measure-main-only-rasterisation-and-outlines). Keep four fixed sample positions, half-open footprints, reverse Z including equality with opaque depth, and the original rank tie-break regardless of scatter order. Select a surface per actor per sample before compositing. A fading actor must leave the actor behind it available, including across page boundaries.
 
 #### 8D.1 — Measure wasted work
 
@@ -1758,13 +1759,33 @@ Medians with posed culling. The layout also changes projection strategy. Compare
 - [ ] **GPU** — Split the [binning interval](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/tests/standalone/raster/tiles/compact/scale/atlas.rs) into clears, count, local scan, block totals, offset propagation and scatter. Sum across pages. Separately record references per layer, tile occupancy, repeated destinations and scratch bytes. Check that profiling does not perturb the ordinary wall replay.
 - [ ] **Compare** — Follow [8F](#8f--verify-and-review) on Vulkan and DX12. Reuse 8D.3’s small and wide footprints, both actor counts and the cross-page control. Report median and p95, including A/A variation, cold costs and memory. Preserve per-backend hashes, sample owners, depth, ties and overflow behaviour.
 
-**Review the profile.** Start with [Bevy worker batches](plan_00018_voxel_rendering.md#establish-the-cpu-reference) if independent poses dominate CPU work and shared layer references if count or scatter dominates binning. Measure them independently against the same control. Decide which trials to run before [8D.4](#8d4--e--reduce-tile-size). Smaller tiles can increase binning cost even when shading gets cheaper.
+**Review the profile.** If independent poses dominate CPU work, investigate [Bevy worker batches](plan_00018_voxel_rendering.md#establish-the-cpu-reference) separately. Freeze the CPU path for the outline comparison. Even if count or scatter dominates binning, run 8D.3.6 before optimising shared Classic references. Smaller tiles can increase binning cost even when shading gets cheaper.
+
+#### 8D.3.6 — Measure main-only rasterisation and outlines
+
+[Plan 33](archive/plan_00033_screen_space_outlines.md#stage-10-results) kept Classic because capturing, filtering and delivering contours cost more than removing the second hardware instance saved. [Stage 5](#stage-5-results) showed that compute-produced surfaces could feed the same contours. Measure the complete path now that per-character winners already exist. Keep this in the standalone experiment.
+
+| Comparison order | Projected footprints per point | What it establishes |
+| --- | ---: | --- |
+| Classic | 2 | Existing fill and wider depth-biased outline compete for one winner per actor and sample. Keep the sharp-edge reference and fallback. |
+| Main only | 1 | Diagnostic lower bound for this pipeline. No outlines or filter. |
+| Standard | 1 | Depth-aware square internal lines and distance-scaled Euclidean silhouettes from the main surface. |
+| Enhanced | 1 | Standard plus separately timed effects such as the half-resolution blurred glow or selection halo. |
+
+- [ ] **Freeze Classic.** Recheck the approved hashes on the chosen traversal. Hold camera, poses, 8 × 8 tiles, sample locations, actor order and opacity fixed. Record projection, count, scan, scatter, shading, winner storage, composition and peak memory.
+- [ ] **Remove the second candidate at source.** Project, allocate, bin and shade only the main footprint. Check dispatch sizes, page offsets, list capacity, overflow handling and original IDs. Verify one candidate per point before rejection. Compare with independent main-only winners, including depth, ties, clipped edges and empty lanes. Dropping outline winners after selection can leave holes where another main should win.
+- [ ] **Measure the available budget.** Compare Classic with bare main only. Report actual bytes, references, median and p95 GPU and wall times. The [8D.1 counts](ref/plan_00025_sample_work.csv) suggest 28.22 million → 13.56 million references at 1080p with 50 actors and ten million points. Check that estimate. Four independent sample winners per covered actor pixel are still required.
+- [ ] **Restore outlines from main winners.** Reuse [Plan 33’s contour settings](archive/plan_00033_screen_space_outlines.md#distance-scaling-results) for Standard, including 1.25–4 px exterior scaling. Then add Enhanced effects. Charge any surface conversion, neighbourhood padding across tiles and pages, filtering, scratch and delivery. Respect opaque scene depth and keep each contour with its owner through fades, overlap and composition before MSAA resolve. Check outline-only pixels outside the main coverage.
+- [ ] **Review matched images and motion.** Start with one character near and far, a small group at gameplay distance, crossed limbs, camera motion, mixed occlusion and two overlapping fades. Include changing widths, colours, selection and damage effects. Check internal separation, edge stability and transparent output. Use style-specific references for correctness and side-by-side comparisons for visual preference.
+- [ ] **Scale separately.** Record actual actor count, visible points, coverage, resolution and MSAA. Use full and partial LAB BENCH grids for repeatability and the 8C tiers for stress. Follow [8F](#8f--verify-and-review) on both backends. Report complete frame costs and the extra cost of each effect alongside the savings from removing the second footprint.
+
+**Review before shared binning.** Prefer Standard or Enhanced over the medium to long term for readability and effects where the gameplay cost is acceptable. Review the visual benefit and measured premium together. Keep Classic available unchanged. Decide whether improving Classic still warrants the trial below before [8D.4](#8d4--e--reduce-tile-size). A possible [stencil-assisted approximation](plan_00018_voxel_rendering.md#other-rendering-experiments) requires separate evidence.
 
 ##### Binning experiments
 
 Start from the checked [flat lists](#4d2-results). Change one decision per comparison. Keep two-level binning as a close-up control.
 
-- [ ] **Share main and outline references.** Bin each point once per tile touched by either layer. In [8D.1](ref/plan_00025_sample_work.csv), 50 actors at 1080p on Vulkan averaged 13.56 million main and 14.66 million outline references. If the outline contains the main, 28.22 million entries could fall to 14.66 million (48% fewer). Verify containment and handle absent, clipped or non-nested layers. Test both footprints with their original depths, colours and ranks. Charge extra shading work. Measure elapsed time separately from the reference count.
+- [ ] **Conditional · Share Classic references after 8D.3.6 review.** One list entry can still represent two coverage tests. Bin each point once per tile touched by either layer. In [8D.1](ref/plan_00025_sample_work.csv), 50 actors at 1080p on Vulkan averaged 13.56 million main and 14.66 million outline references. If the outline contains the main, 28.22 million entries could fall to 14.66 million (48% fewer). Verify containment and handle absent, clipped or non-nested layers. Test both footprints with their original depths, colours and ranks. Charge extra shading work. Measure elapsed time separately from the reference count.
 - [ ] **Fuse projection and counting.** Count touched tiles while projected bounds are live. Keep a separate scatter after the checked scan. Measure saved reads and dispatches against occupancy, extra registers and contention.
 - [ ] **Reduce competing writes.** Try [subgroup reservations](plan_00038_subgroup_and_wave_research.md#stage-3--reduce-atomic-contention) and portable workgroup histograms separately, then together only if both help. Measure spatial agreement before considering point reordering.
 - [ ] **Improve scans if material.** The [256-lane scan](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/tests/standalone/raster/tiles/compact.wesl) uses eight rounds with two barriers each and serial block totals. Compare a work-efficient Blelloch scan, hierarchical block sums and subgroup prefix sums. Reserve single-pass decoupled look-back for a separate investigation of forward progress and portability.
@@ -1805,7 +1826,7 @@ Start from the checked [flat lists](#4d2-results). Change one decision per compa
 - [ ] Follow [LAB BENCH](../skills/benchmark-lab-bench/SKILL.md) for supervised release runs. Measure A/A variation and alternate at least three matched pairs. Report median and p95 frame intervals, CPU pose time, GPU pass timings, peak memory and variability. Keep readbacks outside timing.
 - [ ] Follow the [capture hash workflow](../skills/smart-cargo-target-dir-cleaning-strategy/SKILL.md#compare-experiment-captures) for image regressions. Use [headless measurements](archive/plan_00014_headless_benchmarking.md) for performance claims only after calibration. Identify any incomplete rendering stages.
 
-**Checkpoint D** — Target playing p95 ≤ 16.67 ms at 10 million independently animated point instances under the agreed full-quality conditions. Report the largest verified tier and the limiting stage even if the target is missed. Record GPU-only throughput separately from end-to-end playback.
+**Checkpoint D** — Report representative gameplay quality and cost separately from the stress target of playing p95 ≤ 16.67 ms at 10 million independently animated point instances. Preserve the agreed full-quality Classic comparison and identify each other style explicitly. A bare main-only measurement cannot satisfy an outlined target. Missing the stress target alone does not disqualify a style for gameplay. Report the largest verified tier and the limiting stage even if the target is missed. Record GPU-only throughput separately from end-to-end playback.
 
 ## Stage 9 — Integrate with Bevy
 

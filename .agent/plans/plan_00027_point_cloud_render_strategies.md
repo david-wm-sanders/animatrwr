@@ -349,7 +349,10 @@ Treat per-point appearance as an optional shader extension alongside decoding an
 
 ## Stage 4 — Integrate compute rasterisation
 
-**Research order.** [Plan 33](archive/plan_00033_screen_space_outlines.md#stage-10-results) retained Classic as the default and fallback. Use the [handover](archive/plan_00033_screen_space_outlines.md#handover-to-compute-rasterisation) to compare the [compute producer](plan_00025_compute_rasterisation.md#stage-5--restore-outlines-and-surface-opacity) at equivalent sample ownership and visual quality. Keep outline support independent of the graphics preset until the cost and fallback are known.
+**Outline strategy.** [Plan 33](archive/plan_00033_screen_space_outlines.md#stage-10-results) retained Classic as the current default and fallback. Keep style selection independent of graphics presets and skinning. [Plan 25 · 8D.3.6](plan_00025_compute_rasterisation.md#8d36--measure-main-only-rasterisation-and-outlines) compares complete paths before shared Classic binning. Prefer Standard or Enhanced in the longer term where their extra control and effects justify the cost in ordinary play.
+
+- [ ] Preserve both Classic footprints and depth bias on the compatibility path. For Standard and Enhanced produce only main surfaces, then derive contours once. Check direct and indirect instance counts, compute candidate counts, ownership and bounds. Never draw both outline styles together. Keep bare main only diagnostic.
+- [ ] Qualify per-view support for sampleable depth, per-owner surfaces, filters, memory and capture. Report fallback explicitly. Compare style-specific output at gameplay distances and test animated effects before recommending a default. Keep ten-million-point stress results separate from ordinary gameplay decisions.
 
 **Capability boundary.** [Unified transparency](archive/plan_00037_unified_transparency.md) is required to promise correct intersections with participating transparent meshes. It does not block Stage 3, opaque compute, cloud-only fades or evaluating extraction. A reusable pipeline can expose these independently. Keep the renderer’s internal winner stride and mesh capture strategy out of the host’s point and pose types.
 

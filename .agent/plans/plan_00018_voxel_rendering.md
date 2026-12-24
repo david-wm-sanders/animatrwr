@@ -3675,7 +3675,7 @@ flowchart LR
 
 ### Other rendering experiments
 
-**Stencil outlines** — Explore a stencil mask in place of the current depth-biased outline pass. Check Bevy’s depth/stencil attachments and MSAA support, occlusion between characters, internal contours where limbs overlap, and transparent capture in Photographrwr and F12. A silhouette mask can lose internal contours. Compare visual quality and pass costs before deciding whether to retire the depth bias.
+**Stencil-assisted outlines** — After [Plan 25’s main-only comparison](plan_00025_compute_rasterisation.md#8d36--measure-main-only-rasterisation-and-outlines), consider a hardware alternative if Classic’s sharp edges remain desirable. A stencil test can mask interiors but cannot generate exterior pixels by itself. Compare a masked expansion or screen-space edge pass with the depth-biased reference. Count any second geometry draw, mask generation, attachment transitions and filtering. Test internal limb boundaries, per-owner width and colour, opaque occlusion, overlapping fades, 4× MSAA, Photographrwr and F12 alpha. Keep a visually different result as a separate style unless sample coverage, ownership and depth match Classic.
 
 **Deferred billboard comparisons** — If revisited, compare C1 with B for strip versus indexed instancing, C2 with C3 for six generated vertices versus four unique indexed corners, and C1 with C2 for the combined effects of instance size and vertex work.
 
