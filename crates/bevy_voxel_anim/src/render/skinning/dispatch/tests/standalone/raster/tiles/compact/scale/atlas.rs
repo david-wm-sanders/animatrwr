@@ -187,12 +187,29 @@ fn wave_audit() -> bool {
     std::env::var_os("RWR_WAVE_AUDIT").is_some()
 }
 
-fn first_writer(request: Option<&str>, features: wgpu::Features) -> bool {
-    match request {
-        None | Some("direct") => false,
-        Some("first") => features.contains(wgpu::Features::SUBGROUP),
+fn count_rounds(request: Option<&str>, features: wgpu::Features) -> u32 {
+    let rounds = match request {
+        None | Some("direct") => 0,
+        Some("first") => 1,
+        Some("2") => 2,
+        Some("3") => 3,
+        Some("4") => 4,
         Some(other) => panic!("unknown RWR_WAVE_COUNT {other}"),
+    };
+    if features.contains(wgpu::Features::SUBGROUP) {
+        rounds
+    } else {
+        0
     }
+}
+
+fn count_flags(rounds: u32, style: Style) -> String {
+    let layers = if style == Style::Classic {
+        ""
+    } else {
+        ",MAIN_ONLY"
+    };
+    format!("GROUPED_COUNT,ROUNDS_{rounds}{layers}")
 }
 
 fn wave_bytes(records: u64) -> u64 {
@@ -201,7 +218,7 @@ fn wave_bytes(records: u64) -> u64 {
 
 pub(crate) struct Kernels {
     trace_waves: bool,
-    grouped_count: bool,
+    count_rounds: u32,
     traversal: Traversal,
     pixels: ComputePipeline,
     split: ComputePipeline,
@@ -220,15 +237,15 @@ impl Kernels {
     fn for_style(gpu: &RenderResources, style: Style) -> Self {
         let trace_waves = wave_audit();
         let request = std::env::var("RWR_WAVE_COUNT").ok();
-        let grouped_count = first_writer(request.as_deref(), gpu.0.features());
-        if request.is_some() {
+        let count_rounds = count_rounds(request.as_deref(), gpu.0.features());
+        if let Some(mode) = request {
             eprintln!(
                 "wave_count,{}",
-                if grouped_count { "first" } else { "direct" }
+                if count_rounds == 0 { "direct" } else { &mode }
             );
         }
         assert!(
-            !grouped_count || !trace_waves,
+            count_rounds == 0 || !trace_waves,
             "audit the direct control separately"
         );
         if trace_waves {
@@ -251,20 +268,16 @@ impl Kernels {
         let packed = gpu.0.features().contains(features) && gpu.3.features().contains(features);
         Self {
             trace_waves,
-            grouped_count,
+            count_rounds,
             split: kernel(gpu, DISTRIBUTE, "shade_candidates", None),
             packed: packed.then(|| kernel(gpu, DISTRIBUTE, "shade_candidates", Some("PACKED"))),
             traversal: Traversal::Sample,
             pixels: kernel(gpu, ATLAS, "shade_actor_pixels", None),
-            count: if grouped_count {
-                let flags = if style == Style::Classic {
-                    "FIRST_WRITER"
-                } else {
-                    "MAIN_ONLY,FIRST_WRITER"
-                };
-                kernel(gpu, ATLAS, "count_grouped_tiles", Some(flags))
-            } else {
+            count: if count_rounds == 0 {
                 kernel(gpu, ATLAS, "count_actor_tiles", bins)
+            } else {
+                let flags = count_flags(count_rounds, style);
+                kernel(gpu, ATLAS, "count_grouped_tiles", Some(&flags))
             },
             scatter: kernel(gpu, ATLAS, "fill_actor_tiles", bins),
             shade: kernel(gpu, ATLAS, "shade_actor_tiles", None),
@@ -357,7 +370,7 @@ impl Page {
             (16, &directory),
             (17, depth),
         ];
-        let count_bins = if kernels.grouped_count {
+        let count_bins = if kernels.count_rounds != 0 {
             &counters[..]
         } else {
             &bins

@@ -63,22 +63,45 @@ fn visit_actor(region: Region, b: Candidate, rank: u32, scatter: bool) {
     }
 }
 
-// Plan 38, 3B.2. Keep the direct count and scatter as the reference.
-// Only the first destination groups its writers. All other tiles get one
-// increment per writer, even when several lanes share the same other tile.
-@if(FIRST_WRITER)
-fn count_first_writer(tile: u32, live: bool, lane: u32, fallback: u32) {
-    let leader = subgroupMin(select(0xffffffffu, lane, live));
-    // At an empty offset shuffle from a real executing lane, then write nothing.
-    let chosen = subgroupShuffle(tile, select(leader, fallback, leader == 0xffffffffu));
-    let member = live && tile == chosen;
-    let writers = subgroupAdd(u32(member));
-    if live && (!member || lane == leader) {
-        atomicAdd(&cursors[tile], select(1u, writers, member));
+// Plan 38, 3B.3. Each variant has a compile-time cap. All executing lanes
+// take part until the last round, even after their own destination retires.
+@if(GROUPED_COUNT)
+fn grouped_increment(tile: u32, live: bool, lane: u32, fallback: u32) -> u32 {
+    @if(ROUNDS_1) const rounds = 1u;
+    @if(ROUNDS_2) const rounds = 2u;
+    @if(ROUNDS_3) const rounds = 3u;
+    @if(ROUNDS_4) const rounds = 4u;
+    var pending = live;
+    var increment = 0u;
+    for (var i = 0u; i < rounds; i++) {
+        let leader = subgroupMin(select(0xffffffffu, lane, pending));
+        // Exhausted waves still shuffle from an executing lane.
+        let chosen = subgroupShuffle(tile, select(leader, fallback, leader == 0xffffffffu));
+        let member = pending && tile == chosen;
+        let writers = subgroupAdd(u32(member));
+        increment = select(increment, writers, lane == leader);
+        pending = pending && !member;
     }
+    // The leader writes once for its entire group. Every ungrouped writer
+    // still contributes one reference, including duplicate remaining tiles.
+    return select(increment, 1u, pending);
 }
 
-@if(FIRST_WRITER)
+// Isolated fixture. Skip the first lane and cycle through five destinations
+// so even cap four leaves a direct remainder. Report the addend per lane.
+@if(CHECK_GROUPS)
+@compute @workgroup_size(128)
+fn check_grouped_writes(@builtin(local_invocation_index) local: u32,
+                        @builtin(subgroup_invocation_id) lane: u32) {
+    let index = subgroupExclusiveAdd(1u);
+    let size = subgroupAdd(1u);
+    let amount = grouped_increment(index % 5u, index > 0u, lane, subgroupBroadcastFirst(lane));
+    atomicStore(&cursors[3u * local], index);
+    atomicStore(&cursors[3u * local + 1u], size);
+    atomicStore(&cursors[3u * local + 2u], amount);
+}
+
+@if(GROUPED_COUNT)
 @compute @workgroup_size(128)
 fn count_grouped_tiles(
     @builtin(global_invocation_id) thread: vec3<u32>,
@@ -113,7 +136,9 @@ fn count_grouped_tiles(
     for (var y = 0u; y < bounds.y; y++) {
         let row = base + y * region.extent.x;
         for (var x = 0u; x < bounds.x; x++) {
-            count_first_writer(row + x, x < span.x && y < span.y, lane, fallback);
+            let tile = row + x;
+            let amount = grouped_increment(tile, x < span.x && y < span.y, lane, fallback);
+            if amount > 0u { atomicAdd(&cursors[tile], amount); }
         }
     }
 }

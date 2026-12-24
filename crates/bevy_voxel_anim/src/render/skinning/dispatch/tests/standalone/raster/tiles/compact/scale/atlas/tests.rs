@@ -98,19 +98,31 @@ fn compact_dispatch_bounds_each_actor_before_summing() {
 }
 
 #[test]
-fn first_writer_requires_device_support_and_explicit_selection() {
+fn bounded_counting_requires_device_support_and_explicit_selection() {
     let waves = wgpu::Features::SUBGROUP;
-    assert!(!first_writer(None, waves));
-    assert!(!first_writer(Some("direct"), waves));
-    assert!(!first_writer(Some("first"), wgpu::Features::empty()));
-    assert!(first_writer(Some("first"), waves));
-    for flags in ["FIRST_WRITER", "MAIN_ONLY,FIRST_WRITER"] {
-        let module = validate(ATLAS, Some(flags)).unwrap();
-        assert_eq!(
-            kernel_bindings(&module, "count_grouped_tiles"),
-            [3, 4, 7, 16]
-        );
+    assert_eq!(count_rounds(None, waves), 0);
+    assert_eq!(count_rounds(Some("direct"), waves), 0);
+    for (mode, cap) in [("first", 1), ("2", 2), ("3", 3), ("4", 4)] {
+        assert_eq!(count_rounds(Some(mode), wgpu::Features::empty()), 0);
+        assert_eq!(count_rounds(Some(mode), waves), cap);
+        for style in [Style::Classic, Style::Main] {
+            let flags = count_flags(cap, style);
+            let module = validate(ATLAS, Some(&flags)).unwrap();
+            assert_eq!(
+                kernel_bindings(&module, "count_grouped_tiles"),
+                [3, 4, 7, 16]
+            );
+        }
+        let flags = format!("{},CHECK_GROUPS", count_flags(cap, Style::Main));
+        let probe = validate(ATLAS, Some(&flags)).unwrap();
+        assert_eq!(kernel_bindings(&probe, "check_grouped_writes"), [4]);
     }
+}
+
+#[test]
+#[should_panic(expected = "unknown RWR_WAVE_COUNT")]
+fn reject_unqualified_grouping_cap() {
+    count_rounds(Some("5"), wgpu::Features::SUBGROUP);
 }
 
 #[test]
@@ -241,6 +253,30 @@ fn inspect_pair(renderer: &Rasteriser, k: &Kernels, depth: &Buffer) {
     assert!(run(gpu, k, &page, 0).iter().all(|&key| key == EMPTY));
 }
 
+// Tile totals alone would also pass if every lane silently wrote directly.
+// Check each elected leader, retired follower and remaining direct writer.
+fn inspect_grouped_writes(renderer: &Rasteriser, cap: u32) {
+    let gpu = &renderer.gpu;
+    let flags = format!("{},CHECK_GROUPS", count_flags(cap, Style::Main));
+    let pipeline = kernel(gpu, ATLAS, "check_grouped_writes", Some(&flags));
+    let output = renderer.storage(bytemuck::cast_slice(&[[u32::MAX; 3]; 128]));
+    let group = bind(gpu, &pipeline, &[(4, &output)]);
+    let mut encoder = gpu.0.create_command_encoder(&default());
+    dispatch(&mut encoder, &pipeline, &group, UVec3::ONE);
+    gpu.1.submit([encoder.finish()]);
+    for &[index, size, amount] in words(gpu, &output).as_chunks::<3>().0 {
+        assert!(index < size && size <= 128);
+        let expected = if index == 0 {
+            0
+        } else if index <= cap {
+            1 + (size - 1 - index) / 5
+        } else {
+            u32::from((index - 1) % 5 >= cap)
+        };
+        assert_eq!(amount, expected, "cap {cap}, writer {index} of {size}");
+    }
+}
+
 // Count before scan resets the cursors. A sparse wave starts with a hole,
 // then visits tiles A, B, A. The second workgroup has only five valid ranks.
 fn inspect_sparse_counts(renderer: &Rasteriser, k: &Kernels, depth: &Buffer) {
@@ -269,6 +305,19 @@ fn inspect_sparse_counts(renderer: &Rasteriser, k: &Kernels, depth: &Buffer) {
     gpu.1.submit([encoder.finish()]);
     assert_eq!(words(gpu, &page.status), [0]);
     assert_eq!(words(gpu, &page.cursors), [4, 2, 1, 3]);
+
+    // Keep the other three real counters. Force their sum to overflow
+    // without allocating billions of references. Scatter must stay idle.
+    gpu.1
+        .write_buffer(&page.cursors, 0, bytemuck::bytes_of(&u32::MAX));
+    let untouched = [u32::MAX; 10];
+    gpu.1
+        .write_buffer(&page.ids, 0, bytemuck::cast_slice(&untouched));
+    let mut encoder = gpu.0.create_command_encoder(&default());
+    page.scan_and_shade(&mut encoder, k, &mut |_| {}, |_| {});
+    gpu.1.submit([encoder.finish()]);
+    assert_eq!(words(gpu, &page.status), [1]);
+    assert_eq!(words(gpu, &page.ids), untouched);
 }
 
 fn inspect_main(renderer: &Rasteriser, k: &Kernels, depth: &Buffer) {
@@ -347,6 +396,9 @@ fn verify_actor_tiles() {
         app.update();
     }
     let mut main = Kernels::for_style(gpu, Style::Main);
+    if main.count_rounds != 0 {
+        inspect_grouped_writes(&renderer, main.count_rounds);
+    }
     inspect_sparse_counts(&renderer, &main, &depth);
     for traversal in std::iter::once(Traversal::Sample).chain(alternatives(&main)) {
         main.traversal = traversal;
