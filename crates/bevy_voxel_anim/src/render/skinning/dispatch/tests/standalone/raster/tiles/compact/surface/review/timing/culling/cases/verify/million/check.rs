@@ -94,6 +94,7 @@ pub(super) fn verify(run: &Run, gpu: &RenderResources, case: &Case, step: usize)
     assert!(lit > 0);
     assert_eq!(overlap > 0, case.overlap);
     eprintln!("verified,{step},{refs},{maximum},{lit},{overlap}");
+    eprintln!("image,{step},{}", blake3::hash(&image));
     if step == 0
         && let Some(path) = std::env::var_os("RWR_SCALE_CAPTURE")
     {

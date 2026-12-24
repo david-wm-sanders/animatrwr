@@ -1,5 +1,6 @@
 //! 8B.4. One workload per supervised child. The four phases are rebuilt
 //! for every frame. Only fixed-capacity GPU resources survive the drain.
+mod bindings;
 mod check;
 use super::*;
 use clock::{Clock, N, WARM};
@@ -16,7 +17,16 @@ use scale::{
 const PHASE_COUNT: usize = 4;
 const LABELS: [usize; 5] = [SKIN, PROJECT_VIEW, BIN, SHADE_VIEW, RESOLVE];
 
+#[derive(Clone, Copy, PartialEq)]
+enum Motion {
+    Fixed,
+    Camera,
+    Actor,
+}
+
 struct Case {
+    persistent: bool,
+    motion: Motion,
     name: String,
     fixture: Fixture,
     model: VoxelModelAsset,
@@ -47,7 +57,20 @@ impl Case {
             };
             Fixture::million(shape, geometry)
         };
+        let persistent = match std::env::var("RWR_SCALE_BINDINGS").as_deref() {
+            Ok("persistent") => true,
+            Err(_) | Ok("fresh") => false,
+            _ => panic!("unknown projection binding mode"),
+        };
+        let motion = match std::env::var("RWR_SCALE_MOTION").as_deref() {
+            Err(_) | Ok("fixed") => Motion::Fixed,
+            Ok("camera") => Motion::Camera,
+            Ok("actor") => Motion::Actor,
+            _ => panic!("unknown motion"),
+        };
         Self {
+            persistent,
+            motion,
             name,
             fixture,
             model,
@@ -63,11 +86,20 @@ impl Case {
         self.fixture.animate(sampler, &self.model, &self.clip, time)
     }
 
-    fn scene<'a>(&self, draws: &'a [Instance]) -> Scene<'a> {
+    fn scene<'a>(&self, draws: &'a mut [Instance], step: usize) -> Scene<'a> {
+        // The same four steps drive preflight, validation and measurement.
+        // Keep phase zero identical to the established camera and transforms.
+        let shift = [0., 0.5, -0.5, 0.25][step % PHASE_COUNT];
+        let mut camera = preflight::camera();
+        match self.motion {
+            Motion::Fixed => {}
+            Motion::Camera => camera.view.translation.x += shift,
+            Motion::Actor => draws[draws.len() / 2].world.w_axis.x += shift,
+        }
         let scene = Scene::new(
             draws,
             posed_bounds(draws, &self.fixture.bounds),
-            vec![View::new(preflight::camera(), vec![true; draws.len()])],
+            vec![View::new(camera, vec![true; draws.len()])],
         );
         // This comparison intentionally keeps every point. Reject changes
         // in visibility instead of timing an incomplete workload.
@@ -135,6 +167,7 @@ impl Setup {
 
 struct Run {
     scratch: Scratch,
+    persistent: Option<bindings::Persistent>,
     bones: Buffer,
     jobs: Buffer,
     skin: BindGroup,
@@ -160,8 +193,8 @@ impl Run {
         let mut plans = Vec::new();
         for i in 0..PHASE_COUNT {
             let poses = case.animate(&mut sampler, i);
-            let draws = fixture.draws(&poses, case.overlap);
-            let scene = case.scene(&draws);
+            let mut draws = fixture.draws(&poses, case.overlap);
+            let scene = case.scene(&mut draws, i);
             plans.push(case.plan(gpu, &scene, size_of_val(poses.as_slice()) as u64));
         }
         let (plan, bytes) = plans.into_iter().max_by_key(|(p, _)| p.bytes()).unwrap();
@@ -183,8 +216,12 @@ impl Run {
         );
         let live = Live::new(r, plan, &scratch.points, &jobs, &scratch.records[0]);
         let status = writable(gpu, u64::from(count(WARM + 2 * N)) * 4);
+        let persistent = case
+            .persistent
+            .then(|| bindings::Persistent::new(pipes, &scratch, &draws));
         Self {
             scratch,
+            persistent,
             bones,
             jobs,
             skin,
@@ -242,14 +279,18 @@ impl Run {
             count(jobs.len()),
         );
         let before = replay.calls;
-        setup.projection = self.scratch.prepare_projection::<TRACE>(
-            &mut replay,
-            pipes,
-            scene.draws,
-            &scene.views,
-            &scene.visible,
-            ProjectionMode::Normal,
-        );
+        if let Some(persistent) = &mut self.persistent {
+            persistent.project(pipes, &self.scratch, scene, &mut replay);
+        } else {
+            setup.projection = self.scratch.prepare_projection::<TRACE>(
+                &mut replay,
+                pipes,
+                scene.draws,
+                &scene.views,
+                &scene.visible,
+                ProjectionMode::Normal,
+            );
+        }
         if TRACE {
             setup.dispatches = replay.calls - before;
             setup.projection_end = now.elapsed().as_nanos();
@@ -276,8 +317,8 @@ impl Run {
             let now = Instant::now();
             let poses = case.animate(&mut sampler, step);
             let pose_ns = now.elapsed().as_nanos();
-            let draws = case.fixture.draws(&poses, case.overlap);
-            let scene = case.scene(&draws);
+            let mut draws = case.fixture.draws(&poses, case.overlap);
+            let scene = case.scene(&mut draws, step);
             let (replay, setup) = self.encode::<TRACE>(pipes, case, &scene, poses, step, now);
             let mut e = gpu.0.create_command_encoder(&default());
             stamp(&mut e, 0);
@@ -324,7 +365,17 @@ impl Run {
                 setup.report(sample, *pose, *encode);
             }
         }
-        clock.report(gpu, &case.name, if TRACE { "cpu-setup" } else { "live" });
+        if let Some(slots) = &self.persistent {
+            slots.report(case.motion);
+        }
+        let label = if TRACE {
+            "cpu-setup"
+        } else if case.persistent {
+            "persistent"
+        } else {
+            "live"
+        };
+        clock.report(gpu, &case.name, label);
     }
 }
 

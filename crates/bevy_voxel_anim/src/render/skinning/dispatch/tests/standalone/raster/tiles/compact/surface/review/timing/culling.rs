@@ -371,6 +371,28 @@ impl Scratch {
         self.prepare_projection::<false>(replay, pipes, draws, views, selected, mode);
     }
 
+    fn projection_draw(&self, camera: &Camera, i: usize, d: &Instance, phase: u32) -> Draw {
+        let transform = camera.view;
+        Draw {
+            clip_from_world: camera.projection.get_clip_from_view()
+                * transform.to_matrix().inverse(),
+            world_from_local: d.world,
+            size: camera.size,
+            point_start: count(d.points.start),
+            centre_start_or_layers: self.starts[i],
+            count: count(d.points.len()),
+            flags: d.flags,
+            phase,
+            rank_start: self.starts[i] * 2,
+            outline_shift: (*transform.forward() * 2.5).to_array(),
+            outline_color: 0xff00_0000,
+            right: transform.right().to_array(),
+            widths: d.widths,
+            up: transform.up().to_array(),
+            samples: SAMPLES,
+        }
+    }
+
     fn prepare_projection<const TRACE: bool>(
         &self,
         replay: &mut Replay,
@@ -394,7 +416,6 @@ impl Scratch {
         let mut clear = Vec::new();
         for (v, view) in views.iter().enumerate() {
             let camera = &view.camera;
-            let transform = camera.view;
             let records = &self.records[v];
             replay.bytes += records.size();
             // A rejected draw must leave zero footprints for the flat bin scan.
@@ -414,24 +435,7 @@ impl Scratch {
                 if groups_x == 0 {
                     continue;
                 }
-                let params = Draw {
-                    clip_from_world: camera.projection.get_clip_from_view()
-                        * transform.to_matrix().inverse(),
-                    world_from_local: d.world,
-                    size: camera.size,
-                    point_start: count(d.points.start),
-                    centre_start_or_layers: self.starts[i],
-                    count: count(d.points.len()),
-                    flags: d.flags,
-                    phase,
-                    rank_start: self.starts[i] * 2,
-                    outline_shift: (*transform.forward() * 2.5).to_array(),
-                    outline_color: 0xff00_0000,
-                    right: transform.right().to_array(),
-                    widths: d.widths,
-                    up: transform.up().to_array(),
-                    samples: SAMPLES,
-                };
+                let params = self.projection_draw(camera, i, d, phase);
                 let params = costs
                     .uniforms
                     .measure::<TRACE, _>(|| params.uniform(&gpu.0));
@@ -461,23 +465,32 @@ impl Scratch {
                 groups.push((group, groups_x));
             }
         }
-        replay.calls += count(groups.len());
-        replay.labels.push(PROJECT_VIEW);
-        replay.steps.push(Box::new(move |e, stamp| {
-            for b in &clear {
-                e.clear_buffer(b, 0, None);
-            }
-            let mut pass = e.begin_compute_pass(&default());
-            pass.set_pipeline(&pipeline);
-            for (group, n) in &groups {
-                pass.set_bind_group(0, &**group, &[]);
-                pass.dispatch_workgroups(*n, 2, 1);
-            }
-            drop(pass);
-            stamp(e);
-        }));
+        queue_projection(replay, pipeline, groups, clear);
         costs
     }
+}
+
+fn queue_projection(
+    replay: &mut Replay,
+    pipeline: ComputePipeline,
+    groups: Vec<(BindGroup, u32)>,
+    clear: Vec<Buffer>,
+) {
+    replay.calls += count(groups.len());
+    replay.labels.push(PROJECT_VIEW);
+    replay.steps.push(Box::new(move |e, stamp| {
+        for b in &clear {
+            e.clear_buffer(b, 0, None);
+        }
+        let mut pass = e.begin_compute_pass(&default());
+        pass.set_pipeline(&pipeline);
+        for (group, n) in &groups {
+            pass.set_bind_group(0, &**group, &[]);
+            pass.dispatch_workgroups(*n, 2, 1);
+        }
+        drop(pass);
+        stamp(e);
+    }));
 }
 
 #[test]
