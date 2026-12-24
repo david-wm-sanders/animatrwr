@@ -187,12 +187,21 @@ fn wave_audit() -> bool {
     std::env::var_os("RWR_WAVE_AUDIT").is_some()
 }
 
+fn first_writer(request: Option<&str>, features: wgpu::Features) -> bool {
+    match request {
+        None | Some("direct") => false,
+        Some("first") => features.contains(wgpu::Features::SUBGROUP),
+        Some(other) => panic!("unknown RWR_WAVE_COUNT {other}"),
+    }
+}
+
 fn wave_bytes(records: u64) -> u64 {
     records / RECORD * 8
 }
 
 pub(crate) struct Kernels {
     trace_waves: bool,
+    grouped_count: bool,
     traversal: Traversal,
     pixels: ComputePipeline,
     split: ComputePipeline,
@@ -210,6 +219,18 @@ impl Kernels {
 
     fn for_style(gpu: &RenderResources, style: Style) -> Self {
         let trace_waves = wave_audit();
+        let request = std::env::var("RWR_WAVE_COUNT").ok();
+        let grouped_count = first_writer(request.as_deref(), gpu.0.features());
+        if request.is_some() {
+            eprintln!(
+                "wave_count,{}",
+                if grouped_count { "first" } else { "direct" }
+            );
+        }
+        assert!(
+            !grouped_count || !trace_waves,
+            "audit the direct control separately"
+        );
         if trace_waves {
             assert!(
                 std::env::var_os("RWR_TIER_PILOT").is_some()
@@ -230,11 +251,21 @@ impl Kernels {
         let packed = gpu.0.features().contains(features) && gpu.3.features().contains(features);
         Self {
             trace_waves,
+            grouped_count,
             split: kernel(gpu, DISTRIBUTE, "shade_candidates", None),
             packed: packed.then(|| kernel(gpu, DISTRIBUTE, "shade_candidates", Some("PACKED"))),
             traversal: Traversal::Sample,
             pixels: kernel(gpu, ATLAS, "shade_actor_pixels", None),
-            count: kernel(gpu, ATLAS, "count_actor_tiles", bins),
+            count: if grouped_count {
+                let flags = if style == Style::Classic {
+                    "FIRST_WRITER"
+                } else {
+                    "MAIN_ONLY,FIRST_WRITER"
+                };
+                kernel(gpu, ATLAS, "count_grouped_tiles", Some(flags))
+            } else {
+                kernel(gpu, ATLAS, "count_actor_tiles", bins)
+            },
             scatter: kernel(gpu, ATLAS, "fill_actor_tiles", bins),
             shade: kernel(gpu, ATLAS, "shade_actor_tiles", None),
             scan: [SCAN, TOTALS, OFFSETS].map(|i| kernel(gpu, SOURCE, ENTRIES[i], None)),
@@ -308,14 +339,11 @@ impl Page {
         let wave_tags = kernels
             .trace_waves
             .then(|| allocate(wave_bytes(rank_bytes)));
-        let mut bins = vec![
-            (3, records),
-            (4, &cursors),
-            (5, &headers),
-            (7, &status),
-            (8, &ids),
-            (16, &directory),
-        ];
+        // Only the direct path shares its bindings with scatter. The grouped
+        // counter never touches post-scan headers or IDs.
+        let counters = [(3, records), (4, &cursors), (7, &status), (16, &directory)];
+        let mut bins = counters.to_vec();
+        bins.extend([(5, &headers), (8, &ids)]);
         if let Some(tags) = &wave_tags {
             bins.push((18, tags));
         }
@@ -329,8 +357,13 @@ impl Page {
             (16, &directory),
             (17, depth),
         ];
+        let count_bins = if kernels.grouped_count {
+            &counters[..]
+        } else {
+            &bins
+        };
         let groups = [
-            bind(gpu, &kernels.count, &bins),
+            bind(gpu, &kernels.count, count_bins),
             bind(
                 gpu,
                 &kernels.scan[0],

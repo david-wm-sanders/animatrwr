@@ -63,6 +63,61 @@ fn visit_actor(region: Region, b: Candidate, rank: u32, scatter: bool) {
     }
 }
 
+// Plan 38, 3B.2. Keep the direct count and scatter as the reference.
+// Only the first destination groups its writers. All other tiles get one
+// increment per writer, even when several lanes share the same other tile.
+@if(FIRST_WRITER)
+fn count_first_writer(tile: u32, live: bool, lane: u32, fallback: u32) {
+    let leader = subgroupMin(select(0xffffffffu, lane, live));
+    // At an empty offset shuffle from a real executing lane, then write nothing.
+    let chosen = subgroupShuffle(tile, select(leader, fallback, leader == 0xffffffffu));
+    let member = live && tile == chosen;
+    let writers = subgroupAdd(u32(member));
+    if live && (!member || lane == leader) {
+        atomicAdd(&cursors[tile], select(1u, writers, member));
+    }
+}
+
+@if(FIRST_WRITER)
+@compute @workgroup_size(128)
+fn count_grouped_tiles(
+    @builtin(global_invocation_id) thread: vec3<u32>,
+    @builtin(subgroup_invocation_id) lane: u32,
+) {
+    let region = regions[thread.y];
+    @if(MAIN_ONLY) let count = region.count;
+    @if(!MAIN_ONLY) let count = 2u * region.count;
+    // Mirror visit_actor's half-open bounds. Invalid lanes keep an empty
+    // span so tails never read the next actor or skip the wave operations.
+    var base = 0u;
+    var span = vec2<u32>(0u);
+    if thread.x < count {
+        let b = records[region.first + thread.x];
+        if all(b.hi > b.lo) {
+            let start = b.lo / (256u * TILE);
+            let last = (b.hi - vec2<u32>(1u)) / (256u * TILE);
+            if any(start < region.origin) || any(last >= region.origin + region.extent) {
+                atomicStore(&failed, 3u);
+            } else {
+                let local = start - region.origin;
+                base = region.base + local.y * region.extent.x + local.x;
+                span = last - start + vec2<u32>(1u);
+            }
+        }
+    }
+
+    // Iterate offsets together, even if the widest and tallest footprints
+    // belong to different lanes. Only live lanes may index the cursor array.
+    let fallback = subgroupBroadcastFirst(lane);
+    let bounds = subgroupMax(span);
+    for (var y = 0u; y < bounds.y; y++) {
+        let row = base + y * region.extent.x;
+        for (var x = 0u; x < bounds.x; x++) {
+            count_first_writer(row + x, x < span.x && y < span.y, lane, fallback);
+        }
+    }
+}
+
 @compute @workgroup_size(128)
 fn count_actor_tiles(
     @builtin(global_invocation_id) thread: vec3<u32>,

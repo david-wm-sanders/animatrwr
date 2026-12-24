@@ -1,6 +1,6 @@
 # animatrwr — Vulkan subgroups and DX12 waves
 
-**Status** — Checkpoint A approved · Stage 3A complete · Stage 3B grouping replay next · Independent of [Plan 25, Stage 7D](plan_00025_compute_rasterisation.md#7d--test-hierarchical-depth-rejection)
+**Status** — Checkpoint A approved · Stage 3B.2 complete · Bounded counting next · Independent of [Plan 25, Stage 7D](plan_00025_compute_rasterisation.md#7d--test-hierarchical-depth-rejection)
 
 Can nearby shader invocations share enough work to make a previously expensive rendering strategy worthwhile? Start with the measured cost of projection. Revisit culling, atomic contention and tile construction only where the workload offers a reason to expect a gain.
 
@@ -12,7 +12,7 @@ A subgroup (Vulkan) or wave (DX12) lets active invocations within a workgroup ex
 | --- | --- | --- |
 | 1 | [Which operations actually run?](#stage-1--qualify-the-shader-path) | [Verified · A approved](#qualification-results--01063a1-plus-stage-1) |
 | 2 | [Can we keep projection contiguous?](#stage-2--revisit-projection-and-culling) | Deferred · B |
-| 3 | [Can we combine competing writes?](#stage-3--reduce-atomic-contention) | [3A measured](#3a-results--actual-wave-membership) · [3B grouping next](#3b--first-writer-and-bounded-multi-round-grouping) |
+| 3 | [Can we combine competing writes?](#stage-3--reduce-atomic-contention) | [3A measured](#3a-results--actual-wave-membership) · [3B.1 replay](#3b1-results--bounded-grouping-replay) · [3B.2 verified](#3b2-results--first-writer-counting) · [3B.3 next](#3b--first-writer-and-bounded-multi-round-grouping) |
 | 4 | [Where else would cooperation help?](#stage-4--revisit-tile-and-depth-work) | Conditional |
 | 5 | [Should any variant ship?](#stage-5--review-cost-and-portability) | Pending · C |
 
@@ -134,11 +134,48 @@ For each tile-loop iteration, start with all lanes that have a valid write. In e
 
 Perfect grouping costs one atomic per distinct address. Use it as an upper bound on savings. In the example, a fourth round adds work without saving another atomic.
 
-- [ ] **3B.1 · Replay before implementing.** Extend the [3A replay](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/tests/standalone/raster/tiles/compact/scale/atlas/live/work/waves.rs) to order destinations by their lowest participating lane. Repeat the supervised pilot with the existing hash references. The aggregate CSV omits lane order. Report weighted savings and the extra savings per round for caps 1–4 in count and scatter separately. Cross-check cap 1 and the ideal bound against 3A. Include all-distinct, unanimous, sparse and empty inputs.
-- [ ] **3B.2 · First-writer counting.** Implement cap 1 in the standalone count shader. Elect the minimum pending lane, shuffle its address and count matches. Only the elected lane adds the count. Keep collectives uniform through multi-tile loops, including rejected and tail lanes. Use neutral values and a valid shuffle source when nobody writes. Preserve the direct kernel on devices without subgroup support.
+- [x] **3B.1 · Replay before implementing.** Extend the [3A replay](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/tests/standalone/raster/tiles/compact/scale/atlas/live/work/waves.rs) to order destinations by their lowest participating lane. Repeat the supervised pilot with the existing hash references. The aggregate CSV omits lane order. Report weighted savings and the extra savings per round for caps 1–4 in count and scatter separately. Cross-check cap 1 and the ideal bound against 3A. Include all-distinct, unanimous, sparse and empty inputs.
+- [x] **3B.2 · First-writer counting.** Implement cap 1 in the standalone count shader. Elect the minimum pending lane, shuffle its address and count matches. Only the elected lane adds the count. Keep collectives uniform through multi-tile loops, including rejected and tail lanes. Use neutral values and a valid shuffle source when nobody writes. Preserve the direct kernel on devices without subgroup support.
 - [ ] **3B.3 · Bounded counting.** Test fixed caps 2, 3 and 4 in the same WESL path, re-electing among pending lanes each round. Check that each reference contributes exactly once, including the direct remainder. Compare tile counts, overflow handling, scan offsets, winners and image hashes with direct writes. Keep projection, point ranges and the scatter kernel fixed.
 - [ ] **3B.4 · Review before scatter.** Follow the [timing protocol](#stage-5--review-cost-and-portability) with tracing disabled on Vulkan and DX12. Compare count, total binning and whole-frame times against direct writes and cap 1. Prioritise the changing roster, full and partial grids. Check close-up regressions and million-point controls. Prefer the smallest cap that delivers a repeatable gain. Keep direct writes if none pays off.
 - [ ] **3B.5 · Conditional scatter trial.** If counting justifies it, reserve a contiguous range with one atomic per group. Shuffle the returned base from the elected lane and add each member’s exclusive rank. Compare with grouped counting alone. Check capacities, gaps, duplicate slots and each tile’s multiset of original candidate IDs before comparing final images.
+
+### 3B.1 results · Bounded grouping replay
+
+**Two rounds are the strongest candidate to test after first-writer counting.** On the changing roster the second round adds 23.60 percentage points of potential savings, the third adds 9.13 and the fourth adds 2.67. The partial grid still gains 8.20 points in round four. Keep all four caps in the comparison. For the near cowboy four rounds still require over 92% of the original atomic adds. Check this scene for regressions.
+
+The table shows **cumulative atomic increments avoided** relative to one per reference. The ideal column groups every distinct destination once per wave and tile-loop iteration. These are replay estimates. The GPU still issued direct atomics throughout.
+
+| Scene | First writer | Cap 2 | Cap 3 | Cap 4 | Ideal |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Changing roster | 51.35% | 74.96% | 84.09% | 86.76% | 87.27% |
+| Full grid | 51.36% | 75.22% | 84.36% | 86.86% | 87.38% |
+| Partial grid | 20.93% | 36.74% | 48.38% | 56.58% | 70.19% |
+| Near cowboy | 2.05% | 3.69% | 5.48% | 7.44% | 24.53% |
+| Far cowboy | 31.71% | 55.03% | 68.65% | 74.55% | 79.18% |
+| Crossing pair | 3.06% | 5.53% | 8.18% | 10.89% | 30.72% |
+| Five characters | 5.75% | 11.58% | 17.65% | 23.28% | 54.90% |
+| 1 M · Many | 53.85% | 87.59% | 91.29% | 91.63% | 91.68% |
+| 1 M · Dense | 51.96% | 87.73% | 91.26% | 91.74% | 91.80% |
+| 5 M · Overlap | 66.21% | 91.82% | 92.96% | 93.21% | 93.22% |
+
+[Counts and marginal gains](ref/plan_00038_wave_groups.csv) separate count and scatter on each backend. All four sets agreed for every scene on this 32-lane adapter. Each pass on each API covered 55,894,799 references across the ten scenes. For each tile-loop iteration, sort the matching sets by their lowest lane. Set `i` saves its size minus one in grouping round `i`. Sum these savings over the four phases and all pages before dividing by total references. A singleton uses its turn even when a later set is larger.
+
+**Verification · `2de60ad` plus the CPU replay.** Repeated the [3A pilot](#3a-results--actual-wave-membership) on the same RTX 5070 Ti with driver 617.42. Used the Stage 1 release commands with [ATL on the process library path](plan_00025_compute_rasterisation.md#35a-results) and `RWR_CROSS_PAGE=1` for the five-page overlap. The replay emits `wave_groups,pass,round1,round2,round3,round4` with marginal savings for each page. All 20 supervised processes recovered, with peak growth of 515 MiB. Logs are under `target/subgroups/2de60ad/`.
+
+All 80 image hashes matched the approved Plan 25 references. The original wave statistics, including first-writer and ideal totals, matched 3A across 112 page evaluations in both passes. Posed centres, projections, headers, tile totals, coverage and winner checks also matched. Formatting passed. The release suite passed 240 tests with 149 ignored. The active cases covered sparse and empty input, unanimous and distinct destinations, and a large fifth group beyond the cap. Clippy retained 45 existing warnings.
+
+### 3B.2 results · First-writer counting
+
+The [standalone count shader](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/tests/standalone/raster/tiles/compact/scale/atlas.wesl) groups one destination per wave at each tile offset. The lowest writing lane adds its group's size. Other destinations still receive individual increments. Lanes with empty spans take part in the collectives. An offset with no writers shuffles from an executing lane and issues no atomic. Scan, scatter and production rendering are unchanged.
+
+**Reproduce.** Use the [3B.1 release build and pilot inputs](#3b1-results--bounded-grouping-replay) with `RWR_WAVE_AUDIT` unset. Under the Stage 1 supervisor, run `verify_actor_tiles` with `RWR_WAVE_COUNT=direct` and `first` separately on each backend. Then run the ten `profile_tier` pilots per backend with `first`. Check for `wave_count,first` in stderr. The [harness](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/tests/standalone/raster/tiles/compact/scale/atlas.rs) defaults to direct counting and falls back to it without device `SUBGROUP` support. Trials require split projection and counting.
+
+**Verification · `2de60ad` plus 3B.1 and 3B.2.** The [sparse fixture](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/tests/standalone/raster/tiles/compact/scale/atlas/tests.rs) returned pre-scan counts `[4, 2, 1, 3]` for both paths on Vulkan and DX12. It exercises mixed addresses, an empty offset and a five-rank tail. Classic and main-only checks covered depth ties, insufficient list capacity, edge clipping and rejected pages with subsequent reuse.
+
+All 80 image hashes matched the approved references. All 112 page evaluations matched the 3B.1 direct control for projected records and header hashes (tile counts and scan offsets). Coverage, winner checks and posed centres also agreed. All 24 final supervised runs recovered with peak growth of 478 MiB. Logs are under `target/subgroups/2de60ad-first/` with executable hash prefix `47a8f20a`. Formatting passed, 241 release tests passed with 149 ignored, and Clippy retained 45 existing warnings.
+
+Only the RTX 5070 Ti’s 32-lane waves were available. Fallback selection was unit tested. These checks establish correctness on the tested hardware. Compare GPU costs in 3B.4 after implementing the bounded variants.
 
 ## Stage 4 — Revisit tile and depth work
 
@@ -164,6 +201,8 @@ Perfect grouping costs one atomic per distinct address. Use it as an upper bound
 | Review | Evidence | Decision |
 | --- | --- | --- |
 | A · Capabilities | `01063a1` plus [Stage 1](#qualification-results--01063a1-plus-stage-1) · 106,372 lane reports across four supervised runs | Approved the 32-bit set and unchanged fallback. Defer Stage 2. Measure tile agreement first in Stage 3. |
+| 3B.1 · Bounded replay | [Four caps](#3b1-results--bounded-grouping-replay) · 20 supervised runs | Test first-writer counting next. Compare cap 2 first among the bounded variants. |
+| 3B.2 · First writer | [Count-only comparison](#3b2-results--first-writer-counting) · 80 matching images | Keep the opt-in path for comparison with caps 2–4. Leave scatter direct. |
 | B · Projection and culling | | |
 | 3A · Tile agreement | [Wave replay](#3a-results--actual-wave-membership) · 80 matching images | Pursue caps 1–4 in counting. Review timings before scatter. |
 | C · Adoption | | |

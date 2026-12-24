@@ -98,6 +98,22 @@ fn compact_dispatch_bounds_each_actor_before_summing() {
 }
 
 #[test]
+fn first_writer_requires_device_support_and_explicit_selection() {
+    let waves = wgpu::Features::SUBGROUP;
+    assert!(!first_writer(None, waves));
+    assert!(!first_writer(Some("direct"), waves));
+    assert!(!first_writer(Some("first"), wgpu::Features::empty()));
+    assert!(first_writer(Some("first"), waves));
+    for flags in ["FIRST_WRITER", "MAIN_ONLY,FIRST_WRITER"] {
+        let module = validate(ATLAS, Some(flags)).unwrap();
+        assert_eq!(
+            kernel_bindings(&module, "count_grouped_tiles"),
+            [3, 4, 7, 16]
+        );
+    }
+}
+
+#[test]
 fn tiled_shader_bindings() {
     for flags in ["WAVE_AUDIT", "MAIN_ONLY,WAVE_AUDIT"] {
         let traced = validate(ATLAS, Some(flags)).unwrap();
@@ -225,6 +241,36 @@ fn inspect_pair(renderer: &Rasteriser, k: &Kernels, depth: &Buffer) {
     assert!(run(gpu, k, &page, 0).iter().all(|&key| key == EMPTY));
 }
 
+// Count before scan resets the cursors. A sparse wave starts with a hole,
+// then visits tiles A, B, A. The second workgroup has only five valid ranks.
+fn inspect_sparse_counts(renderer: &Rasteriser, k: &Kernels, depth: &Buffer) {
+    let gpu = &renderer.gpu;
+    let mut ranks = [[0; 6]; 133];
+    ranks[1] = square(8, 8, 1, 0.5);
+    ranks[2] = square(16, 8, 1, 0.5);
+    ranks[3] = ranks[1];
+    // Separate horizontal and vertical crossings leave offset (1,1)
+    // empty even though the wave covers two columns and two rows.
+    ranks[4] = square(16, 16, 1, 0.5);
+    ranks[5] = square(15, 8, 2, 0.5);
+    ranks[6] = square(8, 15, 2, 0.5);
+    ranks[129] = square(16, 16, 1, 0.5);
+    ranks[132] = ranks[129];
+    let records = renderer.storage(bytemuck::cast_slice(&ranks));
+    let request = Request {
+        points: 133,
+        ..pair()[0]
+    };
+    let layout = Layout::for_style(SIZE, &[request], 10, &LIMITS, Style::Main).unwrap();
+    let page = Page::prepare(renderer, k, layout, &records, depth).unwrap();
+    let mut encoder = gpu.0.create_command_encoder(&default());
+    page.reset_bins(&mut encoder);
+    page.count(&mut encoder, k);
+    gpu.1.submit([encoder.finish()]);
+    assert_eq!(words(gpu, &page.status), [0]);
+    assert_eq!(words(gpu, &page.cursors), [4, 2, 1, 3]);
+}
+
 fn inspect_main(renderer: &Rasteriser, k: &Kernels, depth: &Buffer) {
     let same = square(16, 16, 2, 0.6);
     let ranks = [same, same, square(16, 16, 2, 0.4)];
@@ -301,6 +347,7 @@ fn verify_actor_tiles() {
         app.update();
     }
     let mut main = Kernels::for_style(gpu, Style::Main);
+    inspect_sparse_counts(&renderer, &main, &depth);
     for traversal in std::iter::once(Traversal::Sample).chain(alternatives(&main)) {
         main.traversal = traversal;
         inspect_main(&renderer, &main, &depth);

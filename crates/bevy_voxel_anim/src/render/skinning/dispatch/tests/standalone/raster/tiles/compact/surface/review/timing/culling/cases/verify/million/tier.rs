@@ -513,8 +513,10 @@ impl Runner {
     fn new(tier: &Tier, pipes: &Pipelines, trial: Trial) -> Self {
         let fused = trial.fused;
         assert!(
-            !fused || std::env::var_os("RWR_WAVE_AUDIT").is_none(),
-            "wave trace requires split counting"
+            !fused
+                || (std::env::var_os("RWR_WAVE_AUDIT").is_none()
+                    && std::env::var_os("RWR_WAVE_COUNT").is_none()),
+            "wave trials require split counting"
         );
         let r = &pipes.renderer;
         let gpu = &r.gpu;
