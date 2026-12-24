@@ -390,6 +390,8 @@ impl Trial {
             'E' => (2048, "enhanced"),
             's' => (2048, "standard-reject"),
             'e' => (2048, "enhanced-reject"),
+            'C' => (2048, "standard-compact"),
+            'G' => (2048, "enhanced-compact"),
             '5' => (4096, "chunk-4096"),
             _ => (u32::MAX, ""),
         };
@@ -401,6 +403,8 @@ impl Trial {
                     'E' => Style::Enhanced,
                     's' => Style::StandardReject,
                     'e' => Style::EnhancedReject,
+                    'C' => Style::StandardCompact,
+                    'G' => Style::EnhancedCompact,
                     _ => Style::Classic,
                 },
                 chunk,

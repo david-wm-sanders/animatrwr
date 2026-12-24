@@ -1,6 +1,17 @@
 //! Save the filtered actor instead of copying its main-only winners.
 //! Neither the Classic nor the unfiltered trial allocates this pipeline.
+mod active;
 use super::*;
+
+// One 8-byte entry per tile is an upper bound for every layout using
+// this page, even when many actors have an odd extent or just one tile.
+pub(super) fn scratch(layout: &Layout) -> u64 {
+    if layout.style.compact() {
+        layout.winners / TILE_BYTES * 8 + 12
+    } else {
+        0
+    }
+}
 
 const SOURCE: &str = include_str!("contours.wesl");
 
@@ -8,6 +19,7 @@ pub(super) struct Filter {
     pub(super) paint: Buffer,
     pipeline: ComputePipeline,
     group: BindGroup,
+    pub(super) active: Option<active::List>,
 }
 
 impl Filter {
@@ -17,11 +29,14 @@ impl Filter {
         [view, jobs, points, opaque, saved]: [&Buffer; 5],
     ) -> Self {
         let style = page.layout.style;
-        let feature = match (style.glow(), style.reject_empty()) {
-            (false, false) => None,
-            (true, false) => Some("GLOW"),
-            (false, true) => Some("REJECT_EMPTY"),
-            (true, true) => Some("GLOW,REJECT_EMPTY"),
+        let feature = match style {
+            Style::Standard => None,
+            Style::Enhanced => Some("GLOW"),
+            Style::StandardReject => Some("REJECT_EMPTY"),
+            Style::EnhancedReject => Some("GLOW,REJECT_EMPTY"),
+            Style::StandardCompact => Some("COMPACT"),
+            Style::EnhancedCompact => Some("GLOW,COMPACT"),
+            _ => unreachable!(),
         };
         let pipeline = kernel(gpu, SOURCE, "contours", feature);
         let paint = gpu.0.create_buffer(&BufferDescriptor {
@@ -43,14 +58,35 @@ impl Filter {
         if style.reject_empty() {
             inputs.push((6, &page.headers));
         }
+        let active = style.compact().then(|| active::List::new(gpu, page));
+        if let Some(list) = &active {
+            inputs.push((7, &list.blocks));
+        }
         let group = bind(gpu, &pipeline, &inputs);
         Self {
             paint,
             pipeline,
             group,
+            active,
         }
     }
-    pub(super) fn draw(&self, e: &mut wgpu::CommandEncoder, layout: &Layout) {
+    pub(super) fn draw(
+        &self,
+        e: &mut wgpu::CommandEncoder,
+        layout: &Layout,
+        saved: &Buffer,
+        offset: u64,
+    ) {
+        if let Some(list) = &self.active {
+            // Clear just this page. Earlier pages still feed the final resolve.
+            e.clear_buffer(saved, offset, Some(layout.winners));
+            list.build(e, layout.shade);
+            let mut pass = e.begin_compute_pass(&default());
+            pass.set_pipeline(&self.pipeline);
+            pass.set_bind_group(0, &*self.group, &[]);
+            pass.dispatch_workgroups_indirect(&list.args, 0);
+            return;
+        }
         let dims = layout.shade;
         dispatch(
             e,
@@ -84,7 +120,7 @@ pub(in super::super) fn check_depth(renderer: &Rasteriser, style: Style) {
     let saved = gpu.0.create_buffer(&BufferDescriptor {
         label: None,
         size: page.layout.winners,
-        usage: BufferUsages::STORAGE | BufferUsages::COPY_SRC,
+        usage: BufferUsages::STORAGE | BufferUsages::COPY_SRC | BufferUsages::COPY_DST,
         mapped_at_creation: false,
     });
     let view = gpu.0.create_buffer_with_data(&BufferInitDescriptor {
@@ -107,7 +143,7 @@ pub(in super::super) fn check_depth(renderer: &Rasteriser, style: Style) {
         .write_buffer(&filter.paint, 0, bytemuck::bytes_of(&row));
     let draw = || {
         let mut encoder = gpu.0.create_command_encoder(&default());
-        filter.draw(&mut encoder, &page.layout);
+        filter.draw(&mut encoder, &page.layout, &saved, 0);
         gpu.1.submit([encoder.finish()]);
         words(gpu, &saved)
     };
@@ -125,12 +161,15 @@ pub(in super::super) fn check_depth(renderer: &Rasteriser, style: Style) {
     assert_eq!(output[key(15, 18)], [front, blue]);
     assert_eq!(output[key(0, 0)], [0, 0]);
     assert_eq!(output[key(12, 16)][1] != 0, style.glow());
-    if style.reject_empty() {
+    if style.reject_empty() || style.compact() {
         // Stale winners are deliberately left live. Empty headers alone
         // must suppress every old body, line and halo in the reused output.
         gpu.1
             .write_buffer(&page.headers, 0, bytemuck::cast_slice(&[[0u32; 2]; 16]));
         assert!(draw().iter().all(|&word| word == 0));
+        if let Some(list) = &filter.active {
+            assert_eq!(words(gpu, &list.args), [0, 4, 1]);
+        }
     }
 }
 
@@ -148,6 +187,15 @@ fn contour_bindings() {
         assert_eq!(
             kernel_bindings(&module, "contours"),
             [0, 1, 2, 3, 4, 5, 6, 16, 17]
+        );
+    }
+    let module = validate(SOURCE, Some("BUILD_LIST")).unwrap();
+    assert_eq!(kernel_bindings(&module, "list_blocks"), [6, 7, 8, 16]);
+    for feature in ["COMPACT", "GLOW,COMPACT"] {
+        let module = validate(SOURCE, Some(feature)).unwrap();
+        assert_eq!(
+            kernel_bindings(&module, "contours"),
+            [0, 1, 2, 3, 4, 5, 7, 16, 17]
         );
     }
     let module = validate(RESOLVE, Some("FILTERED")).unwrap();

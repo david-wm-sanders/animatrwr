@@ -69,20 +69,28 @@ impl Probe {
         [0, 4 - body - effects, effects, body]
     }
 
-    pub(super) fn report(&self, layout: &Layout) {
+    pub(super) fn report(&self, layout: &Layout, gpu: &RenderResources, filter: &contours::Filter) {
+        let mut expected = Vec::new();
         let dispatch = layout.shade;
         let issued = u64::from(dispatch.x.div_ceil(2))
             * u64::from(dispatch.y.div_ceil(2))
             * u64::from(dispatch.z);
         let mut counts = [0u64; 4];
-        for r in &layout.regions {
+        for (index, r) in layout.regions.iter().enumerate() {
             for y in (0..r.extent.y).step_by(2) {
                 for x in (0..r.extent.x).step_by(2) {
-                    for (total, n) in counts.iter_mut().zip(self.classify(r, UVec2::new(x, y))) {
+                    let classes = self.classify(r, UVec2::new(x, y));
+                    if filter.active.is_some() && classes[0] == 0 {
+                        expected.push([u32::try_from(index).unwrap(), (x / 2) | ((y / 2) << 16)]);
+                    }
+                    for (total, n) in counts.iter_mut().zip(classes) {
                         *total += u64::from(n);
                     }
                 }
             }
+        }
+        if let Some(list) = &filter.active {
+            list.verify(gpu, expected);
         }
         let outside = issued - counts.iter().sum::<u64>();
         let [skip, empty, effects, body] = counts;

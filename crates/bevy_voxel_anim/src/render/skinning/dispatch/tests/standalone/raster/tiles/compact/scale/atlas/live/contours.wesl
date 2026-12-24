@@ -23,28 +23,52 @@ struct Paint {
 // The 24 px neighbourhood reaches at most one 8 px tile beyond each
 // side of the central 2 x 2 tiles. A wrapped negative index fails the
 // extent check before it can address another actor or a previous page.
-@if(REJECT_EMPTY) @group(0) @binding(6) var<storage, read> bins: array<Header>;
-@if(REJECT_EMPTY) var<workgroup> nearby: array<u32, 4>;
-
-@if(REJECT_EMPTY)
-fn empty_block(row: Region, block: vec2<u32>, thread: u32) -> bool {
-    if thread < 4u {
-        let y = block.y * 2u + thread - 1u;
-        var occupied = 0u;
-        if y < row.extent.y {
-            for (var i = 0u; i < 4u; i++) {
-                let x = block.x * 2u + i - 1u;
-                if x < row.extent.x {
-                    occupied |= bins[row.base + y * row.extent.x + x].count;
-                }
+@if(REJECT_EMPTY || BUILD_LIST) @group(0) @binding(6) var<storage, read> bins: array<Header>;
+@if(REJECT_EMPTY || BUILD_LIST)
+fn row_count(row: Region, block: vec2<u32>, i: u32) -> u32 {
+    let y = block.y * 2u + i - 1u;
+    var occupied = 0u;
+    if y < row.extent.y {
+        for (var j = 0u; j < 4u; j++) {
+            let x = block.x * 2u + j - 1u;
+            if x < row.extent.x {
+                occupied |= bins[row.base + y * row.extent.x + x].count;
             }
         }
-        nearby[thread] = occupied;
     }
+    return occupied;
+}
+
+@if(REJECT_EMPTY) var<workgroup> nearby: array<u32, 4>;
+@if(REJECT_EMPTY)
+fn empty_block(row: Region, block: vec2<u32>, thread: u32) -> bool {
+    if thread < 4u { nearby[thread] = row_count(row, block, thread); }
     // One uniform branch for the whole group before the depth barriers.
     let rows = workgroupUniformLoad(&nearby);
     return (rows[0] | rows[1] | rows[2] | rows[3]) == 0u;
 }
+
+// 8D.3.7B. One invocation per candidate block, independent of MSAA.
+// X of the indirect arguments doubles as the append cursor. The host
+// bounds the total possible blocks and fixes Y = 4 lanes and Z = 1.
+@if(BUILD_LIST) @group(0) @binding(7) var<storage, read_write> queue: array<vec2<u32>>;
+@if(BUILD_LIST) @group(0) @binding(8) var<storage, read_write> count: atomic<u32>;
+@if(BUILD_LIST) @compute @workgroup_size(8, 8)
+fn list_blocks(@builtin(global_invocation_id) id: vec3<u32>) {
+    let row = regions[id.z];
+    if any(id.xy*2u >= row.extent) { return; }
+    for (var i = 0u; i < 4u; i++) {
+        if row_count(row, id.xy, i) != 0u {
+            let slot = atomicAdd(&count, 1u);
+            queue[slot] = vec2<u32>(id.z, id.x | (id.y << 16u));
+            return;
+        }
+    }
+}
+
+// A separate pass makes the list readable and the counter indirect.
+// Restore the same page-local coordinates as the dense dispatch.
+@if(COMPACT) @group(0) @binding(7) var<storage, read> active_blocks: array<vec2<u32>>;
 
 fn address(row: Region, p: vec2<u32>, lane: u32) -> u32 {
     let cell = p / 8u;
@@ -104,9 +128,14 @@ fn surface(centre: i32, wall: f32, style: Paint, hit: vec2<u32>, actor: u32) -> 
 }
 
 @compute @workgroup_size(16, 16)
-fn contours(@builtin(workgroup_id) group: vec3<u32>,
+fn contours(@builtin(workgroup_id) dispatched: vec3<u32>,
             @builtin(local_invocation_id) local: vec3<u32>,
             @builtin(local_invocation_index) thread: u32) {
+    var group = dispatched;
+    @if(COMPACT) {
+        let entry = active_blocks[dispatched.x];
+        group = vec3<u32>(entry.y & 65535u, entry.y >> 16u, entry.x*4u + dispatched.y);
+    }
     let row = regions[group.z/4u];
     let lane = group.z%4u;
     let start = group.xy*16u;

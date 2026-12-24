@@ -66,6 +66,7 @@ impl Capacity {
         let total = layout.buffers.iter().sum::<u64>()
             + records / RECORD / u64::from(layout.style.layers()) * 16
             + layout.winners
+            + contours::scratch(layout)
             + self.retained
             + view * 2
             + uploads
@@ -163,7 +164,7 @@ impl Stream {
         page.encode_timed(e, &self.live.kernels, &mut stamp, bin);
         stamp(e);
         if let Some(filter) = &self.live.filter {
-            filter.draw(e, &page.layout);
+            filter.draw(e, &page.layout, &self.saved, *offset);
         } else {
             e.copy_buffer_to_buffer(&page.winners, 0, &self.saved, *offset, page.layout.winners);
         }
@@ -240,7 +241,7 @@ impl Stream {
             offset += n;
         }
         if let Some(stats) = probe {
-            stats.report(layout);
+            stats.report(layout, gpu, self.live.filter.as_ref().unwrap());
         }
     }
 

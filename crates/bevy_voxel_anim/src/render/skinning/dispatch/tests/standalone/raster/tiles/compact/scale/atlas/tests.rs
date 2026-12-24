@@ -78,6 +78,26 @@ fn actor_tiles_are_disjoint_and_bounded() {
 }
 
 #[test]
+fn compact_dispatch_bounds_each_actor_before_summing() {
+    let mut actors = pair();
+    for actor in &mut actors {
+        actor.pixels = URect::new(0, 0, 40, 24);
+    }
+    // Each 5 x 3 tile rectangle needs 3 x 2 potentially active blocks.
+    let layout = |groups| {
+        Layout::for_style(
+            SIZE,
+            &actors,
+            16,
+            &Limits { groups, ..LIMITS },
+            Style::StandardCompact,
+        )
+    };
+    assert_eq!(layout(11).err(), Some(Stop::Dispatch));
+    assert!(layout(12).is_ok());
+}
+
+#[test]
 fn tiled_shader_bindings() {
     let module = validate(ATLAS, None).unwrap();
     for entry in ["count_actor_tiles", "fill_actor_tiles"] {
@@ -268,6 +288,8 @@ fn verify_actor_tiles() {
         Style::Enhanced,
         Style::StandardReject,
         Style::EnhancedReject,
+        Style::StandardCompact,
+        Style::EnhancedCompact,
     ] {
         live::contours::check_depth(&renderer, style);
         app.update();

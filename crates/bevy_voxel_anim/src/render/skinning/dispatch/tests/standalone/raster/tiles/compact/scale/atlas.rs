@@ -36,6 +36,8 @@ pub(crate) enum Style {
     Enhanced,
     StandardReject,
     EnhancedReject,
+    StandardCompact,
+    EnhancedCompact,
 }
 
 impl Style {
@@ -47,8 +49,15 @@ impl Style {
         matches!(self, Self::StandardReject | Self::EnhancedReject)
     }
 
+    fn compact(self) -> bool {
+        matches!(self, Self::StandardCompact | Self::EnhancedCompact)
+    }
+
     fn glow(self) -> bool {
-        matches!(self, Self::Enhanced | Self::EnhancedReject)
+        matches!(
+            self,
+            Self::Enhanced | Self::EnhancedReject | Self::EnhancedCompact
+        )
     }
 
     pub(crate) fn layers(self) -> u32 {
@@ -99,6 +108,7 @@ impl Layout {
         let mut regions = Vec::with_capacity(requests.len());
         let mut ranks = 0;
         let mut tiles = 0u32;
+        let mut blocks = 0u32;
         let mut widest = 0;
         let mut extent = UVec2::ZERO;
         let mut seen = std::collections::HashSet::new();
@@ -128,6 +138,14 @@ impl Layout {
             tiles = tiles
                 .checked_add(span.x.checked_mul(span.y).ok_or(Stop::Overflow)?)
                 .ok_or(Stop::Overflow)?;
+            if style.compact() {
+                // At most one entry per 2 x 2 tiles (round each axis up).
+                // The indirect dispatch consumes the entire list along X.
+                blocks += span.x.div_ceil(2) * span.y.div_ceil(2);
+                if blocks > limits.groups {
+                    return Err(Stop::Dispatch);
+                }
+            }
             extent = extent.max(span);
             widest = widest.max(end - ranks);
             ranks = end;
