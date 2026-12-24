@@ -4,7 +4,7 @@
 
 Can we render **10 million animated points at 60 FPS** while keeping the silhouettes, colours, internal outlines and transparent captures of the billboard renderer? Treat this as a research target. Establish how the cost changes with point count, screen coverage, animation and camera count before choosing a production path.
 
-**Next · [8D.2 · Traverse once per pixel](#8d2--a--traverse-once-per-pixel)** — [8D.1](#8d1-results) found that 97.4% of candidate visits missed the sample at ten million points and 1080p.
+**Next · [8D.3 · Distribute candidates across threads](#8d3--b--distribute-candidates-across-threads)** — Compare B independently with 8C and [A](#8d2-results) before choosing the traversal together.
 
 ## Progress
 
@@ -46,8 +46,8 @@ Can we render **10 million animated points at 60 FPS** while keeping the silhoue
 | 8C | [Scale through ten million points](#8c--scale-through-ten-million-points) | [Measured through ten million](#8c-results) |
 | 8D | [Investigate measured bottlenecks](#8d--investigate-measured-bottlenecks) | [Review](#8d-review) before 8E |
 | 8D.1 | [Measure wasted work](#8d1--measure-wasted-work) | [Measured](#8d1-results) |
-| 8D.2 | [A · Traverse once per pixel](#8d2--a--traverse-once-per-pixel) | Next |
-| 8D.3 | [B · Distribute candidates across threads](#8d3--b--distribute-candidates-across-threads) | Review A and B |
+| 8D.2 | [A · Traverse once per pixel](#8d2--a--traverse-once-per-pixel) | [Measured](#8d2-results) |
+| 8D.3 | [B · Distribute candidates across threads](#8d3--b--distribute-candidates-across-threads) | Next · Review A and B |
 | 8D.4 | [E · Reduce tile size](#8d4--e--reduce-tile-size) | Pending |
 | 8D.5 | [C · Visit nearer depths first](#8d5--c--visit-nearer-depths-first) | Pending |
 | 8D.6 | [D · Reject hidden regions within a character](#8d6--d--reject-hidden-regions-within-a-character) | Pending |
@@ -1608,7 +1608,7 @@ Wall time in ms, **median / nearest-rank p95** across 108 measured frames per co
 
 ### 8D — Investigate measured bottlenecks
 
-**Question.** How much work can we avoid before selecting the visible surface of each character? In [8C](#8c-results) at `5e75113`, sample shading alone took 23.85–36.54 ms at ten million points with posed culling. Start with [`shade_actor_tiles`](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/tests/standalone/raster/tiles/compact/scale/atlas.wesl#L57).
+**Question.** How much work can we avoid before selecting the visible surface of each character? In [8C](#8c-results) at `5e75113`, sample shading alone took 23.85–36.54 ms at ten million points with posed culling. Start with [`shade_actor_tiles`](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/tests/standalone/raster/tiles/compact/scale/atlas.wesl#L66).
 
 At 1080p with 50 actors, 28,220,004 mean tile references × 64 pixels × 4 samples imply **7.22 billion candidate visits per frame**. About 3.96 million samples were covered, with no overlap between actors. At most that many distinct points could win in this view. A point can win multiple samples. Count distinct winners to measure actual self-occlusion. Measure speedups separately.
 
@@ -1657,8 +1657,44 @@ At 1080p with 50 actors, 28,220,004 mean tile references × 64 pixels × 4 sampl
 
 #### 8D.2 — A · Traverse once per pixel
 
-- [ ] Assign one 8 × 8 workgroup per actor tile. Each thread loads each candidate once, computes an exact four-bit coverage mask and maintains four independent depth and priority pairs. Skip empty masks and preserve empty sample writes.
-- [ ] Compare with 8C. The 1080p example implies 1.81 billion list visits. Measure the cost of the extra live state, including register pressure or spills where observable. Retain four-sample output throughout.
+- [x] Assign one 8 × 8 workgroup per actor tile. Each thread loads each candidate once, computes an exact four-bit coverage mask and maintains four independent depth and priority pairs. Skip empty masks and preserve empty sample writes.
+- [x] Compare with 8C. The 1080p example implies 1.81 billion list visits. Measure the cost of the extra live state, including register pressure or spills where observable. Retain four-sample output throughout.
+
+##### 8D.2 results
+
+**Method · `16d784a` plus A.** [One thread per pixel](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/tests/standalone/raster/tiles/compact/scale/atlas.wesl#L99) visits the actor list once and tests all four fixed sample locations against each footprint. It skips empty masks and compares covered lanes against their own depth and rank. The Z dispatch count falls to a quarter. The 50-actor 1080p example goes from 7.22 to 1.81 billion logical visits per frame. Sample positions, winner storage, both Classic layers and the final resolve stay unchanged. Neither traversal changes the viewer.
+
+- [x] On Vulkan and DX12, compare `verify_actor_tiles` and `verify_sample_work` for both traversals. Check ties, opaque depth, partial tiles, stale slots, independent actors, close-ups and deep stacks.
+- [x] Verify one and five million points against the [8C hashes](ref/plan_00025_scale.csv) and 8D.1 replay, including separate five-page overlap pilots.
+- [x] Verify ten million points at 1080p and fixed density on both backends.
+- [x] Compare paired wall, GPU and shading times against control repeats for every tier.
+
+**Parity.** The 80 nominal pilot frames and eight overlap frames matched their respective 8C backend hashes. The CPU replay agreed with every GPU owner and depth. The same pages retain four independent winners per pixel. There are no additional winner buffers. Hardware register counts and spills were unavailable, so the timings include their net cost without attributing a cause.
+
+**Reproduce.** Use the [8C setup](#8c-results) and the release test binary with `visibility-probe,bevy/statically-linked-dxc`. Supervise `profile_tier` with `RWR_TIER_PILOT=1`, `RWR_SAMPLE_WORK=1` and `RWR_TIER_ORDER=p` for untimed verification. Unset the first two variables for timing and use `RWR_TIER_ORDER=PPppPPPPpAAaaAAAAa`. Uppercase selects 8C and lowercase selects A. P/p applies posed frustum culling and A/a submits all actors. Each triplet runs the control twice and the candidate once, reversing the order in the middle triplet. Compare the middle run with the candidate and with the other control separately. Logs are under `target/compute-rasterisation/16d784a/`.
+
+**Results.** A reduced median wall time in all 40 configurations on the RTX 5070 Ti. At ten million point instances, median shading fell by 46–62% and wall time by 30–38%. Each figure below is a median in ms with posed culling, **8C → A**, over 108 measured frames per variant. These are standalone serial timings through GPU completion. They exclude the viewer and presentation.
+
+| Points | Actors | Resolution | Vulkan wall | DX12 wall | Vulkan shading | DX12 shading |
+| ---: | ---: | --- | ---: | ---: | ---: | ---: |
+| 1 M | 5 | 1920 × 1080 | 4.67 → 2.81 | 5.34 → 3.12 | 2.63 → 1.02 | 3.09 → 1.28 |
+| 1 M | 500 | 1920 × 1080 | 5.91 → 2.91 | 5.61 → 3.32 | 2.99 → 1.05 | 3.19 → 1.30 |
+| 5 M | 25 | 1920 × 1080 | 19.36 → 13.10 | 21.20 → 14.38 | 11.37 → 4.74 | 13.28 → 5.51 |
+| 5 M | 2,500 | 1920 × 1080 | 24.61 → 15.42 | 23.77 → 16.35 | 15.27 → 6.52 | 14.97 → 6.61 |
+| 5 M | 25 | 3840 × 2160 | 27.62 → 14.89 | 26.72 → 16.72 | 14.70 → 6.25 | 17.18 → 7.17 |
+| 5 M | 2,500 | 3840 × 2160 | 27.60 → 16.62 | 28.71 → 18.36 | 16.64 → 5.76 | 17.58 → 6.69 |
+| 10 M | 50 | 1920 × 1080 | 31.69 → 22.15 | 35.86 → 25.16 | 19.35 → 9.89 | 23.11 → 12.20 |
+| 10 M | 5,000 | 1920 × 1080 | 40.96 → 26.62 | 39.90 → 28.09 | 25.14 → 10.62 | 24.99 → 12.92 |
+| 10 M | 50 | 5376 × 3024 | 39.91 → 25.65 | 45.52 → 28.31 | 24.89 → 10.56 | 30.35 → 13.22 |
+| 10 M | 5,000 | 5376 × 3024 | 47.19 → 30.51 | 53.35 → 36.01 | 27.98 → 10.55 | 31.44 → 13.71 |
+
+**Variation.** The [paired measurements](ref/plan_00025_sample_traversal.csv) include both selection modes. For each metric, `base` is 8C, `pixel` is A and `noise` is the largest difference between repeated control medians in that configuration. `wins` counts faster paired medians and `above` counts gains exceeding that noise. Gains are percentages. Each metric improved in 119 of 120 pairs and cleared its own noise threshold in 117. The one slower pair was Vulkan with 500 actors and no frustum test. For five and ten million points, all 96 wall comparisons exceeded noise.
+
+**Frame budget.** A improved nearest-rank p95 in 37 of 40 wall comparisons, 36 GPU comparisons and 35 shading comparisons. The three wall regressions were on Vulkan. At 1080p, 25 actors with culling rose from 21.94 to 32.26 ms and 2,500 without culling rose from 26.77 to 34.15 ms. At 5376 × 3024, 5,000 without culling rose from 51.79 to 52.47 ms. Shading p95 fell in all three separate phase replays. The cause of the spikes remains open. All eight one-million-point configurations met 16.67 ms wall p95, three of 16 at five million met it and none at ten million did.
+
+**Checks.** All 1,440 warm-up hashes matched the backend-specific reference across 360 timed runs. All 46 supervised children recovered. Peak board growth above idle was 1,470 MiB. The release library suite passed 227 tests with 146 ignored. Formatting passed and release Clippy reported 45 existing warnings.
+
+**Recommendation.** Carry A into the comparison with B. At ten million and 1080p with posed culling, shading still takes 9.89–12.92 ms. With 5,000 actors, CPU pose evaluation and setup also take about 9.7 ms combined. Keep those costs visible when assessing further GPU gains.
 
 #### 8D.3 — B · Distribute candidates across threads
 

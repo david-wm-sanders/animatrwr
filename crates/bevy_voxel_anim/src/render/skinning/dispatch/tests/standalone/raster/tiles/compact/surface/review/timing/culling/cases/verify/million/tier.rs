@@ -1,7 +1,10 @@
 //! Stage 8C. Independent clocks and shared geometry. All actor slots are
 //! global, but centres, job destinations and projected ranks restart per page.
 use super::*;
-use scale::atlas::live::stream::{Capacity, Stream};
+use scale::atlas::{
+    Traversal,
+    live::stream::{Capacity, Stream},
+};
 
 struct Tier {
     case: Case,
@@ -175,6 +178,31 @@ impl Batch {
     }
 }
 
+// Uppercase preserves the 8C control. Lowercase selects the combined
+// traversal without reallocating the page or changing frustum selection.
+struct Trial {
+    cull: bool,
+    traversal: Traversal,
+    label: &'static str,
+}
+
+impl Trial {
+    fn parse(mode: char) -> Self {
+        let (traversal, label) = match mode {
+            'P' => (Traversal::Sample, "posed"),
+            'A' => (Traversal::Sample, "all"),
+            'p' => (Traversal::Pixel, "posed-pixel"),
+            'a' => (Traversal::Pixel, "all-pixel"),
+            _ => panic!("unknown trial {mode}"),
+        };
+        Self {
+            traversal,
+            label,
+            cull: mode.eq_ignore_ascii_case(&'p'),
+        }
+    }
+}
+
 struct Runner {
     scratch: Scratch,
     bones: Buffer,
@@ -231,7 +259,7 @@ impl Runner {
         }
     }
 
-    fn run(&mut self, app: &mut App, pipes: &Pipelines, tier: &Tier, cull: bool, pilot: bool) {
+    fn run(&mut self, app: &mut App, pipes: &Pipelines, tier: &Tier, trial: Trial, pilot: bool) {
         let gpu = &pipes.renderer.gpu;
         let mut labels = [SKIN, PROJECT_VIEW, BIN, SHADE_VIEW, GATHER].repeat(tier.pages);
         labels.push(RESOLVE);
@@ -241,7 +269,7 @@ impl Runner {
         let mut cpu = Vec::new();
         let start = gpu_benchmark::completed(app);
         let frames = if pilot { PHASE_COUNT } else { WARM + 2 * N };
-        let variant = if cull { "posed" } else { "all" };
+        self.stream.live.select_traversal(trial.traversal);
         for step in 0..frames {
             let detailed = step >= WARM + N;
             let sample = step.saturating_sub(WARM) % N;
@@ -255,7 +283,7 @@ impl Runner {
             let mut poses = tier.case.animate(&mut sampler, step);
             let pose_ns = now.elapsed().as_nanos();
             let draws = tier.draws(&poses);
-            let scenes = tier.scenes(&draws, cull);
+            let scenes = tier.scenes(&draws, trial.cull);
             let plans = tier.plans(&scenes, &gpu.0.limits());
             self.stream.update(gpu, &plans);
             let shift = step % poses.len();
@@ -317,7 +345,7 @@ impl Runner {
                 cpu.push((pose_ns, encode_ns));
             }
             if !pilot && step == 0 {
-                eprintln!("reveal,{variant},{wall}");
+                eprintln!("reveal,{},{wall}", trial.label);
             }
             if step < PHASE_COUNT {
                 let overlap = check::image(gpu, &self.stream.live.output, tier.size, step, audit);
@@ -330,9 +358,9 @@ impl Runner {
         assert!(words(gpu, &self.status).iter().all(|&s| s == 0));
         if !pilot {
             for (sample, (pose, encode)) in cpu.iter().enumerate() {
-                eprintln!("cpu,{variant},{sample},{pose},{encode}");
+                eprintln!("cpu,{},{sample},{pose},{encode}", trial.label);
             }
-            clock.report(gpu, &tier.case.name, variant);
+            clock.report(gpu, &tier.case.name, trial.label);
         }
     }
 }
@@ -354,14 +382,18 @@ fn profile_tier() {
     profile(|app, pipes| {
         let tier = Tier::load();
         let mut runner = Runner::new(&tier, pipes);
-        if std::env::var_os("RWR_TIER_PILOT").is_some() {
-            runner.run(app, pipes, &tier, true, true);
-        } else {
-            let sequence = std::env::var("RWR_TIER_ORDER").unwrap();
-            for mode in sequence.chars() {
-                assert!(matches!(mode, 'A' | 'P'));
-                runner.run(app, pipes, &tier, mode == 'P', false);
-            }
+        let pilot = std::env::var_os("RWR_TIER_PILOT").is_some();
+        let sequence = std::env::var("RWR_TIER_ORDER")
+            .ok()
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| {
+                assert!(pilot, "expected RWR_TIER_ORDER");
+                "P".to_owned()
+            });
+        for mode in sequence.chars() {
+            let trial = Trial::parse(mode);
+            eprintln!("trial,{}", trial.label);
+            runner.run(app, pipes, &tier, trial, pilot);
         }
     });
 }

@@ -115,7 +115,15 @@ impl Layout {
     }
 }
 
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Traversal {
+    Sample,
+    Pixel,
+}
+
 pub(crate) struct Kernels {
+    traversal: Traversal,
+    pixels: ComputePipeline,
     count: ComputePipeline,
     scatter: ComputePipeline,
     shade: ComputePipeline,
@@ -125,6 +133,8 @@ pub(crate) struct Kernels {
 impl Kernels {
     pub(crate) fn new(gpu: &RenderResources) -> Self {
         Self {
+            traversal: Traversal::Sample,
+            pixels: kernel(gpu, ATLAS, "shade_actor_pixels", None),
             count: kernel(gpu, ATLAS, "count_actor_tiles", None),
             scatter: kernel(gpu, ATLAS, "fill_actor_tiles", None),
             shade: kernel(gpu, ATLAS, "shade_actor_tiles", None),
@@ -143,7 +153,7 @@ struct Page {
     cursors: Buffer,
     headers: Buffer,
     ids: Buffer,
-    groups: [BindGroup; 6],
+    groups: [BindGroup; 7],
 }
 
 impl Page {
@@ -202,6 +212,16 @@ impl Page {
             (8, &ids),
             (16, &directory),
         ];
+        let surfaces = &[
+            (0, &view),
+            (3, records),
+            (5, &headers),
+            (8, &ids),
+            (9, &winners),
+            (11, &status),
+            (16, &directory),
+            (17, depth),
+        ];
         let groups = [
             bind(gpu, &kernels.count, &bins),
             bind(
@@ -220,20 +240,8 @@ impl Page {
                 &[(5, &headers), (6, &sums), (11, &status)],
             ),
             bind(gpu, &kernels.scatter, &bins),
-            bind(
-                gpu,
-                &kernels.shade,
-                &[
-                    (0, &view),
-                    (3, records),
-                    (5, &headers),
-                    (8, &ids),
-                    (9, &winners),
-                    (11, &status),
-                    (16, &directory),
-                    (17, depth),
-                ],
-            ),
+            bind(gpu, &kernels.shade, surfaces),
+            bind(gpu, &kernels.pixels, surfaces),
         ];
         Ok(Self {
             layout,
@@ -267,14 +275,20 @@ impl Page {
             1,
             1,
         );
-        let [count, local, sums, offsets, scatter, shade] = &self.groups;
+        let [count, local, sums, offsets, scatter, shade, pixels] = &self.groups;
         dispatch(e, &k.count, count, self.layout.bins);
         dispatch(e, &k.scan[0], local, blocks);
         dispatch(e, &k.scan[1], sums, UVec3::ONE);
         dispatch(e, &k.scan[2], offsets, blocks);
         dispatch(e, &k.scatter, scatter, self.layout.bins);
         stamp(e);
-        dispatch(e, &k.shade, shade, self.layout.shade);
+        let groups = self.layout.shade;
+        match k.traversal {
+            Traversal::Sample => dispatch(e, &k.shade, shade, groups),
+            Traversal::Pixel => {
+                dispatch(e, &k.pixels, pixels, groups.truncate().extend(groups.z / 4));
+            }
+        }
     }
 }
 

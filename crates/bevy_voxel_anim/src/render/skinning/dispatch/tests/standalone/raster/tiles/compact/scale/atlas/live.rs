@@ -129,6 +129,10 @@ impl Live {
         }
     }
 
+    pub(crate) fn select_traversal(&mut self, traversal: Traversal) {
+        self.kernels.traversal = traversal;
+    }
+
     pub(crate) fn update(
         &mut self,
         gpu: &RenderResources,

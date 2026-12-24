@@ -2,7 +2,7 @@
 // Reuse the flat scan over concatenated *actor* tiles. Two characters
 // covering the same screen pixel never share a header or a winner.
 import bevy_voxel_anim::trial::compact::{TILE, records, headers, ids, cursors, failed, rejected, keys};
-import bevy_voxel_anim::trial::footprint::{draw, sample_xy};
+import bevy_voxel_anim::trial::footprint::{draw, locations, sample_xy};
 
 struct Region {
     origin: vec2<u32>, // screen tiles, inclusive
@@ -51,6 +51,15 @@ fn fill_actor_tiles(@builtin(global_invocation_id) thread: vec3<u32>) {
     if atomicLoad(&failed) == 0u { bin_actor(thread, true); }
 }
 
+// Both traversals preserve original main/outline ranks for exact depth ties.
+// Convert the winning page rank to a one-based actor-local point and layer.
+fn surface_key(region: Region, depth: u32, priority: u32) -> vec2<u32> {
+    if priority == 0u { return vec2<u32>(bitcast<u32>(-1.0), 0u); }
+    let local = priority - 1u - region.first;
+    let owner = 1u + 2u * (local % region.count) + local / region.count;
+    return vec2<u32>(depth, owner);
+}
+
 // One 8x8 group per actor tile and sample. Keep samples consecutive
 // inside each tile. Empty, padded and invalid samples overwrite old data.
 @compute @workgroup_size(8, 8)
@@ -79,11 +88,45 @@ fn shade_actor_tiles(@builtin(workgroup_id) group: vec3<u32>,
                 priority = rank + 1u;
             }
         }
-        if priority != 0u {
-            let local = priority - 1u - region.first;
-            let owner = 1u + 2u * (local % region.count) + local / region.count;
-            winner = vec2<u32>(depth, owner);
-        }
+        winner = surface_key(region, depth, priority);
     }
     keys[index] = winner;
+}
+
+// 8D.2. One thread owns all four samples of a pixel. Each vector component
+// keeps the original sample order, including the independent opaque depths.
+@compute @workgroup_size(8, 8)
+fn shade_actor_pixels(@builtin(workgroup_id) group: vec3<u32>,
+                      @builtin(local_invocation_id) lane: vec3<u32>) {
+    let region = regions[group.z];
+    if any(group.xy >= region.extent) { return; }
+    let tile = region.base + group.y * region.extent.x + group.x;
+    let index = ((tile * TILE + lane.y) * TILE + lane.x) * 4u;
+    let pixel = (region.origin + group.xy) * TILE + lane.xy;
+    var depth = vec4<u32>(0u);
+    var priority = vec4<u32>(0u);
+    if rejected == 0u && all(pixel < draw.size) {
+        let base = (pixel.y * draw.size.x + pixel.x) * 4u;
+        depth = vec4<u32>(opaque[base], opaque[base + 1u], opaque[base + 2u], opaque[base + 3u]);
+        let sx = vec4<u32>(pixel.x * 256u) + vec4<u32>(locations[0].x, locations[1].x, locations[2].x, locations[3].x);
+        let sy = vec4<u32>(pixel.y * 256u) + vec4<u32>(locations[0].y, locations[1].y, locations[2].y, locations[3].y);
+        let header = headers[tile];
+        for (var i = 0u; i < header.count; i++) {
+            let rank = ids[header.offset + i];
+            let b = records[rank];
+            // Half-open bounds give an exact four-lane coverage mask.
+            let covered = (sx >= vec4<u32>(b.lo.x)) & (sx < vec4<u32>(b.hi.x))
+                        & (sy >= vec4<u32>(b.lo.y)) & (sy < vec4<u32>(b.hi.y));
+            if !any(covered) { continue; }
+            let z = vec4<u32>(b.depth);
+            let order = vec4<u32>(rank + 1u);
+            let wins = covered & ((z > depth) | ((z == depth) & (order > priority)));
+            depth = select(depth, z, wins);
+            priority = select(priority, order, wins);
+        }
+    }
+    // Overwrite every slot, even for a rejected page or partial edge tile.
+    for (var s = 0u; s < 4u; s++) {
+        keys[index + s] = surface_key(region, depth[s], priority[s]);
+    }
 }

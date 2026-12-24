@@ -72,10 +72,9 @@ fn tiled_shader_bindings() {
     for entry in ["count_actor_tiles", "fill_actor_tiles"] {
         assert_eq!(kernel_bindings(&module, entry), [3, 4, 5, 7, 8, 16]);
     }
-    assert_eq!(
-        kernel_bindings(&module, "shade_actor_tiles"),
-        [0, 3, 5, 8, 9, 11, 16, 17]
-    );
+    for entry in ["shade_actor_tiles", "shade_actor_pixels"] {
+        assert_eq!(kernel_bindings(&module, entry), [0, 3, 5, 8, 9, 11, 16, 17]);
+    }
 }
 
 fn square(x: u32, y: u32, side: u32, z: f32) -> [u32; 6] {
@@ -189,16 +188,19 @@ fn verify_actor_tiles() {
     let mut app = supervised(gpu);
     supervision::admit(&mut app, "startup").unwrap();
     app.update();
-    let k = Kernels::new(gpu);
+    let mut k = Kernels::new(gpu);
     let mut opaque = vec![[0u32; 4]; SIZE.element_product() as usize];
     opaque[(16 * SIZE.x + 16) as usize] = [0., 1., 0.6, 0.4].map(f32::to_bits);
     let depth = renderer.storage(bytemuck::cast_slice(&opaque));
     supervision::admit_timing(&mut app, "actor-tiles").unwrap();
     supervision::boundary(&mut app, "before").unwrap();
-    inspect_pair(&renderer, &k, &depth);
-    app.update();
-    inspect_edge(&renderer, &k, &depth);
-    app.update();
+    for traversal in [Traversal::Sample, Traversal::Pixel] {
+        k.traversal = traversal;
+        inspect_pair(&renderer, &k, &depth);
+        app.update();
+        inspect_edge(&renderer, &k, &depth);
+        app.update();
+    }
     supervision::boundary(&mut app, "after").unwrap();
 }
 
@@ -213,7 +215,7 @@ fn verify_sample_work() {
     let mut app = supervised(gpu);
     supervision::admit(&mut app, "startup").unwrap();
     app.update();
-    let k = Kernels::new(gpu);
+    let mut k = Kernels::new(gpu);
     supervision::admit_timing(&mut app, "sample-work").unwrap();
     supervision::boundary(&mut app, "before").unwrap();
     let size = UVec2::splat(128);
@@ -260,7 +262,10 @@ fn verify_sample_work() {
         };
         let layout = Layout::new(size, &[request], 2048, &LIMITS).unwrap();
         let page = Page::prepare(&renderer, &k, layout, &input, &depth).unwrap();
+        k.traversal = Traversal::Sample;
         let hits = run(gpu, &k, &page, 0);
+        k.traversal = Traversal::Pixel;
+        assert_eq!(run(gpu, &k, &page, 0), hits);
         let refs = words(gpu, &page.headers)
             .as_chunks::<2>()
             .0
