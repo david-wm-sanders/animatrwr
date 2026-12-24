@@ -3,18 +3,21 @@
 use super::*;
 use std::time::Instant;
 
-const WARM: usize = 12;
-const N: usize = 36;
+pub(super) const WARM: usize = 12;
+pub(super) const N: usize = 36;
 
-struct Clock {
-    queries: wgpu::QuerySet,
+pub(super) struct Clock {
+    pub(super) queries: wgpu::QuerySet,
     labels: Vec<usize>,
-    wall: Vec<u128>,
+    pub(super) wall: Vec<u128>,
 }
 
 impl Clock {
     fn new(gpu: &RenderResources, replay: &Replay) -> Self {
-        let labels = replay.labels.clone();
+        Self::phases(gpu, replay.labels.clone())
+    }
+
+    pub(super) fn phases(gpu: &RenderResources, labels: Vec<usize>) -> Self {
         let count = u32::try_from((labels.len() + 3) * N).unwrap();
         assert!(count <= wgpu::QUERY_SET_MAX_QUERIES);
         let queries = gpu
@@ -32,7 +35,7 @@ impl Clock {
         }
     }
 
-    fn report(&self, gpu: &RenderResources, name: &str, variant: &str) {
+    pub(super) fn report(&self, gpu: &RenderResources, name: &str, variant: &str) {
         let result = gpu.0.create_buffer(&BufferDescriptor {
             label: None,
             size: u64::from(self.queries.count()) * 8,

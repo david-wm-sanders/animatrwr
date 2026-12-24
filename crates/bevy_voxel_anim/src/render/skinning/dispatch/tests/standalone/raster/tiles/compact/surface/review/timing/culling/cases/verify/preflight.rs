@@ -7,8 +7,8 @@ use scale::{
     fixture::Fixture,
 };
 
-const HD: UVec2 = UVec2::new(1920, 1080);
-const CEILING: u64 = 2 << 30;
+pub(super) const HD: UVec2 = UVec2::new(1920, 1080);
+pub(super) const CEILING: u64 = 2 << 30;
 const SUB: u32 = 256;
 const WORDS: usize = 1920 / 64;
 const PLANES: usize = WORDS * 1080;
@@ -134,6 +134,14 @@ impl Measure {
     }
 }
 
+pub(super) fn camera() -> Camera {
+    // Long lens keeps the front and back of each stack inside one
+    // cell at the edges of the viewport. Same camera for every case.
+    let mut camera = Camera::new(HD, Vec3::ZERO, Vec3::Z * 5500.);
+    camera.projection.fov = 4.5f32.to_radians();
+    camera
+}
+
 fn audit(
     fixture: &Fixture,
     poses: &[[Mat4; MAX_BONES]],
@@ -142,10 +150,7 @@ fn audit(
     overlap: bool,
 ) -> Vec<bevy::math::URect> {
     let draws = fixture.draws(poses, overlap);
-    // Long lens keeps the front and back of each stack inside one
-    // cell at the edges of the viewport. Same camera for every case.
-    let mut camera = Camera::new(HD, Vec3::ZERO, Vec3::Z * 5500.);
-    camera.projection.fov = 4.5f32.to_radians();
+    let camera = camera();
     let scene = Scene::new(
         &draws,
         posed_bounds(&draws, &fixture.bounds),

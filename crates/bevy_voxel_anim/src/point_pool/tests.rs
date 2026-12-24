@@ -166,7 +166,15 @@ pub(crate) fn read_buffer(
     gpu: &RenderResources,
     buffer: &bevy::render::render_resource::Buffer,
 ) -> Vec<u8> {
-    let size = buffer.size();
+    read_range(gpu, buffer, 0, buffer.size())
+}
+
+pub(crate) fn read_range(
+    gpu: &RenderResources,
+    buffer: &bevy::render::render_resource::Buffer,
+    offset: u64,
+    size: u64,
+) -> Vec<u8> {
     let staging = gpu.0.create_buffer(&BufferDescriptor {
         label: Some("storage buffer readback"),
         size,
@@ -174,7 +182,7 @@ pub(crate) fn read_buffer(
         mapped_at_creation: false,
     });
     let mut encoder = gpu.0.create_command_encoder(&default());
-    encoder.copy_buffer_to_buffer(buffer, 0, &staging, 0, size);
+    encoder.copy_buffer_to_buffer(buffer, offset, &staging, 0, size);
     gpu.1.submit([encoder.finish()]);
     let slice = staging.slice(..);
     slice.map_async(MapMode::Read, |result| result.unwrap());

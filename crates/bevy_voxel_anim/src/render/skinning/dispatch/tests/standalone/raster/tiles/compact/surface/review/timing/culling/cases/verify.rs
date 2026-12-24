@@ -1,6 +1,7 @@
 //! Close the Stage 7 projection tests with independent Classic surfaces.
 //! Only the front end changes. Copy each draw's fixed rank range into
 //! the existing flat bins so the back end never sees a remapped point ID.
+mod million;
 mod paged;
 mod preflight;
 use super::*;

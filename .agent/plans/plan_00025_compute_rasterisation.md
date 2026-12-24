@@ -4,7 +4,7 @@
 
 Can we render **10 million animated points at 60 FPS** while keeping the silhouettes, colours, internal outlines and transparent captures of the billboard renderer? Treat this as a research target. Establish how the cost changes with point count, screen coverage, animation and camera count before choosing a production path.
 
-**Next · [Review matched workloads](#8b3-results)** — Scale staged skinning with CPU posed boxes, compact 8-byte winners and full-detail Classic outlines at 4× MSAA. Retain the [unculled control](#stage-8-handover).
+**Next · [Review million-point timings](#8b4-results)** — Scale staged skinning with CPU posed boxes, compact 8-byte winners and full-detail Classic outlines at 4× MSAA. Retain the [unculled control](#stage-8-handover).
 
 ## Progress
 
@@ -40,8 +40,8 @@ Can we render **10 million animated points at 60 FPS** while keeping the silhoue
 | 8B.1 | [Store independent tiled winners](#8b1--store-independent-tiled-winners) | [Verified](#8b1-results) |
 | 8B.2 | [Verify composition across pages](#8b2--verify-composition-across-pages) | [Verified](#8b2-results) |
 | 8B.3 | [Generate and animate matched workloads](#8b3--generate-and-animate-matched-workloads) | [Verified on CPU](#8b3-results) |
-| 8B.4 | [Measure one million points](#8b4--measure-one-million-points) | Next after review |
-| 8B.5 | [Review before scaling](#8b5--review-before-scaling) | Pending |
+| 8B.4 | [Measure one million points](#8b4--measure-one-million-points) | [Measured](#8b4-results) |
+| 8B.5 | [Review before scaling](#8b5--review-before-scaling) | Next |
 | 8C | [Scale through ten million points](#8c--scale-through-ten-million-points) | Pending |
 | 8D | [Investigate measured bottlenecks](#8d--investigate-measured-bottlenecks) | Conditional |
 | 8E | [Probe higher tiers where safe](#8e--probe-higher-tiers-where-safe) | Conditional |
@@ -1372,8 +1372,38 @@ No nominal sample belonged to multiple actors. Paired coverage differences staye
 
 #### 8B.4 — Measure one million points
 
-- [ ] Qualify a small supervised pilot, then run matched Vulkan and DX12 release comparisons at 1080p with 4× MSAA. Keep all point data at full detail. Vary overlap separately and report any case outside the intended 8 px footprint.
-- [ ] Include changing job uploads, pose evaluation, view construction, selection, scans, barriers, rasterisation and composition. Separate CPU, GPU and end-to-end intervals. Use the [8F controls](#8f--verify-and-review) for repeats, verification and memory recovery.
+- [x] Qualify a small supervised pilot on Vulkan and DX12. Check the four workload phases against projected records before timing.
+- [x] Run matched Vulkan and DX12 release comparisons at 1080p with 4× MSAA. Keep all point data at full detail. Vary overlap separately and report any case outside the intended 8 px footprint.
+- [x] Include changing job uploads, pose evaluation, view construction, selection, scans, barriers, rasterisation and composition. Separate CPU, GPU and end-to-end intervals. Use the [8F controls](#8f--verify-and-review) for repeats, verification and memory recovery.
+
+##### 8B.4 results
+
+**Scope · `3e21faf` plus 8B.4.** [Standalone release harness](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/tests/standalone/raster/tiles/compact/surface/review/timing/culling/cases/verify/million.rs) on the RTX 5070 Ti, driver 617.42. Use the [8B.3 camera and poses](#8b3-results) at 1080p, 4× MSAA with Classic outlines and an empty opaque depth buffer. Each process runs one workload. All one million points survive CPU posed-box selection. The four quarter-cycle poses repeat in order. Bones and job addresses update every frame. Source data and the largest of the four page allocations stay resident.
+
+- **Composition.** The CPU links actor tiles covering each screen tile. The [compute resolve](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/tests/standalone/raster/tiles/compact/scale/atlas/live.wesl) traverses the independent surfaces at each sample in reverse-Z order. Later actors win ties. Alternating 60% and 80% opacity exposes incorrect ordering. Extra layers require another list traversal. There is no full-screen hit buffer per actor. This is a single-page benchmark with shallow overlaps.
+- **Verification.** The vanilla pilot and the dense shared and overlapping small unique trials ran on both backends first. During four warm-up frames the [independent check](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/tests/standalone/raster/tiles/compact/surface/review/timing/culling/cases/verify/million/check.rs) reads projected records in chunks of at most 24 MB, checks every footprint and tile reference count, then resolves all four samples of one pixel per tile from those records. Compare 32,400 pixels per frame with an absolute linear tolerance of 0.000001. Check every frame's page status after timing. Compare first-frame RGBA32F hashes within the same case and backend. This checks repeatability and sampled composition. Full-image parity with hardware rasterisation remains open.
+- **Timing.** Per backend, three A/A pairs on the 500-actor shared workload, then three pairs per geometry and overlap setting in 5/500, 500/5, 5/500 order. Each child runs 12 warm-up, 36 total and 36 detailed frames with serial completion. GPU timestamps span skinning through resolve. Wall time starts before sampling and ends after the frame drains. CPU setup includes view construction, posed bounds, selection, list construction, upload calls, per-actor bindings and command encoding. It excludes the separately timed pose sampling and synthetic remapping. Phase medians are from the detailed replay and need not sum to the total.
+
+**Results.** Pooled median / nearest-rank p95 in milliseconds across 108 total frames per row and backend. The [84 individual runs](ref/plan_00025_million_points.csv) also record GPU phases, CPU intervals, VRAM and first-frame hashes. A/A is separate.
+
+| Geometry | Actors | Vulkan GPU | Vulkan wall | DX12 GPU | DX12 wall |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Shared, independent | 5 | 3.72 / 5.17 | 4.47 / 6.29 | 4.13 / 6.18 | 5.19 / 6.80 |
+| Shared, independent | 500 | 4.61 / 6.16 | 9.10 / 10.35 | 4.90 / 6.41 | 13.94 / 15.82 |
+| Synchronised | 5 | 3.74 / 6.86 | 4.65 / 7.31 | 4.10 / 6.70 | 4.67 / 7.26 |
+| Synchronised | 500 | 4.55 / 8.04 | 8.72 / 11.38 | 4.78 / 7.51 | 13.02 / 15.68 |
+| Unique | 5 | 3.76 / 6.52 | 4.58 / 6.91 | 4.00 / 5.39 | 4.60 / 6.03 |
+| Unique | 500 | 4.63 / 7.46 | 9.25 / 11.46 | 4.68 / 6.48 | 12.85 / 14.80 |
+| Shared, overlapping pair | 500 | 4.51 / 7.70 | 8.81 / 11.78 | 5.89 / 7.44 | **15.27 / 16.97** |
+| Unique, overlapping pair | 500 | 4.68 / 6.37 | 8.57 / 10.25 | 5.96 / 7.30 | **14.24 / 16.80** |
+
+- **Variation.** Maximum paired A/A median differences were 0.10 / 0.18 ms GPU and 0.39 / 1.79 ms wall on Vulkan / DX12. Two overlapping DX12 cases exceeded 16.67 ms wall p95. The overlap-only cost is uncertain given the noise, unequal overlap area and almost unchanged resolve medians (0.06–0.08 ms).
+- **Where time went.** For shared independent geometry, moving from 5 to 500 actors reduced skinning from 0.57 to 0.02 ms Vulkan and 0.53 to 0.01 ms DX12. One workgroup per actor leaves very little parallelism with five large actors. Projection rose from 0.06 to 1.07 / 0.90 ms. CPU setup increased from 0.19 to 2.34 ms Vulkan and 0.34 to 6.06 ms DX12. The 500 poses cost another 0.50 / 0.59 ms. Tile shading dominated GPU phases at 2.63–3.19 ms in these cases. Separate binding creation and encoding before attributing the CPU difference to any single operation.
+- **Capacity and checks.** Maximum width 4.758 px, 4.65–4.69 million references of 8 million reserved. Estimated payload 255–270 MiB. Whole-board growth including device setup ranged from 474–683 MiB Vulkan and 380–501 MiB DX12. The largest growth included a 426 MiB rise before workload allocation. Peak board use was 2,799 MiB. All guards recovered. All 24 backend/workload combinations repeated their own hashes. The original [8B.2](#8b2-results) manifests matched all 42 control, joined and split images on the final build. Release library tests passed (223 active, 141 ignored), formatting passed and focused Clippy retained 45 existing warnings.
+
+**Reproduce.** Use [7A’s release build](#7a-results), set `RWR_DIR`, then set `RWR_SCALE` to `Vanilla` for the pilot or the exact CSV workload such as `Many-Shared-overlap`. Optionally set `RWR_SCALE_CAPTURE` to a fresh path for frame zero. Run one child per case with `tools/gpu-benchmark/supervise.py --case scale --backend vulkan --peak-mib 2048 --resize-mib 0 --reserve-mib 2048 --deadline 300 --output <fresh-dir> -- <test-exe> --ignored --nocapture --test-threads=1 profile_million_points`. Repeat with `dx12`. Logs and images are under `target/compute-rasterisation/3e21faf/`, local manifests and regression reports under `experiments/compute-rasterisation/3e21faf/`.
+
+**Review before scaling.** Investigate CPU projection preparation and batched dispatch first. The single-page harness has no Bevy scene or UI, no deep-stack qualification and no multi-page timing. Review these limits at 8B.5 before allocating a higher tier.
 
 #### 8B.5 — Review before scaling
 

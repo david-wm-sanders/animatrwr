@@ -1,6 +1,7 @@
 //! Independent Classic surfaces for one whole-actor page. The caller
 //! supplies projected records in actor order and conservative bounds.
 //! Keep the directory and winners alive until all consumers have resolved.
+pub(crate) mod live;
 mod tests;
 
 use super::*;
@@ -140,6 +141,7 @@ struct Page {
     directory: Buffer,
     status: Buffer,
     cursors: Buffer,
+    headers: Buffer,
     groups: [BindGroup; 6],
 }
 
@@ -180,7 +182,11 @@ impl Page {
         let status = allocate(status_bytes);
         let ids = allocate(id_bytes);
         let winners = allocate(layout.winners);
-        let directory = renderer.storage(bytemuck::cast_slice(&layout.regions));
+        let directory = gpu.0.create_buffer_with_data(&BufferInitDescriptor {
+            label: None,
+            contents: bytemuck::cast_slice(&layout.regions),
+            usage: BufferUsages::STORAGE | BufferUsages::COPY_DST | BufferUsages::COPY_SRC,
+        });
         let view = Draw {
             size: layout.size,
             samples: 4,
@@ -234,11 +240,21 @@ impl Page {
             directory,
             status,
             cursors,
+            headers,
             groups,
         })
     }
 
     fn encode(&self, e: &mut wgpu::CommandEncoder, k: &Kernels) {
+        self.encode_timed(e, k, &mut |_| {});
+    }
+
+    fn encode_timed(
+        &self,
+        e: &mut wgpu::CommandEncoder,
+        k: &Kernels,
+        stamp: &mut impl FnMut(&mut wgpu::CommandEncoder),
+    ) {
         e.clear_buffer(&self.cursors, 0, None);
         e.clear_buffer(&self.status, 0, None);
         let blocks = UVec3::new(
@@ -255,6 +271,7 @@ impl Page {
         dispatch(e, &k.scan[1], sums, UVec3::ONE);
         dispatch(e, &k.scan[2], offsets, blocks);
         dispatch(e, &k.scatter, scatter, self.layout.bins);
+        stamp(e);
         dispatch(e, &k.shade, shade, self.layout.shade);
     }
 }
