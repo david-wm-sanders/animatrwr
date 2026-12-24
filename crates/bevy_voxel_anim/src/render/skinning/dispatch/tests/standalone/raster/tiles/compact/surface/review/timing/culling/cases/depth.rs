@@ -60,7 +60,7 @@ fn depth_variants_bind_only_the_levels_they_read() {
 
 // A zero-area query is the keep sentinel. The padded posed box already
 // encloses billboard corners. Classic bias can only move depth farther.
-fn query(actor: &Character, camera: &Camera) -> [u32; 5] {
+pub(super) fn query(actor: &Character, camera: &Camera) -> [u32; 5] {
     let Some(bounds) = actor.bounds else {
         return [0; 5];
     };

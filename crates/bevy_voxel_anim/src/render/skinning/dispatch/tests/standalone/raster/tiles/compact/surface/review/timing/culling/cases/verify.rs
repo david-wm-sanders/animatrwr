@@ -1,6 +1,7 @@
 //! Close the Stage 7 projection tests with independent Classic surfaces.
 //! Only the front end changes. Copy each draw's fixed rank range into
 //! the existing flat bins so the back end never sees a remapped point ID.
+mod paged;
 use super::*;
 
 #[test]
@@ -8,6 +9,8 @@ fn depth_filter_uses_packed_surface_inputs() {
     let module = validate(EFFECTS, Some("SCENE_DEPTH")).unwrap();
     assert_eq!(kernel_bindings(&module, "pack_surface"), [0, 5, 16, 17]);
 }
+
+const PAIR_EFFECTS: [Effect; 2] = [[0.6, 0., 0., 0.], [0.8, 0., 0., 0.]];
 
 struct Verification {
     trial: Trial,
@@ -116,12 +119,7 @@ impl Verification {
             replay.pass(GATHER, &self.unpack, unpack, n.div_ceil(128));
             hits.push(hit);
         }
-        replay.resolve(
-            trial,
-            &hits,
-            [[0.6, 0., 0., 0.], [0.8, 0., 0., 0.]],
-            camera.size,
-        );
+        replay.resolve(trial, &hits, PAIR_EFFECTS, camera.size);
         (replay, surfaces)
     }
 }
@@ -256,7 +254,7 @@ fn make_scene<'a>(draws: &'a [Instance], bounds: &[BoneBounds], size: UVec2) -> 
     Scene::new(
         draws,
         posed_bounds(draws, bounds),
-        vec![View::new(camera, vec![true; 2])],
+        vec![View::new(camera, vec![true; draws.len()])],
     )
 }
 
@@ -281,14 +279,46 @@ fn compare(
     }
 }
 
-fn run_verification(app: &mut App, pipes: &Pipelines) {
-    let gpu = &pipes.renderer.gpu;
+fn running_cowboy() -> (VoxelModelAsset, AnimationClip) {
     let root =
         PathBuf::from(std::env::var_os("RWR_DIR").unwrap()).join("media/packages/vanilla/models");
     let xml = |name| std::fs::read_to_string(root.join(format!("{name}.xml"))).unwrap();
     let model = parse_voxel_model(&xml("soldier_cowboy_pink")).unwrap();
     let anim = parse_animation_asset(&xml("soldier_animations")).unwrap();
     let clip = &anim.clips[anim.name_to_index["running"]];
+    (model, clip.clone())
+}
+
+fn pairs<'a>(
+    model: &'a VoxelModelAsset,
+    clip: &'a AnimationClip,
+) -> impl Iterator<Item = (&'static str, [Instance; 2], u32)> + 'a {
+    [
+        ("overlap", -3., 0),
+        ("cropped", -37., 0),
+        ("outside", -80., 0),
+        ("wall", -23., 188),
+        ("door", -23., 188),
+        ("reveal", -3., 0),
+    ]
+    .into_iter()
+    .map(move |(name, x, wall)| {
+        let draws = [
+            pose(
+                model,
+                clip,
+                if name == "reveal" { 0.19 } else { 0.35 },
+                Vec3::new(x, 0., 3.),
+            ),
+            pose(model, clip, 0.11, Vec3::X * 10.),
+        ];
+        (name, draws, wall)
+    })
+}
+
+fn run_verification(app: &mut App, pipes: &Pipelines) {
+    let gpu = &pipes.renderer.gpu;
+    let (model, ref clip) = running_cowboy();
     let points = &model.points;
     let bounds = [BoneBounds::new(points), BoneBounds::new(points)];
     let motion = coarse::Motion::new(&model, &[clip]).unwrap();
@@ -297,23 +327,7 @@ fn run_verification(app: &mut App, pipes: &Pipelines) {
     let pilot = std::env::var_os("RWR_RASTER_PILOT").is_some();
     let slots = [0, 1].map(|_| Instance::new(0..points.len()));
     let scratch = Scratch::new(&pipes.renderer, points, &slots, 1);
-    for (name, x, wall) in [
-        ("overlap", -3., 0),
-        ("cropped", -37., 0),
-        ("outside", -80., 0),
-        ("wall", -23., 188),
-        ("door", -23., 188),
-        ("reveal", -3., 0),
-    ] {
-        let draws = [
-            pose(
-                &model,
-                clip,
-                if name == "reveal" { 0.19 } else { 0.35 },
-                Vec3::new(x, 0., 3.),
-            ),
-            pose(&model, clip, 0.11, Vec3::X * 10.),
-        ];
+    for (name, draws, wall) in pairs(&model, clip) {
         let scene = || make_scene(&draws, &bounds, size);
         let mut s = scene();
         let spheres: Vec<_> = draws

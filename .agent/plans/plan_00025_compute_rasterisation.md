@@ -4,7 +4,7 @@
 
 Can we render **10 million animated points at 60 FPS** while keeping the silhouettes, colours, internal outlines and transparent captures of the billboard renderer? Treat this as a research target. Establish how the cost changes with point count, screen coverage, animation and camera count before choosing a production path.
 
-**Next · [Review tiled storage](#8b1-results)** — Scale staged skinning with CPU posed boxes, compact 8-byte winners and full-detail Classic outlines at 4× MSAA. Retain the [unculled control](#stage-8-handover).
+**Next · [Review composition across pages](#8b2-results)** — Scale staged skinning with CPU posed boxes, compact 8-byte winners and full-detail Classic outlines at 4× MSAA. Retain the [unculled control](#stage-8-handover).
 
 ## Progress
 
@@ -38,8 +38,8 @@ Can we render **10 million animated points at 60 FPS** while keeping the silhoue
 | 8A | [Budget memory and define workloads](#8a--budget-memory-and-define-workloads) | [Reviewed](#8a-results) · Pilot approved |
 | 8B | [Compare workloads at one million points](#8b--compare-workloads-at-one-million-points) | In progress |
 | 8B.1 | [Store independent tiled winners](#8b1--store-independent-tiled-winners) | [Verified](#8b1-results) |
-| 8B.2 | [Verify composition across pages](#8b2--verify-composition-across-pages) | Next after review |
-| 8B.3 | [Generate and animate matched workloads](#8b3--generate-and-animate-matched-workloads) | Pending |
+| 8B.2 | [Verify composition across pages](#8b2--verify-composition-across-pages) | [Verified](#8b2-results) |
+| 8B.3 | [Generate and animate matched workloads](#8b3--generate-and-animate-matched-workloads) | Next after review |
 | 8B.4 | [Measure one million points](#8b4--measure-one-million-points) | Pending |
 | 8B.5 | [Review before scaling](#8b5--review-before-scaling) | Pending |
 | 8C | [Scale through ten million points](#8c--scale-through-ten-million-points) | Pending |
@@ -1327,9 +1327,20 @@ Follow the [approved 8A settings](#8a-review-proposal). Work in the standalone c
 
 #### 8B.2 — Verify composition across pages
 
-- [ ] Connect the staged projection and the tiled winners to the [Stage 7 verification pair](#stage-7-verification-results) at 320 × 320. Compare a single page and a forced page split. Retain the first actor’s surface while reusing scratch for the second.
-- [ ] Compare original point and layer, sample coverage, exact depth and resolved linear RGBA against the unpaged same-backend control. Include mixed opacity, exact ties, distinct colours, opaque blockers, edge crops and reveal.
-- [ ] Exercise a partial final page and insufficient capacity. Verify clean rejection or retry before publishing results. Follow the [capture hash workflow](../skills/smart-cargo-target-dir-cleaning-strategy/SKILL.md#compare-experiment-captures) before regenerating references.
+- [x] Connect the staged projection and the tiled winners to the [Stage 7 verification pair](#stage-7-verification-results) at 320 × 320. Compare a single page and a forced page split. Retain the first actor’s surface while reusing scratch for the second.
+- [x] Compare original point and layer, sample coverage, exact depth and resolved linear RGBA against the unpaged same-backend control. Include mixed opacity, exact ties, distinct colours, opaque blockers, edge crops and reveal.
+- [x] Exercise a partial final page and insufficient capacity. Verify clean rejection or retry before publishing results. Follow the [capture hash workflow](../skills/smart-cargo-target-dir-cleaning-strategy/SKILL.md#compare-experiment-captures) before regenerating references.
+
+##### 8B.2 results
+
+**Verified · `8148abe` plus 8B.2.** The [pair test](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/tests/standalone/raster/tiles/compact/surface/review/timing/culling/cases/verify/paged.rs) reuses Stage 7’s six running cowboy scenes and adds three coincident, differently coloured points across two actors. Both layouts matched the unculled dense control on Vulkan and DX12. All **28 comparisons** matched every sample’s coverage, original point, layer and reverse-Z bits, plus every resolved linear RGBA byte at 320 × 320, 4× MSAA. The outside case omits actor zero and preserves the second slot.
+
+- **Reuse.** The overlapping pair kept 2,840,640 bytes across either layout, including two 32-byte directory rows. Splitting reduced projected scratch from 184,608 to 92,304 bytes. The test clears both centres and records before gathering colours from the original points. Forcing one list entry on the second page returned status 2. Retrying with the first page retained restored the exact result.
+- **Ties.** Two coincident points in the first actor left the later green point visible. The short final page took one point from a non-zero source offset. Blue over green produced premultiplied (0, 0.12, 0.8, 0.92) at the centre with opacities 0.6 and 0.8. The crops, opaque wall, partially covered doorway and reveal all matched.
+- **DX12 finding.** An initial shader that also blended inline matched the control on Vulkan. On DX12 both page layouts agreed with each other, but differed from the control by up to 0.000000179 in a linear channel. The [verification shader](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/tests/standalone/raster/tiles/compact/surface/review/timing/culling/cases/verify/paged.wesl) now gathers hits from tiles for the unchanged Stage 7 blend. No tolerance was added. Recheck rounding if fusing these steps. The dense hit and audit buffers (18.75 MiB combined) and synchronous page checks are verification costs. Keep them out of throughput runs.
+- **Evidence.** All 23 retained 6C hashes matched on each backend before testing. Stage 7 had no saved pair captures. Both variants matched all seven fresh controls on each backend. The controls also matched the original diagnostic runs. Manifests and settings are in `experiments/compute-rasterisation/8148abe/`. Use [7A’s release build](#7a-results), set `RWR_PAIR_DIR` to a fresh capture directory and supervise `verify_paged_pair` with the [8B.1 limits](#8b1-results). Whole-board growth including setup was 221 MiB on Vulkan and 183 MiB on DX12. Both guards recovered on the RTX 5070 Ti. Logs are in `target/compute-rasterisation/8148abe/verified-{vulkan,dx12}/`. Release library tests passed (219 active, 139 ignored), formatting passed and focused Clippy retained 45 existing warnings.
+
+**Review before 8B.3.** Decide whether to carry the tiled layout into matched workload generation. No million-point timing or production change here.
 
 #### 8B.3 — Generate and animate matched workloads
 

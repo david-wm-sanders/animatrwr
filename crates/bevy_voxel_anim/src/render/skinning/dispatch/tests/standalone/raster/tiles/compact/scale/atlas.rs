@@ -8,11 +8,11 @@ use bevy::math::URect;
 
 const ATLAS: &str = include_str!("atlas.wesl");
 
-struct Request {
-    actor: u32,
-    points: u32,
+pub(crate) struct Request {
+    pub(crate) actor: u32,
+    pub(crate) points: u32,
     // Clipped, half-open, including both layers. Omit culled actors.
-    pixels: URect,
+    pub(crate) pixels: URect,
 }
 
 #[repr(C)]
@@ -114,7 +114,7 @@ impl Layout {
     }
 }
 
-struct Kernels {
+pub(crate) struct Kernels {
     count: ComputePipeline,
     scatter: ComputePipeline,
     shade: ComputePipeline,
@@ -122,7 +122,7 @@ struct Kernels {
 }
 
 impl Kernels {
-    fn new(gpu: &RenderResources) -> Self {
+    pub(crate) fn new(gpu: &RenderResources) -> Self {
         Self {
             count: kernel(gpu, ATLAS, "count_actor_tiles", None),
             scatter: kernel(gpu, ATLAS, "fill_actor_tiles", None),
@@ -160,7 +160,8 @@ impl Page {
             status_bytes,
             id_bytes,
         ] = layout.buffers;
-        if records.size() != rank_bytes
+        // A short final page uses only the live prefix. The directory bounds every rank.
+        if records.size() < rank_bytes
             || depth.size() != u64::from(layout.size.element_product()) * 16
         {
             return Err(Stop::Binding);
@@ -255,5 +256,57 @@ impl Page {
         dispatch(e, &k.scan[2], offsets, blocks);
         dispatch(e, &k.scatter, scatter, self.layout.bins);
         dispatch(e, &k.shade, shade, self.layout.shade);
+    }
+}
+
+// Only these buffers survive a page. A failed bin allocation must never
+// yield a partially usable directory, even if earlier pages succeeded.
+pub(crate) struct Saved {
+    pub(crate) directory: Buffer,
+    pub(crate) winners: Buffer,
+    slots: Vec<u32>,
+}
+
+impl Saved {
+    pub(crate) fn row(&self, actor: u32) -> Option<u32> {
+        self.slots
+            .iter()
+            .position(|&s| s == actor)
+            .map(|i| u32::try_from(i).unwrap())
+    }
+}
+
+impl Kernels {
+    // Synchronous admission is for verification only, outside timed work.
+    pub(crate) fn store(
+        &self,
+        renderer: &Rasteriser,
+        size: UVec2,
+        requests: &[Request],
+        records: &Buffer,
+        depth: &Buffer,
+        ids: u32,
+    ) -> Result<Saved, u32> {
+        let gpu = &renderer.gpu;
+        let l = gpu.0.limits();
+        let limits = Limits {
+            binding: l.max_storage_buffer_binding_size.min(l.max_buffer_size),
+            groups: l.max_compute_workgroups_per_dimension,
+            dimension: l.max_texture_dimension_2d,
+        };
+        let layout = Layout::new(size, requests, ids, &limits).unwrap();
+        let page = Page::prepare(renderer, self, layout, records, depth).unwrap();
+        let mut e = gpu.0.create_command_encoder(&default());
+        page.encode(&mut e, self);
+        gpu.1.submit([e.finish()]);
+        let status = words(gpu, &page.status)[0];
+        if status != 0 {
+            return Err(status);
+        }
+        Ok(Saved {
+            directory: page.directory,
+            winners: page.winners,
+            slots: page.layout.regions.iter().map(|r| r.actor).collect(),
+        })
     }
 }

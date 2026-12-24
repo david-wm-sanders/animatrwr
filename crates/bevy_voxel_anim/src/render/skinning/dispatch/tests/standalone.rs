@@ -36,6 +36,14 @@ fn compile(entry: &str, feature: Option<&str>, decoder: Option<&str>) -> Result<
         "bevy_voxel_anim::trial::compact".parse().unwrap(),
         include_str!("standalone/raster/tiles/compact.wesl").into(),
     );
+    resolver.add_module(
+        "bevy_voxel_anim::trial::atlas".parse().unwrap(),
+        include_str!("standalone/raster/tiles/compact/scale/atlas.wesl").into(),
+    );
+    resolver.add_module(
+        "bevy_voxel_anim::trial::effects".parse().unwrap(),
+        include_str!("standalone/raster/tiles/compact/surface/effects.wesl").into(),
+    );
     if let Some(source) = decoder {
         resolver.add_module(MODULE.parse().unwrap(), source.into());
     }

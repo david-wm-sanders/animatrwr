@@ -1,6 +1,6 @@
 //! Stage 8A. Describe future fixtures and bound a proposed tiled layout.
 //! Only metadata is created here. A fitting estimate is not GPU admission.
-mod atlas;
+pub(super) mod atlas;
 mod tests;
 
 use super::*;
