@@ -4,7 +4,7 @@
 
 Can we render **10 million animated points at 60 FPS** while keeping the silhouettes, colours, internal outlines and transparent captures of the billboard renderer? Treat this as a research target. Establish how the cost changes with point count, screen coverage, animation and camera count before choosing a production path.
 
-**Next · [8D · Investigate sample shading](#8d--investigate-measured-bottlenecks)** — [8C](#8c-results) verified ten million points. Sample shading alone exceeded the frame budget at that tier.
+**Next · [8D.1 · Measure wasted work](#8d1--measure-wasted-work)** — [8C](#8c-results) verified ten million points. Sample shading alone exceeded the frame budget at that tier.
 
 ## Progress
 
@@ -44,7 +44,14 @@ Can we render **10 million animated points at 60 FPS** while keeping the silhoue
 | 8B.5 | [Review before scaling](#8b5--review-before-scaling) | [Reviewed](#8b5-results) |
 | 8B.6 | [Isolate projection overhead](#8b6--isolate-projection-overhead) | [8B.6a](#8b6a-results) · [8B.6b](#8b6b-results) · [8B.6c approved](#8b6c-results) |
 | 8C | [Scale through ten million points](#8c--scale-through-ten-million-points) | [Measured through ten million](#8c-results) |
-| 8D | [Investigate measured bottlenecks](#8d--investigate-measured-bottlenecks) | Next |
+| 8D | [Investigate measured bottlenecks](#8d--investigate-measured-bottlenecks) | [Review](#8d-review) before 8E |
+| 8D.1 | [Measure wasted work](#8d1--measure-wasted-work) | Next |
+| 8D.2 | [A · Traverse once per pixel](#8d2--a--traverse-once-per-pixel) | Pending |
+| 8D.3 | [B · Distribute candidates across threads](#8d3--b--distribute-candidates-across-threads) | Review A and B |
+| 8D.4 | [E · Reduce tile size](#8d4--e--reduce-tile-size) | Pending |
+| 8D.5 | [C · Visit nearer depths first](#8d5--c--visit-nearer-depths-first) | Pending |
+| 8D.6 | [D · Reject hidden regions within a character](#8d6--d--reject-hidden-regions-within-a-character) | Pending |
+| 8D.7 | [F · Cache candidate batches](#8d7--f--cache-candidate-batches) | Conditional |
 | 8E | [Probe higher tiers where safe](#8e--probe-higher-tiers-where-safe) | Conditional |
 | 8F | [Verify and review](#8f--verify-and-review) | Pending · D |
 | 9 | [Integrate with Bevy](#stage-9--integrate-with-bevy) | Conditional |
@@ -1601,9 +1608,55 @@ Wall time in ms, **median / nearest-rank p95** across 108 measured frames per co
 
 ### 8D — Investigate measured bottlenecks
 
-- [ ] Rank CPU posing and selection, job submission, bandwidth, binning, overdraw and composition by measured cost. Change one factor at a time and repeat the same workload, including the all-visible control.
-- [ ] If CPU selection becomes significant, compare a hierarchy of character groups with [per-character bounds](#7a5--coarse-cpu-culling-and-gpu-refinement), including updates for moving characters. If dispatch cost dominates, compare batched projection. Keep fused A as a separate comparison where appropriate.
-- [ ] Retain improvements only after image parity, repeatable timing gains and bounded peak memory. Document remaining limits even if no change qualifies.
+**Question.** How much work can we avoid before selecting the visible surface of each character? In [8C](#8c-results) at `5e75113`, sample shading alone took 23.85–36.54 ms at ten million points with posed culling. Start with [`shade_actor_tiles`](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/tests/standalone/raster/tiles/compact/scale/atlas.wesl#L57).
+
+At 1080p with 50 actors, 28,220,004 mean tile references × 64 pixels × 4 samples imply **7.22 billion candidate visits per frame**. About 3.96 million samples were covered, with no overlap between actors. At most that many distinct points could win in this view. A point can win multiple samples. Count distinct winners to measure actual self-occlusion. Measure speedups separately.
+
+**Keep the comparison exact.** Preserve both Classic layers, four fixed sample positions, half-open footprints, reverse Z including equality with opaque depth, and the original rank tie-break regardless of scatter order. Select a surface per actor per sample before compositing. A fading actor must leave the actor behind it available, including across page boundaries.
+
+#### 8D.1 — Measure wasted work
+
+- [ ] In a diagnostic replay, count list lengths, candidate visits, footprint misses, covered samples rejected by opaque depth, losses to the current actor winner and winner updates. Split main and outline. Record the median, p95 and maximum list length, plus contention at busy samples.
+- [ ] Count distinct projected points, points covering any sample and final winning points using actor and original point ID across both layers. Separate zero coverage, opaque occlusion and self-occlusion by testing whether a point survives opaque depth anywhere before counting its final wins. An intermediate winner may lose later. Reconcile the final counts with the [8C coverage data](ref/plan_00025_scale.csv).
+- [ ] Accumulate per tile or page and sum with 64-bit counters on the host. Keep instrumentation and readbacks outside timing. Compare dense and many-actor layouts at fixed resolution and fixed density. Include a sparse view, close-up, depth stack and cross-page overlap as separate controls.
+
+#### 8D.2 — A · Traverse once per pixel
+
+- [ ] Assign one 8 × 8 workgroup per actor tile. Each thread loads each candidate once, computes an exact four-bit coverage mask and maintains four independent depth and priority pairs. Skip empty masks and preserve empty sample writes.
+- [ ] Compare with 8C. The 1080p example implies 1.81 billion list visits. Measure the cost of the extra live state, including register pressure or spills where observable. Retain four-sample output throughout.
+
+#### 8D.3 — B · Distribute candidates across threads
+
+- [ ] Start independently from 8C. Let one workgroup own the tile and distribute candidates across lanes. Clip each footprint to the tile, visit only touched pixels and test the exact samples. Publish winners once after synchronisation.
+- [ ] Budget 2 KiB for 256 eight-byte winners before any other workgroup storage. Test separate 32-bit depth and priority passes with a workgroup barrier between them. Probe packed 64-bit atomic maximum separately where supported in workgroup memory. [Stage 3.5](#35b-results) tested storage atomics. Check hot samples, partial tiles, ties and empty outputs.
+- [ ] Compare A, B and 8C on identical inputs. Include list building, initialisation, synchronisation and writeback. Report whether the preferred traversal changes with projected width or overlap.
+
+**Review after A and B.** Choose the baseline for the remaining trials together. Keep both available if their strengths differ. Defer automatic switching until a camera sweep demonstrates a repeatable crossover.
+
+#### 8D.4 — E · Reduce tile size
+
+- [ ] Compare global 4 × 4 tiles against 8 × 8, then try local 4 × 4 subdivision inside the original 8 × 8 lists. Consider 2 × 2 subdivisions only if misses remain expensive. Charge extra references, headers, scan time, padding, scratch and dispatches. Recheck capacities before reducing tile size.
+
+#### 8D.5 — C · Visit nearer depths first
+
+- [ ] Compare coarse near-to-far depth buckets with unsorted traversal. Preserve exact depth within buckets. Skip the remainder for a sample only when no unseen candidate can beat its depth **or win a tie**. An arbitrary first hit is insufficient.
+- [ ] Measure bucket construction against saved visits. Consider sorted batches or conservative block depth bounds if full ordering costs too much.
+
+#### 8D.6 — D · Reject hidden regions within a character
+
+- [ ] Track fully covered 4 × 4 or 2 × 2 regions within one actor tile. Under reverse Z, a candidate strictly behind the minimum winning depth across all relevant samples cannot win. Keep testing gaps and ties. Never propagate this rejection between actors.
+- [ ] Compare with and without depth buckets. Charge reductions, barriers and updates. Distinguish this from [7D’s opaque scene hierarchy](#7d-results).
+
+#### 8D.7 — F · Cache candidate batches
+
+- [ ] If repeated reads remain significant, cooperatively stage batches of projected records in workgroup memory. Start with 64 × 24 bytes = 1.5 KiB. Compare against ordinary cached reads, including synchronisation, short lists and occupancy.
+- [ ] **G · Future research.** Refer matching-address reductions, shared candidate loads and early-exit votes to [Plan 38](plan_00038_subgroup_and_wave_research.md#stage-3--reduce-atomic-contention). Keep a portable path and qualify subgroup operations separately.
+
+#### 8D review
+
+- [ ] Follow [8F](#8f--verify-and-review) for guarded release comparisons on Vulkan and DX12. Start small, then repeat the [8C workloads](#8c-results) for promising variants with posed and all-visible controls. Change one factor at a time. Compare per-backend hashes and sample winners, including equal-depth, outline-only and overlapping transparent cases.
+- [ ] Rank CPU posing and selection, submission, bandwidth, binning, shading and composition again. Retain changes only with parity, repeatable gains beyond A/A variation and bounded peak memory. Record GPU and wall median and p95 separately, including regressions.
+- [ ] If CPU selection becomes significant, compare a moving character hierarchy with [per-character bounds](#7a5--coarse-cpu-culling-and-gpu-refinement). Revisit projection dispatch if it dominates. Keep fused skinning as a separate trial. Review the remaining limit before [8E](#8e--probe-higher-tiers-where-safe).
 
 ### 8E — Probe higher tiers where safe
 
