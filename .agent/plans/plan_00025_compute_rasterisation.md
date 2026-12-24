@@ -4,7 +4,7 @@
 
 Can we render **10 million animated points at 60 FPS** while keeping the silhouettes, colours, internal outlines and transparent captures of the billboard renderer? Treat this as a research target. Establish how the cost changes with point count, screen coverage, animation and camera count before choosing a production path.
 
-**Next · [Review A and B](#8d3-results)** — Choose a traversal baseline together before testing smaller tiles in [8D.4](#8d4--e--reduce-tile-size).
+**Next · [Review A and B](#8d3-results)** — Agree on the traversal baseline, then [profile binning and CPU poses](#8d35--profile-binning-and-cpu-poses) before changing tile size.
 
 ## Progress
 
@@ -48,6 +48,7 @@ Can we render **10 million animated points at 60 FPS** while keeping the silhoue
 | 8D.1 | [Measure wasted work](#8d1--measure-wasted-work) | [Measured](#8d1-results) |
 | 8D.2 | [A · Traverse once per pixel](#8d2--a--traverse-once-per-pixel) | [Measured](#8d2-results) |
 | 8D.3 | [B · Distribute candidates across threads](#8d3--b--distribute-candidates-across-threads) | [Measured](#8d3-results) · Review A and B |
+| 8D.3.5 | [Profile binning and CPU poses](#8d35--profile-binning-and-cpu-poses) | Proposed after A/B review |
 | 8D.4 | [E · Reduce tile size](#8d4--e--reduce-tile-size) | Pending |
 | 8D.5 | [C · Visit nearer depths first](#8d5--c--visit-nearer-depths-first) | Pending |
 | 8D.6 | [D · Reject hidden regions within a character](#8d6--d--reject-hidden-regions-within-a-character) | Pending |
@@ -1741,6 +1742,33 @@ For timing, unset both diagnostic flags. Use `RWR_TIER_ORDER=PppBKKBppPpBPKpAaab
 **Recommendation.** Use packed B as the small-footprint baseline for 8D.4 on supported devices. Retain A as the portable and wider-footprint comparison. Keep split B as a research control for small points on devices without 64-bit workgroup atomics. Leave the viewer unchanged.
 
 **Review after A and B.** Choose the baseline for the remaining trials together. Keep both available if their strengths differ. Defer automatic switching until a camera sweep demonstrates a repeatable crossover.
+
+#### 8D.3.5 — Profile binning and CPU poses
+
+**Why now?** At `e0d501f`, [packed B](ref/plan_00025_candidate_traversal.csv) made shading cheaper than binning on Vulkan in both ten-million-point 1080p layouts. The [fixture](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/tests/standalone/raster/tiles/compact/scale/fixture.rs) also does extra work for every synthetic pose. Separate these costs before choosing an optimisation.
+
+| Actors | CPU pose | CPU setup | GPU skinning | GPU binning | GPU shading | Serial wall |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 50 | 0.05 ms | 1.03 ms | 5.55 ms | 3.96 ms | 2.55 ms | 14.57 ms |
+| 5,000 | 5.30 ms | 3.94 ms | 0.23 ms | 4.18 ms | 2.86 ms | 18.29 ms |
+
+Medians with posed culling. The layout also changes projection strategy. Compare each layout with itself. Keep the 50-actor skinning cost visible when prioritising work.
+
+- [ ] **CPU** — Split clip sampling and matrix construction from the fixture’s decomposition, SLERP and reconstruction. At 5,000 poses × 17 bones that is 85,000 extra conversions per frame. Time batches to limit instrumentation overhead. Separate draw preparation, bounds and selection, page planning, pose and job updates, uploads and encoding. Cross-check with real rigs.
+- [ ] **GPU** — Split the [binning interval](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/tests/standalone/raster/tiles/compact/scale/atlas.rs) into clears, count, local scan, block totals, offset propagation and scatter. Sum across pages. Separately record references per layer, tile occupancy, repeated destinations and scratch bytes. Check that profiling does not perturb the ordinary wall replay.
+- [ ] **Compare** — Follow [8F](#8f--verify-and-review) on Vulkan and DX12. Reuse 8D.3’s small and wide footprints, both actor counts and the cross-page control. Report median and p95, including A/A variation, cold costs and memory. Preserve per-backend hashes, sample owners, depth, ties and overflow behaviour.
+
+**Review the profile.** Start with [Bevy worker batches](plan_00018_voxel_rendering.md#establish-the-cpu-reference) if independent poses dominate CPU work and shared layer references if count or scatter dominates binning. Measure them independently against the same control. Decide which trials to run before [8D.4](#8d4--e--reduce-tile-size). Smaller tiles can increase binning cost even when shading gets cheaper.
+
+##### Binning experiments
+
+Start from the checked [flat lists](#4d2-results). Change one decision per comparison. Keep two-level binning as a close-up control.
+
+- [ ] **Share main and outline references.** Bin each point once per tile touched by either layer. In [8D.1](ref/plan_00025_sample_work.csv), 50 actors at 1080p on Vulkan averaged 13.56 million main and 14.66 million outline references. If the outline contains the main, 28.22 million entries could fall to 14.66 million (48% fewer). Verify containment and handle absent, clipped or non-nested layers. Test both footprints with their original depths, colours and ranks. Charge extra shading work. Measure elapsed time separately from the reference count.
+- [ ] **Fuse projection and counting.** Count touched tiles while projected bounds are live. Keep a separate scatter after the checked scan. Measure saved reads and dispatches against occupancy, extra registers and contention.
+- [ ] **Reduce competing writes.** Try [subgroup reservations](plan_00038_subgroup_and_wave_research.md#stage-3--reduce-atomic-contention) and portable workgroup histograms separately, then together only if both help. Measure spatial agreement before considering point reordering.
+- [ ] **Improve scans if material.** The [256-lane scan](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/tests/standalone/raster/tiles/compact.wesl) uses eight rounds with two barriers each and serial block totals. Compare a work-efficient Blelloch scan, hierarchical block sums and subgroup prefix sums. Reserve single-pass decoupled look-back for a separate investigation of forward progress and portability.
+- [ ] **Alternative list builders if still limited.** Compare fixed-capacity tiles with overflow handling, dynamically allocated chunks, radix sorting tile/reference pairs or persistent workgroups claiming regions. Account for temporary storage, contention, fragmentation and worst-case load. Require bounded allocation and complete fallback on overflow.
 
 #### 8D.4 — E · Reduce tile size
 

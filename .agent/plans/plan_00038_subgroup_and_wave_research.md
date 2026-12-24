@@ -41,6 +41,11 @@ Use the [Vulkan subgroup guide](https://docs.vulkan.org/guide/latest/subgroups.h
 
 ## Stage 3 — Reduce atomic contention
 
+Use [Plan 25’s binning profile](plan_00025_compute_rasterisation.md#8d35--profile-binning-and-cpu-poses) to decide whether to prioritise tile reservations after capability checks. Distinguish global list construction from competition for per-sample winners inside a tile.
+
+- [ ] **Tile reservations.** Measure distinct tile addresses among active lanes, including view, page and actor. In counting, add the number of matching lanes once. In scatter, reserve that many slots with one atomic, broadcast the base and add each matching lane’s exclusive prefix. Eight matching lanes could replace eight increments with one. Test mixed destinations, multi-tile footprints, partial waves and overflow. Compare lists by original identity.
+- [ ] **Workgroup histograms.** Compare a portable shared-memory count per destination with direct global atomics. Include clearing, barriers, sparse-key lookup, local ranks and safe fallback for a full table. Test aggregation within waves before updating the shared histogram only if each technique paid for itself separately.
+
 - [ ] Reuse [Plan 25’s packed winner and two-pass reference](plan_00025_compute_rasterisation.md#stage-3-results) and [Plan 34’s collision tests](plan_00034_voxel_visibility_optimisation.md#stage-6--reduce-competing-atomic-writes). Hold sample visits constant across sparse, dense and hotspot cases. Count distinct addresses per wave and actual global updates outside timed runs.
 - [ ] Start with lanes targeting one identical destination. Reduce the packed key and let one active lane issue the atomic. Keep independent writes for mixed destinations. Try grouping equal addresses only if collisions justify the additional votes and shuffles.
 - [ ] Match the complete address, including view, surface owner where applicable, pixel and MSAA sample. For a two-word reduction, select maximum reverse-depth bits first, then maximum original priority **only among lanes at that depth**. Preserve the global two-pass boundary if using separate depth and owner atomics.
@@ -54,6 +59,7 @@ Use the [Vulkan subgroup guide](https://docs.vulkan.org/guide/latest/subgroups.h
 | [Hierarchical depth](plan_00025_compute_rasterisation.md#7d--test-hierarchical-depth-rejection) | Reduce conservative reverse-Z minima within waves, then across the workgroup | Uncovered samples, partial cells, shared memory and barriers |
 | Point and draw compaction | Replace only the local scan in an existing portable implementation | Cross-wave offsets, stable order where required, indirect arguments and synchronisation |
 
+- [ ] Compare wave prefix sums plus cross-wave offsets against the [portable scan alternatives](plan_00025_compute_rasterisation.md#binning-experiments). Include serial block totals, extra barriers and partial groups in the comparison.
 - [ ] Pick one measured bottleneck at a time. Keep workgroup shape fixed first, then sweep it independently. Retire candidates with little lane agreement or negligible total cost.
 
 ## Stage 5 — Review cost and portability

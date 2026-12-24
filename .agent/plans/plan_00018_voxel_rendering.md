@@ -3634,11 +3634,19 @@ Require zero missing hardware winners and matching resolved images, including ou
 
 #### Establish the CPU reference
 
+Start with [Plan 25’s 8D.3.5 cost breakdown](plan_00025_compute_rasterisation.md#8d35--profile-binning-and-cpu-poses). At `e0d501f` both `animatrwr` and the standalone plugin test build still resolved `bevy_ecs` and `bevy_tasks` without `multi_threaded`. The synthetic 5,000-actor pose interval includes 85,000 extra matrix conversions. Measure genuine sampling separately. Do not cache the fixture’s four repeating phases as a shortcut.
+
 - [ ] Profile a release build, then enable only `bevy/multi_threaded` in the host and repeat with the same serial animation loop. Record actual worker counts, system timings and frame median and p95. Bevy scheduling and rendering can change independently of animation.
 - [ ] Compare one character, the synchronised 266-model grid and independent populations of 266, 1,000 and 10,000 where feasible. Reuse the [staggered clip and speed workload](#d2-results--based-on-e992a54). Hold total point count roughly constant in a separate series to isolate skeleton count. Include paused, mixed and cross-fading scenes. Track guide builds, evaluation, bounds, pose uploads and GPU skinning separately using [matched runs](archive/plan_00014_headless_benchmarking.md#stage-4--automate-matched-ab-comparisons).
 - [ ] Measure skipping unchanged poses and a single-sample path outside cross-fades separately. Invalidate on first use, asset reload, clip, time, loop state, transition or rotation changes. Preserve seeking, reverse playback, completion events and transitions that advance while paused.
 - [ ] Compare the current mutable [transport guide cache](../../crates/bevy_voxel_anim/src/rotation/transport.rs) with immutable guides shared by matching stick paths, bind directions, loop settings and angle ranges. Measure cold preparation, retained bytes and churn with many clips. Rebuild affected guides on reload.
-- [ ] Try Bevy `par_iter_mut()` across characters. Keep worker scratch independent, avoid locking the sampler per character and collect `AnimationFinished` messages for deterministic publication. Retain the serial path for small workloads if it wins. Consider Rayon separately only if contiguous processing outside ECS justifies another worker pool.
+- [ ] Reuse an evaluation only for equivalent rig, clip, time, blend, loop and rotation inputs. Compare shared and staggered clocks. Preserve per-entity playback and completion events. Include grouping, invalidation and scatter costs even when every pose is unique.
+
+##### Parallelism and SIMD
+
+- [ ] **Bevy first.** Compare the enabled serial control with `par_iter_mut()` over characters in [live playback](../../crates/bevy_voxel_anim/src/animation.rs). Use Bevy compute tasks over disjoint pose chunks in the standalone fixture. Sweep batch size and worker count. Give each worker independent scratch, share immutable guides where possible and avoid a lock around `PoseSampler`. Collect `AnimationFinished` messages for deterministic publication. Measure the serial crossover for small scenes.
+- [ ] **Rayon comparison.** Benchmark `par_chunks_mut` on identical contiguous inputs with the same worker budget. Include any ECS extraction and writeback. Avoid oversubscribing Bevy’s pools. Require a repeatable end-to-end advantage before adding a dependency.
+- [ ] **SIMD across characters.** Establish what the compiler and glam already vectorise. For compatible rigs, batch the same joint from several characters in structure-of-arrays form. Try particle interpolation and normalisation first, then rotations and matrix construction. Compare scalar, SIMD, workers and workers plus SIMD. Include packing, tails, mixed clips, divergent transport and cross-fades. Keep a portable fallback and verify thresholds and precision against the serial sampler.
 
 **Review** — Stop if pose evaluation and uploads are already negligible at the target scale. Otherwise use the best verified CPU path as the reference for the following prototypes.
 
