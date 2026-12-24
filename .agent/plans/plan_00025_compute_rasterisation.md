@@ -4,7 +4,7 @@
 
 Can we render **10 million animated points at 60 FPS** while keeping the silhouettes, colours, internal outlines and transparent captures of the billboard renderer? Treat this as a research target. Establish how the cost changes with point count, screen coverage, animation and camera count before choosing a production path.
 
-**Next · [Review million-point timings](#8b4-results)** — Scale staged skinning with CPU posed boxes, compact 8-byte winners and full-detail Classic outlines at 4× MSAA. Retain the [unculled control](#stage-8-handover).
+**Next · [Isolate projection overhead](#8b6--isolate-projection-overhead)** — Scale staged skinning with CPU posed boxes, compact 8-byte winners and full-detail Classic outlines at 4× MSAA. Retain the [unculled control](#stage-8-handover).
 
 ## Progress
 
@@ -41,7 +41,8 @@ Can we render **10 million animated points at 60 FPS** while keeping the silhoue
 | 8B.2 | [Verify composition across pages](#8b2--verify-composition-across-pages) | [Verified](#8b2-results) |
 | 8B.3 | [Generate and animate matched workloads](#8b3--generate-and-animate-matched-workloads) | [Verified on CPU](#8b3-results) |
 | 8B.4 | [Measure one million points](#8b4--measure-one-million-points) | [Measured](#8b4-results) |
-| 8B.5 | [Review before scaling](#8b5--review-before-scaling) | Next |
+| 8B.5 | [Review before scaling](#8b5--review-before-scaling) | [Reviewed](#8b5-results) |
+| 8B.6 | [Isolate projection overhead](#8b6--isolate-projection-overhead) | Next |
 | 8C | [Scale through ten million points](#8c--scale-through-ten-million-points) | Pending |
 | 8D | [Investigate measured bottlenecks](#8d--investigate-measured-bottlenecks) | Conditional |
 | 8E | [Probe higher tiers where safe](#8e--probe-higher-tiers-where-safe) | Conditional |
@@ -1407,7 +1408,45 @@ No nominal sample belonged to multiple actors. Paired coverage differences staye
 
 #### 8B.5 — Review before scaling
 
-- [ ] Compare actual peak memory with the forecast, explain differences and identify the limiting stage for each workload. Record correctness, median, p95 and variation. Agree whether to advance to 5 million, change the page budget or investigate a bottleneck first.
+- [x] Compare actual peak memory with the forecast, explain differences and identify the limiting stage for each workload. Record correctness, median, p95 and variation. Agree whether to advance to 5 million, change the page budget or investigate a bottleneck first.
+
+##### 8B.5 results
+
+**Decision · `882d943`.** Keep one million points per whole-actor page, the provisional 2 GiB payload ceiling and 2 GiB free reserve. Investigate projection before increasing the workload. The two overlapping DX12 cases above the 16.67 ms wall p95 target already show why the 500-actor case matters.
+
+**Memory review.** Rechecked all 84 [individual results](ref/plan_00025_million_points.csv) against the saved `matched-*/{result.json,check.json,stderr.log}` under `target/compute-rasterisation/3e21faf/`. The [grouped review](ref/plan_00025_scale_review.csv) includes A/A controls separately. For memory, the table includes both series. The [before reading](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/tests/standalone/raster/tiles/compact/surface/review/timing/culling.rs#L467) follows device and pipeline setup and precedes workload preparation. Subtract it from each process's sampled whole-board peak to estimate additional pressure.
+
+| Backend | Actors | Runs | Charged payload (MiB) | Before minus idle, median (MiB) | Peak minus before, median (range) in MiB |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Vulkan | 5 | 18 | 254.8–260.9 | 220 | 256 (256–256) |
+| Vulkan | 500 | 24 | 262.0–270.2 | 219.5 | 258 (257–266) |
+| DX12 | 5 | 18 | 254.8–260.9 | 182 | 256 (256–263) |
+| DX12 | 500 | 24 | 262.0–270.2 | 182 | 256 (187–320) |
+
+- The [8A forecast](ref/plan_00025_scale_estimates.csv) charged 67.2 / 132.8 MiB of winners for 5 / 500 actors at 8 px. The actual projected rectangles at up to 4.758 px required 33.0 / 41.5–41.6 MiB. This accounts for most of the drop from 288.5–294.6 / 353.6–361.7 MiB. Every charged payload matched the maximum [8B.3 estimate](ref/plan_00025_scale_workloads.csv) over four phases plus 32,400 four-byte screen tile heads, eight bytes per retained tile and 1 MiB for commands and audit.
+- These deltas include driver allocations and other board activity. The estimate includes transfer and validation allowances that may never be resident together. In DX12 runs 43, 50 and 68 the peak deltas were 320, 319 and 187 MiB. The board still differed from the before reading by +64, +61 and −70 MiB after the workload. The cause is unresolved. Budget for startup and transient overhead separately. All runs recovered under supervision.
+
+**Timing review.** The grouped CSV gives median and nearest-rank p95 for every workload, including all overlap controls. Pool the 36 total frames per run within each backend, series and workload. Phase timings use the detailed replay. Median span is the largest minus smallest run median within that group. The ranges below cover the six A/B workloads per row, in milliseconds.
+
+| Backend | Actors | CPU setup median | GPU projection median | GPU tile shading median | Wall p95 | Largest wall median span |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Vulkan | 5 | 0.18–0.20 | 0.063–0.064 | 2.62–2.68 | 5.86–7.31 | 0.68 |
+| Vulkan | 500 | 2.32–2.38 | 0.97–1.13 | 2.79–3.01 | 10.25–11.78 | 2.71 |
+| DX12 | 5 | 0.28–0.34 | 0.057–0.060 | 2.90–3.09 | 5.99–7.54 | 0.73 |
+| DX12 | 500 | 5.74–6.13 | 0.90–0.95 | 2.98–3.21 | 14.80–16.97 | 2.79 |
+
+Tile shading was the largest GPU phase throughout. With five actors, skinning was second at 0.53–0.59 ms. With 500 actors, projection took second place and CPU setup grew even for synchronised poses. The [projection loop](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/tests/standalone/raster/tiles/compact/surface/review/timing/culling.rs#L335) creates a uniform and bind group per visible actor and dispatches each separately. Both Classic layers together require 15,630 versus 16,000 workgroups of 128 threads, just 2.4% more. The shared independent projection medians rose about 17× on Vulkan and 16× on DX12. This makes per-actor work worth isolating. The existing timings cannot separate binding creation, encoding and execution overhead.
+
+**Correctness boundary.** All 24 backend/workload combinations repeated frame-zero hashes. The four-phase sample checks and 42 image comparisons in [8B.4](#8b4-results) stand. This review reused the logs. Full hardware image parity, deeper overlaps, multi-page timings and interactive performance remain open.
+
+#### 8B.6 — Isolate projection overhead
+
+Bring the projection comparison from [8D](#8d--investigate-measured-bottlenecks) forward. Keep the standalone baseline, animation, view, selection, tile shading and resolve fixed.
+
+- [ ] **8B.6a · Attribute CPU cost.** Split setup into view and selection, page and list updates, uploads, projection preparation and command encoding in a diagnostic replay. Count uniform allocations, bind groups and dispatches. Keep extra timers out of the comparison runs.
+- [ ] **8B.6b · Reuse bindings.** Compare against the existing per-actor path with persistent buffers and bind groups, updating changed draw parameters. Keep one dispatch per actor. Check changing camera and transform inputs as well as rotating pose slots.
+- [ ] **8B.6c · Batch projection.** Test one packed draw table upload per view and page. Compare individual dispatches against a single dispatch over equal-sized actors using the same table. Map X to blocks of 128 points, Y to the two Classic layers and Z to visible actor rows. Preserve original actor IDs, offsets, tie order and cleared records for rejected actors. Check device limits, empty selections and the last partial group. Keep unequal sizes on the reference path initially.
+- [ ] **Review before 8C.** Start with shared independent 5 / 500 controls. Check recorded hashes and sampled composition before comparing uninstrumented release timings on both backends. Repeat A/A and alternating A/B under the [8F controls](#8f--verify-and-review), then verify the candidate across unique, synchronised and overlapping cases. Retain only repeatable wall-time gains with bounded memory and no material dense regression. Review the result before admitting five million points.
 
 ### 8C — Scale through ten million points
 
