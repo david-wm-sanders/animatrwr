@@ -35,6 +35,12 @@ Can we render **10 million animated points at 60 FPS** while keeping the silhoue
 | 7D | [Test hierarchical depth rejection](#7d--test-hierarchical-depth-rejection) | [Reviewed · Keep 7A and exact sample tests](#7d-results) |
 | 7E | [Explore distance-based reduction](#7e--explore-distance-based-reduction) | Deferred · Reduced detail |
 | 8 | [Scale to millions of points](#stage-8--scale-to-millions-of-points) | Pending · D |
+| 8A | [Budget memory and define workloads](#8a--budget-memory-and-define-workloads) | Next · Review before allocation |
+| 8B | [Compare workloads at one million points](#8b--compare-workloads-at-one-million-points) | Pending |
+| 8C | [Scale through ten million points](#8c--scale-through-ten-million-points) | Pending |
+| 8D | [Investigate measured bottlenecks](#8d--investigate-measured-bottlenecks) | Conditional |
+| 8E | [Probe higher tiers where safe](#8e--probe-higher-tiers-where-safe) | Conditional |
+| 8F | [Verify and review](#8f--verify-and-review) | Pending · D |
 | 9 | [Integrate with Bevy](#stage-9--integrate-with-bevy) | Conditional |
 | 10 | [Evaluate a reusable renderer](#stage-10--evaluate-a-reusable-renderer) | Conditional · E |
 
@@ -1227,12 +1233,42 @@ Carry **staged, full-detail skinning with CPU posed boxes** and the **unculled s
 
 ## Stage 8 — Scale to millions of points
 
-- [ ] If CPU selection becomes significant at scale, compare a spatial hierarchy of character groups with [7A.5’s per-character tests](#7a5--coarse-cpu-culling-and-gpu-refinement). Include hierarchy updates for moving characters.
+Follow the [Stage 7 handover](#stage-8-handover). Keep the standalone staged control, CPU posed boxes, original point IDs, independent character surfaces, exact opaque depth, Classic outlines and 4× MSAA. Keep all detail and report both submitted and visible work. Leave production integration to Stage 9.
 
-- [ ] At a fixed point budget, vary the number of independent skeletons. Compare a few dense characters with many smaller ones at similar screen coverage. Use the [pose evaluation workloads](plan_00018_voxel_rendering.md#establish-the-cpu-reference) to separate animation cost from rasterisation throughput. Record the evaluator used even when it remains on the CPU.
-- [ ] Increase through 1, 5 and 10 million points. Attempt 25, 50 and 100 million only as resources permit. Check device limits, binding sizes, dispatch dimensions, ID capacity and memory budgets before allocation. Split work into bounded pages and stop cleanly at the first unsupported tier.
-- [ ] Separate repeated models with independent clip times, synchronised LAB BENCH playback and unique point data. Test both fixed resolution and fixed projected density. Record character count, pose count, size on screen, coverage and overlap so an empty or subpixel scene cannot appear to meet the target.
-- [ ] Follow [LAB BENCH](../skills/benchmark-lab-bench/SKILL.md) for matched release runs. Alternate at least three pairs, report median and p95 frame intervals, CPU pose time, GPU stages, peak memory and variability. Keep readbacks outside timing. Use [headless measurements](archive/plan_00014_headless_benchmarking.md) for performance claims only after calibration.
+### 8A — Budget memory and define workloads
+
+- [ ] **Inventory.** Trace the existing buffers, lifetimes, index ranges and dispatch shapes. Query enabled device limits on Vulkan and DX12. Distinguish shared source geometry, point instances, per-pose costs, per-view storage, tile references, per-character winners and verification scratch.
+- [ ] **Generate.** Define deterministic workload descriptors for all six tiers without materialising millions of points. At equal point counts, vary the number of independent poses. Separate shared geometry with different clip times, synchronised playback and unique geometry. Preserve complete source ranges and record any difference from the target.
+- [ ] **Preflight.** Estimate residency with checked arithmetic. Show which buffers need paging, how capacity depends on projected footprint, and how dense independent surfaces compare with bounded alternatives. Test boundary cases, impossible budgets and index, binding and dispatch limits. Fail closed before an unsafe allocation.
+- [ ] **Review.** Record per-tier estimates, the first unsupported configuration and a bounded pilot proposal. Agree on resolution, overlap, pose distribution, memory reserve and page strategy before 8B. An estimate alone cannot qualify a tier.
+
+### 8B — Compare workloads at one million points
+
+- [ ] Generate real points and poses from the approved descriptors. Start with a small reference. Verify stable IDs, independent winners, exact depths and resolved colours across page boundaries against an unpaged same-backend control. Exercise overflow and a partial final page.
+- [ ] Compare a few dense characters with many smaller characters at similar screen coverage and density. Include unique geometry, repeated geometry at independent clip times and synchronised LAB BENCH playback. Use [Plan 18’s pose workloads](plan_00018_voxel_rendering.md#establish-the-cpu-reference) and record the evaluator.
+- [ ] Include changing job uploads, pose evaluation, view construction, selection, scans, barriers, rasterisation and composition. Separate CPU, GPU and end-to-end intervals. Review the 1 million point result and actual peak memory before increasing load.
+
+### 8C — Scale through ten million points
+
+- [ ] Progress through 1, 5 and 10 million point instances on both backends. Reuse the qualified 8B run where comparable. Preflight each increase, admit a supervised pilot and verify recovery before timing. Stop at the first unsupported tier.
+- [ ] Test fixed resolution and fixed projected density separately. Report character and pose counts, projected sizes, overlap, sample coverage, main and outline work, retained capacity and actual VRAM growth. Keep subpixel and heavily occluded cases distinct from the target workload.
+- [ ] Repeat the full-detail control with and without posed culling. Report the first reveal and steady playback separately. Track the most expensive phase as scale changes.
+
+### 8D — Investigate measured bottlenecks
+
+- [ ] Rank CPU posing and selection, job submission, bandwidth, binning, overdraw and composition by measured cost. Change one factor at a time and repeat the same workload, including the all-visible control.
+- [ ] If CPU selection becomes significant, compare a hierarchy of character groups with [per-character bounds](#7a5--coarse-cpu-culling-and-gpu-refinement), including updates for moving characters. If dispatch cost dominates, compare batched projection. Keep fused A as a separate comparison where appropriate.
+- [ ] Retain improvements only after image parity, repeatable timing gains and bounded peak memory. Document remaining limits even if no change qualifies.
+
+### 8E — Probe higher tiers where safe
+
+- [ ] Attempt 25, 50 and 100 million points in order only if capacity, device limits and the preceding run permit. Check transient overlap, validation copies and available memory again before each increase.
+- [ ] Report the highest safe allocation, highest correctly rendered tier and highest tier meeting the frame target separately. Record the limiting resource for any skipped tier.
+
+### 8F — Verify and review
+
+- [ ] Follow [LAB BENCH](../skills/benchmark-lab-bench/SKILL.md) for supervised release runs. Measure A/A variation and alternate at least three matched pairs. Report median and p95 frame intervals, CPU pose time, GPU pass timings, peak memory and variability. Keep readbacks outside timing.
+- [ ] Follow the [capture hash workflow](../skills/smart-cargo-target-dir-cleaning-strategy/SKILL.md#compare-experiment-captures) for image regressions. Use [headless measurements](archive/plan_00014_headless_benchmarking.md) for performance claims only after calibration. Identify any incomplete rendering stages.
 
 **Checkpoint D** — Target playing p95 ≤ 16.67 ms at 10 million independently animated point instances under the agreed full-quality conditions. Report the largest verified tier and the limiting stage even if the target is missed. Record GPU-only throughput separately from end-to-end playback.
 
