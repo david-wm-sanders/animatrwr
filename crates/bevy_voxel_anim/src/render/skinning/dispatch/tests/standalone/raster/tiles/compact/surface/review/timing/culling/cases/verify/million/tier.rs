@@ -1,6 +1,7 @@
 //! Stage 8C. Independent clocks and shared geometry. All actor slots are
 //! global, but centres, job destinations and projected ranks restart per page.
 mod breakdown;
+mod chunks;
 use super::*;
 use breakdown::{Bins, Cpu};
 use scale::atlas::{
@@ -13,6 +14,7 @@ struct Tier {
     pages: usize,
     size: UVec2,
     expansion: f32,
+    trials: Vec<Trial>,
 }
 
 impl Tier {
@@ -52,6 +54,7 @@ impl Tier {
             pages,
             size,
             expansion,
+            trials: Trial::sequence(),
         }
     }
 
@@ -123,6 +126,17 @@ impl Tier {
             .collect()
     }
 
+    fn job_capacity(&self) -> u32 {
+        let limit = self.trials.iter().map(|trial| trial.chunk).min().unwrap();
+        self.case
+            .fixture
+            .jobs
+            .chunks_exact(self.per_page())
+            .map(|rows| chunks::groups(rows, limit))
+            .max()
+            .unwrap()
+    }
+
     fn capacity(&self, limits: &wgpu::Limits) -> Capacity {
         let mut sampler = crate::PoseSampler::default();
         let fixture = &self.case.fixture;
@@ -138,6 +152,7 @@ impl Tier {
             limits,
             size_of_val(&*fixture.packed) as u64,
             fixture.jobs.len() as u64 * size_of::<[Mat4; MAX_BONES]>() as u64,
+            chunks::buffer_bytes(self.job_capacity(), limits),
             CEILING,
         );
         cap
@@ -156,6 +171,7 @@ struct PageInputs<'a> {
 struct Batch {
     skin: BindGroup,
     jobs: Buffer,
+    chunks: chunks::Jobs,
     projection: Projection,
 }
 
@@ -169,15 +185,17 @@ impl Batch {
         cpu: &mut Cpu,
     ) -> Replay<'p> {
         let gpu = &pipes.renderer.gpu;
+        let skin_rows = self.chunks.prepare(rows);
+        cpu.mark(|c| &mut c.job_prep);
         gpu.1
-            .write_buffer(&self.jobs, 0, bytemuck::cast_slice(rows));
-        cpu.mark(|c| &mut c.uploads);
+            .write_buffer(&self.jobs, 0, bytemuck::cast_slice(skin_rows));
+        cpu.mark(|c| &mut c.job_write);
         let mut replay = Replay::default();
         replay.pass(
             SKIN,
             pipes.renderer.skin.as_ref().unwrap(),
             self.skin.clone(),
-            count(rows.len()),
+            count(skin_rows.len()),
         );
         match &mut self.projection {
             Projection::Persistent(slots) => {
@@ -196,7 +214,10 @@ impl Batch {
 
 // P/A = 8C, p/a = per pixel, B/b = split candidates, K/k = packed.
 // Each pair selects posed culling first, then all actors on the same page.
+// 1..5 select the packed comparison at increasing skinning chunk sizes.
+#[derive(Clone, Copy)]
 struct Trial {
+    chunk: u32,
     cull: bool,
     traversal: Traversal,
     breakdown: bool,
@@ -204,7 +225,32 @@ struct Trial {
 }
 
 impl Trial {
+    fn sequence() -> Vec<Self> {
+        let sequence = std::env::var("RWR_TIER_ORDER").unwrap_or_default();
+        if sequence.is_empty() {
+            return vec![Self::parse('P')];
+        }
+        sequence.chars().map(Self::parse).collect()
+    }
+
     fn parse(mode: char) -> Self {
+        let (chunk, label) = match mode {
+            '1' => (128, "chunk-128"),
+            '2' => (512, "chunk-512"),
+            '3' => (1024, "chunk-1024"),
+            '4' => (2048, "chunk-2048"),
+            '5' => (4096, "chunk-4096"),
+            _ => (u32::MAX, ""),
+        };
+        if chunk != u32::MAX {
+            return Self {
+                chunk,
+                label,
+                traversal: Traversal::Packed,
+                cull: true,
+                breakdown: false,
+            };
+        }
         let (traversal, label) = match mode {
             'P' => (Traversal::Sample, "posed"),
             'A' => (Traversal::Sample, "all"),
@@ -219,6 +265,7 @@ impl Trial {
             _ => panic!("unknown trial {mode}"),
         };
         Self {
+            chunk,
             traversal,
             label,
             cull: matches!(mode, 'P' | 'p' | 'B' | 'K' | 'D'),
@@ -246,10 +293,12 @@ impl Runner {
         let scratch = Scratch::new(r, &fixture.points, &draws[..tier.per_page()], 1);
         let bones = writable(gpu, size_of_val(poses.as_slice()) as u64);
         let sources = r.storage(bytemuck::cast_slice(&fixture.jobs));
+        let capacity = tier.job_capacity();
+        let job_bytes = chunks::buffer_bytes(capacity, &gpu.0.limits());
         let batches = draws
             .chunks_exact(tier.per_page())
             .map(|chunk| {
-                let jobs = writable(gpu, chunk.len() as u64 * 16);
+                let jobs = writable(gpu, job_bytes);
                 let skin = bind(
                     gpu,
                     r.skin.as_ref().unwrap(),
@@ -268,6 +317,7 @@ impl Runner {
                 Batch {
                     skin,
                     jobs,
+                    chunks: chunks::Jobs::new(capacity),
                     projection,
                 }
             })
@@ -350,6 +400,8 @@ impl Runner {
             // Timed frames submit the complete view once.
             if let Some(oracle) = audit {
                 gpu.1.submit([e.finish()]);
+                let hash = blake3::hash(&read_buffer(gpu, &self.scratch.centres));
+                eprintln!("centres,{step},{i},{hash}");
                 oracle.page(
                     gpu,
                     &self.scratch.records[0],
@@ -365,8 +417,19 @@ impl Runner {
         e
     }
 
+    fn select_jobs(&mut self, tier: &Tier, trial: Trial) -> bool {
+        let pages = tier.case.fixture.jobs.chunks_exact(tier.per_page());
+        for (batch, rows) in self.batches.iter_mut().zip(pages) {
+            batch.chunks.select(rows, trial.chunk);
+        }
+        let jobs = chunks::groups(&tier.case.fixture.jobs, trial.chunk);
+        eprintln!("jobs,{},{jobs},{}", trial.label, u64::from(jobs) * 16);
+        tier.trials.iter().any(|t| t.chunk != u32::MAX)
+    }
+
     fn run(&mut self, app: &mut App, pipes: &Pipelines, tier: &Tier, trial: Trial, pilot: bool) {
         let gpu = &pipes.renderer.gpu;
+        let measure_jobs = self.select_jobs(tier, trial);
         let mut labels = [SKIN, PROJECT_VIEW, BIN, SHADE_VIEW, GATHER].repeat(tier.pages);
         labels.push(RESOLVE);
         let phases = labels.len();
@@ -392,6 +455,9 @@ impl Runner {
             let (mut poses, mut parts) =
                 breakdown::animate(&tier.case, &mut sampler, step, trace, now);
             let pose_ns = now.elapsed().as_nanos();
+            if detailed && measure_jobs && !trace {
+                parts = Cpu::start(Instant::now());
+            }
             let draws = tier.draws(&poses);
             parts.mark(|c| &mut c.draws);
             let scenes = tier.scenes(&draws, trial.cull, &mut parts);
@@ -426,7 +492,7 @@ impl Runner {
             }
             let command = e.finish();
             let encode_ns = now.elapsed().as_nanos();
-            if detailed && trial.breakdown {
+            if detailed && (trial.breakdown || measure_jobs) {
                 parts.mark(|c| &mut c.encode);
                 setup.push(parts);
             }
@@ -481,15 +547,13 @@ fn profile_tier() {
         let tier = Tier::load();
         let mut runner = Runner::new(&tier, pipes);
         let pilot = std::env::var_os("RWR_TIER_PILOT").is_some();
-        let sequence = std::env::var("RWR_TIER_ORDER")
-            .ok()
-            .filter(|s| !s.is_empty())
-            .unwrap_or_else(|| {
-                assert!(pilot, "expected RWR_TIER_ORDER");
-                "P".to_owned()
-            });
-        for mode in sequence.chars() {
-            let trial = Trial::parse(mode);
+        if !pilot {
+            assert!(
+                std::env::var("RWR_TIER_ORDER").is_ok_and(|s| !s.is_empty()),
+                "expected RWR_TIER_ORDER"
+            );
+        }
+        for &trial in &tier.trials {
             eprintln!("trial,{}", trial.label);
             runner.run(app, pipes, &tier, trial, pilot);
         }

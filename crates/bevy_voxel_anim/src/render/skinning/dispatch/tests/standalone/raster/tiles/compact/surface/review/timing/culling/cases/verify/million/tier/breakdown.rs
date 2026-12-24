@@ -77,6 +77,8 @@ pub(super) struct Cpu {
     pub links: u128,
     pub remap: u128,
     pub uploads: u128,
+    pub job_prep: u128,
+    pub job_write: u128,
     pub projection: u128,
     pub encode: u128,
 }
@@ -109,10 +111,12 @@ impl Cpu {
             links,
             remap,
             uploads,
+            job_write,
             projection,
             encode,
             ..
         } = self;
+        let uploads = uploads + job_write;
         eprintln!(
             "setup_ns,{frame},{sample},{adapt},{draws},{bounds},{selection},{plans},{links},{remap},{uploads},{projection},{encode}"
         );
@@ -165,6 +169,12 @@ pub(super) fn report(
         eprintln!("cpu,{label},{sample},{pose},{encode}");
     }
     clock.report(gpu, name, label);
+    for (frame, intervals) in setup.iter().enumerate() {
+        eprintln!(
+            "jobs_ns,{label},{frame},{},{}",
+            intervals.job_prep, intervals.job_write
+        );
+    }
     if let Some(bins) = bins {
         assert_eq!(setup.len(), N);
         for (frame, intervals) in setup.iter().enumerate() {

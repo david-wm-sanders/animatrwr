@@ -31,14 +31,22 @@ impl Capacity {
         }
     }
 
-    pub(crate) fn validate(&self, limits: &wgpu::Limits, source: u64, poses: u64, ceiling: u64) {
+    pub(crate) fn validate(
+        &self,
+        limits: &wgpu::Limits,
+        source: u64,
+        poses: u64,
+        job_page: u64,
+        ceiling: u64,
+    ) {
         let layout = &self.largest.0;
         let view = u64::from(layout.size.element_product()) * 16;
         let actors = layout.regions.len() as u64 * self.pages;
         let directory = actors * size_of::<Region>() as u64;
         let lists = self.retained / TILE_BYTES * 8
             + u64::from(layout.size.map(|x| x.div_ceil(SIDE)).element_product()) * 4;
-        let uploads = source + poses + actors * (16 + size_of::<Draw>() as u64) + directory + lists;
+        let jobs = job_page * self.pages;
+        let uploads = source + poses + jobs + actors * size_of::<Draw>() as u64 + directory + lists;
         let binding = limits
             .max_buffer_size
             .min(limits.max_storage_buffer_binding_size);
@@ -56,7 +64,7 @@ impl Capacity {
             + view * 2
             + uploads
             + directory
-            + actors * 16
+            + jobs
             + (64 + self.pages) * MIB;
         eprintln!(
             "budget,{actors},{total},{},{},{view},{uploads},{binding}",

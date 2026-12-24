@@ -4,7 +4,7 @@
 
 Use **10 million animated points at 60 FPS** as a stress test to expose bottlenecks. Choose production behaviour for typical gameplay, where we expect substantially fewer visible points. Weigh readability, effects, frame-time stability and memory on representative scenes. An outline style can justify a higher cost there even if it misses the stress target.
 
-**Next · [8D.3.5B · Improve skinning work distribution](#8d35b--improve-skinning-work-distribution)** — Compare smaller skinning jobs against one workgroup per actor, then [test main-only rasterisation and screen-space outlines](#8d36--measure-main-only-rasterisation-and-outlines) before implementing any combined-layer binning.
+**Next · [8D.3.6 · Main-only rasterisation and screen-space outlines](#8d36--measure-main-only-rasterisation-and-outlines)** — Keep the approved 2,048-point skinning cap and compare against Classic before implementing any combined-layer binning.
 
 ## Progress
 
@@ -49,7 +49,7 @@ Use **10 million animated points at 60 FPS** as a stress test to expose bottlene
 | 8D.2 | [A · Traverse once per pixel](#8d2--a--traverse-once-per-pixel) | [Measured](#8d2-results) |
 | 8D.3 | [B · Distribute candidates across threads](#8d3--b--distribute-candidates-across-threads) | [Packed B approved](#8d3-results) |
 | 8D.3.5 | [Profile binning and CPU poses](#8d35--profile-binning-and-cpu-poses) | [Measured](#8d35-results) |
-| 8D.3.5B | [Improve skinning work distribution](#8d35b--improve-skinning-work-distribution) | Next · Review before 8D.3.6 |
+| 8D.3.5B | [Improve skinning work distribution](#8d35b--improve-skinning-work-distribution) | [2,048 approved](#8d35b-results) |
 | 8D.3.6 | [Measure main-only rasterisation and outlines](#8d36--measure-main-only-rasterisation-and-outlines) | Before shared Classic binning · Review |
 | 8D.4 | [E · Reduce tile size](#8d4--e--reduce-tile-size) | Pending |
 | 8D.5 | [C · Visit nearer depths first](#8d5--c--visit-nearer-depths-first) | Pending |
@@ -1817,13 +1817,61 @@ All three paired pose differences were 3.01–3.03 ms. Within either class the t
 
 The times are [8D.3.5 baseline medians](#8d35-results) at 1080p. The proposed group counts are calculated. Measure each layout against its own control before attributing the gap to parallelism.
 
-- [ ] **A · Start with 2,048 points per job.** In the standalone harness, split CPU-generated skinning jobs into contiguous chunks. Advance both source and posed-centre offsets, preserve the pose slot and clamp the final count. Keep one dispatch per page, the existing shader and the original actor rows for projection, culling and ownership. Leave the viewer unchanged.
-- [ ] **Verify exact coverage.** Test empty ranges, partial groups, exact multiples, chunk boundaries, non-zero offsets, shared sources and remapped poses. Check that every destination is written exactly once and that job buffers and dispatches fit device limits. Compare posed-centre bytes with the unsplit control before checking sample owners, depth, ties, overflow and per-backend image hashes, including cross-page overlap.
-- [ ] **Sweep chunk sizes.** Compare 2,048 with the unsplit control first, then bracket with 128 and 4,096 and test 512 and 1,024. Screen both layouts at one million points. Confirm promising sizes at ten million on Vulkan and DX12. Hold packed B, both Classic layers, camera, actor order and CPU pose evaluation fixed.
-- [ ] **Measure the full cost.** Follow [8F](#8f--verify-and-review) with matched CPU core classes, A/A noise and at least three alternating pairs. Record median and p95 skinning, total GPU and serial wall times, CPU job preparation and uploads, job counts, uploaded bytes and peak memory. Keep validation readbacks outside timings.
-- [ ] **B · Conditional 2D dispatch.** If CPU preparation or upload costs materially offset GPU gains, compare one actor row per character with a second dispatch dimension for chunks. Include mixed actor sizes and count idle workgroups. Reserve flat point dispatch and GPU-generated jobs for later research.
+- [x] **A · Start with 2,048 points per job.** In the standalone harness, split CPU-generated skinning jobs into contiguous chunks. Advance both source and posed-centre offsets, preserve the pose slot and clamp the final count. Keep one dispatch per page, the existing shader and the original actor rows for projection, culling and ownership. Leave the viewer unchanged.
+- [x] **Verify exact coverage.** Test empty ranges, partial groups, exact multiples, chunk boundaries, non-zero offsets, shared sources and remapped poses. Check that every destination is written exactly once and that job buffers and dispatches fit device limits. Compare posed-centre bytes with the unsplit control before checking sample owners, depth, ties, overflow and per-backend image hashes, including cross-page overlap.
+- [x] **Sweep chunk sizes.** Compare 2,048 with the unsplit control first, then bracket with 128 and 4,096 and test 512 and 1,024. Screen both layouts at one million points. Confirm promising sizes at ten million on Vulkan and DX12. Hold packed B, both Classic layers, camera, actor order and CPU pose evaluation fixed.
+- [x] **Measure the full cost.** Follow [8F](#8f--verify-and-review) with matched CPU core classes, A/A noise and at least three alternating pairs. Record median and p95 skinning, total GPU and serial wall times, CPU job preparation and uploads, job counts, uploaded bytes and peak memory. Keep validation readbacks outside timings.
+- **B · Conditional 2D dispatch (deferred).** If CPU preparation or upload costs materially offset GPU gains, compare one actor row per character with a second dispatch dimension for chunks. Include mixed actor sizes and count idle workgroups. Reserve flat point dispatch and GPU-generated jobs for later research.
 
 **Review before 8D.3.6.** Retain a chunk size only if dense workloads improve beyond repeat noise, smaller actors avoid a material regression and parity holds. Otherwise keep the unsplit control. Freeze the chosen skinning path across all outline comparisons. Review any production change separately.
+
+##### 8D.3.5B results
+
+**Method · `b659f12` with the standalone changes.** The [CPU job builder](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/tests/standalone/raster/tiles/compact/surface/review/timing/culling/cases/verify/million/tier/chunks.rs) advances both offsets and preserves the remapped pose slot. Each page reuses a buffer sized for the largest job list in its comparison. One dispatch still skins a whole page. The actor rows, 128-thread production shader, posed culling, packed B traversal, two Classic layers and four samples stay fixed.
+
+**Reproduce.** Follow the [8D.3.5 release and supervision instructions](#8d35-results) at 1920 × 1080. Restrict the benchmark processes to performance cores for all arms (Windows class 1 on this Core Ultra 7 265KF). Use the same Vulkan and DX12 pilots, flags, memory guards and timing phases. `K` is unsplit. Digits `1` through `5` mean 128, 512, 1,024, 2,048 and 4,096 points respectively.
+
+| Points | Layout | Pilot order | Timed block |
+| --- | --- | --- | --- |
+| 1 M | Dense and Many | `K4` | `KK4` |
+| 1 M | Dense and Many | `K1523` | `KK1523` |
+| 5 M | Dense with cross-page overlap | `K4253` | Verification only |
+| 10 M | Dense and Many | `K4253` | `KK4253` |
+
+For the small-actor order check repeat ten Vulkan Many pages with `K54` and `KK54`. After enabling row reuse, repeat both ten-page layouts on both APIs with `K4` and `KK4`.
+
+Set `RWR_TIER_ORDER` to the pilot order for parity. For timing, concatenate the timed block, its reverse and the forward block. The first K in the forward block measures repeat noise. Compare candidates to the other K in that block, reversing roles with the sequence. The [measurements](ref/plan_00025_skinning_chunks.csv) give medians and nearest-rank p95 over 108 frames per arm. Gains are median paired control minus candidate times. Wins and losses count pairs outside the largest absolute K/K difference. CPU job preparation and queue writes are measured in the separate phase replay. The per-frame byte counts cover the active job rows, while both arms share the same buffer capacity.
+
+**Screening.** Every dense wall pair improved beyond repeat noise (30/30 at one million, 24/24 at ten million). At one million, 512-point chunks gave the fastest dense GPU skinning. Drop 128 from the larger comparison because it was slower than 512 for dense skinning and required about four times as many job rows. At ten million the best size depended on the backend and metric.
+
+| Limit | Jobs per dense page | Job upload per dense frame | Vulkan skin / wall | DX12 skin / wall |
+| ---: | ---: | ---: | ---: | ---: |
+| Unsplit | 5 | 800 B | 5.963 / 14.76 | 5.810 / 16.29 |
+| 512 | 1,955 | 312.8 kB | 0.259 / 10.04 | 0.159 / 10.36 |
+| 1,024 | 980 | 156.8 kB | 0.241 / 9.28 | 0.192 / 10.34 |
+| 2,048 | 490 | 78.4 kB | 0.249 / 9.32 | 0.157 / 10.27 |
+| 4,096 | 245 | 39.2 kB | 0.286 / 9.72 | 0.210 / 10.30 |
+
+Medians in ms for 50 actors. The 0.04 ms Vulkan wall difference between 1,024 and 2,048 is well inside the 0.92 ms repeat difference. A 1,024 limit also splits each 2,000-point actor into two jobs. At 2,048 both layouts submit approximately 500 groups per page and the smaller actors can keep one job each.
+
+**Small actors.** The first implementation copied even the rows that needed no split. At 5,000 actors, CPU job preparation and writes rose by about 0.009 ms. In the first Vulkan comparison the 2,048 wall p95 rose from 19.16 to 19.84 ms. Reversing the two larger candidates reduced that gap to 0.17 ms and moved the larger slowdown to 4,096. Both upload identical rows. The fixture has fixed actor sizes, so check once per page per trial and reuse the original remapped rows whenever all actors fit. A mixed page still partitions oversized actors.
+
+**Final comparison · 2,048 with row reuse.** Ten million points at 1080p. Times in ms, unsplit → candidate. The CSV separates the initial sweep (`screen`), the reversed large-candidate check (`order-check`) and this final build (`reuse`).
+
+| Actors | API | Skin median | GPU median | Wall median | Wall p95 | Largest A/A wall difference |
+| ---: | --- | ---: | ---: | ---: | ---: | ---: |
+| 50 | Vulkan | 5.912 → 0.227 | 13.69 → 7.82 | 15.33 → 9.48 | 16.23 → 10.35 | 0.39 |
+| 50 | DX12 | 5.808 → 0.157 | 15.03 → 8.99 | 16.52 → 10.54 | 17.03 → 11.22 | 0.19 |
+| 5,000 | Vulkan | 0.231 → 0.230 | 8.62 → 8.68 | 18.83 → 19.19 | 19.80 → 21.09 | 1.43 |
+| 5,000 | DX12 | 0.165 → 0.165 | 9.33 → 9.29 | 19.58 → 19.79 | 20.42 → 20.52 | 0.43 |
+
+All six dense paired wall gains exceeded A/A variation. Preparing and uploading the jobs cost an additional 0.009 ms on Vulkan and 0.005 ms on DX12. The 5,000-actor case uploaded the same 80 kB and dispatched the same 500 groups per page in both arms. All six paired wall median differences stayed within repeat variation. Vulkan p95 still rose by 1.29 ms in this run. The A/A threshold applies to medians only. Neither backend meets the 16.67 ms wall p95 stress goal with 5,000 actors.
+
+**Checks.** All 36 supervised children recovered. Peak observed board growth was 605 MiB. All 1,040 candidate page hashes of posed-centre bytes matched the unsplit controls. All 276 pilot and 912 warm-up images matched their existing backend references. Pilot owner, depth, tie, status, coverage and cross-page checks passed. The 231 release tests passed with 147 ignored. Formatting and diff checks passed. Release Clippy retained the 45 existing warnings. Local evidence is under `target/compute-rasterisation/b659f12/`, including the `reuse/` confirmation.
+
+**Approved.** Carry A with a 2,048-point cap and row reuse into both arms of [8D.3.6](#8d36--measure-main-only-rasterisation-and-outlines). Keep K as a reproducible unsplit control. The extra CPU cost was under 0.01 ms in the dense confirmation, so defer B. Recheck small-actor tail latency when comparing complete outline paths. The choice applies to the standalone experiments. No production behaviour changed.
+
+**Future tuning.** Test lower limits on the vanilla roster, where a few thousand points per character can leave a single view with very few workgroups. Consider a configurable cap if the best size varies substantially between devices or workloads. Include single actors and mixed crowds before changing the default.
 
 #### 8D.3.6 — Measure main-only rasterisation and outlines
 
