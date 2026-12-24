@@ -4,7 +4,7 @@
 
 Use **10 million animated points at 60 FPS** as a stress test to expose bottlenecks. Choose production behaviour for typical gameplay, where we expect substantially fewer visible points. Weigh readability, effects, frame-time stability and memory on representative scenes. An outline style can justify a higher cost there even if it misses the stress target.
 
-**Next · [Mixed-size batch projection](#mixed-size-batch-projection)** — Standard is the primary standalone research path. Keep Enhanced for selective effects and Classic as the fallback and sharpness reference.
+**Next · [Reduce competing writes in binning](#binning-experiments)** — Standard is the primary standalone research path. Keep Enhanced for selective effects and Classic as the fallback and sharpness reference.
 
 ## Progress
 
@@ -52,7 +52,7 @@ Use **10 million animated points at 60 FPS** as a stress test to expose bottlene
 | 8D.3.5B | [Improve skinning work distribution](#8d35b--improve-skinning-work-distribution) | [2,048 approved](#8d35b-results) |
 | 8D.3.6 | [Measure main-only rasterisation and outlines](#8d36--measure-main-only-rasterisation-and-outlines) | [Standard approved](#8d36-results) |
 | 8D.3.7 | [Restrict contour dispatch](#8d37--restrict-contour-dispatch) | [A approved](#8d37a-results) · [B approved](#8d37b-results) |
-| 8D · Binning | [Binning experiments](#binning-experiments) | [Fusion measured](#projection-and-tile-counting-results) · [Mixed-size batches next](#mixed-size-batch-projection) |
+| 8D · Binning | [Binning experiments](#binning-experiments) | [Fusion measured](#projection-and-tile-counting-results) · [Ranges accepted for gameplay](#mixed-size-projection-results) · Competing writes next |
 | 8D.4 | [E · Reduce tile size](#8d4--e--reduce-tile-size) | Pending |
 | 8D.5 | [C · Visit nearer depths first](#8d5--c--visit-nearer-depths-first) | Pending |
 | 8D.6 | [D · Reject hidden regions within a character](#8d6--d--reject-hidden-regions-within-a-character) | Pending |
@@ -2139,11 +2139,11 @@ This removes one count dispatch per page and one logical bounds read per rank. T
 
 **What changed with batching.** With 500 equal-size actors, fusion cost 41.2% more projection plus binning time on both APIs with persistent uniforms. Batched fusion cost 2.1% more on Vulkan and saved 3.2% on DX12. Both batched frame changes were inside control variation. In the split control, batching alone took this interval from 1.172 to 0.210 ms on Vulkan and 1.048 to 0.204 ms on DX12. The mode changes both bindings and dispatch count. It does not isolate the hardware cause.
 
-**Next question.** The grid has unequal draw lengths, which the current table rejects. Consider a split projector using a table of point ranges per workgroup, preserving actor IDs, rank offsets and the checked binning path. Compare on the actual grids before assuming the synthetic gain transfers. Separately, the full and partial grid pilots found 97.0% and 91.9% of references repeated a destination within their source group. This supports testing local reservations but does not establish atomic stalls.
+**Follow-up.** The original table required identical point counts. The [mixed-size trial](#mixed-size-projection-results) tested range-based dispatch on actual grids while preserving actor IDs, rank offsets and the checked binning path. Separately, the full and partial grid pilots found 97.0% and 91.9% of references repeated a destination within their source group. This supports testing local reservations but does not establish atomic stalls.
 
 **Checks.** All 1,560 image checks matched the [approved backend and style hashes](ref/plan_00025_contour_trials.csv). Across 1,184 pilot page evaluations the projected records and header hashes agreed between variants. Scatter cursors matched every header count, including padded tiles. The existing CPU replay checked winners, coverage and composition. All 62 supervised processes recovered. Peak observed board growth was 665 MiB against the 2,048 MiB allowance and equal reserve. Release library tests passed 235 with 147 ignored. Formatting passed. Release Clippy completed with the same 45 warnings.
 
-**Reproduce.** Follow the [8D.3.6 release and supervision settings](#8d36-results). Use 2,048-point skinning jobs and packed B. Main series uses the six review scenes, one and ten Dense and Many pages, and the five-page Dense overlap. For the matched series set `RWR_TIER_PROJECTION=persistent` or `batched` on one Dense or Many page. Keep other inputs fixed.
+**Reproduce.** Follow the [8D.3.6 release and supervision settings](#8d36-results). Use 2,048-point skinning jobs and packed B. Main series uses the six review scenes, one and ten Dense and Many pages, and the five-page Dense overlap. Set `RWR_TIER_PROJECTION=control` on the full and partial grids to reproduce the pre-batching baseline. For the matched series set `RWR_TIER_PROJECTION=persistent` or `batched` on one Dense or Many page. Keep other inputs fixed.
 
 - Pilot `profile_tier` with `RWR_TIER_PILOT=1`, `RWR_SAMPLE_WORK=1` and `RWR_TIER_ORDER=SFeH` for synthetic scenes or `sfeH` for gameplay. S/F use dense Standard, s/f use Standard with early returns, e/H use Enhanced with early returns. Each pair is split then fused.
 - Remove the pilot flags and set `RWR_BIN_DETAIL=1`. Time `SSFFSSSSF` or `ssffssssf`. In each of three blocks compare the fused median against the mean of two split medians. Report the median paired change and largest absolute split repeat difference. Each trial uses 12 warm-ups, 36 endpoint frames and 36 separate timestamp replays. Keep raw logs under `target/compute-rasterisation/84ca14d/`. The CSV records each executable hash.
@@ -2152,9 +2152,44 @@ This removes one count dispatch per page and one logical bounds read per rank. T
 
 Prioritise gameplay with differently sized models, independent poses and changing visibility. Keep projection and counting separate. Use equal-sized synthetic workloads as controls.
 
-- [ ] Batch mixed actors while preserving source, centre and rank offsets. Bound workgroup and buffer sizes.
-- [ ] Verify changing selections and partial groups with unequal lengths, then match per-backend records, tile lists, winners and approved image hashes.
-- [ ] Measure the full and partial grid first, including CPU setup, projection, binning and complete frames. Check small scenes and homogeneous controls before review.
+Compare the existing persistent per-actor bindings with two standalone WESL variants. Both batch visible draws per page, update each packed row with the source, posed centre and original rank offsets, and retain the same per-point projection and separate tile counter.
+
+- **Padded rectangle** launches one Z slice per visible actor, sized for the widest visible row. Surplus lanes return early.
+- **Point ranges** assign each 128-lane workgroup a packed row and local point start. Reuse this 8-byte mapping while the ordered list of rounded widths is unchanged. Refresh draw data independently, even when the actor identities change. Bound workgroups by device limits and both tables together by the existing 512 KiB page allowance.
+
+- [x] Batch mixed actors while preserving source, centre and rank offsets. Bound workgroup and buffer sizes.
+- [x] Verify changing selections and partial groups with unequal lengths, then match per-backend records, tile lists, winners and approved image hashes.
+- [x] Measure the full and partial grid first, including CPU setup, projection, binning and complete frames. Check small scenes and homogeneous controls before review.
+
+##### Mixed-size projection results
+
+**Accepted** — Use point ranges by default for gameplay, including the full grid, partial grid and changing roster. Keep one projection dispatch per visible page and count tiles separately. Retain padded dispatch for homogeneous batches. The large win comes from batching. Ranges consistently spent less GPU time projecting mixed actors, but neither layout consistently won whole frames against the other. If simplicity takes priority, padding alone captured most of the gain on these models. This is a standalone experiment. Viewer and export paths are unchanged.
+
+Based on `1fe3aa6`, RTX 5070 Ti, Vulkan and DX12 static DXC, 1,920 × 1,080 at 4× MSAA. [Timing and verification CSV](ref/plan_00025_mixed_projection.csv) includes phase medians, p95, paired changes, maximum A/A spread, group counts and binary hashes. Values below are pooled medians in ms, ordered **individual → padded → ranges**. Percentages use the median paired change against the mean of the two control medians in each block.
+
+| Workload | API | GPU projection | Complete frame | Ranges vs individual |
+| --- | --- | --- | --- | ---: |
+| Full | Vulkan | 0.547 → 0.039 → 0.026 | 1.672 → 0.959 → 0.975 | −43.4% |
+| Full | DX12 | 0.521 → 0.040 → 0.026 | 1.885 → 1.215 → 1.195 | −36.7% |
+| Partial | Vulkan | 0.422 → 0.030 → 0.022 | 2.224 → 1.643 → 1.653 | −24.8% |
+| Partial | DX12 | 0.399 → 0.033 → 0.021 | 3.159 → 2.628 → 2.610 | −17.9% |
+| Changing roster | Vulkan | 0.617 → 0.044 → 0.036 | 1.707 → 0.932 → 0.937 | −45.1% |
+| Changing roster | DX12 | 0.583 → 0.060 → 0.045 | 1.937 → 1.224 → 1.217 | −37.2% |
+
+- **Actual sizes.** The saved full grid has 274 actors, 182 different lengths and 577,013 points. The partial grid has 211 actors, 148 lengths and 436,478 points. Both span 367–5,984 points. Full-grid ranges launch 4,647 groups instead of 12,878 with padding and store 36.3 KiB of jobs. Partial uses 3,511 instead of 9,917. Each layout beat persistent bindings in all three blocks on both APIs. CPU time through command encoding fell by 0.14–0.19 ms. Binning changed by less than 0.002 ms.
+- **Changing roster.** The new `mixed-motion` fixture samples running on each model's own rig, with 17 start offsets and four phases 50 ms apart. A rotating eligibility mask swaps 31 of 274 actors per phase, leaving 243 visible and 508,392–515,140 projected points. All models still skin. The control uses one exact-size dispatch per eligible table row because persistent slots assume all actors are visible. All variants clear hidden ranks. Compared with padding, rebuilding 4,095–4,146 jobs cost an extra 4.2 µs Vulkan and 6.8 µs DX12 in CPU projection setup. GPU projection saved 8.1 and 14.7 µs respectively. This isolates rendering with pre-sampled poses. It does not measure live animation sampling, streaming or arbitrary movement.
+- **Controls.** A single actor, overlapping pair, five actors, one million points split across five or 500 actors, and five overlapping pages showed no consistent large whole-frame benefit. The 500 equal-size actor control already batches. Ranges took 5–7 µs more GPU projection time there with no reduction in group count. Keep the rectangular path for homogeneous batches. No threshold for switching between slightly different widths was established.
+
+**Verification.** All 1,224 existing image checks matched [approved hashes](ref/plan_00025_contour_trials.csv). Another 136 matched the new same-backend individual control across four distinct phases. All 560 pilot page evaluations agreed on posed centres, projected records and header hashes. Checked scatter counts, sample winners, coverage and composition with the existing replay. `verify_projection_table` compared both layers byte for byte with 127, 128, 129 and 257 points, including empty selections, swapped identities with unchanged rounded widths and non-contiguous ranks. All 42 supervised processes recovered, with peak observed growth 481 MiB. After extracting the pilot reporting helper, four confirmation runs repeated the mask checks and all 40 moving-roster hashes on both APIs. All recovered, with peak growth 489 MiB. Release library tests passed 236 with 147 ignored. Formatting passed and release Clippy completed with 45 existing warnings.
+
+**Reproduce.** Use the [8D.3.6 release and supervision settings](#8d36-results), P cores, 2,048-point skinning jobs and packed B. Run `profile_tier` with `RWR_CONTOUR_SCENE` set to `full-main`, `partial-main`, `mixed-motion`, `near`, `far`, `group` or `cross`. To reproduce the original comparisons, set `RWR_TIER_PROJECTION=control` for the three grids. Leave it unset for other scenes. For scale controls use one Dense or Many page, then five Dense pages with cross-page overlap. Preserve the original draw CSVs.
+
+**Gameplay selection.** With `RWR_TIER_PROJECTION` unset or set to `ranges`, ordinary split grid trials use ranges. Set `batched` for padding or `control` for the original per-actor path. Explicit trial letters override this default (`t/T` padded, `r/R/u` ranges). Fused trials keep their original bindings. The `projection_layout` log identifies each selected batch variant. Synthetic scale and single-model fixtures retain their previous defaults.
+
+**Default verification.** All 237 release library tests passed, with 147 ignored. Formatting passed and release Clippy reported the same 45 warnings. Eight supervised Vulkan and DX12 pilots checked the three grid defaults plus the changing-roster control. The layout logs confirmed ranges by default and preserved explicit padding. All 160 image hashes matched the saved references. Posed centres and projected records agreed across the five variants in each run. Peak growth was 480 MiB and all processes recovered.
+
+- Pilot with `RWR_TIER_PILOT=1`, `RWR_SAMPLE_WORK=1` and `RWR_TIER_ORDER=streu`. The first three use Standard with early rejection, followed by Enhanced control and ranges. Use `STReu` for dense Standard on scale controls.
+- Time separately with both pilot flags unset, `RWR_BIN_DETAIL=1` and `RWR_TIER_ORDER=sstrrtsssstr` or its uppercase equivalent. Three blocks alternate forward, reverse and forward with two controls per block. Each trial measures 36 serial frames and a separate 36-frame breakdown. Raw logs are local under `target/compute-rasterisation/1fe3aa6/`.
 
 #### 8D.4 — E · Reduce tile size
 

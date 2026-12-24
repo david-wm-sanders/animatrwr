@@ -1,6 +1,15 @@
-//! 8B.6c. One tightly packed Draw per visible actor. Compare one dispatch
-//! per row and one dispatch for all rows with exactly the same shader.
+//! Pack visible actors without changing their original output ranges.
 use super::*;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum Dispatch {
+    Individual,
+    Padded,
+    Ranges,
+}
+
+mod ranges;
+use ranges::Ranges;
 
 pub(super) struct Table {
     pipeline: ComputePipeline,
@@ -8,23 +17,40 @@ pub(super) struct Table {
     rows: Vec<Draw>,
     groups: Vec<(BindGroup, u32)>,
     batched: bool,
+    ranges: Option<Ranges>,
 }
 
-fn dimensions(draws: &[Instance], limits: &wgpu::Limits) -> Option<(u32, u64)> {
-    let points = draws.first()?.points.len();
-    let x = u32::try_from(points).ok()?.div_ceil(THREADS);
+// The padded rectangle launches idle lanes up to the widest actor. A
+// flattened dispatch uses one eight-byte job per workgroup instead.
+fn dimensions(draws: &[Instance], limits: &wgpu::Limits, dispatch: Dispatch) -> Option<(u32, u64)> {
     let z = u32::try_from(draws.len()).ok()?;
     let bytes = u64::from(z) * size_of::<Draw>() as u64;
     let max = limits.max_compute_workgroups_per_dimension;
+    let mut x = 0u32;
+    for d in draws {
+        let groups = u32::try_from(d.points.len()).ok()?.div_ceil(THREADS);
+        if groups == 0 {
+            return None;
+        }
+        x = if dispatch == Dispatch::Ranges {
+            x.checked_add(groups)?
+        } else {
+            x.max(groups)
+        };
+    }
+    let extra = if dispatch == Dispatch::Ranges {
+        Ranges::bytes(x)
+    } else {
+        0
+    };
     // Keep the original page allowance for uniforms and bookkeeping.
     if x == 0
         || x.max(z).max(2) > max
-        || bytes
+        || bytes + extra
             > limits
                 .max_buffer_size
                 .min(limits.max_storage_buffer_binding_size)
                 .min(512 * 1024)
-        || draws.iter().any(|d| d.points.len() != points)
     {
         return None;
     }
@@ -38,27 +64,36 @@ impl Table {
         draws: &[Instance],
         batched: bool,
     ) -> Option<Self> {
-        Self::with_counts(pipes, scratch, draws, batched, None)
+        let dispatch = if batched {
+            Dispatch::Padded
+        } else {
+            Dispatch::Individual
+        };
+        Self::with_counts(pipes, scratch, draws, dispatch, None)
     }
 
     pub(super) fn with_counts(
         pipes: &Pipelines,
         scratch: &Scratch,
         draws: &[Instance],
-        batched: bool,
+        dispatch: Dispatch,
         counts: Option<&ProjectCount>,
     ) -> Option<Self> {
         let gpu = &pipes.renderer.gpu;
-        let (x, bytes) = dimensions(draws, &gpu.0.limits())?;
+        let (x, bytes) = dimensions(draws, &gpu.0.limits(), dispatch)?;
+        let batched = dispatch != Dispatch::Individual;
+        let ranges = (dispatch == Dispatch::Ranges).then(|| Ranges::new(gpu, x));
         let pipeline = if let Some(counts) = counts {
-            assert!(batched);
+            assert_eq!(dispatch, Dispatch::Padded);
             counts.pipeline.clone()
+        } else if ranges.is_some() {
+            kernel(gpu, SOURCE, "project", Some("DRAW_TABLE,POINT_RANGES"))
         } else {
             kernel(gpu, SOURCE, "project", Some("DRAW_TABLE"))
         };
         let buffer = writable(gpu, bytes);
         // The individual control selects a row with a constant base index.
-        // The batch binds just row zero and advances through Z instead.
+        // Each batched variant uses a single bind group for the whole page.
         let count_groups = if batched { 1 } else { draws.len() };
         let groups = (0..count_groups)
             .map(|row| {
@@ -71,6 +106,8 @@ impl Table {
                 ];
                 if let Some(counts) = counts {
                     inputs.extend(counts.inputs);
+                } else if let Some(ranges) = &ranges {
+                    inputs.push((16, &ranges.buffer));
                 } else {
                     first = uniform(gpu, &count(row));
                     inputs.push((16, &first));
@@ -84,6 +121,7 @@ impl Table {
             rows: Vec::with_capacity(draws.len()),
             groups,
             batched,
+            ranges,
         })
     }
 
@@ -118,9 +156,22 @@ impl Table {
                 .1
                 .write_buffer(&self.buffer, 0, bytemuck::cast_slice(&self.rows));
         }
-        let (calls, z) = if self.batched {
+        let (calls, z) = if let Some(ranges) = &mut self.ranges {
+            self.groups[0].1 = ranges.prepare(&pipes.renderer.gpu, &self.rows);
+            replay.bytes += ranges.buffer.size();
+            (usize::from(n != 0), 1)
+        } else if self.batched {
+            self.groups[0].1 = self
+                .rows
+                .iter()
+                .map(|row| row.count.div_ceil(THREADS))
+                .max()
+                .unwrap_or(0);
             (usize::from(n != 0), count(n))
         } else {
+            for ((_, groups), row) in self.groups.iter_mut().zip(&self.rows) {
+                *groups = row.count.div_ceil(THREADS);
+            }
             (n, 1)
         };
         replay.bytes += self.buffer.size() + scratch.records[0].size();
@@ -157,20 +208,35 @@ fn draw_table_matches_shader_and_dispatch_limits() {
         panic!("projection needs a draw array")
     };
     assert_eq!(stride as usize, size_of::<Draw>());
+    let flat = validate(SOURCE, Some("DRAW_TABLE,POINT_RANGES")).unwrap();
+    assert_eq!(kernel_bindings(&flat, "project"), [0, 1, 2, 3, 16]);
     let mut limits = wgpu::Limits::default();
     let mut draws = vec![Instance::new(0..129); 3];
-    assert_eq!(
-        dimensions(&draws, &limits),
-        Some((2, 3 * u64::from(stride)))
-    );
-    assert_eq!(dimensions(&[], &limits), None);
-    limits.max_compute_workgroups_per_dimension = 2;
-    assert_eq!(dimensions(&draws, &limits), None);
-    limits.max_compute_workgroups_per_dimension = 3;
-    limits.max_storage_buffer_binding_size = 3 * u64::from(stride) - 1;
-    assert_eq!(dimensions(&draws, &limits), None);
+    let bytes = 3 * u64::from(stride);
+    assert_eq!(dimensions(&[], &limits, Dispatch::Padded), None);
     draws[1].points.end = 128;
-    assert_eq!(dimensions(&draws, &wgpu::Limits::default()), None);
+    assert_eq!(
+        dimensions(&draws, &limits, Dispatch::Padded),
+        Some((2, bytes))
+    );
+    assert_eq!(
+        dimensions(&draws, &limits, Dispatch::Ranges),
+        Some((5, bytes))
+    );
+    limits.max_compute_workgroups_per_dimension = 2;
+    assert_eq!(dimensions(&draws, &limits, Dispatch::Padded), None);
+    limits.max_compute_workgroups_per_dimension = 3;
+    assert_eq!(dimensions(&draws, &limits, Dispatch::Ranges), None);
+    limits.max_compute_workgroups_per_dimension = 5;
+    limits.max_storage_buffer_binding_size = bytes + 39;
+    assert_eq!(dimensions(&draws, &limits, Dispatch::Ranges), None);
+    limits.max_storage_buffer_binding_size = bytes - 1;
+    assert_eq!(dimensions(&draws, &limits, Dispatch::Padded), None);
+    draws[1].points.end = 0;
+    assert_eq!(
+        dimensions(&draws, &wgpu::Limits::default(), Dispatch::Ranges),
+        None
+    );
 }
 
 #[test]
@@ -179,11 +245,9 @@ fn verify_projection_table() {
     profile(|app, pipes| {
         let gpu = &pipes.renderer.gpu;
         let (model, _) = running_cowboy();
-        // One lane in the last workgroup. Distinct source and centre offsets
-        // catch accidental addressing by packed row after the middle vanishes.
-        let draws: Vec<_> = (0..3)
-            .map(|i| Instance::new(i * 129..(i + 1) * 129))
-            .collect();
+        // Cross workgroup boundaries and change visible identities without
+        // changing packed widths. Check both layers, including hidden ranks.
+        let draws = [0..127, 127..255, 255..384, 384..641].map(Instance::new);
         let scratch = Scratch::new(&pipes.renderer, &model.points, &draws, 1);
         let bounds = vec![BoneBounds::new(&model.points); draws.len()];
         let mut scene = Scene::new(
@@ -191,8 +255,9 @@ fn verify_projection_table() {
             posed_bounds(&draws, &bounds),
             vec![View::new(preflight::camera(), vec![true; draws.len()])],
         );
-        for batched in [false, true] {
-            let mut table = Table::new(pipes, &scratch, &draws, batched).unwrap();
+        for dispatch in [Dispatch::Individual, Dispatch::Padded, Dispatch::Ranges] {
+            let batched = dispatch != Dispatch::Individual;
+            let mut table = Table::with_counts(pipes, &scratch, &draws, dispatch, None).unwrap();
             let mut run = |replay: &Replay| {
                 let mut e = gpu.0.create_command_encoder(&default());
                 replay.run(&mut e, &mut |_| {});
@@ -201,11 +266,14 @@ fn verify_projection_table() {
                 read_buffer(gpu, &scratch.records[0])
             };
             let reference = run(&scene.replay(pipes, &scratch, Selection::All));
-            let bytes = usize::try_from(2 * 129 * RECORD).unwrap();
-            for mask in [0u8, 7, 5, 0, 2, 7] {
+            for mask in [0u8, 15, 5, 6, 9, 3, 0, 8, 15] {
                 scene.visible = Masks::empty(1, draws.len());
                 let mut expected = reference.clone();
-                for (i, chunk) in expected.chunks_exact_mut(bytes).enumerate() {
+                let mut start = 0;
+                for (i, draw) in draws.iter().enumerate() {
+                    let end = start + draw.points.len() * usize::try_from(2 * RECORD).unwrap();
+                    let chunk = &mut expected[start..end];
+                    start = end;
                     assert!(chunk.iter().any(|&b| b != 0));
                     if mask & (1 << i) == 0 {
                         chunk.fill(0);

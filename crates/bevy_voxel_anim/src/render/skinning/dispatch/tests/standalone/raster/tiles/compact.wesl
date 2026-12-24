@@ -33,22 +33,33 @@ struct Header {
 @if(CULL)
 @group(0) @binding(15) var<storage, read> visibility: array<u32>;
 
-// 8B.6c. Individual dispatches select a base row. The batch starts
-// at zero and spans all visible actors with the same workgroup shape.
+// A rectangular batch selects one actor per Z slice. Mixed batches can
+// instead assign each X workgroup a packed row and local point offset.
+// Both layouts share clipping, point addressing and output ranks.
 @if(DRAW_TABLE)
 @group(0) @binding(0) var<storage, read> draws: array<Draw>;
-@if(DRAW_TABLE)
+@if(DRAW_TABLE && !POINT_RANGES)
 @group(0) @binding(16) var<uniform> first_row: u32;
+@if(POINT_RANGES)
+@group(0) @binding(16) var<storage, read> ranges: array<vec2<u32>>;
 
 @compute @workgroup_size(128)
-fn project(@builtin(global_invocation_id) thread: vec3<u32>) {
-    @if(DRAW_TABLE)
+fn project(@builtin(global_invocation_id) thread: vec3<u32>,
+           @builtin(workgroup_id) group: vec3<u32>,
+           @builtin(local_invocation_index) lane: u32) {
+    var point = thread.x;
+    @if(DRAW_TABLE && !POINT_RANGES)
     draw = draws[first_row + thread.z];
-    if thread.x >= draw.count { return; }
+    @if(POINT_RANGES) {
+        let job = ranges[group.x];
+        draw = draws[job.x];
+        point = job.y + lane;
+    }
+    if point >= draw.count { return; }
     @if(CULL)
     if (visibility[draw.phase >> 5u] & (1u << (draw.phase & 31u))) == 0u { return; }
-    let id = draw.rank_start + thread.y * draw.count + thread.x;
-    records[id] = project_candidate(thread.x, thread.y);
+    let id = draw.rank_start + thread.y * draw.count + point;
+    records[id] = project_candidate(point, thread.y);
 }
 
 fn tile_id(tile: vec2<u32>, side: u32) -> u32 {

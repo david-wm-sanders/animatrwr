@@ -44,7 +44,7 @@ impl Tier {
             _ => panic!("expected Dense or Many"),
         };
         // Hold geometry fixed when testing whether fusion depends on the
-        // projection dispatch shape. Only these equal-length jobs can batch.
+        // projection dispatch shape. Mixed trials choose their own table layout below.
         let mode = match std::env::var("RWR_TIER_PROJECTION").as_deref() {
             Ok("persistent") => Mode::Persistent,
             Ok("batched") => Mode::Batched,
@@ -150,7 +150,10 @@ impl Tier {
                 let scene = Scene::with_culling(
                     chunk,
                     actors,
-                    vec![View::new(camera, vec![true; chunk.len()])],
+                    vec![View::new(
+                        camera,
+                        self.review.eligibility(chunk.len(), step),
+                    )],
                     cull,
                 );
                 if matches!(self.review, Review::Scale) {
@@ -273,7 +276,7 @@ impl Tier {
 
     fn poses(&self, sampler: &mut crate::PoseSampler, step: usize) -> Vec<[Mat4; MAX_BONES]> {
         if let Review::Grid { poses, .. } = &self.review {
-            poses.clone()
+            poses[step % poses.len()].clone()
         } else {
             self.case.animate(sampler, step)
         }
@@ -362,6 +365,7 @@ impl Batch {
 // 1..5 select the packed comparison at increasing skinning chunk sizes.
 #[derive(Clone, Copy)]
 struct Trial {
+    batch: Option<table::Dispatch>,
     fused: bool,
     style: Style,
     chunk: u32,
@@ -388,6 +392,21 @@ impl Trial {
             .collect()
     }
 
+    // Gameplay defaults to ranges. Keep explicit comparison variants and
+    // the fused shader's original bindings intact. The control uses the
+    // scene's per-actor path, including visibility masks for mixed motion.
+    fn select_grid_projection(&mut self, projection: Option<&str>) {
+        let default = match projection {
+            None | Some("ranges") => Some(table::Dispatch::Ranges),
+            Some("batched") => Some(table::Dispatch::Padded),
+            Some("control") => None,
+            _ => panic!("expected ranges, batched or control for grid projection"),
+        };
+        if !self.fused && self.batch.is_none() {
+            self.batch = default;
+        }
+    }
+
     fn parse(mode: char) -> Self {
         let (chunk, label) = match mode {
             '1' => (128, "chunk-128"),
@@ -395,6 +414,11 @@ impl Trial {
             '3' => (1024, "chunk-1024"),
             '4' => (2048, "chunk-2048"),
             'M' => (2048, "main"),
+            'T' => (2048, "standard-padded"),
+            't' => (2048, "standard-reject-padded"),
+            'R' => (2048, "standard-ranges"),
+            'r' => (2048, "standard-reject-ranges"),
+            'u' => (2048, "enhanced-reject-ranges"),
             'F' => (2048, "standard-fused"),
             'f' => (2048, "standard-reject-fused"),
             'H' => (2048, "enhanced-reject-fused"),
@@ -409,13 +433,18 @@ impl Trial {
         };
         if chunk != u32::MAX {
             return Self {
+                batch: match mode {
+                    't' | 'T' => Some(table::Dispatch::Padded),
+                    'r' | 'R' | 'u' => Some(table::Dispatch::Ranges),
+                    _ => None,
+                },
                 fused: matches!(mode, 'F' | 'f' | 'H'),
                 style: match mode {
                     'M' => Style::Main,
-                    'S' | 'F' => Style::Standard,
+                    'S' | 'F' | 'T' | 'R' => Style::Standard,
                     'E' => Style::Enhanced,
-                    's' | 'f' => Style::StandardReject,
-                    'e' | 'H' => Style::EnhancedReject,
+                    's' | 'f' | 't' | 'r' => Style::StandardReject,
+                    'e' | 'H' | 'u' => Style::EnhancedReject,
                     'C' => Style::StandardCompact,
                     'G' => Style::EnhancedCompact,
                     _ => Style::Classic,
@@ -442,6 +471,7 @@ impl Trial {
         };
         Self {
             style: Style::Classic,
+            batch: None,
             fused: false,
             chunk,
             traversal,
@@ -450,6 +480,24 @@ impl Trial {
             breakdown: mode == 'D',
         }
     }
+}
+
+#[test]
+fn grid_defaults_to_ranges_without_replacing_controls() {
+    use table::Dispatch::{Padded, Ranges};
+    let select = |mode, projection| {
+        let mut trial = Trial::parse(mode);
+        trial.select_grid_projection(projection);
+        trial.batch
+    };
+    for mode in ['P', 'S', 's', 'e'] {
+        assert_eq!(select(mode, None), Some(Ranges));
+        assert!(select(mode, Some("control")).is_none());
+        assert_eq!(select(mode, Some("batched")), Some(Padded));
+    }
+    assert_eq!(select('t', None), Some(Padded));
+    assert_eq!(select('r', Some("control")), Some(Ranges));
+    assert!(select('f', None).is_none());
 }
 
 struct Runner {
@@ -462,13 +510,23 @@ struct Runner {
 }
 
 impl Runner {
-    fn new(tier: &Tier, pipes: &Pipelines, fused: bool) -> Self {
+    fn new(tier: &Tier, pipes: &Pipelines, trial: Trial) -> Self {
+        let fused = trial.fused;
         let r = &pipes.renderer;
         let gpu = &r.gpu;
         let cap = tier.capacity(&gpu.0.limits());
         let fixture = &tier.case.fixture;
         let poses = tier.poses(&mut crate::PoseSampler::default(), 0);
         let draws = tier.draws(&poses);
+        if let Some(dispatch) = trial.batch {
+            let widths = draws[..tier.per_page()]
+                .iter()
+                .map(|d| count(d.points.len()).div_ceil(THREADS));
+            let padded = widths.clone().max().unwrap() * count(tier.per_page());
+            let jobs = widths.sum::<u32>();
+            eprintln!("projection_layout,{dispatch:?}");
+            eprintln!("projection_page,{},{padded},{jobs}", tier.per_page());
+        }
         let scratch = Scratch::with_layers(
             r,
             &fixture.points,
@@ -496,10 +554,21 @@ impl Runner {
                         (3, &scratch.centres),
                     ],
                 );
-                let projection = if tier.case.mode == Mode::Batched {
+                let dispatch = trial.batch.or(match tier.case.mode {
+                    Mode::Batched => Some(table::Dispatch::Padded),
+                    Mode::Table => Some(table::Dispatch::Individual),
+                    _ => None,
+                });
+                let projection = if let Some(dispatch) = dispatch {
                     Projection::Table(
-                        table::Table::with_counts(pipes, &scratch, chunk, true, counts.as_ref())
-                            .unwrap(),
+                        table::Table::with_counts(
+                            pipes,
+                            &scratch,
+                            chunk,
+                            dispatch,
+                            counts.as_ref(),
+                        )
+                        .unwrap(),
                     )
                 } else {
                     Projection::Persistent(bindings::Persistent::with_counts(
@@ -664,6 +733,9 @@ impl Runner {
             let draws = tier.draws(&poses);
             parts.mark(|c| &mut c.draws);
             let scenes = tier.scenes(step, &draws, trial.cull, &mut parts);
+            if pilot && matches!(tier.review, Review::Grid { .. }) {
+                review::report_selection(step, &scenes[0]);
+            }
             let plans = tier.plans(&scenes, &gpu.0.limits());
             parts.mark(|c| &mut c.plans);
             self.stream
@@ -759,10 +831,10 @@ fn profile_tier() {
         for group in tier
             .trials
             .clone()
-            .chunk_by(|a, b| a.style == b.style && a.fused == b.fused)
+            .chunk_by(|a, b| a.style == b.style && a.fused == b.fused && a.batch == b.batch)
         {
             tier.style = group[0].style;
-            let mut runner = Runner::new(&tier, pipes, group[0].fused);
+            let mut runner = Runner::new(&tier, pipes, group[0]);
             for &trial in group {
                 eprintln!("trial,{}", trial.label);
                 runner.run(app, pipes, &tier, trial, pilot);

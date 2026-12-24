@@ -10,7 +10,7 @@ pub(super) enum Review {
     },
     Grid {
         view: Transform,
-        poses: Vec<[Mat4; MAX_BONES]>,
+        poses: Vec<Vec<[Mat4; MAX_BONES]>>,
     },
 }
 
@@ -18,12 +18,13 @@ impl Review {
     pub(super) fn load(name: &str) -> Tier {
         let (model, clip) = running_cowboy();
         let (review, fixture) = match name {
+            "mixed-motion" => Self::mixed_motion(),
             "full-main" | "partial-main" => grid::visit(|id, view, _, points, draws| {
                 (name == id).then(|| {
                     (
                         Self::Grid {
                             view,
-                            poses: draws.iter().map(|d| d.pose).collect(),
+                            poses: vec![draws.iter().map(|d| d.pose).collect()],
                         },
                         Fixture::from_instances(points, draws),
                     )
@@ -60,7 +61,13 @@ impl Review {
             }
         };
         let case = Case {
-            mode: Mode::Persistent,
+            // Persistent slots always project every draw. Use one dispatch
+            // per eligible row as the changing-selection control.
+            mode: if name == "mixed-motion" {
+                Mode::Table
+            } else {
+                Mode::Persistent
+            },
             motion: Motion::Fixed,
             name: name.into(),
             model,
@@ -73,15 +80,66 @@ impl Review {
             case.fixture.jobs.len(),
             case.fixture.jobs.iter().map(|row| row[2]).sum::<u32>()
         );
+        let mut trials = Trial::sequence();
+        if matches!(review, Self::Grid { .. }) {
+            let projection = std::env::var("RWR_TIER_PROJECTION").ok();
+            for trial in &mut trials {
+                trial.select_grid_projection(projection.as_deref());
+            }
+        }
         Tier {
             style: Style::Classic,
             case,
             pages: 1,
             size: HD,
             expansion: 1.,
-            trials: Trial::sequence(),
+            trials,
             review,
         }
+    }
+
+    // Replay distinct rig-correct poses. Sampling happens once outside
+    // the clock so this comparison isolates batch preparation and rendering.
+    fn mixed_motion() -> (Self, Fixture) {
+        let mut by_start = std::collections::HashMap::new();
+        let (view, fixture, starts) = grid::visit_with(
+            |start, model, clip| {
+                let offset = f32::from(u16::try_from(by_start.len() % 17).unwrap()) * 0.03;
+                let phases = [0., 0.05, 0.10, 0.15].map(|time| {
+                    let mut skeleton = crate::components::SkeletonData::default();
+                    crate::sample_paused_pose(&mut skeleton, model, clip, offset + time);
+                    skeleton.skin_matrices
+                });
+                by_start.insert(start, phases);
+            },
+            |id, view, _, points, draws| {
+                (id == "full-main").then(|| {
+                    (
+                        view,
+                        Fixture::from_instances(points, draws),
+                        draws.iter().map(|d| d.points.start).collect::<Vec<_>>(),
+                    )
+                })
+            },
+        )
+        .into_iter()
+        .flatten()
+        .next()
+        .unwrap();
+        let poses = (0..PHASE_COUNT)
+            .map(|phase| starts.iter().map(|start| by_start[start][phase]).collect())
+            .collect();
+        (Self::Grid { view, poses }, fixture)
+    }
+
+    pub(super) fn eligibility(&self, actors: usize, step: usize) -> Vec<bool> {
+        if let Self::Grid { poses, .. } = self
+            && poses.len() > 1
+        {
+            // Turn over a scattered ninth of the roster between phases.
+            return (0..actors).map(|i| i % 9 != step % PHASE_COUNT).collect();
+        }
+        vec![true; actors]
     }
 
     pub(super) fn camera(&self, phase: usize) -> Camera {
@@ -104,6 +162,19 @@ impl Review {
             _ => [0.6, 0.8],
         }
     }
+}
+
+pub(super) fn report_selection(step: usize, scene: &Scene) {
+    let (visible, points) = scene.counts(0);
+    let widths = scene
+        .draws
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| scene.visible.has(1, *i))
+        .map(|(_, d)| count(d.points.len()).div_ceil(THREADS));
+    let padded = widths.clone().max().unwrap_or(0) * count(visible);
+    let ranges = widths.sum::<u32>();
+    eprintln!("selection,{step},{visible},{points},{padded},{ranges}");
 }
 
 // Convert a bounded diagnostic readback to straight sRGB for the reviewer.
