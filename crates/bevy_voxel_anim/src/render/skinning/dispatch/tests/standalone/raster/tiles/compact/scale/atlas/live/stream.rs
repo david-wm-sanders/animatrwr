@@ -64,6 +64,7 @@ impl Capacity {
         let [records, cursors, headers, sums, status, ids] = layout.buffers;
         eprintln!("scratch,{records},{cursors},{headers},{sums},{status},{ids}");
         let total = layout.buffers.iter().sum::<u64>()
+            + if wave_audit() { wave_bytes(records) } else { 0 }
             + records / RECORD / u64::from(layout.style.layers()) * 16
             + layout.winners
             + contours::scratch(layout)

@@ -16,6 +16,20 @@ struct Region {
 @group(0) @binding(16) var<storage, read> regions: array<Region>;
 @group(0) @binding(17) var<storage, read> opaque: array<u32>;
 
+// Pilot only. Record the actual leader, lane and width separately for
+// counting and scatter. Broadcast before rejecting tails or clipped ranks.
+// One actor per workgroup row, 128 lanes per X workgroup.
+@if(WAVE_AUDIT)
+@group(0) @binding(18) var<storage, read_write> wave_tags: array<u32>;
+@if(WAVE_AUDIT)
+fn tag_wave(thread: vec3<u32>, lane: u32, width: u32, pass_index: u32) {
+    let leader = subgroupBroadcastFirst(thread.x % 128u);
+    let region = regions[thread.y];
+    @if(MAIN_ONLY) if thread.x >= region.count { return; }
+    @if(!MAIN_ONLY) if thread.x >= 2u * region.count { return; }
+    wave_tags[2u * (region.first + thread.x) + pass_index] = leader | (lane << 8u) | (width << 16u);
+}
+
 fn bin_actor(thread: vec3<u32>, scatter: bool) {
     let region = regions[thread.y];
     // Guard the final partial group against reads from the next actor.
@@ -50,12 +64,22 @@ fn visit_actor(region: Region, b: Candidate, rank: u32, scatter: bool) {
 }
 
 @compute @workgroup_size(128)
-fn count_actor_tiles(@builtin(global_invocation_id) thread: vec3<u32>) {
+fn count_actor_tiles(
+    @builtin(global_invocation_id) thread: vec3<u32>,
+    @if(WAVE_AUDIT) @builtin(subgroup_invocation_id) lane: u32,
+    @if(WAVE_AUDIT) @builtin(subgroup_size) width: u32,
+) {
+    @if(WAVE_AUDIT) tag_wave(thread, lane, width, 0u);
     bin_actor(thread, false);
 }
 
 @compute @workgroup_size(128)
-fn fill_actor_tiles(@builtin(global_invocation_id) thread: vec3<u32>) {
+fn fill_actor_tiles(
+    @builtin(global_invocation_id) thread: vec3<u32>,
+    @if(WAVE_AUDIT) @builtin(subgroup_invocation_id) lane: u32,
+    @if(WAVE_AUDIT) @builtin(subgroup_size) width: u32,
+) {
+    @if(WAVE_AUDIT) tag_wave(thread, lane, width, 1u);
     if atomicLoad(&failed) == 0u { bin_actor(thread, true); }
 }
 

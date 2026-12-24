@@ -183,7 +183,16 @@ pub(crate) enum Traversal {
     Packed,
 }
 
+fn wave_audit() -> bool {
+    std::env::var_os("RWR_WAVE_AUDIT").is_some()
+}
+
+fn wave_bytes(records: u64) -> u64 {
+    records / RECORD * 8
+}
+
 pub(crate) struct Kernels {
+    trace_waves: bool,
     traversal: Traversal,
     pixels: ComputePipeline,
     split: ComputePipeline,
@@ -200,12 +209,27 @@ impl Kernels {
     }
 
     fn for_style(gpu: &RenderResources, style: Style) -> Self {
-        let bins = (style != Style::Classic).then_some("MAIN_ONLY");
+        let trace_waves = wave_audit();
+        if trace_waves {
+            assert!(
+                std::env::var_os("RWR_TIER_PILOT").is_some()
+                    && std::env::var_os("RWR_SAMPLE_WORK").is_some(),
+                "wave instrumentation is only available for sample-work pilots"
+            );
+            assert!(gpu.0.features().contains(wgpu::Features::SUBGROUP));
+        }
+        let bins = match (style == Style::Classic, trace_waves) {
+            (true, false) => None,
+            (false, false) => Some("MAIN_ONLY"),
+            (true, true) => Some("WAVE_AUDIT"),
+            (false, true) => Some("MAIN_ONLY,WAVE_AUDIT"),
+        };
         // Reading back a workgroup winner needs atomicLoad as well as
         // atomicMax. Storage min/max support alone is insufficient.
         let features = wgpu::Features::SHADER_INT64 | wgpu::Features::SHADER_INT64_ATOMIC_ALL_OPS;
         let packed = gpu.0.features().contains(features) && gpu.3.features().contains(features);
         Self {
+            trace_waves,
             split: kernel(gpu, DISTRIBUTE, "shade_candidates", None),
             packed: packed.then(|| kernel(gpu, DISTRIBUTE, "shade_candidates", Some("PACKED"))),
             traversal: Traversal::Sample,
@@ -229,6 +253,7 @@ struct Page {
     headers: Buffer,
     ids: Buffer,
     groups: [BindGroup; 8],
+    wave_tags: Option<Buffer>,
     packed: Option<BindGroup>,
 }
 
@@ -280,7 +305,10 @@ impl Page {
             ..<Draw as bytemuck::Zeroable>::zeroed()
         }
         .uniform(&gpu.0);
-        let bins = [
+        let wave_tags = kernels
+            .trace_waves
+            .then(|| allocate(wave_bytes(rank_bytes)));
+        let mut bins = vec![
             (3, records),
             (4, &cursors),
             (5, &headers),
@@ -288,6 +316,9 @@ impl Page {
             (8, &ids),
             (16, &directory),
         ];
+        if let Some(tags) = &wave_tags {
+            bins.push((18, tags));
+        }
         let surfaces = &[
             (0, &view),
             (3, records),
@@ -332,6 +363,7 @@ impl Page {
             cursors,
             headers,
             ids,
+            wave_tags,
             groups,
         })
     }
@@ -354,6 +386,9 @@ impl Page {
     }
 
     fn reset_bins(&self, e: &mut wgpu::CommandEncoder) {
+        if let Some(tags) = &self.wave_tags {
+            e.clear_buffer(tags, 0, None);
+        }
         e.clear_buffer(&self.cursors, 0, None);
         e.clear_buffer(&self.status, 0, None);
     }

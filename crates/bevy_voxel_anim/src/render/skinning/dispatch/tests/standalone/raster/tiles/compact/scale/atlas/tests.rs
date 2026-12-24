@@ -99,6 +99,12 @@ fn compact_dispatch_bounds_each_actor_before_summing() {
 
 #[test]
 fn tiled_shader_bindings() {
+    for flags in ["WAVE_AUDIT", "MAIN_ONLY,WAVE_AUDIT"] {
+        let traced = validate(ATLAS, Some(flags)).unwrap();
+        for entry in ["count_actor_tiles", "fill_actor_tiles"] {
+            assert_eq!(kernel_bindings(&traced, entry), [3, 4, 5, 7, 8, 16, 18]);
+        }
+    }
     let module = validate(ATLAS, None).unwrap();
     for entry in ["count_actor_tiles", "fill_actor_tiles"] {
         assert_eq!(kernel_bindings(&module, entry), [3, 4, 5, 7, 8, 16]);

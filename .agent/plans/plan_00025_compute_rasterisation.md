@@ -2099,7 +2099,11 @@ Start from the checked [flat lists](#4d2-results). Change one decision per compa
   - [x] Check page resets, projected records, per-tile counts, sample winners and approved image hashes on both APIs.
   - [x] Compare projection plus binning and whole frames in supervised release runs.
   - [x] Recheck the one-million-point fixtures with both projection modes on identical data. Review before changing the baseline.
-- [ ] **Reduce competing writes.** Try [subgroup reservations](plan_00038_subgroup_and_wave_research.md#stage-3--reduce-atomic-contention) and portable workgroup histograms separately, then together only if both help. Measure spatial agreement before considering point reordering.
+- [ ] **Reduce competing writes.** Follow [Plan 38, Stage 3B](plan_00038_subgroup_and_wave_research.md#3b--first-writer-and-bounded-multi-round-grouping) for tile counters.
+  - [x] [Measure wave agreement](plan_00038_subgroup_and_wave_research.md#3a-results--actual-wave-membership). First-writer grouping could avoid 51.35% of increments on a changing roster and 2.05% close up.
+  - [ ] Replay first-writer grouping and bounded grouping over two to four destinations per wave per tile-loop iteration. Measure the extra savings from each round.
+  - [ ] Compare count kernels against direct writes on Vulkan and DX12. Review whole-frame results before trying grouped scatter. Keep the portable fallback.
+  - [ ] Test portable workgroup histograms independently. Combine them with wave grouping only if both help. Measure spatial agreement before considering point reordering.
 - [ ] **Improve scans if material.** The [256-lane scan](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/tests/standalone/raster/tiles/compact.wesl) uses eight rounds with two barriers each and serial block totals. Compare a work-efficient Blelloch scan, hierarchical block sums and subgroup prefix sums. Reserve single-pass decoupled look-back for a separate investigation of forward progress and portability.
 - [ ] **Alternative list builders if still limited.** Compare fixed-capacity tiles with overflow handling, dynamically allocated chunks, radix sorting tile/reference pairs or persistent workgroups claiming regions. Account for temporary storage, contention, fragmentation and worst-case load. Require bounded allocation and complete fallback on overflow.
 

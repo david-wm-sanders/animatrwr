@@ -512,6 +512,10 @@ struct Runner {
 impl Runner {
     fn new(tier: &Tier, pipes: &Pipelines, trial: Trial) -> Self {
         let fused = trial.fused;
+        assert!(
+            !fused || std::env::var_os("RWR_WAVE_AUDIT").is_none(),
+            "wave trace requires split counting"
+        );
         let r = &pipes.renderer;
         let gpu = &r.gpu;
         let cap = tier.capacity(&gpu.0.limits());
