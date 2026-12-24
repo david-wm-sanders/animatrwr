@@ -4,7 +4,7 @@
 
 Can we render **10 million animated points at 60 FPS** while keeping the silhouettes, colours, internal outlines and transparent captures of the billboard renderer? Treat this as a research target. Establish how the cost changes with point count, screen coverage, animation and camera count before choosing a production path.
 
-**Next · [8D.1 · Measure wasted work](#8d1--measure-wasted-work)** — [8C](#8c-results) verified ten million points. Sample shading alone exceeded the frame budget at that tier.
+**Next · [8D.2 · Traverse once per pixel](#8d2--a--traverse-once-per-pixel)** — [8D.1](#8d1-results) found that 97.4% of candidate visits missed the sample at ten million points and 1080p.
 
 ## Progress
 
@@ -45,8 +45,8 @@ Can we render **10 million animated points at 60 FPS** while keeping the silhoue
 | 8B.6 | [Isolate projection overhead](#8b6--isolate-projection-overhead) | [8B.6a](#8b6a-results) · [8B.6b](#8b6b-results) · [8B.6c approved](#8b6c-results) |
 | 8C | [Scale through ten million points](#8c--scale-through-ten-million-points) | [Measured through ten million](#8c-results) |
 | 8D | [Investigate measured bottlenecks](#8d--investigate-measured-bottlenecks) | [Review](#8d-review) before 8E |
-| 8D.1 | [Measure wasted work](#8d1--measure-wasted-work) | Next |
-| 8D.2 | [A · Traverse once per pixel](#8d2--a--traverse-once-per-pixel) | Pending |
+| 8D.1 | [Measure wasted work](#8d1--measure-wasted-work) | [Measured](#8d1-results) |
+| 8D.2 | [A · Traverse once per pixel](#8d2--a--traverse-once-per-pixel) | Next |
 | 8D.3 | [B · Distribute candidates across threads](#8d3--b--distribute-candidates-across-threads) | Review A and B |
 | 8D.4 | [E · Reduce tile size](#8d4--e--reduce-tile-size) | Pending |
 | 8D.5 | [C · Visit nearer depths first](#8d5--c--visit-nearer-depths-first) | Pending |
@@ -1616,9 +1616,44 @@ At 1080p with 50 actors, 28,220,004 mean tile references × 64 pixels × 4 sampl
 
 #### 8D.1 — Measure wasted work
 
-- [ ] In a diagnostic replay, count list lengths, candidate visits, footprint misses, covered samples rejected by opaque depth, losses to the current actor winner and winner updates. Split main and outline. Record the median, p95 and maximum list length, plus contention at busy samples.
-- [ ] Count distinct projected points, points covering any sample and final winning points using actor and original point ID across both layers. Separate zero coverage, opaque occlusion and self-occlusion by testing whether a point survives opaque depth anywhere before counting its final wins. An intermediate winner may lose later. Reconcile the final counts with the [8C coverage data](ref/plan_00025_scale.csv).
-- [ ] Accumulate per tile or page and sum with 64-bit counters on the host. Keep instrumentation and readbacks outside timing. Compare dense and many-actor layouts at fixed resolution and fixed density. Include a sparse view, close-up, depth stack and cross-page overlap as separate controls.
+- [x] In a diagnostic replay, count list lengths, candidate visits, footprint misses, covered samples rejected by opaque depth, losses to the current actor winner and winner updates. Split main and outline. Record the median, p95 and maximum list length, plus contention at busy samples.
+- [x] Count distinct projected points, points covering any sample and final winning points using actor and original point ID across both layers. Separate zero coverage, opaque occlusion and self-occlusion by testing whether a point survives opaque depth anywhere before counting its final wins. An intermediate winner may lose later. Reconcile the final counts with the [8C coverage data](ref/plan_00025_scale.csv).
+- [x] Accumulate per tile or page and sum with 64-bit counters on the host. Keep instrumentation and readbacks outside timing. Compare dense and many-actor layouts at fixed resolution and fixed density. Include a sparse view, close-up, depth stack and cross-page overlap as separate controls.
+
+##### 8D.1 results
+
+**Method · `547ab36` plus diagnostics.** The [untimed replay](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/tests/standalone/raster/tiles/compact/scale/atlas/live/work.rs) reads the GPU’s actual tile headers, scattered IDs and winners while the 8C pilot still has the projected records for that page. For each actor tile, charge every list entry for all 256 sample visits. Enumerate just the covered lanes with the shader’s half-open fixed-point bounds, replay the original scatter order and compare every depth and owner against the GPU, including empty lanes. Sum on the CPU with 64-bit counters. These counts describe logical visits. Hardware loads and GPU time need separate measurements.
+
+- [x] Verify sparse, close-up, stacked and opaque controls on both backends. All 256 isolated points survived. The 112 px main with a 114 px outline won through both layers. The 256-deep stack left one point. Opaque depth hid exactly 128 of 256 points.
+- [x] Match the 8C one-million-point hashes and sample counts. In both layouts every point reached a sample, but only about 13% won.
+- [x] Verify all larger tiers, fixed-density cases and the cross-page overlap.
+
+**Distinct points per frame.** Each row averages four phases on both backends. Count each actor and point index once even if the source is shared, both layers win or the point covers many samples. The nominal grids have no actor overlap and an empty opaque buffer. Every point covered at least one sample, so every non-winner was hidden within its own actor. The synthetic patches are ten points deep. Other clouds can have different ratios.
+
+| Points | Actors | View (px) | Winners | Outline only | Self-occluded | Visits covering the sample | Tile list p95 |
+| ---: | ---: | --- | ---: | ---: | ---: | ---: | ---: |
+| 1M | 5 | 1920 × 1080 | 131,314 | 23,989 | 868,686 | 12.22% | 500 |
+| 1M | 500 | 1920 × 1080 | 126,549 | 21,293 | 873,451 | 12.22% | 500 |
+| 5M | 25 | 1920 × 1080 | 661,837 | 61,032 | 4,338,163 | 4.48% | 1,297 |
+| 5M | 2,500 | 1920 × 1080 | 635,518 | 50,981 | 4,364,482 | 4.50% | 1,251 |
+| 5M | 25 | 3840 × 2160 | 815,844 | 124,711 | 4,184,156 | 12.18% | 495 |
+| 5M | 2,500 | 3840 × 2160 | 792,678 | 121,121 | 4,207,322 | 12.20% | 496 |
+| 10M | 50 | 1920 × 1080 | 1,342,898 | 123,934 | 8,657,102 | 2.58% | 2,002 |
+| 10M | 5,000 | 1920 × 1080 | 1,274,547 | 114,913 | 8,725,453 | 2.58% | 1,800 |
+| 10M | 50 | 5376 × 3024 | 1,767,361 | 209,003 | 8,232,639 | 12.20% | 492 |
+| 10M | 5,000 | 5376 × 3024 | 1,721,194 | 205,437 | 8,278,806 | 12.20% | 495 |
+
+**Where the work goes.** With 50 actors at ten million points and 1080p, the mean 7.224 billion visits break down into 7.038 billion footprint misses and 186.6 million covered tests. Of those covered tests, 157.9 million lost immediately to an existing actor winner and 28.7 million updated the winner. About 24.8 million updates were subsequently displaced. The final 3.96 million winning samples came from 1.34 million distinct points. About 124,000 of those points won only through their outlines. Scatter order can change the update count without changing the final result.
+
+**Contention.** At ten million and 1080p the median covered actor sample had 52 candidates in both layouts. The busiest samples had 159 with 50 actors and 120 with 5,000 actors. In the isolated stack, 512 candidates competed at a single sample. These counts measure geometric overlap. They indicate potential contention if 8D.3 uses atomic updates. The current shader gives each sample a single writer.
+
+**Evidence.** The [96 diagnostic rows](ref/plan_00025_sample_work.csv) separate main and outline, frame and backend. List percentiles include empty tiles in the actor rectangles. Contender percentiles exclude untouched samples. The table above averages per-frame list p95. For the cross-page pair the two independent surfaces both win in the shared area. Summed actor wins matched the screen union plus the doubly covered samples. This checks per-actor ownership before blending.
+
+**Checks.** All 80 nominal images matched their own backend’s [8C hashes](ref/plan_00025_scale.csv). The eight cross-page images matched the corresponding local 8C pilots. The replay agreed with every GPU depth and owner. Between APIs the total distinct winner counts differed by up to 51 points for the same case and phase. This does not bound the number of individual IDs that changed. All 24 supervised children recovered, with peak board usage 1,425 MiB above idle. The release suite passed 227 tests with 146 ignored. Formatting passed and release Clippy reported the existing 45 warnings.
+
+**Reproduce.** Follow the [8C pilot setup](#8c-results) with `RWR_TIER_PILOT=1` and `RWR_SAMPLE_WORK=1` for `profile_tier`. Include the separate five-page overlap case. Run `verify_sample_work` under the same supervisor for the four isolated controls. Logs are under `target/compute-rasterisation/547ab36/`. The shader and timed path are unchanged.
+
+**Next.** Try A first, then compare B independently. At 1080p, only about 2.6% of ten-million-point visits reached a covered sample. A can share candidate loads across four samples. B can avoid enumerating many misses but must handle busy samples efficiently. The close-up control covered 88.3% of its visits. Keep it as a counterexample before choosing either traversal. No timing gain is inferred from these counts.
 
 #### 8D.2 — A · Traverse once per pixel
 

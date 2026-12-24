@@ -4,7 +4,7 @@
 use super::*;
 use crate::point_pool::tests::read_range;
 
-const LOCATIONS: [(u32, u32); 4] = [(96, 32), (224, 96), (32, 160), (160, 224)];
+use scale::atlas::live::work::{LOCATIONS, Work};
 type Sample = [u32; 3]; // depth, tie breaker, straight RGBA8
 
 fn reference(mut layers: Vec<Sample>) -> Vec4 {
@@ -26,6 +26,7 @@ pub(super) struct Oracle {
     coverage: preflight::Coverage,
     widths: [[u32; 2]; 2],
     refs: u64,
+    work: Option<Work>,
 }
 
 impl Oracle {
@@ -38,7 +39,13 @@ impl Oracle {
             layers: vec![Vec::new(); tiles * 4],
             widths: [[u32::MAX, 0]; 2],
             refs: 0,
+            work: None,
         }
+    }
+
+    pub(super) fn with_work(mut self) -> Self {
+        self.work = Some(Work::default());
+        self
     }
 
     pub(super) fn page(
@@ -47,8 +54,9 @@ impl Oracle {
         records: &Buffer,
         jobs: &[[u32; 4]],
         first: usize,
-        refs: u32,
+        live: &Live,
     ) {
+        let refs = live.validate(gpu);
         let stride = self.size.x / SIDE;
         let layers = &mut self.layers;
         let mut best = vec![[0u32; 3]; layers.len()];
@@ -65,6 +73,9 @@ impl Oracle {
             offset += n;
         }
         let records = bytes.as_chunks::<24>().0;
+        if let Some(work) = &mut self.work {
+            work.live(gpu, live, records, refs);
+        }
         for (actor, &[_, start, count, _]) in jobs.iter().enumerate() {
             let mut lo = self.size;
             let mut hi = UVec2::ZERO;
@@ -190,6 +201,13 @@ pub(super) fn image(
             size.element_product() * 4
         );
         assert!(union > 0 && union >= multiple);
+        if let Some(work) = audit.work {
+            // 8C is disjoint except for its single overlapping actor pair.
+            assert_eq!(
+                work.report(step, audit.refs),
+                u64::from(union) + u64::from(multiple)
+            );
+        }
         let [[m0, m1], [o0, o1]] = audit.widths;
         eprintln!(
             "verified,{step},{},{},{lit},{overlap}",
@@ -212,7 +230,7 @@ pub(super) fn verify(run: &Run, gpu: &RenderResources, case: &Case, step: usize)
         &run.scratch.records[0],
         &case.fixture.jobs,
         0,
-        run.live.validate(gpu),
+        &run.live,
     );
     let overlap = image(gpu, &run.live.output, HD, step, Some(oracle));
     assert_eq!(overlap > 0, case.overlap);

@@ -50,6 +50,15 @@ impl Tier {
         }
     }
 
+    fn oracle(&self) -> check::Oracle {
+        let audit = check::Oracle::new(self.size);
+        if std::env::var_os("RWR_SAMPLE_WORK").is_some() {
+            audit.with_work()
+        } else {
+            audit
+        }
+    }
+
     fn per_page(&self) -> usize {
         self.case.fixture.jobs.len() / self.pages
     }
@@ -268,7 +277,7 @@ impl Runner {
                 }
             };
             let mut offset = 0;
-            let mut audit = pilot.then(|| check::Oracle::new(tier.size));
+            let mut audit = pilot.then(|| tier.oracle());
             for (i, plan) in plans.into_iter().enumerate() {
                 let batch = &mut self.batches[i];
                 let first = i * tier.per_page();
@@ -287,7 +296,7 @@ impl Runner {
                         &self.scratch.records[0],
                         rows,
                         first,
-                        self.stream.live.validate(gpu),
+                        &self.stream.live,
                     );
                     e = gpu.0.create_command_encoder(&default());
                 }

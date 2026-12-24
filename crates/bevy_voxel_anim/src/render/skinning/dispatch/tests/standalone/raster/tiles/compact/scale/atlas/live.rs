@@ -1,6 +1,7 @@
 //! 8B.4. One resident actor page. Reserve the largest verified layout
 //! once and clear the entire cursor capacity before each padded scan.
 pub(crate) mod stream;
+pub(crate) mod work;
 use super::*;
 
 const RESOLVE: &str = include_str!("live.wesl");

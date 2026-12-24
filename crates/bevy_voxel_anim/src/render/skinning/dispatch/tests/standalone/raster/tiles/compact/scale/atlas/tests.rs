@@ -201,3 +201,90 @@ fn verify_actor_tiles() {
     app.update();
     supervision::boundary(&mut app, "after").unwrap();
 }
+
+// Same tile shader and rank ordering as 8C. Each control uses one actor
+// and two records per point. Only the isolated fixtures seed opaque depth.
+#[test]
+#[ignore = "8D.1 supervised sparse, close-up, depth stack and opaque controls"]
+fn verify_sample_work() {
+    assert!(std::env::var_os("RWR_GPU_GUARD").is_some());
+    let renderer = Rasteriser::build(grid::axes(), false);
+    let gpu = &renderer.gpu;
+    let mut app = supervised(gpu);
+    supervision::admit(&mut app, "startup").unwrap();
+    app.update();
+    let k = Kernels::new(gpu);
+    supervision::admit_timing(&mut app, "sample-work").unwrap();
+    supervision::boundary(&mut app, "before").unwrap();
+    let size = UVec2::splat(128);
+    for (step, (name, n, width)) in [
+        ("sparse", 256u32, 1),
+        ("close", 1, 112),
+        ("stack", 256, 6),
+        ("opaque", 256, 1),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut records = Vec::new();
+        for layer in 0..2 {
+            for i in 0..n {
+                let (x, y, depth) = match name {
+                    "stack" => (61, 61, 0.5 + f32::from(u16::try_from(i).unwrap()) / 1024.),
+                    "close" => (8, 8, 0.5),
+                    _ => (i % 16 * 8 + 3, i / 16 * 8 + 3, 0.5),
+                };
+                records.push(square(
+                    x - layer,
+                    y - layer,
+                    width + 2 * layer,
+                    depth - f32::from(u16::try_from(layer).unwrap()) * 0.125,
+                ));
+            }
+        }
+        let mut opaque = vec![[0; 4]; size.element_product() as usize];
+        if name == "opaque" {
+            for row in opaque.chunks_exact_mut(size.x as usize) {
+                row[..64].fill([1f32.to_bits(); 4]);
+            }
+        }
+        let input = renderer.storage(bytemuck::cast_slice(&records));
+        let depth = renderer.storage(bytemuck::cast_slice(&opaque));
+        let request = Request {
+            actor: 0,
+            points: n,
+            pixels: URect {
+                min: UVec2::ZERO,
+                max: size,
+            },
+        };
+        let layout = Layout::new(size, &[request], 2048, &LIMITS).unwrap();
+        let page = Page::prepare(&renderer, &k, layout, &input, &depth).unwrap();
+        let hits = run(gpu, &k, &page, 0);
+        let refs = words(gpu, &page.headers)
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|v| v[1])
+            .sum::<u32>();
+        let mut work = live::work::Work::default();
+        work.read_page(
+            gpu,
+            &page,
+            bytemuck::cast_slice(&records),
+            refs,
+            Some(&opaque),
+        );
+        eprintln!("control,{step},{name},{n},{refs}");
+        let won = work.report(step, u64::from(refs));
+        assert_eq!(won, hits.iter().filter(|v| v[1] != 0).count() as u64);
+        let expected = match name {
+            "stack" => [0, 0, 255, 0, 0, 1],
+            "opaque" => [0, 128, 0, 0, 0, 128],
+            _ => [0, 0, 0, 0, 0, u64::from(n)],
+        };
+        assert_eq!(work.points, expected);
+        app.update();
+    }
+    supervision::boundary(&mut app, "after").unwrap();
+}

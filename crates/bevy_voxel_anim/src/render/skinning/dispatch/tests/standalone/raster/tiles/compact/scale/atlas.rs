@@ -142,6 +142,7 @@ struct Page {
     status: Buffer,
     cursors: Buffer,
     headers: Buffer,
+    ids: Buffer,
     groups: [BindGroup; 6],
 }
 
@@ -241,6 +242,7 @@ impl Page {
             status,
             cursors,
             headers,
+            ids,
             groups,
         })
     }
