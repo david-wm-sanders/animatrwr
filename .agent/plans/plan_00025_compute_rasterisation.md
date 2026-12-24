@@ -4,7 +4,7 @@
 
 Can we render **10 million animated points at 60 FPS** while keeping the silhouettes, colours, internal outlines and transparent captures of the billboard renderer? Treat this as a research target. Establish how the cost changes with point count, screen coverage, animation and camera count before choosing a production path.
 
-**Next · [Stage 8](#stage-8--scale-to-millions-of-points)** — Scale staged skinning with CPU posed boxes, compact 8-byte winners and full-detail Classic outlines at 4× MSAA. Retain the [unculled control](#stage-8-handover).
+**Next · [Review the 8A pilot](#8a-review-proposal)** — Scale staged skinning with CPU posed boxes, compact 8-byte winners and full-detail Classic outlines at 4× MSAA. Retain the [unculled control](#stage-8-handover).
 
 ## Progress
 
@@ -34,8 +34,8 @@ Can we render **10 million animated points at 60 FPS** while keeping the silhoue
 | 7C | [Group nearby points within each bone](#7c--group-nearby-points-within-each-bone) | [Reviewed · Keep 7A](#7c-results) |
 | 7D | [Test hierarchical depth rejection](#7d--test-hierarchical-depth-rejection) | [Reviewed · Keep 7A and exact sample tests](#7d-results) |
 | 7E | [Explore distance-based reduction](#7e--explore-distance-based-reduction) | Deferred · Reduced detail |
-| 8 | [Scale to millions of points](#stage-8--scale-to-millions-of-points) | Pending · D |
-| 8A | [Budget memory and define workloads](#8a--budget-memory-and-define-workloads) | Next · Review before allocation |
+| 8 | [Scale to millions of points](#stage-8--scale-to-millions-of-points) | In progress · D |
+| 8A | [Budget memory and define workloads](#8a--budget-memory-and-define-workloads) | [Estimates ready](#8a-results) · Review before allocation |
 | 8B | [Compare workloads at one million points](#8b--compare-workloads-at-one-million-points) | Pending |
 | 8C | [Scale through ten million points](#8c--scale-through-ten-million-points) | Pending |
 | 8D | [Investigate measured bottlenecks](#8d--investigate-measured-bottlenecks) | Conditional |
@@ -1237,10 +1237,64 @@ Follow the [Stage 7 handover](#stage-8-handover). Keep the standalone staged con
 
 ### 8A — Budget memory and define workloads
 
-- [ ] **Inventory.** Trace the existing buffers, lifetimes, index ranges and dispatch shapes. Query enabled device limits on Vulkan and DX12. Distinguish shared source geometry, point instances, per-pose costs, per-view storage, tile references, per-character winners and verification scratch.
-- [ ] **Generate.** Define deterministic workload descriptors for all six tiers without materialising millions of points. At equal point counts, vary the number of independent poses. Separate shared geometry with different clip times, synchronised playback and unique geometry. Preserve complete source ranges and record any difference from the target.
-- [ ] **Preflight.** Estimate residency with checked arithmetic. Show which buffers need paging, how capacity depends on projected footprint, and how dense independent surfaces compare with bounded alternatives. Test boundary cases, impossible budgets and index, binding and dispatch limits. Fail closed before an unsafe allocation.
-- [ ] **Review.** Record per-tier estimates, the first unsupported configuration and a bounded pilot proposal. Agree on resolution, overlap, pose distribution, memory reserve and page strategy before 8B. An estimate alone cannot qualify a tier.
+- [x] **Inventory.** Trace the existing buffers, lifetimes, index ranges and dispatch shapes. Query enabled device limits on Vulkan and DX12. Distinguish shared source geometry, point instances, per-pose costs, per-view storage, tile references, per-character winners and verification scratch.
+- [x] **Generate.** Define deterministic workload descriptors for all six tiers without materialising millions of points. At equal point counts, vary the number of independent poses. Separate shared geometry with different clip times, synchronised playback and unique geometry. Preserve complete source ranges and record any difference from the target.
+- [x] **Preflight.** Estimate residency with checked arithmetic. Show which buffers need paging, how capacity depends on projected footprint, and how dense independent surfaces compare with bounded alternatives. Test boundary cases, impossible budgets and index, binding and dispatch limits. Fail closed before an unsafe allocation.
+- [x] **Proposal.** Record per-tier estimates, the first unsupported configuration and a bounded pilot proposal.
+- [ ] **Review.** Agree on resolution, overlap, pose distribution, memory reserve and page strategy before 8B. An estimate alone cannot qualify a tier.
+
+#### 8A results
+
+**Scope · `09fff42` plus 8A.** The [planner](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/tests/standalone/raster/tiles/compact/scale.rs) creates descriptors and estimates payloads. The [tests](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/tests/standalone/raster/tiles/compact/scale/tests.rs) query the enabled device and exercise the limits. No million-point buffers were allocated or rendered. No performance tier is qualified.
+
+**Matched inputs.** A dense patch is 100 × 200 × 10 points. Split the same footprint into 10 × 10 smaller cells, each 10 × 20 × 10 points, to vary pose count by 100×. Lay the patches out for a 16:9 view and leave the same tail vacant. Every tier divides exactly. The smaller actors occupy the same patch cells in aggregate. Check actual projected coverage after deformation in 8B.
+
+| Case | Source addresses | Pose and centre addresses |
+| --- | --- | --- |
+| Shared | One complete patch or small cell reused | Separate pose and centre ranges per actor |
+| Synchronised | Same source reuse | One pose, separate centres, as a control |
+| Unique | Separate source range per actor | Independent poses and centres |
+
+These are synthetic stress cases. Unique addresses alone do not prove unique content. Generate distinct point data in 8B and keep a vanilla control with real motion. A pose slot alone also does not prove playback independence.
+
+**Memory model.** Use one camera and one live page of staged work. Recycle centres and candidate lists only after that page has generated its winners. Retain original source pages, pose data and every character’s independent compact winners until composition. A later page must never overwrite the visible surface of an earlier actor.
+
+| Resource | Estimate and lifetime |
+| --- | --- |
+| Source, poses and jobs | 8 bytes per source point, 17 × 64 bytes per pose, one 16-byte skin job and one 208-byte draw payload per actor |
+| Page scratch | 16 bytes per centre plus two 24-byte rank records per instance. Start with at most one million points, halve whole actor counts until the page fits. |
+| Flat bins | For maximum projected width `w` in pixels including the outline, allow up to `(ceil(w / 8) + 1)²` 4-byte tile IDs per rank, capped by the actor rectangle. Include cursor, header, scan sums and overflow status using [the existing layout](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/tests/standalone/raster/tiles/compact.rs). |
+| Surface storage | Each independent 8 × 8 tile costs 2,048 bytes at 4× MSAA with 8-byte winners. Allow a 16-byte directory entry per actor tile. Round a nominal cell outwards for arbitrary alignment and add the billboard radius on both sides. Clip to the viewport. |
+| View and transfers | Four opaque depth samples and one linear RGBA32F output total 32 bytes per pixel. Include one 32 MiB upload and one 32 MiB validation chunk. |
+
+This estimates a **proposed** tiled implementation. Stage 7’s pair harness additionally holds copied records, diagnostic keys, colours and expanded hits. Reusing it unchanged would exceed the estimate. Device allocation granularity, staging overlap beyond the two chunks, driver, pipelines, scene rendering and general multi-surface sorting are outside the payload. Variable overlap and limb movement can exceed the nominal cell. Preflight actual padded rectangles and list occupancy before use. Repage or reject an oversized case without dropping points.
+
+**Device limits.** Both enabled devices on the RTX 5070 Ti reported a 2,147,483,644-byte storage binding and 65,535 workgroups per dimension. The maximum buffer size was 1 TiB on Vulkan and 2 GiB minus one byte on DX12. Both enabled 1,024 invocations per workgroup, enough for the 256-lane scan. The shader uses 1 KiB of scan scratch against 48 / 32 KiB available.
+
+- A single flat count or scatter dispatch at 128 lanes covers at most 8,388,480 ranks, **4,194,240 two-layer points**. The 5 million tier already needs paging if all ranks share a single dispatch. Per-character projection uses a separate dispatch for each actor. Skinning uses one workgroup per actor. Even 100 million points in the small layout need only 50,000 jobs.
+- A global 32-bit owner can encode all six tiers. At 100 million points there are 200 million ranks, but one 4.8 GB candidate binding would fail. Keep page-local indices and stable global actor and source IDs. Retaining winners across pages requires access to the correct source colour after bins are reused.
+- Stage 7’s sample-linear pack/unpack would launch 64,800 groups at 1080p and 259,200 at 4K. Use direct compact writes as in [the narrow variant](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/tests/standalone/raster/tiles/compact.wesl) and 2D or chunked sample traversal. The 4K **pixel** resolve alone fits at 64,800 groups.
+
+**Estimated payload in MiB.** The [108 scenarios](ref/plan_00025_scale_estimates.csv) agreed on both backends. These rows use unique source data, independent poses, one 1080p view and footprints up to 8 px. The last column uses 4K and 16 px. Cells in the layout are padded independently, so smaller actors pay more for boundary tiles.
+
+| Instances | Dense / small actors | Dense total | Small winners only | Small total | Small total at 4K |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 million | 5 / 500 | 295 | 133 | 362 | 841 |
+| 5 million | 25 / 2,500 | 321 | 234 | 497 | 961 |
+| 10 million | 50 / 5,000 | 372 | 342 | 646 | 1,219 |
+| 25 million | 125 / 12,500 | 499 | 732 | 1,164 | 1,835 |
+| 50 million | 250 / 25,000 | 698 | 977 | 1,616 | 2,336 |
+| 100 million | 500 / 50,000 | 1,115 | 1,953 | 3,013 | 4,225 |
+
+**First limits.** At 1080p a full viewport of compact winners already costs 63.28 MiB per actor, or 30.9 GiB for 500. With tiled winners and a provisional 2,048 MiB payload ceiling, the first over-budget row is 50 million points in the small layout at 4K with unique geometry. At 1080p the first over-budget small layout is 100 million, including shared sources. The dense estimates fit all six tiers under the nominal footprints. A camera close-up or coincident actors could invalidate those assumptions at any tier. No allocation or frame-time claim follows from a fit.
+
+**Verification.** Follow [7A’s release build](#7a-results). Run `profile_scale_limits` under the supervisor with `--peak-mib 2048 --resize-mib 0 --reserve-mib 2048 --deadline 300` once per backend. Both guards recovered. Whole-board growth was 220 / 186 MiB for device setup and querying only. Logs are under `target/compute-rasterisation/09fff42/limits-{vulkan,dx12}/`. Release library tests passed (216 active, 137 ignored), workspace formatting passed and focused release Clippy retained 45 existing warnings. Boundary tests cover overflow, exact capacity, a one-byte deficit, page splitting and smaller binding limits. Verifying the final partial page on the GPU belongs to 8B. Under a synthetic 128 MiB cap, 500 actors already require two winner pages. Test list overflow independently of winner capacity.
+
+#### 8A review proposal
+
+1. Start with a two-character overlap at 320 × 320. Compare direct tiled winners against the [Stage 7 pair](#stage-7-verification-results), forcing a page boundary between the characters. Exercise exact ties, opaque depth, distinct colours and an undersized page. Keep overlap on screen across page changes.
+2. For the first throughput fixture, use 1080p 4× MSAA, a fixed camera and up to 8 px billboards including outlines. Start with the five dense actors and 500 small actors at one million points. Distribute independent clip phases evenly over one loop. Include a synchronised control. Measure nominal coverage and one deliberately overlapping pair separately. Keep 4K for later qualification.
+3. Use whole-actor pages capped at one million points. Charge actual projected bounds, every active page, upload overlap, validation and composition before admission. Keep at least 2 GiB free after the peak estimate. Run one variant per process. Keep the 2 GiB payload ceiling provisional and stop for review if measured overhead or scratch requirements exceed the estimate.
 
 ### 8B — Compare workloads at one million points
 

@@ -3,6 +3,7 @@
 mod grid;
 mod profile;
 mod regions;
+mod scale;
 mod surface;
 
 use super::*;
