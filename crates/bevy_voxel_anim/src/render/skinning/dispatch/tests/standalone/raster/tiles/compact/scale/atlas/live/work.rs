@@ -54,12 +54,14 @@ pub(crate) struct Work {
     layers: [Layer; 2],
     // No sample, behind opaque, self-occluded, main only, outline only, both.
     pub(in super::super) points: [u64; 6],
+    group_tiles: u64,
     lists: Histogram,
     pressure: Histogram,
 }
 
 impl Work {
     fn merge(&mut self, other: Self) {
+        self.group_tiles += other.group_tiles;
         for (a, b) in self.layers.iter_mut().zip(other.layers) {
             a.visits += b.visits;
             a.covered += b.covered;
@@ -83,6 +85,7 @@ impl Work {
     // Keys are local to this actor, so page reuse and shared sources never
     // collapse distinct instances. Only final winners set the two high bits.
     fn actor(&mut self, input: &Inputs, region: &Region) {
+        let mut groups = Vec::new();
         let mut flags = vec![0u8; region.count as usize];
         for y in 0..region.extent.y {
             for x in 0..region.extent.x {
@@ -90,6 +93,10 @@ impl Work {
                 let origin = (region.origin + UVec2::new(x, y)) * SIDE;
                 let [start, n] = input.headers[tile];
                 self.lists.add(n as usize, 1);
+                // The binner dispatches 128 consecutive ranks per workgroup.
+                // Count distinct source groups writing this actor tile, even
+                // when the scatter shuffled their IDs. No assumed wave size.
+                groups.clear();
                 let mut samples = Samples::default();
                 if let Some(opaque) = input.opaque {
                     for (i, pixel) in samples.opaque.as_chunks_mut::<4>().0.iter_mut().enumerate() {
@@ -100,6 +107,7 @@ impl Work {
                 }
                 for &rank in &input.ids[start as usize..(start + n) as usize] {
                     let local = rank - region.first;
+                    groups.push(local / THREADS);
                     let layer = (local / region.count) as usize;
                     let point = (local % region.count) as usize;
                     let record =
@@ -107,6 +115,9 @@ impl Work {
                     let seen = samples.visit(origin, record, local, &mut self.layers[layer]);
                     flags[point] |= seen;
                 }
+                groups.sort_unstable();
+                groups.dedup();
+                self.group_tiles += groups.len() as u64;
                 let winners = &input.winners[tile * LANES..(tile + 1) * LANES];
                 for (i, &key) in winners.iter().enumerate() {
                     let [depth, priority] = samples.best[i];
@@ -213,6 +224,13 @@ impl Work {
     }
 
     pub(crate) fn report(&self, step: usize, refs: u64) -> u64 {
+        let occupied = self.lists.0.iter().skip(1).sum::<u64>();
+        assert!(occupied <= self.group_tiles && self.group_tiles <= refs);
+        eprintln!(
+            "tiles,{step},{occupied},{},{}",
+            self.group_tiles,
+            refs - self.group_tiles
+        );
         let wins = self.layers.iter().map(|l| l.wins).sum::<u64>();
         assert_eq!(
             self.layers.iter().map(|l| l.visits).sum::<u64>(),

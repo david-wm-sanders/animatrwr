@@ -91,11 +91,14 @@ impl Case {
         }
     }
 
+    fn seconds(&self, frame: usize) -> f32 {
+        f32::from(u16::try_from(frame % PHASE_COUNT).unwrap()) * 0.25 * self.clip.end_time
+            / self.clip.speed
+    }
+
     fn animate(&self, sampler: &mut crate::PoseSampler, frame: usize) -> Vec<[Mat4; MAX_BONES]> {
-        let time =
-            f32::from(u16::try_from(frame % PHASE_COUNT).unwrap()) * 0.25 * self.clip.end_time
-                / self.clip.speed;
-        self.fixture.animate(sampler, &self.model, &self.clip, time)
+        self.fixture
+            .animate(sampler, &self.model, &self.clip, self.seconds(frame))
     }
 
     fn scene<'a>(&self, draws: &'a mut [Instance], step: usize) -> Scene<'a> {

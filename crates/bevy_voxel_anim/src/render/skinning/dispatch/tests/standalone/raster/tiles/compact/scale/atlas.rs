@@ -273,7 +273,7 @@ impl Page {
     }
 
     fn encode(&self, e: &mut wgpu::CommandEncoder, k: &Kernels) {
-        self.encode_timed(e, k, &mut |_| {});
+        self.encode_timed(e, k, &mut |_| {}, |_| {});
     }
 
     fn encode_timed(
@@ -281,9 +281,11 @@ impl Page {
         e: &mut wgpu::CommandEncoder,
         k: &Kernels,
         stamp: &mut impl FnMut(&mut wgpu::CommandEncoder),
+        mut bin: impl FnMut(&mut wgpu::CommandEncoder),
     ) {
         e.clear_buffer(&self.cursors, 0, None);
         e.clear_buffer(&self.status, 0, None);
+        bin(e);
         let blocks = UVec3::new(
             (self.cursors.size() / 4)
                 .div_ceil(u64::from(BLOCK))
@@ -294,10 +296,15 @@ impl Page {
         );
         let [count, local, sums, offsets, scatter, shade, pixels, split] = &self.groups;
         dispatch(e, &k.count, count, self.layout.bins);
+        bin(e);
         dispatch(e, &k.scan[0], local, blocks);
+        bin(e);
         dispatch(e, &k.scan[1], sums, UVec3::ONE);
+        bin(e);
         dispatch(e, &k.scan[2], offsets, blocks);
+        bin(e);
         dispatch(e, &k.scatter, scatter, self.layout.bins);
+        bin(e);
         stamp(e);
         let groups = self.layout.shade;
         let tile_groups = groups.truncate().extend(groups.z / 4);

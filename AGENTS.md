@@ -6,7 +6,7 @@ This Rust and Bevy workspace previews and renders Running With Rifles voxel char
 
 | Area | Where to resume |
 | --- | --- |
-| Rendering | Start [00025 · Stage 7 · Cull and cluster points](.agent/plans/plan_00025_compute_rasterisation.md#stage-7--cull-and-cluster-points) with staged skinning, compact 8-byte winners and Classic outlines from the [00033 outline handover](.agent/plans/archive/plan_00033_screen_space_outlines.md#handover-to-compute-rasterisation). Use the [GPU benchmark harness](.agent/plans/archive/plan_00036_gpu_benchmark_harness.md#review-log). Track the [separate DX12 GPU-counted failure](.agent/plans/plan_00018_voxel_rendering.md#d2--verify-coverage-and-image-parity). |
+| Rendering | Start [00025 · 8D.3.5B · Improve skinning work distribution](.agent/plans/plan_00025_compute_rasterisation.md#8d35b--improve-skinning-work-distribution) before [8D.3.6 · Main-only rasterisation](.agent/plans/plan_00025_compute_rasterisation.md#8d36--measure-main-only-rasterisation-and-outlines). Keep packed B for small footprints on supported devices and Classic outlines from the [00033 outline handover](.agent/plans/archive/plan_00033_screen_space_outlines.md#handover-to-compute-rasterisation). Use the [GPU benchmark harness](.agent/plans/archive/plan_00036_gpu_benchmark_harness.md#review-log). Track the [separate DX12 GPU-counted failure](.agent/plans/plan_00018_voxel_rendering.md#d2--verify-coverage-and-image-parity). |
 | Agent workflow | [00023 · Stage 1](.agent/plans/plan_00023_agent_guidance.md#stage-1--map-existing-guidance) — Review guidance and handovers. |
 
 Follow the user's current request. Refresh these links when priorities change or plans move.

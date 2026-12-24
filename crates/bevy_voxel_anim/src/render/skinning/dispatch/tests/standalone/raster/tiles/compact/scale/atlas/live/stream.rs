@@ -45,6 +45,10 @@ impl Capacity {
         // Charge both the current page and all saved winners, double-buffered
         // directories/jobs, 32 MiB each for transfers and validation, plus
         // 1 MiB per page for padded uniforms, queries, logs and mask bits.
+        // Peak reusable bin workspace excludes the projected records,
+        // centres and winners. Shorter pages still scan this capacity.
+        let [records, cursors, headers, sums, status, ids] = layout.buffers;
+        eprintln!("scratch,{records},{cursors},{headers},{sums},{status},{ids}");
         let total = layout.buffers.iter().sum::<u64>()
             + u64::from(PAGE_POINTS) * 16
             + layout.winners
@@ -96,7 +100,7 @@ impl Stream {
         }
     }
 
-    pub(crate) fn update(&self, gpu: &RenderResources, plans: &[Plan]) {
+    pub(crate) fn update(&self, gpu: &RenderResources, plans: &[Plan], prepared: impl FnOnce()) {
         assert_eq!(plans.len(), self.pages);
         let mut heads = vec![0u32; usize::try_from(self.live.heads.size() / 4).unwrap()];
         let mut links = Vec::new();
@@ -110,6 +114,7 @@ impl Stream {
             rows.extend_from_slice(&layout.regions);
         }
         assert!(links.len() as u64 * TILE_BYTES <= self.saved.size());
+        prepared();
         gpu.1
             .write_buffer(&self.directories, 0, bytemuck::cast_slice(&rows));
         gpu.1
@@ -127,8 +132,10 @@ impl Stream {
         plan: Plan,
         offset: &mut u64,
         mut stamp: impl FnMut(&mut wgpu::CommandEncoder),
+        mut bin: impl FnMut(&mut wgpu::CommandEncoder),
     ) {
         let page = &mut self.live.page;
+        bin(e);
         let bytes = page.directory.size();
         e.copy_buffer_to_buffer(
             &self.directories,
@@ -138,7 +145,8 @@ impl Stream {
             bytes,
         );
         page.layout = plan.0;
-        page.encode_timed(e, &self.live.kernels, &mut stamp);
+        bin(e);
+        page.encode_timed(e, &self.live.kernels, &mut stamp, bin);
         stamp(e);
         e.copy_buffer_to_buffer(&page.winners, 0, &self.saved, *offset, page.layout.winners);
         *offset += page.layout.winners;

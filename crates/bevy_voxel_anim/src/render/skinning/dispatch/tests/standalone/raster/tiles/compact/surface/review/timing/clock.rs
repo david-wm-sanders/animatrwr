@@ -12,6 +12,19 @@ pub(super) struct Clock {
     pub(super) wall: Vec<u128>,
 }
 
+pub(super) fn read_ticks(gpu: &RenderResources, queries: &wgpu::QuerySet) -> Vec<u64> {
+    let result = gpu.0.create_buffer(&BufferDescriptor {
+        label: None,
+        size: u64::from(queries.count()) * 8,
+        usage: BufferUsages::QUERY_RESOLVE | BufferUsages::COPY_SRC,
+        mapped_at_creation: false,
+    });
+    let mut encoder = gpu.0.create_command_encoder(&default());
+    encoder.resolve_query_set(queries, 0..queries.count(), &result, 0);
+    gpu.1.submit([encoder.finish()]);
+    read::<u64>(gpu, &result)
+}
+
 impl Clock {
     fn new(gpu: &RenderResources, replay: &Replay) -> Self {
         Self::phases(gpu, replay.labels.clone())
@@ -36,16 +49,7 @@ impl Clock {
     }
 
     pub(super) fn report(&self, gpu: &RenderResources, name: &str, variant: &str) {
-        let result = gpu.0.create_buffer(&BufferDescriptor {
-            label: None,
-            size: u64::from(self.queries.count()) * 8,
-            usage: BufferUsages::QUERY_RESOLVE | BufferUsages::COPY_SRC,
-            mapped_at_creation: false,
-        });
-        let mut encoder = gpu.0.create_command_encoder(&default());
-        encoder.resolve_query_set(&self.queries, 0..self.queries.count(), &result, 0);
-        gpu.1.submit([encoder.finish()]);
-        let ticks = read::<u64>(gpu, &result);
+        let ticks = read_ticks(gpu, &self.queries);
         let scale = f64::from(gpu.1.get_timestamp_period());
         let ns = |a: u64, b: u64| f64::from(u32::try_from(b - a).unwrap()) * scale;
         assert_eq!(self.wall.len(), N);

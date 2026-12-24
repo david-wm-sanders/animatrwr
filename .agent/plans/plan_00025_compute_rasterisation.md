@@ -4,7 +4,7 @@
 
 Use **10 million animated points at 60 FPS** as a stress test to expose bottlenecks. Choose production behaviour for typical gameplay, where we expect substantially fewer visible points. Weigh readability, effects, frame-time stability and memory on representative scenes. An outline style can justify a higher cost there even if it misses the stress target.
 
-**Next · [Review A and B](#8d3-results)** — Agree on the traversal baseline, [profile the existing path](#8d35--profile-binning-and-cpu-poses), then [test main-only rasterisation and screen-space outlines](#8d36--measure-main-only-rasterisation-and-outlines) before implementing any combined-layer binning.
+**Next · [8D.3.5B · Improve skinning work distribution](#8d35b--improve-skinning-work-distribution)** — Compare smaller skinning jobs against one workgroup per actor, then [test main-only rasterisation and screen-space outlines](#8d36--measure-main-only-rasterisation-and-outlines) before implementing any combined-layer binning.
 
 ## Progress
 
@@ -47,8 +47,9 @@ Use **10 million animated points at 60 FPS** as a stress test to expose bottlene
 | 8D | [Investigate measured bottlenecks](#8d--investigate-measured-bottlenecks) | [Review](#8d-review) before 8E |
 | 8D.1 | [Measure wasted work](#8d1--measure-wasted-work) | [Measured](#8d1-results) |
 | 8D.2 | [A · Traverse once per pixel](#8d2--a--traverse-once-per-pixel) | [Measured](#8d2-results) |
-| 8D.3 | [B · Distribute candidates across threads](#8d3--b--distribute-candidates-across-threads) | [Measured](#8d3-results) · Review A and B |
-| 8D.3.5 | [Profile binning and CPU poses](#8d35--profile-binning-and-cpu-poses) | Proposed after A/B review |
+| 8D.3 | [B · Distribute candidates across threads](#8d3--b--distribute-candidates-across-threads) | [Packed B approved](#8d3-results) |
+| 8D.3.5 | [Profile binning and CPU poses](#8d35--profile-binning-and-cpu-poses) | [Measured](#8d35-results) |
+| 8D.3.5B | [Improve skinning work distribution](#8d35b--improve-skinning-work-distribution) | Next · Review before 8D.3.6 |
 | 8D.3.6 | [Measure main-only rasterisation and outlines](#8d36--measure-main-only-rasterisation-and-outlines) | Before shared Classic binning · Review |
 | 8D.4 | [E · Reduce tile size](#8d4--e--reduce-tile-size) | Pending |
 | 8D.5 | [C · Visit nearer depths first](#8d5--c--visit-nearer-depths-first) | Pending |
@@ -1740,9 +1741,9 @@ For timing, unset both diagnostic flags. Use `RWR_TIER_ORDER=PppBKKBppPpBPKpAaab
 
 **Evidence.** The [paired timings](ref/plan_00025_candidate_traversal.csv) give wall, GPU and shading medians, nearest-rank p95 and three run medians. Compare each traversal to `pixel` (A). `repeat` is the second A measurement, `sample` is 8C. Noise is the largest absolute paired difference between A runs. Wins count lower medians and the two `above` counts require differences larger than noise. Across 40 nominal configurations packed B lowered median wall time in 33 and p95 in 32. All 2,520 warm-up hashes matched alongside the 176 pilot checks. All 48 supervised children recovered. Peak board growth was 1,480 MiB. Local evidence is in `target/compute-rasterisation/a233ac7/`. The release suite passed 228 tests with 146 ignored. Formatting passed and release Clippy reported 45 existing warnings.
 
-**Recommendation.** Use packed B as the small-footprint baseline for 8D.4 on supported devices. Retain A as the portable and wider-footprint comparison. Keep split B as a research control for small points on devices without 64-bit workgroup atomics. Leave the viewer unchanged.
+**Decision · Packed B approved.** Use packed B as the small-footprint baseline on devices with 64-bit workgroup atomics. This decision applies to the standalone experiments. The viewer remains unchanged.
 
-**Review after A and B.** Choose the baseline for the remaining trials together. Keep both available if their strengths differ. Defer automatic switching until a camera sweep demonstrates a repeatable crossover.
+**Other recommendations.** Retain A as the portable and wider-footprint comparison and split B as a research control. Defer automatic switching until a camera sweep demonstrates a repeatable crossover.
 
 #### 8D.3.5 — Profile binning and CPU poses
 
@@ -1755,11 +1756,74 @@ For timing, unset both diagnostic flags. Use `RWR_TIER_ORDER=PppBKKBppPpBPKpAaab
 
 Medians with posed culling. The layout also changes projection strategy. Compare each layout with itself. Keep the 50-actor skinning cost visible when prioritising work.
 
-- [ ] **CPU** — Split clip sampling and matrix construction from the fixture’s decomposition, SLERP and reconstruction. At 5,000 poses × 17 bones that is 85,000 extra conversions per frame. Time batches to limit instrumentation overhead. Separate draw preparation, bounds and selection, page planning, pose and job updates, uploads and encoding. Cross-check with real rigs.
-- [ ] **GPU** — Split the [binning interval](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/tests/standalone/raster/tiles/compact/scale/atlas.rs) into clears, count, local scan, block totals, offset propagation and scatter. Sum across pages. Separately record references per layer, tile occupancy, repeated destinations and scratch bytes. Check that profiling does not perturb the ordinary wall replay.
-- [ ] **Compare** — Follow [8F](#8f--verify-and-review) on Vulkan and DX12. Reuse 8D.3’s small and wide footprints, both actor counts and the cross-page control. Report median and p95, including A/A variation, cold costs and memory. Preserve per-backend hashes, sample owners, depth, ties and overflow behaviour.
+- [x] **CPU** — Split clip sampling and matrix construction from the fixture’s decomposition, SLERP and reconstruction. At 5,000 poses × 17 bones that is 85,000 extra conversions per frame. Time batches to limit instrumentation overhead. Separate draw preparation, bounds and selection, page planning, pose and job updates, uploads and encoding. Cross-check with real rigs.
+- [x] **GPU** — Split the [binning interval](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/tests/standalone/raster/tiles/compact/scale/atlas.rs) into clears, count, local scan, block totals, offset propagation and scatter. Sum across pages. Separately record references per layer, tile occupancy, repeated destinations and scratch bytes. Check that profiling does not perturb the ordinary wall replay.
+- [x] **Compare** — Follow [8F](#8f--verify-and-review) on Vulkan and DX12. Reuse 8D.3’s small and wide footprints, both actor counts and the cross-page control. Report median and p95, including A/A variation, cold costs and memory. Preserve per-backend hashes, sample owners, depth, ties and overflow behaviour.
+
+**CPU verification · `1d7524a` plus profiling changes.** The release test `verify_pose_batches` found byte-identical matrices for the pink cowboy and female agent running at four phases. For each rig it compared one unmodified pose and a 5,000-pose synthetic batch against the original interleaved loop.
 
 **Review the profile.** If independent poses dominate CPU work, investigate [Bevy worker batches](plan_00018_voxel_rendering.md#establish-the-cpu-reference) separately. Freeze the CPU path for the outline comparison. Even if count or scatter dominates binning, run 8D.3.6 before optimising shared Classic references. Smaller tiles can increase binning cost even when shading gets cheaper.
+
+##### 8D.3.5 results
+
+**Scope.** Packed B with posed culling, two Classic layers, four samples and staged skinning on the RTX 5070 Ti. These are serial standalone stress tests. They exclude presentation, viewer systems and screen-space effects. Compare each layout with itself. Dense uses persistent projection and Many uses batched projection.
+
+**Reproduce.** From `1d7524a` with these profiling changes, run `cargo test --release --locked -p bevy_voxel_anim --features visibility-probe,bevy/statically-linked-dxc --lib`. Set `RWR_DIR` to the game root. Use the resulting test executable with `--ignored --nocapture --test-threads=1`. Run `verify_pose_batches` on the CPU and supervise each `profile_tier` child as in [8D.3](#8d3-results) with 2,048 MiB peak allowance and 2,048 MiB reserve.
+
+- Use `RWR_SCALE=Dense` or `Many`, `RWR_PAGES=1`, `5` or `10`. Repeat the larger tiers with `RWR_FIXED_DENSITY=1` for 3840 × 2160 and 5376 × 3024. Also run `RWR_CROSS_PAGE=1` on five Dense pages at 1080p.
+- Pilot each case with `RWR_TIER_PILOT=1`, `RWR_SAMPLE_WORK=1` and `RWR_TIER_ORDER=D`. Then unset the two diagnostic flags and time `RWR_TIER_ORDER=KKDDKKKKD` as repeat/K/D, D/K/repeat, repeat/K/D. Both K and D start with 12 warm-ups and 36 serial frames using the interleaved pose loop. Only D’s subsequent 36-frame breakdown separates the CPU batches and adds eight GPU timestamps per page. Read back outside timing.
+- The [22 comparisons](ref/plan_00025_binning_profile.csv) report medians and nearest-rank p95 across 108 frames per arm. K supplies ordinary wall, CPU and GPU totals. D supplies the substeps. Sum each interval across pages per frame before aggregating. `delta` is the median paired D minus K difference. `aa_max` is the largest absolute repeat versus K difference. `first` and `repeat_first` measure the first frame of the first trial and median first frame of subsequent trials, excluding device and pipeline setup.
+
+**Ten million points at 1080p.** Times in ms. The only 60 FPS p95 pass here was Vulkan with 50 actors.
+
+| API | Actors | Wall median / p95 | GPU median / p95 | CPU pose / setup | Skin | Bin | Count / scatter in D | Shade |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Vulkan | 50 | 15.27 / 16.09 | 13.54 / 14.11 | 0.09 / 1.28 | 5.72 | 4.09 | 1.82 / 2.06 | 2.50 |
+| DX12 | 50 | 16.72 / 17.28 | 14.75 / 15.26 | 0.09 / 1.36 | 5.83 | 3.88 | 1.73 / 2.00 | 3.82 |
+| Vulkan | 5,000 | 22.04 / 22.72 | 8.43 / 9.28 | 8.40 / 4.36 | 0.23 | 4.36 | 1.79 / 2.20 | 2.87 |
+| DX12 | 5,000 | 22.96 / 23.98 | 9.28 / 9.94 | 8.40 / 4.54 | 0.17 | 4.07 | 1.77 / 2.09 | 4.12 |
+
+**CPU work.** At 5,000 actors both APIs spent about 3.87 ms sampling the clip and constructing matrices, including the output allocation. The synthetic patches alone needed another 4.55 ms for 85,000 decompositions, SLERPs and reconstructions. In D, preparing draws took 0.79–0.80 ms, bounds 0.51–0.52 ms, selection about 0.09 ms and page plans 0.59 ms. Preparing links, rotating poses and remapping jobs cost about 0.59 ms together. CPU uploads include directory, link, bone and job writes. Projection setup includes its own writes. Encoding includes the extra timestamps. D’s CPU intervals describe a different replay and need not sum to K’s median.
+
+**GPU work.** Count and scatter consumed 89.6–95.8% of the interval between D’s first and last bin stamps. The three scan stages together took about 0.14–0.25 ms at ten million points and 1080p. At 5376 × 3024, shading again dominated the GPU at 9.81–13.72 ms against 4.11–5.05 ms for binning.
+
+**Destinations.** Across the four pilot phases, 74.6–98.0% of allocated actor tiles had references. For each actor tile, count the distinct 128-rank source workgroups represented in the scattered IDs. The remaining 96.1–98.3% of references repeated a destination within their source group. That suggests trying local aggregation if binning still dominates after 8D.3.6. This measures address reuse. It gives no direct measurement of atomic stalls or achievable speedup. At ten million points and 50 actors at 1080p, main and outline averaged 13.56 M and 14.66 M references. Reusable bin scratch occupied 32.03–32.29 MB across all cases, including the 32 MB ID allocation and excluding records, directories and winners.
+
+**Instrumentation.** In 18 of 22 cases the median paired wall difference fell within the largest repeat versus K difference. Three exceeded it in the slower direction and one in the faster direction (range −0.29 to +0.54 ms). The wall loop has no extra GPU stamps. D’s detailed bin interval exceeded repeat noise in 13 cases, with a median paired increase of 0.030 ms across all 22. Use K for totals and D for attribution. Tiny changes need independent confirmation.
+
+**Checks.** All 44 supervised Vulkan and DX12 children recovered. Maximum observed board growth was 1,545 MiB. All 88 pilot images and 792 warm-up images matched the existing per-backend hashes. The pilot replay verified depth and rank per sample, including empty slots. Coverage, point classifications, list statistics and cross-page overlap matched 8D.3. Every page status stayed clear. No capacity or overflow policy changed. Local evidence is under `target/compute-rasterisation/1d7524a/`. Formatting passed, 228 release library tests passed, 147 were ignored by default and release Clippy reported 45 existing warnings. The installed-rig test ran separately.
+
+**Why poses rose from 5.30 to 8.40 ms.** A CPU-only check compiled the original `1d7524a` loop alongside the refactored loop. For 2,500 and 5,000 poses, median paired differences were +0.011 and −0.036 ms, within repeat differences of 0.036 and 0.120 ms. Both gave byte-identical matrices. One additional unrestricted Vulkan run moved between 5.34 and 8.49 ms for 5,000 poses within the same process.
+
+On the Core Ultra 7 265KF, restricting the benchmark processes to one Windows CPU efficiency class at a time reproduced both timings. The six supervised Vulkan runs used the same rebuilt executable, ten Many pages at 1080p, in P/E, E/P, P/E order. Each ran the same nine trials. The table pools all 972 serial frames per class and 324 D breakdown frames per class. Values are median / p95 in ms, except the two CPU breakdown columns which give medians.
+
+| Allowed cores | CPU pose | Sampling | Fixture adaptation | GPU | Wall |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 8 performance (class 1) | 5.38 / 5.77 | 3.12 | 2.26 | 8.68 / 9.65 | 18.90 / 20.07 |
+| 12 efficiency (class 0) | 8.40 / 8.48 | 3.88 | 4.56 | 8.81 / 9.64 | 22.42 / 23.68 |
+
+All three paired pose differences were 3.01–3.03 ms. Within either class the three run medians spanned at most 0.02 ms. These results make scheduling a plausible explanation for the historical difference. Earlier runs did not record core placement. All seven additional children recovered and matched 252 warm-up hashes. Their results are separate from the unrestricted CSV. No affinity settings persist.
+
+**Recommendation for review.** Freeze the interleaved CPU path for [8D.3.6](#8d36--measure-main-only-rasterisation-and-outlines). On hybrid CPUs, record the allowed core class and use the same class for matched timings. Repeat any comparison that changes CPU timing bands. Measure the saving from removing Classic’s second candidate before optimising list construction. Consider Bevy worker batches separately using real rig sampling costs, with the synthetic adaptation reported apart.
+
+#### 8D.3.5B — Improve skinning work distribution
+
+**Question.** Can we make skinning large actors cheaper by giving the GPU more independent workgroups, while keeping small actors cheap? The [skinning shader](../../crates/bevy_voxel_anim/src/skin_centres.wesl) assigns 128 threads to each job. The [tier harness](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/tests/standalone/raster/tiles/compact/surface/review/timing/culling/cases/verify/million/tier.rs) currently submits one job per actor on each million-point page.
+
+| Layout | Actors per page | Points per actor | Current groups per page | Groups at 2,048 points per job | Current Vulkan skinning across ten pages |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Dense | 5 | 200,000 | 5 | 490 | 5.72 ms |
+| Many | 500 | 2,000 | 500 | 500 | 0.23 ms |
+
+The times are [8D.3.5 baseline medians](#8d35-results) at 1080p. The proposed group counts are calculated. Measure each layout against its own control before attributing the gap to parallelism.
+
+- [ ] **A · Start with 2,048 points per job.** In the standalone harness, split CPU-generated skinning jobs into contiguous chunks. Advance both source and posed-centre offsets, preserve the pose slot and clamp the final count. Keep one dispatch per page, the existing shader and the original actor rows for projection, culling and ownership. Leave the viewer unchanged.
+- [ ] **Verify exact coverage.** Test empty ranges, partial groups, exact multiples, chunk boundaries, non-zero offsets, shared sources and remapped poses. Check that every destination is written exactly once and that job buffers and dispatches fit device limits. Compare posed-centre bytes with the unsplit control before checking sample owners, depth, ties, overflow and per-backend image hashes, including cross-page overlap.
+- [ ] **Sweep chunk sizes.** Compare 2,048 with the unsplit control first, then bracket with 128 and 4,096 and test 512 and 1,024. Screen both layouts at one million points. Confirm promising sizes at ten million on Vulkan and DX12. Hold packed B, both Classic layers, camera, actor order and CPU pose evaluation fixed.
+- [ ] **Measure the full cost.** Follow [8F](#8f--verify-and-review) with matched CPU core classes, A/A noise and at least three alternating pairs. Record median and p95 skinning, total GPU and serial wall times, CPU job preparation and uploads, job counts, uploaded bytes and peak memory. Keep validation readbacks outside timings.
+- [ ] **B · Conditional 2D dispatch.** If CPU preparation or upload costs materially offset GPU gains, compare one actor row per character with a second dispatch dimension for chunks. Include mixed actor sizes and count idle workgroups. Reserve flat point dispatch and GPU-generated jobs for later research.
+
+**Review before 8D.3.6.** Retain a chunk size only if dense workloads improve beyond repeat noise, smaller actors avoid a material regression and parity holds. Otherwise keep the unsplit control. Freeze the chosen skinning path across all outline comparisons. Review any production change separately.
 
 #### 8D.3.6 — Measure main-only rasterisation and outlines
 
@@ -1954,6 +2018,7 @@ Follow the [7D decision](#7d-results). Use 7A’s posed character bounds and exa
 | A · Visibility and workloads | [Stage 1 measurements](#stage-1-results) · `4323330` plus diagnostics | Approved the reference suite, independent 1080p scale target and separate partial-grid stress case. Proceed to Stage 2. |
 | B · Coverage and appearance | [Stage 5 results](#stage-5-results) · `e28de2d` plus test harness | Approved the Classic edge and moving winner exceptions. Retain the [opt-in capsule fade](#stage-5-follow-up--capsule-fade) at 12.5–25 units (`5421dd9`). Proceed to Stage 6. |
 | C · Fusion and VRAM | `20c82bb` plus [6D timings](ref/plan_00025_fusion.csv) | [Approved 23 December 2026](#checkpoint-c-decision) · staged baseline, fused A for individual views, compact winners, 6E deferred |
+| 8D.3 · Traversal | [Vulkan and DX12 comparisons](#8d3-results) · `e0d501f` | Packed B approved for small footprints on supported devices. [Profiling](#8d35--profile-binning-and-cpu-poses) is next. |
 | D · Scale and frame time | | |
 | E · Integration and reuse | | |
 

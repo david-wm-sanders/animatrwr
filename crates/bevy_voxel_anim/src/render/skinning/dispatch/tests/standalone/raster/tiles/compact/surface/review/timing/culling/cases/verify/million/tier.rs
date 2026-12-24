@@ -1,6 +1,8 @@
 //! Stage 8C. Independent clocks and shared geometry. All actor slots are
 //! global, but centres, job destinations and projected ranks restart per page.
+mod breakdown;
 use super::*;
+use breakdown::{Bins, Cpu};
 use scale::atlas::{
     Traversal,
     live::stream::{Capacity, Stream},
@@ -77,7 +79,7 @@ impl Tier {
         draws
     }
 
-    fn scenes<'a>(&self, draws: &'a [Instance], cull: bool) -> Vec<Scene<'a>> {
+    fn scenes<'a>(&self, draws: &'a [Instance], cull: bool, cpu: &mut Cpu) -> Vec<Scene<'a>> {
         draws
             .chunks_exact(self.per_page())
             .zip(self.case.fixture.bounds.chunks_exact(self.per_page()))
@@ -88,13 +90,16 @@ impl Tier {
                     camera.projection.fov =
                         2. * ((camera.projection.fov * 0.5).tan() * self.expansion).atan();
                 }
+                let actors = posed_bounds(chunk, bounds);
+                cpu.mark(|c| &mut c.bounds);
                 let scene = Scene::with_culling(
                     chunk,
-                    posed_bounds(chunk, bounds),
+                    actors,
                     vec![View::new(camera, vec![true; chunk.len()])],
                     cull,
                 );
                 assert_eq!(scene.counts(0), (chunk.len(), 1_000_000));
+                cpu.mark(|c| &mut c.selection);
                 scene
             })
             .collect()
@@ -126,7 +131,7 @@ impl Tier {
             let poses = self.case.animate(&mut sampler, step);
             assert_eq!(poses.len(), fixture.jobs.len());
             let draws = self.draws(&poses);
-            frames.push(self.plans(&self.scenes(&draws, true), limits));
+            frames.push(self.plans(&self.scenes(&draws, true, &mut Cpu::default()), limits));
         }
         let cap = Capacity::new(frames);
         cap.validate(
@@ -139,6 +144,15 @@ impl Tier {
     }
 }
 
+struct PageInputs<'a> {
+    scenes: &'a [Scene<'a>],
+    plans: Vec<Plan>,
+    jobs: &'a [[u32; 4]],
+    step: usize,
+    bins: Option<&'a Bins>,
+    sample: usize,
+}
+
 struct Batch {
     skin: BindGroup,
     jobs: Buffer,
@@ -146,18 +160,18 @@ struct Batch {
 }
 
 impl Batch {
-    fn encode(
+    fn prepare<'p>(
         &mut self,
-        pipes: &Pipelines,
+        pipes: &'p Pipelines,
         scratch: &Scratch,
         scene: &Scene,
         rows: &[[u32; 4]],
-        e: &mut Encoder,
-        mark: &mut dyn FnMut(&mut Encoder),
-    ) {
+        cpu: &mut Cpu,
+    ) -> Replay<'p> {
         let gpu = &pipes.renderer.gpu;
         gpu.1
             .write_buffer(&self.jobs, 0, bytemuck::cast_slice(rows));
+        cpu.mark(|c| &mut c.uploads);
         let mut replay = Replay::default();
         replay.pass(
             SKIN,
@@ -174,7 +188,9 @@ impl Batch {
             }
             Projection::Fresh => unreachable!(),
         }
-        replay.run(e, mark);
+        // Table/slot packing includes its own projection buffer writes.
+        cpu.mark(|c| &mut c.projection);
+        replay
     }
 }
 
@@ -183,6 +199,7 @@ impl Batch {
 struct Trial {
     cull: bool,
     traversal: Traversal,
+    breakdown: bool,
     label: &'static str,
 }
 
@@ -195,6 +212,8 @@ impl Trial {
             'a' => (Traversal::Pixel, "all-pixel"),
             'B' => (Traversal::Split, "posed-split"),
             'b' => (Traversal::Split, "all-split"),
+            // D keeps K's wall pass and instruments only the detailed replay.
+            'D' => (Traversal::Packed, "posed-breakdown"),
             'K' => (Traversal::Packed, "posed-packed"),
             'k' => (Traversal::Packed, "all-packed"),
             _ => panic!("unknown trial {mode}"),
@@ -202,7 +221,8 @@ impl Trial {
         Self {
             traversal,
             label,
-            cull: matches!(mode, 'P' | 'p' | 'B' | 'K'),
+            cull: matches!(mode, 'P' | 'p' | 'B' | 'K' | 'D'),
+            breakdown: mode == 'D',
         }
     }
 }
@@ -263,6 +283,88 @@ impl Runner {
         }
     }
 
+    fn upload_poses(
+        &self,
+        gpu: &RenderResources,
+        tier: &Tier,
+        poses: &mut [[Mat4; MAX_BONES]],
+        step: usize,
+        parts: &mut Cpu,
+    ) -> Vec<[u32; 4]> {
+        let shift = step % poses.len();
+        poses.rotate_right(shift);
+        parts.mark(|c| &mut c.remap);
+        gpu.1
+            .write_buffer(&self.bones, 0, bytemuck::cast_slice(poses));
+        parts.mark(|c| &mut c.uploads);
+        let mut jobs = tier.case.fixture.jobs.clone();
+        for job in &mut jobs {
+            job[1] %= 1_000_000;
+            job[3] = count((job[3] as usize + shift) % poses.len());
+        }
+        parts.mark(|c| &mut c.remap);
+        jobs
+    }
+
+    fn encode_pages(
+        &mut self,
+        pipes: &Pipelines,
+        input: PageInputs,
+        mut e: Encoder,
+        mut mark: impl FnMut(&mut Encoder),
+        parts: &mut Cpu,
+        audit: &mut Option<check::Oracle>,
+    ) -> Encoder {
+        let gpu = &pipes.renderer.gpu;
+        let PageInputs {
+            scenes,
+            plans,
+            jobs,
+            step,
+            bins,
+            sample,
+        } = input;
+        let pages = plans.len();
+        let per_page = jobs.len() / pages;
+        let mut offset = 0;
+        parts.mark(|c| &mut c.encode);
+        for (i, plan) in plans.into_iter().enumerate() {
+            let batch = &mut self.batches[i];
+            let first = i * per_page;
+            let rows = &jobs[first..first + per_page];
+            let replay = batch.prepare(pipes, &self.scratch, &scenes[i], rows, parts);
+            replay.run(&mut e, &mut mark);
+            self.stream.draw(
+                &mut e,
+                i,
+                plan,
+                &mut offset,
+                &mut mark,
+                breakdown::stamper(bins, sample, i),
+            );
+            self.stream
+                .live
+                .log_status(&mut e, &self.status, count(step * pages + i));
+            parts.mark(|c| &mut c.encode);
+            // Pilots inspect each rank before recycling the scratch.
+            // Timed frames submit the complete view once.
+            if let Some(oracle) = audit {
+                gpu.1.submit([e.finish()]);
+                oracle.page(
+                    gpu,
+                    &self.scratch.records[0],
+                    rows,
+                    first,
+                    &self.stream.live,
+                );
+                e = gpu.0.create_command_encoder(&default());
+            }
+        }
+        self.stream.resolve(&mut e);
+        mark(&mut e);
+        e
+    }
+
     fn run(&mut self, app: &mut App, pipes: &Pipelines, tier: &Tier, trial: Trial, pilot: bool) {
         let gpu = &pipes.renderer.gpu;
         let mut labels = [SKIN, PROJECT_VIEW, BIN, SHADE_VIEW, GATHER].repeat(tier.pages);
@@ -271,6 +373,8 @@ impl Runner {
         let mut clock = Clock::phases(gpu, labels);
         let mut sampler = crate::PoseSampler::default();
         let mut cpu = Vec::new();
+        let bins = (trial.breakdown && !pilot).then(|| Bins::new(gpu, tier.pages));
+        let mut setup = Vec::new();
         let start = gpu_benchmark::completed(app);
         let frames = if pilot { PHASE_COUNT } else { WARM + 2 * N };
         self.stream.live.select_traversal(trial.traversal);
@@ -284,21 +388,19 @@ impl Runner {
                 }
             };
             let now = Instant::now();
-            let mut poses = tier.case.animate(&mut sampler, step);
+            let trace = trial.breakdown && (detailed || pilot);
+            let (mut poses, mut parts) =
+                breakdown::animate(&tier.case, &mut sampler, step, trace, now);
             let pose_ns = now.elapsed().as_nanos();
             let draws = tier.draws(&poses);
-            let scenes = tier.scenes(&draws, trial.cull);
+            parts.mark(|c| &mut c.draws);
+            let scenes = tier.scenes(&draws, trial.cull, &mut parts);
             let plans = tier.plans(&scenes, &gpu.0.limits());
-            self.stream.update(gpu, &plans);
-            let shift = step % poses.len();
-            poses.rotate_right(shift);
-            gpu.1
-                .write_buffer(&self.bones, 0, bytemuck::cast_slice(&poses));
-            let mut jobs = tier.case.fixture.jobs.clone();
-            for job in &mut jobs {
-                job[1] %= 1_000_000;
-                job[3] = count((job[3] as usize + shift) % poses.len());
-            }
+            parts.mark(|c| &mut c.plans);
+            self.stream
+                .update(gpu, &plans, || parts.mark(|c| &mut c.links));
+            parts.mark(|c| &mut c.uploads);
+            let jobs = self.upload_poses(gpu, tier, &mut poses, step, &mut parts);
             let mut e = gpu.0.create_command_encoder(&default());
             stamp(&mut e, 0);
             let mut index = 0;
@@ -308,39 +410,26 @@ impl Runner {
                     stamp(e, index);
                 }
             };
-            let mut offset = 0;
             let mut audit = pilot.then(|| tier.oracle());
-            for (i, plan) in plans.into_iter().enumerate() {
-                let batch = &mut self.batches[i];
-                let first = i * tier.per_page();
-                let rows = &jobs[first..first + tier.per_page()];
-                batch.encode(pipes, &self.scratch, &scenes[i], rows, &mut e, &mut mark);
-                self.stream.draw(&mut e, i, plan, &mut offset, &mut mark);
-                self.stream
-                    .live
-                    .log_status(&mut e, &self.status, count(step * tier.pages + i));
-                // Pilots inspect each rank before recycling the scratch.
-                // Timed frames submit the complete view once.
-                if let Some(oracle) = &mut audit {
-                    gpu.1.submit([e.finish()]);
-                    oracle.page(
-                        gpu,
-                        &self.scratch.records[0],
-                        rows,
-                        first,
-                        &self.stream.live,
-                    );
-                    e = gpu.0.create_command_encoder(&default());
-                }
-            }
-            self.stream.resolve(&mut e);
-            mark(&mut e);
+            let input = PageInputs {
+                scenes: &scenes,
+                plans,
+                jobs: &jobs,
+                step,
+                bins: bins.as_ref().filter(|_| detailed),
+                sample,
+            };
+            e = self.encode_pages(pipes, input, e, &mut mark, &mut parts, &mut audit);
             assert_eq!(index, phases);
             if !detailed {
                 stamp(&mut e, 1);
             }
             let command = e.finish();
             let encode_ns = now.elapsed().as_nanos();
+            if detailed && trial.breakdown {
+                parts.mark(|c| &mut c.encode);
+                setup.push(parts);
+            }
             gpu.1.submit([command]);
             app.update();
             let wall = now.elapsed().as_nanos();
@@ -361,10 +450,15 @@ impl Runner {
         assert_eq!(gpu_benchmark::completed(app) - start, count(frames));
         assert!(words(gpu, &self.status).iter().all(|&s| s == 0));
         if !pilot {
-            for (sample, (pose, encode)) in cpu.iter().enumerate() {
-                eprintln!("cpu,{},{sample},{pose},{encode}", trial.label);
-            }
-            clock.report(gpu, &tier.case.name, trial.label);
+            breakdown::report(
+                gpu,
+                &tier.case.name,
+                trial.label,
+                &clock,
+                &cpu,
+                bins.as_ref(),
+                &setup,
+            );
         }
     }
 }

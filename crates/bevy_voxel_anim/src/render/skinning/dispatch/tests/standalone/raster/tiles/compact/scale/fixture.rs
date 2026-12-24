@@ -120,31 +120,39 @@ impl Fixture {
         clip: &AnimationClip,
         seconds: f32,
     ) -> Vec<[Mat4; MAX_BONES]> {
+        self.sample_poses(sampler, model, clip, seconds)
+            .map(|row| self.adapt(&row))
+            .collect()
+    }
+
+    // Keep the control interleaved. Only the profiling replay collects
+    // all raw rig matrices before adapting the synthetic patches.
+    pub(crate) fn sample_poses<'a>(
+        &'a self,
+        sampler: &'a mut PoseSampler,
+        model: &'a VoxelModelAsset,
+        clip: &'a AnimationClip,
+        seconds: f32,
+    ) -> impl Iterator<Item = [Mat4; MAX_BONES]> + 'a {
         let mut skeleton = SkeletonData::default();
         let phase = seconds * clip.speed / clip.end_time;
-        (0..self.poses)
-            .map(|slot| {
-                let cycle = phase
-                    + f32::from(u16::try_from(slot).unwrap())
-                        / f32::from(u16::try_from(self.poses).unwrap());
-                sampler.sample_paused_pose(
-                    &mut skeleton,
-                    model,
-                    clip,
-                    cycle.fract() * clip.end_time,
-                );
-                if !self.synthetic {
-                    return skeleton.skin_matrices;
-                }
-                skeleton.skin_matrices.map(|skin| {
-                    let (_, rotation, shift) = skin.to_scale_rotation_translation();
-                    Mat4::from_rotation_translation(
-                        Quat::IDENTITY.slerp(rotation, 0.01),
-                        shift * 0.015,
-                    )
-                })
-            })
-            .collect()
+        (0..self.poses).map(move |slot| {
+            let cycle = phase
+                + f32::from(u16::try_from(slot).unwrap())
+                    / f32::from(u16::try_from(self.poses).unwrap());
+            sampler.sample_paused_pose(&mut skeleton, model, clip, cycle.fract() * clip.end_time);
+            skeleton.skin_matrices
+        })
+    }
+
+    pub(crate) fn adapt(&self, row: &[Mat4; MAX_BONES]) -> [Mat4; MAX_BONES] {
+        if !self.synthetic {
+            return *row;
+        }
+        row.map(|skin| {
+            let (_, rotation, shift) = skin.to_scale_rotation_translation();
+            Mat4::from_rotation_translation(Quat::IDENTITY.slerp(rotation, 0.01), shift * 0.015)
+        })
     }
 
     pub(crate) fn draws(&self, poses: &[[Mat4; MAX_BONES]], overlap: bool) -> Vec<Instance> {

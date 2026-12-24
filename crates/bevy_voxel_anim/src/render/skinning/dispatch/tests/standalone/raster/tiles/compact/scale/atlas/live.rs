@@ -165,7 +165,7 @@ impl Live {
         e: &mut wgpu::CommandEncoder,
         mut stamp: impl FnMut(&mut wgpu::CommandEncoder),
     ) {
-        self.page.encode_timed(e, &self.kernels, &mut stamp);
+        self.page.encode_timed(e, &self.kernels, &mut stamp, |_| {});
         stamp(e);
         self.resolve(e);
         stamp(e);
