@@ -1,0 +1,203 @@
+use super::super::super::super::super::profile::supervised;
+use super::*;
+use gpu_benchmark::supervision;
+
+const SIZE: UVec2 = UVec2::new(319, 317);
+const EMPTY: [u32; 2] = [(-1f32).to_bits(), 0];
+const LIMITS: Limits = Limits {
+    binding: 128 * MIB,
+    groups: 65_535,
+    dimension: 8192,
+};
+
+fn pair() -> [Request; 2] {
+    [
+        Request {
+            actor: 17,
+            points: 2,
+            pixels: URect::new(8, 8, 24, 24),
+        },
+        Request {
+            actor: 42,
+            points: 1,
+            pixels: URect::new(16, 16, 32, 32),
+        },
+    ]
+}
+
+#[test]
+fn actor_tiles_are_disjoint_and_bounded() {
+    let mut requests = pair();
+    let layout = Layout::new(SIZE, &requests, 16, &LIMITS).unwrap();
+    assert_eq!(layout.winners, 8 * TILE_BYTES);
+    assert_eq!(layout.regions[1].base, 4);
+    assert_eq!(layout.regions[1].first, 4);
+    assert_eq!(layout.regions[1].actor, 42);
+    assert_eq!(layout.shade, UVec3::new(2, 2, 8));
+    assert_eq!(layout.buffers[0], 6 * RECORD);
+    assert_eq!(size_of::<Region>(), 32);
+    let reject = |requests: &[Request]| Layout::new(SIZE, requests, 16, &LIMITS).err();
+    requests[1].points = PAGE_POINTS;
+    assert_eq!(reject(&requests), Some(Stop::Budget));
+    requests[1].points = u32::MAX;
+    assert_eq!(reject(&requests), Some(Stop::Overflow));
+    requests[1].points = 1;
+    requests[1].actor = 17;
+    assert_eq!(reject(&requests), Some(Stop::View));
+    requests[1].actor = 42;
+    requests[1].pixels.max.x = 320;
+    assert_eq!(reject(&requests), Some(Stop::View));
+    let small = Limits {
+        groups: 7,
+        ..LIMITS
+    };
+    assert_eq!(
+        Layout::new(SIZE, &pair(), 16, &small).err(),
+        Some(Stop::Dispatch)
+    );
+    let large = [Request {
+        actor: 1,
+        points: 1,
+        pixels: URect::new(0, 0, 3840, 2160),
+    }];
+    assert_eq!(
+        Layout::new(UVec2::new(3840, 2160), &large, 8, &LIMITS).err(),
+        Some(Stop::Binding)
+    );
+}
+
+#[test]
+fn tiled_shader_bindings() {
+    let module = validate(ATLAS, None).unwrap();
+    for entry in ["count_actor_tiles", "fill_actor_tiles"] {
+        assert_eq!(kernel_bindings(&module, entry), [3, 4, 5, 7, 8, 16]);
+    }
+    assert_eq!(
+        kernel_bindings(&module, "shade_actor_tiles"),
+        [0, 3, 5, 8, 9, 11, 16, 17]
+    );
+}
+
+fn square(x: u32, y: u32, side: u32, z: f32) -> [u32; 6] {
+    [
+        x * 256,
+        y * 256,
+        (x + side) * 256,
+        (y + side) * 256,
+        z.to_bits(),
+        0xff00_ffff,
+    ]
+}
+
+fn run(gpu: &RenderResources, k: &Kernels, page: &Page, status: u32) -> Vec<[u32; 2]> {
+    let mut encoder = gpu.0.create_command_encoder(&default());
+    page.encode(&mut encoder, k);
+    gpu.1.submit([encoder.finish()]);
+    assert_eq!(words(gpu, &page.status), [status]);
+    let result = words(gpu, &page.winners).as_chunks::<2>().0.to_vec();
+    if status != 0 {
+        assert!(result.iter().all(|&key| key == EMPTY));
+    }
+    result
+}
+
+fn inspect_pair(renderer: &Rasteriser, k: &Kernels, depth: &Buffer) {
+    let gpu = &renderer.gpu;
+    let main = square(16, 16, 2, 0.6);
+    let mut ranks = [
+        main,
+        main,
+        square(15, 15, 4, 0.5),
+        [0; 6],
+        square(16, 16, 2, 0.4),
+        square(16, 16, 4, 0.3),
+    ];
+    let records = gpu.0.create_buffer_with_data(&BufferInitDescriptor {
+        label: None,
+        contents: bytemuck::cast_slice(&ranks),
+        usage: BufferUsages::STORAGE | BufferUsages::COPY_DST,
+    });
+    let prepare = |capacity| {
+        let layout = Layout::new(SIZE, &pair(), capacity, &LIMITS).unwrap();
+        Page::prepare(renderer, k, layout, &records, depth).unwrap()
+    };
+    // Two main references, four straddling outline references, then
+    // one reference for each layer of the second actor.
+    let page = prepare(8);
+    let hits = run(gpu, k, &page, 0);
+    assert_eq!(page.directory.size(), 64);
+    assert_eq!(hits.len(), 8 * 256);
+    // Tile 3 and tile 4 both start at pixel (16,16). A depth tie
+    // survives. Two identical main candidates select the later point.
+    let at =
+        |tile: usize, pixel: usize| &hits[(tile * 64 + pixel) * 4..(tile * 64 + pixel + 1) * 4];
+    assert_eq!(
+        at(3, 0),
+        &[
+            [0.6f32.to_bits(), 3],
+            EMPTY,
+            [0.6f32.to_bits(), 3],
+            [0.6f32.to_bits(), 3]
+        ]
+    );
+    assert_eq!(
+        at(4, 0),
+        &[[0.4f32.to_bits(), 1], EMPTY, EMPTY, [0.4f32.to_bits(), 1]]
+    );
+    assert_eq!(at(3, 2), &[[0.5f32.to_bits(), 2]; 4]);
+    assert_eq!(at(4, 2), &[[0.3f32.to_bits(), 2]; 4]);
+    assert_eq!(at(4, 4), &[EMPTY; 4]);
+    assert_eq!(run(gpu, k, &page, 0), hits);
+    run(gpu, k, &prepare(7), 2);
+    // An unanticipated footprint must reject everything, then leave
+    // no stale samples or status when a subsequent frame is empty.
+    ranks[0] = square(7, 7, 1, 0.7);
+    gpu.1
+        .write_buffer(&records, 0, bytemuck::cast_slice(&ranks));
+    run(gpu, k, &page, 3);
+    ranks.fill([0; 6]);
+    gpu.1
+        .write_buffer(&records, 0, bytemuck::cast_slice(&ranks));
+    assert!(run(gpu, k, &page, 0).iter().all(|&key| key == EMPTY));
+}
+
+fn inspect_edge(renderer: &Rasteriser, k: &Kernels, depth: &Buffer) {
+    let request = Request {
+        actor: 91,
+        points: 1,
+        pixels: URect::new(318, 316, 319, 317),
+    };
+    let layout = Layout::new(SIZE, &[request], 1, &LIMITS).unwrap();
+    let mut partial = square(318, 316, 1, 0.75);
+    partial[2] -= 128;
+    let records = renderer.storage(bytemuck::cast_slice(&[partial, [0; 6]]));
+    let page = Page::prepare(renderer, k, layout, &records, depth).unwrap();
+    let hits = run(&renderer.gpu, k, &page, 0);
+    let mut expected = vec![EMPTY; 256];
+    for lane in [0, 2] {
+        expected[(4 * 8 + 6) * 4 + lane] = [0.75f32.to_bits(), 1];
+    }
+    assert_eq!(hits, expected);
+}
+
+#[test]
+#[ignore = "supervised GPU storage checks, no animation assets required"]
+fn verify_actor_tiles() {
+    assert!(std::env::var_os("RWR_GPU_GUARD").is_some());
+    let renderer = Rasteriser::build(grid::axes(), false);
+    let gpu = &renderer.gpu;
+    let mut app = supervised(gpu);
+    supervision::admit(&mut app, "startup").unwrap();
+    app.update();
+    let k = Kernels::new(gpu);
+    let mut opaque = vec![[0u32; 4]; SIZE.element_product() as usize];
+    opaque[(16 * SIZE.x + 16) as usize] = [0., 1., 0.6, 0.4].map(f32::to_bits);
+    let depth = renderer.storage(bytemuck::cast_slice(&opaque));
+    supervision::admit_timing(&mut app, "actor-tiles").unwrap();
+    supervision::boundary(&mut app, "before").unwrap();
+    inspect_pair(&renderer, &k, &depth);
+    app.update();
+    inspect_edge(&renderer, &k, &depth);
+    app.update();
+    supervision::boundary(&mut app, "after").unwrap();
+}

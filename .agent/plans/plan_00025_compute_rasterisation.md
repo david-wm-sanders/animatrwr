@@ -4,7 +4,7 @@
 
 Can we render **10 million animated points at 60 FPS** while keeping the silhouettes, colours, internal outlines and transparent captures of the billboard renderer? Treat this as a research target. Establish how the cost changes with point count, screen coverage, animation and camera count before choosing a production path.
 
-**Next · [Review the 8A pilot](#8a-review-proposal)** — Scale staged skinning with CPU posed boxes, compact 8-byte winners and full-detail Classic outlines at 4× MSAA. Retain the [unculled control](#stage-8-handover).
+**Next · [Review tiled storage](#8b1-results)** — Scale staged skinning with CPU posed boxes, compact 8-byte winners and full-detail Classic outlines at 4× MSAA. Retain the [unculled control](#stage-8-handover).
 
 ## Progress
 
@@ -35,8 +35,13 @@ Can we render **10 million animated points at 60 FPS** while keeping the silhoue
 | 7D | [Test hierarchical depth rejection](#7d--test-hierarchical-depth-rejection) | [Reviewed · Keep 7A and exact sample tests](#7d-results) |
 | 7E | [Explore distance-based reduction](#7e--explore-distance-based-reduction) | Deferred · Reduced detail |
 | 8 | [Scale to millions of points](#stage-8--scale-to-millions-of-points) | In progress · D |
-| 8A | [Budget memory and define workloads](#8a--budget-memory-and-define-workloads) | [Estimates ready](#8a-results) · Review before allocation |
-| 8B | [Compare workloads at one million points](#8b--compare-workloads-at-one-million-points) | Pending |
+| 8A | [Budget memory and define workloads](#8a--budget-memory-and-define-workloads) | [Reviewed](#8a-results) · Pilot approved |
+| 8B | [Compare workloads at one million points](#8b--compare-workloads-at-one-million-points) | In progress |
+| 8B.1 | [Store independent tiled winners](#8b1--store-independent-tiled-winners) | [Verified](#8b1-results) |
+| 8B.2 | [Verify composition across pages](#8b2--verify-composition-across-pages) | Next after review |
+| 8B.3 | [Generate and animate matched workloads](#8b3--generate-and-animate-matched-workloads) | Pending |
+| 8B.4 | [Measure one million points](#8b4--measure-one-million-points) | Pending |
+| 8B.5 | [Review before scaling](#8b5--review-before-scaling) | Pending |
 | 8C | [Scale through ten million points](#8c--scale-through-ten-million-points) | Pending |
 | 8D | [Investigate measured bottlenecks](#8d--investigate-measured-bottlenecks) | Conditional |
 | 8E | [Probe higher tiers where safe](#8e--probe-higher-tiers-where-safe) | Conditional |
@@ -1241,7 +1246,7 @@ Follow the [Stage 7 handover](#stage-8-handover). Keep the standalone staged con
 - [x] **Generate.** Define deterministic workload descriptors for all six tiers without materialising millions of points. At equal point counts, vary the number of independent poses. Separate shared geometry with different clip times, synchronised playback and unique geometry. Preserve complete source ranges and record any difference from the target.
 - [x] **Preflight.** Estimate residency with checked arithmetic. Show which buffers need paging, how capacity depends on projected footprint, and how dense independent surfaces compare with bounded alternatives. Test boundary cases, impossible budgets and index, binding and dispatch limits. Fail closed before an unsafe allocation.
 - [x] **Proposal.** Record per-tier estimates, the first unsupported configuration and a bounded pilot proposal.
-- [ ] **Review.** Agree on resolution, overlap, pose distribution, memory reserve and page strategy before 8B. An estimate alone cannot qualify a tier.
+- [x] **Review.** Agree on resolution, overlap, pose distribution, memory reserve and page strategy before 8B. An estimate alone cannot qualify a tier.
 
 #### 8A results
 
@@ -1292,15 +1297,53 @@ This estimates a **proposed** tiled implementation. Stage 7’s pair harness add
 
 #### 8A review proposal
 
+**Approved · 24 December 2026.** Proceed in this order.
+
 1. Start with a two-character overlap at 320 × 320. Compare direct tiled winners against the [Stage 7 pair](#stage-7-verification-results), forcing a page boundary between the characters. Exercise exact ties, opaque depth, distinct colours and an undersized page. Keep overlap on screen across page changes.
 2. For the first throughput fixture, use 1080p 4× MSAA, a fixed camera and up to 8 px billboards including outlines. Start with the five dense actors and 500 small actors at one million points. Distribute independent clip phases evenly over one loop. Include a synchronised control. Measure nominal coverage and one deliberately overlapping pair separately. Keep 4K for later qualification.
 3. Use whole-actor pages capped at one million points. Charge actual projected bounds, every active page, upload overlap, validation and composition before admission. Keep at least 2 GiB free after the peak estimate. Run one variant per process. Keep the 2 GiB payload ceiling provisional and stop for review if measured overhead or scratch requirements exceed the estimate.
 
 ### 8B — Compare workloads at one million points
 
-- [ ] Generate real points and poses from the approved descriptors. Start with a small reference. Verify stable IDs, independent winners, exact depths and resolved colours across page boundaries against an unpaged same-backend control. Exercise overflow and a partial final page.
-- [ ] Compare a few dense characters with many smaller characters at similar screen coverage and density. Include unique geometry, repeated geometry at independent clip times and synchronised LAB BENCH playback. Use [Plan 18’s pose workloads](plan_00018_voxel_rendering.md#establish-the-cpu-reference) and record the evaluator.
-- [ ] Include changing job uploads, pose evaluation, view construction, selection, scans, barriers, rasterisation and composition. Separate CPU, GPU and end-to-end intervals. Review the 1 million point result and actual peak memory before increasing load.
+Follow the [approved 8A settings](#8a-review-proposal). Work in the standalone compute harness. Keep the dense Stage 7 pair available as an independent reference. Review each step before increasing scope.
+
+#### 8B.1 — Store independent tiled winners
+
+- [x] Plan whole-actor pages from conservative pixel rectangles. Round out to 8 × 8 tiles and assign disjoint storage even where characters overlap. Preserve the original actor, local point and layer. Check buffer, dispatch, arithmetic and page limits before allocating.
+- [x] Bin projected main and outline candidates into those ranges. Retain the checked flat scan. Write a compact depth and owner pair for each of four samples directly into each actor’s tiles. Preserve exact opaque depth tests, equal-depth ties and empty samples.
+- [x] Check partial edge tiles, overlapping rectangles, shared source IDs, unexpected footprints and insufficient capacity. Run small guarded storage checks on Vulkan and DX12. Record actual storage and defer final colour comparison to 8B.2.
+
+##### 8B.1 results
+
+**Storage verified · `d38e53c` plus 8B.1.** The [standalone page](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/tests/standalone/raster/tiles/compact/scale/atlas.rs) takes a clipped half-open rectangle and a stable slot for each actor. The directory uses **32 bytes per actor**. One rectangle describes a contiguous run of tiles, including any empty tiles inside it. The 8A forecast allowed 16 bytes per tile. Charge the actual directory size in 8B.2, especially for single-tile actors.
+
+- The [shader](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/tests/standalone/raster/tiles/compact/scale/atlas.wesl) counts and scatters main and outline ranks separately for each actor. One checked scan spans the page. Each 8 × 8 tile holds 256 samples at 8 bytes each. Four samples are adjacent per pixel. The directory identifies the actor, while the owner encodes its local point and layer. Owner zero and depth −1 mark empty samples.
+- Count and scatter use one dispatch row per actor. Shading uses four Z slices per actor. The largest rectangle and point count in a page determine the dispatch extent. Smaller actors return early. The 65,535 group limit allows at most 16,383 actors per page before other limits. The planned one-million-point page contains at most 500 actors under the current fixtures. Track wasted lanes for mixed sizes.
+- The [GPU checks](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/tests/standalone/raster/tiles/compact/scale/atlas/tests.rs) used synthetic projected candidates in a 319 × 317 view. The overlapping pair occupied **eight tiles, 16 KiB of winners and 64 bytes of directory**. Both actors retained independent owners at pixel (16, 16). Exact opaque depth ties survived, a closer blocker won, and equal-depth candidates kept the later original rank. The bottom-right partial tile retained exactly the two covered samples. Repeated work reproduced the same winners.
+- Eight list entries fit exactly. Seven returned capacity status 2. A footprint leaving its allocated tiles returned status 3. Both failures invalidated the page and wrote empty winners. Reusing the allocation with no coverage cleared status and retained no stale samples. The caller must check status before publishing.
+- **Reproduce** with [7A’s release build](#7a-results) and `verify_actor_tiles` under the supervisor on Vulkan and DX12 with `--peak-mib 2048 --resize-mib 0 --reserve-mib 2048 --deadline 300`. Both guards recovered on the RTX 5070 Ti. Whole-board growth including device setup was 219 / 182 MiB. Logs are in `target/compute-rasterisation/d38e53c/storage-{vulkan,dx12}/`. Release library tests passed (218 active, 138 ignored), workspace formatting passed and focused Clippy retained 45 existing warnings.
+
+**Review before 8B.2.** This check starts at projected records and ends at depth and owner. Next derive conservative rectangles from posed actors, force overlapping actors onto different pages, and compare full sample surfaces and final colours with the Stage 7 pair. Keep the dense control and production renderer unchanged.
+
+#### 8B.2 — Verify composition across pages
+
+- [ ] Connect the staged projection and the tiled winners to the [Stage 7 verification pair](#stage-7-verification-results) at 320 × 320. Compare a single page and a forced page split. Retain the first actor’s surface while reusing scratch for the second.
+- [ ] Compare original point and layer, sample coverage, exact depth and resolved linear RGBA against the unpaged same-backend control. Include mixed opacity, exact ties, distinct colours, opaque blockers, edge crops and reveal.
+- [ ] Exercise a partial final page and insufficient capacity. Verify clean rejection or retry before publishing results. Follow the [capture hash workflow](../skills/smart-cargo-target-dir-cleaning-strategy/SKILL.md#compare-experiment-captures) before regenerating references.
+
+#### 8B.3 — Generate and animate matched workloads
+
+- [ ] Populate the [8A descriptors](#8a-results) with complete point data. Compare five dense actors and 500 smaller actors at equal point count and comparable coverage. Include unique geometry, repeated geometry with independent clip phases, synchronised playback and a vanilla reference.
+- [ ] Use [Plan 18’s pose workloads](plan_00018_voxel_rendering.md#establish-the-cpu-reference). Record the evaluator, actual projected widths, changing bounds, retained tile counts and overlap. Preflight measured capacities and transient allocations before admitting the next case.
+
+#### 8B.4 — Measure one million points
+
+- [ ] Qualify a small supervised pilot, then run matched Vulkan and DX12 release comparisons at 1080p with 4× MSAA. Keep all point data at full detail. Vary overlap separately and report any case outside the intended 8 px footprint.
+- [ ] Include changing job uploads, pose evaluation, view construction, selection, scans, barriers, rasterisation and composition. Separate CPU, GPU and end-to-end intervals. Use the [8F controls](#8f--verify-and-review) for repeats, verification and memory recovery.
+
+#### 8B.5 — Review before scaling
+
+- [ ] Compare actual peak memory with the forecast, explain differences and identify the limiting stage for each workload. Record correctness, median, p95 and variation. Agree whether to advance to 5 million, change the page budget or investigate a bottleneck first.
 
 ### 8C — Scale through ten million points
 

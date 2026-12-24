@@ -1,0 +1,89 @@
+// Stage 8B.1. Bin the two Classic layers of every actor in the page.
+// Reuse the flat scan over concatenated *actor* tiles. Two characters
+// covering the same screen pixel never share a header or a winner.
+import bevy_voxel_anim::trial::compact::{TILE, records, headers, ids, cursors, failed, rejected, keys};
+import bevy_voxel_anim::trial::footprint::{draw, sample_xy};
+
+struct Region {
+    origin: vec2<u32>, // screen tiles, inclusive
+    extent: vec2<u32>,
+    base: u32,         // first tile in this page
+    first: u32,        // first candidate, main then outline
+    count: u32,        // points in one layer
+    actor: u32,        // stable slot for later composition
+}
+@group(0) @binding(16) var<storage, read> regions: array<Region>;
+@group(0) @binding(17) var<storage, read> opaque: array<u32>;
+
+fn bin_actor(thread: vec3<u32>, scatter: bool) {
+    let region = regions[thread.y];
+    if thread.x >= 2u * region.count { return; }
+    let rank = region.first + thread.x;
+    let b = records[rank];
+    if any(b.hi <= b.lo) { return; }
+
+    // Fixed-point footprints use a half-open upper edge. An unexpected
+    // footprint invalidates the page instead of clipping a limb or
+    // indexing the next actor. The next scan checks total ID capacity.
+    let start = b.lo / (256u * TILE);
+    let last = (b.hi - vec2<u32>(1u)) / (256u * TILE);
+    if any(start < region.origin) || any(last >= region.origin + region.extent) {
+        atomicStore(&failed, 3u);
+        return;
+    }
+    for (var y = start.y; y <= last.y; y++) {
+        let row = region.base + (y - region.origin.y) * region.extent.x;
+        for (var x = start.x; x <= last.x; x++) {
+            let tile = row + (x - region.origin.x);
+            let slot = atomicAdd(&cursors[tile], 1u);
+            if scatter { ids[headers[tile].offset + slot] = rank; }
+        }
+    }
+}
+
+@compute @workgroup_size(128)
+fn count_actor_tiles(@builtin(global_invocation_id) thread: vec3<u32>) {
+    bin_actor(thread, false);
+}
+
+@compute @workgroup_size(128)
+fn fill_actor_tiles(@builtin(global_invocation_id) thread: vec3<u32>) {
+    if atomicLoad(&failed) == 0u { bin_actor(thread, true); }
+}
+
+// One 8x8 group per actor tile and sample. Keep samples consecutive
+// inside each tile. Empty, padded and invalid samples overwrite old data.
+@compute @workgroup_size(8, 8)
+fn shade_actor_tiles(@builtin(workgroup_id) group: vec3<u32>,
+                     @builtin(local_invocation_id) lane: vec3<u32>) {
+    let region = regions[group.z / 4u];
+    if any(group.xy >= region.extent) { return; }
+    let sample_id = group.z % 4u;
+    let tile = region.base + group.y * region.extent.x + group.x;
+    let index = ((tile * TILE + lane.y) * TILE + lane.x) * 4u + sample_id;
+    let pixel = (region.origin + group.xy) * TILE + lane.xy;
+    var winner = vec2<u32>(bitcast<u32>(-1.0), 0u);
+    if rejected == 0u && all(pixel < draw.size) {
+        let p = sample_xy(pixel, sample_id);
+        let header = headers[tile];
+        var depth = opaque[(pixel.y * draw.size.x + pixel.x) * 4u + sample_id];
+        var priority = 0u;
+        for (var i = 0u; i < header.count; i++) {
+            let rank = ids[header.offset + i];
+            let b = records[rank];
+            // Reverse Z, including equality with opaque scene depth.
+            // The original rank breaks ties regardless of scatter order.
+            if (b.depth > depth || (b.depth == depth && rank + 1u > priority))
+                && all(p >= b.lo) && all(p < b.hi) {
+                depth = b.depth;
+                priority = rank + 1u;
+            }
+        }
+        if priority != 0u {
+            let local = priority - 1u - region.first;
+            let owner = 1u + 2u * (local % region.count) + local / region.count;
+            winner = vec2<u32>(depth, owner);
+        }
+    }
+    keys[index] = winner;
+}
