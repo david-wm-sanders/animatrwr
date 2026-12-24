@@ -4,7 +4,7 @@
 
 Can we render **10 million animated points at 60 FPS** while keeping the silhouettes, colours, internal outlines and transparent captures of the billboard renderer? Treat this as a research target. Establish how the cost changes with point count, screen coverage, animation and camera count before choosing a production path.
 
-**Next · [8D.3 · Distribute candidates across threads](#8d3--b--distribute-candidates-across-threads)** — Compare B independently with 8C and [A](#8d2-results) before choosing the traversal together.
+**Next · [Review A and B](#8d3-results)** — Choose a traversal baseline together before testing smaller tiles in [8D.4](#8d4--e--reduce-tile-size).
 
 ## Progress
 
@@ -47,7 +47,7 @@ Can we render **10 million animated points at 60 FPS** while keeping the silhoue
 | 8D | [Investigate measured bottlenecks](#8d--investigate-measured-bottlenecks) | [Review](#8d-review) before 8E |
 | 8D.1 | [Measure wasted work](#8d1--measure-wasted-work) | [Measured](#8d1-results) |
 | 8D.2 | [A · Traverse once per pixel](#8d2--a--traverse-once-per-pixel) | [Measured](#8d2-results) |
-| 8D.3 | [B · Distribute candidates across threads](#8d3--b--distribute-candidates-across-threads) | Next · Review A and B |
+| 8D.3 | [B · Distribute candidates across threads](#8d3--b--distribute-candidates-across-threads) | [Measured](#8d3-results) · Review A and B |
 | 8D.4 | [E · Reduce tile size](#8d4--e--reduce-tile-size) | Pending |
 | 8D.5 | [C · Visit nearer depths first](#8d5--c--visit-nearer-depths-first) | Pending |
 | 8D.6 | [D · Reject hidden regions within a character](#8d6--d--reject-hidden-regions-within-a-character) | Pending |
@@ -1698,9 +1698,47 @@ At 1080p with 50 actors, 28,220,004 mean tile references × 64 pixels × 4 sampl
 
 #### 8D.3 — B · Distribute candidates across threads
 
-- [ ] Start independently from 8C. Let one workgroup own the tile and distribute candidates across lanes. Clip each footprint to the tile, visit only touched pixels and test the exact samples. Publish winners once after synchronisation.
-- [ ] Budget 2 KiB for 256 eight-byte winners before any other workgroup storage. Test separate 32-bit depth and priority passes with a workgroup barrier between them. Probe packed 64-bit atomic maximum separately where supported in workgroup memory. [Stage 3.5](#35b-results) tested storage atomics. Check hot samples, partial tiles, ties and empty outputs.
-- [ ] Compare A, B and 8C on identical inputs. Include list building, initialisation, synchronisation and writeback. Report whether the preferred traversal changes with projected width or overlap.
+- [x] Start independently from 8C. Let one workgroup own the tile and distribute candidates across lanes. Clip each footprint to the tile, visit only touched pixels and test the exact samples. Publish winners once after synchronisation.
+- [x] Budget 2 KiB for 256 eight-byte winners before any other workgroup storage. Test separate 32-bit depth and priority passes with a workgroup barrier between them. Probe packed 64-bit atomic maximum separately where supported in workgroup memory. [Stage 3.5](#35b-results) tested storage atomics. Check hot samples, partial tiles, ties and empty outputs.
+- [x] Compare A, B and 8C on identical inputs. Include list building, initialisation, synchronisation and writeback. Report whether the preferred traversal changes with projected width or overlap.
+
+##### 8D.3 results
+
+**Method · `a233ac7` plus B.** [Candidate traversal](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/tests/standalone/raster/tiles/compact/scale/atlas/distribute.wesl) distributes consecutive list entries over 64 lanes. Each lane clips its rectangle to the tile and viewport and checks the four fixed sample offsets only in the touched pixels. After a barrier each lane writes four samples, including empty slots. Opaque depth can be checked once at writeback because a nearer opaque sample hides every candidate behind the nearest one.
+
+- **Split** uses two arrays of 256 atomic 32-bit words. Find the maximum depth, synchronise, then revisit the candidates and maximise the rank only for matching depths.
+- **Packed** places depth in the high word and rank plus one in the low word. A single 64-bit atomic maximum per covered sample settles both. The final atomic load needs `SHADER_INT64_ATOMIC_ALL_OPS` alongside `SHADER_INT64`. Check both adapter and device. Both Vulkan and DX12 with static DXC supported this on the RTX 5070 Ti.
+
+Both variants use 2,048 bytes of workgroup storage, verified from the compiled module. The normal and rejected pages share the same barriers. Both APIs passed partial tiles, clear and reuse, ties, outline-only hits, opaque depth, sparse points, a close-up and a 256-deep stack.
+
+**Reproduce.** Build the [8D.2 release tests](#8d2-results) and supervise `verify_actor_tiles`, `verify_sample_work` and `profile_tier` in separate children on each API. Use the same 8C workloads and budgets. For pilot verification use `RWR_TIER_PILOT=1`, `RWR_SAMPLE_WORK=1` and `RWR_TIER_ORDER=BK`. The two new paths matched all 160 nominal and 16 cross-page reference images against their own backend. The independent CPU replay agreed on every sample depth and owner, including the empty slots.
+
+For timing, unset both diagnostic flags. Use `RWR_TIER_ORDER=PppBKKBppPpBPKpAaabkkbaaAabAka`. Each block of five runs contains one 8C control, two A controls, one split B and one packed B on the same buffers. The first 15 runs use posed culling (`P p B K`), the last 15 submit all actors (`A a b k`). For the additional five-page overlap comparison set `RWR_CROSS_PAGE=1` and use the first 15 runs only. Retain list building, workgroup initialisation, barriers, publication and resolve in the total. As in 8C, hash four warm-up frames, measure 36 serial frames, then replay 36 for detailed GPU timings.
+
+**Results.** Median serial wall time in ms, **8C / A / split B / packed B**. Each entry pools 108 frames with posed frustum culling. Use these same-session controls when comparing traversals. This standalone test excludes viewer work and presentation.
+
+| Points | Actors | Resolution | Vulkan | DX12 |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 M | 5 | 1920 × 1080 | 4.09 / 2.53 / 2.82 / 2.45 | 4.57 / 2.84 / 3.63 / 2.75 |
+| 1 M | 500 | 1920 × 1080 | 4.70 / 2.85 / 2.99 / 2.69 | 5.10 / 3.10 / 3.90 / 3.03 |
+| 5 M | 25 | 1920 × 1080 | 16.00 / 10.84 / 8.67 / 8.04 | 18.21 / 11.99 / 10.35 / 8.61 |
+| 5 M | 2,500 | 1920 × 1080 | 20.77 / 13.18 / 10.62 / 9.97 | 20.17 / 13.46 / 12.05 / 10.34 |
+| 5 M | 25 | 3840 × 2160 | 19.98 / 12.59 / 14.17 / 12.25 | 22.88 / 14.12 / 18.52 / 13.74 |
+| 5 M | 2,500 | 3840 × 2160 | 24.22 / 14.86 / 16.42 / 14.71 | 25.23 / 16.22 / 21.23 / 16.38 |
+| 10 M | 50 | 1920 × 1080 | 31.37 / 21.68 / 15.52 / 14.57 | 35.63 / 24.94 / 18.83 / 16.34 |
+| 10 M | 5,000 | 1920 × 1080 | 40.93 / 26.45 / 19.86 / 18.29 | 39.77 / 27.86 / 21.93 / 18.99 |
+| 10 M | 50 | 5376 × 3024 | 39.65 / 24.77 / 28.20 / 24.88 | 45.46 / 28.31 / 37.77 / 27.81 |
+| 10 M | 5,000 | 5376 × 3024 | 47.42 / 30.10 / 33.71 / 29.76 | 49.91 / 32.14 / 42.17 / 32.24 |
+
+**Footprint size.** All 16 nominal configurations at 1.34–1.88 px main width (five and ten million at 1080p) favoured packed B over A. It reduced median shading by 54–74% and wall time by 23–35%. All 48 paired wall medians improved, 46 beyond the largest corresponding A/A difference. Split B also beat A in all 16 cases. At about 3.75 px (the other 24 configurations), packed B ranged from 2% slower to 6% faster than A. Only 20 of 72 paired gains cleared noise and six losses cleared it. Split B lost all 24 median comparisons by 5–33%. Wider footprints give each candidate more samples to update. The tests also change resolution and tile occupancy, so they do not establish a switching threshold.
+
+**Overlap.** In the separate five-million-point overlap case, packed B still won. With 25 actors at 1080p, A → packed B was 10.98 → 8.08 ms on Vulkan and 12.06 → 8.61 ms on DX12. Actors keep separate tile lists. This is one overlapping pair across pages. The close-up and 256-deep stack are correctness controls only.
+
+**Ten million at 1080p.** For 50 actors with culling, packed B reached **14.57 ms median / 15.24 ms p95** on Vulkan. DX12 narrowly missed the 16.67 ms budget at 16.34 / 16.90 ms. With 5,000 actors the two wall medians were 18.29 and 18.99 ms. Pose and setup together cost about 9.2 ms, while median GPU time was 8.45 and 9.11 ms. Binning now costs about 4 ms, comparable to or more than shading at 2.86 and 4.11 ms. With 50 actors, skinning alone cost 5.55 and 5.82 ms. Consider these limits when reviewing smaller tiles.
+
+**Evidence.** The [paired timings](ref/plan_00025_candidate_traversal.csv) give wall, GPU and shading medians, nearest-rank p95 and three run medians. Compare each traversal to `pixel` (A). `repeat` is the second A measurement, `sample` is 8C. Noise is the largest absolute paired difference between A runs. Wins count lower medians and the two `above` counts require differences larger than noise. Across 40 nominal configurations packed B lowered median wall time in 33 and p95 in 32. All 2,520 warm-up hashes matched alongside the 176 pilot checks. All 48 supervised children recovered. Peak board growth was 1,480 MiB. Local evidence is in `target/compute-rasterisation/a233ac7/`. The release suite passed 228 tests with 146 ignored. Formatting passed and release Clippy reported 45 existing warnings.
+
+**Recommendation.** Use packed B as the small-footprint baseline for 8D.4 on supported devices. Retain A as the portable and wider-footprint comparison. Keep split B as a research control for small points on devices without 64-bit workgroup atomics. Leave the viewer unchanged.
 
 **Review after A and B.** Choose the baseline for the remaining trials together. Keep both available if their strengths differ. Defer automatic switching until a camera sweep demonstrates a repeatable crossover.
 

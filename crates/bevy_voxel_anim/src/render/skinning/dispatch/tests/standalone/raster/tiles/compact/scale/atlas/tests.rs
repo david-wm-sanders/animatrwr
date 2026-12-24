@@ -77,6 +77,34 @@ fn tiled_shader_bindings() {
     }
 }
 
+#[test]
+fn candidate_shaders_share_bindings_and_budget() {
+    for feature in [None, Some("PACKED")] {
+        let module = validate(DISTRIBUTE, feature).unwrap();
+        assert_eq!(
+            kernel_bindings(&module, "shade_candidates"),
+            [0, 3, 5, 8, 9, 11, 16, 17]
+        );
+        let mut layout = naga::proc::Layouter::default();
+        layout.update(module.to_ctx()).unwrap();
+        let bytes: u32 = module
+            .global_variables
+            .iter()
+            .filter(|(_, v)| v.space == naga::AddressSpace::WorkGroup)
+            .map(|(_, v)| layout[v.ty].size)
+            .sum();
+        assert_eq!(bytes, 2048);
+    }
+}
+
+fn alternatives(k: &Kernels) -> impl Iterator<Item = Traversal> + use<> {
+    let packed = k.packed.is_some();
+    eprintln!("Packed workgroup winners supported: {packed}");
+    [Traversal::Pixel, Traversal::Split]
+        .into_iter()
+        .chain(packed.then_some(Traversal::Packed))
+}
+
 fn square(x: u32, y: u32, side: u32, z: f32) -> [u32; 6] {
     [
         x * 256,
@@ -194,7 +222,7 @@ fn verify_actor_tiles() {
     let depth = renderer.storage(bytemuck::cast_slice(&opaque));
     supervision::admit_timing(&mut app, "actor-tiles").unwrap();
     supervision::boundary(&mut app, "before").unwrap();
-    for traversal in [Traversal::Sample, Traversal::Pixel] {
+    for traversal in std::iter::once(Traversal::Sample).chain(alternatives(&k)) {
         k.traversal = traversal;
         inspect_pair(&renderer, &k, &depth);
         app.update();
@@ -264,8 +292,10 @@ fn verify_sample_work() {
         let page = Page::prepare(&renderer, &k, layout, &input, &depth).unwrap();
         k.traversal = Traversal::Sample;
         let hits = run(gpu, &k, &page, 0);
-        k.traversal = Traversal::Pixel;
-        assert_eq!(run(gpu, &k, &page, 0), hits);
+        for traversal in alternatives(&k) {
+            k.traversal = traversal;
+            assert_eq!(run(gpu, &k, &page, 0), hits, "{name} {traversal:?}");
+        }
         let refs = words(gpu, &page.headers)
             .as_chunks::<2>()
             .0

@@ -8,6 +8,7 @@ use super::*;
 use bevy::math::URect;
 
 const ATLAS: &str = include_str!("atlas.wesl");
+const DISTRIBUTE: &str = include_str!("atlas/distribute.wesl");
 
 pub(crate) struct Request {
     pub(crate) actor: u32,
@@ -119,11 +120,15 @@ impl Layout {
 pub(crate) enum Traversal {
     Sample,
     Pixel,
+    Split,
+    Packed,
 }
 
 pub(crate) struct Kernels {
     traversal: Traversal,
     pixels: ComputePipeline,
+    split: ComputePipeline,
+    packed: Option<ComputePipeline>,
     count: ComputePipeline,
     scatter: ComputePipeline,
     shade: ComputePipeline,
@@ -132,7 +137,13 @@ pub(crate) struct Kernels {
 
 impl Kernels {
     pub(crate) fn new(gpu: &RenderResources) -> Self {
+        // Reading back a workgroup winner needs atomicLoad as well as
+        // atomicMax. Storage min/max support alone is insufficient.
+        let features = wgpu::Features::SHADER_INT64 | wgpu::Features::SHADER_INT64_ATOMIC_ALL_OPS;
+        let packed = gpu.0.features().contains(features) && gpu.3.features().contains(features);
         Self {
+            split: kernel(gpu, DISTRIBUTE, "shade_candidates", None),
+            packed: packed.then(|| kernel(gpu, DISTRIBUTE, "shade_candidates", Some("PACKED"))),
             traversal: Traversal::Sample,
             pixels: kernel(gpu, ATLAS, "shade_actor_pixels", None),
             count: kernel(gpu, ATLAS, "count_actor_tiles", None),
@@ -153,7 +164,8 @@ struct Page {
     cursors: Buffer,
     headers: Buffer,
     ids: Buffer,
-    groups: [BindGroup; 7],
+    groups: [BindGroup; 8],
+    packed: Option<BindGroup>,
 }
 
 impl Page {
@@ -242,8 +254,13 @@ impl Page {
             bind(gpu, &kernels.scatter, &bins),
             bind(gpu, &kernels.shade, surfaces),
             bind(gpu, &kernels.pixels, surfaces),
+            bind(gpu, &kernels.split, surfaces),
         ];
         Ok(Self {
+            packed: kernels
+                .packed
+                .as_ref()
+                .map(|pipeline| bind(gpu, pipeline, surfaces)),
             layout,
             winners,
             directory,
@@ -275,7 +292,7 @@ impl Page {
             1,
             1,
         );
-        let [count, local, sums, offsets, scatter, shade, pixels] = &self.groups;
+        let [count, local, sums, offsets, scatter, shade, pixels, split] = &self.groups;
         dispatch(e, &k.count, count, self.layout.bins);
         dispatch(e, &k.scan[0], local, blocks);
         dispatch(e, &k.scan[1], sums, UVec3::ONE);
@@ -283,12 +300,20 @@ impl Page {
         dispatch(e, &k.scatter, scatter, self.layout.bins);
         stamp(e);
         let groups = self.layout.shade;
-        match k.traversal {
-            Traversal::Sample => dispatch(e, &k.shade, shade, groups),
-            Traversal::Pixel => {
-                dispatch(e, &k.pixels, pixels, groups.truncate().extend(groups.z / 4));
-            }
-        }
+        let tile_groups = groups.truncate().extend(groups.z / 4);
+        let (pipeline, bindings, count) = match k.traversal {
+            Traversal::Sample => (&k.shade, shade, groups),
+            Traversal::Pixel => (&k.pixels, pixels, tile_groups),
+            Traversal::Split => (&k.split, split, tile_groups),
+            Traversal::Packed => (
+                k.packed
+                    .as_ref()
+                    .expect("workgroup 64-bit atomics unavailable"),
+                self.packed.as_ref().unwrap(),
+                tile_groups,
+            ),
+        };
+        dispatch(e, pipeline, bindings, count);
     }
 }
 

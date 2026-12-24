@@ -178,8 +178,8 @@ impl Batch {
     }
 }
 
-// Uppercase preserves the 8C control. Lowercase selects the combined
-// traversal without reallocating the page or changing frustum selection.
+// P/A = 8C, p/a = per pixel, B/b = split candidates, K/k = packed.
+// Each pair selects posed culling first, then all actors on the same page.
 struct Trial {
     cull: bool,
     traversal: Traversal,
@@ -193,12 +193,16 @@ impl Trial {
             'A' => (Traversal::Sample, "all"),
             'p' => (Traversal::Pixel, "posed-pixel"),
             'a' => (Traversal::Pixel, "all-pixel"),
+            'B' => (Traversal::Split, "posed-split"),
+            'b' => (Traversal::Split, "all-split"),
+            'K' => (Traversal::Packed, "posed-packed"),
+            'k' => (Traversal::Packed, "all-packed"),
             _ => panic!("unknown trial {mode}"),
         };
         Self {
             traversal,
             label,
-            cull: mode.eq_ignore_ascii_case(&'p'),
+            cull: matches!(mode, 'P' | 'p' | 'B' | 'K'),
         }
     }
 }
