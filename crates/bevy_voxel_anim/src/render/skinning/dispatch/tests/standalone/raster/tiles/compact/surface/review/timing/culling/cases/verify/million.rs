@@ -2,6 +2,7 @@
 //! for every frame. Only fixed-capacity GPU resources survive the drain.
 mod bindings;
 mod check;
+mod table;
 use super::*;
 use clock::{Clock, N, WARM};
 use preflight::{CEILING, HD};
@@ -24,8 +25,16 @@ enum Motion {
     Actor,
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum Mode {
+    Fresh,
+    Persistent,
+    Table,
+    Batched,
+}
+
 struct Case {
-    persistent: bool,
+    mode: Mode,
     motion: Motion,
     name: String,
     fixture: Fixture,
@@ -57,9 +66,11 @@ impl Case {
             };
             Fixture::million(shape, geometry)
         };
-        let persistent = match std::env::var("RWR_SCALE_BINDINGS").as_deref() {
-            Ok("persistent") => true,
-            Err(_) | Ok("fresh") => false,
+        let mode = match std::env::var("RWR_SCALE_BINDINGS").as_deref() {
+            Ok("persistent") => Mode::Persistent,
+            Ok("table") => Mode::Table,
+            Ok("batched") => Mode::Batched,
+            Err(_) | Ok("fresh") => Mode::Fresh,
             _ => panic!("unknown projection binding mode"),
         };
         let motion = match std::env::var("RWR_SCALE_MOTION").as_deref() {
@@ -69,7 +80,7 @@ impl Case {
             _ => panic!("unknown motion"),
         };
         Self {
-            persistent,
+            mode,
             motion,
             name,
             fixture,
@@ -165,9 +176,15 @@ impl Setup {
     }
 }
 
+enum Projection {
+    Fresh,
+    Persistent(bindings::Persistent),
+    Table(table::Table),
+}
+
 struct Run {
     scratch: Scratch,
-    persistent: Option<bindings::Persistent>,
+    projection: Projection,
     bones: Buffer,
     jobs: Buffer,
     skin: BindGroup,
@@ -216,12 +233,26 @@ impl Run {
         );
         let live = Live::new(r, plan, &scratch.points, &jobs, &scratch.records[0]);
         let status = writable(gpu, u64::from(count(WARM + 2 * N)) * 4);
-        let persistent = case
-            .persistent
-            .then(|| bindings::Persistent::new(pipes, &scratch, &draws));
+        let projection = match case.mode {
+            Mode::Fresh => Projection::Fresh,
+            Mode::Persistent => {
+                Projection::Persistent(bindings::Persistent::new(pipes, &scratch, &draws))
+            }
+            Mode::Table | Mode::Batched => {
+                table::Table::new(pipes, &scratch, &draws, case.mode == Mode::Batched).map_or_else(
+                    || {
+                        eprintln!(
+                            "Table unsupported for this page, falling back to fresh projection"
+                        );
+                        Projection::Fresh
+                    },
+                    Projection::Table,
+                )
+            }
+        };
         Self {
             scratch,
-            persistent,
+            projection,
             bones,
             jobs,
             skin,
@@ -279,17 +310,21 @@ impl Run {
             count(jobs.len()),
         );
         let before = replay.calls;
-        if let Some(persistent) = &mut self.persistent {
-            persistent.project(pipes, &self.scratch, scene, &mut replay);
-        } else {
-            setup.projection = self.scratch.prepare_projection::<TRACE>(
-                &mut replay,
-                pipes,
-                scene.draws,
-                &scene.views,
-                &scene.visible,
-                ProjectionMode::Normal,
-            );
+        match &mut self.projection {
+            Projection::Persistent(slots) => {
+                slots.project(pipes, &self.scratch, scene, &mut replay);
+            }
+            Projection::Table(table) => table.project(pipes, &self.scratch, scene, &mut replay),
+            Projection::Fresh => {
+                setup.projection = self.scratch.prepare_projection::<TRACE>(
+                    &mut replay,
+                    pipes,
+                    scene.draws,
+                    &scene.views,
+                    &scene.visible,
+                    ProjectionMode::Normal,
+                );
+            }
         }
         if TRACE {
             setup.dispatches = replay.calls - before;
@@ -365,17 +400,22 @@ impl Run {
                 setup.report(sample, *pose, *encode);
             }
         }
-        if let Some(slots) = &self.persistent {
-            slots.report(case.motion);
-        }
-        let label = if TRACE {
-            "cpu-setup"
-        } else if case.persistent {
-            "persistent"
-        } else {
-            "live"
+        let label = match &self.projection {
+            Projection::Fresh => "live",
+            Projection::Persistent(slots) => {
+                slots.report(case.motion);
+                "persistent"
+            }
+            Projection::Table(table) => {
+                table.report();
+                if case.mode == Mode::Batched {
+                    "batched"
+                } else {
+                    "table"
+                }
+            }
         };
-        clock.report(gpu, &case.name, label);
+        clock.report(gpu, &case.name, if TRACE { "cpu-setup" } else { label });
     }
 }
 

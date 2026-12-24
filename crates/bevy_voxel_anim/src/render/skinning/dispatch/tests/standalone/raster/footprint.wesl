@@ -21,7 +21,12 @@ struct Draw {
     samples: u32,
 }
 
+@if(!DRAW_TABLE)
 @group(0) @binding(0) var<uniform> draw: Draw;
+// The table projector selects one row per invocation before calling the
+// same projection and colour functions used by the uniform path.
+@if(DRAW_TABLE)
+var<private> draw: Draw;
 @group(0) @binding(1) var<storage, read> centres: array<vec4<f32>>;
 fn depth_in_range(clip: vec4<f32>) -> bool {
     // Reject non-finite components before division or integer conversion.

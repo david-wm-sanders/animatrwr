@@ -4,7 +4,7 @@
 
 Can we render **10 million animated points at 60 FPS** while keeping the silhouettes, colours, internal outlines and transparent captures of the billboard renderer? Treat this as a research target. Establish how the cost changes with point count, screen coverage, animation and camera count before choosing a production path.
 
-**Next · [8B.6c · Batch projection](#8b6--isolate-projection-overhead)** — Scale staged skinning with CPU posed boxes, compact 8-byte winners and full-detail Classic outlines at 4× MSAA. Retain the [unculled control](#stage-8-handover).
+**Next · [8C · Preflight five million points](#8c--scale-through-ten-million-points)** — Scale staged skinning with CPU posed boxes, compact 8-byte winners and full-detail Classic outlines at 4× MSAA. Retain the [unculled control](#stage-8-handover).
 
 ## Progress
 
@@ -36,14 +36,14 @@ Can we render **10 million animated points at 60 FPS** while keeping the silhoue
 | 7E | [Explore distance-based reduction](#7e--explore-distance-based-reduction) | Deferred · Reduced detail |
 | 8 | [Scale to millions of points](#stage-8--scale-to-millions-of-points) | In progress · D |
 | 8A | [Budget memory and define workloads](#8a--budget-memory-and-define-workloads) | [Reviewed](#8a-results) · Pilot approved |
-| 8B | [Compare workloads at one million points](#8b--compare-workloads-at-one-million-points) | In progress |
+| 8B | [Compare workloads at one million points](#8b--compare-workloads-at-one-million-points) | Complete |
 | 8B.1 | [Store independent tiled winners](#8b1--store-independent-tiled-winners) | [Verified](#8b1-results) |
 | 8B.2 | [Verify composition across pages](#8b2--verify-composition-across-pages) | [Verified](#8b2-results) |
 | 8B.3 | [Generate and animate matched workloads](#8b3--generate-and-animate-matched-workloads) | [Verified on CPU](#8b3-results) |
 | 8B.4 | [Measure one million points](#8b4--measure-one-million-points) | [Measured](#8b4-results) |
 | 8B.5 | [Review before scaling](#8b5--review-before-scaling) | [Reviewed](#8b5-results) |
-| 8B.6 | [Isolate projection overhead](#8b6--isolate-projection-overhead) | [8B.6a](#8b6a-results) and [8B.6b measured](#8b6b-results) · 8B.6c next |
-| 8C | [Scale through ten million points](#8c--scale-through-ten-million-points) | Pending |
+| 8B.6 | [Isolate projection overhead](#8b6--isolate-projection-overhead) | [8B.6a](#8b6a-results) · [8B.6b](#8b6b-results) · [8B.6c approved](#8b6c-results) |
+| 8C | [Scale through ten million points](#8c--scale-through-ten-million-points) | Next |
 | 8D | [Investigate measured bottlenecks](#8d--investigate-measured-bottlenecks) | Conditional |
 | 8E | [Probe higher tiers where safe](#8e--probe-higher-tiers-where-safe) | Conditional |
 | 8F | [Verify and review](#8f--verify-and-review) | Pending · D |
@@ -1448,8 +1448,11 @@ Bring the projection comparison from [8D](#8d--investigate-measured-bottlenecks)
   - [x] Share draw construction and encoding between variants. Add aligned persistent slots, write adjacent changed rows together and test unchanged, partial and full updates.
   - [x] Verify rotating pose slots, a moving camera and a single moving actor. Check all four images, dispatch counts and upload spans on both backends.
   - [x] Measure uninstrumented A/A and alternating A/B pairs with 5 and 500 actors. Review CPU setup, GPU projection, end-to-end timing and memory before batching.
-- [ ] **8B.6c · Batch projection.** Test one packed draw table upload per view and page. Compare individual dispatches against a single dispatch over equal-sized actors using the same table. Map X to blocks of 128 points, Y to the two Classic layers and Z to visible actor rows. Preserve original actor IDs, offsets, tie order and cleared records for rejected actors. Check device limits, empty selections and the last partial group. Keep unequal sizes on the reference path initially.
-- [ ] **Review before 8C.** Start with shared independent 5 / 500 controls. Check recorded hashes and sampled composition before comparing uninstrumented release timings on both backends. Repeat A/A and alternating A/B under the [8F controls](#8f--verify-and-review), then verify the candidate across unique, synchronised and overlapping cases. Retain only repeatable wall-time gains with bounded memory and no material dense regression. Review the result before admitting five million points.
+- [x] **8B.6c · Batch projection.** Test one packed draw table upload per view and page. Compare individual dispatches against a single dispatch over equal-sized actors using the same table. Map X to blocks of 128 points, Y to the two Classic layers and Z to visible actor rows. Preserve original actor IDs, offsets, tie order and cleared records for rejected actors. Check device limits, empty selections and the last partial group. Keep unequal sizes on the reference path initially.
+  - [x] Verify shader layout and page limits. Keep fresh projection as the fallback for unequal point counts or unsupported dimensions.
+  - [x] Check full, disjoint, empty and restored selections against raw reference records. Verify the final partial workgroup, four image hashes and actual dispatch counts on both backends.
+  - [x] Compare persistent uniforms, individual table dispatches and batched table dispatches under the same static and moving cameras. Keep the table format and upload policy identical between the two table variants.
+- [x] **Review before 8C.** Start with shared independent 5 / 500 controls. Check recorded hashes and sampled composition before comparing uninstrumented release timings on both backends. Repeat A/A and alternating A/B under the [8F controls](#8f--verify-and-review), then verify the candidate across unique, synchronised and overlapping cases. Retain only repeatable wall-time gains with bounded memory and no material dense regression. Review the result before admitting five million points.
 
 ##### 8B.6a results
 
@@ -1503,6 +1506,45 @@ Keep GPU projection separate. At 500 actors Vulkan GPU totals rose in all six pa
 **Verification.** In each process, compare all four warm-up RGBA32F images by BLAKE3 with the fresh path for that backend and motion. Phase zero also matches the earlier SHA-256 baseline. Retain the sampled composition checks and validate capacity, tile counts and page status. All 16 diagnostic pilots and 72 untraced runs passed and recovered. Peak whole-board growth was 484 MiB Vulkan and 490 MiB DX12 under the existing 2,048 MiB guards. Release library tests passed (224 active, 142 ignored), formatting passed and release Clippy retained 45 existing warnings.
 
 **Reproduce.** Use the [8B.4 supervised command](#8b4-results) and the [local ATL library](#35b-results). Set `RWR_SCALE_BINDINGS=fresh` (default) or `persistent` and `RWR_SCALE_MOTION=fixed` (default), `camera` or `actor`. The latter two move the camera or the middle actor along X by 0, 0.5, −0.5 and 0.25 world units over four poses. Per backend run `profile_projection_setup` for both variants on static Vanilla and all three Many-Shared motions. Use `profile_million_points` for timings, starting with three fixed Many-Shared A/A pairs, then AB, BA, AB on Dense-Shared and Many-Shared for each camera. Logs under `target/compute-rasterisation/14bff59/`. This standalone trial assumes stable geometry, actor order and full visibility. A changing roster or a reallocated page would need binding invalidation.
+
+##### 8B.6c results
+
+**Experiment · `1a03b35` plus [draw table](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/tests/standalone/raster/tiles/compact/surface/review/timing/culling/cases/verify/million/table.rs).** Compare three modes of the standalone one-page harness. The viewer and production renderer are unchanged.
+
+| Mode | Draw data | Dispatches for 500 actors |
+| --- | --- | ---: |
+| P · `persistent` | [8B.6b](#8b6b-results) aligned uniforms, changed ranges only | 500 |
+| T · `table` | Upload 500 contiguous 208-byte rows once per frame. Bind a constant first-row index for each dispatch | 500 |
+| B · `batched` | Same 104,000-byte upload and [projection shader](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/tests/standalone/raster/tiles/compact.wesl). Bind the first row once and index by Z | 1 |
+
+For the 500 × 2,000 case B dispatches **16 × 2 × 500** workgroups. For 5 × 200,000 it dispatches **1,563 × 2 × 5**. The X guard excludes spare lanes. Y selects main or outline. Each row carries its original source, centre and rank offsets so removing an actor leaves the remaining ownership and ties intact. Clear records when an actor drops out. An empty selection clears without dispatching. Unequal point counts and unsupported table dimensions fall back to fresh projection.
+
+**Measurements.** [Individual runs](ref/plan_00025_projection_batch.csv) in ms, shown as **P / T / B**. Each cell pools 108 samples per variant, using medians except for nearest-rank wall p95. GPU projection comes from the detailed replay. End-to-end wall time includes CPU work, submission and waiting for completion.
+
+| Backend | Actors | Camera | CPU setup | GPU projection | GPU total | Wall median | Wall p95 |
+| --- | ---: | --- | ---: | ---: | ---: | ---: | ---: |
+| DX12 | 5 | Moving | 0.26 / 0.27 / 0.26 | 0.06 / 0.07 / 0.06 | 4.13 / 4.15 / 4.14 | 5.24 / 5.18 / 5.13 | 6.89 / 6.80 / 6.90 |
+| DX12 | 5 | Fixed | 0.22 / 0.22 / 0.22 | 0.06 / 0.07 / 0.06 | 3.94 / 3.94 / 3.94 | 4.44 / 4.50 / 4.42 | 6.17 / 5.93 / 6.21 |
+| DX12 | 500 | Moving | 0.77 / 0.83 / 0.42 | 0.90 / 1.18 / 0.07 | 4.57 / 5.15 / 3.78 | 6.28 / 7.39 / 5.25 | 8.15 / 8.62 / 7.25 |
+| DX12 | 500 | Fixed | 0.70 / 0.75 / 0.39 | 0.90 / 1.18 / 0.07 | 4.43 / 4.70 / 3.59 | 6.08 / 6.36 / 4.85 | 7.50 / 8.19 / 6.10 |
+| Vulkan | 5 | Moving | 0.17 / 0.16 / 0.16 | 0.06 / 0.07 / 0.06 | 3.65 / 3.73 / 3.70 | 4.77 / 4.63 / 4.67 | 7.63 / 6.77 / 6.63 |
+| Vulkan | 5 | Fixed | 0.17 / 0.17 / 0.17 | 0.06 / 0.07 / 0.06 | 3.73 / 3.74 / 3.70 | 4.66 / 4.51 / 4.80 | 6.87 / 6.87 / 7.39 |
+| Vulkan | 500 | Moving | 0.74 / 0.79 / 0.33 | 1.02 / 1.31 / 0.07 | 4.86 / 5.47 / 3.61 | 7.39 / 7.84 / 5.09 | 9.53 / 9.96 / 7.39 |
+| Vulkan | 500 | Fixed | 0.74 / 0.78 / 0.36 | 1.08 / 1.31 / 0.07 | 5.73 / 5.37 / 3.62 | 7.46 / 7.89 / 5.21 | 9.49 / 9.79 / 7.52 |
+
+**Approved.** Retain batched projection (B) for pages of many equally sized actors. Keep persistent uniforms (P) for the five large actors and as the control. T isolates the layout change and offers no measured reason to replace P on its own. Keep mixed sizes on the existing fallback. Two actor counts cannot establish a crossover threshold.
+
+- **500 actors.** B improved wall time against P in all 12 matched comparisons. Median paired reductions were 32.5% fixed and 32.9% moving on Vulkan, 19.9% fixed and 17.5% moving on DX12. In the same order GPU projection dropped from 1.077 / 1.024 ms to 0.069 / 0.070 ms on Vulkan and from 0.902 / 0.903 ms to 0.068 / 0.066 ms on DX12. T alone lost all 12 wall comparisons against P. The gain comes from eliminating per-row dispatches and binding changes. The experiment does not separate those two effects.
+- **Variation.** Maximum P/P median differences were 0.10 / 1.17 ms wall and 0.79 / 0.27 ms GPU on Vulkan / DX12. The 500-actor wall savings spanned 1.99–2.66 ms Vulkan and 0.88–1.80 ms DX12. Several individual DX12 gains are within that variation. Recheck at the next tier. GPU tile shading now dominates.
+- **Five actors.** B took 0.06–0.28 ms longer than P in all three Vulkan fixed-camera pairs. The follow-up P/P control on that same case differed by up to 0.11 ms. Reversing order to B/P, P/B, B/P gave one loss of 0.16 ms and two wins of 0.08 and 0.13 ms. The CSV separates these runs as `dense-aa` and `dense-ba`. There was no reliable five-actor advantage.
+
+**Correctness.** On each backend run `verify_projection_table` on three 129-point actors. The first Vulkan fixture passed a mask row where a zero-based view index was required. The supervisor stopped the failed process and recovered. After correcting the fixture both backends reproduced the original candidate records byte for byte across empty, full, disjoint, empty, middle-only and restored selections for T and B. One live lane per actor in the final workgroup tests the X guard. The release suite passed 225 active tests with 143 ignored. Workspace formatting passed and release Clippy retained 45 existing warnings.
+
+All 122 final processes passed and recovered (96 timed runs, 24 diagnostics and two selection checks). Whole-board growth peaked at 479 MiB Vulkan and 503 MiB DX12 with the same 2,048 MiB peak and reserve guards. The 120 image runs matched the reference over four phases by BLAKE3, including the earlier 8B.6b manifests where available. For additional Many-Synchronised, Many-Shared-overlap and Many-Unique-overlap cases, verify phase zero against 8B.4 SHA-256 and compare all four phases between P and B on each backend. The sampled composition and capacity checks also passed. Diagnostic counters confirmed one projection dispatch with 500 rows, including when the camera or just one actor moved.
+
+**Handover to 8C.** Keep the one-million-point page limit and preflight multi-page capacity, overlap and composition before increasing the total to five million.
+
+**Reproduce.** Follow the [8B.6b commands](#8b6b-results) with `RWR_SCALE_BINDINGS` set to each mode above. Use `profile_projection_setup` for diagnostics and `profile_million_points` for timings. Run three fixed Many-Shared P/P pairs per backend first. Alternate P/T/B, B/T/P, P/T/B in separate supervised processes per case. Use the same RTX 5070 Ti, 1080p, 4× MSAA, Classic layers and independent animation with fixed or translating camera. Logs and hash comparisons are under `target/compute-rasterisation/1a03b35/`.
 
 ### 8C — Scale through ten million points
 

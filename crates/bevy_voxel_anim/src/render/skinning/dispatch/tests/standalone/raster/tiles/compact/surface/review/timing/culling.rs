@@ -465,7 +465,7 @@ impl Scratch {
                 groups.push((group, groups_x));
             }
         }
-        queue_projection(replay, pipeline, groups, clear);
+        queue_projection(replay, pipeline, groups, clear, 1);
         costs
     }
 }
@@ -475,6 +475,7 @@ fn queue_projection(
     pipeline: ComputePipeline,
     groups: Vec<(BindGroup, u32)>,
     clear: Vec<Buffer>,
+    rows: u32,
 ) {
     replay.calls += count(groups.len());
     replay.labels.push(PROJECT_VIEW);
@@ -486,7 +487,7 @@ fn queue_projection(
         pass.set_pipeline(&pipeline);
         for (group, n) in &groups {
             pass.set_bind_group(0, &**group, &[]);
-            pass.dispatch_workgroups(*n, 2, 1);
+            pass.dispatch_workgroups(*n, 2, rows);
         }
         drop(pass);
         stamp(e);

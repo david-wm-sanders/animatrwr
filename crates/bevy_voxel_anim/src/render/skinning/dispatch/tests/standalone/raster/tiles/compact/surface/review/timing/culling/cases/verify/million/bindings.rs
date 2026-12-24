@@ -140,6 +140,7 @@ impl Persistent {
             pipes.project[0].clone(),
             self.groups.clone(),
             Vec::new(),
+            1,
         );
     }
 

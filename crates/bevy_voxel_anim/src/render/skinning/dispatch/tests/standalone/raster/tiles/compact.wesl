@@ -1,6 +1,6 @@
 // Flat bins for the isolated raster experiment. A record retains its original
 // zero-based rank, even when clipped. Only scatter order is nondeterministic.
-import bevy_voxel_anim::trial::footprint::{draw, sample_xy};
+import bevy_voxel_anim::trial::footprint::{Draw, draw, sample_xy};
 import bevy_voxel_anim::trial::candidate::{Candidate, project_candidate};
 
 const TILE = 8u;
@@ -33,8 +33,17 @@ struct Header {
 @if(CULL)
 @group(0) @binding(15) var<storage, read> visibility: array<u32>;
 
+// 8B.6c. Individual dispatches select a base row. The batch starts
+// at zero and spans all visible actors with the same workgroup shape.
+@if(DRAW_TABLE)
+@group(0) @binding(0) var<storage, read> draws: array<Draw>;
+@if(DRAW_TABLE)
+@group(0) @binding(16) var<uniform> first_row: u32;
+
 @compute @workgroup_size(128)
 fn project(@builtin(global_invocation_id) thread: vec3<u32>) {
+    @if(DRAW_TABLE)
+    draw = draws[first_row + thread.z];
     if thread.x >= draw.count { return; }
     @if(CULL)
     if (visibility[draw.phase >> 5u] & (1u << (draw.phase & 31u))) == 0u { return; }
