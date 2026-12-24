@@ -420,7 +420,7 @@ Ran the 3.5A Photographrwr shot from that directory with just the Windows system
 
 **Local evidence at `452bb0a`.** On the RTX 5070 Ti, `vulkaninfo` reported 32 lanes per [Vulkan subgroup](https://docs.vulkan.org/guide/latest/subgroups.html), compute and fragment support, and 11 operation categories including arithmetic, ballot, shuffle, vote and partitioned operations. It also reported `shaderSubgroupExtendedTypes = true`. Treat 32 as a measurement on this device. Use the actual subgroup size in the shader.
 
-[Plan 38](plan_00038_subgroup_and_wave_research.md) owns the future capability probes and experiments with projection, compaction, winner reduction and mask writes. Keep these separate from Stage 3.5 timings and the 7D baseline.
+[Plan 38](plan_00038_subgroup_and_wave_research.md#qualification-results--01063a1-plus-stage-1) verified 32-lane execution on Vulkan and DX12 and owns the experiments with projection, compaction, winner reduction and mask writes. Keep these separate from Stage 3.5 timings and the 7D baseline.
 
 ## Stage 4 — Match billboard coverage and MSAA
 
