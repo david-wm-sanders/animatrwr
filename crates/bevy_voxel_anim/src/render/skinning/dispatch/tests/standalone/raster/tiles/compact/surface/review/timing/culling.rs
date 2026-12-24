@@ -160,6 +160,33 @@ fn count(n: usize) -> u32 {
     u32::try_from(n).unwrap()
 }
 
+// Only the standalone CPU diagnostic instantiates the timed path. Keep
+// the two per-draw intervals nested within the projection setup interval.
+#[derive(Default)]
+struct ProjectionCosts {
+    uniforms: CreationCost,
+    groups: CreationCost,
+}
+
+#[derive(Default)]
+struct CreationCost {
+    ns: u128,
+    calls: u32,
+}
+
+impl CreationCost {
+    fn measure<const TRACE: bool, T>(&mut self, create: impl FnOnce() -> T) -> T {
+        if !TRACE {
+            return create();
+        }
+        let start = Instant::now();
+        let value = create();
+        self.ns += start.elapsed().as_nanos();
+        self.calls += 1;
+        value
+    }
+}
+
 enum ProjectionMode<'a> {
     Normal,
     Character,
@@ -341,6 +368,19 @@ impl Scratch {
         selected: &Masks,
         mode: ProjectionMode,
     ) {
+        self.prepare_projection::<false>(replay, pipes, draws, views, selected, mode);
+    }
+
+    fn prepare_projection<const TRACE: bool>(
+        &self,
+        replay: &mut Replay,
+        pipes: &Pipelines,
+        draws: &[Instance],
+        views: &[View],
+        selected: &Masks,
+        mode: ProjectionMode,
+    ) -> ProjectionCosts {
+        let mut costs = ProjectionCosts::default();
         let gpu = &pipes.renderer.gpu;
         let pipeline = match mode {
             ProjectionMode::Normal => &pipes.project[0],
@@ -391,8 +431,10 @@ impl Scratch {
                     widths: d.widths,
                     up: transform.up().to_array(),
                     samples: SAMPLES,
-                }
-                .uniform(&gpu.0);
+                };
+                let params = costs
+                    .uniforms
+                    .measure::<TRACE, _>(|| params.uniform(&gpu.0));
                 replay.bytes += params.size();
                 let mut inputs = vec![
                     (0, &params),
@@ -413,7 +455,10 @@ impl Scratch {
                         }
                     }
                 }
-                groups.push((bind(gpu, &pipeline, &inputs), groups_x));
+                let group = costs
+                    .groups
+                    .measure::<TRACE, _>(|| bind(gpu, &pipeline, &inputs));
+                groups.push((group, groups_x));
             }
         }
         replay.calls += count(groups.len());
@@ -431,6 +476,7 @@ impl Scratch {
             drop(pass);
             stamp(e);
         }));
+        costs
     }
 }
 

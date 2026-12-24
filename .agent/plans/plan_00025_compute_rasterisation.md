@@ -4,7 +4,7 @@
 
 Can we render **10 million animated points at 60 FPS** while keeping the silhouettes, colours, internal outlines and transparent captures of the billboard renderer? Treat this as a research target. Establish how the cost changes with point count, screen coverage, animation and camera count before choosing a production path.
 
-**Next · [Isolate projection overhead](#8b6--isolate-projection-overhead)** — Scale staged skinning with CPU posed boxes, compact 8-byte winners and full-detail Classic outlines at 4× MSAA. Retain the [unculled control](#stage-8-handover).
+**Next · [8B.6b · Reuse projection bindings](#8b6--isolate-projection-overhead)** — Scale staged skinning with CPU posed boxes, compact 8-byte winners and full-detail Classic outlines at 4× MSAA. Retain the [unculled control](#stage-8-handover).
 
 ## Progress
 
@@ -42,7 +42,7 @@ Can we render **10 million animated points at 60 FPS** while keeping the silhoue
 | 8B.3 | [Generate and animate matched workloads](#8b3--generate-and-animate-matched-workloads) | [Verified on CPU](#8b3-results) |
 | 8B.4 | [Measure one million points](#8b4--measure-one-million-points) | [Measured](#8b4-results) |
 | 8B.5 | [Review before scaling](#8b5--review-before-scaling) | [Reviewed](#8b5-results) |
-| 8B.6 | [Isolate projection overhead](#8b6--isolate-projection-overhead) | Next |
+| 8B.6 | [Isolate projection overhead](#8b6--isolate-projection-overhead) | [8B.6a measured](#8b6a-results) · 8B.6b next |
 | 8C | [Scale through ten million points](#8c--scale-through-ten-million-points) | Pending |
 | 8D | [Investigate measured bottlenecks](#8d--investigate-measured-bottlenecks) | Conditional |
 | 8E | [Probe higher tiers where safe](#8e--probe-higher-tiers-where-safe) | Conditional |
@@ -1443,10 +1443,34 @@ Tile shading was the largest GPU phase throughout. With five actors, skinning wa
 
 Bring the projection comparison from [8D](#8d--investigate-measured-bottlenecks) forward. Keep the standalone baseline, animation, view, selection, tile shading and resolve fixed.
 
-- [ ] **8B.6a · Attribute CPU cost.** Split setup into view and selection, page and list updates, uploads, projection preparation and command encoding in a diagnostic replay. Count uniform allocations, bind groups and dispatches. Keep extra timers out of the comparison runs.
+- [x] **8B.6a · Attribute CPU cost.** Split setup into view and selection, page and list updates, uploads, projection preparation and command encoding in a diagnostic replay. Count uniform allocations, bind groups and dispatches. Keep extra timers out of the comparison runs.
 - [ ] **8B.6b · Reuse bindings.** Compare against the existing per-actor path with persistent buffers and bind groups, updating changed draw parameters. Keep one dispatch per actor. Check changing camera and transform inputs as well as rotating pose slots.
 - [ ] **8B.6c · Batch projection.** Test one packed draw table upload per view and page. Compare individual dispatches against a single dispatch over equal-sized actors using the same table. Map X to blocks of 128 points, Y to the two Classic layers and Z to visible actor rows. Preserve original actor IDs, offsets, tie order and cleared records for rejected actors. Check device limits, empty selections and the last partial group. Keep unequal sizes on the reference path initially.
 - [ ] **Review before 8C.** Start with shared independent 5 / 500 controls. Check recorded hashes and sampled composition before comparing uninstrumented release timings on both backends. Repeat A/A and alternating A/B under the [8F controls](#8f--verify-and-review), then verify the candidate across unique, synchronised and overlapping cases. Retain only repeatable wall-time gains with bounded memory and no material dense regression. Review the result before admitting five million points.
+
+##### 8B.6a results
+
+**Finding · `a3031ab` plus instrumentation.** Creating projection uniforms accounted for most of the CPU setup difference between backends at 500 actors. Every measured frame created one uniform and one bind group and scheduled one projection dispatch per actor, even though both Classic layers share the dispatch. With 500 actors the median per-frame share of CPU setup spent preparing projection was 66% on Vulkan and 83% on DX12. At five actors command encoding was the largest individual cost.
+
+| CPU time in ms | Vulkan · 5 | Vulkan · 500 | DX12 · 5 | DX12 · 500 |
+| --- | ---: | ---: | ---: | ---: |
+| Build draws, pose bounds and select | 0.003 | 0.067 | 0.003 | 0.176 |
+| Plan page and build tile lists | 0.025 | 0.089 | 0.028 | 0.155 |
+| Remap jobs and poses | <0.001 | 0.013 | <0.001 | 0.023 |
+| Upload lists, directory, poses and jobs | 0.028 | 0.051 | 0.067 | 0.100 |
+| Prepare projection and queue skinning | 0.027 | 1.640 | 0.063 | 4.954 |
+| ↳ Create and initialise uniforms | 0.012 | 0.883 | 0.041 | 3.937 |
+| ↳ Create bind groups | 0.013 | 0.641 | 0.019 | 0.885 |
+| Encode and finish commands | 0.074 | 0.618 | 0.143 | 0.537 |
+| **Total setup · median / p95** | **0.159 / 0.230** | **2.505 / 3.104** | **0.313 / 0.466** | **6.001 / 6.519** |
+
+[Individual runs](ref/plan_00025_projection_setup.csv) cover three alternating shared independent pairs per backend, in 5/500, 500/5, 5/500 order. Each column pools 108 detailed frames. Times are medians unless marked p95 (nearest rank). The indented rows are inside projection. Each frame's six intervals sum exactly to setup. The 500-actor run medians ranged from 2.46–2.54 ms Vulkan and 5.96–6.03 ms DX12. The timers include CPU calls through encoder finish, excluding pose sampling, queue submission, GPU completion and later resource release. Per-call timers add overhead. Use these measurements to choose an experiment, then measure gains without tracing.
+
+**Reproduce.** Follow [8B.4](#8b4-results) with the same release flags, RTX 5070 Ti, 1080p and 4× MSAA. Substitute [`profile_projection_setup`](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/tests/standalone/raster/tiles/compact/surface/review/timing/culling/cases/verify/million.rs) for `profile_million_points`. Read the `setup_columns` and `setup` records after the run. The [projection timers](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/tests/standalone/raster/tiles/compact/surface/review/timing/culling.rs) compile out of the ordinary comparison. Use `RWR_SCALE=Vanilla` for pilots, then `Dense-Shared` and `Many-Shared`. Raw logs are under `target/compute-rasterisation/a3031ab/`.
+
+**Checks.** Both vanilla pilots, two ordinary 500-actor controls and all 12 diagnostic runs recovered under the 2,048 MiB peak and free-reserve guards. Peak board growth over idle reached 479 MiB Vulkan and 495 MiB DX12. All 16 frame-zero hashes, capacity records and four-phase verification counts matched 8B.4. Ordinary controls emitted no setup rows. The release library suite passed 223 tests with 142 ignored. Formatting passed and release Clippy retained the existing 45 warnings. The build used the [local ATL library](#35b-results).
+
+**Next · 8B.6b.** Start with persistent, aligned uniform slots in one buffer and reusable bind groups pointing to each slot. Keep the shader and one dispatch per actor. Coalesce consecutive changed slots into uploads. Include a moving-camera case that rewrites all slots to expose upload costs. Compare against the original path before changing the shader layout or dispatch count.
 
 ### 8C — Scale through ten million points
 

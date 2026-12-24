@@ -100,7 +100,12 @@ impl Live {
         }
     }
 
-    pub(crate) fn update(&mut self, gpu: &RenderResources, plan: Plan) {
+    pub(crate) fn update(
+        &mut self,
+        gpu: &RenderResources,
+        plan: Plan,
+        before_upload: impl FnOnce(),
+    ) {
         let layout = plan.0;
         assert!(layout.winners <= self.page.winners.size());
         assert_eq!(layout.size, self.page.layout.size);
@@ -119,6 +124,7 @@ impl Live {
                 }
             }
         }
+        before_upload();
         gpu.1
             .write_buffer(&self.heads, 0, bytemuck::cast_slice(&heads));
         gpu.1

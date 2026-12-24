@@ -96,6 +96,43 @@ impl Case {
     }
 }
 
+// Boundaries relative to the frame start. Only profile_projection_setup
+// collects them. Report after the last drain to keep I/O out of the replay.
+#[derive(Default)]
+struct Setup {
+    view_end: u128,
+    lists_end: u128,
+    page_upload_end: u128,
+    jobs_end: u128,
+    job_upload_end: u128,
+    projection_end: u128,
+    projection: ProjectionCosts,
+    dispatches: u32,
+}
+
+impl Setup {
+    fn report(&self, sample: usize, pose_end: u128, encode_end: u128) {
+        let uploads =
+            (self.page_upload_end - self.lists_end) + (self.job_upload_end - self.jobs_end);
+        let p = &self.projection;
+        eprintln!(
+            "setup,{sample},{},{},{},{},{},{},{},{},{},{},{},{}",
+            self.view_end - pose_end,
+            self.lists_end - self.view_end,
+            self.jobs_end - self.page_upload_end,
+            uploads,
+            self.projection_end - self.job_upload_end,
+            encode_end - self.projection_end,
+            encode_end - pose_end,
+            p.uniforms.ns,
+            p.groups.ns,
+            p.uniforms.calls,
+            p.groups.calls,
+            self.dispatches,
+        );
+    }
+}
+
 struct Run {
     scratch: Scratch,
     bones: Buffer,
@@ -156,17 +193,29 @@ impl Run {
         }
     }
 
-    fn encode<'p>(
+    fn encode<'p, const TRACE: bool>(
         &mut self,
         pipes: &'p Pipelines,
         case: &Case,
         scene: &Scene,
         mut poses: Vec<[Mat4; MAX_BONES]>,
         step: usize,
-    ) -> Replay<'p> {
+        now: Instant,
+    ) -> (Replay<'p>, Setup) {
+        let mut setup = Setup::default();
+        if TRACE {
+            setup.view_end = now.elapsed().as_nanos();
+        }
         let gpu = &pipes.renderer.gpu;
         let (plan, _) = case.plan(gpu, scene, self.bones.size());
-        self.live.update(gpu, plan);
+        self.live.update(gpu, plan, || {
+            if TRACE {
+                setup.lists_end = now.elapsed().as_nanos();
+            }
+        });
+        if TRACE {
+            setup.page_upload_end = now.elapsed().as_nanos();
+        }
         // Exercise changing pose addresses without changing the rendered
         // phase. The synchronised control always uses the single slot.
         let mut jobs = case.fixture.jobs.clone();
@@ -175,10 +224,16 @@ impl Run {
         for job in &mut jobs {
             job[3] = count((job[3] as usize + shift) % poses.len());
         }
+        if TRACE {
+            setup.jobs_end = now.elapsed().as_nanos();
+        }
         gpu.1
             .write_buffer(&self.bones, 0, bytemuck::cast_slice(&poses));
         gpu.1
             .write_buffer(&self.jobs, 0, bytemuck::cast_slice(&jobs));
+        if TRACE {
+            setup.job_upload_end = now.elapsed().as_nanos();
+        }
         let mut replay = Replay::default();
         replay.pass(
             SKIN,
@@ -186,7 +241,8 @@ impl Run {
             self.skin.clone(),
             count(jobs.len()),
         );
-        self.scratch.project(
+        let before = replay.calls;
+        setup.projection = self.scratch.prepare_projection::<TRACE>(
             &mut replay,
             pipes,
             scene.draws,
@@ -194,14 +250,19 @@ impl Run {
             &scene.visible,
             ProjectionMode::Normal,
         );
-        replay
+        if TRACE {
+            setup.dispatches = replay.calls - before;
+            setup.projection_end = now.elapsed().as_nanos();
+        }
+        (replay, setup)
     }
 
-    fn execute(&mut self, app: &mut App, pipes: &Pipelines, case: &Case) {
+    fn execute<const TRACE: bool>(&mut self, app: &mut App, pipes: &Pipelines, case: &Case) {
         let gpu = &pipes.renderer.gpu;
         let mut sampler = crate::PoseSampler::default();
         let mut clock = Clock::phases(gpu, LABELS.to_vec());
         let mut cpu = Vec::new();
+        let mut setups = Vec::new();
         let start = gpu_benchmark::completed(app);
         for step in 0..WARM + 2 * N {
             let detailed = step >= WARM + N;
@@ -217,7 +278,7 @@ impl Run {
             let pose_ns = now.elapsed().as_nanos();
             let draws = case.fixture.draws(&poses, case.overlap);
             let scene = case.scene(&draws);
-            let replay = self.encode(pipes, case, &scene, poses, step);
+            let (replay, setup) = self.encode::<TRACE>(pipes, case, &scene, poses, step, now);
             let mut e = gpu.0.create_command_encoder(&default());
             stamp(&mut e, 0);
             let mut index = 0;
@@ -242,6 +303,8 @@ impl Run {
             if (WARM..WARM + N).contains(&step) {
                 clock.wall.push(wall);
                 cpu.push((pose_ns, encode_ns));
+            } else if TRACE && detailed {
+                setups.push((setup, pose_ns, encode_ns));
             }
             if step < PHASE_COUNT {
                 check::verify(self, gpu, case, step);
@@ -252,16 +315,35 @@ impl Run {
         for (sample, (pose, encode)) in cpu.iter().enumerate() {
             eprintln!("cpu,{sample},{pose},{encode}");
         }
-        clock.report(gpu, &case.name, "live");
+        if TRACE {
+            assert_eq!(setups.len(), N);
+            eprintln!(
+                "setup_columns,sample,view_ns,lists_ns,jobs_ns,uploads_ns,projection_ns,encoding_ns,total_ns,uniform_ns,bind_ns,uniforms,groups,dispatches"
+            );
+            for (sample, (setup, pose, encode)) in setups.iter().enumerate() {
+                setup.report(sample, *pose, *encode);
+            }
+        }
+        clock.report(gpu, &case.name, if TRACE { "cpu-setup" } else { "live" });
     }
 }
 
 #[test]
 #[ignore = "supervised release one-page throughput, one RWR_SCALE case per process"]
 fn profile_million_points() {
+    measure::<false>();
+}
+
+#[test]
+#[ignore = "8B.6a supervised CPU attribution only, exclude from throughput comparisons"]
+fn profile_projection_setup() {
+    measure::<true>();
+}
+
+fn measure<const TRACE: bool>() {
     profile(|app, pipes| {
         let case = Case::load();
         let mut run = Run::prepare(&case, pipes);
-        run.execute(app, pipes, &case);
+        run.execute::<TRACE>(app, pipes, &case);
     });
 }
