@@ -34,11 +34,21 @@ pub(crate) enum Style {
     Main,
     Standard,
     Enhanced,
+    StandardReject,
+    EnhancedReject,
 }
 
 impl Style {
     pub(crate) fn filtered(self) -> bool {
-        matches!(self, Self::Standard | Self::Enhanced)
+        !matches!(self, Self::Classic | Self::Main)
+    }
+
+    fn reject_empty(self) -> bool {
+        matches!(self, Self::StandardReject | Self::EnhancedReject)
+    }
+
+    fn glow(self) -> bool {
+        matches!(self, Self::Enhanced | Self::EnhancedReject)
     }
 
     pub(crate) fn layers(self) -> u32 {

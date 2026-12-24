@@ -16,7 +16,13 @@ impl Filter {
         page: &Page,
         [view, jobs, points, opaque, saved]: [&Buffer; 5],
     ) -> Self {
-        let feature = (page.layout.style == Style::Enhanced).then_some("GLOW");
+        let style = page.layout.style;
+        let feature = match (style.glow(), style.reject_empty()) {
+            (false, false) => None,
+            (true, false) => Some("GLOW"),
+            (false, true) => Some("REJECT_EMPTY"),
+            (true, true) => Some("GLOW,REJECT_EMPTY"),
+        };
         let pipeline = kernel(gpu, SOURCE, "contours", feature);
         let paint = gpu.0.create_buffer(&BufferDescriptor {
             label: Some("Actor contour parameters"),
@@ -24,20 +30,20 @@ impl Filter {
             usage: BufferUsages::STORAGE | BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        let group = bind(
-            gpu,
-            &pipeline,
-            &[
-                (0, view),
-                (1, jobs),
-                (2, points),
-                (3, &paint),
-                (4, &page.winners),
-                (5, saved),
-                (16, &page.directory),
-                (17, opaque),
-            ],
-        );
+        let mut inputs = vec![
+            (0, view),
+            (1, jobs),
+            (2, points),
+            (3, &paint),
+            (4, &page.winners),
+            (5, saved),
+            (16, &page.directory),
+            (17, opaque),
+        ];
+        if style.reject_empty() {
+            inputs.push((6, &page.headers));
+        }
+        let group = bind(gpu, &pipeline, &inputs);
         Self {
             paint,
             pipeline,
@@ -99,17 +105,33 @@ pub(in super::super) fn check_depth(renderer: &Rasteriser, style: Style) {
     let row = [2f32.to_bits(), 0.1f32.to_bits(), blue, 0xff00_ff00, 0];
     gpu.1
         .write_buffer(&filter.paint, 0, bytemuck::bytes_of(&row));
-    let mut encoder = gpu.0.create_command_encoder(&default());
-    filter.draw(&mut encoder, &page.layout);
-    gpu.1.submit([encoder.finish()]);
-    let values = words(gpu, &saved);
+    let draw = || {
+        let mut encoder = gpu.0.create_command_encoder(&default());
+        filter.draw(&mut encoder, &page.layout);
+        gpu.1.submit([encoder.finish()]);
+        words(gpu, &saved)
+    };
+    // The front and back tiles lie diagonally across a block boundary.
+    // All other tiles are empty, including the exterior destination.
+    for tile in [9, 6] {
+        gpu.1
+            .write_buffer(&page.headers, tile * 8, bytemuck::bytes_of(&[0u32, 1]));
+    }
+    let values = draw();
     let output = values.as_chunks::<2>().0;
     assert_eq!(output[key(16, 16)], [front, blue]);
     assert_eq!(output[key(16, 16) + 1], [0, 0]);
     assert_eq!(output[key(16, 15)], [back, blue]);
     assert_eq!(output[key(15, 18)], [front, blue]);
     assert_eq!(output[key(0, 0)], [0, 0]);
-    assert_eq!(output[key(12, 16)][1] != 0, style == Style::Enhanced);
+    assert_eq!(output[key(12, 16)][1] != 0, style.glow());
+    if style.reject_empty() {
+        // Stale winners are deliberately left live. Empty headers alone
+        // must suppress every old body, line and halo in the reused output.
+        gpu.1
+            .write_buffer(&page.headers, 0, bytemuck::cast_slice(&[[0u32; 2]; 16]));
+        assert!(draw().iter().all(|&word| word == 0));
+    }
 }
 
 #[test]
@@ -119,6 +141,13 @@ fn contour_bindings() {
         assert_eq!(
             kernel_bindings(&module, "contours"),
             [0, 1, 2, 3, 4, 5, 16, 17]
+        );
+    }
+    for feature in ["REJECT_EMPTY", "GLOW,REJECT_EMPTY"] {
+        let module = validate(SOURCE, Some(feature)).unwrap();
+        assert_eq!(
+            kernel_bindings(&module, "contours"),
+            [0, 1, 2, 3, 4, 5, 6, 16, 17]
         );
     }
     let module = validate(RESOLVE, Some("FILTERED")).unwrap();

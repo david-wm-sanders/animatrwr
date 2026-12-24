@@ -263,7 +263,12 @@ fn verify_actor_tiles() {
         inspect_edge(&renderer, &k, &depth, Style::Classic);
         app.update();
     }
-    for style in [Style::Standard, Style::Enhanced] {
+    for style in [
+        Style::Standard,
+        Style::Enhanced,
+        Style::StandardReject,
+        Style::EnhancedReject,
+    ] {
         live::contours::check_depth(&renderer, style);
         app.update();
     }

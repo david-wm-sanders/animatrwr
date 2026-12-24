@@ -201,6 +201,7 @@ impl Stream {
         &self,
         gpu: &RenderResources,
         end: u64,
+        work: Option<&mut work::Work>,
         mut visit: impl FnMut(usize, u32, [u32; 2]),
     ) {
         use crate::point_pool::tests::read_range;
@@ -208,6 +209,7 @@ impl Stream {
         const {
             assert!(TILE_BYTES == 2048);
         }
+        let mut probe = work.map(|w| &mut w.blocks);
         let mut offset = end - layout.winners;
         let mut row = 0;
         let mut start = 0;
@@ -215,6 +217,9 @@ impl Stream {
             let n = (end - offset).min(24 * MIB);
             let bytes = read_range(gpu, &self.saved, offset, n);
             for tile in bytes.as_chunks::<2048>().0 {
+                if let Some(stats) = probe.as_deref_mut() {
+                    stats.paint(start, tile);
+                }
                 if row + 1 < layout.regions.len() && layout.regions[row + 1].base == start {
                     row += 1;
                 }
@@ -233,6 +238,9 @@ impl Stream {
                 start += 1;
             }
             offset += n;
+        }
+        if let Some(stats) = probe {
+            stats.report(layout);
         }
     }
 

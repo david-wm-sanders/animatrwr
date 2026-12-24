@@ -65,7 +65,7 @@ impl Oracle {
     ) {
         let mut outside = 0;
         let mut bodies = 0;
-        stream.filtered_samples(gpu, end, |i, actor, [depth, rgba]| {
+        stream.filtered_samples(gpu, end, self.work.as_mut(), |i, actor, [depth, rgba]| {
             assert!(actor as usize >= first);
             let list = &mut self.layers[i];
             // Another actor's halo may have entered this lane since

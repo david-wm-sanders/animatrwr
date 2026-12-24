@@ -3,6 +3,7 @@
 // colour with the source depth until all pages reach resolve_screen.
 import bevy_voxel_anim::trial::atlas::{Region, regions, opaque};
 import bevy_voxel_anim::trial::candidate::points;
+import bevy_voxel_anim::trial::compact::Header;
 import bevy_voxel_anim::shaders::common::colour::linear_rgba8;
 
 struct Paint {
@@ -17,6 +18,33 @@ struct Paint {
 @group(0) @binding(3) var<storage, read> paint: array<Paint>;
 @group(0) @binding(4) var<storage, read> hits: array<vec2<u32>>;
 @group(0) @binding(5) var<storage, read_write> saved: array<vec2<u32>>;
+
+// 8D.3.7A. All four sample planes share the same candidate lists.
+// The 24 px neighbourhood reaches at most one 8 px tile beyond each
+// side of the central 2 x 2 tiles. A wrapped negative index fails the
+// extent check before it can address another actor or a previous page.
+@if(REJECT_EMPTY) @group(0) @binding(6) var<storage, read> bins: array<Header>;
+@if(REJECT_EMPTY) var<workgroup> nearby: array<u32, 4>;
+
+@if(REJECT_EMPTY)
+fn empty_block(row: Region, block: vec2<u32>, thread: u32) -> bool {
+    if thread < 4u {
+        let y = block.y * 2u + thread - 1u;
+        var occupied = 0u;
+        if y < row.extent.y {
+            for (var i = 0u; i < 4u; i++) {
+                let x = block.x * 2u + i - 1u;
+                if x < row.extent.x {
+                    occupied |= bins[row.base + y * row.extent.x + x].count;
+                }
+            }
+        }
+        nearby[thread] = occupied;
+    }
+    // One uniform branch for the whole group before the depth barriers.
+    let rows = workgroupUniformLoad(&nearby);
+    return (rows[0] | rows[1] | rows[2] | rows[3]) == 0u;
+}
 
 fn address(row: Region, p: vec2<u32>, lane: u32) -> u32 {
     let cell = p / 8u;
@@ -83,6 +111,16 @@ fn contours(@builtin(workgroup_id) group: vec3<u32>,
     let lane = group.z%4u;
     let start = group.xy*16u;
     if any(start >= row.extent*8u) { return; }
+    @if(REJECT_EMPTY) if empty_block(row, group.xy, thread) {
+        // Saved tiles are reused. Clear only valid destinations, including
+        // the partial block on an odd-sized actor rectangle.
+        let p = start + local.xy;
+        if all(p < row.extent * 8u) {
+            let dst = paint[row.actor].saved * 256u + address(row, p, lane);
+            saved[dst] = vec2<u32>(0u);
+        }
+        return;
+    }
     for (var i = thread; i < 576u; i += 256u) {
         let p = start+vec2<u32>(i%24u, i/24u)-4u;
         var z = 0.;

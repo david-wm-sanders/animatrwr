@@ -186,17 +186,19 @@ impl Tier {
         stream: &Stream,
         gpu: &RenderResources,
         plans: &[Plan],
-        scene: &Scene,
+        camera: &Camera,
+        draws: &[Instance],
         step: usize,
     ) {
-        let camera = &scene.views[0].camera;
-        let draws = scene.draws;
         if matches!(self.review, Review::Cowboy { .. }) {
             stream.live.opacity(gpu, self.review.opacity(step));
         }
         if !self.style.filtered() {
             return;
         }
+        // The paint table uses global actor IDs, even though each page
+        // projects only its local slice of draws.
+        assert_eq!(draws.len(), self.case.fixture.jobs.len());
         stream.paint(gpu, plans, |i| {
             let draw = &draws[i];
             let near = camera.projection.near;
@@ -386,6 +388,8 @@ impl Trial {
             'M' => (2048, "main"),
             'S' => (2048, "standard"),
             'E' => (2048, "enhanced"),
+            's' => (2048, "standard-reject"),
+            'e' => (2048, "enhanced-reject"),
             '5' => (4096, "chunk-4096"),
             _ => (u32::MAX, ""),
         };
@@ -395,6 +399,8 @@ impl Trial {
                     'M' => Style::Main,
                     'S' => Style::Standard,
                     'E' => Style::Enhanced,
+                    's' => Style::StandardReject,
+                    'e' => Style::EnhancedReject,
                     _ => Style::Classic,
                 },
                 chunk,
@@ -626,7 +632,8 @@ impl Runner {
             parts.mark(|c| &mut c.plans);
             self.stream
                 .update(gpu, &plans, || parts.mark(|c| &mut c.links));
-            tier.paint(&self.stream, gpu, &plans, &scenes[0], step);
+            let camera = &scenes[0].views[0].camera;
+            tier.paint(&self.stream, gpu, &plans, camera, &draws, step);
             parts.mark(|c| &mut c.uploads);
             let jobs = self.upload_poses(gpu, tier, &mut poses, step, &mut parts);
             let mut e = gpu.0.create_command_encoder(&default());

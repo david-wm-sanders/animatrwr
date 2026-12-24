@@ -4,7 +4,7 @@
 
 Use **10 million animated points at 60 FPS** as a stress test to expose bottlenecks. Choose production behaviour for typical gameplay, where we expect substantially fewer visible points. Weigh readability, effects, frame-time stability and memory on representative scenes. An outline style can justify a higher cost there even if it misses the stress target.
 
-**Next · [8D.3.7 · Restrict contour dispatch](#8d37--restrict-contour-dispatch)** — Standard is the primary standalone research path. Keep Enhanced for selective effects and Classic as the fallback and sharpness reference.
+**Next · [8D.3.7B · Compact dispatch](#8d37b--compact-dispatch-if-warranted)** — Standard is the primary standalone research path. Keep Enhanced for selective effects and Classic as the fallback and sharpness reference.
 
 ## Progress
 
@@ -51,7 +51,7 @@ Use **10 million animated points at 60 FPS** as a stress test to expose bottlene
 | 8D.3.5 | [Profile binning and CPU poses](#8d35--profile-binning-and-cpu-poses) | [Measured](#8d35-results) |
 | 8D.3.5B | [Improve skinning work distribution](#8d35b--improve-skinning-work-distribution) | [2,048 approved](#8d35b-results) |
 | 8D.3.6 | [Measure main-only rasterisation and outlines](#8d36--measure-main-only-rasterisation-and-outlines) | [Standard approved](#8d36-results) |
-| 8D.3.7 | [Restrict contour dispatch](#8d37--restrict-contour-dispatch) | Proposed · Measure wasted work first |
+| 8D.3.7 | [Restrict contour dispatch](#8d37--restrict-contour-dispatch) | [A approved](#8d37a-results) · [B next](#8d37b--compact-dispatch-if-warranted) |
 | 8D.4 | [E · Reduce tile size](#8d4--e--reduce-tile-size) | Pending |
 | 8D.5 | [C · Visit nearer depths first](#8d5--c--visit-nearer-depths-first) | Pending |
 | 8D.6 | [D · Reject hidden regions within a character](#8d6--d--reject-hidden-regions-within-a-character) | Pending |
@@ -1943,14 +1943,82 @@ The partial grid has fewer points than the full grid but covers 1,246,263 main s
 
 The [current dispatch](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/tests/standalone/raster/tiles/compact/scale/atlas/live/contours.rs) uses the page’s maximum width and height for every actor and all four samples. Groups outside an actor’s rectangle return early. Inside that rectangle the [filter](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/tests/standalone/raster/tiles/compact/scale/atlas/live/contours.wesl) loads a 24 × 24 neighbourhood to produce a 16 × 16 block, including where the actor has no visible surface.
 
-The partial-grid Vulkan Standard pilot logged 8,832 of 50,888 allocated 8 × 8 actor tiles with at least one candidate in phase zero (`tiles` and `lists` in `real-pilot-vulkan-partial-main/stderr.log`). That is 17.4% occupancy **before** testing winners or accounting for neighbouring ink. Four tiles share an output block. The fraction of workgroups we can skip is still unknown.
+The partial-grid Vulkan Standard pilot logged 8,832 of 50,888 allocated 8 × 8 actor tiles with at least one candidate in phase zero (`tiles` and `lists` in `real-pilot-vulkan-partial-main/stderr.log`). That is 17.4% occupancy **before** testing winners or accounting for neighbouring ink. Four tiles share an output block. Measure the skippable fraction over the full replay.
 
-- [ ] Count issued groups, out-of-bounds returns, in-bounds groups with no nearby candidates, groups supporting only exterior effects and groups with main winners. Separate each actor and sample. Start with the partial grid and 5,000 actors. Keep the full grid, close cowboy and dense clouds as controls.
-- [ ] Try a conservative early return using existing tile-list counts. For each aligned 16 × 16 block check its 2 × 2 tiles plus a one-tile ring, clipped to that actor. Skip the filter only if every list is empty. All lanes must agree before any workgroup barrier. Clear skipped output or prevent the resolver from reading it. Charge the clearing or bookkeeping.
-- [ ] If launch cost warrants it, compare a compact GPU list of active actor blocks and an indirect dispatch. Preserve the four samples and page offsets. Consider winner masks only if many nonempty lists produce no winners. Keep allocation unchanged initially to isolate scheduling.
-- [ ] Match each style’s own hashes, including movement, fades, cross-page overlap, a single blocked sample and disappearing contours. Compare complete frame median and p95 on both APIs, including list construction, filtering, delivery and resolve.
+##### 8D.3.7A — Measure and reject empty blocks
 
-**Review** — Decide whether to keep the simpler early return, adopt compact dispatch or retain dense dispatch. Consider sparse storage separately if padded winner memory remains a concern.
+- [x] Count issued groups, out-of-bounds returns, in-bounds groups with no nearby candidates, groups supporting only exterior effects and groups with main winners. Separate each actor and sample. Start with the partial grid and 5,000 actors. Keep the full grid, close cowboy and dense clouds as controls.
+- [x] Try a conservative early return using existing tile-list counts. For each aligned 16 × 16 block check its 2 × 2 tiles plus a one-tile ring, clipped to that actor. Skip the filter only if every list is empty. All lanes must agree before any workgroup barrier. Clear skipped output or prevent the resolver from reading it. Charge the clearing or bookkeeping.
+- [x] Match each style’s own hashes, including movement, fades, cross-page overlap, a single blocked sample and disappearing contours. Compare complete frame median and p95 on both APIs, including list construction, filtering, delivery and resolve.
+
+**Implementation.** The pilot [classifies each group](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/tests/standalone/raster/tiles/compact/scale/atlas/live/blocks.rs) from existing header, winner and filtered readbacks. For each actor and MSAA lane, split the groups into five disjoint sets. The reported totals sum all actors and lanes across all pages.
+
+| Category | Meaning |
+| --- | --- |
+| Outside | The page-wide dispatch exceeds this actor’s rectangle. Both variants already return here. |
+| Skip | No candidates in the clipped 4 × 4 ring and interior. Assert no main winner or saved opacity. |
+| Empty | Nearby candidates keep the group active, but the final block has no body or effect. |
+| Effects only | No main winner in this lane of the block, but ink or glow reached it. |
+| Body | At least one main winner, possibly with accompanying ink or glow. |
+
+The [shader](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/tests/standalone/raster/tiles/compact/scale/atlas/live/contours.wesl) checks up to 16 headers using four threads. A uniform workgroup decision protects the depth barriers. Skipped groups zero their own valid output lanes in place, so a re-used buffer cannot retain the previous frame’s outline. The check, synchronisation and writes are included in delivery time. This bounds the current four-pixel border. Revisit the ring before widening the kernel beyond one tile.
+
+##### 8D.3.7A results
+
+[Workgroup counts and timings](ref/plan_00025_contour_dispatch.csv) · base `3a64a9f` plus the standalone trial. The dense and early-return variants use the same actor rectangles, eight-byte saved samples, list capacity, launch dimensions and 2,048-point skinning cap. The trial reuses existing GPU buffers. It still launches every group but can skip the neighbourhood filter.
+
+**Findings.** The partial grid benefited most. Standard saved 0.679 ms on Vulkan and 0.829 ms on DX12 across the paired frame medians, comfortably above the maximum control differences of 0.018 and 0.048 ms. Both styles won all three pairs on both APIs. Enhanced saved 24.0% and 22.2% respectively. The effect border protected 3,799 Enhanced groups with visible ink or glow and no body.
+
+The close cowboy, five-character group and fading pair gained 7–12% in Standard. The DX12 fading pair’s p95 still rose from 0.736 to 0.790 ms. The full grid gained less and the far cowboy had no clear win. Neither ten-million-point case nor the five-page overlap skipped an in-bounds block. On 5,000 actors the Standard filter cost rose 4.1% on Vulkan and 4.8% on DX12. The frame changes in that case were within A/A variation.
+
+**Work avoided.** Counts below are per frame across all actors, pages and four MSAA lanes, averaged over four phases and rounded. The skip rate excludes groups already returning outside the actor rectangle. Effects-only groups show why the border matters.
+
+| Scene | Issued | Outside | Skipped | Skip rate | Standard effects only | Enhanced effects only |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Partial grid | 243,072 | 188,724 | 33,752 | 62.1% | 1,469 | 3,799 |
+| Full grid | 21,920 | 8,932 | 2,412 | 18.6% | 1,122 | 3,159 |
+| Near | 3,238 | 0 | 1,846 | 57.0% | 111 | 121 |
+| Far | 112 | 0 | 15 | 13.4% | 9 | 24 |
+| Group | 5,870 | 1,109 | 2,377 | 49.9% | 142 | 309 |
+| Fading pair | 4,058 | 245 | 1,945 | 51.0% | 126 | 148 |
+| 50 actors · 10 M | 26,640 | 144 | 0 | 0.0% | 505 | 715 |
+| 5,000 actors · 10 M | 120,000 | 12,700 | 0 | 0.0% | 9,793 | 19,083 |
+| Overlap · 5 M | 25,900 | 1,520 | 0 | 0.0% | 350 | 350 |
+
+**Standard timings in ms.** The filter column includes delivery and clearing skipped destinations. The frame columns show median / p95 serial wall intervals. The CSV includes Enhanced, GPU endpoints, binning, resolve, host setup, paired changes, A/A noise and win counts. GPU stages use separate timestamp replays.
+
+| Scene | API | Filter dense → early | Frame dense | Frame early | Paired wall change |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Partial grid | Vulkan | 1.397 → 0.716 | 2.996 / 3.348 | 2.332 / 2.546 | -22.5% |
+| Partial grid | DX12 | 2.087 → 1.257 | 3.969 / 4.336 | 3.137 / 3.449 | -20.9% |
+| Full grid | Vulkan | 0.321 → 0.287 | 1.877 / 2.071 | 1.787 / 1.960 | -5.1% |
+| Full grid | DX12 | 0.440 → 0.402 | 1.924 / 2.121 | 1.890 / 2.036 | -1.6% |
+| Near | Vulkan | 0.083 → 0.045 | 0.440 / 0.501 | 0.397 / 0.486 | -10.1% |
+| Near | DX12 | 0.109 → 0.061 | 0.579 / 0.721 | 0.526 / 0.598 | -9.0% |
+| Far | Vulkan | 0.014 → 0.014 | 0.320 / 0.405 | 0.317 / 0.359 | -0.4% |
+| Far | DX12 | 0.014 → 0.015 | 0.545 / 0.713 | 0.540 / 0.705 | -1.4% |
+| Group | Vulkan | 0.123 → 0.074 | 0.506 / 0.644 | 0.452 / 0.502 | -11.0% |
+| Group | DX12 | 0.164 → 0.103 | 0.677 / 0.802 | 0.593 / 0.690 | -12.0% |
+| Fading pair | Vulkan | 0.094 → 0.057 | 0.483 / 0.584 | 0.441 / 0.548 | -9.2% |
+| Fading pair | DX12 | 0.124 → 0.078 | 0.605 / 0.736 | 0.559 / 0.790 | -7.7% |
+| 50 actors · 10 M | Vulkan | 0.831 → 0.843 | 6.335 / 6.774 | 6.433 / 6.964 | +0.4% |
+| 50 actors · 10 M | DX12 | 1.083 → 1.117 | 7.221 / 7.710 | 7.302 / 7.702 | +1.2% |
+| 5,000 actors · 10 M | Vulkan | 2.720 → 2.831 | 16.545 / 17.277 | 16.892 / 17.519 | +1.4% |
+| 5,000 actors · 10 M | DX12 | 3.620 → 3.793 | 18.342 / 18.994 | 18.457 / 19.068 | +0.7% |
+| Overlap · 5 M | Vulkan | 0.716 → 0.726 | 3.857 / 4.208 | 3.907 / 4.176 | +1.0% |
+| Overlap · 5 M | DX12 | 0.956 → 0.984 | 4.124 / 4.529 | 4.188 / 4.559 | +1.6% |
+
+**Checks and reproducibility.** Use the [8D.3.6 workload](#8d36-results) and [approved phase hashes](ref/plan_00025_contour_trials.csv). Keep the same 1080p view, four samples, posed selection, packed B, P cores, release flags and serial supervisor limits on Vulkan and DX12. The `profile_tier` pilots use `RWR_TIER_ORDER=SsEe` with `RWR_TIER_PILOT=1` and `RWR_SAMPLE_WORK=1`. Uppercase is dense and lowercase enables the header check. Remove both pilot flags and time `SSsEEeeEEsSSSSsEEe` with `RWR_BIN_DETAIL=1`. Each of three blocks contains two dense controls and one trial per style. Compare the trial median against the mean of both control medians within that block and report the median paired change. A/A is the maximum absolute difference between control medians. Frame p95 pools 216 dense or 108 trial frames per style. Treat the grid replays and standalone serial timings as research evidence, independent of live viewer FPS.
+
+The first ten-page pilot stopped on a host indexing error. The previous review fixture passed page zero’s draw slice to the global paint table. The harness now passes all draws alongside the shared camera and checks that the table covers every job. The supervisor confirmed recovery. All reported runs used the corrected executable. Logs under `target/compute-rasterisation/3a64a9f/run-*` and `test-wall-*`. Binary SHA-256 `1e2368d1f22fc6110b532c374ada3076615d5bacd59191751b053f8e747ed07e`.
+
+**Verification.** All 1,584 comparisons matched the 144 reference entries by API, scene, style and phase. Both APIs agreed on the counts. The supervised `verify_actor_tiles` checks passed across a block boundary, with one blocked MSAA lane and after clearing every list while leaving stale winners and output in place. All 38 verification and comparison processes recovered. Peak observed board growth was 505 MiB. Release library tests passed 233 with 147 ignored. Formatting passed and release Clippy completed with 45 existing warnings.
+
+**Approved before B** — Retain A as the comparison for sparse views and dense filtering for packed scenes. No automatic threshold yet. The partial grid only filters 20,596 of 243,072 issued groups (8.5%) after both early returns. Try B there first, then check the close cowboy and dense controls. Compare against both paths including list construction, indirect dispatch and stale-output handling. The 188,724 outside groups already return cheaply, so removing 77.6% of launches alone does not predict the saving.
+
+##### 8D.3.7B — Compact dispatch if warranted
+
+- [ ] Compare a compact GPU list of active actor blocks and an indirect dispatch. Preserve the four samples and page offsets. Consider winner masks only if many nonempty lists produce no winners. Keep allocation unchanged initially to isolate scheduling. Consider sparse storage separately if padded winner memory remains a concern.
 
 ##### Binning experiments
 

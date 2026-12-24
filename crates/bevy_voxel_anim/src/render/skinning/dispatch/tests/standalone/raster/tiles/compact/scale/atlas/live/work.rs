@@ -51,6 +51,7 @@ impl Histogram {
 
 #[derive(Default)]
 pub(crate) struct Work {
+    pub(super) blocks: blocks::Probe,
     layers: [Layer; 2],
     // No sample, behind opaque, self-occluded, main only, outline only, both.
     pub(in super::super) points: [u64; 6],
@@ -191,6 +192,9 @@ impl Work {
             size: page.layout.size,
             opaque,
         };
+        if page.layout.style.filtered() {
+            self.blocks.begin(input.headers, input.winners);
+        }
         let regions = &page.layout.regions;
         // Bound the replay time between supervisor heartbeats. No GPU calls
         // on the workers, and no per-sample contention on a global counter.

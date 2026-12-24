@@ -1,5 +1,6 @@
 //! 8B.4. One resident actor page. Reserve the largest verified layout
 //! once and clear the entire cursor capacity before each padded scan.
+mod blocks;
 pub(super) mod contours;
 pub(crate) mod stream;
 pub(crate) mod work;
