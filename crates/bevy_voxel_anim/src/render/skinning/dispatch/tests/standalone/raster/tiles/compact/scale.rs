@@ -1,6 +1,7 @@
 //! Stage 8A. Describe future fixtures and bound a proposed tiled layout.
-//! Only metadata is created here. A fitting estimate is not GPU admission.
+//! The fixture module materialises the first tier for CPU preflight only.
 pub(super) mod atlas;
+pub(super) mod fixture;
 mod tests;
 
 use super::*;
@@ -11,14 +12,14 @@ const TILE_BYTES: u64 = SIDE as u64 * SIDE as u64 * SAMPLES * 8;
 const PAGE_POINTS: u32 = 1_000_000;
 
 #[derive(Clone, Copy, Debug)]
-enum Geometry {
+pub(super) enum Geometry {
     Shared,
     Synchronised,
     Unique,
 }
 
 #[derive(Clone, Copy, Debug)]
-enum Shape {
+pub(super) enum Shape {
     Dense,
     Many,
 }
@@ -124,7 +125,7 @@ struct Limits {
 }
 
 #[derive(Debug, PartialEq)]
-enum Stop {
+pub(super) enum Stop {
     View,
     Dispatch,
     Binding,

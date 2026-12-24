@@ -2,6 +2,7 @@
 //! Only the front end changes. Copy each draw's fixed rank range into
 //! the existing flat bins so the back end never sees a remapped point ID.
 mod paged;
+mod preflight;
 use super::*;
 
 #[test]

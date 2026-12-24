@@ -23,7 +23,7 @@ struct Probe<'a> {
     gather: ComputePipeline,
 }
 
-fn request(scene: &Scene, slot: usize) -> Request {
+pub(super) fn request(scene: &Scene, slot: usize) -> Request {
     let [x, y, right, bottom, _] = depth::query(&scene.actors[slot], &scene.views[0].camera);
     let pixels = if x < right && y < bottom {
         URect::new(x, y, right, bottom)

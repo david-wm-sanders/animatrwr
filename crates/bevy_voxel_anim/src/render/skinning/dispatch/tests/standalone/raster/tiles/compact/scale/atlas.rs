@@ -310,3 +310,51 @@ impl Kernels {
         })
     }
 }
+
+// One live page only. Reserve every ID for the worst legal footprint,
+// even when this particular pose uses far fewer. Recheck before every
+// upload. A larger fixture needs a separate multi-page lifetime model.
+pub(crate) fn single_page_bytes(
+    size: UVec2,
+    requests: &[Request],
+    source: u64,
+    poses: u64,
+    ceiling: u64,
+) -> Result<(u64, u64), Stop> {
+    let limits = Limits {
+        binding: 128 * MIB,
+        groups: 65_535,
+        dimension: 8192,
+    };
+    let points = requests
+        .iter()
+        .try_fold(0u32, |n, r| n.checked_add(r.points).ok_or(Stop::Overflow))?;
+    if points > PAGE_POINTS {
+        return Err(Stop::Budget);
+    }
+    let layout = Layout::new(size, requests, points * 2 * 4, &limits)?;
+    let actors = u64::try_from(requests.len()).map_err(|_| Stop::Overflow)?;
+    let jobs = actors * 16;
+    let draws = actors * size_of::<Draw>() as u64;
+    let directory = actors * size_of::<Region>() as u64;
+    let view = u64::from(size.element_product()) * 16;
+    let centres = u64::from(points) * 16;
+    let params = size_of::<Draw>() as u64;
+    // Live sources and changing pose, job, directory and projection uploads
+    // must fit the existing 32 MiB transfer allowance without extra staging.
+    let upload = [source, poses, jobs, draws, directory, params]
+        .into_iter()
+        .try_fold(0u64, |n, bytes| n.checked_add(bytes).ok_or(Stop::Overflow))?;
+    if upload > 32 * MIB {
+        return Err(Stop::Budget);
+    }
+    let total = layout
+        .buffers
+        .into_iter()
+        .chain([upload, centres, view, view, layout.winners, 64 * MIB])
+        .try_fold(0u64, |n, bytes| n.checked_add(bytes).ok_or(Stop::Overflow))?;
+    if total > ceiling {
+        return Err(Stop::Budget);
+    }
+    Ok((layout.winners / TILE_BYTES, total))
+}

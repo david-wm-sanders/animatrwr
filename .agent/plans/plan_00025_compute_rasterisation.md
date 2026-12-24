@@ -4,7 +4,7 @@
 
 Can we render **10 million animated points at 60 FPS** while keeping the silhouettes, colours, internal outlines and transparent captures of the billboard renderer? Treat this as a research target. Establish how the cost changes with point count, screen coverage, animation and camera count before choosing a production path.
 
-**Next · [Review composition across pages](#8b2-results)** — Scale staged skinning with CPU posed boxes, compact 8-byte winners and full-detail Classic outlines at 4× MSAA. Retain the [unculled control](#stage-8-handover).
+**Next · [Review matched workloads](#8b3-results)** — Scale staged skinning with CPU posed boxes, compact 8-byte winners and full-detail Classic outlines at 4× MSAA. Retain the [unculled control](#stage-8-handover).
 
 ## Progress
 
@@ -39,8 +39,8 @@ Can we render **10 million animated points at 60 FPS** while keeping the silhoue
 | 8B | [Compare workloads at one million points](#8b--compare-workloads-at-one-million-points) | In progress |
 | 8B.1 | [Store independent tiled winners](#8b1--store-independent-tiled-winners) | [Verified](#8b1-results) |
 | 8B.2 | [Verify composition across pages](#8b2--verify-composition-across-pages) | [Verified](#8b2-results) |
-| 8B.3 | [Generate and animate matched workloads](#8b3--generate-and-animate-matched-workloads) | Next after review |
-| 8B.4 | [Measure one million points](#8b4--measure-one-million-points) | Pending |
+| 8B.3 | [Generate and animate matched workloads](#8b3--generate-and-animate-matched-workloads) | [Verified on CPU](#8b3-results) |
+| 8B.4 | [Measure one million points](#8b4--measure-one-million-points) | Next after review |
 | 8B.5 | [Review before scaling](#8b5--review-before-scaling) | Pending |
 | 8C | [Scale through ten million points](#8c--scale-through-ten-million-points) | Pending |
 | 8D | [Investigate measured bottlenecks](#8d--investigate-measured-bottlenecks) | Conditional |
@@ -1344,8 +1344,31 @@ Follow the [approved 8A settings](#8a-review-proposal). Work in the standalone c
 
 #### 8B.3 — Generate and animate matched workloads
 
-- [ ] Populate the [8A descriptors](#8a-results) with complete point data. Compare five dense actors and 500 smaller actors at equal point count and comparable coverage. Include unique geometry, repeated geometry with independent clip phases, synchronised playback and a vanilla reference.
-- [ ] Use [Plan 18’s pose workloads](plan_00018_voxel_rendering.md#establish-the-cpu-reference). Record the evaluator, actual projected widths, changing bounds, retained tile counts and overlap. Preflight measured capacities and transient allocations before admitting the next case.
+- [x] Populate the [8A descriptors](#8a-results) with complete point data. Compare five dense actors and 500 smaller actors at equal point count and comparable coverage. Include unique geometry, repeated geometry with independent clip phases, synchronised playback and a vanilla reference.
+- [x] Use [Plan 18’s pose workloads](plan_00018_voxel_rendering.md#establish-the-cpu-reference). Record the evaluator, actual projected widths, changing bounds, retained tile counts and overlap. Preflight measured capacities and transient allocations before admitting the next case.
+
+##### 8B.3 results
+
+**CPU preflight · `8af21a0` plus 8B.3.** The [fixture generator](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/tests/standalone/raster/tiles/compact/scale/fixture.rs) materialises the 8A ranges, packs the source points and builds one skin job per actor. All 52 [measurement rows](ref/plan_00025_scale_workloads.csv) reproduced exactly. Each synthetic view retained **1,000,000 point instances**. The separate vanilla control retained the pink cowboy’s 1,923 original points.
+
+- **Motion.** The serial CPU `PoseSampler` uses default local transport (150°–175°) and reuses guides. Sample four quarter cycles of vanilla `running` (0.9 clip seconds at 1.6×). Independent clocks are evenly spaced over the loop. All 5 or 500 pose tables were distinct at every sample. Synchronised jobs share one pose. Keep a single clip and speed here to isolate pose count. The broader mixed-clip and speed study stays in Plan 18.
+- **Geometry.** The cowboy uses unmodified skin matrices. Synthetic horizontal bands follow the same 17 bones with 1% of each rotation and 1.5% of its translation to keep the lattice inside its cells. Account for this extra remapping separately when timing. Unique sources shift selected depth columns by one unit and vary colours. Shared and synchronised cases reuse one source.
+- **Matching.** The first 45° camera produced about 51% versus 57% coverage with unintended overlap over 16% of the small-actor viewport. Both layouts now use identical rest XY centres with four vacant coordinates between cells. Use a fixed 4.5° vertical field of view at Z = 5,500 looking at the origin, 1920 × 1080, Classic 4× MSAA. The [CPU checks](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/tests/standalone/raster/tiles/compact/surface/review/timing/culling/cases/verify/preflight.rs) project both layers at 1/256 px precision and count the union of the outer footprints at the four sample positions.
+
+| Nominal layout | View samples covered | Retained 8 × 8 tiles | Estimated GPU payload |
+| --- | ---: | ---: | ---: |
+| 5 × 200,000 | 35.36–35.43% | 16,725–16,875 | 253.2–259.6 MiB |
+| 500 × 2,000 | 35.15–35.66% | 21,152–21,280 | 260.6–268.91 MiB |
+
+No nominal sample belonged to multiple actors. Paired coverage differences stayed below 0.0524 percentage points for shared sources, 0.0295 for unique and 0.2331 for synchronised playback. All five dense pixel rectangles changed during the sampled loop. In the small layout 483 shared, 408 unique and all 500 synchronised rectangles changed. Pixel rounding can leave a moving actor’s rectangle unchanged.
+
+**Overlap control.** Move the second actor 60% towards the first and 2 units forwards. The area covered by multiple actors was 4.18–4.22% of all samples for dense actors and about 0.038% for small actors. Compare this change **within each layout**. Overlapping one pair affects very different fractions of the two populations.
+
+**Capacity.** Synthetic widths spanned 3.74–4.76 px, including outlines. Both layers used 4.65–4.69 million of the 8 million reserved tile references. Each sampled configuration fit one page with 128 MiB per binding. The [page estimate](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/tests/standalone/raster/tiles/compact/scale/atlas.rs) charges actual directories and padded tiles, source, poses, jobs, draw parameters, centres, candidates, scan scratch, full list capacity, depth, linear output and two 32 MiB transfer allowances. A one-byte budget deficit fails. These are payload estimates. Driver allocations, extra staging, compositor scratch and observed VRAM still need the GPU pilot.
+
+**Reproduce** with [7A’s release build](#7a-results), set `RWR_DIR` and run the library test executable with `--ignored --nocapture --test-threads=1 verify_scale_workloads`. Logs are under `target/compute-rasterisation/8af21a0/{initial,matched,repeat}.log`. Release library tests passed (222 active, 140 ignored), workspace formatting passed and focused Clippy retained 45 existing warnings.
+
+**Review before 8B.4.** Carry the matched camera and nominal fixtures forward. Recheck changing bounds, GPU list counts, widths and available memory before timing. Keep the 8B.2 dense verification bridge outside the throughput path. No GPU allocation or performance qualification in 8B.3.
 
 #### 8B.4 — Measure one million points
 
