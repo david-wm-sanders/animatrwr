@@ -3,6 +3,7 @@
 mod bindings;
 mod check;
 mod table;
+mod tier;
 use super::*;
 use clock::{Clock, N, WARM};
 use preflight::{CEILING, HD};

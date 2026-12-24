@@ -1,0 +1,358 @@
+//! Stage 8C. Independent clocks and shared geometry. All actor slots are
+//! global, but centres, job destinations and projected ranks restart per page.
+use super::*;
+use scale::atlas::live::stream::{Capacity, Stream};
+
+struct Tier {
+    case: Case,
+    pages: usize,
+    size: UVec2,
+    expansion: f32,
+}
+
+impl Tier {
+    fn load() -> Self {
+        let pages = std::env::var("RWR_PAGES").unwrap().parse().unwrap();
+        let (scale, expansion) = match pages {
+            1 => (HD, 1.),
+            5 => (HD * 2, 2.),
+            10 => (UVec2::new(5376, 3024), 2.8),
+            _ => panic!("unqualified tier"),
+        };
+        let size = if std::env::var_os("RWR_FIXED_DENSITY").is_some() {
+            scale
+        } else {
+            HD
+        };
+        let (shape, mode) = match std::env::var("RWR_SCALE").as_deref() {
+            Ok("Dense") => (Shape::Dense, Mode::Persistent),
+            Ok("Many") => (Shape::Many, Mode::Batched),
+            _ => panic!("expected Dense or Many"),
+        };
+        let (model, clip) = running_cowboy();
+        let fixture = Fixture::scaled(count(pages) * 1_000_000, shape, Geometry::Shared);
+        let name = format!("{pages}M-{shape:?}-{}", size.x);
+        eprintln!("tier,{name},{}", fixture.jobs.len());
+        let case = Case {
+            model,
+            clip,
+            name,
+            fixture,
+            mode,
+            motion: Motion::Fixed,
+            overlap: std::env::var_os("RWR_CROSS_PAGE").is_some(),
+        };
+        Self {
+            case,
+            pages,
+            size,
+            expansion,
+        }
+    }
+
+    fn per_page(&self) -> usize {
+        self.case.fixture.jobs.len() / self.pages
+    }
+
+    fn draws(&self, poses: &[[Mat4; MAX_BONES]]) -> Vec<Instance> {
+        let mut draws = self.case.fixture.draws(poses, false);
+        if self.case.overlap {
+            // Put an actor from the next page over the first one. Resolve
+            // must preserve both, even when their source points are shared.
+            assert!(self.pages > 1);
+            draws[self.per_page()].world.w_axis = draws[0].world.w_axis + Vec4::new(4., 0., 2., 0.);
+        }
+        draws
+    }
+
+    fn scenes<'a>(&self, draws: &'a [Instance], cull: bool) -> Vec<Scene<'a>> {
+        draws
+            .chunks_exact(self.per_page())
+            .zip(self.case.fixture.bounds.chunks_exact(self.per_page()))
+            .map(|(chunk, bounds)| {
+                let mut camera = preflight::camera();
+                camera.size = self.size;
+                if self.pages > 1 {
+                    camera.projection.fov =
+                        2. * ((camera.projection.fov * 0.5).tan() * self.expansion).atan();
+                }
+                let scene = Scene::with_culling(
+                    chunk,
+                    posed_bounds(chunk, bounds),
+                    vec![View::new(camera, vec![true; chunk.len()])],
+                    cull,
+                );
+                assert_eq!(scene.counts(0), (chunk.len(), 1_000_000));
+                scene
+            })
+            .collect()
+    }
+
+    fn plans(&self, scenes: &[Scene], limits: &wgpu::Limits) -> Vec<Plan> {
+        assert_eq!(scenes.len(), self.pages);
+        scenes
+            .iter()
+            .enumerate()
+            .map(|(i, scene)| {
+                let requests: Vec<_> = (0..self.per_page())
+                    .map(|slot| {
+                        let mut request = paged::request(scene, slot);
+                        request.actor += count(i * self.per_page());
+                        request
+                    })
+                    .collect();
+                Plan::new(self.size, &requests, limits)
+            })
+            .collect()
+    }
+
+    fn capacity(&self, limits: &wgpu::Limits) -> Capacity {
+        let mut sampler = crate::PoseSampler::default();
+        let fixture = &self.case.fixture;
+        let mut frames = Vec::new();
+        for step in 0..PHASE_COUNT {
+            let poses = self.case.animate(&mut sampler, step);
+            assert_eq!(poses.len(), fixture.jobs.len());
+            let draws = self.draws(&poses);
+            frames.push(self.plans(&self.scenes(&draws, true), limits));
+        }
+        let cap = Capacity::new(frames);
+        cap.validate(
+            limits,
+            size_of_val(&*fixture.packed) as u64,
+            fixture.jobs.len() as u64 * size_of::<[Mat4; MAX_BONES]>() as u64,
+            CEILING,
+        );
+        cap
+    }
+}
+
+struct Batch {
+    skin: BindGroup,
+    jobs: Buffer,
+    projection: Projection,
+}
+
+impl Batch {
+    fn encode(
+        &mut self,
+        pipes: &Pipelines,
+        scratch: &Scratch,
+        scene: &Scene,
+        rows: &[[u32; 4]],
+        e: &mut Encoder,
+        mark: &mut dyn FnMut(&mut Encoder),
+    ) {
+        let gpu = &pipes.renderer.gpu;
+        gpu.1
+            .write_buffer(&self.jobs, 0, bytemuck::cast_slice(rows));
+        let mut replay = Replay::default();
+        replay.pass(
+            SKIN,
+            pipes.renderer.skin.as_ref().unwrap(),
+            self.skin.clone(),
+            count(rows.len()),
+        );
+        match &mut self.projection {
+            Projection::Persistent(slots) => {
+                slots.project(pipes, scratch, scene, &mut replay);
+            }
+            Projection::Table(table) => {
+                table.project(pipes, scratch, scene, &mut replay);
+            }
+            Projection::Fresh => unreachable!(),
+        }
+        replay.run(e, mark);
+    }
+}
+
+struct Runner {
+    scratch: Scratch,
+    bones: Buffer,
+    batches: Vec<Batch>,
+    stream: Stream,
+    status: Buffer,
+}
+
+impl Runner {
+    fn new(tier: &Tier, pipes: &Pipelines) -> Self {
+        let r = &pipes.renderer;
+        let gpu = &r.gpu;
+        let cap = tier.capacity(&gpu.0.limits());
+        let fixture = &tier.case.fixture;
+        let poses = tier.case.animate(&mut crate::PoseSampler::default(), 0);
+        let draws = tier.draws(&poses);
+        let scratch = Scratch::new(r, &fixture.points, &draws[..tier.per_page()], 1);
+        let bones = writable(gpu, size_of_val(poses.as_slice()) as u64);
+        let sources = r.storage(bytemuck::cast_slice(&fixture.jobs));
+        let batches = draws
+            .chunks_exact(tier.per_page())
+            .map(|chunk| {
+                let jobs = writable(gpu, chunk.len() as u64 * 16);
+                let skin = bind(
+                    gpu,
+                    r.skin.as_ref().unwrap(),
+                    &[
+                        (0, &scratch.points),
+                        (1, &bones),
+                        (2, &jobs),
+                        (3, &scratch.centres),
+                    ],
+                );
+                let projection = if tier.case.mode == Mode::Batched {
+                    Projection::Table(table::Table::new(pipes, &scratch, chunk, true).unwrap())
+                } else {
+                    Projection::Persistent(bindings::Persistent::new(pipes, &scratch, chunk))
+                };
+                Batch {
+                    skin,
+                    jobs,
+                    projection,
+                }
+            })
+            .collect();
+        let stream = Stream::new(r, cap, &scratch.points, &sources, &scratch.records[0]);
+        let status = writable(gpu, 4 * u64::from(count((WARM + 2 * N) * tier.pages)));
+        Self {
+            scratch,
+            bones,
+            batches,
+            stream,
+            status,
+        }
+    }
+
+    fn run(&mut self, app: &mut App, pipes: &Pipelines, tier: &Tier, cull: bool, pilot: bool) {
+        let gpu = &pipes.renderer.gpu;
+        let mut labels = [SKIN, PROJECT_VIEW, BIN, SHADE_VIEW, GATHER].repeat(tier.pages);
+        labels.push(RESOLVE);
+        let phases = labels.len();
+        let mut clock = Clock::phases(gpu, labels);
+        let mut sampler = crate::PoseSampler::default();
+        let mut cpu = Vec::new();
+        let start = gpu_benchmark::completed(app);
+        let frames = if pilot { PHASE_COUNT } else { WARM + 2 * N };
+        let variant = if cull { "posed" } else { "all" };
+        for step in 0..frames {
+            let detailed = step >= WARM + N;
+            let sample = step.saturating_sub(WARM) % N;
+            let base = sample * (phases + 3) + usize::from(detailed) * 2;
+            let stamp = |e: &mut Encoder, index| {
+                if step >= WARM {
+                    e.write_timestamp(&clock.queries, count(base + index));
+                }
+            };
+            let now = Instant::now();
+            let mut poses = tier.case.animate(&mut sampler, step);
+            let pose_ns = now.elapsed().as_nanos();
+            let draws = tier.draws(&poses);
+            let scenes = tier.scenes(&draws, cull);
+            let plans = tier.plans(&scenes, &gpu.0.limits());
+            self.stream.update(gpu, &plans);
+            let shift = step % poses.len();
+            poses.rotate_right(shift);
+            gpu.1
+                .write_buffer(&self.bones, 0, bytemuck::cast_slice(&poses));
+            let mut jobs = tier.case.fixture.jobs.clone();
+            for job in &mut jobs {
+                job[1] %= 1_000_000;
+                job[3] = count((job[3] as usize + shift) % poses.len());
+            }
+            let mut e = gpu.0.create_command_encoder(&default());
+            stamp(&mut e, 0);
+            let mut index = 0;
+            let mut mark = |e: &mut Encoder| {
+                index += 1;
+                if detailed {
+                    stamp(e, index);
+                }
+            };
+            let mut offset = 0;
+            let mut audit = pilot.then(|| check::Oracle::new(tier.size));
+            for (i, plan) in plans.into_iter().enumerate() {
+                let batch = &mut self.batches[i];
+                let first = i * tier.per_page();
+                let rows = &jobs[first..first + tier.per_page()];
+                batch.encode(pipes, &self.scratch, &scenes[i], rows, &mut e, &mut mark);
+                self.stream.draw(&mut e, i, plan, &mut offset, &mut mark);
+                self.stream
+                    .live
+                    .log_status(&mut e, &self.status, count(step * tier.pages + i));
+                // Pilots inspect each rank before recycling the scratch.
+                // Timed frames submit the complete view once.
+                if let Some(oracle) = &mut audit {
+                    gpu.1.submit([e.finish()]);
+                    oracle.page(
+                        gpu,
+                        &self.scratch.records[0],
+                        rows,
+                        first,
+                        self.stream.live.validate(gpu),
+                    );
+                    e = gpu.0.create_command_encoder(&default());
+                }
+            }
+            self.stream.resolve(&mut e);
+            mark(&mut e);
+            assert_eq!(index, phases);
+            if !detailed {
+                stamp(&mut e, 1);
+            }
+            let command = e.finish();
+            let encode_ns = now.elapsed().as_nanos();
+            gpu.1.submit([command]);
+            app.update();
+            let wall = now.elapsed().as_nanos();
+            if (WARM..WARM + N).contains(&step) {
+                clock.wall.push(wall);
+                cpu.push((pose_ns, encode_ns));
+            }
+            if !pilot && step == 0 {
+                eprintln!("reveal,{variant},{wall}");
+            }
+            if step < PHASE_COUNT {
+                let overlap = check::image(gpu, &self.stream.live.output, tier.size, step, audit);
+                if pilot && tier.case.overlap {
+                    assert!(overlap > 0);
+                }
+            }
+        }
+        assert_eq!(gpu_benchmark::completed(app) - start, count(frames));
+        assert!(words(gpu, &self.status).iter().all(|&s| s == 0));
+        if !pilot {
+            for (sample, (pose, encode)) in cpu.iter().enumerate() {
+                eprintln!("cpu,{variant},{sample},{pose},{encode}");
+            }
+            clock.report(gpu, &tier.case.name, variant);
+        }
+    }
+}
+
+#[test]
+#[ignore = "CPU preflight for one RWR_PAGES and RWR_SCALE tier"]
+fn preflight_tier() {
+    let limits = wgpu::Limits {
+        max_storage_buffer_binding_size: CEILING,
+        max_buffer_size: CEILING,
+        ..default()
+    };
+    Tier::load().capacity(&limits);
+}
+
+#[test]
+#[ignore = "8C supervised pilot or paired full-detail playback"]
+fn profile_tier() {
+    profile(|app, pipes| {
+        let tier = Tier::load();
+        let mut runner = Runner::new(&tier, pipes);
+        if std::env::var_os("RWR_TIER_PILOT").is_some() {
+            runner.run(app, pipes, &tier, true, true);
+        } else {
+            let sequence = std::env::var("RWR_TIER_ORDER").unwrap();
+            for mode in sequence.chars() {
+                assert!(matches!(mode, 'A' | 'P'));
+                runner.run(app, pipes, &tier, mode == 'P', false);
+            }
+        }
+    });
+}

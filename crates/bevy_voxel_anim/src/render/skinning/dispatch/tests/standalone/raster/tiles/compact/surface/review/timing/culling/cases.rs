@@ -18,8 +18,17 @@ struct Scene<'a> {
 
 impl<'a> Scene<'a> {
     fn new(draws: &'a [Instance], actors: Vec<Character>, views: Vec<View>) -> Self {
+        Self::with_culling(draws, actors, views, true)
+    }
+
+    fn with_culling(
+        draws: &'a [Instance],
+        actors: Vec<Character>,
+        views: Vec<View>,
+        cull: bool,
+    ) -> Self {
         let eligible = Masks::build(&views, &actors, false);
-        let visible = Masks::build(&views, &actors, true);
+        let visible = Masks::build(&views, &actors, cull);
         Self {
             draws,
             actors,

@@ -1,5 +1,6 @@
 //! 8B.4. One resident actor page. Reserve the largest verified layout
 //! once and clear the entire cursor capacity before each padded scan.
+pub(crate) mod stream;
 use super::*;
 
 const RESOLVE: &str = include_str!("live.wesl");
@@ -44,6 +45,21 @@ pub(crate) struct Live {
     pub(crate) output: Buffer,
 }
 
+fn append_links(layout: &Layout, heads: &mut [u32], links: &mut Vec<[u32; 2]>) {
+    let base = links.len();
+    let stride = layout.size.x.div_ceil(SIDE);
+    for row in &layout.regions {
+        assert_eq!(base + row.base as usize, links.len());
+        for y in 0..row.extent.y {
+            for x in 0..row.extent.x {
+                let slot = ((row.origin.y + y) * stride + row.origin.x + x) as usize;
+                links.push([row.actor, heads[slot]]);
+                heads[slot] = u32::try_from(links.len()).unwrap();
+            }
+        }
+    }
+}
+
 impl Live {
     pub(crate) fn new(
         renderer: &Rasteriser,
@@ -51,6 +67,17 @@ impl Live {
         points: &Buffer,
         jobs: &Buffer,
         records: &Buffer,
+    ) -> Self {
+        Self::allocate(renderer, plan, points, jobs, records, None)
+    }
+
+    fn allocate(
+        renderer: &Rasteriser,
+        plan: Plan,
+        points: &Buffer,
+        jobs: &Buffer,
+        records: &Buffer,
+        retained: Option<&Buffer>,
     ) -> Self {
         let gpu = &renderer.gpu;
         let size = plan.0.size;
@@ -69,7 +96,8 @@ impl Live {
         let page = Page::prepare(renderer, &kernels, plan.0, records, &depth).unwrap();
         let resolve = kernel(gpu, RESOLVE, "resolve_screen", None);
         let heads = allocate(u64::from(size.map(|x| x.div_ceil(SIDE)).element_product()) * 4);
-        let links = allocate(page.winners.size() / TILE_BYTES * 8);
+        let winners = retained.unwrap_or(&page.winners);
+        let links = allocate(winners.size() / TILE_BYTES * 8);
         let output = allocate(pixels * 16);
         let view = gpu.0.create_buffer_with_data(&BufferInitDescriptor {
             label: None,
@@ -85,7 +113,7 @@ impl Live {
                 (2, points),
                 (3, &heads),
                 (4, &links),
-                (5, &page.winners),
+                (5, winners),
                 (6, &output),
             ],
         );
@@ -113,17 +141,7 @@ impl Live {
         assert_eq!(layout.buffers[0], self.page.layout.buffers[0]);
         let mut heads = vec![0u32; usize::try_from(self.heads.size() / 4).unwrap()];
         let mut links = Vec::with_capacity(usize::try_from(layout.winners / TILE_BYTES).unwrap());
-        let stride = layout.size.x.div_ceil(SIDE);
-        for row in &layout.regions {
-            assert_eq!(row.base as usize, links.len());
-            for y in 0..row.extent.y {
-                for x in 0..row.extent.x {
-                    let slot = ((row.origin.y + y) * stride + row.origin.x + x) as usize;
-                    links.push([row.actor, heads[slot]]);
-                    heads[slot] = u32::try_from(links.len()).unwrap();
-                }
-            }
-        }
+        append_links(&layout, &mut heads, &mut links);
         before_upload();
         gpu.1
             .write_buffer(&self.heads, 0, bytemuck::cast_slice(&heads));
@@ -144,13 +162,17 @@ impl Live {
     ) {
         self.page.encode_timed(e, &self.kernels, &mut stamp);
         stamp(e);
+        self.resolve(e);
+        stamp(e);
+    }
+
+    fn resolve(&self, e: &mut wgpu::CommandEncoder) {
         dispatch(
             e,
             &self.resolve,
             &self.group,
             self.page.layout.size.map(|n| n.div_ceil(SIDE)).extend(1),
         );
-        stamp(e);
     }
 
     pub(crate) fn log_status(&self, e: &mut wgpu::CommandEncoder, log: &Buffer, index: u32) {

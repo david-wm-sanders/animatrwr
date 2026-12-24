@@ -4,7 +4,7 @@
 
 Can we render **10 million animated points at 60 FPS** while keeping the silhouettes, colours, internal outlines and transparent captures of the billboard renderer? Treat this as a research target. Establish how the cost changes with point count, screen coverage, animation and camera count before choosing a production path.
 
-**Next · [8C · Preflight five million points](#8c--scale-through-ten-million-points)** — Scale staged skinning with CPU posed boxes, compact 8-byte winners and full-detail Classic outlines at 4× MSAA. Retain the [unculled control](#stage-8-handover).
+**Next · [8D · Investigate sample shading](#8d--investigate-measured-bottlenecks)** — [8C](#8c-results) verified ten million points. Sample shading alone exceeded the frame budget at that tier.
 
 ## Progress
 
@@ -43,8 +43,8 @@ Can we render **10 million animated points at 60 FPS** while keeping the silhoue
 | 8B.4 | [Measure one million points](#8b4--measure-one-million-points) | [Measured](#8b4-results) |
 | 8B.5 | [Review before scaling](#8b5--review-before-scaling) | [Reviewed](#8b5-results) |
 | 8B.6 | [Isolate projection overhead](#8b6--isolate-projection-overhead) | [8B.6a](#8b6a-results) · [8B.6b](#8b6b-results) · [8B.6c approved](#8b6c-results) |
-| 8C | [Scale through ten million points](#8c--scale-through-ten-million-points) | Next |
-| 8D | [Investigate measured bottlenecks](#8d--investigate-measured-bottlenecks) | Conditional |
+| 8C | [Scale through ten million points](#8c--scale-through-ten-million-points) | [Measured through ten million](#8c-results) |
+| 8D | [Investigate measured bottlenecks](#8d--investigate-measured-bottlenecks) | Next |
 | 8E | [Probe higher tiers where safe](#8e--probe-higher-tiers-where-safe) | Conditional |
 | 8F | [Verify and review](#8f--verify-and-review) | Pending · D |
 | 9 | [Integrate with Bevy](#stage-9--integrate-with-bevy) | Conditional |
@@ -1548,9 +1548,56 @@ All 122 final processes passed and recovered (96 timed runs, 24 diagnostics and 
 
 ### 8C — Scale through ten million points
 
-- [ ] Progress through 1, 5 and 10 million point instances on both backends. Reuse the qualified 8B run where comparable. Preflight each increase, admit a supervised pilot and verify recovery before timing. Stop at the first unsupported tier.
-- [ ] Test fixed resolution and fixed projected density separately. Report character and pose counts, projected sizes, overlap, sample coverage, main and outline work, retained capacity and actual VRAM growth. Keep subpixel and heavily occluded cases distinct from the target workload.
-- [ ] Repeat the full-detail control with and without posed culling. Report the first reveal and steady playback separately. Track the most expensive phase as scale changes.
+- [x] Progress through 1, 5 and 10 million point instances on both backends. Reuse the qualified 8B run where comparable. Preflight each increase, admit a supervised pilot and verify recovery before timing. Stop at the first unsupported tier.
+- [x] Test fixed resolution and fixed projected density separately. Report character and pose counts, projected sizes, overlap, sample coverage, main and outline work, retained capacity and actual VRAM growth. Keep subpixel and heavily occluded cases distinct from the target workload.
+- [x] Repeat the full-detail control with and without posed culling. Report the first reveal and steady playback separately. Track the most expensive phase as scale changes.
+
+#### 8C results
+
+Based on `ec6b493`. The [scale harness](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/tests/standalone/raster/tiles/compact/surface/review/timing/culling/cases/verify/million/tier.rs) streams whole actors through one million points of scratch. Each page reuses centres, projected ranks, cursors, headers and tile lists. Copy its live 8-byte winners into the view-wide buffer before reuse. Resolve once with global actor indices, including ties across page boundaries.
+
+- [x] Verify the four one-million-point pilots against the 8B.6c fixed-view hashes. All four animation phases matched per backend and layout.
+- [x] Preflight five million points, then run both layouts at 1080p and 4K on Vulkan and DX12. All eight pilots recovered. Peak estimated payload was 676 MiB.
+- [x] Check sample coverage and deliberate cross-page overlap separately from throughput.
+- [x] Verify the five-million-point series before admitting ten million.
+
+**Validation.** Count the union of all four sample lanes from the projected outline rectangles, which contain their mains. Count an overlap once per sample with two or more distinct actors. Independently check the footprint bounds of every main and outline and compare total tile references with the GPU scan. At the centre pixel of each 8 × 8 tile, reconstruct the four sample winners from the projected records and check the resolved pixel within 0.000001 per channel. Hash the complete RGBA32F output for all four phases. This tests the resolver independently of its bins and winners, but still relies on GPU projection.
+
+In a separate five-million-point 1080p pilot, translate the first actor on page two over actor zero with an offset of (4, 0, 2). Both APIs passed the cross-page colour checks. The Vulkan poses shared 129,274–130,277 samples. Exclude this deliberate overlap from timings.
+
+**Method.** Shared source with independent animation phases, 200,000 points per dense patch or 2,000 per small actor. Use persistent projection for dense actors and batched projection for many actors. Keep the 8B long lens at one million. Multiply the tangent of half the field of view by 2 and 2.8 as the patch grid grows to 10 and 14 columns. At 1920 × 1080 the points shrink. Scaling both viewport dimensions by the same factor instead preserves point size. The vacant tail changes, so constant projected width does not imply constant total coverage.
+
+One process per API, layout and resolution. Use 12 warm-up, 36 wall and 36 phase frames per run. Start with three posed/posed pairs to measure variation. Alternate posed/all, all/posed and posed/all on the same resident buffers. Both paths still compute posed boxes for the tile directory. Only the frustum test changes and every actor must survive. Record the first frame after allocation separately from the first frame of each replay. The serial wall interval starts before pose sampling and ends after GPU completion. The detailed GPU replay times skinning, projection, binning, sample shading, saving winners and the final resolve. Inspect all four frame hashes during warm-up and every page status after each run.
+
+**Results.** The RTX 5070 Ti verified ten million point instances on Vulkan and DX12. **One million was the largest tested tier below 16.67 ms p95.** Every five- and ten-million-point case missed that target. This standalone staged renderer uses 4× MSAA, Classic main and outline layers and an empty opaque background. It does not include viewer integration, presentation or unrelated scene work.
+
+Wall time in ms, **median / nearest-rank p95** across 108 measured frames per column and row. Posed applies the CPU frustum test. All bypasses that test. Each actor has an independent pose. See the [scale measurements](ref/plan_00025_scale.csv) for all 40 results including per-pair medians, timings by phase, allocations, measured growth and four image hashes per case.
+
+| Million points | Width (px) | Actors | Vulkan posed | Vulkan all | DX12 posed | DX12 all |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 1920 | 5 | 4.17 / 5.69 | 4.19 / 5.59 | 4.82 / 7.22 | 4.87 / 7.19 |
+| 1 | 1920 | 500 | 5.28 / 7.55 | 5.23 / 6.54 | 5.38 / 6.77 | 5.42 / 6.75 |
+| 5 | 1920 | 25 | 16.99 / 18.92 | 17.23 / 24.49 | 19.11 / 20.93 | 18.97 / 20.68 |
+| 5 | 1920 | 2500 | 22.31 / 24.41 | 22.38 / 24.43 | 22.19 / 24.16 | 21.86 / 23.99 |
+| 5 | 3840 | 25 | 21.26 / 22.55 | 21.25 / 22.60 | 24.07 / 25.31 | 23.88 / 25.44 |
+| 5 | 3840 | 2500 | 26.81 / 28.28 | 26.70 / 27.98 | 31.14 / 34.29 | 31.22 / 35.06 |
+| 10 | 1920 | 50 | 41.20 / 44.93 | 41.17 / 44.37 | 38.35 / 40.38 | 38.11 / 40.11 |
+| 10 | 1920 | 5000 | 51.04 / 56.38 | 47.02 / 49.42 | 43.99 / 47.52 | 48.17 / 52.51 |
+| 10 | 5376 | 50 | 41.73 / 43.82 | 41.84 / 43.10 | 48.02 / 49.68 | 48.13 / 49.35 |
+| 10 | 5376 | 5000 | 57.69 / 61.03 | 57.68 / 61.12 | 58.68 / 61.88 | 58.78 / 61.95 |
+
+- **Work.** Each point contributes one main and one outline, so ten million points project 20 million candidates. At 1080p the main / outline widths decrease from approximately 3.75 / 4.75 px to 1.88 / 2.37 px and 1.34 / 1.70 px. No subpixel case entered the comparison. The constant-density views preserve 3.75 / 4.75 px. At ten million, tile references rise from 28.2–28.4 million to 46.8–46.9 million. Coverage progresses from about 35% to 46% to 48%. No nominal sample contained multiple actors. Each patch has ten points in depth, so this measures substantial self-occlusion. It does not qualify arbitrary transparent stacks.
+- **First reveal.** At ten million the first posed frame after allocation took 37.78–74.29 ms, with pipeline creation and preflight excluded. First-frame medians on resident paired replays were 37.62–58.67 ms across both modes. Only the initial posed trial has a cold first frame.
+- **Bottleneck.** Sample shading dominated every measured case. At ten million with posed culling it took 23.85–36.54 ms on its own, against 32.11–45.64 ms total GPU time. Projection took 0.60–1.10 ms, saving winners 0.12–1.20 ms and the final resolve 0.09–1.05 ms. Separate timestamp replays mean phase medians need not sum to total GPU time. CPU sampling including synthetic pose remapping reached 8.59 ms and CPU setup reached 6.10 ms.
+- **Culling.** The median of the per-case A/A median differences was 0.24 ms. The largest individual A/A difference was 8.21 ms. At ten million and 5,000 actors in HD the posed median was 4.03 ms slower on Vulkan and 4.17 ms faster on DX12. Both comparisons changed sign within the three pairs. GPU shading varied by several milliseconds despite identical visible work. These data do not establish a selection benefit or penalty. Keep both controls.
+- **Capacity.** At ten million, retained winners used 46–102 MiB at 1080p and 332–436 MiB at fixed density. In the largest case the live winner scratch added 47 MiB. Depth and output each occupied about 248 MiB. The largest forecast was 1,155 MiB. The highest observed whole-board increase was 1,462 MiB over idle, including driver and other board activity. Every supervised child exited and recovered. No unsupported tier through ten million.
+- **Parity.** All 960 warm-up hashes matched their own backend's four-phase pilot. The one-million-point hashes also match 8B.6c. Coverage counts matched across backends in all 40 nominal phases, but raw RGBA32F hashes differed across APIs. The independent colour checks passed on both. Cross-API pixel equivalence remains unverified.
+
+**Reproduce.** Use the [8B.4 supervisor setup](#8b4-results) and the same release features with `RWR_DIR` pointing at vanilla's installation. Select `RWR_PAGES=1|5|10`, `RWR_SCALE=Dense|Many`. Leave `RWR_FIXED_DENSITY` unset for 1080p or set it to 1 for 3840 × 2160 at five million and 5376 × 3024 at ten million. Run the ignored CPU test `preflight_tier` first. Run `profile_tier` under the supervisor with `RWR_TIER_PILOT=1` and check recovery. Only the separate five-page dense HD overlap pilot also sets `RWR_CROSS_PAGE=1`. Unset both flags before timing with `RWR_TIER_ORDER=PPPPPPPAAPPA`. Use 2,048 MiB each for peak and reserve, zero resize and a 300 s deadline. Local logs live under `target/compute-rasterisation/ec6b493/verified/`.
+
+**Checks.** `cargo fmt --all --check` and `git diff --check` passed. With the [local ATL setup](#35b-results), `cargo test --release --locked -p bevy_voxel_anim --features visibility-probe,bevy/statically-linked-dxc --lib` passed 225 tests with 145 ignored. Release Clippy with the same package and features and `--lib --tests` completed with 45 existing warnings. After timing, inline one redundant test fixture binding and repeat the release tests. The measured code lives entirely in the standalone test harness.
+
+**Recommendation for 8D.** Start with the sample shading loop. Count candidate visits per sample and how many pass coverage and depth. Compare exact ways to reject covered work earlier before spending time on faster projection or a cheaper final resolve. Retain the current full-detail baseline and test one change at a time.
 
 ### 8D — Investigate measured bottlenecks
 

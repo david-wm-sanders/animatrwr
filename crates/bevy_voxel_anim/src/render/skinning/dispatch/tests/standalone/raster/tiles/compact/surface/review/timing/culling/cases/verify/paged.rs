@@ -29,7 +29,8 @@ pub(super) fn request(scene: &Scene, slot: usize) -> Request {
         URect::new(x, y, right, bottom)
     } else {
         // The posed box can cross the near plane. Stay conservative.
-        URect::new(0, 0, SIZE.x, SIZE.y)
+        let size = scene.views[0].camera.size;
+        URect::new(0, 0, size.x, size.y)
     };
     Request {
         actor: count(slot),

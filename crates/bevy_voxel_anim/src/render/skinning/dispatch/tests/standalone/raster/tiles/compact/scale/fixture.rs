@@ -54,7 +54,11 @@ fn patch(points: &mut Vec<VoxelPoint>, extent: UVec3, id: u32) {
 
 impl Fixture {
     pub(crate) fn million(shape: Shape, geometry: Geometry) -> Self {
-        let w = Workload::new(PAGE_POINTS, shape, geometry).unwrap();
+        Self::scaled(PAGE_POINTS, shape, geometry)
+    }
+
+    pub(crate) fn scaled(points: u32, shape: Shape, geometry: Geometry) -> Self {
+        let w = Workload::new(points, shape, geometry).unwrap();
         let last = w.actor(w.actors - 1).unwrap();
         let extent = shape.extent();
         let mut points = Vec::with_capacity(last.source.end as usize);

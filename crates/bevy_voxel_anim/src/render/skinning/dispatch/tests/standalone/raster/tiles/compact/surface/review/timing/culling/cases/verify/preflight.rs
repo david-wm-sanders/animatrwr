@@ -10,29 +10,32 @@ use scale::{
 pub(super) const HD: UVec2 = UVec2::new(1920, 1080);
 pub(super) const CEILING: u64 = 2 << 30;
 const SUB: u32 = 256;
-const WORDS: usize = 1920 / 64;
-const PLANES: usize = WORDS * 1080;
-
 // Keep an independent mask per actor until both union and multi-actor
 // overlap have been counted. A point behind its own actor counts once.
-struct Coverage {
+pub(super) struct Coverage {
+    words: usize,
+    planes: usize,
     current: Vec<u64>,
     seen: Vec<u64>,
     multiple: Vec<u64>,
 }
 
 impl Coverage {
-    fn new() -> Self {
+    pub(super) fn new(size: UVec2) -> Self {
+        let words = size.x.div_ceil(64) as usize;
+        let planes = words * size.y as usize;
         Self {
-            current: vec![0; 4 * PLANES],
-            seen: vec![0; 4 * PLANES],
-            multiple: vec![0; 4 * PLANES],
+            words,
+            planes,
+            current: vec![0; 4 * planes],
+            seen: vec![0; 4 * planes],
+            multiple: vec![0; 4 * planes],
         }
     }
 
     // Outer squares contain their mains. A half-open span up to 8 px
     // wide touches at most two adjacent words per sample row.
-    fn square(&mut self, lo: UVec2, hi: UVec2) {
+    pub(super) fn square(&mut self, lo: UVec2, hi: UVec2) {
         for (lane, (x, y)) in [(96, 32), (224, 96), (32, 160), (160, 224)]
             .into_iter()
             .enumerate()
@@ -46,7 +49,7 @@ impl Coverage {
             let bits = (1u64 << (end.x - first.x)) - 1;
             let shift = first.x % 64;
             for row in first.y..end.y {
-                let word = lane * PLANES + row as usize * WORDS + first.x as usize / 64;
+                let word = lane * self.planes + row as usize * self.words + first.x as usize / 64;
                 self.current[word] |= bits << shift;
                 if shift + end.x - first.x > 64 {
                     self.current[word + 1] |= bits >> (64 - shift);
@@ -55,10 +58,10 @@ impl Coverage {
         }
     }
 
-    fn finish_actor(&mut self, rect: bevy::math::URect) {
+    pub(super) fn finish_actor(&mut self, rect: bevy::math::URect) {
         for lane in 0..4 {
             for row in rect.min.y..rect.max.y {
-                let base = lane * PLANES + row as usize * WORDS;
+                let base = lane * self.planes + row as usize * self.words;
                 for word in rect.min.x / 64..rect.max.x.div_ceil(64) {
                     let i = base + word as usize;
                     self.multiple[i] |= self.seen[i] & self.current[i];
@@ -69,7 +72,7 @@ impl Coverage {
         }
     }
 
-    fn totals(&self) -> [u32; 2] {
+    pub(super) fn totals(&self) -> [u32; 2] {
         [&self.seen, &self.multiple].map(|mask| mask.iter().map(|bits| bits.count_ones()).sum())
     }
 }
@@ -173,7 +176,7 @@ fn audit(
         CEILING,
     )
     .unwrap();
-    let mut coverage = Coverage::new();
+    let mut coverage = Coverage::new(HD);
     let mut widths = Measure {
         low: u32::MAX,
         ..default()
@@ -258,7 +261,7 @@ fn verify_scale_workloads() {
 
 #[test]
 fn sample_masks_distinguish_self_and_actor_overlap() {
-    let mut c = Coverage::new();
+    let mut c = Coverage::new(HD);
     let rect = bevy::math::URect::new(63, 0, 65, 1);
     let lo = UVec2::new(63 * SUB + 128, 0);
     let hi = UVec2::new(64 * SUB + 128, SUB);
