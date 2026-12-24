@@ -162,6 +162,18 @@ impl Work {
     ) {
         assert_eq!(page.layout.size % SIDE, UVec2::ZERO);
         let headers = words(gpu, &page.headers);
+        // Scan reset the cursors before scatter. Their final values give an
+        // independent count from the saved candidates for every tile,
+        // including empty tiles and the padded tail of a reused page.
+        let scattered = words(gpu, &page.cursors);
+        let bins = headers.as_chunks::<2>().0;
+        assert_eq!(scattered.len(), bins.len());
+        assert!(bins.iter().zip(&scattered).all(|(h, &n)| h[1] == n));
+        eprintln!(
+            "projected,{},{}",
+            blake3::hash(bytemuck::cast_slice(records)),
+            blake3::hash(bytemuck::cast_slice(&headers))
+        );
         let bytes = read_range(gpu, &page.ids, 0, u64::from(refs) * 4);
         let ids: Vec<_> = bytes
             .as_chunks::<4>()

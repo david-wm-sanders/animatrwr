@@ -38,23 +38,43 @@ impl Table {
         draws: &[Instance],
         batched: bool,
     ) -> Option<Self> {
+        Self::with_counts(pipes, scratch, draws, batched, None)
+    }
+
+    pub(super) fn with_counts(
+        pipes: &Pipelines,
+        scratch: &Scratch,
+        draws: &[Instance],
+        batched: bool,
+        counts: Option<&ProjectCount>,
+    ) -> Option<Self> {
         let gpu = &pipes.renderer.gpu;
         let (x, bytes) = dimensions(draws, &gpu.0.limits())?;
-        let pipeline = kernel(gpu, SOURCE, "project", Some("DRAW_TABLE"));
+        let pipeline = if let Some(counts) = counts {
+            assert!(batched);
+            counts.pipeline.clone()
+        } else {
+            kernel(gpu, SOURCE, "project", Some("DRAW_TABLE"))
+        };
         let buffer = writable(gpu, bytes);
         // The individual control selects a row with a constant base index.
         // The batch binds just row zero and advances through Z instead.
         let count_groups = if batched { 1 } else { draws.len() };
         let groups = (0..count_groups)
             .map(|row| {
-                let first = uniform(gpu, &count(row));
-                let inputs = [
+                let first;
+                let mut inputs = vec![
                     (0, &buffer),
                     (1, &scratch.centres),
                     (2, &scratch.points),
                     (3, &scratch.records[0]),
-                    (16, &first),
                 ];
+                if let Some(counts) = counts {
+                    inputs.extend(counts.inputs);
+                } else {
+                    first = uniform(gpu, &count(row));
+                    inputs.push((16, &first));
+                }
                 (bind(gpu, &pipeline, &inputs), x)
             })
             .collect();
@@ -81,9 +101,9 @@ impl Table {
             if scene.visible.has(1, i) {
                 // Compact only the input. Output ranks and centre starts
                 // belong to the original actor, even after a rejection.
-                let (phase, _) = ProjectionMode::Normal.dispatch(&scene.visible, 0, i, scene.draws);
+                // Preserve the original directory slot after row compaction.
                 self.rows
-                    .push(scratch.projection_draw(camera, i, draw, phase));
+                    .push(scratch.projection_draw(camera, i, draw, count(i)));
             }
         }
         let n = self.rows.len();

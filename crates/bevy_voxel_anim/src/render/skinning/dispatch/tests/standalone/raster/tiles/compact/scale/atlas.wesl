@@ -3,6 +3,7 @@
 // covering the same screen pixel never share a header or a winner.
 import bevy_voxel_anim::trial::compact::{TILE, records, headers, ids, cursors, failed, rejected, keys};
 import bevy_voxel_anim::trial::footprint::{draw, locations, sample_xy};
+import bevy_voxel_anim::trial::candidate::Candidate;
 
 struct Region {
     origin: vec2<u32>, // screen tiles, inclusive
@@ -21,7 +22,12 @@ fn bin_actor(thread: vec3<u32>, scatter: bool) {
     @if(MAIN_ONLY) if thread.x >= region.count { return; }
     @if(!MAIN_ONLY) if thread.x >= 2u * region.count { return; }
     let rank = region.first + thread.x;
-    let b = records[rank];
+    visit_actor(region, records[rank], rank, scatter);
+}
+
+// Projection can supply a live candidate instead of reloading it by rank.
+// Count and scatter must agree on clipping, tile edges and actor ownership.
+fn visit_actor(region: Region, b: Candidate, rank: u32, scatter: bool) {
     if any(b.hi <= b.lo) { return; }
 
     // Fixed-point footprints use a half-open upper edge. An unexpected
@@ -38,7 +44,7 @@ fn bin_actor(thread: vec3<u32>, scatter: bool) {
         for (var x = start.x; x <= last.x; x++) {
             let tile = row + (x - region.origin.x);
             let slot = atomicAdd(&cursors[tile], 1u);
-            if scatter { ids[headers[tile].offset + slot] = rank; }
+            @if(!COUNT_ONLY) if scatter { ids[headers[tile].offset + slot] = rank; }
         }
     }
 }

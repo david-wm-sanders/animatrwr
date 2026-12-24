@@ -38,10 +38,18 @@ impl Tier {
         } else {
             HD
         };
-        let (shape, mode) = match std::env::var("RWR_SCALE").as_deref() {
+        let (shape, default_mode) = match std::env::var("RWR_SCALE").as_deref() {
             Ok("Dense") => (Shape::Dense, Mode::Persistent),
             Ok("Many") => (Shape::Many, Mode::Batched),
             _ => panic!("expected Dense or Many"),
+        };
+        // Hold geometry fixed when testing whether fusion depends on the
+        // projection dispatch shape. Only these equal-length jobs can batch.
+        let mode = match std::env::var("RWR_TIER_PROJECTION").as_deref() {
+            Ok("persistent") => Mode::Persistent,
+            Ok("batched") => Mode::Batched,
+            Err(std::env::VarError::NotPresent) => default_mode,
+            _ => panic!("expected persistent or batched projection"),
         };
         let (model, clip) = running_cowboy();
         let fixture = Fixture::scaled(count(pages) * 1_000_000, shape, Geometry::Shared);
@@ -354,6 +362,7 @@ impl Batch {
 // 1..5 select the packed comparison at increasing skinning chunk sizes.
 #[derive(Clone, Copy)]
 struct Trial {
+    fused: bool,
     style: Style,
     chunk: u32,
     cull: bool,
@@ -386,6 +395,9 @@ impl Trial {
             '3' => (1024, "chunk-1024"),
             '4' => (2048, "chunk-2048"),
             'M' => (2048, "main"),
+            'F' => (2048, "standard-fused"),
+            'f' => (2048, "standard-reject-fused"),
+            'H' => (2048, "enhanced-reject-fused"),
             'S' => (2048, "standard"),
             'E' => (2048, "enhanced"),
             's' => (2048, "standard-reject"),
@@ -397,12 +409,13 @@ impl Trial {
         };
         if chunk != u32::MAX {
             return Self {
+                fused: matches!(mode, 'F' | 'f' | 'H'),
                 style: match mode {
                     'M' => Style::Main,
-                    'S' => Style::Standard,
+                    'S' | 'F' => Style::Standard,
                     'E' => Style::Enhanced,
-                    's' => Style::StandardReject,
-                    'e' => Style::EnhancedReject,
+                    's' | 'f' => Style::StandardReject,
+                    'e' | 'H' => Style::EnhancedReject,
                     'C' => Style::StandardCompact,
                     'G' => Style::EnhancedCompact,
                     _ => Style::Classic,
@@ -429,6 +442,7 @@ impl Trial {
         };
         Self {
             style: Style::Classic,
+            fused: false,
             chunk,
             traversal,
             label,
@@ -443,11 +457,12 @@ struct Runner {
     bones: Buffer,
     batches: Vec<Batch>,
     stream: Stream,
+    fused: bool,
     status: Buffer,
 }
 
 impl Runner {
-    fn new(tier: &Tier, pipes: &Pipelines) -> Self {
+    fn new(tier: &Tier, pipes: &Pipelines, fused: bool) -> Self {
         let r = &pipes.renderer;
         let gpu = &r.gpu;
         let cap = tier.capacity(&gpu.0.limits());
@@ -465,6 +480,8 @@ impl Runner {
         let sources = r.storage(bytemuck::cast_slice(&fixture.jobs));
         let capacity = tier.job_capacity();
         let job_bytes = chunks::buffer_bytes(capacity, &gpu.0.limits());
+        let stream = Stream::new(r, cap, &scratch.points, &sources, &scratch.records[0]);
+        let counts = fused.then(|| stream.project_count(gpu, tier.case.mode == Mode::Batched));
         let batches = draws
             .chunks_exact(tier.per_page())
             .map(|chunk| {
@@ -480,9 +497,17 @@ impl Runner {
                     ],
                 );
                 let projection = if tier.case.mode == Mode::Batched {
-                    Projection::Table(table::Table::new(pipes, &scratch, chunk, true).unwrap())
+                    Projection::Table(
+                        table::Table::with_counts(pipes, &scratch, chunk, true, counts.as_ref())
+                            .unwrap(),
+                    )
                 } else {
-                    Projection::Persistent(bindings::Persistent::new(pipes, &scratch, chunk))
+                    Projection::Persistent(bindings::Persistent::with_counts(
+                        pipes,
+                        &scratch,
+                        chunk,
+                        counts.as_ref(),
+                    ))
                 };
                 Batch {
                     skin,
@@ -492,13 +517,13 @@ impl Runner {
                 }
             })
             .collect();
-        let stream = Stream::new(r, cap, &scratch.points, &sources, &scratch.records[0]);
         let status = writable(gpu, 4 * u64::from(count((WARM + 2 * N) * tier.pages)));
         Self {
             scratch,
             bones,
             batches,
             stream,
+            fused,
             status,
         }
     }
@@ -553,15 +578,22 @@ impl Runner {
             let first = i * per_page;
             let rows = &jobs[first..first + per_page];
             let replay = batch.prepare(pipes, &self.scratch, &scenes[i], rows, parts);
-            replay.run(&mut e, &mut mark);
-            self.stream.draw(
-                &mut e,
-                i,
-                plan,
-                &mut offset,
-                &mut mark,
-                breakdown::stamper(bins, sample, i),
-            );
+            let mut bin = breakdown::stamper(bins, sample, i);
+            if self.fused {
+                // Count directly after skinning, once the correct directory
+                // is installed. Both clocks include this combined dispatch.
+                let [skin, project_count] = replay.steps.as_slice() else {
+                    unreachable!("expected skinning and projection")
+                };
+                skin(&mut e, &mut mark);
+                self.stream.prepare_bins(&mut e, i, plan, &mut bin);
+                project_count(&mut e, &mut mark);
+            } else {
+                replay.run(&mut e, &mut mark);
+                self.stream.prepare_bins(&mut e, i, plan, &mut bin);
+                self.stream.count(&mut e);
+            }
+            self.stream.draw(&mut e, &mut offset, &mut mark, bin);
             self.stream
                 .live
                 .log_status(&mut e, &self.status, count(step * pages + i));
@@ -724,9 +756,13 @@ fn profile_tier() {
         }
         // Keep only one style resident. A small main-only allocation must
         // not inherit the Classic projection and scatter capacities.
-        for group in tier.trials.clone().chunk_by(|a, b| a.style == b.style) {
+        for group in tier
+            .trials
+            .clone()
+            .chunk_by(|a, b| a.style == b.style && a.fused == b.fused)
+        {
             tier.style = group[0].style;
-            let mut runner = Runner::new(&tier, pipes);
+            let mut runner = Runner::new(&tier, pipes, group[0].fused);
             for &trial in group {
                 eprintln!("trial,{}", trial.label);
                 runner.run(app, pipes, &tier, trial, pilot);

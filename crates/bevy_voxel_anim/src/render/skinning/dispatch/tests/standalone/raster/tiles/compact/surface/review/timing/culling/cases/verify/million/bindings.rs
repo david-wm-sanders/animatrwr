@@ -47,6 +47,7 @@ impl Slots {
 
 pub(super) struct Persistent {
     slots: Slots,
+    pipeline: ComputePipeline,
     buffer: Buffer,
     groups: Vec<(BindGroup, u32)>,
     writes: usize,
@@ -55,6 +56,15 @@ pub(super) struct Persistent {
 
 impl Persistent {
     pub(super) fn new(pipes: &Pipelines, scratch: &Scratch, draws: &[Instance]) -> Self {
+        Self::with_counts(pipes, scratch, draws, None)
+    }
+
+    pub(super) fn with_counts(
+        pipes: &Pipelines,
+        scratch: &Scratch,
+        draws: &[Instance],
+        counts: Option<&ProjectCount>,
+    ) -> Self {
         let device = &pipes.renderer.gpu.0;
         let limits = device.limits();
         let slots = Slots::new(draws.len(), limits.min_uniform_buffer_offset_alignment);
@@ -66,7 +76,8 @@ impl Persistent {
             mapped_at_creation: false,
             usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
         });
-        let layout = BindGroupLayout::from(pipes.project[0].get_bind_group_layout(0));
+        let pipeline = counts.map_or(&pipes.project[0], |c| &c.pipeline);
+        let layout = BindGroupLayout::from(pipeline.get_bind_group_layout(0));
         let groups = draws
             .iter()
             .enumerate()
@@ -76,33 +87,29 @@ impl Persistent {
                     offset: (slot * slots.stride) as u64,
                     size: wgpu::BufferSize::new(size_of::<Draw>() as u64),
                 };
-                let group = device.create_bind_group(
-                    "Projection actor",
-                    &layout,
-                    &[
-                        wgpu::BindGroupEntry {
-                            binding: 0,
-                            resource: wgpu::BindingResource::Buffer(binding),
-                        },
-                        wgpu::BindGroupEntry {
-                            binding: 1,
-                            resource: scratch.centres.as_entire_binding(),
-                        },
-                        wgpu::BindGroupEntry {
-                            binding: 2,
-                            resource: scratch.points.as_entire_binding(),
-                        },
-                        wgpu::BindGroupEntry {
-                            binding: 3,
-                            resource: scratch.records[0].as_entire_binding(),
-                        },
-                    ],
-                );
+                let mut entries = vec![wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::Buffer(binding),
+                }];
+                let inputs = [
+                    (1, &scratch.centres),
+                    (2, &scratch.points),
+                    (3, &scratch.records[0]),
+                ];
+                let extra = counts.into_iter().flat_map(|c| c.inputs);
+                entries.extend(inputs.into_iter().chain(extra).map(|(binding, buf)| {
+                    wgpu::BindGroupEntry {
+                        binding,
+                        resource: buf.as_entire_binding(),
+                    }
+                }));
+                let group = device.create_bind_group("Projection actor", &layout, &entries);
                 (group, count(draw.points.len()).div_ceil(THREADS))
             })
             .collect();
         Self {
             slots,
+            pipeline: pipeline.clone(),
             buffer,
             groups,
             writes: 0,
@@ -122,8 +129,9 @@ impl Persistent {
         assert_eq!(scene.views.len(), 1);
         let camera = &scene.views[0].camera;
         let params = scene.draws.iter().enumerate().map(|(i, draw)| {
-            let (phase, _) = ProjectionMode::Normal.dispatch(&scene.visible, 0, i, scene.draws);
-            scratch.projection_draw(camera, i, draw, phase)
+            // These projectors do not use the mask word. Keep the page-local
+            // directory slot there for the optional count step.
+            scratch.projection_draw(camera, i, draw, count(i))
         });
         self.slots.update(params, |offset, data| {
             pipes
@@ -137,7 +145,7 @@ impl Persistent {
         replay.bytes += self.buffer.size() + scratch.records[0].size();
         queue_projection(
             replay,
-            pipes.project[0].clone(),
+            self.pipeline.clone(),
             self.groups.clone(),
             Vec::new(),
             1,

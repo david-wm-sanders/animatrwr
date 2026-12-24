@@ -81,6 +81,34 @@ impl Capacity {
     }
 }
 
+const PROJECT_COUNT: &str = include_str!("../project_count.wesl");
+
+/// The same page buffers serve both persistent uniforms and the draw table.
+/// The fused pipeline never binds the post-scan headers or the scatter list.
+pub(crate) struct ProjectCount<'a> {
+    pub(crate) pipeline: ComputePipeline,
+    pub(crate) inputs: [(u32, &'a Buffer); 3],
+}
+
+fn count_features(batched: bool) -> &'static str {
+    if batched {
+        "COUNT_ONLY,DRAW_TABLE"
+    } else {
+        "COUNT_ONLY"
+    }
+}
+
+#[test]
+fn projection_counts_without_scatter_bindings() {
+    for batched in [false, true] {
+        let module = validate(PROJECT_COUNT, Some(count_features(batched))).unwrap();
+        assert_eq!(
+            kernel_bindings(&module, "project_count"),
+            [0, 1, 2, 3, 4, 7, 16]
+        );
+    }
+}
+
 pub(crate) struct Stream {
     pub(crate) live: Live,
     saved: Buffer,
@@ -138,15 +166,26 @@ impl Stream {
             .write_buffer(&self.live.links, 0, bytemuck::cast_slice(&links));
     }
 
-    // Directory bases and ranks are page-local. The same prefix order
-    // in append_links and saved makes the link indices view-global.
-    pub(crate) fn draw(
+    pub(crate) fn project_count(&self, gpu: &RenderResources, batched: bool) -> ProjectCount<'_> {
+        let page = &self.live.page;
+        ProjectCount {
+            pipeline: kernel(
+                gpu,
+                PROJECT_COUNT,
+                "project_count",
+                Some(count_features(batched)),
+            ),
+            inputs: [(4, &page.cursors), (7, &page.status), (16, &page.directory)],
+        }
+    }
+
+    // Copy the current directory and clear the entire padded capacity
+    // before whichever pass counts this page. Never clear again before scan.
+    pub(crate) fn prepare_bins(
         &mut self,
         e: &mut wgpu::CommandEncoder,
         index: usize,
         plan: Plan,
-        offset: &mut u64,
-        mut stamp: impl FnMut(&mut wgpu::CommandEncoder),
         mut bin: impl FnMut(&mut wgpu::CommandEncoder),
     ) {
         let page = &mut self.live.page;
@@ -161,7 +200,25 @@ impl Stream {
         );
         page.layout = plan.0;
         bin(e);
-        page.encode_timed(e, &self.live.kernels, &mut stamp, bin);
+        page.reset_bins(e);
+        bin(e);
+    }
+
+    pub(crate) fn count(&self, e: &mut wgpu::CommandEncoder) {
+        self.live.page.count(e, &self.live.kernels);
+    }
+
+    // Directory bases and ranks are page-local. The same prefix order
+    // in append_links and saved makes the link indices view-global.
+    pub(crate) fn draw(
+        &self,
+        e: &mut wgpu::CommandEncoder,
+        offset: &mut u64,
+        mut stamp: impl FnMut(&mut wgpu::CommandEncoder),
+        bin: impl FnMut(&mut wgpu::CommandEncoder),
+    ) {
+        let page = &self.live.page;
+        page.scan_and_shade(e, &self.live.kernels, &mut stamp, bin);
         stamp(e);
         if let Some(filter) = &self.live.filter {
             filter.draw(e, &page.layout, &self.saved, *offset);

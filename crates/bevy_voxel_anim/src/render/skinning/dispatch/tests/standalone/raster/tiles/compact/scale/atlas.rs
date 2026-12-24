@@ -347,9 +347,28 @@ impl Page {
         stamp: &mut impl FnMut(&mut wgpu::CommandEncoder),
         mut bin: impl FnMut(&mut wgpu::CommandEncoder),
     ) {
+        self.reset_bins(e);
+        bin(e);
+        self.count(e, k);
+        self.scan_and_shade(e, k, stamp, bin);
+    }
+
+    fn reset_bins(&self, e: &mut wgpu::CommandEncoder) {
         e.clear_buffer(&self.cursors, 0, None);
         e.clear_buffer(&self.status, 0, None);
-        bin(e);
+    }
+
+    fn count(&self, e: &mut wgpu::CommandEncoder, k: &Kernels) {
+        dispatch(e, &k.count, &self.groups[0], self.layout.bins);
+    }
+
+    fn scan_and_shade(
+        &self,
+        e: &mut wgpu::CommandEncoder,
+        k: &Kernels,
+        stamp: &mut impl FnMut(&mut wgpu::CommandEncoder),
+        mut bin: impl FnMut(&mut wgpu::CommandEncoder),
+    ) {
         let blocks = UVec3::new(
             (self.cursors.size() / 4)
                 .div_ceil(u64::from(BLOCK))
@@ -358,8 +377,7 @@ impl Page {
             1,
             1,
         );
-        let [count, local, sums, offsets, scatter, shade, pixels, split] = &self.groups;
-        dispatch(e, &k.count, count, self.layout.bins);
+        let [_, local, sums, offsets, scatter, shade, pixels, split] = &self.groups;
         bin(e);
         dispatch(e, &k.scan[0], local, blocks);
         bin(e);

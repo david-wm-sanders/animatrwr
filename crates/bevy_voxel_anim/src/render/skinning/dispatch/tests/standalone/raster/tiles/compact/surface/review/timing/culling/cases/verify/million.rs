@@ -10,7 +10,7 @@ use preflight::{CEILING, HD};
 use scale::{
     Geometry, Shape,
     atlas::{
-        live::{Live, Plan},
+        live::{Live, Plan, stream::ProjectCount},
         single_page_bytes,
     },
     fixture::Fixture,
