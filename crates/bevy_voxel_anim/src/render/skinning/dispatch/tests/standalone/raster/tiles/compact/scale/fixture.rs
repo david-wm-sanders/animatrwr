@@ -95,6 +95,37 @@ impl Fixture {
         }
     }
 
+    // Repack the selected draws in render order. Partial grid frames skip
+    // hidden actors and may address non-contiguous slices of the full roster.
+    pub(crate) fn from_instances(points: &[VoxelPoint], draws: &[Instance]) -> Self {
+        let mut selected = Vec::new();
+        let mut jobs = Vec::new();
+        let mut origins = Vec::new();
+        let mut bounds = Vec::new();
+        for draw in draws {
+            let start = u32::try_from(selected.len()).unwrap();
+            let slice = &points[draw.points.clone()];
+            bounds.push(BoneBounds::new(slice));
+            origins.push(draw.world.w_axis.truncate());
+            jobs.push([
+                start,
+                start,
+                u32::try_from(slice.len()).unwrap(),
+                u32::try_from(jobs.len()).unwrap(),
+            ]);
+            selected.extend_from_slice(slice);
+        }
+        Self {
+            packed: pack_points(&selected),
+            points: selected,
+            jobs,
+            origins,
+            bounds,
+            poses: u32::try_from(draws.len()).unwrap(),
+            synthetic: false,
+        }
+    }
+
     pub(crate) fn vanilla(model: &VoxelModelAsset) -> Self {
         let points = model.points.clone();
         let count = u32::try_from(points.len()).unwrap();

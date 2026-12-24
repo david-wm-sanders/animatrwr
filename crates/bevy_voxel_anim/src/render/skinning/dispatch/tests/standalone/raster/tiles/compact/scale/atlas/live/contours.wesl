@@ -1,0 +1,130 @@
+// One workgroup per actor, 16 x 16 screen block and MSAA sample.
+// The halo addresses adjacent tiles of THIS actor only. Keep the
+// colour with the source depth until all pages reach resolve_screen.
+import bevy_voxel_anim::trial::atlas::{Region, regions, opaque};
+import bevy_voxel_anim::trial::candidate::points;
+import bevy_voxel_anim::shaders::common::colour::linear_rgba8;
+
+struct Paint {
+    width: f32,
+    near: f32,
+    ink: u32,
+    glow: u32,
+    saved: u32,
+}
+@group(0) @binding(0) var<uniform> size: vec2<u32>;
+@group(0) @binding(1) var<storage, read> jobs: array<vec4<u32>>;
+@group(0) @binding(3) var<storage, read> paint: array<Paint>;
+@group(0) @binding(4) var<storage, read> hits: array<vec2<u32>>;
+@group(0) @binding(5) var<storage, read_write> saved: array<vec2<u32>>;
+
+fn address(row: Region, p: vec2<u32>, lane: u32) -> u32 {
+    let cell = p / 8u;
+    let tile = row.base + cell.y * row.extent.x + cell.x;
+    return tile * 256u + ((p.y % 8u) * 8u + p.x % 8u) * 4u + lane;
+}
+
+var<workgroup> depths: array<f32, 576>;
+@if(GLOW) var<workgroup> blurred: array<vec2<f32>, 96>;
+
+// One horizontal [1, 4, 6, 4, 1]/16 blur of 2x2 coverage blocks. Keep the
+// closest contributing depth to reject glow behind opaque scenery.
+@if(GLOW)
+fn horizontal(i: u32) -> vec2<f32> {
+    let start = (i / 8u) * 48u + (i % 8u) * 2u;
+    var result = vec2<f32>(0.);
+    for (var j = 0u; j < 5u; j++) {
+        let k = start + 2u*j;
+        let d = vec4<f32>(depths[k], depths[k+1u], depths[k+24u], depths[k+25u]);
+        let weight = array<f32, 5>(1., 4., 6., 4., 1.)[j];
+        result.x += dot(sign(d), vec4<f32>(weight/64.));
+        result.y = max(result.y, max(max(d.x, d.y), max(d.z, d.w)));
+    }
+    return result;
+}
+
+// Plan 33 square internal shells and Euclidean outer shells. Discard
+// neighbours behind the destination wall BEFORE picking the nearest.
+struct Painted { colour: vec4<f32>, depth: f32, }
+fn surface(centre: i32, wall: f32, style: Paint, hit: vec2<u32>, actor: u32) -> Painted {
+    let z = depths[centre];
+    let inside = z > 0.;
+    let r = select(4, 2, inside);
+    var best = 17;
+    var source = 0.;
+    for (var y = -r; y <= r; y++) {
+        for (var x = -r; x <= r; x++) {
+            let d2 = x*x+y*y;
+            if d2 == 0 || d2 > 16 || d2 > best { continue; }
+            let src = depths[centre+y*24+x];
+            if src <= z || src < wall || (d2 == best && src <= source) { continue; }
+            if inside && style.near*(src-z) < 2.5*z*src { continue; }
+            best = d2;
+            source = src;
+        }
+    }
+    var ink = linear_rgba8(style.ink);
+    if inside {
+        let body = linear_rgba8(points[jobs[actor].x+((hit.y-1u)>>1u)].packed_color);
+        let shell = select(2., 1., best <= 2);
+        let line = select(0., clamp(style.width*0.5+1.-shell, 0., 1.), best <= 8);
+        return Painted(vec4<f32>(mix(body.rgb, ink.rgb, ink.a*line), body.a), z);
+    }
+    let line = clamp(style.width+1.-ceil(sqrt(f32(best))), 0., 1.);
+    ink.a *= line;
+    return Painted(ink, select(0., source, ink.a > 0.));
+}
+
+@compute @workgroup_size(16, 16)
+fn contours(@builtin(workgroup_id) group: vec3<u32>,
+            @builtin(local_invocation_id) local: vec3<u32>,
+            @builtin(local_invocation_index) thread: u32) {
+    let row = regions[group.z/4u];
+    let lane = group.z%4u;
+    let start = group.xy*16u;
+    if any(start >= row.extent*8u) { return; }
+    for (var i = thread; i < 576u; i += 256u) {
+        let p = start+vec2<u32>(i%24u, i/24u)-4u;
+        var z = 0.;
+        if all(p < row.extent*8u) {
+            z = max(0., bitcast<f32>(hits[address(row, p, lane)].x));
+        }
+        depths[i] = z;
+    }
+    workgroupBarrier();
+    @if(GLOW) if thread < 96u { blurred[thread] = horizontal(thread); }
+    @if(GLOW) workgroupBarrier();
+
+    let pixel = start+local.xy;
+    if any(pixel >= row.extent*8u) { return; }
+    let style = paint[row.actor];
+    let index = address(row, pixel, lane);
+    let dest = style.saved*256u+index;
+    let screen = row.origin*8u+pixel;
+    if any(screen >= size) { saved[dest] = vec2<u32>(0u); return; }
+    let wall = bitcast<f32>(opaque[(screen.y*size.x+screen.x)*4u+lane]);
+    let centre = i32((local.y+4u)*24u+local.x+4u);
+    let hit = hits[index];
+    let line = surface(centre, wall, style, hit, row.actor);
+    var colour = line.colour;
+    var z = line.depth;
+    @if(GLOW) if depths[centre] == 0. {
+        let base = (local.y/2u)*8u+local.x/2u;
+        var sum = 0.;
+        var front = 0.;
+        for (var j = 0u;j < 5u;j++) {
+            let value = blurred[base+j*8u];
+            sum += value.x*array<f32, 5>(1., 4., 6., 4., 1.)[j]/16.;
+            front = max(front, value.y);
+        }
+        let halo = linear_rgba8(style.glow);
+        let extra = (1.-colour.a)*halo.a*min(1., sum*3.);
+        if extra > 0. && front >= wall {
+            let alpha = colour.a+extra;
+            colour = vec4<f32>((colour.rgb*colour.a+halo.rgb*extra)/alpha, alpha);
+            if z == 0. { z = front; }
+        }
+    }
+    let packed = pack4x8unorm(colour);
+    saved[dest] = vec2<u32>(bitcast<u32>(z), select(0u, packed, packed >= 0x1000000u));
+}

@@ -5,7 +5,8 @@ import bevy_voxel_anim::trial::compact::TILE;
 import bevy_voxel_anim::trial::candidate::points;
 import bevy_voxel_anim::shaders::common::colour::linear_rgba8;
 
-@group(0) @binding(0) var<uniform> size: vec2<u32>;
+struct View { size: vec2<u32>, opacity: vec2<f32>, }
+@group(0) @binding(0) var<uniform> view: View;
 @group(0) @binding(1) var<storage, read> jobs: array<vec4<u32>>;
 @group(0) @binding(3) var<storage, read> heads: array<u32>;
 @group(0) @binding(4) var<storage, read> links: array<vec2<u32>>;
@@ -41,10 +42,13 @@ fn compose(head: u32, sample_index: u32) -> vec4<f32> {
             }
         }
         if owner == 0u { break; }
-        let local = owner - 1u;
-        let colour = points[jobs[best.y].x + (local >> 1u)].packed_color;
-        let rgba = linear_rgba8(select(colour, 0xff000000u, (local & 1u) != 0u));
-        let opacity = select(0.6, 0.8, (best.y & 1u) != 0u);
+        // The filter writes straight RGBA8 directly into the saved tile.
+        // Classic and the bare main control retain owner IDs until here.
+        @if(FILTERED) let rgba = linear_rgba8(owner);
+        @if(!FILTERED) let local = owner - 1u;
+        @if(!FILTERED) let colour = points[jobs[best.y].x + (local >> 1u)].packed_color;
+        @if(!FILTERED) let rgba = linear_rgba8(select(colour, 0xff000000u, (local & 1u) != 0u));
+        let opacity = view.opacity[best.y & 1u];
         result += vec4<f32>(rgba.rgb, 1.0) * ((1.0 - result.a) * rgba.a * opacity);
         if found == 1u { break; }
         limit = best;
@@ -54,6 +58,7 @@ fn compose(head: u32, sample_index: u32) -> vec4<f32> {
 
 @compute @workgroup_size(8, 8)
 fn resolve_screen(@builtin(global_invocation_id) thread: vec3<u32>) {
+    let size = view.size;
     if any(thread.xy >= size) { return; }
     let cell = thread.xy / TILE;
     let head = heads[cell.y * ((size.x + TILE - 1u) / TILE) + cell.x];

@@ -141,6 +141,7 @@ impl Persistent {
             self.groups.clone(),
             Vec::new(),
             1,
+            scratch.layers,
         );
     }
 

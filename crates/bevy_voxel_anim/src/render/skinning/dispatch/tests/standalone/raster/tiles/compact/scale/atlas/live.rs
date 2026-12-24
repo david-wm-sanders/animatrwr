@@ -1,5 +1,6 @@
 //! 8B.4. One resident actor page. Reserve the largest verified layout
 //! once and clear the entire cursor capacity before each padded scan.
+pub(super) mod contours;
 pub(crate) mod stream;
 pub(crate) mod work;
 use super::*;
@@ -19,6 +20,15 @@ pub(crate) struct Plan(Layout);
 
 impl Plan {
     pub(crate) fn new(size: UVec2, requests: &[Request], limits: &wgpu::Limits) -> Self {
+        Self::for_style(size, requests, limits, Style::Classic)
+    }
+
+    pub(crate) fn for_style(
+        size: UVec2,
+        requests: &[Request],
+        limits: &wgpu::Limits,
+        style: Style,
+    ) -> Self {
         let points: u32 = requests.iter().map(|r| r.points).sum();
         assert!(points <= PAGE_POINTS);
         let limits = Limits {
@@ -28,7 +38,22 @@ impl Plan {
             groups: limits.max_compute_workgroups_per_dimension,
             dimension: limits.max_texture_dimension_2d,
         };
-        Self(Layout::new(size, requests, points * 8, &limits).unwrap())
+        // The scale fixture caps each footprint at one tile width per axis.
+        Self(
+            Layout::for_style(size, requests, points * 4 * style.layers(), &limits, style).unwrap(),
+        )
+    }
+
+    // Close-up cowboy fixtures may span several tiles per axis. Reserve
+    // 8 x 8 references per candidate and bound that assumption in the oracle.
+    pub(crate) fn reserve_close_up(&mut self, limits: &wgpu::Limits) {
+        let ids = self.0.buffers[5].checked_mul(16).unwrap();
+        assert!(
+            ids <= limits
+                .max_buffer_size
+                .min(limits.max_storage_buffer_binding_size)
+        );
+        self.0.buffers[5] = ids;
     }
 
     pub(crate) fn bytes(&self) -> u64 {
@@ -38,6 +63,8 @@ impl Plan {
 
 pub(crate) struct Live {
     page: Page,
+    filter: Option<contours::Filter>,
+    view: Buffer,
     kernels: Kernels,
     resolve: ComputePipeline,
     group: BindGroup,
@@ -82,7 +109,7 @@ impl Live {
     ) -> Self {
         let gpu = &renderer.gpu;
         let size = plan.0.size;
-        let kernels = Kernels::new(gpu);
+        let kernels = Kernels::for_style(gpu, plan.0.style);
         let pixels = u64::from(size.element_product());
         let allocate = |size| {
             gpu.0.create_buffer(&BufferDescriptor {
@@ -95,31 +122,41 @@ impl Live {
         // The empty opaque view is zero-initialised by wgpu.
         let depth = allocate(pixels * 16);
         let page = Page::prepare(renderer, &kernels, plan.0, records, &depth).unwrap();
-        let resolve = kernel(gpu, RESOLVE, "resolve_screen", None);
+        let filtered = page.layout.style.filtered();
+        let resolve = kernel(
+            gpu,
+            RESOLVE,
+            "resolve_screen",
+            filtered.then_some("FILTERED"),
+        );
         let heads = allocate(u64::from(size.map(|x| x.div_ceil(SIDE)).element_product()) * 4);
         let winners = retained.unwrap_or(&page.winners);
         let links = allocate(winners.size() / TILE_BYTES * 8);
         let output = allocate(pixels * 16);
         let view = gpu.0.create_buffer_with_data(&BufferInitDescriptor {
             label: None,
-            contents: bytemuck::bytes_of(&size),
-            usage: BufferUsages::UNIFORM,
+            contents: bytemuck::bytes_of(&[size.x, size.y, 0.6f32.to_bits(), 0.8f32.to_bits()]),
+            usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
         });
-        let group = bind(
-            gpu,
-            &resolve,
-            &[
-                (0, &view),
-                (1, jobs),
-                (2, points),
-                (3, &heads),
-                (4, &links),
-                (5, winners),
-                (6, &output),
-            ],
-        );
+        let mut inputs = vec![
+            (0, &view),
+            (3, &heads),
+            (4, &links),
+            (5, winners),
+            (6, &output),
+        ];
+        let filter = filtered.then(|| {
+            assert!(retained.is_some());
+            contours::Filter::new(gpu, &page, [&view, jobs, points, &depth, winners])
+        });
+        if !filtered {
+            inputs.extend([(1, jobs), (2, points)]);
+        }
+        let group = bind(gpu, &resolve, &inputs);
         Self {
             page,
+            filter,
+            view,
             kernels,
             resolve,
             group,
@@ -127,6 +164,15 @@ impl Live {
             links,
             output,
         }
+    }
+
+    pub(crate) fn opacity(&self, gpu: &RenderResources, even_odd: [f32; 2]) {
+        gpu.1
+            .write_buffer(&self.view, 8, bytemuck::bytes_of(&even_odd));
+    }
+
+    pub(crate) fn filtered(&self) -> bool {
+        self.filter.is_some()
     }
 
     pub(crate) fn select_traversal(&mut self, traversal: Traversal) {

@@ -2,14 +2,18 @@
 //! global, but centres, job destinations and projected ranks restart per page.
 mod breakdown;
 mod chunks;
+mod review;
 use super::*;
 use breakdown::{Bins, Cpu};
+use review::Review;
 use scale::atlas::{
-    Traversal,
+    Style, Traversal,
     live::stream::{Capacity, Stream},
 };
 
 struct Tier {
+    review: Review,
+    style: Style,
     case: Case,
     pages: usize,
     size: UVec2,
@@ -19,6 +23,9 @@ struct Tier {
 
 impl Tier {
     fn load() -> Self {
+        if let Ok(name) = std::env::var("RWR_CONTOUR_SCENE") {
+            return Review::load(&name);
+        }
         let pages = std::env::var("RWR_PAGES").unwrap().parse().unwrap();
         let (scale, expansion) = match pages {
             1 => (HD, 1.),
@@ -50,6 +57,8 @@ impl Tier {
             overlap: std::env::var_os("RWR_CROSS_PAGE").is_some(),
         };
         Self {
+            style: Style::Classic,
+            review: Review::Scale,
             case,
             pages,
             size,
@@ -58,13 +67,42 @@ impl Tier {
         }
     }
 
-    fn oracle(&self) -> check::Oracle {
-        let audit = check::Oracle::new(self.size);
+    fn oracle(&self, step: usize) -> check::Oracle {
+        let mut audit = check::Oracle::new(self.size).with_style(self.style);
+        if !matches!(self.review, Review::Scale) {
+            audit.review(self.review.opacity(step));
+        }
         if std::env::var_os("RWR_SAMPLE_WORK").is_some() {
             audit.with_work()
         } else {
             audit
         }
+    }
+
+    fn verify(
+        &self,
+        gpu: &RenderResources,
+        live: &Live,
+        step: usize,
+        audit: Option<check::Oracle>,
+        label: &str,
+    ) {
+        let pilot = audit.is_some();
+        let overlap = check::image(gpu, &live.output, self.size, step, audit);
+        if pilot && !matches!(self.review, Review::Scale) {
+            review::capture(gpu, live, label, step);
+        }
+        if pilot
+            && (self.case.overlap || matches!(self.review, Review::Cowboy { action: true, .. }))
+        {
+            assert!(overlap > 0);
+        }
+    }
+
+    fn labels(&self) -> Vec<usize> {
+        let mut labels = [SKIN, PROJECT_VIEW, BIN, SHADE_VIEW, GATHER].repeat(self.pages);
+        labels.push(RESOLVE);
+        labels
     }
 
     fn per_page(&self) -> usize {
@@ -82,12 +120,18 @@ impl Tier {
         draws
     }
 
-    fn scenes<'a>(&self, draws: &'a [Instance], cull: bool, cpu: &mut Cpu) -> Vec<Scene<'a>> {
+    fn scenes<'a>(
+        &self,
+        step: usize,
+        draws: &'a [Instance],
+        cull: bool,
+        cpu: &mut Cpu,
+    ) -> Vec<Scene<'a>> {
         draws
             .chunks_exact(self.per_page())
             .zip(self.case.fixture.bounds.chunks_exact(self.per_page()))
             .map(|(chunk, bounds)| {
-                let mut camera = preflight::camera();
+                let mut camera = self.review.camera(step);
                 camera.size = self.size;
                 if self.pages > 1 {
                     camera.projection.fov =
@@ -101,7 +145,9 @@ impl Tier {
                     vec![View::new(camera, vec![true; chunk.len()])],
                     cull,
                 );
-                assert_eq!(scene.counts(0), (chunk.len(), 1_000_000));
+                if matches!(self.review, Review::Scale) {
+                    assert_eq!(scene.counts(0), (chunk.len(), 1_000_000));
+                }
                 cpu.mark(|c| &mut c.selection);
                 scene
             })
@@ -117,15 +163,72 @@ impl Tier {
                 let requests: Vec<_> = (0..self.per_page())
                     .map(|slot| {
                         let mut request = paged::request(scene, slot);
+                        if self.style.filtered() {
+                            let pad = UVec2::splat(4);
+                            request.pixels.min = request.pixels.min.saturating_sub(pad);
+                            request.pixels.max = (request.pixels.max + pad).min(self.size);
+                        }
                         request.actor += count(i * self.per_page());
                         request
                     })
                     .collect();
-                Plan::new(self.size, &requests, limits)
+                let mut plan = Plan::for_style(self.size, &requests, limits, self.style);
+                if matches!(self.review, Review::Cowboy { .. }) {
+                    plan.reserve_close_up(limits);
+                }
+                plan
             })
             .collect()
     }
 
+    fn paint(
+        &self,
+        stream: &Stream,
+        gpu: &RenderResources,
+        plans: &[Plan],
+        scene: &Scene,
+        step: usize,
+    ) {
+        let camera = &scene.views[0].camera;
+        let draws = scene.draws;
+        if matches!(self.review, Review::Cowboy { .. }) {
+            stream.live.opacity(gpu, self.review.opacity(step));
+        }
+        if !self.style.filtered() {
+            return;
+        }
+        stream.paint(gpu, plans, |i| {
+            let draw = &draws[i];
+            let near = camera.projection.near;
+            let point =
+                half::f16::from_bits(u16::try_from(draw.widths & 0xffff).unwrap()).to_f32() * 0.1;
+            // The review cowboy is translated by its rest centre. The synthetic
+            // patches and frozen grid use the actor origin as the reference.
+            let centre = match self.review {
+                Review::Cowboy { .. } => draw
+                    .world
+                    .transform_point3(self.case.model.rest_pose_center),
+                _ => draw.world.w_axis.truncate(),
+            };
+            let depth = (centre - camera.view.translation).dot(*camera.view.forward());
+            let focal = f32::from(u16::try_from(camera.size.y).unwrap()) * 0.5
+                / (camera.projection.fov * 0.5).tan();
+            let width = (0.25 * point * focal / depth.max(near)).clamp(1.25, 4.);
+            let action = matches!(self.review, Review::Cowboy { action: true, .. });
+            let glow = if action && i == 0 { 0 } else { 0xffff_d240 };
+            if action && i == 0 && !step.is_multiple_of(PHASE_COUNT) {
+                let pulse: [f32; 4] = [1.25, 2., 4., 2.];
+                [
+                    pulse[step % PHASE_COUNT].to_bits(),
+                    near.to_bits(),
+                    0xff00_00ff,
+                    glow,
+                ]
+            } else {
+                [width.to_bits(), near.to_bits(), 0xff00_0000, glow]
+            }
+        });
+    }
     fn job_capacity(&self) -> u32 {
         let limit = self.trials.iter().map(|trial| trial.chunk).min().unwrap();
         self.case
@@ -137,15 +240,47 @@ impl Tier {
             .unwrap()
     }
 
+    fn animate(
+        &self,
+        sampler: &mut crate::PoseSampler,
+        step: usize,
+        trace: bool,
+        now: Instant,
+    ) -> (Vec<[Mat4; MAX_BONES]>, Cpu) {
+        if matches!(self.review, Review::Grid { .. }) {
+            let poses = self.poses(sampler, step);
+            let mut parts = if trace {
+                Cpu::start(now)
+            } else {
+                Cpu::default()
+            };
+            parts.mark(|p| &mut p.sample);
+            (poses, parts)
+        } else {
+            breakdown::animate(&self.case, sampler, step, trace, now)
+        }
+    }
+
+    fn poses(&self, sampler: &mut crate::PoseSampler, step: usize) -> Vec<[Mat4; MAX_BONES]> {
+        if let Review::Grid { poses, .. } = &self.review {
+            poses.clone()
+        } else {
+            self.case.animate(sampler, step)
+        }
+    }
+
     fn capacity(&self, limits: &wgpu::Limits) -> Capacity {
         let mut sampler = crate::PoseSampler::default();
         let fixture = &self.case.fixture;
         let mut frames = Vec::new();
         for step in 0..PHASE_COUNT {
-            let poses = self.case.animate(&mut sampler, step);
+            let poses = self.poses(&mut sampler, step);
             assert_eq!(poses.len(), fixture.jobs.len());
             let draws = self.draws(&poses);
-            frames.push(self.plans(&self.scenes(&draws, true, &mut Cpu::default()), limits));
+            frames.push(self.plans(
+                &self.scenes(step, &draws, true, &mut Cpu::default()),
+                limits,
+            ));
         }
         let cap = Capacity::new(frames);
         cap.validate(
@@ -217,6 +352,7 @@ impl Batch {
 // 1..5 select the packed comparison at increasing skinning chunk sizes.
 #[derive(Clone, Copy)]
 struct Trial {
+    style: Style,
     chunk: u32,
     cull: bool,
     traversal: Traversal,
@@ -230,7 +366,15 @@ impl Trial {
         if sequence.is_empty() {
             return vec![Self::parse('P')];
         }
-        sequence.chars().map(Self::parse).collect()
+        let detail = std::env::var_os("RWR_BIN_DETAIL").is_some();
+        sequence
+            .chars()
+            .map(|mode| {
+                let mut trial = Self::parse(mode);
+                trial.breakdown |= detail;
+                trial
+            })
+            .collect()
     }
 
     fn parse(mode: char) -> Self {
@@ -239,11 +383,20 @@ impl Trial {
             '2' => (512, "chunk-512"),
             '3' => (1024, "chunk-1024"),
             '4' => (2048, "chunk-2048"),
+            'M' => (2048, "main"),
+            'S' => (2048, "standard"),
+            'E' => (2048, "enhanced"),
             '5' => (4096, "chunk-4096"),
             _ => (u32::MAX, ""),
         };
         if chunk != u32::MAX {
             return Self {
+                style: match mode {
+                    'M' => Style::Main,
+                    'S' => Style::Standard,
+                    'E' => Style::Enhanced,
+                    _ => Style::Classic,
+                },
                 chunk,
                 label,
                 traversal: Traversal::Packed,
@@ -265,6 +418,7 @@ impl Trial {
             _ => panic!("unknown trial {mode}"),
         };
         Self {
+            style: Style::Classic,
             chunk,
             traversal,
             label,
@@ -288,9 +442,15 @@ impl Runner {
         let gpu = &r.gpu;
         let cap = tier.capacity(&gpu.0.limits());
         let fixture = &tier.case.fixture;
-        let poses = tier.case.animate(&mut crate::PoseSampler::default(), 0);
+        let poses = tier.poses(&mut crate::PoseSampler::default(), 0);
         let draws = tier.draws(&poses);
-        let scratch = Scratch::new(r, &fixture.points, &draws[..tier.per_page()], 1);
+        let scratch = Scratch::with_layers(
+            r,
+            &fixture.points,
+            &draws[..tier.per_page()],
+            1,
+            tier.style.layers(),
+        );
         let bones = writable(gpu, size_of_val(poses.as_slice()) as u64);
         let sources = r.storage(bytemuck::cast_slice(&fixture.jobs));
         let capacity = tier.job_capacity();
@@ -409,6 +569,9 @@ impl Runner {
                     first,
                     &self.stream.live,
                 );
+                if self.stream.live.filtered() {
+                    oracle.filtered(gpu, &self.stream, offset, first);
+                }
                 e = gpu.0.create_command_encoder(&default());
             }
         }
@@ -430,8 +593,7 @@ impl Runner {
     fn run(&mut self, app: &mut App, pipes: &Pipelines, tier: &Tier, trial: Trial, pilot: bool) {
         let gpu = &pipes.renderer.gpu;
         let measure_jobs = self.select_jobs(tier, trial);
-        let mut labels = [SKIN, PROJECT_VIEW, BIN, SHADE_VIEW, GATHER].repeat(tier.pages);
-        labels.push(RESOLVE);
+        let labels = tier.labels();
         let phases = labels.len();
         let mut clock = Clock::phases(gpu, labels);
         let mut sampler = crate::PoseSampler::default();
@@ -452,19 +614,19 @@ impl Runner {
             };
             let now = Instant::now();
             let trace = trial.breakdown && (detailed || pilot);
-            let (mut poses, mut parts) =
-                breakdown::animate(&tier.case, &mut sampler, step, trace, now);
+            let (mut poses, mut parts) = tier.animate(&mut sampler, step, trace, now);
             let pose_ns = now.elapsed().as_nanos();
             if detailed && measure_jobs && !trace {
                 parts = Cpu::start(Instant::now());
             }
             let draws = tier.draws(&poses);
             parts.mark(|c| &mut c.draws);
-            let scenes = tier.scenes(&draws, trial.cull, &mut parts);
+            let scenes = tier.scenes(step, &draws, trial.cull, &mut parts);
             let plans = tier.plans(&scenes, &gpu.0.limits());
             parts.mark(|c| &mut c.plans);
             self.stream
                 .update(gpu, &plans, || parts.mark(|c| &mut c.links));
+            tier.paint(&self.stream, gpu, &plans, &scenes[0], step);
             parts.mark(|c| &mut c.uploads);
             let jobs = self.upload_poses(gpu, tier, &mut poses, step, &mut parts);
             let mut e = gpu.0.create_command_encoder(&default());
@@ -476,7 +638,7 @@ impl Runner {
                     stamp(e, index);
                 }
             };
-            let mut audit = pilot.then(|| tier.oracle());
+            let mut audit = pilot.then(|| tier.oracle(step));
             let input = PageInputs {
                 scenes: &scenes,
                 plans,
@@ -507,10 +669,7 @@ impl Runner {
                 eprintln!("reveal,{},{wall}", trial.label);
             }
             if step < PHASE_COUNT {
-                let overlap = check::image(gpu, &self.stream.live.output, tier.size, step, audit);
-                if pilot && tier.case.overlap {
-                    assert!(overlap > 0);
-                }
+                tier.verify(gpu, &self.stream.live, step, audit, trial.label);
             }
         }
         assert_eq!(gpu_benchmark::completed(app) - start, count(frames));
@@ -544,8 +703,7 @@ fn preflight_tier() {
 #[ignore = "8C supervised pilot or paired full-detail playback"]
 fn profile_tier() {
     profile(|app, pipes| {
-        let tier = Tier::load();
-        let mut runner = Runner::new(&tier, pipes);
+        let mut tier = Tier::load();
         let pilot = std::env::var_os("RWR_TIER_PILOT").is_some();
         if !pilot {
             assert!(
@@ -553,9 +711,15 @@ fn profile_tier() {
                 "expected RWR_TIER_ORDER"
             );
         }
-        for &trial in &tier.trials {
-            eprintln!("trial,{}", trial.label);
-            runner.run(app, pipes, &tier, trial, pilot);
+        // Keep only one style resident. A small main-only allocation must
+        // not inherit the Classic projection and scatter capacities.
+        for group in tier.trials.clone().chunk_by(|a, b| a.style == b.style) {
+            tier.style = group[0].style;
+            let mut runner = Runner::new(&tier, pipes);
+            for &trial in group {
+                eprintln!("trial,{}", trial.label);
+                runner.run(app, pipes, &tier, trial, pilot);
+            }
         }
     });
 }

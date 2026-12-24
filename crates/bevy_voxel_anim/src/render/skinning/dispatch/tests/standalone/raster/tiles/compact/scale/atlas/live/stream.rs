@@ -46,7 +46,13 @@ impl Capacity {
         let lists = self.retained / TILE_BYTES * 8
             + u64::from(layout.size.map(|x| x.div_ceil(SIDE)).element_product()) * 4;
         let jobs = job_page * self.pages;
-        let uploads = source + poses + jobs + actors * size_of::<Draw>() as u64 + directory + lists;
+        let paint = if layout.style.filtered() {
+            actors * 20
+        } else {
+            0
+        };
+        let uploads =
+            paint + source + poses + jobs + actors * size_of::<Draw>() as u64 + directory + lists;
         let binding = limits
             .max_buffer_size
             .min(limits.max_storage_buffer_binding_size);
@@ -58,7 +64,7 @@ impl Capacity {
         let [records, cursors, headers, sums, status, ids] = layout.buffers;
         eprintln!("scratch,{records},{cursors},{headers},{sums},{status},{ids}");
         let total = layout.buffers.iter().sum::<u64>()
-            + u64::from(PAGE_POINTS) * 16
+            + records / RECORD / u64::from(layout.style.layers()) * 16
             + layout.winners
             + self.retained
             + view * 2
@@ -156,9 +162,78 @@ impl Stream {
         bin(e);
         page.encode_timed(e, &self.live.kernels, &mut stamp, bin);
         stamp(e);
-        e.copy_buffer_to_buffer(&page.winners, 0, &self.saved, *offset, page.layout.winners);
+        if let Some(filter) = &self.live.filter {
+            filter.draw(e, &page.layout);
+        } else {
+            e.copy_buffer_to_buffer(&page.winners, 0, &self.saved, *offset, page.layout.winners);
+        }
         *offset += page.layout.winners;
         stamp(e);
+    }
+
+    // The staging table uses global actor slots, even across page boundaries.
+    pub(crate) fn paint(
+        &self,
+        gpu: &RenderResources,
+        plans: &[Plan],
+        mut style: impl FnMut(usize) -> [u32; 4],
+    ) {
+        let Some(filter) = &self.live.filter else {
+            return;
+        };
+        let mut rows = Vec::new();
+        let mut saved = 0;
+        for Plan(layout) in plans {
+            for region in &layout.regions {
+                assert_eq!(region.actor as usize, rows.len());
+                let [width, near, ink, glow] = style(rows.len());
+                rows.push([width, near, ink, glow, saved]);
+            }
+            saved += u32::try_from(layout.winners / TILE_BYTES).unwrap();
+        }
+        gpu.1
+            .write_buffer(&filter.paint, 0, bytemuck::cast_slice(&rows));
+    }
+
+    // Validation only. Copy the centre sample lanes of each actor tile into
+    // the independent CPU compositor, including ink outside the main footprint.
+    pub(crate) fn filtered_samples(
+        &self,
+        gpu: &RenderResources,
+        end: u64,
+        mut visit: impl FnMut(usize, u32, [u32; 2]),
+    ) {
+        use crate::point_pool::tests::read_range;
+        let layout = &self.live.page.layout;
+        const {
+            assert!(TILE_BYTES == 2048);
+        }
+        let mut offset = end - layout.winners;
+        let mut row = 0;
+        let mut start = 0;
+        while offset < end {
+            let n = (end - offset).min(24 * MIB);
+            let bytes = read_range(gpu, &self.saved, offset, n);
+            for tile in bytes.as_chunks::<2048>().0 {
+                if row + 1 < layout.regions.len() && layout.regions[row + 1].base == start {
+                    row += 1;
+                }
+                let r = &layout.regions[row];
+                let i = start - r.base;
+                let cell = r.origin + UVec2::new(i % r.extent.x, i / r.extent.x);
+                let dst = ((cell.y * (layout.size.x / SIDE) + cell.x) * 4) as usize;
+                for lane in 0..4 {
+                    let k = (36 * 4 + lane) * 8;
+                    visit(
+                        dst + lane,
+                        r.actor,
+                        bytemuck::pod_read_unaligned(&tile[k..k + 8]),
+                    );
+                }
+                start += 1;
+            }
+            offset += n;
+        }
     }
 
     pub(crate) fn resolve(&self, e: &mut wgpu::CommandEncoder) {

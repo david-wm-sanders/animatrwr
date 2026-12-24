@@ -1,4 +1,4 @@
-//! Independent Classic surfaces for one whole-actor page. The caller
+//! Independent actor surfaces for one whole-actor page. The caller
 //! supplies projected records in actor order and conservative bounds.
 //! Keep the directory and winners alive until all consumers have resolved.
 pub(crate) mod live;
@@ -28,7 +28,26 @@ struct Region {
     actor: u32,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Style {
+    Classic,
+    Main,
+    Standard,
+    Enhanced,
+}
+
+impl Style {
+    pub(crate) fn filtered(self) -> bool {
+        matches!(self, Self::Standard | Self::Enhanced)
+    }
+
+    pub(crate) fn layers(self) -> u32 {
+        if self == Self::Classic { 2 } else { 1 }
+    }
+}
+
 struct Layout {
+    style: Style,
     size: UVec2,
     regions: Vec<Region>,
     buffers: [u64; 6],
@@ -39,6 +58,17 @@ struct Layout {
 
 impl Layout {
     fn new(size: UVec2, requests: &[Request], ids: u32, limits: &Limits) -> Result<Self, Stop> {
+        Self::for_style(size, requests, ids, limits, Style::Classic)
+    }
+
+    fn for_style(
+        size: UVec2,
+        requests: &[Request],
+        ids: u32,
+        limits: &Limits,
+        style: Style,
+    ) -> Result<Self, Stop> {
+        let layers = style.layers();
         let actors = u32::try_from(requests.len()).map_err(|_| Stop::Overflow)?;
         let samples = u64::from(size.x) * u64::from(size.y);
         if size.min_element() == 0
@@ -73,8 +103,8 @@ impl Layout {
             }
             let origin = rect.min / SIDE;
             let span = rect.max.map(|n| n.div_ceil(SIDE)) - origin;
-            let end = end_rank(ranks, request.points, 2).ok_or(Stop::Overflow)?;
-            if end > 2 * PAGE_POINTS {
+            let end = end_rank(ranks, request.points, layers).ok_or(Stop::Overflow)?;
+            if end > layers * PAGE_POINTS {
                 return Err(Stop::Budget);
             }
             regions.push(Region {
@@ -106,6 +136,7 @@ impl Layout {
             return Err(Stop::Binding);
         }
         Ok(Self {
+            style,
             size,
             regions,
             buffers,
@@ -137,6 +168,11 @@ pub(crate) struct Kernels {
 
 impl Kernels {
     pub(crate) fn new(gpu: &RenderResources) -> Self {
+        Self::for_style(gpu, Style::Classic)
+    }
+
+    fn for_style(gpu: &RenderResources, style: Style) -> Self {
+        let bins = (style != Style::Classic).then_some("MAIN_ONLY");
         // Reading back a workgroup winner needs atomicLoad as well as
         // atomicMax. Storage min/max support alone is insufficient.
         let features = wgpu::Features::SHADER_INT64 | wgpu::Features::SHADER_INT64_ATOMIC_ALL_OPS;
@@ -146,8 +182,8 @@ impl Kernels {
             packed: packed.then(|| kernel(gpu, DISTRIBUTE, "shade_candidates", Some("PACKED"))),
             traversal: Traversal::Sample,
             pixels: kernel(gpu, ATLAS, "shade_actor_pixels", None),
-            count: kernel(gpu, ATLAS, "count_actor_tiles", None),
-            scatter: kernel(gpu, ATLAS, "fill_actor_tiles", None),
+            count: kernel(gpu, ATLAS, "count_actor_tiles", bins),
+            scatter: kernel(gpu, ATLAS, "fill_actor_tiles", bins),
             shade: kernel(gpu, ATLAS, "shade_actor_tiles", None),
             scan: [SCAN, TOTALS, OFFSETS].map(|i| kernel(gpu, SOURCE, ENTRIES[i], None)),
         }

@@ -110,6 +110,7 @@ impl Table {
             self.groups[..calls].to_vec(),
             clear,
             z,
+            scratch.layers,
         );
     }
 

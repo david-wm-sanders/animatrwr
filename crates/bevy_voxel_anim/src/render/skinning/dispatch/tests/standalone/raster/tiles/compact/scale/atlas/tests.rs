@@ -36,6 +36,17 @@ fn actor_tiles_are_disjoint_and_bounded() {
     assert_eq!(layout.shade, UVec3::new(2, 2, 8));
     assert_eq!(layout.buffers[0], 6 * RECORD);
     assert_eq!(size_of::<Region>(), 32);
+    let main = Layout::for_style(SIZE, &requests, 8, &LIMITS, Style::Main).unwrap();
+    let mut batch = pair();
+    batch[0].points = 100;
+    let bare = Layout::for_style(SIZE, &batch, 8, &LIMITS, Style::Main).unwrap();
+    let classic = Layout::new(SIZE, &batch, 16, &LIMITS).unwrap();
+    assert_eq!(bare.bins.x, 1);
+    assert_eq!(classic.bins.x, 2);
+    assert_eq!(main.buffers[0], 3 * RECORD);
+    assert_eq!(main.regions[1].first, 2);
+    assert_eq!(main.winners, layout.winners);
+    assert_eq!(main.shade, layout.shade);
     let reject = |requests: &[Request]| Layout::new(SIZE, requests, 16, &LIMITS).err();
     requests[1].points = PAGE_POINTS;
     assert_eq!(reject(&requests), Some(Stop::Budget));
@@ -188,16 +199,39 @@ fn inspect_pair(renderer: &Rasteriser, k: &Kernels, depth: &Buffer) {
     assert!(run(gpu, k, &page, 0).iter().all(|&key| key == EMPTY));
 }
 
-fn inspect_edge(renderer: &Rasteriser, k: &Kernels, depth: &Buffer) {
+fn inspect_main(renderer: &Rasteriser, k: &Kernels, depth: &Buffer) {
+    let same = square(16, 16, 2, 0.6);
+    let ranks = [same, same, square(16, 16, 2, 0.4)];
+    let records = renderer.storage(bytemuck::cast_slice(&ranks));
+    let prepare = |capacity| {
+        let layout = Layout::for_style(SIZE, &pair(), capacity, &LIMITS, Style::Main).unwrap();
+        Page::prepare(renderer, k, layout, &records, depth).unwrap()
+    };
+    let hits = run(&renderer.gpu, k, &prepare(3), 0);
+    let mut expected = vec![EMPTY; 8 * 256];
+    for (tile, key) in [(3, [0.6f32.to_bits(), 3]), (4, [0.4f32.to_bits(), 1])] {
+        for px in [0, 1, 8, 9] {
+            expected[tile * 256 + px * 4..tile * 256 + px * 4 + 4].fill(key);
+        }
+        expected[tile * 256 + 1] = EMPTY;
+    }
+    expected[4 * 256 + 2] = EMPTY;
+    assert_eq!(hits, expected);
+    run(&renderer.gpu, k, &prepare(2), 2);
+}
+
+fn inspect_edge(renderer: &Rasteriser, k: &Kernels, depth: &Buffer, style: Style) {
     let request = Request {
         actor: 91,
         points: 1,
         pixels: URect::new(318, 316, 319, 317),
     };
-    let layout = Layout::new(SIZE, &[request], 1, &LIMITS).unwrap();
+    let layout = Layout::for_style(SIZE, &[request], 1, &LIMITS, style).unwrap();
     let mut partial = square(318, 316, 1, 0.75);
     partial[2] -= 128;
-    let records = renderer.storage(bytemuck::cast_slice(&[partial, [0; 6]]));
+    let records = renderer.storage(bytemuck::cast_slice(
+        &[partial, [0; 6]][..style.layers() as usize],
+    ));
     let page = Page::prepare(renderer, k, layout, &records, depth).unwrap();
     let hits = run(&renderer.gpu, k, &page, 0);
     let mut expected = vec![EMPTY; 256];
@@ -226,7 +260,18 @@ fn verify_actor_tiles() {
         k.traversal = traversal;
         inspect_pair(&renderer, &k, &depth);
         app.update();
-        inspect_edge(&renderer, &k, &depth);
+        inspect_edge(&renderer, &k, &depth, Style::Classic);
+        app.update();
+    }
+    for style in [Style::Standard, Style::Enhanced] {
+        live::contours::check_depth(&renderer, style);
+        app.update();
+    }
+    let mut main = Kernels::for_style(gpu, Style::Main);
+    for traversal in std::iter::once(Traversal::Sample).chain(alternatives(&main)) {
+        main.traversal = traversal;
+        inspect_main(&renderer, &main, &depth);
+        inspect_edge(&renderer, &main, &depth, Style::Main);
         app.update();
     }
     supervision::boundary(&mut app, "after").unwrap();

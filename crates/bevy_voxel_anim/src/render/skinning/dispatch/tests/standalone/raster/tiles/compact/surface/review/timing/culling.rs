@@ -149,6 +149,7 @@ impl Pipelines {
 // Centre ranges follow draw order, even for two poses of one source page.
 #[derive(Clone)]
 struct Scratch {
+    layers: u32,
     points: Buffer,
     centres: Buffer,
     masks: Buffer,
@@ -232,6 +233,17 @@ impl ProjectionMode<'_> {
 
 impl Scratch {
     fn new(r: &Rasteriser, points: &[VoxelPoint], draws: &[Instance], views: usize) -> Self {
+        Self::with_layers(r, points, draws, views, 2)
+    }
+
+    fn with_layers(
+        r: &Rasteriser,
+        points: &[VoxelPoint],
+        draws: &[Instance],
+        views: usize,
+        layers: u32,
+    ) -> Self {
+        assert!(matches!(layers, 1 | 2));
         let mut total = 0;
         let starts = draws
             .iter()
@@ -250,11 +262,12 @@ impl Scratch {
             })
         };
         Self {
+            layers,
             points: r.storage(bytemuck::cast_slice(&pack_points(points))),
             centres: allocate(u64::from(total) * 16),
             masks: allocate(u64::from(count(draws.len().div_ceil(32) * (views + 1))) * 4),
             records: (0..views)
-                .map(|_| allocate(u64::from(total) * 2 * RECORD))
+                .map(|_| allocate(u64::from(total) * u64::from(layers) * RECORD))
                 .collect(),
             starts,
         }
@@ -383,7 +396,7 @@ impl Scratch {
             count: count(d.points.len()),
             flags: d.flags,
             phase,
-            rank_start: self.starts[i] * 2,
+            rank_start: self.starts[i] * self.layers,
             outline_shift: (*transform.forward() * 2.5).to_array(),
             outline_color: 0xff00_0000,
             right: transform.right().to_array(),
@@ -465,7 +478,7 @@ impl Scratch {
                 groups.push((group, groups_x));
             }
         }
-        queue_projection(replay, pipeline, groups, clear, 1);
+        queue_projection(replay, pipeline, groups, clear, 1, self.layers);
         costs
     }
 }
@@ -476,6 +489,7 @@ fn queue_projection(
     groups: Vec<(BindGroup, u32)>,
     clear: Vec<Buffer>,
     rows: u32,
+    layers: u32,
 ) {
     replay.calls += count(groups.len());
     replay.labels.push(PROJECT_VIEW);
@@ -487,7 +501,7 @@ fn queue_projection(
         pass.set_pipeline(&pipeline);
         for (group, n) in &groups {
             pass.set_bind_group(0, &**group, &[]);
-            pass.dispatch_workgroups(*n, 2, rows);
+            pass.dispatch_workgroups(*n, layers, rows);
         }
         drop(pass);
         stamp(e);

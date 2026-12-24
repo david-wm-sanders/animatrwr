@@ -7,13 +7,13 @@ use crate::point_pool::tests::read_range;
 use scale::atlas::live::work::{LOCATIONS, Work};
 type Sample = [u32; 3]; // depth, tie breaker, straight RGBA8
 
-fn reference(mut layers: Vec<Sample>) -> Vec4 {
+fn reference(mut layers: Vec<Sample>, opacity: [f32; 2]) -> Vec4 {
     layers.sort_unstable();
     layers
         .into_iter()
         .fold(Vec4::ZERO, |back, [_, actor, rgba]| {
             let color = Vec4::from_array(rgba.to_le_bytes().map(f32::from)) / 255.;
-            let alpha = color.w * if actor % 2 == 0 { 0.6 } else { 0.8 };
+            let alpha = color.w * opacity[actor as usize % 2];
             color.truncate().extend(1.) * alpha + (1. - alpha) * back
         })
 }
@@ -22,6 +22,8 @@ fn reference(mut layers: Vec<Sample>) -> Vec4 {
 // sorting the layers, even when a later page overlaps the same screen tile.
 pub(super) struct Oracle {
     size: UVec2,
+    footprints: usize,
+    review: Option<[f32; 2]>,
     layers: Vec<Vec<Sample>>,
     coverage: preflight::Coverage,
     widths: [[u32; 2]; 2],
@@ -35,12 +37,53 @@ impl Oracle {
         let tiles = (size / SIDE).element_product() as usize;
         Self {
             size,
+            footprints: 2,
+            review: None,
             coverage: preflight::Coverage::new(size),
             layers: vec![Vec::new(); tiles * 4],
             widths: [[u32::MAX, 0]; 2],
             refs: 0,
             work: None,
         }
+    }
+
+    pub(super) fn review(&mut self, opacity: [f32; 2]) {
+        self.review = Some(opacity);
+    }
+
+    pub(super) fn with_style(mut self, style: scale::atlas::Style) -> Self {
+        self.footprints = style.layers() as usize;
+        self
+    }
+
+    pub(super) fn filtered(
+        &mut self,
+        gpu: &RenderResources,
+        stream: &scale::atlas::live::stream::Stream,
+        end: u64,
+        first: usize,
+    ) {
+        let mut outside = 0;
+        let mut bodies = 0;
+        stream.filtered_samples(gpu, end, |i, actor, [depth, rgba]| {
+            assert!(actor as usize >= first);
+            let list = &mut self.layers[i];
+            // Another actor's halo may have entered this lane since
+            // collecting the unfiltered bodies. Match by stable actor ID.
+            if let Some(slot) = list.iter().position(|item| item[1] == actor) {
+                let original = list.swap_remove(slot);
+                assert_eq!(original[0], depth);
+                assert_eq!(original[2] >> 24, rgba >> 24);
+                bodies += 1;
+            } else if rgba != 0 {
+                outside += 1;
+            }
+            if rgba != 0 {
+                assert!(f32::from_bits(depth) > 0.);
+                list.push([depth, actor, rgba]);
+            }
+        });
+        eprintln!("filtered,{first},{bodies},{outside}");
     }
 
     pub(super) fn with_work(mut self) -> Self {
@@ -62,8 +105,10 @@ impl Oracle {
         let mut best = vec![[0u32; 3]; layers.len()];
         let mut touched = Vec::new();
         let mut total = 0;
-        // Two 24-byte records per point. Half a million points fit in a
-        // single validation transfer, including both layers.
+        // Bound validation transfers regardless of the number of footprints.
+        let footprints = self.footprints;
+        let expected: usize = jobs.iter().map(|job| job[2] as usize * footprints).sum();
+        assert_eq!(records.size(), (expected * 24) as u64);
 
         let mut offset = 0;
         let mut bytes = Vec::new();
@@ -79,23 +124,28 @@ impl Oracle {
         for (actor, &[_, start, count, _]) in jobs.iter().enumerate() {
             let mut lo = self.size;
             let mut hi = UVec2::ZERO;
-            for (rank, record) in records[(2 * start) as usize..(2 * (start + count)) as usize]
+            for (rank, record) in records
+                [footprints * start as usize..footprints * (start + count) as usize]
                 .iter()
                 .enumerate()
             {
                 let [x, y, right, bottom, z, rgba] =
                     bytemuck::pod_read_unaligned::<[u32; 6]>(record);
+                if self.review.is_some() && x == right && y == bottom {
+                    continue;
+                }
                 assert!(
                     x < right
                         && y < bottom
                         && right <= self.size.x * 256
                         && bottom <= self.size.y * 256
                 );
-                // Projection emits two consecutive blocks per actor.
+                // Only the outermost block contributes to the coverage union.
                 let layer = rank / count as usize;
-                if layer == 1 {
+                if layer + 1 == footprints {
                     let min = UVec2::new(x, y);
                     let max = UVec2::new(right, bottom);
+                    assert!((max - min).x <= 56 * 256);
                     self.coverage.square(min, max);
                     lo = lo.min(min / 256);
                     hi = hi.max(max.map(|v| v.div_ceil(256)));
@@ -103,7 +153,7 @@ impl Oracle {
                 let width = &mut self.widths[layer];
                 width[0] = width[0].min((right - x).min(bottom - y));
                 width[1] = width[1].max((right - x).max(bottom - y));
-                assert!(width[1] <= SIDE * 256);
+                assert!(width[1] <= SIDE * 256 * if self.review.is_some() { 7 } else { 1 });
                 let unit = SIDE * 256;
                 for row in y / unit..=(bottom - 1) / unit {
                     for col in x / unit..=(right - 1) / unit {
@@ -178,7 +228,8 @@ pub(super) fn image(
                 for lane in pixel {
                     overlap += usize::from(lane.len() > 1);
                     covered += usize::from(!lane.is_empty());
-                    expected += reference(std::mem::take(lane)) * 0.25;
+                    expected +=
+                        reference(std::mem::take(lane), audit.review.unwrap_or([0.6, 0.8])) * 0.25;
                 }
                 let index =
                     ((tile / stride * 8 + 4) * size.x as usize + tile % stride * 8 + 4) * 16;
@@ -193,7 +244,7 @@ pub(super) fn image(
         }
         y += n;
     }
-    if let Some(audit) = oracle {
+    if let Some(mut audit) = oracle {
         assert!(lit > 0);
         let [union, multiple] = audit.coverage.totals();
         eprintln!(
@@ -202,11 +253,18 @@ pub(super) fn image(
         );
         assert!(union > 0 && union >= multiple);
         if let Some(work) = audit.work {
-            // 8C is disjoint except for its single overlapping actor pair.
-            assert_eq!(
-                work.report(step, audit.refs),
-                u64::from(union) + u64::from(multiple)
-            );
+            let wins = work.report(step, audit.refs);
+            let minimum = u64::from(union) + u64::from(multiple);
+            // The grid can have more than two owners. Union plus double-covered
+            // samples is then a lower bound on the independent actor winners.
+            if audit.review.is_some() {
+                assert!(wins >= minimum);
+            } else {
+                assert_eq!(wins, minimum);
+            }
+        }
+        if audit.footprints == 1 {
+            audit.widths[1] = [0, 0];
         }
         let [[m0, m1], [o0, o1]] = audit.widths;
         eprintln!(

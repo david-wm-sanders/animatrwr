@@ -1,4 +1,4 @@
-// Stage 8B.1. Bin the two Classic layers of every actor in the page.
+// Stage 8B.1. Bin one or both footprints of every actor in the page.
 // Reuse the flat scan over concatenated *actor* tiles. Two characters
 // covering the same screen pixel never share a header or a winner.
 import bevy_voxel_anim::trial::compact::{TILE, records, headers, ids, cursors, failed, rejected, keys};
@@ -17,7 +17,9 @@ struct Region {
 
 fn bin_actor(thread: vec3<u32>, scatter: bool) {
     let region = regions[thread.y];
-    if thread.x >= 2u * region.count { return; }
+    // Guard the final partial group against reads from the next actor.
+    @if(MAIN_ONLY) if thread.x >= region.count { return; }
+    @if(!MAIN_ONLY) if thread.x >= 2u * region.count { return; }
     let rank = region.first + thread.x;
     let b = records[rank];
     if any(b.hi <= b.lo) { return; }

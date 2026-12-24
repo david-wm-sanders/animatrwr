@@ -33,7 +33,7 @@ impl Coverage {
         }
     }
 
-    // Outer squares contain their mains. A half-open span up to 8 px
+    // Outer squares contain their mains. A half-open span below 64 px
     // wide touches at most two adjacent words per sample row.
     pub(super) fn square(&mut self, lo: UVec2, hi: UVec2) {
         for (lane, (x, y)) in [(96, 32), (224, 96), (32, 160), (160, 224)]
