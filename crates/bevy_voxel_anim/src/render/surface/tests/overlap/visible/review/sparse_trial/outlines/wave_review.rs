@@ -15,6 +15,19 @@ fn outline_lane_probe_validates() {
     .unwrap();
 }
 
+// Check the enabled device, even when the physical adapter supports waves.
+pub(super) fn can_exchange(world: &World) -> bool {
+    let enabled = world.resource::<RenderDevice>().wgpu_device().features();
+    let waves = wgpu::Features::SUBGROUP;
+    if std::env::var_os("RWR_OUTLINE_PORTABLE").is_some() {
+        assert!(!enabled.intersects(
+            waves | wgpu::Features::SUBGROUP_VERTEX | wgpu::Features::SUBGROUP_BARRIER
+        ));
+    }
+    eprintln!("outline_subgroup,{}", enabled.contains(waves));
+    enabled.contains(waves)
+}
+
 // Only a measurement of this dispatch. A future sharing kernel must check
 // coordinates itself, even on a device that passed the probe.
 pub(super) fn neighbours(world: &World) {
@@ -60,14 +73,15 @@ pub(super) fn neighbours(world: &World) {
     world.resource::<RenderQueue>().submit([encoder.finish()]);
     let rows = read::<[u32; 4]>(world, &buffer, buffer.size());
     let width = rows[0][1];
-    // Dump the first workgroup in pixel order. Only the low four bits
-    // of the packed report are the coordinate-verified neighbour mask.
+    // Dump the first workgroup in pixel order. Bits 0–3 report the original
+    // neighbour mask and bits 6–7 report verified vertical partners.
     for y in 0..16 {
         let pixels = &rows[y * 48..y * 48 + 16];
         let lanes = pixels.iter().map(|r| (r[0], r[3] >> 8)).collect::<Vec<_>>();
         eprintln!("lane_map,{y},{lanes:?}");
     }
     let mut counts = [[0; 3]; 2];
+    let mut partners = 0u32;
     for (i, &[leader, lanes, possible, shared]) in rows.iter().enumerate() {
         assert_eq!(lanes, width);
         let (x, y) = (i % 48, i / 48);
@@ -80,12 +94,20 @@ pub(super) fn neighbours(world: &World) {
             let same = valid && (x / 16, y / 16, leader) == (nx / 16, ny / 16, rows[j][0]);
             let found = shared & (1 << bit) != 0;
             assert!(!found || same);
+            if shared & (1 << (bit + 4)) != 0 {
+                assert!(bit >= 2 && same);
+                partners += 1;
+            }
             let c = &mut counts[bit / 2];
             c[0] += u32::from(valid);
             c[1] += u32::from(same);
             c[2] += u32::from(found);
         }
     }
+    eprintln!(
+        "vertical_partner,{},{},{}",
+        counts[1][0], counts[1][1], partners
+    );
     for (axis, [valid, same, found]) in ["x", "y"].into_iter().zip(counts) {
         eprintln!("neighbours,{axis},{width},{valid},{same},{found}");
     }

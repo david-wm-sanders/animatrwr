@@ -146,11 +146,20 @@ pub(super) fn compare(world: &World, field: &Field, frames: &[Frame; 2], jump: &
     // Four A/A pairs and four A/B pairs per movement. Reverse each order
     // on the second process. The cache is invalidated on every pan step.
     let reverse = std::env::var_os("RWR_REVERSE_JUMPS").is_some();
+    // At 4K the DX12 replay can exceed the 15 s no-frame watchdog.
+    // Split by motion and run two pairs of each kind per process. Keep
+    // the warm-ups, sample count and supervision boundaries unchanged.
+    let split = std::env::var("RWR_JUMP_MOTION").ok();
+    assert!(matches!(split.as_deref(), None | Some("forced" | "pan")));
+    let pairs = if split.is_some() { 2 } else { 4 };
     for pan in [false, true] {
         let motion = if pan { "pan" } else { "forced" };
-        for block in 0..8 {
-            let first = block >= 4 && ((block % 2 == 1) ^ reverse);
-            for (position, exchange) in [first, block >= 4 && !first].into_iter().enumerate() {
+        if split.as_deref().is_some_and(|name| name != motion) {
+            continue;
+        }
+        for block in 0..2 * pairs {
+            let first = block >= pairs && ((block % 2 == 1) ^ reverse);
+            for (position, exchange) in [first, block >= pairs && !first].into_iter().enumerate() {
                 let name = format!(
                     "{motion}-{block}-{position}-{}",
                     if exchange { "share" } else { "direct" }

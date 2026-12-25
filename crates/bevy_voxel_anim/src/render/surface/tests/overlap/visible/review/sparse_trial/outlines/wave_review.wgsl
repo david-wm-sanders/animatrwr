@@ -15,6 +15,12 @@ fn probe(@builtin(global_invocation_id) id: vec3<u32>,
     let live = all(p < vec2<u32>(35,31));
     var possible = 0u;
     var hit_mask = 0u;
+    // Also test the vertical partner chosen by the 6C blur. The original
+    // +/-16 probe stays in the low bits for comparison with 6A.
+    let first = subgroupBroadcastFirst(local);
+    let third = subgroupShuffle(local,min(2u,width-1u));
+    let peer = lane ^ select(16u,2u,third==first+16u);
+    let partner = subgroupShuffle(p,min(peer,width-1u));
     let offsets = array<vec2<i32>, 4>(vec2<i32>(-1,0), vec2<i32>(1,0),
                                      vec2<i32>(0,-1), vec2<i32>(0,1));
     for (var i=0u; i<4u; i++) {
@@ -25,6 +31,9 @@ fn probe(@builtin(global_invocation_id) id: vec3<u32>,
         if live && all(q < vec2<u32>(35,31)) {
             possible |= 1u << i;
             if full && all(source == q) { hit_mask |= 1u << i; }
+            if full && i>=2u && peer<width && all(partner==q) {
+                hit_mask |= 1u << (i+4u);
+            }
         }
     }
     reports[p.y*48u+p.x] = vec4<u32>(subgroupBroadcastFirst(local),width,possible,hit_mask | (lane << 8u));

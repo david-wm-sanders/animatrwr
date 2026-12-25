@@ -60,9 +60,57 @@ fn pan<T: Default>(pixels: &mut [T], width: u32) {
     }
 }
 
-pub(in super::super) fn profile_jumps(world: &World, mut scene: Scene, share: bool) {
+fn verify_outputs(
+    world: &World,
+    trials: [&Trial; 2],
+    field: &Field,
+    frames: &[Frame; 2],
+    last: Option<&exchange::LastJump>,
+) {
     let device = world.resource::<RenderDevice>();
     let queue = world.resource::<RenderQueue>();
+    let mut outputs = Vec::new();
+    for i in [0, 1, 0] {
+        let trial = trials[i];
+        let (_, seeds, paint) = trial.capture(
+            &trial.fresh,
+            &trial.frame(&trial.fresh, frames[i].key.revisions, BASE),
+            true,
+        );
+        let mut e = device.create_command_encoder(&default());
+        assert!(encode(&mut e, field, &frames[i], false, None, last));
+        queue.submit([e.finish()]);
+        assert!(
+            seeds
+                .iter()
+                .eq(&read::<u32>(world, &field.seeds[1], field.seeds[1].size())),
+            "seeds mismatch at pan {i}"
+        );
+        assert!(
+            paint
+                .iter()
+                .eq(&read::<u32>(world, &trial.result, trial.result.size())),
+            "paint mismatch at pan {i}"
+        );
+        let hash = blake3::hash(bytemuck::cast_slice(&seeds));
+        let colour = blake3::hash(bytemuck::cast_slice(&paint));
+        eprintln!("jump_hash,{i},{hash},{colour}");
+        outputs.push((hash, colour));
+        if outputs.len() == 1 && std::env::var_os("RWR_OUTLINE_HASH_ONLY").is_none() {
+            trial.save(&seeds, 12);
+        }
+    }
+    assert_ne!(outputs[0].0, outputs[1].0);
+    eprintln!("jump_window,{},{}", trials[0].size.x, trials[0].size.y);
+    assert_eq!(outputs[0], outputs[2]);
+    if let Ok(expected) = std::env::var("RWR_JUMP_HASHES") {
+        let [(a, b), (c, d)] = [outputs[0], outputs[1]];
+        assert_eq!(format!("{a},{b},{c},{d}"), expected);
+    }
+}
+
+pub(in super::super) fn profile_jumps(world: &World, mut scene: Scene, share: bool) {
+    let device = world.resource::<RenderDevice>();
     assert!(
         device
             .wgpu_device()
@@ -108,49 +156,10 @@ pub(in super::super) fn profile_jumps(world: &World, mut scene: Scene, share: bo
             exchange::verify_prefixes(trial, field, &frame.build, jump);
         }
     }
-    let mut hashes = Vec::new();
-    for i in [0, 1, 0] {
-        let trial = [&original, &shifted][i];
-        let (_, seeds, paint) = trial.capture(
-            &trial.fresh,
-            &trial.frame(&trial.fresh, frames[i].key.revisions, BASE),
-            true,
-        );
-        let mut e = device.create_command_encoder(&default());
-        assert!(encode(
-            &mut e,
-            field,
-            &frames[i],
-            false,
-            None,
-            last.as_ref()
-        ));
-        queue.submit([e.finish()]);
-        assert!(
-            seeds
-                .iter()
-                .eq(&read::<u32>(world, &field.seeds[1], field.seeds[1].size())),
-            "seeds mismatch at pan {i}"
-        );
-        assert!(
-            paint
-                .iter()
-                .eq(&read::<u32>(world, &trial.result, trial.result.size())),
-            "paint mismatch at pan {i}"
-        );
-        let hash = blake3::hash(bytemuck::cast_slice(&seeds));
-        hashes.push(hash);
-        eprintln!(
-            "jump_hash,{i},{hash},{}",
-            blake3::hash(bytemuck::cast_slice(&paint))
-        );
-        if hashes.len() == 1 {
-            trial.save(&seeds, 12);
-        }
+    verify_outputs(world, [&original, &shifted], field, &frames, last.as_ref());
+    if std::env::var_os("RWR_OUTLINE_PORTABLE").is_some() {
+        return;
     }
-    assert_ne!(hashes[0], hashes[1]);
-    assert_eq!(hashes[0], hashes[2]);
-    eprintln!("jump_window,{},{}", scene.size.x, scene.size.y);
     if let Some(jump) = last {
         exchange::compare(world, field, &frames, &jump);
         return;

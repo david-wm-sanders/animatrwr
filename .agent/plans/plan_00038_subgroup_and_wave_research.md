@@ -1,6 +1,6 @@
 # animatrwr — Vulkan subgroups and DX12 waves
 
-**Status** — Checkpoint A approved · 3B.6c approved · 4C and automatic selection approved · 4D and 4E approved · Stage 5 complete · Checkpoint C approved · Stage 6B approved · 6C approved · 6D next · Independent of [Plan 25, Stage 7D](plan_00025_compute_rasterisation.md#7d--test-hierarchical-depth-rejection)
+**Status** — Checkpoint A approved · 3B.6c approved · 4C and automatic selection approved · 4D and 4E approved · Stage 5 complete · Checkpoint C approved · Stage 6 complete · Checkpoint D approved · Stage 7A next · Independent of [Plan 25, Stage 7D](plan_00025_compute_rasterisation.md#7d--test-hierarchical-depth-rejection)
 
 Can nearby shader invocations share enough work to make a previously expensive rendering strategy worthwhile? Start with the measured cost of projection. Revisit culling, atomic contention and tile construction only where the workload offers a reason to expect a gain.
 
@@ -18,8 +18,8 @@ A subgroup (Vulkan) or wave (DX12) lets active invocations within a workgroup ex
 | 4D | [Should scatter follow the fused counter?](#4d--adaptive-grouped-scatter) | [Approved](#4d-results--fused-scatter) |
 | 4E | [Can we remove the global offset dispatch?](#4e--investigate-the-global-offset-dispatch) | [A approved](#4e-results--block-relative-offsets) |
 | 5 | [Should any variant ship?](#stage-5--review-cost-and-portability) | [Measured](#stage-5-results--complete-strategies) · C approved |
-| 6 | [Can adjacent pixels share jump flood and blur reads?](#stage-6--share-jump-flood-and-blur-reads) | [6A verified](#6a-results--outline-controls) · [6B approved](#6b-results--horizontal-exchange) · [6C approved](#6c-results--independent-blur-axes) · [6D next](#6d--review-cost-and-portability) |
-| 7 | [Where does Standard spend its contour time?](#stage-7--profile-and-optimise-standard-contours) | After Stage 6 · E |
+| 6 | [Can adjacent pixels share jump flood and blur reads?](#stage-6--share-jump-flood-and-blur-reads) | [6A verified](#6a-results--outline-controls) · [6B approved](#6b-results--horizontal-exchange) · [6C approved](#6c-results--independent-blur-axes) · [6D approved](#6d-results--cost-and-portability) · D signed off |
+| 7 | [Where does Standard spend its contour time?](#stage-7--profile-and-optimise-standard-contours) | [7A next](#7a--separate-contour-work-from-storage) · E |
 
 ## Stage 1 — Qualify the shader path
 
@@ -934,10 +934,54 @@ The [trial shader](../../crates/bevy_voxel_anim/src/render/surface/tests/overlap
 
 ### 6D — Review cost and portability
 
-- [ ] Use [supervised release runs](../skills/benchmark-lab-bench/SKILL.md) on Vulkan and static DXC DX12. Start at 1080p with a single character, overlapping crowd and sparse scene. Include A/A, both orders, a forced portable device and 4K only after reviewing memory headroom.
-- [ ] Compare [reference hashes](../skills/smart-cargo-target-dir-cleaning-strategy/SKILL.md#compare-experiment-captures) before timings. Report parity, eligible neighbour share, direct fallback reads, scratch, median and p95 at kernel and whole-effect level. Keep diagnostic counters out of timed runs. Fewer logical loads alone cannot establish lower memory traffic or a speedup.
+- [x] Review memory headroom before 4K. The RTX 5070 Ti reported 14,572 MiB free. Previous 1080p growth peaked at 1,064 MiB. Four times that plus the 506 MiB native reference and conservative allowance for transient allocations fits an 8,192 MiB peak estimate. Require another 1,024 MiB for resize overlap and 2,048 MiB reserve. Check texture, buffer, binding and 512 MiB fixed layout limits. Start with a single far character and require fresh admission and recovery per process.
+- [x] Use [supervised release runs](../skills/benchmark-lab-bench/SKILL.md) on Vulkan and static DXC DX12. Start at 1080p with a single character, overlapping crowd and sparse scene. Verify the direct fallback with subgroup capabilities disabled on the device.
+- [x] Repeat A/A and both comparison orders at 4K after reviewing memory headroom and checking the portable hashes.
+- [x] Compare [reference hashes](../skills/smart-cargo-target-dir-cleaning-strategy/SKILL.md#compare-experiment-captures) before timings. Report parity, eligible neighbour share, direct fallback reads, scratch, median and p95 at kernel and whole-effect level. Keep diagnostic counters out of timed runs. Fewer logical loads alone cannot establish lower memory traffic or a speedup.
 
-**Checkpoint D** — Review jump flood and blur independently. Retain a variant only with verified output and a repeatable end-to-end benefit beyond A/A noise. Keep direct reads available on unsupported devices.
+**Interrupted attempt.** The first 4K DX12 pair on build `d01f8000` passed parity. The last recorded Bevy frame was 29 while GPU timing output continued through `pan-2-1-direct`. The 15 s no-frame watchdog stopped the process. Its memory recovered and the after boundary was absent. Exclude these timings. Preserve the logs under `target/subgroups/ad40de3/review/dx12-jump-2160-pair-ref-d01f8000/`. Split the 4K jump series by motion with two A/A and two A/B pairs per process. Keep all guards, 12 warm-ups and 48 measured samples per replay.
+
+#### 6D results · Cost and portability
+
+**Checkpoint D decision.** Retain direct reads for the final jump and both glow axes. All 48 processes in the fresh series passed parity and recovery. Peak board growth was 3,040 MiB. Portable outputs matched 6A and 6C at 1080p and supplied the reference for every timed 4K comparison. No production shaders changed.
+
+**4K results in µs.** Each row pools 16 comparisons and 16 A/A pairs across that effect's scenes. Values show median paired changes for block medians and p95. Positive means slower. Noise is the median absolute difference between direct runs for the whole effect.
+
+| Experiment | API | Kernel Δ | Kernel p95 Δ | Effect Δ | Effect p95 Δ | Effect noise |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Final jump | Vulkan | −1.960 | −98.304 | +1.600 | −42.032 | 31.568 |
+| Final jump | DX12 | +1.408 | +14.112 | +2.200 | +10.240 | 77.152 |
+| Horizontal | Vulkan | 0.000 | 0.000 | +0.224 | −0.080 | 0.352 |
+| Horizontal | DX12 | +0.976 | +0.688 | −0.080 | +0.064 | 0.056 |
+| Vertical | Vulkan | +0.904 | +0.032 | +0.376 | +0.144 | 0.304 |
+| Vertical | DX12 | +0.896 | +0.736 | −0.048 | −0.496 | 0.280 |
+
+- **Jump flood.** The Vulkan trio's final jump improved by 25.65 µs on forced rebuilds and 22.61 µs on pans. The complete effect won only two of four comparisons in each case. On DX12 the kernel lost all 16 comparisons.
+- **Blur.** DX12 horizontal saved 0.08 µs overall but the kernel lost every comparison. The near scene's 0.72 µs whole-effect saving was smaller than its 1.42 µs A/A variation. No axis improved the complete glow consistently across resolutions and APIs.
+
+**Portability.** On the RTX 5070 Ti, explicitly disable `SUBGROUP`, `SUBGROUP_VERTEX` and `SUBGROUP_BARRIER` at device creation and assert all three are absent. The same experimental requests then use direct reads without compiling the wave shaders. This checks the capability boundary on one adapter. It leaves older GPUs and other vendors untested.
+
+**Neighbour availability.** The separate [35 × 31 lane probe](../../crates/bevy_voxel_anim/src/render/surface/tests/overlap/visible/review/sparse_trial/outlines/wave_review.wgsl) counts in-bounds side taps, excluding centre reads and zero padding. The same result held across 4K jump runs. These are logical requests under the observed mapping. Actual kernel lane layouts, the second seed slot and hardware cache traffic can vary.
+
+| Axis and API | Eligible in the same wave | Verified exchanges | Direct fallback |
+| --- | ---: | ---: | ---: |
+| Horizontal · Vulkan | 1,984 / 2,108 | 1,984 (94.1%) | 124 |
+| Horizontal · DX12 | 1,984 / 2,108 | 1,054 (50.0%) | 1,054 |
+| Vertical · both | 1,050 / 2,100 | 1,050 (50.0%) | 1,050 |
+
+For vertical blur, choosing the partner from the observed lane pattern recovered all 1,050 eligible taps on DX12. The fixed ±16 probe in 6A found none there. The direct control still reads every in-bounds tap.
+
+**Scratch.** The two-owner field uses two buffers of two 32-bit seeds per sample at 4× MSAA, or 64 bytes per cropped pixel. The half-resolution glow reserves two full-sized buffers of one float per sample for reconstruction, or 32 bytes per cropped pixel. The largest 4K crops were 1,234 × 1,476 for the trio (111.2 MiB) and 914 × 1,816 for the near glow (50.7 MiB). Exchange adds no field storage. These figures exclude the harness's independent oracle, shifted inputs, colour, depth and readback.
+
+**Reproduce.** Base `ad40de3` plus 6D, release build `bd103ecd`, driver 617.42, Vulkan and static DXC DX12. Follow 6A supervision at 1080p and the reviewed 4K budget above at 2160p. Use `RWR_OUTLINE_HASH_ONLY=1` and a fresh directory per process. The [portability manifest](ref/plan_00038_outline_portability.csv) records BLAKE3 hashes and observed peak growth. Field and colour identify relative seeds and paint for jumps, or reconstructed weights and the diagnostic linear composite for glow.
+
+1. Set `RWR_OUTLINE_PORTABLE=1` for near and far with `blur-x` and for pair and trio with `jump-share`. Check 1080p against 6A and 6C. Establish each 4K control on its own backend. Remove the portable variable before timing.
+2. For 4K blur follow 6C with `RWR_BLUR_HASH` from the corresponding portable field. For 4K jumps set `RWR_JUMP_HASHES` to the four comma-separated hashes in manifest order. Run `RWR_JUMP_MOTION=forced` and `pan` separately. Repeat both experiments with reversed API and comparison order per 6B and 6C.
+3. Use the 6B and 6C 1080p timings as the matched baseline. [Cost by scene and motion](ref/plan_00038_outline_cost.csv) reports median block values and median paired changes in µs. Each block uses 48 samples after 12 warm-ups. The p95 is the 46th sorted sample. Noise is the median absolute A/A difference. Whole-effect measurements run separately from per-dispatch profiling.
+
+Logs are under `target/subgroups/ad40de3/split/`. Release library tests passed 255 with 161 ignored. Release Clippy retained 45 existing warnings. Workspace formatting and diff checks passed.
+
+**Future research.** If we adopt effects wider than 4 px, revisit subgroup sharing for jump flooding and blur independently. Use the intended radii, tap counts and screen coverage. Compare each complete effect against direct reads and require matching output and a repeatable gain beyond A/A noise. The current measurements establish no performance crossover at 4 px.
 
 ## Stage 7 — Profile and optimise Standard contours
 
@@ -984,5 +1028,5 @@ The [trial shader](../../crates/bevy_voxel_anim/src/render/surface/tests/overlap
 | C · Adoption | `1929017` plus [Stage 5](#stage-5-results--complete-strategies) · 70 supervised runs · [120 timing rows](ref/plan_00038_strategy_review.csv) | Approved A for standalone packed research. Retain the portable fallback and investigate DX12 partial-grid shading before wider adoption. |
 | 6B · Final jump | [Paired trials](ref/plan_00038_jump_exchange.csv) on both backends | Approved direct reads. Defer wider jumps and test blur separately. |
 | 6C · Blur | [Paired timings](ref/plan_00038_blur_exchange.csv) and [parity](ref/plan_00038_blur_parity.csv) | Approved direct reads on both axes. |
-| D · Jump flood and blur | | |
+| D · Jump flood and blur | `ad40de3` plus [6D](#6d-results--cost-and-portability) · 48 supervised processes | Signed off. Retain direct reads for jump flooding and both blur axes. |
 | E · Standard contours | | |

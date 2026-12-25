@@ -112,7 +112,24 @@ fn headless_path(preferences: VoxelRenderPreferences, configure: impl FnOnce(&mu
             ..default()
         },
         AssetPlugin::default(),
-        RenderPlugin::default(),
+        // Plan 38 requests a real device without subgroup capabilities.
+        // Keep the ordinary test renderer untouched for all other runs.
+        if std::env::var_os("RWR_OUTLINE_PORTABLE").is_some() {
+            use bevy::render::settings::WgpuSettings;
+            use wgpu::Features;
+            let settings = WgpuSettings {
+                disabled_features: Some(
+                    Features::SUBGROUP | Features::SUBGROUP_VERTEX | Features::SUBGROUP_BARRIER,
+                ),
+                ..default()
+            };
+            RenderPlugin {
+                render_creation: settings.into(),
+                ..default()
+            }
+        } else {
+            RenderPlugin::default()
+        },
         ImagePlugin::default(),
         bevy::mesh::MeshPlugin,
         bevy::camera::CameraPlugin,

@@ -313,6 +313,45 @@ fn glow_colour(scene: &Scene) -> blake3::Hash {
     hash.finalize()
 }
 
+fn review_blur(
+    world: &World,
+    surface: &Surface,
+    scene: &mut Scene,
+    vertical: bool,
+    exchange: bool,
+) {
+    let (origin, _, size) = Scene::window(surface);
+    let expected = glow_colour(scene);
+    if exchange {
+        for (draw, layer) in scene.layers.iter_mut().enumerate() {
+            let weights =
+                contours::field::glow::exchange::run(world, surface, draw, origin, size, vertical);
+            assert_eq!(weights.len(), layer.len());
+            for (hit, w) in layer.iter_mut().zip(weights) {
+                assert_eq!(hit[2], w.to_bits());
+                hit[2] = w.to_bits();
+            }
+        }
+        assert_eq!(expected, glow_colour(scene));
+    } else {
+        // Capture already ran the portable halo for each owner.
+        for layer in &scene.layers {
+            let mut hash = blake3::Hasher::new();
+            for hit in layer {
+                hash.update(&hit[2].to_le_bytes());
+            }
+            eprintln!("portable_glow,{}", hash.finalize());
+        }
+    }
+    eprintln!(
+        "blur_colour,{},{},{},{}",
+        size.x,
+        size.y,
+        scene.layers.len(),
+        expected
+    );
+}
+
 pub(super) fn run(app: &mut App, surface: &Surface, reference: &Reference) {
     let task = std::env::var("RWR_OUTLINE_PASS").unwrap();
     let timing = matches!(
@@ -341,6 +380,7 @@ pub(super) fn run(app: &mut App, surface: &Surface, reference: &Reference) {
     }
     let world = app.sub_app(RenderApp).world();
     let blur = matches!(task.as_str(), "blur-x" | "blur-y");
+    let exchange = (blur || task == "jump-share") && wave_review::can_exchange(world);
     let mut scene = if matches!(
         task.as_str(),
         "probes"
@@ -357,33 +397,9 @@ pub(super) fn run(app: &mut App, surface: &Surface, reference: &Reference) {
     };
     match task.as_str() {
         "blur-x" | "blur-y" => {
-            let (origin, _, size) = Scene::window(surface);
-            let expected = glow_colour(&scene);
-            for (draw, layer) in scene.layers.iter_mut().enumerate() {
-                let weights = contours::field::glow::exchange::run(
-                    world,
-                    surface,
-                    draw,
-                    origin,
-                    size,
-                    task == "blur-y",
-                );
-                assert_eq!(weights.len(), layer.len());
-                for (hit, w) in layer.iter_mut().zip(weights) {
-                    assert_eq!(hit[2], w.to_bits());
-                    hit[2] = w.to_bits();
-                }
-            }
-            assert_eq!(expected, glow_colour(&scene));
-            eprintln!(
-                "blur_colour,{},{},{},{}",
-                size.x,
-                size.y,
-                scene.layers.len(),
-                expected
-            );
+            review_blur(world, surface, &mut scene, task == "blur-y", exchange);
         }
-        "jump-profile" | "jump-share" => reuse::profile_jumps(world, scene, task == "jump-share"),
+        "jump-profile" | "jump-share" => reuse::profile_jumps(world, scene, exchange),
         "specialised" | "specialised-gpu" | "specialised-probes" => {
             relative::run_pair(world, &scene, timing, relative::Trial::Pair);
         }

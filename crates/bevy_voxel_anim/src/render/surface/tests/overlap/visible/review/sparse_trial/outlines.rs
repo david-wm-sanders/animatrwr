@@ -114,6 +114,21 @@ fn camera_offset(scene: &str, columns: u16) -> Vec3 {
 
 fn fixture_view(scene: &str, size: UVec2) -> (App, RenderPipeline) {
     let mut app = setup(Path::Trial, false);
+    if size == uhd::SIZE_4K {
+        uhd::preflight(&app, false);
+        // The independent 4x colour/depth reference uses 16 bytes per sample.
+        let limits = app
+            .sub_app(RenderApp)
+            .world()
+            .resource::<RenderDevice>()
+            .limits();
+        assert!(
+            u64::from(size.x * size.y) * 64
+                <= limits
+                    .max_storage_buffer_binding_size
+                    .min(limits.max_buffer_size)
+        );
+    }
     let actors = actors(&mut app, scene);
     let n = u16::try_from(actors.len()).unwrap();
     let columns = (n - 1).isqrt() + 1;
@@ -375,10 +390,14 @@ fn outline_surface_trial() {
         "387" => UVec2::new(513, 387),
         "600" => UVec2::new(800, 600),
         "1080" => UVec2::new(1920, 1080),
+        "2160" if matches!(scene.as_str(), "near" | "far" | "pair" | "trio") => uhd::SIZE_4K,
         _ => panic!("unsupported size"),
     };
     let (mut app, colour) = fixture_view(&scene, size);
     supervision::admit(&mut app, &label).unwrap();
+    if size == uhd::SIZE_4K {
+        uhd::check_layout(&app, TILE, false);
+    }
     // Frozen input. Measure both layer counts, reserve the larger demand
     // plus 10%, and never render the intentionally undersized pilot.
     let demand = [false, true].map(|main| {
