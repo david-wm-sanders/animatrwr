@@ -18,9 +18,29 @@ fn screen_resolve_bindings() {
     );
 }
 
-pub(crate) struct Plan(Layout);
+#[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
+pub(crate) struct PageLoad {
+    pub(crate) points: u32,
+    pub(crate) tiles: u32,
+}
+
+pub(crate) struct Plan {
+    layout: Layout,
+    pub(crate) visible: Option<PageLoad>,
+}
 
 impl Plan {
+    // Pilot oracle. Sum actual allocation sizes independently of the predictor.
+    pub(crate) fn visible_tiles(&self, visible: impl Fn(usize) -> bool) -> u32 {
+        self.layout
+            .regions
+            .iter()
+            .enumerate()
+            .filter(|(slot, _)| visible(*slot))
+            .map(|(_, r)| r.extent.element_product())
+            .sum()
+    }
+
     pub(crate) fn new(size: UVec2, requests: &[Request], limits: &wgpu::Limits) -> Self {
         Self::for_style(size, requests, limits, Style::Classic)
     }
@@ -41,25 +61,27 @@ impl Plan {
             dimension: limits.max_texture_dimension_2d,
         };
         // The scale fixture caps each footprint at one tile width per axis.
-        Self(
-            Layout::for_style(size, requests, points * 4 * style.layers(), &limits, style).unwrap(),
-        )
+        Self {
+            layout: Layout::for_style(size, requests, points * 4 * style.layers(), &limits, style)
+                .unwrap(),
+            visible: None,
+        }
     }
 
     // Close-up cowboy fixtures may span several tiles per axis. Reserve
     // 8 x 8 references per candidate and bound that assumption in the oracle.
     pub(crate) fn reserve_close_up(&mut self, limits: &wgpu::Limits) {
-        let ids = self.0.buffers[5].checked_mul(16).unwrap();
+        let ids = self.layout.buffers[5].checked_mul(16).unwrap();
         assert!(
             ids <= limits
                 .max_buffer_size
                 .min(limits.max_storage_buffer_binding_size)
         );
-        self.0.buffers[5] = ids;
+        self.layout.buffers[5] = ids;
     }
 
     pub(crate) fn bytes(&self) -> u64 {
-        self.0.winners
+        self.layout.winners
     }
 }
 
@@ -110,8 +132,8 @@ impl Live {
         retained: Option<&Buffer>,
     ) -> Self {
         let gpu = &renderer.gpu;
-        let size = plan.0.size;
-        let kernels = Kernels::for_style(gpu, plan.0.style);
+        let size = plan.layout.size;
+        let kernels = Kernels::for_style(gpu, plan.layout.style);
         let pixels = u64::from(size.element_product());
         let allocate = |size| {
             gpu.0.create_buffer(&BufferDescriptor {
@@ -123,7 +145,7 @@ impl Live {
         };
         // The empty opaque view is zero-initialised by wgpu.
         let depth = allocate(pixels * 16);
-        let page = Page::prepare(renderer, &kernels, plan.0, records, &depth).unwrap();
+        let page = Page::prepare(renderer, &kernels, plan.layout, records, &depth).unwrap();
         let filtered = page.layout.style.filtered();
         let resolve = kernel(
             gpu,
@@ -187,7 +209,7 @@ impl Live {
         plan: Plan,
         before_upload: impl FnOnce(),
     ) {
-        let layout = plan.0;
+        let layout = plan.layout;
         assert!(layout.winners <= self.page.winners.size());
         assert_eq!(layout.size, self.page.layout.size);
         assert_eq!(layout.regions.len(), self.page.layout.regions.len());

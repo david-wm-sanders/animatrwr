@@ -1,6 +1,6 @@
 # animatrwr — Vulkan subgroups and DX12 waves
 
-**Status** — Checkpoint A approved · Stages 4A and 4B approved · Combine wave totals and automatic grouping in 3B.6b · Independent of [Plan 25, Stage 7D](plan_00025_compute_rasterisation.md#7d--test-hierarchical-depth-rejection)
+**Status** — Checkpoint A approved · 3B.6c approved · Review the secondary density check · Independent of [Plan 25, Stage 7D](plan_00025_compute_rasterisation.md#7d--test-hierarchical-depth-rejection)
 
 Can nearby shader invocations share enough work to make a previously expensive rendering strategy worthwhile? Start with the measured cost of projection. Revisit culling, atomic contention and tile construction only where the workload offers a reason to expect a gain.
 
@@ -13,7 +13,7 @@ A subgroup (Vulkan) or wave (DX12) lets active invocations within a workgroup ex
 | 1 | [Which operations actually run?](#stage-1--qualify-the-shader-path) | [Verified · A approved](#qualification-results--01063a1-plus-stage-1) |
 | 2 | [Can we keep projection contiguous?](#stage-2--revisit-projection-and-culling) | Deferred · B |
 | 3 | [Can we combine competing writes?](#stage-3--reduce-atomic-contention) | [3A measured](#3a-results--actual-wave-membership) · [3B.1 replay](#3b1-results--bounded-grouping-replay) · [3B.2 verified](#3b2-results--first-writer-counting) · [3B.3 verified](#3b3-results--bounded-counting) · [3B.4 measured](#3b4-results--count-timings) · [3B.5 approved](#3b5-results--two-round-scatter) |
-| 3B.6 | [When should the renderer group writes?](#3b6--choose-direct-or-grouped-writes-automatically) | [3B.6a measured](#3b6a-results--visible-point-count) · [3B.6b next](#3b6b--select-once-before-counting) |
+| 3B.6 | [When should the renderer group writes?](#3b6--choose-direct-or-grouped-writes-automatically) | [3B.6a measured](#3b6a-results--visible-point-count) · [3B.6b verified](#3b6b--select-once-before-counting) · [3B.6c approved](#3b6c-results--combined-selector) · [3B.6d results](#3b6d--secondary-tile-density-check) |
 | 4 | [Where else would cooperation help?](#stage-4--revisit-tile-and-depth-work) | [4A queue](#4a-results--outline-queue) and [4B scan](#4b-results--checked-prefix-scan) approved |
 | 5 | [Should any variant ship?](#stage-5--review-cost-and-portability) | Pending · C |
 
@@ -89,7 +89,7 @@ Use [Plan 25’s binning profile](plan_00025_compute_rasterisation.md#8d35--prof
 
 - [x] **3A · Measure tile agreement.** Record wave membership inside the existing count and scatter kernels. Replay tile references independently per view, page and actor. Compare the same wave visiting the same destination at any time with lanes visiting that destination on the same loop iteration. Validate hashes and counts before drawing conclusions.
 - [x] **3B · Tile reservations.** Compare [first-writer and bounded multi-round grouping](#3b--first-writer-and-bounded-multi-round-grouping) with direct writes. Review counting before extending the experiment to scatter.
-- [ ] **3B.6 · Automatic selection.** [Compare projected width with tile density](#3b6--choose-direct-or-grouped-writes-automatically) before choosing the automatic path.
+- [x] **3B.6 · Automatic selection.** [Compare projected width with tile density](#3b6--choose-direct-or-grouped-writes-automatically) before choosing the automatic path.
 - [ ] **Workgroup histograms.** Compare a portable shared-memory count per destination with direct global atomics. Include clearing, barriers, sparse-key lookup, local ranks and safe fallback for a full table. Test aggregation within waves before updating the shared histogram only if each technique paid for itself separately.
 
 - [ ] Reuse [Plan 25’s packed winner and two-pass reference](plan_00025_compute_rasterisation.md#stage-3-results) and [Plan 34’s collision tests](plan_00034_voxel_visibility_optimisation.md#stage-6--reduce-competing-atomic-writes). Hold sample visits constant across sparse, dense and hotspot cases. Count distinct addresses per wave and actual global updates outside timed runs.
@@ -297,7 +297,7 @@ Start with the first two choices. Use the third to explain a result before addin
 
 #### 3B.6a results · Visible point count
 
-**Recommendation for review.** Test one integer comparison in 3B.6b. On a subgroup-capable device use cap 2 for both passes at **32,768 or more visible source points per view and page**. Otherwise use direct writes. Sum the point counts of draws surviving posed culling while already visiting them. Exclude hidden actors and count repeated visible instances separately. Reuse the result for scatter. This is an offline prediction from forced paths. No automatic choice runs yet.
+**Calibration decision.** Test one integer comparison in 3B.6b. On a subgroup-capable device use cap 2 for both passes at **32,768 or more visible source points per view and page**. Otherwise use direct writes. Sum the point counts of draws surviving posed culling while already visiting them. Exclude hidden actors and count repeated visible instances separately. Reuse the result for scatter. This was an offline prediction from forced paths. The comparison below tests it live in the standalone harness.
 
 **Why start with point count?** It requires neither a depth estimate nor a tile-area calculation. It picked the lower paired binning time in 39 of 40 scene/backend comparisons, with one tie at recorded precision. It picked the lower whole-GPU median in 38. The two GPU misses were the four-actor page, by 0.55 µs on Vulkan and 0.79 µs on DX12. Neither API showed a clear binning benefit there. The count-only control never beat both alternatives by more than the direct A/A GPU gap in the same comparison.
 
@@ -332,16 +332,108 @@ Start with the first two choices. Use the third to explain a result before addin
 
 #### 3B.6b — Select once before counting
 
-- [ ] Prebuild only supported pipeline and binding pairs. Pick one pair per view and page before encoding count, and use it through scatter. Reuse the existing scan, buffers and dispatches. Require no additional point traversal, GPU readback, synchronisation or allocation per frame.
-- [ ] Keep forced controls. Use direct writes without subgroup support or usable estimates. Test threshold equality, the near plane, resolution and FOV changes, page reuse, independent views and transitions in both directions. Start stateless. Consider hysteresis only if repeated switching has a measured cost.
-- [ ] Log choices and reasons outside timings. Repeat the 3B.5 ID, capacity, winner and image checks for both forced paths and automatic selection, including frames where adjacent pages choose differently.
+- [x] Prebuild only supported pipeline and binding pairs. Pick one pair per view and page before encoding count, and use it through scatter. Reuse the existing scan, buffers and dispatches. Require no additional point traversal, GPU readback, synchronisation or allocation per frame.
+- [x] Keep forced controls. Use direct writes without subgroup support or usable estimates. Test threshold equality, the near plane, resolution and FOV changes, page reuse, independent views and transitions in both directions. Start stateless. Consider hysteresis only if repeated switching has a measured cost.
+- [x] Log choices and reasons outside timings. Repeat the 3B.5 ID, capacity, winner and image checks for both forced paths and automatic selection, including frames where adjacent pages choose differently.
+
+The [selector](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/tests/standalone/raster/tiles/compact/surface/review/timing/culling/cases/verify/million/tier/selector.rs) counts visible instances while preparing requests and stores the sum on that view’s page. [Pipeline selection](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/tests/standalone/raster/tiles/compact/scale/atlas/live/waves.rs) swaps existing pipeline and binding handles only when a decision changes. The portable local prefix stays fixed. Supported devices use wave totals even on direct pages. Missing estimates use direct writes. Without subgroup support the standalone harness retains direct writes and serial totals.
+
+**3B.6b verification · `4562cb7` plus selector.** The CPU tests cover 32,767 / 32,768, empty and missing estimates, the unsupported branch and two copies of the same source. Three camera views check near-plane overlap, a narrow versus wide field of view and a resolution change. Only the current view's mask contributes. The union would have selected the wrong path for the narrow view.
+
+Both APIs passed the two-page GPU test. Each page has 32 slots, with either four or all slots eligible. The smaller set contributed 9,631 points and the larger 68,245. The second roster is offset in world space. No additional per-frame GPU storage, upload, pass or host readback is needed. Only pilots log choices, verify capacity, compare the scatter membership and check the resulting surfaces and images. All timed frames also check the deferred status buffer after the run.
+
+| Phase | Page 1 | Page 2 |
+| --- | --- | --- |
+| 0 | Direct | Grouped |
+| 1 | Grouped | Direct |
+| 2 | Direct | Direct |
+| 3 | Grouped | Grouped |
 
 #### 3B.6c — Verify that selection pays for itself
 
-- [ ] Follow the [supervised timing protocol](#stage-5--review-cost-and-portability) on Vulkan and DX12. Include decision cost in CPU preparation and serial time. Compare automatic selection with each forced path on matched frames in both orders. Measure the cost of computing the estimate even when it selects the same path every frame.
-- [ ] Repeat the seven 3B.5 cases and held-back transitions. Report median and p95, A/A variation, the worst regression, switches and time lost against the faster fixed path for each scene. Keep scale controls separate from gameplay.
+- [x] Follow the [supervised timing protocol](#stage-5--review-cost-and-portability) on Vulkan and DX12. Include decision cost in CPU preparation and serial time. Compare automatic selection with each forced path on matched frames in both orders. Measure the cost of computing the estimate even when it selects the same path every frame.
+- [x] Repeat the seven 3B.5 cases and held-back transitions. Report median and p95, A/A variation, the worst regression, switches and time lost against the faster fixed path for each scene. Keep scale controls separate from gameplay.
+
+#### 3B.6c results · Combined selector
+
+**Recommendation for review.** Carry the combined selector forward in standalone comparisons. Retain the portable fallback and forced controls. Keep the 32,768-point threshold fixed for now. Before considering wider adoption, try a second check for nearby crowds based on the number of tiles already allocated to each visible actor. Leave the viewer and shipped renderer unchanged.
+
+Median paired **whole GPU** change in µs. Each pair gives Vulkan / DX12. Negative is faster. The first column includes the combined benefit of wave totals and adaptive writes. The second isolates the remaining difference from the faster fixed write method with wave totals. The last column isolates parallel totals with both write passes forced to cap 2.
+
+| Scene | Auto vs portable | Auto vs best fixed | Grouped with wave vs serial totals |
+| --- | ---: | ---: | ---: |
+| Near cowboy | −1.3 / −1.7 | −2.4 / +0.9 | −6.8 / −2.7 |
+| Changing roster | −25.8 / −32.2 | −0.3 / −1.0 | −5.8 / −9.4 |
+| Full grid | −27.8 / −36.5 | −0.2 / −0.2 | −5.8 / −9.8 |
+| Partial grid | −33.0 / −49.3 | +1.0 / +0.6 | −28.9 / −45.2 |
+| Switching pages | −6.0 / −7.9 | −1.9 / +0.1 | −3.3 / +0.9 |
+| Nearby crowd | −13.6 / −20.4 | +7.0 / +6.4 | −29.0 / −26.8 |
+
+**Scale controls.** The automatic choice was grouped on every page. Against portable, 1 M points saved 83 / 85 µs for Many and 115 / 111 µs for Dense. The overlapping 5 M case saved 621 / 628 µs (20.7% / 18.6%). Parallel totals alone saved 11 / 20 µs in that last case with grouping held fixed. Most of the gain there came from the writes. These measurements cover serial standalone workloads on one RTX 5070 Ti. Viewer FPS remains unmeasured.
+
+**Decision cost and variation.** In the 28 primary comparisons auto won 260 of 280 GPU pairs and 223 serial pairs against portable. For scenes with one choice throughout, median paired page preparation changed by −0.10 to +0.63 µs against the matching fixed path. Auto lost at most 1 µs of GPU time against the best fixed path outside the crowd case. The largest serial loss against the faster fixed method was 22.2 µs on DX12 5 M, inside the 79.6 µs maximum A/A gap. DX12 32 actors changed by +2.3 µs serial against portable, inside 70.5 µs variation. The two-page test switched four times per four-phase cycle with no consistent penalty.
+
+**Noisy control.** Vulkan full-grid first A/A GPU medians were 2.35 and 0.61 ms, then settled near 0.61 ms. A fresh process reproduced that first-pair gap. Both comparisons favoured auto in all ten paired blocks with a median GPU saving of 27.8 µs. Median absolute A/A gaps were 2.6 and 0.5 µs. Keep both maximum gaps in the CSV. The cause remains unknown.
+
+**Where it misses.** Eighteen nearby cowboys have 34,614 visible points and reserve 34,686 tiles at peak. Grouping added 4.1 / 6.2 µs to binning against direct wave totals, then 4.5 / 6.1 µs in fresh processes. Whole GPU time lost 6.4–7.0 µs. The 16-actor distant roster has a similar 36,184 points but reserves only 697 tiles. Grouping saved 2.1 / 4.1 µs of binning there. Moving the point threshold to separate two close counts risks fitting the test cases too closely.
+
+**Decision.** Carry the point-only rule forward as the control. Investigate a second condition for the nearby crowd in [3B.6d](#3b6d--secondary-tile-density-check).
+
+**Evidence.** Revision `4562cb7` plus selector build `9a1c834f` under `target/subgroups/4562cb7/`. All 31 measured processes recovered, including the three repeats. Peak board growth was 801 MiB. All 7,812 pilot and warm-up hashes agreed across paths for the same four phases. Existing scenes matched the [contour](ref/plan_00025_contour_trials.csv) or [changing-roster](ref/plan_00025_mixed_projection.csv) manifest. New rosters, cameras and transitions used the portable control. The 820 pilot pages verified 623,480,120 references across paths, including coverage, original sorted IDs per tile, headers and winners. Only 32-lane hardware was available. The unsupported branch was checked in Rust.
+
+**Final control check.** Unbatched projection originally used persistent slots on the new switching roster. Those slots assume all actors are visible. Build `acb446e2` uses the visibility-aware table for that control and verifies the installed pipeline choices during pilots. The timed range path already used that table. Eight additional supervised `profile_tier` pilots with `RWR_TIER_PILOT=1`, `RWR_CONTOUR_SCENE=switch-pages`, `RWR_TIER_PROJECTION=control|ranges` and `RWR_TIER_BINS=portable|auto` on the two APIs matched the timed build's headers, decisions, centres, winners and 32 image hashes. Formatting passed, 247 release tests passed, 155 ignored and release Clippy retained the 45 existing warnings.
+
+**How to repeat.** Use the [3B.4 build, supervisor and scene inputs](#3b4-results--count-timings) with `profile_wave_selector`, `RWR_BIN_DETAIL=1` and `RWR_SAMPLE_WORK=1`. Leave `RWR_WAVE_COUNT`, `RWR_WAVE_AUDIT`, `RWR_TIER_BINS`, `RWR_TIER_PILOT` and projection overrides unset. Use `RWR_TIER_ORDER=s` for the viewer fixtures and `S` for the three scale controls. A suffix after `@` gives the value of `RWR_WAVE_SIGNALS` for the camera sweep. Use the name before it as the scene. To replay one mode separately, use `profile_tier` and set `RWR_TIER_BINS` to its name below.
+
+| Mode | Tile count and scatter | Block totals |
+| --- | --- | --- |
+| `portable` | Direct | Serial |
+| `serial-grouped` | Cap 2 | Serial |
+| `direct` | Direct | Wave |
+| `grouped` | Cap 2 | Wave |
+| `auto` | Cap 2 at 32,768 visible points or more, direct below | Wave |
+
+All modes keep the portable local scan, split projection and a single resident renderer. Grid fixtures use point ranges. On each API run all five pilots first, then four portable A/A pairs, then ten balanced blocks with each path in each position twice. Each trial uses 12 warm-ups, 36 serial endpoint frames and 36 separate detailed frames. Timed preparation includes the estimate only for auto. Logs and intermediate checks run outside the measured frames.
+
+[Per-mode results](ref/plan_00038_auto_selector.csv) give medians of run medians and pooled p95 in µs. Each delta is the median of paired differences. `vs_best_fixed` takes the larger of the two deltas against wave direct and wave grouped. Positive means time lost. Wins compare against portable. Both maximum and median absolute A/A gaps are recorded. `plans` measures the full page planning interval, including automatic accumulation. `prepare` includes command encoding. Path letters give the four pilot phases in page order. Switches include the return to the first phase. The budget, total verified references across the five pilots and peak board growth repeat on every row for a process.
 
 **Review before adoption.** Prefer automatic selection only if it preserves the close-up direct result and grouped grid gains within repeat variation, without a repeatable partial-grid or transition penalty. Otherwise keep explicit paths and document where the estimate failed. Review the evidence together before changing defaults or pursuing workgroup histograms.
+
+#### 3B.6d — Secondary tile density check
+
+- [x] Keep the point-only control and add a separate density mode. Verify current-view masking, equality, overlapping allocations and a rectangle straddling tile boundaries. Compare the pilot estimate with actual region extents.
+- [x] Hold the 18-actor roster fixed and sweep camera distance on Vulkan and DX12. Compare direct and grouped writes before choosing a density threshold.
+- [x] Test the candidate on fresh distances, clipping, a foreground outlier, adjacent pages and larger workloads. Review image hashes, tile contents, CPU planning, GPU binning and whole-frame costs.
+
+The optional gate requires at least 32,768 visible source points on this page **and** at least the specified number per visible 8 × 8 tile. Sum clipped, padded rectangles in whole tiles, counting each character separately where they overlap. Use the current frame and camera. Ignore hidden actors and keep empty pages direct. Compare by widened integer multiplication during page planning. No extra GPU pass or readback is needed for selection.
+
+**Calibration.** Keep the same 34,614 points. Run the camera at 180, 540, 330, 240 and 420 units with a two-point minimum. It selects direct writes at 180 and 240, saving 4.1–6.1 µs of binning versus the point-only control. At 330 and 420 the forced grouped path still cost about 2 µs of binning on Vulkan, with little difference on DX12. At 540 the crowd reaches 8.7–9.5 points per tile and grouping costs about 2 µs on both. The partial grid previously benefited from grouping around 8.6 points per tile. Check eight as the upper candidate before treating density as a universal predictor.
+
+**Recommendation for review.** Carry `density-4` as an opt-in research candidate. Keep `auto` point-only, all forced controls and the shipped renderer unchanged. Four catches the close crowd without placing the boundary just below the clipped grid. The benefit is small. Before adopting it more broadly, check more mixed rosters and hardware and reuse existing layout work where possible.
+
+Median paired change against point-only auto in µs, final build. Negative is faster. Pairs give Vulkan / DX12.
+
+| 1080p scene | Choice | Binning | Whole GPU | CPU planning |
+| --- | --- | ---: | ---: | ---: |
+| Crowd at 180 | Direct | −4.79 / −4.10 | −6.74 / −6.44 | 0.00 / +0.10 |
+| Crowd at 280 | Direct | −2.99 / −2.94 | −2.02 / −1.62 | 0.00 / +0.20 |
+| Partial grid | Grouped | −0.05 / −0.02 | +0.92 / +0.82 | +1.08 / +0.45 |
+| Single close-up · Vulkan | Direct | +0.02 | +2.52 | 0.00 |
+
+At 180 the candidate won all eight paired GPU blocks per API. The saving was under 1% of the whole GPU interval. At 280 it won all eight binning pairs, but only five and six whole GPU pairs. The partial grid retained 3.02 / 2.29 µs of binning savings against forced direct. Its serial time rose 20.85 / 22.78 µs against auto, inside maximum A/A gaps of 124.9 / 206.6 µs. No consistent end-to-end speedup across scenes.
+
+**Comparison.** Run `profile_wave_density` using the 3B.6c settings above, with `RWR_TIER_BINS=density-2`, `density-8` or `density-4`. A crowd suffix after `@` gives the camera distance in `RWR_WAVE_SIGNALS` (180 by default). For each API compare point-only auto, forced direct, forced cap 2 and the density candidate. All use the same wave block totals. Run four pilots, four point-only A/A pairs and eight balanced blocks. The CPU planning interval includes the selector. The four pilot phases check the decision, scan, scatter, coverage and image outside timing.
+
+**What density predicts.** The half-way test at four points per tile keeps direct writes at distance 330 and groups at 420. At 340 the poses span 3.86–4.07 points per tile and the decision sequence is `DDGD`. With eight, distance 500 spans 7.80–8.33 and gives `DGGG`. Both transitions preserved the images. Neither threshold locates a universal crossover. Even the distant crowd at 1,000 units gave mixed results. The main constraint is preserving grouping on the partial grid, where the eight-point rule leaves little margin.
+
+**Limits.** At eight, the foreground outlier, changing roster, distant 16-actor roster, both grid cameras and 1 M Many stayed grouped. The two-page test kept `DGGDDDGG`. The million-point case saved 47–49 µs of binning with grouped writes versus direct, but computing density added 1.6 µs of CPU planning over point-only auto. The extra check does no useful work on those dense pages. Consider reusing tile spans from layout if that overhead matters.
+
+**Variation.** On Vulkan at distance 280, density-8 lost 7.5 µs of whole GPU time to forced direct even though they used identical writes and differed by only 0.016 µs in binning. At four the same anomaly recurred (+5.73 µs GPU, −0.016 µs binning). Its cause remains open. Vulkan’s 16-actor roster lost 2.43 µs against auto on the first run and 0.19 µs on repeat. The single close-up lost 3.37 and 2.34 µs, at eight, then 2.52 µs at four. Each was inside the largest A/A gap but the direction repeated. Recheck this before wider use. Keep the repeats and avoid treating small whole-frame differences as proof of a shader cost.
+
+[Measurements](ref/plan_00038_tile_density.csv) use µs. Each row covers one process. The point and tile lists follow phase then page order. `D` means direct and `G` grouped. Times are medians of run medians with pooled p95. Paired differences use density minus point-only (`delta`), density minus the forced paths (`vs_D` and `vs_G`) or grouped minus direct (`G_D`). Negative is faster. Wins count negative pairs out of eight. A/A gives median and maximum absolute gaps.
+
+
+**Verification.** Revision `4562cb7` plus this standalone work. Release executable SHA-256 prefixes `022f6b0b` for the first 42 processes and `3f420aaa` for seven checks after moving the mode lookup into page planning. All 49 supervised processes recovered on one RTX 5070 Ti, driver 617.42, 32 lanes, Vulkan and static DXC DX12. Peak board growth was 563 MiB. Under `target/subgroups/4562cb7/density/` all 8,624 pilot and warm-up hashes agreed within the same backend, scene and phase. Existing fixtures matched earlier manifests. New cameras used the point-only control. The 816 pilot pages checked 236,717,152 references across all paths. Formatting passed, 248 release tests passed, 156 ignored, release Clippy retained 45 existing warnings. No viewer timings or other hardware tested.
 
 ## Stage 4 — Revisit tile and depth work
 
@@ -447,9 +539,10 @@ All 2,920 pilot and warm-up hashes in the final series matched the [contour](ref
 | 3B.3 · Bounded counting | [Caps 1–4](#3b3-results--bounded-counting) · 320 image comparisons and 448 pages | Compare timings with direct counting before changing scatter. |
 | 3B.4 · Count timings | [Two runs per backend and scene](#3b4-results--count-timings) · 4,032 matching hashes | Approved cap 2 for the standalone scatter trial. Retain direct writes as the default. |
 | 3B.5 · Two-round scatter | [Paired timings](#3b5-results--two-round-scatter) · 224 verified pages · 58 supervised runs | Approved cap 2 for both passes in multi-actor research. Keep direct writes for close-ups and unsupported devices. |
-| 3B.6a · Estimate | [Three forced paths](#3b6a-results--visible-point-count) · 40 comparisons | Recommend 32,768 visible points per page for the first implementation. Review before proceeding. |
-| 3B.6 · Automatic selection | [Width and density trials](#3b6--choose-direct-or-grouped-writes-automatically) | Pending. Review before adoption. |
-| 4A and 4B · Queue and scan | [20 supervised comparisons](#4a-and-4b-verification) · 2,920 matching hashes | Approved individual appends and wave block totals. Test them alongside automatic grouping. |
+| 3B.6a · Estimate | [Three forced paths](#3b6a-results--visible-point-count) · 40 comparisons | Use 32,768 visible points per page for the first implementation. |
+| 3B.6c · Automatic selection | [31 comparisons](#3b6c-results--combined-selector) · 820 verified pages | Approved the combined selector experiment and secondary density check. |
+| 3B.6d · Tile density | [Camera sweep and controls](#3b6d--secondary-tile-density-check) | Review four visible points per padded tile in the standalone harness. |
+| 4A and 4B · Queue and scan | [20 supervised comparisons](#4a-and-4b-verification) · 2,920 matching hashes | Approved individual appends and wave block totals. Keep outline dispatch independent of binning choices. |
 | B · Projection and culling | | |
 | 3A · Tile agreement | [Wave replay](#3a-results--actual-wave-membership) · 80 matching images | Pursue caps 1–4 in counting. Review timings before scatter. |
 | C · Adoption | | |

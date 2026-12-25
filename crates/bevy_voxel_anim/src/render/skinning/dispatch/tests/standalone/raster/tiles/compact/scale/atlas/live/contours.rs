@@ -107,7 +107,7 @@ pub(in super::super) fn check_depth(renderer: &Rasteriser, style: Style) {
         points: 2,
         pixels: bevy::math::URect::new(0, 0, 32, 32),
     };
-    let Plan(layout) = Plan::for_style(size, &[request], &gpu.0.limits(), style);
+    let Plan { layout, .. } = Plan::for_style(size, &[request], &gpu.0.limits(), style);
     let storage = |bytes: &[u8]| renderer.storage(bytes);
     let mut walls = [[0u32; 4]; 1024];
     walls[16 * 32 + 16][1] = 0.9f32.to_bits();

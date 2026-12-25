@@ -3,6 +3,7 @@
 mod breakdown;
 mod chunks;
 mod review;
+mod selector;
 mod signals;
 mod waves;
 use super::*;
@@ -140,7 +141,8 @@ impl Tier {
         draws
             .chunks_exact(self.per_page())
             .zip(self.case.fixture.bounds.chunks_exact(self.per_page()))
-            .map(|(chunk, bounds)| {
+            .enumerate()
+            .map(|(page, (chunk, bounds))| {
                 let mut camera = self.review.camera(step);
                 camera.size = self.size;
                 if self.pages > 1 {
@@ -149,15 +151,17 @@ impl Tier {
                 }
                 let actors = posed_bounds(chunk, bounds);
                 cpu.mark(|c| &mut c.bounds);
-                let scene = Scene::with_culling(
-                    chunk,
-                    actors,
-                    vec![View::new(
-                        camera,
-                        self.review.eligibility(chunk.len(), step),
-                    )],
-                    cull,
-                );
+                let mut eligible = self.review.eligibility(chunk.len(), step);
+                if self.case.name == "switch-pages" {
+                    // Alternate which page crosses the threshold. Exercise
+                    // both repeated choices and changes within one encoder.
+                    let short = [[true, false], [false, true], [true, true], [false, false]];
+                    if short[step % PHASE_COUNT][page] {
+                        eligible[4..].fill(false);
+                    }
+                }
+                let scene =
+                    Scene::with_culling(chunk, actors, vec![View::new(camera, eligible)], cull);
                 if matches!(self.review, Review::Scale) {
                     assert_eq!(scene.counts(0), (chunk.len(), 1_000_000));
                 }
@@ -177,20 +181,29 @@ impl Tier {
         request
     }
 
-    fn plans(&self, scenes: &[Scene], limits: &wgpu::Limits) -> Vec<Plan> {
+    fn plans(
+        &self,
+        scenes: &[Scene],
+        limits: &wgpu::Limits,
+        bins: Option<&selector::Bins>,
+    ) -> Vec<Plan> {
+        let estimate = bins.map_or(selector::Estimate::Off, selector::Bins::estimate);
         assert_eq!(scenes.len(), self.pages);
         scenes
             .iter()
             .enumerate()
             .map(|(i, scene)| {
+                let mut load = scale::atlas::live::PageLoad::default();
                 let requests: Vec<_> = (0..self.per_page())
                     .map(|slot| {
                         let mut request = self.request(scene, slot);
+                        estimate.accumulate(&mut load, &scene.visible, 0, slot, &request);
                         request.actor += count(i * self.per_page());
                         request
                     })
                     .collect();
                 let mut plan = Plan::for_style(self.size, &requests, limits, self.style);
+                plan.visible = (estimate != selector::Estimate::Off).then_some(load);
                 if matches!(self.review, Review::Cowboy { .. }) {
                     plan.reserve_close_up(limits);
                 }
@@ -300,6 +313,7 @@ impl Tier {
             frames.push(self.plans(
                 &self.scenes(step, &draws, true, &mut Cpu::default()),
                 limits,
+                None,
             ));
         }
         let cap = Capacity::new(frames);
@@ -512,6 +526,7 @@ struct Runner {
     bones: Buffer,
     batches: Vec<Batch>,
     stream: Stream,
+    bins: Option<selector::Bins>,
     fused: bool,
     status: Buffer,
 }
@@ -605,6 +620,7 @@ impl Runner {
             bones,
             batches,
             stream,
+            bins: None,
             fused,
             status,
         }
@@ -656,6 +672,12 @@ impl Runner {
         let mut offset = 0;
         parts.mark(|c| &mut c.encode);
         for (i, plan) in plans.into_iter().enumerate() {
+            if let Some(bins) = &mut self.bins {
+                bins.select(&mut self.stream.live, plan.visible);
+                if audit.is_some() {
+                    bins.report(step, i, &plan, &scenes[i]);
+                }
+            }
             let batch = &mut self.batches[i];
             let first = i * per_page;
             let rows = &jobs[first..first + per_page];
@@ -749,7 +771,7 @@ impl Runner {
             if pilot && matches!(tier.review, Review::Grid { .. }) {
                 review::report_selection(step, &scenes[0]);
             }
-            let plans = tier.plans(&scenes, &gpu.0.limits());
+            let plans = tier.plans(&scenes, &gpu.0.limits(), self.bins.as_ref());
             parts.mark(|c| &mut c.plans);
             self.stream
                 .update(gpu, &plans, || parts.mark(|c| &mut c.links));
@@ -934,6 +956,9 @@ fn profile_tier() {
         {
             tier.style = group[0].style;
             let mut runner = Runner::new(&tier, pipes, group[0]);
+            if let Ok(mode) = std::env::var("RWR_TIER_BINS") {
+                runner.configure_bins(pipes, selector::Mode::parse(&mode));
+            }
             for &trial in group {
                 eprintln!("trial,{}", trial.label);
                 runner.run(app, pipes, &tier, trial, pilot);

@@ -39,7 +39,7 @@ impl Capacity {
         job_page: u64,
         ceiling: u64,
     ) {
-        let layout = &self.largest.0;
+        let layout = &self.largest.layout;
         let view = u64::from(layout.size.element_product()) * 16;
         let actors = layout.regions.len() as u64 * self.pages;
         let directory = actors * size_of::<Region>() as u64;
@@ -204,7 +204,7 @@ impl Stream {
         let mut heads = vec![0u32; usize::try_from(self.live.heads.size() / 4).unwrap()];
         let mut links = Vec::new();
         let mut rows = Vec::new();
-        for Plan(layout) in plans {
+        for Plan { layout, .. } in plans {
             assert!(layout.winners <= self.live.page.winners.size());
             assert_eq!(layout.size, self.live.page.layout.size);
             assert_eq!(layout.regions.len(), self.live.page.layout.regions.len());
@@ -254,7 +254,7 @@ impl Stream {
             0,
             bytes,
         );
-        page.layout = plan.0;
+        page.layout = plan.layout;
         bin(e);
         page.reset_bins(e);
         bin(e);
@@ -297,7 +297,7 @@ impl Stream {
         };
         let mut rows = Vec::new();
         let mut saved = 0;
-        for Plan(layout) in plans {
+        for Plan { layout, .. } in plans {
             for region in &layout.regions {
                 assert_eq!(region.actor as usize, rows.len());
                 let [width, near, ink, glow] = style(rows.len());

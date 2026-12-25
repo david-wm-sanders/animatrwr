@@ -1,5 +1,5 @@
 //! Plan 38, 3B.6a. Collect possible decision inputs outside the clocks.
-//! The timed draws always force a path. There is no automatic selector yet.
+//! This calibration forces each path. The selector has its own comparison.
 use super::*;
 
 // Vary the roster size at the same projection, sampling across the
@@ -33,7 +33,39 @@ pub(super) fn grid_variant(slots: Option<usize>) -> (Review, Fixture) {
     .unwrap()
 }
 
-fn set_camera(tier: &mut Tier, value: &str) {
+// Use two copies of one roster. Only the centre offsets restart
+// at zero. The second roster is displaced slightly to expose stale bins.
+pub(super) fn switch_pages() -> (Review, Fixture) {
+    grid::visit(|id, view, _, points, draws| {
+        (id == "full-main").then(|| {
+            let mut rows: Vec<_> = (0..32)
+                .map(|i| draws[i * draws.len() / 32].clone())
+                .collect();
+            rows.extend_from_within(..);
+            for row in &mut rows[32..] {
+                row.world.w_axis.x += 10.;
+            }
+            let mut fixture = Fixture::from_instances(points, &rows);
+            let base = fixture.jobs[32][1];
+            for row in &mut fixture.jobs[32..] {
+                row[1] -= base;
+            }
+            (
+                Review::Grid {
+                    view,
+                    poses: vec![rows.iter().map(|d| d.pose).collect()],
+                },
+                fixture,
+            )
+        })
+    })
+    .into_iter()
+    .flatten()
+    .next()
+    .unwrap()
+}
+
+pub(super) fn set_camera(tier: &mut Tier, value: &str) {
     if value == "reference" {
         return;
     }
@@ -43,13 +75,17 @@ fn set_camera(tier: &mut Tier, value: &str) {
             assert!((132.0..=2000.0).contains(&scale));
             *distance = scale;
         }
+        Review::Cowboy { distance, .. } if tier.case.name == "crowd" => {
+            assert!((180.0..=1000.0).contains(&scale));
+            *distance = scale;
+        }
         // Sweep the same 211 actors. Starting from the partial roster
         // avoids allocating full-view fallback rectangles for offscreen slots.
         Review::Grid { view, .. } if tier.case.name == "partial-main" => {
             assert!((0.3..=1.0).contains(&scale));
             *view = grid::camera(scale);
         }
-        _ => panic!("expected the near or partial-main fixture"),
+        _ => panic!("expected the near, crowd or partial-main fixture"),
     }
 }
 
@@ -73,7 +109,7 @@ fn report(tier: &Tier, scene: &Scene, step: usize, page: usize) {
         visible += 1;
         let request = tier.request(scene, slot);
         let rect = request.pixels;
-        let extent = rect.max.map(|n| n.div_ceil(SIDE)) - rect.min / SIDE;
+        let extent = request.tile_span();
         let tiles = extent.element_product();
         let width = actor
             .bounds

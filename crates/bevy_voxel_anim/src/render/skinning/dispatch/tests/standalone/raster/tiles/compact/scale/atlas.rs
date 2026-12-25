@@ -17,6 +17,14 @@ pub(crate) struct Request {
     pub(crate) pixels: URect,
 }
 
+impl Request {
+    // Count whole allocated tiles even where only a sliver of the
+    // clipped, padded rectangle crosses the first or last tile.
+    pub(crate) fn tile_span(&self) -> UVec2 {
+        self.pixels.max.map(|n| n.div_ceil(SIDE)) - self.pixels.min / SIDE
+    }
+}
+
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 struct Region {
@@ -122,7 +130,7 @@ impl Layout {
                 return Err(Stop::View);
             }
             let origin = rect.min / SIDE;
-            let span = rect.max.map(|n| n.div_ceil(SIDE)) - origin;
+            let span = request.tile_span();
             let end = end_rank(ranks, request.points, layers).ok_or(Stop::Overflow)?;
             if end > layers * PAGE_POINTS {
                 return Err(Stop::Budget);

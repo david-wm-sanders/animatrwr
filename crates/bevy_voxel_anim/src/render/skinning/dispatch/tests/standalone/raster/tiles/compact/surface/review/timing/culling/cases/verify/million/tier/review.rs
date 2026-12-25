@@ -20,6 +20,7 @@ impl Review {
         let (review, fixture) = match name {
             "mixed-motion" => Self::mixed_motion(),
             "foreground" => signals::grid_variant(None),
+            "switch-pages" => signals::switch_pages(),
             _ if name.starts_with("roster-") => {
                 signals::grid_variant(Some(name[7..].parse().unwrap()))
             }
@@ -41,6 +42,7 @@ impl Review {
             _ => {
                 let (distance, spacing, n) = match name {
                     "near" => (132., 0., 1),
+                    "crowd" => (180., 0., 18),
                     "far" => (850., 0., 1),
                     "group" => (260., 49., 5),
                     "cross" => (168., 4., 2),
@@ -55,6 +57,14 @@ impl Review {
                         d.world.w_axis.z += x * 5.;
                     }
                 }
+                if name == "crowd" {
+                    // Three overlapping rows. Keep even the closest row within
+                    // the oracle's seven-tile-width limit.
+                    for (slot, d) in (0u16..).zip(&mut draws) {
+                        d.world.w_axis.x += (f32::from(slot % 6) - 2.5) * 24.;
+                        d.world.w_axis.z += (f32::from(slot / 6) - 1.) * 20.;
+                    }
+                }
                 (
                     Self::Cowboy {
                         distance,
@@ -67,7 +77,7 @@ impl Review {
         let case = Case {
             // Persistent slots always project every draw. Use one dispatch
             // per eligible row as the changing-selection control.
-            mode: if name == "mixed-motion" {
+            mode: if matches!(name, "mixed-motion" | "switch-pages") {
                 Mode::Table
             } else {
                 Mode::Persistent
@@ -94,7 +104,7 @@ impl Review {
         Tier {
             style: Style::Classic,
             case,
-            pages: 1,
+            pages: if name == "switch-pages" { 2 } else { 1 },
             size: HD,
             expansion: 1.,
             trials,

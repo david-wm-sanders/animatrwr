@@ -21,6 +21,66 @@ impl QueueVariants {
     }
 }
 
+// One resident page, two count/scatter pairs. Swap the handles together
+// only on a transition. The live pair stays installed through scatter.
+pub(crate) struct BinVariants {
+    alternate_count: Variant,
+    alternate_scatter: Variant,
+    alternate_totals: Variant,
+    grouped: bool,
+    wave: bool,
+}
+
+impl BinVariants {
+    pub(crate) fn new(gpu: &RenderResources, live: &Live, records: &Buffer) -> Option<Self> {
+        if !gpu.0.features().contains(wgpu::Features::SUBGROUP) {
+            return None;
+        }
+        assert_eq!(live.kernels.count_rounds, 0);
+        assert!(!live.kernels.trace_waves);
+        let p = &live.page;
+        let inputs = counter_inputs(records, &p.cursors, &p.status, &p.directory);
+        let count = grouped_counter(gpu, p.layout.style, 2);
+        let count_group = bind(gpu, &count, &inputs);
+        let mut inputs = inputs.to_vec();
+        inputs.extend([(5, &p.headers), (8, &p.ids)]);
+        let scatter = grouped_scatter(gpu, p.layout.style);
+        let scatter_group = bind(gpu, &scatter, &inputs);
+        let totals = kernel(gpu, SOURCE, "wave_totals", Some("WAVE_SCAN"));
+        let totals_group = bind(gpu, &totals, &[(6, &p.sums), (7, &p.status), (8, &p.ids)]);
+        Some(Self {
+            alternate_count: (count, count_group),
+            alternate_scatter: (scatter, scatter_group),
+            alternate_totals: (totals, totals_group),
+            grouped: false,
+            wave: false,
+        })
+    }
+
+    pub(crate) fn selected(&self) -> (bool, bool) {
+        (self.grouped, self.wave)
+    }
+
+    pub(crate) fn select(&mut self, live: &mut Live, grouped: bool, wave: bool) {
+        let k = &mut live.kernels;
+        let g = &mut live.page.groups;
+        let swap = |alt: &mut Variant, pipeline: &mut ComputePipeline, group: &mut BindGroup| {
+            std::mem::swap(&mut alt.0, pipeline);
+            std::mem::swap(&mut alt.1, group);
+        };
+        if self.grouped != grouped {
+            swap(&mut self.alternate_count, &mut k.count, &mut g[0]);
+            swap(&mut self.alternate_scatter, &mut k.scatter, &mut g[4]);
+            k.count_rounds = if grouped { 2 } else { 0 };
+            self.grouped = grouped;
+        }
+        if self.wave != wave {
+            swap(&mut self.alternate_totals, &mut k.scan[1], &mut g[2]);
+            self.wave = wave;
+        }
+    }
+}
+
 pub(crate) struct ScanVariants {
     local: [Variant; 2],
     totals: [Variant; 2],

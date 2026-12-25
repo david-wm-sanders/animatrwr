@@ -3,7 +3,7 @@
 use super::*;
 use scale::atlas::live::waves::{QueueVariants, ScanVariants, verify_scan};
 
-fn compare<const P: usize>(orders: &[[usize; P]], mut run: impl FnMut(usize, bool)) {
+pub(super) fn compare<const P: usize>(orders: &[[usize; P]], mut run: impl FnMut(usize, bool)) {
     let mut trial = |block, path, pilot| {
         eprintln!("wave_trial,{block},{path},{pilot}");
         run(path, pilot);
@@ -21,7 +21,7 @@ fn compare<const P: usize>(orders: &[[usize; P]], mut run: impl FnMut(usize, boo
     }
 }
 
-fn workload() -> Tier {
+pub(super) fn workload() -> Tier {
     for flag in ["RWR_WAVE_COUNT", "RWR_WAVE_AUDIT", "RWR_TIER_PILOT"] {
         assert!(std::env::var_os(flag).is_none());
     }
