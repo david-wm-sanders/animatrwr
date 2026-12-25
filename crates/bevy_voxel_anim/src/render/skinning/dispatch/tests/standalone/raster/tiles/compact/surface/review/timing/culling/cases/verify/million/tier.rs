@@ -8,7 +8,7 @@ use breakdown::{Bins, Cpu};
 use review::Review;
 use scale::atlas::{
     Style, Traversal,
-    live::stream::{Capacity, Stream},
+    live::stream::{Capacity, CountVariants, Stream},
 };
 
 struct Tier {
@@ -818,6 +818,62 @@ fn preflight_tier() {
         ..default()
     };
     Tier::load().capacity(&limits);
+}
+
+// A/A first, then four paired blocks. Reverse each order to expose drift.
+// Repeat both controls in each block so that a faster count can be compared
+// with direct writes and with the cost of the first election alone.
+const WAVE_BLOCKS: [[usize; 7]; 4] = [
+    [0, 0, 1, 1, 2, 3, 4],
+    [4, 3, 2, 1, 1, 0, 0],
+    [0, 0, 1, 1, 4, 2, 3],
+    [3, 2, 4, 1, 1, 0, 0],
+];
+
+#[test]
+#[ignore = "Plan 38 supervised count timings for a single split projection trial"]
+fn profile_wave_counts() {
+    for flag in [
+        "RWR_WAVE_COUNT",
+        "RWR_WAVE_AUDIT",
+        "RWR_TIER_PILOT",
+        "RWR_SAMPLE_WORK",
+    ] {
+        assert!(
+            std::env::var_os(flag).is_none(),
+            "unset {flag} before timing"
+        );
+    }
+    profile(|app, pipes| {
+        let mut tier = Tier::load();
+        let &[trial] = tier.trials.as_slice() else {
+            panic!("select one projection and style for the count comparison");
+        };
+        assert!(
+            trial.breakdown && !trial.fused,
+            "set RWR_BIN_DETAIL with split counting"
+        );
+        tier.style = trial.style;
+        let mut runner = Runner::new(&tier, pipes, trial);
+        let counters = CountVariants::new(
+            &pipes.renderer.gpu,
+            &runner.stream.live,
+            &runner.scratch.records[0],
+        );
+        let mut run = |block, cap| {
+            counters.select(&mut runner.stream.live, cap);
+            eprintln!("wave_trial,{block},{cap},{}", trial.label);
+            runner.run(app, pipes, &tier, trial, false);
+        };
+        for _ in 0..8 {
+            run(0, 0);
+        }
+        for (index, order) in WAVE_BLOCKS.iter().enumerate() {
+            for &cap in order {
+                run(index + 1, cap);
+            }
+        }
+    });
 }
 
 #[test]

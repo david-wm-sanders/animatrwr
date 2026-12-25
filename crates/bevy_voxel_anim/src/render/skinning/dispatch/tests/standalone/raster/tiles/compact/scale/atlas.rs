@@ -212,6 +212,20 @@ fn count_flags(rounds: u32, style: Style) -> String {
     format!("GROUPED_COUNT,ROUNDS_{rounds}{layers}")
 }
 
+fn grouped_counter(gpu: &RenderResources, style: Style, rounds: u32) -> ComputePipeline {
+    let flags = count_flags(rounds, style);
+    kernel(gpu, ATLAS, "count_grouped_tiles", Some(&flags))
+}
+
+fn counter_inputs<'a>(
+    records: &'a Buffer,
+    cursors: &'a Buffer,
+    status: &'a Buffer,
+    directory: &'a Buffer,
+) -> [(u32, &'a Buffer); 4] {
+    [(3, records), (4, cursors), (7, status), (16, directory)]
+}
+
 fn wave_bytes(records: u64) -> u64 {
     records / RECORD * 8
 }
@@ -276,8 +290,7 @@ impl Kernels {
             count: if count_rounds == 0 {
                 kernel(gpu, ATLAS, "count_actor_tiles", bins)
             } else {
-                let flags = count_flags(count_rounds, style);
-                kernel(gpu, ATLAS, "count_grouped_tiles", Some(&flags))
+                grouped_counter(gpu, style, count_rounds)
             },
             scatter: kernel(gpu, ATLAS, "fill_actor_tiles", bins),
             shade: kernel(gpu, ATLAS, "shade_actor_tiles", None),
@@ -354,7 +367,7 @@ impl Page {
             .then(|| allocate(wave_bytes(rank_bytes)));
         // Only the direct path shares its bindings with scatter. The grouped
         // counter never touches post-scan headers or IDs.
-        let counters = [(3, records), (4, &cursors), (7, &status), (16, &directory)];
+        let counters = counter_inputs(records, &cursors, &status, &directory);
         let mut bins = counters.to_vec();
         bins.extend([(5, &headers), (8, &ids)]);
         if let Some(tags) = &wave_tags {

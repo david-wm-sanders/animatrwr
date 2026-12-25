@@ -110,6 +110,35 @@ fn projection_counts_without_scatter_bindings() {
     }
 }
 
+// Plan 38. Hold projection, scan, scatter and page allocations fixed.
+// Compile and bind all caps before warm-up, including the direct control.
+pub(crate) struct CountVariants([(ComputePipeline, BindGroup); 5]);
+
+impl CountVariants {
+    pub(crate) fn new(gpu: &RenderResources, live: &Live, records: &Buffer) -> Self {
+        assert!(gpu.0.features().contains(wgpu::Features::SUBGROUP));
+        assert_eq!(live.kernels.count_rounds, 0);
+        assert!(!live.kernels.trace_waves);
+        let page = &live.page;
+        let inputs = counter_inputs(records, &page.cursors, &page.status, &page.directory);
+        Self(std::array::from_fn(|cap| {
+            if cap == 0 {
+                return (live.kernels.count.clone(), page.groups[0].clone());
+            }
+            let pipeline = grouped_counter(gpu, page.layout.style, u32::try_from(cap).unwrap());
+            let group = bind(gpu, &pipeline, &inputs);
+            (pipeline, group)
+        }))
+    }
+
+    pub(crate) fn select(&self, live: &mut Live, cap: usize) {
+        let (pipeline, group) = &self.0[cap];
+        live.kernels.count = pipeline.clone();
+        live.kernels.count_rounds = u32::try_from(cap).unwrap();
+        live.page.groups[0] = group.clone();
+    }
+}
+
 pub(crate) struct Stream {
     pub(crate) live: Live,
     saved: Buffer,
