@@ -108,14 +108,25 @@ fn bounded_counting_requires_device_support_and_explicit_selection() {
         for style in [Style::Classic, Style::Main] {
             let flags = count_flags(cap, style);
             let module = validate(ATLAS, Some(&flags)).unwrap();
-            assert_eq!(
-                kernel_bindings(&module, "count_grouped_tiles"),
-                [3, 4, 7, 16]
-            );
+            assert_eq!(kernel_bindings(&module, "bin_grouped_tiles"), [3, 4, 7, 16]);
         }
         let flags = format!("{},CHECK_GROUPS", count_flags(cap, Style::Main));
         let probe = validate(ATLAS, Some(&flags)).unwrap();
         assert_eq!(kernel_bindings(&probe, "check_grouped_writes"), [4]);
+    }
+}
+
+#[test]
+fn two_round_scatter_uses_the_direct_list_bindings() {
+    assert_eq!(count_rounds(Some("2+scatter"), wgpu::Features::empty()), 0);
+    assert_eq!(count_rounds(Some("2+scatter"), wgpu::Features::SUBGROUP), 2);
+    for style in [Style::Classic, Style::Main] {
+        let flags = format!("{},GROUPED_SCATTER", count_flags(2, style));
+        let module = validate(ATLAS, Some(&flags)).unwrap();
+        assert_eq!(
+            kernel_bindings(&module, "bin_grouped_tiles"),
+            [3, 4, 5, 7, 8, 16]
+        );
     }
 }
 
@@ -306,11 +317,22 @@ fn inspect_sparse_counts(renderer: &Rasteriser, k: &Kernels, depth: &Buffer) {
     assert_eq!(words(gpu, &page.status), [0]);
     assert_eq!(words(gpu, &page.cursors), [4, 2, 1, 3]);
 
+    // Check every slot at exact capacity, including the direct remainder
+    // and the partial second workgroup. A missing write leaves the sentinel.
+    let untouched = [u32::MAX; 10];
+    gpu.1
+        .write_buffer(&page.ids, 0, bytemuck::cast_slice(&untouched));
+    run(gpu, k, &page, 0);
+    let mut ids = words(gpu, &page.ids);
+    for range in [0..4, 4..6, 6..7, 7..10] {
+        ids[range].sort_unstable();
+    }
+    assert_eq!(ids, [1, 3, 5, 6, 2, 5, 6, 4, 129, 132]);
+
     // Keep the other three real counters. Force their sum to overflow
     // without allocating billions of references. Scatter must stay idle.
     gpu.1
         .write_buffer(&page.cursors, 0, bytemuck::bytes_of(&u32::MAX));
-    let untouched = [u32::MAX; 10];
     gpu.1
         .write_buffer(&page.ids, 0, bytemuck::cast_slice(&untouched));
     let mut encoder = gpu.0.create_command_encoder(&default());

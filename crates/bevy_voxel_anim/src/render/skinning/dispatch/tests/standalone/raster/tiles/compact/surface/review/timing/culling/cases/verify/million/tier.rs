@@ -8,7 +8,7 @@ use breakdown::{Bins, Cpu};
 use review::Review;
 use scale::atlas::{
     Style, Traversal,
-    live::stream::{Capacity, CountVariants, Stream},
+    live::stream::{Capacity, CountVariants, ScatterVariants, Stream},
 };
 
 struct Tier {
@@ -833,12 +833,19 @@ const WAVE_BLOCKS: [[usize; 7]; 4] = [
 #[test]
 #[ignore = "Plan 38 supervised count timings for a single split projection trial"]
 fn profile_wave_counts() {
-    for flag in [
-        "RWR_WAVE_COUNT",
-        "RWR_WAVE_AUDIT",
-        "RWR_TIER_PILOT",
-        "RWR_SAMPLE_WORK",
-    ] {
+    assert!(std::env::var_os("RWR_WAVE_COUNT").is_none());
+    profile_wave_bins::<false>();
+}
+
+#[test]
+#[ignore = "Plan 38 supervised direct and grouped scatter with two-round counting"]
+fn profile_wave_scatter() {
+    assert_eq!(std::env::var("RWR_WAVE_COUNT").as_deref(), Ok("2"));
+    profile_wave_bins::<true>();
+}
+
+fn profile_wave_bins<const SCATTER: bool>() {
+    for flag in ["RWR_WAVE_AUDIT", "RWR_TIER_PILOT", "RWR_SAMPLE_WORK"] {
         assert!(
             std::env::var_os(flag).is_none(),
             "unset {flag} before timing"
@@ -847,7 +854,7 @@ fn profile_wave_counts() {
     profile(|app, pipes| {
         let mut tier = Tier::load();
         let &[trial] = tier.trials.as_slice() else {
-            panic!("select one projection and style for the count comparison");
+            panic!("select one projection and style for the binning comparison");
         };
         assert!(
             trial.breakdown && !trial.fused,
@@ -855,6 +862,29 @@ fn profile_wave_counts() {
         );
         tier.style = trial.style;
         let mut runner = Runner::new(&tier, pipes, trial);
+        if SCATTER {
+            let variants = ScatterVariants::new(
+                &pipes.renderer.gpu,
+                &runner.stream.live,
+                &runner.scratch.records[0],
+            );
+            // Four A/A pairs, then eight matched pairs in both orders.
+            let mut run = |block, grouped| {
+                variants.select(&mut runner.stream.live, grouped);
+                let cap = if grouped { 2 } else { 0 };
+                eprintln!("scatter_trial,{block},{cap},{}", trial.label);
+                runner.run(app, pipes, &tier, trial, false);
+            };
+            for _ in 0..8 {
+                run(0, false);
+            }
+            for block in 1..=8 {
+                let reverse = block % 2 == 0;
+                run(block, reverse);
+                run(block, !reverse);
+            }
+            return;
+        }
         let counters = CountVariants::new(
             &pipes.renderer.gpu,
             &runner.stream.live,

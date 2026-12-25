@@ -139,6 +139,32 @@ impl CountVariants {
     }
 }
 
+// Keep cap 2 counting and the scan fixed. Both scatter pipelines consume
+// the same six buffers, but automatic layouts require separate bind groups.
+pub(crate) struct ScatterVariants([(ComputePipeline, BindGroup); 2]);
+
+impl ScatterVariants {
+    pub(crate) fn new(gpu: &RenderResources, live: &Live, records: &Buffer) -> Self {
+        assert_eq!(live.kernels.count_rounds, 2);
+        let page = &live.page;
+        let grouped = grouped_scatter(gpu, page.layout.style);
+        let mut inputs =
+            counter_inputs(records, &page.cursors, &page.status, &page.directory).to_vec();
+        inputs.extend([(5, &page.headers), (8, &page.ids)]);
+        let group = bind(gpu, &grouped, &inputs);
+        Self([
+            (live.kernels.scatter.clone(), page.groups[4].clone()),
+            (grouped, group),
+        ])
+    }
+
+    pub(crate) fn select(&self, live: &mut Live, grouped: bool) {
+        let (pipeline, group) = &self.0[usize::from(grouped)];
+        live.kernels.scatter = pipeline.clone();
+        live.page.groups[4] = group.clone();
+    }
+}
+
 pub(crate) struct Stream {
     pub(crate) live: Live,
     saved: Buffer,

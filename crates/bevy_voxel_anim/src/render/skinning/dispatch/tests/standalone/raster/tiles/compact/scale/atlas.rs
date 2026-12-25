@@ -191,7 +191,7 @@ fn count_rounds(request: Option<&str>, features: wgpu::Features) -> u32 {
     let rounds = match request {
         None | Some("direct") => 0,
         Some("first") => 1,
-        Some("2") => 2,
+        Some("2" | "2+scatter") => 2,
         Some("3") => 3,
         Some("4") => 4,
         Some(other) => panic!("unknown RWR_WAVE_COUNT {other}"),
@@ -214,7 +214,12 @@ fn count_flags(rounds: u32, style: Style) -> String {
 
 fn grouped_counter(gpu: &RenderResources, style: Style, rounds: u32) -> ComputePipeline {
     let flags = count_flags(rounds, style);
-    kernel(gpu, ATLAS, "count_grouped_tiles", Some(&flags))
+    kernel(gpu, ATLAS, "bin_grouped_tiles", Some(&flags))
+}
+
+fn grouped_scatter(gpu: &RenderResources, style: Style) -> ComputePipeline {
+    let flags = format!("{},GROUPED_SCATTER", count_flags(2, style));
+    kernel(gpu, ATLAS, "bin_grouped_tiles", Some(&flags))
 }
 
 fn counter_inputs<'a>(
@@ -252,6 +257,7 @@ impl Kernels {
         let trace_waves = wave_audit();
         let request = std::env::var("RWR_WAVE_COUNT").ok();
         let count_rounds = count_rounds(request.as_deref(), gpu.0.features());
+        let scatter = count_rounds == 2 && request.as_deref() == Some("2+scatter");
         if let Some(mode) = request {
             eprintln!(
                 "wave_count,{}",
@@ -292,7 +298,11 @@ impl Kernels {
             } else {
                 grouped_counter(gpu, style, count_rounds)
             },
-            scatter: kernel(gpu, ATLAS, "fill_actor_tiles", bins),
+            scatter: if scatter {
+                grouped_scatter(gpu, style)
+            } else {
+                kernel(gpu, ATLAS, "fill_actor_tiles", bins)
+            },
             shade: kernel(gpu, ATLAS, "shade_actor_tiles", None),
             scan: [SCAN, TOTALS, OFFSETS].map(|i| kernel(gpu, SOURCE, ENTRIES[i], None)),
         }

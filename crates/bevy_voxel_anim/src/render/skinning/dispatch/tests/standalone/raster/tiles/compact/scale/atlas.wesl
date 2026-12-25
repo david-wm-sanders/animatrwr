@@ -101,9 +101,34 @@ fn check_grouped_writes(@builtin(local_invocation_index) local: u32,
     atomicStore(&cursors[3u * local + 2u], amount);
 }
 
+// Stage 3B.5. Each elected writer reserves a contiguous slice in its
+// own tile. A member's exclusive rank counts only earlier members, even
+// when other tiles or inactive lanes are interleaved. Every executing
+// lane must reach both shuffles, including those retired in round one.
+@if(GROUPED_SCATTER)
+fn grouped_slot(tile: u32, live: bool, lane: u32, fallback: u32) -> u32 {
+    var pending = live;
+    var slot = 0u;
+    for (var i = 0u; i < 2u; i++) {
+        let leader = subgroupMin(select(0xffffffffu, lane, pending));
+        let source = select(leader, fallback, leader == 0xffffffffu);
+        let chosen = subgroupShuffle(tile, source);
+        let member = pending && tile == chosen;
+        let writers = subgroupAdd(u32(member));
+        let offset = subgroupExclusiveAdd(u32(member));
+        var base = 0u;
+        if lane == leader { base = atomicAdd(&cursors[tile], writers); }
+        let start = subgroupShuffle(base, source);
+        slot = select(slot, start + offset, member);
+        pending = pending && !member;
+    }
+    if pending { slot = atomicAdd(&cursors[tile], 1u); }
+    return slot;
+}
+
 @if(GROUPED_COUNT)
 @compute @workgroup_size(128)
-fn count_grouped_tiles(
+fn bin_grouped_tiles(
     @builtin(global_invocation_id) thread: vec3<u32>,
     @builtin(subgroup_invocation_id) lane: u32,
 ) {
@@ -114,7 +139,11 @@ fn count_grouped_tiles(
     // span so tails never read the next actor or skip the wave operations.
     var base = 0u;
     var span = vec2<u32>(0u);
-    if thread.x < count {
+    // A failed scan disables every write. Keep participation uniform
+    // rather than returning early on a storage-buffer read.
+    @if(GROUPED_SCATTER) let valid = atomicLoad(&failed) == 0u;
+    @if(!GROUPED_SCATTER) let valid = true;
+    if valid && thread.x < count {
         let b = records[region.first + thread.x];
         if all(b.hi > b.lo) {
             let start = b.lo / (256u * TILE);
@@ -137,8 +166,11 @@ fn count_grouped_tiles(
         let row = base + y * region.extent.x;
         for (var x = 0u; x < bounds.x; x++) {
             let tile = row + x;
-            let amount = grouped_increment(tile, x < span.x && y < span.y, lane, fallback);
-            if amount > 0u { atomicAdd(&cursors[tile], amount); }
+            let live = x < span.x && y < span.y;
+            @if(!GROUPED_SCATTER) let amount = grouped_increment(tile, live, lane, fallback);
+            @if(!GROUPED_SCATTER) if amount > 0u { atomicAdd(&cursors[tile], amount); }
+            @if(GROUPED_SCATTER) let slot = grouped_slot(tile, live, lane, fallback);
+            @if(GROUPED_SCATTER) if live { ids[headers[tile].offset + slot] = region.first + thread.x; }
         }
     }
 }

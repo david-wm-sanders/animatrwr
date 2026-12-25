@@ -18,6 +18,46 @@ struct Inputs<'a> {
     opaque: Option<&'a [[u32; 4]]>,
 }
 
+// Rebuild the exact reference sets from the projected half-open boxes,
+// independently of both GPU kernels. Sort a copy of each submitted list
+// so the winner replay still sees its original order.
+fn verify_scatter(layout: &Layout, input: &Inputs) {
+    let mut offset = 0;
+    let mut actual = Vec::new();
+    for region in &layout.regions {
+        let mut expected = vec![Vec::new(); region.extent.element_product() as usize];
+        for rank in region.first..region.first + region.count * layout.style.layers() {
+            let [x, y, right, bottom, _, _]: [u32; 6] =
+                bytemuck::pod_read_unaligned(&input.records[rank as usize]);
+            if right <= x || bottom <= y {
+                continue;
+            }
+            let first = UVec2::new(x, y) / (256 * SIDE);
+            let end = UVec2::new(right, bottom).map(|n| n.div_ceil(256 * SIDE));
+            assert!(first.cmpge(region.origin).all());
+            assert!(end.cmple(region.origin + region.extent).all());
+            for y in first.y..end.y {
+                let row = (y - region.origin.y) * region.extent.x;
+                for x in first.x..end.x {
+                    expected[(row + x - region.origin.x) as usize].push(rank);
+                }
+            }
+        }
+        for (i, ranks) in expected.iter().enumerate() {
+            let tile = region.base as usize + i;
+            let [start, n] = input.headers[tile];
+            assert_eq!(start as usize, offset);
+            assert_eq!(n as usize, ranks.len());
+            actual.clear();
+            actual.extend_from_slice(&input.ids[offset..offset + ranks.len()]);
+            actual.sort_unstable();
+            assert_eq!(&actual, ranks, "actor {} tile {tile}", region.actor);
+            offset += ranks.len();
+        }
+    }
+    assert_eq!(offset, input.ids.len());
+}
+
 #[derive(Default)]
 struct Layer {
     visits: u64,
@@ -205,6 +245,8 @@ impl Work {
             size: page.layout.size,
             opaque,
         };
+        verify_scatter(&page.layout, input);
+        eprintln!("scatter_verified,{},{}", page.layout.regions.len(), refs);
         if let Some(tags) = &page.wave_tags {
             waves::report(page, input, &words(gpu, tags));
         }
