@@ -677,7 +677,7 @@ impl Runner {
             if let Some(bins) = &mut self.bins {
                 bins.select(&mut self.stream.live, batch, i, plan.visible);
                 if audit.is_some() {
-                    bins.report(step, i, &plan, &scenes[i], batch);
+                    bins.report(step, i, &plan, &scenes[i], batch, &self.stream.live);
                 }
             }
             let first = i * per_page;

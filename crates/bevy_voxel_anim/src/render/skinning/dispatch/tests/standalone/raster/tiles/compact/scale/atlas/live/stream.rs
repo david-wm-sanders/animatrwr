@@ -139,13 +139,23 @@ impl CountVariants {
     }
 }
 
-// Keep cap 2 counting and the scan fixed. Both scatter pipelines consume
-// the same six buffers, but automatic layouts require separate bind groups.
+// Both scatter pipelines consume the same six buffers, but automatic
+// layouts require separate bind groups. Counting may be split or fused.
 pub(crate) struct ScatterVariants([(ComputePipeline, BindGroup); 2]);
 
 impl ScatterVariants {
     pub(crate) fn new(gpu: &RenderResources, live: &Live, records: &Buffer) -> Self {
         assert_eq!(live.kernels.count_rounds, 2);
+        Self::from_direct(gpu, live, records)
+    }
+
+    pub(crate) fn for_fusion(gpu: &RenderResources, live: &Live, records: &Buffer) -> Self {
+        // The fused projector owns the counter. The split kernel stays idle.
+        assert_eq!(live.kernels.count_rounds, 0);
+        Self::from_direct(gpu, live, records)
+    }
+
+    fn from_direct(gpu: &RenderResources, live: &Live, records: &Buffer) -> Self {
         let page = &live.page;
         let grouped = grouped_scatter(gpu, page.layout.style);
         let mut inputs =
@@ -160,8 +170,21 @@ impl ScatterVariants {
 
     pub(crate) fn select(&self, live: &mut Live, grouped: bool) {
         let (pipeline, group) = &self.0[usize::from(grouped)];
-        live.kernels.scatter = pipeline.clone();
-        live.page.groups[4] = group.clone();
+        if live.kernels.scatter.id() != pipeline.id() {
+            live.kernels.scatter = pipeline.clone();
+            live.page.groups[4] = group.clone();
+        }
+    }
+
+    pub(crate) fn selected(&self, live: &Live) -> bool {
+        let index = self
+            .0
+            .iter()
+            .position(|(pipeline, group)| {
+                live.kernels.scatter.id() == pipeline.id() && live.page.groups[4].id() == group.id()
+            })
+            .expect("expected matching scatter pipeline and page binding");
+        index == 1
     }
 }
 

@@ -1,6 +1,6 @@
 # animatrwr — Vulkan subgroups and DX12 waves
 
-**Status** — Checkpoint A approved · 3B.6c approved · 4C and automatic selection approved · Independent of [Plan 25, Stage 7D](plan_00025_compute_rasterisation.md#7d--test-hierarchical-depth-rejection)
+**Status** — Checkpoint A approved · 3B.6c approved · 4C and automatic selection approved · 4D approved · 4E next · Independent of [Plan 25, Stage 7D](plan_00025_compute_rasterisation.md#7d--test-hierarchical-depth-rejection)
 
 Can nearby shader invocations share enough work to make a previously expensive rendering strategy worthwhile? Start with the measured cost of projection. Revisit culling, atomic contention and tile construction only where the workload offers a reason to expect a gain.
 
@@ -15,6 +15,8 @@ A subgroup (Vulkan) or wave (DX12) lets active invocations within a workgroup ex
 | 3 | [Can we combine competing writes?](#stage-3--reduce-atomic-contention) | [3A measured](#3a-results--actual-wave-membership) · [3B.1 replay](#3b1-results--bounded-grouping-replay) · [3B.2 verified](#3b2-results--first-writer-counting) · [3B.3 verified](#3b3-results--bounded-counting) · [3B.4 measured](#3b4-results--count-timings) · [3B.5 approved](#3b5-results--two-round-scatter) |
 | 3B.6 | [When should the renderer group writes?](#3b6--choose-direct-or-grouped-writes-automatically) | [3B.6a measured](#3b6a-results--visible-point-count) · [3B.6b verified](#3b6b--select-once-before-counting) · [3B.6c approved](#3b6c-results--combined-selector) · [3B.6d results](#3b6d--secondary-tile-density-check) |
 | 4 | [Where else would cooperation help?](#stage-4--revisit-tile-and-depth-work) | [4A queue](#4a-results--outline-queue) and [4B scan](#4b-results--checked-prefix-scan) approved · [4C approved](#4c-results--range-fusion) · [Point-only selector approved](#automatic-selection-with-fusion) |
+| 4D | [Should scatter follow the fused counter?](#4d--adaptive-grouped-scatter) | [Approved](#4d-results--fused-scatter) |
+| 4E | [Can we remove the global offset dispatch?](#4e--investigate-the-global-offset-dispatch) | Next |
 | 5 | [Should any variant ship?](#stage-5--review-cost-and-portability) | Pending · C |
 
 ## Stage 1 — Qualify the shader path
@@ -615,6 +617,50 @@ Point-only won all 64 paired GPU comparisons against forced C across the first f
 
 **Verification.** All 38 supervised processes recovered on the same RTX 5070 Ti with Vulkan and static DXC DX12. Peak growth was 604 MiB under the 2,048 MiB guard. All 4,128 pilot and warm-up image hashes matched same-backend references. Verified 672 pilot pages and 302,006,472 tile references. Local logs under `target/subgroups/fa5ab44/automatic/`. Formatting passed, 250 release library tests passed and 158 were ignored. Release Clippy retained the 45 existing warnings. This experiment covers one adapter and the standalone harness.
 
+### 4D — Adaptive grouped scatter
+
+Keep [4C’s automatic fused counter](#automatic-selection-with-fusion), portable local prefix, wave block totals and global offsets fixed. Only change how projected point IDs enter the tile lists.
+
+- [x] Reuse the [3B.5 scatter](#3b5-results--two-round-scatter). Compare direct writes, following the counter’s 32,768-point decision per view and page, and forced cap 2. Prepare the pipelines and bindings before timing.
+- [x] Verify both installed handles when alternating pages and poses. Compare point membership, capacity checks and same-backend image hashes with 4C before timing.
+- [x] Compare scatter, projection through scatter, whole GPU and serial time on the 4C workloads. Include A/A controls, both backends and repeated runs. Review close-up cost and switching before adopting a research baseline.
+
+**Pilot.** All 16 untimed processes matched the [4C manifest](ref/plan_00038_adaptive_fusion.csv) on their respective backends. All 1,824 logged records for centres, ranges, projection and header hashes, reference counts, verification, coverage, tiles, samples and images matched the local 4C pilots. The CPU replay checked each tile’s sorted IDs. The two-page fixture repeated the direct/grouped, grouped/direct, direct/direct and grouped/grouped sequence with the expected scatter pipeline and binding installed for each page. Both forced controls kept their own scatter choice throughout.
+
+#### 4D results · Fused scatter
+
+**Approved.** Let scatter follow the fused counter in the next experiment. Keep the 32,768-point threshold, both forced controls and the portable fallback. On the moving roster, full grid and 1-Many, adaptive beat direct in 72/72 scatter pairs, 69/72 whole-GPU pairs and 53/72 serial pairs. It also beat forced grouping in all 24 close-up GPU pairs. Leave production unchanged.
+
+Median paired change in µs, adaptive minus direct. Each cell gives Vulkan / DX12. Negative is faster. The close-up uses forced grouped as the comparison because adaptive already runs direct there.
+
+| Workload | Scatter | Whole GPU | Serial |
+| --- | ---: | ---: | ---: |
+| Moving roster | −6.58 / −5.46 | −8.75 / −9.10 | −3.09 / −18.26 |
+| Full grid | −8.62 / −8.24 | −9.48 / −11.02 | −8.51 / −5.17 |
+| Partial grid | +1.16 / +1.01 | −1.69 / −2.32 | −9.58 / −1.85 |
+| Two alternating pages | −1.05 / −0.20 | −2.25 / −3.02 | −6.81 / −14.71 |
+| 1-Many | −19.45 / −16.38 | −37.99 / −29.37 | −30.33 / −36.64 |
+| Crowd at 180 | +4.10 / +4.06 | +5.95 / +3.29 | +26.39 / −12.21 |
+| Crowd at 340 | +1.61 / +1.53 | +2.45 / −0.40 | +7.92 / −3.95 |
+| 16-character roster | 0.00 / −1.26 | −1.44 / −0.91 | −2.35 / −9.00 |
+| Close-up vs grouped | −10.72 / −10.62 | −14.13 / −10.19 | −14.51 / −13.56 |
+
+**Where the threshold misses.** Direct beat adaptive in all 48 scatter pairs for the 34,614-point crowd. The 36,184-point roster broke even on Vulkan scatter and benefited on DX12. Raising the cutoff to 65,536 would switch both. If nearby crowds become a priority, test density only for borderline pages before adding a second rule. On the partial grid, slower scatter coincided with 2.48 / 3.16 µs faster shading. Grouping can change ID order within a tile. The measurements do not establish the cause of the shading change.
+
+**Variation.** The Vulkan crowd at 180 showed an 18.61 µs paired GPU gap between adaptive and forced grouped despite the same shader and only 0.01–0.02 µs scatter difference. Both runs showed endpoint spikes at the same trial positions, including the first two trials of block three. Backend order reversed but the six within-process permutations ran in the same sequence. Rotate that sequence before attributing the whole gap to the policy. A/A variation also exceeded many serial changes.
+
+**Reproduce.** Base `e60440f` plus 4D, release executable SHA-256 prefix `6c00f319`. Follow the [automatic fusion setup](#automatic-selection-with-fusion) with [`profile_fused_scatter`](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/tests/standalone/raster/tiles/compact/surface/review/timing/culling/cases/verify/million/tier/fusion.rs). Add `RWR_CONTOUR_SCENE=roster-16` against the [3B.6c hashes](ref/plan_00038_auto_selector.csv). For each scene and API run three untimed pilots first, then two timing processes in opposite backend order. Each repeats the pilots, runs four direct A/A pairs and all six permutations of direct, adaptive and grouped scatter. Keep the 4C warm-ups, serial endpoint and separate phase replay. Each trial uses the same per-page selection code. Only a change of pipeline replaces the two handles.
+
+[Results CSV](ref/plan_00038_fused_scatter.csv) records medians, pooled p95, paired differences, wins and A/A variation for each process. The table takes the median of both process differences. D and G in the choice columns denote direct and grouped, in pose then page order. Reference totals cover three pilots per process and repeat on each policy row.
+
+**Verification.** All 54 supervised processes recovered on the RTX 5070 Ti, driver 617.42, 1080p 4× MSAA, Vulkan and static DXC DX12. Peak growth was 663 MiB under the 2,048 MiB guard with zero resize overlap and 2,048 MiB reserve. Checked 720 pilot pages, 331,589,124 references and 4,392 matching pilot and warm-up images. Logs under `target/subgroups/e60440f/scatter/`. Formatting passed, 251 release library tests passed, 159 ignored and release Clippy retained the same 45 warnings. No viewer or other adapter measurements.
+
+### 4E — Investigate the global offset dispatch
+
+The 4D adaptive phase replay measured roughly 6–8 µs for global offsets on Vulkan and 3–5 µs on DX12 for one page. Two alternating pages took 12.39 / 6.82 µs. Treat these as the available dispatch cost before accounting for additional loads in consumers.
+
+- [ ] Measure the separate global offset pass with the approved 4D adaptive scatter path. Compare materialising absolute offsets once with adding a block base to the local prefix when consuming each header. Include scatter, shading and every downstream reader. Check overflow, partial blocks, empty tiles, page reuse and image parity. Retain the separate dispatch unless the whole frame benefits.
+
 ### Other follow-up experiments
 
 - **Jump flood and blur.** For the [two-owner field](../../crates/bevy_voxel_anim/src/render/surface/tests/overlap/visible/review/sparse_trial/outlines/competition/owners.wgsl), try sharing neighbour loads on the last small jumps. Each output pixel still ranks both seeds independently. Verify the pixel-to-lane mapping, fall back to ordinary reads across wave boundaries and preserve tie order. A wave with no local seed may receive one from outside. Only skip work if the whole incoming neighbourhood is known empty. Compare against separate dense jumps and [field reuse](archive/plan_00033_screen_space_outlines.md#stage-9--reduce-bandwidth-and-reuse-work).
@@ -643,6 +689,7 @@ Point-only won all 64 paired GPU comparisons against forced C across the first f
 | 4A and 4B · Queue and scan | [20 supervised comparisons](#4a-and-4b-verification) · 2,920 matching hashes | Approved individual appends and wave block totals. Keep outline dispatch independent of binning choices. |
 | 4C · Range fusion | [Six variants](#4c-results--range-fusion) · 36 final processes | Approved D for mixed rosters and C for close-ups. Retain split controls and the portable fallback. |
 | 4C · Automatic selection | [38 supervised runs](#automatic-selection-with-fusion) · 4,128 matching hashes | Approved point-only at 32,768 visible points per page for fused research. Keep density-4 optional. |
+| 4D · Adaptive grouped scatter | [54 supervised processes](#4d-results--fused-scatter) · 4,392 matching images | Approved adaptive scatter for 4E. Nearby crowds remain an exception. |
 | B · Projection and culling | | |
 | 3A · Tile agreement | [Wave replay](#3a-results--actual-wave-membership) · 80 matching images | Pursue caps 1–4 in counting. Review timings before scatter. |
 | C · Adoption | | |

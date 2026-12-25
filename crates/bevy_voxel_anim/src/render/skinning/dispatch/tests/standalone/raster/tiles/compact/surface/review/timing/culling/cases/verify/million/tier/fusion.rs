@@ -1,7 +1,11 @@
 //! 4C. Compare split actor counts, fused projection and split range counts.
-//! Keep direct scatter and the checked wave block totals installed throughout.
+//! 4D. Hold the automatic fused counter fixed and vary scatter alone.
+//! All comparisons use the checked wave block totals.
 use super::*;
-use scale::atlas::live::waves::{ScanVariants, verify_scan};
+use scale::atlas::live::{
+    Live,
+    waves::{ScanVariants, verify_scan},
+};
 use table::fusion::Variants;
 
 pub(super) fn range_table(batch: &mut Batch) -> &mut table::Table {
@@ -103,6 +107,88 @@ fn profile_adaptive_fusion() {
             if !fixed {
                 std::mem::swap(&mut runner.bins, &mut bins);
             }
+        });
+    });
+}
+
+#[derive(Clone, Copy)]
+enum Scatter {
+    Direct,
+    FollowCount,
+    Grouped,
+}
+
+impl Scatter {
+    fn grouped(self, count_grouped: bool) -> bool {
+        match self {
+            Self::Direct => false,
+            Self::FollowCount => count_grouped,
+            Self::Grouped => true,
+        }
+    }
+}
+
+// All projection batches share one resident scatter workspace. A page can
+// keep its previous projector even when the preceding page changed scatter.
+pub(super) struct ScatterTrial {
+    passes: ScatterVariants,
+    policy: Scatter,
+}
+
+impl ScatterTrial {
+    pub(super) fn select(&self, live: &mut Live, count_grouped: bool) {
+        self.passes.select(live, self.policy.grouped(count_grouped));
+    }
+
+    pub(super) fn report(&self, live: &Live, count_grouped: bool, step: usize, page: usize) {
+        let grouped = self.passes.selected(live);
+        assert_eq!(grouped, self.policy.grouped(count_grouped));
+        eprintln!("scatter_choice,{step},{page},{grouped}");
+    }
+}
+
+#[test]
+fn only_adaptive_scatter_follows_the_page_counter() {
+    let pages = [false, true, true, false, false, false, true, true];
+    for policy in [Scatter::Direct, Scatter::FollowCount, Scatter::Grouped] {
+        let expected = match policy {
+            Scatter::Direct => [false; 8],
+            Scatter::FollowCount => pages,
+            Scatter::Grouped => [true; 8],
+        };
+        assert_eq!(pages.map(|grouped| policy.grouped(grouped)), expected);
+    }
+}
+
+#[test]
+#[ignore = "Plan 38 supervised scatter with automatic fused counting"]
+fn profile_fused_scatter() {
+    profile(|app, pipes| {
+        let (tier, trial, mut runner, passes) = setup(pipes);
+        runner.fused = true;
+        let mut bins = selector::Bins::fused(passes);
+        bins.scatter = Some(ScatterTrial {
+            passes: ScatterVariants::for_fusion(
+                &pipes.renderer.gpu,
+                &runner.stream.live,
+                &runner.scratch.records[0],
+            ),
+            policy: Scatter::Direct,
+        });
+        runner.bins = Some(bins);
+        // All permutations balance position and the preceding path.
+        let orders = [
+            [0, 1, 2],
+            [2, 1, 0],
+            [1, 2, 0],
+            [0, 2, 1],
+            [2, 0, 1],
+            [1, 0, 2],
+        ];
+        compare(&orders, |path, pilot| {
+            let scatter = runner.bins.as_mut().unwrap().scatter.as_mut().unwrap();
+            scatter.policy = [Scatter::Direct, Scatter::FollowCount, Scatter::Grouped][path];
+            runner.run(app, pipes, &tier, trial, pilot);
         });
     });
 }

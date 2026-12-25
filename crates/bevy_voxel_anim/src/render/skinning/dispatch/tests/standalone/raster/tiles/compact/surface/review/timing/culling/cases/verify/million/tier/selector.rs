@@ -63,6 +63,7 @@ enum Counters {
 pub(super) struct Bins {
     variants: Option<Counters>,
     pub(super) mode: Mode,
+    pub(super) scatter: Option<fusion::ScatterTrial>,
 }
 
 impl Bins {
@@ -77,6 +78,7 @@ impl Bins {
     pub(super) fn fused(pages: Vec<table::fusion::Variants>) -> Self {
         Self {
             variants: Some(Counters::Fused(pages)),
+            scatter: None,
             mode: Mode::Auto,
         }
     }
@@ -96,6 +98,9 @@ impl Bins {
             }
             None => {}
         }
+        if let Some(scatter) = &self.scatter {
+            scatter.select(live, grouped);
+        }
     }
 
     pub(super) fn report(
@@ -105,6 +110,7 @@ impl Bins {
         plan: &Plan,
         scene: &Scene,
         batch: &Batch,
+        live: &Live,
     ) {
         let actual = count(scene.counts(1).1);
         let estimate = self.estimate();
@@ -135,6 +141,9 @@ impl Bins {
         };
         assert_eq!(grouped, supported && self.mode.grouped(plan.visible));
         assert_eq!(wave, supported && self.mode.wave());
+        if let Some(scatter) = &self.scatter {
+            scatter.report(live, grouped, step, page);
+        }
         let reason = match (supported, plan.visible) {
             (false, _) => "unsupported",
             (true, None) => "forced",
@@ -162,6 +171,7 @@ impl Runner {
         }
         self.bins = Some(Bins {
             variants: variants.map(Counters::Split),
+            scatter: None,
             mode,
         });
     }
@@ -185,6 +195,7 @@ fn threshold_is_inclusive_and_stateless() {
     }
     let fallback = Bins {
         variants: None,
+        scatter: None,
         mode: Mode::Auto,
     };
     assert_eq!(fallback.estimate(), Estimate::Off);
