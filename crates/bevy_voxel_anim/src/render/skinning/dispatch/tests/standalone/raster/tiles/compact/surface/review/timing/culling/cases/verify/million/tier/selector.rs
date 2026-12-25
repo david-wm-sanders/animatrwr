@@ -55,9 +55,14 @@ impl Mode {
     }
 }
 
+enum Counters {
+    Split(BinVariants),
+    Fused(Vec<table::fusion::Variants>),
+}
+
 pub(super) struct Bins {
-    variants: Option<BinVariants>,
-    mode: Mode,
+    variants: Option<Counters>,
+    pub(super) mode: Mode,
 }
 
 impl Bins {
@@ -69,13 +74,38 @@ impl Bins {
         }
     }
 
-    pub(super) fn select(&mut self, live: &mut Live, load: Option<PageLoad>) {
-        if let Some(variants) = &mut self.variants {
-            variants.select(live, self.mode.grouped(load), self.mode.wave());
+    pub(super) fn fused(pages: Vec<table::fusion::Variants>) -> Self {
+        Self {
+            variants: Some(Counters::Fused(pages)),
+            mode: Mode::Auto,
         }
     }
 
-    pub(super) fn report(&self, step: usize, page: usize, plan: &Plan, scene: &Scene) {
+    pub(super) fn select(
+        &mut self,
+        live: &mut Live,
+        batch: &mut Batch,
+        page: usize,
+        load: Option<PageLoad>,
+    ) {
+        let grouped = self.mode.grouped(load);
+        match &mut self.variants {
+            Some(Counters::Split(variants)) => variants.select(live, grouped, self.mode.wave()),
+            Some(Counters::Fused(pages)) => {
+                pages[page].select_fused(fusion::range_table(batch), grouped);
+            }
+            None => {}
+        }
+    }
+
+    pub(super) fn report(
+        &self,
+        step: usize,
+        page: usize,
+        plan: &Plan,
+        scene: &Scene,
+        batch: &Batch,
+    ) {
         let actual = count(scene.counts(1).1);
         let estimate = self.estimate();
         let tiles = if estimate == Estimate::Density {
@@ -93,10 +123,16 @@ impl Bins {
             })
         );
         let supported = self.variants.is_some();
-        let (grouped, wave) = self
-            .variants
-            .as_ref()
-            .map_or((false, false), BinVariants::selected);
+        let (grouped, wave) = match &self.variants {
+            Some(Counters::Split(variants)) => variants.selected(),
+            Some(Counters::Fused(pages)) => {
+                let Projection::Table(table) = &batch.projection else {
+                    unreachable!()
+                };
+                (pages[page].fused_grouped(table), true)
+            }
+            None => (false, false),
+        };
         assert_eq!(grouped, supported && self.mode.grouped(plan.visible));
         assert_eq!(wave, supported && self.mode.wave());
         let reason = match (supported, plan.visible) {
@@ -124,7 +160,10 @@ impl Runner {
         if variants.is_none() {
             eprintln!("bin_fallback,no subgroups");
         }
-        self.bins = Some(Bins { variants, mode });
+        self.bins = Some(Bins {
+            variants: variants.map(Counters::Split),
+            mode,
+        });
     }
 }
 
@@ -202,6 +241,22 @@ fn density_gate_includes_equality_and_rejects_empty_or_sparse_pages() {
         assert_eq!(Mode::Density(2).grouped(load), expected);
         assert!(Mode::Auto.grouped(load));
     }
+}
+
+#[test]
+fn fused_choices_follow_page_load_and_reset_at_each_pose() {
+    // The same roster size can be close or distant. Revisit the sparse page
+    // after a dense one and ensure an empty page cannot inherit its choice.
+    let decide = |mode: Mode| {
+        [Some(8193), Some(8192), None, Some(8193)].map(|tiles| {
+            mode.grouped(tiles.map(|tiles| PageLoad {
+                points: GROUP_AT,
+                tiles,
+            }))
+        })
+    };
+    assert_eq!(decide(Mode::Auto), [true, true, false, true]);
+    assert_eq!(decide(Mode::Density(4)), [false, true, false, false]);
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

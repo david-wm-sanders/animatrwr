@@ -673,13 +673,13 @@ impl Runner {
         let mut offset = 0;
         parts.mark(|c| &mut c.encode);
         for (i, plan) in plans.into_iter().enumerate() {
+            let batch = &mut self.batches[i];
             if let Some(bins) = &mut self.bins {
-                bins.select(&mut self.stream.live, plan.visible);
+                bins.select(&mut self.stream.live, batch, i, plan.visible);
                 if audit.is_some() {
-                    bins.report(step, i, &plan, &scenes[i]);
+                    bins.report(step, i, &plan, &scenes[i], batch);
                 }
             }
-            let batch = &mut self.batches[i];
             let first = i * per_page;
             let rows = &jobs[first..first + per_page];
             let replay = batch.prepare(pipes, &self.scratch, &scenes[i], rows, parts);

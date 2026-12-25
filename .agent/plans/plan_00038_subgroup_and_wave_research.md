@@ -1,6 +1,6 @@
 # animatrwr — Vulkan subgroups and DX12 waves
 
-**Status** — Checkpoint A approved · 3B.6c approved · 4C approved · Test automatic selection with fusion next · Independent of [Plan 25, Stage 7D](plan_00025_compute_rasterisation.md#7d--test-hierarchical-depth-rejection)
+**Status** — Checkpoint A approved · 3B.6c approved · 4C and automatic selection approved · Independent of [Plan 25, Stage 7D](plan_00025_compute_rasterisation.md#7d--test-hierarchical-depth-rejection)
 
 Can nearby shader invocations share enough work to make a previously expensive rendering strategy worthwhile? Start with the measured cost of projection. Revisit culling, atomic contention and tile construction only where the workload offers a reason to expect a gain.
 
@@ -14,7 +14,7 @@ A subgroup (Vulkan) or wave (DX12) lets active invocations within a workgroup ex
 | 2 | [Can we keep projection contiguous?](#stage-2--revisit-projection-and-culling) | Deferred · B |
 | 3 | [Can we combine competing writes?](#stage-3--reduce-atomic-contention) | [3A measured](#3a-results--actual-wave-membership) · [3B.1 replay](#3b1-results--bounded-grouping-replay) · [3B.2 verified](#3b2-results--first-writer-counting) · [3B.3 verified](#3b3-results--bounded-counting) · [3B.4 measured](#3b4-results--count-timings) · [3B.5 approved](#3b5-results--two-round-scatter) |
 | 3B.6 | [When should the renderer group writes?](#3b6--choose-direct-or-grouped-writes-automatically) | [3B.6a measured](#3b6a-results--visible-point-count) · [3B.6b verified](#3b6b--select-once-before-counting) · [3B.6c approved](#3b6c-results--combined-selector) · [3B.6d results](#3b6d--secondary-tile-density-check) |
-| 4 | [Where else would cooperation help?](#stage-4--revisit-tile-and-depth-work) | [4A queue](#4a-results--outline-queue) and [4B scan](#4b-results--checked-prefix-scan) approved · [4C approved](#4c-results--range-fusion) · [Selector comparison next](#automatic-selection-with-fusion) |
+| 4 | [Where else would cooperation help?](#stage-4--revisit-tile-and-depth-work) | [4A queue](#4a-results--outline-queue) and [4B scan](#4b-results--checked-prefix-scan) approved · [4C approved](#4c-results--range-fusion) · [Point-only selector approved](#automatic-selection-with-fusion) |
 | 5 | [Should any variant ship?](#stage-5--review-cost-and-portability) | Pending · C |
 
 ## Stage 1 — Qualify the shader path
@@ -587,7 +587,33 @@ One resident harness per process, 1080p 4× MSAA, RTX 5070 Ti, driver 617.42, 32
 
 #### Automatic selection with fusion
 
-- [ ] Compare the [point-only selector](#3b6c-results--combined-selector) and [four-point density check](#3b6d--secondary-tile-density-check) with forced C and D on the same workloads. Switch per view and page. Keep scatter and scan fixed to isolate the choice of counter. Verify changing visibility, page resets and image parity before timing.
+- [x] Compare the [point-only selector](#3b6c-results--combined-selector) and [four-point density check](#3b6d--secondary-tile-density-check) with forced C and D. Select per view and page with wave block totals and direct scatter fixed.
+- [x] Verify the selected pipeline and page binding, changing visibility, page resets and image parity before timing.
+- [x] Measure balanced trials on both backends and review the selector against forced C and D.
+
+**Pilot.** The two automatic paths both start at 32,768 visible source points per resident page. Point-only groups at or above that count. Density also requires at least four points per padded tile in the visible layout. Both select between fused C (direct) and D (cap 2) before projection. The four pilots check each page’s actual pipeline and bind group against the choice, plus the scan, projection, scatter, coverage and four reference images.
+
+All 16 untimed runs passed on Vulkan and DX12. The two-page fixture chose direct/grouped, grouped/direct, direct/direct and grouped/grouped across successive poses. In the crowd, point-only always grouped at 34,614 points. Density stayed direct at 180 units and switched direct → direct → grouped → direct at 340 units. Both rules grouped the moving roster, both grids and 1-Many, and used direct for the single close-up.
+
+**Approved.** Use point-only for the next fused experiments. Keep density-4 available for research. The extra calculation helped one crowd on Vulkan, cost CPU time on larger rosters and gave no consistent end-to-end improvement. Keep the forced controls, portable fallback and production renderer unchanged.
+
+| Workload | Point-only choice | GPU time saved vs opposite forced path, Vulkan | DX12 |
+| --- | --- | ---: | ---: |
+| Moving roster | D | 7.89 µs | 11.98 µs |
+| Full grid | D | 7.54 µs | 12.81 µs |
+| Partial grid | D | 2.38 µs | 3.50 µs |
+| 1-Many | D | 37.34 µs | 26.54 µs |
+| Single close-up | C | 5.25 µs | 2.24 µs |
+
+Point-only won all 64 paired GPU comparisons against forced C across the first four workloads and all 32 against forced D in the close-up. Against the *same* fixed choice the largest median GPU penalty in these rows was 0.62 µs. On the two-page fixture point-only cost 1.54 µs on Vulkan and 0.22 µs on DX12 against forced D, within each maximum A/A gap.
+
+**When the choices differed.** At 180 and 340 units density saved 1.69 and 1.71 µs of GPU time on Vulkan against point-only. At 340 it won 14 of 16 Vulkan GPU pairs but serial time increased by 3.99 µs. On DX12 it cost 0.35 and 0.92 µs of GPU time. On the moving roster, grids and 1-Many the extra density calculation added 0.62–2.00 µs to median CPU planning despite identical choices. Even the close-up showed a 2.85 µs Vulkan GPU difference between selectors running the same direct shader. Treat small differences cautiously.
+
+**Reproduce.** Base `fa5ab44` plus this trial, executable SHA-256 prefix `5b58d360`. Follow the [4C setup](#4c-results--range-fusion) with `profile_adaptive_fusion` in place of `profile_wave_fusion`. For `crowd@340` use `RWR_CONTOUR_SCENE=crowd` and `RWR_WAVE_SIGNALS=340`. Leave the latter unset otherwise. Run four pilots before timing. Each timing process repeats the pilots, then runs four point-only A/A pairs and eight balanced blocks with the same warm-up and sample counts as 4C. The forced controls install once before timing. Both automatic modes include estimation and selection. Repeat the close-up and both crowd distances in fresh processes with backend order reversed.
+
+[Results CSV](ref/plan_00038_adaptive_fusion.csv) uses the 4C timing conventions with eight pairs per comparison. The table reports median paired savings, taking the median of both runs for repeated cases. In the `choices` column D means direct (variant C) and G means grouped (variant D), in pose then page order. Tile counts come from the density pilot. Planning measures the CPU page plan including estimation. Handle changes occur during encoding. All four pilots contribute to the reference total, repeated per row.
+
+**Verification.** All 38 supervised processes recovered on the same RTX 5070 Ti with Vulkan and static DXC DX12. Peak growth was 604 MiB under the 2,048 MiB guard. All 4,128 pilot and warm-up image hashes matched same-backend references. Verified 672 pilot pages and 302,006,472 tile references. Local logs under `target/subgroups/fa5ab44/automatic/`. Formatting passed, 250 release library tests passed and 158 were ignored. Release Clippy retained the 45 existing warnings. This experiment covers one adapter and the standalone harness.
 
 ### Other follow-up experiments
 
@@ -615,7 +641,8 @@ One resident harness per process, 1080p 4× MSAA, RTX 5070 Ti, driver 617.42, 32
 | 3B.6c · Automatic selection | [31 comparisons](#3b6c-results--combined-selector) · 820 verified pages | Approved the combined selector experiment and secondary density check. |
 | 3B.6d · Tile density | [Camera sweep and controls](#3b6d--secondary-tile-density-check) | Review four visible points per padded tile in the standalone harness. |
 | 4A and 4B · Queue and scan | [20 supervised comparisons](#4a-and-4b-verification) · 2,920 matching hashes | Approved individual appends and wave block totals. Keep outline dispatch independent of binning choices. |
-| 4C · Range fusion | [Six variants](#4c-results--range-fusion) · 36 final processes | Approved D for mixed rosters and C for close-ups. Retain split controls and the portable fallback. Test automatic selection next. |
+| 4C · Range fusion | [Six variants](#4c-results--range-fusion) · 36 final processes | Approved D for mixed rosters and C for close-ups. Retain split controls and the portable fallback. |
+| 4C · Automatic selection | [38 supervised runs](#automatic-selection-with-fusion) · 4,128 matching hashes | Approved point-only at 32,768 visible points per page for fused research. Keep density-4 optional. |
 | B · Projection and culling | | |
 | 3A · Tile agreement | [Wave replay](#3a-results--actual-wave-membership) · 80 matching images | Pursue caps 1–4 in counting. Review timings before scatter. |
 | C · Adoption | | |

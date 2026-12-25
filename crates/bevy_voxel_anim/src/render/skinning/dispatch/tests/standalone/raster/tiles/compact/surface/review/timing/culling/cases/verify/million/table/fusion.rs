@@ -71,6 +71,27 @@ impl Variants {
         }
     }
 
+    // Each page keeps its own binding to the visible rows and ranges.
+    // Only replace the two handles on a transition between C and D.
+    pub(crate) fn select_fused(&self, table: &mut Table, grouped: bool) {
+        let pass = &self.fused[usize::from(grouped)];
+        if table.pipeline.id() != pass.0.id() {
+            (table.pipeline, table.groups[0].0) = pass.clone();
+        }
+    }
+
+    pub(crate) fn fused_grouped(&self, table: &Table) -> bool {
+        assert!(table.range_count.is_none());
+        let index = self
+            .fused
+            .iter()
+            .position(|(pipeline, group)| {
+                table.pipeline.id() == pipeline.id() && table.groups[0].0.id() == group.id()
+            })
+            .expect("expected a matching fused projector and page binding");
+        index == 1
+    }
+
     pub(crate) fn select(&self, table: &mut Table, fused: bool, matched: bool, grouped: bool) {
         assert!(!(fused && matched));
         let i = usize::from(grouped);
