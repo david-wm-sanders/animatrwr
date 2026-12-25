@@ -531,8 +531,12 @@ fn profile_coarse_culling() {
 }
 
 fn profile(run: fn(&mut App, &Pipelines)) {
+    profile_with_device(new_device, run);
+}
+
+fn profile_with_device(device: fn() -> RenderResources, run: fn(&mut App, &Pipelines)) {
     assert!(std::env::var_os("RWR_GPU_GUARD").is_some());
-    let renderer = Rasteriser::build(grid::axes(), false);
+    let renderer = Rasteriser::on_device(grid::axes(), false, device());
     let mut app = supervised(&renderer.gpu);
     supervision::admit(&mut app, "startup").unwrap();
     app.update();

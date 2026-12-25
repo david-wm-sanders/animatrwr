@@ -1,7 +1,8 @@
 //! 4C. Compare split actor counts, fused projection and split range counts.
 //! 4D. Hold the automatic fused counter fixed and vary scatter alone.
 //! 4E. Hold both 4D choices fixed and vary the point-list addresses.
-//! All comparisons use the checked wave block totals.
+//! Stage 5 compares the whole strategy with the portable path.
+mod strategy;
 use super::*;
 use scale::atlas::live::{
     Live,
@@ -16,7 +17,7 @@ pub(super) fn range_table(batch: &mut Batch) -> &mut table::Table {
     table
 }
 
-fn setup(pipes: &Pipelines) -> (Tier, Trial, Runner, Vec<Variants>) {
+fn workload() -> (Tier, Trial) {
     let mut tier = waves::workload();
     let &[trial] = tier.trials.as_slice() else {
         panic!("select one range trial")
@@ -31,17 +32,26 @@ fn setup(pipes: &Pipelines) -> (Tier, Trial, Runner, Vec<Variants>) {
     if let Ok(value) = std::env::var("RWR_WAVE_SIGNALS") {
         signals::set_camera(&mut tier, &value);
     }
+    (tier, trial)
+}
+
+fn setup(pipes: &Pipelines) -> (Tier, Trial, Runner, Vec<Variants>) {
+    let (tier, trial) = workload();
     let gpu = &pipes.renderer.gpu;
     let mut runner = Runner::new(&tier, pipes, trial);
     let live = &mut runner.stream.live;
     ScanVariants::new(gpu, live).select(live, 2);
     verify_scan(gpu, live);
-    let passes = runner
+    let passes = projectors(gpu, &mut runner);
+    (tier, trial, runner, passes)
+}
+
+fn projectors(gpu: &RenderResources, runner: &mut Runner) -> Vec<Variants> {
+    runner
         .batches
         .iter_mut()
         .map(|batch| Variants::new(gpu, &runner.stream, &runner.scratch, range_table(batch)))
-        .collect::<Vec<_>>();
-    (tier, trial, runner, passes)
+        .collect()
 }
 
 fn compare<const N: usize>(orders: &[[usize; N]], mut run: impl FnMut(usize, bool)) {
@@ -209,12 +219,7 @@ fn profile_tile_offsets() {
         runner.bins = Some(selector::Bins::fused(passes));
         let gpu = &pipes.renderer.gpu;
         let variants = OffsetVariants::new(gpu, &runner.stream.live, &runner.scratch.records[0]);
-        let mut orders = balanced_orders();
-        // Move each path to a different time slot on the second run
-        // while preserving all six permutations. A/A stays on the control.
-        if std::env::var_os("RWR_ROTATE_OFFSETS").is_some() {
-            orders = orders.map(|order| order.map(|path| (path + 1) % 3));
-        }
+        let orders = offset_orders();
         compare(&orders, |path, pilot| {
             let live = &mut runner.stream.live;
             let passes = variants.select(live, path);
@@ -228,4 +233,15 @@ fn profile_tile_offsets() {
             runner.run(app, pipes, &tier, trial, pilot);
         });
     });
+}
+
+fn offset_orders() -> [[usize; 3]; 6] {
+    // Move each path to a different time slot on the second run
+    // while preserving all six permutations. A/A stays on the control.
+    let orders = balanced_orders();
+    if std::env::var_os("RWR_ROTATE_OFFSETS").is_some() {
+        orders.map(|order| order.map(|path| (path + 1) % 3))
+    } else {
+        orders
+    }
 }

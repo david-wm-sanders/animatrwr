@@ -247,6 +247,12 @@ impl Work {
             );
             offset += n;
         }
+        // Hash exact depth bits and ranked IDs in sample order, independently
+        // of colour and the order in which the scatter appended its references.
+        eprintln!(
+            "winner_hash,{}",
+            blake3::hash(bytemuck::cast_slice(&winners))
+        );
         let input = &Inputs {
             records,
             headers: headers.as_chunks::<2>().0,

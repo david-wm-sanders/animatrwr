@@ -83,6 +83,18 @@ impl Bins {
         }
     }
 
+    // Restore the original split projection after a fused trial without
+    // allocating another set of resident page buffers.
+    pub(super) fn restore_split(&self, batches: &mut [Batch]) {
+        let Some(Counters::Fused(pages)) = &self.variants else {
+            unreachable!()
+        };
+        assert_eq!(pages.len(), batches.len());
+        for (page, batch) in pages.iter().zip(batches) {
+            page.select(fusion::range_table(batch), false, false, false);
+        }
+    }
+
     pub(super) fn select(
         &mut self,
         live: &mut Live,

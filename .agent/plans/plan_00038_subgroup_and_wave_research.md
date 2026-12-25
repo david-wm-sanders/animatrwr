@@ -1,6 +1,6 @@
 # animatrwr — Vulkan subgroups and DX12 waves
 
-**Status** — Checkpoint A approved · 3B.6c approved · 4C and automatic selection approved · 4D and 4E approved · Stage 5 next · Independent of [Plan 25, Stage 7D](plan_00025_compute_rasterisation.md#7d--test-hierarchical-depth-rejection)
+**Status** — Checkpoint A approved · 3B.6c approved · 4C and automatic selection approved · 4D and 4E approved · Stage 5 complete · Checkpoint C approved · Independent of [Plan 25, Stage 7D](plan_00025_compute_rasterisation.md#7d--test-hierarchical-depth-rejection)
 
 Can nearby shader invocations share enough work to make a previously expensive rendering strategy worthwhile? Start with the measured cost of projection. Revisit culling, atomic contention and tile construction only where the workload offers a reason to expect a gain.
 
@@ -17,7 +17,7 @@ A subgroup (Vulkan) or wave (DX12) lets active invocations within a workgroup ex
 | 4 | [Where else would cooperation help?](#stage-4--revisit-tile-and-depth-work) | [4A queue](#4a-results--outline-queue) and [4B scan](#4b-results--checked-prefix-scan) approved · [4C approved](#4c-results--range-fusion) · [Point-only selector approved](#automatic-selection-with-fusion) |
 | 4D | [Should scatter follow the fused counter?](#4d--adaptive-grouped-scatter) | [Approved](#4d-results--fused-scatter) |
 | 4E | [Can we remove the global offset dispatch?](#4e--investigate-the-global-offset-dispatch) | [A approved](#4e-results--block-relative-offsets) |
-| 5 | [Should any variant ship?](#stage-5--review-cost-and-portability) | Pending · C |
+| 5 | [Should any variant ship?](#stage-5--review-cost-and-portability) | [Measured](#stage-5-results--complete-strategies) · C approved |
 
 ## Stage 1 — Qualify the shader path
 
@@ -709,11 +709,84 @@ A beat the control in 178/216 GPU pairs and 159/216 serial pairs. Both repeats f
 
 ## Stage 5 — Review cost and portability
 
-- [ ] Use [supervised release runs](../skills/benchmark-lab-bench/SKILL.md) and [capture hashes](../skills/smart-cargo-target-dir-cleaning-strategy/SKILL.md#compare-experiment-captures). Require same-backend parity for coverage, IDs, layers, depth bits and final colour. Inspect intermediate lists by original identity when append order is irrelevant.
-- [ ] Run A/A controls and both A/B orders per backend. Record median and p95 GPU and serial times, preparation, uploads, scratch memory, worst regression and hardware coverage. Include the one-character case and [million-point workloads](plan_00025_compute_rasterisation.md#stage-8--scale-to-millions-of-points) when available.
-- [ ] Recommend adoption, a narrower experiment or retirement per operation. Link any proposed runtime specialisation to [Plan 27](plan_00027_point_cloud_render_strategies.md). Preserve the portable implementation and test forced fallback.
+- [x] Use [supervised release runs](../skills/benchmark-lab-bench/SKILL.md) and [capture hashes](../skills/smart-cargo-target-dir-cleaning-strategy/SKILL.md#compare-experiment-captures). Require same-backend parity for coverage, IDs, layers, depth bits and final colour. Inspect intermediate lists by original identity when append order is irrelevant.
+- [x] Run A/A controls and both A/B orders per backend. Record median and p95 GPU and serial times, preparation, uploads, scratch memory, worst regression and hardware coverage. Include the one-character case and [million-point workloads](plan_00025_compute_rasterisation.md#stage-8--scale-to-millions-of-points) when available.
+- [x] Recommend adoption, a narrower experiment or retirement per operation. Link any proposed runtime specialisation to [Plan 27](plan_00027_point_cloud_render_strategies.md). Preserve the portable implementation and test forced fallback.
 
 **Checkpoint C** — Review repeatability and hardware coverage before any production change. Record the revision, commands, adapter, evidence and decision below.
+
+### Stage 5 results · Complete strategies
+
+Base `1929017` plus the [Stage 5 comparison](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/tests/standalone/raster/tiles/compact/surface/review/timing/culling/cases/verify/million/tier/fusion/strategy.rs), release test SHA-256 prefix `9164cdfa`. Compare three paths in one allocation. Each uses Standard, range projection, the portable local prefix, individual outline appends and the same packed winner selection. The first comparison measures the complete change including fusion. The last two isolate the offset decision.
+
+| Path | Counting and scatter | Block totals | Headers |
+| --- | --- | --- | --- |
+| Portable control | Separate projection and direct actor count, direct scatter | Serial | Absolute |
+| A | Fused projection and count, adaptive scatter | Wave | Block-relative |
+| Absolute | Same as A | Wave | Separate global pass |
+
+**Correctness.** All ten scenes on each API matched the four approved colour hashes from [4E](ref/plan_00038_tile_offsets.csv) or [automatic selection](ref/plan_00038_auto_selector.csv) for 1-Dense. Verified projected records, coverage, references by original identity and every winning sample against the CPU calculation. The [sample check](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/tests/standalone/raster/tiles/compact/scale/atlas/live/work.rs) also hashes each page's depth bits and ranked point/layer IDs before colour resolve. Both APIs followed the same direct/grouped sequence on alternating pages (`DGGDDDGG`).
+
+**Forced fallback.** Ten additional pilots masked features at device creation and checked the device flags. Disabling subgroups alone preserved packed shading on alternating pages. Disabling subgroups and shader int64 also exercised split 32-bit winners on alternating pages, the close-up, partial grid and 1-Many. Both APIs reported unsupported grouping, took direct writes and matched the native page and colour hashes. This verifies device feature handling on one GPU. Other vendors and wave widths remain untested.
+
+**Reproduce.** Use the [4E run order](#4e-results--block-relative-offsets) and guard settings with `profile_wave_strategy`. Add `RWR_SCALE=Dense`, `RWR_PAGES=1` and `RWR_TIER_ORDER=R` for 1-Dense without a contour scene. Set `RWR_FUSION_PILOT=1` for verification only. Add `RWR_STRATEGY_DISABLE=waves` or `all` only in separate fallback pilots. Clear both flags for timings. Local logs live under `target/subgroups/1929017/review/`.
+
+#### Timing and repeatability
+
+Changes in µs. Each cell is the median of two process-level paired medians. Negative is faster. The last two columns isolate the effect of on-demand offsets by comparing A with the otherwise identical absolute path.
+
+| Scene | GPU vs portable Vulkan | DX12 | Serial vs portable Vulkan | DX12 | GPU vs absolute Vulkan | DX12 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Moving roster | −40.06 | −51.06 | −47.29 | −73.35 | −1.40 | −1.68 |
+| Full grid | −46.44 | −47.56 | −58.14 | −65.67 | −7.84 | −1.33 |
+| Partial grid | −56.00 | −50.82 | −66.46 | −59.79 | −6.30 | +4.62 |
+| Single close-up | −13.05 | −8.57 | −29.83 | −18.41 | −5.38 | −4.68 |
+| Crowd at 180 | −24.51 | −27.89 | −51.76 | −31.31 | −7.23 | −1.82 |
+| Alternating pages | −31.49 | −22.38 | −73.05 | −46.59 | −11.91 | −7.29 |
+| 1-Many | −106.24 | −94.36 | −132.31 | −129.82 | −7.68 | −1.39 |
+| Crowd at 340 | −13.95 | −14.41 | −31.59 | −24.74 | −5.07 | −3.78 |
+| 16-character roster | −16.11 | −11.72 | −22.30 | −14.82 | −6.38 | −3.96 |
+| 1-Dense | −178.48 | −121.66 | −205.20 | −143.66 | −43.40 | −3.07 |
+| Wins / 120 | 117 | 120 | 112 | 119 | 107 | 96 |
+
+Portable / A in µs. Each value summarises 20 process results per API with equal weight per scene and repeat. Each process takes the median of six 36-frame block medians per strategy and the p95 of its 216 samples. These summaries describe the workload mix. Use the [per-scene CSV](ref/plan_00038_strategy_review.csv) for individual workloads and tails.
+
+| API | GPU | GPU p95 | Serial | Serial p95 | CPU preparation | Upload calls |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Vulkan | 605.94 / 562.72 | 725.01 / 727.33 | 1009.14 / 958.95 | 1276.05 / 1205.60 | 230.51 / 207.04 | 29.10 / 29.20 |
+| DX12 | 770.04 / 720.75 | 844.70 / 737.47 | 1218.05 / 1139.20 | 1541.10 / 1465.35 | 253.11 / 240.26 | 54.41 / 55.55 |
+
+Preparation starts before pose evaluation and ends after command encoding. Serial time includes submission and waiting for GPU completion. Upload times measure CPU calls in the separate diagnostic replay. The CSV includes A/A gaps from four pairs on the portable control, phase hashes and page winner hashes in pose then page order. Reference totals cover all three pilots in one process and repeat on each strategy row.
+
+**Outcome.** A won 237/240 GPU pairs and 231/240 serial pairs against portable. Both repeats favoured A on both endpoints for every scene and API. The largest GPU p95 increase in one process was 113.57 µs on the DX12 moving roster. The other repeat improved by 181.06 µs. The worst serial p95 increase was 50.00 µs on the DX12 close-up, which improved by 64.10 µs in the other run. The median control A/A gaps across processes were 1.66 / 1.46 µs GPU and 24.81 / 14.58 µs serial on Vulkan / DX12.
+
+**Memory.** All paths shared the same buffer capacities. Bin scratch excluding projected records ranged from 0.51 to 15.58 MiB, or 0.55 to 38.47 MiB including records. The upload budget was 0.17–4.97 MiB and the overall allocation estimate was 133–355 MiB. These are capacity bounds. Peak observed whole-board growth was 555 MiB under the 2,048 MiB guard with zero resize overlap and 2,048 MiB reserve.
+
+**Verification.** All 70 supervised processes recovered. All 4,920 pilot and warm-up image hashes matched. Verified 510,277,574 references across 848 audited pages. The release plugin tests passed 252 with 161 ignored, including the separately supervised test. Release Clippy retained the 45 existing warnings. No production shaders or viewer settings changed.
+
+```powershell
+cargo test --release --locked -p bevy_voxel_anim --features visibility-probe,bevy/statically-linked-dxc --lib
+cargo clippy --release --locked -p bevy_voxel_anim --features visibility-probe,bevy/statically-linked-dxc --lib --tests
+```
+
+#### Checkpoint C recommendation
+
+**Approved for standalone research.** Leave runtime defaults unchanged.
+
+| Operation | Recommendation |
+| --- | --- |
+| Range projection and counting | Use the fused projector for Standard. Select direct below 32,768 visible points per page and at most two grouping rounds at or above it. Keep split projection as the portable control. |
+| Scatter | Follow the counting choice. Reserve the density check for a separate borderline-crowd study. The [nearby crowd exception](#4d-results--fused-scatter) still matters when comparing against forced direct scatter. |
+| Prefix scan | Retain the portable local prefix and wave block totals with overflow checks. Keep serial totals for devices without waves. |
+| Tile offsets | Carry A for packed traversal and retain absolute headers as the comparison and fallback. Investigate DX12 partial-grid shading before any runtime selection. |
+| Contours | Keep individual queue appends. Defer sharing neighbour reads in jump flood and blur. |
+| Other experiments | Leave Stage 2 deferred. No recommendation to change culling, hierarchical depth, workgroup dimensions or native 64-bit wave operations. |
+
+**DX12 partial grid.** Against absolute headers, A lost all 12 GPU pairs. The two runs saved 2.20 and 1.97 µs through scatter but spent 9.10 and 9.30 µs more shading. The net GPU costs were 4.98 and 4.26 µs. The complete A path still saved 50.59 and 51.06 µs against portable. The replay locates the penalty in shading. It cannot distinguish block-base access from compiler effects. Compare the generated code and isolate that load before adding any device rule.
+
+**Variation.** The DX12 partial-grid control's first A/A pair differed by about 176 µs in each process. Median A/A gaps were only 1.01 and 0.78 µs. Vulkan partial-grid median A/A gaps reached 81.06 and 80.10 µs, larger than the paired advantage. Treat its magnitude cautiously even when repeated.
+
+**Runtime gate.** Follow [Plan 27 device and view selection](plan_00027_point_cloud_render_strategies.md#device-and-view-selection) if this path moves beyond the harness. Check enabled compute subgroups separately from packed workgroup atomics. Preserve the split 32-bit path and direct fallback. Repeat on another vendor and wave width before generalising the threshold. This review covers one RTX 5070 Ti with 32-lane waves, NVIDIA 617.42, Vulkan and static DXC DX12, 1,920 × 1,080 at 4× MSAA.
 
 ## Review log
 
@@ -735,4 +808,4 @@ A beat the control in 178/216 GPU pairs and 159/216 serial pairs. Both repeats f
 | 4E · Global offsets | [54 supervised processes](#4e-results--block-relative-offsets) · 4,392 matching images | Approved A for packed research. Keep the separate pass as control and investigate the DX12 partial-grid regression before wider adoption. |
 | B · Projection and culling | | |
 | 3A · Tile agreement | [Wave replay](#3a-results--actual-wave-membership) · 80 matching images | Pursue caps 1–4 in counting. Review timings before scatter. |
-| C · Adoption | | |
+| C · Adoption | `1929017` plus [Stage 5](#stage-5-results--complete-strategies) · 70 supervised runs · [120 timing rows](ref/plan_00038_strategy_review.csv) | Approved A for standalone packed research. Retain the portable fallback and investigate DX12 partial-grid shading before wider adoption. |
