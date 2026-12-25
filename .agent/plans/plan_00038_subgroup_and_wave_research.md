@@ -1,6 +1,6 @@
 # animatrwr — Vulkan subgroups and DX12 waves
 
-**Status** — Checkpoint A approved · 3B.6c approved · 4C and automatic selection approved · 4D and 4E approved · Stage 5 complete · Checkpoint C approved · Independent of [Plan 25, Stage 7D](plan_00025_compute_rasterisation.md#7d--test-hierarchical-depth-rejection)
+**Status** — Checkpoint A approved · 3B.6c approved · 4C and automatic selection approved · 4D and 4E approved · Stage 5 complete · Checkpoint C approved · Stage 6 next · Independent of [Plan 25, Stage 7D](plan_00025_compute_rasterisation.md#7d--test-hierarchical-depth-rejection)
 
 Can nearby shader invocations share enough work to make a previously expensive rendering strategy worthwhile? Start with the measured cost of projection. Revisit culling, atomic contention and tile construction only where the workload offers a reason to expect a gain.
 
@@ -18,6 +18,8 @@ A subgroup (Vulkan) or wave (DX12) lets active invocations within a workgroup ex
 | 4D | [Should scatter follow the fused counter?](#4d--adaptive-grouped-scatter) | [Approved](#4d-results--fused-scatter) |
 | 4E | [Can we remove the global offset dispatch?](#4e--investigate-the-global-offset-dispatch) | [A approved](#4e-results--block-relative-offsets) |
 | 5 | [Should any variant ship?](#stage-5--review-cost-and-portability) | [Measured](#stage-5-results--complete-strategies) · C approved |
+| 6 | [Can adjacent pixels share jump flood and blur reads?](#stage-6--share-jump-flood-and-blur-reads) | Next · D |
+| 7 | [Where does Standard spend its contour time?](#stage-7--profile-and-optimise-standard-contours) | After Stage 6 · E |
 
 ## Stage 1 — Qualify the shader path
 
@@ -703,10 +705,6 @@ A beat the control in 178/216 GPU pairs and 159/216 serial pairs. Both repeats f
 
 **Verification.** All 54 supervised processes recovered. Peak board growth was 648 MiB against a 2,048 MiB estimate, zero resize overlap and 2,048 MiB reserve. RTX 5070 Ti, driver 617.42, 1080p 4× MSAA, Vulkan and static DXC DX12. All 4,392 pilot and warm-up hashes matched. Checked 331,589,124 references across 720 pilot pages. Logs under `target/subgroups/312df49/offsets/`. The release library suite passed 252 tests with 160 ignored. Release Clippy retained the same 45 warnings.
 
-### Other follow-up experiments
-
-- **Jump flood and blur.** For the [two-owner field](../../crates/bevy_voxel_anim/src/render/surface/tests/overlap/visible/review/sparse_trial/outlines/competition/owners.wgsl), try sharing neighbour loads on the last small jumps. Each output pixel still ranks both seeds independently. Verify the pixel-to-lane mapping, fall back to ordinary reads across wave boundaries and preserve tie order. A wave with no local seed may receive one from outside. Only skip work if the whole incoming neighbourhood is known empty. Compare against separate dense jumps and [field reuse](archive/plan_00033_screen_space_outlines.md#stage-9--reduce-bandwidth-and-reuse-work).
-
 ## Stage 5 — Review cost and portability
 
 - [x] Use [supervised release runs](../skills/benchmark-lab-bench/SKILL.md) and [capture hashes](../skills/smart-cargo-target-dir-cleaning-strategy/SKILL.md#compare-experiment-captures). Require same-backend parity for coverage, IDs, layers, depth bits and final colour. Inspect intermediate lists by original identity when append order is irrelevant.
@@ -779,7 +777,7 @@ cargo clippy --release --locked -p bevy_voxel_anim --features visibility-probe,b
 | Scatter | Follow the counting choice. Reserve the density check for a separate borderline-crowd study. The [nearby crowd exception](#4d-results--fused-scatter) still matters when comparing against forced direct scatter. |
 | Prefix scan | Retain the portable local prefix and wave block totals with overflow checks. Keep serial totals for devices without waves. |
 | Tile offsets | Carry A for packed traversal and retain absolute headers as the comparison and fallback. Investigate DX12 partial-grid shading before any runtime selection. |
-| Contours | Keep individual queue appends. Defer sharing neighbour reads in jump flood and blur. |
+| Contours | Keep individual queue appends. Test neighbour sharing separately in [Stage 6](#stage-6--share-jump-flood-and-blur-reads). |
 | Other experiments | Leave Stage 2 deferred. No recommendation to change culling, hierarchical depth, workgroup dimensions or native 64-bit wave operations. |
 
 **DX12 partial grid.** Against absolute headers, A lost all 12 GPU pairs. The two runs saved 2.20 and 1.97 µs through scatter but spent 9.10 and 9.30 µs more shading. The net GPU costs were 4.98 and 4.26 µs. The complete A path still saved 50.59 and 51.06 µs against portable. The replay locates the penalty in shading. It cannot distinguish block-base access from compiler effects. Compare the generated code and isolate that load before adding any device rule.
@@ -787,6 +785,85 @@ cargo clippy --release --locked -p bevy_voxel_anim --features visibility-probe,b
 **Variation.** The DX12 partial-grid control's first A/A pair differed by about 176 µs in each process. Median A/A gaps were only 1.01 and 0.78 µs. Vulkan partial-grid median A/A gaps reached 81.06 and 80.10 µs, larger than the paired advantage. Treat its magnitude cautiously even when repeated.
 
 **Runtime gate.** Follow [Plan 27 device and view selection](plan_00027_point_cloud_render_strategies.md#device-and-view-selection) if this path moves beyond the harness. Check enabled compute subgroups separately from packed workgroup atomics. Preserve the split 32-bit path and direct fallback. Repeat on another vendor and wave width before generalising the threshold. This review covers one RTX 5070 Ti with 32-lane waves, NVIDIA 617.42, Vulkan and static DXC DX12, 1,920 × 1,080 at 4× MSAA.
+
+#### Where the GPU time goes
+
+Stage 5 A, in µs. For each scene take the median of both process medians per phase. Divide shading by the sum of those six values. The [diagnostic replay](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/tests/standalone/raster/tiles/compact/surface/review/timing/culling/cases/verify/million/tier.rs) adds timestamps, so the sum differs from the separately measured whole GPU time above. These are standalone Standard timings.
+
+| Scene | API | Skin | Project and count | Scan and scatter | Shade | Contours and store | Resolve | Shade share |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Moving roster | Vulkan | 20.4 | 54.5 | 60.3 | 124.4 | 261.7 | 38.4 | 22.2% |
+| Moving roster | DX12 | 25.5 | 56.7 | 61.9 | 165.0 | 376.9 | 45.7 | 22.6% |
+| Full grid | Vulkan | 20.4 | 48.3 | 61.8 | 123.5 | 287.7 | 38.4 | 21.3% |
+| Full grid | DX12 | 25.4 | 37.7 | 62.8 | 165.0 | 402.8 | 46.5 | 22.3% |
+| Partial grid | Vulkan | 19.8 | 46.3 | 59.8 | 317.9 | 708.3 | 69.8 | 26.0% |
+| Partial grid | DX12 | 19.5 | 36.1 | 61.6 | 544.0 | 1,258.5 | 143.7 | 26.4% |
+| Single close-up | Vulkan | 10.2 | 14.6 | 27.3 | 91.9 | 44.6 | 39.0 | 40.4% |
+| Single close-up | DX12 | 6.8 | 10.1 | 22.6 | 134.9 | 61.3 | 29.2 | 50.9% |
+| Crowd at 180 | Vulkan | 14.1 | 19.7 | 36.1 | 381.4 | 396.0 | 94.9 | 40.5% |
+| Crowd at 180 | DX12 | 10.5 | 13.9 | 33.5 | 503.3 | 591.5 | 116.9 | 39.6% |
+| Alternating pages | Vulkan | 22.2 | 38.5 | 55.2 | 129.5 | 62.4 | 24.8 | 38.9% |
+| Alternating pages | DX12 | 20.2 | 26.1 | 47.7 | 152.6 | 82.9 | 30.9 | 42.4% |
+| 1-Many | Vulkan | 21.0 | 62.5 | 69.0 | 548.0 | 741.0 | 63.6 | 36.4% |
+| 1-Many | DX12 | 23.2 | 56.3 | 71.0 | 645.5 | 993.7 | 89.3 | 34.4% |
+| Crowd at 340 | Vulkan | 12.5 | 17.6 | 29.3 | 113.3 | 158.0 | 49.3 | 29.8% |
+| Crowd at 340 | DX12 | 10.6 | 12.4 | 28.6 | 163.4 | 221.5 | 43.0 | 34.1% |
+| 16-character roster | Vulkan | 10.1 | 14.6 | 29.2 | 70.5 | 28.2 | 36.9 | 37.2% |
+| 16-character roster | DX12 | 6.8 | 8.7 | 21.9 | 84.8 | 39.1 | 26.8 | 45.1% |
+| 1-Dense | Vulkan | 30.4 | 60.5 | 67.8 | 532.6 | 443.9 | 60.1 | 44.6% |
+| 1-Dense | DX12 | 29.7 | 53.2 | 69.9 | 618.5 | 592.5 | 60.2 | 43.4% |
+
+[Shading](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/tests/standalone/raster/tiles/compact/scale/atlas/distribute.wesl) tests billboard coverage at four sample locations, selects the winning depth and point ID and checks opaque depth. The median share across ten scenes was 36.8% on Vulkan and 37.0% on DX12. The [contour and store interval](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/tests/standalone/raster/tiles/compact/scale/atlas/live/stream.rs) takes longer than shading in six scenes on each API, especially the partial grid. It includes saving the outlined winners for resolve. Neither jump flooding nor the optional glow ran in this comparison.
+
+## Stage 6 — Share jump flood and blur reads
+
+Can neighbouring invocations exchange values more cheaply than loading the same neighbours independently? Measure each effect against its own reference. The [Plan 33 two-owner field](archive/plan_00033_screen_space_outlines.md#stage-9e--specialise-the-two-owner-kernel) and [wide glow](archive/plan_00033_screen_space_outlines.md#glow-comparison) are separate test paths. The [compute rasteriser](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/tests/standalone/raster/tiles/compact/scale/atlas/live/contours.wesl) already stages depths in workgroup memory and uses a different five-tap filter for Enhanced. Keep Standard, the viewer and production shaders unchanged.
+
+### 6A — Establish the controls
+
+- [ ] Reproduce Plan 33's two relative seeds per sample with separate dense jump dispatches in [one compute pass](archive/plan_00033_screen_space_outlines.md#stage-9f--consolidate-compute-passes). Measure moving views and forced rebuilds separately from cache hits, which skip propagation.
+- [ ] Time the existing half-resolution glow with separate horizontal and vertical blur, then reconstruction. Record each jump, both blur axes, the complete effect and total GPU time. Keep resolution, 4× MSAA, foreground masks and existing dispatch order fixed.
+- [ ] Check which neighbouring coordinates share a wave on each device, including partial workgroups. Validate lane mapping at runtime or fall back to direct loads. Never infer a row from lane index alone. Keep collectives uniform and supply safe inputs for inactive image edges.
+
+### 6B — Try the smallest jumps first
+
+- [ ] In [jump_pair](../../crates/bevy_voxel_anim/src/render/surface/tests/overlap/visible/review/sparse_trial/outlines/competition/owners.wgsl), start with the 1 px jump. Load the centre column of the 3×3 neighbourhood and exchange the two seed words horizontally where the source lane is valid. Load missing neighbours normally. Extend to 2 px and then 4 px only if timings justify it.
+- [ ] Rebase relative seeds for each destination. Preserve empty sentinels, distinct owners, sample identity, traversal and tie order. An empty wave can still receive seeds across its boundary. Skip only a proven empty incoming neighbourhood.
+- [ ] Compare both owner slots after each jump with the [relative reference](../../crates/bevy_voxel_anim/src/render/surface/tests/overlap/visible/review/sparse_trial/outlines/competition/relative.rs). Include equal distances, competing owners, isolated seeds just outside a wave or workgroup, clipped silhouettes and odd extents.
+
+### 6C — Test blur independently
+
+- [ ] Start with [glow_blur](../../crates/bevy_voxel_anim/src/render/surface/tests/overlap/visible/review/sparse_trial/outlines/contours/field/glow.wgsl) and the portable jump chain. Share horizontal neighbours first. Try vertical sharing separately only where the mapping supports it. Preserve zero padding, the three weights, arithmetic order and bilinear reconstruction.
+- [ ] Compare intermediate weights and final colour. Inspect thin silhouettes, overlapping owners, view edges and moving glows. Compare the two changes together only where they use the same pipeline. Reserve a separate trial for Enhanced's five-tap workgroup filter if profiling warrants it.
+
+### 6D — Review cost and portability
+
+- [ ] Use [supervised release runs](../skills/benchmark-lab-bench/SKILL.md) on Vulkan and static DXC DX12. Start at 1080p with a single character, overlapping crowd and sparse scene. Include A/A, both orders, a forced portable device and 4K only after reviewing memory headroom.
+- [ ] Compare [reference hashes](../skills/smart-cargo-target-dir-cleaning-strategy/SKILL.md#compare-experiment-captures) before timings. Report parity, eligible neighbour share, direct fallback reads, scratch, median and p95 at kernel and whole-effect level. Keep diagnostic counters out of timed runs. Fewer logical loads alone cannot establish lower memory traffic or a speedup.
+
+**Checkpoint D** — Review jump flood and blur independently. Retain a variant only with verified output and a repeatable end-to-end benefit beyond A/A noise. Keep direct reads available on unsupported devices.
+
+## Stage 7 — Profile and optimise Standard contours
+
+[Stage 5](#where-the-gpu-time-goes) measured 708 µs on Vulkan and 1,259 µs on DX12 for the partial grid's contour and store interval. It exceeded shading in six of ten scenes on both APIs. Standard reads the surface winners and writes outlined samples for resolve. It runs neither Stage 6 effect, so measure it independently.
+
+### 7A — Separate contour work from storage
+
+- [ ] Reproduce A with [Standard](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/tests/standalone/raster/tiles/compact/scale/atlas/live/contours.wesl) and [its existing dispatch options](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/tests/standalone/raster/tiles/compact/scale/atlas/live/contours.rs). Start with the full and partial grids, single close-up and both million-point layouts. Record valid, padded, empty and edge blocks, active samples and logical bytes read and written per view.
+- [ ] Compare the full pass against a diagnostic copy of the same winners and a pass that stores unchanged samples through the same addressing path. Keep the same destination layout, clearing policy and resolve. These controls omit visible outlines and only estimate the cost of moving data.
+- [ ] Isolate depth staging, neighbourhood tests and final stores with one change at a time. Measure counters separately from timings. Check whether the extra partial-grid cost follows projected area, empty work or memory traffic.
+
+### 7B — Test the dominant cost
+
+- [ ] If empty work dominates, revisit early rejection versus individual queue appends using [Stage 4A](#4a-results--outline-queue) as the control. Include queue construction, stale-output prevention and indirect dispatch in the cost.
+- [ ] If dense blocks dominate, compare a smaller depth halo derived from the maximum Standard radius, fewer redundant neighbour reads or a more contiguous store layout. Preserve the current 24×24 shared depth patch as the reference. Try Stage 6 lane sharing only where measured reuse justifies it.
+- [ ] Check all four sample lanes, internal separation, external width, owner and depth ties, occlusion, odd extents and reuse across moving pages. Verify winner and image hashes against the same-backend Stage 5 reference. Keep Enhanced glow and Classic unchanged.
+
+### 7C — Verify the whole view
+
+- [ ] Repeat supervised release A/A and balanced A/B runs on Vulkan and DX12. Report contour and store, resolve, whole GPU and serial median and p95, scratch and worst regression. Check the portable path, then 4K if the memory guard allows it.
+
+**Checkpoint E** — Retain a change only if the full view improves beyond control variation with matching images. Record any scene-specific trade-offs before proposing a default.
 
 ## Review log
 
@@ -809,3 +886,5 @@ cargo clippy --release --locked -p bevy_voxel_anim --features visibility-probe,b
 | B · Projection and culling | | |
 | 3A · Tile agreement | [Wave replay](#3a-results--actual-wave-membership) · 80 matching images | Pursue caps 1–4 in counting. Review timings before scatter. |
 | C · Adoption | `1929017` plus [Stage 5](#stage-5-results--complete-strategies) · 70 supervised runs · [120 timing rows](ref/plan_00038_strategy_review.csv) | Approved A for standalone packed research. Retain the portable fallback and investigate DX12 partial-grid shading before wider adoption. |
+| D · Jump flood and blur | | |
+| E · Standard contours | | |
