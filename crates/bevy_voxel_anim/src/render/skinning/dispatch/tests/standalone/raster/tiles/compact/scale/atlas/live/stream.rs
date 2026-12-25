@@ -1,5 +1,6 @@
 //! 8C. Keep the tile winners for the whole view, but recycle one page
 //! of centres, projected ranks, tile bins and scan workspace in order.
+pub(crate) mod offsets;
 use super::*;
 
 pub(crate) struct Capacity {
@@ -141,6 +142,7 @@ impl CountVariants {
 
 // Both scatter pipelines consume the same six buffers, but automatic
 // layouts require separate bind groups. Counting may be split or fused.
+#[derive(Clone)]
 pub(crate) struct ScatterVariants([(ComputePipeline, BindGroup); 2]);
 
 impl ScatterVariants {

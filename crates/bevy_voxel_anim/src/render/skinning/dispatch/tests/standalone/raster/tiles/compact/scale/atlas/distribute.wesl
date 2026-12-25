@@ -1,7 +1,7 @@
 // 8D.3. One workgroup per actor tile, one list entry per lane per round.
 // Keep the same four independent sample winners as the pixel traversal.
 import bevy_voxel_anim::trial::atlas::{regions, opaque, surface_key};
-import bevy_voxel_anim::trial::compact::{TILE, records, headers, ids, rejected, keys};
+import bevy_voxel_anim::trial::compact::{TILE, records, tile_header, ids, rejected, keys};
 import bevy_voxel_anim::trial::footprint::{draw, locations};
 
 // WebGPU zero-initialises workgroup memory. Rank + 1 distinguishes a
@@ -39,7 +39,7 @@ fn result(slot: u32) -> vec2<u32> {
 }
 
 fn visit(tile: u32, origin: vec2<u32>, lane: u32, ties: bool) {
-    let header = headers[tile];
+    let header = tile_header(tile);
     let limit = min(origin + vec2<u32>(TILE), draw.size);
     for (var i = lane; i < header.count; i += TILE * TILE) {
         let rank = ids[header.offset + i];

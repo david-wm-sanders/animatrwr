@@ -140,7 +140,12 @@ pub(crate) fn verify_scan(gpu: &RenderResources, live: &Live) {
         gpu.1
             .write_buffer(&p.cursors, 0, bytemuck::cast_slice(counts));
         encoder.clear_buffer(&p.status, 0, None);
-        for (i, dims) in [blocks, UVec3::ONE, blocks].into_iter().enumerate() {
+        let passes = if p.local_offsets { 2 } else { 3 };
+        for (i, dims) in [blocks, UVec3::ONE, blocks]
+            .into_iter()
+            .take(passes)
+            .enumerate()
+        {
             dispatch(&mut encoder, &live.kernels.scan[i], &p.groups[i + 1], dims);
         }
         gpu.1.submit([encoder.finish()]);
@@ -148,7 +153,7 @@ pub(crate) fn verify_scan(gpu: &RenderResources, live: &Live) {
         assert!(words(gpu, &p.cursors).iter().all(|&v| v == 0));
         if status == 0 {
             let mut offset = 0;
-            let headers = words(gpu, &p.headers);
+            let headers = p.absolute_headers(gpu);
             assert_eq!(headers.len(), 2 * counts.len());
             for (&count, &[start, len]) in counts.iter().zip(headers.as_chunks::<2>().0) {
                 assert_eq!((start, len), (offset, count));

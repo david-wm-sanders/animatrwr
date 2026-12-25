@@ -1,6 +1,6 @@
 # animatrwr — Vulkan subgroups and DX12 waves
 
-**Status** — Checkpoint A approved · 3B.6c approved · 4C and automatic selection approved · 4D approved · 4E next · Independent of [Plan 25, Stage 7D](plan_00025_compute_rasterisation.md#7d--test-hierarchical-depth-rejection)
+**Status** — Checkpoint A approved · 3B.6c approved · 4C and automatic selection approved · 4D and 4E approved · Stage 5 next · Independent of [Plan 25, Stage 7D](plan_00025_compute_rasterisation.md#7d--test-hierarchical-depth-rejection)
 
 Can nearby shader invocations share enough work to make a previously expensive rendering strategy worthwhile? Start with the measured cost of projection. Revisit culling, atomic contention and tile construction only where the workload offers a reason to expect a gain.
 
@@ -16,7 +16,7 @@ A subgroup (Vulkan) or wave (DX12) lets active invocations within a workgroup ex
 | 3B.6 | [When should the renderer group writes?](#3b6--choose-direct-or-grouped-writes-automatically) | [3B.6a measured](#3b6a-results--visible-point-count) · [3B.6b verified](#3b6b--select-once-before-counting) · [3B.6c approved](#3b6c-results--combined-selector) · [3B.6d results](#3b6d--secondary-tile-density-check) |
 | 4 | [Where else would cooperation help?](#stage-4--revisit-tile-and-depth-work) | [4A queue](#4a-results--outline-queue) and [4B scan](#4b-results--checked-prefix-scan) approved · [4C approved](#4c-results--range-fusion) · [Point-only selector approved](#automatic-selection-with-fusion) |
 | 4D | [Should scatter follow the fused counter?](#4d--adaptive-grouped-scatter) | [Approved](#4d-results--fused-scatter) |
-| 4E | [Can we remove the global offset dispatch?](#4e--investigate-the-global-offset-dispatch) | Next |
+| 4E | [Can we remove the global offset dispatch?](#4e--investigate-the-global-offset-dispatch) | [A approved](#4e-results--block-relative-offsets) |
 | 5 | [Should any variant ship?](#stage-5--review-cost-and-portability) | Pending · C |
 
 ## Stage 1 — Qualify the shader path
@@ -659,7 +659,49 @@ Median paired change in µs, adaptive minus direct. Each cell gives Vulkan / DX1
 
 The 4D adaptive phase replay measured roughly 6–8 µs for global offsets on Vulkan and 3–5 µs on DX12 for one page. Two alternating pages took 12.39 / 6.82 µs. Treat these as the available dispatch cost before accounting for additional loads in consumers.
 
-- [ ] Measure the separate global offset pass with the approved 4D adaptive scatter path. Compare materialising absolute offsets once with adding a block base to the local prefix when consuming each header. Include scatter, shading and every downstream reader. Check overflow, partial blocks, empty tiles, page reuse and image parity. Retain the separate dispatch unless the whole frame benefits.
+- [x] **A · Add the block base on demand.** Leave each header relative to its 256-tile block. Reuse the scanned bases in a shared WESL helper at direct and grouped scatter and before the shading loop. Keep the checked totals, cursor reset, capacity guards and 4D adaptive selection.
+- [x] **B · Broadcast absolute reservations.** In grouped scatter, let each elected lane add the base before broadcasting the reserved start. Resolve ungrouped remainders individually. Reuse A for direct pages and shading.
+- [x] **Verify.** Check both layouts with empty, partial, overflowing and capacity-boundary scans. Reconstruct absolute headers only for untimed verification. Check tile membership, reused pages and final images against 4D before measuring.
+- [x] **Compare.** Hold the 4D workloads and scan fixed. Time the separate dispatch, A and B in balanced blocks with A/A controls. Rotate the trial order on repeats. Include scatter, shading, whole GPU and serial costs. Retain the separate dispatch unless the whole frame benefits.
+
+Reserve workgroup caching for evidence of repeated base loads. Defer single-pass decoupled look-back pending a separate portability and forward-progress investigation.
+
+**Pilot.** All 18 supervised pilots matched the [4D hashes](ref/plan_00038_fused_scatter.csv) and 2,040 corresponding local records across the three paths. Every fixture exercised a partial final scan block. Verified zero counts, exact capacity, one extra reference, overflow and cursor resets in both layouts. For A and B the CPU readback added each scanned base to its local header before checking offsets, tile membership and hashes. This conversion stays outside timing. The two-page fixture alternated direct and grouped scatter on the same buffers.
+
+#### 4E results · Block-relative offsets
+
+**Approved.** Carry A forward for standalone packed shading with the 4D adaptive scatter policy. Preserve the absolute-header control and the portable fallback. B added complexity without a consistent improvement over A. Keep C and D deferred. Investigate the partial grid on DX12 before wider adoption.
+
+Whole-GPU change in µs against the separate dispatch. Negative is faster. Values are medians of two process-level paired medians. Each process compares six blocks. Wins include all 12 pairs per scene and API.
+
+| Scene | Vulkan A | Vulkan B | DX12 A | DX12 B |
+| --- | ---: | ---: | ---: | ---: |
+| Moving roster | −3.83 | −0.28 | −2.06 | −2.88 |
+| Full grid | −7.63 | −4.83 | −0.47 | −2.55 |
+| Partial grid | −10.12 | −7.60 | +5.00 | +5.90 |
+| Single close-up | −6.74 | −5.49 | −4.00 | −4.12 |
+| Crowd at 180 | −7.87 | −7.30 | −1.28 | +0.03 |
+| Crowd at 340 | −6.79 | −7.18 | −2.16 | −1.98 |
+| Two alternating pages | −11.86 | −12.68 | −7.92 | −6.16 |
+| 1-Many | −7.96 | −3.28 | −2.29 | +0.60 |
+| 16-character roster | −5.84 | −3.98 | −0.90 | −1.52 |
+| GPU wins / 108 | 97 | 90 | 81 | 75 |
+
+A beat the control in 178/216 GPU pairs and 159/216 serial pairs. Both repeats favoured A on every Vulkan workload and seven of nine DX12 workloads. The 16-character DX12 result changed sign. B beat A in 41/108 Vulkan and 54/108 DX12 GPU pairs. The simpler A won every close-up and alternating-page GPU pair against the control.
+
+**Where the time went.** A increased median scatter time by 0.68 µs on Vulkan and 1.08 µs on DX12 across the 18 process comparisons per API. Projection through scatter still improved in 202/216 pairs. B reduced scatter cost on the DX12 moving roster, but the extra work on Vulkan erased most of the moving-roster gain.
+
+**DX12 exception.** On the partial grid A saved 2.01 µs through scatter while shading cost 9.33 µs more. B showed the same pattern. Both lost all 12 GPU pairs each against the control, including the rotated repeat. A’s 5 µs whole-GPU penalty is about 0.24% of the 2.05 ms control. The replay identifies a cost in shading but does not isolate its cause. Before changing defaults, isolate the block-base read on partially occupied tiles and check the generated shader and memory accesses. Avoid a backend-specific threshold on this evidence.
+
+**Limits.** Some A/A gaps exceeded the paired differences, particularly on the moving roster and 1-Many. The Vulkan partial grid also had high variation. Treat small gains as directional. All results are standalone measurements on one adapter.
+
+**How the comparison works.** The [control](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/tests/standalone/raster/tiles/compact.wesl) adds the block start to every header in `global_offsets`. A and B skip that dispatch. Their `tile_header` adds the base when the caller needs the absolute start. [Packed shading](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/tests/standalone/raster/tiles/compact/scale/atlas/distribute.wesl) does this before the candidate loop. In [grouped scatter](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/tests/standalone/raster/tiles/compact/scale/atlas.wesl), A adds the start in each writing lane. B broadcasts an absolute address for each elected group. Its remaining writers calculate their own addresses. Both reuse the same direct scatter and packed shading pipelines. The experiment requires packed traversal and leaves other paths on absolute headers.
+
+**Reproduce.** Base `312df49` plus 4E, release executable SHA-256 prefix `62522563`. Use the [4D settings](#4d-results--fused-scatter) with [`profile_tile_offsets`](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/tests/standalone/raster/tiles/compact/surface/review/timing/culling/cases/verify/million/tier/fusion.rs). Run the control, A and B in all six orders after the four control A/A pairs. Reverse backend order for the second timing process and set `RWR_ROTATE_OFFSETS=1` to rotate each path to the next trial position. Leave it unset for pilots and the first timing run.
+
+[Results CSV](ref/plan_00038_tile_offsets.csv) uses the 4D conventions. In the diagnostic replay, adjacent timestamps remain even when the dispatch is omitted. The residual `offsets_us` interval for A and B includes timing and scheduling effects. Use whole GPU and serial endpoints for the decision. All variants use the same buffer capacities.
+
+**Verification.** All 54 supervised processes recovered. Peak board growth was 648 MiB against a 2,048 MiB estimate, zero resize overlap and 2,048 MiB reserve. RTX 5070 Ti, driver 617.42, 1080p 4× MSAA, Vulkan and static DXC DX12. All 4,392 pilot and warm-up hashes matched. Checked 331,589,124 references across 720 pilot pages. Logs under `target/subgroups/312df49/offsets/`. The release library suite passed 252 tests with 160 ignored. Release Clippy retained the same 45 warnings.
 
 ### Other follow-up experiments
 
@@ -690,6 +732,7 @@ The 4D adaptive phase replay measured roughly 6–8 µs for global offsets on Vu
 | 4C · Range fusion | [Six variants](#4c-results--range-fusion) · 36 final processes | Approved D for mixed rosters and C for close-ups. Retain split controls and the portable fallback. |
 | 4C · Automatic selection | [38 supervised runs](#automatic-selection-with-fusion) · 4,128 matching hashes | Approved point-only at 32,768 visible points per page for fused research. Keep density-4 optional. |
 | 4D · Adaptive grouped scatter | [54 supervised processes](#4d-results--fused-scatter) · 4,392 matching images | Approved adaptive scatter for 4E. Nearby crowds remain an exception. |
+| 4E · Global offsets | [54 supervised processes](#4e-results--block-relative-offsets) · 4,392 matching images | Approved A for packed research. Keep the separate pass as control and investigate the DX12 partial-grid regression before wider adoption. |
 | B · Projection and culling | | |
 | 3A · Tile agreement | [Wave replay](#3a-results--actual-wave-membership) · 80 matching images | Pursue caps 1–4 in counting. Review timings before scatter. |
 | C · Adoption | | |

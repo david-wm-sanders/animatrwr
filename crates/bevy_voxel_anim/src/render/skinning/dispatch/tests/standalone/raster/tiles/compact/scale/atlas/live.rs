@@ -260,7 +260,7 @@ impl Live {
 
     pub(crate) fn validate(&self, gpu: &RenderResources) -> u32 {
         assert_eq!(words(gpu, &self.page.status), [0]);
-        let headers = words(gpu, &self.page.headers);
+        let headers = self.page.absolute_headers(gpu);
         let &[start, count] = headers.last_chunk::<2>().unwrap();
         let refs = start + count;
         assert!(refs > 0 && u64::from(refs) * 4 <= self.page.layout.buffers[5]);

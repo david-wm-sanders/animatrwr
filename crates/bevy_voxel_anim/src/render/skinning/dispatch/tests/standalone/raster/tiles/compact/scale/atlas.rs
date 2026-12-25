@@ -331,9 +331,22 @@ struct Page {
     groups: [BindGroup; 8],
     wave_tags: Option<Buffer>,
     packed: Option<BindGroup>,
+    // Retain the same inputs for the alternative packed shading pipeline.
+    view: Buffer,
+    depth: Buffer,
+    local_offsets: bool,
 }
 
 impl Page {
+    fn view(gpu: &RenderResources, size: UVec2) -> Buffer {
+        Draw {
+            size,
+            samples: 4,
+            ..<Draw as bytemuck::Zeroable>::zeroed()
+        }
+        .uniform(&gpu.0)
+    }
+
     fn prepare(
         renderer: &Rasteriser,
         kernels: &Kernels,
@@ -373,12 +386,7 @@ impl Page {
             contents: bytemuck::cast_slice(&layout.regions),
             usage: BufferUsages::STORAGE | BufferUsages::COPY_DST | BufferUsages::COPY_SRC,
         });
-        let view = Draw {
-            size: layout.size,
-            samples: 4,
-            ..<Draw as bytemuck::Zeroable>::zeroed()
-        }
-        .uniform(&gpu.0);
+        let view = Self::view(gpu, layout.size);
         let wave_tags = kernels
             .trace_waves
             .then(|| allocate(wave_bytes(rank_bytes)));
@@ -428,6 +436,9 @@ impl Page {
             bind(gpu, &kernels.split, surfaces),
         ];
         Ok(Self {
+            view: view.clone(),
+            depth: depth.clone(),
+            local_offsets: false,
             packed: kernels
                 .packed
                 .as_ref()
@@ -443,6 +454,19 @@ impl Page {
             wave_tags,
             groups,
         })
+    }
+
+    // Untimed readback only. Normalise both representations for the CPU
+    // scatter oracle, projected-header hashes and final reference count.
+    fn absolute_headers(&self, gpu: &RenderResources) -> Vec<u32> {
+        let mut headers = words(gpu, &self.headers);
+        if self.local_offsets {
+            let bases = words(gpu, &self.sums);
+            for (tile, pair) in headers.as_chunks_mut::<2>().0.iter_mut().enumerate() {
+                pair[0] = pair[0].checked_add(bases[tile / BLOCK as usize]).unwrap();
+            }
+        }
+        headers
     }
 
     fn encode(&self, e: &mut wgpu::CommandEncoder, k: &Kernels) {
@@ -495,7 +519,13 @@ impl Page {
         bin(e);
         dispatch(e, &k.scan[1], sums, UVec3::ONE);
         bin(e);
-        dispatch(e, &k.scan[2], offsets, blocks);
+        // Keep both timestamps in the diagnostic replay, even when no
+        // dispatch separates them. Only packed shading is rebound for 4E.
+        if self.local_offsets {
+            assert!(matches!(k.traversal, Traversal::Packed));
+        } else {
+            dispatch(e, &k.scan[2], offsets, blocks);
+        }
         bin(e);
         dispatch(e, &k.scatter, scatter, self.layout.bins);
         bin(e);

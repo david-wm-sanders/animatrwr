@@ -212,7 +212,7 @@ impl Work {
         opaque: Option<&[[u32; 4]]>,
     ) {
         assert_eq!(page.layout.size % SIDE, UVec2::ZERO);
-        let headers = words(gpu, &page.headers);
+        let headers = page.absolute_headers(gpu);
         // Scan reset the cursors before scatter. Their final values give an
         // independent count from the saved candidates for every tile,
         // including empty tiles and the padded tail of a reused page.

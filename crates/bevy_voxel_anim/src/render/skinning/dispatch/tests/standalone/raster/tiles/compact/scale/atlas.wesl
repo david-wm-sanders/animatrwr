@@ -1,7 +1,7 @@
 // Stage 8B.1. Bin one or both footprints of every actor in the page.
 // Reuse the flat scan over concatenated *actor* tiles. Two characters
 // covering the same screen pixel never share a header or a winner.
-import bevy_voxel_anim::trial::compact::{TILE, records, headers, ids, cursors, failed, rejected, keys};
+import bevy_voxel_anim::trial::compact::{TILE, records, tile_header, ids, cursors, failed, rejected, keys};
 import bevy_voxel_anim::trial::footprint::{draw, locations, sample_xy};
 import bevy_voxel_anim::trial::candidate::Candidate;
 
@@ -58,7 +58,7 @@ fn visit_actor(region: Region, b: Candidate, rank: u32, scatter: bool) {
         for (var x = start.x; x <= last.x; x++) {
             let tile = row + (x - region.origin.x);
             let slot = atomicAdd(&cursors[tile], 1u);
-            @if(!COUNT_ONLY) if scatter { ids[headers[tile].offset + slot] = rank; }
+            @if(!COUNT_ONLY) if scatter { ids[tile_header(tile).offset + slot] = rank; }
         }
     }
 }
@@ -117,12 +117,20 @@ fn grouped_slot(tile: u32, live: bool, lane: u32, fallback: u32) -> u32 {
         let writers = subgroupAdd(u32(member));
         let offset = subgroupExclusiveAdd(u32(member));
         var base = 0u;
-        if lane == leader { base = atomicAdd(&cursors[tile], writers); }
+        // B shares the absolute start. Only a real leader may dereference
+        // its tile, since a retired or tail lane can have an invalid index.
+        if lane == leader {
+            base = atomicAdd(&cursors[tile], writers);
+            @if(LEADER_BASE) base += tile_header(tile).offset;
+        }
         let start = subgroupShuffle(base, source);
         slot = select(slot, start + offset, member);
         pending = pending && !member;
     }
-    if pending { slot = atomicAdd(&cursors[tile], 1u); }
+    if pending {
+        slot = atomicAdd(&cursors[tile], 1u);
+        @if(LEADER_BASE) slot += tile_header(tile).offset;
+    }
     return slot;
 }
 
@@ -176,7 +184,10 @@ fn visit_grouped(region: Region, b: Candidate, rank: u32, lane: u32) {
             @if(!GROUPED_SCATTER) let amount = grouped_increment(tile, live, lane, fallback);
             @if(!GROUPED_SCATTER) if amount > 0u { atomicAdd(&cursors[tile], amount); }
             @if(GROUPED_SCATTER) let slot = grouped_slot(tile, live, lane, fallback);
-            @if(GROUPED_SCATTER) if live { ids[headers[tile].offset + slot] = rank; }
+            @if(GROUPED_SCATTER) if live {
+                @if(LEADER_BASE) ids[slot] = rank;
+                @if(!LEADER_BASE) ids[tile_header(tile).offset + slot] = rank;
+            }
         }
     }
 }
@@ -224,7 +235,7 @@ fn shade_actor_tiles(@builtin(workgroup_id) group: vec3<u32>,
     var winner = vec2<u32>(bitcast<u32>(-1.0), 0u);
     if rejected == 0u && all(pixel < draw.size) {
         let p = sample_xy(pixel, sample_id);
-        let header = headers[tile];
+        let header = tile_header(tile);
         var depth = opaque[(pixel.y * draw.size.x + pixel.x) * 4u + sample_id];
         var priority = 0u;
         for (var i = 0u; i < header.count; i++) {
@@ -260,7 +271,7 @@ fn shade_actor_pixels(@builtin(workgroup_id) group: vec3<u32>,
         depth = vec4<u32>(opaque[base], opaque[base + 1u], opaque[base + 2u], opaque[base + 3u]);
         let sx = vec4<u32>(pixel.x * 256u) + vec4<u32>(locations[0].x, locations[1].x, locations[2].x, locations[3].x);
         let sy = vec4<u32>(pixel.y * 256u) + vec4<u32>(locations[0].y, locations[1].y, locations[2].y, locations[3].y);
-        let header = headers[tile];
+        let header = tile_header(tile);
         for (var i = 0u; i < header.count; i++) {
             let rank = ids[header.offset + i];
             let b = records[rank];

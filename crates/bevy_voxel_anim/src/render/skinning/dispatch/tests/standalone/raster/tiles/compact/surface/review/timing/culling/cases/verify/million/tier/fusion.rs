@@ -1,5 +1,6 @@
 //! 4C. Compare split actor counts, fused projection and split range counts.
 //! 4D. Hold the automatic fused counter fixed and vary scatter alone.
+//! 4E. Hold both 4D choices fixed and vary the point-list addresses.
 //! All comparisons use the checked wave block totals.
 use super::*;
 use scale::atlas::live::{
@@ -177,17 +178,53 @@ fn profile_fused_scatter() {
         });
         runner.bins = Some(bins);
         // All permutations balance position and the preceding path.
-        let orders = [
-            [0, 1, 2],
-            [2, 1, 0],
-            [1, 2, 0],
-            [0, 2, 1],
-            [2, 0, 1],
-            [1, 0, 2],
-        ];
+        let orders = balanced_orders();
         compare(&orders, |path, pilot| {
             let scatter = runner.bins.as_mut().unwrap().scatter.as_mut().unwrap();
             scatter.policy = [Scatter::Direct, Scatter::FollowCount, Scatter::Grouped][path];
+            runner.run(app, pipes, &tier, trial, pilot);
+        });
+    });
+}
+
+fn balanced_orders() -> [[usize; 3]; 6] {
+    [
+        [0, 1, 2],
+        [2, 1, 0],
+        [1, 2, 0],
+        [0, 2, 1],
+        [2, 0, 1],
+        [1, 0, 2],
+    ]
+}
+
+#[test]
+#[ignore = "Plan 38 supervised global offset comparison"]
+fn profile_tile_offsets() {
+    use scale::atlas::live::stream::offsets::OffsetVariants;
+    profile(|app, pipes| {
+        let (tier, trial, mut runner, passes) = setup(pipes);
+        assert!(matches!(trial.traversal, Traversal::Packed));
+        runner.fused = true;
+        runner.bins = Some(selector::Bins::fused(passes));
+        let gpu = &pipes.renderer.gpu;
+        let variants = OffsetVariants::new(gpu, &runner.stream.live, &runner.scratch.records[0]);
+        let mut orders = balanced_orders();
+        // Move each path to a different time slot on the second run
+        // while preserving all six permutations. A/A stays on the control.
+        if std::env::var_os("RWR_ROTATE_OFFSETS").is_some() {
+            orders = orders.map(|order| order.map(|path| (path + 1) % 3));
+        }
+        compare(&orders, |path, pilot| {
+            let live = &mut runner.stream.live;
+            let passes = variants.select(live, path);
+            if pilot {
+                verify_scan(gpu, live);
+            }
+            runner.bins.as_mut().unwrap().scatter = Some(ScatterTrial {
+                passes,
+                policy: Scatter::FollowCount,
+            });
             runner.run(app, pipes, &tier, trial, pilot);
         });
     });

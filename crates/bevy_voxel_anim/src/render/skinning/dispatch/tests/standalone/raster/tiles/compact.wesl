@@ -100,6 +100,14 @@ fn checked_sum(a: u32, b: u32) -> u32 {
 
 var<workgroup> prefix: array<u32, BLOCK>;
 
+// 4E. The totals pass leaves an exclusive base for each block. For
+// block-relative lists, add it once before walking the tile's IDs.
+fn tile_header(tile: u32) -> Header {
+    var header = headers[tile];
+    @if(LOCAL_OFFSETS) header.offset += sums[tile / BLOCK];
+    return header;
+}
+
 // Inclusive scan within a block, padded with zeroes up to the next 256.
 // Keep all lanes at the barriers, including the partial final block.
 @compute @workgroup_size(256)
