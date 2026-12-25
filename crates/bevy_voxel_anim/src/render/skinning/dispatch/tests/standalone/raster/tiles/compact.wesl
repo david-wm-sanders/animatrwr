@@ -119,6 +119,75 @@ fn local_scan(@builtin(global_invocation_id) thread: vec3<u32>,
     if lane == BLOCK - 1u { sums[i / BLOCK] = prefix[lane]; }
 }
 
+// Plan 38. Allocate a contiguous logical range for each wave. The high
+// half counts waves and the low half counts invocations (both <= 256).
+// This avoids assuming local indices are in subgroup order. Allocation
+// order can vary, but the tile read and written by each rank is identical.
+@if(WAVE_SCAN) var<workgroup> ranges_claimed: atomic<u32>;
+@if(WAVE_SCAN) @compute @workgroup_size(256)
+fn wave_scan(@builtin(workgroup_id) group: vec3<u32>,
+             @builtin(local_invocation_index) local: u32) {
+    let width = subgroupAdd(1u);
+    let rank = subgroupExclusiveAdd(1u);
+    var claim = 0u;
+    if rank == 0u { claim = atomicAdd(&ranges_claimed, 65536u + width); }
+    let reservation = subgroupBroadcastFirst(claim);
+    let wave = reservation >> 16u;
+    let i = group.x * BLOCK + (reservation & 65535u) + rank;
+    var n = 0u;
+    if i < arrayLength(&headers) {
+        n = atomicLoad(&cursors[i]);
+        atomicStore(&cursors[i], 0u);
+    }
+    let before = subgroupExclusiveAdd(n);
+    // Checking every step catches the first wrap even if the final sum fits.
+    let end = checked_sum(before, n);
+    if rank + 1u == width { prefix[wave] = end; }
+    workgroupBarrier();
+    if local == 0u {
+        let waves = atomicLoad(&ranges_claimed) >> 16u;
+        var carry = 0u;
+        for (var w = 0u; w < waves; w++) {
+            let total = prefix[w];
+            prefix[w] = carry;
+            carry = checked_sum(carry, total);
+        }
+        sums[group.x] = carry;
+    }
+    workgroupBarrier();
+    if i < arrayLength(&headers) {
+        headers[i] = Header(prefix[wave] + before, n);
+    }
+}
+
+// One wave walks the block totals in chunks. A partial wave (including
+// one smaller than this workgroup) advances by its actual active count.
+// All lanes read each chunk before any in-place overwrite of their own slot.
+@if(WAVE_SCAN) @compute @workgroup_size(32)
+fn wave_totals(@builtin(local_invocation_index) local: u32) {
+    if subgroupMin(local) != 0u { return; }
+    let width = subgroupAdd(1u);
+    let rank = subgroupExclusiveAdd(1u);
+    var carry = 0u;
+    var overflow = false;
+    for (var base = 0u; base < arrayLength(&sums); base += width) {
+        let i = base + rank;
+        var n = 0u;
+        if i < arrayLength(&sums) { n = sums[i]; }
+        let start = carry + subgroupExclusiveAdd(n);
+        overflow = overflow || start + n < start;
+        if i < arrayLength(&sums) { sums[i] = start; }
+        carry += subgroupAdd(n);
+    }
+    let wrapped = subgroupAny(overflow);
+    if rank == 0u {
+        if wrapped { atomicStore(&failed, 1u); }
+        if atomicLoad(&failed) == 0u && carry > arrayLength(&ids) {
+            atomicStore(&failed, 2u);
+        }
+    }
+}
+
 // At 1080p there are 127 block totals. Check the full range before any
 // scatter writes. No CPU round trip is needed between passes.
 @compute @workgroup_size(1)

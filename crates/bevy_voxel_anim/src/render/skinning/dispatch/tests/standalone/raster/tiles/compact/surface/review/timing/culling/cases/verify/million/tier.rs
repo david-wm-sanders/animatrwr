@@ -4,6 +4,7 @@ mod breakdown;
 mod chunks;
 mod review;
 mod signals;
+mod waves;
 use super::*;
 use breakdown::{Bins, Cpu};
 use review::Review;

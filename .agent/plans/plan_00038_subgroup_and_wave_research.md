@@ -1,6 +1,6 @@
 # animatrwr — Vulkan subgroups and DX12 waves
 
-**Status** — Checkpoint A approved · Stage 3B.6a measured · Review the point threshold before 3B.6b · Independent of [Plan 25, Stage 7D](plan_00025_compute_rasterisation.md#7d--test-hierarchical-depth-rejection)
+**Status** — Checkpoint A approved · Stages 4A and 4B approved · Combine wave totals and automatic grouping in 3B.6b · Independent of [Plan 25, Stage 7D](plan_00025_compute_rasterisation.md#7d--test-hierarchical-depth-rejection)
 
 Can nearby shader invocations share enough work to make a previously expensive rendering strategy worthwhile? Start with the measured cost of projection. Revisit culling, atomic contention and tile construction only where the workload offers a reason to expect a gain.
 
@@ -14,7 +14,7 @@ A subgroup (Vulkan) or wave (DX12) lets active invocations within a workgroup ex
 | 2 | [Can we keep projection contiguous?](#stage-2--revisit-projection-and-culling) | Deferred · B |
 | 3 | [Can we combine competing writes?](#stage-3--reduce-atomic-contention) | [3A measured](#3a-results--actual-wave-membership) · [3B.1 replay](#3b1-results--bounded-grouping-replay) · [3B.2 verified](#3b2-results--first-writer-counting) · [3B.3 verified](#3b3-results--bounded-counting) · [3B.4 measured](#3b4-results--count-timings) · [3B.5 approved](#3b5-results--two-round-scatter) |
 | 3B.6 | [When should the renderer group writes?](#3b6--choose-direct-or-grouped-writes-automatically) | [3B.6a measured](#3b6a-results--visible-point-count) · [3B.6b next](#3b6b--select-once-before-counting) |
-| 4 | [Where else would cooperation help?](#stage-4--revisit-tile-and-depth-work) | Conditional |
+| 4 | [Where else would cooperation help?](#stage-4--revisit-tile-and-depth-work) | [4A queue](#4a-results--outline-queue) and [4B scan](#4b-results--checked-prefix-scan) approved |
 | 5 | [Should any variant ship?](#stage-5--review-cost-and-portability) | Pending · C |
 
 ## Stage 1 — Qualify the shader path
@@ -89,7 +89,7 @@ Use [Plan 25’s binning profile](plan_00025_compute_rasterisation.md#8d35--prof
 
 - [x] **3A · Measure tile agreement.** Record wave membership inside the existing count and scatter kernels. Replay tile references independently per view, page and actor. Compare the same wave visiting the same destination at any time with lanes visiting that destination on the same loop iteration. Validate hashes and counts before drawing conclusions.
 - [x] **3B · Tile reservations.** Compare [first-writer and bounded multi-round grouping](#3b--first-writer-and-bounded-multi-round-grouping) with direct writes. Review counting before extending the experiment to scatter.
-- [ ] **3B.6 · Automatic selection.** [Compare projected width with tile density](#3b6--choose-direct-or-grouped-writes-automatically) before investigating further kernels.
+- [ ] **3B.6 · Automatic selection.** [Compare projected width with tile density](#3b6--choose-direct-or-grouped-writes-automatically) before choosing the automatic path.
 - [ ] **Workgroup histograms.** Compare a portable shared-memory count per destination with direct global atomics. Include clearing, barriers, sparse-key lookup, local ranks and safe fallback for a full table. Test aggregation within waves before updating the shared histogram only if each technique paid for itself separately.
 
 - [ ] Reuse [Plan 25’s packed winner and two-pass reference](plan_00025_compute_rasterisation.md#stage-3-results) and [Plan 34’s collision tests](plan_00034_voxel_visibility_optimisation.md#stage-6--reduce-competing-atomic-writes). Hold sample visits constant across sparse, dense and hotspot cases. Count distinct addresses per wave and actual global updates outside timed runs.
@@ -351,17 +351,83 @@ Start with the first two choices. Use the third to explain a result before addin
 | [Hierarchical depth](plan_00025_compute_rasterisation.md#7d--test-hierarchical-depth-rejection) | Reduce conservative reverse-Z minima within waves, then across the workgroup | Uncovered samples, partial cells, shared memory and barriers |
 | Point and draw compaction | Replace only the local scan in an existing portable implementation | Cross-wave offsets, stable order where required, indirect arguments and synchronisation |
 
-- [ ] Compare wave prefix sums plus cross-wave offsets against the [portable scan alternatives](plan_00025_compute_rasterisation.md#binning-experiments). Include serial block totals, extra barriers and partial groups in the comparison.
+- [x] Compare wave prefix sums plus cross-wave offsets against the [portable scan alternatives](plan_00025_compute_rasterisation.md#binning-experiments). Include serial block totals, extra barriers and partial groups in the comparison.
 - [ ] Pick one measured bottleneck at a time. Keep workgroup shape fixed first, then sweep it independently. Retire candidates with little lane agreement or negligible total cost.
 
-### Follow-up experiments after the selector review
+### 4A and 4B — Outline queue and checked prefix scan
+
+Test these independently of the proposed 3B.6b selector. Hold tile count and scatter on the direct path. Neither trial changes viewer defaults.
+
+- [x] **4A · Outline queue.** Compare Standard early rejection, the existing compact list and a wave reservation on the full grid. Include the page clear, list build and indirect contour dispatch. Sort the emitted blocks and compare membership and all three dispatch dimensions with the CPU oracle.
+- [x] **4B · Checked scan.** Compare all four combinations of portable and wave local prefixes with serial and wave block totals. Retain the separate global offset pass. Check empty input, exact capacity, one extra reference, cursor reset and overflow within and across waves, blocks and chunks of totals.
+- [x] Repeat on a close-up, partial grid, changing roster and million-point scene. Check image hashes and intermediate results on both APIs. Review total GPU and serial time alongside the individual phases.
+
+[Queue shader](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/tests/standalone/raster/tiles/compact/scale/atlas/live/contours.wesl) · [Scan shader](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/tests/standalone/raster/tiles/compact.wesl) · [Trial order](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/tests/standalone/raster/tiles/compact/surface/review/timing/culling/cases/verify/million/tier/waves.rs)
+
+**Queue.** Every lane votes, including padding. One leader reserves space for the entire non-empty wave. Exclusive ranks give active blocks distinct slots even if the leader contributes nothing. The output order may change.
+
+**Scan.** Each wave claims a consecutive range of tile indices in a 256-entry block. The same logical index reads the count and writes the header. This avoids assuming that subgroup lanes match local invocation order. Two workgroup barriers surround a short serial prefix over wave totals. The second experiment replaces the separate one-thread scan of block totals with one wave walking chunks in order. Each lane checks for unsigned wrap, including the carry from earlier chunks. A failed scan still prevents scatter.
+
+#### 4A results · Outline queue
+
+**Approved.** Retain Standard early rejection for ordinary gameplay and the existing compact queue for heavily padded layouts. Keep the wave append as an experimental control. Grouping reservations changed the median contour interval by less than 2 µs in every case. Skipping large numbers of padded groups mattered much more.
+
+Median contour time in µs including clear, list construction and indirect dispatch where applicable. Each pair gives **Vulkan / DX12**.
+
+| Scene | Early rejection | Individual appends | Grouped appends |
+| --- | ---: | ---: | ---: |
+| Near | 44 / 62 | 55 / 86 | 55 / 86 |
+| Changing roster | 261 / 377 | 265 / 389 | 265 / 389 |
+| Full grid | 285 / 403 | 294 / 430 | 294 / 430 |
+| Partial grid | 708 / 1,256 | 608 / 1,038 | 608 / 1,039 |
+| 1 M points · Many | 771 / 1,042 | 816 / 1,193 | 814 / 1,193 |
+
+On the partial grid, the list reduced 243,072 contour workgroups to about 20,596 across all four samples. Either queue saved about 0.10 ms on Vulkan and 0.21 ms on DX12 in whole GPU time. Both won every paired block there. The full grid removed only 11,344 groups and the extra dispatch and clear outweighed the saving. For 1 M points the grouped queue increased whole GPU time by 42 µs on Vulkan and 138 µs on DX12 against early rejection. These are measurements of the complete contour operation. They do not isolate the atomic instruction.
+
+**Control correction.** The first comparison held both renderers resident. Vulkan partial-grid delivery rose to 968 µs with the queue and the resolve also slowed. Running the original `profile_tier` with `RWR_TIER_ORDER=ssCCCssCCssCCCsss` restored the [earlier result](plan_00025_compute_rasterisation.md#8d37b-results) on both APIs. The corrected trial drops the previous renderer before switching styles and shares one queue allocation between append methods. Only these reruns appear in the table. Extra residency and allocation order changed together. The underlying cause remains open.
+
+#### 4B results · Checked prefix scan
+
+**Approved.** Keep the portable local scan. Carry the wave scan of block totals forward on supported devices and keep serial totals as the fallback. Confirm it alongside cap 2 grouping before changing any defaults.
+
+The partial grid scans 50,888 tile headers, or 199 totals. The portable local pass already processed all those headers in about 8 µs on Vulkan and 6 µs on DX12. The single-thread loop took 37 and 47 µs respectively. A wave of 32 lanes finished the totals in seven chunks, taking 10 and 7 µs. Removing 14 local workgroup barriers alone gave no consistent gain. Each wave still needs to claim its range, exchange totals and wait for the cross-wave prefix.
+
+Median scan time in µs includes local prefixes, block totals and the unchanged global offset dispatch. The last column gives the paired change in **whole GPU time** for wave totals alone against the portable control. Negative is faster.
+
+| Scene | API | Portable | Local only | Totals only | Both | GPU change |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Near | Vulkan | 22.5 | 22.6 | 22.5 | 22.5 | −2.1 |
+| Near | DX12 | 12.8 | 12.8 | 10.8 | 10.9 | −2.3 |
+| Changing roster | Vulkan | 29.6 | 29.5 | 23.5 | 23.5 | −5.1 |
+| Changing roster | DX12 | 22.9 | 25.1 | 14.8 | 16.0 | −9.4 |
+| Full grid | Vulkan | 29.8 | 30.6 | 23.5 | 23.5 | −5.9 |
+| Full grid | DX12 | 23.0 | 25.0 | 14.7 | 15.1 | −8.9 |
+| Partial grid | Vulkan | 52.5 | 53.3 | 25.6 | 26.6 | −27.4 |
+| Partial grid | DX12 | 56.6 | 56.6 | 16.8 | 16.5 | −39.4 |
+| 1 M points · Many | Vulkan | 41.0 | 41.0 | 24.6 | 24.6 | −17.0 |
+| 1 M points · Many | DX12 | 37.1 | 38.7 | 15.5 | 16.7 | −20.6 |
+
+Wave totals alone won 75 of 80 GPU pairs and 54 of 80 serial pairs. Frame changes were about 1–2% of GPU time on the grids. Serial times varied more, especially during roster changes. At close range there were only 14 block totals and the Vulkan scan interval was unchanged. Treat small end-to-end differences with caution.
+
+#### 4A and 4B verification
+
+[Paired timings and work counts](ref/plan_00038_queue_scan.csv) · `a0c4119` plus the standalone experiments on one RTX 5070 Ti, driver 617.42, 32-lane waves on Vulkan and static-DXC DX12. Use the [3B.4 release and supervisor settings](#3b4-results--count-timings) with `RWR_BIN_DETAIL=1` and **enable** `RWR_SAMPLE_WORK=1` for the untimed checks. Run the four named scenes plus `RWR_SCALE=Many` with `RWR_PAGES=1` and no contour scene. Use these orders for all five scenes, including the scale case.
+
+| Test | Order | CSV paths | Matched blocks |
+| --- | --- | --- | --- |
+| `profile_wave_queue` | `RWR_TIER_ORDER=sC` | 0 reject, 1 individual, 2 grouped | All six permutations |
+| `profile_wave_scan` | `RWR_TIER_ORDER=s` | 0 portable, 1 local, 2 totals, 3 both | Four balanced orders twice |
+
+Each test starts with four pilot phases per path and eight consecutive control runs. Each timed run has 12 warm-up frames, 36 endpoint frames and a separate 36-frame breakdown. The CSV reports the median of run medians, pooled p95, median paired change against path 0, paired wins and the median absolute gap of four consecutive A/A pairs. Extra columns compare path 2 with 1 for the queue and path 3 with 2 for the scan. The contour interval includes all queue costs. Queue scratch is eight bytes per allocated tile plus 12 bytes for dispatch. Both scans reuse the same storage buffers.
+
+All 2,920 pilot and warm-up hashes in the final series matched the [contour](ref/plan_00025_contour_trials.csv) or [changing-roster](ref/plan_00025_mixed_projection.csv) references. These repeat four phases per scene. Pilot checks matched projected records, headers, scatter IDs, coverage, winners and active blocks. Local logs are under `target/subgroups/a0c4119/`, with executable prefixes `e5c5513f` for the corrected queue and `e34cdc23` for the scans. All 20 final runs recovered, with peak growth of 582 MiB. The ten superseded queue trials and two single-resident controls also recovered. Formatting passed, 245 release tests passed with 154 ignored and Clippy retained the existing 45 warnings. The optional shader paths require subgroups. This series did not test other GPUs or wave widths.
+
+### Other follow-up experiments
 
 - **Range-batched projection and counting.** [Earlier fusion](plan_00025_compute_rasterisation.md#projection-and-tile-counting-results) cost 41.2% in projection plus binning for 500 actors with individual dispatches on both APIs. With one padded batch that changed to +2.1% on Vulkan and −3.2% on DX12. Dispatch shape mattered. The measurements did not isolate atomic stalls. Test split and fused projection with identical point ranges, each with direct and cap 2 counting. Keep scatter fixed. Compare projection plus binning and whole frames without double-counting the fused interval.
   - Compose the [range lookup](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/tests/standalone/raster/tiles/compact.wesl) with the [fused projector](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/tests/standalone/raster/tiles/compact/scale/atlas/project_count.wesl). The ranges and actor directory currently both use binding 16 in separate modules. Give one a distinct binding and validate the combined layout. Keep one actor per job and its original directory slot.
   - Reuse the projected box for wave counting. Tail lanes must reach the collectives with empty spans. Store the original candidate for the checked scan’s downstream scatter and shading. Try a single-tile fast path only if wave agreement justifies it. Watch register pressure, occupancy and unused lanes as well as atomic counts.
-- **Outline work queue.** In the optional [compact contour pass](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/tests/standalone/raster/tiles/compact/scale/atlas/live/contours.wesl), every active block appends to one counter. Reserve once per non-empty wave with a vote, sum and exclusive rank. Include list construction and indirect dispatch when comparing against the current early rejection path.
 - **Jump flood and blur.** For the [two-owner field](../../crates/bevy_voxel_anim/src/render/surface/tests/overlap/visible/review/sparse_trial/outlines/competition/owners.wgsl), try sharing neighbour loads on the last small jumps. Each output pixel still ranks both seeds independently. Verify the pixel-to-lane mapping, fall back to ordinary reads across wave boundaries and preserve tie order. A wave with no local seed may receive one from outside. Only skip work if the whole incoming neighbourhood is known empty. Compare against separate dense jumps and [field reuse](archive/plan_00033_screen_space_outlines.md#stage-9--reduce-bandwidth-and-reuse-work).
-- **Checked scan.** The local 256-entry scan has 16 workgroup barriers. Test a wave prefix plus a scan of wave totals, preserving logical tile order, tail handling and overflow detection. First measure its share of total time against the serial block-total scan.
 
 ## Stage 5 — Review cost and portability
 
@@ -383,6 +449,7 @@ Start with the first two choices. Use the third to explain a result before addin
 | 3B.5 · Two-round scatter | [Paired timings](#3b5-results--two-round-scatter) · 224 verified pages · 58 supervised runs | Approved cap 2 for both passes in multi-actor research. Keep direct writes for close-ups and unsupported devices. |
 | 3B.6a · Estimate | [Three forced paths](#3b6a-results--visible-point-count) · 40 comparisons | Recommend 32,768 visible points per page for the first implementation. Review before proceeding. |
 | 3B.6 · Automatic selection | [Width and density trials](#3b6--choose-direct-or-grouped-writes-automatically) | Pending. Review before adoption. |
+| 4A and 4B · Queue and scan | [20 supervised comparisons](#4a-and-4b-verification) · 2,920 matching hashes | Approved individual appends and wave block totals. Test them alongside automatic grouping. |
 | B · Projection and culling | | |
 | 3A · Tile agreement | [Wave replay](#3a-results--actual-wave-membership) · 80 matching images | Pursue caps 1–4 in counting. Review timings before scatter. |
 | C · Adoption | | |

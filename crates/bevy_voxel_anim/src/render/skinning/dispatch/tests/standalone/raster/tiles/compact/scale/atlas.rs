@@ -318,6 +318,7 @@ struct Page {
     status: Buffer,
     cursors: Buffer,
     headers: Buffer,
+    sums: Buffer,
     ids: Buffer,
     groups: [BindGroup; 8],
     wave_tags: Option<Buffer>,
@@ -355,9 +356,7 @@ impl Page {
                 usage: BufferUsages::STORAGE | BufferUsages::COPY_SRC | BufferUsages::COPY_DST,
             })
         };
-        let cursors = allocate(cursor_bytes);
-        let headers = allocate(header_bytes);
-        let sums = allocate(sum_bytes);
+        let [cursors, headers, sums] = [cursor_bytes, header_bytes, sum_bytes].map(allocate);
         let status = allocate(status_bytes);
         let ids = allocate(id_bytes);
         let winners = allocate(layout.winners);
@@ -431,6 +430,7 @@ impl Page {
             status,
             cursors,
             headers,
+            sums,
             ids,
             wave_tags,
             groups,

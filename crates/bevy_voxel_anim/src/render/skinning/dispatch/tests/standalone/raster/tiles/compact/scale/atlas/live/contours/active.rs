@@ -4,8 +4,8 @@ use super::*;
 pub(in super::super) struct List {
     pub(super) blocks: Buffer,
     pub(super) args: Buffer,
-    pipeline: ComputePipeline,
-    group: BindGroup,
+    pub(in super::super) pipeline: ComputePipeline,
+    pub(in super::super) group: BindGroup,
 }
 
 impl List {
@@ -25,22 +25,42 @@ impl List {
                 | BufferUsages::COPY_DST
                 | BufferUsages::COPY_SRC,
         });
-        let group = bind(
-            gpu,
-            &pipeline,
-            &[
-                (6, &page.headers),
-                (7, &blocks),
-                (8, &args),
-                (16, &page.directory),
-            ],
-        );
+        let group = Self::bindings(gpu, &pipeline, page, &blocks, &args);
         Self {
             blocks,
             args,
             pipeline,
             group,
         }
+    }
+
+    fn bindings(
+        gpu: &RenderResources,
+        pipeline: &ComputePipeline,
+        page: &Page,
+        blocks: &Buffer,
+        args: &Buffer,
+    ) -> BindGroup {
+        bind(
+            gpu,
+            pipeline,
+            &[
+                (6, &page.headers),
+                (7, blocks),
+                (8, args),
+                (16, &page.directory),
+            ],
+        )
+    }
+
+    pub(in super::super) fn grouped(
+        &self,
+        gpu: &RenderResources,
+        page: &Page,
+    ) -> (ComputePipeline, BindGroup) {
+        let pipeline = kernel(gpu, SOURCE, "list_blocks", Some("BUILD_LIST,WAVE_LIST"));
+        let group = Self::bindings(gpu, &pipeline, page, &self.blocks, &self.args);
+        (pipeline, group)
     }
 
     pub(super) fn build(&self, e: &mut wgpu::CommandEncoder, dims: UVec3) {

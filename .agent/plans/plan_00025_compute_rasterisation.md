@@ -2031,6 +2031,8 @@ Consider winner masks only if many nonempty lists produce no winners. Consider s
 
 ##### 8D.3.7B results
 
+[Plan 38, 4A](plan_00038_subgroup_and_wave_research.md#4a-results--outline-queue) reproduced the partial-grid gain with one renderer resident. Reserving slots once per wave changed contour time by less than 2 µs across the five Standard scenes. Keep the individual append as the compact control.
+
 [Full comparison](ref/plan_00025_contour_compact.csv) · base `b710ca4` plus the standalone experiment. Dense launches the padded rectangle per actor and sample. A launches the same rectangle and skips filtering empty neighbourhoods. B builds the list once for four samples and launches only those contour groups that pass A’s test. B still dispatches the smaller list-building kernel over padded rectangles.
 
 **Approved.** Keep A for ordinary sparse scenes and dense filtering for packed scenes. Retain B as a specialised comparison for large, uneven actor rectangles. The partial grid was the only scene where B beat A on delivery time, across both styles and APIs. A large percentage alone is misleading. The five cowboys dropped 59.4% of launches but saved only 3,486 groups against 222,476 in the partial grid. The extra pass and clear cost more than they saved for the cowboys. Avoid an automatic threshold from one winning scene. If revisiting selection, test absolute padded group waste and bytes cleared using existing rectangle sizes before considering GPU feedback.
@@ -2111,6 +2113,8 @@ Start from the checked [flat lists](#4d2-results). Change one decision per compa
   - [ ] Review the 32,768-point candidate, then test selection cost and camera transitions in Plan 38, 3B.6b–c. Keep direct writes available.
   - [ ] Test portable workgroup histograms independently. Combine them with wave grouping only if both help. Measure spatial agreement before considering point reordering.
 - [ ] **Improve scans if material.** The [256-lane scan](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/tests/standalone/raster/tiles/compact.wesl) uses eight rounds with two barriers each and serial block totals. Compare a work-efficient Blelloch scan, hierarchical block sums and subgroup prefix sums. Reserve single-pass decoupled look-back for a separate investigation of forward progress and portability.
+  - [x] [Compare wave prefixes and block totals independently](plan_00038_subgroup_and_wave_research.md#4b-results--checked-prefix-scan). Wave totals won 75 of 80 whole GPU pairs. Replacing the local scan gave no consistent benefit.
+  - [ ] Test the approved combination of portable local scan and wave block totals with cap 2 tile writes. Keep serial totals as the fallback.
 - [ ] **Alternative list builders if still limited.** Compare fixed-capacity tiles with overflow handling, dynamically allocated chunks, radix sorting tile/reference pairs or persistent workgroups claiming regions. Account for temporary storage, contention, fragmentation and worst-case load. Require bounded allocation and complete fallback on overflow.
 
 ###### Projection and tile counting results

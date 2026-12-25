@@ -189,8 +189,10 @@ fn contour_bindings() {
             [0, 1, 2, 3, 4, 5, 6, 16, 17]
         );
     }
-    let module = validate(SOURCE, Some("BUILD_LIST")).unwrap();
-    assert_eq!(kernel_bindings(&module, "list_blocks"), [6, 7, 8, 16]);
+    for flags in ["BUILD_LIST", "BUILD_LIST,WAVE_LIST"] {
+        let module = validate(SOURCE, Some(flags)).unwrap();
+        assert_eq!(kernel_bindings(&module, "list_blocks"), [6, 7, 8, 16]);
+    }
     for feature in ["COMPACT", "GLOW,COMPACT"] {
         let module = validate(SOURCE, Some(feature)).unwrap();
         assert_eq!(

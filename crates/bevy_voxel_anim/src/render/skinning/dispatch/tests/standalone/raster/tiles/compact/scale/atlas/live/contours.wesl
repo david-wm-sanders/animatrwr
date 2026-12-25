@@ -53,16 +53,33 @@ fn empty_block(row: Region, block: vec2<u32>, thread: u32) -> bool {
 // bounds the total possible blocks and fixes Y = 4 lanes and Z = 1.
 @if(BUILD_LIST) @group(0) @binding(7) var<storage, read_write> queue: array<vec2<u32>>;
 @if(BUILD_LIST) @group(0) @binding(8) var<storage, read_write> count: atomic<u32>;
-@if(BUILD_LIST) @compute @workgroup_size(8, 8)
-fn list_blocks(@builtin(global_invocation_id) id: vec3<u32>) {
+@if(BUILD_LIST)
+fn occupied_block(id: vec3<u32>) -> bool {
     let row = regions[id.z];
-    if any(id.xy*2u >= row.extent) { return; }
+    if any(id.xy * 2u >= row.extent) { return false; }
     for (var i = 0u; i < 4u; i++) {
-        if row_count(row, id.xy, i) != 0u {
-            let slot = atomicAdd(&count, 1u);
-            queue[slot] = vec2<u32>(id.z, id.x | (id.y << 16u));
-            return;
-        }
+        if row_count(row, id.xy, i) != 0u { return true; }
+    }
+    return false;
+}
+
+@if(BUILD_LIST) @compute @workgroup_size(8, 8)
+fn list_blocks(@builtin(global_invocation_id) id: vec3<u32>,
+               @if(WAVE_LIST) @builtin(local_invocation_index) local: u32) {
+    let keep = occupied_block(id);
+    let entry = vec2<u32>(id.z, id.x | (id.y << 16u));
+    @if(!WAVE_LIST) {
+        if keep { queue[atomicAdd(&count, 1u)] = entry; }
+    }
+    @if(WAVE_LIST) {
+        // A padded lane may lead the reservation. It must reach every vote.
+        let n = subgroupAdd(u32(keep));
+        let slot = subgroupExclusiveAdd(u32(keep));
+        let leader = subgroupBroadcastFirst(local);
+        var start = 0u;
+        if local == leader && n != 0u { start = atomicAdd(&count, n); }
+        let base = subgroupBroadcastFirst(start);
+        if keep { queue[base + slot] = entry; }
     }
 }
 

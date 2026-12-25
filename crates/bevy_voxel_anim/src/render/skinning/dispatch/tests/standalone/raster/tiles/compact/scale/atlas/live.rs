@@ -3,6 +3,7 @@
 mod blocks;
 pub(super) mod contours;
 pub(crate) mod stream;
+pub(crate) mod waves;
 pub(crate) mod work;
 use super::*;
 
