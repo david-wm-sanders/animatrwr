@@ -1,6 +1,6 @@
 # animatrwr — Vulkan subgroups and DX12 waves
 
-**Status** — Checkpoint A approved · 3B.6c approved · 4C and automatic selection approved · 4D and 4E approved · Stage 5 complete · Checkpoint C approved · Stage 6 complete · Checkpoint D approved · Stage 7A next · Independent of [Plan 25, Stage 7D](plan_00025_compute_rasterisation.md#7d--test-hierarchical-depth-rejection)
+**Status** — Checkpoint A approved · 3B.6c approved · 4C and automatic selection approved · 4D and 4E approved · Stage 5 complete · Checkpoint C approved · Stage 6 complete · Checkpoint D approved · Stage 7A complete · 7B next · Independent of [Plan 25, Stage 7D](plan_00025_compute_rasterisation.md#7d--test-hierarchical-depth-rejection)
 
 Can nearby shader invocations share enough work to make a previously expensive rendering strategy worthwhile? Start with the measured cost of projection. Revisit culling, atomic contention and tile construction only where the workload offers a reason to expect a gain.
 
@@ -19,7 +19,7 @@ A subgroup (Vulkan) or wave (DX12) lets active invocations within a workgroup ex
 | 4E | [Can we remove the global offset dispatch?](#4e--investigate-the-global-offset-dispatch) | [A approved](#4e-results--block-relative-offsets) |
 | 5 | [Should any variant ship?](#stage-5--review-cost-and-portability) | [Measured](#stage-5-results--complete-strategies) · C approved |
 | 6 | [Can adjacent pixels share jump flood and blur reads?](#stage-6--share-jump-flood-and-blur-reads) | [6A verified](#6a-results--outline-controls) · [6B approved](#6b-results--horizontal-exchange) · [6C approved](#6c-results--independent-blur-axes) · [6D approved](#6d-results--cost-and-portability) · D signed off |
-| 7 | [Where does Standard spend its contour time?](#stage-7--profile-and-optimise-standard-contours) | [7A next](#7a--separate-contour-work-from-storage) · E |
+| 7 | [Where does Standard spend its contour time?](#stage-7--profile-and-optimise-standard-contours) | [7A complete](#7a--separate-contour-work-from-storage) · [7B next](#7b--test-the-dominant-cost) · E |
 
 ## Stage 1 — Qualify the shader path
 
@@ -989,9 +989,53 @@ Logs are under `target/subgroups/ad40de3/split/`. Release library tests passed 2
 
 ### 7A — Separate contour work from storage
 
-- [ ] Reproduce A with [Standard](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/tests/standalone/raster/tiles/compact/scale/atlas/live/contours.wesl) and [its existing dispatch options](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/tests/standalone/raster/tiles/compact/scale/atlas/live/contours.rs). Start with the full and partial grids, single close-up and both million-point layouts. Record valid, padded, empty and edge blocks, active samples and logical bytes read and written per view.
-- [ ] Compare the full pass against a diagnostic copy of the same winners and a pass that stores unchanged samples through the same addressing path. Keep the same destination layout, clearing policy and resolve. These controls omit visible outlines and only estimate the cost of moving data.
-- [ ] Isolate depth staging, neighbourhood tests and final stores with one change at a time. Measure counters separately from timings. Check whether the extra partial-grid cost follows projected area, empty work or memory traffic.
+- [x] Reproduce A with [Standard](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/tests/standalone/raster/tiles/compact/scale/atlas/live/contours.wesl) and [its existing dispatch options](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/tests/standalone/raster/tiles/compact/scale/atlas/live/contours.rs). Start with the full and partial grids, single close-up and both million-point layouts. Record valid, padded, empty and edge blocks, active samples and logical bytes read and written per view.
+- [x] Compare the full pass against a diagnostic copy of the same winners and a pass that stores unchanged samples through the same addressing path. Keep the same destination layout, clearing policy and resolve. These controls omit visible outlines and only estimate the cost of moving data.
+- [x] Isolate depth staging, neighbourhood tests and final stores with one change at a time. Measure counters separately from timings. Check whether the extra partial-grid cost follows projected area, empty work or memory traffic.
+
+#### 7A controls and counters
+
+The [standalone experiment](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/tests/standalone/raster/tiles/compact/scale/atlas/live/stream/delivery.rs) keeps strategy A, the 4× sample layout, saved buffer and final resolve. Only the GPU interval between winner selection and resolve is compared.
+
+| Path | Work inside the interval | Verification outside the interval |
+| --- | --- | --- |
+| Copy | Native buffer copy of every 8-byte depth and owner pair | Compare every byte with the winners |
+| Store | Same raw pairs via Standard's actor, block and lane addressing, including early clears | Same byte check, including empty depth −1 |
+| Body | Convert the owner to point colour and write depth and RGBA8 | Compare resolved body images with Staged |
+| Staged | Body using the centre of Standard's 24×24 depth patch after its barrier | Compare with Body across all four phases |
+| Standard | Staged depth plus the wall test, neighbour search and ink calculation | Match [Stage 5 A](ref/plan_00038_strategy_review.csv) on the same backend |
+
+Raw paths regenerate Standard **after** the delivery timestamp so resolve always receives colours. Their total frame and resolve timings include that extra work and are excluded. An initial pilot caught a zero-depth clear in Store. The raw path now preserves the empty winner sentinel while both body controls clear to transparent black.
+
+[Per-view counters](ref/plan_00038_contour_work.csv) come from untimed pilots. Each workgroup covers one 16×16 block in one sample plane. Padded groups exit outside the actor. Edge groups are a subset of valid groups clipped by the actor extent. Valid groups either clear on empty candidate headers, finish empty after processing, produce ink alone or contain a body sample. Active samples count nonzero owners. All five paths matched Stage 5 winner hashes for both APIs and all four phases. Compare image hashes within each backend.
+
+Logical bytes count 8 per saved sample including clears. Copy reads the same amount. Store reads 8 per processed sample plus 4 per tested header. Body adds 4 per active colour. Staged replaces centre depth reads with the in-bounds patch depth reads. Standard also reads 4 per processed wall depth. These estimates exclude uniforms, actor metadata, shared-memory accesses and cache behaviour. Actual DRAM traffic can differ.
+
+#### 7A results · Standard contours
+
+Median delivery time in µs across ten paired blocks per scene and backend, **Vulkan / DX12**. The last two columns are paired differences. Staging includes the shared patch and barrier. Contouring includes wall depth, neighbour tests, ink and packing. The controls change shader instructions and scheduling, so differences estimate the cost of replacing a path. They cannot isolate a single instruction.
+
+| View | Copy | Store | Body | Staged | Standard | Staging added | Contouring added |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Full grid | 50.2 / 28.0 | 69.8 / 75.0 | 71.3 / 84.2 | 86.7 / 115.9 | 287.4 / 402.4 | 15.7 / 31.7 | 200.7 / 286.6 |
+| Partial grid | 209.9 / 255.0 | 346.2 / 433.4 | 331.7 / 493.4 | 379.8 / 778.7 | 709.8 / 1259.4 | 47.1 / 285.7 | 330.5 / 479.8 |
+| Close-up | 15.5 / 7.3 | 24.6 / 21.6 | 23.8 / 22.2 | 25.9 / 26.7 | 44.8 / 61.4 | 2.0 / 4.5 | 18.5 / 34.7 |
+| 1 M · Many | 128.0 / 135.8 | 177.8 / 180.0 | 180.9 / 186.6 | 233.4 / 241.1 | 742.1 / 995.3 | 52.4 / 54.4 | 508.8 / 754.5 |
+| 1 M · Dense | 79.3 / 75.8 | 137.3 / 118.2 | 141.0 / 125.7 | 169.7 / 173.1 | 445.7 / 593.1 | 28.6 / 47.2 | 276.3 / 420.0 |
+
+**Why the partial grid costs more.** Median issued work rises from 21,920 to 243,072 groups. On the partial grid 188,724 are padding, 33,752 clear on empty headers and 20,596 run the depth patch. The latter includes 7,080 groups that finish empty. Compared with the full grid, active samples rise from 158,260 to 1,253,027, processed centres from 2.54 to 5.26 million and destination writes from 23.1 to 104.2 MB. Actor rectangles overlap and store four samples per pixel. Even rejected blocks clear their valid destinations.
+
+- **Vulkan** spends about 260 µs of the additional 422 µs in Body before staging. Staging adds another 31 µs to the difference and contouring about 130 µs.
+- **DX12** spends about 409 µs of the additional 857 µs in Body. The staging difference alone is 254 µs, with a further 193 µs in contouring. The two APIs see the same work counts. Timing alone cannot identify the driver or hardware cause.
+- The two million-point layouts have nearly equal active samples (2.76 and 2.77 million) but Many processes 7.24 million centres versus Dense's 4.51 million. Occupied area alone poorly predicts the cost. On partial Vulkan, Body even beats Store, so avoid treating the difference as a literal cost per colour lookup.
+
+**Recommendation for 7B.** First measure the [4A compact queue with individual appends](#4a-results--outline-queue) against A on the heavily padded partial grid, including the full clear and indirect dispatch. Keep early rejection for ordinary views. Then test a neighbour search in increasing squared distance, finishing all equal-distance candidates before stopping. Keep the 24×24 patch and compare against the same dispatch strategy so the two gains can be distinguished. The current 4 px exterior reach needs the full halo. Only try a smaller halo where the style guarantees a smaller radius.
+
+**Reproduce.** Base `f1b70f9` plus these standalone tests, release executable SHA-256 prefix `7cd386e0`. Use `cargo test --release --locked -p bevy_voxel_anim --features visibility-probe,bevy/statically-linked-dxc --lib`. Run the resulting executable with `--ignored --nocapture --test-threads=1 profile_contour_cost` via the [GPU supervisor](archive/plan_00036_gpu_benchmark_harness.md#review-log) on Vulkan and static DXC DX12. RTX 5070 Ti, driver 617.42, CPU affinity mask 801795. Peak and reserve 2,048 MiB each, resize 0, deadline 300 s. Logs under `target/subgroups/f1b70f9/contours/`.
+
+1. Set `RWR_DIR` to the installation and `RWR_GRID_FRAMES` to the absolute path of `target/compute-rasterisation/4323330/workload-run2-1080/frames`. Set `RWR_BIN_DETAIL=1`, `RWR_SAMPLE_WORK=1` and `RWR_CONTOUR_COST=1`. For `full-main`, `partial-main` and `near` set `RWR_CONTOUR_SCENE` and `RWR_TIER_ORDER=r`. For the million-point cases omit the scene, set `RWR_SCALE=Many` or `Dense`, `RWR_PAGES=1` and `RWR_TIER_ORDER=R`.
+2. Set `RWR_FUSION_PILOT=1` for the initial checks only. Each timing process repeats those checks, then runs four Standard A/A pairs followed by five balanced orders. Reverse the API order and set `RWR_REVERSE_CONTOURS=1` for the second process. Each trial warms up 12 frames, samples 36 serial frames and replays 36 for GPU phase timestamps.
+3. [Block medians and p95](ref/plan_00038_contour_cost.csv) use the delivery interval from the phase replay. Standard medians came within 3.2 µs of Stage 5 repeat zero. Contouring added time beyond the largest same-process A/A difference in all 100 paired blocks. Staging was slower in 99 of 100, with one reversal on Vulkan Many. Peak observed board growth was 516 MiB. All 30 accepted processes recovered. Release tests passed 257 with 162 ignored. Formatting passed and release Clippy reported the same 45 existing warnings.
 
 ### 7B — Test the dominant cost
 

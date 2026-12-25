@@ -13,7 +13,7 @@ pub(super) fn scratch(layout: &Layout) -> u64 {
     }
 }
 
-const SOURCE: &str = include_str!("contours.wesl");
+pub(super) const SOURCE: &str = include_str!("contours.wesl");
 
 pub(super) struct Filter {
     pub(super) paint: Buffer,

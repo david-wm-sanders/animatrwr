@@ -707,6 +707,10 @@ impl Runner {
                 }
             }
             self.stream.draw(&mut e, &mut offset, &mut mark, bin);
+            if self.stream.delivery.raw() {
+                self.stream
+                    .restore_colour(gpu, &mut e, offset, audit.is_some());
+            }
             self.stream
                 .live
                 .log_status(&mut e, &self.status, count(step * pages + i));

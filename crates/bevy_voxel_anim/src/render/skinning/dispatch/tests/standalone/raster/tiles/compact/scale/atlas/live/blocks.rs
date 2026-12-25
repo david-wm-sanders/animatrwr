@@ -6,6 +6,7 @@ use super::*;
 struct Tile {
     candidates: bool,
     main: u8,
+    samples: u64,
     painted: u8,
 }
 
@@ -28,6 +29,7 @@ impl Probe {
             .extend(tiles.iter().zip(headers).map(|(tile, h)| Tile {
                 candidates: h[1] != 0,
                 main: lanes(tile.iter().map(|key| key[1])),
+                samples: tile.iter().map(|key| u64::from(key[1] != 0)).sum(),
                 painted: 0,
             }));
     }
@@ -76,10 +78,17 @@ impl Probe {
             * u64::from(dispatch.y.div_ceil(2))
             * u64::from(dispatch.z);
         let mut counts = [0u64; 4];
+        let mut cost = Traffic::default();
         for (index, r) in layout.regions.iter().enumerate() {
             for y in (0..r.extent.y).step_by(2) {
                 for x in (0..r.extent.x).step_by(2) {
                     let classes = self.classify(r, UVec2::new(x, y));
+                    cost.block(
+                        r.extent,
+                        UVec2::new(x, y),
+                        layout.style.reject_empty(),
+                        classes[0] != 0,
+                    );
                     if filter.active.is_some() && classes[0] == 0 {
                         expected.push([u32::try_from(index).unwrap(), (x / 2) | ((y / 2) << 16)]);
                     }
@@ -93,9 +102,72 @@ impl Probe {
             list.verify(gpu, expected);
         }
         let outside = issued - counts.iter().sum::<u64>();
+        if std::env::var_os("RWR_CONTOUR_COST").is_some() {
+            let Traffic {
+                edges,
+                headers,
+                staged,
+                processed,
+                stores,
+            } = cost;
+            let samples: u64 = self.0.iter().map(|t| t.samples).sum();
+            assert_eq!(stores * 8, layout.winners);
+            assert!(samples <= processed);
+            eprintln!("traffic,{edges},{headers},{staged},{processed},{stores},{samples}");
+        }
         let [skip, empty, effects, body] = counts;
         eprintln!("blocks,{issued},{outside},{skip},{empty},{effects},{body}");
     }
+}
+
+// Count logical source requests for one Standard view. Never infer
+// physical DRAM transactions from these counts. The existing work oracle
+// already has the winners and candidate headers on the host.
+#[derive(Default)]
+struct Traffic {
+    edges: u64,
+    headers: u64,
+    staged: u64,
+    processed: u64,
+    stores: u64,
+}
+
+impl Traffic {
+    fn block(&mut self, extent: UVec2, start: UVec2, reject: bool, empty: bool) {
+        let tiles = (extent - start).min(UVec2::splat(2));
+        let samples = u64::from(tiles.element_product()) * 256;
+        self.stores += samples;
+        if tiles != UVec2::splat(2) {
+            self.edges += 4;
+        }
+        if reject {
+            let lo = start.saturating_sub(UVec2::ONE);
+            let hi = (start + UVec2::splat(3)).min(extent);
+            self.headers += u64::from((hi - lo).element_product()) * 4;
+            if empty {
+                return;
+            }
+        }
+        self.processed += samples;
+        let lo = (start * 8).saturating_sub(UVec2::splat(4));
+        let hi = (start * 8 + UVec2::splat(20)).min(extent * 8);
+        self.staged += u64::from((hi - lo).element_product()) * 4;
+    }
+}
+
+#[test]
+fn clipped_patch_and_early_clear_costs() {
+    let mut cost = Traffic::default();
+    for y in [0, 2] {
+        for x in [0, 2] {
+            cost.block(UVec2::splat(3), UVec2::new(x, y), true, x == 2 && y == 2);
+        }
+    }
+    assert_eq!(cost.edges, 12);
+    assert_eq!(cost.stores, 9 * 256);
+    assert_eq!(cost.processed, 8 * 256);
+    assert_eq!(cost.staged, 4 * (20 * 20 + 2 * 20 * 12));
+    assert_eq!(cost.headers, 4 * (9 + 6 + 6 + 4));
 }
 
 #[test]

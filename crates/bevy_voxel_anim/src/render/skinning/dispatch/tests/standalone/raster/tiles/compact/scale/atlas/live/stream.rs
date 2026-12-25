@@ -1,7 +1,9 @@
 //! 8C. Keep the tile winners for the whole view, but recycle one page
 //! of centres, projected ranks, tile bins and scan workspace in order.
+mod delivery;
 pub(crate) mod offsets;
 use super::*;
+pub(crate) use delivery::Pass;
 
 pub(crate) struct Capacity {
     largest: Plan,
@@ -193,6 +195,8 @@ impl ScatterVariants {
 pub(crate) struct Stream {
     pub(crate) live: Live,
     saved: Buffer,
+    controls: Option<delivery::Controls>,
+    pub(crate) delivery: Pass,
     directories: Buffer,
     pages: usize,
 }
@@ -216,7 +220,11 @@ impl Stream {
         let saved = buffer(cap.retained);
         let live = Live::allocate(renderer, cap.largest, points, jobs, records, Some(&saved));
         let directories = buffer(live.page.directory.size() * cap.pages);
+        let controls = std::env::var_os("RWR_CONTOUR_COST")
+            .map(|_| delivery::Controls::new(&renderer.gpu, &live, &saved, points, jobs));
         Self {
+            controls,
+            delivery: Pass::Standard,
             live,
             saved,
             directories,
@@ -305,7 +313,9 @@ impl Stream {
         let page = &self.live.page;
         page.scan_and_shade(e, &self.live.kernels, &mut stamp, bin);
         stamp(e);
-        if let Some(filter) = &self.live.filter {
+        if self.delivery != Pass::Standard {
+            self.controls.as_ref().unwrap().draw(e, self, *offset);
+        } else if let Some(filter) = &self.live.filter {
             filter.draw(e, &page.layout, &self.saved, *offset);
         } else {
             e.copy_buffer_to_buffer(&page.winners, 0, &self.saved, *offset, page.layout.winners);

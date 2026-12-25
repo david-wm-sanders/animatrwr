@@ -155,6 +155,10 @@ fn contours(@builtin(workgroup_id) dispatched: vec3<u32>,
     }
     let row = regions[group.z/4u];
     let lane = group.z%4u;
+    // Raw winners use surface_key's empty depth. Resolved colour records
+    // use zero depth and transparent black, including early clears.
+    @if(RAW_STORE) let clear_sample = vec2<u32>(bitcast<u32>(-1.), 0u);
+    @if(!RAW_STORE) let clear_sample = vec2<u32>(0u);
     let start = group.xy*16u;
     if any(start >= row.extent*8u) { return; }
     @if(REJECT_EMPTY) if empty_block(row, group.xy, thread) {
@@ -163,10 +167,12 @@ fn contours(@builtin(workgroup_id) dispatched: vec3<u32>,
         let p = start + local.xy;
         if all(p < row.extent * 8u) {
             let dst = paint[row.actor].saved * 256u + address(row, p, lane);
-            saved[dst] = vec2<u32>(0u);
+            saved[dst] = clear_sample;
         }
         return;
     }
+    // 7A controls leave all addressing and early clears in place.
+    @if(!RAW_STORE && !BODY_ONLY)
     for (var i = thread; i < 576u; i += 256u) {
         let p = start+vec2<u32>(i%24u, i/24u)-4u;
         var z = 0.;
@@ -175,7 +181,7 @@ fn contours(@builtin(workgroup_id) dispatched: vec3<u32>,
         }
         depths[i] = z;
     }
-    workgroupBarrier();
+    @if(!RAW_STORE && !BODY_ONLY) workgroupBarrier();
     @if(GLOW) if thread < 96u { blurred[thread] = horizontal(thread); }
     @if(GLOW) workgroupBarrier();
 
@@ -185,30 +191,44 @@ fn contours(@builtin(workgroup_id) dispatched: vec3<u32>,
     let index = address(row, pixel, lane);
     let dest = style.saved*256u+index;
     let screen = row.origin*8u+pixel;
-    if any(screen >= size) { saved[dest] = vec2<u32>(0u); return; }
-    let wall = bitcast<f32>(opaque[(screen.y*size.x+screen.x)*4u+lane]);
+    if any(screen >= size) { saved[dest] = clear_sample; return; }
     let centre = i32((local.y+4u)*24u+local.x+4u);
     let hit = hits[index];
-    let line = surface(centre, wall, style, hit, row.actor);
-    var colour = line.colour;
-    var z = line.depth;
-    @if(GLOW) if depths[centre] == 0. {
-        let base = (local.y/2u)*8u+local.x/2u;
-        var sum = 0.;
-        var front = 0.;
-        for (var j = 0u;j < 5u;j++) {
-            let value = blurred[base+j*8u];
-            sum += value.x*array<f32, 5>(1., 4., 6., 4., 1.)[j]/16.;
-            front = max(front, value.y);
+    @if(RAW_STORE) saved[dest] = hit;
+    @if(BODY_ONLY || STAGED_BODY) {
+        // The two body controls must produce identical RGBA samples.
+        // Consume the staged centre so the compiler cannot drop the patch.
+        @if(BODY_ONLY) let depth = bitcast<u32>(max(0., bitcast<f32>(hit.x)));
+        @if(STAGED_BODY) let depth = bitcast<u32>(depths[centre]);
+        var rgba = 0u;
+        if hit.y != 0u {
+            rgba = points[jobs[row.actor].x+((hit.y-1u)>>1u)].packed_color;
         }
-        let halo = linear_rgba8(style.glow);
-        let extra = (1.-colour.a)*halo.a*min(1., sum*3.);
-        if extra > 0. && front >= wall {
-            let alpha = colour.a+extra;
-            colour = vec4<f32>((colour.rgb*colour.a+halo.rgb*extra)/alpha, alpha);
-            if z == 0. { z = front; }
-        }
+        saved[dest] = vec2<u32>(depth, rgba);
     }
-    let packed = pack4x8unorm(colour);
-    saved[dest] = vec2<u32>(bitcast<u32>(z), select(0u, packed, packed >= 0x1000000u));
+    @if(!RAW_STORE && !BODY_ONLY && !STAGED_BODY) {
+        let wall = bitcast<f32>(opaque[(screen.y*size.x+screen.x)*4u+lane]);
+        let line = surface(centre, wall, style, hit, row.actor);
+        var colour = line.colour;
+        var z = line.depth;
+        @if(GLOW) if depths[centre] == 0. {
+            let base = (local.y/2u)*8u+local.x/2u;
+            var sum = 0.;
+            var front = 0.;
+            for (var j = 0u;j < 5u;j++) {
+                let value = blurred[base+j*8u];
+                sum += value.x*array<f32, 5>(1., 4., 6., 4., 1.)[j]/16.;
+                front = max(front, value.y);
+            }
+            let halo = linear_rgba8(style.glow);
+            let extra = (1.-colour.a)*halo.a*min(1., sum*3.);
+            if extra > 0. && front >= wall {
+                let alpha = colour.a+extra;
+                colour = vec4<f32>((colour.rgb*colour.a+halo.rgb*extra)/alpha, alpha);
+                if z == 0. { z = front; }
+            }
+        }
+        let packed = pack4x8unorm(colour);
+        saved[dest] = vec2<u32>(bitcast<u32>(z), select(0u, packed, packed >= 0x1000000u));
+    }
 }

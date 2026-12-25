@@ -5,6 +5,47 @@ use bevy::render::{renderer::initialize_renderer, settings::WgpuSettings};
 use scale::atlas::live::stream::offsets::OffsetVariants;
 use wgpu::Features;
 
+// Keep the complete Stage 5 A path active. Each control takes each order
+// position once. Reverse the rows on the second run to balance carry-over.
+#[test]
+#[ignore = "Plan 38 supervised Standard contour cost study"]
+fn profile_contour_cost() {
+    use scale::atlas::live::stream::Pass;
+
+    assert!(std::env::var_os("RWR_CONTOUR_COST").is_some());
+    profile_with_device(device, |app, pipes| {
+        let (tier, trial, mut runner, passes) = setup(pipes);
+        let gpu = &pipes.renderer.gpu;
+        let offsets = OffsetVariants::new(gpu, &runner.stream.live, &runner.scratch.records[0]);
+        let mut bins = selector::Bins::fused(passes);
+        bins.scatter = Some(ScatterTrial {
+            passes: offsets.select(&mut runner.stream.live, 1),
+            policy: Scatter::FollowCount,
+        });
+        runner.bins = Some(bins);
+        runner.fused = true;
+
+        let reverse = std::env::var_os("RWR_REVERSE_CONTOURS").is_some();
+        let orders = std::array::from_fn::<_, 5, _>(|i| {
+            let mut order = [0, 1, 4, 2, 3].map(|j| (i + j) % 5);
+            if reverse {
+                order.reverse();
+            }
+            order
+        });
+        compare(&orders, |path, pilot| {
+            runner.stream.delivery = [
+                Pass::Standard,
+                Pass::Copy,
+                Pass::Store,
+                Pass::Body,
+                Pass::Staged,
+            ][path];
+            runner.run(app, pipes, &tier, trial, pilot);
+        });
+    });
+}
+
 fn device() -> RenderResources {
     let waves = Features::SUBGROUP | Features::SUBGROUP_BARRIER | Features::SUBGROUP_VERTEX;
     let disabled = match std::env::var("RWR_STRATEGY_DISABLE").as_deref() {
