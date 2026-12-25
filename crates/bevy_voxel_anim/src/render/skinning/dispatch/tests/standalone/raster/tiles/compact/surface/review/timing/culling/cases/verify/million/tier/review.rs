@@ -19,6 +19,10 @@ impl Review {
         let (model, clip) = running_cowboy();
         let (review, fixture) = match name {
             "mixed-motion" => Self::mixed_motion(),
+            "foreground" => signals::grid_variant(None),
+            _ if name.starts_with("roster-") => {
+                signals::grid_variant(Some(name[7..].parse().unwrap()))
+            }
             "full-main" | "partial-main" => grid::visit(|id, view, _, points, draws| {
                 (name == id).then(|| {
                     (

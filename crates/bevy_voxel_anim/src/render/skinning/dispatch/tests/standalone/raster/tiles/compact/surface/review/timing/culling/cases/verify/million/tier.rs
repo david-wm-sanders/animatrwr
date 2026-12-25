@@ -3,6 +3,7 @@
 mod breakdown;
 mod chunks;
 mod review;
+mod signals;
 use super::*;
 use breakdown::{Bins, Cpu};
 use review::Review;
@@ -165,6 +166,16 @@ impl Tier {
             .collect()
     }
 
+    fn request(&self, scene: &Scene, slot: usize) -> scale::atlas::Request {
+        let mut request = paged::request(scene, slot);
+        if self.style.filtered() {
+            let pad = UVec2::splat(4);
+            request.pixels.min = request.pixels.min.saturating_sub(pad);
+            request.pixels.max = (request.pixels.max + pad).min(self.size);
+        }
+        request
+    }
+
     fn plans(&self, scenes: &[Scene], limits: &wgpu::Limits) -> Vec<Plan> {
         assert_eq!(scenes.len(), self.pages);
         scenes
@@ -173,12 +184,7 @@ impl Tier {
             .map(|(i, scene)| {
                 let requests: Vec<_> = (0..self.per_page())
                     .map(|slot| {
-                        let mut request = paged::request(scene, slot);
-                        if self.style.filtered() {
-                            let pad = UVec2::splat(4);
-                            request.pixels.min = request.pixels.min.saturating_sub(pad);
-                            request.pixels.max = (request.pixels.max + pad).min(self.size);
-                        }
+                        let mut request = self.request(scene, slot);
                         request.actor += count(i * self.per_page());
                         request
                     })

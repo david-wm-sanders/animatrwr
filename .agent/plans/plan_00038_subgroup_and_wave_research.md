@@ -1,6 +1,6 @@
 # animatrwr — Vulkan subgroups and DX12 waves
 
-**Status** — Checkpoint A approved · Stage 3B.5 approved · Automatic selector next · Independent of [Plan 25, Stage 7D](plan_00025_compute_rasterisation.md#7d--test-hierarchical-depth-rejection)
+**Status** — Checkpoint A approved · Stage 3B.6a measured · Review the point threshold before 3B.6b · Independent of [Plan 25, Stage 7D](plan_00025_compute_rasterisation.md#7d--test-hierarchical-depth-rejection)
 
 Can nearby shader invocations share enough work to make a previously expensive rendering strategy worthwhile? Start with the measured cost of projection. Revisit culling, atomic contention and tile construction only where the workload offers a reason to expect a gain.
 
@@ -13,7 +13,7 @@ A subgroup (Vulkan) or wave (DX12) lets active invocations within a workgroup ex
 | 1 | [Which operations actually run?](#stage-1--qualify-the-shader-path) | [Verified · A approved](#qualification-results--01063a1-plus-stage-1) |
 | 2 | [Can we keep projection contiguous?](#stage-2--revisit-projection-and-culling) | Deferred · B |
 | 3 | [Can we combine competing writes?](#stage-3--reduce-atomic-contention) | [3A measured](#3a-results--actual-wave-membership) · [3B.1 replay](#3b1-results--bounded-grouping-replay) · [3B.2 verified](#3b2-results--first-writer-counting) · [3B.3 verified](#3b3-results--bounded-counting) · [3B.4 measured](#3b4-results--count-timings) · [3B.5 approved](#3b5-results--two-round-scatter) |
-| 3B.6 | [When should the renderer group writes?](#3b6--choose-direct-or-grouped-writes-automatically) | [3B.6a · Estimate the crossover](#3b6a--find-a-useful-signal) next |
+| 3B.6 | [When should the renderer group writes?](#3b6--choose-direct-or-grouped-writes-automatically) | [3B.6a measured](#3b6a-results--visible-point-count) · [3B.6b next](#3b6b--select-once-before-counting) |
 | 4 | [Where else would cooperation help?](#stage-4--revisit-tile-and-depth-work) | Conditional |
 | 5 | [Should any variant ship?](#stage-5--review-cost-and-portability) | Pending · C |
 
@@ -289,11 +289,46 @@ Start with the first two choices. Use the third to explain a result before addin
 
 #### 3B.6a — Find a useful signal
 
-- [ ] In the existing [page planning loop](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/tests/standalone/raster/tiles/compact/surface/review/timing/culling/cases/verify/million/tier.rs), collect estimates for visible actors only. Keep the page layout, point ranges, padding and capacity rules unchanged.
-- [ ] **A · Projected width first.** Estimate each main billboard’s width in physical pixels at the posed bounds centre using the actual projection, view depth and packed width. Check scale and units against projected boxes. Try the point-weighted share of the page above a candidate width. Compare squared quantities or precompute a depth threshold if this avoids per-actor division. A single nearby actor should not automatically classify a crowd.
-- [ ] **B · Tile density.** Compare visible source points divided by the sum of their allocated actor tiles. Reuse [existing rectangles](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/tests/standalone/raster/tiles/compact/surface/review/timing/culling/cases/verify/paged.rs) and account for padding and conservative full-view bounds. These tiles can be empty. Use actual references per occupied tile and wave agreement only as offline checks, since they arrive after counting.
-- [ ] Run the three forced paths on the same build. Sweep the cowboy from far to near and the grid from full to partial. Include a nearby actor among distant actors, clipped bounds, empty pages and mixed page sizes. Record width, density, reference counts, whole-GPU and serial costs. Find where the faster path changes. Start with low, high and middle thresholds and narrow only where results separate from A/A noise.
-- [ ] Choose the simplest promising rule. Reserve separate tuning by backend, combinations of A and B and per-actor dispatch splitting for measured failures. Hold back camera positions and the changing roster for validation.
+- [x] In an untimed replay of the [page planning loop](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/tests/standalone/raster/tiles/compact/surface/review/timing/culling/cases/verify/million/tier.rs), collect estimates for visible actors only. Keep the page layout, point ranges, padding and capacity rules unchanged.
+- [x] **A · Projected width first.** Estimate each main billboard’s width in physical pixels at the posed bounds centre using the actual projection, view depth and packed width. Check scale and units against projected boxes. Try the point-weighted share of the page above a candidate width. Compare squared quantities or precompute a depth threshold if this avoids per-actor division. A single nearby actor should not automatically classify a crowd.
+- [x] **B · Tile density.** Compare visible source points divided by the sum of their allocated actor tiles. Reuse [existing rectangles](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/tests/standalone/raster/tiles/compact/surface/review/timing/culling/cases/verify/paged.rs) and account for padding and conservative full-view bounds. These tiles can be empty. Use actual references per occupied tile and wave agreement only as offline checks, since they arrive after counting.
+- [x] Run the three forced paths on the same build. Sweep the cowboy from far to near and the grid from full to partial. Include a nearby actor among distant actors, clipped bounds, empty pages and mixed page sizes. Record width, density, reference counts, whole-GPU and serial costs. Find where the faster path changes. Start with low, high and middle thresholds and narrow only where results separate from A/A noise.
+- [x] Choose the simplest promising rule. Reserve separate tuning by backend, combinations of A and B and per-actor dispatch splitting for measured failures. Hold back camera positions and the changing roster for validation.
+
+#### 3B.6a results · Visible point count
+
+**Recommendation for review.** Test one integer comparison in 3B.6b. On a subgroup-capable device use cap 2 for both passes at **32,768 or more visible source points per view and page**. Otherwise use direct writes. Sum the point counts of draws surviving posed culling while already visiting them. Exclude hidden actors and count repeated visible instances separately. Reuse the result for scatter. This is an offline prediction from forced paths. No automatic choice runs yet.
+
+**Why start with point count?** It requires neither a depth estimate nor a tile-area calculation. It picked the lower paired binning time in 39 of 40 scene/backend comparisons, with one tie at recorded precision. It picked the lower whole-GPU median in 38. The two GPU misses were the four-actor page, by 0.55 µs on Vulkan and 0.79 µs on DX12. Neither API showed a clear binning benefit there. The count-only control never beat both alternatives by more than the direct A/A GPU gap in the same comparison.
+
+- **A · Projected width.** Use the packed main width times 0.1 and vertical focal length in pixels, divided by forward depth at the world-space posed bounds centre. The point-weighted relative error against each actor’s mean unclipped horizontal box width was at most 2.35% per scene. The estimate was accurate but width alone misclassified the 2.29 px distant cowboy or the 3.75 px million-point controls. With a foreground actor the largest width reached 12.74 px while the point-weighted median stayed 0.83 px. Grouping still won binning by 18–20 µs.
+- **B · Tile density.** Divide visible source points by the sum of the visible actors’ padded, clipped tile areas. The held-back distant cowboy had 54.9 points per allocated tile, similar to the full grid’s 51.1. Direct won for the cowboy and grouped won for the grid. Compare the [wave replay](#3b1-results--bounded-grouping-replay) for context. Even 55.03% potential atomic savings on the far cowboy did not cover grouping overhead. Actual references per occupied tile are diagnostic only.
+- **Page size.** At the same camera, a four-actor page had 10,017 points. With 32 actors and 68,245 points, grouping saved about 6.4 µs GPU on each API. DX12 serial time nevertheless rose by 15.6 µs against a 7.9 µs A/A gap. Recheck this case in 3B.6c. Thresholds of 16,384, 65,536 and 32,768 made identical training decisions. Freeze the middle value for validation. The exact break-even point remains unknown.
+
+| Offline rule for grouping | Thresholds in test order | Lower whole-GPU median selected out of 30 training cases |
+| --- | --- | --- |
+| At least half the points at or below this width | 1, 4, 2, 3 px | 20, 28, 24, 24 |
+| At least this many points per allocated tile | 4, 32, 16, 8 | 26, 26, 26, 28 |
+| At least this many visible points per page | 16,384, 65,536, 32,768 | 28, 28, 28 |
+
+**Held-back checks.** Each cell gives grouped minus direct median whole-GPU time in µs and the largest absolute direct A/A gap. Each prediction won all six paired GPU comparisons on each backend. Six of the ten median changes exceeded the gap. Nine serial medians favoured the prediction, all within serial variation. These are held-back camera and roster cases on the same adapter. They do not establish an FPS improvement.
+
+| Held-back scene | Predicted | Vulkan Δ / gap | DX12 Δ / gap |
+| --- | --- | ---: | ---: |
+| Cowboy at 1,700 | Direct | +2.12 / 0.35 | +1.82 / 0.67 |
+| Five cowboys | Direct | +6.26 / 1.87 | +6.53 / 1.31 |
+| Partial roster at scale 0.42 | Grouped | −10.02 / 65.09 | −12.57 / 118.35 |
+| 16 actors · 36,184 points | Grouped | −5.68 / 0.40 | −2.44 / 1.46 |
+| Changing roster | Grouped | −21.01 / 69.49 | −19.30 / 55.02 |
+
+**Limits.** A page with many large nearby characters may behave differently. Try one before adopting the rule. Retain width and density as possible secondary checks only if the simple rule misses a repeatable regression. No per-backend threshold, third path or hysteresis is justified yet.
+
+**Reproduce · `8c78216` plus [3B.6a](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/tests/standalone/raster/tiles/compact/surface/review/timing/culling/cases/verify/million/tier/signals.rs).** Use the [3B.4 build and supervisor settings](#3b4-results--count-timings) with `profile_wave_signals`, `RWR_BIN_DETAIL=1`, `RWR_SAMPLE_WORK=1` and no forced wave mode. Set `RWR_WAVE_SIGNALS=reference` unless the [signal and timing CSV](ref/plan_00038_selector_signals.csv) gives a value after `@`. Use that value for the cowboy distance or grid camera scale. Use the scene name before `@` for `RWR_CONTOUR_SCENE`. For scale controls use the original 3B.4 page and shape settings instead.
+
+- Initial build `a9d55a93` covered ten scenes. Build `6c0f2789` added fixed-camera roster subsets sampled across the original draw order. It covered five more calibration scenes and five held-back cases. Each three-way comparison used one binary, one process and the same buffers. The 211-actor camera sweep held the roster fixed at scales 1, 0.60, 0.42 and 0.30. The last included 32 padded rectangles touching a screen edge per phase. The 274-actor full grid was a separate reference.
+- Per process, verify all three paths over four phases, run four direct A/A pairs, then run all six permutations of direct, count only and both. Each timed trial has 12 warm-ups, 36 endpoint and 36 separately instrumented frames. CSV timings are µs. Deltas are medians of paired differences. `delta` compares both with direct, `count_delta` compares count only with direct and `scatter_delta` compares both with count only. Width and density use page-phase medians. `refs` sums four phases across all pages on one path. `points` averages visible source points per page.
+- All 40 comparisons and six empty-page fixtures recovered under supervision on the Stage 1 adapter. Peak growth was 541 MiB. The 576 pilot pages checked 410,372,472 references across paths. All 4,640 pilot and warm-up image hashes agreed per scene, backend and phase. Existing scenes also matched the approved manifests. New views used their direct control. The external checker initially compared the four-actor subset against the full roster. Correcting that lookup verified the same logs. For empty pages run `verify_actor_tiles` with `RWR_WAVE_COUNT` set to `direct`, `2` and `2+scatter`. These check clearing a reused page after rejection, outside timing.
+- Logs are local under `target/subgroups/8c78216/`. Formatting passed, 244 release tests passed with 152 ignored and Clippy retained 45 existing warnings.
 
 #### 3B.6b — Select once before counting
 
@@ -319,6 +354,15 @@ Start with the first two choices. Use the third to explain a result before addin
 - [ ] Compare wave prefix sums plus cross-wave offsets against the [portable scan alternatives](plan_00025_compute_rasterisation.md#binning-experiments). Include serial block totals, extra barriers and partial groups in the comparison.
 - [ ] Pick one measured bottleneck at a time. Keep workgroup shape fixed first, then sweep it independently. Retire candidates with little lane agreement or negligible total cost.
 
+### Follow-up experiments after the selector review
+
+- **Range-batched projection and counting.** [Earlier fusion](plan_00025_compute_rasterisation.md#projection-and-tile-counting-results) cost 41.2% in projection plus binning for 500 actors with individual dispatches on both APIs. With one padded batch that changed to +2.1% on Vulkan and −3.2% on DX12. Dispatch shape mattered. The measurements did not isolate atomic stalls. Test split and fused projection with identical point ranges, each with direct and cap 2 counting. Keep scatter fixed. Compare projection plus binning and whole frames without double-counting the fused interval.
+  - Compose the [range lookup](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/tests/standalone/raster/tiles/compact.wesl) with the [fused projector](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/tests/standalone/raster/tiles/compact/scale/atlas/project_count.wesl). The ranges and actor directory currently both use binding 16 in separate modules. Give one a distinct binding and validate the combined layout. Keep one actor per job and its original directory slot.
+  - Reuse the projected box for wave counting. Tail lanes must reach the collectives with empty spans. Store the original candidate for the checked scan’s downstream scatter and shading. Try a single-tile fast path only if wave agreement justifies it. Watch register pressure, occupancy and unused lanes as well as atomic counts.
+- **Outline work queue.** In the optional [compact contour pass](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/tests/standalone/raster/tiles/compact/scale/atlas/live/contours.wesl), every active block appends to one counter. Reserve once per non-empty wave with a vote, sum and exclusive rank. Include list construction and indirect dispatch when comparing against the current early rejection path.
+- **Jump flood and blur.** For the [two-owner field](../../crates/bevy_voxel_anim/src/render/surface/tests/overlap/visible/review/sparse_trial/outlines/competition/owners.wgsl), try sharing neighbour loads on the last small jumps. Each output pixel still ranks both seeds independently. Verify the pixel-to-lane mapping, fall back to ordinary reads across wave boundaries and preserve tie order. A wave with no local seed may receive one from outside. Only skip work if the whole incoming neighbourhood is known empty. Compare against separate dense jumps and [field reuse](archive/plan_00033_screen_space_outlines.md#stage-9--reduce-bandwidth-and-reuse-work).
+- **Checked scan.** The local 256-entry scan has 16 workgroup barriers. Test a wave prefix plus a scan of wave totals, preserving logical tile order, tail handling and overflow detection. First measure its share of total time against the serial block-total scan.
+
 ## Stage 5 — Review cost and portability
 
 - [ ] Use [supervised release runs](../skills/benchmark-lab-bench/SKILL.md) and [capture hashes](../skills/smart-cargo-target-dir-cleaning-strategy/SKILL.md#compare-experiment-captures). Require same-backend parity for coverage, IDs, layers, depth bits and final colour. Inspect intermediate lists by original identity when append order is irrelevant.
@@ -337,6 +381,7 @@ Start with the first two choices. Use the third to explain a result before addin
 | 3B.3 · Bounded counting | [Caps 1–4](#3b3-results--bounded-counting) · 320 image comparisons and 448 pages | Compare timings with direct counting before changing scatter. |
 | 3B.4 · Count timings | [Two runs per backend and scene](#3b4-results--count-timings) · 4,032 matching hashes | Approved cap 2 for the standalone scatter trial. Retain direct writes as the default. |
 | 3B.5 · Two-round scatter | [Paired timings](#3b5-results--two-round-scatter) · 224 verified pages · 58 supervised runs | Approved cap 2 for both passes in multi-actor research. Keep direct writes for close-ups and unsupported devices. |
+| 3B.6a · Estimate | [Three forced paths](#3b6a-results--visible-point-count) · 40 comparisons | Recommend 32,768 visible points per page for the first implementation. Review before proceeding. |
 | 3B.6 · Automatic selection | [Width and density trials](#3b6--choose-direct-or-grouped-writes-automatically) | Pending. Review before adoption. |
 | B · Projection and culling | | |
 | 3A · Tile agreement | [Wave replay](#3a-results--actual-wave-membership) · 80 matching images | Pursue caps 1–4 in counting. Review timings before scatter. |

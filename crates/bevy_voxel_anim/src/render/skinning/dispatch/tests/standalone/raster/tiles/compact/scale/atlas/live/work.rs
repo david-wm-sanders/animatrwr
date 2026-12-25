@@ -24,13 +24,20 @@ struct Inputs<'a> {
 fn verify_scatter(layout: &Layout, input: &Inputs) {
     let mut offset = 0;
     let mut actual = Vec::new();
+    let signals = std::env::var_os("RWR_WAVE_SIGNALS").is_some();
     for region in &layout.regions {
+        let mut measured = (0u64, 0u32);
         let mut expected = vec![Vec::new(); region.extent.element_product() as usize];
         for rank in region.first..region.first + region.count * layout.style.layers() {
             let [x, y, right, bottom, _, _]: [u32; 6] =
                 bytemuck::pod_read_unaligned(&input.records[rank as usize]);
             if right <= x || bottom <= y {
                 continue;
+            }
+            // Compare the estimate with unclipped projected boxes only.
+            if signals && x > 0 && right < layout.size.x * 256 {
+                measured.0 += u64::from(right - x);
+                measured.1 += 1;
             }
             let first = UVec2::new(x, y) / (256 * SIDE);
             let end = UVec2::new(right, bottom).map(|n| n.div_ceil(256 * SIDE));
@@ -42,6 +49,9 @@ fn verify_scatter(layout: &Layout, input: &Inputs) {
                     expected[(row + x - region.origin.x) as usize].push(rank);
                 }
             }
+        }
+        if signals && measured.1 != 0 {
+            eprintln!("measured,{},{},{}", region.actor, measured.0, measured.1);
         }
         for (i, ranks) in expected.iter().enumerate() {
             let tile = region.base as usize + i;
