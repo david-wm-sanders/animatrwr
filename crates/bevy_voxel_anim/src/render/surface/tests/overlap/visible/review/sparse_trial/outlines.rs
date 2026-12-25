@@ -423,7 +423,8 @@ fn outline_surface_trial() {
             | "tiles" | "tiles-gpu" | "tiles-probes" | "relative" | "relative-gpu"
             | "relative-probes" | "fused" | "fused-gpu" | "fused-probes" | "reuse" | "reuse-gpu"
             | "reuse-probes" | "specialised" | "specialised-gpu" | "specialised-probes"
-            | "schedule" | "schedule-gpu" | "schedule-probes" | "jump-profile" | "jump-share",
+            | "schedule" | "schedule-gpu" | "schedule-probes" | "jump-profile" | "jump-share"
+            | "blur-x" | "blur-y",
         ) => {
             competition::run(&mut app, &surface, &reference);
         }

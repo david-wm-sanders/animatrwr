@@ -1,6 +1,6 @@
 # animatrwr — Vulkan subgroups and DX12 waves
 
-**Status** — Checkpoint A approved · 3B.6c approved · 4C and automatic selection approved · 4D and 4E approved · Stage 5 complete · Checkpoint C approved · Stage 6B approved · 6C next · Independent of [Plan 25, Stage 7D](plan_00025_compute_rasterisation.md#7d--test-hierarchical-depth-rejection)
+**Status** — Checkpoint A approved · 3B.6c approved · 4C and automatic selection approved · 4D and 4E approved · Stage 5 complete · Checkpoint C approved · Stage 6B approved · 6C approved · 6D next · Independent of [Plan 25, Stage 7D](plan_00025_compute_rasterisation.md#7d--test-hierarchical-depth-rejection)
 
 Can nearby shader invocations share enough work to make a previously expensive rendering strategy worthwhile? Start with the measured cost of projection. Revisit culling, atomic contention and tile construction only where the workload offers a reason to expect a gain.
 
@@ -18,7 +18,7 @@ A subgroup (Vulkan) or wave (DX12) lets active invocations within a workgroup ex
 | 4D | [Should scatter follow the fused counter?](#4d--adaptive-grouped-scatter) | [Approved](#4d-results--fused-scatter) |
 | 4E | [Can we remove the global offset dispatch?](#4e--investigate-the-global-offset-dispatch) | [A approved](#4e-results--block-relative-offsets) |
 | 5 | [Should any variant ship?](#stage-5--review-cost-and-portability) | [Measured](#stage-5-results--complete-strategies) · C approved |
-| 6 | [Can adjacent pixels share jump flood and blur reads?](#stage-6--share-jump-flood-and-blur-reads) | [6A verified](#6a-results--outline-controls) · [6B approved](#6b-results--horizontal-exchange) · 6C next · D |
+| 6 | [Can adjacent pixels share jump flood and blur reads?](#stage-6--share-jump-flood-and-blur-reads) | [6A verified](#6a-results--outline-controls) · [6B approved](#6b-results--horizontal-exchange) · [6C approved](#6c-results--independent-blur-axes) · [6D next](#6d--review-cost-and-portability) |
 | 7 | [Where does Standard spend its contour time?](#stage-7--profile-and-optimise-standard-contours) | After Stage 6 · E |
 
 ## Stage 1 — Qualify the shader path
@@ -905,8 +905,32 @@ Jump p95 also rose by 4.21 µs on Vulkan and 3.95 µs on DX12. Whole-effect p95 
 
 ### 6C — Test blur independently
 
-- [ ] Start with [glow_blur](../../crates/bevy_voxel_anim/src/render/surface/tests/overlap/visible/review/sparse_trial/outlines/contours/field/glow.wgsl) and the portable jump chain. Share horizontal neighbours first. Try vertical sharing separately only where the mapping supports it. Preserve zero padding, the three weights, arithmetic order and bilinear reconstruction.
-- [ ] Compare intermediate weights and final colour. Inspect thin silhouettes, overlapping owners, view edges and moving glows. Compare the two changes together only where they use the same pipeline. Reserve a separate trial for Enhanced's five-tap workgroup filter if profiling warrants it.
+- [x] Start with [glow_blur](../../crates/bevy_voxel_anim/src/render/surface/tests/overlap/visible/review/sparse_trial/outlines/contours/field/glow.wgsl) and the portable jump chain. Share horizontal neighbours first. Preserve zero padding, the three weights, arithmetic order and bilinear reconstruction.
+- [x] Try vertical sharing separately only where the mapping supports it.
+- [x] Compare intermediate weights and final colour. Inspect thin silhouettes, overlapping owners, view edges and moving glows. Compare the two changes together only where they use the same pipeline. Reserve a separate trial for Enhanced's five-tap workgroup filter if profiling warrants it.
+
+#### 6C results · Independent blur axes
+
+**Approved.** Retain direct reads in both directions. Each exchange kernel lost 28 of 32 paired blur measurements. Across both experiments the complete near glow took longer in 31 of 32 pairs. The small far-view changes gave no consistent benefit across APIs. Keep the original jump chain. The two-owner jump and the single-owner glow are separate paths, so combining their experimental kernels would change the comparison.
+
+The [trial shader](../../crates/bevy_voxel_anim/src/render/surface/tests/overlap/visible/review/sparse_trial/outlines/contours/field/glow/exchange.wgsl) substitutes one of the eight dispatches. X tries the preceding and following lanes. Y looks at the first and third lane coordinates to guess whether XOR 2 or XOR 16 reaches an adjacent row. It can reuse one vertical tap. Each path checks the actual coordinate and uses direct reads on mismatch or an incomplete wave. Padded threads supply zero through the last shuffle. Neither variant allocates more GPU scratch. The extra lane operations, checks and pipeline change are plausible costs. The timings cannot separate those costs or establish physical memory traffic.
+
+**1080p GPU times in µs.** Each row covers eight balanced pairs. The first two columns of times show medians for the selected axis alone. The final two columns show the median paired change for the complete eight dispatches and the median absolute change between two direct runs. Positive changes cost time. Kernel timestamps come from a separate replay.
+
+| Axis | View | API | Direct | Exchange | Whole glow Δ | A/A |
+| --- | --- | --- | ---: | ---: | ---: | ---: |
+| X | Near | Vulkan | 12.144 | 13.280 | +2.064 | 0.240 |
+| X | Near | DX12 | 8.776 | 9.496 | +2.016 | 0.016 |
+| X | Far | Vulkan | 7.992 | 8.016 | +0.240 | 0.016 |
+| X | Far | DX12 | 3.136 | 3.488 | −0.048 | 0.040 |
+| Y | Near | Vulkan | 12.296 | 12.392 | +1.952 | 0.424 |
+| Y | Near | DX12 | 8.192 | 8.736 | +2.048 | 0.088 |
+| Y | Far | Vulkan | 7.368 | 7.352 | −0.056 | 0.192 |
+| Y | Far | DX12 | 4.192 | 4.496 | −0.032 | 0.032 |
+
+**Parity.** All 48 supervised processes passed on the RTX 5070 Ti. Across 72 owner fields and 48 synthetic fields the horizontal, vertical and reconstructed weights matched direct reads byte for byte on each backend. The 35 × 31 probe places a thin diagonal, a line beside a workgroup boundary and opposite corner impulses in separate MSAA samples. Every available [6A control](ref/plan_00038_outline_controls.csv) matched its own backend. The [parity record](ref/plan_00038_blur_parity.csv) puts the probe first, then each character in draw order, separated by `|`. The colour hash checks a CPU diagnostic composite in linear RGB with independent tints, foreground coverage and four-sample resolve. This was a numerical comparison. Viewer presentation and Enhanced's five-tap filter were outside this trial.
+
+**Reproduce.** Base `b6bc2a6` plus the [6C harness](../../crates/bevy_voxel_anim/src/render/surface/tests/overlap/visible/review/sparse_trial/outlines/contours/field/glow/exchange.rs), release executable SHA-256 prefix `c699c823`. Use 6A supervision with `RWR_OUTLINE_PASS=blur-x` then `blur-y`. Set `RWR_BLUR_HASH` to the 6A reconstructed BLAKE3 where available. Check near, far, cowboy, pair, trio and twins-0/3/6 at 600p. Time near and far at 1080p with `RWR_TIME_BLUR=1`, then reverse API order and set `RWR_REVERSE_BLUR=1`. Each timed process runs four A/A pairs and four alternating direct/exchange pairs with 12 warm-ups and 48 samples per replay. [Block medians and p95](ref/plan_00038_blur_exchange.csv) use blocks 0–3 for A/A and 4–7 for comparison. Logs are under `target/subgroups/b6bc2a6/blur/`. Peak observed board growth was 964 MiB. Release tests passed 255 with 161 ignored. Release Clippy retained the existing 45 warnings.
 
 ### 6D — Review cost and portability
 
@@ -959,5 +983,6 @@ Jump p95 also rose by 4.21 µs on Vulkan and 3.95 µs on DX12. Whole-effect p95 
 | 3A · Tile agreement | [Wave replay](#3a-results--actual-wave-membership) · 80 matching images | Pursue caps 1–4 in counting. Review timings before scatter. |
 | C · Adoption | `1929017` plus [Stage 5](#stage-5-results--complete-strategies) · 70 supervised runs · [120 timing rows](ref/plan_00038_strategy_review.csv) | Approved A for standalone packed research. Retain the portable fallback and investigate DX12 partial-grid shading before wider adoption. |
 | 6B · Final jump | [Paired trials](ref/plan_00038_jump_exchange.csv) on both backends | Approved direct reads. Defer wider jumps and test blur separately. |
+| 6C · Blur | [Paired timings](ref/plan_00038_blur_exchange.csv) and [parity](ref/plan_00038_blur_parity.csv) | Approved direct reads on both axes. |
 | D · Jump flood and blur | | |
 | E · Standard contours | | |

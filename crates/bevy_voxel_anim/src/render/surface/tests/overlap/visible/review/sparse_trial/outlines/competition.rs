@@ -281,6 +281,38 @@ impl Propagation {
     }
 }
 
+// CPU colour check outside the timed region. Resolve four samples after
+// tinting each owner's halo independently behind the nearest solid hit.
+fn glow_colour(scene: &Scene) -> blake3::Hash {
+    let mut hash = blake3::Hasher::new();
+    for pixel in (0..scene.wall.len()).step_by(4) {
+        let mut sum = Vec3::ZERO;
+        for i in pixel..pixel + 4 {
+            let mut rgb = Vec3::new(0.0103, 0.0103, 0.013);
+            let mut depth = scene.wall[i];
+            for (layer, tint) in
+                scene
+                    .layers
+                    .iter()
+                    .zip([Vec3::new(0.045, 0.79, 1.), Vec3::X, Vec3::Y])
+            {
+                rgb = rgb.lerp(tint, 0.9 * f32::from_bits(layer[i][2]));
+            }
+            for layer in &scene.layers {
+                let [z, colour, _] = layer[i];
+                if z > depth {
+                    let [r, g, b, _] = colour.to_le_bytes();
+                    rgb = Vec3::new(f32::from(r), f32::from(g), f32::from(b)) / 255.;
+                    depth = z;
+                }
+            }
+            sum += rgb;
+        }
+        hash.update(bytemuck::bytes_of(&(sum * 0.25).to_array()));
+    }
+    hash.finalize()
+}
+
 pub(super) fn run(app: &mut App, surface: &Surface, reference: &Reference) {
     let task = std::env::var("RWR_OUTLINE_PASS").unwrap();
     let timing = matches!(
@@ -294,6 +326,8 @@ pub(super) fn run(app: &mut App, surface: &Surface, reference: &Reference) {
             | "schedule-gpu"
             | "jump-profile"
             | "jump-share"
+            | "blur-x"
+            | "blur-y"
     );
     if timing {
         supervision::admit_timing(app, "competing outlines").unwrap();
@@ -306,7 +340,8 @@ pub(super) fn run(app: &mut App, surface: &Surface, reference: &Reference) {
         return;
     }
     let world = app.sub_app(RenderApp).world();
-    let scene = if matches!(
+    let blur = matches!(task.as_str(), "blur-x" | "blur-y");
+    let mut scene = if matches!(
         task.as_str(),
         "probes"
             | "tiles-probes"
@@ -318,9 +353,36 @@ pub(super) fn run(app: &mut App, surface: &Surface, reference: &Reference) {
     ) {
         Scene::probes()
     } else {
-        Scene::capture(world, surface, reference, !timing)
+        Scene::capture(world, surface, reference, !timing || blur)
     };
     match task.as_str() {
+        "blur-x" | "blur-y" => {
+            let (origin, _, size) = Scene::window(surface);
+            let expected = glow_colour(&scene);
+            for (draw, layer) in scene.layers.iter_mut().enumerate() {
+                let weights = contours::field::glow::exchange::run(
+                    world,
+                    surface,
+                    draw,
+                    origin,
+                    size,
+                    task == "blur-y",
+                );
+                assert_eq!(weights.len(), layer.len());
+                for (hit, w) in layer.iter_mut().zip(weights) {
+                    assert_eq!(hit[2], w.to_bits());
+                    hit[2] = w.to_bits();
+                }
+            }
+            assert_eq!(expected, glow_colour(&scene));
+            eprintln!(
+                "blur_colour,{},{},{},{}",
+                size.x,
+                size.y,
+                scene.layers.len(),
+                expected
+            );
+        }
         "jump-profile" | "jump-share" => reuse::profile_jumps(world, scene, task == "jump-share"),
         "specialised" | "specialised-gpu" | "specialised-probes" => {
             relative::run_pair(world, &scene, timing, relative::Trial::Pair);

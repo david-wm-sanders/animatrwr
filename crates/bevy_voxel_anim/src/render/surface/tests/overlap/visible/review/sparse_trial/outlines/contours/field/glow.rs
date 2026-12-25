@@ -1,5 +1,6 @@
 //! Plan 33. Isolate the glow from the sharp contours on a frozen cloud.
 use super::*;
+pub(in super::super::super::super) mod exchange;
 
 const MODES: [&str; 4] = ["full-blur", "half", "half-blur", "full"];
 const REACH: u32 = 16;
