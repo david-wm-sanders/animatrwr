@@ -135,26 +135,32 @@ fn bin_grouped_tiles(
     let region = regions[thread.y];
     @if(MAIN_ONLY) let count = region.count;
     @if(!MAIN_ONLY) let count = 2u * region.count;
-    // Mirror visit_actor's half-open bounds. Invalid lanes keep an empty
-    // span so tails never read the next actor or skip the wave operations.
-    var base = 0u;
-    var span = vec2<u32>(0u);
-    // A failed scan disables every write. Keep participation uniform
-    // rather than returning early on a storage-buffer read.
+    // A failed scan disables every write. Tail lanes participate with
+    // an empty candidate so they never read the next actor's records.
     @if(GROUPED_SCATTER) let valid = atomicLoad(&failed) == 0u;
     @if(!GROUPED_SCATTER) let valid = true;
+    var b = Candidate();
     if valid && thread.x < count {
-        let b = records[region.first + thread.x];
-        if all(b.hi > b.lo) {
-            let start = b.lo / (256u * TILE);
-            let last = (b.hi - vec2<u32>(1u)) / (256u * TILE);
-            if any(start < region.origin) || any(last >= region.origin + region.extent) {
-                atomicStore(&failed, 3u);
-            } else {
-                let local = start - region.origin;
-                base = region.base + local.y * region.extent.x + local.x;
-                span = last - start + vec2<u32>(1u);
-            }
+        b = records[region.first + thread.x];
+    }
+    visit_grouped(region, b, region.first + thread.x, lane);
+}
+
+// Split and fused kernels share the same tile bounds and fallback writes.
+// Every lane must reach the wave operations, including empty spans.
+@if(GROUPED_COUNT)
+fn visit_grouped(region: Region, b: Candidate, rank: u32, lane: u32) {
+    var base = 0u;
+    var span = vec2<u32>(0u);
+    if all(b.hi > b.lo) {
+        let start = b.lo / (256u * TILE);
+        let last = (b.hi - vec2<u32>(1u)) / (256u * TILE);
+        if any(start < region.origin) || any(last >= region.origin + region.extent) {
+            atomicStore(&failed, 3u);
+        } else {
+            let local = start - region.origin;
+            base = region.base + local.y * region.extent.x + local.x;
+            span = last - start + vec2<u32>(1u);
         }
     }
 
@@ -170,7 +176,7 @@ fn bin_grouped_tiles(
             @if(!GROUPED_SCATTER) let amount = grouped_increment(tile, live, lane, fallback);
             @if(!GROUPED_SCATTER) if amount > 0u { atomicAdd(&cursors[tile], amount); }
             @if(GROUPED_SCATTER) let slot = grouped_slot(tile, live, lane, fallback);
-            @if(GROUPED_SCATTER) if live { ids[headers[tile].offset + slot] = region.first + thread.x; }
+            @if(GROUPED_SCATTER) if live { ids[headers[tile].offset + slot] = rank; }
         }
     }
 }

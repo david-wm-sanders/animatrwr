@@ -8,6 +8,7 @@ pub(super) enum Dispatch {
     Ranges,
 }
 
+pub(super) mod fusion;
 mod ranges;
 use ranges::Ranges;
 
@@ -18,6 +19,7 @@ pub(super) struct Table {
     groups: Vec<(BindGroup, u32)>,
     batched: bool,
     ranges: Option<Ranges>,
+    range_count: Option<(ComputePipeline, BindGroup)>,
 }
 
 // The padded rectangle launches idle lanes up to the widest actor. A
@@ -107,7 +109,7 @@ impl Table {
                 if let Some(counts) = counts {
                     inputs.extend(counts.inputs);
                 } else if let Some(ranges) = &ranges {
-                    inputs.push((16, &ranges.buffer));
+                    inputs.push((19, &ranges.buffer));
                 } else {
                     first = uniform(gpu, &count(row));
                     inputs.push((16, &first));
@@ -122,6 +124,7 @@ impl Table {
             groups,
             batched,
             ranges,
+            range_count: None,
         })
     }
 
@@ -209,7 +212,7 @@ fn draw_table_matches_shader_and_dispatch_limits() {
     };
     assert_eq!(stride as usize, size_of::<Draw>());
     let flat = validate(SOURCE, Some("DRAW_TABLE,POINT_RANGES")).unwrap();
-    assert_eq!(kernel_bindings(&flat, "project"), [0, 1, 2, 3, 16]);
+    assert_eq!(kernel_bindings(&flat, "project"), [0, 1, 2, 3, 19]);
     let mut limits = wgpu::Limits::default();
     let mut draws = vec![Instance::new(0..129); 3];
     let bytes = 3 * u64::from(stride);

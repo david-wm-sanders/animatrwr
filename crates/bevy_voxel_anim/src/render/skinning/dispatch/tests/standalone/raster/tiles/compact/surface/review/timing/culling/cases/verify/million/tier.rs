@@ -2,6 +2,7 @@
 //! global, but centres, job destinations and projected ranks restart per page.
 mod breakdown;
 mod chunks;
+mod fusion;
 mod review;
 mod selector;
 mod signals;
@@ -682,6 +683,11 @@ impl Runner {
             let first = i * per_page;
             let rows = &jobs[first..first + per_page];
             let replay = batch.prepare(pipes, &self.scratch, &scenes[i], rows, parts);
+            if audit.is_some()
+                && let Projection::Table(table) = &batch.projection
+            {
+                table.report_groups(step, i, plan.actor_groups());
+            }
             let mut bin = breakdown::stamper(bins, sample, i);
             if self.fused {
                 // Count directly after skinning, once the correct directory
@@ -695,7 +701,10 @@ impl Runner {
             } else {
                 replay.run(&mut e, &mut mark);
                 self.stream.prepare_bins(&mut e, i, plan, &mut bin);
-                self.stream.count(&mut e);
+                match &batch.projection {
+                    Projection::Table(table) => table.count_bins(&self.stream, &mut e),
+                    _ => self.stream.count(&mut e),
+                }
             }
             self.stream.draw(&mut e, &mut offset, &mut mark, bin);
             self.stream

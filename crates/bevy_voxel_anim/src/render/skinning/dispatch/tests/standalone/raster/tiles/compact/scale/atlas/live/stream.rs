@@ -222,8 +222,12 @@ impl Stream {
             .write_buffer(&self.live.links, 0, bytemuck::cast_slice(&links));
     }
 
-    pub(crate) fn project_count(&self, gpu: &RenderResources, batched: bool) -> ProjectCount<'_> {
+    pub(crate) fn count_inputs(&self) -> [(u32, &Buffer); 3] {
         let page = &self.live.page;
+        [(4, &page.cursors), (7, &page.status), (16, &page.directory)]
+    }
+
+    pub(crate) fn project_count(&self, gpu: &RenderResources, batched: bool) -> ProjectCount<'_> {
         ProjectCount {
             pipeline: kernel(
                 gpu,
@@ -231,7 +235,7 @@ impl Stream {
                 "project_count",
                 Some(count_features(batched)),
             ),
-            inputs: [(4, &page.cursors), (7, &page.status), (16, &page.directory)],
+            inputs: self.count_inputs(),
         }
     }
 

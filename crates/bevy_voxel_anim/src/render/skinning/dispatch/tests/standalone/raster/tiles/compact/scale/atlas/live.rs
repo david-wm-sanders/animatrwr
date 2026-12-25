@@ -30,6 +30,10 @@ pub(crate) struct Plan {
 }
 
 impl Plan {
+    pub(crate) fn actor_groups(&self) -> u32 {
+        self.layout.bins.element_product()
+    }
+
     // Pilot oracle. Sum actual allocation sizes independently of the predictor.
     pub(crate) fn visible_tiles(&self, visible: impl Fn(usize) -> bool) -> u32 {
         self.layout

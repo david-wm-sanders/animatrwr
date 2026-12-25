@@ -75,16 +75,29 @@ fn project_square(i: u32, layer: u32) -> Square {
     return square_at(world, layer);
 }
 
+// In the fused range kernels, keep the column accumulation order explicit.
+// The implicit matrix product in the grouped variant moved some Vulkan
+// edges by one subpixel and changed depth bits on the mixed roster.
+fn clip_position(world: vec4<f32>) -> vec4<f32> {
+    @if(POINT_RANGES && COUNT_ONLY) {
+        let m = draw.clip_from_world;
+        let xy = fma(m[1], vec4<f32>(world.y), m[0] * world.x);
+        let xyz = fma(m[2], vec4<f32>(world.z), xy);
+        return fma(m[3], vec4<f32>(world.w), xyz);
+    }
+    @if(!(POINT_RANGES && COUNT_ONLY)) return draw.clip_from_world * world;
+}
+
 fn square_at(world: vec4<f32>, layer: u32) -> Square {
-    let clip = draw.clip_from_world * world;
+    let clip = clip_position(world);
     // View-parallel squares have constant depth. A centre outside XY can
     // still cover samples. Clip the projected corners instead of the centre.
     if !depth_in_range(clip) { return Square(); }
     let outline = layer == 1u;
     let width = unpack2x16float(draw.widths)[layer] * 0.1;
     let corner = vec4<f32>((draw.up - draw.right) * (0.5 * width), 0.0);
-    let lo = screen(draw.clip_from_world * (world + corner));
-    let hi = screen(draw.clip_from_world * (world - corner));
+    let lo = screen(clip_position(world + corner));
+    let hi = screen(clip_position(world - corner));
     if any(hi <= lo) { return Square(); }
     let depth = bitcast<u32>(biased_z(clip, world, outline) / clip.w) & 0x7fffffffu;
     return Square(lo, hi, depth);

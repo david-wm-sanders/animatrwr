@@ -2101,6 +2101,7 @@ Start from the checked [flat lists](#4d2-results). Change one decision per compa
   - [x] Check page resets, projected records, per-tile counts, sample winners and approved image hashes on both APIs.
   - [x] Compare projection plus binning and whole frames in supervised release runs.
   - [x] Recheck the one-million-point fixtures with both projection modes on identical data. Review before changing the baseline.
+- [x] [Revisit fusion with point ranges and wave counting](plan_00038_subgroup_and_wave_research.md#4c-results--range-fusion). With direct scatter and wave totals fixed, fused cap 2 beat the fastest split path in all 24 moving-roster GPU pairs. Direct fusion was faster for close-ups. Use fused cap 2 for multi-actor experiments and fused direct for close-ups. Retain the split controls and portable fallback.
 - [ ] **Reduce competing writes.** Follow [Plan 38, Stage 3B](plan_00038_subgroup_and_wave_research.md#3b--first-writer-and-bounded-multi-round-grouping) for tile counters.
   - [x] [Measure wave agreement](plan_00038_subgroup_and_wave_research.md#3a-results--actual-wave-membership). First-writer grouping could avoid 51.35% of increments on a changing roster and 2.05% close up.
   - [x] [Replay caps 1–4](plan_00038_subgroup_and_wave_research.md#3b1-results--bounded-grouping-replay). Two rounds could avoid 74.96% of changing-roster increments, 36.74% on the partial grid and 3.69% near the cowboy. Measure GPU cost next.

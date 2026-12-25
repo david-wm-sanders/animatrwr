@@ -1,6 +1,6 @@
 # animatrwr — Vulkan subgroups and DX12 waves
 
-**Status** — Checkpoint A approved · 3B.6c approved · Review the secondary density check · Independent of [Plan 25, Stage 7D](plan_00025_compute_rasterisation.md#7d--test-hierarchical-depth-rejection)
+**Status** — Checkpoint A approved · 3B.6c approved · 4C approved · Test automatic selection with fusion next · Independent of [Plan 25, Stage 7D](plan_00025_compute_rasterisation.md#7d--test-hierarchical-depth-rejection)
 
 Can nearby shader invocations share enough work to make a previously expensive rendering strategy worthwhile? Start with the measured cost of projection. Revisit culling, atomic contention and tile construction only where the workload offers a reason to expect a gain.
 
@@ -14,7 +14,7 @@ A subgroup (Vulkan) or wave (DX12) lets active invocations within a workgroup ex
 | 2 | [Can we keep projection contiguous?](#stage-2--revisit-projection-and-culling) | Deferred · B |
 | 3 | [Can we combine competing writes?](#stage-3--reduce-atomic-contention) | [3A measured](#3a-results--actual-wave-membership) · [3B.1 replay](#3b1-results--bounded-grouping-replay) · [3B.2 verified](#3b2-results--first-writer-counting) · [3B.3 verified](#3b3-results--bounded-counting) · [3B.4 measured](#3b4-results--count-timings) · [3B.5 approved](#3b5-results--two-round-scatter) |
 | 3B.6 | [When should the renderer group writes?](#3b6--choose-direct-or-grouped-writes-automatically) | [3B.6a measured](#3b6a-results--visible-point-count) · [3B.6b verified](#3b6b--select-once-before-counting) · [3B.6c approved](#3b6c-results--combined-selector) · [3B.6d results](#3b6d--secondary-tile-density-check) |
-| 4 | [Where else would cooperation help?](#stage-4--revisit-tile-and-depth-work) | [4A queue](#4a-results--outline-queue) and [4B scan](#4b-results--checked-prefix-scan) approved |
+| 4 | [Where else would cooperation help?](#stage-4--revisit-tile-and-depth-work) | [4A queue](#4a-results--outline-queue) and [4B scan](#4b-results--checked-prefix-scan) approved · [4C approved](#4c-results--range-fusion) · [Selector comparison next](#automatic-selection-with-fusion) |
 | 5 | [Should any variant ship?](#stage-5--review-cost-and-portability) | Pending · C |
 
 ## Stage 1 — Qualify the shader path
@@ -514,11 +514,83 @@ Each test starts with four pilot phases per path and eight consecutive control r
 
 All 2,920 pilot and warm-up hashes in the final series matched the [contour](ref/plan_00025_contour_trials.csv) or [changing-roster](ref/plan_00025_mixed_projection.csv) references. These repeat four phases per scene. Pilot checks matched projected records, headers, scatter IDs, coverage, winners and active blocks. Local logs are under `target/subgroups/a0c4119/`, with executable prefixes `e5c5513f` for the corrected queue and `e34cdc23` for the scans. All 20 final runs recovered, with peak growth of 582 MiB. The ten superseded queue trials and two single-resident controls also recovered. Formatting passed, 245 release tests passed with 154 ignored and Clippy retained the existing 45 warnings. The optional shader paths require subgroups. This series did not test other GPUs or wave widths.
 
+### 4C — Fuse range projection and tile counting
+
+Can we count tiles while each projected box is still in registers and improve whole-frame time on a changing roster? Fusion removes one count dispatch per page and a logical read of the candidate bounds. Scatter and shading still need the stored candidate.
+
+[Earlier fusion](plan_00025_compute_rasterisation.md#projection-and-tile-counting-results) increased projection plus binning time by 41.2% for 500 actors with individual dispatches on both APIs. One padded batch changed that to +2.1% on Vulkan and −3.2% on DX12. We have since added [point ranges](plan_00025_compute_rasterisation.md#mixed-size-projection-results) and cap 2 counting. The earlier timings do not establish whether atomic contention caused the regression.
+
+| Variant | Projection and tile count | Counter updates |
+| --- | --- | --- |
+| A | Split · baseline | Direct |
+| B | Split | Cap 2 grouped |
+| C | Fused | Direct |
+| D | Fused | Cap 2 grouped |
+| E | Split · range-matched count | Direct |
+| F | Split · range-matched count | Cap 2 grouped |
+
+Hold the projection ranges, actor order, Standard outlines, portable local prefix, wave block totals and separate direct scatter fixed across A–F. Disable automatic selection and the density gate during the comparison. Keep the portable fallback and viewer unchanged.
+
+#### 4C.1 — Establish the controls and direct fusion
+
+- [x] Reuse the [range lookup](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/tests/standalone/raster/tiles/compact.wesl) in the [fused projector](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/tests/standalone/raster/tiles/compact/scale/atlas/project_count.wesl). Give the ranges and actor directory distinct bindings in the combined shader. Both currently use binding 16. Validate the shader and Rust layouts together.
+- [x] Keep one actor per 128-lane job. Preserve the original directory slot, point offset, candidate rank and visibility mask. Install the directory and clear padded cursors and status before counting. Write the projected candidate once.
+- [x] Check A against the existing split path, then compare C with A. Log dispatched workgroups and unused lanes. If the actor-based split count launches different work, add a range-matched split count control to separate scheduling gains from fusion.
+
+#### 4C.2 — Add two-round counting
+
+- [x] Share the [grouped counter](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/tests/standalone/raster/tiles/compact/scale/atlas.wesl) between B and D. In D pass the live bounds directly. Keep tail, clipped and hidden lanes participating in wave operations with empty spans. Preserve the direct remainder after two rounds.
+- [x] Verify all four variants on Vulkan and static DXC DX12 before timing. Check projected records, per-tile counts, checked offsets, overflow handling, sorted scatter IDs, sample winners and same-backend image hashes. Include partial workgroups, unequal model sizes, changing visibility and page resets.
+
+#### 4C.3 — Measure and review
+
+- [x] Follow the [Stage 5 protocol](#stage-5--review-cost-and-portability). Start with mixed motion and the full and partial grids. Include the single close-up, nearby crowd, switching pages and 1 M Many. Use matched 1080p 4× MSAA release runs with A/A controls and balanced order.
+- [x] Compare C against A and D against B for fusion, then B against A and D against C for grouping. Measure projection through scatter once, including setup and clears. The fused count interval already includes projection. Report paired changes, whole GPU and serial median and p95, CPU preparation and variation. Treat register pressure, occupancy and stalls as hypotheses unless measured.
+- [x] Record revision, commands and results here. Link the evidence from [Plan 25](plan_00025_compute_rasterisation.md#binning-experiments).
+
+#### 4C pilot results · Range dispatch and projection parity
+
+**Scheduling.** The split actor counter dispatches the widest actor's group count across all slots. The [new kernel](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/tests/standalone/raster/tiles/compact/scale/atlas/range_count.wesl) follows one compact visible row per 128-point job. The range table moved to binding 19 and the directory remains at 16. On the first mixed-motion pose, counting 508,392 points takes 12,878 actor groups with 1,139,992 excess lanes or 4,095 range groups with 15,768 excess lanes. Add **E** (split range direct) and **F** (split range cap 2). They reload the saved candidate using the same job and rank as C and D. Compare C−E and D−F to separate fusion from a change in count dispatch shape. All six paths still write candidates for the same direct scatter and shading.
+
+**Precision.** The initial Vulkan D pilot changed projected records in three close-up poses, despite matching images. On the mixed roster it changed two of four images. A temporary field comparison found differences of one 1/256-pixel step in bounds and up to two depth ULPs in the first mixed pose, with identical colours. Changing the layer index, keeping projection active for tails or adding a workgroup barrier did not fix it. The [clip transform](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/tests/standalone/raster/footprint.wesl) now explicitly accumulates matrix columns in order with `fma` for fused range counting. Reversing the order worsened the mismatch. This establishes a working arithmetic order on the tested hardware. It does not identify the driver optimisation responsible. The timings include that change in C and D. The split paths keep the original matrix product.
+
+**Verification.** All 14 final untimed pilots passed before timing. A–F matched the same backend's [previous images](ref/plan_00038_auto_selector.csv) for all four phases. Centres, projected records and headers agreed exactly across paths. Each pilot checked scan overflow and capacity, scatter membership by original rank, coverage and winners. The two-page fixture changed visible rows between phases to exercise directory and cursor reuse. No relaxed tolerance or updated reference hashes.
+
+#### 4C results · Range fusion
+
+**Approved.** Carry D (fused cap 2) forward for multi-actor experiments and C (fused direct) for close-ups. Keep the split controls and portable fallback. The viewer and production renderer remain unchanged.
+
+Median paired change in whole GPU time from F to D, in µs. Both use identical point ranges for counting and cap 2. Negative is faster. Each cell gives Vulkan / DX12.
+
+| Scene | First process | Fresh process |
+| --- | ---: | ---: |
+| Moving roster | −8.11 / −15.80 | −8.00 / −14.63 |
+| Full grid | −5.24 / −11.19 | −6.58 / −8.68 |
+| Partial grid | −4.57 / −7.55 | −5.39 / −7.47 |
+| Single close-up | −7.43 / −2.99 | −9.60 / −0.90 |
+| Nearby crowd | −4.18 / −4.78 | — |
+| Switching pages | −12.94 / −8.30 | — |
+| 1 M Many | −18.00 / −13.35 | — |
+
+- **Moving roster.** F was fastest among the four split controls in all four processes. D won 24/24 whole GPU pairs against F, saving about 1.4% on Vulkan and 2.0–2.1% on DX12. Comparing D with B alone gives larger gains of 12.7–16.1 / 17.4–19.4 µs and includes dispatch changes. C versus E saved 7.2–8.5 / 12.8–16.7 µs. Grouping also helped within each schedule. B beat A by 8.32 / 9.29 µs on the first run and D beat C by 7.79 / 11.14 µs.
+- **Grids and scale.** D won against F in 132/132 projection-through-scatter pairs and 128/132 whole GPU pairs across the entire series. C won 116/132 whole GPU pairs against E. B was the fastest split control on the Vulkan partial grid. D saved 1.51 and 5.05 µs against B there, winning three and five of six pairs. On 1 M Many, actor and range dispatches both launch 8,000 groups. D still saved 18.32 / 10.78 µs against B. Hardware occupancy, register pressure, cache reads and stalls were not measured.
+- **Exceptions.** Direct fusion C beat D by 3.34–3.67 / 1.49–2.11 µs on the single close-up. D lost 0.78 µs to A on the DX12 repeat, within a 1.47 µs maximum A/A gap. C beat A on both runs. The nearby crowd favoured C by 3.17 µs on Vulkan and was close on DX12 (D ahead by 0.12 µs). Keep density selection open.
+- **Variation.** Moving-roster median absolute A/A gaps were 3.28 and 3.53 µs on Vulkan, 1.78 and 0.37 µs on DX12. Maximum gaps reached 66.24 and 50.67 µs respectively. The direction across balanced pairs and repeats carries more weight than any one run. D saved 4.4–14.9 µs of CPU preparation and 21.1–31.9 µs of serial wall time versus F on that roster. Serial timings varied more than GPU timings and some grids showed no consistent wall benefit. No estimate of viewer FPS follows from these runs.
+
+**Reproduce.** Base `338dfb6` plus 4C, executable SHA-256 prefix `a6059710`. Use the [3B.4 release build and supervisor](#3b4-results--count-timings) with [`profile_wave_fusion`](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/tests/standalone/raster/tiles/compact/surface/review/timing/culling/cases/verify/million/tier/fusion.rs). Keep `RWR_BIN_DETAIL=1` and `RWR_SAMPLE_WORK=1`. Leave selector, projection, wave override and tier pilot flags unset. Set `RWR_TIER_ORDER=r` for Standard early rejection and `RWR_CONTOUR_SCENE` to the CSV scene. For 1-Many omit the scene, set `RWR_SCALE=Many`, `RWR_PAGES=1` and `RWR_TIER_ORDER=R` for Standard. First set `RWR_FUSION_PILOT=1` for untimed verification, then unset it for timing.
+
+One resident harness per process, 1080p 4× MSAA, RTX 5070 Ti, driver 617.42, 32 lanes, Vulkan and static DXC DX12. Each timing process reruns six pilots and measures four A/A pairs then six blocks, balancing positions and preceding paths. Each trial uses 12 warm-ups, 36 serial endpoint frames and 36 separate phase replays. Repeat the moving roster, both grids and close-up in fresh processes with reversed backend order. Timings cover this standalone workload only.
+
+[Results CSV](ref/plan_00038_range_fusion.csv) gives one row per variant and process. Times are in µs. Use `combined` for projection through scatter, including directory and clear exactly once. Fused runs charge the combined dispatch to `project`. Never add the nested count interval again. Medians summarise run medians. P95 pools measured frames. `vs_X` gives median paired change from X and wins count faster pairs out of six. A/A columns report median and maximum absolute gaps. Job and excess lane lists follow phase then page order. Reference counts include all six pilots and repeat on each variant row.
+
+**Evidence.** All 36 final supervised processes recovered. Across 14 pilot-only processes and 22 timing processes, the checks covered 960 pilot pages, 526,171,716 tile references and 4,736 matching pilot and warm-up image hashes. Peak board growth was 628 MiB under the 2,048 MiB estimate with zero resize overlap and 2,048 MiB reserve. The earlier four discovery runs and eleven diagnostic runs also recovered and are excluded from the timings. Logs are local under `target/subgroups/338dfb6/fusion/`. Formatting passed, 249 release library tests passed, 157 ignored. Release Clippy completed with the same 45 existing warnings.
+
+#### Automatic selection with fusion
+
+- [ ] Compare the [point-only selector](#3b6c-results--combined-selector) and [four-point density check](#3b6d--secondary-tile-density-check) with forced C and D on the same workloads. Switch per view and page. Keep scatter and scan fixed to isolate the choice of counter. Verify changing visibility, page resets and image parity before timing.
+
 ### Other follow-up experiments
 
-- **Range-batched projection and counting.** [Earlier fusion](plan_00025_compute_rasterisation.md#projection-and-tile-counting-results) cost 41.2% in projection plus binning for 500 actors with individual dispatches on both APIs. With one padded batch that changed to +2.1% on Vulkan and −3.2% on DX12. Dispatch shape mattered. The measurements did not isolate atomic stalls. Test split and fused projection with identical point ranges, each with direct and cap 2 counting. Keep scatter fixed. Compare projection plus binning and whole frames without double-counting the fused interval.
-  - Compose the [range lookup](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/tests/standalone/raster/tiles/compact.wesl) with the [fused projector](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/tests/standalone/raster/tiles/compact/scale/atlas/project_count.wesl). The ranges and actor directory currently both use binding 16 in separate modules. Give one a distinct binding and validate the combined layout. Keep one actor per job and its original directory slot.
-  - Reuse the projected box for wave counting. Tail lanes must reach the collectives with empty spans. Store the original candidate for the checked scan’s downstream scatter and shading. Try a single-tile fast path only if wave agreement justifies it. Watch register pressure, occupancy and unused lanes as well as atomic counts.
 - **Jump flood and blur.** For the [two-owner field](../../crates/bevy_voxel_anim/src/render/surface/tests/overlap/visible/review/sparse_trial/outlines/competition/owners.wgsl), try sharing neighbour loads on the last small jumps. Each output pixel still ranks both seeds independently. Verify the pixel-to-lane mapping, fall back to ordinary reads across wave boundaries and preserve tie order. A wave with no local seed may receive one from outside. Only skip work if the whole incoming neighbourhood is known empty. Compare against separate dense jumps and [field reuse](archive/plan_00033_screen_space_outlines.md#stage-9--reduce-bandwidth-and-reuse-work).
 
 ## Stage 5 — Review cost and portability
@@ -543,6 +615,7 @@ All 2,920 pilot and warm-up hashes in the final series matched the [contour](ref
 | 3B.6c · Automatic selection | [31 comparisons](#3b6c-results--combined-selector) · 820 verified pages | Approved the combined selector experiment and secondary density check. |
 | 3B.6d · Tile density | [Camera sweep and controls](#3b6d--secondary-tile-density-check) | Review four visible points per padded tile in the standalone harness. |
 | 4A and 4B · Queue and scan | [20 supervised comparisons](#4a-and-4b-verification) · 2,920 matching hashes | Approved individual appends and wave block totals. Keep outline dispatch independent of binning choices. |
+| 4C · Range fusion | [Six variants](#4c-results--range-fusion) · 36 final processes | Approved D for mixed rosters and C for close-ups. Retain split controls and the portable fallback. Test automatic selection next. |
 | B · Projection and culling | | |
 | 3A · Tile agreement | [Wave replay](#3a-results--actual-wave-membership) · 80 matching images | Pursue caps 1–4 in counting. Review timings before scatter. |
 | C · Adoption | | |

@@ -41,7 +41,15 @@ struct Header {
 @if(DRAW_TABLE && !POINT_RANGES)
 @group(0) @binding(16) var<uniform> first_row: u32;
 @if(POINT_RANGES)
-@group(0) @binding(16) var<storage, read> ranges: array<vec2<u32>>;
+// Binding 16 belongs to the region directory when projection also counts.
+@group(0) @binding(19) var<storage, read> ranges: array<vec2<u32>>;
+
+@if(POINT_RANGES)
+fn select_range(group: u32, lane: u32) -> u32 {
+    let job = ranges[group];
+    draw = draws[job.x];
+    return job.y + lane;
+}
 
 @compute @workgroup_size(128)
 fn project(@builtin(global_invocation_id) thread: vec3<u32>,
@@ -50,11 +58,7 @@ fn project(@builtin(global_invocation_id) thread: vec3<u32>,
     var point = thread.x;
     @if(DRAW_TABLE && !POINT_RANGES)
     draw = draws[first_row + thread.z];
-    @if(POINT_RANGES) {
-        let job = ranges[group.x];
-        draw = draws[job.x];
-        point = job.y + lane;
-    }
+    @if(POINT_RANGES) point = select_range(group.x, lane);
     if point >= draw.count { return; }
     @if(CULL)
     if (visibility[draw.phase >> 5u] & (1u << (draw.phase & 31u))) == 0u { return; }
