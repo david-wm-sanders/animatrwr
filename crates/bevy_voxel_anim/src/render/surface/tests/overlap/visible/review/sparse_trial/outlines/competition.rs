@@ -292,6 +292,8 @@ pub(super) fn run(app: &mut App, surface: &Surface, reference: &Reference) {
             | "reuse-gpu"
             | "specialised-gpu"
             | "schedule-gpu"
+            | "jump-profile"
+            | "jump-share"
     );
     if timing {
         supervision::admit_timing(app, "competing outlines").unwrap();
@@ -319,6 +321,7 @@ pub(super) fn run(app: &mut App, surface: &Surface, reference: &Reference) {
         Scene::capture(world, surface, reference, !timing)
     };
     match task.as_str() {
+        "jump-profile" | "jump-share" => reuse::profile_jumps(world, scene, task == "jump-share"),
         "specialised" | "specialised-gpu" | "specialised-probes" => {
             relative::run_pair(world, &scene, timing, relative::Trial::Pair);
         }

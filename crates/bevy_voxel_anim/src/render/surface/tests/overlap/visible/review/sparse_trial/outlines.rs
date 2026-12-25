@@ -5,6 +5,7 @@ mod competition;
 mod contours;
 mod decision;
 mod profile;
+mod wave_review;
 use super::*;
 use bevy::render::render_phase::TrackedRenderPass;
 
@@ -416,13 +417,13 @@ fn outline_surface_trial() {
         Ok("contours") => contours::draw(&mut app, &surface),
         Ok("dilation" | "dilation-gpu" | "edges") => contours::dilation::run(&mut app, &surface),
         Ok("field" | "field-gpu") => contours::field::run(&mut app, &surface),
-        Ok("glow" | "glow-gpu") => contours::field::glow::run(&mut app, &surface),
+        Ok("glow" | "glow-gpu" | "glow-profile") => contours::field::glow::run(&mut app, &surface),
         Ok(
             "distance" | "effects" | "combined" | "mixed" | "compete" | "compete-gpu" | "probes"
             | "tiles" | "tiles-gpu" | "tiles-probes" | "relative" | "relative-gpu"
             | "relative-probes" | "fused" | "fused-gpu" | "fused-probes" | "reuse" | "reuse-gpu"
             | "reuse-probes" | "specialised" | "specialised-gpu" | "specialised-probes"
-            | "schedule" | "schedule-gpu" | "schedule-probes",
+            | "schedule" | "schedule-gpu" | "schedule-probes" | "jump-profile" | "jump-share",
         ) => {
             competition::run(&mut app, &surface, &reference);
         }

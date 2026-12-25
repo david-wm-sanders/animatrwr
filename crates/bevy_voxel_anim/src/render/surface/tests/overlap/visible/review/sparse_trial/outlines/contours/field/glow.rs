@@ -74,7 +74,20 @@ impl Path {
     }
 
     fn dispatch(&self, encoder: &mut CommandEncoder) {
-        for (pipe, group, groups) in &self.passes {
+        self.dispatch_profiled(encoder, None);
+    }
+
+    fn dispatch_profiled(
+        &self,
+        encoder: &mut CommandEncoder,
+        marks: Option<wave_review::Marks<'_>>,
+    ) {
+        for (i, (pipe, group, groups)) in self.passes.iter().enumerate() {
+            if i > 0
+                && let Some(m) = marks
+            {
+                encoder.write_timestamp(m.set, m.start + u32::try_from(i).unwrap());
+            }
             let mut pass = encoder.begin_compute_pass(&default());
             pass.set_pipeline(pipe);
             pass.set_bind_group(0, &**group, &[]);
@@ -85,7 +98,8 @@ impl Path {
 
 pub(in super::super::super::super) fn run(app: &mut App, surface: &Surface) {
     assert_eq!(surface.fades.len(), 1);
-    let timing = std::env::var("RWR_OUTLINE_PASS").unwrap() == "glow-gpu";
+    let task = std::env::var("RWR_OUTLINE_PASS").unwrap();
+    let timing = matches!(task.as_str(), "glow-gpu" | "glow-profile");
     if timing {
         supervision::admit_timing(app, "glow timings").unwrap();
         app.update();
@@ -115,9 +129,38 @@ pub(in super::super::super::super) fn run(app: &mut App, surface: &Surface) {
         origin.x, origin.y, size.x, size.y
     );
     if timing {
-        dilation::measure(world, MODES, REACH, 24, |encoder, mode| {
-            paths[mode].dispatch(encoder);
-        });
+        if task == "glow-profile" {
+            wave_review::neighbours(world);
+            let phases = [
+                "seed",
+                "jump8",
+                "jump4",
+                "jump2",
+                "jump1",
+                "horizontal",
+                "vertical",
+                "reconstruct",
+            ];
+            let path = &paths[2];
+            assert_eq!(path.passes.len(), phases.len());
+            wave_review::measure(world, "glow", &phases, |e, _, marks| {
+                path.dispatch_profiled(e, marks);
+            });
+            let result = &inputs.buffers[0];
+            let weights = read::<f32>(world, result, result.size());
+            assert!(weights.iter().all(|v| (0.0..=1.0).contains(v)));
+            assert!(weights.iter().any(|v| *v > 0.99));
+            let path = std::path::PathBuf::from(std::env::var_os("RWR_CONTOURS").unwrap());
+            std::fs::File::create_new(path.with_extension("half-blur.bin"))
+                .unwrap()
+                .write_all(bytemuck::cast_slice(&weights))
+                .unwrap();
+            eprintln!("glow_hash,{}", blake3::hash(bytemuck::cast_slice(&weights)));
+        } else {
+            dilation::measure(world, MODES, REACH, 24, |encoder, mode| {
+                paths[mode].dispatch(encoder);
+            });
+        }
         app.update();
         memory_readings(app, "after");
     } else {

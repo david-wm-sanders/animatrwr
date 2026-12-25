@@ -1,6 +1,6 @@
 # animatrwr — Vulkan subgroups and DX12 waves
 
-**Status** — Checkpoint A approved · 3B.6c approved · 4C and automatic selection approved · 4D and 4E approved · Stage 5 complete · Checkpoint C approved · Stage 6 next · Independent of [Plan 25, Stage 7D](plan_00025_compute_rasterisation.md#7d--test-hierarchical-depth-rejection)
+**Status** — Checkpoint A approved · 3B.6c approved · 4C and automatic selection approved · 4D and 4E approved · Stage 5 complete · Checkpoint C approved · Stage 6B approved · 6C next · Independent of [Plan 25, Stage 7D](plan_00025_compute_rasterisation.md#7d--test-hierarchical-depth-rejection)
 
 Can nearby shader invocations share enough work to make a previously expensive rendering strategy worthwhile? Start with the measured cost of projection. Revisit culling, atomic contention and tile construction only where the workload offers a reason to expect a gain.
 
@@ -18,7 +18,7 @@ A subgroup (Vulkan) or wave (DX12) lets active invocations within a workgroup ex
 | 4D | [Should scatter follow the fused counter?](#4d--adaptive-grouped-scatter) | [Approved](#4d-results--fused-scatter) |
 | 4E | [Can we remove the global offset dispatch?](#4e--investigate-the-global-offset-dispatch) | [A approved](#4e-results--block-relative-offsets) |
 | 5 | [Should any variant ship?](#stage-5--review-cost-and-portability) | [Measured](#stage-5-results--complete-strategies) · C approved |
-| 6 | [Can adjacent pixels share jump flood and blur reads?](#stage-6--share-jump-flood-and-blur-reads) | Next · D |
+| 6 | [Can adjacent pixels share jump flood and blur reads?](#stage-6--share-jump-flood-and-blur-reads) | [6A verified](#6a-results--outline-controls) · [6B approved](#6b-results--horizontal-exchange) · 6C next · D |
 | 7 | [Where does Standard spend its contour time?](#stage-7--profile-and-optimise-standard-contours) | After Stage 6 · E |
 
 ## Stage 1 — Qualify the shader path
@@ -821,15 +821,87 @@ Can neighbouring invocations exchange values more cheaply than loading the same 
 
 ### 6A — Establish the controls
 
-- [ ] Reproduce Plan 33's two relative seeds per sample with separate dense jump dispatches in [one compute pass](archive/plan_00033_screen_space_outlines.md#stage-9f--consolidate-compute-passes). Measure moving views and forced rebuilds separately from cache hits, which skip propagation.
-- [ ] Time the existing half-resolution glow with separate horizontal and vertical blur, then reconstruction. Record each jump, both blur axes, the complete effect and total GPU time. Keep resolution, 4× MSAA, foreground masks and existing dispatch order fixed.
-- [ ] Check which neighbouring coordinates share a wave on each device, including partial workgroups. Validate lane mapping at runtime or fall back to direct loads. Never infer a row from lane index alone. Keep collectives uniform and supply safe inputs for inactive image edges.
+- [x] Reproduce Plan 33's two relative seeds per sample with separate dense jump dispatches in [one compute pass](archive/plan_00033_screen_space_outlines.md#stage-9f--consolidate-compute-passes). Measure moving views and forced rebuilds separately from cache hits, which skip propagation.
+- [x] Time the existing half-resolution glow with separate horizontal and vertical blur, then reconstruction. Record each jump, both blur axes, the complete effect and total GPU time. Keep resolution, 4× MSAA, foreground masks and existing dispatch order fixed.
+- [x] Check which neighbouring coordinates share a wave on each device, including partial workgroups. Validate lane mapping at runtime or fall back to direct loads. Never infer a row from lane index alone. Keep collectives uniform and supply safe inputs for inactive image edges.
+
+#### 6A results · Outline controls
+
+Base `2014386` plus the [Stage 6A harness](../../crates/bevy_voxel_anim/src/render/surface/tests/overlap/visible/review/sparse_trial/outlines/wave_review.rs). All 28 supervised processes recovered on the RTX 5070 Ti, driver 617.42. Peak sampled board growth was 1,056 MiB. [Phase medians, p95 and reference hashes](ref/plan_00038_outline_controls.csv) cover 4× MSAA on Vulkan and static DXC DX12. No changes to the viewer or Standard.
+
+**Two owners.** The [replay](../../crates/bevy_voxel_anim/src/render/surface/tests/overlap/visible/review/sparse_trial/outlines/competition/reuse/jumps.rs) alternates a captured view and a one-pixel horizontal translation of its masks and depths through a single retained field. The pan isolates screen-space motion with fixed input dimensions. It excludes camera updates, pose evaluation and capture. The independent 9D loop verified both seed slots and painted samples before timing, including the return to the initial view.
+
+Times in µs at 1080p, median of two process medians. Each total includes painting. A hit skips propagation. A forced rebuild uses the original input every time. The last two columns time individual dispatches in the forced rebuild replay.
+
+| Scene and crop | API | Hit | Forced | Pan | 16 px jump | 1 px jump |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Pair · 522 × 822 | Vulkan | 86.30 | 515.07 | 515.45 | 110.34 | 61.74 |
+| Pair · 522 × 822 | DX12 | 80.53 | 587.54 | 557.09 | 135.54 | 60.78 |
+| Trio · 640 × 762 | Vulkan | 98.70 | 604.13 | 604.82 | 131.22 | 72.11 |
+| Trio · 640 × 762 | DX12 | 88.92 | 655.70 | 653.98 | 153.42 | 72.02 |
+
+**Half-resolution glow.** [Variant C](../../crates/bevy_voxel_anim/src/render/surface/tests/overlap/visible/review/sparse_trial/outlines/contours/field/glow.rs) includes seed generation, four jumps, two blur axes and bilinear reconstruction of one weight per full-resolution sample. These timings exclude final tinting and display.
+
+| Scene and crop | API | Total µs | Horizontal µs | Vertical µs | Reconstruct µs |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Near · 478 × 924 | Vulkan | 127.74 | 12.18 | 12.38 | 28.62 |
+| Near · 478 × 924 | DX12 | 121.86 | 8.83 | 8.21 | 20.96 |
+| Far · 190 × 358 | Vulkan | 61.29 | 8.03 | 7.40 | 10.10 |
+| Far · 190 × 358 | DX12 | 43.14 | 3.14 | 4.21 | 6.35 |
+
+**Neighbour mapping.** The [probe](../../crates/bevy_voxel_anim/src/render/surface/tests/overlap/visible/review/sparse_trial/outlines/wave_review.wgsl) dispatches six 16×16 workgroups over a 35×31 image. Padded threads participate. A CPU check groups pixels by workgroup and the local index broadcast by each wave's first invocation. Both APIs used 32 lanes. Of 2,108 horizontal neighbour requests, 1,984 shared a wave. Of 2,100 vertical requests, 1,050 shared a wave.
+
+| Candidate lane | Vulkan verified | DX12 verified |
+| --- | ---: | ---: |
+| Horizontal ±1 | 1,984 / 2,108 (94.1%) | 1,054 / 2,108 (50.0%) |
+| Vertical ±16 | 1,050 / 2,100 (50.0%) | 0 / 2,100 |
+
+Naga rejected `subgroup_invocation_id` on a two-dimensional workgroup. A prefix of ones gives a usable lane number for a full wave. The probe checks the shuffled coordinate against the requested pixel. This measures one shader's layout. A different kernel must check its own mapping.
+
+**Next.** Try the horizontal 1 px jump first with a coordinate check and direct fallback. Compare it with direct reads on both APIs before adding another shuffle. The 16 px jump is the slowest but crosses a workgroup boundary on every non-central tap. Reserve that one for a different technique. Evaluate blur independently.
+
+**Parity.** The original two-owner fields matched Plan 33's local 9E references in both APIs and the [600p manifest](ref/plan_00033_6c.csv) where available. All three 600p Vulkan glows matched the [variant C hashes](ref/plan_00033_glow_captures.csv). Across the five glow scenes the largest cross-API absolute weight difference was 1.19 × 10⁻⁷, with no differences after rounding weights to bytes. Keep exact per-backend float hashes. Every repeated 1080p result matched its own backend. The CSV SHA-256 identifies the unshifted decoded seeds or reconstructed weights. BLAKE3 columns identify the actual replay's relative seeds and paint or weights.
+
+**Reproduce.** Release test executable SHA-256 prefix `a182bf6e`. Use the Stage 5 build command and [Plan 33 supervision settings](archive/plan_00033_screen_space_outlines.md#stage-9a-results) for `outline_surface_trial` with `RWR_CAMERA_HDR=1`, a fresh `RWR_CONTOURS` path per run, 4,096 MiB peak allowance, 512 MiB resize allowance and 2,048 MiB reserve. Set `RWR_OUTLINE_PASS` to `jump-profile` or `glow-profile`, `RWR_OUTLINE_HEIGHT` to the viewport height and `RWR_OUTLINE_CASE` to the scene.
+
+- Pilot at 387 with pair, then 600 with pair, trio, near, far and cowboy. Use jumps for pair and trio, glow for single characters.
+- At 1080 repeat pair, trio, near and far in reversed backend order. Each process records 12 warm-ups and 48 samples for each whole effect, followed by a separate diagnostic replay with the same counts. Per-dispatch times need not sum to the total.
+- Logs and captures are under `target/subgroups/2014386/outlines/`. Release library tests passed 253 with 161 ignored. Release Clippy retained the existing 45 warnings.
 
 ### 6B — Try the smallest jumps first
 
-- [ ] In [jump_pair](../../crates/bevy_voxel_anim/src/render/surface/tests/overlap/visible/review/sparse_trial/outlines/competition/owners.wgsl), start with the 1 px jump. Load the centre column of the 3×3 neighbourhood and exchange the two seed words horizontally where the source lane is valid. Load missing neighbours normally. Extend to 2 px and then 4 px only if timings justify it.
-- [ ] Rebase relative seeds for each destination. Preserve empty sentinels, distinct owners, sample identity, traversal and tie order. An empty wave can still receive seeds across its boundary. Skip only a proven empty incoming neighbourhood.
-- [ ] Compare both owner slots after each jump with the [relative reference](../../crates/bevy_voxel_anim/src/render/surface/tests/overlap/visible/review/sparse_trial/outlines/competition/relative.rs). Include equal distances, competing owners, isolated seeds just outside a wave or workgroup, clipped silhouettes and odd extents.
+- [x] In [jump_pair](../../crates/bevy_voxel_anim/src/render/surface/tests/overlap/visible/review/sparse_trial/outlines/competition/owners.wgsl), start with the 1 px jump. Load the centre column of the 3×3 neighbourhood and exchange the two seed words horizontally where the source lane is valid. Load missing neighbours normally. Extend to 2 px and then 4 px only if timings justify it.
+- [x] Rebase relative seeds for each destination. Preserve empty sentinels, distinct owners, sample identity, traversal and tie order. An empty wave can still receive seeds across its boundary. Skip only a proven empty incoming neighbourhood.
+- [x] Compare both owner slots after each jump with the [relative reference](../../crates/bevy_voxel_anim/src/render/surface/tests/overlap/visible/review/sparse_trial/outlines/competition/relative.rs). Include equal distances, competing owners, isolated seeds just outside a wave or workgroup, clipped silhouettes and odd extents.
+
+#### 6B results · Horizontal exchange
+
+**Approved.** Keep the direct two-owner kernel. Sharing was slower in 63 of 64 paired final jumps and 62 of 64 complete effects at 1080p. Defer the 2 px and 4 px versions. Test the simpler horizontal blur independently in 6C.
+
+**Why the probe differed.** Both APIs mapped a wave to the same two rows of 16 pixels. The [probe](../../crates/bevy_voxel_anim/src/render/surface/tests/overlap/visible/review/sparse_trial/outlines/wave_review.wgsl) recorded these lane numbers for the first eight columns in every process.
+
+```text
+             Vulkan                    DX12
+row 0     0  1  2  3  4  5  6  7     0  1  4  5  8  9 12 13
+row 1    16 17 18 19 20 21 22 23     2  3  6  7 10 11 14 15
+```
+
+Vulkan numbered across rows. DX12 numbered 2×2 blocks. On DX12 a step right within a block advances one lane, crossing into the next block advances three and stepping down inside a block advances two. This explains the 6A lookup rates. [WGSL §15.5](https://www.w3.org/TR/WGSL/#subgroups) leaves this mapping unspecified. These results establish the probe layout on this adapter, without identifying which compiler or driver decision produced it. Other shaders can use a different order.
+
+**Trial.** The [standalone shader](../../crates/bevy_voxel_anim/src/render/surface/tests/overlap/visible/review/sparse_trial/outlines/competition/reuse/jumps/exchange.wgsl) loads the centre column for each sample, exchanges two seed words with adjacent lanes and verifies their local coordinates. Incomplete waves, row edges and mismatches take direct reads. Padded lanes participate until all shuffles finish. The original first five dispatches, 9F pass, field buffers and painting stay fixed. Timing includes switching the final pipeline.
+
+Median paired change in µs across 32 pairs per API, combining forced rebuilds and pans of the pair and trio. Positive means slower. A/A reports the median absolute control difference.
+
+| API | 1 px jump | Jump A/A | Full effect | Full A/A | Shared wins, jump / effect |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Vulkan | +4.30 (6.96%) | 0.08 | +5.03 (0.85%) | 0.26 | 1 / 2 |
+| DX12 | +3.92 (6.02%) | 0.21 | +4.57 (0.77%) | 0.29 | 0 / 0 |
+
+Jump p95 also rose by 4.21 µs on Vulkan and 3.95 µs on DX12. Whole-effect p95 was noisy, with median A/A gaps of 120 and 95 µs. The comparison includes shuffles, coordinate checks, fallback reads and the pipeline switch. It does not isolate their costs or measure cache traffic. A high same-wave neighbour count alone did not predict a faster kernel.
+
+**Verification.** All 14 supervised runs recovered, peaking at 1,064 MiB above idle. Both slots at all six steps matched the independent relative loop for original and translated masks, the five-owner board and a clipped 35×31 fixture with isolated samples at boundaries and competing equidistant owners. The unshifted decoded fields, both relative seed arrays and painted samples matched the [6A hashes](ref/plan_00038_outline_controls.csv). Release tests passed 254 with 161 ignored. Clippy retained 45 existing warnings.
+
+**Reproduce.** Base `2014386` plus 6A and 6B, release test SHA-256 prefix `836b627c`. Use the 6A guard and [harness](../../crates/bevy_voxel_anim/src/render/surface/tests/overlap/visible/review/sparse_trial/outlines/competition/reuse/jumps/exchange.rs) with `RWR_OUTLINE_PASS=jump-share`. Run the 387 pair, then pair and trio at 600 and 1080 on both backends. Repeat 1080 with backend order reversed and `RWR_REVERSE_JUMPS=1`. Each process runs four A/A and four balanced direct/share pairs per motion. [Block results](ref/plan_00038_jump_exchange.csv) include medians and p95. Local evidence lives under `target/subgroups/2014386/jump-share/`.
 
 ### 6C — Test blur independently
 
@@ -886,5 +958,6 @@ Can neighbouring invocations exchange values more cheaply than loading the same 
 | B · Projection and culling | | |
 | 3A · Tile agreement | [Wave replay](#3a-results--actual-wave-membership) · 80 matching images | Pursue caps 1–4 in counting. Review timings before scatter. |
 | C · Adoption | `1929017` plus [Stage 5](#stage-5-results--complete-strategies) · 70 supervised runs · [120 timing rows](ref/plan_00038_strategy_review.csv) | Approved A for standalone packed research. Retain the portable fallback and investigate DX12 partial-grid shading before wider adoption. |
+| 6B · Final jump | [Paired trials](ref/plan_00038_jump_exchange.csv) on both backends | Approved direct reads. Defer wider jumps and test blur separately. |
 | D · Jump flood and blur | | |
 | E · Standard contours | | |
