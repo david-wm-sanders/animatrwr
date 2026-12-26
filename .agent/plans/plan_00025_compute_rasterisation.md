@@ -4,7 +4,7 @@
 
 Use **10 million animated points at 60 FPS** as a stress test to expose bottlenecks. Choose production behaviour for typical gameplay, where we expect substantially fewer visible points. Weigh readability, effects, frame-time stability and memory on representative scenes. An outline style can justify a higher cost there even if it misses the stress target.
 
-**Next · [8D.4a — Measure tile costs](#8d4a--measure-tile-costs)** — Compare tile layouts using Standard in standalone research. Keep Enhanced for selective effects and Classic as the fallback and sharpness reference.
+**Next · [8D.4b — Global 4 × 4 tiles](#8d4b--global-4--4-tiles)** — Compare tile layouts using Standard in standalone research. Keep Enhanced for selective effects and Classic as the fallback and sharpness reference.
 
 ## Progress
 
@@ -53,7 +53,7 @@ Use **10 million animated points at 60 FPS** as a stress test to expose bottlene
 | 8D.3.6 | [Measure main-only rasterisation and outlines](#8d36--measure-main-only-rasterisation-and-outlines) | [Standard approved](#8d36-results) |
 | 8D.3.7 | [Restrict contour dispatch](#8d37--restrict-contour-dispatch) | [A approved](#8d37a-results) · [B approved](#8d37b-results) |
 | 8D · Binning | [Binning experiments](#binning-experiments) | [Wave strategy approved for research](archive/plan_00038_subgroup_and_wave_research.md#checkpoint-c-recommendation) · Alternatives conditional |
-| 8D.4 | [E · Reduce tile size](#8d4--e--reduce-tile-size) | [Measure](#8d4a--measure-tile-costs) next · [Global](#8d4b--global-4--4-tiles) · [Local](#8d4c--local-4--4-subdivision) · [Adaptive](#8d4d--adaptive-subdivision) conditional |
+| 8D.4 | [E · Reduce tile size](#8d4--e--reduce-tile-size) | [Measured](#8d4a-results) · [Global next](#8d4b--global-4--4-tiles) · [Local](#8d4c--local-4--4-subdivision) · [Adaptive](#8d4d--adaptive-subdivision) conditional |
 | 8D.5 | [C · Visit nearer depths first](#8d5--c--visit-nearer-depths-first) | Pending |
 | 8D.6 | [D · Reject hidden regions within a character](#8d6--d--reject-hidden-regions-within-a-character) | [Portable](#8d6a--establish-portable-rejection) first · [Wave experiments](#8d6b--test-wave-cooperation) |
 | 8D.7 | [F · Cache candidate batches](#8d7--f--cache-candidate-batches) | Conditional |
@@ -2220,10 +2220,58 @@ Based on `1fe3aa6`, RTX 5070 Ti, Vulkan and DX12 static DXC, 1,920 × 1,080 at 4
 
 ##### 8D.4a — Measure tile costs
 
-- [ ] Replay projected half-open bounds outside timing. Validate the 8 × 8 replay against actual per-actor headers and memberships. Estimate 4 × 4 references, duplicated boundary entries, empty tiles, list length median/p95/max and padded workgroups. Separate viewport coverage from the sum of all actor regions.
-- [ ] Report projected widths, touched pixels and covered samples, candidate rounds per workgroup and idle lanes in the last round. Include a moving mixed roster, full and partial grids, a close-up, nearby crowd and the Dense and Many layouts. Start at 1080p and check resolution sensitivity at 4K.
-- [ ] Budget headers, cursors, scan blocks, list capacity, output padding and peak scratch before allocating. A full aligned region has four times as many 4 × 4 headers. At eight bytes per sample, winner scratch falls from 2 KiB to 512 B per tile. Total winner bytes for the same covered pixels stay constant. Check overflow and page boundaries.
-- [ ] Capture current phase timings separately. Record which scenes might benefit and which risk regressions before changing the shader.
+- [x] Replay projected half-open bounds outside timing. Validate the 8 × 8 replay against actual per-actor headers and memberships. Estimate 4 × 4 references, duplicated boundary entries, empty tiles, list length median/p95/max and padded workgroups. Separate viewport coverage from the sum of all actor regions.
+- [x] Report projected widths, touched pixels and covered samples, candidate rounds per workgroup and idle lanes in the last round. Include a moving mixed roster, full and partial grids, a close-up, nearby crowd and the Dense and Many layouts. Start at 1080p and check resolution sensitivity at 4K.
+- [x] Budget headers, cursors, scan blocks, list capacity, output padding and peak scratch before allocating. A full aligned region has four times as many 4 × 4 headers. At eight bytes per sample, winner scratch falls from 2 KiB to 512 B per tile. Total winner bytes for the same covered pixels stay constant. Check overflow and page boundaries.
+- [x] Capture current phase timings separately. Record which scenes might benefit and which risk regressions before changing the shader.
+
+###### 8D.4a results
+
+**Method · `eb56b97` plus test diagnostics.** The [pilot](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/tests/standalone/raster/tiles/compact/surface/review/timing/culling/cases/verify/million/tier/fusion/strategy.rs) uses the retained Standard path with 8 × 8 raster tiles. After the [existing oracle](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/tests/standalone/raster/tiles/compact/scale/atlas/live/work.rs) checks the GPU headers, cursors and sorted per-actor membership, the [CPU replay](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/tests/standalone/raster/tiles/compact/scale/atlas/live/work/tiles.rs) splits each allocated tile into four. Keep the original actor rectangles and contour alignment. This estimates global subdivision with the same padding. No 4 × 4 shader was timed.
+
+- Count a reference for each tile touched by a nonempty half-open projected box. Widths include viewport clipping. Count pixel visits with multiplicity and test the four fixed sample positions independently. The same candidate covers the same samples at either tile size.
+- A round holds up to 64 candidate IDs in one nonempty tile. Sum `ceil(count / 64)` across tiles. Idle percentage uses the last round of each nonempty list only. This models candidate distribution, without predicting the time each lane spends on pixel coverage.
+- Separate empty lists inside each actor rectangle from padded workgroups outside it. The dispatch spans the largest width × largest height × actor count. Each allocated tile has a 4-byte cursor and an 8-byte header. One 4-byte sum covers up to 256 tiles.
+- For the 4 × 4 capacity bound, each existing reference reservation can touch at most four children. Multiply ID capacity by four, recompute scan blocks, retain the existing status word, records, view buffers, contour directory and both winner allocations. Each 2 KiB winner tile becomes four 512 B tiles. Recheck binding and dispatch limits with the actual implementation in 8D.4b.
+
+**Results.** The [phase records](ref/plan_00025_tile_phases.csv) include 112 audited frames and the [cost summary](ref/plan_00025_tile_costs.csv) includes 28 timing runs. Both APIs agreed on the aggregate work counts. The tables average four phases per view. A static grid repeats the same pose. List p95 includes empty tiles inside actor rectangles. Percentages compare sums over the four phases.
+
+| Scene | 1080p list p95, 8 → 4 | Extra refs | Extra rounds | 4K list p95, 8 → 4 | Extra refs | Extra rounds |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Moving roster | 379 → 90 | 19% | 34% | 166 → 53 | 38% | 73% |
+| Full grid | 443 → 108 | 20% | 35% | 184 → 61 | 38% | 75% |
+| Partial grid | 94 → 37 | 56% | 116% | 44 → 22 | 96% | 187% |
+| Close-up | 27.5 → 19.25 | 174% | 273% | 19.25 → 15.5 | 221% | 286% |
+| Nearby crowd | 32 → 20 | 151% | 266% | 21 → 16 | 201% | 282% |
+| 1 M Dense | 250 → 106 | 74% | 105% | 107 → 68 | 120% | 150% |
+| 1 M Many | 237 → 105 | 73% | 104% | 111 → 68 | 120% | 161% |
+
+**Where the extra work comes from.** At 1080p the moving roster has a mean p95 projected width of 0.99 px. Its long lists split relatively cleanly. At 4K the close-up reaches 32.72 px. Most children still encounter the same large billboards, and 85% of the final candidate round's lanes are idle at 4 × 4. Across all 112 phases, 137,098,176 verified parent references became 263,170,290 child references in the replay. The independent coverage count agreed with the existing sample replay on all 5,826,931,124 covered sample visits.
+
+**Dispatch padding.** The 4K partial grid has 129,600 viewport tiles at 8 × 8. The 211 actor rectangles total 175,563 tiles, including 147,618 empty lists. The rectangular dispatch also launches 658,520 out-of-rectangle groups (79% of 834,083). Subdivision alone raises that padding to 2,634,080 groups. These groups exit without visiting candidates. Their share of elapsed time is unknown. If scheduling dominates, compare a flat dispatch over allocated actor tiles separately from changing tile size. Charge the lookup from dispatch index to actor and tile.
+
+**Capacity.** The largest estimated total was the 4K partial grid, 1,034.7 → 1,060.7 MiB including two unchanged 342.9 MiB sample buffers. The largest bin scratch excluding projected records was 4K Many, 16.21 → 64.83 MiB. All 14 preflights fit the 2,048 MiB ceiling under the conservative reservation. Actual 8 × 8 board growth peaked at 1,490 MiB above idle. The 4 × 4 estimate excludes any new remapping or queue storage.
+
+**Measured 8 × 8 baseline.** Median shading time in ms, Vulkan / DX12. The summary records all six GPU phases plus separate GPU and serial timings. Diagnostic phases come from a separate replay and need not sum to the measured frame time.
+
+| Scene | 1080p shade | 4K shade | 4K whole GPU |
+| --- | ---: | ---: | ---: |
+| Moving roster | 0.124 / 0.165 | 0.227 / 0.294 | 0.799 / 1.077 |
+| Full grid | 0.123 / 0.165 | 0.225 / 0.307 | 0.802 / 1.095 |
+| Partial grid | 0.317 / 0.543 | 1.067 / 1.918 | 3.221 / 6.110 |
+| Close-up | 0.093 / 0.135 | 0.215 / 0.283 | 0.532 / 0.660 |
+| Nearby crowd | 0.379 / 0.502 | 1.482 / 1.877 | 3.344 / 3.844 |
+| 1 M Dense | 0.531 / 0.618 | 2.501 / 2.787 | 6.422 / 6.729 |
+| 1 M Many | 0.548 / 0.646 | 2.385 / 2.637 | 3.823 / 4.190 |
+
+**Recommendation for 8D.4b.** Start with the 1080p moving roster and full grid, where the shorter lists could reduce the cost of the busiest tiles. Use the partial grid and close-up as regression controls. Hold 64 lanes fixed. Every scene needed more candidate rounds in the replay, so require a measured whole-frame gain before expanding the global trial. Keep local subdivision for 8D.4c, especially with later depth rejection. Repeat timing controls in the same session. Median absolute GPU A/A differences reached 0.653 ms on Vulkan 4K Dense and 0.268 ms on DX12.
+
+**Reproduction and checks.** RTX 5070 Ti, driver 617.42, Vulkan and static DXC DX12, 4× MSAA. Release test executable SHA-256 prefix `c707f9ee`. Logs under `target/compute-rasterisation/eb56b97/tile-costs/`.
+
+1. Use the [7C build and scene setup](archive/plan_00038_subgroup_and_wave_research.md#7c-qualification), including `RWR_SAMPLE_WORK=1`, `RWR_BIN_DETAIL=1` and `RWR_CONTOUR_COMPARE=search`. Set `RWR_TILE_COSTS=1`. Include `mixed-motion` and `crowd` at its default distance of 180 with `RWR_TIER_ORDER=r`. Keep the original grid frames. Run `preflight_contour_search` at both sizes before GPU allocation.
+2. Run `profile_tile_costs --ignored --nocapture --test-threads=1` through the [supervisor](archive/plan_00036_gpu_benchmark_harness.md#review-log) with peak 2,048 MiB at 1080p or 4,096 MiB at 4K, resize 0, reserve 2,048 MiB and deadline 300 s. The pilot emits `tile_footprints` (widths in 1/256 px) and `tile_lists` for each size. Six identical trials follow, each with 12 warm-ups, 36 serial frames and 36 timestamp replays. Take the median of trial medians and of trial p95s. A/A is the median absolute change between consecutive paired medians.
+3. Matched 96 winner and colour pairs to the [7C](ref/plan_00038_contour_qualification.csv) and [Stage 5](ref/plan_00038_strategy_review.csv) manifests on their respective APIs. For the 16 new 4K crowd and moving-roster phases, omit `RWR_TILE_COSTS` and cross-check with `profile_contour_compare`, `RWR_FUSION_PILOT=1` and `RWR_STRATEGY_DISABLE=all`. Both portable searches matched. All 672 checked warm-up image hashes matched their pilots. All 32 supervised processes completed both boundaries and recovered.
+4. `cargo fmt --all --check` passed. The locked release plugin suite passed 259 tests with 165 ignored. Release Clippy reported the existing 45 warnings and none in the changed files. No production code or shaders changed.
 
 ##### 8D.4b — Global 4 × 4 tiles
 
@@ -2417,6 +2465,7 @@ Follow the [7D decision](#7d-results). Use 7A’s posed character bounds and exa
 | B · Coverage and appearance | [Stage 5 results](#stage-5-results) · `e28de2d` plus test harness | Approved the Classic edge and moving winner exceptions. Retain the [opt-in capsule fade](#stage-5-follow-up--capsule-fade) at 12.5–25 units (`5421dd9`). Proceed to Stage 6. |
 | C · Fusion and VRAM | `20c82bb` plus [6D timings](ref/plan_00025_fusion.csv) | [Approved 23 December 2026](#checkpoint-c-decision) · staged baseline, fused A for individual views, compact winners, 6E deferred |
 | 8D.3 · Traversal | [Vulkan and DX12 comparisons](#8d3-results) · `e0d501f` | Packed B approved for small footprints on supported devices. [Profiling](#8d35--profile-binning-and-cpu-poses) is next. |
+| 8D.4a · Tile costs | [Measured](#8d4a-results) on `eb56b97` plus diagnostics · 32 supervised processes | Compare global 4 × 4 on the moving roster and full grid with negative controls. No tile change adopted. |
 | D · Scale and frame time | | |
 | E · Integration and reuse | | |
 

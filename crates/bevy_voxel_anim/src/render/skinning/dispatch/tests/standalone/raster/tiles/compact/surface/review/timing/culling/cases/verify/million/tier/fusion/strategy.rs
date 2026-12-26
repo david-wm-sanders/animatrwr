@@ -138,6 +138,29 @@ fn profile_contour_compare() {
     });
 }
 
+// 8D.4a. Verify four phases once, then repeat the unchanged 8 px path
+// in three A/A pairs. The CPU subdivision is only entered in the pilot.
+#[test]
+#[ignore = "Plan 25 supervised Standard tile costs"]
+fn profile_tile_costs() {
+    assert_eq!(
+        std::env::var("RWR_CONTOUR_COMPARE").as_deref(),
+        Ok("search")
+    );
+    assert!(std::env::var_os("RWR_TILE_COSTS").is_some());
+    profile_with_device(device, |app, pipes| {
+        let (tier, trial) = contour_workload();
+        let mut runner = strategy_a(pipes, &tier, trial);
+        runner.stream.live.select_contour(true);
+        runner.run(app, pipes, &tier, trial, true);
+        if std::env::var_os("RWR_FUSION_PILOT").is_none() {
+            for _ in 0..6 {
+                runner.run(app, pipes, &tier, trial, false);
+            }
+        }
+    });
+}
+
 fn device() -> RenderResources {
     let waves = Features::SUBGROUP | Features::SUBGROUP_BARRIER | Features::SUBGROUP_VERTEX;
     let disabled = match std::env::var("RWR_STRATEGY_DISABLE").as_deref() {

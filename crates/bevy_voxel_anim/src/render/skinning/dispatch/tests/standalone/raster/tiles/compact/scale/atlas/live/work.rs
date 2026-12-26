@@ -1,5 +1,6 @@
 //! 8D.1. Replay the submitted tile lists in their actual scatter order
 //! during validation. The GPU winner is an oracle, never an input to selection.
+mod tiles;
 mod waves;
 use super::*;
 use crate::point_pool::tests::read_range;
@@ -262,6 +263,9 @@ impl Work {
             opaque,
         };
         verify_scatter(&page.layout, input);
+        if std::env::var_os("RWR_TILE_COSTS").is_some() {
+            tiles::report(&page.layout, input);
+        }
         eprintln!("scatter_verified,{},{}", page.layout.regions.len(), refs);
         if let Some(tags) = &page.wave_tags {
             waves::report(page, input, &words(gpu, tags));
