@@ -175,7 +175,12 @@ impl Live {
         ];
         let filter = filtered.then(|| {
             assert!(retained.is_some());
-            contours::Filter::new(gpu, &page, [&view, jobs, points, &depth, winners])
+            contours::Filter::new(
+                gpu,
+                &page,
+                [&view, jobs, points, &depth, winners],
+                std::env::var("RWR_CONTOUR_COMPARE").ok().as_deref(),
+            )
         });
         if !filtered {
             inputs.extend([(1, jobs), (2, points)]);

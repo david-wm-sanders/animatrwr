@@ -20,6 +20,26 @@ pub(super) struct Filter {
     pipeline: ComputePipeline,
     group: BindGroup,
     pub(super) active: Option<active::List>,
+    comparison: Option<Comparison>,
+}
+
+struct Comparison {
+    pipeline: ComputePipeline,
+    group: BindGroup,
+    direct: bool,
+    selected: bool,
+}
+
+impl super::Live {
+    pub(crate) fn select_contour(&mut self, alternate: bool) {
+        self.filter
+            .as_mut()
+            .unwrap()
+            .comparison
+            .as_mut()
+            .unwrap()
+            .selected = alternate;
+    }
 }
 
 impl Filter {
@@ -27,6 +47,7 @@ impl Filter {
         gpu: &RenderResources,
         page: &Page,
         [view, jobs, points, opaque, saved]: [&Buffer; 5],
+        compare: Option<&str>,
     ) -> Self {
         let style = page.layout.style;
         let feature = match style {
@@ -37,6 +58,13 @@ impl Filter {
             Style::StandardCompact => Some("COMPACT"),
             Style::EnhancedCompact => Some("GLOW,COMPACT"),
             _ => unreachable!(),
+        };
+        // Cross-check dispatch with the same search on both sides.
+        let feature = if compare == Some("ring-queue") {
+            assert_eq!(style, Style::StandardCompact);
+            Some("COMPACT,RINGS")
+        } else {
+            feature
         };
         let pipeline = kernel(gpu, SOURCE, "contours", feature);
         let paint = gpu.0.create_buffer(&BufferDescriptor {
@@ -63,13 +91,55 @@ impl Filter {
             inputs.push((7, &list.blocks));
         }
         let group = bind(gpu, &pipeline, &inputs);
+        // Prebuild bindings on the same allocation, outside all clocks.
+        let comparison = compare.map(|mode| {
+            let direct = matches!(mode, "queue" | "ring-queue");
+            let flags = if direct {
+                assert_eq!(style, Style::StandardCompact);
+                inputs.retain(|(slot, _)| *slot != 7);
+                inputs.push((6, &page.headers));
+                if mode == "ring-queue" {
+                    "REJECT_EMPTY,RINGS"
+                } else {
+                    "REJECT_EMPTY"
+                }
+            } else {
+                match style {
+                    Style::Standard => "RINGS",
+                    Style::StandardReject => "REJECT_EMPTY,RINGS",
+                    Style::StandardCompact => "COMPACT,RINGS",
+                    _ => unreachable!(),
+                }
+            };
+            let pipeline = kernel(gpu, SOURCE, "contours", Some(flags));
+            let group = bind(gpu, &pipeline, &inputs);
+            Comparison {
+                pipeline,
+                group,
+                direct,
+                selected: false,
+            }
+        });
         Self {
             paint,
             pipeline,
             group,
             active,
+            comparison,
         }
     }
+
+    pub(super) fn queue(&self) -> Option<&active::List> {
+        if self
+            .comparison
+            .as_ref()
+            .is_some_and(|v| v.selected && v.direct)
+        {
+            return None;
+        }
+        self.active.as_ref()
+    }
+
     pub(super) fn draw(
         &self,
         e: &mut wgpu::CommandEncoder,
@@ -77,21 +147,26 @@ impl Filter {
         saved: &Buffer,
         offset: u64,
     ) {
-        if let Some(list) = &self.active {
+        let (pipeline, group) = self
+            .comparison
+            .as_ref()
+            .filter(|v| v.selected)
+            .map_or((&self.pipeline, &self.group), |v| (&v.pipeline, &v.group));
+        if let Some(list) = self.queue() {
             // Clear just this page. Earlier pages still feed the final resolve.
             e.clear_buffer(saved, offset, Some(layout.winners));
             list.build(e, layout.shade);
             let mut pass = e.begin_compute_pass(&default());
-            pass.set_pipeline(&self.pipeline);
-            pass.set_bind_group(0, &*self.group, &[]);
+            pass.set_pipeline(pipeline);
+            pass.set_bind_group(0, &**group, &[]);
             pass.dispatch_workgroups_indirect(&list.args, 0);
             return;
         }
         let dims = layout.shade;
         dispatch(
             e,
-            &self.pipeline,
-            &self.group,
+            pipeline,
+            group,
             UVec3::new(dims.x.div_ceil(2), dims.y.div_ceil(2), dims.z),
         );
     }
@@ -128,7 +203,12 @@ pub(in super::super) fn check_depth(renderer: &Rasteriser, style: Style) {
         contents: bytemuck::bytes_of(&size),
         usage: BufferUsages::UNIFORM,
     });
-    let filter = Filter::new(gpu, &page, [&view, &jobs, &points, &depth, &saved]);
+    let mut filter = Filter::new(
+        gpu,
+        &page,
+        [&view, &jobs, &points, &depth, &saved],
+        (!style.glow()).then_some("search"),
+    );
     let key = |x: usize, y: usize| ((y / 8 * 4 + x / 8) * 64 + y % 8 * 8 + x % 8) * 4;
     let mut hits = vec![[(-1f32).to_bits(), 0]; 4096];
     let front = 0.6f32.to_bits();
@@ -141,7 +221,7 @@ pub(in super::super) fn check_depth(renderer: &Rasteriser, style: Style) {
     let row = [2f32.to_bits(), 0.1f32.to_bits(), blue, 0xff00_ff00, 0];
     gpu.1
         .write_buffer(&filter.paint, 0, bytemuck::bytes_of(&row));
-    let draw = || {
+    let draw = |filter: &Filter| {
         let mut encoder = gpu.0.create_command_encoder(&default());
         filter.draw(&mut encoder, &page.layout, &saved, 0);
         gpu.1.submit([encoder.finish()]);
@@ -153,7 +233,7 @@ pub(in super::super) fn check_depth(renderer: &Rasteriser, style: Style) {
         gpu.1
             .write_buffer(&page.headers, tile * 8, bytemuck::bytes_of(&[0u32, 1]));
     }
-    let values = draw();
+    let values = draw(&filter);
     let output = values.as_chunks::<2>().0;
     assert_eq!(output[key(16, 16)], [front, blue]);
     assert_eq!(output[key(16, 16) + 1], [0, 0]);
@@ -161,12 +241,41 @@ pub(in super::super) fn check_depth(renderer: &Rasteriser, style: Style) {
     assert_eq!(output[key(15, 18)], [front, blue]);
     assert_eq!(output[key(0, 0)], [0, 0]);
     assert_eq!(output[key(12, 16)][1] != 0, style.glow());
+    if !style.glow() {
+        filter.comparison.as_mut().unwrap().selected = true;
+        assert_eq!(draw(&filter), values);
+
+        // Reverse the stronger neighbour on alternating sample lanes.
+        // One equal-depth pair exercises a tie between different owners.
+        for lane in [0, 2] {
+            hits[key(16, 15) + lane] = [front, 3];
+        }
+        hits[key(15, 16)] = [back, 1];
+        gpu.1
+            .write_buffer(&page.winners, 0, bytemuck::cast_slice(&hits));
+        for width in [1.25f32, 2., 4.] {
+            gpu.1
+                .write_buffer(&filter.paint, 0, bytemuck::bytes_of(&width));
+            filter.comparison.as_mut().unwrap().selected = false;
+            let reference = draw(&filter);
+            filter.comparison.as_mut().unwrap().selected = true;
+            let ordered = draw(&filter);
+            assert_eq!(ordered, reference);
+            let samples = ordered.as_chunks::<2>().0;
+            for lane in [0, 2, 3] {
+                assert_eq!(samples[key(16, 16) + lane][0], front);
+            }
+            assert_eq!(samples[key(16, 16) + 1], [0, 0]);
+            assert_eq!(samples[key(11, 16) + 3][1] != 0, width > 3.);
+            assert_eq!(samples[key(10, 16) + 3], [0, 0]);
+        }
+    }
     if style.reject_empty() || style.compact() {
         // Stale winners are deliberately left live. Empty headers alone
         // must suppress every old body, line and halo in the reused output.
         gpu.1
             .write_buffer(&page.headers, 0, bytemuck::cast_slice(&[[0u32; 2]; 16]));
-        assert!(draw().iter().all(|&word| word == 0));
+        assert!(draw(&filter).iter().all(|&word| word == 0));
         if let Some(list) = &filter.active {
             assert_eq!(words(gpu, &list.args), [0, 4, 1]);
         }
@@ -175,14 +284,14 @@ pub(in super::super) fn check_depth(renderer: &Rasteriser, style: Style) {
 
 #[test]
 fn contour_bindings() {
-    for feature in [None, Some("GLOW")] {
+    for feature in [None, Some("GLOW"), Some("RINGS")] {
         let module = validate(SOURCE, feature).unwrap();
         assert_eq!(
             kernel_bindings(&module, "contours"),
             [0, 1, 2, 3, 4, 5, 16, 17]
         );
     }
-    for feature in ["REJECT_EMPTY", "GLOW,REJECT_EMPTY"] {
+    for feature in ["REJECT_EMPTY", "GLOW,REJECT_EMPTY", "REJECT_EMPTY,RINGS"] {
         let module = validate(SOURCE, Some(feature)).unwrap();
         assert_eq!(
             kernel_bindings(&module, "contours"),
@@ -193,7 +302,7 @@ fn contour_bindings() {
         let module = validate(SOURCE, Some(flags)).unwrap();
         assert_eq!(kernel_bindings(&module, "list_blocks"), [6, 7, 8, 16]);
     }
-    for feature in ["COMPACT", "GLOW,COMPACT"] {
+    for feature in ["COMPACT", "GLOW,COMPACT", "COMPACT,RINGS"] {
         let module = validate(SOURCE, Some(feature)).unwrap();
         assert_eq!(
             kernel_bindings(&module, "contours"),

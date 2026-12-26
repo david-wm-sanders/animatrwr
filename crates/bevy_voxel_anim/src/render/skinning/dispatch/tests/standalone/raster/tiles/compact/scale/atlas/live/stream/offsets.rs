@@ -18,7 +18,7 @@ impl OffsetVariants {
         let p = &live.page;
         assert!(matches!(
             p.layout.style,
-            Style::Standard | Style::StandardReject
+            Style::Standard | Style::StandardReject | Style::StandardCompact
         ));
         let mut bins = counter_inputs(records, &p.cursors, &p.status, &p.directory).to_vec();
         bins.extend([(5, &p.headers), (6, &p.sums), (8, &p.ids)]);

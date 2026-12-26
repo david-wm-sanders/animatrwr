@@ -1,6 +1,6 @@
 # animatrwr — Vulkan subgroups and DX12 waves
 
-**Status** — Checkpoint A approved · 3B.6c approved · 4C and automatic selection approved · 4D and 4E approved · Stage 5 complete · Checkpoint C approved · Stage 6 complete · Checkpoint D approved · Stage 7A complete · 7B next · Independent of [Plan 25, Stage 7D](plan_00025_compute_rasterisation.md#7d--test-hierarchical-depth-rejection)
+**Status** — Checkpoint A approved · 3B.6c approved · 4C and automatic selection approved · 4D and 4E approved · Stage 5 complete · Checkpoint C approved · Stage 6 complete · Checkpoint D approved · Stages 7A and 7B complete · 7C next · Independent of [Plan 25, Stage 7D](plan_00025_compute_rasterisation.md#7d--test-hierarchical-depth-rejection)
 
 Can nearby shader invocations share enough work to make a previously expensive rendering strategy worthwhile? Start with the measured cost of projection. Revisit culling, atomic contention and tile construction only where the workload offers a reason to expect a gain.
 
@@ -19,7 +19,7 @@ A subgroup (Vulkan) or wave (DX12) lets active invocations within a workgroup ex
 | 4E | [Can we remove the global offset dispatch?](#4e--investigate-the-global-offset-dispatch) | [A approved](#4e-results--block-relative-offsets) |
 | 5 | [Should any variant ship?](#stage-5--review-cost-and-portability) | [Measured](#stage-5-results--complete-strategies) · C approved |
 | 6 | [Can adjacent pixels share jump flood and blur reads?](#stage-6--share-jump-flood-and-blur-reads) | [6A verified](#6a-results--outline-controls) · [6B approved](#6b-results--horizontal-exchange) · [6C approved](#6c-results--independent-blur-axes) · [6D approved](#6d-results--cost-and-portability) · D signed off |
-| 7 | [Where does Standard spend its contour time?](#stage-7--profile-and-optimise-standard-contours) | [7A complete](#7a--separate-contour-work-from-storage) · [7B next](#7b--test-the-dominant-cost) · E |
+| 7 | [Where does Standard spend its contour time?](#stage-7--profile-and-optimise-standard-contours) | [7A complete](#7a--separate-contour-work-from-storage) · [7B complete](#7b--test-the-dominant-cost) · [7C next](#7c--verify-the-whole-view) · E |
 
 ## Stage 1 — Qualify the shader path
 
@@ -1039,9 +1039,72 @@ Median delivery time in µs across ten paired blocks per scene and backend, **Vu
 
 ### 7B — Test the dominant cost
 
-- [ ] If empty work dominates, revisit early rejection versus individual queue appends using [Stage 4A](#4a-results--outline-queue) as the control. Include queue construction, stale-output prevention and indirect dispatch in the cost.
-- [ ] If dense blocks dominate, compare a smaller depth halo derived from the maximum Standard radius, fewer redundant neighbour reads or a more contiguous store layout. Preserve the current 24×24 shared depth patch as the reference. Try Stage 6 lane sharing only where measured reuse justifies it.
-- [ ] Check all four sample lanes, internal separation, external width, owner and depth ties, occlusion, odd extents and reuse across moving pages. Verify winner and image hashes against the same-backend Stage 5 reference. Keep Enhanced glow and Classic unchanged.
+- [x] Compare early rejection with individual queue appends on the heavily padded partial grid using [Stage 4A](#4a-results--outline-queue) as the control. Include queue construction, stale-output prevention and indirect dispatch in the cost.
+- [x] Compare a nearest-first neighbour search on the same 24×24 shared depth patch. Keep smaller halos, new store layouts and lane sharing for later if the measurements warrant them.
+- [x] Check all four sample lanes, internal separation, external width, owner and depth ties, occlusion, odd extents and reuse across moving pages. Verify winner and image hashes against the same-backend Stage 5 reference. Keep Enhanced glow and Classic unchanged.
+
+#### 7B dispatch results
+
+The [comparison harness](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/tests/standalone/raster/tiles/compact/surface/review/timing/culling/cases/verify/million/tier/fusion/strategy.rs) holds strategy A fixed and uses the same GPU allocation for both paths. The queued interval includes clearing the current page and counter, building the list with individual appends and dispatching indirectly. The pilot compares the sorted GPU list against the CPU's expected actor blocks. Queue capacity adds 407,116 bytes for the partial grid and 90,372 bytes for the full grid.
+
+| Grid | API | Early rejection µs | Queue µs | Paired change µs | Whole GPU wins |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Partial | Vulkan | 709.3 | 608.3 | −100.3 | 7/8 |
+| Partial | DX12 | 1,257.5 | 1,042.6 | −215.3 | 8/8 |
+| Full | Vulkan | 287.5 | 295.9 | +8.3 | 0/8 |
+| Full | DX12 | 402.5 | 431.1 | +28.6 | 0/8 |
+
+The direction matched [4A](#4a-results--outline-queue) in all 32 contour pairs. Use the queue for the partial-grid search comparison. Retain early rejection on the full grid and close-up, and the original direct dispatch on the million-point layouts. These are explicit benchmark selections. The two grids alone cannot establish a general automatic threshold.
+
+#### 7B ordered search
+
+The [WESL experiment](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/tests/standalone/raster/tiles/compact/scale/atlas/live/contours.wesl) keeps the 24×24 shared patch, barrier, wall test, separation rule, width, colour and output layout. `RINGS` groups opposite pairs of neighbours by squared distance and tests four depths together. It checks up to five rings inside and nine outside. Within each ring the greatest eligible reverse depth wins. Only then can the search stop. A smaller patch would lose the 4 px exterior reach at block boundaries. This version uses ordinary vector operations without subgroup shuffles.
+
+[Paired measurements](ref/plan_00038_contour_search.csv) in µs. A uses the original nested loops and B uses rings under **identical dispatch**. The CSV also contains separate `queue` and `ring-queue` comparisons, which hold the search fixed and change dispatch. Changes are medians of paired differences or percentages. Whole GPU wins count lower median frame times across the eight pairs. The last two rows repeat the partial grid without a queue to check the interaction.
+
+| View | API | A contour | B contour | Change | Whole GPU change | GPU wins |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Full grid | Vulkan | 287.4 | 112.3 | −61.0% | −174.5 | 8/8 |
+| Full grid | DX12 | 403.2 | 159.6 | −60.4% | −243.9 | 8/8 |
+| Partial grid · queue | Vulkan | 608.3 | 507.0 | −16.7% | −103.2 | 7/8 |
+| Partial grid · queue | DX12 | 1,042.3 | 1,027.4 | −1.4% | −12.6 | 8/8 |
+| Close-up | Vulkan | 44.8 | 28.5 | −36.3% | −14.9 | 8/8 |
+| Close-up | DX12 | 61.6 | 31.8 | −48.4% | −30.6 | 8/8 |
+| 1 M · Many | Vulkan | 743.7 | 303.4 | −59.2% | −439.1 | 8/8 |
+| 1 M · Many | DX12 | 996.8 | 341.6 | −65.7% | −656.3 | 8/8 |
+| 1 M · Dense | Vulkan | 446.1 | 201.4 | −54.9% | −247.9 | 8/8 |
+| 1 M · Dense | DX12 | 594.9 | 224.6 | −62.2% | −367.4 | 8/8 |
+| Partial grid · early | Vulkan | 709.3 | 425.7 | −40.0% | −282.3 | 8/8 |
+| Partial grid · early | DX12 | 1,257.5 | 896.0 | −28.7% | −367.0 | 8/8 |
+
+The ordered search won 96/96 contour pairs and 95/96 whole GPU pairs. The search also replaces dynamic row and column loops with explicit vector reads, so these results cannot attribute the gain solely to early exits. The queued DX12 partial grid improved by only 1.4% in the contour interval. This prompted a paired dispatch check with the new search.
+
+#### 7B image checks
+
+Both backends passed the supervised `verify_actor_tiles` fixtures. They exercise all four sample lanes across block boundaries, different owners at equal depth, the nearest eligible source at equal distance, opaque occlusion, internal separation and external reach at 1.25, 2 and 4 px. Clearing headers while leaving old winners in place checks reuse. The Classic and Enhanced controls still run their original shaders.
+
+The [pilot manifest](ref/plan_00038_contour_parity.csv) records 112 page results across 96 resolved views, one row per page with the image hash repeated for a two-page view. Both paths matched [Stage 5 A](ref/plan_00038_strategy_review.csv) on their own backend in every phase. Odd actor extents are present in the grid cases. The moving `switch-pages` case passed with early rejection and with the queue. The latter clears each page independently before indirect dispatch.
+
+- [x] Cross-check the apparent dispatch reversal with ordered search on both sides of a paired comparison. Hold queue capacity, pipelines and the candidate lists fixed.
+
+#### 7B paired dispatch check
+
+Both paths now use the ordered search on one allocation. A uses early rejection. B clears the page, builds a queue and dispatches indirectly. Positive changes favour A.
+
+| View | API | A contour µs | B contour µs | Change | Whole GPU change µs | Queue GPU wins |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Partial grid | Vulkan | 425.1 | 507.1 | +19.3% | +78.8 | 1/8 |
+| Partial grid | DX12 | 893.6 | 1,025.5 | +14.7% | +139.9 | 0/8 |
+| Full grid | Vulkan | 112.5 | 119.9 | +7.7% | +8.0 | 0/8 |
+| Full grid | DX12 | 159.1 | 196.2 | +23.3% | +19.7 | 0/8 |
+
+**Recommendation for 7C.** Carry the ordered search forward with the original Stage 5 A dispatch choices. Use early rejection on both grids and the close-up, and direct processing on both million-point layouts. Keep the queue as a control. With the old search it helped on the partial grid. With rings it lost all 32 contour pairs across both grids. Both paths search the same candidate-bearing blocks. The queue changes clearing, scheduling and block order. This comparison cannot separate those costs or establish a driver-level explanation. Check the portable path and 4K before any default changes. The production renderer is unchanged.
+
+**Reproduce.** Base `f22af7d` plus 7B, release executable SHA-256 prefix `7e990a49` for the initial study and `5c25a6e7` for the paired dispatch check. Repeat [7A](#7a-results--standard-contours) with `profile_contour_compare` and omit `RWR_CONTOUR_COST`. Keep 1080p, 4× MSAA, the same supervisor limits and per-scene tier settings. Run `verify_actor_tiles` separately without a comparison variable.
+
+- Set `RWR_CONTOUR_COMPARE=queue` to compare early rejection against individual queue appends with the original search. Both use the same allocation sized for the queued path. Set `ring-queue` to repeat with the ordered search. The `wave_trial` path number identifies the active path, even though both report the capacity label.
+- Use `search` to compare original and ordered searches on the original dispatch. Use `queued-search` for the same comparison on compact dispatch. Test both on `switch-pages` in pilots only.
+- Each process repeats the winner and image pilots, then times four A/A pairs and four A/B pairs in AB, BA, BA, AB order. Reverse both backend and pair order for the second run. Keep 12 warm-up frames and 36 each for serial and phase replays. Logs under `target/subgroups/f22af7d/contour-search/`. Peak observed board growth was 502 MiB. All 66 supervised processes recovered. Release tests passed 257 with 163 ignored. Formatting passed and release Clippy retained the existing 45 warnings.
 
 ### 7C — Verify the whole view
 

@@ -14,17 +14,8 @@ fn profile_contour_cost() {
 
     assert!(std::env::var_os("RWR_CONTOUR_COST").is_some());
     profile_with_device(device, |app, pipes| {
-        let (tier, trial, mut runner, passes) = setup(pipes);
-        let gpu = &pipes.renderer.gpu;
-        let offsets = OffsetVariants::new(gpu, &runner.stream.live, &runner.scratch.records[0]);
-        let mut bins = selector::Bins::fused(passes);
-        bins.scatter = Some(ScatterTrial {
-            passes: offsets.select(&mut runner.stream.live, 1),
-            policy: Scatter::FollowCount,
-        });
-        runner.bins = Some(bins);
-        runner.fused = true;
-
+        let (tier, trial) = workload();
+        let mut runner = strategy_a(pipes, &tier, trial);
         let reverse = std::env::var_os("RWR_REVERSE_CONTOURS").is_some();
         let orders = std::array::from_fn::<_, 5, _>(|i| {
             let mut order = [0, 1, 4, 2, 3].map(|j| (i + j) % 5);
@@ -41,6 +32,58 @@ fn profile_contour_cost() {
                 Pass::Body,
                 Pass::Staged,
             ][path];
+            runner.run(app, pipes, &tier, trial, pilot);
+        });
+    });
+}
+
+fn strategy_a(pipes: &Pipelines, tier: &Tier, trial: Trial) -> Runner {
+    let (mut runner, passes) = setup_for(pipes, tier, trial);
+    let gpu = &pipes.renderer.gpu;
+    let offsets = OffsetVariants::new(gpu, &runner.stream.live, &runner.scratch.records[0]);
+    let mut bins = selector::Bins::fused(passes);
+    bins.scatter = Some(ScatterTrial {
+        passes: offsets.select(&mut runner.stream.live, 1),
+        policy: Scatter::FollowCount,
+    });
+    runner.bins = Some(bins);
+    runner.fused = true;
+
+    runner
+}
+
+// Allocate for the larger path before timing. The dispatch comparison
+// swaps in early rejection for A. Both searches use the same dispatch.
+#[test]
+#[ignore = "Plan 38 supervised Standard contour dispatch or neighbourhood comparison"]
+fn profile_contour_compare() {
+    profile_with_device(device, |app, pipes| {
+        let (mut tier, mut trial) = workload();
+        let mode = std::env::var("RWR_CONTOUR_COMPARE").unwrap();
+        match mode.as_str() {
+            "queue" | "ring-queue" | "queued-search" => {
+                assert_eq!(trial.style, Style::StandardReject);
+                tier.style = Style::StandardCompact;
+                trial.style = tier.style;
+                trial.label = "standard-compact-ranges";
+            }
+            "search" => {}
+            _ => panic!("select queue, ring-queue, search or queued-search"),
+        }
+        let mut runner = strategy_a(pipes, &tier, trial);
+        let mut orders = [[0, 1], [1, 0], [1, 0], [0, 1]];
+        if std::env::var_os("RWR_REVERSE_CONTOURS").is_some() {
+            for pair in &mut orders {
+                pair.reverse();
+            }
+        }
+        compare(&orders, |path, pilot| {
+            let alternate = if matches!(mode.as_str(), "queue" | "ring-queue") {
+                path == 0
+            } else {
+                path == 1
+            };
+            runner.stream.live.select_contour(alternate);
             runner.run(app, pipes, &tier, trial, pilot);
         });
     });

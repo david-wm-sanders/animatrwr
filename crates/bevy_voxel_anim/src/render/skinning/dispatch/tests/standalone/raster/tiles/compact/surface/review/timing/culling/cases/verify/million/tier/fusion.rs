@@ -37,13 +37,18 @@ fn workload() -> (Tier, Trial) {
 
 fn setup(pipes: &Pipelines) -> (Tier, Trial, Runner, Vec<Variants>) {
     let (tier, trial) = workload();
+    let (runner, passes) = setup_for(pipes, &tier, trial);
+    (tier, trial, runner, passes)
+}
+
+fn setup_for(pipes: &Pipelines, tier: &Tier, trial: Trial) -> (Runner, Vec<Variants>) {
     let gpu = &pipes.renderer.gpu;
-    let mut runner = Runner::new(&tier, pipes, trial);
+    let mut runner = Runner::new(tier, pipes, trial);
     let live = &mut runner.stream.live;
     ScanVariants::new(gpu, live).select(live, 2);
     verify_scan(gpu, live);
     let passes = projectors(gpu, &mut runner);
-    (tier, trial, runner, passes)
+    (runner, passes)
 }
 
 fn projectors(gpu: &RenderResources, runner: &mut Runner) -> Vec<Variants> {

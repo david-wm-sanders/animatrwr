@@ -98,7 +98,7 @@ impl Probe {
                 }
             }
         }
-        if let Some(list) = &filter.active {
+        if let Some(list) = filter.queue() {
             list.verify(gpu, expected);
         }
         let outside = issued - counts.iter().sum::<u64>();

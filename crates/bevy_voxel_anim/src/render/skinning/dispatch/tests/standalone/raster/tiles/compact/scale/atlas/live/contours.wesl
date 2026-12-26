@@ -112,16 +112,30 @@ fn horizontal(i: u32) -> vec2<f32> {
     return result;
 }
 
+// 7B. A ring consists of four or eight neighbours at one squared distance.
+// Address opposite pairs in the 24-wide patch. Filter before taking the
+// maximum so a failed separation test cannot hide another valid source.
+@if(RINGS)
+fn ring4(i: i32, a: i32, b: i32, z: f32, wall: f32, near: f32) -> f32 {
+    let s = vec4<f32>(depths[i-a], depths[i+a], depths[i-b], depths[i+b]);
+    var valid = (s > vec4<f32>(z)) & (s >= vec4<f32>(wall));
+    if z > 0. {
+        valid = valid & (near * (s - vec4<f32>(z)) >= (2.5 * z) * s);
+    }
+    let d = select(vec4<f32>(0.), s, valid);
+    return max(max(d.x, d.y), max(d.z, d.w));
+}
+
 // Plan 33 square internal shells and Euclidean outer shells. Discard
 // neighbours behind the destination wall BEFORE picking the nearest.
 struct Painted { colour: vec4<f32>, depth: f32, }
 fn surface(centre: i32, wall: f32, style: Paint, hit: vec2<u32>, actor: u32) -> Painted {
     let z = depths[centre];
     let inside = z > 0.;
-    let r = select(4, 2, inside);
+    @if(!RINGS) let r = select(4, 2, inside);
     var best = 17;
     var source = 0.;
-    for (var y = -r; y <= r; y++) {
+    @if(!RINGS) for (var y = -r; y <= r; y++) {
         for (var x = -r; x <= r; x++) {
             let d2 = x*x+y*y;
             if d2 == 0 || d2 > 16 || d2 > best { continue; }
@@ -130,6 +144,45 @@ fn surface(centre: i32, wall: f32, style: Paint, hit: vec2<u32>, actor: u32) -> 
             if inside && style.near*(src-z) < 2.5*z*src { continue; }
             best = d2;
             source = src;
+        }
+    }
+    @if(RINGS) {
+        // Complete each equal-distance ring before stopping. The square
+        // 5x5 interior ends at d²=8. Only exterior pixels reach d²=16.
+        let n = style.near;
+        source = ring4(centre, 1, 24, z, wall, n);
+        if source > 0. { best = 1; }
+        if best == 17 {
+            source = ring4(centre, 23, 25, z, wall, n);
+            if source > 0. { best = 2; }
+        }
+        if best == 17 {
+            source = ring4(centre, 2, 48, z, wall, n);
+            if source > 0. { best = 4; }
+        }
+        if best == 17 {
+            source = max(ring4(centre, 22, 26, z, wall, n), ring4(centre, 47, 49, z, wall, n));
+            if source > 0. { best = 5; }
+        }
+        if best == 17 {
+            source = ring4(centre, 46, 50, z, wall, n);
+            if source > 0. { best = 8; }
+        }
+        if !inside && best == 17 {
+            source = ring4(centre, 3, 72, z, wall, n);
+            if source > 0. { best = 9; }
+        }
+        if !inside && best == 17 {
+            source = max(ring4(centre, 21, 27, z, wall, n), ring4(centre, 71, 73, z, wall, n));
+            if source > 0. { best = 10; }
+        }
+        if !inside && best == 17 {
+            source = max(ring4(centre, 45, 51, z, wall, n), ring4(centre, 70, 74, z, wall, n));
+            if source > 0. { best = 13; }
+        }
+        if !inside && best == 17 {
+            source = ring4(centre, 4, 96, z, wall, n);
+            if source > 0. { best = 16; }
         }
     }
     var ink = linear_rgba8(style.ink);
