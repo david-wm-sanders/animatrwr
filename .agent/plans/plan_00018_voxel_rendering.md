@@ -6,7 +6,7 @@ Can we render the existing voxel point buffers directly, keep the depth-aware ou
 
 **Decision** — Keep the [shared index buffer](#c3--share-one-index-buffer-across-models), D2's shared pose table and [8-byte point records](#52-results) at `1256e24`. Use [`8e98d58`](#pre-64--verify-and-establish-the-pooling-reference) as the full-detail reference for pooling. Keep direct indexed draws. [hollowrwr](archive/plan_00019_hollowrwr.md) lets authors optimise a copy of a model offline. Neither that tool nor further draw experiments block pooling. Stage 4 remains deferred.
 
-**Next** — [Establish the CPU pose reference](#establish-the-cpu-reference) for a Bevy `par_iter_mut()` comparison. Hold [Plan 25’s approved rasteriser](plan_00025_compute_rasterisation.md#8d-review-setup) fixed at up to 10 million points. Carry forward [compact independent winners](archive/plan_00035_surface_storage.md#cloud-input-for-plan-37) and the [experimental mixed compositor](archive/plan_00037_unified_transparency.md#5j4-results). Keep the 16 px cutoff from the [matched camera sweep](plan_00034_voxel_visibility_optimisation.md#controlled-camera-sweep) and leave Auto on vertex/direct.
+**Next** — Compare [parallel CPU poses](#parallel-evaluation-across-characters) against the [threaded serial control](#serial-control-results). Hold [Plan 25’s approved rasteriser](plan_00025_compute_rasterisation.md#8d-review-setup) fixed at up to 10 million points. Carry forward [compact independent winners](archive/plan_00035_surface_storage.md#cloud-input-for-plan-37) and the [experimental mixed compositor](archive/plan_00037_unified_transparency.md#5j4-results). Keep the 16 px cutoff from the [matched camera sweep](plan_00034_voxel_visibility_optimisation.md#controlled-camera-sweep) and leave Auto on vertex/direct.
 
 **Research order** — [Plan 33 · Checkpoint E](archive/plan_00033_screen_space_outlines.md#stage-10-results) retained Classic. Use the two-layer baseline and surface requirements in [Plan 25 · Compute rasterisation](plan_00025_compute_rasterisation.md#stage-1--measure-visibility-and-define-the-workload). Keep [interactive opacity](#7c7--preview-surface-opacity-in-the-viewer), [Stage 8 verification](#stage-8--verify-and-decide) and [visibility experiments](plan_00034_voxel_visibility_optimisation.md#stage-3--test-both-layers-together) tracked separately.
 
@@ -43,8 +43,8 @@ Can we render the existing voxel point buffers directly, keep the depth-aware ou
 | Pre-7C.7D | [Investigate DX12 compatibility for High](#pre-7c7d--investigate-dx12-compatibility-for-high) | [Approved](#d3--measure-and-decide) · Vulkan preferred, DX12 available |
 | 7C.7 | [Preview surface opacity in the viewer](#7c7--preview-surface-opacity-in-the-viewer) | [7C.7D.6 results](#7c7d6-results) · Accepted as baseline |
 | 8 | [Verify and decide](#stage-8--verify-and-decide) | Pending · Checkpoint C |
-| CPU poses A | [Establish the CPU reference](#establish-the-cpu-reference) | Next |
-| CPU poses B | [Parallel evaluation across characters](#parallel-evaluation-across-characters) | Pending |
+| CPU poses A | [Establish the CPU reference](#establish-the-cpu-reference) | [Measured](#serial-control-results) |
+| CPU poses B | [Parallel evaluation across characters](#parallel-evaluation-across-characters) | Next |
 | CPU poses C | [Verify pose parity and frame cost](#verify-pose-parity-and-frame-cost) | Pending · Review |
 | Future | [Other CPU optimisations](#other-cpu-optimisations) and [GPU pose evaluation](#compare-gpu-pose-evaluation-and-fusion) | Deferred |
 
@@ -3641,8 +3641,53 @@ Start with [Plan 25’s 8D.3.5 cost breakdown](plan_00025_compute_rasterisation.
 
 **A · Serial controls.** [Plan 25’s 8D review](plan_00025_compute_rasterisation.md#8d-review-results) measured 5.51–5.61 ms of CPU posing at 5,000 actors and 1080p. The diagnostic replay attributed about 3.11 ms to sampling and 2.60 ms to synthetic pose conversion. Keep the two costs separate when estimating gameplay gains.
 
-- [ ] Recheck `bevy_ecs` and `bevy_tasks` features for both the host and test build. Record actual worker counts. Compare the current serial loop with the same loop under `bevy/multi_threaded` so scheduler changes are visible. Use the threaded serial build as B’s control.
-- [ ] Measure one character, the synchronised LAB BENCH grid and [staggered clips and speeds](#d2-results--based-on-e992a54) on real rigs. Include 266, 1,000 and 5,000 independent poses. Use [8D’s 50 and 5,000 actor cases](plan_00025_compute_rasterisation.md#8d-review-results) at the same 10 million points as separate stress controls. Record cold and warm guide costs, sampling, synthetic conversion, draw preparation, bounds and uploads.
+- [x] Recheck `bevy_ecs` and `bevy_tasks` features for both the host and test build.
+- [x] Record actual worker counts. Compare the current serial loop with the same loop under `bevy/multi_threaded` so scheduler changes are visible. Use the threaded serial build as B’s control.
+- [x] Measure one character, the synchronised LAB BENCH grid and [staggered clips and speeds](#d2-results--based-on-e992a54) on real rigs. Include 266, 1,000 and 5,000 independent poses. Use [8D’s 50 and 5,000 actor cases](plan_00025_compute_rasterisation.md#8d-review-results) at the same 10 million points as separate stress controls. Record cold and warm guide costs, sampling, synthetic conversion, draw preparation, bounds and uploads.
+
+##### Serial control setup
+
+At `e694bb8`, `cargo tree --locked -p <package> -e features -i <dependency>` shows that both `animatrwr` and `bevy_voxel_anim` resolve Bevy 0.20.1 without `multi_threaded` for `bevy_ecs` and `bevy_tasks`. Enabling only `bevy/multi_threaded` adds it to both. The standalone test flags `visibility-probe,bevy/statically-linked-dxc` give the same feature result. Both variants keep the serial animation loop.
+
+The installed `packages check game/vanilla` now reports **274 accepted characters, 560 clips and zero rejections**. Use all 274 for the synchronised grid. Preserve 266 as a separate independent population drawn from the current sorted roster. Treat the older 266-character measurements as historical.
+
+**Reproduce the controls.** Build the host with `cargo build --release --locked --bin animatrwr`. Build the tests with `cargo test --release --locked -p bevy_voxel_anim --lib --no-run --features visibility-probe,bevy/statically-linked-dxc`. Save each binary before repeating both commands with the additional feature `bevy/multi_threaded`. In the descriptions below, both builds still evaluate poses serially.
+
+- Point `RWR_DIR` at the installation and `RWR_POSE_ROSTER` at the [sorted vanilla model filenames](ref/plan_00018_pose_roster.txt) relative to `media/packages/vanilla/models`. This snapshot excludes `soldier_invisible.xml`. Recheck the package if assets change. Run each test binary with `--ignored --nocapture --test-threads=1 profile_serial_poses profile_serial_stress`.
+- [Live systems](../../crates/bevy_voxel_anim/src/rotation/pose_controls.rs) run on a CPU-only ECS world at fixed 1/60 s steps. Use the pink cowboy and the full grid on `running`, then cycle the roster with eight looping clips, staggered times and eleven speeds from 0.75× to 1.25×. Time animation, bounds and CPU pose buffer staging separately. Include cached system invocation overhead. This excludes renderer extraction and device transfer.
+- [Synthetic control](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/tests/standalone/raster/tiles/compact/surface/review/timing/culling/cases/verify/million/tier/breakdown.rs) repeats 8D’s four phases with independent clocks. Time the original interleaved loop, draw preparation and bounds. Use a separate replay to split sampling from adaptation and require byte-identical skin matrices. Refer to [8D](plan_00025_compute_rasterisation.md#8d-review-results) for GPU timings.
+- For both CPU tests, warm 12 frames and measure 96 per case. Hash the first four frames outside timing. Measure the first key in the installed library that actually populates a local transport guide separately, with fresh and reused caches on identical inputs.
+
+##### Serial control results
+
+**Decision for B.** Use the `bevy/multi_threaded` build with its original serial animation loop as the primary control. Keep the current default build as a secondary reference. The feature changes host scheduling and enables Bevy’s pipelined renderer. Comparing parallel queries only against the original build would conflate those effects. No production features or playback systems changed in A.
+
+Based on `e694bb8` plus the ignored test harness. Core Ultra 7 265KF, 20 logical processors. Under the default Bevy task pool plugin the release test binaries reported compute / async compute / I/O pool sizes of **1 / 1 / 1** in single-threaded mode and **12 / 4 / 4** with multithreading. The former runs on the caller. These are pool sizes observed in the test processes. Neither serial query distributed its actors across workers.
+
+**[CPU controls](ref/plan_00018_pose_serial.csv).** Four A/A pairs followed by four alternating A/B pairs in fresh processes. Values in µs are medians of four per-run statistics from A/B. Noise is the largest absolute A/A difference in pose medians. Bounds and staging use the threaded serial build.
+
+| Workload | Actors | Default pose median / p95 | Threaded pose median / p95 | Noise | Bounds | Staging |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Pink cowboy | 1 | 0.6 / 0.8 | 0.6 / 0.8 | 0.1 | 0.2 | 0.1 |
+| Synchronised | 274 | 130.4 / 175.8 | 130.9 / 171.8 | 1.1 | 14.8 | 5.4 |
+| Independent | 266 | 141.3 / 171.6 | 141.6 / 158.1 | 4.9 | 14.2 | 5.3 |
+| Independent | 1,000 | 534.2 / 651.1 | 537.5 / 625.5 | 19.0 | 57.7 | 29.8 |
+| Independent | 5,000 | 2,728.4 / 3,274.4 | 2,728.7 / 3,048.6 | 23.2 | 348.3 | 277.0 |
+
+- Every paired median pose difference stayed within A/A noise. At 5,000 actors the threaded serial median including bounds and staging was 3.37 ms. At one actor the timer resolution and system invocation overhead are material.
+- The cowboy’s `walking` key at 0 s populated one transport guide. In the threaded build a cold sample took 155.8 µs and a warm sample 0.48 µs (32 fresh samplers per run, 32 repeat samples per sampler). Preserve warm guides across frames in B and measure the cost of duplicating guides across workers.
+- With 10 million synthetic points, 50 / 5,000 actor interleaved pose medians were 0.061 / 5.547 ms on the threaded serial build. Split sampling took 0.037 / 3.020 ms and adaptation 0.024 / 2.550 ms. Draw preparation cost 0.018 / 1.272 ms and bounds 0.003 / 0.312 ms. Measure the adapter separately in B. Gameplay characters skip those extra matrix conversions.
+
+**[Full-grid comparison](ref/plan_00018_pose_grid.csv).** Run [Compare-LabBench.ps1](../../scripts/Compare-LabBench.ps1) with `-Supervised -RenderPath vertex-direct -Grid full -Pairs 4 -Preset quick -PeakMiB 3072 -ResizeMiB 256 -ReserveMiB 2048`, the two saved binaries and package `game/vanilla`. Vulkan, RTX 5070 Ti, driver 617.42, 800 × 600 image, 4× MSAA, 577,013 points. All 16 processes recovered, with peak board growth of 228 MiB. This checks the current host on Low. The compute rasteriser remains a standalone research path.
+
+| State | Default median / p95 (ms) | Threaded median / p95 (ms) | Paired median change | Max A/A change | Faster pairs |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Playing | 1.942 / 2.605 | 1.891 / 2.302 | −0.094 ms | 0.019 ms | 4/4 |
+| Paused | 1.854 / 2.498 | 1.805 / 2.197 | −0.046 ms | 0.037 ms | 3/4 |
+
+Paired changes use the median of within-pair differences. Only playing improved consistently. Treat paused results as mixed and headless p95 as exploratory, especially with the changed roster. The frame interval includes the effects of renderer scheduling and backpressure.
+
+**Verification.** All 16 CPU processes produced the same seven four-frame matrix hashes across builds. Split and interleaved synthetic matrices agreed byte for byte on every frame. Both release library suites passed 265 regular tests with 176 ignored. Formatting passed and release Clippy reported the existing 45 warnings. Local logs and saved executables are under `target/cpu-poses/e694bb8/`.
 
 #### Parallel evaluation across characters
 
@@ -3773,3 +3818,4 @@ flowchart LR
 | 7C.7C · [Viewer opacity preview](#7c7c--preview-and-reverse-the-effect) | Recovery changes based on `0ae0377` · [Six GPU checks per backend](#7c7c4--preview-recovery) · User reported `cargo dev` good on 20 December 2026 | Signed off. Retain the current Medium defaults for comparison with High. |
 | 7C.7D · [Cost and correctness](#7c7d6-results) | Based on `bd5a684` · 12 matched opaque scenes · 108 timed processes | Accepted as baseline. Keep High unchanged and test batched gathering first. |
 | C · Production recommendation | | |
+| CPU poses A · [Serial controls](#serial-control-results) | `e694bb8` plus test harness · 16 CPU and 16 supervised grid runs | Keep the threaded serial build as B’s control. Preserve guide reuse and compare real rigs separately from fixture conversion. |

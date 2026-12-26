@@ -233,3 +233,51 @@ fn verify_pose_batches() {
         }
     }
 }
+
+// Reuse 8D's exact pose inputs and adaptation, without a device or renderer.
+// Keep the split replay out of the interleaved pose timings.
+#[test]
+#[ignore = "Plan 18 CPU-only 10M pose controls with installed vanilla assets"]
+fn profile_serial_stress() {
+    let (model, clip) = running_cowboy();
+    for shape in [Shape::Dense, Shape::Many] {
+        let case = Case {
+            name: "10M".into(),
+            model: model.clone(),
+            clip: clip.clone(),
+            fixture: Fixture::scaled(10_000_000, shape, Geometry::Shared),
+            motion: Motion::Fixed,
+            mode: Mode::Batched,
+            overlap: false,
+        };
+        let mut sampler = crate::PoseSampler::default();
+        let mut original = crate::PoseSampler::default();
+        let mut hash = blake3::Hasher::new();
+        let mut times = Vec::new();
+        for frame in 0..108 {
+            let now = Instant::now();
+            let expected = case.animate(&mut original, frame);
+            let pose = now.elapsed().as_nanos();
+            let draws = case.fixture.draws(&expected, false);
+            let draw = now.elapsed().as_nanos();
+            std::hint::black_box(posed_bounds(&draws, &case.fixture.bounds));
+            let bounds = now.elapsed().as_nanos();
+            let mut cpu = Cpu::start(Instant::now());
+            let actual = split_poses(&case, &mut sampler, frame, &mut cpu);
+            assert!(
+                bytemuck::cast_slice::<_, u8>(&actual) == bytemuck::cast_slice::<_, u8>(&expected)
+            );
+            if frame < PHASE_COUNT {
+                hash.update(bytemuck::cast_slice(&actual));
+            }
+            if frame >= 12 {
+                times.push((pose, draw - pose, bounds - draw, cpu.sample, cpu.adapt));
+            }
+        }
+        let actors = case.fixture.jobs.len();
+        eprintln!("patches,{actors},{}", hash.finalize());
+        for (pose, draw, bounds, sample, adapt) in times {
+            eprintln!("stress,{actors},{pose},{draw},{bounds},{sample},{adapt}");
+        }
+    }
+}
