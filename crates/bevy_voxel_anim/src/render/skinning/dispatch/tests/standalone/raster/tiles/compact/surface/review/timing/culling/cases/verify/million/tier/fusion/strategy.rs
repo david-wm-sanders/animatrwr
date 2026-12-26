@@ -40,7 +40,12 @@ fn profile_contour_cost() {
 fn strategy_a(pipes: &Pipelines, tier: &Tier, trial: Trial) -> Runner {
     let (mut runner, passes) = setup_for(pipes, tier, trial);
     let gpu = &pipes.renderer.gpu;
-    let offsets = OffsetVariants::new(gpu, &runner.stream.live, &runner.scratch.records[0]);
+    let offsets = OffsetVariants::for_tiles(
+        gpu,
+        &runner.stream.live,
+        &runner.scratch.records[0],
+        tier.raster,
+    );
     let mut bins = selector::Bins::fused(passes);
     bins.scatter = Some(ScatterTrial {
         passes: offsets.select(&mut runner.stream.live, 1),
@@ -167,7 +172,9 @@ fn tile_pair() -> [RasterTiles; 2] {
     match std::env::var("RWR_TILE_PAIR").as_deref() {
         Ok("size") => [RasterTiles::Eight, RasterTiles::Four],
         Ok("lanes") => [RasterTiles::Four, RasterTiles::FourShort],
-        _ => panic!("select size or lanes"),
+        Ok("local") => [RasterTiles::Eight, RasterTiles::Local],
+        Ok("reuse") => [RasterTiles::Eight, RasterTiles::Reuse],
+        _ => panic!("select size, lanes, local or reuse"),
     }
 }
 
@@ -187,7 +194,7 @@ fn preflight_tile_pair() {
 }
 
 #[test]
-#[ignore = "Plan 25 supervised global tile comparison"]
+#[ignore = "Plan 25 supervised global and local tile comparison"]
 fn profile_tile_pair() {
     assert_eq!(
         std::env::var("RWR_CONTOUR_COMPARE").as_deref(),
@@ -214,6 +221,111 @@ fn profile_tile_pair() {
             tier.raster = layouts[path];
             eprintln!("tile_strategy,{:?}", tier.raster);
             runners[path].run(app, pipes, &tier, trial, pilot);
+        });
+    });
+}
+
+// 8D.4d. Estimate from each posed centre in this view. Neither
+// scatter order nor outline styling influences the decision.
+fn width_flags(scene: &Scene) -> Vec<u32> {
+    let camera = &scene.views[0].camera;
+    scene
+        .actors
+        .iter()
+        .enumerate()
+        .map(|(i, actor)| {
+            let width = actor.bounds.and_then(|bounds| {
+                let centre = actor.world.transform_point(bounds.center.into());
+                signals::width_px(camera, centre, scene.draws[i].widths)
+            });
+            u32::from(scene.visible.has(1, i) && width.is_some_and(|px| px >= 8.))
+        })
+        .collect()
+}
+
+impl Runner {
+    pub(in super::super) fn prepare_tiles(
+        &self,
+        tier: &Tier,
+        gpu: &RenderResources,
+        scene: &Scene,
+        step: usize,
+        pilot: bool,
+    ) {
+        if tier.raster == RasterTiles::ByWidth {
+            let flags = width_flags(scene);
+            if pilot {
+                eprintln!("width_flags,{step},{flags:?}");
+            }
+            gpu.1.write_buffer(
+                self.split_flags.as_ref().unwrap(),
+                0,
+                bytemuck::cast_slice(&flags),
+            );
+        }
+    }
+}
+
+fn adaptive_bytes(tier: &Tier) -> u64 {
+    assert_eq!(tier.pages, 1);
+    4 * tier.per_page() as u64
+}
+
+#[test]
+#[ignore = "8D.4d CPU budget for one shared page and width flags"]
+fn preflight_adaptive_tiles() {
+    let (tier, _) = contour_workload();
+    tier.capacity(&wgpu::Limits {
+        max_storage_buffer_binding_size: CEILING,
+        max_buffer_size: CEILING,
+        ..default()
+    });
+    let bytes = adaptive_bytes(&tier);
+    eprintln!("adaptive_bytes,{bytes},{bytes}");
+}
+
+#[test]
+#[ignore = "8D.4d supervised fixed and adaptive tile comparison"]
+fn profile_adaptive_tiles() {
+    use scale::atlas::live::stream::offsets::PackedShade;
+    assert_eq!(
+        std::env::var("RWR_CONTOUR_COMPARE").as_deref(),
+        Ok("search")
+    );
+    assert!(std::env::var_os("RWR_SAMPLE_WORK").is_some());
+    profile_with_device(device, |app, pipes| {
+        let (mut tier, trial) = contour_workload();
+        let gpu = &pipes.renderer.gpu;
+        let mut runner = strategy_a(pipes, &tier, trial);
+        runner.stream.live.select_contour(true);
+        verify_scan(gpu, &runner.stream.live);
+        let bytes = adaptive_bytes(&tier);
+        assert!(bytes <= gpu.0.limits().max_storage_buffer_binding_size);
+        assert!(gpu.0.limits().max_storage_buffers_per_shader_stage >= 9);
+        runner.split_flags = Some(writable(gpu, bytes));
+        let layouts = [
+            RasterTiles::Eight,
+            RasterTiles::Local,
+            RasterTiles::ByWidth,
+            RasterTiles::ByLength,
+        ];
+        let shaders = layouts.map(|shape| {
+            PackedShade::new(
+                gpu,
+                &runner.stream.live,
+                &runner.scratch.records[0],
+                shape,
+                runner.split_flags.as_ref(),
+            )
+        });
+        // Each choice occupies every position three times. All ordered
+        // neighbours appear once per four blocks.
+        let orders = std::array::from_fn::<_, 12, _>(|i| [0, 1, 3, 2].map(|j| (i + j) % 4));
+        compare(&orders, |path, pilot| {
+            tier.raster = layouts[path];
+            shaders[path].select(&mut runner.stream.live);
+            eprintln!("tile_strategy,{:?}", tier.raster);
+            runner.run(app, pipes, &tier, trial, pilot);
         });
     });
 }

@@ -7,6 +7,7 @@ pub(super) enum Review {
     Cowboy {
         distance: f32,
         action: bool,
+        sweep: bool,
     },
     Grid {
         view: Transform,
@@ -43,6 +44,7 @@ impl Review {
                 let (distance, spacing, n) = match name {
                     "near" => (132., 0., 1),
                     "crowd" => (180., 0., 18),
+                    "sweep" => (250., 0., 18),
                     "far" => (850., 0., 1),
                     "group" => (260., 49., 5),
                     "cross" => (168., 4., 2),
@@ -57,18 +59,20 @@ impl Review {
                         d.world.w_axis.z += x * 5.;
                     }
                 }
-                if name == "crowd" {
+                if matches!(name, "crowd" | "sweep") {
                     // Three overlapping rows. Keep even the closest row within
                     // the oracle's seven-tile-width limit.
+                    let depth_step = if name == "sweep" { 60. } else { 20. };
                     for (slot, d) in (0u16..).zip(&mut draws) {
                         d.world.w_axis.x += (f32::from(slot % 6) - 2.5) * 24.;
-                        d.world.w_axis.z += (f32::from(slot / 6) - 1.) * 20.;
+                        d.world.w_axis.z += (f32::from(slot / 6) - 1.) * depth_step;
                     }
                 }
                 (
                     Self::Cowboy {
                         distance,
                         action: n == 2,
+                        sweep: name == "sweep",
                     },
                     Fixture::from_instances(&single.points, &draws),
                 )
@@ -161,9 +165,19 @@ impl Review {
         match self {
             Self::Scale => preflight::camera(),
             Self::Grid { view, .. } => grid_view(*view, 1).camera,
-            Self::Cowboy { distance, .. } => {
-                let x = [-0.16, -0.08, 0., 0.08][phase % PHASE_COUNT];
-                Camera::new(HD, Vec3::ZERO, Vec3::new(x, 0.08, 1.) * *distance)
+            Self::Cowboy {
+                distance, sweep, ..
+            } => {
+                let step = phase % PHASE_COUNT;
+                let x = [-0.16, -0.08, 0., 0.08][step];
+                // Cross the 8 px threshold in both directions with near
+                // and far actors still present in the same dispatch.
+                let range = if *sweep {
+                    [270., 235., 215., 255.][step]
+                } else {
+                    *distance
+                };
+                Camera::new(HD, Vec3::ZERO, Vec3::new(x, 0.08, 1.) * range)
             }
         }
     }

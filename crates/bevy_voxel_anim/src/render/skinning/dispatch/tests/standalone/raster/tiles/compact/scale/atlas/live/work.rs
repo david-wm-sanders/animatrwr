@@ -284,6 +284,12 @@ impl Work {
             &normalized
         };
         verify_scatter(&page.layout, input, 1);
+        if std::env::var_os("RWR_TILE_LENGTHS").is_some() {
+            tiles::report_lengths(input);
+        }
+        if std::env::var_os("RWR_TILE_DEPTH").is_some() {
+            tiles::depth_report(&page.layout, input);
+        }
         if std::env::var_os("RWR_TILE_COSTS").is_some() {
             tiles::report(&page.layout, input);
         }

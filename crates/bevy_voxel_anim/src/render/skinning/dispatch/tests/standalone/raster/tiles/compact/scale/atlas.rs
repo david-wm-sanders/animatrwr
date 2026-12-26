@@ -80,14 +80,39 @@ pub(crate) enum RasterTiles {
     Eight,
     Four,
     FourShort,
+    Local,
+    Reuse,
+    ByWidth,
+    ByLength,
 }
 
 impl RasterTiles {
+    // Local trials differ only at shading. All upstream buffers,
+    // occupancy tests and reference counts retain the 8 px layout.
+    pub(crate) fn bins(self) -> Self {
+        match self {
+            Self::Local | Self::Reuse | Self::ByWidth | Self::ByLength => Self::Eight,
+            other => other,
+        }
+    }
+
+    fn entry(self) -> &'static str {
+        match self {
+            Self::Eight => "shade_candidates",
+            Self::Four | Self::FourShort => "shade_quadrant",
+            Self::Local | Self::Reuse | Self::ByWidth | Self::ByLength => "shade_local",
+        }
+    }
+
     fn flags(self, flags: &str) -> String {
         let extra = match self {
             Self::Eight => "",
             Self::Four => ",FOUR_PX",
             Self::FourShort => ",FOUR_PX,SHORT_GROUP",
+            Self::Local => ",LOCAL_TILE",
+            Self::Reuse => ",LOCAL_TILE,REUSE",
+            Self::ByWidth => ",LOCAL_TILE,BY_WIDTH",
+            Self::ByLength => ",LOCAL_TILE,BY_LENGTH",
         };
         format!("{flags}{extra}")
     }
@@ -109,7 +134,7 @@ impl Layout {
     // scatter buffers are indexed on the finer grid.
     fn subdivide(&mut self, raster: RasterTiles, ids: u32, limit: u32, binding: u64) {
         assert_eq!(self.raster, RasterTiles::Eight);
-        assert_ne!(raster, RasterTiles::Eight);
+        assert_ne!(raster.bins(), RasterTiles::Eight);
         let [records, cursors, ..] = self.buffers;
         // Each 4-byte parent cursor becomes four child cursors.
         let tiles = u32::try_from(cursors).unwrap();

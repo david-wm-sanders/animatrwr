@@ -178,3 +178,97 @@ pub(super) fn merge_children(layout: &Layout, input: &Inputs) -> (Vec<[u32; 2]>,
     }
     (headers, ids)
 }
+
+// Diagnostic only. Split the nonempty lists at the same cutoff as
+// BY_LENGTH and retain the number of references on each side.
+pub(super) fn report_lengths(input: &Inputs) {
+    let mut lengths = [0u64; 4];
+    for &[_, n] in input.headers {
+        if n > 0 {
+            let i = usize::from(n > 32) * 2;
+            lengths[i] += 1;
+            lengths[i + 1] += u64::from(n);
+        }
+    }
+    eprintln!(
+        "tile_lengths,{},{},{},{}",
+        lengths[0], lengths[1], lengths[2], lengths[3]
+    );
+}
+
+// 8D.4c. A final winner is an optimistic bound on the depth available
+// partway through a list. This pilot reports an upper bound on avoided
+// coverage tests, never a timing or permission to skip equal depths.
+fn depth_bound(winners: &[[u32; 2]], start: usize) -> Option<u32> {
+    let mut bound = u32::MAX;
+    for row in 0..CHILD as usize {
+        let i = start + row * SIDE as usize * 4;
+        for &[z, owner] in &winners[i..i + CHILD as usize * 4] {
+            if owner == 0 {
+                return None;
+            }
+            bound = bound.min(z);
+        }
+    }
+    Some(bound)
+}
+
+pub(super) fn depth_report(layout: &Layout, input: &Inputs) {
+    assert_eq!(layout.style.layers(), 1);
+    let mut full = 0u64;
+    let mut hits = 0u64;
+    let mut tests = 0u64;
+    let mut avoidable = 0u64;
+    for row in &layout.regions {
+        for y in 0..row.extent.y {
+            for x in 0..row.extent.x {
+                let tile = (row.base + y * row.extent.x + x) as usize;
+                let [offset, count] = input.headers[tile];
+                if count == 0 {
+                    continue;
+                }
+                let origin = (row.origin + UVec2::new(x, y)) * SIDE;
+                for q in 0..4 {
+                    let delta = UVec2::new(q % 2, q / 2) * CHILD;
+                    let start = tile * LANES + ((delta.y * SIDE + delta.x) * 4) as usize;
+                    let bound = depth_bound(input.winners, start);
+                    full += u64::from(bound.is_some());
+                    let lo = origin + delta;
+                    let hi = lo + UVec2::splat(CHILD);
+                    for &rank in &input.ids[offset as usize..(offset + count) as usize] {
+                        let [left, top, right, bottom, depth, _] =
+                            bytemuck::pod_read_unaligned::<[u32; 6]>(&input.records[rank as usize]);
+                        let width = right
+                            .div_ceil(256)
+                            .min(hi.x)
+                            .saturating_sub(lo.x.max(left / 256));
+                        let height = bottom
+                            .div_ceil(256)
+                            .min(hi.y)
+                            .saturating_sub(lo.y.max(top / 256));
+                        let samples = u64::from(width * height * 4);
+                        hits += u64::from(samples > 0);
+                        tests += samples;
+                        if bound.is_some_and(|min| depth < min) {
+                            avoidable += samples;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let checks = input.ids.len() * 4;
+    eprintln!("quadrant_depth,{checks},{hits},{full},{tests},{avoidable}");
+}
+
+#[test]
+fn depth_requires_every_child_sample() {
+    let mut winners = [[9, 1]; LANES];
+    winners[0] = [0, 0]; // A hole in a different child is irrelevant.
+    let last = LANES - 1;
+    let start = (4 * 8 + 4) * 4;
+    winners[last] = [6, 1];
+    assert_eq!(depth_bound(&winners, start), Some(6));
+    winners[last] = [(-1f32).to_bits(), 0];
+    assert_eq!(depth_bound(&winners, start), None);
+}

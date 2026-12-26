@@ -159,6 +159,8 @@ fn candidate_shaders_share_bindings_and_budget() {
         (None, "shade_candidates", 2048),
         (Some("PACKED"), "shade_candidates", 2048),
         (Some("PACKED,FOUR_PX"), "shade_quadrant", 512),
+        (Some("PACKED,LOCAL_TILE"), "shade_local", 2048),
+        (Some("PACKED,LOCAL_TILE,REUSE"), "shade_local", 512),
         (Some("PACKED,FOUR_PX,SHORT_GROUP"), "shade_quadrant", 512),
     ] {
         let module = validate(DISTRIBUTE, feature).unwrap();
@@ -452,17 +454,24 @@ fn verify_actor_tiles() {
     }
     if main.packed.is_some() && main.count_rounds == 0 && !main.trace_waves {
         main.traversal = Traversal::Packed;
-        main.count = kernel(gpu, ATLAS, "count_actor_tiles", Some("MAIN_ONLY,FOUR_PX"));
-        main.scatter = kernel(gpu, ATLAS, "fill_actor_tiles", Some("MAIN_ONLY,FOUR_PX"));
-        for shape in [RasterTiles::Four, RasterTiles::FourShort] {
+        for shape in [
+            RasterTiles::Four,
+            RasterTiles::FourShort,
+            RasterTiles::Local,
+            RasterTiles::Reuse,
+        ] {
+            let bins = shape.bins();
+            let flags = bins.flags("MAIN_ONLY");
+            main.count = kernel(gpu, ATLAS, "count_actor_tiles", Some(&flags));
+            main.scatter = kernel(gpu, ATLAS, "fill_actor_tiles", Some(&flags));
             main.packed = Some(kernel(
                 gpu,
                 DISTRIBUTE,
-                "shade_quadrant",
+                shape.entry(),
                 Some(&shape.flags("PACKED")),
             ));
-            inspect_main(&renderer, &main, &depth, shape);
-            inspect_edge(&renderer, &main, &depth, Style::Main, shape);
+            inspect_main(&renderer, &main, &depth, bins);
+            inspect_edge(&renderer, &main, &depth, Style::Main, bins);
             eprintln!("verified_quadrant,{shape:?}");
             app.update();
         }

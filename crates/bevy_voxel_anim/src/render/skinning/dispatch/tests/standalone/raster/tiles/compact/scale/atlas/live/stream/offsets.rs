@@ -8,6 +8,47 @@ const DIRECT: &str = "MAIN_ONLY,LOCAL_OFFSETS";
 const GROUP: &str = "MAIN_ONLY,GROUPED_COUNT,ROUNDS_2,GROUPED_SCATTER,LOCAL_OFFSETS";
 const PACK: &str = "PACKED,LOCAL_OFFSETS";
 
+// The adaptive trial swaps just the packed kernel and its bindings.
+// All choices share the same scatter, headers, winners and contours.
+pub(crate) struct PackedShade(Pass);
+
+impl PackedShade {
+    pub(crate) fn new(
+        gpu: &RenderResources,
+        live: &Live,
+        records: &Buffer,
+        shape: RasterTiles,
+        flags: Option<&Buffer>,
+    ) -> Self {
+        let p = &live.page;
+        assert_eq!(shape.bins(), p.layout.raster);
+        let packed = kernel(gpu, DISTRIBUTE, shape.entry(), Some(&shape.flags(PACK)));
+        let mut inputs = vec![
+            (0, &p.view),
+            (3, records),
+            (5, &p.headers),
+            (6, &p.sums),
+            (8, &p.ids),
+            (9, &p.winners),
+            (11, &p.status),
+            (16, &p.directory),
+            (17, &p.depth),
+        ];
+        if shape == RasterTiles::ByWidth {
+            inputs.push((18, flags.unwrap()));
+        }
+        let group = bind(gpu, &packed, &inputs);
+        Self((packed, group))
+    }
+
+    pub(crate) fn select(&self, live: &mut Live) {
+        assert!(live.page.local_offsets);
+        let (kernel, group) = &self.0;
+        live.kernels.packed = Some(kernel.clone());
+        live.page.packed = Some(group.clone());
+    }
+}
+
 pub(crate) struct OffsetVariants {
     scatter: [ScatterVariants; 3],
     shade: [Pass; 2],
@@ -15,7 +56,17 @@ pub(crate) struct OffsetVariants {
 
 impl OffsetVariants {
     pub(crate) fn new(gpu: &RenderResources, live: &Live, records: &Buffer) -> Self {
+        Self::for_tiles(gpu, live, records, live.page.layout.raster)
+    }
+
+    pub(crate) fn for_tiles(
+        gpu: &RenderResources,
+        live: &Live,
+        records: &Buffer,
+        shape: RasterTiles,
+    ) -> Self {
         let p = &live.page;
+        assert_eq!(shape.bins(), p.layout.raster);
         assert!(matches!(
             p.layout.style,
             Style::Standard | Style::StandardReject | Style::StandardCompact
@@ -30,27 +81,7 @@ impl OffsetVariants {
         let direct = scatter("fill_actor_tiles", DIRECT);
         let grouped = scatter("bin_grouped_tiles", GROUP);
         let leader = scatter("bin_grouped_tiles", &format!("{GROUP},LEADER_BASE"));
-        let entry = if p.layout.raster == RasterTiles::Eight {
-            "shade_candidates"
-        } else {
-            "shade_quadrant"
-        };
-        let packed = kernel(gpu, DISTRIBUTE, entry, Some(&live.raster_flags(PACK)));
-        let group = bind(
-            gpu,
-            &packed,
-            &[
-                (0, &p.view),
-                (3, records),
-                (5, &p.headers),
-                (6, &p.sums),
-                (8, &p.ids),
-                (9, &p.winners),
-                (11, &p.status),
-                (16, &p.directory),
-                (17, &p.depth),
-            ],
-        );
+        let packed = PackedShade::new(gpu, live, records, shape, None);
         Self {
             scatter: [
                 ScatterVariants::for_fusion(gpu, live, records),
@@ -62,7 +93,7 @@ impl OffsetVariants {
                     live.kernels.packed.clone().unwrap(),
                     p.packed.clone().unwrap(),
                 ),
-                (packed, group),
+                packed.0,
             ],
         }
     }
@@ -92,6 +123,30 @@ fn local_offsets_bind_block_bases_in_each_consumer() {
         kernel_bindings(&module, "shade_candidates"),
         [0, 3, 5, 6, 8, 9, 11, 16, 17]
     );
+}
+
+#[test]
+fn local_quadrants_keep_parent_bins_and_bindings() {
+    for shape in [
+        RasterTiles::Local,
+        RasterTiles::Reuse,
+        RasterTiles::ByWidth,
+        RasterTiles::ByLength,
+    ] {
+        assert_eq!(shape.bins(), RasterTiles::Eight);
+        let module = validate(DISTRIBUTE, Some(&shape.flags(PACK))).unwrap();
+        let mut bindings = vec![0, 3, 5, 6, 8, 9, 11, 16, 17];
+        if shape == RasterTiles::ByWidth {
+            bindings.push(18);
+        }
+        assert_eq!(kernel_bindings(&module, shape.entry()), bindings);
+        let entry = module
+            .entry_points
+            .iter()
+            .find(|p| p.name == shape.entry())
+            .unwrap();
+        assert_eq!(entry.workgroup_size, [8, 8, 1]);
+    }
 }
 
 #[test]

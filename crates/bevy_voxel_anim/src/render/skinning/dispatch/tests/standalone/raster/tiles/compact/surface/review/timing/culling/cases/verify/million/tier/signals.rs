@@ -89,7 +89,7 @@ pub(super) fn set_camera(tier: &mut Tier, value: &str) {
     }
 }
 
-fn width_px(camera: &Camera, centre: Vec3, packed: u32) -> Option<f32> {
+pub(super) fn width_px(camera: &Camera, centre: Vec3, packed: u32) -> Option<f32> {
     let depth = (centre - camera.view.translation).dot(*camera.view.forward());
     let point = half::f16::from_bits(u16::try_from(packed & 0xffff).unwrap()).to_f32() * 0.1;
     let focal = camera.size.as_vec2().y * 0.5 / (camera.projection.fov * 0.5).tan();

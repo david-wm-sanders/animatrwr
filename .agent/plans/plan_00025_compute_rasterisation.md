@@ -4,7 +4,7 @@
 
 Use **10 million animated points at 60 FPS** as a stress test to expose bottlenecks. Choose production behaviour for typical gameplay, where we expect substantially fewer visible points. Weigh readability, effects, frame-time stability and memory on representative scenes. An outline style can justify a higher cost there even if it misses the stress target.
 
-**Next · [8D.4c — Local 4 × 4 subdivision](#8d4c--local-4--4-subdivision)** — Compare tile layouts using Standard in standalone research. Keep Enhanced for selective effects and Classic as the fallback and sharpness reference.
+**Next · [8D.5 — Visit nearer depths first](#8d5--c--visit-nearer-depths-first)** — Compare depth ordering on unsplit 8 × 8 with Standard in standalone research. Keep Enhanced for selective effects and Classic as the fallback and sharpness reference.
 
 ## Progress
 
@@ -53,8 +53,8 @@ Use **10 million animated points at 60 FPS** as a stress test to expose bottlene
 | 8D.3.6 | [Measure main-only rasterisation and outlines](#8d36--measure-main-only-rasterisation-and-outlines) | [Standard approved](#8d36-results) |
 | 8D.3.7 | [Restrict contour dispatch](#8d37--restrict-contour-dispatch) | [A approved](#8d37a-results) · [B approved](#8d37b-results) |
 | 8D · Binning | [Binning experiments](#binning-experiments) | [Wave strategy approved for research](archive/plan_00038_subgroup_and_wave_research.md#checkpoint-c-recommendation) · Alternatives conditional |
-| 8D.4 | [E · Reduce tile size](#8d4--e--reduce-tile-size) | [Measured](#8d4a-results) · [Global measured](#8d4b-results) · [Local next](#8d4c--local-4--4-subdivision) · [Adaptive](#8d4d--adaptive-subdivision) conditional |
-| 8D.5 | [C · Visit nearer depths first](#8d5--c--visit-nearer-depths-first) | Pending |
+| 8D.4 | [E · Reduce tile size](#8d4--e--reduce-tile-size) | [Measured](#8d4a-results) · [Global measured](#8d4b-results) · [Local measured](#8d4c-results) · [Adaptive measured](#8d4d-results) |
+| 8D.5 | [C · Visit nearer depths first](#8d5--c--visit-nearer-depths-first) | Next |
 | 8D.6 | [D · Reject hidden regions within a character](#8d6--d--reject-hidden-regions-within-a-character) | [Portable](#8d6a--establish-portable-rejection) first · [Wave experiments](#8d6b--test-wave-cooperation) |
 | 8D.7 | [F · Cache candidate batches](#8d7--f--cache-candidate-batches) | Conditional |
 | 8D review | [DX12 partial-grid shading](#dx12-partial-grid-shading) and [bottleneck review](#8d-review) | After tile selection · Before runtime adoption |
@@ -2304,13 +2304,95 @@ Paired change in microseconds at 1920 × 1080, Standard, 4× MSAA. Each cell giv
 
 ##### 8D.4c — Local 4 × 4 subdivision
 
-- [ ] Retain the global 8 × 8 lists. Classify candidates into the four quadrants they touch inside the workgroup. Preserve rank across quadrants and write each sample once. Compare against the unsplit control and 8D.4b.
-- [ ] Charge classification, repeated visits, local storage and synchronisation. Distinguish simultaneous quadrants from sequential scratch reuse. Check whether quadrant depth bounds could pay for this work in [8D.6](#8d6--d--reject-hidden-regions-within-a-character).
+- [x] Retain the global 8 × 8 lists. Classify candidates into the four quadrants they touch inside the workgroup. Preserve rank across quadrants and write each sample once.
+- [x] Compare against the unsplit control and 8D.4b.
+- [x] Charge classification, repeated visits, local storage and synchronisation. Distinguish simultaneous quadrants from sequential scratch reuse. Check whether quadrant depth bounds could pay for this work in [8D.6](#8d6--d--reject-hidden-regions-within-a-character).
+
+###### 8D.4c results
+
+**Recommendation · Keep unsplit 8 × 8 by default. Carry simultaneous quadrants into 8D.4d for large projected footprints.** Sequential reuse lost every GPU pair across the original four scenes. The smaller scratch allocation did not pay for the additional rounds and barriers. Leave that variant as a research control.
+
+Median paired change from unsplit 8 × 8 at 1080p in µs, Vulkan / DX12. Negative is faster. The crowd was a follow-up test of the simultaneous variant only. The last column is the separate [8D.4b comparison](#8d4b-results) against its own 8 × 8 control.
+
+| Scene | Simultaneous GPU Δ | Simultaneous serial Δ | Sequential GPU Δ | Global 4 × 4 GPU Δ |
+| --- | ---: | ---: | ---: | ---: |
+| Moving roster | +159 / +201 | +175 / +230 | +123 / +155 | +15 / +3 |
+| Full grid | +163 / +204 | +183 / +228 | +124 / +155 | +22 / 0 |
+| Partial grid | +273 / +194 | +310 / +231 | +303 / +200 | +341 / +344 |
+| Close-up | −29 / −62 | −8 / +7 | +9 / +17 | −20 / −50 |
+| Nearby crowd | −105 / −184 | −91 / −174 | — | — |
+
+- **Large footprints.** Simultaneous quadrants won 12/12 GPU pairs per API on both the close-up and nearby crowd. The crowd fell from 787 to 682 µs on Vulkan and 1,004 to 821 µs on DX12. Its paired GPU p95 improved by 136 / 195 µs. The single close-up gave no reliable DX12 serial gain. These are standalone renderer results.
+- **Small footprints.** The simultaneous variant lost all 12 GPU pairs per API on each remaining scene. It keeps the 8 px scan and scatter, but each parent reference incurs four logical visits. On the moving roster about 2.50 million checks produced 745,000 intersections. Shading alone added 136 / 204 µs. The measurements include clipping, repeated visits and barriers together. They do not measure physical memory transactions.
+- **Selector lead.** The [8D.4a medians](ref/plan_00025_tile_costs.csv) put projected widths at 10.95–15.11 px in the two winning scenes and 0.83–2.45 px in the losing scenes. Test an inexpensive per-actor width estimate against list length before choosing a threshold. Include mixed distances, camera motion and the cost of selecting a path. The gap between these fixtures does not establish a crossover.
+
+**Reproduction.** Use the [8D.4b setup and guard](#8d4b-results) with `RWR_TILE_PAIR=local` or `reuse`. Set `RWR_TILE_DEPTH=1` only for the untimed pilots. Repeat `local` with `RWR_CONTOUR_SCENE=crowd` at the default distance. See [paired measurements](ref/plan_00025_local_tile_pairs.csv) and [run summaries](ref/plan_00025_local_tile_summary.csv). Local logs are under `target/compute-rasterisation/795301c/local/`.
+
+- Release build SHA-256 prefix `9559d645`, RTX 5070 Ti, Vulkan and static DXC DX12, Standard, 4× MSAA. All nine paired preflights matched two 8 px allocations, 284–710 MiB combined. All 54 scene processes recovered. Peak observed board use above idle was 748 MiB.
+- Both supervised `verify_actor_tiles` controls passed before timings, including partial edges, equal-depth ties, opaque samples, empty quadrants and overflow rejection. All 432 audited frames matched the [8D.4a manifest](ref/plan_00025_tile_phases.csv) for reference totals, winners and images. All 2,880 checked warm-up hashes matched. The depth replay also matched the 4 px reference totals and touched pixel counts.
+- The locked release plugin suite passed 262 tests with 167 ignored. After a variable rename in the CPU diagnostic, formatting passed and release Clippy returned to the 45 existing warnings. No production changes.
+
+**Trial layout · `795301c` plus standalone changes.** Both variants run one 64-lane workgroup per 8 px parent and clip each reference against all four quadrants. No intermediate lists or extra global dispatches. Each surviving intersection keeps its original rank and writes only its own samples.
+
+| Packed variant | Lanes per quadrant | Workgroup winners | Barriers per group |
+| --- | ---: | ---: | ---: |
+| Unsplit 8 × 8 control | 64 per parent | 2 KiB | 1 |
+| `local` · Simultaneous | 16 | 2 KiB across four quadrants | 1 |
+| `reuse` · Sequential | 64 | 512 B reused four times | 7 including three clears |
+
+**[Depth opportunity](ref/plan_00025_quadrant_depth.csv) for 8D.6.** In the CPU replay, find the minimum winning reverse-Z depth only where all 64 samples have an owner in the same actor. Count the four coverage tests per touched pixel as avoidable only if the candidate is strictly behind that minimum. Using final winners gives an optimistic ceiling for this rule. A running bound may be incomplete or weaker when the candidate arrives.
+
+| Scene | Quadrant checks that overlap | Coverage tests per frame | At most avoidable |
+| --- | ---: | ---: | ---: |
+| Moving roster | 29.8% | 6.91 million | 10.1% |
+| Full grid | 29.9% | 7.80 million | 9.9% |
+| Partial grid | 38.9% | 21.16 million | 53.8% |
+| Close-up | 68.5% | 1.99 million | 79.8% |
+| Nearby crowd | 62.7% | 20.31 million | 76.8% |
+
+Both APIs matched the same four phases for every tested layout. The overlap counts match the [global 4 px reference totals](ref/plan_00025_tile_phases.csv). About seven in ten checks miss for the moving roster and full grid. Prioritise the partial grid, nearby crowd and close-up for depth rejection, with the simpler unsplit control on ordinary scenes. The percentage of tests skipped cannot predict frame time.
 
 ##### 8D.4d — Adaptive subdivision
 
-- [ ] Only if different workloads favour different layouts, try selecting local subdivision from an existing signal such as list length. Compare fixed and adaptive variants on moving cameras, mixed sizes and threshold crossings. Include selector cost and frame-time tails.
-- [ ] Keep 8 × 8 if the alternatives do not improve the whole frame beyond noise. Reserve 2 × 2 for evidence of substantial residual waste. Record the chosen layout before testing depth order.
+- [x] Implement the projected-width and list-length controls with the same parent lists, winners and dispatch as 8 × 8. Verify mixed distances and crossings against fixed shading.
+- [x] Compare fixed and adaptive variants on moving cameras, including selector cost and frame-time tails.
+- [x] Keep 8 × 8 if the alternatives do not improve the whole frame beyond noise. Reserve 2 × 2 for evidence of substantial residual waste. Record the chosen layout before testing depth order.
+
+**Controls.** The [four-way comparison](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/tests/standalone/raster/tiles/compact/surface/review/timing/culling/cases/verify/million/tier/fusion/strategy.rs) prebuilds four shading kernels and shares one runner. Every group has 64 lanes, 2 KiB of workgroup winners and one barrier. Both selectors keep the current frame independent of earlier choices.
+
+| Path | Where the decision happens | Extra work |
+| --- | --- | --- |
+| `Eight` | Always unsplit | Reference |
+| `Local` | Always four simultaneous quadrants | Each team clips the parent list |
+| `ByWidth` | Split actors at ≥8 px projected main voxel width, estimated at the posed bounds centre | CPU projection and 4 bytes uploaded per actor per frame, one additional read-only storage binding. Missing or invalid estimates use 8 × 8. |
+| `ByLength` | Split tiles with 1–32 references inclusive | GPU count check after scatter. No readback. |
+
+Both thresholds are hypotheses. One tile width falls in the gap between the 8D.4c workloads. The 32-reference cutoff covers the nearby crowd’s p95 list length. Do not assume these values are optimal.
+
+###### 8D.4d results
+
+**Retain unsplit 8 × 8 for 8D.5. Keep `ByLength` as the adaptive challenger.** It preserved most of the nearby crowd gain with less overhead on ordinary scenes. Neither selector improved the whole frame consistently on the moving roster or grids. Leave 2 × 2 deferred. Compare near-first ordering with the layout held fixed before combining optimisations.
+
+Changes from unsplit 8 × 8, median of 12 within-block differences at 1080p. Each cell shows Vulkan / DX12 in µs. Negative is faster. Use this run’s fixed controls for comparisons because the earlier trials ran in separate processes.
+
+| Scene | Fixed local GPU Δ | Width GPU Δ | Length GPU Δ | Length serial Δ |
+| --- | ---: | ---: | ---: | ---: |
+| Moving roster | +137 / +203 | +7 / +4 | +2 / −1 | +2 / +35 |
+| Full grid | +141 / +205 | +7 / +5 | +3 / 0 | −4 / −6 |
+| Partial grid | +187 / +202 | +42 / +37 | +6 / +5 | −25 / +12 |
+| Close-up | −32 / −62 | −31 / −60 | −13 / −52 | −32 / −7 |
+| Nearby crowd | −140 / −186 | −138 / −175 | −122 / −152 | −139 / −137 |
+| Mixed-distance sweep | −86 / −93 | −64 / −79 | −56 / −73 | −31 / −67 |
+
+- **Selection cost.** On the roster and grids, `ByWidth` chose unsplit throughout, yet GPU time rose by 4–42 µs. The diagnostic CPU planning interval including width flags and upload rose by 11–12 µs on Vulkan and 28–34 µs on DX12. `ByLength` used no extra binding or CPU upload. It split lists containing about 1% of references on the roster and full grid, 6.7% on the partial grid and 65% on the crowd. The partial-grid GPU loss exceeded the median absolute A/A difference of 2.5 / 0.9 µs.
+- **Nearby crowd.** Fixed local was fastest. The length selector won all 12 whole GPU and all 12 serial pairs per API. Its GPU p95 improved by 158 / 169 µs. Serial p95 changes were smaller than the A/A variation. On the close-up, both adaptive GPU improvements were repeatable but the DX12 serial change was within noise.
+- **[Camera sweep](ref/plan_00025_adaptive_sweep.csv).** Six actors per row at three depths, spaced 60 units apart. Camera distance factors of 270, 235, 215 and 255 moved the middle row across the width cutoff in both directions. The width path split 6, 12, 12 and 6 actors. Both selectors improved GPU medians at every phase. Length improved GPU p95 by 74 / 98 µs but serial median gains were within the 42 / 67 µs A/A spread. Fixed local won this sweep overall. The four phases do not establish a universal crossover or rule out stutter over longer moves.
+
+**Reproduction · `795301c` plus 8D.4c and 8D.4d changes.** Release SHA-256 prefix `b7ee70c8`. Same RTX 5070 Ti, Vulkan and static DXC DX12, Standard, 4× MSAA. See [trials](ref/plan_00025_adaptive_trials.csv), [summaries](ref/plan_00025_adaptive_summary.csv) and [selector counts and hashes](ref/plan_00025_adaptive_checks.csv). Logs under `target/compute-rasterisation/795301c/adaptive/`.
+
+1. Follow the [8D.4b setup](#8d4b-results) without `RWR_TILE_PAIR`. Add `crowd` and `sweep`. Run `preflight_adaptive_tiles` and charge both the width buffer and its upload. The six cases required 142–355 MiB each. Use the same 2,048 MiB peak, 2,048 MiB reserve and zero resize guard. Both `verify_actor_tiles` controls and all 24 scene processes recovered. Peak scene usage above idle was 553 MiB.
+2. Supervise `profile_adaptive_tiles --ignored --nocapture --test-threads=1` first with `RWR_FUSION_PILOT=1` and `RWR_TILE_LENGTHS=1`, then with both unset. The first four trials check the four paths. Timings use four A/A pairs then 12 balanced blocks of four paths. Each takes each position three times. Record 36 serial frames separately from the 36 diagnostic replays after 12 warm-ups. Compare trial medians and nearest-rank p95s.
+3. All 384 audited frames matched reference counts, winners and images. Use the [8D.4a manifest](ref/plan_00025_tile_phases.csv) for five scenes. The new sweep uses the CPU-checked unsplit pilot on each backend, also matched to the earlier `acfbb3db` pilot. All 2,688 checked warm-up images matched. Formatting passed, 262 locked release plugin tests passed with 169 ignored and release Clippy reported 45 existing warnings outside the edited files. No production changes.
 
 #### 8D.5 — C · Visit nearer depths first
 
@@ -2491,6 +2573,8 @@ Follow the [7D decision](#7d-results). Use 7A’s posed character bounds and exa
 | 8D.3 · Traversal | [Vulkan and DX12 comparisons](#8d3-results) · `e0d501f` | Packed B approved for small footprints on supported devices. [Profiling](#8d35--profile-binning-and-cpu-poses) is next. |
 | 8D.4a · Tile costs | [Measured](#8d4a-results) on `eb56b97` plus diagnostics · 32 supervised processes | Compare global 4 × 4 on the moving roster and full grid with negative controls. No tile change adopted. |
 | 8D.4b · Global tiles | [Measured](#8d4b-results) on `fe20dc8` plus test changes · 1080p on Vulkan and DX12 | Recommend keeping global 8 × 8. Test local subdivision next. |
+| 8D.4c · Local subdivision | [Measured](#8d4c-results) on `795301c` plus test changes · 1080p on Vulkan and DX12 | Recommend unsplit 8 × 8 as control and simultaneous quadrants for the adaptive trial. |
+| 8D.4d · Adaptive tiles | [Measured](#8d4d-results) on `795301c` plus 8D.4c–d · six scenes on two APIs | Retain unsplit 8 × 8 for depth ordering. Recommend length for further adaptive trials. |
 | D · Scale and frame time | | |
 | E · Integration and reuse | | |
 

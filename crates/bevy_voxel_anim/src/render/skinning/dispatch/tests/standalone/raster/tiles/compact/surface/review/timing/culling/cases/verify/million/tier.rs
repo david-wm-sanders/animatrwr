@@ -210,8 +210,8 @@ impl Tier {
                 if matches!(self.review, Review::Cowboy { .. }) {
                     plan.reserve_close_up(limits);
                 }
-                if self.raster != RasterTiles::Eight {
-                    plan.subdivide(self.raster, limits);
+                if self.raster.bins() != RasterTiles::Eight {
+                    plan.subdivide(self.raster.bins(), limits);
                 }
                 plan
             })
@@ -535,6 +535,7 @@ struct Runner {
     bins: Option<selector::Bins>,
     fused: bool,
     status: Buffer,
+    split_flags: Option<Buffer>,
 }
 
 impl Runner {
@@ -628,6 +629,7 @@ impl Runner {
             stream,
             bins: None,
             fused,
+            split_flags: None,
             status,
         }
     }
@@ -789,6 +791,7 @@ impl Runner {
             if pilot && matches!(tier.review, Review::Grid { .. }) {
                 review::report_selection(step, &scenes[0]);
             }
+            self.prepare_tiles(tier, gpu, &scenes[0], step, pilot);
             let plans = tier.plans(&scenes, &gpu.0.limits(), self.bins.as_ref());
             parts.mark(|c| &mut c.plans);
             self.stream
