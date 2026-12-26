@@ -1,6 +1,6 @@
 # animatrwr — Vulkan subgroups and DX12 waves
 
-**Status** — Checkpoint A approved · 3B.6c approved · 4C and automatic selection approved · 4D and 4E approved · Stage 5 complete · Checkpoint C approved · Stage 6 complete · Checkpoint D approved · Stages 7A and 7B complete · 7C next · Independent of [Plan 25, Stage 7D](plan_00025_compute_rasterisation.md#7d--test-hierarchical-depth-rejection)
+**Status** — Checkpoint A approved · 3B.6c approved · 4C and automatic selection approved · 4D and 4E approved · Stage 5 complete · Checkpoint C approved · Stage 6 complete · Checkpoint D approved · Stage 7 complete · Checkpoint E approved · Independent of [Plan 25, Stage 7D](plan_00025_compute_rasterisation.md#7d--test-hierarchical-depth-rejection)
 
 Can nearby shader invocations share enough work to make a previously expensive rendering strategy worthwhile? Start with the measured cost of projection. Revisit culling, atomic contention and tile construction only where the workload offers a reason to expect a gain.
 
@@ -19,7 +19,7 @@ A subgroup (Vulkan) or wave (DX12) lets active invocations within a workgroup ex
 | 4E | [Can we remove the global offset dispatch?](#4e--investigate-the-global-offset-dispatch) | [A approved](#4e-results--block-relative-offsets) |
 | 5 | [Should any variant ship?](#stage-5--review-cost-and-portability) | [Measured](#stage-5-results--complete-strategies) · C approved |
 | 6 | [Can adjacent pixels share jump flood and blur reads?](#stage-6--share-jump-flood-and-blur-reads) | [6A verified](#6a-results--outline-controls) · [6B approved](#6b-results--horizontal-exchange) · [6C approved](#6c-results--independent-blur-axes) · [6D approved](#6d-results--cost-and-portability) · D signed off |
-| 7 | [Where does Standard spend its contour time?](#stage-7--profile-and-optimise-standard-contours) | [7A complete](#7a--separate-contour-work-from-storage) · [7B complete](#7b--test-the-dominant-cost) · [7C next](#7c--verify-the-whole-view) · E |
+| 7 | [Where does Standard spend its contour time?](#stage-7--profile-and-optimise-standard-contours) | [7A complete](#7a--separate-contour-work-from-storage) · [7B complete](#7b--test-the-dominant-cost) · [7C complete](#7c--verify-the-whole-view) · [E signed off](#7c-whole-view-results) |
 
 ## Stage 1 — Qualify the shader path
 
@@ -466,7 +466,7 @@ Test these independently of the proposed 3B.6b selector. Hold tile count and sca
 
 #### 4A results · Outline queue
 
-**Approved.** Retain Standard early rejection for ordinary gameplay and the existing compact queue for heavily padded layouts. Keep the wave append as an experimental control. Grouping reservations changed the median contour interval by less than 2 µs in every case. Skipping large numbers of padded groups mattered much more.
+**Original search.** Stage 4A approved early rejection for ordinary gameplay and the compact queue for heavily padded layouts. [Checkpoint E](#7c-whole-view-results) supersedes this dispatch choice for ordered Standard contours. Keep the wave append as an experimental control. Grouping reservations changed the median contour interval by less than 2 µs in every case. Skipping large numbers of padded groups mattered much more.
 
 Median contour time in µs including clear, list construction and indirect dispatch where applicable. Each pair gives **Vulkan / DX12**.
 
@@ -1108,9 +1108,71 @@ Both paths now use the ordered search on one allocation. A uses early rejection.
 
 ### 7C — Verify the whole view
 
-- [ ] Repeat supervised release A/A and balanced A/B runs on Vulkan and DX12. Report contour and store, resolve, whole GPU and serial median and p95, scratch and worst regression. Check the portable path, then 4K if the memory guard allows it.
+- [x] Check the portable path on Vulkan and DX12 against Stage 5 at 1080p. Confirm winner and image parity for the original and ordered searches.
+- [x] Preflight the same five views at 4K with fixed point counts. Review scratch, binding limits and available memory before GPU admission. Establish a portable reference per backend.
+- [x] Repeat supervised release A/A and balanced A/B runs on both APIs at 1080p and at 4K where admitted. Hold dispatch fixed per 7B.
+- [x] Report contour and store, resolve, whole GPU and serial median and p95, scratch and worst regression. Compare with control noise before Checkpoint E.
 
-**Checkpoint E** — Retain a change only if the full view improves beyond control variation with matching images. Record any scene-specific trade-offs before proposing a default.
+#### 7C qualification
+
+Base `4bf7f1f` plus the [7C harness](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/tests/standalone/raster/tiles/compact/surface/review/timing/culling/cases/verify/million/tier/fusion/strategy.rs), release executable SHA-256 prefix `ec283952`. Reuse 7B's five views, 4× MSAA, controller, driver and dispatch choices. The original and ordered searches use the same bindings and dispatch dimensions. The queue is off throughout.
+
+- Run `preflight_contour_search` with `--ignored --nocapture --test-threads=1` and the [7A scene variables](#7a-results--standard-contours), omitting `RWR_CONTOUR_COST`. Set `RWR_CONTOUR_COMPARE=search`. Add `RWR_CONTOUR_4K=1` for 3840 × 2160 with unchanged actors, point count, poses and framing. Keep the 2,048 MiB layout ceiling and check device limits again before allocation.
+- Run supervised `profile_contour_compare` pilots with `RWR_FUSION_PILOT=1`. Start with `RWR_STRATEGY_DISABLE=all` to force split selection without subgroups or 64-bit atomic operations. Repeat without that flag for strategy A. Both searches and both paths matched every [Stage 5](ref/plan_00038_strategy_review.csv) winner and resolved-image hash on their own backend at 1080p. Forced fallback on the same card checks portability of the code path. It does not characterise older hardware.
+- The [qualification manifest](ref/plan_00038_contour_qualification.csv) records one row per phase, view, resolution and backend. At 4K, use the original search on the portable device as the new reference. Both searches matched it on both paths. All 40 pilot processes recovered. No historical captures needed regeneration.
+
+**Memory.** The GPU reported 13,757 MiB free before the series. Reserve 2,048 MiB, with peak growth allowances of 2,048 MiB at 1080p and 4,096 MiB at 4K. Each process holds one fixed view without resize overlap. The largest CPU estimate was 1,034.7 MiB for the 4K partial grid, including two 342.9 MiB sample buffers. Each 4K colour or opaque depth buffer uses 126.6 MiB. Both sizes fit the device binding limit. Observed board growth includes driver and validation costs and peaked at 1,459 MiB in the pilots.
+
+| 4K workload | Estimated total MiB | Binning scratch MiB | Saved samples MiB |
+| --- | ---: | ---: | ---: |
+| Close-up | 370.2 | 0.62 | 25.38 |
+| Full grid | 474.2 | 9.15 | 59.72 |
+| Partial grid | 1,034.7 | 8.67 | 342.90 |
+| 1 M · Many | 698.1 | 16.21 | 161.91 |
+| 1 M · Dense | 639.1 | 16.03 | 132.12 |
+
+Both searches stage 576 depths (2,304 bytes per workgroup) and use the same output and scratch buffers. Early rejection also uses four shared header words per workgroup. Rings add no explicit buffer or workgroup storage. Register occupancy and spilling were not measured.
+
+#### 7C whole-view results
+
+A uses the original nested search and B uses nearest-first rings. [All 160 pairs](ref/plan_00038_contour_view_pairs.csv) and [the 20 workload summaries](ref/plan_00038_contour_view_summary.csv) include contour and store, resolve, whole GPU and serial medians and p95, paired deltas, control variation and memory estimates. Times in the table are µs. Each entry shows A → B. The GPU percentage is the median of eight paired changes. GPU wins count pairs with a lower median for B.
+
+| Height | View | API | Contour and store | Whole GPU | Serial | GPU change | GPU wins |
+| --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
+| 1080p | Close-up | Vulkan | 45 → 29 | 217 → 202 | 409 → 380 | −6.9% | 8/8 |
+| 1080p | Close-up | DX12 | 62 → 32 | 257 → 228 | 539 → 512 | −11.4% | 8/8 |
+| 1080p | Full grid | Vulkan | 287 → 113 | 572 → 398 | 964 → 787 | −30.4% | 8/8 |
+| 1080p | Full grid | DX12 | 403 → 159 | 724 → 481 | 1,166 → 903 | −33.6% | 8/8 |
+| 1080p | Partial grid | Vulkan | 708 → 425 | 1,223 → 937 | 1,690 → 1,394 | −23.2% | 8/8 |
+| 1080p | Partial grid | DX12 | 1,256 → 895 | 2,052 → 1,687 | 2,796 → 2,273 | −17.8% | 8/8 |
+| 1080p | 1 M · Many | Vulkan | 741 → 303 | 1,502 → 1,064 | 2,650 → 2,178 | −29.1% | 8/8 |
+| 1080p | 1 M · Many | DX12 | 994 → 341 | 1,869 → 1,215 | 3,057 → 2,333 | −35.0% | 8/8 |
+| 1080p | 1 M · Dense | Vulkan | 445 → 203 | 1,198 → 955 | 1,578 → 1,308 | −20.6% | 8/8 |
+| 1080p | 1 M · Dense | DX12 | 593 → 224 | 1,411 → 1,043 | 1,859 → 1,454 | −26.0% | 8/8 |
+| 2160p | Close-up | Vulkan | 119 → 94 | 571 → 540 | 889 → 859 | −4.8% | 7/8 |
+| 2160p | Close-up | DX12 | 184 → 138 | 708 → 661 | 1,071 → 1,020 | −6.6% | 8/8 |
+| 2160p | Full grid | Vulkan | 528 → 266 | 1,069 → 808 | 1,570 → 1,270 | −24.4% | 8/8 |
+| 2160p | Full grid | DX12 | 800 → 423 | 1,472 → 1,097 | 2,040 → 1,630 | −25.5% | 8/8 |
+| 2160p | Partial grid | Vulkan | 1,887 → 1,302 | 3,877 → 3,281 | 5,626 → 4,966 | −15.5% | 8/8 |
+| 2160p | Partial grid | DX12 | 3,903 → 3,161 | 7,659 → 6,046 | 9,363 → 8,270 | −21.2% | 8/8 |
+| 2160p | 1 M · Many | Vulkan | 1,841 → 798 | 5,374 → 3,812 | 7,096 → 5,658 | −29.1% | 8/8 |
+| 2160p | 1 M · Many | DX12 | 2,472 → 875 | 5,945 → 4,291 | 8,352 → 6,395 | −27.8% | 8/8 |
+| 2160p | 1 M · Dense | Vulkan | 2,620 → 2,632 | 6,366 → 6,123 | 7,354 → 7,211 | −0.8% | 4/8 |
+| 2160p | 1 M · Dense | DX12 | 2,653 → 2,630 | 6,732 → 6,618 | 7,706 → 7,708 | −1.7% | 5/8 |
+
+**Results and limits**
+
+- B won 152 of 160 whole GPU pairs and 154 of 160 serial pairs. The median paired GPU improvement exceeded A/A variation for all ten 1080p cases and eight of ten 4K cases. Full-grid GPU time improved 30–34% at 1080p and 24–26% at 4K. The DX12 partial grid remains more expensive than Vulkan. The separate shading question at Checkpoint C stays open.
+- **4K Dense remains inconclusive.** Five characters sharing one million points gave mixed GPU wins (4/8 Vulkan, 5/8 DX12). Median paired savings of 49 and 116 µs fell within 314 and 303 µs of A/A variation respectively. The largest median contour slowdown was 8.7 µs there on Vulkan, also within 33.7 µs of variation. The 500-character Many layout improved on both APIs at both resolutions.
+- **Resolve and tails.** At 1080p on DX12, resolve cost 0.26 µs more on Many and 0.91 µs more on Dense, above 0.15 and 0.13 µs of variation. Whole GPU medians still improved 35% and 26%. No workload had a slower paired median for whole GPU or serial time. The largest paired p95 increases were 512 µs GPU and 372 µs serial on DX12 4K Dense, within 788 and 592 µs of control variation. Its worst individual GPU pair was 679 µs slower at the median and 1,450 µs slower at p95. Keep the tails visible when comparing future changes.
+
+**Timing protocol.** Remove both pilot and device overrides, then run the same five workloads on strategy A. Run Vulkan followed by DX12, then DX12 followed by Vulkan with `RWR_REVERSE_CONTOURS=1`. Each process verifies both paths, compares the reference with itself four times, then collects four balanced A/B pairs per 7B. Each trial uses 12 warm-ups, 36 serial frames and a separate 36-frame timestamp replay. Hash checks and pilot readbacks are outside the clocks. The serial measurement includes CPU work and waiting for the GPU. It does not predict presented FPS.
+
+Within each pair calculate median and nearest-rank p95 per trial. Summarise each metric by the median across pairs. Compare signed B − A differences with the median absolute A/A difference. A positive value indicates a slowdown. Treat p95 as exploratory because a 36-frame trial uses the second slowest frame. Keep the original 7B controls and this study separate.
+
+**Verification.** All 80 supervised processes completed both boundaries and recovered. Peak board growth across the series was 493 MiB at 1080p and 1,476 MiB at 4K. Logs under `target/subgroups/4bf7f1f/whole-view/` include the ten CPU preflights. The locked release suite passed 257 tests with 164 ignored. Formatting passed. Release Clippy retained the existing 45 warnings.
+
+**Checkpoint E · Signed off.** Use nearest-first rings for Standard in standalone research. Keep early rejection for both grids and the close-up, and direct dispatch for the million-point layouts. Retain the portable fallback. Keep the original search and compact queue as experimental controls. The 4K Dense timings remain inconclusive on both backends, so keep one search strategy across the tested layouts. Production rendering, Enhanced glow and Classic remain unchanged.
 
 ## Review log
 
@@ -1136,4 +1198,4 @@ Both paths now use the ordered search on one allocation. A uses early rejection.
 | 6B · Final jump | [Paired trials](ref/plan_00038_jump_exchange.csv) on both backends | Approved direct reads. Defer wider jumps and test blur separately. |
 | 6C · Blur | [Paired timings](ref/plan_00038_blur_exchange.csv) and [parity](ref/plan_00038_blur_parity.csv) | Approved direct reads on both axes. |
 | D · Jump flood and blur | `ad40de3` plus [6D](#6d-results--cost-and-portability) · 48 supervised processes | Signed off. Retain direct reads for jump flooding and both blur axes. |
-| E · Standard contours | | |
+| E · Standard contours | `4bf7f1f` plus [7C](#7c-whole-view-results) · 80 supervised processes · 160 timing pairs | Approved nearest-first Standard with 7B dispatch for standalone research. Retain the portable fallback. No special case for 4K Dense. |

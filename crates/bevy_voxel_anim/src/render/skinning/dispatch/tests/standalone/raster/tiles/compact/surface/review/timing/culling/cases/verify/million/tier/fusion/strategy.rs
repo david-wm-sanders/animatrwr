@@ -52,13 +52,43 @@ fn strategy_a(pipes: &Pipelines, tier: &Tier, trial: Trial) -> Runner {
     runner
 }
 
+// 7C scales only the viewport. The fixed-density tier would change both
+// point count and framing. Preflight and GPU runs must plan the same view.
+fn contour_workload() -> (Tier, Trial) {
+    let (mut tier, trial) = workload();
+    if std::env::var_os("RWR_CONTOUR_4K").is_some() {
+        assert_eq!(tier.size, HD);
+        assert_eq!(tier.pages, 1);
+        tier.size = HD * 2;
+    }
+    eprintln!(
+        "contour_view,{},{},{}",
+        tier.size.x,
+        tier.size.y,
+        tier.case.fixture.jobs.len()
+    );
+    (tier, trial)
+}
+
+#[test]
+#[ignore = "CPU-only capacity check for Standard contour comparisons"]
+fn preflight_contour_search() {
+    let (tier, _) = contour_workload();
+    let limits = wgpu::Limits {
+        max_storage_buffer_binding_size: CEILING,
+        max_buffer_size: CEILING,
+        ..default()
+    };
+    tier.capacity(&limits);
+}
+
 // Allocate for the larger path before timing. The dispatch comparison
 // swaps in early rejection for A. Both searches use the same dispatch.
 #[test]
 #[ignore = "Plan 38 supervised Standard contour dispatch or neighbourhood comparison"]
 fn profile_contour_compare() {
     profile_with_device(device, |app, pipes| {
-        let (mut tier, mut trial) = workload();
+        let (mut tier, mut trial) = contour_workload();
         let mode = std::env::var("RWR_CONTOUR_COMPARE").unwrap();
         match mode.as_str() {
             "queue" | "ring-queue" | "queued-search" => {
@@ -70,7 +100,26 @@ fn profile_contour_compare() {
             "search" => {}
             _ => panic!("select queue, ring-queue, search or queued-search"),
         }
-        let mut runner = strategy_a(pipes, &tier, trial);
+        // Use the Stage 5 fallback without constructing wave pipelines on
+        // unsupported devices. Compare both searches on the same traversal.
+        let gpu = &pipes.renderer.gpu;
+        let available = gpu.0.features();
+        let packed =
+            available.contains(Features::SHADER_INT64 | Features::SHADER_INT64_ATOMIC_ALL_OPS);
+        let mut runner = if packed && available.contains(Features::SUBGROUP) {
+            eprintln!("contour_path,strategy-a");
+            strategy_a(pipes, &tier, trial)
+        } else {
+            assert_eq!(mode, "search");
+            if !packed {
+                trial.traversal = Traversal::Split;
+            }
+            eprintln!("contour_path,portable,packed={packed}");
+            let mut portable = Runner::new(&tier, pipes, trial);
+            portable.configure_bins(pipes, selector::Mode::Portable);
+            verify_scan(gpu, &portable.stream.live);
+            portable
+        };
         let mut orders = [[0, 1], [1, 0], [1, 0], [0, 1]];
         if std::env::var_os("RWR_REVERSE_CONTOURS").is_some() {
             for pair in &mut orders {

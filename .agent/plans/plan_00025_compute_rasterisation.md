@@ -2031,6 +2031,8 @@ Consider winner masks only if many nonempty lists produce no winners. Consider s
 
 ##### 8D.3.7B results
 
+**Follow-up.** [Plan 38, Checkpoint E](plan_00038_subgroup_and_wave_research.md#7c-whole-view-results) approved nearest-first Standard contours for standalone research. With that search, early rejection beat the compact queue on both grids. Keep the queue as a comparison. The results below describe the original search.
+
 [Plan 38, 4A](plan_00038_subgroup_and_wave_research.md#4a-results--outline-queue) reproduced the partial-grid gain with one renderer resident. Reserving slots once per wave changed contour time by less than 2 µs across the five Standard scenes. Keep the individual append as the compact control.
 
 [Full comparison](ref/plan_00025_contour_compact.csv) · base `b710ca4` plus the standalone experiment. Dense launches the padded rectangle per actor and sample. A launches the same rectangle and skips filtering empty neighbourhoods. B builds the list once for four samples and launches only those contour groups that pass A’s test. B still dispatches the smaller list-building kernel over padded rectangles.
