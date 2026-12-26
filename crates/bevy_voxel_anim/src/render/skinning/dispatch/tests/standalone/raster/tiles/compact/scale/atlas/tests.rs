@@ -440,6 +440,7 @@ fn inspect_rejection(renderer: &Rasteriser, k: &Kernels, depth: &Buffer) {
 #[test]
 #[ignore = "supervised GPU storage checks, no animation assets required"]
 fn verify_actor_tiles() {
+    use live::ordering::cooperation::{self, Trial};
     assert!(std::env::var_os("RWR_GPU_GUARD").is_some());
     let renderer = Rasteriser::build(grid::axes(), false);
     let gpu = &renderer.gpu;
@@ -507,6 +508,27 @@ fn verify_actor_tiles() {
             inspect_edge(&renderer, &main, &depth, Style::Main, bins);
             eprintln!("verified_quadrant,{shape:?}");
             app.update();
+        }
+        if cooperation::supported(gpu.0.features()) {
+            for trial in [
+                Trial::Wave,
+                Trial::Later,
+                Trial::Vote,
+                Trial::Lockstep,
+                Trial::Combine,
+            ] {
+                main.packed = Some(kernel(
+                    gpu,
+                    DISTRIBUTE,
+                    "shade_candidates",
+                    Some(&trial.flags("PACKED")),
+                ));
+                inspect_main(&renderer, &main, &depth, RasterTiles::Eight);
+                inspect_edge(&renderer, &main, &depth, Style::Main, RasterTiles::Eight);
+                inspect_rejection(&renderer, &main, &depth);
+                eprintln!("verified_wave,{trial:?}");
+                app.update();
+            }
         }
     }
     supervision::boundary(&mut app, "after").unwrap();

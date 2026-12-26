@@ -4,7 +4,7 @@
 
 Use **10 million animated points at 60 FPS** as a stress test to expose bottlenecks. Choose production behaviour for typical gameplay, where we expect substantially fewer visible points. Weigh readability, effects, frame-time stability and memory on representative scenes. An outline style can justify a higher cost there even if it misses the stress target.
 
-**Next · [8D.6b — Test wave cooperation](#8d6b--test-wave-cooperation)** — Keep unsorted packed B as the baseline. Use the [portable reduction](#8d6a-results) as a control. Keep Enhanced for selective effects and Classic as the fallback and sharpness reference.
+**Next · [DX12 partial-grid shading](#dx12-partial-grid-shading)** — Retain unsorted packed B after [8D.6b](#8d6b-results). Defer shared candidate caching. Keep Enhanced for selective effects and Classic as the fallback and sharpness reference.
 
 ## Progress
 
@@ -55,8 +55,8 @@ Use **10 million animated points at 60 FPS** as a stress test to expose bottlene
 | 8D · Binning | [Binning experiments](#binning-experiments) | [Wave strategy approved for research](archive/plan_00038_subgroup_and_wave_research.md#checkpoint-c-recommendation) · Alternatives conditional |
 | 8D.4 | [E · Reduce tile size](#8d4--e--reduce-tile-size) | [Measured](#8d4a-results) · [Global measured](#8d4b-results) · [Local measured](#8d4c-results) · [Adaptive measured](#8d4d-results) |
 | 8D.5 | [C · Visit nearer depths first](#8d5--c--visit-nearer-depths-first) | [Measured](#8d5-results) · recommend unsorted |
-| 8D.6 | [D · Reject hidden regions within a character](#8d6--d--reject-hidden-regions-within-a-character) | [Portable measured](#8d6a-results) · [Wave experiments next](#8d6b--test-wave-cooperation) |
-| 8D.7 | [F · Cache candidate batches](#8d7--f--cache-candidate-batches) | Conditional |
+| 8D.6 | [D · Reject hidden regions within a character](#8d6--d--reject-hidden-regions-within-a-character) | [Portable measured](#8d6a-results) · [Waves measured](#8d6b-results) |
+| 8D.7 | [F · Cache candidate batches](#8d7--f--cache-candidate-batches) | Deferred |
 | 8D review | [DX12 partial-grid shading](#dx12-partial-grid-shading) and [bottleneck review](#8d-review) | After tile selection · Before runtime adoption |
 | 8E | [Probe higher tiers where safe](#8e--probe-higher-tiers-where-safe) | Conditional |
 | 8F | [Verify and review](#8f--verify-and-review) | Pending · D |
@@ -2476,12 +2476,57 @@ Whole GPU changes in µs, Vulkan / DX12. The first two timing columns use the or
 
 ##### 8D.6b — Test wave cooperation
 
-- [ ] **Depth reduction.** Reduce coverage and conservative minimum depth within each wave, then combine across the workgroup. Verify inactive lanes, incomplete waves and uncovered samples against 8D.6a.
-- [ ] **Early termination.** Vote on whether all remaining candidates are provably hidden. Require agreement across waves before ending work for a whole tile. Keep barriers uniform and preserve possible ties.
-- [ ] **Cooperative winners.** Measure how often lanes target the same actor, pixel and MSAA sample in the same round. Where collisions are common, combine those writes by maximum depth then rank before one elected lane issues the atomic update. Compare independently against packed B, including mixed destinations and subgroup overhead.
-- [ ] Use [Plan 38’s capability checks](archive/plan_00038_subgroup_and_wave_research.md#stage-1--qualify-the-shader-path). Keep the portable path and check operation support separately from packed atomic support. Do not assume 32 lanes or native 64-bit wave reductions.
+- [x] **Depth reduction.** Reduce coverage and conservative minimum depth within each wave, then combine across the workgroup. Verify inactive lanes, incomplete waves and uncovered samples against 8D.6a.
+- [x] **Early termination.** Vote on whether all remaining candidates are provably hidden. Require agreement across waves before ending work for a whole tile. Keep barriers uniform and preserve possible ties.
+- [x] **Cooperative winners.** Measure how often lanes target the same actor, pixel and MSAA sample in the same round. Where collisions are common, combine those writes by maximum depth then rank before one elected lane issues the atomic update. Compare independently against packed B, including mixed destinations and subgroup overhead.
+- [x] Use [Plan 38’s capability checks](archive/plan_00038_subgroup_and_wave_research.md#stage-1--qualify-the-shader-path). Keep the portable path and check operation support separately from packed atomic support. Do not assume 32 lanes or native 64-bit wave reductions.
+
+###### 8D.6b results
+
+**Decision · Keep unsorted packed B.** The GPU had opportunities to skip tests and combine writes, especially at close range. None of the three strategies consistently reduced frame time. Keep these variants in standalone research. The ordinary [shading loop](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/tests/standalone/raster/tiles/compact/scale/atlas/distribute.wesl) already loads each candidate once per tile reference per lane and reuses it across samples. Check for actual reuse before spending 1.5 KiB and barriers on [8D.7](#8d7--f--cache-candidate-batches). Neighbouring workgroups cannot share that scratch. Prioritise [DX12 partial-grid shading](#dx12-partial-grid-shading) if there is no evidence for staging.
+
+**Paired whole GPU frame differences in µs, Vulkan / DX12.** Negative is faster. A/A is the median absolute difference between identical runs. The second comparison isolates the reduction itself. All other changes include any ordering cost relative to unsorted packed B.
+
+| Scene | A/A | Wave vs portable | Wave at 8 | Later at 16 | Vote | Lockstep | Combine |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Close-up | +1.7 / +1.0 | −0.3 / +2.0 | +8.4 / +35.4 | −0.3 / +16.4 | +5.7 / +36.9 | −7.1 / +0.1 | +36.9 / +14.5 |
+| Full grid | +0.4 / +1.0 | +1.4 / −0.4 | +57.8 / +97.4 | +57.6 / +96.5 | +68.0 / +113.9 | −0.7 / −0.6 | +68.4 / +39.2 |
+| Mixed motion | +0.9 / +0.7 | +1.5 / −1.6 | +56.7 / +94.0 | +56.9 / +94.4 | +64.7 / +110.7 | −1.3 / −0.3 | +70.8 / +37.1 |
+| Partial grid | +1.0 / +1.1 | +15.8 / −3.4 | +110.5 / +302.2 | +105.6 / +296.6 | +119.9 / +355.7 | +9.4 / +15.8 | +152.2 / +68.1 |
+| Nearby crowd | +2.6 / +3.2 | +8.1 / +13.6 | +60.6 / +178.4 | −5.2 / +97.4 | +54.5 / +191.1 | −25.3 / +38.5 | +261.4 / +125.6 |
+| Distance sweep | +26.4 / +56.2 | +7.7 / +9.6 | +106.2 / +167.8 | +53.8 / +115.2 | +100.9 / +176.7 | +6.4 / +21.8 | +173.1 / +93.1 |
+
+- Wave won 29/96 pairs against portable and 2/96 against Original. Later beat Wave in 80/96 but beat Original in just 9/96. On the Vulkan crowd its 5.2 µs saving had only five wins in eight pairs and the paired p95 rose 9.9 µs.
+- Vote ended 71% of eligible close-up tiles early. It still had to read the entire suffix to prove safety. It beat Wave in 30/96 pairs and Original in one. The partial grid paid 356 µs on DX12 over Original. This experiment does not isolate the separate offset issue.
+- Combine lost all 96 GPU pairs against both Lockstep and Original. Lockstep alone won 48/96 against Original. It won all eight Vulkan close-up pairs with a median saving of 7.1 µs, but the corresponding DX12 result was within A/A variation. On the nearby crowd it saved 25.3 µs on Vulkan and cost 38.5 µs on DX12. The sweep had particularly noisy A/A timings. Serial medians increased in every scene on both APIs for Wave, Vote and Combine.
+
+**Audited work, pooled across both APIs and pilot runs.** The first two columns measure coverage tests avoided. Exits count only tiles with more than eight references. A nonempty wave round handles one sample index. A collision means some lanes shared a destination. A mixed round contains several destinations and may also have collisions. Ideal assumes one atomic per distinct destination in that round at zero grouping cost. Combine actually merges one destination.
+
+| Scene | Wave | Later | Vote exits | Collision | Mixed | Ideal write reduction | Actual reduction |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Close-up | 47.14% | 27.46% | 70.57% | 80.54% | 70.75% | 49.00% | 38.07% |
+| Full grid | 0.00% | 0.00% | 0.00% | 61.46% | 83.99% | 34.48% | 6.54% |
+| Mixed motion | 0.00% | 0.00% | 0.00% | 61.02% | 84.13% | 33.82% | 6.42% |
+| Partial grid | 0.28% | 1.81% | 0.00% | 63.98% | 87.09% | 25.88% | 4.72% |
+| Nearby crowd | 38.86% | 33.24% | 42.81% | 71.59% | 74.44% | 38.27% | 25.03% |
+| Distance sweep | 27.71% | 33.39% | 24.56% | 64.74% | 75.74% | 33.19% | 18.34% |
+
+**Implementation.** Release build `444f7c23` uses `e0e4cf4` plus these standalone changes. Check [Plan 38](archive/plan_00038_subgroup_and_wave_research.md#stage-1--qualify-the-shader-path) hardware prerequisites on the RTX 5070 Ti. These runs used `7890d45f` with native and force-disabled features. Both APIs reported 32 active lanes in full waves and one remaining lane in a 33-thread group. The shaders use 32-bit wave operations, ordinary workgroup barriers and packed 64-bit winner atomics. The feature check requires subgroup and packed atomic support independently. The portable comparison here still uses packed B.
+
+- **Wave** keeps the [portable](#8d6a-results) eight-reference split. Each wave reduces the farthest sample depth per pixel into four quadrant minima. The elected lane publishes only represented quadrants. A missing sample contributes zero. The audit compares every bound to the portable reduction on the same list. **Later** moves the split to 16 references.
+- **Vote** also reads the maximum depth of the remaining references while processing the first eight. Every pixel in every wave must have all four winners strictly nearer for a tile to stop. Holes and ties veto the exit. Only the audit replays skipped references to verify the bound before taking the same exit.
+- **Lockstep** walks clipped pixels and sample numbers together on the unsorted list. **Combine** selects one destination per round, reduces maximum depth then maximum rank among those tied at that depth and issues one atomic there. Other destinations still compete directly. Two 32-bit pixel masks count all distinct destinations for an ideal upper bound. Shorter footprints and unused lanes participate with neutral values.
+
+**Reproduce.** Use the [8D.6a setup](#8d6a-results) with `profile_shading_waves --ignored --nocapture --test-threads=1`. Use the same six 1080p scenes, Standard contours, 8 × 8 tiles, 4× MSAA and local offsets. Preflight the extra list and 136 B of counters. All eight paths share a process. Run `verify_actor_tiles` first, then `RWR_FUSION_PILOT=1` with the two crossing layouts and each scene. Unset it for timings. The timed process repeats the audit, then runs four A/A pairs and eight balanced blocks. Every path occupies every position once and follows each other path once within blocks. Each trial has 12 warm-ups, 36 serial frames and a separate 36-frame diagnostic replay. No counters in timed shaders.
+
+- [Trials](ref/plan_00025_wave_shading_trials.csv) and [paired results](ref/plan_00025_wave_shading_summary.csv) use µs. `build` measures ordering and `kernel` estimates shading after subtracting ordering per diagnostic frame. `_vs_control_us` uses the named control and `_delta_us` uses Original. Treat the 36-frame p95 as descriptive.
+- [Depth checks](ref/plan_00025_wave_shading_checks.csv) and [write counts](ref/plan_00025_wave_shading_writes.csv) record four phases twice per API. Only Vote collects exit counts. Lockstep and Combine use original scatter order. Wave, Later, Vote and Portable all include the near-first ordering cost. Scatter order can vary within a bucket, so the portable bounds check runs inside each wave audit on the very same list.
+- All 768 audited scene images, winners and reference counts agreed with the [8D.4d manifest](ref/plan_00025_adaptive_checks.csv) on their respective APIs. All 3,456 checked warm-up images matched with counters disabled. The 128 overlapping-actor images and individual page winners matched the [8D.6a crossing controls](ref/plan_00025_reject_cross.csv) across one and two pages. The synthetic `verify_actor_tiles` cases passed on both APIs.
+- All 30 final supervised jobs recovered. Maximum board usage above idle was 505 MiB. Local logs are under `target/compute-rasterisation/e0e4cf4/waves/`. The locked release library suite passed 265 tests with 172 ignored using `visibility-probe,bevy/statically-linked-dxc`. Formatting passed. Release Clippy reported 45 existing warnings outside the changed files. No production path changed.
 
 #### 8D.7 — F · Cache candidate batches
+
+**Deferred by agreement.** Revisit if a new traversal reuses records between lanes of the same workgroup or profiling identifies repeated loads.
 
 - [ ] If repeated reads remain significant, cooperatively stage batches of projected records in workgroup memory. Start with 64 × 24 bytes = 1.5 KiB. Compare against ordinary cached reads, including synchronisation, short lists and occupancy. Recheck the record stride before sizing scratch.
 
@@ -2645,6 +2690,7 @@ Follow the [7D decision](#7d-results). Use 7A’s posed character bounds and exa
 | 8D.4d · Adaptive tiles | [Measured](#8d4d-results) on `795301c` plus 8D.4c–d · six scenes on two APIs | Retain unsplit 8 × 8 for depth ordering. Recommend length for further adaptive trials. |
 | 8D.5 · Depth order | [Measured](#8d5-results) on `8355087` plus standalone tests · six scenes on two APIs | Recommend unsorted by default. Compare buckets with actual rejection on large footprints. |
 | 8D.6a · Portable rejection | [Measured](#8d6a-results) on `8355087` plus standalone changes · six scenes and two crossing layouts on both APIs | Recommend unsorted packed B without rejection. Keep portable bounds as the wave control. |
+| 8D.6b · Wave cooperation | [Measured](#8d6b-results) on `e0e4cf4` plus standalone changes · six scenes, two APIs, eight paths | Retain unsorted packed B. Defer shared candidate caching and investigate DX12 partial-grid shading. |
 | D · Scale and frame time | | |
 | E · Integration and reuse | | |
 

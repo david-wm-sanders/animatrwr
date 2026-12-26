@@ -389,6 +389,45 @@ fn compare_depth<const REJECT: bool>() {
     });
 }
 
+#[test]
+#[ignore = "8D.6b supervised wave cooperation in packed shading"]
+fn profile_shading_waves() {
+    use scale::atlas::live::ordering::cooperation::{self, Trial as Path};
+    assert_eq!(
+        std::env::var("RWR_CONTOUR_COMPARE").as_deref(),
+        Ok("search")
+    );
+    profile_with_device(device, |app, pipes| {
+        let (tier, trial) = contour_workload();
+        let gpu = &pipes.renderer.gpu;
+        assert!(tier.pages == 1 || tier.case.name == "cross-pages");
+        assert!(
+            gpu.0.features().contains(Features::SUBGROUP),
+            "wave experiment needs compute subgroups"
+        );
+        assert!(
+            gpu.0
+                .features()
+                .contains(Features::SHADER_INT64 | Features::SHADER_INT64_ATOMIC_ALL_OPS),
+            "packed winners unavailable"
+        );
+        let mut runner = strategy_a(pipes, &tier, trial);
+        let live = &mut runner.stream.live;
+        live.select_contour(true);
+        verify_scan(gpu, live);
+        let scratch = writable(gpu, live.list_bytes());
+        let paths = cooperation::variants(gpu, live, &runner.scratch.records[0], &scratch);
+        // Each path occupies each position once and follows every other path once.
+        let orders =
+            std::array::from_fn::<_, 8, _>(|i| [0, 1, 7, 2, 6, 3, 5, 4].map(|j| (i + j) % 8));
+        compare(&orders, |path, pilot| {
+            paths[path].select(&mut runner.stream.live, pilot);
+            eprintln!("depth_strategy,{:?}", Path::ALL[path]);
+            runner.run(app, pipes, &tier, trial, pilot);
+        });
+    });
+}
+
 fn device() -> RenderResources {
     let waves = Features::SUBGROUP | Features::SUBGROUP_BARRIER | Features::SUBGROUP_VERTEX;
     let disabled = match std::env::var("RWR_STRATEGY_DISABLE").as_deref() {

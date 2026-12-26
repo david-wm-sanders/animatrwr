@@ -106,10 +106,30 @@ impl Stats {
 
 pub(super) fn verify(gpu: &RenderResources, page: &Page, input: &Inputs) {
     if let Some(stats) = &page.rejection_stats {
-        let [seen, tests, skipped, avoided]: [u32; 4] = words(gpu, stats).try_into().unwrap();
-        assert_eq!(seen as usize, input.ids.len());
-        assert!(skipped <= seen && avoided <= tests);
-        eprintln!("reject_work,{seen},{tests},{skipped},{avoided}");
+        match words(gpu, stats).as_slice() {
+            [hits, unique, writes, rounds, collisions, mixed] => {
+                assert!(unique <= writes && writes <= hits);
+                assert!(collisions <= rounds && mixed <= rounds);
+                eprintln!("winner_work,{hits},{unique},{writes},{rounds},{collisions},{mixed}");
+            }
+            [seen, tests, skipped, avoided, extra @ ..] => {
+                assert_eq!(*seen as usize, input.ids.len());
+                assert!(skipped <= seen && avoided <= tests);
+                eprintln!("reject_work,{seen},{tests},{skipped},{avoided}");
+                if !extra.is_empty() {
+                    let &[tails, exits, saved, errors] = extra else {
+                        unreachable!()
+                    };
+                    assert_eq!(
+                        errors, 0,
+                        "wave bound or termination disagreed with portable"
+                    );
+                    assert!(exits <= tails && saved <= *skipped);
+                    eprintln!("vote_work,{tails},{exits},{saved}");
+                }
+            }
+            _ => unreachable!(),
+        }
     }
     let Some(pass) = &page.ordering else { return };
     assert!(input.opaque.is_none());

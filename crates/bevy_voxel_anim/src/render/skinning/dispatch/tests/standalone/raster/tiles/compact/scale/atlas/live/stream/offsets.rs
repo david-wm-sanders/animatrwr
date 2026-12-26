@@ -31,9 +31,33 @@ impl PackedShade {
         flags: Option<&Buffer>,
         ids: &Buffer,
     ) -> Self {
+        assert_eq!(shape.bins(), live.page.layout.raster);
+        let extra = match shape {
+            RasterTiles::ByWidth | RasterTiles::AuditReject => Some(flags.unwrap()),
+            _ => None,
+        };
+        Self::compile(
+            gpu,
+            live,
+            records,
+            ids,
+            shape.entry(),
+            &shape.flags(PACK),
+            extra,
+        )
+    }
+
+    pub(in super::super) fn compile(
+        gpu: &RenderResources,
+        live: &Live,
+        records: &Buffer,
+        ids: &Buffer,
+        entry: &str,
+        features: &str,
+        extra: Option<&Buffer>,
+    ) -> Self {
         let p = &live.page;
-        assert_eq!(shape.bins(), p.layout.raster);
-        let packed = kernel(gpu, DISTRIBUTE, shape.entry(), Some(&shape.flags(PACK)));
+        let packed = kernel(gpu, DISTRIBUTE, entry, Some(features));
         let mut inputs = vec![
             (0, &p.view),
             (3, records),
@@ -45,8 +69,8 @@ impl PackedShade {
             (16, &p.directory),
             (17, &p.depth),
         ];
-        if matches!(shape, RasterTiles::ByWidth | RasterTiles::AuditReject) {
-            inputs.push((18, flags.unwrap()));
+        if let Some(buffer) = extra {
+            inputs.push((18, buffer));
         }
         let group = bind(gpu, &packed, &inputs);
         Self((packed, group))

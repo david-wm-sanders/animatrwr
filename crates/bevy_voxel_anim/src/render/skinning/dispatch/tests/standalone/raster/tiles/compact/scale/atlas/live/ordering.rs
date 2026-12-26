@@ -1,4 +1,5 @@
 //! Plan 25, 8D.5. Reuse one scratch list across all three controls.
+pub(crate) mod cooperation;
 use super::*;
 use stream::offsets::PackedShade;
 
@@ -34,6 +35,41 @@ pub(crate) struct Variant {
     audit: Option<(PackedShade, Buffer)>,
 }
 
+fn ordering_pass(
+    gpu: &RenderResources,
+    p: &Page,
+    records: &Buffer,
+    output: &Buffer,
+    order: Order,
+) -> Option<OrderingPass> {
+    let entry = match order {
+        Order::Original => None,
+        Order::Copy => Some("copy_list"),
+        Order::Near => Some("near_first"),
+        Order::Bounds => Some("batch_bounds"),
+    };
+    entry.map(|name| {
+        let kernel = kernel(gpu, SOURCE, name, Some("LOCAL_OFFSETS"));
+        let mut inputs = vec![
+            (5, &p.headers),
+            (6, &p.sums),
+            (8, &p.ids),
+            (11, &p.status),
+            (18, output),
+        ];
+        if order != Order::Copy {
+            inputs.push((3, records));
+        }
+        let group = bind(gpu, &kernel, &inputs);
+        OrderingPass {
+            kernel,
+            group,
+            output: output.clone(),
+            order,
+        }
+    })
+}
+
 impl Variant {
     pub(crate) fn build(
         gpu: &RenderResources,
@@ -57,32 +93,7 @@ impl Variant {
         };
         std::array::from_fn(|index| {
             let order = paths[index];
-            let entry = match order {
-                Order::Original => None,
-                Order::Copy => Some("copy_list"),
-                Order::Near => Some("near_first"),
-                Order::Bounds => Some("batch_bounds"),
-            };
-            let pass = entry.map(|name| {
-                let kernel = kernel(gpu, SOURCE, name, Some("LOCAL_OFFSETS"));
-                let mut inputs = vec![
-                    (5, &p.headers),
-                    (6, &p.sums),
-                    (8, &p.ids),
-                    (11, &p.status),
-                    (18, output),
-                ];
-                if order != Order::Copy {
-                    inputs.push((3, records));
-                }
-                let group = bind(gpu, &kernel, &inputs);
-                OrderingPass {
-                    kernel,
-                    group,
-                    output: output.clone(),
-                    order,
-                }
-            });
+            let pass = ordering_pass(gpu, p, records, output, order);
             let ids = if matches!(order, Order::Near | Order::Copy) {
                 output
             } else {
