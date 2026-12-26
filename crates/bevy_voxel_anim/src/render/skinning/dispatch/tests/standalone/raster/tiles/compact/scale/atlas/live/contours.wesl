@@ -32,7 +32,14 @@ fn row_count(row: Region, block: vec2<u32>, i: u32) -> u32 {
         for (var j = 0u; j < 4u; j++) {
             let x = block.x * 2u + j - 1u;
             if x < row.extent.x {
-                occupied |= bins[row.base + y * row.extent.x + x].count;
+                @if(!FOUR_PX) occupied |= bins[row.base + y * row.extent.x + x].count;
+                // An 8 px surface tile is empty only if all four bins are empty.
+                @if(FOUR_PX) {
+                    let first = (row.base + y * row.extent.x) * 4u + x * 2u;
+                    let next = first + row.extent.x * 2u;
+                    occupied |= bins[first].count | bins[first + 1u].count
+                        | bins[next].count | bins[next + 1u].count;
+                }
             }
         }
     }

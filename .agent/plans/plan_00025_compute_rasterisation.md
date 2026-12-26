@@ -4,7 +4,7 @@
 
 Use **10 million animated points at 60 FPS** as a stress test to expose bottlenecks. Choose production behaviour for typical gameplay, where we expect substantially fewer visible points. Weigh readability, effects, frame-time stability and memory on representative scenes. An outline style can justify a higher cost there even if it misses the stress target.
 
-**Next · [8D.4b — Global 4 × 4 tiles](#8d4b--global-4--4-tiles)** — Compare tile layouts using Standard in standalone research. Keep Enhanced for selective effects and Classic as the fallback and sharpness reference.
+**Next · [8D.4c — Local 4 × 4 subdivision](#8d4c--local-4--4-subdivision)** — Compare tile layouts using Standard in standalone research. Keep Enhanced for selective effects and Classic as the fallback and sharpness reference.
 
 ## Progress
 
@@ -53,7 +53,7 @@ Use **10 million animated points at 60 FPS** as a stress test to expose bottlene
 | 8D.3.6 | [Measure main-only rasterisation and outlines](#8d36--measure-main-only-rasterisation-and-outlines) | [Standard approved](#8d36-results) |
 | 8D.3.7 | [Restrict contour dispatch](#8d37--restrict-contour-dispatch) | [A approved](#8d37a-results) · [B approved](#8d37b-results) |
 | 8D · Binning | [Binning experiments](#binning-experiments) | [Wave strategy approved for research](archive/plan_00038_subgroup_and_wave_research.md#checkpoint-c-recommendation) · Alternatives conditional |
-| 8D.4 | [E · Reduce tile size](#8d4--e--reduce-tile-size) | [Measured](#8d4a-results) · [Global next](#8d4b--global-4--4-tiles) · [Local](#8d4c--local-4--4-subdivision) · [Adaptive](#8d4d--adaptive-subdivision) conditional |
+| 8D.4 | [E · Reduce tile size](#8d4--e--reduce-tile-size) | [Measured](#8d4a-results) · [Global measured](#8d4b-results) · [Local next](#8d4c--local-4--4-subdivision) · [Adaptive](#8d4d--adaptive-subdivision) conditional |
 | 8D.5 | [C · Visit nearer depths first](#8d5--c--visit-nearer-depths-first) | Pending |
 | 8D.6 | [D · Reject hidden regions within a character](#8d6--d--reject-hidden-regions-within-a-character) | [Portable](#8d6a--establish-portable-rejection) first · [Wave experiments](#8d6b--test-wave-cooperation) |
 | 8D.7 | [F · Cache candidate batches](#8d7--f--cache-candidate-batches) | Conditional |
@@ -2275,8 +2275,32 @@ Based on `1fe3aa6`, RTX 5070 Ti, Vulkan and DX12 static DXC, 1,920 × 1,080 at 4
 
 ##### 8D.4b — Global 4 × 4 tiles
 
-- [ ] Change counting, scan, scatter, shading and output addressing together. Keep 64 lanes for the first comparison, with independent strides for candidate visits and sample publication. Then vary workgroup size separately. A 16-thread group would leave half a 32-lane wave idle on the test GPU.
-- [ ] Compare with 8 × 8 including duplicated references, scan and dispatch overhead, barriers and end-to-end cost. Check partial edge tiles, empty and rejected pages, equal depths and exact sample ownership before timing.
+- [x] Change counting, scan, scatter, shading and output addressing together. Keep 64 lanes for the first comparison, with independent strides for candidate visits and sample publication. Then vary workgroup size separately. A 16-thread group would leave half a 32-lane wave idle on the test GPU.
+- [x] Compare with 8 × 8 including duplicated references, scan and dispatch overhead, barriers and end-to-end cost. Check partial edge tiles, empty and rejected pages, equal depths and exact sample ownership before timing.
+
+###### 8D.4b results
+
+**Recommendation · Keep global 8 × 8 and try local subdivision next.** The close-up was the only consistent GPU win for global 4 × 4. The moving roster and full grid gained shading time but lost it elsewhere. The partial grid regressed on both APIs. Stop the global trial at 1080p.
+
+Paired change in microseconds at 1920 × 1080, Standard, 4× MSAA. Each cell gives Vulkan / DX12. Negative is faster. The first three timing columns change 8 × 8 to 4 × 4 at 64 lanes. The last changes **only** 4 × 4 from 64 to 32 lanes. These are separate pairs, so do not add their deltas.
+
+| Scene | Extra references | Shading Δ | Whole GPU Δ | Serial frame Δ | 32 lanes · whole GPU Δ |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Moving roster | 19% | −26 / −13 | +15 / +3 | +15 / −1 | +59 / +37 |
+| Full grid | 20% | −23 / −15 | +22 / 0 | +10 / +9 | +63 / +42 |
+| Partial grid | 56% | +197 / +309 | +341 / +344 | +372 / +439 | +80 / −209 |
+| Close-up | 174% | −29 / −56 | −20 / −50 | −18 / +6 | −5 / −9 |
+
+- **Global costs.** Four bins per original tile quadruple the shading workgroups and the number of workgroup barriers, with one barrier per group. Scratch falls from 2 KiB to 512 B per group. The original 8 px actor directory, winners and composition stay fixed. Standard checks four child counts for occupancy. The trial measures these costs together. On Vulkan the moving roster and full grid spent 14–16 µs more on contours and storage alone. On DX12 the full-grid result was a tie with six wins in 12 pairs.
+- **Partial grid.** The scan grew from 199 to 796 blocks. Count plus scan/scatter added about 22 / 28 µs. Shading accounted for most of the slowdown, with 116% more candidate rounds at 64 lanes despite shorter lists. All 12 GPU pairs lost on each API. The DX12 paired GPU p95 penalty varied from 0.90 to 2.97 ms across repeats. Revisit it in the [DX12 investigation](#dx12-partial-grid-shading). The 32-lane variant recovered some DX12 time but slowed Vulkan and lost every moving-roster and full-grid GPU pair on both APIs.
+- **Close-up.** About 16,000 references became 44,000. Smaller quadrants limit the area a lane visits for one large billboard. GPU time improved in all 12 pairs on each API, but serial time on DX12 changed sign between repeats. Keep this as a positive control for 8D.4c.
+
+**Evidence and reproduction · `fe20dc8` plus standalone test changes.** See [per-run summaries](ref/plan_00025_global_tile_summary.csv), [all paired measurements](ref/plan_00025_global_tile_pairs.csv) and [reference counts](ref/plan_00025_tile_costs.csv). Timings use release binary SHA-256 prefix `7463e6bf` on the 8D.4a machine. Local logs are under `target/compute-rasterisation/fe20dc8/global/`.
+
+1. Follow [8D.4a](#8d4a-results) at 1080p without `RWR_TILE_COSTS`. Use `RWR_TIER_ORDER=r`, `RWR_CONTOUR_SCENE=mixed-motion|full-main|partial-main|near` and `RWR_TILE_PAIR=size|lanes` one choice at a time. Run `preflight_tile_pair` before allocating. Both resident layouts matched all eight estimates, from 286 to 754 MiB combined.
+2. Supervise `profile_tile_pair --ignored --nocapture --test-threads=1` with the same 1080p guard. First set `RWR_FUSION_PILOT=1`, then unset for timings. Repeat with `RWR_TILE_REVERSE=1` and swap API order. Each timed process runs four A/A pairs then six balanced A/B pairs. Take the median of the 12 paired differences between trial medians across both orders. Each trial has 12 warm-ups, 36 serial frames and 36 timestamp replays. The CSV records p95 separately. Diagnostic stage medians need not sum to the whole GPU time.
+3. Check each child list against projected bounds before merging duplicate ranks for the independent 8 px replay. All 384 audited frames matched the [8D.4a manifest](ref/plan_00025_tile_phases.csv) for reference totals, sample winners and images. All 2,560 checked warm-up images matched. All 48 supervised jobs recovered. Peak observed board usage above idle was 1,018 MiB.
+4. The final build `c9eb09ef` shares the layout calculation with additional `verify_actor_tiles` controls. Both APIs passed the 319 × 317 edge, empty quadrants, per-sample occlusion, equal-depth rank and rejected-page checks at both lane counts. Repeated preflights and all 16 pilots matched, adding 128 audited frames. No timing rerun after the test refactor. Formatting passed and the locked release plugin suite passed 260 tests with 167 ignored. Release Clippy reported 45 existing warnings, none in changed files. No production rendering changes.
 
 ##### 8D.4c — Local 4 × 4 subdivision
 
@@ -2466,6 +2490,7 @@ Follow the [7D decision](#7d-results). Use 7A’s posed character bounds and exa
 | C · Fusion and VRAM | `20c82bb` plus [6D timings](ref/plan_00025_fusion.csv) | [Approved 23 December 2026](#checkpoint-c-decision) · staged baseline, fused A for individual views, compact winners, 6E deferred |
 | 8D.3 · Traversal | [Vulkan and DX12 comparisons](#8d3-results) · `e0d501f` | Packed B approved for small footprints on supported devices. [Profiling](#8d35--profile-binning-and-cpu-poses) is next. |
 | 8D.4a · Tile costs | [Measured](#8d4a-results) on `eb56b97` plus diagnostics · 32 supervised processes | Compare global 4 × 4 on the moving roster and full grid with negative controls. No tile change adopted. |
+| 8D.4b · Global tiles | [Measured](#8d4b-results) on `fe20dc8` plus test changes · 1080p on Vulkan and DX12 | Recommend keeping global 8 × 8. Test local subdivision next. |
 | D · Scale and frame time | | |
 | E · Integration and reuse | | |
 

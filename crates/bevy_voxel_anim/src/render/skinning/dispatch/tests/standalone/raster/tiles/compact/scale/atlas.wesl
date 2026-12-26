@@ -13,6 +13,17 @@ struct Region {
     count: u32,        // points in one layer
     actor: u32,        // stable slot for later composition
 }
+// 8D.4b. Keep directories and surfaces in 8 px units. Only the
+// candidate lists use the finer row-major grid inside each actor.
+@if(FOUR_PX) const BIN_SIDE = 4u;
+@if(!FOUR_PX) const BIN_SIDE = TILE;
+
+fn raster_region(row: Region) -> Region {
+    @if(FOUR_PX) return Region(row.origin * 2u, row.extent * 2u,
+        row.base * 4u, row.first, row.count, row.actor);
+    @if(!FOUR_PX) return row;
+}
+
 @group(0) @binding(16) var<storage, read> regions: array<Region>;
 @group(0) @binding(17) var<storage, read> opaque: array<u32>;
 
@@ -41,14 +52,15 @@ fn bin_actor(thread: vec3<u32>, scatter: bool) {
 
 // Projection can supply a live candidate instead of reloading it by rank.
 // Count and scatter must agree on clipping, tile edges and actor ownership.
-fn visit_actor(region: Region, b: Candidate, rank: u32, scatter: bool) {
+fn visit_actor(row_info: Region, b: Candidate, rank: u32, scatter: bool) {
+    let region = raster_region(row_info);
     if any(b.hi <= b.lo) { return; }
 
     // Fixed-point footprints use a half-open upper edge. An unexpected
     // footprint invalidates the page instead of clipping a limb or
     // indexing the next actor. The next scan checks total ID capacity.
-    let start = b.lo / (256u * TILE);
-    let last = (b.hi - vec2<u32>(1u)) / (256u * TILE);
+    let start = b.lo / (256u * BIN_SIDE);
+    let last = (b.hi - vec2<u32>(1u)) / (256u * BIN_SIDE);
     if any(start < region.origin) || any(last >= region.origin + region.extent) {
         atomicStore(&failed, 3u);
         return;
@@ -157,12 +169,13 @@ fn bin_grouped_tiles(
 // Split and fused kernels share the same tile bounds and fallback writes.
 // Every lane must reach the wave operations, including empty spans.
 @if(GROUPED_COUNT)
-fn visit_grouped(region: Region, b: Candidate, rank: u32, lane: u32) {
+fn visit_grouped(row_info: Region, b: Candidate, rank: u32, lane: u32) {
+    let region = raster_region(row_info);
     var base = 0u;
     var span = vec2<u32>(0u);
     if all(b.hi > b.lo) {
-        let start = b.lo / (256u * TILE);
-        let last = (b.hi - vec2<u32>(1u)) / (256u * TILE);
+        let start = b.lo / (256u * BIN_SIDE);
+        let last = (b.hi - vec2<u32>(1u)) / (256u * BIN_SIDE);
         if any(start < region.origin) || any(last >= region.origin + region.extent) {
             atomicStore(&failed, 3u);
         } else {

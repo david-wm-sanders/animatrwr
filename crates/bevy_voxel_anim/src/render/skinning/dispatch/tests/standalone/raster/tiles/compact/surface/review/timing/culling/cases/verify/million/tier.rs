@@ -11,11 +11,12 @@ use super::*;
 use breakdown::{Bins, Cpu};
 use review::Review;
 use scale::atlas::{
-    Style, Traversal,
+    RasterTiles, Style, Traversal,
     live::stream::{Capacity, CountVariants, ScatterVariants, Stream},
 };
 
 struct Tier {
+    raster: RasterTiles,
     review: Review,
     style: Style,
     case: Case,
@@ -69,6 +70,7 @@ impl Tier {
             overlap: std::env::var_os("RWR_CROSS_PAGE").is_some(),
         };
         Self {
+            raster: RasterTiles::Eight,
             style: Style::Classic,
             review: Review::Scale,
             case,
@@ -207,6 +209,9 @@ impl Tier {
                 plan.visible = (estimate != selector::Estimate::Off).then_some(load);
                 if matches!(self.review, Review::Cowboy { .. }) {
                     plan.reserve_close_up(limits);
+                }
+                if self.raster != RasterTiles::Eight {
+                    plan.subdivide(self.raster, limits);
                 }
                 plan
             })

@@ -73,7 +73,28 @@ impl Style {
     }
 }
 
+// The global bin grid can be finer than the 8 px surface directory.
+// Only the packed Standard trial opts in. The scan reads buffer lengths.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum RasterTiles {
+    Eight,
+    Four,
+    FourShort,
+}
+
+impl RasterTiles {
+    fn flags(self, flags: &str) -> String {
+        let extra = match self {
+            Self::Eight => "",
+            Self::Four => ",FOUR_PX",
+            Self::FourShort => ",FOUR_PX,SHORT_GROUP",
+        };
+        format!("{flags}{extra}")
+    }
+}
+
 struct Layout {
+    raster: RasterTiles,
     style: Style,
     size: UVec2,
     regions: Vec<Region>,
@@ -84,6 +105,26 @@ struct Layout {
 }
 
 impl Layout {
+    // Keep the surface directory at 8 px. Only the count, scan and
+    // scatter buffers are indexed on the finer grid.
+    fn subdivide(&mut self, raster: RasterTiles, ids: u32, limit: u32, binding: u64) {
+        assert_eq!(self.raster, RasterTiles::Eight);
+        assert_ne!(raster, RasterTiles::Eight);
+        let [records, cursors, ..] = self.buffers;
+        // Each 4-byte parent cursor becomes four child cursors.
+        let tiles = u32::try_from(cursors).unwrap();
+        assert!(self.shade.truncate().max_element() <= limit / 2);
+        assert!(tiles.div_ceil(BLOCK) <= limit);
+        self.buffers = budget(
+            tiles,
+            u32::try_from(records / RECORD).unwrap(),
+            ids,
+            binding,
+        )
+        .expect("4 px bin allocation exceeds binding limit");
+        self.raster = raster;
+    }
+
     fn new(size: UVec2, requests: &[Request], ids: u32, limits: &Limits) -> Result<Self, Stop> {
         Self::for_style(size, requests, ids, limits, Style::Classic)
     }
@@ -172,6 +213,7 @@ impl Layout {
             return Err(Stop::Binding);
         }
         Ok(Self {
+            raster: RasterTiles::Eight,
             style,
             size,
             regions,
@@ -531,7 +573,12 @@ impl Page {
         bin(e);
         stamp(e);
         let groups = self.layout.shade;
-        let tile_groups = groups.truncate().extend(groups.z / 4);
+        let mut tile_groups = groups.truncate().extend(groups.z / 4);
+        if self.layout.raster != RasterTiles::Eight {
+            assert!(matches!(k.traversal, Traversal::Packed));
+            tile_groups.x *= 2;
+            tile_groups.y *= 2;
+        }
         let (pipeline, bindings, count) = match k.traversal {
             Traversal::Sample => (&k.shade, shade, groups),
             Traversal::Pixel => (&k.pixels, pixels, tile_groups),

@@ -99,7 +99,7 @@ impl Oracle {
         first: usize,
         live: &Live,
     ) {
-        let refs = live.validate(gpu);
+        let mut refs = live.validate(gpu);
         let stride = self.size.x / SIDE;
         let layers = &mut self.layers;
         let mut best = vec![[0u32; 3]; layers.len()];
@@ -119,7 +119,7 @@ impl Oracle {
         }
         let records = bytes.as_chunks::<24>().0;
         if let Some(work) = &mut self.work {
-            work.live(gpu, live, records, refs);
+            refs = work.live(gpu, live, records, refs);
         }
         for (actor, &[_, start, count, _]) in jobs.iter().enumerate() {
             let mut lo = self.size;

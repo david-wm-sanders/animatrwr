@@ -111,7 +111,12 @@ impl Filter {
                     _ => unreachable!(),
                 }
             };
-            let pipeline = kernel(gpu, SOURCE, "contours", Some(flags));
+            let pipeline = kernel(
+                gpu,
+                SOURCE,
+                "contours",
+                Some(&page.layout.raster.flags(flags)),
+            );
             let group = bind(gpu, &pipeline, &inputs);
             Comparison {
                 pipeline,

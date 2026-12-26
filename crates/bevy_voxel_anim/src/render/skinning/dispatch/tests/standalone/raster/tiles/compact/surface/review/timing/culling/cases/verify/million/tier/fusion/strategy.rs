@@ -161,6 +161,63 @@ fn profile_tile_costs() {
     });
 }
 
+// 8D.4b. Timed pairs share a device but keep independent, correctly sized
+// scans. Neither side pays for allocating or rebinding buffers mid-frame.
+fn tile_pair() -> [RasterTiles; 2] {
+    match std::env::var("RWR_TILE_PAIR").as_deref() {
+        Ok("size") => [RasterTiles::Eight, RasterTiles::Four],
+        Ok("lanes") => [RasterTiles::Four, RasterTiles::FourShort],
+        _ => panic!("select size or lanes"),
+    }
+}
+
+#[test]
+#[ignore = "Plan 25 CPU-only preflight for both resident raster layouts"]
+fn preflight_tile_pair() {
+    let (mut tier, _) = contour_workload();
+    let limits = wgpu::Limits {
+        max_storage_buffer_binding_size: CEILING,
+        max_buffer_size: CEILING,
+        ..default()
+    };
+    for raster in tile_pair() {
+        tier.raster = raster;
+        tier.capacity(&limits);
+    }
+}
+
+#[test]
+#[ignore = "Plan 25 supervised global tile comparison"]
+fn profile_tile_pair() {
+    assert_eq!(
+        std::env::var("RWR_CONTOUR_COMPARE").as_deref(),
+        Ok("search")
+    );
+    assert!(std::env::var_os("RWR_TILE_COSTS").is_none());
+    profile_with_device(device, |app, pipes| {
+        let (mut tier, trial) = contour_workload();
+        let layouts = tile_pair();
+        let mut runners = layouts.map(|raster| {
+            tier.raster = raster;
+            let mut runner = strategy_a(pipes, &tier, trial);
+            runner.stream.live.select_contour(true);
+            verify_scan(&pipes.renderer.gpu, &runner.stream.live);
+            runner
+        });
+        let mut orders = [[0, 1], [1, 0], [1, 0], [0, 1], [0, 1], [1, 0]];
+        if std::env::var_os("RWR_TILE_REVERSE").is_some() {
+            for order in &mut orders {
+                order.reverse();
+            }
+        }
+        compare(&orders, |path, pilot| {
+            tier.raster = layouts[path];
+            eprintln!("tile_strategy,{:?}", tier.raster);
+            runners[path].run(app, pipes, &tier, trial, pilot);
+        });
+    });
+}
+
 fn device() -> RenderResources {
     let waves = Features::SUBGROUP | Features::SUBGROUP_BARRIER | Features::SUBGROUP_VERTEX;
     let disabled = match std::env::var("RWR_STRATEGY_DISABLE").as_deref() {

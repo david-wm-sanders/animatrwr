@@ -84,6 +84,26 @@ impl Plan {
         self.layout.buffers[5] = ids;
     }
 
+    // Four children per allocated surface tile. An existing reference
+    // touches at most four children, including the close-up reservation.
+    pub(crate) fn subdivide(&mut self, raster: RasterTiles, limits: &wgpu::Limits) {
+        let layout = &mut self.layout;
+        assert!(matches!(
+            layout.style,
+            Style::Standard | Style::StandardReject
+        ));
+        // Reserve four child IDs per parent ID (four bytes each).
+        let child_ids = u32::try_from(layout.buffers[5]).unwrap();
+        layout.subdivide(
+            raster,
+            child_ids,
+            limits.max_compute_workgroups_per_dimension,
+            limits
+                .max_buffer_size
+                .min(limits.max_storage_buffer_binding_size),
+        );
+    }
+
     pub(crate) fn bytes(&self) -> u64 {
         self.layout.winners
     }
@@ -117,6 +137,10 @@ fn append_links(layout: &Layout, heads: &mut [u32], links: &mut Vec<[u32; 2]>) {
 }
 
 impl Live {
+    pub(crate) fn raster_flags(&self, flags: &str) -> String {
+        self.page.layout.raster.flags(flags)
+    }
+
     pub(crate) fn new(
         renderer: &Rasteriser,
         plan: Plan,

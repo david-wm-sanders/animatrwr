@@ -102,6 +102,7 @@ impl Review {
             }
         }
         Tier {
+            raster: RasterTiles::Eight,
             style: Style::Classic,
             case,
             pages: if name == "switch-pages" { 2 } else { 1 },

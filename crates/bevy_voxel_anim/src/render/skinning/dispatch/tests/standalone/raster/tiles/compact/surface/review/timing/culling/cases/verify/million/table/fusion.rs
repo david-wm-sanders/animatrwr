@@ -50,7 +50,8 @@ impl Variants {
         let ranges = table.ranges.as_ref().unwrap();
         let passes = |reload| {
             [false, true].map(|grouped| {
-                let pipeline = kernel(gpu, SHADER, "range_count", Some(&flags(reload, grouped)));
+                let options = stream.live.raster_flags(&flags(reload, grouped));
+                let pipeline = kernel(gpu, SHADER, "range_count", Some(&options));
                 let mut inputs = vec![
                     (0, &table.buffer),
                     (3, &scratch.records[0]),

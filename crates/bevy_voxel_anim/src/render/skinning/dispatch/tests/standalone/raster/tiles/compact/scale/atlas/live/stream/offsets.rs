@@ -23,14 +23,19 @@ impl OffsetVariants {
         let mut bins = counter_inputs(records, &p.cursors, &p.status, &p.directory).to_vec();
         bins.extend([(5, &p.headers), (6, &p.sums), (8, &p.ids)]);
         let scatter = |entry, flags: &str| {
-            let pipeline = kernel(gpu, ATLAS, entry, Some(flags));
+            let pipeline = kernel(gpu, ATLAS, entry, Some(&live.raster_flags(flags)));
             let bindings = bind(gpu, &pipeline, &bins);
             (pipeline, bindings)
         };
         let direct = scatter("fill_actor_tiles", DIRECT);
         let grouped = scatter("bin_grouped_tiles", GROUP);
         let leader = scatter("bin_grouped_tiles", &format!("{GROUP},LEADER_BASE"));
-        let packed = kernel(gpu, DISTRIBUTE, "shade_candidates", Some(PACK));
+        let entry = if p.layout.raster == RasterTiles::Eight {
+            "shade_candidates"
+        } else {
+            "shade_quadrant"
+        };
+        let packed = kernel(gpu, DISTRIBUTE, entry, Some(&live.raster_flags(PACK)));
         let group = bind(
             gpu,
             &packed,
@@ -87,4 +92,30 @@ fn local_offsets_bind_block_bases_in_each_consumer() {
         kernel_bindings(&module, "shade_candidates"),
         [0, 3, 5, 6, 8, 9, 11, 16, 17]
     );
+}
+
+#[test]
+fn quadrant_shader_keeps_bindings_and_shrinks_winners() {
+    for shape in [RasterTiles::Four, RasterTiles::FourShort] {
+        let module = validate(DISTRIBUTE, Some(&shape.flags(PACK))).unwrap();
+        assert_eq!(
+            kernel_bindings(&module, "shade_quadrant"),
+            [0, 3, 5, 6, 8, 9, 11, 16, 17]
+        );
+        let entry = module
+            .entry_points
+            .iter()
+            .find(|p| p.name == "shade_quadrant")
+            .unwrap();
+        let width = if shape == RasterTiles::FourShort {
+            32
+        } else {
+            64
+        };
+        assert_eq!(entry.workgroup_size, [width, 1, 1]);
+        for (name, flags) in [("fill_actor_tiles", DIRECT), ("bin_grouped_tiles", GROUP)] {
+            let scatter = validate(ATLAS, Some(&shape.flags(flags))).unwrap();
+            assert_eq!(kernel_bindings(&scatter, name), [3, 4, 5, 6, 7, 8, 16]);
+        }
+    }
 }

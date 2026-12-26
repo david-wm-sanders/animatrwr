@@ -155,12 +155,14 @@ fn tiled_shader_bindings() {
 
 #[test]
 fn candidate_shaders_share_bindings_and_budget() {
-    for feature in [None, Some("PACKED")] {
+    for (feature, entry, expected) in [
+        (None, "shade_candidates", 2048),
+        (Some("PACKED"), "shade_candidates", 2048),
+        (Some("PACKED,FOUR_PX"), "shade_quadrant", 512),
+        (Some("PACKED,FOUR_PX,SHORT_GROUP"), "shade_quadrant", 512),
+    ] {
         let module = validate(DISTRIBUTE, feature).unwrap();
-        assert_eq!(
-            kernel_bindings(&module, "shade_candidates"),
-            [0, 3, 5, 8, 9, 11, 16, 17]
-        );
+        assert_eq!(kernel_bindings(&module, entry), [0, 3, 5, 8, 9, 11, 16, 17]);
         let mut layout = naga::proc::Layouter::default();
         layout.update(module.to_ctx()).unwrap();
         let bytes: u32 = module
@@ -169,7 +171,7 @@ fn candidate_shaders_share_bindings_and_budget() {
             .filter(|(_, v)| v.space == naga::AddressSpace::WorkGroup)
             .map(|(_, v)| layout[v.ty].size)
             .sum();
-        assert_eq!(bytes, 2048);
+        assert_eq!(bytes, expected);
     }
 }
 
@@ -342,13 +344,24 @@ fn inspect_sparse_counts(renderer: &Rasteriser, k: &Kernels, depth: &Buffer) {
     assert_eq!(words(gpu, &page.ids), untouched);
 }
 
-fn inspect_main(renderer: &Rasteriser, k: &Kernels, depth: &Buffer) {
+// These controls use absolute offsets, exact ID capacities and synthetic
+// depth. The paired range trials exercise relative offsets with the same
+// packed shading code and actor directory.
+fn fixture_layout(mut layout: Layout, raster: RasterTiles) -> Layout {
+    if raster != RasterTiles::Eight {
+        let ids = u32::try_from(layout.buffers[5] / 4).unwrap();
+        layout.subdivide(raster, ids, LIMITS.groups, LIMITS.binding);
+    }
+    layout
+}
+
+fn inspect_main(renderer: &Rasteriser, k: &Kernels, depth: &Buffer, raster: RasterTiles) {
     let same = square(16, 16, 2, 0.6);
     let ranks = [same, same, square(16, 16, 2, 0.4)];
     let records = renderer.storage(bytemuck::cast_slice(&ranks));
     let prepare = |capacity| {
         let layout = Layout::for_style(SIZE, &pair(), capacity, &LIMITS, Style::Main).unwrap();
-        Page::prepare(renderer, k, layout, &records, depth).unwrap()
+        Page::prepare(renderer, k, fixture_layout(layout, raster), &records, depth).unwrap()
     };
     let hits = run(&renderer.gpu, k, &prepare(3), 0);
     let mut expected = vec![EMPTY; 8 * 256];
@@ -363,13 +376,22 @@ fn inspect_main(renderer: &Rasteriser, k: &Kernels, depth: &Buffer) {
     run(&renderer.gpu, k, &prepare(2), 2);
 }
 
-fn inspect_edge(renderer: &Rasteriser, k: &Kernels, depth: &Buffer, style: Style) {
+fn inspect_edge(
+    renderer: &Rasteriser,
+    k: &Kernels,
+    depth: &Buffer,
+    style: Style,
+    raster: RasterTiles,
+) {
     let request = Request {
         actor: 91,
         points: 1,
         pixels: URect::new(318, 316, 319, 317),
     };
-    let layout = Layout::for_style(SIZE, &[request], 1, &LIMITS, style).unwrap();
+    let layout = fixture_layout(
+        Layout::for_style(SIZE, &[request], 1, &LIMITS, style).unwrap(),
+        raster,
+    );
     let mut partial = square(318, 316, 1, 0.75);
     partial[2] -= 128;
     let records = renderer.storage(bytemuck::cast_slice(
@@ -403,7 +425,7 @@ fn verify_actor_tiles() {
         k.traversal = traversal;
         inspect_pair(&renderer, &k, &depth);
         app.update();
-        inspect_edge(&renderer, &k, &depth, Style::Classic);
+        inspect_edge(&renderer, &k, &depth, Style::Classic, RasterTiles::Eight);
         app.update();
     }
     for style in [
@@ -424,9 +446,26 @@ fn verify_actor_tiles() {
     inspect_sparse_counts(&renderer, &main, &depth);
     for traversal in std::iter::once(Traversal::Sample).chain(alternatives(&main)) {
         main.traversal = traversal;
-        inspect_main(&renderer, &main, &depth);
-        inspect_edge(&renderer, &main, &depth, Style::Main);
+        inspect_main(&renderer, &main, &depth, RasterTiles::Eight);
+        inspect_edge(&renderer, &main, &depth, Style::Main, RasterTiles::Eight);
         app.update();
+    }
+    if main.packed.is_some() && main.count_rounds == 0 && !main.trace_waves {
+        main.traversal = Traversal::Packed;
+        main.count = kernel(gpu, ATLAS, "count_actor_tiles", Some("MAIN_ONLY,FOUR_PX"));
+        main.scatter = kernel(gpu, ATLAS, "fill_actor_tiles", Some("MAIN_ONLY,FOUR_PX"));
+        for shape in [RasterTiles::Four, RasterTiles::FourShort] {
+            main.packed = Some(kernel(
+                gpu,
+                DISTRIBUTE,
+                "shade_quadrant",
+                Some(&shape.flags("PACKED")),
+            ));
+            inspect_main(&renderer, &main, &depth, shape);
+            inspect_edge(&renderer, &main, &depth, Style::Main, shape);
+            eprintln!("verified_quadrant,{shape:?}");
+            app.update();
+        }
     }
     supervision::boundary(&mut app, "after").unwrap();
 }

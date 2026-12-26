@@ -148,3 +148,33 @@ fn only_nonempty_lists_occupy_candidate_rounds() {
     assert_eq!((lists.tiles, lists.refs, lists.rounds), (4, 130, 4));
     assert_eq!(lists.lengths.quantile(50), 1);
 }
+
+// Keep the 8 px sample and contour oracle independent of the bin size.
+// Only merge after every individual child list has passed verify_scatter.
+// A single rank touching multiple children then replays once per parent.
+pub(super) fn merge_children(layout: &Layout, input: &Inputs) -> (Vec<[u32; 2]>, Vec<u32>) {
+    let mut headers = Vec::new();
+    let mut ids = Vec::new();
+    let mut ranks = Vec::new();
+    for row in &layout.regions {
+        let stride = row.extent.x * 2;
+        for y in 0..row.extent.y {
+            for x in 0..row.extent.x {
+                let first = 4 * row.base + y * 2 * stride + 2 * x;
+                ranks.clear();
+                for i in [first, first + 1, first + stride, first + stride + 1] {
+                    let [start, n] = input.headers[i as usize];
+                    ranks.extend_from_slice(&input.ids[start as usize..(start + n) as usize]);
+                }
+                ranks.sort_unstable();
+                ranks.dedup();
+                headers.push([
+                    u32::try_from(ids.len()).unwrap(),
+                    u32::try_from(ranks.len()).unwrap(),
+                ]);
+                ids.extend_from_slice(&ranks);
+            }
+        }
+    }
+    (headers, ids)
+}

@@ -22,11 +22,18 @@ struct Inputs<'a> {
 // Rebuild the exact reference sets from the projected half-open boxes,
 // independently of both GPU kernels. Sort a copy of each submitted list
 // so the winner replay still sees its original order.
-fn verify_scatter(layout: &Layout, input: &Inputs) {
+fn verify_scatter(layout: &Layout, input: &Inputs, scale: u32) {
+    let side = SIDE / scale;
     let mut offset = 0;
     let mut actual = Vec::new();
     let signals = std::env::var_os("RWR_WAVE_SIGNALS").is_some();
-    for region in &layout.regions {
+    for row in &layout.regions {
+        let region = Region {
+            base: row.base * scale * scale,
+            extent: row.extent * scale,
+            origin: row.origin * scale,
+            ..*row
+        };
         let mut measured = (0u64, 0u32);
         let mut expected = vec![Vec::new(); region.extent.element_product() as usize];
         for rank in region.first..region.first + region.count * layout.style.layers() {
@@ -40,8 +47,8 @@ fn verify_scatter(layout: &Layout, input: &Inputs) {
                 measured.0 += u64::from(right - x);
                 measured.1 += 1;
             }
-            let first = UVec2::new(x, y) / (256 * SIDE);
-            let end = UVec2::new(right, bottom).map(|n| n.div_ceil(256 * SIDE));
+            let first = UVec2::new(x, y) / (256 * side);
+            let end = UVec2::new(right, bottom).map(|n| n.div_ceil(256 * side));
             assert!(first.cmpge(region.origin).all());
             assert!(end.cmple(region.origin + region.extent).all());
             for y in first.y..end.y {
@@ -211,7 +218,7 @@ impl Work {
         records: &[[u8; 24]],
         refs: u32,
         opaque: Option<&[[u32; 4]]>,
-    ) {
+    ) -> u32 {
         assert_eq!(page.layout.size % SIDE, UVec2::ZERO);
         let headers = page.absolute_headers(gpu);
         // Scan reset the cursors before scatter. Their final values give an
@@ -262,7 +269,21 @@ impl Work {
             size: page.layout.size,
             opaque,
         };
-        verify_scatter(&page.layout, input);
+        let merged;
+        let normalized;
+        let input = if page.layout.raster == RasterTiles::Eight {
+            input
+        } else {
+            verify_scatter(&page.layout, input, 2);
+            merged = tiles::merge_children(&page.layout, input);
+            normalized = Inputs {
+                headers: &merged.0,
+                ids: &merged.1,
+                ..*input
+            };
+            &normalized
+        };
+        verify_scatter(&page.layout, input, 1);
         if std::env::var_os("RWR_TILE_COSTS").is_some() {
             tiles::report(&page.layout, input);
         }
@@ -293,6 +314,7 @@ impl Work {
                 self.merge(handle.join().unwrap());
             }
         });
+        u32::try_from(input.ids.len()).unwrap()
     }
 
     pub(crate) fn live(
@@ -301,8 +323,8 @@ impl Work {
         live: &Live,
         records: &[[u8; 24]],
         refs: u32,
-    ) {
-        self.read_page(gpu, &live.page, records, refs, None);
+    ) -> u32 {
+        self.read_page(gpu, &live.page, records, refs, None)
     }
 
     pub(crate) fn report(&self, step: usize, refs: u64) -> u64 {
