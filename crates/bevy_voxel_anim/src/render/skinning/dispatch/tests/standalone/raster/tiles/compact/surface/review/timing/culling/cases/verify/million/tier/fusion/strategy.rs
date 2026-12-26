@@ -475,6 +475,40 @@ fn profile_base_reads() {
     });
 }
 
+// 8D review. Match 8C's A/A then A/B, B/A, A/B order. Both paths
+// compute posed bounds for the directory. Only the frustum test changes.
+#[test]
+#[ignore = "8D supervised retained Standard scale review"]
+fn profile_retained_scale() {
+    assert_eq!(
+        std::env::var("RWR_CONTOUR_COMPARE").as_deref(),
+        Ok("search")
+    );
+    profile_with_device(device, |app, pipes| {
+        let (tier, mut trial) = contour_workload();
+        assert!(matches!(tier.review, Review::Scale));
+        assert_eq!(trial.style, Style::Standard);
+        assert!(matches!(trial.traversal, Traversal::Packed));
+        let mut runner = strategy_a(pipes, &tier, trial);
+        let pilot = std::env::var_os("RWR_FUSION_PILOT").is_some();
+        if pilot {
+            verify_scan(&pipes.renderer.gpu, &runner.stream.live);
+            // Compare nearest-first contours with the established full
+            // neighbourhood on the same allocation, outside the timings.
+            runner.stream.live.select_contour(false);
+            eprintln!("review_path,reference");
+            runner.run(app, pipes, &tier, trial, true);
+        }
+        runner.stream.live.select_contour(true);
+        let order = if pilot { "PA" } else { "PPPPPPPAAPPA" };
+        for mode in order.chars() {
+            trial.cull = mode == 'P';
+            eprintln!("review_path,{mode}");
+            runner.run(app, pipes, &tier, trial, pilot);
+        }
+    });
+}
+
 fn device() -> RenderResources {
     let waves = Features::SUBGROUP | Features::SUBGROUP_BARRIER | Features::SUBGROUP_VERTEX;
     let disabled = match std::env::var("RWR_STRATEGY_DISABLE").as_deref() {

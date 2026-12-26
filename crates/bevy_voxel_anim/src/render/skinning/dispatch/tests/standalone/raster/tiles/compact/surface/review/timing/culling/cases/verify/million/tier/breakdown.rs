@@ -91,6 +91,7 @@ pub(super) struct Cpu {
     pub job_write: u128,
     pub projection: u128,
     pub encode: u128,
+    pub submit: u128,
 }
 
 impl Cpu {
@@ -111,6 +112,7 @@ impl Cpu {
     }
 
     pub(super) fn report(&self, frame: usize) {
+        eprintln!("submit_ns,{frame},{}", self.submit);
         let Self {
             sample,
             adapt,

@@ -825,11 +825,14 @@ impl Runner {
             }
             let command = e.finish();
             let encode_ns = now.elapsed().as_nanos();
+            parts.mark(|c| &mut c.encode);
+            gpu.1.submit([command]);
             if detailed && (trial.breakdown || measure_jobs) {
-                parts.mark(|c| &mut c.encode);
+                // Isolate host queue submission in the diagnostic replay.
+                // The serial pass still measures through the GPU drain.
+                parts.mark(|c| &mut c.submit);
                 setup.push(parts);
             }
-            gpu.1.submit([command]);
             app.update();
             let wall = now.elapsed().as_nanos();
             if (WARM..WARM + N).contains(&step) {

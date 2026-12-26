@@ -4,7 +4,7 @@
 
 Use **10 million animated points at 60 FPS** as a stress test to expose bottlenecks. Choose production behaviour for typical gameplay, where we expect substantially fewer visible points. Weigh readability, effects, frame-time stability and memory on representative scenes. An outline style can justify a higher cost there even if it misses the stress target.
 
-**Next · [8D bottleneck review](#8d-review)** — Retain [unsorted packed B](#8d6b-results) and [ordinary block-relative headers without an empty-list branch](#empty-list-check). Defer shared candidate caching. Keep Enhanced for selective effects and Classic as the fallback and sharpness reference.
+**Next · [Plan 18 · Parallel CPU poses](plan_00018_voxel_rendering.md#establish-the-cpu-reference)** — Keep the [8D rasteriser](#8d-review-setup) fixed while testing Bevy `par_iter_mut()`. Cap stress tests at 10 million points. Retain [unsorted packed B](#8d6b-results) and [ordinary block-relative headers without an empty-list branch](#empty-list-check). Defer shared candidate caching. Keep Enhanced for selective effects and Classic as the fallback and sharpness reference.
 
 ## Progress
 
@@ -44,7 +44,7 @@ Use **10 million animated points at 60 FPS** as a stress test to expose bottlene
 | 8B.5 | [Review before scaling](#8b5--review-before-scaling) | [Reviewed](#8b5-results) |
 | 8B.6 | [Isolate projection overhead](#8b6--isolate-projection-overhead) | [8B.6a](#8b6a-results) · [8B.6b](#8b6b-results) · [8B.6c approved](#8b6c-results) |
 | 8C | [Scale through ten million points](#8c--scale-through-ten-million-points) | [Measured through ten million](#8c-results) |
-| 8D | [Investigate measured bottlenecks](#8d--investigate-measured-bottlenecks) | [Review](#8d-review) before 8E |
+| 8D | [Investigate measured bottlenecks](#8d--investigate-measured-bottlenecks) | [Strategy approved](#8d-review-results) |
 | 8D.1 | [Measure wasted work](#8d1--measure-wasted-work) | [Measured](#8d1-results) |
 | 8D.2 | [A · Traverse once per pixel](#8d2--a--traverse-once-per-pixel) | [Measured](#8d2-results) |
 | 8D.3 | [B · Distribute candidates across threads](#8d3--b--distribute-candidates-across-threads) | [Packed B approved](#8d3-results) |
@@ -57,9 +57,9 @@ Use **10 million animated points at 60 FPS** as a stress test to expose bottlene
 | 8D.5 | [C · Visit nearer depths first](#8d5--c--visit-nearer-depths-first) | [Measured](#8d5-results) · recommend unsorted |
 | 8D.6 | [D · Reject hidden regions within a character](#8d6--d--reject-hidden-regions-within-a-character) | [Portable measured](#8d6a-results) · [Waves measured](#8d6b-results) |
 | 8D.7 | [F · Cache candidate batches](#8d7--f--cache-candidate-batches) | Deferred |
-| 8D review | [DX12 partial-grid shading](#dx12-partial-grid-shading) and [bottleneck review](#8d-review) | [DX12 measured](#dx12-offset-results) · [Header decision approved](#empty-list-check) · Review next |
-| 8E | [Probe higher tiers where safe](#8e--probe-higher-tiers-where-safe) | Conditional |
-| 8F | [Verify and review](#8f--verify-and-review) | Pending · D |
+| 8D review | [DX12 partial-grid shading](#dx12-partial-grid-shading) and [bottleneck review](#8d-review) | [DX12 measured](#dx12-offset-results) · [Header decision approved](#empty-list-check) · [Measured](#8d-review-results) |
+| 8E | [Probe higher tiers where safe](#8e--probe-higher-tiers-where-safe) | Deferred above 10 million points |
+| 8F | [Verify and review](#8f--verify-and-review) | After CPU pose review · D |
 | 9 | [Integrate with Bevy](#stage-9--integrate-with-bevy) | Conditional |
 | 10 | [Evaluate a reusable renderer](#stage-10--evaluate-a-reusable-renderer) | Conditional · E |
 
@@ -2598,12 +2598,72 @@ Whole GPU changes in µs, Vulkan / DX12. The first two timing columns use the or
 
 #### 8D review
 
-- [ ] Record the retained layout, depth and wave decisions, including negative results and the [DX12 offset check](#dx12-partial-grid-shading). Carry the portable fallback into any integration proposal.
-- [ ] Follow [8F](#8f--verify-and-review) for guarded release comparisons on Vulkan and DX12. Start small, then repeat the [8C workloads](#8c-results) for promising variants with posed and all-visible controls. Change one factor at a time. Compare per-backend hashes and sample winners, including equal-depth, outline-only and overlapping transparent cases.
-- [ ] Rank CPU posing and selection, submission, bandwidth, binning, shading and composition again. Retain changes only with parity, repeatable gains beyond A/A variation and bounded peak memory. Record GPU and wall median and p95 separately, including regressions.
-- [ ] If CPU selection becomes significant, compare a moving character hierarchy with [per-character bounds](#7a5--coarse-cpu-culling-and-gpu-refinement). Revisit projection dispatch if it dominates. Keep fused skinning as a separate trial. Review the remaining limit before [8E](#8e--probe-higher-tiers-where-safe).
+- [x] Record the retained layout, depth and wave decisions, including negative results and the [DX12 offset check](#dx12-partial-grid-shading). Carry the portable fallback into any integration proposal.
+- [x] Follow [8F](#8f--verify-and-review) for guarded release comparisons on Vulkan and DX12. Start small, then repeat the [8C workloads](#8c-results) for promising variants with posed and all-visible controls. Change one factor at a time. Compare per-backend hashes and sample winners, including equal-depth, outline-only and overlapping transparent cases.
+- [x] Rank CPU posing and selection, submission, bandwidth, binning, shading and composition again. Retain changes only with parity, repeatable gains beyond A/A variation and bounded peak memory. Record GPU and wall median and p95 separately, including regressions.
+- [x] If CPU selection becomes significant, compare a moving character hierarchy with [per-character bounds](#7a5--coarse-cpu-culling-and-gpu-refinement). Revisit projection dispatch if it dominates. Keep fused skinning as a separate trial. Review the remaining limit before [8E](#8e--probe-higher-tiers-where-safe).
+
+##### 8D review setup
+
+**Keep the following as the standalone reference.** Use 2,048-point skinning jobs, projection ranges and the [Plan 38 strategy](archive/plan_00038_subgroup_and_wave_research.md#checkpoint-c-recommendation) with fused projection and counting, two rounds of grouping on sufficiently large pages, matching scatter and wave scan totals. Keep ordinary block-relative headers, unsplit 8 × 8 tiles, unsorted packed B and 4× MSAA. Skip empty contour blocks on the gameplay grids. Use direct nearest-first Standard contours on the synthetic scale cases. Enhanced remains selective and Classic retains its second layer.
+
+- Global and local 4 × 4 subdivision, adaptive splitting, near-first lists, depth rejection, wave exits, cooperative writes and [empty-list branches](#empty-list-check) did not earn a general switch. Defer shared staging. Keep skinning separate from projection and counting.
+- Keep the portable scan, direct scatter, absolute addressing and split depth/ID fallback for integration. Validate packed atomics independently of wave support. Preserve independent actor surfaces and the existing transparent ordering contract. The stress series measures the capable-device path only.
+
+##### 8D review results
+
+Based on `8dea61b` with the [standalone scale replay](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/tests/standalone/raster/tiles/compact/surface/review/timing/culling/cases/verify/million/tier/fusion/strategy.rs) added. RTX 5070 Ti, driver 617.42, Vulkan and DX12 with static DXC. No viewer or production shader changes.
+
+**Method.** Repeat the [8C scenes](#8c-results) with the retained Standard path. Each actor samples its own animation time on shared geometry. Dense actors have 200,000 points each and small actors have 2,000. All remain visible. Both controls build posed bounds for the tile directory. Only the frustum test changes. Keep a fixed 1,920 × 1,080 viewport first, then preserve projected point width at 3,840 × 2,160 and 5,376 × 3,024 as the grid grows.
+
+- Build with `cargo test --release --locked -p bevy_voxel_anim --features visibility-probe,bevy/statically-linked-dxc --lib -- --quiet`. Use the resulting test binary with `--ignored --nocapture --test-threads=1`. Set `RWR_DIR`, `RWR_SCALE=Dense|Many`, `RWR_PAGES=1|5|10`, `RWR_TIER_ORDER=R`, `RWR_CONTOUR_COMPARE=search`, `RWR_BIN_DETAIL=1` and `RWR_SAMPLE_WORK=1`. Set `RWR_FIXED_DENSITY=1` only for the enlarged views.
+- Run `preflight_contour_search` first. Use [supervision](../../tools/gpu-benchmark/supervise.py) for `profile_retained_scale` with a 2,048 MiB growth guard, 2,048 MiB reserve, no resize and a 300 s deadline. Validate with `RWR_FUSION_PILOT=1` before unsetting it for timing. Local logs live under `target/compute-rasterisation/8dea61b/review/` (build `2d3b135d`).
+- On resident buffers, take three posed/posed pairs for A/A variation, then posed/all, all/posed and posed/all. Each trial warms 12 frames, measures 36 serial frames and replays 36 for diagnostics. Pool the last three trials per control (108 frames). Report median and nearest-rank p95 in ms. The serial clock covers animation through GPU completion. The GPU interval excludes CPU work. Phase and queue submission timings come from the separate replay. Exclude validation readback. This standalone test has an empty opaque background and excludes Bevy presentation.
+
+**Scale results.** Each column gives median / p95 for posed selection except the last, which gives all-visible wall p95 by API. See the [scale summary](ref/plan_00025_review_scale.csv), [individual runs](ref/plan_00025_review_runs.csv) and [phase and page hashes](ref/plan_00025_review_hashes.csv).
+
+| Points | Actors | View | Vulkan wall | DX12 wall | Vulkan GPU | DX12 GPU | All wall p95 VK / DX |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1M | 5 | 1080p | 1.18 / 1.33 | 1.41 / 1.63 | 0.94 / 0.94 | 1.05 / 1.05 | 1.39 / 1.60 |
+| 1M | 500 | 1080p | 2.09 / 2.61 | 2.28 / 2.66 | 1.06 / 1.07 | 1.22 / 1.36 | 2.53 / 2.77 |
+| 5M | 25 | 1080p | 2.57 / 2.82 | 2.76 / 3.03 | 1.88 / 1.90 | 2.06 / 2.41 | 2.94 / 3.06 |
+| 5M | 2,500 | 1080p | 7.45 / 8.41 | 7.90 / 8.63 | 2.49 / 2.78 | 2.87 / 3.14 | 8.47 / 8.75 |
+| 5M | 25 | 2160p | 5.64 / 6.09 | 6.38 / 6.73 | 4.61 / 4.99 | 5.18 / 5.48 | 6.51 / 6.73 |
+| 5M | 2,500 | 2160p | 11.25 / 12.12 | 12.20 / 14.05 | 5.44 / 5.78 | 6.20 / 6.60 | 13.17 / 13.84 |
+| 10M | 50 | 1080p | 4.48 / 5.35 | 4.89 / 5.65 | 3.14 / 4.01 | 3.65 / 4.44 | 5.44 / 5.66 |
+| 10M | 5,000 | 1080p | 15.32 / 16.11 | 15.44 / 19.36 | 4.24 / 5.05 | 4.82 / 5.53 | 15.46 / 19.47 |
+| 10M | 50 | 3024p | 12.10 / 13.20 | 13.31 / 14.00 | 9.60 / 10.20 | 10.98 / 11.53 | 12.34 / 13.89 |
+| 10M | 5,000 | 3024p | 23.07 / 23.90 | 25.24 / 26.47 | 11.40 / 11.73 | 13.13 / 13.65 | 23.90 / 26.35 |
+
+**10 million points.** The 50-actor scenes meet 16.67 ms on both APIs at both sizes. At 5,000 actors Vulkan clears the 1080p target by just 0.56 ms. DX12 misses at 1080p and both miss at 3,024p. Every GPU-only p95 is below the target. Keep the [original Classic comparison](ref/plan_00025_scale.csv) separate. Its 1080p wall p95 spanned 40.38–56.38 ms across these layouts. Multiple pipeline changes since 8C prevent attributing the difference to outlines alone.
+
+| Median at 5,000 actors (ms) | Vulkan 1080p | DX12 1080p | Vulkan 3024p | DX12 3024p |
+| --- | ---: | ---: | ---: | ---: |
+| CPU posing | 5.61 | 5.51 | 5.58 | 5.59 |
+| Remaining CPU preparation | 4.50 | 4.27 | 5.74 | 5.85 |
+| Queue submission call | 0.12 | 0.17 | 0.11 | 0.18 |
+| GPU skinning | 0.22 | 0.17 | 0.23 | 0.17 |
+| Projection and binning combined | 1.17 | 1.10 | 1.37 | 1.32 |
+| Sample shading | 1.58 | 2.21 | 5.03 | 6.52 |
+| Contour delivery and final resolve | 1.27 | 1.38 | 4.18 | 4.83 |
+
+- **CPU.** In the diagnostic replay, sampling takes 3.09–3.13 ms and adapting the poses to synthetic geometry takes 2.58–2.61 ms. The serial pose loop interleaves these operations. Draw preparation alone costs about 1.3 ms at 1080p. Bounds take 0.47–0.56 ms and selection under 0.08 ms. Keep per-character bounds and defer a moving hierarchy. Test parallel pose evaluation and draw preparation on real rigs before changing gameplay code.
+- **Slow frames.** DX12 missed 16.67 ms in 16 of 108 posed 1080p frames and 15 of 108 all-visible frames at 5,000 actors. In the missed posed frames, median CPU preparation including posing rose from 9.84 to 13.35 ms, of which posing rose from 5.51 to 8.27 ms. Median GPU time stayed at 4.82 ms. The trace locates the delay before submission. Its cause remains open.
+- **Variation.** At 1080p and 5,000 actors, posed minus all-visible wall medians across paired trials were +0.85 ms on Vulkan and +0.08 ms on DX12, against median absolute A/A differences of 0.20 and 0.06 ms. Only two of three pairs favoured all-visible on each API. The Vulkan difference exceeds the measured selection cost by an order of magnitude. At 3,024p the differences were +0.05 and −0.03 ms, within 0.82 and 0.24 ms A/A variation. No consistent reason to drop frustum selection.
+- **GPU and storage.** Shading leads at both sizes. Contours and resolve approach it at 3,024p. The fused projection and count interval including directory preparation stays below 0.66 ms. Keep the current projection dispatch and separate skinning. At 5,000 actors the mean list grows from 13.62 to 21.45 million references (52 to 82 MiB of 32-bit IDs per full traversal), and retained winners grow from 173 to 579 MiB. These are logical volumes. Without hardware counters we cannot rank physical bandwidth as a separate cause.
+
+**Gameplay context.** Reuse the [Plan 38 gameplay controls](ref/plan_00038_contour_view_summary.csv) with Standard early rejection. Historical 1080p serial p95 was 1.12 / 1.43 ms near the character, 1.80 / 2.02 ms on the full grid and 2.95 / 3.78 ms on the partial grid (Vulkan / DX12). Corresponding GPU p95 was 0.21 / 0.24, 0.48 / 0.73 and 1.38 / 2.61 ms. These are separate standalone measurements. The partial-grid DX12 cost remains worth tracking.
+
+**Checks.** All 44 supervised processes recovered. Peak board growth was 1,535 MiB above idle during the DX12 3,024p many-actor timing run. The largest payload estimate was 1,274 MiB. Allow headroom for allocations outside that estimate.
+
+- All 496 page and phase combinations agreed across full-neighbourhood reference, nearest-first posed and nearest-first all-visible pilots, including exact winner depths, IDs and reference counts. All 960 timed-series warm-up image checks matched the pilots. The 1080p images also matched [historical Standard](ref/plan_00025_contour_trials.csv) per API and all 16 one-million-point winner hashes matched [Plan 38](ref/plan_00038_contour_parity.csv).
+- Both APIs passed `verify_actor_tiles` including ties and outline-only coverage. Separate `profile_shading_waves` pilots with `RWR_TIER_ORDER=r` and `RWR_CONTOUR_SCENE=cross-pages` matched [overlapping fading actors](ref/plan_00025_reject_cross.csv) across 64 images and 128 winner hashes. The locked release library suite passed 265 tests with 174 ignored. Clippy reported 45 existing warnings.
+
+**Decision.** Retain the [8D compute rasterisation strategy](#8d-review-setup). Investigate [parallel CPU pose evaluation](plan_00018_voxel_rendering.md#establish-the-cpu-reference) next, keeping the renderer and the 10 million point stress target fixed. Return to [8F](#8f--verify-and-review) for Checkpoint D without requiring higher tiers.
 
 ### 8E — Probe higher tiers where safe
+
+**Deferred.** Reopen only if a workload calls for more than 10 million points. Start with CPU capacity checks and split the diagnostic timestamp batches before any larger GPU run. At 25 pages the [phase clock](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/tests/standalone/raster/tiles/compact/surface/review/timing/clock.rs) would request 4,644 queries and the [bin breakdown](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/tests/standalone/raster/tiles/compact/surface/review/timing/culling/cases/verify/million/tier/breakdown.rs) 8,100, each above the 4,096 limit. The current harness admits only 1, 5 and 10 pages. Higher tiers remain untested.
 
 - [ ] Attempt 25, 50 and 100 million points in order only if capacity, device limits and the preceding run permit. Check transient overlap, validation copies and available memory again before each increase.
 - [ ] Report the highest safe allocation, highest correctly rendered tier and highest tier meeting the frame target separately. Record the limiting resource for any skipped tier.
@@ -2751,6 +2811,7 @@ Follow the [7D decision](#7d-results). Use 7A’s posed character bounds and exa
 | 8D.6b · Wave cooperation | [Measured](#8d6b-results) on `e0e4cf4` plus standalone changes · six scenes, two APIs, eight paths | Retain unsorted packed B. Defer shared candidate caching and investigate DX12 partial-grid shading. |
 | 8D · DX12 offsets | [Measured](#dx12-offset-results) on `5b01083` plus standalone controls · 528 trials | Retain ordinary block-relative headers. A zero table reproduced the DX12 partial-grid penalty. Explicit wave sharing cost more. |
 | 8D · Empty lists | [Measured](#empty-list-check) on `5b01083` plus standalone changes · 320 trials | Approved. Keep the empty-list check as a standalone comparison only. The small DX12 savings did not justify the Vulkan shading cost. |
+| 8D · Bottleneck review | [Standard scale](#8d-review-results) on `8dea61b` plus the test harness · 44 supervised processes | Strategy approved. Defer 8E and investigate [parallel CPU poses](plan_00018_voxel_rendering.md#establish-the-cpu-reference). Keep posed selection. CPU preparation limits the 5,000-actor 1080p case. Review query and storage limits before larger runs. |
 | D · Scale and frame time | | |
 | E · Integration and reuse | | |
 

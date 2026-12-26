@@ -6,7 +6,7 @@ Can we render the existing voxel point buffers directly, keep the depth-aware ou
 
 **Decision** — Keep the [shared index buffer](#c3--share-one-index-buffer-across-models), D2's shared pose table and [8-byte point records](#52-results) at `1256e24`. Use [`8e98d58`](#pre-64--verify-and-establish-the-pooling-reference) as the full-detail reference for pooling. Keep direct indexed draws. [hollowrwr](archive/plan_00019_hollowrwr.md) lets authors optimise a copy of a model offline. Neither that tool nor further draw experiments block pooling. Stage 4 remains deferred.
 
-**Next** — Start [Plan 25 · Modular shader foundations](plan_00025_compute_rasterisation.md#stage-0--modular-shader-foundations) with the [Plan 33 hardware references](archive/plan_00033_screen_space_outlines.md#handover-to-compute-rasterisation). Carry forward [compact independent winners](archive/plan_00035_surface_storage.md#cloud-input-for-plan-37) and the [experimental mixed compositor](archive/plan_00037_unified_transparency.md#5j4-results). Keep the 16 px cutoff from the [matched camera sweep](plan_00034_voxel_visibility_optimisation.md#controlled-camera-sweep) and leave Auto on vertex/direct.
+**Next** — [Establish the CPU pose reference](#establish-the-cpu-reference) for a Bevy `par_iter_mut()` comparison. Hold [Plan 25’s approved rasteriser](plan_00025_compute_rasterisation.md#8d-review-setup) fixed at up to 10 million points. Carry forward [compact independent winners](archive/plan_00035_surface_storage.md#cloud-input-for-plan-37) and the [experimental mixed compositor](archive/plan_00037_unified_transparency.md#5j4-results). Keep the 16 px cutoff from the [matched camera sweep](plan_00034_voxel_visibility_optimisation.md#controlled-camera-sweep) and leave Auto on vertex/direct.
 
 **Research order** — [Plan 33 · Checkpoint E](archive/plan_00033_screen_space_outlines.md#stage-10-results) retained Classic. Use the two-layer baseline and surface requirements in [Plan 25 · Compute rasterisation](plan_00025_compute_rasterisation.md#stage-1--measure-visibility-and-define-the-workload). Keep [interactive opacity](#7c7--preview-surface-opacity-in-the-viewer), [Stage 8 verification](#stage-8--verify-and-decide) and [visibility experiments](plan_00034_voxel_visibility_optimisation.md#stage-3--test-both-layers-together) tracked separately.
 
@@ -43,7 +43,10 @@ Can we render the existing voxel point buffers directly, keep the depth-aware ou
 | Pre-7C.7D | [Investigate DX12 compatibility for High](#pre-7c7d--investigate-dx12-compatibility-for-high) | [Approved](#d3--measure-and-decide) · Vulkan preferred, DX12 available |
 | 7C.7 | [Preview surface opacity in the viewer](#7c7--preview-surface-opacity-in-the-viewer) | [7C.7D.6 results](#7c7d6-results) · Accepted as baseline |
 | 8 | [Verify and decide](#stage-8--verify-and-decide) | Pending · Checkpoint C |
-| Future | [Parallel CPU and GPU pose evaluation](#parallel-cpu-and-gpu-pose-evaluation) | Unscheduled · Keep CPU poses fixed in 6D and 7A |
+| CPU poses A | [Establish the CPU reference](#establish-the-cpu-reference) | Next |
+| CPU poses B | [Parallel evaluation across characters](#parallel-evaluation-across-characters) | Pending |
+| CPU poses C | [Verify pose parity and frame cost](#verify-pose-parity-and-frame-cost) | Pending · Review |
+| Future | [Other CPU optimisations](#other-cpu-optimisations) and [GPU pose evaluation](#compare-gpu-pose-evaluation-and-fusion) | Deferred |
 
 ## A + D2 production baseline
 
@@ -3628,7 +3631,7 @@ Require zero missing hardware winners and matching resolved images, including ou
 
 ### Parallel CPU and GPU pose evaluation
 
-**Question** — At what number of independently animated characters would moving keyframe interpolation and bone matrix construction to compute beat an optimised CPU implementation? Keep this separate from 6D and 7A. [7B.2](#7b2--skin-once-and-reuse-both-layers) already applies matrices to voxel centres on the GPU. The [CPU sampler](../../crates/bevy_voxel_anim/src/animation.rs) still constructs those matrices.
+**Current priority** — At what population does Bevy’s `par_iter_mut()` improve frame time for independently animated characters? Keep the [accepted compute rasterisation strategy](plan_00025_compute_rasterisation.md#8d-review-setup) fixed. Revisit GPU pose evaluation only after the CPU comparison. [7B.2](#7b2--skin-once-and-reuse-both-layers) already applies matrices to voxel centres on the GPU. The [CPU sampler](../../crates/bevy_voxel_anim/src/animation.rs) still constructs those matrices.
 
 **Evidence at `cdfb357`** — `cargo tree --locked -p animatrwr -e features -i bevy_ecs` and the same check for `bevy_tasks` showed no `multi_threaded` feature, including with `--features bevy_voxel_anim/experimental-compute-skinning`. [Bevy 0.20.1's parallel query implementation](https://github.com/bevyengine/bevy/blob/v0.20.1/crates/bevy_ecs/src/query/par_iter.rs#L78-L155) iterates sequentially in that configuration. The [original CPU profile](#cpu-and-frozen-pose-controls) measured 137–145 µs playing and 129–130 µs paused for 267 skeletons. Those timings predate the renderer changes. Paused players still reach pose evaluation even when the [pose table](../../crates/bevy_voxel_anim/src/poses.rs) skips the upload.
 
@@ -3636,15 +3639,37 @@ Require zero missing hardware winners and matching resolved images, including ou
 
 Start with [Plan 25’s 8D.3.5 cost breakdown](plan_00025_compute_rasterisation.md#8d35--profile-binning-and-cpu-poses). At `e0d501f` both `animatrwr` and the standalone plugin test build still resolved `bevy_ecs` and `bevy_tasks` without `multi_threaded`. The synthetic 5,000-actor pose interval includes 85,000 extra matrix conversions. Measure genuine sampling separately. Do not cache the fixture’s four repeating phases as a shortcut.
 
-- [ ] Profile a release build, then enable only `bevy/multi_threaded` in the host and repeat with the same serial animation loop. Record actual worker counts, system timings and frame median and p95. Bevy scheduling and rendering can change independently of animation.
-- [ ] Compare one character, the synchronised 266-model grid and independent populations of 266, 1,000 and 10,000 where feasible. Reuse the [staggered clip and speed workload](#d2-results--based-on-e992a54). Hold total point count roughly constant in a separate series to isolate skeleton count. Include paused, mixed and cross-fading scenes. Track guide builds, evaluation, bounds, pose uploads and GPU skinning separately using [matched runs](archive/plan_00014_headless_benchmarking.md#stage-4--automate-matched-ab-comparisons).
+**A · Serial controls.** [Plan 25’s 8D review](plan_00025_compute_rasterisation.md#8d-review-results) measured 5.51–5.61 ms of CPU posing at 5,000 actors and 1080p. The diagnostic replay attributed about 3.11 ms to sampling and 2.60 ms to synthetic pose conversion. Keep the two costs separate when estimating gameplay gains.
+
+- [ ] Recheck `bevy_ecs` and `bevy_tasks` features for both the host and test build. Record actual worker counts. Compare the current serial loop with the same loop under `bevy/multi_threaded` so scheduler changes are visible. Use the threaded serial build as B’s control.
+- [ ] Measure one character, the synchronised LAB BENCH grid and [staggered clips and speeds](#d2-results--based-on-e992a54) on real rigs. Include 266, 1,000 and 5,000 independent poses. Use [8D’s 50 and 5,000 actor cases](plan_00025_compute_rasterisation.md#8d-review-results) at the same 10 million points as separate stress controls. Record cold and warm guide costs, sampling, synthetic conversion, draw preparation, bounds and uploads.
+
+#### Parallel evaluation across characters
+
+**B · Bevy first.** Change only the evaluation of independent characters. Keep pose reuse, draw preparation and rendering identical between runs.
+
+- [ ] Compare the serial query with `Query::par_iter_mut()` in [`animate_skeletons`](../../crates/bevy_voxel_anim/src/animation.rs). Replace the single mutable `Local<PoseSampler>` in the prototype with independent worker scratch. Check [transport guide](../../crates/bevy_voxel_anim/src/rotation/transport.rs) duplication, invalidation and memory. Avoid locking the sampler in the hot loop.
+- [ ] Preserve per-entity clocks and transitions. Collect completions during evaluation and publish `AnimationFinished` once per event in serial order after joining. Include collection and publication in timings.
+- [ ] For the standalone slice harness use Bevy compute tasks on disjoint output ranges. Preserve actor indices and identical inputs. Report these results separately from ECS query timings. Verify multiple workers execute work and vary batch size and worker count to locate the serial crossover.
+
+#### Verify pose parity and frame cost
+
+**C · Review before adoption.**
+
+- [ ] Compare particle positions, bone matrices, bounds, player state and completion events against serial playback. Include mixed rigs, different clocks, pause, seeking, reverse, loop changes, cross-fades, asset reload and rotation changes. Check repeated runs for deterministic ordering.
+- [ ] Use [matched release runs](archive/plan_00014_headless_benchmarking.md#stage-4--automate-matched-ab-comparisons) and [8F controls](plan_00025_compute_rasterisation.md#8f--verify-and-review) for shortlisted variants. Verify [8D images and winners](ref/plan_00025_review_hashes.csv) on Vulkan and DX12. Compare CPU evaluation, GPU and wall median and p95, including DX12 missed frames, A/A variation and extra guide memory.
+- [ ] Recommend a serial cutoff only if parallelism reliably improves overall frame time beyond noise and preserves small scenes. Otherwise retain serial playback. Review together before production changes or further CPU experiments.
+
+#### Other CPU optimisations
+
+Defer these independent experiments until after C.
+
 - [ ] Measure skipping unchanged poses and a single-sample path outside cross-fades separately. Invalidate on first use, asset reload, clip, time, loop state, transition or rotation changes. Preserve seeking, reverse playback, completion events and transitions that advance while paused.
 - [ ] Compare the current mutable [transport guide cache](../../crates/bevy_voxel_anim/src/rotation/transport.rs) with immutable guides shared by matching stick paths, bind directions, loop settings and angle ranges. Measure cold preparation, retained bytes and churn with many clips. Rebuild affected guides on reload.
 - [ ] Reuse an evaluation only for equivalent rig, clip, time, blend, loop and rotation inputs. Compare shared and staggered clocks. Preserve per-entity playback and completion events. Include grouping, invalidation and scatter costs even when every pose is unique.
 
 ##### Parallelism and SIMD
 
-- [ ] **Bevy first.** Compare the enabled serial control with `par_iter_mut()` over characters in [live playback](../../crates/bevy_voxel_anim/src/animation.rs). Use Bevy compute tasks over disjoint pose chunks in the standalone fixture. Sweep batch size and worker count. Give each worker independent scratch, share immutable guides where possible and avoid a lock around `PoseSampler`. Collect `AnimationFinished` messages for deterministic publication. Measure the serial crossover for small scenes.
 - [ ] **Rayon comparison.** Benchmark `par_chunks_mut` on identical contiguous inputs with the same worker budget. Include any ECS extraction and writeback. Avoid oversubscribing Bevy’s pools. Require a repeatable end-to-end advantage before adding a dependency.
 - [ ] **SIMD across characters.** Establish what the compiler and glam already vectorise. For compatible rigs, batch the same joint from several characters in structure-of-arrays form. Try particle interpolation and normalisation first, then rotations and matrix construction. Compare scalar, SIMD, workers and workers plus SIMD. Include packing, tails, mixed clips, divergent transport and cross-fades. Keep a portable fallback and verify thresholds and precision against the serial sampler.
 
