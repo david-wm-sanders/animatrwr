@@ -1,7 +1,7 @@
 // 8D.3. One workgroup per actor tile, one list entry per lane per round.
 // Keep the same four independent sample winners as the pixel traversal.
 import bevy_voxel_anim::trial::atlas::{regions, opaque, surface_key, raster_region, BIN_SIDE};
-import bevy_voxel_anim::trial::compact::{TILE, records, tile_header, ids, rejected, keys};
+import bevy_voxel_anim::trial::compact::{TILE, records, tile_header, ids, rejected, keys, headers, sums, BLOCK};
 import bevy_voxel_anim::trial::footprint::{draw, locations};
 
 // WebGPU zero-initialises workgroup memory. Rank + 1 distinguishes a
@@ -162,7 +162,20 @@ fn visit(tile: u32, origin: vec2<u32>, lane: u32, ties: bool, base: u32,
 
 fn visit_range(tile: u32, origin: vec2<u32>, lane: u32, ties: bool, base: u32,
                  side: u32, stride: u32, start: u32, end: u32) {
-    let header = tile_header(tile);
+    @if(!BROADCAST_BASE && !SKIP_EMPTY) let header = tile_header(tile);
+    @if(BROADCAST_BASE || SKIP_EMPTY) var header = headers[tile];
+    // Leave only the candidate walk. Even empty tiles must still reach
+    // the caller's barrier and publish zero winners over the previous frame.
+    @if(SKIP_EMPTY) if header.count == 0u { return; }
+    @if(SKIP_EMPTY && LOCAL_OFFSETS) header.offset += sums[tile / BLOCK];
+    // 8D review. Only packed shading gives all active lanes the same tile.
+    // The workgroup lane identifies the first active invocation even on
+    // machines where the subgroup width or the lane mapping differs.
+    @if(BROADCAST_BASE) {
+        var block_start = 0u;
+        if lane == subgroupBroadcastFirst(lane) { block_start = sums[tile / BLOCK]; }
+        header.offset += subgroupBroadcastFirst(block_start);
+    }
     let limit = min(origin + vec2<u32>(side), draw.size);
     for (var i = start + lane; i < min(end, header.count); i += stride) {
         let rank = ids[header.offset + i];

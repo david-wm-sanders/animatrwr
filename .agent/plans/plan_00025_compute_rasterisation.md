@@ -4,7 +4,7 @@
 
 Use **10 million animated points at 60 FPS** as a stress test to expose bottlenecks. Choose production behaviour for typical gameplay, where we expect substantially fewer visible points. Weigh readability, effects, frame-time stability and memory on representative scenes. An outline style can justify a higher cost there even if it misses the stress target.
 
-**Next · [DX12 partial-grid shading](#dx12-partial-grid-shading)** — Retain unsorted packed B after [8D.6b](#8d6b-results). Defer shared candidate caching. Keep Enhanced for selective effects and Classic as the fallback and sharpness reference.
+**Next · [8D bottleneck review](#8d-review)** — Retain [unsorted packed B](#8d6b-results) and [ordinary block-relative headers without an empty-list branch](#empty-list-check). Defer shared candidate caching. Keep Enhanced for selective effects and Classic as the fallback and sharpness reference.
 
 ## Progress
 
@@ -57,7 +57,7 @@ Use **10 million animated points at 60 FPS** as a stress test to expose bottlene
 | 8D.5 | [C · Visit nearer depths first](#8d5--c--visit-nearer-depths-first) | [Measured](#8d5-results) · recommend unsorted |
 | 8D.6 | [D · Reject hidden regions within a character](#8d6--d--reject-hidden-regions-within-a-character) | [Portable measured](#8d6a-results) · [Waves measured](#8d6b-results) |
 | 8D.7 | [F · Cache candidate batches](#8d7--f--cache-candidate-batches) | Deferred |
-| 8D review | [DX12 partial-grid shading](#dx12-partial-grid-shading) and [bottleneck review](#8d-review) | After tile selection · Before runtime adoption |
+| 8D review | [DX12 partial-grid shading](#dx12-partial-grid-shading) and [bottleneck review](#8d-review) | [DX12 measured](#dx12-offset-results) · [Header decision approved](#empty-list-check) · Review next |
 | 8E | [Probe higher tiers where safe](#8e--probe-higher-tiers-where-safe) | Conditional |
 | 8F | [Verify and review](#8f--verify-and-review) | Pending · D |
 | 9 | [Integrate with Bevy](#stage-9--integrate-with-bevy) | Conditional |
@@ -2534,9 +2534,67 @@ Whole GPU changes in µs, Vulkan / DX12. The first two timing columns use the or
 
 [Plan 38, Checkpoint C](archive/plan_00038_subgroup_and_wave_research.md#checkpoint-c-recommendation) found that block-relative headers lost 12/12 DX12 partial-grid pairs against absolute headers. Across two runs they saved 1.97–2.20 µs through scatter, added 9.10–9.30 µs in shading and cost 4.26–4.98 µs across the GPU frame. The complete strategy still saved 50.82 µs against portable. The cause remains unknown.
 
-- [ ] After tile selection, reproduce the original 8 × 8 case and compare the retained layout at 1080p. Hold Standard contours and traversal fixed. Alternate absolute and block-relative offsets on the partial grid, with the full grid and Vulkan as controls.
-- [ ] Isolate the [block-base read](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/tests/standalone/raster/tiles/compact.wesl#L105) from the saved offset dispatch. Inspect generated DXIL where available. Compare ordinary reads with a single load broadcast per wave if the compiler has not already shared the work.
-- [ ] Report shading, scatter and whole-frame deltas against A/A variation before choosing any runtime policy. Keep this separate from [Plan 18’s GPU-counted submission issue](plan_00018_voxel_rendering.md#d2--verify-coverage-and-image-parity).
+- [x] After tile selection, reproduce the original 8 × 8 case and compare the retained layout at 1080p. Hold Standard contours and traversal fixed. Alternate absolute and block-relative offsets on the partial grid, with the full grid and Vulkan as controls.
+- [x] Isolate the [block-base read](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/tests/standalone/raster/tiles/compact.wesl#L105) from the saved offset dispatch. Inspect generated DXIL where available. Compare ordinary reads with a single load broadcast per wave if the compiler has not already shared the work.
+- [x] Report shading, scatter and whole-frame deltas against A/A variation before choosing any runtime policy. Keep this separate from [Plan 18’s GPU-counted submission issue](plan_00018_voxel_rendering.md#d2--verify-coverage-and-image-parity).
+
+##### DX12 offset results
+
+**Decision · Retain ordinary block-relative headers for standalone research.** On DX12 the extra shader work to reconstruct a list address explains the partial-grid shading regression. The relative path cost 4.10–5.28 µs per GPU frame here, about 0.24–0.31% of the 1.68 ms absolute control. The other three controls favoured relative headers. Keep the absolute control and portable fallback. Avoid a backend or camera-dependent switch on this evidence.
+
+**Reproduction.** The original Plan 38 comparison on the current checkout reproduced the loss in 12/12 DX12 partial-grid pairs. Relative headers added 9.10 and 8.94 µs in shading against A/A differences of 0.48 and 0.58 µs. The GPU frame added 5.10 and 8.05 µs, with a noisy 35.60 µs A/A difference in the first run. Relative won 11/12 Vulkan partial-grid pairs. We then held the retained 8 × 8 traversal, unsorted packed B and nearest-first Standard contours fixed.
+
+**Retained layout.** Median paired change in µs for relative minus absolute. Each cell gives the first and rotated runs. Parentheses show the median absolute difference of four identical control pairs. Lower is faster. Frame timestamps and diagnostic replays are independent, so the columns do not sum.
+
+| Grid and API | Scatter | Shading | GPU frame | GPU wins | Serial frame |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Partial DX12 | +1.14 / +1.16 (0.06 / 0.04) | +8.70 / +9.12 (0.94 / 0.58) | +5.28 / +4.10 (0.33 / 2.24) | 0/16 | −2.45 / −16.15 (23.45 / 33.00) |
+| Full DX12 | +1.49 / +1.46 (0.05 / 0.05) | +0.69 / +0.54 (0.62 / 0.34) | −2.26 / −4.13 (0.59 / 0.66) | 16/16 | −15.05 / +3.85 (38.85 / 46.00) |
+| Partial Vulkan | +1.14 / −0.16 (0.14 / 0.08) | −4.36 / −1.34 (0.42 / 0.67) | −5.63 / −6.59 (2.63 / 7.82) | 12/16 | +4.67 / −5.25 (70.45 / 97.38) |
+| Full Vulkan | −0.24 / −0.08 (0.14 / 0.18) | −0.69 / −1.68 (0.26 / 1.12) | −4.50 / −4.46 (0.52 / 1.17) | 14/16 | −11.97 / −5.53 (32.48 / 32.40) |
+
+**Isolation on DX12 partial.**
+
+1. **Abs** writes absolute headers in a global dispatch. **Rel** skips that dispatch and adds the base of each 256-tile block in scatter and shading. The offset interval fell by 2.23 / 2.18 µs.
+2. **Zero** keeps the absolute scan and scatter and binds a separate zero-filled base table to the exact Rel shading pipeline. It produced the same addresses but added 8.95 / 9.06 µs of shading against Abs. Rel differed from Zero by only −0.45 / −0.30 µs. The extra shader dependency is sufficient to reproduce the cost even with no change in the upstream dispatches. This does not identify the precise hardware stall.
+3. **Cast** keeps Rel scatter and loads the base in one active lane per wave. All lanes receive the base by broadcast. This added another 2.11 / 2.03 µs to shading and 2.53 / 2.93 µs to the GPU frame against Rel, losing all 16 pairs on both measures.
+4. **Limits.** Changes in serial medians were within A/A differences for Rel against Abs. The two DX12 partial GPU p95 differences (+214 / +16 µs) were also within A/A variation (995 / 841 µs). Treat these as standalone GPU results on one adapter.
+
+**Shader inspection.** Enable `RWR_DUMP_HLSL=1` and `RUST_LOG=wgpu_hal::dx12::device=debug` only in the untimed DX12 pilot. Recompile the logged Naga `shade_candidates` sources with Windows SDK DXC 1.9.2602.17 using `-E shade_candidates -T cs_6_7 -HV 2018 -Ges -enable-16bit-types -Fc <listing>`. The packed relative DXIL adds one static raw buffer load and an integer addition before the candidate loop. There is no explicit wave operation there. Cast adds two `WaveReadLaneFirst` operations around a conditional load. This is an offline inspection of the actual generated HLSL. The static DXC binary and driver machine instructions may differ. Instruction counts cannot establish memory transactions or latency.
+
+**Follow-up · [Check empty lists](#empty-list-check).** The [8D.4a counts](ref/plan_00025_tile_costs.csv) show 50,888 in-bounds actor tiles on the partial grid and 11,295 on the full grid, even though both traverse about 702,000 references. Of these tiles 42,056 and 9,037 respectively have empty lists. The SDK listing loads the base before checking the candidate loop. Try checking the count before reading the base, keeping workgroup barriers and publication of empty winners intact. Check the resulting DXIL and both APIs. Empty tiles are a hypothesis. Tile padding, occupancy and projected coverage also differ.
+
+**Evidence.** [Trial medians and p95](ref/plan_00025_offsets_trials.csv) and [paired summaries](ref/plan_00025_offsets_summary.csv) use µs. The original Leader variant broadcasts during grouped scatter only. Cast changes shading only. Keep the two experiments separate.
+
+- Start at `5b01083`. Repeat [Plan 38 4E](archive/plan_00038_subgroup_and_wave_research.md#4e-results--block-relative-offsets) using `profile_tile_offsets` (release SHA-256 prefix `444f7c23`). For the retained layout use the standalone changes here (`ecac5723`), `RWR_CONTOUR_COMPARE=search` and `profile_base_reads --ignored --nocapture --test-threads=1`. Use `partial-main` and `full-main` with the same `game/vanilla` inputs, 1080p, 4× MSAA, RTX 5070 Ti driver 617.42, Vulkan and static DXC DX12. Preflight the additional 796 / 180 B zero tables.
+- Run pilots before timing. Each timing process repeats the pilots, then four A/A pairs and six original or eight retained-layout blocks. Repeat with `RWR_ROTATE_OFFSETS=1` and reversed backend order. Each trial uses 12 warm-ups, 36 serial frames and 36 diagnostic frames. The original hashes matched [Plan 38](ref/plan_00038_tile_offsets.csv) and the retained hashes matched [8D.4d](ref/plan_00025_adaptive_checks.csv). All 2,448 checked images, 336 winner hashes and 336 reference counts matched their backend controls.
+- All 24 supervised jobs recovered under the 2,048 MiB estimate, zero resize overlap and 2,048 MiB reserve. Peak growth was 496 MiB above idle. Logs and offline listings are under `target/compute-rasterisation/5b01083/offsets/`. Locked release tests passed 265 with 173 ignored. Release Clippy reported the same 45 existing warnings. No production changes.
+
+##### Empty-list check
+
+- [x] Test a count check before reading the block base in the relative shading path. Give absolute headers the same check to isolate the cost of the branch. Preserve workgroup barriers and publish empty winners.
+- [x] Confirm the compiler keeps the base read behind the check. Compare the images, sample winners and reference counts on each API.
+- [x] Repeat the paired 1080p partial and full grids and report the effect on shading and whole frames against A/A variation.
+
+**Decision · Keep ordinary block-relative headers without an empty-list branch on both APIs.** The guard recovered 2.29–2.82 µs per DX12 partial-grid GPU frame (0.14–0.17%). It left most of the shading penalty intact and slowed Vulkan shading in all 32 pairs across both grids. Keep it as a standalone comparison. There is little reason to introduce a backend switch for this gain.
+
+**Relative headers with the check minus ordinary relative headers**, in µs. Each cell shows the first and rotated runs. Parentheses show the median absolute difference of four identical absolute-header pairs per run. Negative is faster. Wins count the checked variant across both runs.
+
+| Grid and API | Shading (A/A) | Shading wins | GPU frame (A/A) | GPU wins | Serial frame (A/A) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Partial DX12 | −1.29 / −2.32 (0.77 / 0.23) | 16/16 | −2.82 / −2.29 (0.60 / 1.50) | 14/16 | +4.10 / +8.35 (62.12 / 14.70) |
+| Full DX12 | −0.35 / −0.46 (0.38 / 0.83) | 14/16 | −0.31 / −0.84 (1.68 / 0.62) | 11/16 | +21.65 / +4.97 (88.97 / 82.20) |
+| Partial Vulkan | +1.85 / +1.94 (0.36 / 0.63) | 0/16 | +1.98 / +0.92 (3.34 / 33.35) | 1/16 | +15.70 / −26.75 (76.67 / 142.00) |
+| Full Vulkan | +1.33 / +0.90 (0.16 / 0.07) | 0/16 | +0.96 / +2.19 (3.16 / 0.57) | 3/16 | −84.08 / −1.38 (29.80 / 23.38) |
+
+- **What the guard explains.** On the DX12 partial grid the unchecked relative shading penalty against absolute was 8.69 / 8.76 µs. Checking both layouts left 7.82 / 7.34 µs. Even absolute shading saved 0.62 / 0.58 µs with the check. Empty lists account for only part of the difference. The exact remaining hardware cost is unresolved.
+- **Compiler check.** In the [candidate walk](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/tests/standalone/raster/tiles/compact/scale/atlas/distribute.wesl), `SKIP_EMPTY` returns from the helper only. The offline DXIL for relative headers reads the count first and branches past both the header offset and the block-base load on zero. Both paths rejoin at the barrier before publication. In the absolute control the compiler keeps both header loads before the branch. The compiler can schedule independent loads differently once an address depends on a branch. These listings cannot establish driver scheduling or cache behaviour.
+- **Limits.** The DX12 partial-grid serial changes and GPU p95 changes (+22.22 / +3.26 µs) were within A/A variation. The Vulkan partial-grid frame changes were noisy despite consistent shading losses. The first Vulkan full-grid serial saving did not repeat. Treat these as single-adapter standalone timings.
+
+**Reproduce.** Use the [retained layout setup](#dx12-offset-results) on `5b01083` plus the standalone offset and empty-list changes, release build `2693dff2`. Set `RWR_CHECK_EMPTY=1` for `profile_base_reads`. The four paths are Abs, AbsSkip, Rel and RelSkip. Keep the same warm-ups, 36-frame samples, independent diagnostic replay, two backend orders and four A/A pairs followed by eight balanced blocks per process. Repeat the offline DXIL inspection on the untimed partial-grid pilot.
+
+- [320 trials](ref/plan_00025_empty_lists_trials.csv) and [40 paired summaries](ref/plan_00025_empty_lists_summary.csv) include median and p95 timings. Local logs and SDK listings are under `target/compute-rasterisation/5b01083/empty/`.
+- All 1,504 checked images, 224 winner hashes and 224 reference counts matched the [per-backend manifest](ref/plan_00025_adaptive_checks.csv). This includes untimed `mixed-motion` pilots with four distinct winner hashes per API. All 14 supervised jobs recovered, peaking at 483 MiB above idle. The check adds no GPU scratch buffers. The locked release library suite passed 265 tests with 173 ignored. Clippy reported the same 45 existing warnings. Production shaders are unchanged.
 
 #### 8D review
 
@@ -2691,6 +2749,8 @@ Follow the [7D decision](#7d-results). Use 7A’s posed character bounds and exa
 | 8D.5 · Depth order | [Measured](#8d5-results) on `8355087` plus standalone tests · six scenes on two APIs | Recommend unsorted by default. Compare buckets with actual rejection on large footprints. |
 | 8D.6a · Portable rejection | [Measured](#8d6a-results) on `8355087` plus standalone changes · six scenes and two crossing layouts on both APIs | Recommend unsorted packed B without rejection. Keep portable bounds as the wave control. |
 | 8D.6b · Wave cooperation | [Measured](#8d6b-results) on `e0e4cf4` plus standalone changes · six scenes, two APIs, eight paths | Retain unsorted packed B. Defer shared candidate caching and investigate DX12 partial-grid shading. |
+| 8D · DX12 offsets | [Measured](#dx12-offset-results) on `5b01083` plus standalone controls · 528 trials | Retain ordinary block-relative headers. A zero table reproduced the DX12 partial-grid penalty. Explicit wave sharing cost more. |
+| 8D · Empty lists | [Measured](#empty-list-check) on `5b01083` plus standalone changes · 320 trials | Approved. Keep the empty-list check as a standalone comparison only. The small DX12 savings did not justify the Vulkan shading cost. |
 | D · Scale and frame time | | |
 | E · Integration and reuse | | |
 

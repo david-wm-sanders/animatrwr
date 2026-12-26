@@ -7,6 +7,8 @@ type Pass = (ComputePipeline, BindGroup);
 const DIRECT: &str = "MAIN_ONLY,LOCAL_OFFSETS";
 const GROUP: &str = "MAIN_ONLY,GROUPED_COUNT,ROUNDS_2,GROUPED_SCATTER,LOCAL_OFFSETS";
 const PACK: &str = "PACKED,LOCAL_OFFSETS";
+const EMPTY_ABS: &str = "PACKED,SKIP_EMPTY";
+const EMPTY_REL: &str = "PACKED,LOCAL_OFFSETS,SKIP_EMPTY";
 
 // The adaptive trial swaps just the packed kernel and its bindings.
 // All choices share the same scatter, headers, winners and contours.
@@ -56,19 +58,40 @@ impl PackedShade {
         features: &str,
         extra: Option<&Buffer>,
     ) -> Self {
-        let p = &live.page;
         let packed = kernel(gpu, DISTRIBUTE, entry, Some(features));
+        Self::with_bases(
+            gpu,
+            &live.page,
+            records,
+            ids,
+            packed,
+            Some(&live.page.sums),
+            extra,
+        )
+    }
+
+    fn with_bases(
+        gpu: &RenderResources,
+        p: &Page,
+        records: &Buffer,
+        ids: &Buffer,
+        packed: ComputePipeline,
+        bases: Option<&Buffer>,
+        extra: Option<&Buffer>,
+    ) -> Self {
         let mut inputs = vec![
             (0, &p.view),
             (3, records),
             (5, &p.headers),
-            (6, &p.sums),
             (8, ids),
             (9, &p.winners),
             (11, &p.status),
             (16, &p.directory),
             (17, &p.depth),
         ];
+        if let Some(buffer) = bases {
+            inputs.push((6, buffer));
+        }
         if let Some(buffer) = extra {
             inputs.push((18, buffer));
         }
@@ -78,6 +101,10 @@ impl PackedShade {
 
     pub(crate) fn select(&self, live: &mut Live) {
         assert!(live.page.local_offsets);
+        self.install(live);
+    }
+
+    fn install(&self, live: &mut Live) {
         let (kernel, group) = &self.0;
         live.kernels.packed = Some(kernel.clone());
         live.page.packed = Some(group.clone());
@@ -143,6 +170,81 @@ impl OffsetVariants {
     }
 }
 
+// 8D review. Pair each addressing strategy with a shading-only control.
+// Never change scatter, the scan or the candidate order within a pair.
+pub(crate) struct BaseReads {
+    offsets: OffsetVariants,
+    absolute_control: PackedShade,
+    relative_control: PackedShade,
+}
+
+impl BaseReads {
+    pub(crate) fn new(gpu: &RenderResources, live: &Live, records: &Buffer) -> Self {
+        let p = &live.page;
+        assert_eq!(p.layout.raster, RasterTiles::Eight);
+        let offsets = OffsetVariants::new(gpu, live, records);
+        // Same relative pipeline, but the header already contains the
+        // absolute address. A separate zero table makes the add a no-op.
+        let bytes = p.sums.size();
+        eprintln!("zero_base_bytes,{bytes}");
+        let zeros = gpu.0.create_buffer_with_data(&BufferInitDescriptor {
+            label: Some("Absolute header control"),
+            contents: &vec![0; usize::try_from(bytes).unwrap()],
+            usage: BufferUsages::STORAGE,
+        });
+        let zero = PackedShade::with_bases(
+            gpu,
+            p,
+            records,
+            &p.ids,
+            offsets.shade[1].0.clone(),
+            Some(&zeros),
+            None,
+        );
+        let broadcast = PackedShade::compile(
+            gpu,
+            live,
+            records,
+            &p.ids,
+            "shade_candidates",
+            "PACKED,LOCAL_OFFSETS,BROADCAST_BASE",
+            None,
+        );
+        Self {
+            offsets,
+            absolute_control: zero,
+            relative_control: broadcast,
+        }
+    }
+
+    // Check both layouts so a cheaper loop exit can be distinguished
+    // from the saving specific to the relative block-base lookup.
+    pub(crate) fn skip_empty(gpu: &RenderResources, live: &Live, records: &Buffer) -> Self {
+        let p = &live.page;
+        assert_eq!(p.layout.raster, RasterTiles::Eight);
+        let shade = |flags, bases| {
+            let kernel = kernel(gpu, DISTRIBUTE, "shade_candidates", Some(flags));
+            PackedShade::with_bases(gpu, p, records, &p.ids, kernel, bases, None)
+        };
+        Self {
+            offsets: OffsetVariants::new(gpu, live, records),
+            absolute_control: shade(EMPTY_ABS, None),
+            relative_control: shade(EMPTY_REL, Some(&p.sums)),
+        }
+    }
+
+    pub(crate) fn select(&self, live: &mut Live, path: usize) -> ScatterVariants {
+        let passes = self.offsets.select(live, usize::from(path >= 2));
+        match path {
+            0 | 2 => (),
+            1 => self.absolute_control.install(live),
+            3 => self.relative_control.select(live),
+            _ => unreachable!(),
+        }
+        passes
+    }
+}
+
 #[test]
 fn local_offsets_bind_block_bases_in_each_consumer() {
     for (entry, flags) in [
@@ -153,11 +255,18 @@ fn local_offsets_bind_block_bases_in_each_consumer() {
         let module = validate(ATLAS, Some(flags)).unwrap();
         assert_eq!(kernel_bindings(&module, entry), [3, 4, 5, 6, 7, 8, 16]);
     }
-    let module = validate(DISTRIBUTE, Some(PACK)).unwrap();
+    let absolute = validate(DISTRIBUTE, Some(EMPTY_ABS)).unwrap();
     assert_eq!(
-        kernel_bindings(&module, "shade_candidates"),
-        [0, 3, 5, 6, 8, 9, 11, 16, 17]
+        kernel_bindings(&absolute, "shade_candidates"),
+        [0, 3, 5, 8, 9, 11, 16, 17]
     );
+    for flags in [PACK, EMPTY_REL, "PACKED,LOCAL_OFFSETS,BROADCAST_BASE"] {
+        let module = validate(DISTRIBUTE, Some(flags)).unwrap();
+        assert_eq!(
+            kernel_bindings(&module, "shade_candidates"),
+            [0, 3, 5, 6, 8, 9, 11, 16, 17]
+        );
+    }
 }
 
 #[test]

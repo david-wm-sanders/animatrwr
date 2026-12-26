@@ -428,6 +428,53 @@ fn profile_shading_waves() {
     });
 }
 
+#[test]
+#[ignore = "8D review of block-base reads in packed shading"]
+fn profile_base_reads() {
+    use scale::atlas::live::stream::offsets::BaseReads;
+    assert_eq!(
+        std::env::var("RWR_CONTOUR_COMPARE").as_deref(),
+        Ok("search")
+    );
+    if std::env::var_os("RWR_DUMP_HLSL").is_some() {
+        assert!(std::env::var_os("RWR_FUSION_PILOT").is_some());
+        App::new().add_plugins(bevy::log::LogPlugin {
+            filter: "wgpu_hal::dx12::device=debug".into(),
+            ..default()
+        });
+    }
+    profile_with_device(device, |app, pipes| {
+        let (tier, trial) = contour_workload();
+        assert_eq!(tier.pages, 1);
+        assert!(matches!(trial.traversal, Traversal::Packed));
+        let (mut runner, passes) = setup_for(pipes, &tier, trial);
+        let gpu = &pipes.renderer.gpu;
+        runner.stream.live.select_contour(true);
+        let variants = if std::env::var_os("RWR_CHECK_EMPTY").is_some() {
+            eprintln!("offset_controls,skip_empty");
+            BaseReads::skip_empty(gpu, &runner.stream.live, &runner.scratch.records[0])
+        } else {
+            BaseReads::new(gpu, &runner.stream.live, &runner.scratch.records[0])
+        };
+        runner.bins = Some(selector::Bins::fused(passes));
+        runner.fused = true;
+        let rotate = usize::from(std::env::var_os("RWR_ROTATE_OFFSETS").is_some());
+        let orders = std::array::from_fn::<_, 8, _>(|i| [0, 1, 3, 2].map(|j| (i + j + rotate) % 4));
+        compare(&orders, |path, pilot| {
+            let live = &mut runner.stream.live;
+            let passes = variants.select(live, path);
+            if pilot {
+                verify_scan(gpu, live);
+            }
+            runner.bins.as_mut().unwrap().scatter = Some(ScatterTrial {
+                passes,
+                policy: Scatter::FollowCount,
+            });
+            runner.run(app, pipes, &tier, trial, pilot);
+        });
+    });
+}
+
 fn device() -> RenderResources {
     let waves = Features::SUBGROUP | Features::SUBGROUP_BARRIER | Features::SUBGROUP_VERTEX;
     let disabled = match std::env::var("RWR_STRATEGY_DISABLE").as_deref() {
