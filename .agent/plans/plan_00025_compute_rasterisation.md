@@ -4,7 +4,7 @@
 
 Use **10 million animated points at 60 FPS** as a stress test to expose bottlenecks. Choose production behaviour for typical gameplay, where we expect substantially fewer visible points. Weigh readability, effects, frame-time stability and memory on representative scenes. An outline style can justify a higher cost there even if it misses the stress target.
 
-**Next · [Reduce competing writes in binning](#binning-experiments)** — Standard is the primary standalone research path. Keep Enhanced for selective effects and Classic as the fallback and sharpness reference.
+**Next · [8D.4a — Measure tile costs](#8d4a--measure-tile-costs)** — Compare tile layouts using Standard in standalone research. Keep Enhanced for selective effects and Classic as the fallback and sharpness reference.
 
 ## Progress
 
@@ -52,11 +52,12 @@ Use **10 million animated points at 60 FPS** as a stress test to expose bottlene
 | 8D.3.5B | [Improve skinning work distribution](#8d35b--improve-skinning-work-distribution) | [2,048 approved](#8d35b-results) |
 | 8D.3.6 | [Measure main-only rasterisation and outlines](#8d36--measure-main-only-rasterisation-and-outlines) | [Standard approved](#8d36-results) |
 | 8D.3.7 | [Restrict contour dispatch](#8d37--restrict-contour-dispatch) | [A approved](#8d37a-results) · [B approved](#8d37b-results) |
-| 8D · Binning | [Binning experiments](#binning-experiments) | [Fusion measured](#projection-and-tile-counting-results) · [Ranges accepted for gameplay](#mixed-size-projection-results) · Competing writes next |
-| 8D.4 | [E · Reduce tile size](#8d4--e--reduce-tile-size) | Pending |
+| 8D · Binning | [Binning experiments](#binning-experiments) | [Wave strategy approved for research](archive/plan_00038_subgroup_and_wave_research.md#checkpoint-c-recommendation) · Alternatives conditional |
+| 8D.4 | [E · Reduce tile size](#8d4--e--reduce-tile-size) | [Measure](#8d4a--measure-tile-costs) next · [Global](#8d4b--global-4--4-tiles) · [Local](#8d4c--local-4--4-subdivision) · [Adaptive](#8d4d--adaptive-subdivision) conditional |
 | 8D.5 | [C · Visit nearer depths first](#8d5--c--visit-nearer-depths-first) | Pending |
-| 8D.6 | [D · Reject hidden regions within a character](#8d6--d--reject-hidden-regions-within-a-character) | Pending |
+| 8D.6 | [D · Reject hidden regions within a character](#8d6--d--reject-hidden-regions-within-a-character) | [Portable](#8d6a--establish-portable-rejection) first · [Wave experiments](#8d6b--test-wave-cooperation) |
 | 8D.7 | [F · Cache candidate batches](#8d7--f--cache-candidate-batches) | Conditional |
+| 8D review | [DX12 partial-grid shading](#dx12-partial-grid-shading) and [bottleneck review](#8d-review) | After tile selection · Before runtime adoption |
 | 8E | [Probe higher tiers where safe](#8e--probe-higher-tiers-where-safe) | Conditional |
 | 8F | [Verify and review](#8f--verify-and-review) | Pending · D |
 | 9 | [Integrate with Bevy](#stage-9--integrate-with-bevy) | Conditional |
@@ -420,7 +421,7 @@ Ran the 3.5A Photographrwr shot from that directory with just the Windows system
 
 **Local evidence at `452bb0a`.** On the RTX 5070 Ti, `vulkaninfo` reported 32 lanes per [Vulkan subgroup](https://docs.vulkan.org/guide/latest/subgroups.html), compute and fragment support, and 11 operation categories including arithmetic, ballot, shuffle, vote and partitioned operations. It also reported `shaderSubgroupExtendedTypes = true`. Treat 32 as a measurement on this device. Use the actual subgroup size in the shader.
 
-[Plan 38](plan_00038_subgroup_and_wave_research.md#qualification-results--01063a1-plus-stage-1) verified 32-lane execution on Vulkan and DX12 and owns the experiments with projection, compaction, winner reduction and mask writes. Keep these separate from Stage 3.5 timings and the 7D baseline.
+[Plan 38](archive/plan_00038_subgroup_and_wave_research.md#qualification-results--01063a1-plus-stage-1) verified 32-lane execution on Vulkan and DX12. See its [research handover](archive/plan_00038_subgroup_and_wave_research.md#research-handover) for deferred experiments and [8D.6b](#8d6b--test-wave-cooperation) for winner reduction. Keep these separate from Stage 3.5 timings and the 7D baseline.
 
 ## Stage 4 — Match billboard coverage and MSAA
 
@@ -1110,7 +1111,7 @@ The raised hand kept 774 points, the hat 1,050 and crossed limbs all 1,923. Addi
 
 #### 7C results
 
-**Review decision · Carry 7A’s posed character boxes into 7D.** Keep the unculled control. None of the cluster sizes earned back its projection cost on the partial grid or disjoint cameras. Keep clusters available for the opaque wall experiment where one occluder could hide much more of a model. Defer GPU-written dispatch counts. Even the compact list with zero empty groups and its preparation excluded was slower on the grids. [Plan 38](plan_00038_subgroup_and_wave_research.md#stage-2--revisit-projection-and-culling) can revisit this with contiguous projection and wave operations.
+**Review decision · Carry 7A’s posed character boxes into 7D.** Keep the unculled control. None of the cluster sizes earned back its projection cost on the partial grid or disjoint cameras. Keep clusters available for the opaque wall experiment where one occluder could hide much more of a model. Defer GPU-written dispatch counts. Even the compact list with zero empty groups and its preparation excluded was slower on the grids. [Plan 38](archive/plan_00038_subgroup_and_wave_research.md#stage-2--revisit-projection-and-culling) records the deferred trial with contiguous projection and wave operations.
 
 **Method.** The [layout](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/tests/standalone/raster/tiles/compact/surface/review/timing/culling/cases/clusters/layout.rs) partitions each rigid bone in source order or in stable Morton order using nine bits per axis. Instances sharing a source range reuse its immutable boxes, spans and local IDs. Poses and skin destinations stay independent. The [replay](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/tests/standalone/raster/tiles/compact/surface/review/timing/culling/cases/clusters.rs) tests 64, 32 and 128 points per group. For each width and order, run all groups first. Then test boxes against the remaining planes on the CPU with 7B’s near plane, outline shift and padding. Compare a packed visibility bit per job with a compact CPU list that launches only survivors. The [shader](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/tests/standalone/raster/tiles/compact/surface/review/timing/culling/cases/clusters.wesl) skins the union and writes both projection layers at their original point ranks.
 
@@ -2031,9 +2032,9 @@ Consider winner masks only if many nonempty lists produce no winners. Consider s
 
 ##### 8D.3.7B results
 
-**Follow-up.** [Plan 38, Checkpoint E](plan_00038_subgroup_and_wave_research.md#7c-whole-view-results) approved nearest-first Standard contours for standalone research. With that search, early rejection beat the compact queue on both grids. Keep the queue as a comparison. The results below describe the original search.
+**Follow-up.** [Plan 38, Checkpoint E](archive/plan_00038_subgroup_and_wave_research.md#7c-whole-view-results) approved nearest-first Standard contours for standalone research. With that search, early rejection beat the compact queue on both grids. Keep the queue as a comparison. The results below describe the original search.
 
-[Plan 38, 4A](plan_00038_subgroup_and_wave_research.md#4a-results--outline-queue) reproduced the partial-grid gain with one renderer resident. Reserving slots once per wave changed contour time by less than 2 µs across the five Standard scenes. Keep the individual append as the compact control.
+[Plan 38, 4A](archive/plan_00038_subgroup_and_wave_research.md#4a-results--outline-queue) reproduced the partial-grid gain with one renderer resident. Reserving slots once per wave changed contour time by less than 2 µs across the five Standard scenes. Keep the individual append as the compact control.
 
 [Full comparison](ref/plan_00025_contour_compact.csv) · base `b710ca4` plus the standalone experiment. Dense launches the padded rectangle per actor and sample. A launches the same rectangle and skips filtering empty neighbourhoods. B builds the list once for four samples and launches only those contour groups that pass A’s test. B still dispatches the smaller list-building kernel over padded rectangles.
 
@@ -2103,23 +2104,23 @@ Start from the checked [flat lists](#4d2-results). Change one decision per compa
   - [x] Check page resets, projected records, per-tile counts, sample winners and approved image hashes on both APIs.
   - [x] Compare projection plus binning and whole frames in supervised release runs.
   - [x] Recheck the one-million-point fixtures with both projection modes on identical data. Review before changing the baseline.
-- [x] [Revisit fusion with point ranges and wave counting](plan_00038_subgroup_and_wave_research.md#4c-results--range-fusion). With direct scatter and wave totals fixed, fused cap 2 beat the fastest split path in all 24 moving-roster GPU pairs. Direct fusion was faster for close-ups. Use fused cap 2 for multi-actor experiments and fused direct for close-ups. Retain the split controls and portable fallback.
-- [x] [Test automatic selection between fused counters](plan_00038_subgroup_and_wave_research.md#automatic-selection-with-fusion). Point-only won 64/64 GPU pairs against forced direct on the moving roster, grids and 1-Many, and 32/32 against forced grouping on the close-up. Approved the 32,768 visible-point threshold per page for fused experiments. Keep density-4 optional.
-- [x] [Test adaptive grouped scatter with fusion](plan_00038_subgroup_and_wave_research.md#4d-results--fused-scatter). Following the counter beat direct scatter in 69/72 whole-GPU pairs on the moving roster, full grid and 1-Many. The nearby crowd favoured direct scatter. Approved adaptive scatter for the offset experiment.
-- [ ] **Reduce competing writes.** Follow [Plan 38, Stage 3B](plan_00038_subgroup_and_wave_research.md#3b--first-writer-and-bounded-multi-round-grouping) for tile counters.
-  - [x] [Measure wave agreement](plan_00038_subgroup_and_wave_research.md#3a-results--actual-wave-membership). First-writer grouping could avoid 51.35% of increments on a changing roster and 2.05% close up.
-  - [x] [Replay caps 1–4](plan_00038_subgroup_and_wave_research.md#3b1-results--bounded-grouping-replay). Two rounds could avoid 74.96% of changing-roster increments, 36.74% on the partial grid and 3.69% near the cowboy. Measure GPU cost next.
-  - [x] [Verify first-writer counting](plan_00038_subgroup_and_wave_research.md#3b2-results--first-writer-counting) in the standalone harness. All 112 page headers and 80 images matched direct counting on Vulkan and DX12.
-  - [x] [Verify bounded counting](plan_00038_subgroup_and_wave_research.md#3b3-results--bounded-counting) with caps 2–4 and recheck cap 1. All 448 page comparisons and 320 images matched. Direct scatter remains in place.
-  - [x] [Compare count kernels](plan_00038_subgroup_and_wave_research.md#3b4-results--count-timings) against direct writes on Vulkan and DX12. Two rounds helped the changing roster and full grid but cost more close up.
+- [x] [Revisit fusion with point ranges and wave counting](archive/plan_00038_subgroup_and_wave_research.md#4c-results--range-fusion). With direct scatter and wave totals fixed, fused cap 2 beat the fastest split path in all 24 moving-roster GPU pairs. Direct fusion was faster for close-ups. Use fused cap 2 for multi-actor experiments and fused direct for close-ups. Retain the split controls and portable fallback.
+- [x] [Test automatic selection between fused counters](archive/plan_00038_subgroup_and_wave_research.md#automatic-selection-with-fusion). Point-only won 64/64 GPU pairs against forced direct on the moving roster, grids and 1-Many, and 32/32 against forced grouping on the close-up. Approved the 32,768 visible-point threshold per page for fused experiments. Keep density-4 optional.
+- [x] [Test adaptive grouped scatter with fusion](archive/plan_00038_subgroup_and_wave_research.md#4d-results--fused-scatter). Following the counter beat direct scatter in 69/72 whole-GPU pairs on the moving roster, full grid and 1-Many. The nearby crowd favoured direct scatter. Approved adaptive scatter for the offset experiment.
+- [x] **Reduce competing writes.** Adopt [Plan 38, Stage 3B](archive/plan_00038_subgroup_and_wave_research.md#3b--first-writer-and-bounded-multi-round-grouping) for tile counters.
+  - [x] [Measure wave agreement](archive/plan_00038_subgroup_and_wave_research.md#3a-results--actual-wave-membership). First-writer grouping could avoid 51.35% of increments on a changing roster and 2.05% close up.
+  - [x] [Replay caps 1–4](archive/plan_00038_subgroup_and_wave_research.md#3b1-results--bounded-grouping-replay). Two rounds could avoid 74.96% of changing-roster increments, 36.74% on the partial grid and 3.69% near the cowboy. Measure GPU cost next.
+  - [x] [Verify first-writer counting](archive/plan_00038_subgroup_and_wave_research.md#3b2-results--first-writer-counting) in the standalone harness. All 112 page headers and 80 images matched direct counting on Vulkan and DX12.
+  - [x] [Verify bounded counting](archive/plan_00038_subgroup_and_wave_research.md#3b3-results--bounded-counting) with caps 2–4 and recheck cap 1. All 448 page comparisons and 320 images matched. Direct scatter remains in place.
+  - [x] [Compare count kernels](archive/plan_00038_subgroup_and_wave_research.md#3b4-results--count-timings) against direct writes on Vulkan and DX12. Two rounds helped the changing roster and full grid but cost more close up.
   - [x] Review whole-frame results before trying grouped scatter. Approved cap 2 with the portable fallback retained.
-  - [x] [Compare two-round scatter](plan_00038_subgroup_and_wave_research.md#3b5-results--two-round-scatter) with direct scatter holding cap 2 counting fixed. Whole GPU time improved by 1.1–1.8% on the changing roster and full grid but rose 3.6–6.8% close up. Approved cap 2 for both passes in multi-actor research.
-  - [x] [Investigate an inexpensive selector](plan_00038_subgroup_and_wave_research.md#3b6--choose-direct-or-grouped-writes-automatically) per view and page. Test projected width first, then points per allocated tile. The [forced comparisons](plan_00038_subgroup_and_wave_research.md#3b6a-results--visible-point-count) favour using visible point count directly.
-  - [x] [Test the 32,768-point selector](plan_00038_subgroup_and_wave_research.md#3b6c-results--combined-selector) across camera changes and adjacent pages. Retain forced controls. [Review the four-point density check](plan_00038_subgroup_and_wave_research.md#3b6d--secondary-tile-density-check) for nearby crowds. Preserve the point-only control.
-  - [ ] Test portable workgroup histograms independently. Combine them with wave grouping only if both help. Measure spatial agreement before considering point reordering.
-- [x] [Compare on-demand offsets and leader broadcasts](plan_00038_subgroup_and_wave_research.md#4e-results--block-relative-offsets) with the 4D adaptive scatter policy. A won 178/216 whole-GPU pairs against the separate pass. Approved A for packed research. The [Stage 5 comparison](plan_00038_subgroup_and_wave_research.md#stage-5-results--complete-strategies) reproduced a 4.62 µs DX12 partial-grid cost against absolute headers. The combined strategy saved 50.82 µs against portable on that scene. Checkpoint C approved A for standalone research only.
-- [ ] **Improve scans if material.** The [256-lane scan](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/tests/standalone/raster/tiles/compact.wesl) uses eight rounds with two barriers each. [Plan 38, Stage 4B](plan_00038_subgroup_and_wave_research.md#4b-results--checked-prefix-scan) retained the portable local prefix and adopted wave block totals for research with serial totals as fallback. Consider a work-efficient Blelloch scan or hierarchical block sums if timings justify them. Reserve single-pass decoupled look-back for a separate investigation of forward progress and portability.
-  - [x] [Compare wave prefixes and block totals independently](plan_00038_subgroup_and_wave_research.md#4b-results--checked-prefix-scan). Wave totals won 75 of 80 whole GPU pairs. Replacing the local scan gave no consistent benefit.
+  - [x] [Compare two-round scatter](archive/plan_00038_subgroup_and_wave_research.md#3b5-results--two-round-scatter) with direct scatter holding cap 2 counting fixed. Whole GPU time improved by 1.1–1.8% on the changing roster and full grid but rose 3.6–6.8% close up. Approved cap 2 for both passes in multi-actor research.
+  - [x] [Investigate an inexpensive selector](archive/plan_00038_subgroup_and_wave_research.md#3b6--choose-direct-or-grouped-writes-automatically) per view and page. Test projected width first, then points per allocated tile. The [forced comparisons](archive/plan_00038_subgroup_and_wave_research.md#3b6a-results--visible-point-count) favour using visible point count directly.
+  - [x] [Test the 32,768-point selector](archive/plan_00038_subgroup_and_wave_research.md#3b6c-results--combined-selector) across camera changes and adjacent pages. Retain forced controls. [Review the four-point density check](archive/plan_00038_subgroup_and_wave_research.md#3b6d--secondary-tile-density-check) for nearby crowds. Preserve the point-only control.
+- [ ] **If contention persists**, test portable workgroup histograms independently. Combine them with wave grouping only if both help. Measure spatial agreement before considering point reordering.
+- [x] [Compare on-demand offsets and leader broadcasts](archive/plan_00038_subgroup_and_wave_research.md#4e-results--block-relative-offsets) with the 4D adaptive scatter policy. A won 178/216 whole-GPU pairs against the separate pass. Approved A for packed research. The [Stage 5 comparison](archive/plan_00038_subgroup_and_wave_research.md#stage-5-results--complete-strategies) reproduced a 4.62 µs DX12 partial-grid cost against absolute headers. The combined strategy saved 50.82 µs against portable on that scene. Checkpoint C approved A for standalone research only.
+- [ ] **Improve scans if material.** The [256-lane scan](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/tests/standalone/raster/tiles/compact.wesl) uses eight rounds with two barriers each. [Plan 38, Stage 4B](archive/plan_00038_subgroup_and_wave_research.md#4b-results--checked-prefix-scan) retained the portable local prefix and adopted wave block totals for research with serial totals as fallback. Consider a work-efficient Blelloch scan or hierarchical block sums if timings justify them. Reserve single-pass decoupled look-back for a separate investigation of forward progress and portability.
+  - [x] [Compare wave prefixes and block totals independently](archive/plan_00038_subgroup_and_wave_research.md#4b-results--checked-prefix-scan). Wave totals won 75 of 80 whole GPU pairs. Replacing the local scan gave no consistent benefit.
   - [x] Test the portable local scan and wave block totals with cap 2 writes. On the partial grid wave totals saved 29 µs on Vulkan and 45 µs on DX12 with grouping held fixed. Keep serial totals as the fallback.
 - [ ] **Alternative list builders if still limited.** Compare fixed-capacity tiles with overflow handling, dynamically allocated chunks, radix sorting tile/reference pairs or persistent workgroups claiming regions. Account for temporary storage, contention, fragmentation and worst-case load. Require bounded allocation and complete fallback on overflow.
 
@@ -2213,25 +2214,66 @@ Based on `1fe3aa6`, RTX 5070 Ti, Vulkan and DX12 static DXC, 1,920 × 1,080 at 4
 
 #### 8D.4 — E · Reduce tile size
 
-- [ ] Compare global 4 × 4 tiles against 8 × 8, then try local 4 × 4 subdivision inside the original 8 × 8 lists. Consider 2 × 2 subdivisions only if misses remain expensive. Charge extra references, headers, scan time, padding, scratch and dispatches. Recheck capacities before reducing tile size.
+**Question.** Does finer spatial grouping save enough shading work to cover more binning and scheduling? [8D.1](#8d1-results) counted 7.038 billion footprint misses at ten million points with the original sample traversal. [Packed B](#8d3-results) already clips each candidate to touched pixels. Measure the remaining cost with that shader. Changing the tile grid alone leaves the same samples competing for the same winners.
+
+**Control.** Use the baseline from `866a508` with 8 × 8 actor tiles, 64 lanes, 4× MSAA and 256 packed winners per tile. Keep [Plan 38’s binning choices](archive/plan_00038_subgroup_and_wave_research.md#checkpoint-c-recommendation) and [nearest-first Standard contours](archive/plan_00038_subgroup_and_wave_research.md#7c-whole-view-results) fixed. Retain split and absolute-header controls. Keep contour dispatch dimensions independent of raster tile size. Follow the [8D comparison rules](#8d--investigate-measured-bottlenecks) throughout.
+
+##### 8D.4a — Measure tile costs
+
+- [ ] Replay projected half-open bounds outside timing. Validate the 8 × 8 replay against actual per-actor headers and memberships. Estimate 4 × 4 references, duplicated boundary entries, empty tiles, list length median/p95/max and padded workgroups. Separate viewport coverage from the sum of all actor regions.
+- [ ] Report projected widths, touched pixels and covered samples, candidate rounds per workgroup and idle lanes in the last round. Include a moving mixed roster, full and partial grids, a close-up, nearby crowd and the Dense and Many layouts. Start at 1080p and check resolution sensitivity at 4K.
+- [ ] Budget headers, cursors, scan blocks, list capacity, output padding and peak scratch before allocating. A full aligned region has four times as many 4 × 4 headers. At eight bytes per sample, winner scratch falls from 2 KiB to 512 B per tile. Total winner bytes for the same covered pixels stay constant. Check overflow and page boundaries.
+- [ ] Capture current phase timings separately. Record which scenes might benefit and which risk regressions before changing the shader.
+
+##### 8D.4b — Global 4 × 4 tiles
+
+- [ ] Change counting, scan, scatter, shading and output addressing together. Keep 64 lanes for the first comparison, with independent strides for candidate visits and sample publication. Then vary workgroup size separately. A 16-thread group would leave half a 32-lane wave idle on the test GPU.
+- [ ] Compare with 8 × 8 including duplicated references, scan and dispatch overhead, barriers and end-to-end cost. Check partial edge tiles, empty and rejected pages, equal depths and exact sample ownership before timing.
+
+##### 8D.4c — Local 4 × 4 subdivision
+
+- [ ] Retain the global 8 × 8 lists. Classify candidates into the four quadrants they touch inside the workgroup. Preserve rank across quadrants and write each sample once. Compare against the unsplit control and 8D.4b.
+- [ ] Charge classification, repeated visits, local storage and synchronisation. Distinguish simultaneous quadrants from sequential scratch reuse. Check whether quadrant depth bounds could pay for this work in [8D.6](#8d6--d--reject-hidden-regions-within-a-character).
+
+##### 8D.4d — Adaptive subdivision
+
+- [ ] Only if different workloads favour different layouts, try selecting local subdivision from an existing signal such as list length. Compare fixed and adaptive variants on moving cameras, mixed sizes and threshold crossings. Include selector cost and frame-time tails.
+- [ ] Keep 8 × 8 if the alternatives do not improve the whole frame beyond noise. Reserve 2 × 2 for evidence of substantial residual waste. Record the chosen layout before testing depth order.
 
 #### 8D.5 — C · Visit nearer depths first
 
-- [ ] Compare coarse near-to-far depth buckets with unsorted traversal. Preserve exact depth within buckets. Skip the remainder for a sample only when no unseen candidate can beat its depth **or win a tie**. An arbitrary first hit is insufficient.
-- [ ] Measure bucket construction against saved visits. Consider sorted batches or conservative block depth bounds if full ordering costs too much.
+- [ ] Compare unsorted lists with coarse near-to-far depth buckets on the retained layout. Keep exact depth and original rank within each bucket. Measure construction, scatter locality and changes in winner updates separately.
+- [ ] Count how often a conservative bound on unseen candidates would allow skipping work. A first hit alone cannot settle a sample. Keep equal depths eligible for the rank tie-break. Compare cheaper per-batch bounds if sorting dominates.
 
 #### 8D.6 — D · Reject hidden regions within a character
 
-- [ ] Track fully covered 4 × 4 or 2 × 2 regions within one actor tile. Under reverse Z, a candidate strictly behind the minimum winning depth across all relevant samples cannot win. Keep testing gaps and ties. Never propagate this rejection between actors.
-- [ ] Compare with and without depth buckets. Charge reductions, barriers and updates. Distinguish this from [7D’s opaque scene hierarchy](#7d-results).
+##### 8D.6a — Establish portable rejection
+
+- [ ] Track complete coverage of each 4 × 4 region for one actor. With reverse Z, reject a candidate only when its nearest possible depth is strictly behind the minimum winning depth across every relevant sample. Test holes, partial footprints, ties and independent fading actors across pages. Keep [opaque scene rejection](#7d-results) separate.
+- [ ] Compare with and without 8D.5 buckets. Charge reductions, synchronisation and updates against avoided sample tests. Try 2 × 2 bounds only if finer rejection could repay the overhead.
+
+##### 8D.6b — Test wave cooperation
+
+- [ ] **Depth reduction.** Reduce coverage and conservative minimum depth within each wave, then combine across the workgroup. Verify inactive lanes, incomplete waves and uncovered samples against 8D.6a.
+- [ ] **Early termination.** Vote on whether all remaining candidates are provably hidden. Require agreement across waves before ending work for a whole tile. Keep barriers uniform and preserve possible ties.
+- [ ] **Cooperative winners.** Measure how often lanes target the same actor, pixel and MSAA sample in the same round. Where collisions are common, combine those writes by maximum depth then rank before one elected lane issues the atomic update. Compare independently against packed B, including mixed destinations and subgroup overhead.
+- [ ] Use [Plan 38’s capability checks](archive/plan_00038_subgroup_and_wave_research.md#stage-1--qualify-the-shader-path). Keep the portable path and check operation support separately from packed atomic support. Do not assume 32 lanes or native 64-bit wave reductions.
 
 #### 8D.7 — F · Cache candidate batches
 
-- [ ] If repeated reads remain significant, cooperatively stage batches of projected records in workgroup memory. Start with 64 × 24 bytes = 1.5 KiB. Compare against ordinary cached reads, including synchronisation, short lists and occupancy.
-- [ ] **G · Future research.** Refer matching-address reductions, shared candidate loads and early-exit votes to [Plan 38](plan_00038_subgroup_and_wave_research.md#stage-3--reduce-atomic-contention). Keep a portable path and qualify subgroup operations separately.
+- [ ] If repeated reads remain significant, cooperatively stage batches of projected records in workgroup memory. Start with 64 × 24 bytes = 1.5 KiB. Compare against ordinary cached reads, including synchronisation, short lists and occupancy. Recheck the record stride before sizing scratch.
+
+#### DX12 partial-grid shading
+
+[Plan 38, Checkpoint C](archive/plan_00038_subgroup_and_wave_research.md#checkpoint-c-recommendation) found that block-relative headers lost 12/12 DX12 partial-grid pairs against absolute headers. Across two runs they saved 1.97–2.20 µs through scatter, added 9.10–9.30 µs in shading and cost 4.26–4.98 µs across the GPU frame. The complete strategy still saved 50.82 µs against portable. The cause remains unknown.
+
+- [ ] After tile selection, reproduce the original 8 × 8 case and compare the retained layout at 1080p. Hold Standard contours and traversal fixed. Alternate absolute and block-relative offsets on the partial grid, with the full grid and Vulkan as controls.
+- [ ] Isolate the [block-base read](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/tests/standalone/raster/tiles/compact.wesl#L105) from the saved offset dispatch. Inspect generated DXIL where available. Compare ordinary reads with a single load broadcast per wave if the compiler has not already shared the work.
+- [ ] Report shading, scatter and whole-frame deltas against A/A variation before choosing any runtime policy. Keep this separate from [Plan 18’s GPU-counted submission issue](plan_00018_voxel_rendering.md#d2--verify-coverage-and-image-parity).
 
 #### 8D review
 
+- [ ] Record the retained layout, depth and wave decisions, including negative results and the [DX12 offset check](#dx12-partial-grid-shading). Carry the portable fallback into any integration proposal.
 - [ ] Follow [8F](#8f--verify-and-review) for guarded release comparisons on Vulkan and DX12. Start small, then repeat the [8C workloads](#8c-results) for promising variants with posed and all-visible controls. Change one factor at a time. Compare per-backend hashes and sample winners, including equal-depth, outline-only and overlapping transparent cases.
 - [ ] Rank CPU posing and selection, submission, bandwidth, binning, shading and composition again. Retain changes only with parity, repeatable gains beyond A/A variation and bounded peak memory. Record GPU and wall median and p95 separately, including regressions.
 - [ ] If CPU selection becomes significant, compare a moving character hierarchy with [per-character bounds](#7a5--coarse-cpu-culling-and-gpu-refinement). Revisit projection dispatch if it dominates. Keep fused skinning as a separate trial. Review the remaining limit before [8E](#8e--probe-higher-tiers-where-safe).
