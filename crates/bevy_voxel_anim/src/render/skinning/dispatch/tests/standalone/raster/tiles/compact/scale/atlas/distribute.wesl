@@ -46,11 +46,47 @@ fn result(slot: u32) -> vec2<u32> {
     return vec2<u32>(u32(key >> 32u), u32(key));
 }
 
+// 8D.6a. Freeze four conservative bounds after a short prefix. Each
+// pixel contributes its farthest sample. An uncovered sample reads zero,
+// so a hole disables rejection for that whole quadrant. Later winners
+// can only move nearer. Opaque scene depth stays in publish_parent.
+@if(DEPTH_REJECT) const PREFIX = 8u;
+@if(DEPTH_REJECT) var<workgroup> inverse_min: array<atomic<u32>, 4>;
+@if(AUDIT_REJECT) @group(0) @binding(18) var<storage, read_write> tests: array<atomic<u32>>;
+
+@if(DEPTH_REJECT)
+fn reduce_pixel(lane: u32) {
+    var z = 0xffffffffu;
+    for (var s = 0u; s < 4u; s++) {
+        z = min(z, result(lane * 4u + s).x);
+    }
+    let quadrant = (lane % TILE) / 4u + (lane / TILE) / 4u * 2u;
+    atomicMax(&inverse_min[quadrant], ~z);
+}
+
+// A clipped box may span one, two or all four quadrants. Its corners
+// enumerate exactly that set. A depth tie must reach the rank comparison.
+@if(DEPTH_REJECT)
+fn hidden(lo: vec2<u32>, hi: vec2<u32>, z: u32) -> bool {
+    let a = lo / 4u;
+    let b = (hi - 1u) / 4u;
+    let top = max(atomicLoad(&inverse_min[a.x + 2u * a.y]),
+                  atomicLoad(&inverse_min[b.x + 2u * a.y]));
+    let bottom = max(atomicLoad(&inverse_min[a.x + 2u * b.y]),
+                     atomicLoad(&inverse_min[b.x + 2u * b.y]));
+    return z < (~max(top, bottom));
+}
+
 fn visit(tile: u32, origin: vec2<u32>, lane: u32, ties: bool, base: u32,
          side: u32, stride: u32) {
+    visit_range(tile, origin, lane, ties, base, side, stride, 0u, 0xffffffffu);
+}
+
+fn visit_range(tile: u32, origin: vec2<u32>, lane: u32, ties: bool, base: u32,
+                 side: u32, stride: u32, start: u32, end: u32) {
     let header = tile_header(tile);
     let limit = min(origin + vec2<u32>(side), draw.size);
-    for (var i = lane; i < header.count; i += stride) {
+    for (var i = start + lane; i < min(end, header.count); i += stride) {
         let rank = ids[header.offset + i];
         let b = records[rank];
         // Binning excludes empty records. Subtract one fixed-point unit
@@ -58,6 +94,19 @@ fn visit(tile: u32, origin: vec2<u32>, lane: u32, ties: bool, base: u32,
         let lo = max(b.lo >> vec2<u32>(8u), origin);
         let hi = min(((b.hi - vec2<u32>(1u)) >> vec2<u32>(8u)) + vec2<u32>(1u), limit);
         @if(LOCAL_TILE) if side == 4u && any(lo >= hi) { continue; }
+        @if(DEPTH_REJECT) {
+            let skip = start != 0u && hidden(lo - origin, hi - origin, b.depth);
+            @if(AUDIT_REJECT) {
+                let cost = (hi.x - lo.x) * (hi.y - lo.y) * 4u;
+                atomicAdd(&tests[0], 1u);
+                atomicAdd(&tests[1], cost);
+                if skip {
+                    atomicAdd(&tests[2], 1u);
+                    atomicAdd(&tests[3], cost);
+                }
+            }
+            if skip { continue; }
+        }
         for (var y = lo.y; y < hi.y; y++) {
             for (var x = lo.x; x < hi.x; x++) {
                 let first = base + ((y - origin.y) * side + x - origin.x) * 4u;
@@ -99,7 +148,15 @@ fn shade_candidates(@builtin(workgroup_id) group: vec3<u32>,
     let tile = region.base + group.y * region.extent.x + group.x;
     let origin = (region.origin + group.xy) * TILE;
     let active_tile = live && rejected == 0u;
+    @if(!DEPTH_REJECT)
     if active_tile { visit(tile, origin, lane, false, 0u, CLIP_SIDE, STRIDE); }
+    @if(DEPTH_REJECT) {
+        if active_tile { visit_range(tile, origin, lane, false, 0u, TILE, LANES, 0u, PREFIX); }
+        workgroupBarrier();
+        reduce_pixel(lane);
+        workgroupBarrier();
+        if active_tile { visit_range(tile, origin, lane, false, 0u, TILE, LANES, PREFIX, 0xffffffffu); }
+    }
     // Keep barriers uniform even for rejected, empty and padded groups.
     @if(!PACKED)
     {

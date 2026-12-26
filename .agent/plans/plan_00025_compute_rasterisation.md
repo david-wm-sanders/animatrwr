@@ -4,7 +4,7 @@
 
 Use **10 million animated points at 60 FPS** as a stress test to expose bottlenecks. Choose production behaviour for typical gameplay, where we expect substantially fewer visible points. Weigh readability, effects, frame-time stability and memory on representative scenes. An outline style can justify a higher cost there even if it misses the stress target.
 
-**Next · [8D.5 — Visit nearer depths first](#8d5--c--visit-nearer-depths-first)** — Compare depth ordering on unsplit 8 × 8 with Standard in standalone research. Keep Enhanced for selective effects and Classic as the fallback and sharpness reference.
+**Next · [8D.6b — Test wave cooperation](#8d6b--test-wave-cooperation)** — Keep unsorted packed B as the baseline. Use the [portable reduction](#8d6a-results) as a control. Keep Enhanced for selective effects and Classic as the fallback and sharpness reference.
 
 ## Progress
 
@@ -54,8 +54,8 @@ Use **10 million animated points at 60 FPS** as a stress test to expose bottlene
 | 8D.3.7 | [Restrict contour dispatch](#8d37--restrict-contour-dispatch) | [A approved](#8d37a-results) · [B approved](#8d37b-results) |
 | 8D · Binning | [Binning experiments](#binning-experiments) | [Wave strategy approved for research](archive/plan_00038_subgroup_and_wave_research.md#checkpoint-c-recommendation) · Alternatives conditional |
 | 8D.4 | [E · Reduce tile size](#8d4--e--reduce-tile-size) | [Measured](#8d4a-results) · [Global measured](#8d4b-results) · [Local measured](#8d4c-results) · [Adaptive measured](#8d4d-results) |
-| 8D.5 | [C · Visit nearer depths first](#8d5--c--visit-nearer-depths-first) | Next |
-| 8D.6 | [D · Reject hidden regions within a character](#8d6--d--reject-hidden-regions-within-a-character) | [Portable](#8d6a--establish-portable-rejection) first · [Wave experiments](#8d6b--test-wave-cooperation) |
+| 8D.5 | [C · Visit nearer depths first](#8d5--c--visit-nearer-depths-first) | [Measured](#8d5-results) · recommend unsorted |
+| 8D.6 | [D · Reject hidden regions within a character](#8d6--d--reject-hidden-regions-within-a-character) | [Portable measured](#8d6a-results) · [Wave experiments next](#8d6b--test-wave-cooperation) |
 | 8D.7 | [F · Cache candidate batches](#8d7--f--cache-candidate-batches) | Conditional |
 | 8D review | [DX12 partial-grid shading](#dx12-partial-grid-shading) and [bottleneck review](#8d-review) | After tile selection · Before runtime adoption |
 | 8E | [Probe higher tiers where safe](#8e--probe-higher-tiers-where-safe) | Conditional |
@@ -2396,15 +2396,83 @@ Changes from unsplit 8 × 8, median of 12 within-block differences at 1080p. Eac
 
 #### 8D.5 — C · Visit nearer depths first
 
-- [ ] Compare unsorted lists with coarse near-to-far depth buckets on the retained layout. Keep exact depth and original rank within each bucket. Measure construction, scatter locality and changes in winner updates separately.
-- [ ] Count how often a conservative bound on unseen candidates would allow skipping work. A first hit alone cannot settle a sample. Keep equal depths eligible for the rank tie-break. Compare cheaper per-batch bounds if sorting dominates.
+- [x] Verify all four paths against the [8D.4d hashes](ref/plan_00025_adaptive_checks.csv) before timing. The 192 pilot frames matched tile reference counts, exact winners and final images across both backends.
+- [x] Compare unsorted lists with coarse near-to-far depth buckets on the retained layout. Keep exact depth and original rank within each bucket. Measure construction, scatter locality and changes in winner updates separately.
+- [x] Count how often a conservative bound on unseen candidates would allow skipping work. A first hit alone cannot settle a sample. Keep equal depths eligible for the rank tie-break. Compare cheaper per-batch bounds if sorting dominates.
+
+##### 8D.5 results
+
+**Recommendation · Keep unsorted lists.** Carry four depth buckets into [8D.6a](#8d6a--establish-portable-rejection) as a comparison on large footprints. Start with the nearby crowd and close-up, keeping the partial and full grids as controls. Test whether rejection can repay ordering and synchronisation together. Drop the separate unsorted batch pass from the next trial.
+
+Paired median changes for `Near` versus `Original` in µs, Vulkan / DX12. Negative is faster. The last two columns pool the two replay runs and both APIs across four poses. An exit means a nonempty tile could stop before its last bucket. The timed shaders did **no early rejection**.
+
+| Scene | Build buckets Δ | Shading alone Δ | Whole GPU Δ | Serial frame Δ | Lists with exit | Sample tests avoidable |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Moving roster | +48.5 / +64.4 | −1.2 / −1.4 | +46.0 / +61.8 | +41 / +96 | 0.01% | 0.02% |
+| Full grid | +50.2 / +66.4 | −2.4 / −1.2 | +47.5 / +64.1 | +79 / +77 | 0% | 0% |
+| Partial grid | +40.4 / +83.0 | −2.4 / −4.8 | +37.1 / +77.2 | +63 / +151 | 14.1% | 18.0% |
+| Close-up | +6.8 / +10.5 | −10.9 / −8.5 | −6.1 / +0.9 | +7 / +21 | 69.3% | 57.6% |
+| Nearby crowd | +23.1 / +53.1 | −14.8 / −10.9 | +6.7 / +38.6 | +17 / +55 | 62.7% | 52.4% |
+| Mixed-distance sweep | +19.0 / +42.5 | −9.1 / −27.2 | +15.1 / +37.7 | +43 / +30 | 56.9% | 47.9% |
+
+- **Ordering cost.** The roster and full grid lost all 12 GPU pairs on both APIs. Even copying IDs unchanged cost 15–16 µs there. The close-up won 9/12 Vulkan GPU pairs, with a 1.4 µs A/A difference. The DX12 change was within 1.5 µs A/A. Neither serial median improved. Vulkan crowd and sweep changes fell within 34 and 17 µs A/A variation. The sweep has variable phase timings even on the copy control. Avoid attributing the entire estimated shading difference to ordering.
+- **Locality and winners.** Original scatter changed by less than 0.1 µs in every `Near` comparison. Use adjacent IDs from the same actor-local 128-rank group as a locality proxy. This fell from 88% to 78% on the full grid and rose from 67% to 74% on the close-up. The unsorted comparison uses the independent `Bounds` scatter. Replaying each `Near` list against its own original order reduced logical winner improvements by 29–37%. Every covered sample still issues an atomic maximum. List order cannot measure how those atomics interleave on the GPU.
+- **Batch alternative.** The unsorted batch pass added 7–32 µs to whole GPU medians. At most 0.09% of sample tests could be skipped across any scene. A list of 64 or fewer references has no second batch. Many useful bucket boundaries occur inside that first workgroup round, so 8D.6a should explicitly measure the cost of splitting it.
+
+**How the comparison works.** All four paths keep the same unsplit 8 × 8 character tiles, the original scatter, packed B and nearest-first Standard contours. One extra ID buffer serves all three experiments. Only the ID list changes for shading. Every candidate retains its exact reverse-Z bits and original rank, including across ties.
+
+- `Original` shades the scattered IDs. `Copy` writes them out in the same order, isolating the extra dispatch and list traffic.
+- `Near` finds the maximum and minimum unsigned depth keys in each list, divides that interval into four buckets and scatters ranks from nearest to farthest. Within a bucket the order can vary. The shader still tests every candidate.
+- `Bounds` keeps the original order and records one maximum per consecutive batch of `max(64, ceil(count / 4))` entries. The replay validates those values and takes their suffix maximum.
+- **Skip test.** In the untimed replay, all 256 samples of the actor tile must have owners. Each winning depth must strictly exceed the upper bound of the next bucket or remaining batches. A hole or possible tie keeps the suffix eligible. Finish the list anyway and assert that every skipped candidate would leave the winners unchanged. Count four sample tests per pixel of the clipped footprint. These are theoretical savings at group boundaries. A real implementation must pay for communicating those boundaries, updating bounds and synchronising lanes.
+
+**Reproduction · `8355087` plus standalone tests.** Release SHA-256 prefix `c50e3be3` on the RTX 5070 Ti, driver 617.42, Vulkan and static DXC DX12, 1920 × 1080 at 4× MSAA. See [timing trials](ref/plan_00025_depth_trials.csv), [paired summaries](ref/plan_00025_depth_summary.csv) and [replay counts](ref/plan_00025_depth_checks.csv). Logs under `target/compute-rasterisation/8355087/depth/`.
+
+1. Use the [8D.4d scenes and setup](#8d4d-results) without `RWR_TILE_LENGTHS`. Run `preflight_contour_search` and add the ID capacity from `scratch` once for the reusable buffer. Check one page and at most 65,535 headers for this one-dimensional dispatch. Total estimates were 143–362 MiB, including 0.47–8.81 MiB extra.
+2. Supervise `profile_depth_order --ignored --nocapture --test-threads=1` with the same 2,048 MiB peak and reserve, zero resize and 300 s deadline. Run with `RWR_FUSION_PILOT=1` first, then unset it for four fresh pilot paths, four A/A pairs and 12 balanced blocks. Each trial has 12 warm-ups and 36 serial frames followed by a separate 36-frame timestamp replay. Subtract the extra dispatch interval from the inclusive shade interval per frame to estimate shading alone. Use the median paired change in trial medians. Independent medians need not add up.
+3. Across the pilots and timed processes, all 384 audited frames matched the [8D.4d reference](ref/plan_00025_adaptive_checks.csv) for counts, winners and images. All 2,688 checked warm-up images matched. Each GPU list passed the independent membership or copy check. Every batch maximum and proposed suffix exit passed replay. All 24 processes recovered, peaking at 545 MiB over idle.
+4. Formatting passed. The locked release plugin suite passed 264 tests with 170 ignored. Release Clippy with `visibility-probe,bevy/statically-linked-dxc` reported 45 existing warnings outside the changed files. Production rendering is unchanged.
 
 #### 8D.6 — D · Reject hidden regions within a character
 
 ##### 8D.6a — Establish portable rejection
 
-- [ ] Track complete coverage of each 4 × 4 region for one actor. With reverse Z, reject a candidate only when its nearest possible depth is strictly behind the minimum winning depth across every relevant sample. Test holes, partial footprints, ties and independent fading actors across pages. Keep [opaque scene rejection](#7d-results) separate.
-- [ ] Compare with and without 8D.5 buckets. Charge reductions, synchronisation and updates against avoided sample tests. Try 2 × 2 bounds only if finer rejection could repay the overhead.
+- [x] Check conservative 4 × 4 bounds on synthetic fixtures. Both APIs preserved the 81-candidate tie and half-pixel hole case, the viewport edge, opaque depth, empty samples and rejected pages.
+- [x] Track complete coverage of each 4 × 4 region for one actor. With reverse Z, reject a candidate only when its nearest possible depth is strictly behind the minimum winning depth across every relevant sample. Test holes, partial footprints, ties and independent fading actors across pages. Keep [opaque scene rejection](#7d-results) separate.
+- [x] Compare with and without 8D.5 buckets. Charge reductions, synchronisation and updates against avoided sample tests. Try 2 × 2 bounds only if finer rejection could repay the overhead.
+
+###### 8D.6a results
+
+**Recommendation · Retain unsorted packed B without rejection.** Keep this implementation as the portable reduction control for [8D.6b](#8d6b--test-wave-cooperation). Start wave work on the close-up and nearby crowd with a full-grid control. Require an improvement over the original path, including any ordering cost. Defer 2 × 2 bounds. They would quadruple the number of bounds and make the footprint test more expensive when even large reductions in coverage work failed to pay here.
+
+Whole GPU changes in µs, Vulkan / DX12. The first two timing columns use the original unsorted path without rejection as baseline. The final column isolates rejection by pairing with the same near-first ordering. Positive means slower. The test percentages pool the actual GPU counters from both backends and both pilot sets.
+
+| Scene | Tests saved unsorted | Tests saved near-first | Unsorted + rejection Δ | Near-first + rejection Δ | Rejection Δ vs near-first alone |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Moving roster | 0% | 0% | +8 / +36 | +55 / +97 | +9 / +35 |
+| Full grid | 0% | 0% | +9 / +34 | +56 / +97 | +9 / +33 |
+| Partial grid | 0.10% | 0.28% | +41 / +232 | +75 / +306 | +45 / +229 |
+| Close-up | 7.74% | 47.05% | +20 / +74 | +8 / +35 | +14 / +33 |
+| Nearby crowd | 3.00% | 38.87% | +144 / +244 | +52 / +166 | +69 / +128 |
+| Mixed-distance sweep | 2.20% | 27.65% | +123 / +181 | +60 / +156 | +80 / +117 |
+
+- **Work versus time.** On the close-up, 48% of near-first references were rejected. The combined GPU frame still cost 4% / 16% more than the original. Splitting after eight references leaves most lanes idle initially, and every dispatched group pays for two extra barriers and a reduction. The later lanes must still read their candidate to test it. The measurements include these costs together and do not isolate which dominates.
+- **Consistency.** Near-first rejection won just 3 of 144 GPU pairs against the original, all on Vulkan. Even the largest Vulkan A/A spreads of 39 µs on the crowd and 37 µs on the sweep were below the paired penalties. Serial medians rose on both APIs in every scene, with some changes inside A/A noise. On the partial grid DX12 paid another 229 µs over near-first alone. Keep this separate from the [offset investigation](#dx12-partial-grid-shading).
+- **Where the estimate differed.** The partial grid went from an 18% opportunity at ideal bucket boundaries to 0.28% at this fixed split. The first eight references rarely established enough coverage there. Test whether a later or workload-dependent reduction can improve that before assuming cheaper wave operations will solve it.
+
+**Method.** Keep the original 8 × 8 tile list. Shade its first eight references, synchronise, and have each pixel contribute the minimum of its four winning reverse-Z depths. Four workgroup atomics reduce these values across 4 × 4 regions. After a second barrier, lanes test the rest of the list against this frozen snapshot. The four additional words cost 16 B per workgroup. The reduction needs no subgroup operations. These trials still use packed B for winner selection.
+
+- An uncovered sample contributes zero and prevents rejection in that region. Skip a clipped footprint only if its depth is strictly behind the bound in **every** quadrant it touches. Use the inclusive last pixel of the half-open box. Later winners can only strengthen the bound. Opaque scene depth remains a separate check at publication.
+- The GPU pilot counts references, sample coverage tests, rejected references and avoided tests. Each count resets per actor page. The timed shader omits the counters and their binding. References count tile entries, so a voxel touching several tiles can appear several times.
+- This uses one fixed split inside the first 64-lane round. The [8D.5 estimates](#8d5-results) used variable bucket boundaries and required complete 8 × 8 coverage. Neither set of percentages predicts frame time directly.
+
+**Reproduction · `8355087` plus 8D.5 and 8D.6a test changes.** Release binary SHA-256 prefix `007c133e`. See [trials](ref/plan_00025_reject_trials.csv), [paired summaries](ref/plan_00025_reject_summary.csv), [GPU counters](ref/plan_00025_reject_checks.csv) and [crossing hashes](ref/plan_00025_reject_cross.csv). Local logs under `target/compute-rasterisation/8355087/rejection/`.
+
+1. Repeat the [8D.5 setup](#8d5-results) at 1080p with the same device, backends, capacity checks and supervisor budgets. Add 16 B for pilot counters. Run `verify_actor_tiles` and then `profile_quadrant_rejection --ignored --nocapture --test-threads=1`. Use `RWR_FUSION_PILOT=1` before timings. Unset it for four pilot paths, four A/A pairs and 12 balanced four-path blocks per scene and API. Each trial runs 12 warm-ups, 36 serial frames and a separate 36-frame diagnostic replay. The summaries use paired differences of trial medians. The `_vs_near_us` columns compare the two ordered paths.
+2. Pilot `RWR_CONTOUR_SCENE=cross` and `cross-pages` separately. Fade two overlapping cowboys in opposite directions over four phases. Keep global pose and source indices, reusing page-local scratch. All 64 images agreed between one and two pages within each API and phase. All four paths preserved each page's exact winners. The CPU reference checked overlapping samples and composition.
+3. All 384 audited scene frames matched the [8D.4d manifest](ref/plan_00025_adaptive_checks.csv) for reference counts, exact winners and images. All 2,688 checked warm-up images matched with counters disabled. All 30 final supervised processes recovered. Peak board usage above idle was 494 MiB.
+4. Exclude two interrupted development attempts. An ambiguous test filter launched an older test and the supervisor stopped the second admission. The two-page control then exposed a global scratch offset in the new fixture. Both recovered. The unique test name and local offset fix preceded all reported timings.
+5. After simplifying the fixture page-count expression for Clippy, release build `7890d45f` repeated both synthetic controls, crossing layouts and close-up pilots. All repeated counts and hashes matched the timed build. Timings were not repeated after this cleanup. Formatting passed, the locked release plugin suite passed 264 tests with 171 ignored, and release Clippy reported 45 pre-existing warnings outside the changed files. Production rendering is unchanged.
 
 ##### 8D.6b — Test wave cooperation
 
@@ -2575,6 +2643,8 @@ Follow the [7D decision](#7d-results). Use 7A’s posed character bounds and exa
 | 8D.4b · Global tiles | [Measured](#8d4b-results) on `fe20dc8` plus test changes · 1080p on Vulkan and DX12 | Recommend keeping global 8 × 8. Test local subdivision next. |
 | 8D.4c · Local subdivision | [Measured](#8d4c-results) on `795301c` plus test changes · 1080p on Vulkan and DX12 | Recommend unsplit 8 × 8 as control and simultaneous quadrants for the adaptive trial. |
 | 8D.4d · Adaptive tiles | [Measured](#8d4d-results) on `795301c` plus 8D.4c–d · six scenes on two APIs | Retain unsplit 8 × 8 for depth ordering. Recommend length for further adaptive trials. |
+| 8D.5 · Depth order | [Measured](#8d5-results) on `8355087` plus standalone tests · six scenes on two APIs | Recommend unsorted by default. Compare buckets with actual rejection on large footprints. |
+| 8D.6a · Portable rejection | [Measured](#8d6a-results) on `8355087` plus standalone changes · six scenes and two crossing layouts on both APIs | Recommend unsorted packed B without rejection. Keep portable bounds as the wave control. |
 | D · Scale and frame time | | |
 | E · Integration and reuse | | |
 

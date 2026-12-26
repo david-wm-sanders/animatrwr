@@ -18,7 +18,7 @@ pub(super) enum Review {
 impl Review {
     pub(super) fn load(name: &str) -> Tier {
         let (model, clip) = running_cowboy();
-        let (review, fixture) = match name {
+        let (review, mut fixture) = match name {
             "mixed-motion" => Self::mixed_motion(),
             "foreground" => signals::grid_variant(None),
             "switch-pages" => signals::switch_pages(),
@@ -47,7 +47,7 @@ impl Review {
                     "sweep" => (250., 0., 18),
                     "far" => (850., 0., 1),
                     "group" => (260., 49., 5),
-                    "cross" => (168., 4., 2),
+                    "cross" | "cross-pages" => (168., 4., 2),
                     _ => panic!("unknown outline review scene"),
                 };
                 let single = Fixture::vanilla(&model);
@@ -78,6 +78,12 @@ impl Review {
                 )
             }
         };
+        if name == "cross-pages" {
+            // One actor per page. Keep source and pose indices global, but
+            // skin the second actor into the same page-local scratch range.
+            assert_eq!(fixture.jobs.len(), 2);
+            fixture.jobs[1][1] = 0;
+        }
         let case = Case {
             // Persistent slots always project every draw. Use one dispatch
             // per eligible row as the changing-selection control.
@@ -109,7 +115,7 @@ impl Review {
             raster: RasterTiles::Eight,
             style: Style::Classic,
             case,
-            pages: if name == "switch-pages" { 2 } else { 1 },
+            pages: usize::from(matches!(name, "switch-pages" | "cross-pages")) + 1,
             size: HD,
             expansion: 1.,
             trials,

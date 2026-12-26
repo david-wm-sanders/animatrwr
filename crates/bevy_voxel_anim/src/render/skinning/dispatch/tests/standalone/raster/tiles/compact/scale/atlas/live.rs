@@ -2,6 +2,7 @@
 //! once and clear the entire cursor capacity before each padded scan.
 mod blocks;
 pub(super) mod contours;
+pub(crate) mod ordering;
 pub(crate) mod stream;
 pub(crate) mod waves;
 pub(crate) mod work;

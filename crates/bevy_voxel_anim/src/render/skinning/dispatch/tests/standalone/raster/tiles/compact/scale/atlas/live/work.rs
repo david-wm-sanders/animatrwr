@@ -1,5 +1,6 @@
 //! 8D.1. Replay the submitted tile lists in their actual scatter order
 //! during validation. The GPU winner is an oracle, never an input to selection.
+mod ordering;
 mod tiles;
 mod waves;
 use super::*;
@@ -284,6 +285,7 @@ impl Work {
             &normalized
         };
         verify_scatter(&page.layout, input, 1);
+        ordering::verify(gpu, page, input);
         if std::env::var_os("RWR_TILE_LENGTHS").is_some() {
             tiles::report_lengths(input);
         }

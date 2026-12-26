@@ -20,6 +20,17 @@ impl PackedShade {
         shape: RasterTiles,
         flags: Option<&Buffer>,
     ) -> Self {
+        Self::with_ids(gpu, live, records, shape, flags, &live.page.ids)
+    }
+
+    pub(in super::super) fn with_ids(
+        gpu: &RenderResources,
+        live: &Live,
+        records: &Buffer,
+        shape: RasterTiles,
+        flags: Option<&Buffer>,
+        ids: &Buffer,
+    ) -> Self {
         let p = &live.page;
         assert_eq!(shape.bins(), p.layout.raster);
         let packed = kernel(gpu, DISTRIBUTE, shape.entry(), Some(&shape.flags(PACK)));
@@ -28,13 +39,13 @@ impl PackedShade {
             (3, records),
             (5, &p.headers),
             (6, &p.sums),
-            (8, &p.ids),
+            (8, ids),
             (9, &p.winners),
             (11, &p.status),
             (16, &p.directory),
             (17, &p.depth),
         ];
-        if shape == RasterTiles::ByWidth {
+        if matches!(shape, RasterTiles::ByWidth | RasterTiles::AuditReject) {
             inputs.push((18, flags.unwrap()));
         }
         let group = bind(gpu, &packed, &inputs);
@@ -128,6 +139,8 @@ fn local_offsets_bind_block_bases_in_each_consumer() {
 #[test]
 fn local_quadrants_keep_parent_bins_and_bindings() {
     for shape in [
+        RasterTiles::Reject,
+        RasterTiles::AuditReject,
         RasterTiles::Local,
         RasterTiles::Reuse,
         RasterTiles::ByWidth,
@@ -136,7 +149,7 @@ fn local_quadrants_keep_parent_bins_and_bindings() {
         assert_eq!(shape.bins(), RasterTiles::Eight);
         let module = validate(DISTRIBUTE, Some(&shape.flags(PACK))).unwrap();
         let mut bindings = vec![0, 3, 5, 6, 8, 9, 11, 16, 17];
-        if shape == RasterTiles::ByWidth {
+        if matches!(shape, RasterTiles::ByWidth | RasterTiles::AuditReject) {
             bindings.push(18);
         }
         assert_eq!(kernel_bindings(&module, shape.entry()), bindings);

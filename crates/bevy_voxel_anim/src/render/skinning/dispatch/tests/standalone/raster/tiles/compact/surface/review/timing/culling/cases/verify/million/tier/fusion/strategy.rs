@@ -330,6 +330,65 @@ fn profile_adaptive_tiles() {
     });
 }
 
+// 8D.5. Keep the same page, scan, scatter and packed winner kernel.
+// Only the post-scatter work and the input ID buffer vary.
+#[test]
+#[ignore = "8D.5 supervised depth ordering comparison"]
+fn profile_depth_order() {
+    compare_depth::<false>();
+}
+
+#[test]
+#[ignore = "8D.6a supervised portable depth rejection comparison"]
+fn profile_quadrant_rejection() {
+    compare_depth::<true>();
+}
+
+fn compare_depth<const REJECT: bool>() {
+    use scale::atlas::live::ordering::Variant;
+    assert_eq!(
+        std::env::var("RWR_CONTOUR_COMPARE").as_deref(),
+        Ok("search")
+    );
+    profile_with_device(device, |app, pipes| {
+        let (tier, trial) = contour_workload();
+        assert!(tier.pages == 1 || (REJECT && tier.case.name == "cross-pages"));
+        assert_eq!(tier.raster, RasterTiles::Eight);
+        let gpu = &pipes.renderer.gpu;
+        let mut runner = strategy_a(pipes, &tier, trial);
+        let live = &mut runner.stream.live;
+        live.select_contour(true);
+        verify_scan(gpu, live);
+        let scratch = writable(gpu, live.list_bytes());
+        // Even 256 sample tests per reference must fit the pilot counters.
+        let counters = REJECT.then(|| {
+            assert!(u32::try_from(scratch.size() / 4 * 256).is_ok());
+            writable(gpu, 16)
+        });
+        let variants = Variant::build(
+            gpu,
+            live,
+            &runner.scratch.records[0],
+            &scratch,
+            counters.as_ref(),
+        );
+        let orders = std::array::from_fn::<_, 12, _>(|i| [0, 1, 3, 2].map(|j| (i + j) % 4));
+        compare(&orders, |path, pilot| {
+            variants[path].select(&mut runner.stream.live, pilot);
+            eprintln!(
+                "depth_strategy,{:?}{}",
+                variants[path].order,
+                if REJECT && path % 2 == 1 {
+                    "Reject"
+                } else {
+                    ""
+                }
+            );
+            runner.run(app, pipes, &tier, trial, pilot);
+        });
+    });
+}
+
 fn device() -> RenderResources {
     let waves = Features::SUBGROUP | Features::SUBGROUP_BARRIER | Features::SUBGROUP_VERTEX;
     let disabled = match std::env::var("RWR_STRATEGY_DISABLE").as_deref() {

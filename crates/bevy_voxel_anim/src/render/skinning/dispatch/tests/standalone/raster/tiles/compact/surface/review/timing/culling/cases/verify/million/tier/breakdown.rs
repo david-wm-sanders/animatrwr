@@ -3,8 +3,8 @@
 use super::*;
 
 // Extra stamps share neither slots nor a query set with the original clock.
-// Ten pages need 2,880 extra timestamps, below the 4,096 limit.
-pub(super) const STAMPS: usize = 8;
+// Ten pages need 3,240 extra timestamps, below the 4,096 limit.
+pub(super) const STAMPS: usize = 9;
 
 pub(super) struct Bins {
     queries: wgpu::QuerySet,
@@ -47,7 +47,17 @@ impl Bins {
                     *sum += f64::from(u32::try_from(pair[1] - pair[0]).unwrap()) * scale;
                 }
             }
-            let [directory, clear, count, local, totals, offsets, scatter] = times;
+            let [
+                directory,
+                clear,
+                count,
+                local,
+                totals,
+                offsets,
+                scatter,
+                order,
+            ] = times;
+            eprintln!("order_ns,{frame},{order}");
             eprintln!(
                 "bin_ns,{frame},{directory},{clear},{count},{local},{totals},{offsets},{scatter}"
             );

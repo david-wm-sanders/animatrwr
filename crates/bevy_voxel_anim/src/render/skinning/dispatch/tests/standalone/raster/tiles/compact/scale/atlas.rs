@@ -78,6 +78,8 @@ impl Style {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum RasterTiles {
     Eight,
+    Reject,
+    AuditReject,
     Four,
     FourShort,
     Local,
@@ -91,14 +93,19 @@ impl RasterTiles {
     // occupancy tests and reference counts retain the 8 px layout.
     pub(crate) fn bins(self) -> Self {
         match self {
-            Self::Local | Self::Reuse | Self::ByWidth | Self::ByLength => Self::Eight,
+            Self::Reject
+            | Self::AuditReject
+            | Self::Local
+            | Self::Reuse
+            | Self::ByWidth
+            | Self::ByLength => Self::Eight,
             other => other,
         }
     }
 
     fn entry(self) -> &'static str {
         match self {
-            Self::Eight => "shade_candidates",
+            Self::Eight | Self::Reject | Self::AuditReject => "shade_candidates",
             Self::Four | Self::FourShort => "shade_quadrant",
             Self::Local | Self::Reuse | Self::ByWidth | Self::ByLength => "shade_local",
         }
@@ -107,6 +114,8 @@ impl RasterTiles {
     fn flags(self, flags: &str) -> String {
         let extra = match self {
             Self::Eight => "",
+            Self::Reject => ",DEPTH_REJECT",
+            Self::AuditReject => ",DEPTH_REJECT,AUDIT_REJECT",
             Self::Four => ",FOUR_PX",
             Self::FourShort => ",FOUR_PX,SHORT_GROUP",
             Self::Local => ",LOCAL_TILE",
@@ -402,6 +411,8 @@ struct Page {
     view: Buffer,
     depth: Buffer,
     local_offsets: bool,
+    ordering: Option<live::ordering::OrderingPass>,
+    rejection_stats: Option<Buffer>,
 }
 
 impl Page {
@@ -506,6 +517,8 @@ impl Page {
             view: view.clone(),
             depth: depth.clone(),
             local_offsets: false,
+            ordering: None,
+            rejection_stats: None,
             packed: kernels
                 .packed
                 .as_ref()
@@ -597,6 +610,10 @@ impl Page {
         dispatch(e, &k.scatter, scatter, self.layout.bins);
         bin(e);
         stamp(e);
+        if let Some(pass) = &self.ordering {
+            pass.encode(e, self);
+        }
+        bin(e);
         let groups = self.layout.shade;
         let mut tile_groups = groups.truncate().extend(groups.z / 4);
         if self.layout.raster != RasterTiles::Eight {
@@ -616,6 +633,9 @@ impl Page {
                 tile_groups,
             ),
         };
+        if let Some(stats) = &self.rejection_stats {
+            e.clear_buffer(stats, 0, None);
+        }
         dispatch(e, pipeline, bindings, count);
     }
 }

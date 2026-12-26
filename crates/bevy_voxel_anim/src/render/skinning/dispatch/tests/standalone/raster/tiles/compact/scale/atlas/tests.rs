@@ -158,6 +158,7 @@ fn candidate_shaders_share_bindings_and_budget() {
     for (feature, entry, expected) in [
         (None, "shade_candidates", 2048),
         (Some("PACKED"), "shade_candidates", 2048),
+        (Some("PACKED,DEPTH_REJECT"), "shade_candidates", 2064),
         (Some("PACKED,FOUR_PX"), "shade_quadrant", 512),
         (Some("PACKED,LOCAL_TILE"), "shade_local", 2048),
         (Some("PACKED,LOCAL_TILE,REUSE"), "shade_local", 512),
@@ -408,6 +409,34 @@ fn inspect_edge(
     assert_eq!(hits, expected);
 }
 
+// A partial near square leaves holes along its right edge. Repeated
+// equal-depth ranks must survive the bound, and a farther full square
+// must fill every remaining sample, including across the quadrant seam.
+fn inspect_rejection(renderer: &Rasteriser, k: &Kernels, depth: &Buffer) {
+    let mut front = square(0, 0, 8, 0.8);
+    front[2] -= 128;
+    let mut points = vec![front; 80];
+    points.push(square(0, 0, 8, 0.2));
+    let records = renderer.storage(bytemuck::cast_slice(&points));
+    let request = Request {
+        actor: 0,
+        points: 81,
+        pixels: URect::new(0, 0, 8, 8),
+    };
+    let layout = Layout::for_style(SIZE, &[request], 81, &LIMITS, Style::Main).unwrap();
+    let page = Page::prepare(renderer, k, layout, &records, depth).unwrap();
+    let hits = run(&renderer.gpu, k, &page, 0);
+    for (slot, &key) in hits.iter().enumerate() {
+        let hole = slot / 4 % 8 == 7 && slot % 2 == 1;
+        let expected = if hole {
+            [0.2f32.to_bits(), 161]
+        } else {
+            [0.8f32.to_bits(), 159]
+        };
+        assert_eq!(key, expected);
+    }
+}
+
 #[test]
 #[ignore = "supervised GPU storage checks, no animation assets required"]
 fn verify_actor_tiles() {
@@ -457,6 +486,7 @@ fn verify_actor_tiles() {
         for shape in [
             RasterTiles::Four,
             RasterTiles::FourShort,
+            RasterTiles::Reject,
             RasterTiles::Local,
             RasterTiles::Reuse,
         ] {
@@ -470,6 +500,9 @@ fn verify_actor_tiles() {
                 shape.entry(),
                 Some(&shape.flags("PACKED")),
             ));
+            if shape == RasterTiles::Reject {
+                inspect_rejection(&renderer, &main, &depth);
+            }
             inspect_main(&renderer, &main, &depth, bins);
             inspect_edge(&renderer, &main, &depth, Style::Main, bins);
             eprintln!("verified_quadrant,{shape:?}");
