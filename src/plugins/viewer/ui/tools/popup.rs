@@ -335,6 +335,9 @@ impl Fallback {
 #[derive(bevy::ecs::system::SystemParam)]
 pub(super) struct Rendering<'w, 's> {
     status: Option<Res<'w, VoxelRenderStatus>>,
+    preferences: Option<Res<'w, bevy_voxel_anim::VoxelRenderPreferences>>,
+    #[cfg(feature = "compute-rasterisation")]
+    ultra: Option<Res<'w, bevy_voxel_anim::VoxelRasterBudget>>,
     camera: Query<'w, 's, Entity, With<crate::plugins::viewer::camera::ViewerCamera>>,
     fallback: Local<'s, Fallback>,
 }
@@ -352,13 +355,31 @@ impl Rendering<'_, '_> {
                 .ok()
                 .and_then(|camera| self.status.as_ref()?.view(camera))
                 .filter(|r| r.expected > 0)
-                .and_then(|r| r.issue.map(|reason| (r.active(), reason)));
+                .and_then(|r| {
+                    let status = self.status.as_ref()?;
+                    #[cfg(feature = "compute-rasterisation")]
+                    if self.ultra.is_some() {
+                        return Some((r.active(), VoxelRenderIssue::Pending));
+                    }
+                    if self
+                        .preferences
+                        .as_ref()
+                        .is_some_and(|p| p.compacts_voxels())
+                    {
+                        if status.standard(r.camera) {
+                            return None;
+                        }
+                        return Some((r.active(), r.issue.unwrap_or(VoxelRenderIssue::Pending)));
+                    }
+                    r.issue.map(|reason| (r.active(), reason))
+                });
             let changed = self.fallback.update(issue, dt);
             if self.fallback.remaining > 0. {
                 if changed || messages.is_changed() {
                     let detail = match issue.and_then(|(path, _)| path) {
                         Some(VoxelPath::VertexDirect) => messages.msg_renderer_vertex(),
                         Some(VoxelPath::ComputeDirect) => messages.msg_renderer_compute(),
+                        Some(VoxelPath::ComputeIndirect) => messages.msg_renderer_indirect(),
                         _ => messages.msg_renderer_unavailable(),
                     };
                     view.set(Content::notice(

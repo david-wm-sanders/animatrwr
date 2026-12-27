@@ -119,6 +119,7 @@ benchmark-phase-grid-transitions = Grid transitions
 renderer-fallback = Graphics fallback
 renderer-vertex = Using vertex skinning and direct draws
 renderer-compute = Using compute skinning and direct draws
+renderer-indirect = Using Classic outlines with indirect draws
 renderer-unavailable = Requested renderer unavailable
 
 ## Photograph results

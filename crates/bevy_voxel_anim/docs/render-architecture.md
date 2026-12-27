@@ -22,31 +22,43 @@ Keep pending assets eligible for another update. Report terminal failures throug
 
 1. In the main world, [animation](../src/animation.rs) samples and blends particle positions on the CPU, then derives bone matrices. [Bounds](../src/bounds.rs) follow the posed bones and include the billboard extent so Bevy can cull the character per camera.
 2. The [renderer](../src/render.rs) registers the render systems. [Extraction](../src/render/extract.rs) validates each character's buffers and pose slot, keeps its row across views and passes visible draws to the render world.
-3. Before queuing billboards, the renderer chooses one route per camera. **Compute skinning** calculates point centres. **Compute rasterisation** also determines which point covers each camera sample. A camera can use compute skinning and still draw indexed quads.
+3. Ultra selects a route before queuing billboards. High waits until it has the indirect draw list and a complete hardware filter. **Compute skinning** calculates point centres. **Compute rasterisation** also determines which point covers each camera sample. A camera can use compute skinning and still draw indexed quads.
 
 ```mermaid
 flowchart TD
     V[Visible characters and shared GPU pages] --> A{Compute camera requested and eligible?}
     A -->|No| B[Queue indexed billboards]
-    B --> O[Bevy opaque pass]
-    A -->|Yes| C[Skip voxel draws in the opaque pass]
-    C --> D[Bevy opaque pass for other geometry]
-    D --> R[Compute voxel surfaces and Standard contours]
-    R --> P[Write colour and depth per sample]
+    B --> H{Hardware Standard ready?}
+    H -->|No| O[Bevy opaque pass with Classic billboards]
+    H -->|Yes| M[Skip Classic draws and finish other opaque geometry]
+    M --> S[Draw main squares into private MSAA attachments]
+    A -->|Yes| C[Finish opaque geometry without voxel draws]
+    C --> R[Compute voxel surfaces]
+    S --> F[Standard contours]
+    R --> F
+    F --> P[Present colour and depth per sample]
     P --> T[Transmission and transparency]
     O --> T
 ```
 
 ### Billboard route
 
-The [queue](../src/render/queue.rs) adds visible characters to each camera's opaque 3D phase. The [pipeline](../src/render/pipeline.rs) specialises for the view's bindings, target format and sample count. The [draw command](../src/render/draw.rs) uses two instances per character for the surface and its wider, depth-biased outline. The [billboard shader](../src/skinned_billboard.wesl) reads the point and corner from the vertex index and the character and layer from the instance index. Both layers write scene depth. See [where skinning runs](#where-skinning-runs) for the direct and indirect options.
+The [queue](../src/render/queue.rs) adds visible characters to each camera's opaque 3D phase. The [pipeline](../src/render/pipeline.rs) specialises for the view's bindings, target format and sample count. The Classic [draw command](../src/render/draw.rs) uses two instances per character for the surface and its wider, depth-biased outline. The [billboard shader](../src/skinned_billboard.wesl) reads the point and corner from the vertex index and the character and layer from the instance index. Both layers write scene depth. See [where skinning runs](#where-skinning-runs) for the direct and indirect options.
 
-## Experimental Standard camera
+## High with hardware coverage
 
-With the `compute-rasterisation` feature, [animatrwr](../../../src/main.rs) opts the [interactive viewer camera](../../../src/plugins/viewer/camera.rs) into this route for Medium graphics with direct submission. This includes interactive LAB BENCH. Timed benchmarks, F12 and Photographrwr keep their existing routes.
+With compacted indirect submission the host can mark its primary camera with `VoxelStandardCamera`. The [hardware pass](../src/render/indirect/standard.rs) submits the even instance of each character. The remap still tests both Classic footprints conservatively, including the 16 px retention rule. Hardware writes a 4× MSAA point ID, colour and reverse-Z depth. Each nonzero ID holds a one-based character slot and the original local point index in two 16-bit fields. Admission checks both ranges before drawing.
+
+The [filter](../src/render/indirect/standard/filter.rs) reads each sample against Bevy scene depth and runs the [same contours](../src/shaders/raster/contours.wesl) as Ultra. Hardware has no tile occupancy list, so this variant covers the full viewport. [Presentation](../src/render/standard.rs) writes colour and depth before transmissive geometry. This path requires neither subgroups nor 64-bit atomics.
+
+Check `VoxelRenderStatus::standard(camera)` for completed presentation and the view report for compacted versus unfiltered draws. A pending remap can submit all main points with Standard. A pending filter, unsupported view or oversized binding leaves the whole camera on Classic. Strict High sampling requires complete compaction and Standard.
+
+## Experimental Ultra camera
+
+With the `compute-rasterisation` feature, [animatrwr](../../../src/main.rs) opts the [interactive viewer camera](../../../src/plugins/viewer/camera.rs) into this route only for explicit Ultra with automatic submission. This includes interactive LAB BENCH. Timed benchmarks, F12 and Photographrwr keep their existing routes.
 
 ```powershell
-cargo dev --features compute-rasterisation -- view soldier_cowboy_pink -a running --graphics medium
+cargo dev --features compute-rasterisation -- view soldier_cowboy_pink -a running --graphics ultra
 ```
 
 ### One decision per camera
@@ -111,11 +123,11 @@ An opaque wall can hide both ghosts. A fading ghost must leave the ghost behind 
 
 **Long-term requirement.** Ordinary alpha transparency must have no fixed maximum layer count per sample. Interleave one winner per cloud with every contributing transparent mesh fragment in stable depth order. A small local sort may handle common cases if deeper stacks have a complete, exact path. If the view exhausts its resources, retry or report failure before presenting a partial result. [Plan 37](../../../.agent/plans/archive/plan_00037_unified_transparency.md#deep-mesh-stacks) investigates how to meet this requirement within a finite memory budget.
 
-The experimental camera currently stores one opaque winner per sample across all characters. Reducing that winner's alpha cannot reveal a discarded rear character. Attaching `VoxelSurfaceOpacity` or `VoxelCameraFade` therefore selects billboards for the whole camera, even when no character is nearby. [Plan 39](../../../.agent/plans/plan_00039_compute_camera_fade.md) proposes separate compute surfaces for partially visible characters.
+With `VoxelCameraFade`, both Standard producers exclude fully hidden characters and render a single partially visible character independently. Ultra budgets a second full-view pass, while High reuses the hardware attachments after presenting the opaque batch. Each blends its nearest surface and ink once in linear colour, with depth testing and no depth writes. Multiple partial actors or unsupported manual effects require a whole-view fallback. [Plan 39](../../../.agent/plans/plan_00039_compute_camera_fade.md) tracks bounded work, overlap and manual effects.
 
 The [billboard implementation](../src/render/surface.rs) supports one manual fade per full-viewport 4× MSAA camera on compute/direct. Insert `VoxelSurfaceOpacity::uniform(character, 0.5)` on the camera using the character root entity. For a bottom-up reveal, set its `fade` to `SurfaceFade::Sweep` and drive progress from the host. The [composite](../src/surface_composite.wesl) reads the winning point's posed local height for both fill and outline. Removing the component ends the manual effect. `VoxelCameraFade` independently uses [distance to the character’s bind-pose axis](../src/proximity.rs) to fade the body and outline together. Unsupported or pending effects leave the character opaque.
 
-Exact ordering of overlapping fades and High integration remain [planned work](../../../.agent/plans/plan_00018_voxel_rendering.md#architecture-review). [Surface storage](../../../.agent/plans/archive/plan_00035_surface_storage.md) can be shared wherever independent winners are preserved.
+Exact ordering of overlapping fades remains [planned work](../../../.agent/plans/plan_00018_voxel_rendering.md#architecture-review). [Surface storage](../../../.agent/plans/archive/plan_00035_surface_storage.md) can be shared wherever independent winners are preserved.
 
 ## Where skinning runs
 
@@ -127,7 +139,7 @@ By default the vertex shader applies the bone matrix to each point. This path sk
 
 `VoxelRenderPreferences::compacted()` adds [per-voxel visibility](../src/render/indirect/hybrid.rs) to CPU-counted indirect runs. Compute writes a point remap and updates each draw’s index count. A point survives if either billboard layer could contribute. Layers larger than 16 px in either dimension keep their point without walking its pixels. Both layers draw from the same remap.
 
-The host selects the adapter. Compaction supports Vulkan and DX12 with standard 4× MSAA sample locations. The interactive request permits ordinary draws while pipelines prepare or the view is ineligible. It installs [live diagnostics](../src/render/diagnostics/live.rs), initially off. For strict comparisons, use `VoxelRenderPreferences::compacted_with_fallback(VoxelFallback::RequireRequested)` and check both `matches_request()` and `compacted == indirect` on each view report. A compute-indirect draw alone does not prove compaction. Only the [offline research tools](../../../tools/voxel-visibility/README.md) need `visibility-probe`.
+The host selects the adapter. Compaction supports Vulkan and DX12 with standard 4× MSAA sample locations. The interactive request permits ordinary draws while pipelines prepare or the view is ineligible. It installs [live diagnostics](../src/render/diagnostics/live.rs), initially off. For strict comparisons, use `VoxelRenderPreferences::compacted_with_fallback(VoxelFallback::RequireRequested)` and check both `matches_request()` and `compacted == indirect` on each view report. For a High camera, also check `VoxelRenderStatus::standard(camera)`. A compute-indirect draw alone does not prove compaction. Only the [offline research tools](../../../tools/voxel-visibility/README.md) need `visibility-probe`.
 
 The opt-in `VoxelRenderPreferences::gpu_indirect` experiment reserves centres for every eligible character. A [visibility pass](../src/render/visibility.rs) combines per-camera masks so skinning can skip hidden characters. Direct cameras such as F12 also contribute their CPU-visible slots to this union.
 

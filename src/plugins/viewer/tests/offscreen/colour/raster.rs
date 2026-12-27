@@ -3,10 +3,13 @@
 use super::*;
 use crate::plugins::viewer::catalog::{CatalogSelection, activate_external_model};
 use bevy::ecs::system::RunSystemOnce;
-use bevy_voxel_anim::{VoxelRasterBudget, VoxelRasterReport, components::VoxelModelRef};
+use bevy_voxel_anim::{VoxelRasterBudget, components::VoxelModelRef};
 use rwr_catalog::integration::LoadedCatalog;
 
 fn host(external: bool) -> (App, Entity) {
+    start_view(external, true)
+}
+fn start_view(external: bool, timed: bool) -> (App, Entity) {
     let mut app = App::new();
     if external {
         let root = PathBuf::from(env::var_os("RWR_DIR").expect("set RWR_DIR"));
@@ -18,12 +21,16 @@ fn host(external: bool) -> (App, Entity) {
             paused: true,
         });
     }
-    app.insert_resource(VoxelRenderPreferences::new(
-        VoxelPath::ComputeDirect,
-        default(),
-    ))
-    .insert_resource(VoxelRasterBudget(2 << 30))
-    .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(
+    let prefs = match profile().as_str() {
+        "high" | "classic" => VoxelRenderPreferences::compacted(),
+        "ultra" | "medium" => VoxelRenderPreferences::new(VoxelPath::ComputeDirect, default()),
+        _ => panic!("unknown test profile"),
+    };
+    if profile() == "ultra" {
+        app.insert_resource(VoxelRasterBudget(2 << 30));
+    }
+    app.insert_resource(prefs);
+    app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(
         1. / 60.,
     )));
     ViewerPlugin::install_offscreen(&mut app, SIZE, default());
@@ -36,8 +43,10 @@ fn host(external: bool) -> (App, Entity) {
     app.cleanup();
     gpu_benchmark::supervision::admit(&mut app, "viewer").unwrap();
     app.update();
-    gpu_benchmark::supervision::admit_timing(&mut app, "viewer-captures").unwrap();
-    gpu_benchmark::supervision::boundary(&mut app, "before").unwrap();
+    if timed {
+        gpu_benchmark::supervision::admit_timing(&mut app, "viewer-captures").unwrap();
+        gpu_benchmark::supervision::boundary(&mut app, "before").unwrap();
+    }
     let start = Instant::now();
     loop {
         app.update();
@@ -57,6 +66,11 @@ fn host(external: bool) -> (App, Entity) {
             .query_filtered::<Entity, With<ViewerCamera>>()
             .single(world)
             .unwrap();
+        if profile() == "classic" {
+            world
+                .entity_mut(camera)
+                .remove::<bevy_voxel_anim::VoxelStandardCamera>();
+        }
         eprintln!(
             "adapter {:?}",
             world.resource::<RenderAdapterInfo>().backend
@@ -65,22 +79,57 @@ fn host(external: bool) -> (App, Entity) {
     }
 }
 
-fn report(app: &App, camera: Entity) -> Option<VoxelRasterReport> {
+fn profile() -> String {
+    env::var("RWR_VIEW_PROFILE").unwrap_or_else(|_| "ultra".into())
+}
+#[derive(Clone, Copy, Debug)]
+struct Observation {
+    generation: u64,
+    frame: u64,
+    expected: usize,
+    complete: bool,
+}
+fn report(app: &App, camera: Entity) -> Option<Observation> {
+    if profile() != "ultra" {
+        let status = app.world().resource::<VoxelRenderStatus>();
+        let r = status.view(camera)?;
+        assert!(status.raster(camera).is_none());
+        return Some(Observation {
+            generation: r.generation,
+            frame: r.frame,
+            expected: r.expected,
+            complete: status.standard(camera) == (profile() == "high")
+                && r.submitted() == r.expected
+                && r.expected > 0
+                && r.vertex == 0
+                && if profile() == "medium" {
+                    r.compute as usize == r.expected
+                } else {
+                    r.compacted == r.indirect
+                        && (r.compute == 0
+                            || app
+                                .world()
+                                .get::<bevy_voxel_anim::VoxelCameraFade>(camera)
+                                .is_some())
+                },
+        });
+    }
     app.world()
         .resource::<VoxelRenderStatus>()
         .raster(camera)
-        .copied()
+        .map(|r| Observation {
+            generation: r.generation,
+            frame: r.frame,
+            expected: r.expected,
+            complete: r.matches_request(),
+        })
 }
 
-fn settle(
-    app: &mut App,
-    camera: Entity,
-    expected: std::ops::RangeInclusive<usize>,
-) -> VoxelRasterReport {
+fn settle(app: &mut App, camera: Entity, expected: std::ops::RangeInclusive<usize>) -> Observation {
     // Publication trails main-world changes. A replaced model can report
     // the previous count for one frame before its uploads go pending.
     let mut previous = None;
-    let mut last: Option<VoxelRasterReport> = None;
+    let mut last: Option<Observation> = None;
     let mut consecutive = 0;
     for _ in 0..300 {
         app.update();
@@ -88,7 +137,7 @@ fn settle(
             last = None;
             continue;
         };
-        if r.matches_request() && expected.contains(&r.expected) {
+        if r.complete && expected.contains(&r.expected) {
             consecutive = if last.is_some_and(|prior| {
                 r.expected == prior.expected
                     && r.generation == prior.generation
@@ -105,9 +154,9 @@ fn settle(
             continue;
         }
         last = None;
-        if previous != Some((r.issue, r.expected)) {
+        if previous != Some((r.complete, r.expected)) {
             eprintln!("waiting {r:?}");
-            previous = Some((r.issue, r.expected));
+            previous = Some((r.complete, r.expected));
         }
         std::thread::sleep(Duration::from_millis(10));
     }
@@ -129,7 +178,7 @@ fn frame(app: &mut App, camera: Entity, name: &str, expected: usize) -> Vec<u8> 
         app.update();
         let next = report(app, camera).unwrap();
         assert!(
-            next.matches_request()
+            next.complete
                 && next.expected == expected
                 && next.generation == r.generation
                 && next.frame > r.frame,
@@ -386,12 +435,42 @@ fn compare_solos(app: &mut App, cam: Entity, actors: [Entity; 3], batch: &[u8]) 
 #[test]
 #[ignore = "supervised Standard contour overlap with installed vanilla models"]
 fn raster_overlap() {
-    use bevy_voxel_anim::SkinnedUniforms;
-
     fn pixels(bytes: &[u8]) -> &[[u8; 4]] {
         bytes.as_chunks::<4>().0
     }
 
+    let (mut app, cam, front, back) = pair();
+    let world = app.world_mut();
+    world.entity_mut(back).insert(Visibility::Inherited);
+    let rear = frame(&mut app, cam, "rear-only", 1);
+    app.world_mut().entity_mut(back).insert(Visibility::Hidden);
+    app.world_mut()
+        .entity_mut(front)
+        .insert(Visibility::Inherited);
+    let solo = frame(&mut app, cam, "front-only", 1);
+    app.world_mut()
+        .entity_mut(back)
+        .insert(Visibility::Inherited);
+    let both = frame(&mut app, cam, "overlap", 2);
+    gpu_benchmark::supervision::boundary(&mut app, "after").unwrap();
+
+    // Exclude mixed MSAA pixels. Fully covered foreground ink must
+    // survive a change of background, including its outermost ring.
+    let mut tested = 0;
+    let mut missing = 0;
+    for ((a, b), c) in pixels(&solo).iter().zip(pixels(&rear)).zip(pixels(&both)) {
+        if a == &[0, 255, 0, 255] && b != &rear[..4] {
+            tested += 1;
+            missing += usize::from(a != c);
+        }
+    }
+    eprintln!("foreground ink over rear actor: {missing} of {tested} pixels changed");
+    assert!(tested > 500);
+    assert_eq!(missing, 0);
+}
+
+fn pair() -> (App, Entity, Entity, Entity) {
+    use bevy_voxel_anim::SkinnedUniforms;
     let (mut app, cam) = host(true);
     app.world_mut().resource_mut::<AnimationViewer>().show_ui = false;
     app.world_mut().write_message(ToggleGrid);
@@ -435,30 +514,236 @@ fn raster_overlap() {
             style.outline_color = Vec4::new(0., 1., 0., 1.);
         }
     }
-    world.entity_mut(back).insert(Visibility::Inherited);
-    let rear = frame(&mut app, cam, "rear-only", 1);
-    app.world_mut().entity_mut(back).insert(Visibility::Hidden);
-    app.world_mut()
-        .entity_mut(front)
-        .insert(Visibility::Inherited);
-    let solo = frame(&mut app, cam, "front-only", 1);
-    app.world_mut()
-        .entity_mut(back)
-        .insert(Visibility::Inherited);
-    let both = frame(&mut app, cam, "overlap", 2);
-    gpu_benchmark::supervision::boundary(&mut app, "after").unwrap();
+    (app, cam, front, back)
+}
 
-    // Exclude mixed MSAA pixels. Fully covered foreground ink must
-    // survive a change of background, including its outermost ring.
-    let mut tested = 0;
-    let mut missing = 0;
-    for ((a, b), c) in pixels(&solo).iter().zip(pixels(&rear)).zip(pixels(&both)) {
-        if a == &[0, 255, 0, 255] && b != &rear[..4] {
-            tested += 1;
-            missing += usize::from(a != c);
+#[test]
+#[ignore = "supervised camera-proximity comparison on the vanilla pair"]
+fn raster_fade() {
+    let (mut app, cam, front, back) = pair();
+    let world = app.world_mut();
+    let handle = &world.get::<VoxelModelRef>(front).unwrap().0;
+    let model = world
+        .resource::<Assets<bevy_rwr_assets::VoxelModelAsset>>()
+        .get(handle)
+        .unwrap();
+    let (lo, hi) = model
+        .rest_particle_positions
+        .iter()
+        .fold((Vec3::MAX, Vec3::MIN), |(lo, hi), p| {
+            (lo.min(*p), hi.max(*p))
+        });
+    let centre = lo.midpoint(hi);
+    world
+        .entity_mut(cam)
+        .insert(bevy_voxel_anim::VoxelCameraFade);
+    world.entity_mut(back).insert(Visibility::Inherited);
+    world.entity_mut(front).insert(Visibility::Inherited);
+    for (name, dist) in [
+        ("opaque", 25.),
+        ("mid", 18.75),
+        ("hidden", 12.5),
+        ("return", 25.),
+    ] {
+        app.world_mut()
+            .entity_mut(cam)
+            .insert(Transform::from_translation(centre + Vec3::Z * dist));
+        for _ in 0..8 {
+            app.update();
+        }
+        let visible = if name == "hidden" { 1 } else { 2 };
+        let shot = frame(&mut app, cam, name, visible);
+        let status = app.world().resource::<VoxelRenderStatus>();
+        if let Some(r) = status.raster(cam) {
+            assert_eq!(r.partial, usize::from(name == "mid"));
+            assert_eq!(r.hidden, usize::from(name == "hidden"));
+        } else if profile() == "high" {
+            assert_eq!(status.view(cam).unwrap().compute, u32::from(name == "mid"));
+        }
+        if dist < 25. {
+            app.world_mut().entity_mut(front).insert(Visibility::Hidden);
+            let rear = frame(&mut app, cam, &format!("{name}-rear"), 1);
+            assert_eq!(shot == rear, name == "hidden");
+            app.world_mut()
+                .entity_mut(front)
+                .insert(Visibility::Inherited);
         }
     }
-    eprintln!("foreground ink over rear actor: {missing} of {tested} pixels changed");
-    assert!(tested > 500);
-    assert_eq!(missing, 0);
+    gpu_benchmark::supervision::boundary(&mut app, "after").unwrap();
+}
+
+#[test]
+#[ignore = "supervised profile admission and view recovery"]
+fn raster_recovery() {
+    let (mut app, cam) = start_view(false, false);
+    settle(&mut app, cam, 1..=1);
+    resize(&mut app, cam, UVec2::new(641, 479));
+    settle(&mut app, cam, 1..=1);
+    if profile() == "ultra" {
+        app.world_mut().insert_resource(VoxelRasterBudget(0));
+        for _ in 0..18 {
+            app.update();
+        }
+        let status = app.world().resource::<VoxelRenderStatus>();
+        let result = status.raster(cam).unwrap();
+        assert_eq!(
+            result.issue,
+            Some(bevy_voxel_anim::VoxelRasterIssue::Budget)
+        );
+        assert_eq!((result.composed, result.billboards), (0, 1));
+        app.world_mut().insert_resource(VoxelRasterBudget(2 << 30));
+    }
+    resize(&mut app, cam, SIZE);
+    gpu_benchmark::supervision::admit_timing(&mut app, "post-resize").unwrap();
+    gpu_benchmark::supervision::boundary(&mut app, "before").unwrap();
+    settle(&mut app, cam, 1..=1);
+    gpu_benchmark::supervision::boundary(&mut app, "after").unwrap();
+}
+
+// Run separately after reviewing captures. No screenshot, timestamp or UI
+// work in the timed intervals. These are host intervals, not display FPS.
+#[test]
+#[ignore = "supervised matched profile timing"]
+fn raster_intervals() {
+    let (mut app, cam) = host(true);
+    app.world_mut().resource_mut::<AnimationViewer>().show_ui = false;
+    let total = app.world().resource::<LoadedCatalog>().models.len();
+    for scene in ["single", "full", "partial"] {
+        if scene == "full" {
+            app.world_mut().write_message(ToggleGrid);
+        }
+        if scene == "partial" {
+            let mut t = app.world_mut().get_mut::<Transform>(cam).unwrap();
+            let focus = Vec3::new(0., 27.5, 0.);
+            t.translation = focus + (t.translation - focus) * 0.3;
+            t.look_at(focus, Vec3::Y);
+        }
+        for _ in 0..24 {
+            app.update();
+        }
+        let expected = match scene {
+            "single" => 1..=1,
+            "full" => total..=total,
+            _ => 2..=total - 1,
+        };
+        settle(&mut app, cam, expected.clone());
+        for playing in [true, false] {
+            let world = app.world_mut();
+            for mut player in world.query::<&mut AnimationPlayer>().iter_mut(world) {
+                player.playing = playing;
+            }
+            // Animation changes membership along a partial frustum. Check every
+            // report against the workload range rather than freezing one count.
+            for _ in 0..16 {
+                app.update();
+            }
+            let mut prior = report(&app, cam).unwrap();
+            let mut samples = Vec::with_capacity(120);
+            let mut peak = 0;
+            for _ in 0..120 {
+                let start = Instant::now();
+                app.update();
+                samples.push(start.elapsed().as_secs_f64() * 1000.);
+                let next = report(&app, cam).unwrap();
+                assert!(
+                    next.complete
+                        && expected.contains(&next.expected)
+                        && next.frame == prior.frame + 1
+                        && next.generation == prior.generation,
+                    "{next:?}"
+                );
+                prior = next;
+                peak = peak.max(allocated(&app));
+            }
+            samples.sort_by(f64::total_cmp);
+            eprintln!(
+                "profile,{},{scene},{playing},{},{:.5},{:.5},{peak}",
+                profile(),
+                prior.expected,
+                samples[59].midpoint(samples[60]),
+                samples[113]
+            );
+        }
+    }
+    gpu_benchmark::supervision::boundary(&mut app, "after").unwrap();
+}
+
+#[test]
+#[ignore = "supervised uninked winners and second camera isolation"]
+fn raster_inspect() {
+    use bevy_voxel_anim::{BillboardCapture, SkinnedUniforms};
+    let (mut app, cam, front, back) = pair();
+    let world = app.world_mut();
+    world.entity_mut(front).insert(Visibility::Inherited);
+    world.entity_mut(back).insert(Visibility::Inherited);
+    let billboard = world
+        .query::<(Entity, &ChildOf, &SkinnedUniforms)>()
+        .iter(world)
+        .find(|(_, parent, _)| parent.parent() == front)
+        .unwrap()
+        .0;
+    let original = frame(&mut app, cam, "outlined", 2);
+    let world = app.world_mut();
+    let image = Image::new_target_texture(320, 240, TextureFormat::Rgba8UnormSrgb, None);
+    let handle = world.resource_mut::<Assets<Image>>().add(image);
+    let transform = *world.get::<Transform>(cam).unwrap();
+    let other = world
+        .spawn((
+            Camera3d::default(),
+            Camera {
+                order: 9,
+                ..default()
+            },
+            transform,
+            RenderTarget::Image(handle.into()),
+            bevy::render::view::NoIndirectDrawing,
+            BillboardCapture::new(billboard),
+        ))
+        .id();
+    settle(&mut app, cam, 2..=2);
+    for _ in 0..50 {
+        app.update();
+        assert!(report(&app, cam).is_some_and(|r| r.complete));
+    }
+    let status = app.world().resource::<VoxelRenderStatus>();
+    assert!(!status.standard(other) && status.raster(other).is_none());
+    let snapshot = status.view(other).unwrap();
+    assert_eq!(snapshot.compute + snapshot.vertex, 2);
+    assert_eq!(snapshot.compacted, 0);
+    app.world_mut().despawn(other);
+    assert!(original == frame(&mut app, cam, "restored-capture", 2));
+    let world = app.world_mut();
+    for mut style in world.query::<&mut SkinnedUniforms>().iter_mut(world) {
+        style.outline_color = Vec4::ZERO;
+    }
+    let body = frame(&mut app, cam, "body", 2);
+    assert!(original != body);
+    // Compare uninked coverage and depth competition at the same sampled poses.
+    for (i, time) in [0., 0.15, 0.3].into_iter().enumerate() {
+        let world = app.world_mut();
+        for mut player in world.query::<&mut AnimationPlayer>().iter_mut(world) {
+            player.playing = false;
+            player.clip_name = "running".into();
+            player.time = time;
+        }
+        let raw = frame(&mut app, cam, &format!("body-{i}"), 2);
+        let world = app.world_mut();
+        for (parent, mut style) in world
+            .query::<(&ChildOf, &mut SkinnedUniforms)>()
+            .iter_mut(world)
+        {
+            style.outline_color = if parent.parent() == front {
+                Vec4::new(0., 1., 0., 1.)
+            } else {
+                Vec4::W
+            };
+        }
+        let ink = frame(&mut app, cam, &format!("ink-{i}"), 2);
+        assert!(raw != ink);
+        let world = app.world_mut();
+        for mut style in world.query::<&mut SkinnedUniforms>().iter_mut(world) {
+            style.outline_color = Vec4::ZERO;
+        }
+    }
+    gpu_benchmark::supervision::boundary(&mut app, "after").unwrap();
 }

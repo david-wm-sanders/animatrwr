@@ -47,6 +47,11 @@ fn observe(mut main: ResMut<MainWorld>, mut previous: Local<Option<Sample>>) {
     if let Some(tag) = previous.take() {
         let report = main
             .get_resource::<VoxelRenderStatus>()
+            .filter(|s| {
+                main.get::<bevy_voxel_anim::VoxelStandardCamera>(tag.camera)
+                    .is_none()
+                    || s.standard(tag.camera)
+            })
             .and_then(|s| s.view(tag.camera))
             .copied();
         let compact = main
@@ -144,14 +149,14 @@ impl Audit {
         reason = "Verified path metadata precedes benchmark CSV"
     )]
     pub(super) fn report(&self, preset: BenchmarkPreset) -> Result<(), &'static str> {
-        let Some((active, support)) = self.path else {
-            return Err("no observed voxel draws");
-        };
         if self.samples != [preset.frames(); 2]
             || self.transitions != (1 + 2 * preset.cycles()) * TRANSITION
         {
             return Err("missing render reports for measured frames or transitions");
         }
+        let Some((active, support)) = self.path else {
+            return Err("no observed voxel draws");
+        };
         if self.compact {
             println!("LAB BENCH compacted_members={}", self.members);
         }

@@ -23,6 +23,10 @@ pub struct Job {
 }
 
 pub fn pipeline(device: &RenderDevice) -> ComputePipeline {
+    layer_pipeline(device, 2)
+}
+
+pub(crate) fn layer_pipeline(device: &RenderDevice, layers: u32) -> ComputePipeline {
     let source = concat!(include_str!("job.wgsl"), "\n", include_str!("compact.wgsl"));
     let module = device.create_and_validate_shader_module(ShaderModuleDescriptor {
         label: Some("Compact visible points"),
@@ -33,7 +37,10 @@ pub fn pipeline(device: &RenderDevice) -> ComputePipeline {
         layout: None,
         module: &module,
         entry_point: Some("compact"),
-        compilation_options: default(),
+        compilation_options: bevy::render::render_resource::PipelineCompilationOptions {
+            constants: &[("LAYERS", f64::from(layers))],
+            ..default()
+        },
         cache: None,
     })
 }

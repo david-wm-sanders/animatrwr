@@ -5,7 +5,7 @@ use clap::{Args, ValueEnum, error::ErrorKind};
 #[derive(Clone, Copy, Debug, Default, Args)]
 pub(crate) struct GraphicsArgs {
     /// Auto and low use vertex skinning. Medium uses compute skinning.
-    /// High adds voxel compaction in view and benchmark (Vulkan or DX12, 4x MSAA).
+    /// High adds voxel compaction and Standard outlines (Vulkan or DX12, 4x MSAA).
     #[arg(long,value_enum,default_value_t=Profile::Auto,help_heading="Graphics")]
     graphics: Profile,
     /// Auto selects indirect for High and direct otherwise. Experimental gpu-indirect
@@ -22,6 +22,9 @@ enum Profile {
     Medium,
     /// Compact voxels before indirect drawing in view and benchmark only.
     High,
+    /// Experimental tiled compute rasterisation in view only. Requires the compute-rasterisation feature.
+    #[cfg_attr(not(feature = "compute-rasterisation"), value(hide = true))]
+    Ultra,
 }
 #[derive(Clone, Copy, Debug, Default, ValueEnum)]
 enum Submission {
@@ -33,6 +36,10 @@ enum Submission {
 }
 
 impl GraphicsArgs {
+    pub(crate) fn ultra(self) -> bool {
+        matches!(self.graphics, Profile::Ultra)
+    }
+
     pub(crate) fn resolve(
         self,
         fallback: VoxelFallback,
@@ -45,6 +52,20 @@ impl GraphicsArgs {
                 return Err(clap::Error::raw(
                     ErrorKind::ArgumentConflict,
                     "High requires --submission indirect or auto.",
+                ));
+            }
+            (Profile::Ultra, _) if !cfg!(feature = "compute-rasterisation") => {
+                return Err(clap::Error::raw(
+                    ErrorKind::InvalidValue,
+                    "Ultra requires a build with --features compute-rasterisation. Try --graphics high instead.",
+                ));
+            }
+            // ComputeDirect is the ordinary camera fallback, not the requested renderer.
+            (Profile::Ultra, Submission::Auto) => VoxelPath::ComputeDirect,
+            (Profile::Ultra, _) => {
+                return Err(clap::Error::raw(
+                    ErrorKind::ArgumentConflict,
+                    "Ultra uses compute dispatch. Omit --submission or select auto.",
                 ));
             }
             (Profile::Medium, Submission::GpuIndirect) => {
@@ -64,6 +85,12 @@ impl GraphicsArgs {
     }
 
     pub(crate) fn resolve_capture(self) -> clap::error::Result<VoxelRenderPreferences> {
+        if self.ultra() {
+            return Err(clap::Error::raw(
+                ErrorKind::ArgumentConflict,
+                "Ultra is available in the interactive viewer only. Use --graphics medium for rendering.",
+            ));
+        }
         if matches!(self.graphics, Profile::High) {
             return Err(clap::Error::raw(
                 ErrorKind::ArgumentConflict,
@@ -85,6 +112,7 @@ impl GraphicsArgs {
             Profile::Low => "low",
             Profile::Medium => "medium",
             Profile::High => "high",
+            Profile::Ultra => "ultra",
         };
         let submission = match self.submission {
             Submission::Auto => "auto",

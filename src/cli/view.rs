@@ -59,12 +59,13 @@ impl ViewArgs {
         {
             return Err(clap::Error::raw(
                 clap::error::ErrorKind::ArgumentConflict,
-                "Use --near-camera-fade with --graphics medium or high and without --submission gpu-indirect.",
+                "Use --near-camera-fade with --graphics medium, high or ultra and without --submission gpu-indirect.",
             ));
         }
         Ok(ViewerRequest {
             preferences,
             requested: graphics.labels(),
+            ultra: graphics.ultra(),
             startup: requested.then_some(ViewerStartup {
                 model,
                 animation: self.animation,

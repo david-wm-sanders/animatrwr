@@ -34,6 +34,7 @@ use bevy::{
 use std::ops::Range;
 
 pub(in crate::render) fn register(app: &mut SubApp) {
+    super::standard::register(app);
     // A live view can upload ordinary arguments instead while warming up.
     app.init_gpu_resource::<DrawGroups>()
         .init_gpu_resource::<Hybrid>()
@@ -76,7 +77,8 @@ pub(in crate::render) struct Ready {
 #[derive(Resource)]
 pub(in crate::render) struct Hybrid {
     sweep: Option<visibility::VisibilitySweep>,
-    layout: BindGroupLayoutDescriptor,
+    pub(super) layout: BindGroupLayoutDescriptor,
+    main_scan: Option<ComputePipeline>,
     variants: [Option<(CachedRenderPipelineId, CachedRenderPipelineId)>; 3],
     live: live::Live,
     kernels: Option<(ComputePipeline, ComputePipeline)>,
@@ -115,6 +117,7 @@ impl FromWorld for Hybrid {
                     ),
                 ),
             ),
+            main_scan: supported.then(|| compaction::layer_pipeline(device, 1)),
             variants: [None; 3],
             live: default(),
             kernels: supported.then(|| {
@@ -131,17 +134,20 @@ impl FromWorld for Hybrid {
 }
 
 impl Hybrid {
+    pub(super) fn preview(&self) -> (usize, Option<&'static str>) {
+        match self.live.mode {
+            VisibilityMode::Off | VisibilityMode::Counts => (0, None),
+            VisibilityMode::Points => (1, Some("RETAINED_POINTS")),
+            VisibilityMode::Depth => (2, Some("POINT_DEPTH")),
+        }
+    }
     fn variant(
         &mut self,
         cache: &PipelineCache,
         base: CachedRenderPipelineId,
     ) -> Option<RenderPipeline> {
         // The ordinary and statistics-only views use exactly the same shader.
-        let (index, preview) = match self.live.mode {
-            VisibilityMode::Off | VisibilityMode::Counts => (0, None),
-            VisibilityMode::Points => (1, Some("RETAINED_POINTS")),
-            VisibilityMode::Depth => (2, Some("POINT_DEPTH")),
-        };
+        let (index, preview) = self.preview();
         let variant = &mut self.variants[index];
         if variant.is_none_or(|(old, _)| old != base) {
             let mut desc = cache.get_render_pipeline_descriptor(base).clone();
@@ -356,7 +362,8 @@ fn supported_projection(m: Mat4, viewport: UVec4) -> bool {
 }
 
 #[derive(SystemParam)]
-struct Inputs<'w, 's> {
+pub(super) struct Inputs<'w, 's> {
+    standard: Res<'w, super::standard::Standard>,
     recorder: Option<Res<'w, bevy::render::diagnostic::DiagnosticsRecorder>>,
     state: DrawState<'w>,
     views: Query<
@@ -373,7 +380,7 @@ struct Inputs<'w, 's> {
     pending: ResMut<'w, PendingCommandBuffers>,
 }
 
-fn dispatch(
+pub(super) fn dispatch(
     adapter: Res<RenderAdapterInfo>,
     mut groups: ResMut<DrawGroups>,
     mut hybrid: ResMut<Hybrid>,
@@ -384,7 +391,17 @@ fn dispatch(
     // Never reuse another frame's lookup or a remap from a previous camera.
     groups.compact = None;
     groups.by_draw.clear();
-    let result = try_dispatch(&mut groups, &mut hybrid, &mut inputs);
+    let result = if inputs
+        .standard
+        .requested
+        .is_some_and(|id| !inputs.standard.owns(id))
+    {
+        Some("Standard contours unavailable or pending")
+    } else if hybrid.kernels.is_none() {
+        Some("requires Vulkan or DX12 with sufficient storage and compute limits")
+    } else {
+        try_dispatch(&mut groups, &mut hybrid, &mut inputs)
+    };
     if result != *last {
         if let Some(reason) = result {
             info!("Voxel compaction unavailable: {reason}");
@@ -421,10 +438,8 @@ fn try_dispatch(
         queue,
         cache,
         pending,
+        standard,
     } = inputs;
-    if hybrid.kernels.is_none() {
-        return Some("requires Vulkan or DX12 with sufficient storage and compute limits");
-    }
     if groups.support == crate::VoxelIndirectSupport::DirectOnly {
         return Some("indirect drawing unavailable");
     }
@@ -485,6 +500,11 @@ fn try_dispatch(
     else {
         return Some("resources unavailable");
     };
+    let scan = hybrid
+        .main_scan
+        .as_ref()
+        .filter(|_| standard.owns(key.view))
+        .unwrap_or(scan);
     let mut enc = visibility::Dispatch {
         device,
         view,

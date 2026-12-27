@@ -68,7 +68,7 @@ impl Layout {
         UVec3::new(self.points.div_ceil(128), 1, 1)
     }
 
-    pub fn buffers(self, size: UVec2) -> [(Slot, u64); 19] {
+    pub fn buffers(self, size: UVec2) -> [(Slot, u64); 20] {
         use Slot::{
             Centres, Cursors, Draw, DrawSize, Headers, Ids, Jobs, Output, Paint, Ranges, Raw,
             Records, Rect, Region, Scene, Sources, Status, Sums, Table,
@@ -78,6 +78,7 @@ impl Layout {
         let plane = u64::from(size.element_product()) * 16;
         [
             (Rect, 16),
+            (Slot::Opacity, 4),
             (DrawSize, 8),
             (Draw, 208),
             (Region, 32),

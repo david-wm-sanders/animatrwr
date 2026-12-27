@@ -46,8 +46,9 @@ struct VertexInput {
 
 struct VertexOutput {
     @builtin(position) clip_position: vec4<f32>,
-    @location(0) color: vec4<f32>,
-    @if(VISIBILITY_PROBE || SURFACE_OWNER)
+    @if(!STANDARD_OWNER) @location(0) color: vec4<f32>,
+    @if(STANDARD_OWNER) @location(0) @interpolate(flat) color: vec4<f32>,
+    @if(VISIBILITY_PROBE || SURFACE_OWNER || STANDARD_OWNER)
     @location(1) @interpolate(flat) owner: u32,
 }
 
@@ -118,6 +119,10 @@ fn vertex(in: VertexInput) -> VertexOutput {
     let distance_to_layer = view.clip_from_view[3].z * clip.w / max(out.clip_position.z, 1e-8);
     @if(POINT_DEPTH)
     out.color = vec4<f32>(vec3<f32>(clamp(1.0 - log2(1.0 + max(distance_to_layer, 0.0)) / 14.0, 0.0, 1.0)), 1.0);
+    // The upper half identifies the draw. Keep the original local point
+    // through compaction. Slot 65535 is reserved by the admission check.
+    @if(STANDARD_OWNER)
+    out.owner = ((slot + 1u) << 16u) | local_point;
     @if(VISIBILITY_PROBE)
     out.owner = 1u + (slot << 15u) + (local_point << 1u) + (in.instance_index & 1u);
     // One selected character per private surface. Zero means empty. The
@@ -128,7 +133,21 @@ fn vertex(in: VertexInput) -> VertexOutput {
     return out;
 }
 
-@if(!SURFACE_OWNER)
+@if(STANDARD_OWNER)
+struct StandardSample {
+    @location(0) owner: u32,
+    @location(1) rgba: u32,
+}
+
+@if(STANDARD_OWNER)
+@fragment
+fn standard_fragment(in: VertexOutput) -> StandardSample {
+    // Match candidate::body_colour including half-byte palette entries.
+    let rgba = vec4<u32>(clamp(in.color, vec4<f32>(0.), vec4<f32>(1.)) * 255.0 + 0.5);
+    return StandardSample(in.owner, rgba.x | (rgba.y << 8u) | (rgba.z << 16u) | (rgba.w << 24u));
+}
+
+@if(!SURFACE_OWNER && !STANDARD_OWNER)
 @fragment
 fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     return in.color;

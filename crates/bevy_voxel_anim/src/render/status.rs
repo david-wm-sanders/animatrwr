@@ -93,14 +93,19 @@ impl VoxelViewReport {
 #[derive(Resource, Default)]
 pub struct VoxelRenderStatus(
     Vec<VoxelViewReport>,
+    Option<Entity>,
     #[cfg(feature = "compute-rasterisation")] Vec<super::raster::VoxelRasterReport>,
 );
 
 impl VoxelRenderStatus {
+    /// Whether hardware Standard contours reached this camera last frame.
+    pub fn standard(&self, camera: Entity) -> bool {
+        self.1 == Some(camera)
+    }
     /// Outcome of the previous frame's explicit Standard camera request.
     #[cfg(feature = "compute-rasterisation")]
     pub fn raster(&self, camera: Entity) -> Option<&super::raster::VoxelRasterReport> {
-        self.1.iter().find(|v| v.camera == camera)
+        self.2.iter().find(|v| v.camera == camera)
     }
     /// Find the last report for this main-world camera.
     pub fn view(&self, camera: Entity) -> Option<&VoxelViewReport> {
@@ -334,6 +339,7 @@ fn begin(
 }
 
 fn publish(
+    standard: Option<Res<super::indirect::standard::Standard>>,
     #[cfg(feature = "compute-rasterisation")] raster: Option<Res<super::raster::Views>>,
     mut main: ResMut<MainWorld>,
     audit: Option<Res<Audit>>,
@@ -342,26 +348,27 @@ fn publish(
 ) {
     let mut status = main.resource_mut::<VoxelRenderStatus>();
     #[cfg(feature = "compute-rasterisation")]
-    status.1.clear();
+    status.2.clear();
+    status.1 = None;
     let Some(audit) = audit else {
         status.0.clear();
         return;
     };
     let (work, issue) = prepared
         .as_deref()
-        .map(|p| (p.work, p.issue))
-        .unwrap_or_default();
+        .map_or((VoxelSkinningWork::None, None), |p| (p.work, p.issue));
     // Reuse the vector while comparing each report with the same camera last frame.
     let reports = audit.views.iter().map(|(&camera, counts)| {
         let (hidden, private) = surfaces.as_ref().map_or((0, 0), |s| s.routes(camera));
         (camera, counts.finish(work, issue, hidden, private))
     });
     for (index, (id, report)) in reports.enumerate() {
-        #[cfg(not(feature = "compute-rasterisation"))]
-        let _ = id;
+        if standard.as_ref().and_then(|s| s.presented()) == Some(id) {
+            status.1 = Some(report.camera);
+        }
         #[cfg(feature = "compute-rasterisation")]
         let report = if let Some(result) = raster.as_ref().and_then(|v| v.report(id, &report)) {
-            status.1.push(result);
+            status.2.push(result);
             if result.matches_request() {
                 VoxelViewReport {
                     expected: 0,

@@ -32,6 +32,7 @@ pub(super) struct DrawCharacter;
 
 #[derive(SystemParam)]
 pub(super) struct DrawBindings<'w> {
+    standard: Option<Res<'w, indirect::standard::Standard>>,
     direct: Res<'w, VoxelBindGroups>,
     audit: Res<'w, super::status::Audit>,
     cache: Res<'w, PipelineCache>,
@@ -85,6 +86,9 @@ impl<'w> DrawBindings<'w> {
         draw: Entity,
         pass: &mut TrackedRenderPass<'w>,
     ) -> bool {
+        if self.standard.as_ref().is_some_and(|s| s.owns(view)) {
+            return true;
+        }
         #[cfg(test)]
         if self
             .indirect

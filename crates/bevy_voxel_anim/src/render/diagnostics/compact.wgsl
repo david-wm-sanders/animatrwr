@@ -1,6 +1,7 @@
 // After both project.wgsl passes, one workgroup owns one character's
 // remap range and command. Merge the two layers before scanning so the
 // hardware can reuse one list for both instances.
+override LAYERS: u32 = 2u;
 struct Command {
     index_count: u32,
     instance_count: u32,
@@ -61,6 +62,6 @@ fn compact(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_in
     if lane == 0u {
         // Match voxel_commands.wesl. A fixed slot preserves submission order
         // and overwrites a previously non-empty draw even when written is zero.
-        commands[group.x] = Command(written * 6u, 2u, 0u, 0, job.slot * 2u);
+        commands[group.x] = Command(written * 6u, LAYERS, 0u, 0, job.slot * 2u);
     }
 }

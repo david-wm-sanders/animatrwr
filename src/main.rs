@@ -20,6 +20,7 @@ const BENCHMARK_SIZE: UVec2 = UVec2::new(800, 600);
 
 #[derive(Debug)]
 struct ViewerRequest {
+    ultra: bool,
     preferences: bevy_voxel_anim::VoxelRenderPreferences,
     requested: (&'static str, &'static str),
     startup: Option<ViewerStartup>,
@@ -127,6 +128,7 @@ fn run_viewer(request: ViewerRequest) -> AppExit {
     let _guard = benchmark.then(benchmark_watchdog);
     let mut app = App::new();
     app.insert_resource(request.preferences);
+    debug_assert!(!request.ultra || !benchmark);
     if benchmark {
         report_request(request.requested, request.preferences.path());
     }
@@ -198,12 +200,9 @@ fn benchmark_watchdog() -> std::sync::mpsc::Sender<()> {
 
 fn prepare_viewer(app: &mut App, request: &ViewerRequest) -> Result<(), SelectionError> {
     app.insert_resource(request.rotation);
-    // Keep timed benchmarks, captures and the other graphics profiles on
-    // their established paths. The offscreen verifier opts in separately.
+    // Only an explicit Ultra request opts the viewer camera into rasterisation.
     #[cfg(feature = "compute-rasterisation")]
-    if matches!(request.mode, ViewerMode::Interactive { .. })
-        && request.preferences.path() == bevy_voxel_anim::VoxelPath::ComputeDirect
-    {
+    if request.ultra {
         app.insert_resource(bevy_voxel_anim::VoxelRasterBudget(2 << 30));
     }
     if let Some(startup) = &request.startup {

@@ -2,6 +2,7 @@
 //! Only the first item submits a run. The remaining phase items check its result.
 pub(super) mod gpu;
 pub(super) mod hybrid;
+pub(crate) mod standard;
 
 use super::skinning::DrawState;
 use crate::BillboardCapture;

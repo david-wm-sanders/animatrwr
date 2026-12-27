@@ -1,19 +1,19 @@
 //! All stage layouts live beside their slot mappings. Only create pipelines
 //! after a camera requests the feature on a supported device.
-use super::{Issue, PipelineCache, TextureFormat, layout};
+use super::{Issue, PipelineCache, layout};
 use bevy::prelude::*;
 use bevy::render::render_resource::{
     BindGroupLayoutDescriptor, BindGroupLayoutEntry, BindingType, BufferBindingType,
-    CachedComputePipelineId, CachedPipelineState, CachedRenderPipelineId, ColorTargetState,
-    CompareFunction, ComputePipeline, ComputePipelineDescriptor, DepthStencilState, FragmentState,
-    MultisampleState, RenderPipeline, RenderPipelineDescriptor, ShaderStages, TextureSampleType,
-    TextureViewDimension, VertexState,
+    CachedComputePipelineId, CachedPipelineState, CachedRenderPipelineId, ComputePipeline,
+    ComputePipelineDescriptor, RenderPipeline, ShaderStages, TextureSampleType,
+    TextureViewDimension,
 };
 use bevy::shader::ShaderCacheError;
 
 #[derive(Clone, Copy, Eq, PartialEq, Hash)]
 pub(super) enum Slot {
     Rect,
+    Opacity,
     DrawSize,
     Table,
     Ranges,
@@ -99,6 +99,7 @@ fn layout(
 pub(super) struct Pipelines {
     stages: Vec<Stage>,
     present: CachedRenderPipelineId,
+    fade: CachedRenderPipelineId,
 }
 
 pub(super) struct Ready {
@@ -167,7 +168,8 @@ impl Pipelines {
         let camera = Self::kernels(server, &mut stage);
         Self {
             stages,
-            present: Self::present(cache, camera),
+            present: super::super::standard::present(cache, &camera, false),
+            fade: super::super::standard::present(cache, &camera, true),
         }
     }
 
@@ -273,40 +275,6 @@ impl Pipelines {
         camera
     }
 
-    fn present(cache: &PipelineCache, camera: Handle<Shader>) -> CachedRenderPipelineId {
-        cache.queue_render_pipeline(RenderPipelineDescriptor {
-            label: Some("Present Standard samples".into()),
-            layout: vec![layout("Standard samples", ShaderStages::FRAGMENT, PRESENT)],
-            vertex: VertexState {
-                shader: camera.clone(),
-                entry_point: Some("triangle".into()),
-                ..default()
-            },
-            fragment: Some(FragmentState {
-                shader: camera,
-                entry_point: Some("surface".into()),
-                targets: vec![Some(ColorTargetState {
-                    format: TextureFormat::Rgba16Float,
-                    blend: None,
-                    write_mask: default(),
-                })],
-                ..default()
-            }),
-            depth_stencil: Some(DepthStencilState {
-                format: TextureFormat::Depth32Float,
-                depth_write_enabled: Some(true),
-                depth_compare: Some(CompareFunction::GreaterEqual),
-                stencil: default(),
-                bias: default(),
-            }),
-            multisample: MultisampleState {
-                count: 4,
-                ..default()
-            },
-            ..default()
-        })
-    }
-
     // Imports can arrive several frames after the root shader. Distinguish
     // those transient states from actual compilation failures.
     pub fn unavailable(&self, cache: &PipelineCache) -> Issue {
@@ -330,10 +298,25 @@ impl Pipelines {
         }
     }
 
-    pub fn ready(&self, cache: &PipelineCache, layout: &layout::Layout) -> Option<Ready> {
+    pub fn ready(
+        &self,
+        cache: &PipelineCache,
+        layout: &layout::Layout,
+        fade: bool,
+    ) -> Option<Ready> {
         Some(Ready {
-            present: cache.get_render_pipeline(self.present)?.clone(),
-            bindings: PRESENT,
+            present: cache
+                .get_render_pipeline(if fade { self.fade } else { self.present })?
+                .clone(),
+            bindings: if fade {
+                &[
+                    (0, Rect, Uniform),
+                    (3, Output, Read),
+                    (4, Slot::Opacity, Uniform),
+                ]
+            } else {
+                PRESENT
+            },
             stages: self
                 .stages
                 .iter()

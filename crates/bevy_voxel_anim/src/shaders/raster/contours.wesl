@@ -14,10 +14,16 @@ struct Paint {
     saved_and_palette: u32,
 }
 @group(0) @binding(0) var<uniform> size: vec2<u32>;
-@if(VIEW_BATCH) @group(0) @binding(1) var<storage, read> sources: array<vec2<u32>>;
+@if(VIEW_BATCH && !HARDWARE) @group(0) @binding(1) var<storage, read> sources: array<vec2<u32>>;
 @if(!VIEW_BATCH) @group(0) @binding(1) var<storage, read> jobs: array<vec4<u32>>;
 @group(0) @binding(3) var<storage, read> paint: array<Paint>;
-@group(0) @binding(4) var<storage, read> hits: array<vec2<u32>>;
+// Hardware Standard reads MSAA attachments directly. Its producer
+// has no candidate table, tile headers or compute projection buffers.
+@if(HARDWARE) @group(0) @binding(1) var owner_tex: texture_multisampled_2d<u32>;
+@if(HARDWARE) @group(0) @binding(2) var colour_tex: texture_multisampled_2d<u32>;
+@if(HARDWARE) @group(0) @binding(4) var voxel_depth: texture_depth_multisampled_2d;
+@if(HARDWARE) @group(0) @binding(6) var scene_depth: texture_depth_multisampled_2d;
+@if(!HARDWARE) @group(0) @binding(4) var<storage, read> hits: array<vec2<u32>>;
 @group(0) @binding(5) var<storage, read_write> saved: array<vec2<u32>>;
 
 // 8D.3.7A. All four sample planes share the same candidate lists.
@@ -219,7 +225,8 @@ fn surface(centre: i32, wall: f32, style: Paint, hit: vec2<u32>, actor: u32) -> 
         // projection when recovering the body colour for internal lines.
         @if(!VIEW_BATCH) let point = points[jobs[actor].x+((hit.y-1u)>>1u)];
         @if(!VIEW_BATCH) let body = linear_rgba8(body_colour(point, (style.saved_and_palette >> 31u) != 0u));
-        @if(VIEW_BATCH) let body = linear_rgba8(sources[(hit.y-1u)>>1u].y);
+        @if(HARDWARE) let body = linear_rgba8(hit.y);
+        @if(VIEW_BATCH && !HARDWARE) let body = linear_rgba8(sources[(hit.y-1u)>>1u].y);
         let shell = select(2., 1., best <= 2);
         let line = select(0., clamp(brush.width*0.5+1.-shell, 0., 1.), best <= 8);
         return Painted(vec4<f32>(mix(body.rgb, ink.rgb, ink.a*line), body.a), z);
@@ -279,7 +286,8 @@ fn contours(@builtin(workgroup_id) dispatched: vec3<u32>,
         let entry = active_blocks[dispatched.x];
         group = vec3<u32>(entry.y & 65535u, entry.y >> 16u, entry.x*4u + dispatched.y);
     }
-    let row = regions[group.z/4u];
+    @if(HARDWARE) let row = Region(vec2<u32>(0u), (size+7u)/8u, 0u, 0u, 0u, 0u);
+    @if(!HARDWARE) let row = regions[group.z/4u];
     let lane = group.z%4u;
     // Raw winners use surface_key's empty depth. Resolved colour records
     // use zero depth and transparent black, including early clears.
@@ -303,7 +311,16 @@ fn contours(@builtin(workgroup_id) dispatched: vec3<u32>,
         let p = start+vec2<u32>(i%24u, i/24u)-4u;
         var z = 0.;
         @if(VIEW_BATCH) owners[i] = 0u;
-        if all(p < row.extent*8u) {
+        @if(HARDWARE) if all(p < size) {
+            let pos = vec2<i32>(p);
+            let sample = i32(lane);
+            let candidate = textureLoad(voxel_depth, pos, sample);
+            if candidate > 0. && candidate >= textureLoad(scene_depth, pos, sample) {
+                z = candidate;
+                owners[i] = textureLoad(owner_tex, pos, sample).x >> 16u;
+            }
+        }
+        @if(!HARDWARE) if all(p < row.extent*8u) {
             let sample_hit = hits[address(row, p, lane)];
             z = max(0., bitcast<f32>(sample_hit.x));
             // Use a one-based draw ID so adjacent voxels share one owner.
@@ -325,7 +342,8 @@ fn contours(@builtin(workgroup_id) dispatched: vec3<u32>,
     let screen = row.origin*8u+pixel;
     if any(screen >= size) { saved[dest] = clear_sample; return; }
     let centre = i32((local.y+4u)*24u+local.x+4u);
-    let hit = hits[index];
+    @if(HARDWARE) let hit = vec2<u32>(0u, textureLoad(colour_tex, vec2<i32>(pixel), i32(lane)).x);
+    @if(!HARDWARE) let hit = hits[index];
     @if(RAW_STORE) saved[dest] = hit;
     @if(BODY_ONLY || STAGED_BODY) {
         // The two body controls must produce identical RGBA samples.
@@ -340,7 +358,8 @@ fn contours(@builtin(workgroup_id) dispatched: vec3<u32>,
         saved[dest] = vec2<u32>(depth, rgba);
     }
     @if(!RAW_STORE && !BODY_ONLY && !STAGED_BODY) {
-        let wall = bitcast<f32>(opaque[(screen.y*size.x+screen.x)*4u+lane]);
+        @if(HARDWARE) let wall = textureLoad(scene_depth, vec2<i32>(pixel), i32(lane));
+        @if(!HARDWARE) let wall = bitcast<f32>(opaque[(screen.y*size.x+screen.x)*4u+lane]);
         var line = surface(centre, wall, style, hit, row.actor);
         @if(VIEW_BATCH) line = foreground_ink(centre, wall, line);
         var colour = line.colour;

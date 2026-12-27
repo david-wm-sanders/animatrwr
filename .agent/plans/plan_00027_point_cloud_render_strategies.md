@@ -1,6 +1,6 @@
 # animatrwr — Point-cloud render strategies and a reusable Bevy pipeline
 
-**Status** — Stage 2 complete · Checkpoint B approved · [Plan 18 · High promotion](plan_00018_voxel_rendering.md#c--verify-and-review) signed off
+**Status** — [Stage 2.5 reviewed](#stage-25--separate-high-and-ultra) · Checkpoint B approved · [Plan 18 · High promotion](plan_00018_voxel_rendering.md#c--verify-and-review) signed off
 
 Can the same animated character run on a device with vertex storage, take advantage of compute on another, and eventually use a full compute rasteriser without changing the host's playback code? Can a static point cloud use that renderer without importing RWR assets or allocating a skeleton?
 
@@ -14,6 +14,7 @@ Can the same animated character run on a device with vertex storage, take advant
 | 2 | [Select and verify billboard paths](#stage-2--select-and-verify-billboard-paths) | Complete · B approved · [7A.3 signed off](plan_00018_voxel_rendering.md#7a3--submit-and-compare-with-e5) |
 | Plan 18 · 7A.5 | [Make billboard paths permanent](plan_00018_voxel_rendering.md#7a5--make-billboard-paths-permanent) | Complete · Signed off |
 | Plan 18 · Pre-7C.7 | [Opt-in High](#opt-in-high) | [Signed off](plan_00018_voxel_rendering.md#c--verify-and-review) · Auto unchanged |
+| 2.5 | [High and Ultra](#stage-25--separate-high-and-ultra) · [Profile selection](#25a--give-ultra-its-own-request) · [Standard on High](#25b--give-high-standard-contours) · [Effects](#25c--qualify-effects-and-fallback) · [Promotion](#25d--review-promotion) | [Review D](#25-results--based-on-1504829) · approved, promotion deferred |
 | 3 | [Prove typed point and pose formats](#stage-3--prove-typed-point-and-pose-formats) · [Per-point effects](#per-point-effects) | Proposed · C |
 | 4 | [Integrate compute rasterisation](#stage-4--integrate-compute-rasterisation) · [Deep transparent stacks](#resolving-deep-transparent-stacks) | Conditional · D |
 | 5 | [Decide whether to extract a crate](#stage-5--decide-whether-to-extract-a-crate) | Conditional · E |
@@ -24,15 +25,15 @@ Pause at each checkpoint. [Plan 18’s combined comparison](plan_00018_voxel_ren
 
 ## Approved graphics profiles
 
-Aim for the same opaque image on every path. Standard builds offer Auto, Low and Medium, plus opt-in High for the viewer and LAB BENCH. Reserve Ultra for full compute rasterisation. The profile names describe rendering strategies and imply no guaranteed improvement in frame time.
+Match opaque body coverage, colour and depth across paths. Compare outlines against the reference for the selected style. Standard builds offer Auto, Low and Medium, plus opt-in High for the viewer and LAB BENCH. Reserve Ultra for full compute rasterisation. The profile names describe rendering strategies and imply no guaranteed improvement in frame time.
 
 | Profile | Strategy | How a point reaches the screen | Main trade-off |
 | --- | --- | --- | --- |
 | Auto | Resolve at startup | Start with the Low path. | Change policy only after reviewing performance, memory and fallback evidence by workload and device. |
 | Low | `VertexBillboards` | The vertex shader skins each corner of the surface and outline. The GPU rasterises indexed triangles. | Current default and reference. Repeats transforms, avoids compute dispatch and posed-centre storage. |
 | Medium | `ComputeBillboards` | Compute skins the visible union once. Both layers and multiple views read those centres and use the same indexed billboards. | Direct by default. Offer CPU-built indirect separately. Reuses work at a cost of 16 bytes per allocated centre plus mapping and dispatch. |
-| High | `ComputeBillboards` with per-voxel visibility | Compute skins and conservatively compacts points into CPU-counted indirect runs. Hardware draws both billboard layers. | [7C.2 measurements](plan_00018_voxel_rendering.md#7c2c4--verify-parity-and-measure-the-hybrid-path) favour the distant grid on the reference GPU. Close views cost more and frame time did not reliably improve. |
-| Ultra | `ComputeRaster` | Compute skins, projects and resolves winning samples per view. A composition pass integrates colour and depth with Bevy. | Future target for [Plan 25](plan_00025_compute_rasterisation.md). Compare staged and fused skinning. May avoid triangle expansion and intermediate centres. Adds per-view storage, contention and composition costs. |
+| High | `ComputeBillboards` with per-voxel visibility | Compute skins and conservatively compacts points into CPU-counted indirect runs. [Stage 2.5](#stage-25--separate-high-and-ultra) draws main-only hardware coverage and Standard contours. | [7C.2 measurements](plan_00018_voxel_rendering.md#7c2c4--verify-parity-and-measure-the-hybrid-path) favour the distant grid on the reference GPU. Close views cost more and frame time did not reliably improve. |
+| Ultra | `ComputeRaster` | Compute skins, projects and resolves winning samples per view. A composition pass integrates colour and depth with Bevy. | The [Plan 25 prototype](plan_00025_compute_rasterisation.md#96b3f--verify-the-viewer-and-lab-bench) uses separate skinning and projection with Standard contours. Adds per-view storage, contention and composition costs. |
 
 The [current renderer](../../crates/bevy_voxel_anim/docs/render-architecture.md) evaluates animation and bone matrices on the CPU. All strategies can consume that pose. Moving [keyframe sampling and pose evaluation](plan_00018_voxel_rendering.md#parallel-cpu-and-gpu-pose-evaluation) to compute is a separate experiment. A static cloud can skip pose evaluation and skinning entirely.
 
@@ -78,7 +79,7 @@ animatrwr render shot costume_panda --graphics medium --submission direct -o pan
 
 ### Opt-in High
 
-**Runtime selection in [Pre-7C.7B](plan_00018_voxel_rendering.md#b--select-high-at-runtime).** [Try High](../../tools/voxel-visibility/README.md#try-high-in-the-viewer) without a feature flag. Only offline research tools require `visibility-probe`. High keeps potential contributors for both hardware layers. The [16 px cutoff](plan_00034_voxel_visibility_optimisation.md#controlled-camera-sweep) conservatively retains large billboards.
+**Runtime selection in [Pre-7C.7B](plan_00018_voxel_rendering.md#b--select-high-at-runtime).** [Try High](../../tools/voxel-visibility/README.md#try-high-in-the-viewer) without a feature flag. Only offline research tools require `visibility-probe`. High still conservatively tests both footprints before drawing main squares. The [16 px cutoff](plan_00034_voxel_visibility_optimisation.md#controlled-camera-sweep) conservatively retains large billboards.
 
 **Backends approved in [Pre-7C.7D](plan_00018_voxel_rendering.md#d3--measure-and-decide).** High accepts Vulkan and DX12 with the same 4× MSAA, viewport and device limits. Keep Bevy's adapter selection. Vulkan wins equal rankings. Set `WGPU_BACKEND=dx12` to select DX12 on Windows. High uses CPU-counted indirect runs. The [separate DX12 issue](plan_00018_voxel_rendering.md#d2--verify-coverage-and-image-parity) affects Medium with experimental `gpu-indirect`.
 
@@ -91,6 +92,107 @@ animatrwr render shot costume_panda --graphics medium --submission direct -o pan
 | F12 and Photographrwr | Keep F12 on verified direct capture with the active skinning method. Leave CLI rendering on existing profiles. |
 
 Keep profile names in animatrwr. Represent compaction as a view-specific option in the plugin and report requested and active paths separately. Distinguish unsupported hardware, temporary fallback, reuse and deliberate close-up bypass. Avoid allocating visibility buffers when disabled. Keep the opaque fast path independent of [surface opacity](plan_00018_voxel_rendering.md#7c7--preview-surface-opacity-in-the-viewer), which needs exact ownership even on a view that skips compaction.
+
+## Stage 2.5 — Separate High and Ultra
+
+**Profile policy.** [The CLI](../../src/cli/graphics.rs) now requests [the experimental compute camera](../../src/main.rs) through Ultra. At `1504829` it was selected through Medium direct. **Standard is the minimum outline style for High and Ultra.** Keep Classic on Auto, Low and Medium. The profile selects the default and minimum effect. The plugin keeps surface generation, outline style and submission separate.
+
+| Profile | How visible surfaces are found | Outline | Submission |
+| --- | --- | --- | --- |
+| Auto / Low | Vertex-skinned hardware billboards | Classic | Direct |
+| Medium | Compute-skinned hardware billboards | Classic | Direct, indirect or experimental GPU-counted |
+| High | Compute compaction followed by hardware coverage and depth | Standard, optionally Enhanced later | CPU-counted indirect |
+| Ultra | Tiled compute rasterisation and per-sample depth selection | Standard, optionally Enhanced later | Compute dispatch and a presentation triangle |
+
+```mermaid
+flowchart TD
+    P[Shared poses and points] --> M[Medium]
+    M --> B[Hardware surface and Classic outline]
+    P --> H[High]
+    H --> C[Compact possible contributors]
+    C --> R[Hardware rasterises main squares]
+    P --> U[Ultra]
+    U --> T[Compute projects and bins main squares]
+    R --> W[Per-sample surface with owner and depth]
+    T --> W
+    W --> S[Standard contours]
+    S --> F[Present colour and depth to Bevy]
+```
+
+### 2.5A — Give Ultra its own request
+
+- [x] Add `view --graphics ultra` behind `compute-rasterisation` for single view and interactive LAB BENCH. Give builds without the feature an actionable diagnostic. Leave package commands, Auto and existing submission combinations unchanged. Accept automatic submission only for Ultra. Reject explicit billboard submission overrides before starting Bevy.
+- [x] Carry the requested profile into camera setup independently of the ordinary fallback path. Move the [camera marker](../../src/plugins/viewer/camera.rs) and aggregate 2 GiB budget off the Medium check. Keep the current RGBA16F, sampleable depth and 4× MSAA requirements. Do not run High’s visibility pass ahead of Ultra’s tile lists.
+- [x] Test CLI parsing and actual camera routing with the feature off and on. In one enabled build, verify Medium remains on billboards, High still compacts and Ultra alone requests the compute camera. Check warm-up, unsupported adapters, resource limits and recovery using the [raster report](../../crates/bevy_voxel_anim/src/render/raster.rs). Keep the existing High appearance as a migration control until 2.5B lands.
+
+**Review A** — Compare the three routes in the same executable.
+
+```powershell
+cargo dev --features compute-rasterisation -- view soldier_cowboy_pink -a running --graphics medium
+cargo dev --features compute-rasterisation -- view soldier_cowboy_pink -a running --graphics high
+cargo dev --features compute-rasterisation -- view soldier_cowboy_pink -a running --graphics ultra
+```
+
+### 2.5B — Give High Standard contours
+
+- [x] Follow [Plan 18 · 7C.7F](plan_00018_voxel_rendering.md#7c7f--standard-outlines-for-high). Reuse the [Standard filter](../../crates/bevy_voxel_anim/src/shaders/raster/contours.wesl) and presentation logic with a hardware-produced surface. Keep the shared code available without the Ultra feature, 64-bit atomics or subgroup operations. Check the ordinary build independently.
+- [x] Compare both producers before and after contour generation. Preserve the 1.25–4 px exterior, internal creases, actor-specific ink and [foreground overlap fix](plan_00025_compute_rasterisation.md#96b3f--verify-the-viewer-and-lab-bench). Review motion at silhouette crossings. Isolate hardware edge rounding from errors in depth, identity or width.
+
+**Review B** — Require Standard on every accepted High frame, including when large points bypass pixel testing. Review the cost against the historical two-instance High control. Retain Classic for lower profiles.
+
+### 2.5C — Qualify effects and fallback
+
+- [x] Report requested profile, effective route, active outline and reason separately. A temporary bypass can keep hardware Standard by submitting unfiltered main points. Report bypass separately from successful compaction. If Standard itself is unavailable, downgrade the entire interactive view explicitly to a supported profile and notify on change. Never label Classic output High or Ultra. Strict runs reject any downgrade.
+- [x] Check [High proximity](plan_00018_voxel_rendering.md#7c7f--standard-outlines-for-high) and [native Ultra proximity](plan_00039_compute_camera_fade.md) against the same camera sweep. Preserve the Medium F8 controls. Verify per-character fades include ink once, with no outline change at the thresholds. Track unsupported effects explicitly.
+- [x] Keep F12, Photographrwr and timed Ultra runs on their existing support boundaries until [9.6C and 9.6D](plan_00025_compute_rasterisation.md#96c--verify-capture-and-export) qualify each use. Reject unsupported CLI combinations. Check that a capture camera cannot change the live route. Update help, README, architecture and benchmark guidance as each profile becomes available.
+
+### 2.5D — Review promotion
+
+- [x] Compare Medium, High and Ultra in the same build on Vulkan and DX12. Use the [benchmark workflow](../skills/benchmark-lab-bench/SKILL.md) with matched poses, cameras and 4× MSAA. Include a close character, distant and partial grids, overlapping actors, motion, pauses, resizing and fallback. Compare hashes before timing. Report median, p95, memory and actual route separately for each workload.
+- [x] Retain the Ultra build gate and the current Auto behaviour for this qualification build.
+- [ ] At promotion, prefer Ultra for interactive Auto when the device supports the required features and the view fits the resource budget. Respect explicit profiles and provide a supported fallback with a reported reason. Check both capable and constrained devices, including resize and a second proximity surface. Keep capture and benchmark selection independent.
+- [ ] Consider Enhanced glow and live profile switching independently afterwards. A live switch must preserve pose, camera and selection, account for overlapping allocations and wait for a complete replacement route.
+
+**Review D** — Record supported profiles, outstanding limitations and measured trade-offs. This rollout uses the current point format. Generic layouts and crate extraction can proceed separately.
+
+### 2.5 results · based on `1504829`
+
+**A and B.** [Profile resolution](../../src/cli/graphics.rs) requests a separate camera for Ultra. Medium direct and forced indirect remain Classic even with the feature. High requests [hardware Standard](../../crates/bevy_voxel_anim/src/render/indirect/standard.rs) independently. Its indirect command keeps the even first instance and emits one instance per draw. When compaction is pending the same filter can consume unfiltered main points. A camera that cannot present Standard falls back to ordinary billboards. Strict High samples require both the presentation acknowledgement and complete remapping.
+
+**C.** [Camera selection](../../crates/bevy_voxel_anim/src/render/raster.rs) supports opaque actors, fully hidden actors and one independent proximity surface. The second full-view allocation is charged against Ultra’s 2 GiB limit. Each producer applies the distance factor once to the filtered surface including ink, using premultiplied blending without depth writes. A second partial actor or unsupported manual effect selects the ordinary view. Keep the limits in [Plan 39](plan_00039_compute_camera_fade.md). Medium retains the F8 preview.
+
+**Reproduction.** Release offscreen test executable `F0BB7A52` built with `cargo test --release --locked -p animatrwr --lib --features compute-rasterisation,static-dxc --no-run`. RTX 5070 Ti, driver 617.42, 800 × 600 linear RGBA16F at 4× MSAA. Run the [offscreen probes](../../src/plugins/viewer/tests/offscreen/colour/raster.rs) individually under [supervision](../skills/benchmark-lab-bench/SKILL.md) with `--peak-mib 4864 --resize-mib 1024 --reserve-mib 2048 --deadline 300`. Set `RWR_DIR`, a fresh `RWR_CAMERA_OUTPUT` and `RWR_VIEW_PROFILE=medium|classic|high|ultra`. The test-only `classic` control keeps High compaction but removes the Standard marker. Use `--ignored --nocapture --test-threads=1 --exact plugins::viewer::tests::offscreen::colour::raster::raster_<case>`. Local logs and hashes are under `target/profile-27/1504829/`.
+
+- **Images.** `catalogue` and `fade` on all four routes plus `embedded` and `overlap` on High and Ultra produced 200 captures across both APIs. All 46 previous Ultra SHA-256 hashes matched. Medium and compacted Classic matched across 42 pairs. All 4,462 fully covered green foreground pixels survived the panda background on each Standard route and API. Setting explicit half-up palette rounding reduced High versus Ultra differences on the embedded bone-colour frame from 8,520 pixels to one.
+- **Capture isolation and motion.** The follow-up `inspect` executable `9EBD25D8` recorded 36 more frames in `inspect.csv`. While a second 320 × 240 direct capture camera was active, only the original camera reported Standard. Both direct members were submitted with zero compaction. Removing that camera restored the same pixels. On each API the High and Ultra pair differed in 365, 311 and 209 pixels with ink disabled at 0, 0.15 and 0.30 s of running. Restoring green foreground and black rear ink reduced the differences to 5, 11 and 14 pixels. These uninked comparisons isolate visible body colour and coverage. They are not a readback of private ID or depth textures.
+- **Remaining differences.** At 480,000 pixels per image the High versus Ultra differences were 119 for the cowboy, 15 for the pair, 3,113 for the full grid, and 3,276 Vulkan or 3,277 DX12 for the partial grid. Treat HUD differences separately because the profiles expose different controls. These are final colour comparisons. They cannot alone establish the cause of each coverage or depth discrepancy.
+- **Proximity.** On each route the rear-only frame and hidden foreground matched exactly at 12.5 units. At 18.75 the foreground contributed and High reported one private draw while Ultra reported one partial actor and zero billboard submissions. Returning to 25 restored the original frame. The `recovery` probe exercised 800 × 600 → 641 × 479 → 800 × 600 on High and Ultra. A zero Ultra budget forced a single ordinary draw before successful recovery. The initial resize probe requested another admission during timing. Moving resize admission before the timed boundary fixed the supervisor failure.
+- **Motion.** The first timing probe incorrectly required constant partial-grid membership. Animated bounds change the visible set. The corrected probe checks a complete current report for each frame and admits changing partial membership. No failed attempt or debug-logging series contributes to the figures below.
+
+**D · Exploratory cost.** After reviewing hashes, run `intervals` separately in forward and reverse profile order with logging at warning level. Each cell gives **median ms / p95 ms / peak allocated MiB**. Average the two run medians and the two p95s from 120 host update intervals per state, and use the higher sampled device allocation. This includes the offscreen host. It does not isolate the filter, measure display FPS or enable the timed Ultra CLI. The full installed catalogue had 274 models.
+
+| API | View | State | Medium | Classic control | High | Ultra |
+| --- | --- | --- | ---: | ---: | ---: | ---: |
+| Vulkan | single | playing | 1.17 / 1.57 / 88 | 1.87 / 2.20 / 96 | 2.18 / 2.73 / 134 | 1.46 / 1.79 / 126 |
+| Vulkan | single | paused | 1.21 / 1.57 / 88 | 1.83 / 2.20 / 96 | 2.07 / 2.47 / 134 | 1.49 / 1.90 / 126 |
+| Vulkan | full | playing | 2.07 / 2.67 / 103 | 1.87 / 2.36 / 112 | 2.12 / 2.68 / 150 | 2.09 / 3.31 / 307 |
+| Vulkan | full | paused | 2.02 / 2.56 / 103 | 1.86 / 2.39 / 112 | 2.08 / 2.65 / 150 | 2.07 / 3.00 / 307 |
+| Vulkan | partial | playing | 1.82 / 2.27 / 103 | 2.08 / 2.63 / 112 | 2.28 / 2.88 / 150 | 2.20 / 2.68 / 247 |
+| Vulkan | partial | paused | 1.81 / 2.34 / 103 | 2.11 / 2.69 / 112 | 2.46 / 3.04 / 150 | 2.16 / 2.85 / 246 |
+| DX12 | single | playing | 1.52 / 1.92 / 104 | 2.52 / 3.11 / 114 | 2.90 / 3.55 / 156 | 1.91 / 2.38 / 142 |
+| DX12 | single | paused | 1.44 / 1.78 / 104 | 2.62 / 3.42 / 114 | 2.73 / 3.35 / 156 | 1.82 / 2.31 / 142 |
+| DX12 | full | playing | 2.48 / 3.22 / 118 | 2.51 / 3.79 / 130 | 2.84 / 3.53 / 172 | 2.54 / 3.00 / 323 |
+| DX12 | full | paused | 2.61 / 3.25 / 118 | 2.36 / 3.03 / 130 | 2.60 / 3.10 / 172 | 2.44 / 3.15 / 323 |
+| DX12 | partial | playing | 2.28 / 3.06 / 118 | 2.67 / 3.26 / 130 | 3.28 / 4.23 / 172 | 2.82 / 3.60 / 264 |
+| DX12 | partial | paused | 2.18 / 2.84 / 118 | 2.58 / 3.16 / 130 | 2.84 / 3.44 / 172 | 2.61 / 3.25 / 263 |
+
+**Ordinary High.** Built `cargo build --release --locked --bin animatrwr --features static-dxc` without compute rasterisation. On Vulkan and DX12, supervised `benchmark --headless --preset quick --grid full --skeleton off --package game/vanilla --graphics high` reported native compute-indirect with Standard. Each run recorded 250 playing, 250 paused and 35 transition frames, 137,000 of 137,000 measured members compacted and zero missing or fallback frames.
+
+**Verification limits.** The application library passed 167 non-ignored tests. The CLI passed 32 tests with the feature and 32 without. Formatting, release checks and non-strict Clippy with `--no-deps` passed. The profile comparisons used the feature-enabled executable on one adapter. A real lower-capability adapter, continuous interactive F7 switching and F12 file capture still need separate review. Strict Clippy with dependencies is blocked by existing findings, including `map().unwrap_or_default()` in `rwr_catalog` and fixed-size `chunks_exact` tests in the renderer.
+
+**Where the memory goes.** For the playing full grid, Ultra added 157 MiB on Vulkan and 151 MiB on DX12 relative to High. The largest reservation in [Ultra’s buffer layout](../../crates/bevy_voxel_anim/src/render/raster/layout.rs) is the tile reference list. The catalogue probe reported 577,013 points. Reserving 64 four-byte IDs per point costs 140.9 MiB even when most points touch few tiles. Larger footprints use a shared overflow bin. Sources, posed centres and projected records add 48 bytes per point (26.4 MiB). These are gross capacities. The observed difference also includes High’s own allocations and allocator behaviour. The grid comparison had no private fade surface. For the 1,923-point cowboy the same ID reservation is just 0.47 MiB and Ultra used 8–14 MiB less than High.
+
+**Review D decision.** Retain the gate for now. At promotion the preferred interactive default is Ultra on capable hardware with enough memory. High provides the requested Standard appearance at a cost. Against compacted Classic the full playing grid added 0.25 ms on Vulkan and 0.33 ms on DX12. Its full-view attachments and output added roughly 38–42 MiB. Ultra used 307–323 MiB on that grid and its frame time depended on the workload. Review single view and F7 LAB BENCH transitions interactively before promotion. Keep device coverage beyond this GPU, exact depth and ID readback, larger resolutions, F12 file parity and time-qualified CLI benchmarks as separate follow-ups.
 
 ## Stage 1 — Define the strategy contract
 
@@ -200,7 +302,7 @@ Keep the timing CSV intact. Add English metadata with the requested profile and 
 ### Shared rendering guarantees
 
 - Sample the same CPU pose at the same animation time, including blends, bypass, independent characters sharing a model and frozen snapshots. Preserve pose and character slot identity across sparse tables and pooled pages.
-- Respect animated bounds, camera layers, per-view visibility and depth-tie ordering. Each visible billboard contributes its surface and outline exactly once. Keep point and bone colours, widths, depth bias, depth writes, MSAA, transparent edges and UI exclusions consistent.
+- Respect animated bounds, camera layers, per-view visibility and depth-tie ordering. Produce the surface and outline once, using two billboard layers for Classic or one main surface followed by screen-space contours for Standard. Keep point and bone colours, widths, depth bias, depth writes, MSAA, transparent edges and UI exclusions consistent.
 - Compare each migrated path against its own pre-migration images first. Cross-check all eight scenes, F12 and transparent exports. Keep exact comparisons. The [7B.3](plan_00018_voxel_rendering.md#7b3--measure-and-review) side-view pixel at (203, 216) is a known discrepancy to investigate, never a blanket tolerance. Report unsupported effects explicitly.
 
 **Checkpoint A · Approved** — All five design decisions are signed off. Stage 2 implements and verifies the contract.
@@ -349,7 +451,7 @@ Treat per-point appearance as an optional shader extension alongside decoding an
 
 ## Stage 4 — Integrate compute rasterisation
 
-**Outline strategy.** [Plan 33](archive/plan_00033_screen_space_outlines.md#stage-10-results) retained Classic as the current default and fallback. Keep style selection independent of graphics presets and skinning. [Plan 25 · 8D.3.6](plan_00025_compute_rasterisation.md#8d36--measure-main-only-rasterisation-and-outlines) compares complete paths before shared Classic binning. Prefer Standard or Enhanced in the longer term where their extra control and effects justify the cost in ordinary play.
+**Outline strategy.** [Plan 33](archive/plan_00033_screen_space_outlines.md#stage-10-results) retained Classic as the current default and fallback. Keep the filter independent of skinning and enforce the [profile minimum](#stage-25--separate-high-and-ultra) in the host. [Plan 25 · 8D.3.6](plan_00025_compute_rasterisation.md#8d36--measure-main-only-rasterisation-and-outlines) compares complete paths before shared Classic binning. High and Ultra require at least Standard. Evaluate Enhanced separately.
 
 - [ ] Preserve both Classic footprints and depth bias on the compatibility path. For Standard and Enhanced produce only main surfaces, then derive contours once. Check direct and indirect instance counts, compute candidate counts, ownership and bounds. Never draw both outline styles together. Keep bare main only diagnostic.
 - [ ] Qualify per-view support for sampleable depth, per-owner surfaces, filters, memory and capture. Report fallback explicitly. Compare style-specific output at gameplay distances and test animated effects before recommending a default. Keep ten-million-point stress results separate from ordinary gameplay decisions.
@@ -411,6 +513,7 @@ Coordinate with [Plan 00025, Stage 10](plan_00025_compute_rasterisation.md#stage
 | Planning · Graphics profiles | [6D.5](plan_00018_voxel_rendering.md#6d5--compare-direct-and-indirect-submission) · `5ed8f5a` | User approved the profiles, initial defaults, independent submission, build options, fallback policy and startup-only selection. Implementation and verification remain pending. |
 | A · Strategy contract | `aac2e80` · Reviewed plugin registration, queue, draw commands, benchmark phases and capture acknowledgement against [7B.3](plan_00018_voxel_rendering.md#7b3--measure-and-review). | Approved separate startup preferences, availability-only Cargo features, host-wide selection with per-view constraints, read-only status reports and viewer fallback with strict timed runs and CLI exports. |
 | B · Billboard selection | [Stage 2 results](#stage-2-evidence--working-tree-based-on-9a88d13) · Three paths, native multi-draw, same-path image parity | User signed off. Retain Auto on vertex/direct with compute and indirect opt-in. Resume Plan 18 at 7A.1. |
+| 2.5 · Profile rollout | `1504829` · Medium hosts the opt-in prototype. High uses compacted Classic billboards. | Move compute rasterisation to Ultra. Require Standard or better on High and Ultra. See the [profile comparison](#25-results--based-on-1504829). Review D approved. Keep Ultra opt-in for now and prefer it for eligible interactive Auto views at promotion. |
 | C · Typed layouts | | |
 | D · Compute rasterisation | | |
 | E · Crate boundary | | |

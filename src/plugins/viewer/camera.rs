@@ -53,6 +53,10 @@ impl Plugin for ViewerCameraPlugin {
             .add_systems(Startup, setup_scene)
             .add_systems(PostStartup, configure_camera_colour)
             .add_systems(
+                Update,
+                report_profile.run_if(resource_exists::<bevy_voxel_anim::VoxelRenderStatus>),
+            )
+            .add_systems(
                 PreUpdate,
                 pan_orbit_input
                     .after(super::input::CollectInput)
@@ -283,7 +287,7 @@ pub(super) fn configure_camera_colour(
     if !supports_linear_colour(adapter.get_texture_format_features(TextureFormat::Rgba16Float)) {
         if benchmark.is_some() {
             error!(
-                "LAB BENCH requires 4× MSAA and RGBA16F blending for Medium and High. Try --graphics low."
+                "LAB BENCH requires 4× MSAA and RGBA16F blending for Medium, High and Ultra. Try --graphics low."
             );
             exit.write(AppExit::error());
         } else {
@@ -296,8 +300,17 @@ pub(super) fn configure_camera_colour(
     commands
         .entity(*camera)
         .insert((bevy::camera::Hdr, Tonemapping::None, DebandDither::Disabled));
+    if preferences.compacts_voxels() {
+        let mut settings = Camera3d::default();
+        settings.depth_texture_usages = (TextureUsages::from(settings.depth_texture_usages)
+            | TextureUsages::TEXTURE_BINDING)
+            .into();
+        commands
+            .entity(*camera)
+            .insert((settings, bevy_voxel_anim::VoxelStandardCamera));
+    }
     #[cfg(feature = "compute-rasterisation")]
-    if raster.is_some() && benchmark.is_none() {
+    if raster.is_some() {
         let mut settings = Camera3d::default();
         settings.depth_texture_usages = (TextureUsages::from(settings.depth_texture_usages)
             | TextureUsages::TEXTURE_BINDING)
@@ -324,6 +337,70 @@ pub fn setup_scene(mut commands: Commands, mut gizmo_configs: ResMut<GizmoConfig
         initial_orbit_transform(),
         pan_orbit_camera(),
     ));
+}
+
+/// Report the completed frame, not the existence of a camera marker. A private
+/// fade may be the only submission, so its direct draw is not a failed remap.
+fn report_profile(
+    status: Res<bevy_voxel_anim::VoxelRenderStatus>,
+    camera: Single<Entity, With<ViewerCamera>>,
+    prefs: Res<VoxelRenderPreferences>,
+    #[cfg(feature = "compute-rasterisation")] budget: Option<
+        Res<bevy_voxel_anim::VoxelRasterBudget>,
+    >,
+    mut last: Local<Option<(&'static str, &'static str, &'static str, &'static str)>>,
+) {
+    let Some(r) = status.view(*camera) else {
+        return;
+    };
+    let ordinary = match r.active() {
+        Some(VoxelPath::VertexDirect) => "vertex-direct",
+        Some(VoxelPath::ComputeDirect) => "compute-direct",
+        Some(VoxelPath::ComputeIndirect) => "compute-indirect",
+        Some(VoxelPath::GpuIndirect) => "gpu-indirect",
+        None => "mixed-or-empty",
+    };
+    #[cfg(feature = "compute-rasterisation")]
+    if budget.is_some() {
+        let result = status.raster(*camera);
+        let route = if result.is_some_and(bevy_voxel_anim::VoxelRasterReport::matches_request) {
+            ("Ultra", "compute-raster", "Standard", "complete")
+        } else {
+            ("Ultra", ordinary, "Classic", "camera fallback")
+        };
+        if *last != Some(route) {
+            info!(
+                "graphics={} active={} outline={} reason={} raster={result:?}",
+                route.0, route.1, route.2, route.3
+            );
+            *last = Some(route);
+        }
+        return;
+    }
+    if !prefs.compacts_voxels() || r.expected == 0 {
+        return;
+    }
+    let route = if !status.standard(*camera) {
+        (
+            "High",
+            ordinary,
+            "Classic",
+            "Standard unavailable or pending",
+        )
+    } else if r.compacted > 0 {
+        ("High", "compact-indirect", "Standard", "complete")
+    } else if r.issue.is_none() {
+        ("High", "private-surface", "Standard", "opacity")
+    } else {
+        ("High", ordinary, "Standard", "unfiltered bypass")
+    };
+    if *last != Some(route) {
+        info!(
+            "graphics={} active={} outline={} reason={} detail={:?}",
+            route.0, route.1, route.2, route.3, r.issue
+        );
+        *last = Some(route);
+    }
 }
 
 #[cfg(test)]

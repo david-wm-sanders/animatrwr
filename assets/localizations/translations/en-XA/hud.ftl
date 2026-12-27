@@ -90,6 +90,7 @@ benchmark-phase-grid-transitions = [Grïd· trånsïtïöns···]
 renderer-fallback = [Gråphïçs·· fållbåçk··]
 renderer-vertex = [Ûsïng· vértéx·· skïnnïng·· ånd· dïréçt·· dråws·]
 renderer-compute = [Ûsïng· çömpûté·· skïnnïng·· ånd· dïréçt·· dråws·]
+renderer-indirect = [Ûsïng·· Çlåssïç·· öûtlïnës·· wïth· ïndïréçt·· dråws·]
 renderer-unavailable = [Réqûéstéd·· réndérér·· ûnåvåïlåblé···]
 
 ## Photograph results

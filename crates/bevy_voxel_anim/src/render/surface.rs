@@ -91,7 +91,17 @@ impl SurfaceRequest {
 
 /// Both camera keys and draw IDs refer to render entities after extraction.
 #[derive(Resource, Default)]
-struct Requests(EntityHashMap<Vec<SurfaceRequest>>);
+pub(super) struct Requests(EntityHashMap<Vec<SurfaceRequest>>);
+#[cfg(feature = "compute-rasterisation")]
+impl Requests {
+    pub(super) fn factors(&self, camera: Entity) -> impl Iterator<Item = (Entity, f32)> + '_ {
+        self.0
+            .get(&camera)
+            .into_iter()
+            .flatten()
+            .map(|s| (s.draw, s.opacity))
+    }
+}
 
 type FadeCamera = (
     RenderEntity,
@@ -221,6 +231,19 @@ pub(super) struct Surfaces {
 }
 
 impl Surfaces {
+    pub(super) fn standard_fade(
+        &self,
+        camera: Entity,
+        draw: Entity,
+    ) -> Option<(usize, Option<f32>)> {
+        self.views
+            .get(&camera)?
+            .ready
+            .iter()
+            .enumerate()
+            .find(|(_, s)| s.draw == draw)
+            .map(|(i, s)| (i, s.opacity))
+    }
     pub(super) fn routes(&self, camera: Entity) -> (usize, usize) {
         (
             self.hidden.get(&camera).map_or(0, |draws| draws.len()),

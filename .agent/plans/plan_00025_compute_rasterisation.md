@@ -4200,9 +4200,17 @@ All ten plugin controls passed on Vulkan and DX12, including 16 matching hashes 
 
 #### 9.6C — Verify capture and export
 
+**Profile qualification.** [Plan 27 · 2.5](plan_00027_point_cloud_render_strategies.md#25-results--based-on-1504829) reproduced the 46 historical Ultra hashes, exercised resize and zero-budget recovery, and compared offscreen costs. It also added [a single independent proximity surface](plan_00039_compute_camera_fade.md#plan-27-integration). Keep F12 file verification and a timed Ultra CLI decision in 9.6C–D.
+
+**Profile handoff.** The 3F Medium command above reproduces the pre-migration build. After [Plan 27 · 2.5A](plan_00027_point_cloud_render_strategies.md#25a--give-ultra-its-own-request), use `--graphics ultra` with `compute-rasterisation` for the interactive compute camera. Keep Medium direct as the hardware reference. [High](plan_00018_voxel_rendering.md#7c7f--standard-outlines-for-high) supplies hardware winners to the same Standard filter. Ultra selects winners directly from projected tiles and skips High compaction.
+
+- [ ] Verify capture routing independently of the live profile. Compare High and Ultra Standard silhouettes on frozen poses, especially when exterior ink overlaps another character. Record whether the capture uses the intended style or the existing compatibility path. Keep unsupported CLI export profiles unavailable until verified.
+
 - [ ] Compare [Photographrwr](../skills/photographrwr/SKILL.md) and frozen [F12 captures](../../src/plugins/viewer/photo.rs) with matched reference poses. Acknowledge capture only after the intended frame has been composed. Verify transparent clearing, excluded overlays and [straight-alpha export](../../src/plugins/photographrwr/output.rs) without applying coverage twice.
 
 #### 9.6D — Measure the integrated route
+
+- [ ] Add a strict Ultra benchmark request for the [profile comparison](plan_00027_point_cloud_render_strategies.md#25d--review-promotion) after viewer admission works. Check the raster report for each measured frame. Compare Medium Classic, High Standard and Ultra Standard in one build. Include a hardware main-only control to separate the price of Standard from the cost of finding winners. Record fallback and exclude mixed frames.
 
 - [ ] Repeat Stage 8 comparisons with composition included. Report opaque-only cost separately from fades. Run workspace formatting, locked checks, tests and strict Clippy. Verify the ordinary build separately from the opt-in prototype. Leave interactive `cargo dev` review to the user.
 

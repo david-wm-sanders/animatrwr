@@ -953,3 +953,46 @@ fn render_output_validation_never_creates_or_replaces_files() {
     assert_eq!(std::fs::read(&existing).unwrap(), b"keep");
     assert!(!folder.join("new").exists());
 }
+
+#[test]
+fn ultra_is_a_camera_request_independent_of_billboard_submission() {
+    for profile in ["auto", "low", "medium", "high"] {
+        assert!(!viewer(&format!("view --graphics {profile}")).ultra);
+    }
+    for args in [
+        "view --graphics ultra",
+        "view --graphics ultra --submission auto",
+        "view --graphics ultra --near-camera-fade",
+    ] {
+        let command = format!("animatrwr {args}");
+        if cfg!(feature = "compute-rasterisation") {
+            let request = viewer(args);
+            assert!(request.ultra);
+            assert_eq!(request.requested, ("ultra", "auto"));
+            assert_eq!(
+                request.preferences.path(),
+                bevy_voxel_anim::VoxelPath::ComputeDirect
+            );
+            assert!(!request.preferences.compacts_voxels());
+        } else {
+            assert!(
+                parse_from(command.split_whitespace())
+                    .unwrap_err()
+                    .to_string()
+                    .contains("--features compute-rasterisation")
+            );
+        }
+    }
+    for args in [
+        "view --submission direct",
+        "view --submission indirect",
+        "benchmark --headless",
+        "benchmark --submission gpu-indirect",
+        "render shot soldier_agent_female -o a.png",
+        "packages list",
+    ] {
+        assert!(
+            parse_from(format!("animatrwr {args} --graphics ultra").split_whitespace()).is_err()
+        );
+    }
+}

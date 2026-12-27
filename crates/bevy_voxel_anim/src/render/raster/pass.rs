@@ -63,7 +63,7 @@ impl CameraPass {
         buffers.insert(Points, points);
         buffers.insert(Poses, poses);
         for (slot, size) in reservation.layout.buffers(reservation.size) {
-            let usage = if matches!(slot, Draw | Rect | DrawSize) {
+            let usage = if matches!(slot, Draw | Rect | DrawSize | Slot::Opacity) {
                 BufferUsages::UNIFORM
             } else {
                 BufferUsages::STORAGE
@@ -89,7 +89,6 @@ impl CameraPass {
         &mut self,
         queue: &RenderQueue,
         view: &ExtractedView,
-        p: &PerspectiveProjection,
         rows: &[Character],
         counts: &[u32],
     ) {
@@ -126,18 +125,7 @@ impl CameraPass {
                 up: camera.up().to_array(),
                 samples: 4,
             };
-            let depth = (world.w_axis.truncate() - camera.translation).dot(*camera.forward());
-            let point = half::f16::from_bits((row.packed_widths & 0xffff) as u16).to_f32() * 0.1;
-            let focal = f32::from(u16::try_from(self.rect.w).unwrap_or(u16::MAX)) * 0.5
-                / (p.fov * 0.5).tan();
-            let width = (0.25 * point * focal / depth.max(p.near)).clamp(1.25, 4.);
-            let style = [
-                width.to_bits(),
-                p.near.to_bits(),
-                row.packed_outline_color,
-                0,
-                u32::from(draw.flags != 0) << 31,
-            ];
+            let style = super::super::standard::style(view, &row);
             table.push(draw);
             paints.push(style);
             ranges.extend((0..count.div_ceil(128)).map(|i| [actor, i * 128]));
@@ -195,49 +183,51 @@ pub(super) fn compose(
     mut ctx: RenderContext,
 ) {
     let (id, depth, target) = view.into_inner();
-    let Some(camera) = views.active(id) else {
+    let Some(layers) = views.active(id) else {
         return;
     };
-    let encoder = ctx.command_encoder();
-    for slot in [Slot::Cursors, Slot::Status] {
-        encoder.clear_buffer(&camera.buffers[&slot], 0, None);
-    }
-    {
-        let mut pass = encoder.begin_compute_pass(&ComputePassDescriptor {
-            label: Some("Rasterise Standard voxels"),
+    for camera in &layers.passes {
+        let encoder = ctx.command_encoder();
+        for slot in [Slot::Cursors, Slot::Status] {
+            encoder.clear_buffer(&camera.buffers[&slot], 0, None);
+        }
+        {
+            let mut pass = encoder.begin_compute_pass(&ComputePassDescriptor {
+                label: Some("Rasterise Standard voxels"),
+                ..default()
+            });
+            for (pipeline, bindings, groups) in &camera.ready.stages {
+                let group = camera.bind(
+                    &device,
+                    &pipeline.get_bind_group_layout(0).into(),
+                    bindings,
+                    depth,
+                );
+                pass.set_pipeline(pipeline);
+                pass.set_bind_group(0, &*group, &[]);
+                pass.dispatch_workgroups(groups.x, groups.y, groups.z);
+            }
+        }
+        let pipeline = &camera.ready.present;
+        let group = camera.bind(
+            &device,
+            &pipeline.get_bind_group_layout(0).into(),
+            camera.ready.bindings,
+            depth,
+        );
+        let mut pass = ctx.begin_tracked_render_pass(RenderPassDescriptor {
+            label: Some("Composite opaque Standard samples"),
+            color_attachments: &[Some(target.get_color_attachment())],
+            depth_stencil_attachment: Some(depth.get_attachment(StoreOp::Store)),
             ..default()
         });
-        for (pipeline, bindings, groups) in &camera.ready.stages {
-            let group = camera.bind(
-                &device,
-                &pipeline.get_bind_group_layout(0).into(),
-                bindings,
-                depth,
-            );
-            pass.set_pipeline(pipeline);
-            pass.set_bind_group(0, &*group, &[]);
-            pass.dispatch_workgroups(groups.x, groups.y, groups.z);
-        }
+        let [x, y, w, h] = camera.rect.to_array();
+        pass.set_scissor_rect(x, y, w, h);
+        pass.set_render_pipeline(pipeline);
+        pass.set_bind_group(0, &group, &[]);
+        pass.draw(0..3, 0..1);
+        camera
+            .composed
+            .fetch_add(camera.reservation.layout.actors, Relaxed);
     }
-    let pipeline = &camera.ready.present;
-    let group = camera.bind(
-        &device,
-        &pipeline.get_bind_group_layout(0).into(),
-        camera.ready.bindings,
-        depth,
-    );
-    let mut pass = ctx.begin_tracked_render_pass(RenderPassDescriptor {
-        label: Some("Composite opaque Standard samples"),
-        color_attachments: &[Some(target.get_color_attachment())],
-        depth_stencil_attachment: Some(depth.get_attachment(StoreOp::Store)),
-        ..default()
-    });
-    let [x, y, w, h] = camera.rect.to_array();
-    pass.set_scissor_rect(x, y, w, h);
-    pass.set_render_pipeline(pipeline);
-    pass.set_bind_group(0, &group, &[]);
-    pass.draw(0..3, 0..1);
-    camera
-        .composed
-        .fetch_add(camera.reservation.layout.actors, Relaxed);
 }

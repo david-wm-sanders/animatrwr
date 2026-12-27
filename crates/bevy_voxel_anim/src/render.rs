@@ -6,13 +6,14 @@ mod compute;
 pub mod diagnostics;
 mod draw;
 mod extract;
-mod indirect;
+pub(crate) mod indirect;
 mod pipeline;
 mod queue;
 #[cfg(feature = "compute-rasterisation")]
 pub(crate) mod raster;
 mod shared_index_buffer;
 mod skinning;
+mod standard;
 pub(crate) mod status;
 mod surface;
 #[cfg(test)]
@@ -184,9 +185,13 @@ fn register_paths(app: &mut App) {
 }
 
 pub(super) fn register(app: &mut App) {
-    #[cfg(feature = "compute-rasterisation")]
-    {
+    let high = app
+        .world()
+        .get_resource::<crate::VoxelRenderPreferences>()
+        .is_some_and(|p| p.compacts_voxels());
+    if high || cfg!(feature = "compute-rasterisation") {
         bevy::asset::embedded_asset!(app, "shaders/raster/camera.wesl");
+        #[cfg(feature = "compute-rasterisation")]
         bevy::asset::embedded_asset!(app, "shaders/raster/distribute.wesl");
         bevy::asset::embedded_asset!(app, "shaders/raster/contours.wesl");
         if app.get_sub_app(RenderApp).is_some() {
@@ -213,6 +218,11 @@ pub(super) fn register(app: &mut App) {
     }
     app.add_plugins(SyncComponentPlugin::<BillboardDraw>::default());
     super::point_pool::register(app.sub_app_mut(RenderApp));
+    if high {
+        app.add_plugins(bevy::render::extract_component::ExtractComponentPlugin::<
+            indirect::standard::VoxelStandardCamera,
+        >::default());
+    }
     register_paths(app);
     #[cfg(feature = "compute-rasterisation")]
     raster::register(app);

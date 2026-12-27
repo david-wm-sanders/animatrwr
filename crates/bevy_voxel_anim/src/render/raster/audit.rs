@@ -31,37 +31,47 @@ pub fn inspect(app: &App, label: &str) -> Inventory {
     let mut cameras = HashMap::new();
     let mut scratch = 0;
     let mut attachments = 0;
-    for (&id, pass) in &views.states {
-        assert!(views.owns(id));
-        let r = pass.reservation;
-        let pages = [Slot::Points, Slot::Poses].map(|slot| {
-            let page = &pass.buffers[&slot];
-            inputs.insert(page.id(), page.size());
-            page.id()
-        });
-        let output = pass.buffers[&Slot::Output].id();
-        assert!(outputs.insert(output));
-        let private = pass
-            .buffers
-            .values()
-            .filter(|b| !pages.contains(&b.id()))
-            .map(|b| b.size())
-            .sum::<u64>();
-        let target = u64::from(r.target.x) * u64::from(r.target.y) * 68;
-        cameras.insert(
-            id,
-            Allocation {
-                pages,
-                output,
-                scratch: private,
-                attachments: target,
-            },
-        );
-        scratch += private;
-        attachments += target;
+    for (&id, layers) in &views.states {
+        for pass in &layers.passes {
+            assert!(views.owns(id));
+            let r = pass.reservation;
+            let pages = [Slot::Points, Slot::Poses].map(|slot| {
+                let page = &pass.buffers[&slot];
+                inputs.insert(page.id(), page.size());
+                page.id()
+            });
+            let output = pass.buffers[&Slot::Output].id();
+            assert!(outputs.insert(output));
+            let private = pass
+                .buffers
+                .values()
+                .filter(|b| !pages.contains(&b.id()))
+                .map(|b| b.size())
+                .sum::<u64>();
+            let target = u64::from(r.target.x) * u64::from(r.target.y) * 68;
+            cameras.insert(
+                id,
+                Allocation {
+                    pages,
+                    output,
+                    scratch: private,
+                    attachments: target,
+                },
+            );
+            scratch += private;
+            attachments += target;
+        }
     }
     let shared = inputs.values().sum::<u64>();
-    let estimate = layout::charge(views.states.values().map(|s| s.reservation), u64::MAX).unwrap();
+    let estimate = layout::charge(
+        views
+            .states
+            .values()
+            .flat_map(|l| &l.passes)
+            .map(|s| s.reservation),
+        u64::MAX,
+    )
+    .unwrap();
     assert_eq!(estimate, shared + scratch + attachments);
     let report = device.wgpu_device().generate_allocator_report();
     let (allocated, reserved, tagged) = report.as_ref().map_or((0, 0, 0), |r| {

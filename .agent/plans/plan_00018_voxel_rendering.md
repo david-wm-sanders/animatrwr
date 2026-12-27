@@ -42,6 +42,7 @@ Can we render the existing voxel point buffers directly, keep the depth-aware ou
 | Pre-7C.7 | [Promote voxel visibility](#pre-7c7--promote-voxel-visibility) | Complete · [Signed off](#c--verify-and-review) |
 | Pre-7C.7D | [Investigate DX12 compatibility for High](#pre-7c7d--investigate-dx12-compatibility-for-high) | [Approved](#d3--measure-and-decide) · Vulkan preferred, DX12 available |
 | 7C.7 | [Preview surface opacity in the viewer](#7c7--preview-surface-opacity-in-the-viewer) | [7C.7D.6 results](#7c7d6-results) · Accepted as baseline |
+| 7C.7F | [Standard outlines for High](#7c7f--standard-outlines-for-high) | Planned · Plan 27 review B |
 | 8 | [Verify and decide](#stage-8--verify-and-decide) | Pending · Checkpoint C |
 | CPU poses A | [Establish the CPU reference](#establish-the-cpu-reference) | [Measured](#serial-control-results) |
 | CPU poses B | [Parallel evaluation across characters](#parallel-evaluation-across-characters) | [Measured](#parallel-evaluation-results) · [Bounds](#bounds-on-the-posing-worker) · [Staging](#parallel-pose-staging) · [Guides](#shared-transport-guides) |
@@ -3577,6 +3578,23 @@ Rotate path order over three rounds. Each process tests 256² then 512². At eac
 **Range trial · 12.5–25 units.** The 18.75-unit view matched a manual half fade. All 20 captures matched between Medium direct, Medium indirect and High on both APIs, including the fully hidden and opaque boundaries. See `target/compute-rasterisation/a308fa7/tuned-*-camera-*/` and the [range comparison](../../target/compute-rasterisation/a308fa7/fade-ranges.webp) with 8–20 on the left and 12.5–25 on the right.
 
 **Visual review · 23 December 2026.** The user preferred the 12.5–25 unit range. Keep it for the opt-in viewer effect. Consider a distance slider after more testing with different rigs and poses. Enabling the effect by default remains a separate decision.
+
+##### 7C.7F — Standard outlines for High
+
+**Target from [Plan 27 · 2.5B](plan_00027_point_cloud_render_strategies.md#25b--give-high-standard-contours).** High keeps compute skinning, visibility compaction and CPU-counted indirect draws. Standard is its minimum outline style. [Plan 33](archive/plan_00033_screen_space_outlines.md#stage-10-results) measured frozen surfaces before High compaction. Prove this combination on live hardware draws. Keep Classic High as the historical control during migration.
+
+**Why capture a surface?** [Compaction](../../crates/bevy_voxel_anim/src/render/indirect/hybrid.rs) answers whether a point might contribute. Its masks can conservatively retain whole footprints and do not tell the filter which character won each MSAA sample. Use hardware depth and coverage for that decision. Share the filter and final composition with Ultra, keeping their inputs independent of how the winner was selected.
+
+- [ ] **Reference.** Replay the pink cowboy over the panda, adjacent characters sharing a model, the wall, a single actor and a moving grid. Keep the current two-layer High captures and unfiltered main-only hardware samples. Compare coverage, point identity and depth before applying any outlines.
+- [x] **Main-only draw.** Start with the current conservative remap. In [indirect commands](../../crates/bevy_voxel_anim/src/render/indirect.rs), keep the even first instance that selects the character row in [the shader](../../crates/bevy_voxel_anim/src/skinned_billboard.wesl) and set the instance count to one. Check every command writer, retained command cache and unfiltered fallback. Suppress the ordinary colour draw for this view. Never overlay Standard on a Classic outline.
+- [ ] **Hardware winners.** Prototype a private 4× multisampled integer ID and depth pair for the view. Clear empty IDs, draw main squares and resolve each sample against Bevy’s opaque scene depth. Preserve the original point identity through remapping, the draw owner, palette and stable depth ties. Check equal depths across pages and indirect runs. Compare with the [hardware reference](archive/plan_00033_screen_space_outlines.md#stage-2-results).
+- [x] **Shared filter.** Adapt each hardware winner to the owner, body colour and depth used by [Standard](../../crates/bevy_voxel_anim/src/shaders/raster/contours.wesl). Start with full-view dispatch. Ultra’s empty-block test reads compute tile headers that High lacks. Disable that test for this producer and consider a hardware occupancy mask only after parity. Check scene depth at the destination of exterior ink. Present exactly once before transmission and transparency.
+- [ ] **Visibility and effects.** Compare filtered and unfiltered main draws with identical contours, including the 16 px bypass, F7 diagnostics, thin edges, animated widths and close clipping. Keep conservative bounds for the exterior margin. Only then consider dropping Classic outline tests from compaction. Exclude fading actors from opaque winners and occluders. Use independent surfaces and the same Standard style for proximity fades. Test hidden actors and overlapping rear ink.
+- [ ] **Cost and recovery.** Verify ordinary and feature-enabled builds on Vulkan and DX12. Check 4× format support, memory admission, resize peaks, camera removal and recovery. Measure hardware capture, conversion, contour and presentation costs separately. If the view cannot deliver Standard, follow [profile fallback](plan_00027_point_cloud_render_strategies.md#25c--qualify-effects-and-fallback). Strict High requires both compaction and Standard.
+
+**2.5B evidence.** The [paired profile results](plan_00027_point_cloud_render_strategies.md#25-results--based-on-1504829) cover Vulkan and DX12. Hardware uses one R32Uint attachment for the one-based character and local point index, one for packed linear colour and a Depth32Float attachment. The 4× MSAA capture and 8-byte filtered samples require about 36.6 MiB at 800 × 600 before allocator rounding. Keep the separate Classic control. Exact per-sample ID and depth comparisons across tied runs and isolated pass costs remain open.
+
+**Review** — Require the same Standard silhouette during compaction, conservative retention and unfiltered fallback. Compare total frame time and peak storage with Classic High and compute Ultra. Review any disagreement in sample ownership before tuning the filter.
 
 ### Stage 8 — Verify and decide
 

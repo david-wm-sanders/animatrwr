@@ -42,6 +42,7 @@ struct Variants(HashMap<MeshPipelineKey, Pipelines>);
 /// Keep handles to exactly the pipelines and bindings checked before rendering.
 /// An incomplete frame leaves this absent and the ordinary draw in charge.
 pub(super) struct Ready {
+    pub(super) opacity: Option<f32>,
     pub(super) draw: Entity,
     composite: RenderPipeline,
     group: BindGroup,
@@ -201,6 +202,7 @@ impl Inputs<'_, '_> {
             .composite
             .bind(pair, draw, page, centres, words, composite);
         Some(Ready {
+            opacity: (request.width == 0.).then_some(request.opacity),
             draw,
             composite: composite.clone(),
             group,
@@ -357,6 +359,7 @@ impl Raster {
 }
 
 fn capture(
+    standard: Option<Res<crate::render::indirect::standard::Standard>>,
     view: ViewQuery<(
         &ViewTarget,
         &ViewDepthStencilTexture,
@@ -367,6 +370,9 @@ fn capture(
     mut ctx: RenderContext,
 ) {
     let camera = view.entity();
+    if standard.as_ref().is_some_and(|s| s.owns(camera)) {
+        return;
+    }
     let Some(pair) = surfaces.views.get(&camera) else {
         return;
     };

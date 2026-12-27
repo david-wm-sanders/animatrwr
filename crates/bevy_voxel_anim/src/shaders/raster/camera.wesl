@@ -20,6 +20,8 @@ fn triangle(@builtin(vertex_index) i: u32) -> @builtin(position) vec4<f32> {
     return vec4<f32>(vec2<f32>(f32((i << 1u) & 2u), f32(i & 2u)) * 2.0 - 1.0, 0.0, 1.0);
 }
 
+@if(FADE) @group(0) @binding(4) var<uniform> opacity: f32;
+
 struct Surface {
     @location(0) colour: vec4<f32>,
     @builtin(frag_depth) depth: f32,
@@ -32,5 +34,10 @@ fn surface(@builtin(position) pos: vec4<f32>, @builtin(sample_index) lane: u32) 
     let tile = (p.y / 8u) * ((rect.size.x + 7u) / 8u) + p.x / 8u;
     let hit = winners[(tile * 64u + (p.y % 8u) * 8u + p.x % 8u) * 4u + lane];
     if hit.y == 0u { discard; }
-    return Surface(unpack4x8unorm(hit.y), bitcast<f32>(hit.x));
+    @if(FADE) {
+        let colour = unpack4x8unorm(hit.y);
+        let alpha = colour.a * opacity;
+        return Surface(vec4<f32>(colour.rgb * alpha, alpha), bitcast<f32>(hit.x));
+    }
+    @if(!FADE) return Surface(unpack4x8unorm(hit.y), bitcast<f32>(hit.x));
 }
