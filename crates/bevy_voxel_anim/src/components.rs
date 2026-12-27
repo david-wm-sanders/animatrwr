@@ -178,9 +178,9 @@ pub struct AnimationFinished {
     pub clip_name: String,
 }
 
-/// Opt a 4× MSAA camera into proximity fading on compute/direct or
-/// CPU-counted indirect rendering. The whole character fades between 12.5 and
-/// 25 world units from its bind capsule axis, including its outlines.
+/// Opt a 4× MSAA camera into proximity fading. The character and its
+/// outlines are hidden within 15 world units of the bind capsule axis
+/// and reach full opacity at 30 units.
 /// Other cameras and snapshot captures remain independent.
 #[derive(Component, Clone, Copy, Debug, Default)]
 pub struct VoxelCameraFade;

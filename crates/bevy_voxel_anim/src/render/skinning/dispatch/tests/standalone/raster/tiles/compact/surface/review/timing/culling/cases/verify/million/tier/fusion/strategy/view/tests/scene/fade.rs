@@ -341,11 +341,12 @@ fn check_capsule(app: &mut App, front: Entity, cam: Entity, clear: &[u8], solid:
         .get::<GlobalTransform>(front)
         .unwrap()
         .transform_point(Vec3::new(0.5, 28., 0.5));
-    let near = camera_for(app, front, 1, 18.75);
+    let midpoint_distance = crate::proximity::CameraCapsule::MIDPOINT;
+    let near = camera_for(app, front, 1, midpoint_distance);
     app.world_mut()
         .get_mut::<Transform>(near)
         .unwrap()
-        .translation = axis + Vec3::Z * 18.75;
+        .translation = axis + Vec3::Z * midpoint_distance;
     let close = uniform(app, near, 0.5);
     app.world_mut().entity_mut(near).insert(VoxelCameraFade);
     let midpoint = uniform(app, near, 1.);

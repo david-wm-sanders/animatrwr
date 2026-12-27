@@ -150,6 +150,7 @@ cargo dev --features compute-rasterisation -- view soldier_cowboy_pink -a runnin
 
 - [x] Compare Medium, High and Ultra in the same build on Vulkan and DX12. Use the [benchmark workflow](../skills/benchmark-lab-bench/SKILL.md) with matched poses, cameras and 4× MSAA. Include a close character, distant and partial grids, overlapping actors, motion, pauses, resizing and fallback. Compare hashes before timing. Report median, p95, memory and actual route separately for each workload.
 - [x] Retain the Ultra build gate and the current Auto behaviour for this qualification build.
+- [ ] Investigate [adaptive tile reference allocation](plan_00025_compute_rasterisation.md#adaptive-tile-reference-allocation) and resolve the [moving proximity review](plan_00039_compute_camera_fade.md#interactive-review--a3e016f) before promotion.
 - [ ] At promotion, prefer Ultra for interactive Auto when the device supports the required features and the view fits the resource budget. Respect explicit profiles and provide a supported fallback with a reported reason. Check both capable and constrained devices, including resize and a second proximity surface. Keep capture and benchmark selection independent.
 - [ ] Consider Enhanced glow and live profile switching independently afterwards. A live switch must preserve pose, camera and selection, account for overlapping allocations and wait for a complete replacement route.
 

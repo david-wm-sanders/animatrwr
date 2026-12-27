@@ -160,7 +160,7 @@ fn extract(
         }
         pending.extend(manual);
         if enabled || !pending.is_empty() {
-            // In the viewer grid the 65-unit spacing keeps the 25-unit
+            // In the viewer grid the 65-unit spacing keeps the 30-unit
             // transition regions disjoint. Order independent actors far first.
             pending.sort_by(|a, b| b.distance.total_cmp(&a.distance).then(a.draw.cmp(&b.draw)));
             requests.0.insert(camera, pending);

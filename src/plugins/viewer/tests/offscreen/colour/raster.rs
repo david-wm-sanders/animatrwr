@@ -1,5 +1,7 @@
 //! Plan 25, 9.6B.3F. Drive the actual viewer offscreen and accept only
 //! fresh Standard composites throughout each readback, including the grid.
+mod sweep;
+
 use super::*;
 use crate::plugins::viewer::catalog::{CatalogSelection, activate_external_model};
 use bevy::ecs::system::RunSystemOnce;
@@ -470,6 +472,10 @@ fn raster_overlap() {
 }
 
 fn pair() -> (App, Entity, Entity, Entity) {
+    pair_with("soldier_cowboy_pink")
+}
+
+fn pair_with(subject: &str) -> (App, Entity, Entity, Entity) {
     use bevy_voxel_anim::SkinnedUniforms;
     let (mut app, cam) = host(true);
     app.world_mut().resource_mut::<AnimationViewer>().show_ui = false;
@@ -478,7 +484,7 @@ fn pair() -> (App, Entity, Entity, Entity) {
         app.update();
     }
     let world = app.world_mut();
-    let [cowboy, panda] = ["soldier_cowboy_pink", "costume_panda"].map(|name| {
+    let [foreground, panda] = [subject, "costume_panda"].map(|name| {
         world
             .resource::<LoadedCatalog>()
             .models
@@ -494,7 +500,7 @@ fn pair() -> (App, Entity, Entity, Entity) {
         .iter_mut(world)
     {
         *visibility = Visibility::Hidden;
-        if model.0.id() == cowboy {
+        if model.0.id() == foreground {
             pair[0] = entity;
             *transform = Transform::IDENTITY;
         } else if model.0.id() == panda {
@@ -540,10 +546,10 @@ fn raster_fade() {
     world.entity_mut(back).insert(Visibility::Inherited);
     world.entity_mut(front).insert(Visibility::Inherited);
     for (name, dist) in [
-        ("opaque", 25.),
-        ("mid", 18.75),
-        ("hidden", 12.5),
-        ("return", 25.),
+        ("opaque", 30.),
+        ("mid", 22.5),
+        ("hidden", 15.),
+        ("return", 30.),
     ] {
         app.world_mut()
             .entity_mut(cam)
@@ -560,7 +566,7 @@ fn raster_fade() {
         } else if profile() == "high" {
             assert_eq!(status.view(cam).unwrap().compute, u32::from(name == "mid"));
         }
-        if dist < 25. {
+        if dist < 30. {
             app.world_mut().entity_mut(front).insert(Visibility::Hidden);
             let rear = frame(&mut app, cam, &format!("{name}-rear"), 1);
             assert_eq!(shot == rear, name == "hidden");

@@ -9,10 +9,10 @@ pub(crate) struct CameraCapsule {
 }
 
 impl CameraCapsule {
-    pub(crate) const HIDDEN: f32 = 12.5;
-    pub(crate) const OPAQUE: f32 = 25.;
+    pub(crate) const HIDDEN: f32 = 15.;
+    pub(crate) const OPAQUE: f32 = 30.;
     #[cfg(test)]
-    pub(crate) const MIDPOINT: f32 = (Self::HIDDEN + Self::OPAQUE) * 0.5;
+    pub(crate) const MIDPOINT: f32 = f32::midpoint(Self::HIDDEN, Self::OPAQUE);
 
     pub(crate) fn from_model(model: &VoxelModelAsset) -> Self {
         let mut joints = model.rest_particle_positions.iter().copied();
@@ -78,7 +78,7 @@ mod tests {
             5.
         );
         assert_eq!(
-            [0., 12.5, 18.75, 25., 30.].map(CameraCapsule::opacity),
+            [0., 15., 22.5, 30., 35.].map(CameraCapsule::opacity),
             [0., 0., 0.5, 1., 1.]
         );
     }

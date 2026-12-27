@@ -4259,6 +4259,14 @@ All ten plugin controls passed on Vulkan and DX12, including 16 matching hashes 
 
 ## Future possibilities
 
+### Adaptive tile reference allocation
+
+- [ ] Before [Ultra promotion](plan_00027_point_cloud_render_strategies.md#25d--review-promotion), measure the actual reference count from the prefix totals, including the shared bin for footprints above 64 tiles. Compare the high-water mark with [the current reservation](../../crates/bevy_voxel_anim/src/render/raster/layout.rs) for still, moving, zoomed, partial and full grids, including a private fade. The 577,013-point grid reserves 140.9 MiB for IDs at 64 four-byte entries per point. Measure occupancy on the same workload before choosing a smaller initial capacity.
+- [ ] Compare a reusable capacity per pass with headroom and delayed shrink against the fixed maximum. Budget old and new allocations during growth. Past counts can guide sizing but cannot guarantee the current frame fits. Check the actual total before scatter. Require exact same-frame recovery, such as bounded rebins or a complete fallback, before reducing capacity. Never truncate IDs, read incomplete lists or wait for a CPU readback each frame.
+- [ ] Force overflow with abrupt camera moves and verify identical winners and colours against fixed capacity. Measure peak allocated memory, frame-time tails, growth frequency and fallback cost on Vulkan and DX12.
+
+### Other research
+
 - **RGBA16F candidates.** Four half floats preserve finer fades and permit RGB above 1.0. The current two `vec2<u32>` bounds require 8-byte alignment. With 4 bytes of depth and 8 of colour the 28-byte payload rounds to a 32-byte array stride, up from 24. Classic stores two records, so this adds 16 bytes per point, about 152.59 MiB at 10 million points. That equals the centre payload removed in 6B. Compare a separate colour plane if the padding matters. Check the shader and host layouts, capacity limits and bandwidth. Preserve precision through winner colour, hit storage and linear composition before output conversion. An RGBA16F camera target alone cannot recover an earlier RGBA8 quantisation.
 - **Hardware subpixel rounding.** Replay the Classic side-view pixel (203, 216). Compare projected edge coordinates and sample inclusion on hardware and compute while shifting the camera by fractions of a pixel. Check whether rounding or an edge inclusion rule explains the extra black sample before changing coverage.
 - **Near-depth ties.** If moving winner differences warrant investigation, capture the competing point IDs, layers and depths at the affected samples. Start with frame 52, where both backends recorded differences against their own hardware. The measured four-ULP maximum covers matching winners only. Establish whether the competing depths are actually close before considering quantisation or a tolerance.

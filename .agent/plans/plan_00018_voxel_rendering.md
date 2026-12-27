@@ -3577,7 +3577,7 @@ Rotate path order over three rounds. Each process tests 256² then 512². At eac
 
 **Range trial · 12.5–25 units.** The 18.75-unit view matched a manual half fade. All 20 captures matched between Medium direct, Medium indirect and High on both APIs, including the fully hidden and opaque boundaries. See `target/compute-rasterisation/a308fa7/tuned-*-camera-*/` and the [range comparison](../../target/compute-rasterisation/a308fa7/fade-ranges.webp) with 8–20 on the left and 12.5–25 on the right.
 
-**Visual review · 23 December 2026.** The user preferred the 12.5–25 unit range. Keep it for the opt-in viewer effect. Consider a distance slider after more testing with different rigs and poses. Enabling the effect by default remains a separate decision.
+**Visual review · 23 December 2026.** The user preferred the 12.5–25 unit range. The [Plan 39 shared range](plan_00039_compute_camera_fade.md#shared-1530-unit-range) later superseded this trial. Consider a distance slider after more testing with different rigs and poses. Enabling the effect by default remains a separate decision.
 
 ##### 7C.7F — Standard outlines for High
 

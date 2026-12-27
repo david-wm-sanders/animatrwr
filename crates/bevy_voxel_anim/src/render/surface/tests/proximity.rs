@@ -10,6 +10,7 @@ use bevy_rwr_assets::{
 use gpu_benchmark::supervision;
 
 // The cowboy’s bind axis is at Z = 0.5.
+const OPAQUE_Z: f32 = CameraCapsule::OPAQUE + 0.5;
 const MIDPOINT_Z: f32 = CameraCapsule::MIDPOINT + 0.5;
 
 fn camera(app: &mut App, z: f32) -> Entity {
@@ -133,9 +134,9 @@ fn wall(app: &mut App, view: Entity, cowboy: Entity) {
     );
 }
 
-// At the fade midpoint the panda is about 84 units away. At 192 px,
+// At the fade midpoint the panda is about 88 units away. At 192 px,
 // switching from 45 to 10 degrees takes its central 1.5-unit billboards
-// from about 4 to 20 px and back, independently of the fade.
+// from about 4 to 19 px and back, independently of the fade.
 fn vary_projection(app: &mut App, view: Entity, high: bool) {
     let set_fov = |app: &mut App, degrees: f32| {
         let mut projection = app.world_mut().get_mut::<Projection>(view).unwrap();
@@ -205,7 +206,7 @@ fn camera_capsule_routes() {
     supervision::admit(&mut app, "startup").unwrap();
     app.update();
     let cowboy = actors(&mut app);
-    let view = camera(&mut app, 26.5);
+    let view = camera(&mut app, OPAQUE_Z);
     supervision::admit_timing(&mut app, "camera-fade").unwrap();
     supervision::boundary(&mut app, "before").unwrap();
     let opaque = check(&mut app, view, (0, 0), high);
@@ -235,7 +236,7 @@ fn camera_capsule_routes() {
     assert!(hidden == screenshot(&mut app, view));
     assert_eq!(routes(&app, view), (0, 0));
     *app.world_mut().get_mut::<Visibility>(cowboy).unwrap() = Visibility::Inherited;
-    let other = camera(&mut app, 26.5);
+    let other = camera(&mut app, OPAQUE_Z);
     app.update();
     assert!(opaque == screenshot(&mut app, other));
     assert!(hidden == screenshot(&mut app, view));
@@ -257,7 +258,7 @@ fn camera_capsule_routes() {
         .get_mut::<Transform>(view)
         .unwrap()
         .translation
-        .z = 26.5;
+        .z = OPAQUE_Z;
     assert!(opaque == check(&mut app, view, (0, 0), high));
     vary_projection(&mut app, view, high);
     sweep(&mut app, view, cowboy);
