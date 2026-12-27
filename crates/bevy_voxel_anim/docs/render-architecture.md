@@ -10,7 +10,7 @@ Each voxel is a coloured point attached to a bone. Skinning moves the point's ce
 | --- | --- |
 | Model | The [geometry cache](../src/cache.rs) holds immutable packed points in a [pooled buffer](../src/point_pool.rs) and bind-pose bounds for each bone. Characters using the same model reuse both. |
 | Character | The root owns playback and the evaluated skeleton. Its render child selects a [pose row](../src/poses.rs). A separate [character row](../src/render/characters.rs) records the world transform, appearance and where to find the pose and points. |
-| Render device | One [shared index buffer](../src/render/shared_index_buffer.rs) supplies the repeating quad pattern. Each draw uses the prefix needed for its point count. |
+| Render device | Billboard draws use one [shared index buffer](../src/render/shared_index_buffer.rs) for the repeating quad pattern. Each draw uses the prefix needed for its point count. |
 
 Two characters can share a model and play different clips at different times. Sharing a buffer saves allocations while separate rows keep their poses independent.
 
@@ -22,8 +22,78 @@ Keep pending assets eligible for another update. Report terminal failures throug
 
 1. In the main world, [animation](../src/animation.rs) samples and blends particle positions on the CPU, then derives bone matrices. [Bounds](../src/bounds.rs) follow the posed bones and include the billboard extent so Bevy can cull the character per camera.
 2. The [renderer](../src/render.rs) registers the render systems. [Extraction](../src/render/extract.rs) validates each character's buffers and pose slot, keeps its row across views and passes visible draws to the render world.
-3. The [queue](../src/render/queue.rs) adds visible characters to each camera's opaque 3D phase. The [pipeline](../src/render/pipeline.rs) specialises for that view's bindings, target format and sample count.
-4. The [draw command](../src/render/draw.rs) uses two instances per character for the surface and its wider, depth-biased outline. The [billboard shader](../src/skinned_billboard.wesl) derives the point and corner from the vertex index and the character and layer from the instance index. It transforms the posed centre into world space before expanding the square. Both layers write scene depth in the main pass.
+3. Before queuing billboards, the renderer chooses one route per camera. **Compute skinning** calculates point centres. **Compute rasterisation** also determines which point covers each camera sample. A camera can use compute skinning and still draw indexed quads.
+
+```mermaid
+flowchart TD
+    V[Visible characters and shared GPU pages] --> A{Compute camera requested and eligible?}
+    A -->|No| B[Queue indexed billboards]
+    B --> O[Bevy opaque pass]
+    A -->|Yes| C[Skip voxel draws in the opaque pass]
+    C --> D[Bevy opaque pass for other geometry]
+    D --> R[Compute voxel surfaces and Standard contours]
+    R --> P[Write colour and depth per sample]
+    P --> T[Transmission and transparency]
+    O --> T
+```
+
+### Billboard route
+
+The [queue](../src/render/queue.rs) adds visible characters to each camera's opaque 3D phase. The [pipeline](../src/render/pipeline.rs) specialises for the view's bindings, target format and sample count. The [draw command](../src/render/draw.rs) uses two instances per character for the surface and its wider, depth-biased outline. The [billboard shader](../src/skinned_billboard.wesl) reads the point and corner from the vertex index and the character and layer from the instance index. Both layers write scene depth. See [where skinning runs](#where-skinning-runs) for the direct and indirect options.
+
+## Experimental Standard camera
+
+With the `compute-rasterisation` feature, [animatrwr](../../../src/main.rs) opts the [interactive viewer camera](../../../src/plugins/viewer/camera.rs) into this route for Medium graphics with direct submission. This includes interactive LAB BENCH. Timed benchmarks, F12 and Photographrwr keep their existing routes.
+
+```powershell
+cargo dev --features compute-rasterisation -- view soldier_cowboy_pink -a running --graphics medium
+```
+
+### One decision per camera
+
+[Camera admission](../src/render/raster.rs) runs every frame before the billboard queue. It requires a perspective `Core3d` camera, RGBA16F colour, sampleable depth, 4× MSAA and a device with subgroup operations and 64-bit shader atomics. All CPU-visible voxel draws must be opaque and share a point page and a pose page. Each character keeps its own transform, pose slot and outline style.
+
+If any member is unsupported, a pipeline is pending or the view exceeds its budget, the **whole view** stays on the billboard route. On acceptance the queue removes previous billboard entries for that camera. A second camera can still draw the same characters as billboards.
+
+### Compute rasterisation from points to samples
+
+After Bevy draws opaque geometry, the [camera pass](../src/render/raster/pass.rs) records nine compute dispatches and a final triangle draw. The [pipeline definitions](../src/render/raster/pipelines.rs) specify the active WESL variants, bindings and dispatch order. The shaders also contain variants used only in experiments.
+
+| Step | What the GPU does |
+| --- | --- |
+| 1. [Snapshot](../src/shaders/raster/camera.wesl) | Copy the four opaque scene depths at each viewport pixel. A wall can occlude part of a voxel along an edge. |
+| 2. [Skin](../src/skin_centres.wesl) and [project](../src/shaders/raster/compact.wesl) | Skin up to 2,048 points per job into per-view centres. Project ranges of up to 128 points into screen-facing squares. Keep the source character and colour for each point. |
+| 3. [Build tile lists](../src/shaders/raster/atlas.wesl) | Count references per 8×8 pixel tile. Two [prefix scans](../src/shaders/raster/compact.wesl) turn counts into offsets, then a fill pass writes point IDs. Squares spanning more than 64 tiles go once into a shared list checked by every tile. |
+| 4. [Choose winners](../src/shaders/raster/distribute.wesl) | Test square coverage at each sample. A 64-bit atomic maximum selects the nearest point (largest reverse-Z depth), then the highest rank on a tie. Reject winners behind opaque scene depth. |
+| 5. [Draw Standard contours](../src/shaders/raster/contours.wesl) | Read neighbouring winners in a 16×16 pixel block with a four-pixel border. Same-character depth changes can form creases. A nearer character’s exterior ink can cover a rear body or outline if its width reaches the sample. |
+| 6. [Present](../src/shaders/raster/camera.wesl) | Draw one triangle clipped to the viewport. Discard empty samples and write colour and depth for covered samples with a greater-or-equal depth test. Bevy then draws transmissive and transparent geometry. |
+
+The CPU orders characters by main-world entity before assigning point ranks. Changing the order in which Bevy reports visible characters therefore leaves depth ties stable. Only the main square enters the tile lists. Standard outlines come from the winning surfaces, so this route needs no second billboard instance.
+
+### Opting in and checking the result
+
+Enable `compute-rasterisation` on the crate and install `VoxelAnimPlugin` as usual. The host sets one aggregate allowance in bytes and marks participating cameras.
+
+```rust
+use bevy::camera::Hdr;
+use bevy::render::render_resource::TextureUsages;
+use bevy_voxel_anim::{VoxelRasterBudget, VoxelRasterCamera};
+
+app.insert_resource(VoxelRasterBudget(allowance_bytes));
+// In a startup system, on a perspective camera with its own transform
+commands.spawn((
+    Camera3d {
+        depth_texture_usages: (TextureUsages::RENDER_ATTACHMENT
+            | TextureUsages::TEXTURE_BINDING).into(),
+        ..default()
+    },
+    Hdr, Msaa::Sample4, VoxelRasterCamera, camera_transform,
+));
+```
+
+The [storage estimate](../src/render/raster/layout.rs) counts shared input pages once and charges each view for its targets and scratch buffers. Compatible frames reuse buffers. During a resize, old and replacement allocations can overlap. The viewer allows 2 GiB in total. Leave headroom for the rest of the scene and driver.
+
+Inspect [`VoxelRenderStatus::raster(camera)`](../src/render/status.rs) for the previous frame. Check the frame and device generation, then require `matches_request()` for a strict comparison. It confirms the composite recorded every expected character, with nonempty membership, zero billboard submissions and no fallback or issue. Inspect `issue` and `fallback` when it fails. The ordinary `view(camera)` counts billboard work only. Allow a deadline for shader warm-up.
 
 ## Shared shader code
 
@@ -41,15 +111,17 @@ An opaque wall can hide both ghosts. A fading ghost must leave the ghost behind 
 
 **Long-term requirement.** Ordinary alpha transparency must have no fixed maximum layer count per sample. Interleave one winner per cloud with every contributing transparent mesh fragment in stable depth order. A small local sort may handle common cases if deeper stacks have a complete, exact path. If the view exhausts its resources, retry or report failure before presenting a partial result. [Plan 37](../../../.agent/plans/archive/plan_00037_unified_transparency.md#deep-mesh-stacks) investigates how to meet this requirement within a finite memory budget.
 
-The [current implementation](../src/render/surface.rs) supports one fading character per full-viewport 4× MSAA camera on compute/direct. Insert `VoxelSurfaceOpacity::uniform(character, 0.5)` on the camera using the character root entity. For a bottom-up reveal, set its `fade` to `SurfaceFade::Sweep` and drive progress from the host. The [composite](../src/surface_composite.wesl) reads the winning point's posed local height for both fill and outline. Removing the component restores ordinary opaque drawing. Unsupported or pending views remain opaque.
+The experimental camera currently stores one opaque winner per sample across all characters. Reducing that winner's alpha cannot reveal a discarded rear character. Attaching `VoxelSurfaceOpacity` or `VoxelCameraFade` therefore selects billboards for the whole camera, even when no character is nearby. [Plan 39](../../../.agent/plans/plan_00039_compute_camera_fade.md) proposes separate compute surfaces for partially visible characters.
 
-Multiple overlapping fades and High integration remain [planned work](../../../.agent/plans/plan_00018_voxel_rendering.md#architecture-review). [Surface storage](../../../.agent/plans/archive/plan_00035_surface_storage.md) can be shared wherever independent winners are preserved.
+The [billboard implementation](../src/render/surface.rs) supports one manual fade per full-viewport 4× MSAA camera on compute/direct. Insert `VoxelSurfaceOpacity::uniform(character, 0.5)` on the camera using the character root entity. For a bottom-up reveal, set its `fade` to `SurfaceFade::Sweep` and drive progress from the host. The [composite](../src/surface_composite.wesl) reads the winning point's posed local height for both fill and outline. Removing the component ends the manual effect. `VoxelCameraFade` independently uses [distance to the character’s bind-pose axis](../src/proximity.rs) to fade the body and outline together. Unsupported or pending effects leave the character opaque.
+
+Exact ordering of overlapping fades and High integration remain [planned work](../../../.agent/plans/plan_00018_voxel_rendering.md#architecture-review). [Surface storage](../../../.agent/plans/archive/plan_00035_surface_storage.md) can be shared wherever independent winners are preserved.
 
 ## Where skinning runs
 
-Since 0.5.0 all four paths compile together. Remove `experimental-compute-skinning` and `experimental-multi-draw` from manifests and build commands. Keep explicit startup preferences. Hosts matching `VoxelRenderIssue` can drop the old `NotCompiled` arm.
+Since 0.5.0 all four billboard paths compile together. Remove `experimental-compute-skinning` and `experimental-multi-draw` from manifests and build commands. Keep explicit startup preferences. Hosts matching `VoxelRenderIssue` can drop the old `NotCompiled` arm.
 
-By default the vertex shader applies the bone matrix to each point. This path skips compute pipelines, posed centre buffers and indirect setup. Compute paths [precompute posed centres](../src/render/skinning.rs) for reuse across corners, layers and cameras. This trades extra buffer space for fewer repeated transforms. Both use the same CPU pose.
+By default the vertex shader applies the bone matrix to each point. This path skips compute pipelines, posed centre buffers and indirect setup. Compute billboard paths [precompute posed centres](../src/render/skinning.rs) for reuse across corners, layers and cameras. This trades extra buffer space for fewer repeated transforms. Both use the same CPU pose.
 
 `ComputeDirect` draws each character separately. `ComputeIndirect` [groups consecutive compatible draws](../src/render/indirect.rs) per camera and supplies the command count on the CPU. The driver may emulate multi-draw. Only this path installs CPU grouping, and its optional `VoxelVisibilityProbe` measures visibility without changing the submitted draws.
 
@@ -80,33 +152,6 @@ app.insert_resource(VoxelRenderPreferences::new(
 ```
 
 With fallback allowed, a camera with `NoIndirectDrawing` can still use compute/direct. Missing compute support selects vertex/direct where available. Strict hosts use `VoxelFallback::RequireRequested`, enforce a readiness deadline and check [VoxelRenderStatus](../src/render/status.rs) for the previous frame's camera, device generation and submitted draws. An empty, partial or mixed view cannot confirm a path.
-
-### Experimental Standard camera
-
-Enable the crate's `compute-rasterisation` feature to try Standard contours on opaque characters. Install `VoxelAnimPlugin` as usual. The host chooses an aggregate allowance in bytes and marks each participating camera.
-
-```rust
-use bevy::camera::Hdr;
-use bevy::render::render_resource::TextureUsages;
-use bevy_voxel_anim::{VoxelRasterBudget, VoxelRasterCamera};
-
-app.insert_resource(VoxelRasterBudget(allowance_bytes));
-// In a startup system, on a perspective camera with its own transform
-commands.spawn((
-    Camera3d {
-        depth_texture_usages: (TextureUsages::RENDER_ATTACHMENT
-            | TextureUsages::TEXTURE_BINDING).into(),
-        ..default()
-    },
-    Hdr, Msaa::Sample4, VoxelRasterCamera, camera_transform,
-));
-```
-
-[Camera admission](../src/render/raster.rs) checks device support, target format, input pages and the [storage estimate](../src/render/raster/layout.rs) before queueing geometry. Only an admitted view skips billboard submission. Its compute passes sample opaque depth and write Standard colour and depth per sample before transmission and transparency. All CPU-visible members must share a point page and a pose page. They keep individual transforms, pose slots and contour styles. The view batches their projection ranges into one opaque depth competition. Sorting by main entity before assigning point ranks makes equal-depth ties independent of visibility iteration order. The contour uses the winning neighbour’s width and ink.
-
-A missing allowance, pending pipeline, unsupported member or active surface fade leaves the **entire view** with the ordinary renderer. Independent translucent surfaces still need their own winners. In animatrwr, the root feature opts interactive Medium direct views into this experiment with a 2 GiB allowance. Timed benchmarks and capture cameras keep their established routes.
-
-Check `VoxelRenderStatus::raster(camera)` for the previous frame. A strict host checks the frame and generation, then requires `matches_request()`. This confirms a recorded composite covering the full nonempty membership with no billboard submissions. The ordinary `view(camera)` report counts only billboard work. Keep an application deadline for warm-up. The allowance covers estimated view allocations and shared inputs, with extra space for replacement. Leave separate headroom for the rest of the scene and driver.
 
 The opt-in [visibility probe](../../../tools/voxel-visibility/README.md) compares hardware and compute sample ownership. Only the research example requests synchronous readback.
 
