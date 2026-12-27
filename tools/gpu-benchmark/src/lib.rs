@@ -34,6 +34,7 @@ struct Frames {
     drains: u32,
     oldest_time: Duration,
     drain_time: Duration,
+    serial_wait: Duration,
 }
 
 impl Frames {
@@ -81,7 +82,9 @@ impl Frames {
             self.drain_time += start.elapsed();
             self.drains += 1;
         } else {
+            let start = Instant::now();
             self.wait_one(wait(readback_wait()))?;
+            self.serial_wait = start.elapsed();
         }
         Ok(())
     }
@@ -199,6 +202,15 @@ fn complete(
         guard.observe(frames.completed, phase.as_deref().copied())?;
     }
     Ok(())
+}
+
+/// Time spent polling for the last serial frame, including completion callbacks.
+/// Read after an update. Never attribute a two-frame window to one frame.
+pub fn serial_wait(app: &App) -> Duration {
+    let frames = app.sub_app(RenderApp).world().resource::<Frames>();
+    assert_eq!(frames.peak_depth, 1);
+    assert_eq!(frames.submitted, frames.completed);
+    frames.serial_wait
 }
 
 pub fn completed(app: &App) -> u32 {

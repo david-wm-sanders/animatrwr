@@ -2,6 +2,8 @@
 //! field rebuilt on demand. Only the optional effect uses candidate lists.
 use super::*;
 use std::cell::Cell;
+mod jumps;
+pub(super) use jumps::profile_jumps;
 
 const SHADE: &str = include_str!("reuse.wgsl");
 const REACH: u32 = 16;
@@ -82,9 +84,19 @@ impl Field {
     }
 
     fn encode(&self, encoder: &mut CommandEncoder, frame: &Frame, force: bool) -> bool {
+        self.encode_with(encoder, frame, force, |e| frame.build.dispatch(e))
+    }
+
+    fn encode_with(
+        &self,
+        encoder: &mut CommandEncoder,
+        frame: &Frame,
+        force: bool,
+        build: impl FnOnce(&mut CommandEncoder),
+    ) -> bool {
         let rebuild = force || self.valid.get() != Some(frame.key);
         if rebuild {
-            frame.build.dispatch(encoder);
+            build(encoder);
             self.valid.set(Some(frame.key));
         }
         let mut pass = encoder.begin_compute_pass(&default());

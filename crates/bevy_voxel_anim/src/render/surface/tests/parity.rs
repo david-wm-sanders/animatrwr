@@ -25,7 +25,7 @@ const TEAL: Color = Color::linear_rgb(0.03, 0.42, 0.48);
 
 /// Match the synthetic blocker in the replay, including the [140,282) ×
 /// [379,408) pixel bounds. Reverse-Z depth = near / distance.
-fn obstacle(app: &mut App) -> Entity {
+pub(super) fn obstacle(app: &mut App) -> Entity {
     let distance = 0.1 / 0.9;
     let pixel = distance * 19f32.to_radians().tan() / 256.;
     let world = app.world_mut();

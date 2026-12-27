@@ -1,0 +1,99 @@
+//! Inspect only after the supervised host drains submitted work. Keep
+//! identifiers and byte counts, never handles that would extend lifetimes.
+use super::{Views, layout, pipelines::Slot};
+use bevy::{
+    prelude::*,
+    render::{RenderApp, init_gpu_resource, render_resource::BufferId, renderer::RenderDevice},
+};
+use std::collections::{HashMap, HashSet};
+
+#[derive(Debug, Clone, Copy)]
+pub struct Allocation {
+    pub pages: [BufferId; 2],
+    pub output: BufferId,
+    pub scratch: u64,
+    pub attachments: u64,
+}
+
+pub struct Inventory {
+    pub cameras: HashMap<Entity, Allocation>,
+    pub estimate: u64,
+    pub shared: u64,
+}
+
+pub fn inspect(app: &App, label: &str) -> Inventory {
+    let world = app.sub_app(RenderApp).world();
+    let device = world.resource::<RenderDevice>();
+    device.poll(gpu_benchmark::readback_wait()).unwrap();
+    let views = world.resource::<Views>();
+    let mut inputs = HashMap::new();
+    let mut outputs = HashSet::new();
+    let mut cameras = HashMap::new();
+    let mut scratch = 0;
+    let mut attachments = 0;
+    for (&id, pass) in &views.states {
+        assert!(views.owns(id));
+        let r = pass.reservation;
+        let pages = [Slot::Points, Slot::Poses].map(|slot| {
+            let page = &pass.buffers[&slot];
+            inputs.insert(page.id(), page.size());
+            page.id()
+        });
+        let output = pass.buffers[&Slot::Output].id();
+        assert!(outputs.insert(output));
+        let private = pass
+            .buffers
+            .values()
+            .filter(|b| !pages.contains(&b.id()))
+            .map(|b| b.size())
+            .sum::<u64>();
+        let target = u64::from(r.target.x) * u64::from(r.target.y) * 68;
+        cameras.insert(
+            id,
+            Allocation {
+                pages,
+                output,
+                scratch: private,
+                attachments: target,
+            },
+        );
+        scratch += private;
+        attachments += target;
+    }
+    let shared = inputs.values().sum::<u64>();
+    let estimate = layout::charge(views.states.values().map(|s| s.reservation), u64::MAX).unwrap();
+    assert_eq!(estimate, shared + scratch + attachments);
+    let report = device.wgpu_device().generate_allocator_report();
+    let (allocated, reserved, tagged) = report.as_ref().map_or((0, 0, 0), |r| {
+        (
+            r.total_allocated_bytes,
+            r.total_reserved_bytes,
+            r.allocations
+                .iter()
+                .filter(|a| a.name.contains("Standard camera scratch"))
+                .map(|a| a.size)
+                .sum::<u64>(),
+        )
+    });
+    eprintln!(
+        "memory,{label},{},{estimate},{shared},{scratch},{attachments},{allocated},{reserved},{tagged},{}",
+        cameras.len(),
+        views.pipes.is_some()
+    );
+    Inventory {
+        cameras,
+        estimate,
+        shared,
+    }
+}
+
+// Repeat the exact init_gpu_resource hooks registered at RenderStartup.
+// The host retains its healthy device, shaders, cameras and main-world assets.
+pub fn recreate(app: &mut App) {
+    let world = app.sub_app_mut(RenderApp).world_mut();
+    init_gpu_resource::<Views>(world);
+    init_gpu_resource::<super::super::status::Audit>(world);
+    init_gpu_resource::<crate::point_pool::Uploads>(world);
+    let views = world.resource::<Views>();
+    assert!(views.states.is_empty() && views.pipes.is_none() && views.routes.is_empty());
+}

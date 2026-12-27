@@ -2,7 +2,9 @@
 //! them out after sorting, before batching, then put them back after drawing.
 use crate::{
     MsaaOit, MsaaOitDiagnostics, MsaaOitError as Error, MsaaOitParticipant,
-    experimental::{CpuProfile, ProviderView, Standalone, TileBatching},
+    experimental::{
+        CpuProfile, ProviderView, QueueCapture, QueueRecorder, Standalone, TileBatching, TileQueue,
+    },
     geometry::{self, Bins, Triangle},
     gpu::{self, Pipelines, Work},
 };
@@ -68,12 +70,13 @@ enum Route {
 struct Active {
     pipelines: Arc<Pipelines>,
     work: Work,
+    record_queue: Option<QueueRecorder>,
     view: RetainedViewEntity,
     held: Vec<Transparent3d>,
 }
 #[derive(Resource, Default)]
 struct Routes {
-    pipelines: HashMap<Option<TypeId>, Arc<Pipelines>>,
+    pipelines: HashMap<(Option<TypeId>, Option<gpu::QueueLayout>), Arc<Pipelines>>,
     active: EntityHashMap<Route>,
     // Between frames only. RenderStartup replaces Routes on device recovery.
     outputs: HashMap<RetainedViewEntity, (UVec2, Buffer)>,
@@ -249,6 +252,127 @@ fn prepare(
     routes.outputs.clear();
 }
 
+// The provider can contribute to tiles with no mesh triangles. Count
+// those reservations separately from triangle references.
+struct Prepared {
+    queue: (u32, TileQueue),
+    record: Option<QueueRecorder>,
+}
+
+fn include_provider(
+    bins: &mut Bins,
+    mixed: Option<&ProviderView>,
+    size: UVec2,
+    profile: Option<&CpuProfile>,
+    spans: Option<Vec<URect>>,
+) -> Result<Option<Prepared>, Error> {
+    let mut queued = None;
+    let mut mesh_tiles = bins.tiles.len();
+    if let Some(source) = mixed {
+        let started = profile.map(|_| std::time::Instant::now());
+        // Only mesh spans need hardware draws. The final cloud span can
+        // cover additional tiles with no geometry, even entire batches.
+        if source.capture == QueueCapture::Masked
+            && source.queue.is_some()
+            && let Some(mesh) = spans.as_deref()
+        {
+            bins.capture_mask =
+                geometry::CaptureMask::from_mesh(size.map(|n| n.div_ceil(geometry::SIDE)), mesh);
+        }
+        let cloud = bins.include(
+            source
+                .bounds
+                .unwrap_or_else(|| URect::from_corners(UVec2::ZERO, size)),
+            size,
+        );
+        if let (Some(cpu), Some(start)) = (profile, started) {
+            cpu.record("cpu_include_clouds", start);
+        }
+        if let Some(mut spans) = spans {
+            spans.push(cloud);
+            let grid = size.map(|n| n.div_ceil(geometry::SIDE));
+            if let Some((width, builder)) = &source.queue {
+                // Capacity rejection precedes phase ownership. Deferred views
+                // still have the exact projected rectangles for CPU recovery.
+                let started = profile.map(|_| std::time::Instant::now());
+                queued = match builder(grid, &spans) {
+                    Ok((queue, record)) => Some(Prepared {
+                        queue: (*width, queue),
+                        record,
+                    }),
+                    Err(Error::Capacity) => None,
+                    Err(error) => return Err(error),
+                };
+                if let (Some(cpu), Some(start)) = (profile, started) {
+                    cpu.record("cpu_build_queue", start);
+                }
+                if bins.deferred {
+                    if queued.is_some() {
+                        if let Some(cpu) = profile {
+                            cpu.record_spans(spans);
+                        }
+                        return Ok(queued);
+                    }
+                    mesh_tiles = bins.populate(&spans)?;
+                }
+            } else if let Some(trial) = &source.trial {
+                let lists = trial(grid, &spans)?;
+                // The verification route checks every draw ID before taking
+                // ownership of Bevy's transparent items or issuing any draws.
+                if lists != bins.tiles {
+                    return Err(Error::Readback);
+                }
+                bins.tiles = lists;
+            }
+        }
+    }
+    if let Some(cpu) = profile {
+        // Count outside both timed intervals. Cloud-only tiles have no IDs.
+        cpu.record_bins(crate::experimental::BinCounts {
+            references: bins.tiles.values().map(Vec::len).sum(),
+            mesh: mesh_tiles,
+            scheduled: bins.tiles.len(),
+        });
+    }
+    Ok(queued)
+}
+
+impl Routes {
+    // Reject stale dimensions before allocating a replacement. Each frame
+    // clears the entire output on the same ordered command stream.
+    fn take_output(&mut self, id: RetainedViewEntity, size: UVec2) -> Option<Buffer> {
+        self.outputs
+            .remove(&id)
+            .filter(|(extent, _)| *extent == size)
+            .map(|(_, buffer)| buffer)
+    }
+
+    fn pipelines_for(
+        &mut self,
+        device: &RenderDevice,
+        mixed: Option<&ProviderView>,
+        width: Option<u32>,
+    ) -> Arc<Pipelines> {
+        // Direct and indirect resolve use the same pipeline.
+        let registration = mixed.map(|source| source.input);
+        let capacity = width.map(|w| gpu::QueueLayout {
+            slots: gpu::origin_capacity(w),
+            cooperative: mixed
+                .and_then(|m| m.deep.as_ref())
+                .is_some_and(|d| d.cooperative),
+            split: mixed.is_some_and(|m| gpu::supports_deep(device, m, w)),
+            replay: mixed.map_or_else(Default::default, |m| m.replay),
+            rectangular: mixed.is_some_and(|m| m.capture == QueueCapture::Rectangles),
+        });
+        let key = (registration.map(|input| input.key), capacity);
+        Arc::clone(
+            self.pipelines
+                .entry(key)
+                .or_insert_with(|| Arc::new(Pipelines::new(device, registration, capacity))),
+        )
+    }
+}
+
 fn route(
     (_, view, visible, target, depth, mixed, batching): View,
     scene: &Scene,
@@ -288,6 +412,16 @@ fn route(
         .clip_from_world
         .unwrap_or_else(|| view.clip_from_view * view.world_from_view.to_matrix().inverse());
     let mut bins = Bins::default();
+    let mut spans = mixed
+        .is_some_and(|source| {
+            source.bounds.is_some()
+                && (source.trial.is_some()
+                    || source.queue.as_ref().is_some_and(|(width, _)| {
+                        gpu::supports_queue(device, settings.fragment_pool_bytes, *width)
+                    }))
+        })
+        .then(Vec::new);
+    bins.deferred = spans.is_some() && mixed.is_some_and(|source| source.defer_bins);
     for &id in &ids {
         bins.project(
             scene.meshes[&id]
@@ -295,12 +429,13 @@ fn route(
                 .ok_or(Error::UnsupportedMesh(id))?,
             matrix,
             size,
+            spans.as_mut(),
         )?;
     }
     if let (Some(profile), Some(start)) = (profile, started) {
         profile.record("cpu_project_bins", start);
     }
-    if bins.tiles.is_empty() {
+    if !bins.has_visible_mesh(spans.as_deref()) {
         return Ok(None);
     }
     let phase = phase.ok_or(Error::Pending)?;
@@ -315,39 +450,26 @@ fn route(
     }
     let budget = settings.fragment_pool_bytes;
     gpu::validate(device, size, &bins, budget, batching.is_some())?;
-    if let Some(source) = mixed {
-        // Contributions may exist outside all mesh triangles.
-        bins.include(
-            source
-                .bounds
-                .unwrap_or_else(|| URect::from_corners(UVec2::ZERO, size)),
-            size,
-        );
-    }
-    // None identifies the built-in mesh traversal. No per-view resources
-    // or bounds participate in the pipeline key.
-    let registration = mixed.map(|source| source.input);
-    let pipelines = Arc::clone(
-        routes
-            .pipelines
-            .entry(registration.map(|input| input.key))
-            .or_insert_with(|| Arc::new(Pipelines::new(device, registration))),
-    );
-    // Reject a resize before allocating its replacement. All uses are on
-    // one ordered queue and each frame clears the entire buffer before use.
-    let output = routes
-        .outputs
-        .remove(&view.retained_view_entity)
-        .filter(|(extent, _)| *extent == size)
-        .map(|(_, buffer)| buffer);
+    let (queue, record_queue) = match include_provider(&mut bins, mixed, size, profile, spans)? {
+        Some(prepared) => (Some(prepared.queue), prepared.record),
+        None => (None, None),
+    };
+    let pipelines = routes.pipelines_for(device, mixed, queue.as_ref().map(|q| q.0));
+    let output = routes.take_output(view.retained_view_entity, size);
     let work = Work::new(
         device,
         &pipelines,
         depth,
         bins,
-        (budget, report.clone(), batching),
-        output,
-        profile,
+        gpu::WorkSettings {
+            budget,
+            report: report.clone(),
+            batching,
+            queue,
+            deep: mixed.and_then(|m| m.deep.as_ref()),
+            previous: output,
+            profile,
+        },
     );
     let held = keys
         .iter()
@@ -356,6 +478,7 @@ fn route(
     Ok(Some(Active {
         pipelines,
         work,
+        record_queue,
         view: view.retained_view_entity,
         held,
     }))
@@ -370,6 +493,14 @@ fn record(world: &World, mut ctx: RenderContext) {
             if let Some(depth) = world.get::<ViewDepthStencilTexture>(entity)
                 && let Some(target) = world.get::<ViewTarget>(entity)
             {
+                if let Some(build) = &active.record_queue {
+                    let profile = world.get_resource::<CpuProfile>();
+                    let start = profile.map(|_| std::time::Instant::now());
+                    build(ctx.command_encoder());
+                    if let (Some(cpu), Some(start)) = (profile, start) {
+                        cpu.record("cpu_record_queue", start);
+                    }
+                }
                 active.work.record(
                     world,
                     ctx.command_encoder(),

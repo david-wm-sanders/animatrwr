@@ -14,7 +14,7 @@ Can the same animated character run on a device with vertex storage, take advant
 | 2 | [Select and verify billboard paths](#stage-2--select-and-verify-billboard-paths) | Complete · B approved · [7A.3 signed off](plan_00018_voxel_rendering.md#7a3--submit-and-compare-with-e5) |
 | Plan 18 · 7A.5 | [Make billboard paths permanent](plan_00018_voxel_rendering.md#7a5--make-billboard-paths-permanent) | Complete · Signed off |
 | Plan 18 · Pre-7C.7 | [Opt-in High](#opt-in-high) | [Signed off](plan_00018_voxel_rendering.md#c--verify-and-review) · Auto unchanged |
-| 3 | [Prove typed point and pose formats](#stage-3--prove-typed-point-and-pose-formats) | Proposed · C |
+| 3 | [Prove typed point and pose formats](#stage-3--prove-typed-point-and-pose-formats) · [Per-point effects](#per-point-effects) | Proposed · C |
 | 4 | [Integrate compute rasterisation](#stage-4--integrate-compute-rasterisation) · [Deep transparent stacks](#resolving-deep-transparent-stacks) | Conditional · D |
 | 5 | [Decide whether to extract a crate](#stage-5--decide-whether-to-extract-a-crate) | Conditional · E |
 
@@ -282,14 +282,14 @@ trait CloudLayout: Send + Sync + 'static {
 
 struct PointCloudPipeline<L: CloudLayout>(PhantomData<L>);
 
-impl CloudLayout for (PackedVoxel8, MatrixPose<17>) {
-    type Point = PackedVoxel8;
+impl CloudLayout for (VoxelPoint8, MatrixPose<17>) {
+    type Point = VoxelPoint8;
     type Pose = MatrixPose<17>;
     const DESCRIPTOR: LayoutDescriptor = PACKED_17;
 }
 
-type Vanilla = PointCloudPipeline<(PackedVoxel8, MatrixPose<17>)>;
-type Extended = PointCloudPipeline<(PackedVoxel8, MatrixPose<32>)>;
+type Vanilla = PointCloudPipeline<(VoxelPoint8, MatrixPose<17>)>;
+type Extended = PointCloudPipeline<(VoxelPoint8, MatrixPose<32>)>;
 type StaticCloud = PointCloudPipeline<(PositionColour, NoPose)>;
 ```
 
@@ -302,6 +302,35 @@ The last two aliases need their own implementations. Avoid an unrestricted blank
 | Typed registration with a shared runtime renderer | Validate approved pairs at registration and batch compatible draws across the scene | Requires an explicit layout registry, binding checks and shader tests. |
 
 **Preferred trial** — Register each layout once and return a typed handle such as `CloudHandle<L>`. Require matching `L::Point` and `L::Pose` inputs before converting to GPU buffers. At extraction, retain a compact layout ID with validated ranges. One render schedule can then process mixed clouds. Specialise pipelines by layout, strategy and relevant view state. Group work by actual bound resources. Keep entity identity and individual pose slots out of the pipeline key.
+
+### Rust registration of WESL modules
+
+Build on [Plan 25 · Modular shader foundations](plan_00025_compute_rasterisation.md#stage-0--modular-shader-foundations). Could a host supply a new point decoder or pose implementation while reusing projection, coverage, depth competition and composition?
+
+Extend the sketch above with module paths owned by each format. These identify WESL libraries. The approved `CloudLayout` pair still owns the bindings and compatible entry points.
+
+```rust
+trait PointFormat {
+    const DECODE_MODULE: &'static str;
+}
+
+trait PoseFormat {
+    const SKIN_MODULE: Option<&'static str>;
+}
+```
+
+- [ ] At registration, resolve the libraries and retain their shader handles. Start with explicit WESL entry points that import the selected functions. Rust selects a compatible entry point when specialising the pipeline. A module path alone cannot change a compiled import.
+- [ ] Reuse the packed decoder across 17- and 32-matrix layouts. Let `NoPose` select a static entry point with no skinning import or pose binding. Verify each combination against the existing fixtures below.
+- [ ] If entry points proliferate, compare explicit wrappers with a Rust-generated WESL root or custom resolver. Test a downstream `SurveyCloud` module, missing imports and incompatible bindings. Measure compilation time and cached variant count before deciding at Checkpoint C whether to expose registration publicly.
+
+### Per-point effects
+
+Treat per-point appearance as an optional shader extension alongside decoding and posing. [Plan 25 · 6B.5](plan_00025_compute_rasterisation.md#6b5--evaluate-per-point-effects-during-projection) will test the interface with a height fade. Leave the public API open until Checkpoint C.
+
+- [ ] Let a registered WESL function consume linear colour, relevant bind, posed or world coordinates and per-character parameters. Provide a bone index only when the layout supports one. A static cloud can use colour and position effects without a pose buffer. Reject incompatible inputs at registration.
+- [ ] Return an appearance change such as a colour or opacity multiplier. Keep coverage, depth, owner selection and composition under renderer control. Evaluate shared factors once per point before expanding main and outline footprints. Test a fade first, then consider damage flashes, recolouring and dissolve.
+- [ ] Compile an effects-free entry point with WESL conditionals alongside the enabled variant. Specialise by compatible shader interface. Keep time, intensity, colour and character identity out of the pipeline key. Check mixed batches, live toggles, variant readiness and frozen F12 effects.
+- [ ] Keep storage private to each strategy. Tiled projection can bake RGBA8 into candidates. Direct traversal may need a separate factor or a compatible fallback. Future HDR output should not require wider source points or a new `CloudLayout` for every effect. Verify the selected path honours requested precision and report unsupported effects explicitly.
 
 ### Fixtures and checks
 
@@ -320,7 +349,10 @@ The last two aliases need their own implementations. Avoid an unrestricted blank
 
 ## Stage 4 — Integrate compute rasterisation
 
-**Research order.** [Plan 33](archive/plan_00033_screen_space_outlines.md#stage-10-results) retained Classic as the default and fallback. Use the [handover](archive/plan_00033_screen_space_outlines.md#handover-to-compute-rasterisation) to compare the [compute producer](plan_00025_compute_rasterisation.md#stage-5--restore-outlines-and-surface-opacity) at equivalent sample ownership and visual quality. Keep outline support independent of the graphics preset until the cost and fallback are known.
+**Outline strategy.** [Plan 33](archive/plan_00033_screen_space_outlines.md#stage-10-results) retained Classic as the current default and fallback. Keep style selection independent of graphics presets and skinning. [Plan 25 · 8D.3.6](plan_00025_compute_rasterisation.md#8d36--measure-main-only-rasterisation-and-outlines) compares complete paths before shared Classic binning. Prefer Standard or Enhanced in the longer term where their extra control and effects justify the cost in ordinary play.
+
+- [ ] Preserve both Classic footprints and depth bias on the compatibility path. For Standard and Enhanced produce only main surfaces, then derive contours once. Check direct and indirect instance counts, compute candidate counts, ownership and bounds. Never draw both outline styles together. Keep bare main only diagnostic.
+- [ ] Qualify per-view support for sampleable depth, per-owner surfaces, filters, memory and capture. Report fallback explicitly. Compare style-specific output at gameplay distances and test animated effects before recommending a default. Keep ten-million-point stress results separate from ordinary gameplay decisions.
 
 **Capability boundary.** [Unified transparency](archive/plan_00037_unified_transparency.md) is required to promise correct intersections with participating transparent meshes. It does not block Stage 3, opaque compute, cloud-only fades or evaluating extraction. A reusable pipeline can expose these independently. Keep the renderer’s internal winner stride and mesh capture strategy out of the host’s point and pose types.
 
@@ -338,9 +370,19 @@ The last two aliases need their own implementations. Avoid an unrestricted blank
 
 Apply the [no fixed layer limit](../../crates/bevy_voxel_anim/docs/render-architecture.md#surface-opacity-contract) to every strategy offering exact ordinary transparency. Keep local array sizes and capture layouts private. Follow [Plan 37’s approved coverage rules](archive/plan_00037_unified_transparency.md#4d--coverage-masks-and-depth-reconstruction) across strategies. The [four-depth candidate](archive/plan_00037_unified_transparency.md#optional-follow-up--four-exact-depths) is an internal storage experiment after tile batching. A host can request exact composition and constrain memory without choosing a layer count.
 
-- [ ] **Local sorting with exact overflow.** Try skipping empty samples, writing a single contribution directly, sorting two to four with a sorting network and five to eight with insertion sort. On the ninth contribution, revisit the complete input with the reference selection sort or spill to an exact secondary pass. Include cloud winners in the count. Measure the distribution of stack depths, register pressure and fallback frequency.
-- [ ] **Iterative front-to-back traversal.** Select the nearest remaining contribution by depth and the reverse of the reference tie order. Start with `C = 0` and transmittance `T = 1`. Add `T × premultiplied_rgb` to `C`, then update `T *= 1 − alpha`. Finish over the scene with `C + T × scene_rgb` and `1 − T + T × scene_alpha` for premultiplied scene colour. Stop early only when remaining contributions are provably hidden. Treat a nonzero transmittance cutoff as an approximate control. Compare repeated reads and rounding against the far-to-near reference.
+[Plan 25 · 9.4E](plan_00025_compute_rasterisation.md#94e-results) verified the eight-key network with exact replay and compared nearest-first traversal. Retain far-to-near replay as the reference. The [A → C → D experiments](plan_00025_compute_rasterisation.md#94e-follow-up--reduce-repeated-traversal) run before 9.4F. Keep the strategies internal to the renderer.
+
+- [x] **A · Portable replay.** [Eight keys per scan](plan_00025_compute_rasterisation.md#94e1-results) gave the lowest median GPU time on both backends for all tested deep stacks. Both widths preserved stable ties and exact overflow. Review A approved eight keys for both sides of C.
+- [x] **C · Dedicated overflow pass.** [The batch-local queue](plan_00025_compute_rasterisation.md#94e2-results) preserved all images and recovered inline on exhaustion. Inline eight-key replay was faster across all 36 GPU cases. Keep this trial opt-in on devices supporting indirect compute. Review C approved this queue as the control for D.
+- [x] **D · Cooperative replay.** [One wave per queued sample](plan_00025_compute_rasterisation.md#94e3-results) accelerated the deepest consumer on Vulkan and DX12. Only one of 36 GPU comparisons beat inline replay and its whole update did not improve. Review D approved inline eight-key replay for 9.4F. Both queue consumers remain experimental.
+
+**Future B and E.** Revisit wider local sorts if most overflows are shallow, or contiguous fragment ranges if linked reads limit cooperative traversal. Both must retain exact recovery beyond their working capacity.
+
+**Nearest-first reference.** Select the nearest remaining contribution by depth and the reverse of the reference tie order. Start with `C = 0` and transmittance `T = 1`. Add `T × premultiplied_rgb` to `C`, then update `T *= 1 − alpha`. Finish over the scene with `C + T × scene_rgb` and `1 − T + T × scene_alpha` for premultiplied scene colour. Stop early only when remaining contributions are provably hidden. Treat a nonzero transmittance cutoff as an approximate control.
+
 - [ ] **Tile-local compute.** Compare [Plan 25’s tiled rasteriser](plan_00025_compute_rasterisation.md#94--investigate-overlapping-transparency) with [Plan 37’s captured lists](archive/plan_00037_unified_transparency.md#deep-mesh-stacks). Bin, rasterise and resolve in batches so compute-generated contributions can stay local or be regenerated on overflow. Select each cloud’s surface before applying alpha. Hardware meshes still need capture unless their fragments can also be generated on demand. Measure peak storage and replay cost separately.
+- [ ] **Standard neighbourhood reuse.** Follow [Plan 25 · 9.4F.3A–C](plan_00025_compute_rasterisation.md#94f3a--bound-the-standard-neighbourhood-cache) before scaling on-demand winners. Keep the cache internal to mixed compute resolve. Share raw depths within one workgroup and sample, retain exact direct reads for every miss and preserve independent cloud opacity. The slot count must never limit transparent layers.
+- [ ] **Resolve scheduling.** Use [Plan 25 · D.5D](plan_00025_compute_rasterisation.md#94d5d--fewer-resolve-dispatches) to compare fewer, larger batches against padded direct resolve. Keep the batch size and dispatch choice internal to each strategy. Recheck the trade-off when compute replaces hardware mesh capture, since that changes fragment lifetimes and scratch storage.
 
 **Checkpoint D** — Decide whether compute rasterisation remains experimental, becomes opt-in or qualifies for an automatic preference. Preserve the lower-cost paths where they remain useful.
 

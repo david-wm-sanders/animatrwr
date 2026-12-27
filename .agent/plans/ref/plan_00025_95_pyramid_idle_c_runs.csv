@@ -1,0 +1,11 @@
+backend,case,frames,idle_mib,idle_gpu_percent,peak_growth_mib,recovery_mib,exit_code,recovered
+vulkan,pilot-idlec,426,1927,23,991,1924,0,True
+vulkan,idle-noise,3510,1915,15,736,1909,0,True
+vulkan,idle-noise2,3510,1905,2,739,1905,0,True
+vulkan,idle-c,3510,1905,2,739,1905,0,True
+vulkan,idle-c2,3510,1905,3,750,1905,0,True
+dx12,pilot-idlec,437,1924,3,1085,1982,0,True
+dx12,idle-noise,3516,1909,2,717,1939,0,True
+dx12,idle-noise2,3516,1939,3,663,1896,0,True
+dx12,idle-c,3516,1905,3,696,1905,0,True
+dx12,idle-c2,3516,1905,2,696,1905,0,True

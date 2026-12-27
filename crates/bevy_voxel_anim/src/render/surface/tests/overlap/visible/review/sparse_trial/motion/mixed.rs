@@ -6,7 +6,7 @@ const MIB: u64 = 1 << 20;
 pub(super) const WINNER_MIB: u64 = 1536;
 pub(super) const TOTAL_MIB: u64 = 3072;
 
-pub(in super::super) struct MixedView {
+pub(crate) struct MixedView {
     targets: MixedTargets,
     _clouds: shared::Grant,
     _mesh: shared::Lease,
@@ -28,8 +28,17 @@ pub(in super::super) struct MixedTargets {
 }
 
 impl SharedBudget {
-    pub(in super::super) fn mixed() -> Self {
+    pub(crate) fn mixed() -> Self {
         Self::new(WINNER_MIB * MIB, TOTAL_MIB * MIB)
+    }
+
+    pub(crate) fn hardware_pair(
+        &self,
+        size: UVec2,
+        mesh_bytes: u64,
+        limits: &WgpuLimits,
+    ) -> Option<MixedView> {
+        self.mixed_view(size, WinnerFormat::DepthOwner, mesh_bytes, limits)
     }
 
     pub(in super::super) fn mixed_view(

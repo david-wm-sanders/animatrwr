@@ -1,8 +1,17 @@
+// Share the camera effect validation and exact sweep endpoints with the
+// compute rasterisation pilot without enabling hardware surface rendering.
+pub(crate) fn fade_parameters(fade: SurfaceFade) -> Option<Vec4> {
+    let request = SurfaceRequest::new(Entity::PLACEHOLDER, fade)?;
+    Some(Vec4::new(request.opacity, request.edge, request.width, 0.))
+}
+
 mod composite;
 mod cost;
 mod overlap;
+pub(crate) use overlap::admission;
 mod owners;
 mod parity;
+mod proximity;
 mod readback;
 mod recovery;
 mod resolve;
@@ -111,7 +120,24 @@ fn headless_path(preferences: VoxelRenderPreferences, configure: impl FnOnce(&mu
             ..default()
         },
         AssetPlugin::default(),
-        RenderPlugin::default(),
+        // Plan 38 requests a real device without subgroup capabilities.
+        // Keep the ordinary test renderer untouched for all other runs.
+        if std::env::var_os("RWR_OUTLINE_PORTABLE").is_some() {
+            use bevy::render::settings::WgpuSettings;
+            use wgpu::Features;
+            let settings = WgpuSettings {
+                disabled_features: Some(
+                    Features::SUBGROUP | Features::SUBGROUP_VERTEX | Features::SUBGROUP_BARRIER,
+                ),
+                ..default()
+            };
+            RenderPlugin {
+                render_creation: settings.into(),
+                ..default()
+            }
+        } else {
+            RenderPlugin::default()
+        },
         ImagePlugin::default(),
         bevy::mesh::MeshPlugin,
         bevy::camera::CameraPlugin,
@@ -130,7 +156,7 @@ fn headless_path(preferences: VoxelRenderPreferences, configure: impl FnOnce(&mu
     app
 }
 
-fn target(app: &mut App, width: u32, height: u32) -> RenderTarget {
+pub(crate) fn target(app: &mut App, width: u32, height: u32) -> RenderTarget {
     let handle = app
         .world_mut()
         .resource_mut::<Assets<Image>>()
@@ -143,7 +169,7 @@ fn target(app: &mut App, width: u32, height: u32) -> RenderTarget {
     RenderTarget::Image(handle.into())
 }
 
-fn update_until(app: &mut App, ready: impl Fn(&App) -> bool) {
+pub(crate) fn update_until(app: &mut App, ready: impl Fn(&App) -> bool) {
     for _ in 0..300 {
         app.update();
         if ready(app) {
@@ -161,7 +187,7 @@ fn capture(app: &mut App, camera: Entity) -> Vec<u8> {
     capture_draws(app, camera, 1)
 }
 
-fn screenshot(app: &mut App, camera: Entity) -> Vec<u8> {
+pub(crate) fn screenshot(app: &mut App, camera: Entity) -> Vec<u8> {
     let image = app
         .world()
         .get::<RenderTarget>(camera)
@@ -215,7 +241,7 @@ fn assert_unchanged(app: &mut App, camera: Entity, baseline: &[u8]) {
 
 fn ids(app: &App, camera: Entity, draw: Entity, opacity: f32, size: UVec2) -> [TextureId; 2] {
     let camera = app.world().get::<RenderEntity>(camera).unwrap().id();
-    let request = &app.sub_app(RenderApp).world().resource::<Requests>().0[&camera];
+    let request = &app.sub_app(RenderApp).world().resource::<Requests>().0[&camera][0];
     assert_eq!(
         request.draw,
         app.world().get::<RenderEntity>(draw).unwrap().id()

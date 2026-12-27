@@ -29,9 +29,9 @@ impl Default for SharedBudget {
 
 // A retained buffer, a submitted frame and its completion guard may refer
 // to the same allocation. Only the last owner returns its bytes.
-pub(in super::super) type Lease = Arc<Charge>;
+pub(crate) type Lease = Arc<Charge>;
 
-pub(in super::super) struct Charge {
+pub(crate) struct Charge {
     live: Arc<Mutex<Bytes>>,
     bytes: Bytes,
 }
@@ -61,6 +61,26 @@ pub(super) struct Grant {
 }
 
 impl SharedBudget {
+    pub(crate) fn current(&self) -> (u64, u64) {
+        let live = *self.live.lock().unwrap();
+        (live.winners, live.total)
+    }
+
+    // Stored compute surfaces retire their winners and directory together.
+    // Check the complete view against the same limit as hardware tile pools.
+    pub(crate) fn stored(
+        &self,
+        size: UVec2,
+        retained: u64,
+        added: u64,
+        other: u64,
+    ) -> Option<Lease> {
+        if retained.checked_add(added)? > BudgetPolicy::ResolutionAware.pool_bytes(size) {
+            return None;
+        }
+        Some(self.reserve(0, added, other)?.1)
+    }
+
     // Switch policies only between serial trials. The shared output and the
     // optional reader stay charged. No previous winner may still be live.
     pub(super) fn trial_limits(&mut self, winners: u64, total: u64) {
@@ -71,7 +91,7 @@ impl SharedBudget {
         *self.peak.lock().unwrap() = live;
     }
 
-    pub(in super::super) fn trial_peak(&self) -> (u64, u64) {
+    pub(crate) fn trial_peak(&self) -> (u64, u64) {
         let peak = *self.peak.lock().unwrap();
         (peak.winners, peak.total)
     }
@@ -124,7 +144,7 @@ impl SharedBudget {
 
     // Camera targets, reusable pipeline outputs and future mesh fragments
     // have their own lifetimes and never consume the cloud winner cap.
-    pub(super) fn auxiliary(&self, bytes: u64) -> Option<Lease> {
+    pub(crate) fn auxiliary(&self, bytes: u64) -> Option<Lease> {
         Some(self.reserve(0, 0, bytes)?.1)
     }
 
@@ -133,7 +153,7 @@ impl SharedBudget {
         self.auxiliary(OutputLayout::Packed.bytes(size, limits)?)
     }
 
-    pub(super) fn camera(&self, size: UVec2) -> Option<Lease> {
+    pub(crate) fn camera(&self, size: UVec2) -> Option<Lease> {
         // Match the resize estimate: visibility depth, MSAA colour/depth,
         // two resolves, target and capture. Charge attachments separately.
         self.auxiliary(pixels(size)?.checked_mul(16 + 48 + 16 + 8)?)

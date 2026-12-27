@@ -45,7 +45,29 @@ impl PoseSlot {
     }
 }
 
+#[cfg(test)]
+pub(crate) mod staging;
+
 impl PoseTable {
+    fn prepare<'a>(
+        &self,
+        buffers: &'a mut Assets<ShaderBuffer>,
+    ) -> Option<bevy::asset::AssetMut<'a, ShaderBuffer>> {
+        let mut buffer = buffers.get_mut(self.buffer.as_ref()?)?;
+        let count = self.next as usize;
+        if buffer
+            .cast_slice::<Pose>()
+            .is_none_or(|poses| poses.len() < count)
+        {
+            // Geometric growth must also fit non-power-of-two binding limits.
+            let capacity = self.next.next_power_of_two().min(self.limit);
+            buffer.resize(u64::from(self.next) * POSE_BYTES);
+            buffer.resize_buffer(u64::from(capacity) * POSE_BYTES);
+        }
+
+        Some(buffer)
+    }
+
     pub(super) fn configure_renderer(&mut self, buffer_bytes: u64, binding_bytes: u64) {
         let rows = buffer_bytes.min(binding_bytes) / POSE_BYTES;
         self.limit = u32::try_from(rows).unwrap_or(u32::MAX).min(MAX_POSE_SLOTS);
@@ -95,20 +117,9 @@ pub(super) fn upload(
     characters: Query<(&PoseSlot, &SkeletonData)>,
     mut buffers: ResMut<Assets<ShaderBuffer>>,
 ) {
-    let Some(handle) = &table.buffer else { return };
-    let Some(mut buffer) = buffers.get_mut(handle) else {
+    let Some(mut buffer) = table.prepare(&mut buffers) else {
         return;
     };
-    let count = table.next as usize;
-    if buffer
-        .cast_slice::<Pose>()
-        .is_none_or(|poses| poses.len() < count)
-    {
-        // Geometric growth must also fit non-power-of-two binding limits.
-        let capacity = table.next.next_power_of_two().min(table.limit);
-        buffer.resize(u64::from(table.next) * POSE_BYTES);
-        buffer.resize_buffer(u64::from(capacity) * POSE_BYTES);
-    }
 
     // AssetMut reports a modification on mutable dereference. Compare first
     // so that a fully paused scene produces no upload.

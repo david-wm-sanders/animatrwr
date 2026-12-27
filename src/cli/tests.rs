@@ -157,6 +157,7 @@ fn bare_and_explicit_view_have_the_same_defaults_and_options() {
             ViewerMode::Interactive {
                 window_size: None,
                 show_rot_cycle: false,
+                near_camera_fade: false,
             }
         );
 
@@ -181,7 +182,38 @@ fn bare_and_explicit_view_have_the_same_defaults_and_options() {
             ViewerMode::Interactive {
                 window_size: Some((800, 600)),
                 show_rot_cycle: true,
+                near_camera_fade: false,
             }
+        );
+    }
+}
+
+#[test]
+fn near_camera_fade_is_an_interactive_compute_option() {
+    for mode in ["medium", "medium --submission indirect", "high"] {
+        let request = viewer(&format!("view --near-camera-fade --graphics {mode}"));
+        assert!(matches!(
+            request.mode,
+            ViewerMode::Interactive {
+                near_camera_fade: true,
+                ..
+            }
+        ));
+    }
+    for args in [
+        "view",
+        "view --graphics low",
+        "view --graphics medium --submission gpu-indirect",
+        "benchmark",
+        "render shot",
+    ] {
+        assert!(
+            parse_from(
+                std::iter::once("animatrwr")
+                    .chain(args.split_whitespace())
+                    .chain(["--near-camera-fade"])
+            )
+            .is_err()
         );
     }
 }

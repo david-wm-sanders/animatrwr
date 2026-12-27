@@ -178,9 +178,17 @@ pub struct AnimationFinished {
     pub clip_name: String,
 }
 
+/// Opt a 4× MSAA camera into proximity fading on compute/direct or
+/// CPU-counted indirect rendering. The whole character fades between 12.5 and
+/// 25 world units from its bind capsule axis, including its outlines.
+/// Other cameras and snapshot captures remain independent.
+#[derive(Component, Clone, Copy, Debug, Default)]
+pub struct VoxelCameraFade;
+
 /// Fade the visible surface of one character in this camera only.
 ///
-/// Insert on a full-viewport `Camera3d` with 4× MSAA and compute/direct rendering.
+/// Insert on a full-viewport `Camera3d` with 4× MSAA and compute/direct
+/// or CPU-counted indirect rendering. Camera proximity multiplies this effect.
 /// Remove to return to ordinary opaque rendering. Invalid parameters, missing
 /// characters and unsupported views leave the ordinary draw in place.
 /// Playback, timing and easing are controlled by the host.

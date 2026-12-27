@@ -1,6 +1,6 @@
 //! Blend the selected surface once per covered sample over the stored opaque pass.
 use super::{Attachments, DEPTH, SAMPLES, SurfaceRequest};
-use crate::render::Character;
+use crate::{point_buffer::VoxelPoint8, render::Character};
 use bevy::{
     ecs::system::SystemParam,
     prelude::*,
@@ -65,7 +65,7 @@ impl Composite<'_> {
                 (
                     texture_2d_multisampled(TextureSampleType::Uint),
                     texture_depth_2d_multisampled(),
-                    storage_buffer_read_only::<UVec2>(false),
+                    storage_buffer_read_only::<VoxelPoint8>(false),
                     uniform_buffer::<[UVec4; 2]>(false),
                     storage_buffer_read_only::<Vec4>(false),
                 ),
@@ -110,12 +110,13 @@ impl Composite<'_> {
     pub(super) fn bind(
         &self,
         pair: &mut Attachments,
+        draw: Entity,
         page: &Buffer,
         centres: &Buffer,
         words: [u32; 8],
         pipeline: &RenderPipeline,
     ) -> BindGroup {
-        if let Some(bindings) = &mut pair.bindings
+        if let Some(bindings) = pair.bindings.get_mut(&draw)
             && bindings.page == page.id()
             && bindings.centres == centres.id()
         {
@@ -142,13 +143,16 @@ impl Composite<'_> {
                 centres.as_entire_binding(),
             )),
         );
-        pair.bindings = Some(Bindings {
-            page: page.id(),
-            centres: centres.id(),
-            group: group.clone(),
-            buffer,
-            words,
-        });
+        pair.bindings.insert(
+            draw,
+            Bindings {
+                page: page.id(),
+                centres: centres.id(),
+                group: group.clone(),
+                buffer,
+                words,
+            },
+        );
         group
     }
 }

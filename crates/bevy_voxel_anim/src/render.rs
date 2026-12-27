@@ -9,6 +9,8 @@ mod extract;
 mod indirect;
 mod pipeline;
 mod queue;
+#[cfg(feature = "compute-rasterisation")]
+pub(crate) mod raster;
 mod shared_index_buffer;
 mod skinning;
 pub(crate) mod status;
@@ -137,10 +139,18 @@ fn register_paths(app: &mut App) {
             && app
                 .world()
                 .contains_resource::<visibility::VoxelVisibilityProbe>());
-    if compute {
+    // Both the vertex-only and compute paths consume these libraries.
+    bevy::shader::load_shader_library!(app, "shaders/formats/voxel8.wesl");
+    bevy::shader::load_shader_library!(app, "shaders/animation/skinning.wesl");
+    bevy::shader::load_shader_library!(app, "shaders/common/colour.wesl");
+    if compute || cfg!(feature = "compute-rasterisation") {
         bevy::asset::embedded_asset!(app, "skin_centres.wesl");
     }
-    if request.path() == VoxelPath::ComputeDirect {
+    let surfaces = matches!(
+        request.path(),
+        VoxelPath::ComputeDirect | VoxelPath::ComputeIndirect
+    );
+    if surfaces {
         bevy::asset::embedded_asset!(app, "surface_composite.wesl");
     }
     if visibility {
@@ -160,26 +170,52 @@ fn register_paths(app: &mut App) {
     if visibility {
         visibility::register(render, request.gpu_visibility());
     }
+    if surfaces {
+        surface::register(render);
+    }
     match request.path() {
         VoxelPath::ComputeIndirect if request.compacts_voxels() => {
             indirect::hybrid::register(render);
         }
         VoxelPath::ComputeIndirect => indirect::register(render),
         VoxelPath::GpuIndirect => indirect::gpu::register(render),
-        VoxelPath::ComputeDirect => surface::register(render),
-        VoxelPath::VertexDirect => {}
+        VoxelPath::ComputeDirect | VoxelPath::VertexDirect => {}
     }
 }
 
 pub(super) fn register(app: &mut App) {
+    #[cfg(feature = "compute-rasterisation")]
+    {
+        bevy::asset::embedded_asset!(app, "shaders/raster/camera.wesl");
+        bevy::asset::embedded_asset!(app, "shaders/raster/distribute.wesl");
+        bevy::asset::embedded_asset!(app, "shaders/raster/contours.wesl");
+        if app.get_sub_app(RenderApp).is_some() {
+            bevy::shader::load_shader_library!(app, "shaders/raster/footprint.wesl");
+            bevy::shader::load_shader_library!(app, "shaders/raster/candidate.wesl");
+            bevy::shader::load_shader_library!(app, "shaders/raster/compact.wesl");
+            bevy::shader::load_shader_library!(app, "shaders/raster/atlas.wesl");
+        } else {
+            bevy::asset::embedded_asset!(app, "shaders/raster/footprint.wesl");
+            bevy::asset::embedded_asset!(app, "shaders/raster/candidate.wesl");
+            bevy::asset::embedded_asset!(app, "shaders/raster/compact.wesl");
+            bevy::asset::embedded_asset!(app, "shaders/raster/atlas.wesl");
+        }
+    }
     // Asset-only hosts can load the billboard shader without a render world.
     bevy::asset::embedded_asset!(app, "skinned_billboard.wesl");
     if app.get_sub_app(RenderApp).is_none() {
+        // Asset-only hosts may install ShaderLoader later. Embed without loading.
+        bevy::asset::embedded_asset!(app, "shaders/formats/voxel8.wesl");
+        bevy::asset::embedded_asset!(app, "shaders/animation/skinning.wesl");
+        bevy::asset::embedded_asset!(app, "shaders/common/colour.wesl");
+        bevy::asset::embedded_asset!(app, "skin_centres.wesl");
         return;
     }
     app.add_plugins(SyncComponentPlugin::<BillboardDraw>::default());
     super::point_pool::register(app.sub_app_mut(RenderApp));
     register_paths(app);
+    #[cfg(feature = "compute-rasterisation")]
+    raster::register(app);
     #[cfg(feature = "visibility-probe")]
     if app
         .world()
@@ -260,7 +296,7 @@ fn startup_only_installs_requested_render_resources() {
         world.run_schedule(RenderStartup);
         assert_eq!(
             world.contains_resource::<surface::Surfaces>(),
-            path == ComputeDirect
+            matches!(path, ComputeDirect | ComputeIndirect)
         );
         assert_eq!(
             world.contains_resource::<indirect::hybrid::Hybrid>(),

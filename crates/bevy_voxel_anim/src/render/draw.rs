@@ -41,8 +41,34 @@ pub(super) struct DrawBindings<'w> {
     gpu: Option<Res<'w, indirect::gpu::Commands>>,
 }
 
+// The offscreen test owns one character per view. An absent override
+// leaves the normal phase entry intact, including transitions to fallback.
+#[cfg(test)]
+#[derive(Component)]
+pub(super) struct TrialSurface {
+    pub(super) entity: Entity,
+    pub(super) control: Option<(
+        bevy::render::render_resource::RenderPipeline,
+        bevy::render::render_resource::BindGroup,
+    )>,
+}
+
+#[cfg(test)]
+impl TrialSurface {
+    // The late route composites separately after the opaque pass.
+    fn draw_control<'w>(&'w self, pass: &mut TrackedRenderPass<'w>) {
+        if let Some((pipeline, group)) = &self.control {
+            pass.set_render_pipeline(pipeline);
+            pass.set_bind_group(0, group, &[]);
+            pass.draw(0..3, 0..1);
+        }
+    }
+}
+
 #[derive(bevy::ecs::query::QueryData)]
 pub(super) struct DrawView {
+    #[cfg(test)]
+    trial: Option<Read<TrialSurface>>,
     entity: Entity,
     capture: Option<Read<BillboardCapture>>,
     no_indirect: Has<bevy::render::view::NoIndirectDrawing>,
@@ -103,6 +129,11 @@ impl RenderCommand<Opaque3d> for DrawCharacter {
         (characters, indices, uploads, mut groups, pages): SystemParamItem<'w, '_, Self::Param>,
         pass: &mut TrackedRenderPass<'w>,
     ) -> RenderCommandResult {
+        #[cfg(test)]
+        if let Some(trial) = view.trial.filter(|trial| trial.entity == draw.entity()) {
+            trial.draw_control(pass);
+            return RenderCommandResult::Success;
+        }
         if groups.handled_elsewhere(view.entity, draw.entity(), pass) {
             return RenderCommandResult::Success;
         }

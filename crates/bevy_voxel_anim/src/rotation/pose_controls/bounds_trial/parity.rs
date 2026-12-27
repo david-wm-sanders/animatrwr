@@ -1,0 +1,163 @@
+//! Deterministic, mixed-rig playback against the serial ECS systems.
+use super::*;
+use crate::{LoopMode, RotationMethod, RotationSettings, TransportRange, plugin_tests};
+
+fn prepare(world: &mut World) -> Handle<VoxelAnimationAsset> {
+    let mut arm = plugin_tests::clips();
+    arm.clips[0].looped = false;
+    let arm = world.resource_mut::<Assets<VoxelAnimationAsset>>().add(arm);
+    let model = plugin_tests::arm();
+    let boxes = BoneBounds::new(&model.points);
+    let model = world.resource_mut::<Assets<VoxelModelAsset>>().add(model);
+    let mut roots = world.query::<(
+        &mut VoxelModelRef,
+        &mut BoneBounds,
+        &mut AnimationSet,
+        &mut AnimationPlayer,
+    )>();
+    let mut players = roots.iter_mut(world);
+    let library = players.next().unwrap().2.0.clone();
+    for (mut rig, mut bounds, mut clips, mut player) in players.step_by(4) {
+        rig.0 = model.clone();
+        *bounds = boxes.clone();
+        clips.0 = arm.clone();
+        player.clip_name = "swing".into();
+        player.time = 1.99;
+        player.speed = 1.;
+    }
+    library
+}
+
+fn controls(world: &mut World, frame: usize, library: &Handle<VoxelAnimationAsset>) {
+    if matches!(frame, 4 | 12) {
+        world.insert_resource(LoopMode(frame == 4));
+    }
+    if matches!(frame, 16 | 19 | 21) {
+        let method = match frame {
+            16 => RotationMethod::ShortestArc,
+            19 => RotationMethod::CorrectedSlerp,
+            _ => RotationMethod::LocalTransport,
+        };
+        world.insert_resource(RotationSettings {
+            method,
+            range: TransportRange::new(145., 170.).unwrap(),
+        });
+    }
+    if frame == 30 {
+        // Replace key content in memory under the same handle and clip name.
+        let mut assets = world.resource_mut::<Assets<VoxelAnimationAsset>>();
+        let anim = assets.get_mut(library).unwrap().into_inner();
+        let index = anim.name_to_index["walking"];
+        anim.clips[index].keyframes[0].positions[6].z += 2.;
+    }
+    for (i, (mut p, mut t)) in world
+        .query::<(&mut AnimationPlayer, &mut ClipTransition)>()
+        .iter_mut(world)
+        .enumerate()
+    {
+        match frame {
+            6 if i % 3 == 0 => p.playing = false,
+            8 => {
+                p.time = 0.035;
+                p.speed = -1.;
+                p.playing = true;
+            }
+            14 if p.clip_name != "swing" => p.play_clip(&mut t, "running", 0.15),
+            22 if p.clip_name != "swing" => p.play_clip(&mut t, "walking", 0.1),
+            28 => {
+                p.time = 0.;
+                p.playing = false;
+            }
+            32 => {
+                p.speed = 1.;
+                p.playing = true;
+            }
+            _ => {}
+        }
+    }
+}
+
+fn digest(world: &mut World, count: usize) -> (blake3::Hash, usize) {
+    let mut h = blake3::Hasher::new();
+    fingerprint(world, &mut h, count);
+    for (entity, pose, p, t) in world
+        .query::<(Entity, &SkeletonData, &AnimationPlayer, &ClipTransition)>()
+        .iter(world)
+    {
+        h.update(&entity.to_bits().to_le_bytes());
+        h.update(bytemuck::cast_slice(&pose.particle_positions));
+        h.update(bytemuck::cast_slice(&pose.bone_matrices));
+        h.update(bytemuck::cast_slice(&pose.skin_matrices));
+        h.update(p.clip_name.as_bytes());
+        h.update(bytemuck::cast_slice(&[p.time, p.speed]));
+        h.update(&[u8::from(p.playing), u8::from(t.outgoing.is_some())]);
+        if let Some(old) = &t.outgoing {
+            h.update(old.clip_name.as_bytes());
+            h.update(bytemuck::cast_slice(&[
+                old.time,
+                old.speed,
+                old.elapsed,
+                old.duration,
+            ]));
+            h.update(&[u8::from(old.playing)]);
+        }
+    }
+    let mut messages = world.resource_mut::<Messages<AnimationFinished>>();
+    let events = messages.len();
+    for m in messages.drain() {
+        h.update(&m.entity.to_bits().to_le_bytes());
+        h.update(m.clip_name.as_bytes());
+    }
+    (h.finalize(), events)
+}
+
+fn replay(
+    roster: &Roster,
+    count: u16,
+    policy: &str,
+    chunk: Option<usize>,
+) -> Vec<(blake3::Hash, usize)> {
+    let parallel = policy != "serial";
+    let mut world = scene(roster, count, true, parallel.then_some(16), parallel);
+    if policy == "live" {
+        world.resource_mut::<Workers>().pool = Some(crate::rotation::GuidePool::new(true));
+    }
+    let library = prepare(&mut world);
+    let mut frames = Vec::new();
+    for frame in 0..40 {
+        world
+            .resource_mut::<Time>()
+            .advance_by(Duration::from_secs_f64(1. / 60.));
+        controls(&mut world, frame, &library);
+        evaluate(&mut world, parallel);
+        stage(&mut world, chunk);
+        if parallel {
+            world.run_system_cached(apply_centers).unwrap();
+        } else {
+            world.run_system_cached(update_bounds).unwrap();
+        }
+        frames.push(digest(&mut world, usize::from(count)));
+    }
+    frames
+}
+
+#[test]
+#[ignore = "Plan 18 threaded CPU playback verification with installed vanilla assets"]
+fn verify_parallel_playback() {
+    assert_eq!(trial(), Some(16));
+    let roster = Roster::load();
+    for n in [274, 1000, 5000] {
+        let expected = replay(&roster, n, "serial", None);
+        let events = expected.iter().map(|row| row.1).sum::<usize>();
+        assert!(events >= usize::from(n) / 4);
+        for policy in ["local", "live", "live"] {
+            for chunk in [None, Some(16), Some(64)] {
+                let actual = replay(&roster, n, policy, chunk);
+                for (frame, (a, b)) in actual.iter().zip(&expected).enumerate() {
+                    assert_eq!(a, b, "{n} {policy} {chunk:?} frame {frame}");
+                }
+            }
+        }
+        eprintln!("parity,{n},{events},{}", expected.last().unwrap().0);
+    }
+}

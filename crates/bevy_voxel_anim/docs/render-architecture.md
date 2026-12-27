@@ -25,6 +25,14 @@ Keep pending assets eligible for another update. Report terminal failures throug
 3. The [queue](../src/render/queue.rs) adds visible characters to each camera's opaque 3D phase. The [pipeline](../src/render/pipeline.rs) specialises for that view's bindings, target format and sample count.
 4. The [draw command](../src/render/draw.rs) uses two instances per character for the surface and its wider, depth-biased outline. The [billboard shader](../src/skinned_billboard.wesl) derives the point and corner from the vertex index and the character and layer from the instance index. It transforms the posed centre into world space before expanding the square. Both layers write scene depth in the main pass.
 
+## Shared shader code
+
+The [asset point](../../bevy_rwr_assets/src/lib.rs) stays editable as `VoxelPoint`. [Packing](../src/point_buffer.rs) produces `VoxelPoint8`, named for its eight-byte stride. [The shader record](../src/shaders/formats/voxel8.wesl) holds position and bone in the first word and linear RGBA in the second. The [skinning kernel](../src/skin_centres.wesl) needs only the first word. In a masked job, `PoseSlot` selects bone matrices and `CharacterSlot` selects a visibility bit.
+
+Import shared functions by package path, for example `import bevy_voxel_anim::shaders::animation::skinning::skin_position;`. Keep [skinning](../src/shaders/animation/skinning.wesl) and [colour](../src/shaders/common/colour.wesl) independent of bindings. Each entry point owns its resource groups, buffer offsets and job layout.
+
+When adding a variant, register new libraries with `load_shader_library!` in [render setup](../src/render.rs) for every path that imports them. Embed them for asset-only hosts too. Use `@if` for layout or pipeline differences, set the matching Rust shader definition and validate both configurations. Mirror imports in the [manual shader cache](../src/render/skinning/dispatch/tests.rs) and [standalone resolver](../src/render/skinning/dispatch/tests/standalone.rs) when testing those paths.
+
 ## Surface opacity contract
 
 **Resolve self-occlusion independently for each translucent cloud instance at each camera sample.** Preserve each contributing cloud’s nearest surface, including outline-only coverage. Apply opacity once to that winner, then composite the winners in depth order over the opaque scene before MSAA resolve. Two characters sharing the same model still have independent surfaces.
@@ -72,6 +80,33 @@ app.insert_resource(VoxelRenderPreferences::new(
 ```
 
 With fallback allowed, a camera with `NoIndirectDrawing` can still use compute/direct. Missing compute support selects vertex/direct where available. Strict hosts use `VoxelFallback::RequireRequested`, enforce a readiness deadline and check [VoxelRenderStatus](../src/render/status.rs) for the previous frame's camera, device generation and submitted draws. An empty, partial or mixed view cannot confirm a path.
+
+### Experimental Standard camera
+
+Enable the crate's `compute-rasterisation` feature to try Standard contours on opaque characters. Install `VoxelAnimPlugin` as usual. The host chooses an aggregate allowance in bytes and marks each participating camera.
+
+```rust
+use bevy::camera::Hdr;
+use bevy::render::render_resource::TextureUsages;
+use bevy_voxel_anim::{VoxelRasterBudget, VoxelRasterCamera};
+
+app.insert_resource(VoxelRasterBudget(allowance_bytes));
+// In a startup system, on a perspective camera with its own transform
+commands.spawn((
+    Camera3d {
+        depth_texture_usages: (TextureUsages::RENDER_ATTACHMENT
+            | TextureUsages::TEXTURE_BINDING).into(),
+        ..default()
+    },
+    Hdr, Msaa::Sample4, VoxelRasterCamera, camera_transform,
+));
+```
+
+[Camera admission](../src/render/raster.rs) checks device support, target format, input pages and the [storage estimate](../src/render/raster/layout.rs) before queueing geometry. Only an admitted view skips billboard submission. Its compute passes sample opaque depth and write Standard colour and depth per sample before transmission and transparency. All CPU-visible members must share a point page and a pose page. They keep individual transforms, pose slots and contour styles. The view batches their projection ranges into one opaque depth competition. Sorting by main entity before assigning point ranks makes equal-depth ties independent of visibility iteration order. The contour uses the winning neighbour’s width and ink.
+
+A missing allowance, pending pipeline, unsupported member or active surface fade leaves the **entire view** with the ordinary renderer. Independent translucent surfaces still need their own winners. In animatrwr, the root feature opts interactive Medium direct views into this experiment with a 2 GiB allowance. Timed benchmarks and capture cameras keep their established routes.
+
+Check `VoxelRenderStatus::raster(camera)` for the previous frame. A strict host checks the frame and generation, then requires `matches_request()`. This confirms a recorded composite covering the full nonempty membership with no billboard submissions. The ordinary `view(camera)` report counts only billboard work. Keep an application deadline for warm-up. The allowance covers estimated view allocations and shared inputs, with extra space for replacement. Leave separate headroom for the rest of the scene and driver.
 
 The opt-in [visibility probe](../../../tools/voxel-visibility/README.md) compares hardware and compute sample ownership. Only the research example requests synchronous readback.
 

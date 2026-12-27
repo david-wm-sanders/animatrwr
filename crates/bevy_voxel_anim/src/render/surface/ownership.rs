@@ -150,13 +150,11 @@ impl Inputs<'_, '_> {
         (members.next().is_none() && !rasters.is_empty()).then_some(rasters)
     }
 
-    fn ready(
+    fn camera_pipelines<'a>(
         &self,
         camera: Entity,
-        request: &SurfaceRequest,
-        pair: &mut Attachments,
-        variants: &mut Variants,
-    ) -> Option<Ready> {
+        variants: &'a mut Variants,
+    ) -> Option<&'a Pipelines> {
         let (view, target) = self.views.get(camera).ok()?;
         let id = view.retained_view_entity;
         let &key = self.keys.get(&id)?;
@@ -165,10 +163,22 @@ impl Inputs<'_, '_> {
         {
             return None;
         }
-        let ids = variants
-            .0
-            .entry(key)
-            .or_insert_with(|| self.specialize(key));
+        Some(
+            variants
+                .0
+                .entry(key)
+                .or_insert_with(|| self.specialize(key)),
+        )
+    }
+
+    fn ready(
+        &self,
+        camera: Entity,
+        request: &SurfaceRequest,
+        pair: &mut Attachments,
+        ids: &Pipelines,
+    ) -> Option<Ready> {
+        let id = self.views.get(camera).ok()?.0.retained_view_entity;
         let owner = self.cache.get_render_pipeline(ids.owner)?;
         let composite = self.cache.get_render_pipeline(ids.composite)?;
 
@@ -187,7 +197,9 @@ impl Inputs<'_, '_> {
         let (centres, ranges) = self.scratch.posed_centres()?;
         let page = &self.pages.get(buffers.points.id())?.buffer;
         let words = composite::parameters(character, request, ranges[slot as usize].start);
-        let group = self.composite.bind(pair, page, centres, words, composite);
+        let group = self
+            .composite
+            .bind(pair, draw, page, centres, words, composite);
         Some(Ready {
             draw,
             composite: composite.clone(),
@@ -240,11 +252,20 @@ fn freeze(
     requests: Res<Requests>,
     inputs: Inputs,
 ) {
-    for (&camera, pair) in &mut surfaces.views {
-        pair.ready = requests
-            .0
-            .get(&camera)
-            .and_then(|request| inputs.ready(camera, request, pair, &mut variants));
+    for (&camera, pending) in &requests.0 {
+        let pipelines = inputs.camera_pipelines(camera, &mut variants);
+        let Some(pair) = surfaces.views.get_mut(&camera) else {
+            continue;
+        };
+        pair.ready.clear();
+        let Some(ids) = pipelines else { continue };
+        pair.bindings
+            .retain(|draw, _| pending.iter().any(|request| request.draw == *draw));
+        for request in pending {
+            if let Some(ready) = inputs.ready(camera, request, pair, ids) {
+                pair.ready.push(ready);
+            }
+        }
     }
 }
 
@@ -350,43 +371,46 @@ fn capture(
         return;
     };
     let (target, depth, group) = view.into_inner();
-    let (Some(ready), Some(group)) = (&pair.ready, group) else {
+    let Some(group) = group else {
         return;
     };
-    let colours = [Some(RenderPassColorAttachment {
-        view: &pair.owner.default_view,
-        resolve_target: None,
-        depth_slice: None,
-        ops: Operations {
-            load: LoadOp::Clear(default()),
-            store: StoreOp::Store,
-        },
-    })];
-    let recorder = ctx.diagnostic_recorder();
-    let diagnostics = recorder.as_deref();
-    let ownership = diagnostics.time_span(ctx.command_encoder(), "surface_ownership");
-    let mut pass = ctx.begin_tracked_render_pass(RenderPassDescriptor {
-        label: Some("voxel surface ownership"),
-        color_attachments: &colours,
-        depth_stencil_attachment: Some(RenderPassDepthStencilAttachment {
-            view: &pair.depth.default_view,
-            depth_ops: Some(Operations {
-                load: LoadOp::Clear(0.),
+    // Blend each independent surface before clearing the shared scratch pair.
+    for ready in &pair.ready {
+        let colours = [Some(RenderPassColorAttachment {
+            view: &pair.owner.default_view,
+            resolve_target: None,
+            depth_slice: None,
+            ops: Operations {
+                load: LoadOp::Clear(default()),
                 store: StoreOp::Store,
+            },
+        })];
+        let recorder = ctx.diagnostic_recorder();
+        let diagnostics = recorder.as_deref();
+        let ownership = diagnostics.time_span(ctx.command_encoder(), "surface_ownership");
+        let mut pass = ctx.begin_tracked_render_pass(RenderPassDescriptor {
+            label: Some("voxel surface ownership"),
+            color_attachments: &colours,
+            depth_stencil_attachment: Some(RenderPassDepthStencilAttachment {
+                view: &pair.depth.default_view,
+                depth_ops: Some(Operations {
+                    load: LoadOp::Clear(0.),
+                    store: StoreOp::Store,
+                }),
+                stencil_ops: None,
             }),
-            stencil_ops: None,
-        }),
-        ..default()
-    });
-    ready.raster.draw_into(&mut pass, group);
-    drop(pass);
-    ownership.end(ctx.command_encoder());
-    if let Some(counts) = audit.view(camera) {
-        counts.record(crate::VoxelPath::ComputeDirect, 1);
+            ..default()
+        });
+        ready.raster.draw_into(&mut pass, group);
+        drop(pass);
+        ownership.end(ctx.command_encoder());
+        if let Some(counts) = audit.view(camera) {
+            counts.record(crate::VoxelPath::ComputeDirect, 1);
+        }
+        let blend = diagnostics.time_span(ctx.command_encoder(), "surface_composite");
+        composite::blend(&mut ctx, target, depth, &ready.composite, &ready.group);
+        blend.end(ctx.command_encoder());
     }
-    let blend = diagnostics.time_span(ctx.command_encoder(), "surface_composite");
-    composite::blend(&mut ctx, target, depth, &ready.composite, &ready.group);
-    blend.end(ctx.command_encoder());
 }
 
 pub(super) fn register(render: &mut SubApp) {

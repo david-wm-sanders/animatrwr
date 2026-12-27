@@ -1,3 +1,5 @@
+mod standalone;
+
 use super::*;
 use crate::{
     BillboardBuffers,
@@ -9,6 +11,10 @@ use crate::{
 };
 use bevy::{ecs::system::RunSystemOnce, render::settings::RenderResources};
 use bevy_rwr_assets::MAX_BONES;
+
+const DECODER: &str = include_str!("../../../shaders/formats/voxel8.wesl");
+const SKINNING: &str = include_str!("../../../shaders/animation/skinning.wesl");
+const SKIN_CENTRES: &str = include_str!("../../../skin_centres.wesl");
 
 fn init_world(gpu: &RenderResources, masked: bool) -> World {
     let mut world = World::new();
@@ -22,13 +28,27 @@ fn init_world(gpu: &RenderResources, masked: bool) -> World {
     world.insert_resource(gpu.1.clone());
     world.insert_resource(gpu.3.clone());
     let mut cache = PipelineCache::new(gpu.0.clone(), true);
-    let shader = Handle::default();
+    let assets = Assets::<Shader>::default();
+    let decoder = assets.reserve_handle();
+    cache.set_shader(
+        decoder.id(),
+        Shader::from_wesl(
+            DECODER,
+            "embedded://bevy_voxel_anim/shaders/formats/voxel8.wesl",
+        ),
+    );
+    let skinning = assets.reserve_handle();
+    cache.set_shader(
+        skinning.id(),
+        Shader::from_wesl(
+            SKINNING,
+            "embedded://bevy_voxel_anim/shaders/animation/skinning.wesl",
+        ),
+    );
+    let shader = assets.reserve_handle();
     cache.set_shader(
         shader.id(),
-        Shader::from_wesl(
-            include_str!("../../../skin_centres.wesl"),
-            "embedded://bevy_voxel_anim/skin_centres.wesl",
-        ),
+        Shader::from_wesl(SKIN_CENTRES, "embedded://bevy_voxel_anim/skin_centres.wesl"),
     );
     let pipelines = Pipelines::new(&cache, Some(shader), masked);
     cache.process_queue();

@@ -271,6 +271,9 @@ pub(super) fn configure_camera_colour(
     adapter: Option<Res<RenderAdapter>>,
     preferences: Res<VoxelRenderPreferences>,
     benchmark: Option<Res<super::BenchmarkPreset>>,
+    #[cfg(feature = "compute-rasterisation")] raster: Option<
+        Res<bevy_voxel_anim::VoxelRasterBudget>,
+    >,
     mut exit: MessageWriter<AppExit>,
 ) {
     if preferences.path() == VoxelPath::VertexDirect {
@@ -293,6 +296,16 @@ pub(super) fn configure_camera_colour(
     commands
         .entity(*camera)
         .insert((bevy::camera::Hdr, Tonemapping::None, DebandDither::Disabled));
+    #[cfg(feature = "compute-rasterisation")]
+    if raster.is_some() && benchmark.is_none() {
+        let mut settings = Camera3d::default();
+        settings.depth_texture_usages = (TextureUsages::from(settings.depth_texture_usages)
+            | TextureUsages::TEXTURE_BINDING)
+            .into();
+        commands
+            .entity(*camera)
+            .insert((settings, bevy_voxel_anim::VoxelRasterCamera));
+    }
     info!("Viewer camera uses linear RGBA16F with 4× MSAA");
 }
 

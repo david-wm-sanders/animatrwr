@@ -3,9 +3,13 @@ use crate::{MsaaOit, geometry::SIDE};
 use std::{collections::BTreeMap, ops::Range};
 
 // Keep in sync with TileBatch in mesh.wgsl.
-const MAX_TILES: u32 = 128;
+pub(crate) const MAX_TILES: u32 = 128;
 const HEADS: u32 = 16 * 16 * 4;
-pub(super) const HEADS_OFFSET: u64 = 8 + MAX_TILES as u64 * 8;
+pub(super) const HEADS_OFFSET: u64 = heads_offset(MAX_TILES);
+
+pub(super) const fn heads_offset(capacity: u32) -> u64 {
+    8 + capacity as u64 * 8
+}
 
 pub(super) fn head_bytes(count: u32) -> u64 {
     u64::from(count * HEADS) * 4
@@ -73,6 +77,7 @@ pub(super) fn tile_limit(budget: u32, enabled: bool) -> u32 {
     }
 }
 
+#[derive(Default)]
 pub(super) struct BatchPlan {
     pub tiles: Vec<Tile>,
     pub sizes: Vec<u32>,
@@ -273,7 +278,9 @@ mod tests {
         }
         assert_eq!(schedule(&[2; 9], 8, true).0.sizes, [4, 4, 1]);
         assert!(
-            include_str!("../mesh.wgsl").contains(&format!("origins: array<vec2u, {MAX_TILES}>"))
+            crate::experimental::ResolveShader::MeshOnly
+                .source()
+                .contains(&format!("const ORIGIN_SLOTS = {MAX_TILES}u;"))
         );
     }
 }

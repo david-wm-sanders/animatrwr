@@ -17,7 +17,7 @@ pub(super) const LAYER: RenderLayers = RenderLayers::layer(2);
 pub(super) const RADIUS: f32 = 0.15;
 pub(super) const JOINT_RADIUS: f32 = 0.45;
 
-// Linear RGBA, matching constraint_color in skinned_billboard.wesl.
+// Linear RGBA, matching constraint_color in shaders/common/colour.wesl.
 const COLOURS: [[f32; 4]; MAX_BONES] = [
     [1.0, 0.2, 0.2, 1.0],
     [1.0, 0.55, 0.1, 1.0],
@@ -267,14 +267,8 @@ mod tests {
 
     #[test]
     fn palette_matches_billboard_bone_indices() {
-        let shader = include_str!("../../../crates/bevy_voxel_anim/src/skinned_billboard.wesl");
-        let function = shader
-            .split_once("fn constraint_color")
-            .unwrap()
-            .1
-            .split_once("\n}")
-            .unwrap()
-            .0;
+        let palette =
+            include_str!("../../../crates/bevy_voxel_anim/src/shaders/common/colour.wesl");
         for (bone, [r, g, b, a]) in COLOURS.iter().enumerate() {
             let case = if bone + 1 == MAX_BONES {
                 "default".to_owned()
@@ -282,7 +276,7 @@ mod tests {
                 format!("case {bone}u")
             };
             assert!(
-                function.contains(&format!(
+                palette.contains(&format!(
                     "{case}: {{ return vec4<f32>({r:?}, {g:?}, {b:?}, {a:?}); }}"
                 )),
                 "{case}"

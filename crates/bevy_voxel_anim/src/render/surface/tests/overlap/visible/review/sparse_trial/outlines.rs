@@ -5,6 +5,7 @@ mod competition;
 mod contours;
 mod decision;
 mod profile;
+mod wave_review;
 use super::*;
 use bevy::render::render_phase::TrackedRenderPass;
 
@@ -113,6 +114,21 @@ fn camera_offset(scene: &str, columns: u16) -> Vec3 {
 
 fn fixture_view(scene: &str, size: UVec2) -> (App, RenderPipeline) {
     let mut app = setup(Path::Trial, false);
+    if size == uhd::SIZE_4K {
+        uhd::preflight(&app, false);
+        // The independent 4x colour/depth reference uses 16 bytes per sample.
+        let limits = app
+            .sub_app(RenderApp)
+            .world()
+            .resource::<RenderDevice>()
+            .limits();
+        assert!(
+            u64::from(size.x * size.y) * 64
+                <= limits
+                    .max_storage_buffer_binding_size
+                    .min(limits.max_buffer_size)
+        );
+    }
     let actors = actors(&mut app, scene);
     let n = u16::try_from(actors.len()).unwrap();
     let columns = (n - 1).isqrt() + 1;
@@ -374,10 +390,14 @@ fn outline_surface_trial() {
         "387" => UVec2::new(513, 387),
         "600" => UVec2::new(800, 600),
         "1080" => UVec2::new(1920, 1080),
+        "2160" if matches!(scene.as_str(), "near" | "far" | "pair" | "trio") => uhd::SIZE_4K,
         _ => panic!("unsupported size"),
     };
     let (mut app, colour) = fixture_view(&scene, size);
     supervision::admit(&mut app, &label).unwrap();
+    if size == uhd::SIZE_4K {
+        uhd::check_layout(&app, TILE, false);
+    }
     // Frozen input. Measure both layer counts, reserve the larger demand
     // plus 10%, and never render the intentionally undersized pilot.
     let demand = [false, true].map(|main| {
@@ -416,13 +436,14 @@ fn outline_surface_trial() {
         Ok("contours") => contours::draw(&mut app, &surface),
         Ok("dilation" | "dilation-gpu" | "edges") => contours::dilation::run(&mut app, &surface),
         Ok("field" | "field-gpu") => contours::field::run(&mut app, &surface),
-        Ok("glow" | "glow-gpu") => contours::field::glow::run(&mut app, &surface),
+        Ok("glow" | "glow-gpu" | "glow-profile") => contours::field::glow::run(&mut app, &surface),
         Ok(
             "distance" | "effects" | "combined" | "mixed" | "compete" | "compete-gpu" | "probes"
             | "tiles" | "tiles-gpu" | "tiles-probes" | "relative" | "relative-gpu"
             | "relative-probes" | "fused" | "fused-gpu" | "fused-probes" | "reuse" | "reuse-gpu"
             | "reuse-probes" | "specialised" | "specialised-gpu" | "specialised-probes"
-            | "schedule" | "schedule-gpu" | "schedule-probes",
+            | "schedule" | "schedule-gpu" | "schedule-probes" | "jump-profile" | "jump-share"
+            | "blur-x" | "blur-y",
         ) => {
             competition::run(&mut app, &surface, &reference);
         }

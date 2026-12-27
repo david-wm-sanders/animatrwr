@@ -1,0 +1,243 @@
+//! Persistent resources for one view. The depth attachment belongs to Bevy
+//! and may change independently of the point and pose pages.
+use super::{
+    Character, ExtractedView, RenderDevice, RenderQueue, Views,
+    layout::{CHUNK, Reservation},
+    pipelines::{Entry, Ready, Slot},
+};
+use bevy::{
+    platform::collections::HashMap,
+    prelude::*,
+    render::{
+        render_resource::{
+            BindGroup, BindGroupEntry, BindGroupLayout, BindingResource, Buffer, BufferDescriptor,
+            BufferUsages, ComputePassDescriptor, RenderPassDescriptor, StoreOp,
+        },
+        renderer::{RenderContext, ViewQuery},
+        view::{ViewDepthStencilTexture, ViewTarget},
+    },
+};
+use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
+
+// Match shaders/raster/footprint.wesl. Unused fields in the staged,
+// one-layer variant are zero, including the outline shift.
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+struct Draw {
+    clip_from_world: Mat4,
+    world_from_local: Mat4,
+    size: UVec2,
+    point_start: u32,
+    centre_start: u32,
+    count: u32,
+    flags: u32,
+    phase: u32,
+    rank_start: u32,
+    outline_shift: [f32; 3],
+    outline_color: u32,
+    right: [f32; 3],
+    widths: u32,
+    up: [f32; 3],
+    samples: u32,
+}
+const _: () = assert!(size_of::<Draw>() == 208);
+
+pub(super) struct CameraPass {
+    pub reservation: Reservation,
+    pub composed: AtomicU32,
+    rect: UVec4,
+    pub(super) buffers: HashMap<Slot, Buffer>,
+    pub(super) ready: Ready,
+}
+
+impl CameraPass {
+    pub fn new(
+        device: &RenderDevice,
+        reservation: Reservation,
+        inputs: [Buffer; 2],
+        ready: Ready,
+    ) -> Self {
+        use Slot::{Draw, DrawSize, Points, Poses, Rect};
+        let [points, poses] = inputs;
+        let mut buffers = HashMap::new();
+        buffers.insert(Points, points);
+        buffers.insert(Poses, poses);
+        for (slot, size) in reservation.layout.buffers(reservation.size) {
+            let usage = if matches!(slot, Draw | Rect | DrawSize) {
+                BufferUsages::UNIFORM
+            } else {
+                BufferUsages::STORAGE
+            };
+            let buffer = device.create_buffer(&BufferDescriptor {
+                label: Some("Standard camera scratch"),
+                size,
+                usage: usage | BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            buffers.insert(slot, buffer);
+        }
+        Self {
+            reservation,
+            buffers,
+            ready,
+            rect: UVec4::ZERO,
+            composed: default(),
+        }
+    }
+
+    pub fn update(
+        &mut self,
+        queue: &RenderQueue,
+        view: &ExtractedView,
+        p: &PerspectiveProjection,
+        rows: &[Character],
+        counts: &[u32],
+    ) {
+        self.rect = view.viewport;
+        let layout = self.reservation.layout;
+        let camera = view.world_from_view.compute_transform();
+        let mut table = Vec::with_capacity(rows.len());
+        let mut paints = Vec::with_capacity(rows.len());
+        let mut ranges = Vec::with_capacity(layout.ranges as usize);
+        let mut jobs = Vec::with_capacity(layout.jobs as usize);
+        let mut first = 0;
+        for ((&row, &count), actor) in rows.iter().zip(counts).zip(0_u32..) {
+            let world = Mat4::from_cols(
+                row.world_from_local[0],
+                row.world_from_local[1],
+                row.world_from_local[2],
+                Vec4::W,
+            )
+            .transpose();
+            let draw = Draw {
+                clip_from_world: view.clip_from_view * camera.to_matrix().inverse(),
+                world_from_local: world,
+                size: self.rect.zw(),
+                point_start: row.point_offset,
+                centre_start: first,
+                count,
+                flags: row.packed_pose_palette_bias & super::super::FLAG_BONE_COLOR,
+                phase: 0,
+                rank_start: first,
+                outline_shift: [0.; 3],
+                outline_color: row.packed_outline_color,
+                right: camera.right().to_array(),
+                widths: row.packed_widths,
+                up: camera.up().to_array(),
+                samples: 4,
+            };
+            let depth = (world.w_axis.truncate() - camera.translation).dot(*camera.forward());
+            let point = half::f16::from_bits((row.packed_widths & 0xffff) as u16).to_f32() * 0.1;
+            let focal = f32::from(u16::try_from(self.rect.w).unwrap_or(u16::MAX)) * 0.5
+                / (p.fov * 0.5).tan();
+            let width = (0.25 * point * focal / depth.max(p.near)).clamp(1.25, 4.);
+            let style = [
+                width.to_bits(),
+                p.near.to_bits(),
+                row.packed_outline_color,
+                0,
+                u32::from(draw.flags != 0) << 31,
+            ];
+            table.push(draw);
+            paints.push(style);
+            ranges.extend((0..count.div_ceil(128)).map(|i| [actor, i * 128]));
+            for i in 0..count.div_ceil(CHUNK) {
+                let start = i * CHUNK;
+                jobs.push([
+                    row.point_offset + start,
+                    first + start,
+                    (count - start).min(CHUNK),
+                    row.packed_pose_palette_bias & super::super::POSE_SLOT_MASK,
+                ]);
+            }
+            first += count;
+        }
+        let region = [0, 0, layout.tiles.x, layout.tiles.y, 0, 0, layout.points, 0];
+        let write = |slot, bytes| queue.write_buffer(&self.buffers[&slot], 0, bytes);
+        write(Slot::Rect, bytemuck::bytes_of(&self.rect));
+        write(Slot::DrawSize, bytemuck::bytes_of(&table[0].size));
+        // Shading uses only the viewport of the first draw. Projection
+        // uses the entire table and one range per 128-point workgroup.
+        write(Slot::Draw, bytemuck::bytes_of(&table[0]));
+        write(Slot::Table, bytemuck::cast_slice(&table));
+        write(Slot::Ranges, bytemuck::cast_slice(&ranges));
+        write(Slot::Paint, bytemuck::cast_slice(&paints));
+        write(Slot::Region, bytemuck::bytes_of(&region));
+        write(Slot::Jobs, bytemuck::cast_slice(&jobs));
+    }
+
+    fn bind(
+        &self,
+        device: &RenderDevice,
+        layout: &BindGroupLayout,
+        entries: &[Entry],
+        depth: &ViewDepthStencilTexture,
+    ) -> BindGroup {
+        let entries = entries
+            .iter()
+            .map(|&(binding, slot, _)| {
+                let resource = if slot == Slot::Depth {
+                    BindingResource::TextureView(&depth.attachment.texture.default_view)
+                } else {
+                    self.buffers[&slot].as_entire_binding()
+                };
+                BindGroupEntry { binding, resource }
+            })
+            .collect::<Vec<_>>();
+        device.create_bind_group("Standard raster", layout, &entries)
+    }
+}
+
+pub(super) fn compose(
+    view: ViewQuery<(Entity, &ViewDepthStencilTexture, &ViewTarget)>,
+    views: Res<Views>,
+    device: Res<RenderDevice>,
+    mut ctx: RenderContext,
+) {
+    let (id, depth, target) = view.into_inner();
+    let Some(camera) = views.active(id) else {
+        return;
+    };
+    let encoder = ctx.command_encoder();
+    for slot in [Slot::Cursors, Slot::Status] {
+        encoder.clear_buffer(&camera.buffers[&slot], 0, None);
+    }
+    {
+        let mut pass = encoder.begin_compute_pass(&ComputePassDescriptor {
+            label: Some("Rasterise Standard voxels"),
+            ..default()
+        });
+        for (pipeline, bindings, groups) in &camera.ready.stages {
+            let group = camera.bind(
+                &device,
+                &pipeline.get_bind_group_layout(0).into(),
+                bindings,
+                depth,
+            );
+            pass.set_pipeline(pipeline);
+            pass.set_bind_group(0, &*group, &[]);
+            pass.dispatch_workgroups(groups.x, groups.y, groups.z);
+        }
+    }
+    let pipeline = &camera.ready.present;
+    let group = camera.bind(
+        &device,
+        &pipeline.get_bind_group_layout(0).into(),
+        camera.ready.bindings,
+        depth,
+    );
+    let mut pass = ctx.begin_tracked_render_pass(RenderPassDescriptor {
+        label: Some("Composite opaque Standard samples"),
+        color_attachments: &[Some(target.get_color_attachment())],
+        depth_stencil_attachment: Some(depth.get_attachment(StoreOp::Store)),
+        ..default()
+    });
+    let [x, y, w, h] = camera.rect.to_array();
+    pass.set_scissor_rect(x, y, w, h);
+    pass.set_render_pipeline(pipeline);
+    pass.set_bind_group(0, &group, &[]);
+    pass.draw(0..3, 0..1);
+    camera
+        .composed
+        .fetch_add(camera.reservation.layout.actors, Relaxed);
+}

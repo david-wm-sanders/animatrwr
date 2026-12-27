@@ -32,7 +32,7 @@ impl BoneBounds {
         )
     }
 
-    fn bind_boxes(&self) -> &[(usize, Aabb)] {
+    pub(super) fn bind_boxes(&self) -> &[(usize, Aabb)] {
         &self.0
     }
 
@@ -66,7 +66,7 @@ impl BoneBounds {
         Ok(corners)
     }
 
-    fn posed(&self, matrices: &[Mat4; MAX_BONES]) -> Aabb {
+    pub(super) fn posed(&self, matrices: &[Mat4; MAX_BONES]) -> Aabb {
         let mut min = Vec3A::INFINITY;
         let mut max = Vec3A::NEG_INFINITY;
         for &(bone, bounds) in self.0.iter() {
@@ -81,7 +81,7 @@ impl BoneBounds {
     }
 }
 
-fn padded(mut bounds: Aabb, transform: &GlobalTransform, size: f32) -> Option<Aabb> {
+pub(super) fn padded(mut bounds: Aabb, transform: &GlobalTransform, size: f32) -> Option<Aabb> {
     // The shader adds a world-space square after the character transform.
     // Its half diagonal encloses all corners for any camera orientation.
     let basis = transform.affine().matrix3;
@@ -135,28 +135,54 @@ pub(super) fn update_bounds(
         } else {
             boxes.posed(&skeleton.skin_matrices)
         };
-        for child in children.iter() {
-            let Ok((transform, appearance, current)) = draws.get_mut(child) else {
-                continue;
-            };
-            let bounds = appearance
-                .dimensions()
-                .ok()
-                .and_then(|d| padded(centers, transform, d.max_width()));
-            match (current, bounds) {
-                (Some(mut old), Some(new)) => {
-                    old.set_if_neq(new);
-                }
-                (None, Some(new)) => {
-                    commands.entity(child).insert(new);
-                }
-                // NoAutoAabb keeps singular or sheared transforms safely uncullable.
-                (Some(_), None) => {
-                    commands.entity(child).remove::<Aabb>();
-                }
-                (None, None) => {}
+        update_children(&mut commands, &mut draws, children, centers);
+    }
+}
+
+fn update_children(
+    commands: &mut Commands,
+    draws: &mut Query<RenderChild, With<SkinnedBillboard>>,
+    children: &Children,
+    centers: Aabb,
+) {
+    for child in children.iter() {
+        let Ok((transform, appearance, current)) = draws.get_mut(child) else {
+            continue;
+        };
+        let bounds = appearance
+            .dimensions()
+            .ok()
+            .and_then(|d| padded(centers, transform, d.max_width()));
+        match (current, bounds) {
+            (Some(mut old), Some(new)) => {
+                old.set_if_neq(new);
             }
+            (None, Some(new)) => {
+                commands.entity(child).insert(new);
+            }
+            // NoAutoAabb keeps singular or sheared transforms safely uncullable.
+            (Some(_), None) => {
+                commands.entity(child).remove::<Aabb>();
+            }
+            (None, None) => {}
         }
+    }
+}
+
+// The prototype caches model-space centres only. Child transforms and
+// appearance are still read at the usual point after propagation.
+#[cfg(test)]
+#[derive(Component, Default)]
+pub(crate) struct PosedCenters(pub Aabb);
+
+#[cfg(test)]
+pub(crate) fn apply_centers(
+    mut commands: Commands,
+    characters: Query<(&PosedCenters, &Children)>,
+    mut draws: Query<RenderChild, With<SkinnedBillboard>>,
+) {
+    for (centers, children) in &characters {
+        update_children(&mut commands, &mut draws, children, centers.0);
     }
 }
 

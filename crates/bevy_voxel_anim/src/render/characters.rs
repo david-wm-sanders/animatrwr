@@ -147,6 +147,11 @@ impl Default for CharacterTable {
 }
 
 impl CharacterTable {
+    #[cfg(feature = "compute-rasterisation")]
+    pub(super) fn extracted(&self, entity: Entity) -> Option<Character> {
+        self.requested.get(&entity).copied()
+    }
+
     pub(super) fn row_buffer(&self) -> Option<&bevy::render::render_resource::Buffer> {
         self.rows.buffer()
     }

@@ -1,0 +1,263 @@
+//! Plan 18 prototype. Production still schedules the serial system.
+use super::*;
+use crate::rotation::GuidePool;
+use crate::{BoneBounds, VoxelRenderSettings, bounds::PosedCenters};
+use bevy::{
+    ecs::{batching::BatchingStrategy, entity::EntityHashMap},
+    utils::Parallel,
+};
+use std::sync::Arc;
+
+#[derive(Default)]
+struct Worker {
+    sampler: PoseSampler,
+    completed: Vec<AnimationFinished>,
+    rows: usize,
+}
+
+#[derive(Resource, Default)]
+pub(crate) struct Workers {
+    pub(crate) batch: usize,
+    pub(crate) pool: Option<Arc<GuidePool>>,
+    locals: Parallel<Worker>,
+    pending: EntityHashMap<AnimationFinished>,
+}
+
+impl Workers {
+    // Resident guide structs and owned vectors only, excluding scratch,
+    // directory capacity, reference counts and allocation metadata.
+    pub(crate) fn guide_stats(&mut self) -> (usize, usize, usize) {
+        let mut builds = 0;
+        let mut count = 0;
+        let mut bytes = 0;
+        for worker in self.locals.iter_mut() {
+            builds += worker.sampler.builds;
+            let (n, size) = worker.sampler.payload_stats();
+            count += n;
+            bytes += size;
+        }
+        if let Some(pool) = &self.pool {
+            (count, bytes) = pool.stats();
+        }
+        (builds, count, bytes)
+    }
+
+    // Called outside timed sections. Idle workers can still retain guides.
+    pub(crate) fn stats(&mut self) -> (usize, usize, usize, usize) {
+        let mut active = 0;
+        let mut rows = 0;
+        let mut samplers = Vec::new();
+        for worker in self.locals.iter_mut() {
+            active += usize::from(worker.rows > 0);
+            rows += worker.rows;
+            samplers.push(&worker.sampler);
+        }
+        let (guides, bytes) = PoseSampler::cache_stats(&samplers);
+        (active, rows, guides, bytes)
+    }
+}
+
+impl Worker {
+    fn new(settings: RotationSettings, pool: Option<&Arc<GuidePool>>) -> Self {
+        let mut sampler = PoseSampler::new(settings);
+        sampler.pool = pool.cloned();
+        Self {
+            sampler,
+            ..default()
+        }
+    }
+}
+
+fn begin(
+    locals: &mut Parallel<Worker>,
+    pool: &mut Option<Arc<GuidePool>>,
+    settings: RotationSettings,
+) {
+    if let Some(shared) = pool.as_mut() {
+        Arc::get_mut(shared).unwrap().configure(settings);
+    }
+    for worker in locals.iter_mut() {
+        worker.rows = 0;
+        worker.sampler.configure(settings);
+        worker.sampler.pool.clone_from(pool);
+    }
+}
+
+fn publish(locals: &mut Parallel<Worker>, pool: &mut Option<Arc<GuidePool>>) {
+    if let Some(shared) = pool {
+        for worker in locals.iter_mut() {
+            worker.sampler.pool = None;
+        }
+        let shared = Arc::get_mut(shared).unwrap();
+        for worker in locals.iter_mut() {
+            shared.publish(&mut worker.sampler);
+        }
+        shared.finish();
+    }
+}
+
+// The standalone rasteriser owns a contiguous output instead of ECS roots.
+// Reuse exactly the same guide lifetime and publication as the live query.
+impl Workers {
+    pub(crate) fn fill_ranges(
+        &mut self,
+        mut poses: &mut [crate::poses::Pose],
+        fill: impl Fn(&mut PoseSampler, usize, &mut [crate::poses::Pose]) + Sync + Send,
+    ) {
+        use bevy::tasks::{ComputeTaskPool, ParallelSliceMut};
+        let settings = RotationSettings::default();
+        begin(&mut self.locals, &mut self.pool, settings);
+        poses.par_chunk_map_mut(ComputeTaskPool::get(), self.batch, |part, rows| {
+            let mut worker = self
+                .locals
+                .borrow_local_mut_or(|| Worker::new(settings, self.pool.as_ref()));
+            worker.rows += rows.len();
+            fill(&mut worker.sampler, part * self.batch, rows);
+        });
+        publish(&mut self.locals, &mut self.pool);
+    }
+}
+
+pub(crate) fn animate_parallel(
+    playback: Playback,
+    mut workers: ResMut<Workers>,
+    mut finished: MessageWriter<AnimationFinished>,
+    settings: Option<Res<VoxelRenderSettings>>,
+    mut query: Query<(Actor, Option<(&BoneBounds, &mut PosedCenters)>)>,
+) {
+    let Workers {
+        batch,
+        pool,
+        locals,
+        pending,
+    } = &mut *workers;
+    let strategy = if *batch == 0 {
+        BatchingStrategy::default()
+    } else {
+        BatchingStrategy::fixed(*batch)
+    };
+    let bypass = settings.is_some_and(|s| s.bypass_skinning);
+    let settings = playback.settings();
+    begin(locals, pool, settings);
+    query
+        .par_iter_mut()
+        .batching_strategy(strategy)
+        .for_each_init(
+            || locals.borrow_local_mut_or(|| Worker::new(settings, pool.as_ref())),
+            |worker, ((entity, mut pose, player, set, model, transition), bounds)| {
+                worker.rows += 1;
+                let actor = (entity, pose.reborrow(), player, set, model, transition);
+                if let Some(message) = playback.evaluate(&mut worker.sampler, actor) {
+                    worker.completed.push(message);
+                }
+                if let Some((boxes, mut centers)) = bounds {
+                    centers.0 = if bypass {
+                        boxes.posed(&[Mat4::IDENTITY; bevy_rwr_assets::MAX_BONES])
+                    } else {
+                        boxes.posed(&pose.skin_matrices)
+                    };
+                }
+            },
+        );
+
+    publish(locals, pool);
+
+    // A thread's completion order has no relation to ECS iteration order.
+    // Only revisit the query on frames where at least one clip ended.
+    for worker in locals.iter_mut() {
+        for message in worker.completed.drain(..) {
+            assert!(pending.insert(message.entity, message).is_none());
+        }
+    }
+    if !pending.is_empty() {
+        for ((entity, ..), _) in &query {
+            if let Some(message) = pending.remove(&entity) {
+                finished.write(message);
+                if pending.is_empty() {
+                    break;
+                }
+            }
+        }
+        assert!(pending.is_empty());
+    }
+}
+
+// Select the pool once per benchmark process. Bevy's pool is global.
+pub(crate) fn trial() -> Option<usize> {
+    use bevy::tasks::{ComputeTaskPool, TaskPoolBuilder};
+    let count: usize = std::env::var("RWR_POSE_WORKERS").unwrap().parse().unwrap();
+    assert!(count > 0);
+    let pool = ComputeTaskPool::get_or_init(|| TaskPoolBuilder::new().num_threads(count).build());
+    assert_eq!(
+        pool.thread_num(),
+        count,
+        "use bevy/multi_threaded and a fresh test process"
+    );
+    match std::env::var("RWR_POSE_BATCH").unwrap().as_str() {
+        "serial" => None,
+        "auto" => Some(0),
+        n => Some(n.parse().unwrap()),
+    }
+}
+
+#[test]
+fn completions_follow_query_order() {
+    use crate::plugin_tests::{arm, clips};
+    use bevy::tasks::{ComputeTaskPool, TaskPool};
+    ComputeTaskPool::get_or_init(TaskPool::new);
+    let mut world = World::new();
+    let mut models = Assets::default();
+    let model = models.add(arm());
+    let mut animations = Assets::default();
+    let mut library = clips();
+    library.clips[0].looped = false;
+    let duration = library.clips[0].end_time;
+    let clips = animations.add(library);
+    world.insert_resource(models);
+    world.insert_resource(animations);
+    world.init_resource::<Time>();
+    world
+        .resource_mut::<Time>()
+        .advance_by(std::time::Duration::from_millis(20));
+    world.init_resource::<Messages<AnimationFinished>>();
+    world.init_resource::<Workers>();
+    world.resource_mut::<Workers>().batch = 8;
+    let mut expected = Vec::new();
+    // Put every other player in a different table. Serial order then differs
+    // from entity allocation order even when workers happen to finish in order.
+    for i in 0..256 {
+        let mut actor = world.spawn((
+            SkeletonData::default(),
+            VoxelModelRef(model.clone()),
+            AnimationSet(clips.clone()),
+            ClipTransition::default(),
+            AnimationPlayer {
+                clip_name: "swing".into(),
+                time: if i % 3 == 0 { 0. } else { duration - 0.01 },
+                speed: 1.,
+                playing: true,
+            },
+        ));
+        if i % 2 != 0 {
+            actor.insert(Transform::IDENTITY);
+        }
+    }
+    for (entity, _, player, ..) in world.query::<Actor>().iter(&world) {
+        if player.time > 0. {
+            expected.push(entity);
+        }
+    }
+    for _ in 0..2 {
+        world.run_system_cached(animate_parallel).unwrap();
+        let messages: Vec<_> = world
+            .resource_mut::<Messages<AnimationFinished>>()
+            .drain()
+            .map(|message| {
+                assert_eq!(message.clip_name, "swing");
+                message.entity
+            })
+            .collect();
+        assert_eq!(messages, expected);
+        expected.clear();
+    }
+}

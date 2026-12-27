@@ -1,21 +1,21 @@
 //! Immutable point records in model-local order.
-use bevy::prelude::*;
+use bevy::{prelude::*, render::render_resource::ShaderType};
 use bevy_rwr_assets::{VoxelPoint, VoxelPosition};
 
-// Binding 0 has an 8-byte stride. Coordinates use nine bits each and the
+// VoxelPoint8 is the GPU record (8 bytes per point). Coordinates use nine bits each and the
 // remaining five bits of the first word select a validated stick.
 const _: () = assert!(bevy_rwr_assets::MAX_BONES <= 1 << 5);
 const _: () = assert!(VoxelPosition::MIN == -256 && VoxelPosition::MAX == 255);
 
 #[repr(C)]
-#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
-pub(super) struct VoxelGpuPoint {
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable, ShaderType)]
+pub(super) struct VoxelPoint8 {
     position_and_bone: u32,
     packed_color: u32,
 }
 
 pub(super) fn point_buffer_bytes(points: usize) -> usize {
-    points * size_of::<VoxelGpuPoint>()
+    points * size_of::<VoxelPoint8>()
 }
 
 #[expect(
@@ -27,14 +27,14 @@ pub(super) fn pack_color(rgba: [f32; 4]) -> u32 {
     u32::from_le_bytes(rgba.map(|channel| (channel.clamp(0.0, 1.0) * 255.0).round() as u8))
 }
 
-pub(super) fn pack_points(points: &[VoxelPoint]) -> Box<[VoxelGpuPoint]> {
+pub(super) fn pack_points(points: &[VoxelPoint]) -> Box<[VoxelPoint8]> {
     points
         .iter()
         .map(|point| {
             let [x, y, z] = (point.position.as_ivec3() - IVec3::splat(VoxelPosition::MIN))
                 .as_uvec3()
                 .to_array();
-            VoxelGpuPoint {
+            VoxelPoint8 {
                 position_and_bone: x | y << 9 | z << 18 | point.bone_index << 27,
                 packed_color: pack_color(point.color.to_f32_array()),
             }
@@ -69,7 +69,12 @@ mod tests {
             .collect();
         let packed = pack_points(&points);
         let data: &[u8] = bytemuck::cast_slice(&packed);
-        assert_eq!(size_of::<VoxelGpuPoint>(), 8);
+        assert_eq!(size_of::<VoxelPoint8>(), 8);
+        assert_eq!(align_of::<VoxelPoint8>(), 4);
+        assert_eq!(std::mem::offset_of!(VoxelPoint8, position_and_bone), 0);
+        assert_eq!(std::mem::offset_of!(VoxelPoint8, packed_color), 4);
+        assert_eq!(VoxelPoint8::min_size().get(), 8);
+        assert_eq!(<[VoxelPoint8; 2]>::min_size().get(), 16);
         assert_eq!(data.len(), points.len() * 8);
         for (point, record) in points.iter().zip(data.chunks_exact(8)) {
             let word = u32::from_le_bytes(record[..4].try_into().unwrap());

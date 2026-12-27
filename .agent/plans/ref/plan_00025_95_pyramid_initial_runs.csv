@@ -1,0 +1,19 @@
+backend,case,frames,peak_growth_mib,exit_code,recovered,stop_reason
+vulkan,a,3510,947,0,True,
+vulkan,a2,3510,733,0,True,
+vulkan,b,3510,890,0,True,
+vulkan,b2,3510,1000,0,True,
+vulkan,c,3509,2706,0,False,Recovery: VRAM did not return within 256 MiB of idle
+vulkan,noise,3510,798,0,True,
+vulkan,pilot-a,416,994,101,True,Incomplete workload or nonzero exit (101)
+vulkan,pilot-a2,426,994,0,True,
+vulkan,pilot-b,426,1006,0,True,
+vulkan,pilot-c,426,890,0,True,
+dx12,a,3516,684,0,True,
+dx12,a2,3516,798,0,True,
+dx12,b,3516,686,0,True,
+dx12,b2,3516,697,0,True,
+dx12,noise,3516,840,0,True,
+dx12,pilot-a2,436,951,0,True,
+dx12,pilot-b,436,952,0,True,
+dx12,pilot-c,437,944,0,True,

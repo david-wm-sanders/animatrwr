@@ -42,7 +42,7 @@ pub struct VoxelViewReport {
     pub available: Option<VoxelPath>,
     /// Whether CPU-counted indirect runs can be native.
     pub indirect_support: VoxelIndirectSupport,
-    /// Number of billboards in the view before checking bindings.
+    /// Visible billboards after fully hidden proximity draws are removed.
     pub expected: usize,
     /// Vertex-skinned direct draws.
     pub vertex: u32,
@@ -91,9 +91,17 @@ impl VoxelViewReport {
 
 /// Completed camera reports from the previous render schedule.
 #[derive(Resource, Default)]
-pub struct VoxelRenderStatus(Vec<VoxelViewReport>);
+pub struct VoxelRenderStatus(
+    Vec<VoxelViewReport>,
+    #[cfg(feature = "compute-rasterisation")] Vec<super::raster::VoxelRasterReport>,
+);
 
 impl VoxelRenderStatus {
+    /// Outcome of the previous frame's explicit Standard camera request.
+    #[cfg(feature = "compute-rasterisation")]
+    pub fn raster(&self, camera: Entity) -> Option<&super::raster::VoxelRasterReport> {
+        self.1.iter().find(|v| v.camera == camera)
+    }
     /// Find the last report for this main-world camera.
     pub fn view(&self, camera: Entity) -> Option<&VoxelViewReport> {
         self.0.iter().find(|r| r.camera == camera)
@@ -193,15 +201,29 @@ impl Counts {
         .fetch_add(n, Relaxed);
         self.calls.fetch_add(1, Relaxed);
     }
-    fn finish(&self, work: VoxelSkinningWork, issue: Option<VoxelRenderIssue>) -> VoxelViewReport {
+    fn finish(
+        &self,
+        work: VoxelSkinningWork,
+        issue: Option<VoxelRenderIssue>,
+        hidden: usize,
+        private: usize,
+    ) -> VoxelViewReport {
         let mut r = self.report;
+        r.expected = r.expected.saturating_sub(hidden);
         r.work = work;
         r.vertex = self.vertex.load(Relaxed);
         r.compute = self.compute.load(Relaxed);
         r.indirect = self.indirect.load(Relaxed);
         r.compacted = self.compacted.load(Relaxed);
         r.calls = self.calls.load(Relaxed);
-        if r.expected > 0 && !r.matches_request() && r.issue.is_none() {
+        // An intentional camera fade uses compute/direct for its private
+        // surface even if every opaque draw uses indirect submission.
+        let intentional = private > 0
+            && r.requested == VoxelPath::ComputeIndirect
+            && r.compute as usize == private
+            && r.vertex == 0
+            && r.submitted() == r.expected;
+        if !intentional && r.expected > 0 && !r.matches_request() && r.issue.is_none() {
             r.issue = Some(issue.unwrap_or_else(|| match r.active() {
                 None if r.submitted() == 0 => VoxelRenderIssue::Pending,
                 None if r.submitted() != r.expected => VoxelRenderIssue::Incomplete,
@@ -312,11 +334,15 @@ fn begin(
 }
 
 fn publish(
+    #[cfg(feature = "compute-rasterisation")] raster: Option<Res<super::raster::Views>>,
     mut main: ResMut<MainWorld>,
     audit: Option<Res<Audit>>,
+    surfaces: Option<Res<super::surface::Surfaces>>,
     prepared: Option<Res<super::skinning::Prepared>>,
 ) {
     let mut status = main.resource_mut::<VoxelRenderStatus>();
+    #[cfg(feature = "compute-rasterisation")]
+    status.1.clear();
     let Some(audit) = audit else {
         status.0.clear();
         return;
@@ -326,11 +352,28 @@ fn publish(
         .map(|p| (p.work, p.issue))
         .unwrap_or_default();
     // Reuse the vector while comparing each report with the same camera last frame.
-    let reports = audit
-        .views
-        .values()
-        .map(|counts| counts.finish(work, issue));
-    for (index, report) in reports.enumerate() {
+    let reports = audit.views.iter().map(|(&camera, counts)| {
+        let (hidden, private) = surfaces.as_ref().map_or((0, 0), |s| s.routes(camera));
+        (camera, counts.finish(work, issue, hidden, private))
+    });
+    for (index, (id, report)) in reports.enumerate() {
+        #[cfg(not(feature = "compute-rasterisation"))]
+        let _ = id;
+        #[cfg(feature = "compute-rasterisation")]
+        let report = if let Some(result) = raster.as_ref().and_then(|v| v.report(id, &report)) {
+            status.1.push(result);
+            if result.matches_request() {
+                VoxelViewReport {
+                    expected: 0,
+                    issue: None,
+                    ..report
+                }
+            } else {
+                report
+            }
+        } else {
+            report
+        };
         if let Some(offset) = status.0[index..]
             .iter()
             .position(|r| r.camera == report.camera)

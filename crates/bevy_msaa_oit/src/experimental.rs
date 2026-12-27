@@ -2,10 +2,11 @@
 //! The mesh renderer always selects [`ResolveShader::MeshOnly`]. The mixed
 //! variant binds a second input only on explicitly selected render views.
 
+mod rectangles;
 pub use crate::render::retained_outputs;
 use crate::{MsaaOitError, render::Report};
 use bevy::{
-    prelude::{Component, Entity, URect, World},
+    prelude::{Component, Entity, URect, UVec2, World},
     render::{
         render_resource::{
             BindGroup, BindGroupLayout, Buffer, BufferInitDescriptor, BufferUsages, CommandEncoder,
@@ -14,7 +15,41 @@ use bevy::{
         renderer::RenderDevice,
     },
 };
+pub use rectangles::CaptureGrid;
 use std::{any::TypeId, borrow::Cow};
+
+const INLINE: &str = "fn defer_replay(job: vec2u) -> bool { return false; }";
+
+/// Phase boundaries for timestamping every capture batch in a supervised view.
+#[derive(bevy::prelude::Resource)]
+pub struct BatchObserver(pub fn(&World, &mut CommandEncoder, BatchPoint));
+
+/// Marks the per-batch compute interval and the final per-view blend.
+pub enum BatchPoint {
+    /// Capture and header preparation are complete.
+    Resolve,
+    /// The batch has been resolved.
+    Resolved,
+    /// The final blend is ready.
+    Blend,
+    /// The blend has finished.
+    Done,
+}
+
+/// Optional Plan 25 split resolve for devices supporting indirect compute.
+/// Rebind the same provider data to the
+/// consumer's inferred layout without repeating the gather or submitting work.
+#[derive(Clone)]
+pub struct DeepQueue {
+    /// Try one subgroup per job. Unsupported devices use the scalar consumer.
+    pub cooperative: bool,
+    /// Job limit per batch. Excess samples finish inline.
+    pub capacity: std::num::NonZeroU32,
+    /// Bind the already gathered inputs to group 1 of the replay pipeline.
+    pub bind: fn(&World, Entity, &BindGroupLayout) -> BindGroup,
+    /// Optional verification-only `COPY_DST`, four words per batch (x, y, z, attempts).
+    pub evidence: Option<Buffer>,
+}
 
 /// One complete WGSL module with the same entry points in either variant.
 #[derive(Clone, Copy)]
@@ -62,12 +97,79 @@ impl ResolveShader<'_> {
     pub fn source(self) -> Cow<'static, str> {
         match self {
             Self::MeshOnly => Cow::Borrowed(concat!(
+                "const FRONT_REPLAY = false;\nconst REPLAY_WIDTH = 1u;\nconst ORIGIN_SLOTS = 128u;\n",
                 include_str!("mesh.wgsl"),
                 "\n",
-                include_str!("mesh_only.wgsl")
+                include_str!("mesh_only.wgsl"),
+                "\nfn defer_replay(job: vec2u) -> bool { return false; }"
             )),
-            Self::Mixed(input) => Cow::Owned(format!("{}\n{input}", include_str!("mesh.wgsl"))),
+            Self::Mixed(input) => Cow::Owned(Self::mixed_source(
+                input,
+                crate::gpu::MAX_TILES,
+                QueueReplay::default(),
+            )),
         }
+    }
+
+    /// Assemble the queued variant for pipeline creation and isolated shader probes.
+    pub fn mixed_source(input: &str, capacity: u32, replay: QueueReplay) -> String {
+        Self::queued_source(input, capacity, replay, false)
+    }
+
+    /// Select a single, fixed-size subgroup for the experimental consumer.
+    /// Do not assume a lane width on devices with variable-sized subgroups.
+    pub fn wave_width(device: &RenderDevice) -> Option<u32> {
+        let info = device.wgpu_device().adapter_info();
+        let width = info.subgroup_min_size;
+        let limits = device.limits();
+        (device
+            .features()
+            .contains(bevy::render::settings::WgpuFeatures::SUBGROUP)
+            && width == info.subgroup_max_size
+            && matches!(width, 16 | 32 | 64)
+            && limits.max_compute_workgroup_storage_size >= 32 * width + 16
+            && limits.max_compute_workgroups_per_dimension >= 1024)
+            .then_some(width)
+    }
+
+    /// Use the same consumer source for the isolated work probe and real batches.
+    pub fn wave_source(input: &str, capacity: u32, width: u32) -> String {
+        let base = Self::queued_source(input, capacity, QueueReplay::Eight, true);
+        format!(
+            "const LANES = {width}u;\n{base}\n{}",
+            include_str!("gpu/wave.wgsl")
+        )
+    }
+
+    pub(crate) fn queued_source(
+        input: &str,
+        capacity: u32,
+        replay: QueueReplay,
+        split: bool,
+    ) -> String {
+        let tail = if split {
+            include_str!("gpu/deep.wgsl")
+        } else {
+            INLINE
+        };
+        let front = replay == QueueReplay::NearestFirst;
+        let width = match replay {
+            QueueReplay::Single | QueueReplay::NearestFirst => 1,
+            QueueReplay::Four => 4,
+            QueueReplay::Eight => 8,
+        };
+        // Opt-in WGSL preamble for cooperative mixed providers. Their
+        // barrier must precede the edge return and all per-pixel traversal.
+        let mesh = include_str!("mesh.wgsl");
+        let hook = "// @prepare_workgroup";
+        let source = if input.lines().next() == Some(hook) {
+            Cow::Owned(mesh.replace(hook, "prepare_workgroup(vec3u(p, lane));"))
+        } else {
+            Cow::Borrowed(mesh)
+        };
+        format!(
+            "const FRONT_REPLAY = {front};\nconst REPLAY_WIDTH = {width}u;\nconst ORIGIN_SLOTS = {capacity}u;\n{source}\n{input}\n{tail}"
+        )
     }
 }
 
@@ -96,6 +198,8 @@ pub struct Bindings {
 pub trait FragmentProvider: Component {
     /// Device requirements for the provider's group 1.
     const BINDINGS: Bindings;
+    /// Exact replay for CPU tile lists. The registration type keys the pipeline cache.
+    const CPU_REPLAY: QueueReplay = QueueReplay::Single;
     /// Record the input work and bind its current buffers on the same encoder.
     const GATHER: Gather;
     /// Draw alone with no participating mesh, or over Bevy's ordinary meshes
@@ -110,10 +214,70 @@ pub trait FragmentProvider: Component {
 // Erase the type once at registration. No per-fragment Rust dispatch or
 // device handles here. Cached pipelines live in the device's Routes resource.
 pub(crate) struct Registration {
+    pub storage: u32,
     pub key: TypeId,
     pub shader: fn() -> String,
+    pub cpu_replay: QueueReplay,
     pub gather: Gather,
     pub standalone: Standalone,
+}
+
+/// Pixel origins (y, x) mapped to stable triangle indices for the capture pass.
+pub type TileLists = std::collections::BTreeMap<(u32, u32), Vec<u32>>;
+
+/// Verification hook. Inputs are grid dimensions and half-open tile rectangles
+/// in draw order. The last rectangle reserves cloud coverage without a draw ID.
+pub type TileBuilder = dyn Fn(UVec2, &[URect]) -> Result<TileLists, MsaaOitError> + Send + Sync;
+
+/// Plan 25 trial. Each batch covers consecutive tiles or a rectangular
+/// scissor. The GPU assigns dense slots within the batch.
+#[derive(Clone)]
+pub struct TileQueue {
+    /// One spill cursor and one pair of pixel coordinates per slot in the strip.
+    pub headers: Buffer,
+    /// One four-word dispatch per batch. Per-tile capture appends draw records.
+    pub commands: Buffer,
+    /// Per tile, the compact slot, first ID, retry selector and optional batch tag.
+    pub mapping: Buffer,
+    /// Bounded and exact lists. Rectangular capture leaves both unbound.
+    pub ids: [Buffer; 2],
+    /// Sticky rejection of the exact list, copied before any capture.
+    pub failed: Buffer,
+    /// False exercises the same lists with padded direct resolve.
+    pub indirect: bool,
+}
+
+/// Build a complete device-resident queue from the same projected rectangles.
+pub type QueueBuilder = dyn Fn(UVec2, &[URect]) -> Result<TileQueue, MsaaOitError> + Send + Sync;
+
+/// Optional producer recorded once on this view's encoder, before capture.
+/// The buffers and bindings must belong to this prepared view.
+pub type QueueRecorder = std::sync::Arc<dyn Fn(&mut CommandEncoder) + Send + Sync>;
+
+/// Plan 25 D.7. Return ready buffers or defer their construction to Bevy.
+pub type QueuePreparation = dyn Fn(UVec2, &[URect]) -> Result<(TileQueue, Option<QueueRecorder>), MsaaOitError>
+    + Send
+    + Sync;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum QueueCapture {
+    Tiles,
+    Masked,
+    Rectangles,
+}
+
+/// Exact traversal after the eight local keys overflow. Mesh-only views use Single.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum QueueReplay {
+    /// Select one farthest remaining contributor on each scan.
+    #[default]
+    Single,
+    /// Reverse the complete order and accumulate transmittance.
+    NearestFirst,
+    /// Select up to four contributors in reference order per scan.
+    Four,
+    /// Select up to eight contributors in reference order per scan.
+    Eight,
 }
 
 /// Select one extra provider on a render-world view. Without this component
@@ -122,6 +286,12 @@ pub(crate) struct Registration {
 pub struct ProviderView {
     pub(crate) input: &'static Registration,
     pub(crate) bounds: Option<URect>,
+    pub(crate) trial: Option<Box<TileBuilder>>,
+    pub(crate) queue: Option<(u32, Box<QueuePreparation>)>,
+    pub(crate) defer_bins: bool,
+    pub(crate) capture: QueueCapture,
+    pub(crate) replay: QueueReplay,
+    pub(crate) deep: Option<DeepQueue>,
 }
 
 impl ProviderView {
@@ -132,14 +302,107 @@ impl ProviderView {
         Ok(Self {
             input: const {
                 &Registration {
+                    storage: P::BINDINGS.storage,
                     key: TypeId::of::<P>(),
                     shader: P::shader,
+                    cpu_replay: P::CPU_REPLAY,
                     gather: P::GATHER,
                     standalone: P::STANDALONE,
                 }
             },
             bounds: None,
+            trial: None,
+            queue: None,
+            defer_bins: false,
+            capture: QueueCapture::Tiles,
+            replay: QueueReplay::default(),
+            deep: None,
         })
+    }
+
+    /// Compare nearest-first replay only for queued mixed samples exceeding
+    /// the eight local keys. The ordinary and fallback paths stay unchanged.
+    pub fn set_queue_front_replay(&mut self, enabled: bool) {
+        self.set_queue_replay(if enabled {
+            QueueReplay::NearestFirst
+        } else {
+            QueueReplay::Single
+        });
+    }
+
+    /// Choose an exact replay strategy without changing shallow samples.
+    pub fn set_queue_replay(&mut self, replay: QueueReplay) {
+        self.replay = replay;
+        self.deep = None;
+    }
+
+    /// Queue ninth-key overflows for eight-key replay. Insufficient binding or
+    /// dispatch limits keep replay inline. Changing strategy clears this trial.
+    pub fn set_deep_queue(&mut self, config: DeepQueue) {
+        self.replay = QueueReplay::Eight;
+        self.deep = Some(config);
+    }
+
+    /// Check an experimental list builder against the CPU bins on bounded
+    /// views before passing its lists to hardware capture. Full views bypass it.
+    pub fn set_tile_trial(&mut self, builder: Box<TileBuilder>) {
+        self.queue = None;
+        self.defer_bins = false;
+        self.trial = Some(builder);
+    }
+
+    /// Use GPU lists for bounded views. Full-view controls, insufficient
+    /// fragment budgets and builder capacity failures keep the CPU path.
+    pub fn set_queue_trial(&mut self, builder: Box<QueueBuilder>) {
+        self.set_queue_batch(32, builder);
+    }
+
+    /// Set the physical tiles per resolve, independently of the ID capacity
+    /// per tile. The builder must emit headers and commands for this width.
+    /// Unsupported widths or budgets leave the view on its CPU bins.
+    pub fn set_queue_batch(&mut self, width: u32, builder: Box<QueueBuilder>) {
+        self.set_queue_preparation(
+            width,
+            false,
+            Box::new(move |grid, spans| builder(grid, spans).map(|queue| (queue, None))),
+        );
+    }
+
+    /// Skip hardware capture outside the projected mesh spans for queued
+    /// views. Cloud reservations still participate in the compute resolve.
+    pub fn set_capture_mask(&mut self, enabled: bool) {
+        self.capture = if enabled {
+            QueueCapture::Masked
+        } else {
+            QueueCapture::Tiles
+        };
+    }
+
+    /// Draw original triangles once per rectangular batch. The queue producer
+    /// must use [`CaptureGrid`] and set mapping.w to batch + 1 for occupied
+    /// tiles and zero for unused entries on every build.
+    pub fn set_rectangular_capture(&mut self) {
+        self.capture = QueueCapture::Rectangles;
+    }
+
+    /// Prepare the experimental queue with optional same-encoder recording.
+    /// With deferred bins, a capacity rejection rebuilds the CPU fallback
+    /// from the projected spans before taking any mesh draws.
+    pub fn set_queue_preparation(
+        &mut self,
+        width: u32,
+        defer_bins: bool,
+        builder: Box<QueuePreparation>,
+    ) {
+        self.defer_bins = defer_bins;
+        self.trial = None;
+        self.queue = Some((width, builder));
+    }
+
+    /// Update the half-open cloud rectangle before this view's preparation.
+    /// Passing None restores full-view coverage without changing the provider.
+    pub fn set_bounds(&mut self, bounds: Option<URect>) {
+        self.bounds = bounds;
     }
 
     /// Restrict additional tiles to a conservative, half-open screen rectangle.
@@ -217,20 +480,81 @@ mod tests {
 /// Optional render-world CPU samples for the supervised single-view trial.
 /// Drain between windows. Leave absent in ordinary rendering and serial runs.
 #[derive(bevy::prelude::Resource, Default)]
-pub struct CpuProfile(std::sync::Mutex<Vec<(&'static str, f64)>>);
+pub struct CpuProfile {
+    samples: std::sync::Mutex<Vec<(&'static str, f64)>>,
+    bins: std::sync::Mutex<Option<BinSample>>,
+    pub(crate) queued_draws: std::sync::atomic::AtomicU32,
+    pub(crate) batch_instances: std::sync::atomic::AtomicU64,
+}
+
+enum BinSample {
+    Ready(BinCounts),
+    Deferred(Vec<URect>),
+}
+
+/// Conservative per-view counts from the single-view CPU probe.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BinCounts {
+    /// Triangle IDs across all mesh tile lists, including repeated IDs.
+    pub references: usize,
+    /// Tiles containing at least one triangle reference.
+    pub mesh: usize,
+    /// Distinct tiles after including the extra provider.
+    pub scheduled: usize,
+}
 
 impl CpuProfile {
+    /// Triangle instances sent by direct rectangular draws in the last capture.
+    pub fn batch_instances(&self) -> u64 {
+        self.batch_instances
+            .load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// Hardware draws encoded in the latest single-view tile capture.
+    pub fn queued_draws(&self) -> u32 {
+        self.queued_draws.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    pub(crate) fn record_bins(&self, counts: BinCounts) {
+        if let Ok(mut bins) = self.bins.lock() {
+            *bins = Some(BinSample::Ready(counts));
+        }
+    }
+
+    pub(crate) fn record_spans(&self, spans: Vec<URect>) {
+        if let Ok(mut bins) = self.bins.lock() {
+            *bins = Some(BinSample::Deferred(spans));
+        }
+    }
+
+    /// Last successful binning step. Reconstruct deferred coverage only when
+    /// explicitly requested outside the timing window.
+    pub fn last_bins(&self) -> Option<BinCounts> {
+        match self.bins.lock().ok()?.as_ref()? {
+            BinSample::Ready(counts) => Some(*counts),
+            BinSample::Deferred(spans) => {
+                let mut bins = crate::geometry::Bins::default();
+                let mesh = bins.populate(spans).ok()?;
+                Some(BinCounts {
+                    references: bins.tiles.values().map(Vec::len).sum(),
+                    mesh,
+                    scheduled: bins.tiles.len(),
+                })
+            }
+        }
+    }
+
     /// Record a completed host interval in milliseconds.
     pub fn record(&self, name: &'static str, start: std::time::Instant) {
         let ms = start.elapsed().as_secs_f64() * 1000.;
-        if let Ok(mut rows) = self.0.lock() {
+        if let Ok(mut rows) = self.samples.lock() {
             rows.push((name, ms));
         }
     }
 
     /// Take the measurements accumulated since the last call.
     pub fn take(&self) -> Vec<(&'static str, f64)> {
-        self.0
+        self.samples
             .lock()
             .map_or_else(|_| Vec::new(), |mut rows| std::mem::take(&mut *rows))
     }

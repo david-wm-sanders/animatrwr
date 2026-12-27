@@ -18,11 +18,22 @@ use bevy::{
 
 #[derive(SystemParam)]
 pub(super) struct ViewPipelines<'w> {
+    #[cfg(feature = "compute-rasterisation")]
+    raster: Option<Res<'w, super::raster::Views>>,
     skinning: Option<ResMut<'w, skinning::Pipelines>>,
     keys: Res<'w, ViewKeyCache>,
     cache: Res<'w, PipelineCache>,
     pipeline: Res<'w, BillboardPipeline>,
     variants: ResMut<'w, SpecializedRenderPipelines<BillboardPipeline>>,
+}
+
+// Phase membership is CPU state. Keep the removed entries across GPU
+// resource recreation so that an unchanged camera can fall back immediately.
+#[derive(Default)]
+pub(super) struct QueueHistory {
+    queued: MainEntityHashSet,
+    #[cfg(feature = "compute-rasterisation")]
+    suppressed: bevy::ecs::entity::EntityHashSet,
 }
 
 pub(super) fn queue_billboards(
@@ -32,11 +43,13 @@ pub(super) fn queue_billboards(
     mut candidates: Option<ResMut<super::visibility::Candidates>>,
     mut pipelines: ViewPipelines,
     dirty: Res<DirtySpecializations>,
-    mut queued: Local<MainEntityHashSet>,
+    mut history: Local<QueueHistory>,
 ) {
     if pipelines.pipeline.character_limit == 0 {
         return;
     }
+    #[cfg(feature = "compute-rasterisation")]
+    history.suppressed.retain(|camera| views.contains(*camera));
     let draw_function = draws.read().id::<DrawBillboard>();
     for (camera, view, entities) in &views {
         let id = view.retained_view_entity;
@@ -49,6 +62,23 @@ pub(super) fn queue_billboards(
                 .iter_mut()
                 .find(|v| v.camera == camera && !v.eligible.is_empty())
         });
+        #[cfg(feature = "compute-rasterisation")]
+        if pipelines.raster.as_ref().is_some_and(|v| v.owns(camera)) {
+            history.suppressed.insert(camera);
+            if let Some(candidate) = candidate {
+                candidate.eligible.clear();
+            }
+            if let Some(draws) = visible {
+                for &(_, main) in draws
+                    .removed_entities
+                    .iter()
+                    .chain(&draws.entities_cpu_culling)
+                {
+                    phase.remove(main);
+                }
+            }
+            continue;
+        }
         if visible.is_none() && candidate.is_none() {
             continue;
         }
@@ -68,7 +98,16 @@ pub(super) fn queue_billboards(
         }
         // Geometry and bindings are read at draw time, so missing assets don't
         // require retry queues.
-        for (&entity, &main) in dirty.iter_to_queue(id, visible, &default(), &mut queued) {
+        // Restore cached entries even when neither the camera nor actor moved.
+        #[cfg(feature = "compute-rasterisation")]
+        let restore = if history.suppressed.remove(&camera) {
+            visible.entities_cpu_culling.iter().copied().collect()
+        } else {
+            default()
+        };
+        #[cfg(not(feature = "compute-rasterisation"))]
+        let restore = default();
+        for (&entity, &main) in dirty.iter_to_queue(id, visible, &restore, &mut history.queued) {
             phase.remove(main);
             phase.add(
                 Opaque3dBatchSetKey {

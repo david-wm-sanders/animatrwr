@@ -9,40 +9,66 @@ use super::{
 use bevy::prelude::*;
 use bevy_rwr_assets::{AnimationClip, Keyframe, VoxelAnimationAsset, VoxelModelAsset};
 
+#[cfg(test)]
+pub(crate) mod parallel;
+
+type Actor = (
+    Entity,
+    &'static mut SkeletonData,
+    &'static mut AnimationPlayer,
+    &'static AnimationSet,
+    &'static VoxelModelRef,
+    &'static mut ClipTransition,
+);
+
+#[derive(bevy::ecs::system::SystemParam)]
+pub(super) struct Playback<'w> {
+    time: Res<'w, Time>,
+    models: Res<'w, Assets<VoxelModelAsset>>,
+    animations: Res<'w, Assets<VoxelAnimationAsset>>,
+    loop_mode: Option<Res<'w, LoopMode>>,
+    rotation: Option<Res<'w, RotationSettings>>,
+}
+
 pub(super) fn animate_skeletons(
-    time: Res<Time>,
-    models: Res<Assets<VoxelModelAsset>>,
-    animations: Res<Assets<VoxelAnimationAsset>>,
-    loop_mode: Option<Res<LoopMode>>,
-    (rotation, mut sampler): (Option<Res<RotationSettings>>, Local<PoseSampler>),
+    playback: Playback,
+    mut sampler: Local<PoseSampler>,
     mut finished: MessageWriter<AnimationFinished>,
-    mut query: Query<(
-        Entity,
-        &mut SkeletonData,
-        &mut AnimationPlayer,
-        &AnimationSet,
-        &VoxelModelRef,
-        &mut ClipTransition,
-    )>,
+    mut query: Query<Actor>,
 ) {
-    sampler.configure(rotation.as_deref().copied().unwrap_or_default());
-    let force_loop = loop_mode.as_ref().is_some_and(|mode| mode.0);
-    let loop_just_enabled = force_loop && loop_mode.is_some_and(|mode| mode.is_changed());
-    for (entity, mut skeleton, mut player, animation_set, model_ref, mut transition) in &mut query {
-        let Some(animation) = animations.get(&animation_set.0) else {
-            continue;
-        };
-        let Some(model) = models.get(&model_ref.0) else {
-            continue;
-        };
-        let Some(&clip_idx) = animation.name_to_index.get(&player.clip_name) else {
-            continue;
-        };
+    sampler.configure(playback.settings());
+    for actor in &mut query {
+        if let Some(message) = playback.evaluate(&mut sampler, actor) {
+            finished.write(message);
+        }
+    }
+}
+
+impl Playback<'_> {
+    fn settings(&self) -> RotationSettings {
+        self.rotation.as_deref().copied().unwrap_or_default()
+    }
+
+    // Each character owns its playback state. The caller decides when to
+    // publish completions and how long to retain the sampler's guides.
+    fn evaluate(
+        &self,
+        sampler: &mut PoseSampler,
+        (entity, mut skeleton, mut player, animation_set, model_ref, mut transition): bevy::ecs::query::QueryItem<'_, '_, Actor>,
+    ) -> Option<AnimationFinished> {
+        let animation = self.animations.get(&animation_set.0)?;
+        let model = self.models.get(&model_ref.0)?;
+        let &clip_idx = animation.name_to_index.get(&player.clip_name)?;
         let clip = &animation.clips[clip_idx];
         if clip.keyframes.is_empty() {
-            continue;
+            return None;
         }
-
+        let force_loop = self.loop_mode.as_ref().is_some_and(|mode| mode.0);
+        let loop_just_enabled = force_loop
+            && self
+                .loop_mode
+                .as_ref()
+                .is_some_and(DetectChanges::is_changed);
         if loop_just_enabled && let Some(start) = player.finished_clip_restart_time(clip) {
             player.time = start;
             player.playing = true;
@@ -54,22 +80,20 @@ pub(super) fn animate_skeletons(
                 &mut player.playing,
                 player.speed,
                 clip,
-                time.delta_secs(),
+                self.time.delta_secs(),
                 force_loop,
             )
         };
-        if completed {
-            finished.write(AnimationFinished {
-                entity,
-                clip_name: player.clip_name.clone(),
-            });
-        }
+        let message = completed.then(|| AnimationFinished {
+            entity,
+            clip_name: player.clip_name.clone(),
+        });
 
         let Some(pose) = sample(clip, player.time, player.playing, force_loop) else {
-            continue;
+            return message;
         };
         if let Some(outgoing) = transition.outgoing.as_mut() {
-            outgoing.elapsed += time.delta_secs();
+            outgoing.elapsed += self.time.delta_secs();
             if let Some(&old_idx) = animation.name_to_index.get(&outgoing.clip_name) {
                 let old_clip = &animation.clips[old_idx];
                 advance_clip(
@@ -77,7 +101,7 @@ pub(super) fn animate_skeletons(
                     &mut outgoing.playing,
                     outgoing.speed,
                     old_clip,
-                    time.delta_secs(),
+                    self.time.delta_secs(),
                     force_loop,
                 );
                 if let Some(old_pose) =
@@ -88,12 +112,13 @@ pub(super) fn animate_skeletons(
                     if amount >= 1.0 {
                         transition.outgoing = None;
                     }
-                    continue;
+                    return message;
                 }
             }
             transition.outgoing = None;
         }
         sampler.update_bones_blended(&mut skeleton, pose, pose, 1.0, model);
+        message
     }
 }
 
@@ -122,7 +147,12 @@ impl PoseSampler {
     }
 }
 
-fn sample(clip: &AnimationClip, time: f32, playing: bool, force_loop: bool) -> Option<Sample<'_>> {
+pub(super) fn sample(
+    clip: &AnimationClip,
+    time: f32,
+    playing: bool,
+    force_loop: bool,
+) -> Option<Sample<'_>> {
     let looping = clip.looped
         || (force_loop && clip.end_time > 0.0 && (playing || (time > 0.0 && time < clip.end_time)));
     Some(Sample {
@@ -206,7 +236,7 @@ fn surrounding_frames(
 }
 
 impl PoseSampler {
-    fn update_bones_blended(
+    pub(super) fn update_bones_blended(
         &mut self,
         skeleton: &mut SkeletonData,
         outgoing: Sample<'_>,

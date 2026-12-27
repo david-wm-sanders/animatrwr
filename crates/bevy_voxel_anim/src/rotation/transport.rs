@@ -3,6 +3,9 @@
 use super::{PoseSampler, Sample, Stick, TransportRange, swing, twist};
 use bevy::prelude::*;
 
+#[cfg(test)]
+pub(crate) mod shared;
+
 const MAX_GUIDES: usize = 32;
 const SUBDIVISIONS: usize = 256;
 
@@ -68,10 +71,20 @@ impl PoseSampler {
         if weight == 0. || sample.clip.keyframes.len() < 2 || sample.clip.end_time <= 0. {
             return base;
         }
+        #[cfg(test)]
+        if self.pool.is_some() {
+            return self
+                .shared_rotation(stick, sample, d, base, weight)
+                .unwrap_or(base);
+        }
         // Compare actual key content, including the endpoints of a reloaded asset.
         // The same path can be reused by every model with this bind direction.
         if let Some(guide) = self.guides.iter().rev().find(|g| g.matches(sample, stick)) {
             return guide.at(sample.time, d, base, weight);
+        }
+        #[cfg(test)]
+        {
+            self.builds += 1;
         }
         let Some(guide) = Guide::build(sample, stick, range) else {
             return base;
@@ -249,6 +262,25 @@ fn unwrap_phases(grid: &mut [(f32, f32)]) {
             grid[i].1 = last;
         }
         start = end;
+    }
+}
+
+// Guide storage only. Excludes allocator overhead and thread-local bookkeeping.
+#[cfg(test)]
+impl PoseSampler {
+    pub(crate) fn cache_stats(samplers: &[&Self]) -> (usize, usize) {
+        let mut count = 0;
+        let mut bytes = 0;
+        for sampler in samplers {
+            count += sampler.guides.len();
+            bytes += sampler.guides.capacity() * size_of::<Guide>();
+            for g in &sampler.guides {
+                bytes += (g.source.capacity() + g.path.capacity()) * size_of::<Key>()
+                    + g.rotations.capacity() * size_of::<Quat>()
+                    + g.phases.capacity() * size_of::<(f32, f32)>();
+            }
+        }
+        (count, bytes)
     }
 }
 

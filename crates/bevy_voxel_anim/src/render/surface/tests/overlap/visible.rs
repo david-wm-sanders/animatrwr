@@ -8,6 +8,7 @@ use dispatch::Dispatch;
 mod gather;
 mod reuse;
 mod review;
+pub(crate) use review::admission;
 mod sparse;
 mod tiles;
 use super::{
@@ -493,8 +494,8 @@ impl Scratch {
             Attachments {
                 owner: previous.owner.clone(),
                 depth: previous.depth.clone(),
-                bindings: None,
-                ready: None,
+                bindings: default(),
+                ready: default(),
             }
         } else {
             Attachments::new(device, extent)

@@ -8,7 +8,7 @@ mod overlap;
 mod policy;
 mod recovery;
 use recovery::{Attempt, FrameError, Recovery};
-mod shared;
+pub(crate) mod shared;
 use super::*;
 pub(in super::super) use shared::SharedBudget;
 use shared::Work;

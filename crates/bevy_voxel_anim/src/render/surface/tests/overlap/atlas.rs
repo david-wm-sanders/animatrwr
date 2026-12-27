@@ -201,7 +201,7 @@ impl Atlas {
             regions.into_iter().zip(views).map(|(region, id)| {
                 let ready = world.resource::<Surfaces>().views[&id]
                     .ready
-                    .as_ref()
+                    .first()
                     .unwrap();
                 (
                     region,

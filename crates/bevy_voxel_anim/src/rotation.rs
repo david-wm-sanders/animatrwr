@@ -4,8 +4,12 @@ use bevy::prelude::*;
 use bevy_rwr_assets::{AnimationClip, Keyframe};
 use std::{collections::VecDeque, fmt};
 
+#[cfg(test)]
+mod pose_controls;
 mod transport;
 use transport::Guide;
+#[cfg(test)]
+pub(crate) use transport::shared::Pool as GuidePool;
 
 /// How to orient a stick's off-axis voxels.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -85,6 +89,12 @@ impl fmt::Display for RotationSettings {
 pub struct PoseSampler {
     pub(super) settings: RotationSettings,
     guides: VecDeque<Guide>,
+    #[cfg(test)]
+    pub(crate) pool: Option<std::sync::Arc<GuidePool>>,
+    #[cfg(test)]
+    pending: VecDeque<std::sync::Arc<Guide>>,
+    #[cfg(test)]
+    pub(crate) builds: usize,
 }
 
 #[derive(Clone, Copy)]

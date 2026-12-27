@@ -3,6 +3,7 @@ mod controls;
 mod correctness;
 mod integration;
 mod motion;
+pub(crate) use motion::shared as admission;
 mod outlines;
 mod readback;
 mod uhd;
