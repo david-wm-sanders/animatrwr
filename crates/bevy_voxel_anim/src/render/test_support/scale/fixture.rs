@@ -169,6 +169,26 @@ impl Fixture {
             .collect()
     }
 
+    // Keep the global pose index across worker boundaries. Using the chunk's
+    // local index would restart the animation phase at every batch.
+    pub(crate) fn parallel_poses(
+        &self,
+        workers: &mut crate::animation::parallel::Workers,
+        model: &VoxelModelAsset,
+        clip: &AnimationClip,
+        seconds: f32,
+    ) -> Vec<[Mat4; MAX_BONES]> {
+        let mut output = vec![[Mat4::IDENTITY; MAX_BONES]; self.poses as usize];
+        workers.fill_ranges(&mut output, |sampler, start, rows| {
+            let range = u32::try_from(start).unwrap()..u32::try_from(start + rows.len()).unwrap();
+            let poses = self.sample_range(sampler, model, clip, seconds, range);
+            for (row, pose) in rows.iter_mut().zip(poses) {
+                *row = self.adapt(&pose);
+            }
+        });
+        output
+    }
+
     // Keep the control interleaved. Only the profiling replay collects
     // all raw rig matrices before adapting the synthetic patches.
     pub(crate) fn split_poses(

@@ -12,7 +12,7 @@ Use the accepted squash commit on `main` as the cleanup baseline. Preserve the c
 | --- | --- | --- |
 | [1](#stage-1--classify-the-research) | Inventory and coverage map | Complete |
 | [2](#stage-2--preserve-the-source) | A · Verified source archive | Complete · Checkpoint A approved |
-| [3](#stage-3--rescue-the-regression-suite) | C · Shallow tests and shared fixtures | [3A](#stage-3a--plugin-regressions), [3B](#stage-3b--shared-admission), [3C](#stage-3c--contour-and-effect-interfaces), [3D](#stage-3d--raster-coverage-and-depth-priority), [3E](#stage-3e--subgroup-compatibility), [3F](#stage-3f--view-admission-and-routing), [3G](#stage-3g--resident-inputs-and-resolution), [3H](#stage-3h--opaque-scene-depth), [3I](#stage-3i--scene-composition-and-fading), [3J](#stage-3j--mixed-scene-binning-and-tile-lists), [3K](#stage-3k--indirect-tile-queues), [3L](#stage-3l--stored-and-regenerated-winners), [3M](#stage-3m--tile-masks-and-compact-lists), [3N](#stage-3n--surface-projection-and-motion), [3O](#stage-3o--culling-and-depth-rejection), [3P](#stage-3p--scale-and-atlas-admission) and [3Q](#stage-3q--million-point-workloads) complete · Strategy profiles next · Checkpoint B pending |
+| [3](#stage-3--rescue-the-regression-suite) | C · Shallow tests and shared fixtures | [3A](#stage-3a--plugin-regressions), [3B](#stage-3b--shared-admission), [3C](#stage-3c--contour-and-effect-interfaces), [3D](#stage-3d--raster-coverage-and-depth-priority), [3E](#stage-3e--subgroup-compatibility), [3F](#stage-3f--view-admission-and-routing), [3G](#stage-3g--resident-inputs-and-resolution), [3H](#stage-3h--opaque-scene-depth), [3I](#stage-3i--scene-composition-and-fading), [3J](#stage-3j--mixed-scene-binning-and-tile-lists), [3K](#stage-3k--indirect-tile-queues), [3L](#stage-3l--stored-and-regenerated-winners), [3M](#stage-3m--tile-masks-and-compact-lists), [3N](#stage-3n--surface-projection-and-motion), [3O](#stage-3o--culling-and-depth-rejection), [3P](#stage-3p--scale-and-atlas-admission), [3Q](#stage-3q--million-point-workloads) and [3R](#stage-3r--strategy-profiles) complete · Surface overlap next · Checkpoint B pending |
 | [4](#stage-4--retire-experiments-in-batches) | Remove approved research and repair references | Pending |
 | [5](#stage-5--verify-and-review) | Behaviour, coverage and maintenance comparison | Pending · Checkpoint C |
 
@@ -482,7 +482,34 @@ All ten WGSL files moved byte-for-byte. Both cached resolve variants now check t
 - Each backend passed 27 projection comparisons before and after extraction. All four supervised processes recovered. Peak board growth was 220 MiB on Vulkan and 182 MiB on DX12. Logs are under `target/renderer-cleanup/e8bd413/`. No new GPU throughput measurements.
 - The inventories matched after eight moves and one added check. Ordinary and release passed 315 tests each, visibility-probe passed 318 and MSAA OIT passed 21. There are still 231 ignored plugin tests. Formatting and strict library Clippy passed. All 41 test Clippy diagnostics matched 3P.
 
-**3Q review pending.** Review the 15 ignored `fusion/strategy` controls next, particularly the 8D rendering and pose-scaling baselines.
+**3Q review approved.** Keep the remaining workload profiles for Checkpoint B.
+
+### Stage 3R — Strategy profiles
+
+- [x] Reconcile the 15 ignored entry points with the historical strategies. Identify which checks can run independently of the GPU timing harness.
+- [x] Preserve the 8D and Plan 18 controls. Extract the worker-local and shared-guide pose comparison for CPU verification.
+- [x] Check the inventories, preflight budgets, pose results and GPU pilot hashes. Record what stays with the research until Checkpoint B.
+
+**Scope · `9470031`.** Keep all 15 ignored [strategy profiles](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/tests/standalone/raster/tiles/compact/surface/review/timing/culling/cases/verify/million/tier/fusion/strategy.rs) with the historical runner until Checkpoint B. The `view` descendants have their own inventory rows. These entry points depend on clock queries, resident buffers and the alternatives they compare. Moving them wholesale would bring those dependencies into the ordinary suite.
+
+| Controls | What to preserve |
+| --- | --- |
+| `preflight_contour_search`, `preflight_tile_pair`, `preflight_adaptive_tiles` | CPU capacity checks for the actual experiment configurations. The [3P atlas checks](#stage-3p--scale-and-atlas-admission) cover layout and admission independently. |
+| `profile_contour_cost`, `profile_contour_compare`, `profile_wave_strategy` | Plan 38 dispatch, nearest-first, scan and fallback comparisons. Keep their device and forced-path setup together. |
+| `profile_tile_costs`, `profile_tile_pair`, `profile_adaptive_tiles` | Tile membership, subdivision, fixed and width-driven layouts. The four pair choices are `size`, `lanes`, `local` and `reuse`. |
+| `profile_depth_order`, `profile_quadrant_rejection`, `profile_shading_waves`, `profile_base_reads` | Comparison paths for ordering, depth rejection, wave cooperation and list addressing. Keep the [8D decision](plan_00025_compute_rasterisation.md#8d-review-setup) and the source snapshot. |
+| `profile_retained_scale`, `profile_pose_scale` | Preserve the [8D baseline](plan_00025_compute_rasterisation.md#8d-review-results) and [pose comparison](ref/plan_00018_pose_scale.csv). Keep these filters available for supervised replay. |
+
+**Permanent coverage.** The [new ordinary test](../../crates/bevy_voxel_anim/src/render/raster/tests/scale/poses.rs) uses the same [worker range code](../../crates/bevy_voxel_anim/src/render/test_support/scale/fixture.rs) as `profile_pose_scale`. Bend the bundled arm near reversal to exercise local transport. Across four phases, compare 500 independent clocks in batches of 16 against serial sampling, including the final four rows. Check the processed row count, exact matrix bytes and that live sharing builds and retains one guide. No installed assets or GPU required.
+
+**Verification · based on `9470031`.** Use the [3P release and supervisor settings](#stage-3p--scale-and-atlas-admission) with [8D’s pilot variables](plan_00025_compute_rasterisation.md#8d-review-results), `RWR_PAGES=1`, `RWR_SCALE=Dense` or `Many`, `RWR_POSE_WORKERS=1` and `RWR_POSE_BATCH=16`. Run each filter separately, with `RWR_FUSION_PILOT=1` throughout. Set `RWR_TILE_PAIR` only for the paired preflights. Repeat the Many pose pilot with `--features visibility-probe,bevy/statically-linked-dxc,bevy/multi_threaded` and 12 workers. Logs are under `target/renderer-cleanup/9470031/`.
+
+- The [historical 8D hashes](ref/plan_00025_review_hashes.csv) matched all 16 winner hashes and reference counts at 1080p. All 16 final image hashes already differed before extraction. The contour shader has changed since 8D. The comparison does not isolate the cause. Preserve the [3R pre-change hashes](ref/plan_00042_scale_hashes.csv) separately, one row per backend, shape and phase.
+- All 12 CPU preflights repeated exactly. On Vulkan and DX12 the five-actor and 500-actor pilots each ran four phases. All 96 results matched the pre-change centres, winners, reference counts and images across six paths. The scale pilot used reference, posed and all-visible paths. The pose pilot used serial, worker-local and live-shared guides.
+- All 24 additional threaded pose results matched. On each backend the local workers retained nine guides and the shared pool retained one. All 18 supervised processes recovered, with peak board growth of 526 MiB. These are correctness checks at one million points. No throughput retiming or larger grid runs.
+- The only inventory change was the new ordinary test, which also passed six threaded invocations. Ordinary and release passed 316 tests each, visibility-probe passed 319 and MSAA OIT passed 21. All 231 ignored tests remain. Formatting and strict library Clippy passed. Test Clippy reproduced the same 41 warnings.
+
+**3R review pending.** The skinning inventory has no unresolved rows. Start the surface review with `overlap` and its direct `visible` tests. Keep the deeper sparse trials separate.
 
 ## Stage 4 — Retire experiments in batches
 

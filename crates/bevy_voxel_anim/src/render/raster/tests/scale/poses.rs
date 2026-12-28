@@ -11,6 +11,51 @@ use bevy_rwr_assets::{MAX_BONES, parse_voxel_model};
 use std::{path::PathBuf, time::Instant};
 
 #[test]
+fn worker_pose_batches_match_serial_across_guide_modes() {
+    use crate::{
+        animation::parallel::Workers,
+        plugin_tests::{arm, clips},
+        rotation::GuidePool,
+    };
+    use bevy::{
+        math::Vec3,
+        tasks::{ComputeTaskPool, TaskPool},
+    };
+
+    ComputeTaskPool::get_or_init(TaskPool::new);
+    let model = arm();
+    let mut clip = clips().clips[0].clone();
+    // The example's normal 90° swing never needs a transport guide. Bring
+    // the forearm close to its reverse direction to exercise publication.
+    clip.keyframes[1].positions[2] = Vec3::new(0.3, 0.03, 0.);
+
+    let fixture = Fixture::million(Shape::Many, Geometry::Shared);
+    let mut serial = crate::PoseSampler::default();
+    let mut local = Workers::default();
+    let mut shared = Workers::default();
+    // 500 independent clocks leave four rows in the final batch.
+    local.batch = 16;
+    shared.batch = 16;
+    shared.pool = Some(GuidePool::new(true));
+    for step in 0..PHASE_COUNT {
+        let seconds = phase_seconds(&clip, step);
+        let expected = fixture.animate(&mut serial, &model, &clip, seconds);
+        assert_eq!(expected.len(), 500);
+        for workers in [&mut local, &mut shared] {
+            let actual = fixture.parallel_poses(workers, &model, &clip, seconds);
+            assert_eq!(workers.stats().1, expected.len());
+            assert!(
+                bytemuck::cast_slice::<_, u8>(&actual) == bytemuck::cast_slice::<_, u8>(&expected),
+                "pose rows diverged at phase {step}"
+            );
+        }
+    }
+    assert!(local.guide_stats().1 > 0);
+    let (builds, guides, _) = shared.guide_stats();
+    assert_eq!((builds, guides), (1, 1));
+}
+
+#[test]
 #[ignore = "8D.3.5 CPU comparison with installed vanilla rigs"]
 fn verify_pose_batches() {
     let (cowboy, clip) = running_cowboy();

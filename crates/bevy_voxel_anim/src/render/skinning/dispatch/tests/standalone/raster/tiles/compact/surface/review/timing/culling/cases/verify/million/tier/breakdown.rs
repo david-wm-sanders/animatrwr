@@ -170,16 +170,9 @@ pub(super) fn parallel_poses(
     } else {
         Cpu::default()
     };
-    let mut output = vec![[Mat4::IDENTITY; MAX_BONES]; case.fixture.jobs.len()];
-    pool.fill_ranges(&mut output, |sampler, start, rows| {
-        let range = count(start)..count(start + rows.len());
-        let poses =
-            case.fixture
-                .sample_range(sampler, &case.model, &case.clip, case.seconds(step), range);
-        for (row, pose) in rows.iter_mut().zip(poses) {
-            *row = case.fixture.adapt(&pose);
-        }
-    });
+    let output = case
+        .fixture
+        .parallel_poses(pool, &case.model, &case.clip, case.seconds(step));
     cpu.mark(|p| &mut p.sample);
     (output, cpu)
 }
