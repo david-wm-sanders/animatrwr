@@ -524,6 +524,76 @@ fn pair_with(subject: &str) -> (App, Entity, Entity, Entity) {
 }
 
 #[test]
+#[ignore = "supervised High visibility on the vanilla pair"]
+fn raster_fade_visibility() {
+    use bevy_voxel_anim::{
+        VoxelCount,
+        diagnostics::{VisibilityDiagnostics, VisibilityMode, VisibilityReading},
+    };
+
+    assert_eq!(profile(), "high");
+    let (mut app, cam, front, back) = pair();
+    let world = app.world_mut();
+    world.resource_mut::<VisibilityDiagnostics>().mode = VisibilityMode::Counts;
+    world
+        .entity_mut(cam)
+        .insert(bevy_voxel_anim::VoxelCameraFade);
+    world.entity_mut(front).insert(Visibility::Inherited);
+    let rear_points = world.get::<VoxelCount>(back).unwrap().0;
+    let both = rear_points + world.get::<VoxelCount>(front).unwrap().0;
+    for (distance, rear, opaque) in [
+        (35., true, both),
+        (22.5, true, rear_points),
+        (22.5, false, 0),
+        (10., false, 0),
+        (35., true, both),
+    ] {
+        app.world_mut().entity_mut(back).insert(if rear {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        });
+        app.world_mut()
+            .entity_mut(cam)
+            .insert(Transform::from_xyz(0., 27.5, distance));
+        // Publication trails the camera change. Allow the asynchronous
+        // counter to deliver its first readback for the new route.
+        for _ in 0..12 {
+            app.update();
+        }
+        let start = Instant::now();
+        while app.world().resource::<VisibilityDiagnostics>().reading == VisibilityReading::Pending
+        {
+            assert!(start.elapsed() < Duration::from_secs(3));
+            app.update();
+        }
+        let r = app
+            .world()
+            .resource::<VoxelRenderStatus>()
+            .view(cam)
+            .unwrap();
+        let reading = app.world().resource::<VisibilityDiagnostics>().reading;
+        eprintln!("F7 {distance} rear={rear} {r:?} {reading:?}");
+        assert_eq!(r.issue, None);
+        assert_eq!(r.compacted, r.indirect);
+        assert_eq!(r.has_indirect_fade(), distance > 15. && distance < 30.);
+        match reading {
+            VisibilityReading::Sample {
+                submitted,
+                retained,
+            } => {
+                assert_eq!(submitted as usize, opaque);
+                assert!(retained > 0 && retained <= submitted);
+            }
+            VisibilityReading::Bypassed => assert!(opaque == 0 && r.has_indirect_fade()),
+            VisibilityReading::Empty => assert!(opaque == 0 && r.expected == 0),
+            _ => panic!("unexpected F7 reading {reading:?}"),
+        }
+    }
+    gpu_benchmark::supervision::boundary(&mut app, "after").unwrap();
+}
+
+#[test]
 #[ignore = "supervised camera-proximity comparison on the vanilla pair"]
 fn raster_fade() {
     let (mut app, cam, front, back) = pair();

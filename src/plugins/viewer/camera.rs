@@ -25,7 +25,10 @@ use super::{
     stress_test,
 };
 use bevy_rwr_assets::VoxelModelAsset;
-use bevy_voxel_anim::{VoxelAnimSet, VoxelPath, VoxelRenderPreferences, components::VoxelModelRef};
+use bevy_voxel_anim::{
+    VoxelAnimSet, VoxelPath, VoxelRasterCamera, VoxelRasterIssue, VoxelRasterReport,
+    VoxelRenderPreferences, components::VoxelModelRef,
+};
 use rwr_catalog::integration::LoadedCatalog;
 
 pub(super) struct ViewerCameraPlugin;
@@ -285,9 +288,7 @@ pub(super) fn configure_camera_colour(
     adapter: Option<Res<RenderAdapter>>,
     preferences: Res<VoxelRenderPreferences>,
     benchmark: Option<Res<super::BenchmarkPreset>>,
-    #[cfg(feature = "compute-rasterisation")] raster: Option<
-        Res<bevy_voxel_anim::VoxelRasterBudget>,
-    >,
+    raster: Option<Res<bevy_voxel_anim::VoxelRasterBudget>>,
     mut exit: MessageWriter<AppExit>,
 ) {
     if preferences.path() == VoxelPath::VertexDirect {
@@ -319,7 +320,6 @@ pub(super) fn configure_camera_colour(
             .entity(*camera)
             .insert((settings, bevy_voxel_anim::VoxelStandardCamera));
     }
-    #[cfg(feature = "compute-rasterisation")]
     if raster.is_some() {
         let mut settings = Camera3d::default();
         settings.depth_texture_usages = (TextureUsages::from(settings.depth_texture_usages)
@@ -357,18 +357,32 @@ pub fn setup_scene(
     ));
 }
 
+/// An Ultra request without a marker failed the camera format check at startup.
+/// A marked camera can still be waiting for its first render report.
+pub(super) fn raster_issue(
+    marked: bool,
+    report: Option<&VoxelRasterReport>,
+) -> Option<VoxelRasterIssue> {
+    match report {
+        Some(r) if r.matches_request() => None,
+        Some(r) => Some(r.issue.unwrap_or(VoxelRasterIssue::Incomplete)),
+        None if marked => Some(VoxelRasterIssue::Pending),
+        None => Some(VoxelRasterIssue::Device),
+    }
+}
+
 /// Report the completed frame, not the existence of a camera marker. A private
 /// fade may be the only submission, so its direct draw is not a failed remap.
 fn report_profile(
     status: Res<bevy_voxel_anim::VoxelRenderStatus>,
-    camera: Single<Entity, With<ViewerCamera>>,
+    camera: Single<(Entity, Has<VoxelRasterCamera>), With<ViewerCamera>>,
     prefs: Res<VoxelRenderPreferences>,
-    #[cfg(feature = "compute-rasterisation")] budget: Option<
-        Res<bevy_voxel_anim::VoxelRasterBudget>,
-    >,
+    budget: Option<Res<bevy_voxel_anim::VoxelRasterBudget>>,
     mut last: Local<Option<(&'static str, &'static str, &'static str, &'static str)>>,
+    mut last_ultra: Local<Option<(Option<VoxelPath>, Option<VoxelRasterIssue>)>>,
 ) {
-    let Some(r) = status.view(*camera) else {
+    let (camera, marked) = *camera;
+    let Some(r) = status.view(camera) else {
         return;
     };
     let ordinary = match r.active() {
@@ -378,27 +392,28 @@ fn report_profile(
         Some(VoxelPath::GpuIndirect) => "gpu-indirect",
         None => "mixed-or-empty",
     };
-    #[cfg(feature = "compute-rasterisation")]
     if budget.is_some() {
-        let result = status.raster(*camera);
-        let route = if result.is_some_and(bevy_voxel_anim::VoxelRasterReport::matches_request) {
-            ("Ultra", "compute-raster", "Standard", "complete")
-        } else {
-            ("Ultra", ordinary, "Classic", "camera fallback")
-        };
-        if *last != Some(route) {
-            info!(
-                "graphics={} active={} outline={} reason={} raster={result:?}",
-                route.0, route.1, route.2, route.3
-            );
-            *last = Some(route);
+        let result = status.raster(camera);
+        let issue = raster_issue(marked, result);
+        let route = (r.active(), issue);
+        if *last_ultra != Some(route) && (r.expected > 0 || issue.is_none()) {
+            if let Some(reason) = issue {
+                info!(
+                    "graphics=Ultra active={ordinary} outline=Classic reason={reason:?} raster={result:?}"
+                );
+            } else {
+                info!(
+                    "graphics=Ultra active=compute-raster outline=Standard reason=complete raster={result:?}"
+                );
+            }
+            *last_ultra = Some(route);
         }
         return;
     }
     if !prefs.compacts_voxels() || r.expected == 0 {
         return;
     }
-    let route = if !status.standard(*camera) {
+    let route = if !status.standard(camera) {
         (
             "High",
             ordinary,

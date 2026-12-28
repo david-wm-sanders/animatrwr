@@ -8,8 +8,6 @@ publish = false
 workspace = true
 
 [features]
-# Opt-in Standard compute rasterisation on explicitly marked cameras.
-compute-rasterisation = []
 # Private render targets, ownership replay and instrumented camera sweeps.
 # Live compaction and asynchronous HUD counts are available without this feature.
 visibility-probe = []

@@ -286,6 +286,11 @@ fn prepare(
 ) {
     let views = &mut *views;
     views.routes.clear();
+    if requests.cameras.is_empty() {
+        // The last marker may have disappeared since extraction last frame.
+        views.states.clear();
+        return;
+    }
     // Keep *all* outgoing resources charged through the last admission,
     // even if a previous camera already replaced or dropped its pass.
     reserved.clear();

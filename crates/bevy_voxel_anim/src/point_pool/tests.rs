@@ -18,6 +18,21 @@ pub(crate) fn point(x: i32) -> VoxelPoint {
 }
 
 #[test]
+fn opacity_is_per_allocation_and_checked_before_quantisation() {
+    let mut pool = PointPool::default();
+    let mut buffers = Assets::default();
+    let solid = pool.allocate(&[point(0)], &mut buffers).unwrap();
+    let mut almost = point(1);
+    almost.color.alpha = 0.999;
+    let mixed = pool
+        .allocate(&[point(0), almost, point(2)], &mut buffers)
+        .unwrap();
+    assert_eq!(solid.id(), mixed.id());
+    assert!(solid.opaque());
+    assert!(!mixed.opaque());
+}
+
+#[test]
 fn device_limits_and_failed_allocations() {
     assert_eq!(page_limit(80, 47), 5);
     assert_eq!(page_limit(47, 80), 5);

@@ -3,7 +3,7 @@
 #[cfg(test)]
 pub(crate) mod tests;
 
-use super::point_buffer::{VoxelPoint8, pack_points};
+use super::point_buffer::{VoxelPoint8, pack_points_with_opacity};
 use super::{AllocationError, VoxelGeometryCache};
 use bevy::{
     prelude::*,
@@ -30,15 +30,13 @@ pub struct PointAllocation(Arc<Allocation>);
 struct Allocation {
     page: Arc<Handle<ShaderBuffer>>,
     offset: u32,
-    // Retain the packed bytes to repopulate a replacement render device.
-    #[cfg(feature = "compute-rasterisation")]
     opaque: bool,
+    // Retain the packed bytes to repopulate a replacement render device.
     records: Box<[VoxelPoint8]>,
     revision: u64,
 }
 
 impl PointAllocation {
-    #[cfg(feature = "compute-rasterisation")]
     pub(super) fn opaque(&self) -> bool {
         self.0.opaque
     }
@@ -164,12 +162,12 @@ impl PointPool {
         let end = offset
             .checked_add(count)
             .ok_or(AllocationError::RangeOverflow)?;
+        let (records, opaque) = pack_points_with_opacity(points);
         let allocation = Arc::new(Allocation {
             page: handle,
             offset,
-            #[cfg(feature = "compute-rasterisation")]
-            opaque: points.iter().all(|p| p.color.alpha >= 1.),
-            records: pack_points(points),
+            opaque,
+            records,
             revision,
         });
         page.slots.insert(

@@ -41,6 +41,9 @@ visibility-points = Retained point colours
 visibility-depth = Camera depth
 visibility-pending = Sampling visibility…
 visibility-bypassed = Visibility bypassed · Unfiltered indirect
+# Fading characters use a separate surface pass outside the visibility count.
+visibility-fade-excluded = Fading characters excluded
+visibility-fade-only = Only fading characters visible
 visibility-unavailable = Visibility unavailable · Fallback
 
 ## Package switching
@@ -117,6 +120,13 @@ benchmark-phase-grid-transitions = Grid transitions
 ## Renderer availability
 
 renderer-fallback = Graphics fallback
+# These titles appear above the fallback renderer used for this view.
+renderer-ultra-pending = Waiting for Ultra
+renderer-ultra-device = GPU limits prevent Ultra
+renderer-ultra-budget = Ultra memory budget exceeded
+renderer-ultra-view = Ultra unavailable for this view
+renderer-ultra-pipeline = Ultra shader failed
+renderer-ultra-incomplete = Ultra frame incomplete
 renderer-vertex = Using vertex skinning and direct draws
 renderer-compute = Using compute skinning and direct draws
 renderer-indirect = Using Classic outlines with indirect draws

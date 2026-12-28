@@ -465,12 +465,35 @@ fn saved_display_is_resolved_before_submission_validation_and_window_creation() 
         ))
         .is_err()
     );
-    std::fs::write(&file, "[display]\ngraphics='ultra' # keep\n").unwrap();
+    let original = "[display]\ngraphics='ultra' # keep\n";
+    std::fs::write(&file, original).unwrap();
+    for profile in [
+        GraphicsProfile::Auto,
+        GraphicsProfile::Low,
+        GraphicsProfile::Medium,
+        GraphicsProfile::High,
+    ] {
+        let args = format!("view --graphics {}", profile.key());
+        let mut forced = viewer_with_root(&args, || Some(root.path().into()));
+        let mut app = App::new();
+        crate::configure_settings(&mut app, &mut forced);
+        assert!(!forced.ultra);
+        assert_eq!(
+            app.world().resource::<ViewerPreferences>().graphics,
+            profile
+        );
+        assert_eq!(
+            app.world().resource::<ViewerSettings>().saved.graphics,
+            GraphicsProfile::Ultra
+        );
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), original);
+    }
     let (mut app, request) = open("view");
-    assert_eq!(request.ultra, cfg!(feature = "compute-rasterisation"));
+    assert!(request.ultra);
+    assert_eq!(request.requested, ("ultra", "auto"));
     assert_eq!(
-        request.requested.0,
-        if request.ultra { "ultra" } else { "high" }
+        app.world().resource::<ViewerPreferences>().graphics,
+        GraphicsProfile::Ultra
     );
     app.world_mut()
         .resource_mut::<ViewerSettings>()
@@ -532,7 +555,6 @@ fn viewer_receives_preferred_language_and_per_camera_range() {
         ("view", "en-GB"),
         ("view --graphics low", "en-GB"),
         ("view --graphics medium --submission gpu-indirect", "en-GB"),
-        #[cfg(feature = "compute-rasterisation")]
         ("view --graphics ultra", "en-GB"),
         ("--graphics medium --near-camera-fade", "en-GB"),
         (
@@ -1321,31 +1343,25 @@ fn ultra_is_a_camera_request_independent_of_billboard_submission() {
         "view --graphics ultra --submission auto",
         "view --graphics ultra --near-camera-fade",
     ] {
-        let command = format!("animatrwr {args}");
-        if cfg!(feature = "compute-rasterisation") {
-            let request = viewer(args);
-            assert!(request.ultra);
-            assert_eq!(request.requested, ("ultra", "auto"));
-            assert_eq!(
-                request.preferences.path(),
-                bevy_voxel_anim::VoxelPath::ComputeDirect
-            );
-            assert!(!request.preferences.compacts_voxels());
-        } else {
-            assert!(
-                parse_from(command.split_whitespace())
-                    .unwrap_err()
-                    .to_string()
-                    .contains("--features compute-rasterisation")
-            );
-        }
+        let request = viewer(args);
+        assert!(request.ultra);
+        assert_eq!(request.requested, ("ultra", "auto"));
+        assert_eq!(
+            request.preferences.path(),
+            bevy_voxel_anim::VoxelPath::ComputeDirect
+        );
+        assert!(!request.preferences.compacts_voxels());
     }
     for args in [
         "view --submission direct",
         "view --submission indirect",
+        "view --submission gpu-indirect",
+        "benchmark",
         "benchmark --headless",
         "benchmark --submission gpu-indirect",
         "render shot soldier_agent_female -o a.png",
+        "render sequence soldier_agent_female -o seq",
+        "render catalogue -o portraits",
         "packages list",
     ] {
         assert!(

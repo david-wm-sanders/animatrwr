@@ -164,9 +164,6 @@ fn configure_settings(app: &mut App, request: &mut ViewerRequest) {
     };
     let session = launch.resolve(saved, request.preferences);
     *window_size = (!session.fullscreen).then(|| session.window_size.into());
-    if graphics.is_none() && saved.graphics != session.graphics {
-        eprintln!("[settings] Ultra requires compute-rasterisation. Using High for this session.");
-    }
     app.insert_resource(launch)
         .insert_resource(*settings)
         .insert_resource(session);
@@ -257,7 +254,6 @@ fn benchmark_watchdog() -> std::sync::mpsc::Sender<()> {
 fn prepare_viewer(app: &mut App, request: &ViewerRequest) -> Result<(), SelectionError> {
     app.insert_resource(request.rotation);
     // The resolved Ultra profile opts the viewer camera into rasterisation.
-    #[cfg(feature = "compute-rasterisation")]
     if request.ultra {
         app.insert_resource(bevy_voxel_anim::VoxelRasterBudget(2 << 30));
     }

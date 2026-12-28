@@ -7,6 +7,14 @@ use bevy::{
 };
 use std::collections::{HashMap, HashSet};
 
+/// An unmarked host must never queue raster pipelines or own a dispatch.
+pub fn assert_unused(app: &App) {
+    let views = app.sub_app(RenderApp).world().resource::<Views>();
+    assert!(views.pipes.is_none());
+    assert!(views.routes.is_empty());
+    assert!(views.states.is_empty());
+}
+
 /// Logical per-pass scratch, excluding shared input pages and camera targets.
 pub fn scratch_bytes(app: &App, camera: Entity) -> Vec<u64> {
     let views = app.sub_app(RenderApp).world().resource::<Views>();

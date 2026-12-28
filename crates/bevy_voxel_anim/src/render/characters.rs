@@ -151,7 +151,6 @@ impl CharacterTable {
         self.rows.len()
     }
 
-    #[cfg(feature = "compute-rasterisation")]
     pub(super) fn extracted(&self, entity: Entity) -> Option<Character> {
         self.requested.get(&entity).copied()
     }

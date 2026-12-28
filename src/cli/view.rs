@@ -63,9 +63,7 @@ impl ViewArgs {
         .map_err(|err| clap::Error::raw(clap::error::ErrorKind::Io, err))?;
         let mut graphics = self.character.graphics;
         let explicit = graphics.profile;
-        graphics
-            .profile
-            .get_or_insert_with(|| settings.saved.graphics.supported());
+        graphics.profile.get_or_insert(settings.saved.graphics);
         let (package, rotation) = self.character.into_settings(discovery);
         let requested =
             model.is_some() || self.animation.is_some() || self.time.is_some() || self.paused;

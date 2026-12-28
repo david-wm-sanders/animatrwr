@@ -73,7 +73,9 @@ fn viewer(request: VoxelRenderPreferences, paused: bool) -> App {
 #[test]
 #[ignore = "requires Vulkan or DX12 indirect draws and the vanilla catalogue"]
 fn playing_partial_grid_keeps_refreshing_visibility_counts() {
+    use gpu_benchmark::supervision::{self, Phase};
     let mut app = viewer(VoxelRenderPreferences::compacted(), false);
+    supervision::install_if_supervised(&mut app);
     app.world_mut().resource_mut::<VisibilityDiagnostics>().mode = VisibilityMode::Counts;
     let mut entered = false;
     let mut frames = 0;
@@ -83,6 +85,7 @@ fn playing_partial_grid_keeps_refreshing_visibility_counts() {
     let observe = move |mut camera: Single<(Entity, &mut Transform), With<Camera3d>>,
                         status: Res<VoxelRenderStatus>,
                         live: Res<VisibilityDiagnostics>,
+                        phase: Option<ResMut<Phase>>,
                         mut grid: MessageWriter<ToggleGrid>,
                         mut exit: MessageWriter<AppExit>| {
         let Some(report) = status.view(camera.0) else {
@@ -90,6 +93,9 @@ fn playing_partial_grid_keeps_refreshing_visibility_counts() {
         };
         if !entered {
             if report.compacted == 1 {
+                if let Some(mut phase) = phase {
+                    *phase = Phase::Measuring;
+                }
                 grid.write(ToggleGrid);
                 entered = true;
             }
@@ -103,6 +109,10 @@ fn playing_partial_grid_keeps_refreshing_visibility_counts() {
         if frames <= 60 {
             return;
         }
+        assert!(
+            status.standard(camera.0),
+            "expected single-layer Standard draws"
+        );
         assert!(report.matches_request() && (2..266).contains(&report.compacted));
         sizes.insert(report.compacted);
         if let VisibilityReading::Sample {
@@ -123,6 +133,9 @@ fn playing_partial_grid_keeps_refreshing_visibility_counts() {
             assert!(sizes.len() > 1, "fixture did not exercise frustum changes");
             assert_eq!(missing, 0, "visibility dropped during playback");
             assert!(readings.len() > 1, "visibility froze during playback");
+            if let Some(mut phase) = phase {
+                *phase = Phase::Finished;
+            }
             exit.write(AppExit::Success);
         }
     };

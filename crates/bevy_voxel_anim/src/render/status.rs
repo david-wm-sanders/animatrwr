@@ -87,6 +87,17 @@ impl VoxelViewReport {
     pub fn matches_request(&self) -> bool {
         self.active() == Some(self.requested)
     }
+
+    /// An indirect view drew at least one fading surface separately.
+    /// Only the opaque members of this view participate in visibility compaction.
+    pub fn has_indirect_fade(&self) -> bool {
+        self.requested == VoxelPath::ComputeIndirect
+            && self.compute > 0
+            && self.vertex == 0
+            && self.submitted() == self.expected
+            // Counts::finish flags direct draws outside the private surface pass.
+            && self.issue.is_none()
+    }
 }
 
 /// Completed camera reports from the previous render schedule.
@@ -94,7 +105,7 @@ impl VoxelViewReport {
 pub struct VoxelRenderStatus(
     Vec<VoxelViewReport>,
     Option<Entity>,
-    #[cfg(feature = "compute-rasterisation")] Vec<super::raster::VoxelRasterReport>,
+    Vec<super::raster::VoxelRasterReport>,
 );
 
 impl VoxelRenderStatus {
@@ -103,7 +114,6 @@ impl VoxelRenderStatus {
         self.1 == Some(camera)
     }
     /// Outcome of the previous frame's explicit Standard camera request.
-    #[cfg(feature = "compute-rasterisation")]
     pub fn raster(&self, camera: Entity) -> Option<&super::raster::VoxelRasterReport> {
         self.2.iter().find(|v| v.camera == camera)
     }
@@ -223,11 +233,7 @@ impl Counts {
         r.calls = self.calls.load(Relaxed);
         // An intentional camera fade uses compute/direct for its private
         // surface even if every opaque draw uses indirect submission.
-        let intentional = private > 0
-            && r.requested == VoxelPath::ComputeIndirect
-            && r.compute as usize == private
-            && r.vertex == 0
-            && r.submitted() == r.expected;
+        let intentional = r.compute as usize == private && r.has_indirect_fade();
         if !intentional && r.expected > 0 && !r.matches_request() && r.issue.is_none() {
             r.issue = Some(issue.unwrap_or_else(|| match r.active() {
                 None if r.submitted() == 0 => VoxelRenderIssue::Pending,
@@ -340,14 +346,13 @@ fn begin(
 
 fn publish(
     standard: Option<Res<super::indirect::standard::Standard>>,
-    #[cfg(feature = "compute-rasterisation")] raster: Option<Res<super::raster::Views>>,
+    raster: Option<Res<super::raster::Views>>,
     mut main: ResMut<MainWorld>,
     audit: Option<Res<Audit>>,
     surfaces: Option<Res<super::surface::Surfaces>>,
     prepared: Option<Res<super::skinning::Prepared>>,
 ) {
     let mut status = main.resource_mut::<VoxelRenderStatus>();
-    #[cfg(feature = "compute-rasterisation")]
     status.2.clear();
     status.1 = None;
     let Some(audit) = audit else {
@@ -366,7 +371,6 @@ fn publish(
         if standard.as_ref().and_then(|s| s.presented()) == Some(id) {
             status.1 = Some(report.camera);
         }
-        #[cfg(feature = "compute-rasterisation")]
         let report = if let Some(result) = raster.as_ref().and_then(|v| v.report(id, &report)) {
             status.2.push(result);
             if result.matches_request() {

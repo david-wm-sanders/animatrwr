@@ -32,6 +32,9 @@ visibility-points = [Rétåïnéd·· pöïnt· çölöürs··]
 visibility-depth = [Çåmérå·· dépţh·]
 visibility-pending = [Såmplïng·· vïsïbïlïtý···…]
 visibility-bypassed = [Vïsïbïlïtý·· býpåsséd·· · Ünfïltéréd··· ïndïréçt··]
+# Fading characters use a separate surface pass outside the visibility count.
+visibility-fade-excluded = [Fådïng·· çhåråçtérs··· éxçlüdéd··]
+visibility-fade-only = [Önlý· fådïng·· çhåråçtérs··· vïsïblé··]
 visibility-unavailable = [Vïsïbïlïtý·· ünåvåïlåblé··· · Fållbåçk··]
 
 ## Package switching
@@ -88,6 +91,12 @@ benchmark-phase-grid-transitions = [Grïd· trånsïtïöns···]
 ## Renderer availability
 
 renderer-fallback = [Gråphïçs·· fållbåçk··]
+renderer-ultra-pending = [Wåïtïng·· för· Ûltrå··]
+renderer-ultra-device = [GPÛ· lïmïts·· prévënt·· Ûltrå··]
+renderer-ultra-budget = [Ûltrå·· mémöry·· bûdgét·· éxçéédéd···]
+renderer-ultra-view = [Ûltrå·· ûnåvåïlåblé··· för· thïs· vïéw·]
+renderer-ultra-pipeline = [Ûltrå·· shådér·· fåïléd··]
+renderer-ultra-incomplete = [Ûltrå·· fråmé·· ïnçömplété···]
 renderer-vertex = [Ûsïng· vértéx·· skïnnïng·· ånd· dïréçt·· dråws·]
 renderer-compute = [Ûsïng· çömpûté·· skïnnïng·· ånd· dïréçt·· dråws·]
 renderer-indirect = [Ûsïng·· Çlåssïç·· öûtlïnës·· wïth· ïndïréçt·· dråws·]

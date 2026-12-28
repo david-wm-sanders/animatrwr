@@ -68,7 +68,6 @@ fn camera_ranges_are_independent_and_require_the_fade_marker() {
     assert!(requests.0[&default_view][0].hidden);
     assert_eq!(requests.0[&custom_view][0].opacity, 0.5);
     assert!(!requests.0.contains_key(&disabled));
-    #[cfg(feature = "compute-rasterisation")]
     assert_eq!(
         requests.factors(custom_view).collect::<Vec<_>>(),
         [(draw, 0.5)]

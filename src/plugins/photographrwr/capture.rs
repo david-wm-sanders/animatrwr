@@ -394,17 +394,31 @@ mod tests {
     use super::*;
 
     #[test]
-    fn f12_and_headless_cameras_ignore_viewer_proximity() {
-        use bevy_voxel_anim::{VoxelCameraFade, VoxelCameraFadeRange};
+    fn f12_and_headless_cameras_ignore_viewer_proximity_and_contour_routes() {
+        use bevy_voxel_anim::{
+            VoxelCameraFade, VoxelCameraFadeRange, VoxelRasterBudget, VoxelRasterCamera,
+            VoxelStandardCamera,
+        };
 
-        for frozen_path in [Some(VoxelPath::VertexDirect), None] {
+        for frozen_path in [
+            Some(VoxelPath::VertexDirect),
+            Some(VoxelPath::ComputeDirect),
+            Some(VoxelPath::ComputeIndirect),
+            None,
+        ] {
             let mut app = App::new();
             if frozen_path.is_some() {
-                app.world_mut().spawn((
+                let mut viewer = app.world_mut().spawn((
                     Camera3d::default(),
                     VoxelCameraFade,
                     VoxelCameraFadeRange::default(),
                 ));
+                if frozen_path == Some(VoxelPath::ComputeDirect) {
+                    viewer.insert(VoxelRasterCamera);
+                    app.insert_resource(VoxelRasterBudget(2 << 30));
+                } else if frozen_path == Some(VoxelPath::ComputeIndirect) {
+                    viewer.insert(VoxelStandardCamera);
+                }
             }
             app.init_resource::<Preparation>()
                 .init_resource::<Assets<Image>>()
@@ -424,6 +438,8 @@ mod tests {
             assert_eq!(app.world().resource::<CaptureView>().camera, camera);
             assert!(app.world().get::<VoxelCameraFade>(camera).is_none());
             assert!(app.world().get::<VoxelCameraFadeRange>(camera).is_none());
+            assert!(app.world().get::<VoxelRasterCamera>(camera).is_none());
+            assert!(app.world().get::<VoxelStandardCamera>(camera).is_none());
         }
     }
 

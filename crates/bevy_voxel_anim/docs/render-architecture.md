@@ -59,10 +59,10 @@ Check `VoxelRenderStatus::standard(camera)` for completed presentation and the v
 
 ## Experimental Ultra camera
 
-With the `compute-rasterisation` feature, [animatrwr](../../../src/main.rs) opts the [interactive viewer camera](../../../src/plugins/viewer/camera.rs) into this route only for explicit Ultra with automatic submission. This includes interactive LAB BENCH. Timed benchmarks, F12 and Photographrwr keep their existing routes.
+[animatrwr](../../../src/main.rs) opts the [interactive viewer camera](../../../src/plugins/viewer/camera.rs) into this route only for explicit Ultra with automatic submission. This includes interactive LAB BENCH. Timed benchmarks, F12 and Photographrwr keep their existing routes.
 
 ```powershell
-cargo dev --features compute-rasterisation -- view soldier_cowboy_pink -a running --graphics ultra
+cargo dev -- view soldier_cowboy_pink -a running --graphics ultra
 ```
 
 ### One decision per camera
@@ -88,7 +88,7 @@ The CPU orders characters by main-world entity before assigning point ranks. Cha
 
 ### Opting in and checking the result
 
-Enable `compute-rasterisation` on the crate and install `VoxelAnimPlugin` as usual. The host sets one aggregate allowance in bytes and marks participating cameras.
+Install `VoxelAnimPlugin` as usual. Rasterisation is built in. The host sets one aggregate allowance in bytes and marks participating cameras.
 
 ```rust
 use bevy::camera::Hdr;

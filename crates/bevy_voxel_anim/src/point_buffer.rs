@@ -27,10 +27,14 @@ pub(super) fn pack_color(rgba: [f32; 4]) -> u32 {
     u32::from_le_bytes(rgba.map(|channel| (channel.clamp(0.0, 1.0) * 255.0).round() as u8))
 }
 
-pub(super) fn pack_points(points: &[VoxelPoint]) -> Box<[VoxelPoint8]> {
-    points
+/// Check source alpha during packing. Rounding a translucent point to 255
+/// must not make the allocation eligible for opaque rasterisation.
+pub(super) fn pack_points_with_opacity(points: &[VoxelPoint]) -> (Box<[VoxelPoint8]>, bool) {
+    let mut opaque = true;
+    let records = points
         .iter()
         .map(|point| {
+            opaque &= point.color.alpha >= 1.;
             let [x, y, z] = (point.position.as_ivec3() - IVec3::splat(VoxelPosition::MIN))
                 .as_uvec3()
                 .to_array();
@@ -39,7 +43,13 @@ pub(super) fn pack_points(points: &[VoxelPoint]) -> Box<[VoxelPoint8]> {
                 packed_color: pack_color(point.color.to_f32_array()),
             }
         })
-        .collect()
+        .collect();
+    (records, opaque)
+}
+
+#[cfg(test)]
+pub(super) fn pack_points(points: &[VoxelPoint]) -> Box<[VoxelPoint8]> {
+    pack_points_with_opacity(points).0
 }
 
 #[cfg(test)]

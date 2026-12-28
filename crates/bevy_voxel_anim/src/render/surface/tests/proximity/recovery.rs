@@ -437,5 +437,8 @@ fn camera_fade_recovery() {
         scene.manual_opacity();
     }
     scene.two_views();
+    if !scene.ultra {
+        crate::render::raster::audit::assert_unused(&scene.app);
+    }
     supervision::boundary(&mut scene.app, "after").unwrap();
 }

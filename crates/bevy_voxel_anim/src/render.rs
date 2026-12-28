@@ -10,7 +10,6 @@ mod extract;
 pub(crate) mod indirect;
 mod pipeline;
 mod queue;
-#[cfg(feature = "compute-rasterisation")]
 pub(crate) mod raster;
 mod shared_index_buffer;
 mod skinning;
@@ -145,9 +144,6 @@ fn register_paths(app: &mut App) {
     bevy::shader::load_shader_library!(app, "shaders/formats/voxel8.wesl");
     bevy::shader::load_shader_library!(app, "shaders/animation/skinning.wesl");
     bevy::shader::load_shader_library!(app, "shaders/common/colour.wesl");
-    if compute || cfg!(feature = "compute-rasterisation") {
-        bevy::asset::embedded_asset!(app, "skin_centres.wesl");
-    }
     let surfaces = matches!(
         request.path(),
         VoxelPath::ComputeDirect | VoxelPath::ComputeIndirect
@@ -192,33 +188,28 @@ pub(super) fn register(app: &mut App) {
         .world()
         .get_resource::<crate::VoxelRenderPreferences>()
         .is_some_and(|p| p.compacts_voxels());
-    if high || cfg!(feature = "compute-rasterisation") {
-        bevy::asset::embedded_asset!(app, "shaders/raster/camera.wesl");
-        #[cfg(feature = "compute-rasterisation")]
-        bevy::asset::embedded_asset!(app, "shaders/raster/distribute.wesl");
-        bevy::asset::embedded_asset!(app, "shaders/raster/contours.wesl");
-        if app.get_sub_app(RenderApp).is_some() {
-            bevy::shader::load_shader_library!(app, "shaders/raster/footprint.wesl");
-            bevy::shader::load_shader_library!(app, "shaders/raster/candidate.wesl");
-            bevy::shader::load_shader_library!(app, "shaders/raster/compact.wesl");
-            bevy::shader::load_shader_library!(app, "shaders/raster/atlas.wesl");
-        } else {
-            bevy::asset::embedded_asset!(app, "shaders/raster/footprint.wesl");
-            bevy::asset::embedded_asset!(app, "shaders/raster/candidate.wesl");
-            bevy::asset::embedded_asset!(app, "shaders/raster/compact.wesl");
-            bevy::asset::embedded_asset!(app, "shaders/raster/atlas.wesl");
-        }
-    }
-    // Asset-only hosts can load the billboard shader without a render world.
+    // A host can opt in after startup. Register the shared sources once
+    // without requesting any compute pipelines or per-view allocations.
+    bevy::asset::embedded_asset!(app, "skin_centres.wesl");
+    bevy::asset::embedded_asset!(app, "shaders/raster/camera.wesl");
+    bevy::asset::embedded_asset!(app, "shaders/raster/distribute.wesl");
+    bevy::asset::embedded_asset!(app, "shaders/raster/contours.wesl");
     bevy::asset::embedded_asset!(app, "skinned_billboard.wesl");
     if app.get_sub_app(RenderApp).is_none() {
         // Asset-only hosts may install ShaderLoader later. Embed without loading.
         bevy::asset::embedded_asset!(app, "shaders/formats/voxel8.wesl");
         bevy::asset::embedded_asset!(app, "shaders/animation/skinning.wesl");
         bevy::asset::embedded_asset!(app, "shaders/common/colour.wesl");
-        bevy::asset::embedded_asset!(app, "skin_centres.wesl");
+        bevy::asset::embedded_asset!(app, "shaders/raster/footprint.wesl");
+        bevy::asset::embedded_asset!(app, "shaders/raster/candidate.wesl");
+        bevy::asset::embedded_asset!(app, "shaders/raster/compact.wesl");
+        bevy::asset::embedded_asset!(app, "shaders/raster/atlas.wesl");
         return;
     }
+    bevy::shader::load_shader_library!(app, "shaders/raster/footprint.wesl");
+    bevy::shader::load_shader_library!(app, "shaders/raster/candidate.wesl");
+    bevy::shader::load_shader_library!(app, "shaders/raster/compact.wesl");
+    bevy::shader::load_shader_library!(app, "shaders/raster/atlas.wesl");
     app.add_plugins(SyncComponentPlugin::<BillboardDraw>::default());
     super::point_pool::register(app.sub_app_mut(RenderApp));
     if high {
@@ -227,7 +218,6 @@ pub(super) fn register(app: &mut App) {
         >::default());
     }
     register_paths(app);
-    #[cfg(feature = "compute-rasterisation")]
     raster::register(app);
     #[cfg(feature = "visibility-probe")]
     if app

@@ -11,7 +11,7 @@ fullscreen = true
 # Windowed width and height in physical pixels.
 window_size = [1280, 720]
 
-# Applied on restart. Choose auto, low, medium, high or ultra (compute build).
+# Applied on restart. Choose auto, low, medium, high or ultra.
 graphics = "auto"
 
 [camera]

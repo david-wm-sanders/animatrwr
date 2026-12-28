@@ -2,7 +2,6 @@
 //! synchronised update intervals and GPU timestamps. No window or input.
 #[cfg(feature = "visibility-probe")]
 mod outlines;
-#[cfg(feature = "compute-rasterisation")]
 mod raster;
 
 use super::*;

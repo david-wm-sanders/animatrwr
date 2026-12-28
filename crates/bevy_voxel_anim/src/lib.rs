@@ -38,7 +38,6 @@ mod rotation;
 mod strategy;
 pub use render::diagnostics;
 pub use render::indirect::standard::VoxelStandardCamera;
-#[cfg(feature = "compute-rasterisation")]
 pub use render::raster::{
     VoxelRasterBudget, VoxelRasterCamera, VoxelRasterIssue, VoxelRasterReport,
 };

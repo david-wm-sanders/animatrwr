@@ -530,21 +530,69 @@ fn profile_label(c: &Controls, profile: GraphicsProfile) -> String {
     }
 }
 
-fn active_profile(status: Option<&VoxelRenderStatus>, camera: Entity) -> Option<GraphicsProfile> {
+fn active_profile(
+    path: Option<bevy_voxel_anim::VoxelPath>,
+    standard: bool,
+    raster: Option<&bevy_voxel_anim::VoxelRasterReport>,
+) -> Option<GraphicsProfile> {
     use bevy_voxel_anim::VoxelPath;
-    let status = status?;
-    #[cfg(feature = "compute-rasterisation")]
-    if status
-        .raster(camera)
-        .is_some_and(bevy_voxel_anim::VoxelRasterReport::matches_request)
-    {
+    if raster.is_some_and(bevy_voxel_anim::VoxelRasterReport::matches_request) {
         return Some(GraphicsProfile::Ultra);
     }
-    let report = status.view(camera)?;
-    match report.active()? {
+    // High can mix indirect geometry with a direct private fade, or draw only the fade.
+    if standard {
+        return Some(GraphicsProfile::High);
+    }
+    match path? {
         VoxelPath::VertexDirect => Some(GraphicsProfile::Low),
-        VoxelPath::ComputeIndirect if status.standard(camera) => Some(GraphicsProfile::High),
         _ => Some(GraphicsProfile::Medium),
+    }
+}
+
+#[test]
+fn completed_frames_distinguish_ultra_recovery_from_hardware_standard() {
+    use crate::plugins::viewer::camera::raster_issue;
+    use bevy_voxel_anim::{VoxelPath, VoxelRasterIssue, VoxelRasterReport};
+    let mut report = VoxelRasterReport {
+        camera: Entity::PLACEHOLDER,
+        generation: 1,
+        frame: 1,
+        expected: 1,
+        composed: 0,
+        hidden: 0,
+        partial: 0,
+        billboards: 1,
+        fallback: Some(VoxelPath::ComputeDirect),
+        issue: Some(VoxelRasterIssue::Budget),
+    };
+    assert_eq!(raster_issue(true, Some(&report)), report.issue);
+    assert_eq!(
+        active_profile(report.fallback, false, Some(&report)),
+        Some(GraphicsProfile::Medium)
+    );
+    report.issue = None;
+    report.fallback = None;
+    report.billboards = 0;
+    assert_eq!(
+        raster_issue(true, Some(&report)),
+        Some(VoxelRasterIssue::Incomplete)
+    );
+    assert_eq!(active_profile(None, false, Some(&report)), None);
+    report.composed = 1;
+    assert_eq!(raster_issue(true, Some(&report)), None);
+    assert_eq!(
+        active_profile(None, false, Some(&report)),
+        Some(GraphicsProfile::Ultra)
+    );
+    for path in [
+        Some(VoxelPath::ComputeDirect),
+        Some(VoxelPath::ComputeIndirect),
+        None,
+    ] {
+        assert_eq!(
+            active_profile(path, true, None),
+            Some(GraphicsProfile::High)
+        );
     }
 }
 
@@ -671,10 +719,6 @@ impl Draft {
         let mut parts = vec![source, c.msg_settings_default(&default)];
         if forced {
             parts.push(c.msg_settings_launch());
-        }
-        let graphics = self.values().graphics;
-        if field == Field::Graphics && graphics != graphics.supported() {
-            parts.push(c.msg_settings_graphics_unavailable());
         }
         parts.join("  ·  ")
     }
@@ -894,14 +938,25 @@ fn select_page(widgets: &mut Widgets, category: Category, focus: &mut InputFocus
 
 fn refresh(
     mut commands: Commands,
-    (draft, c, launch): (Res<Draft>, Res<Controls>, Res<ViewerOverrides>),
+    (draft, c, launch, session): (
+        Res<Draft>,
+        Res<Controls>,
+        Res<ViewerOverrides>,
+        Res<ViewerPreferences>,
+    ),
     mut focus: ResMut<InputFocus>,
     status: Option<Res<VoxelRenderStatus>>,
     camera: Single<Entity, With<ViewerCamera>>,
     mut widgets: Widgets,
     mut last_profile: Local<Option<GraphicsProfile>>,
 ) {
-    let active = active_profile(status.as_deref(), *camera);
+    let active = status.as_deref().and_then(|status| {
+        active_profile(
+            status.view(*camera)?.active(),
+            status.standard(*camera),
+            status.raster(*camera),
+        )
+    });
     if !draft.is_changed() && !c.is_changed() && *last_profile == active {
         return;
     }
@@ -922,7 +977,9 @@ fn refresh(
                 let name =
                     active.map_or_else(|| c.msg_settings_graphics_wait(), |p| profile_label(&c, p));
                 format!(
-                    "{}  ·  {name}     {}  ·  {}\n{}",
+                    "{}  ·  {}     {}  ·  {name}     {}  ·  {}\n{}",
+                    c.msg_settings_graphics_requested(),
+                    profile_label(&c, session.graphics),
                     c.msg_settings_graphics_active(),
                     c.msg_settings_graphics_saved(),
                     profile_label(&c, draft.original.graphics),

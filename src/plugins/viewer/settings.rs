@@ -30,7 +30,6 @@ const SCHEMA: u32 = 1;
 pub(super) const MAX_OPAQUE: f32 = Grid::SPACING / 2.;
 
 /// User-facing profiles shared by the settings document and the command line.
-/// Ultra is always readable, even when this build cannot request it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, clap::ValueEnum)]
 #[serde(rename_all = "lowercase")]
 pub enum GraphicsProfile {
@@ -43,8 +42,7 @@ pub enum GraphicsProfile {
     Medium,
     /// Compact voxels before indirect drawing in view and benchmark only.
     High,
-    /// Experimental tiled compute rasterisation in view only. Requires the compute-rasterisation feature.
-    #[cfg_attr(not(feature = "compute-rasterisation"), value(hide = true))]
+    /// Experimental tiled compute rasterisation in view only.
     Ultra,
 }
 
@@ -60,13 +58,11 @@ impl GraphicsProfile {
         }
     }
 
-    /// A saved Ultra profile can be shared across builds.
+    /// All profiles are built in. Device support is checked per view at runtime.
+    #[deprecated(note = "Use the requested profile directly. All profiles are built in.")]
     #[must_use]
     pub const fn supported(self) -> Self {
-        match self {
-            Self::Ultra if !cfg!(feature = "compute-rasterisation") => Self::High,
-            other => other,
-        }
+        self
     }
 }
 
@@ -100,7 +96,7 @@ impl ViewerOverrides {
         ViewerPreferences {
             fullscreen: self.window_size.is_none() && saved.fullscreen,
             window_size: self.window_size.unwrap_or(saved.window_size),
-            graphics: self.graphics.unwrap_or_else(|| saved.graphics.supported()),
+            graphics: self.graphics.unwrap_or(saved.graphics),
             vsync: self.vsync.unwrap_or(saved.vsync),
             language: self.language.or(saved.language),
             near_camera_fade: self.near_camera_fade.unwrap_or(saved.near_camera_fade),

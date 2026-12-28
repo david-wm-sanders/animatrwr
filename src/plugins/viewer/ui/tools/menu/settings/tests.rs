@@ -614,6 +614,29 @@ fn exit_flushes_only_pending_inspection_choices() {
 }
 
 #[test]
+fn graphics_labels_keep_the_launch_request_separate_from_the_saved_preference() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("settings.toml");
+    let original = "[display]\ngraphics = 'ultra' # keep\n";
+    fs::write(&path, original).unwrap();
+    let mut app = viewer(load(&path), false);
+    app.world_mut().resource_mut::<ViewerOverrides>().graphics = Some(GraphicsProfile::Medium);
+    app.world_mut().resource_mut::<ViewerPreferences>().graphics = GraphicsProfile::Medium;
+    hotkey(&mut app);
+    let world = app.world_mut();
+    assert!(
+        world
+            .query::<&Text>()
+            .iter(world)
+            .any(|text| text.contains("Requested  ·  Medium")
+                && text.contains("Active  ·  Waiting for a frame")
+                && text.contains("Saved  ·  Ultra"))
+    );
+    press(&mut app, Action::Cancel);
+    assert_eq!(fs::read_to_string(&path).unwrap(), original);
+}
+
+#[test]
 fn window_preview_rolls_back_and_graphics_wait_for_restart() {
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("settings.toml");

@@ -35,13 +35,13 @@ pub enum VisibilityReading {
     Pending,
     /// No visible members.
     Empty,
-    /// Ordinary indirect commands without compaction.
+    /// No compacted commands, including views containing only fading surfaces.
     Bypassed,
     /// A different path drew the view or readback failed.
     Unavailable,
-    /// Count original points once across both draw layers.
+    /// Count original points once regardless of the number of draw layers.
     Sample {
-        /// Points submitted after character culling.
+        /// Opaque points submitted to compaction after character culling.
         submitted: u32,
         /// Points retained by compaction for the same frame.
         retained: u32,
@@ -64,6 +64,7 @@ pub(in crate::render) struct Live {
     previous_transform: Option<GlobalTransform>,
     sampled_transform: Option<GlobalTransform>,
     sampled_draw: Option<Entity>,
+    fading: bool,
     last: Option<Instant>,
     pending: Option<Arc<OnceLock<VisibilityReading>>>,
     discard: bool,
@@ -110,12 +111,21 @@ impl Live {
             .and_then(|(id, ..)| reports.view(id))
             .or_else(|| reports.views().iter().find(|r| r.indirect > 0))
             .or_else(|| reports.views().first());
+        // Never relabel an all-opaque sample as excluding a fading character
+        // (or vice versa). Ordinary frustum changes can still reuse a sample.
+        let fading = report.is_some_and(crate::VoxelViewReport::has_indirect_fade);
+        if self.fading != fading {
+            self.fading = fading;
+            self.invalidate();
+            self.last = None;
+        }
         let reading = match report {
             None => VisibilityReading::Pending,
             Some(r) if r.expected == 0 => VisibilityReading::Empty,
-            Some(r) if r.matches_request() && r.compacted == 0 => VisibilityReading::Bypassed,
+            Some(r) if !r.matches_request() && !fading => VisibilityReading::Unavailable,
+            Some(r) if r.compacted == 0 => VisibilityReading::Bypassed,
             // Validate the current path, not the size of a different frame's snapshot.
-            Some(r) if r.matches_request() && r.compacted == r.indirect => self.reading,
+            Some(r) if r.compacted == r.indirect => self.reading,
             Some(_) => VisibilityReading::Unavailable,
         };
         if !matches!(
@@ -131,6 +141,7 @@ impl Live {
         &mut self,
         view: &ExtractedView,
         members: &[Member],
+        expected_layers: u32,
         device: &RenderDevice,
         encoder: &mut CommandEncoder,
         commands: &Buffer,
@@ -183,7 +194,7 @@ impl Live {
                     .slice(..)
                     .get_mapped_range()
                     .map_or(VisibilityReading::Unavailable, |bytes| {
-                        decode(&jobs, &bytes)
+                        decode(&jobs, &bytes, expected_layers)
                     });
                 read.unmap();
                 counts
@@ -197,7 +208,7 @@ impl Live {
 
 type Command = [u32; super::compaction::COMMAND_WORDS];
 
-fn decode(members: &[Member], bytes: &[u8]) -> VisibilityReading {
+fn decode(members: &[Member], bytes: &[u8], expected_layers: u32) -> VisibilityReading {
     let Ok(commands) = bytemuck::try_cast_slice::<_, Command>(bytes) else {
         return VisibilityReading::Unavailable;
     };
@@ -208,7 +219,7 @@ fn decode(members: &[Member], bytes: &[u8]) -> VisibilityReading {
     for (job, &[indices, layers, first, base, instance]) in members.iter().zip(commands) {
         if indices > job.index_count
             || !indices.is_multiple_of(6)
-            || (layers, first, base, instance) != (2, 0, 0, job.slot * 2)
+            || (layers, first, base, instance) != (expected_layers, 0, 0, job.slot * 2)
         {
             return VisibilityReading::Unavailable;
         }
@@ -233,14 +244,19 @@ mod tests {
             index_count,
         };
         let jobs = [member(2, 60), member(0, 24), member(1, 12)];
-        let mut commands: [Command; 3] = [[18, 2, 0, 0, 4], [0, 2, 0, 0, 0], [12, 2, 0, 0, 2]];
-        let read = |cmds: &[Command]| decode(&jobs, bytemuck::cast_slice(cmds));
+        let mut commands: [Command; 3] = [[18, 1, 0, 0, 4], [0, 1, 0, 0, 0], [12, 1, 0, 0, 2]];
+        let read = |cmds: &[Command]| decode(&jobs, bytemuck::cast_slice(cmds), 1);
+        let expected = VisibilityReading::Sample {
+            submitted: 16,
+            retained: 5,
+        };
+        assert_eq!(read(&commands), expected);
+        let classic = commands.map(|[n, _, first, base, slot]| [n, 2, first, base, slot]);
+        assert_eq!(decode(&jobs, bytemuck::cast_slice(&classic), 2), expected);
+        assert_eq!(read(&classic), VisibilityReading::Unavailable);
         assert_eq!(
-            read(&commands),
-            VisibilityReading::Sample {
-                submitted: 16,
-                retained: 5
-            }
+            decode(&jobs, bytemuck::cast_slice(&commands), 2),
+            VisibilityReading::Unavailable
         );
         assert_eq!(read(&commands[..2]), VisibilityReading::Unavailable);
         commands[1][0] = 30;

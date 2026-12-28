@@ -1,5 +1,4 @@
 //! Exercise the viewer's actual per-camera routes with a stationary rear control.
-#[cfg(feature = "compute-rasterisation")]
 mod recovery;
 
 use super::{

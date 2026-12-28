@@ -18,7 +18,6 @@ use bevy::{
 
 #[derive(SystemParam)]
 pub(super) struct ViewPipelines<'w> {
-    #[cfg(feature = "compute-rasterisation")]
     raster: Option<Res<'w, super::raster::Views>>,
     skinning: Option<ResMut<'w, skinning::Pipelines>>,
     keys: Res<'w, ViewKeyCache>,
@@ -32,7 +31,6 @@ pub(super) struct ViewPipelines<'w> {
 #[derive(Default)]
 pub(super) struct QueueHistory {
     queued: MainEntityHashSet,
-    #[cfg(feature = "compute-rasterisation")]
     suppressed: bevy::ecs::entity::EntityHashSet,
 }
 
@@ -48,7 +46,6 @@ pub(super) fn queue_billboards(
     if pipelines.pipeline.character_limit == 0 {
         return;
     }
-    #[cfg(feature = "compute-rasterisation")]
     history.suppressed.retain(|camera| views.contains(*camera));
     let draw_function = draws.read().id::<DrawBillboard>();
     for (camera, view, entities) in &views {
@@ -62,7 +59,6 @@ pub(super) fn queue_billboards(
                 .iter_mut()
                 .find(|v| v.camera == camera && !v.eligible.is_empty())
         });
-        #[cfg(feature = "compute-rasterisation")]
         if pipelines.raster.as_ref().is_some_and(|v| v.owns(camera)) {
             history.suppressed.insert(camera);
             if let Some(candidate) = candidate {
@@ -99,14 +95,11 @@ pub(super) fn queue_billboards(
         // Geometry and bindings are read at draw time, so missing assets don't
         // require retry queues.
         // Restore cached entries even when neither the camera nor actor moved.
-        #[cfg(feature = "compute-rasterisation")]
         let restore = if history.suppressed.remove(&camera) {
             visible.entities_cpu_culling.iter().copied().collect()
         } else {
             default()
         };
-        #[cfg(not(feature = "compute-rasterisation"))]
-        let restore = default();
         for (&entity, &main) in dirty.iter_to_queue(id, visible, &restore, &mut history.queued) {
             phase.remove(main);
             phase.add(

@@ -2,6 +2,7 @@
 use super::super::{
     AnimationViewer, ViewerMode,
     benchmark::{BenchmarkPreset, BenchmarkProgress, Phase},
+    camera::ViewerCamera,
     catalog::{DemoCharacter, ViewerSelection},
     i18n::Hud,
     settings::{Feedback, ViewerSettings},
@@ -364,9 +365,16 @@ fn update_line(text: &mut Mut<Text>, node: &mut Mut<Node>, value: String) {
     }
 }
 
+#[derive(bevy::ecs::system::SystemParam)]
+struct VisibilityStats<'w, 's> {
+    diagnostics: Option<Res<'w, bevy_voxel_anim::diagnostics::VisibilityDiagnostics>>,
+    status: Option<Res<'w, bevy_voxel_anim::VoxelRenderStatus>>,
+    camera: Query<'w, 's, Entity, With<ViewerCamera>>,
+}
+
 fn update_frame_stats(
     feedback: Res<Feedback>,
-    diagnostics: Option<Res<bevy_voxel_anim::diagnostics::VisibilityDiagnostics>>,
+    live: VisibilityStats,
     time: Res<Time>,
     viewer: Res<AnimationViewer>,
     messages: Res<Hud>,
@@ -396,8 +404,18 @@ fn update_frame_stats(
     );
     value.push_str(" | ");
     value.push_str(&stats.count_label);
-    if let Some(live) = diagnostics {
-        append_visibility(&mut value, &messages, &live);
+    if let Some(diagnostics) = live.diagnostics {
+        let fade = live
+            .status
+            .as_deref()
+            .and_then(|s| s.view(live.camera.single().ok()?))
+            .filter(|view| view.has_indirect_fade());
+        append_visibility(
+            &mut value,
+            &messages,
+            &diagnostics,
+            fade.map(|view| view.indirect),
+        );
     }
     if **text != value {
         **text = value;
@@ -408,12 +426,17 @@ fn append_visibility(
     text: &mut String,
     hud: &Hud,
     live: &bevy_voxel_anim::diagnostics::VisibilityDiagnostics,
+    opaque_during_fade: Option<u32>,
 ) {
     use bevy_voxel_anim::diagnostics::{VisibilityMode, VisibilityReading};
     if live.mode == VisibilityMode::Off {
         return;
     }
     text.push('\n');
+    if opaque_during_fade == Some(0) {
+        text.push_str(&hud.msg_visibility_fade_only());
+        return;
+    }
     let label = match live.reading {
         VisibilityReading::Pending => hud.msg_visibility_pending(),
         VisibilityReading::Empty => hud.msg_visibility_counts("0", "0"),
@@ -432,6 +455,10 @@ fn append_visibility(
         }
     };
     text.push_str(&label);
+    if opaque_during_fade.is_some() && !matches!(live.reading, VisibilityReading::Unavailable) {
+        text.push_str(" | ");
+        text.push_str(&hud.msg_visibility_fade_excluded());
+    }
     if matches!(live.reading, VisibilityReading::Sample { .. }) {
         let mode = match live.mode {
             VisibilityMode::Points => hud.msg_visibility_points(),
@@ -729,20 +756,24 @@ mod tests {
         let app = crate::plugins::viewer::tests::embedded_viewer(App::new());
         let hud = app.world().resource::<Hud>();
         let mut text = count_text(hud, 562_442);
-        append_visibility(
-            &mut text,
-            hud,
-            &VisibilityDiagnostics {
-                mode: VisibilityMode::Counts,
-                reading: VisibilityReading::Sample {
-                    submitted: 364_367,
-                    retained: 84_963,
-                },
+        let mut live = VisibilityDiagnostics {
+            mode: VisibilityMode::Counts,
+            reading: VisibilityReading::Sample {
+                submitted: 364_367,
+                retained: 84_963,
             },
-        );
+        };
+        append_visibility(&mut text, hud, &live, None);
         assert_eq!(
             text.replace(['\u{2068}', '\u{2069}'], ""),
             "Voxels: 562,442 gpu\n84,963 retained / 364,367 submitted"
         );
+        text.clear();
+        append_visibility(&mut text, hud, &live, Some(1));
+        assert!(text.ends_with(" | Fading characters excluded"));
+        text.clear();
+        live.reading = VisibilityReading::Bypassed;
+        append_visibility(&mut text, hud, &live, Some(0));
+        assert_eq!(text, "\nOnly fading characters visible");
     }
 }

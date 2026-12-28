@@ -1,7 +1,6 @@
 //! Compare the same physical viewport on a full and a padded target.
 //! One supervised process per size, colour format and origin.
 use super::*;
-#[cfg(feature = "compute-rasterisation")]
 mod plugin;
 use crate::point_pool::tests::read_range;
 

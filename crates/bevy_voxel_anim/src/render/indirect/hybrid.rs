@@ -423,6 +423,21 @@ pub(super) fn dispatch(
     }
 }
 
+fn compaction_key(groups: &DrawGroups) -> Result<super::DrawKey, &'static str> {
+    if groups.support == crate::VoxelIndirectSupport::DirectOnly {
+        return Err("indirect drawing unavailable");
+    }
+    let key = groups.runs.first().ok_or("no eligible indirect draws")?.key;
+    if groups
+        .runs
+        .iter()
+        .any(|r| r.key.view != key.view || r.key.pipeline != key.pipeline)
+    {
+        return Err("multiple indirect views or pipelines");
+    }
+    Ok(key)
+}
+
 fn try_dispatch(
     groups: &mut DrawGroups,
     hybrid: &mut Hybrid,
@@ -440,19 +455,10 @@ fn try_dispatch(
         pending,
         standard,
     } = inputs;
-    if groups.support == crate::VoxelIndirectSupport::DirectOnly {
-        return Some("indirect drawing unavailable");
-    }
-    let Some(key) = groups.runs.first().map(|r| r.key) else {
-        return Some("no eligible indirect draws");
+    let key = match compaction_key(groups) {
+        Ok(key) => key,
+        Err(reason) => return Some(reason),
     };
-    if groups
-        .runs
-        .iter()
-        .any(|r| r.key.view != key.view || r.key.pipeline != key.pipeline)
-    {
-        return Some("multiple indirect views or pipelines");
-    }
     let Ok(view) = views.get(key.view) else {
         return Some("unsupported view configuration");
     };
@@ -500,11 +506,13 @@ fn try_dispatch(
     else {
         return Some("resources unavailable");
     };
-    let scan = hybrid
+    // Standard draws the body only. Keep the readback contract with the
+    // selected scan because the view may change before the copy completes.
+    let (scan, layers) = hybrid
         .main_scan
         .as_ref()
         .filter(|_| standard.owns(key.view))
-        .unwrap_or(scan);
+        .map_or((scan, 2), |main| (main, 1));
     let mut enc = visibility::Dispatch {
         device,
         view,
@@ -518,9 +526,14 @@ fn try_dispatch(
     if let Some(sweep) = hybrid.sweep {
         sweep.record_work(recorder, &mut enc, scratch);
     }
-    hybrid
-        .live
-        .sample(view, &groups.members, device, &mut enc, &compact.commands);
+    hybrid.live.sample(
+        view,
+        &groups.members,
+        layers,
+        device,
+        &mut enc,
+        &compact.commands,
+    );
     pending.push_encoder(enc, "voxel visibility and compaction");
     groups.compact = Some(Ready {
         pipeline,

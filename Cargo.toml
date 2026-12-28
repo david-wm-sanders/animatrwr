@@ -46,8 +46,6 @@ edition = "2024"
 [features]
 # Portable Windows x64 MSVC releases bundle DXC. Development builds need no ATL.
 static-dxc = ["bevy/statically-linked-dxc"]
-# Opt-in tiled compute camera for interactive Ultra and offscreen verification.
-compute-rasterisation = ["bevy_voxel_anim/compute-rasterisation"]
 # Offline ownership replay and instrumented camera sweeps only.
 visibility-probe = ["bevy_voxel_anim/visibility-probe"]
 

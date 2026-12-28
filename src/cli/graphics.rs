@@ -7,6 +7,7 @@ use clap::{Args, ValueEnum, error::ErrorKind};
 pub(crate) struct GraphicsArgs {
     /// Auto (default) and low use vertex skinning. Medium uses compute skinning.
     /// High adds voxel compaction and Standard outlines (Vulkan or DX12, 4x MSAA).
+    /// Ultra requests compute rasterisation with Standard outlines in the viewer only.
     #[arg(
         long = "graphics",
         value_name = "GRAPHICS",
@@ -46,12 +47,6 @@ impl GraphicsArgs {
                 return Err(clap::Error::raw(
                     ErrorKind::ArgumentConflict,
                     "High requires --submission indirect or auto.",
-                ));
-            }
-            (Profile::Ultra, _) if !cfg!(feature = "compute-rasterisation") => {
-                return Err(clap::Error::raw(
-                    ErrorKind::InvalidValue,
-                    "Ultra requires a build with --features compute-rasterisation. Try --graphics high instead.",
                 ));
             }
             // ComputeDirect is the ordinary camera fallback, not the requested renderer.

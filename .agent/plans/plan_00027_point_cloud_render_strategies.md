@@ -1,6 +1,6 @@
 # animatrwr — Point-cloud render strategies and a reusable Bevy pipeline
 
-**Status** — [Stage 2.6 approved](#stage-26--build-ultra-into-every-release) · [2.6A next](#26a--remove-the-build-switch) · [Plan 25 reuse audit](#stage-10-findings) complete
+**Status** — [2.6C verified](#26c--verify-and-review) · Review 2.6 signed off
 
 Can the same animated character run on a device with vertex storage, take advantage of compute on another, and eventually use a full compute rasteriser without changing the host's playback code? Can a static point cloud use that renderer without importing RWR assets or allocating a skeleton?
 
@@ -15,7 +15,7 @@ Can the same animated character run on a device with vertex storage, take advant
 | Plan 18 · 7A.5 | [Make billboard paths permanent](plan_00018_voxel_rendering.md#7a5--make-billboard-paths-permanent) | Complete · Signed off |
 | Plan 18 · Pre-7C.7 | [Opt-in High](#opt-in-high) | [Signed off](plan_00018_voxel_rendering.md#c--verify-and-review) · Auto unchanged |
 | 2.5 | [High and Ultra](#stage-25--separate-high-and-ultra) · [Profile selection](#25a--give-ultra-its-own-request) · [Standard on High](#25b--give-high-standard-contours) · [Effects](#25c--qualify-effects-and-fallback) · [Promotion](#25d--review-promotion) | [Review D](#25-results--based-on-1504829) · approved, promotion deferred |
-| 2.6 | [Build Ultra into every release](#stage-26--build-ultra-into-every-release) · [Build](#26a--remove-the-build-switch) · [Selection](#26b--keep-selection-explicit) · [Verification](#26c--verify-and-review) | Approved · 2.6A next |
+| 2.6 | [Build Ultra into every release](#stage-26--build-ultra-into-every-release) · [Build](#26a--remove-the-build-switch) · [Selection](#26b--keep-selection-explicit) · [Verification](#26c--verify-and-review) | 2.6A–C complete · Signed off |
 | 3 | [Prove typed point and pose formats](#stage-3--prove-typed-point-and-pose-formats) · [Plan 25 findings](#stage-10-findings) · [Per-point effects](#per-point-effects) | Design reviewed · Fixtures pending · C |
 | 4 | [Integrate compute rasterisation](#stage-4--integrate-compute-rasterisation) · [Deep transparent stacks](#resolving-deep-transparent-stacks) | Conditional · D |
 | 5 | [Decide whether to extract a crate](#stage-5--decide-whether-to-extract-a-crate) | Conditional · E |
@@ -217,27 +217,112 @@ cargo dev --features compute-rasterisation -- view soldier_cowboy_pink -a runnin
 
 **Evidence.** The [2.5 comparison](#25-results--based-on-1504829) on one RTX 5070 Ti showed a real trade-off. In the playing Vulkan full grid, High and Ultra took 2.12 and 2.09 ms median respectively, with 150 and 307 MiB peak allocated. For one playing character Ultra took 1.46 ms against High’s 2.18 ms. These are offscreen results at 800 × 600. [Plan 39](archive/plan_00039_compute_camera_fade.md#review-log) closed the moving fade review. Neither study establishes an automatic choice for smaller GPUs.
 
-**Build audit.** `git grep` found 46 Rust lines mentioning the feature across 20 files, including 42 conditional compilation or selection checks. The [root feature](../../Cargo.toml) forwards to an empty [plugin feature](../../crates/bevy_voxel_anim/Cargo.toml). Comparing `cargo metadata --offline --locked --format-version 1 --filter-platform x86_64-pc-windows-msvc` with and without `--features compute-rasterisation` gave the same 377 package IDs. Only the two workspace packages changed enabled features. Binary size, build time and idle CPU cost remain unmeasured.
+**Build audit at `4400b68`.** `git grep` found 46 Rust lines mentioning the feature across 20 files, including 42 conditional compilation or selection checks. The [root feature](../../Cargo.toml) forwarded to an empty [plugin feature](../../crates/bevy_voxel_anim/Cargo.toml). Comparing `cargo metadata --offline --locked --format-version 1 --filter-platform x86_64-pc-windows-msvc` with and without `--features compute-rasterisation` gave the same 377 package IDs. Only the two workspace packages changed enabled features. Measure startup and idle CPU cost separately in 2.6C.
 
 ### 2.6A — Remove the build switch
 
-- [ ] Record default and feature-enabled controls at the same revision. Follow the [billboard migration](#cargo-migration) and remove both Cargo feature names and their Rust branches together. Old build commands and downstream manifests naming the feature will need updating. If compatibility is required, keep empty aliases for one release. Leave `static-dxc` and `visibility-probe` independent.
-- [ ] Make the [raster API](../../crates/bevy_voxel_anim/src/lib.rs), status reports and tests available unconditionally. Preserve test-only guards. Audit [shader registration](../../crates/bevy_voxel_anim/src/render.rs), shared High contour imports and asset-only hosts. Check the extra [opacity scan](../../crates/bevy_voxel_anim/src/point_pool.rs) at point upload and idle extraction and queue work.
-- [ ] Keep the [per-view admission checks](../../crates/bevy_voxel_anim/src/render/raster.rs). A marked perspective camera needs 4× MSAA, RGBA16F, sampleable depth, subgroups, 64-bit atomics and adequate device limits. The viewer’s 2 GiB aggregate allowance is a cap. Pipelines queue after admission and scratch is allocated on demand. Verify no Ultra pipeline creation, scratch or dispatch for unmarked views. Preserve adding a camera or changing the budget after plugin startup.
+- [x] Record default and feature-enabled controls at the same revision. Follow the [billboard migration](#cargo-migration) and remove both Cargo feature names and their Rust branches together. Old build commands and downstream manifests naming the feature will need updating. Leave `static-dxc` and `visibility-probe` independent.
+- [x] Make the [raster API](../../crates/bevy_voxel_anim/src/lib.rs), status reports and tests available unconditionally. Preserve test-only guards. Audit [shader registration](../../crates/bevy_voxel_anim/src/render.rs), shared High contour imports and asset-only hosts. Check the extra [opacity scan](../../crates/bevy_voxel_anim/src/point_pool.rs) at point upload and idle extraction and queue work.
+- [x] Keep the [per-view admission checks](../../crates/bevy_voxel_anim/src/render/raster.rs). A marked perspective camera needs 4× MSAA, RGBA16F, sampleable depth, subgroups, 64-bit atomics and adequate device limits. The viewer’s 2 GiB aggregate allowance is a cap. Pipelines queue after admission and scratch is allocated on demand. Verify no Ultra pipeline creation, scratch or dispatch for unmarked views. Preserve adding a camera or changing the budget after plugin startup.
+
+#### 2.6A controls and implementation · `cbf54cd`
+
+Before editing, ran `cargo build --release --locked --bin animatrwr --features static-dxc` and repeated with `--features static-dxc,compute-rasterisation`. Saved the executables, SHA-256 hashes, elapsed times and `view --help` under `target/ultra-27/cbf54cd/`. These are sequential local builds with cached dependencies. Compare binary sizes, not clean build times.
+
+| Windows x64 control | Bytes | Ultra in help | SHA-256 prefix |
+| --- | ---: | --- | --- |
+| `default.exe` | 118,221,312 | No | `979CB37C5248` |
+| `ultra.exe` | 118,565,888 | Yes | `4E072C7CED2A` |
+
+The old feature added 336.5 KiB. This is a baseline for 2.6C. Both Cargo switches were removed without aliases. The application branches and their CLI tests moved together with the plugin so the new ordinary build can actually select Ultra. The old build-specific Fluent notice was removed from both locales. Auto still selects Low.
+
+Point packing now records opacity in the same pass, using source alpha before rounding. A regression test checks that an almost opaque point (0.999) prevents admission without affecting a different allocation on the same page. Asset-only hosts embed the shared shaders without loading them. Render hosts register the shader libraries and inspect camera markers each frame. With no requests, preparation drops any previous view state and returns before reservation. A pipeline already used by Ultra can stay cached after camera removal.
+
+**Verification · 28 December 2026.** Built the release plugin tests with `cargo test --release --locked -p bevy_voxel_anim --features bevy/statically-linked-dxc --lib --no-run`. The ordinary suite passed 299 tests with 227 ignored. Ran `camera_fade_recovery --ignored --nocapture` under the [39C supervisor settings](archive/plan_00039_compute_camera_fade.md#39c-results--based-on-2f8c888) on Vulkan and DX12. Low, High and Ultra matched all six 15-position reference hashes. Each run passed both boundaries and memory recovery. Low and High had no raster pipeline set, routes or pass allocations, so there was no Ultra dispatch. Ultra accepted a camera added after startup, fell back on zero budget, matched the unmarked view and recovered after re-entry. Logs are under `target/ultra-27/cbf54cd/a-*`.
+
+- `cargo test --locked -p animatrwr --lib --bin animatrwr` passed 250 tests with 31 ignored. `cargo test --locked -p bevy_voxel_anim --test playback` passed 14 including the expanded embedded-shader test.
+- Workspace formatting, strict plugin library Clippy and `cargo check --locked -p bevy_voxel_anim --all-targets --features visibility-probe` passed. The public `GraphicsProfile::supported()` remains as a deprecated identity method for existing callers. Remove the old feature name from downstream manifests and commands.
 
 ### 2.6B — Keep selection explicit
 
-- [ ] Remove the [missing-build error](../../src/cli/graphics.rs), [saved Ultra downgrade](../../src/plugins/viewer/settings.rs), startup warning and settings menu gates. A saved Ultra value currently runs High in an ordinary build. Honour it on next launch, preserve CLI precedence and never overwrite it when the device falls back. Explain this change in the README.
-- [ ] Keep High on hardware Standard, Ultra on compute Standard and explicit Ultra’s existing whole-view fallback with a reported reason. Check [viewer status](../../src/plugins/viewer/camera.rs) and notices for pending, unsupported and recovered frames. Keep F12 on its compatibility route. Retain the Ultra rejection in timed benchmarks and Photographrwr pending [9.6C–D](plan_00025_compute_rasterisation.md#96c--verify-capture-and-export).
-- [ ] Update active commands, renderer documentation, examples and CLI tests. Keep historical commands with their original revisions. The new interactive check is `cargo dev -- view soldier_cowboy_pink -a running --no-settings --graphics ultra`.
+- [x] Remove the [missing-build error](../../src/cli/graphics.rs), [saved Ultra downgrade](../../src/plugins/viewer/settings.rs), startup warning and settings menu gates alongside the Cargo branches in 2.6A.
+- [x] Verify that a saved Ultra choice takes effect on launch, CLI overrides take precedence and device fallback never overwrites the file. Check the requested and active labels in the settings panel.
+- [x] Keep High on hardware Standard, Ultra on compute Standard and explicit Ultra’s existing whole-view fallback with a reported reason. Check [viewer status](../../src/plugins/viewer/camera.rs) and notices for pending, unsupported and recovered frames. Keep F12 on its compatibility route. Retain the Ultra rejection in timed benchmarks and Photographrwr pending [9.6C–D](plan_00025_compute_rasterisation.md#96c--verify-capture-and-export).
+- [x] Update active commands, renderer documentation, examples, the saved Ultra migration note and affected CLI tests. Keep historical commands with their original revisions. The new interactive check is `cargo dev -- view soldier_cowboy_pink -a running --no-settings --graphics ultra`.
+
+#### 2.6B results · based on `d6fe8f5`
+
+**28 December 2026.** A saved Ultra launch selects compute rasterisation. Auto, Low, Medium and High overrides leave the original TOML intact. F10 separates the launch request, the completed frame and the saved preference. Only the active label follows fallback and recovery. The status consumers have read-only access to the reports and no settings write path. High stays labelled High when hardware Standard presents a private fade.
+
+The viewer previously treated every Ultra fallback as pending. The log now tracks reason changes even when the fallback draw path stays the same. Both locales distinguish GPU limits, budget, unsupported views, shader failure, pending and incomplete frames. Brief warm-up stays quiet. Recovery clears the warning. Capture camera tests exclude both Standard camera markers and proximity effects. CLI tests reject Ultra for timed runs and all three export commands.
+
+`cargo test --locked -p animatrwr --lib --bin animatrwr` passed 253 tests with 31 ignored. `cargo fmt --all --check` and `cargo check --locked -p animatrwr --all-targets` passed. Clippy reported no warnings on changed lines. Strict library and binary Clippy stopped on existing warnings in [pixel validation](../../src/plugins/photographrwr/capture.rs#L386) and [capture setup](../../src/plugins/photographrwr/mod.rs#L99). These checks used temporary settings, synthetic reports and camera components. Live GPU qualification and interactive review remain in 2.6C.
 
 ### 2.6C — Verify and review
 
-- [ ] Compare ordinary builds with the previous feature build for Ultra and with the previous default build for other profiles. Check locked builds, tests, formatting and Clippy, including standalone plugin, diagnostics and Windows static DXC. Record binary size, startup and idle costs separately from per-view GPU measurements.
-- [ ] Follow the [supervised workflow](../skills/benchmark-lab-bench/SKILL.md). Compare existing hashes first on Vulkan and DX12. Cover an unmarked camera, solo and grid views, overlap, proximity, resize, two cameras, removal and re-entry. Exercise missing capabilities and a zero budget. Require complete fallback, no double draw and successful recovery via `VoxelRasterReport::matches_request()`. Report any hardware gaps.
-- [ ] Ask for interactive review of explicit and saved Ultra, switching to LAB BENCH with X, near-camera travel and F12. Confirm Low, Medium and High still work on their existing paths, including High’s F7 visibility controls.
+- [x] Compare ordinary builds with the previous feature build for Ultra and with the previous default build for other profiles. Check locked builds, tests, formatting and Clippy, including standalone plugin, diagnostics and Windows static DXC. Record binary size, startup and idle costs separately from per-view GPU measurements.
+- [x] Follow the [supervised workflow](../skills/benchmark-lab-bench/SKILL.md). Compare existing hashes first on Vulkan and DX12. Cover an unmarked camera, solo and grid views, overlap, proximity, resize, two cameras, removal and re-entry. Exercise missing capabilities and a zero budget. Require complete fallback, no double draw and successful recovery via `VoxelRasterReport::matches_request()`. Report any hardware gaps.
+- [x] Ask for interactive review of explicit and saved Ultra, switching to LAB BENCH with X, near-camera travel and F12. Confirm Low, Medium and High still work on their existing paths, including High’s F7 visibility controls.
+- [x] Recheck the corrected F7 counts with `cargo dev -- view soldier_cowboy_pink -a running --no-settings --graphics high`. Toggle F7 to show counts, press X and leave part of the playing grid offscreen. Confirm the counts keep updating without pausing.
+- [x] Reproduce the separate close-range warning with a fading cowboy in front of the panda. Check the submitted draw paths independently of F7.
+- [x] Verify opaque-only counts during a fade, a notice when only fading characters remain and recovery when the camera moves away.
 
-**Review 2.6** — Decide whether to retain unconditional build availability. Keep Auto promotion, strict Ultra timings, native exports and a separate renderer crate as independent decisions.
+#### 2.6C results · `63fbe4a`
+
+**Builds.** Repeated the 2.6A release command with `--features static-dxc`. The first link attempts failed with LNK1104. Retried with [Plan 25’s ATL directory](plan_00025_compute_rasterisation.md#35a-results) on the build process’s `LIB` path. The ordinary Windows x64 executable (`4DC6140EC952`) exposes Ultra in help and occupies 118,492,672 bytes, 265 KiB above the old default and 71.5 KiB below the old Ultra build. This comparison includes 2.6B’s viewer and translation edits. Both control hashes still matched their recorded digests.
+
+**Locked checks.** Workspace formatting, all-target checking and tests passed (691 passed, 269 ignored). Checked the application with `static-dxc,visibility-probe` and the plugin with `visibility-probe` across all targets. Standalone plugin library tests passed 299 with 227 ignored. Catalogue tests without default features passed 21 with three ignored. Strict plugin library Clippy with `--no-deps` passed. The two [repository Clippy checks](../../README.md#rust-and-clippy-checks) remain blocked by existing diagnostics, including assertions in hollowrwr and rwr_data, unused lint expectations in bevy_rwr_assets and `map().unwrap_or_default()` in rwr_catalog. The diagnostics build passed non-strict Clippy with warnings.
+
+**Plugin · 28 December 2026.** RTX 5070 Ti, driver 617.42, Vulkan and DX12. The [39C sweep](archive/plan_00039_compute_camera_fade.md#39c-results--based-on-2f8c888) matched all eight 15-position BLAKE3 hashes for Low, Medium direct, High and Ultra. A second partial character forced whole-view fallback. The zero-budget image matched the unmarked view and native rendering recovered.
+
+Repeated [Plan 25’s plugin checks](plan_00025_compute_rasterisation.md#96b3d--connect-the-standalone-plugin) and [camera lifetimes](plan_00025_compute_rasterisation.md#96b3e--verify-camera-and-resource-lifetimes) using the ordinary 2.6A release test binary. Withholding packed atomics and subgroups independently produced one fallback draw, zero composites and the unmarked image. Both backends passed marker removal, asynchronous startup, resource recreation and simultaneous camera growth. The lifetime cases peaked 992 MiB above idle on Vulkan and 952 MiB on DX12. Both returned to zero live raster views.
+
+For the offset cowboy, all eight 1080p hashes matched [the original camera manifest](ref/plan_00025_96b3_camera.csv). The eight 320 × 180 hashes differed. Replaying just these cases on the retained Plan 39 feature build reproduced all eight candidate hashes. The difference predates removal of the Cargo feature. Preserve both reference sets.
+
+**Viewer images.** Built the offscreen fixtures with `cargo test --release --locked -p animatrwr --lib --features static-dxc --no-run`. Used the [2.5 comparison](#25-results--based-on-1504829) at 800 × 600 with 4× MSAA and HDR on both APIs. Covered Medium, High and Ultra in solo, mixed, full, partial and restored views, plus High and Ultra proximity, overlap, embedded fallback, capture isolation, resize and budget recovery. Of 194 images, 50 matched the earlier manifest. The intervening changes include the 1 px exterior minimum and 15–30 unit fade. Replayed every group with differences against the `cbf54cd` build with `static-dxc,compute-rasterisation`. All 164 replayed images matched byte for byte, including all 144 differences. The SHA-256 inventory is in `experiments/ultra-27/63fbe4a/captures.csv`. Logs are under `target/ultra-27/63fbe4a/`. Missing capabilities were simulated on one physical adapter.
+
+**Interactive review and F7.** The user confirmed explicit and saved Ultra, near-camera travel, X, F12, F10 and profile switching. On High, F7 changed mode but stayed on “Sampling visibility”. [The counter](../../crates/bevy_voxel_anim/src/render/diagnostics/live.rs) expected two instances per command. [The scan](../../crates/bevy_voxel_anim/src/render/indirect/hybrid.rs) now passes its layer count into the asynchronous readback. Standard draws the body once and Classic draws twice. Tests cover both and reject mismatched commands.
+
+The [playing partial grid test](../../tests/voxel_submission/interactive.rs) ran under supervision on Vulkan and DX12 with `cargo test --locked --features static-dxc --test voxel_submission --no-run` and the executable filtered to `playing_partial_grid --ignored --nocapture`. On the final build the visible count varied between 120 and 127 characters across 120 observed frames per backend. Vulkan produced eight distinct readings and DX12 nine, with zero missing frames. Formatting, strict plugin library Clippy, workspace all-target checks and all 691 workspace tests passed again. The user confirmed the sampling fix in High and reported “Visibility unavailable · fallback” when approaching a character in LAB BENCH. Investigate this separately.
+
+**Close-range F7 follow-up · `199162d`.** At 22.5 units, the supervised Vulkan viewer submitted the fading cowboy as a private surface and compacted the opaque panda. Both commands completed with no reported issue. F7 required every character to use the same indirect path, so it displayed “Fallback”. The same warning appeared with only the cowboy visible. The 16 px cutoff concerns individual large billboards and did not cause this warning.
+
+The user chose opaque counts with a fade exclusion and a dedicated notice for fade-only views. Keep strict path checks for benchmarks. Invalidate the sampled count when the view enters or leaves a fade. The [offscreen regression](../../src/plugins/viewer/tests/offscreen/colour/raster.rs) ran under supervision with `RWR_VIEW_PROFILE=high`, `RWR_CAMERA_HDR=1` and `raster_fade_visibility --ignored --nocapture` on the static DXC application library test binary. Both backends agreed at each step. Logs are under `target/ultra-27/199162d/`.
+
+| Camera and characters | High F7 result |
+| --- | --- |
+| 35 units, cowboy and panda | 3,905 retained / 4,837 submitted |
+| 22.5 units, fading cowboy and opaque panda | 2,517 retained / 2,914 submitted · Fading characters excluded |
+| 22.5 units, fading cowboy alone | Only fading characters visible |
+| 10 units, hidden cowboy alone | 0 retained / 0 submitted |
+| Return to 35 units with both | Original counts restored |
+
+The user confirmed the close-range fix in the viewer. The application and plugin library suites passed 213 and 299 tests respectively. Workspace formatting, all-target checking and strict plugin library Clippy passed. The existing workspace lint findings above remain open.
+
+**Startup and idle overhead.** Compared the release executables at `cbf54cd` and `63fbe4a` with F7 off. Ran four alternating pairs of supervised Vulkan `benchmark --preset standard --grid full --headless --package game/vanilla --skeleton off --graphics low --submission direct` launches. Here Ultra is idle while Low renders 274 models. Measured from process launch to the first supervisor timing request, before the first frame. Sampled aggregate Windows process CPU time across 348–461 steady paused frames per run.
+
+| Median of four runs | Previous default | Ordinary build |
+| --- | ---: | ---: |
+| Startup wall time | 865 ms | 878 ms |
+| Startup CPU time | 844 ms | 836 ms |
+| Paused CPU time per frame | 1.52 ms | 1.62 ms |
+
+The first launch of each executable took about 1.4 s. Paused CPU samples spanned 1.44–1.65 ms and 1.34–1.73 ms respectively. These whole-process samples cannot isolate the cost of checking camera markers. In a separate `Compare-LabBench.ps1 -Supervised -RenderPath vertex-direct -Preset quick -Pairs 4` run, median frame deltas were −0.191 ms playing and −0.015 ms paused, within the A/A variation of 0.230 and 0.262 ms. No clear frame-time regression or speedup. See `low-ab/summary.csv` and `cpu-*/cpu.json` under the local results directory.
+
+**Active views.** Both default builds completed supervised full-grid Quick benchmarks for Medium and High on both APIs. Compared Ultra with the previous feature build separately using `raster_intervals` at 800 × 600. Each cell below averages two run medians in opposite build order, 120 offscreen host updates per state. Times include the host. Peak device allocations matched across builds to 0.1 MiB in every state. These measurements precede the diagnostic-only F7 correction.
+
+| API and scene | Playing ms, feature → ordinary | Paused ms, feature → ordinary | Peak allocation |
+| --- | ---: | ---: | ---: |
+| Vulkan solo | 1.450 → 1.484 | 1.459 → 1.408 | 125.6 MiB |
+| Vulkan full | 1.971 → 1.985 | 2.104 → 1.894 | 306.6 MiB |
+| Vulkan partial | 2.083 → 2.164 | 2.014 → 1.997 | 247.2 MiB |
+| DX12 solo | 1.739 → 1.722 | 1.617 → 1.675 | 142.4 MiB |
+| DX12 full | 2.301 → 2.311 | 2.166 → 2.172 | 323.1 MiB |
+| DX12 partial | 2.488 → 2.608 | 2.243 → 2.266 | 263.8 MiB |
+
+Recheck moving partial grids during performance qualification. The two-run increases of 0.081 ms on Vulkan and 0.120 ms on DX12 warrant a longer paired comparison with an A/A control before attributing them to the build change.
+
+**Review 2.6 signed off** — Retain unconditional build availability with explicit Ultra and Auto on Low. Continue with [renderer research cleanup](plan_00042_renderer_research_cleanup.md). Keep Auto promotion, strict Ultra timings, native exports and a separate renderer crate as independent decisions.
 
 ## Stage 1 — Define the strategy contract
 
@@ -590,7 +675,7 @@ Coordinate with [Plan 00025, Stage 10](plan_00025_compute_rasterisation.md#stage
 | A · Strategy contract | `aac2e80` · Reviewed plugin registration, queue, draw commands, benchmark phases and capture acknowledgement against [7B.3](plan_00018_voxel_rendering.md#7b3--measure-and-review). | Approved separate startup preferences, availability-only Cargo features, host-wide selection with per-view constraints, read-only status reports and viewer fallback with strict timed runs and CLI exports. |
 | B · Billboard selection | [Stage 2 results](#stage-2-evidence--working-tree-based-on-9a88d13) · Three paths, native multi-draw, same-path image parity | User signed off. Retain Auto on vertex/direct with compute and indirect opt-in. Resume Plan 18 at 7A.1. |
 | 2.5 · Profile rollout | `1504829` · Medium hosts the opt-in prototype. High uses compacted Classic billboards. | Move compute rasterisation to Ultra. Require Standard or better on High and Ultra. See the [profile comparison](#25-results--based-on-1504829). Review D approved. Keep Ultra opt-in for now and prefer it for eligible interactive Auto views at promotion. |
-| 2.6 · Build availability | [Build audit](#stage-26--build-ultra-into-every-release) at `4400b68` | Approved 28 December 2026. Remove both Cargo switches, keep Ultra explicit and leave Auto on Low. Review implementation after 2.6C. |
+| 2.6 · Build availability | [Build audit](#stage-26--build-ultra-into-every-release) at `4400b68` and [qualification](#26c-results--63fbe4a) at `63fbe4a` plus F7 fix | Approved the scope on 28 December 2026. Signed off after the two F7 fixes through `7b73f89`. Keep Ultra available in all builds, selected explicitly, with Auto on Low. |
 | C · Typed layouts | | |
 | D · Compute rasterisation | | |
 | E · Crate boundary | | |

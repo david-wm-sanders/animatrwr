@@ -98,7 +98,7 @@ fn configured_character_reaches_debug_draw_and_visibility_in_one_update() {
 }
 
 #[test]
-fn plugin_embeds_billboard_and_skinning_shaders_without_a_render_app() {
+fn plugin_embeds_render_shaders_without_a_render_app() {
     use bevy::shader::ShaderLoader;
     use std::time::{Duration, Instant};
 
@@ -112,6 +112,13 @@ fn plugin_embeds_billboard_and_skinning_shaders_without_a_render_app() {
         "embedded://bevy_voxel_anim/shaders/formats/voxel8.wesl",
         "embedded://bevy_voxel_anim/shaders/animation/skinning.wesl",
         "embedded://bevy_voxel_anim/shaders/common/colour.wesl",
+        "embedded://bevy_voxel_anim/shaders/raster/camera.wesl",
+        "embedded://bevy_voxel_anim/shaders/raster/distribute.wesl",
+        "embedded://bevy_voxel_anim/shaders/raster/contours.wesl",
+        "embedded://bevy_voxel_anim/shaders/raster/footprint.wesl",
+        "embedded://bevy_voxel_anim/shaders/raster/candidate.wesl",
+        "embedded://bevy_voxel_anim/shaders/raster/compact.wesl",
+        "embedded://bevy_voxel_anim/shaders/raster/atlas.wesl",
     ]
     .map(|path| server.load::<Shader>(path));
     let start = Instant::now();

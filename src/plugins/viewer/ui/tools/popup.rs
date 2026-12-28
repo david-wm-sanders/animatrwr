@@ -1,6 +1,7 @@
 //! One non-interactive overlay for notifications, picker errors and control help.
 use super::*;
 use crate::plugins::viewer::{
+    camera::{ViewerCamera, raster_issue},
     i18n::Hud,
     input::Frame,
     photo::{Failure, Notice},
@@ -11,7 +12,9 @@ use bevy::{
     feathers::constants::fonts,
     text::{FontSourceTemplate, LineBreak},
 };
-use bevy_voxel_anim::{VoxelPath, VoxelRenderIssue, VoxelRenderStatus};
+use bevy_voxel_anim::{
+    VoxelPath, VoxelRasterCamera, VoxelRasterIssue, VoxelRenderIssue, VoxelRenderStatus,
+};
 use icons::Icon;
 use placement::TooltipPlacement;
 
@@ -371,16 +374,52 @@ impl View<'_, '_> {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Cause {
+    Draw(VoxelRenderIssue),
+    Raster(VoxelRasterIssue),
+}
+
+impl Cause {
+    fn transient(self) -> bool {
+        matches!(
+            self,
+            Self::Draw(
+                VoxelRenderIssue::Pending
+                    | VoxelRenderIssue::Incomplete
+                    | VoxelRenderIssue::Arguments
+            ) | Self::Raster(VoxelRasterIssue::Pending | VoxelRasterIssue::Incomplete)
+        )
+    }
+
+    fn title(self, messages: &Hud) -> String {
+        use VoxelRasterIssue as Issue;
+        match self {
+            Self::Draw(_) => messages.msg_renderer_fallback(),
+            Self::Raster(Issue::Pending) => messages.msg_renderer_ultra_pending(),
+            Self::Raster(Issue::Device | Issue::Binding | Issue::Dispatch) => {
+                messages.msg_renderer_ultra_device()
+            }
+            Self::Raster(Issue::Budget) => messages.msg_renderer_ultra_budget(),
+            Self::Raster(Issue::Camera | Issue::Extent | Issue::Subject) => {
+                messages.msg_renderer_ultra_view()
+            }
+            Self::Raster(Issue::Pipeline) => messages.msg_renderer_ultra_pipeline(),
+            Self::Raster(Issue::Incomplete) => messages.msg_renderer_ultra_incomplete(),
+        }
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Fallback {
-    current: Option<(Option<VoxelPath>, VoxelRenderIssue)>,
+    current: Option<(Option<VoxelPath>, Cause)>,
     age: f32,
     shown: bool,
     remaining: f32,
 }
 
 impl Fallback {
-    fn update(&mut self, issue: Option<(Option<VoxelPath>, VoxelRenderIssue)>, dt: f32) -> bool {
+    fn update(&mut self, issue: Option<(Option<VoxelPath>, Cause)>, dt: f32) -> bool {
         if self.current != issue {
             self.current = issue;
             self.age = 0.;
@@ -391,13 +430,7 @@ impl Fallback {
         self.remaining -= dt;
         if let Some((_, cause)) = issue
             && !self.shown
-            && (self.age >= 1.
-                || !matches!(
-                    cause,
-                    VoxelRenderIssue::Pending
-                        | VoxelRenderIssue::Incomplete
-                        | VoxelRenderIssue::Arguments
-                ))
+            && (self.age >= 1. || !cause.transient())
         {
             self.shown = true;
             self.remaining = SWITCH_ERROR + FADE;
@@ -411,9 +444,8 @@ impl Fallback {
 pub(super) struct Rendering<'w, 's> {
     status: Option<Res<'w, VoxelRenderStatus>>,
     preferences: Option<Res<'w, bevy_voxel_anim::VoxelRenderPreferences>>,
-    #[cfg(feature = "compute-rasterisation")]
     ultra: Option<Res<'w, bevy_voxel_anim::VoxelRasterBudget>>,
-    camera: Query<'w, 's, Entity, With<crate::plugins::viewer::camera::ViewerCamera>>,
+    camera: Query<'w, 's, (Entity, Has<VoxelRasterCamera>), With<ViewerCamera>>,
     fallback: Local<'s, Fallback>,
 }
 
@@ -424,44 +456,40 @@ impl Rendering<'_, '_> {
             return false;
         }
         {
-            let issue = self
-                .camera
-                .single()
-                .ok()
-                .and_then(|camera| self.status.as_ref()?.view(camera))
-                .filter(|r| r.expected > 0)
-                .and_then(|r| {
-                    let status = self.status.as_ref()?;
-                    #[cfg(feature = "compute-rasterisation")]
-                    if self.ultra.is_some() {
-                        return Some((r.active(), VoxelRenderIssue::Pending));
+            let issue = self.camera.single().ok().and_then(|(camera, marked)| {
+                let status = self.status.as_ref()?;
+                let r = status.view(camera).filter(|r| r.expected > 0)?;
+                if self.ultra.is_some() {
+                    return raster_issue(marked, status.raster(camera))
+                        .map(|reason| (r.active(), Cause::Raster(reason)));
+                }
+                if self
+                    .preferences
+                    .as_ref()
+                    .is_some_and(|p| p.compacts_voxels())
+                {
+                    if status.standard(r.camera) {
+                        return None;
                     }
-                    if self
-                        .preferences
-                        .as_ref()
-                        .is_some_and(|p| p.compacts_voxels())
-                    {
-                        if status.standard(r.camera) {
-                            return None;
-                        }
-                        return Some((r.active(), r.issue.unwrap_or(VoxelRenderIssue::Pending)));
-                    }
-                    r.issue.map(|reason| (r.active(), reason))
-                });
+                    return Some((
+                        r.active(),
+                        Cause::Draw(r.issue.unwrap_or(VoxelRenderIssue::Pending)),
+                    ));
+                }
+                r.issue.map(|reason| (r.active(), Cause::Draw(reason)))
+            });
             let changed = self.fallback.update(issue, dt);
-            if self.fallback.remaining > 0. {
+            if self.fallback.remaining > 0.
+                && let Some((path, cause)) = issue
+            {
                 if changed || messages.is_changed() {
-                    let detail = match issue.and_then(|(path, _)| path) {
+                    let detail = match path {
                         Some(VoxelPath::VertexDirect) => messages.msg_renderer_vertex(),
                         Some(VoxelPath::ComputeDirect) => messages.msg_renderer_compute(),
                         Some(VoxelPath::ComputeIndirect) => messages.msg_renderer_indirect(),
                         _ => messages.msg_renderer_unavailable(),
                     };
-                    view.set(Content::notice(
-                        Icon::Grid,
-                        messages.msg_renderer_fallback(),
-                        detail,
-                    ));
+                    view.set(Content::notice(Icon::Grid, cause.title(messages), detail));
                 }
                 view.animate(
                     SWITCH_ERROR + FADE - self.fallback.remaining,
@@ -476,9 +504,27 @@ impl Rendering<'_, '_> {
 }
 
 #[test]
+fn ultra_distinguishes_camera_rejection_from_warmup_and_clears_on_recovery() {
+    let mut state = Fallback::default();
+    let path = Some(VoxelPath::ComputeDirect);
+    let notice = |marked| raster_issue(marked, None).map(|issue| (path, Cause::Raster(issue)));
+    assert!(!state.update(notice(true), 0.1));
+    assert!(state.update(notice(false), 0.1));
+    assert!(!state.update(notice(false), 0.1));
+    let budget = Some((path, Cause::Raster(VoxelRasterIssue::Budget)));
+    assert!(state.update(budget, 0.1));
+    assert!(!state.update(None, 0.1));
+    assert!(state.remaining <= 0.);
+    assert!(state.update(budget, 0.1));
+}
+
+#[test]
 fn renderer_downgrade_is_deduplicated_and_transient_warmup_suppressed() {
     let mut state = Fallback::default();
-    let pending = Some((Some(VoxelPath::VertexDirect), VoxelRenderIssue::Pending));
+    let pending = Some((
+        Some(VoxelPath::VertexDirect),
+        Cause::Draw(VoxelRenderIssue::Pending),
+    ));
     assert!(!state.update(pending, 0.1));
     assert!(!state.update(None, 1.));
     assert!(!state.update(pending, 0.9));
@@ -487,7 +533,7 @@ fn renderer_downgrade_is_deduplicated_and_transient_warmup_suppressed() {
     assert!(state.update(
         Some((
             Some(VoxelPath::ComputeDirect),
-            VoxelRenderIssue::ViewRestriction
+            Cause::Draw(VoxelRenderIssue::ViewRestriction)
         )),
         0.01
     ));

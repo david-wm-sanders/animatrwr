@@ -41,7 +41,7 @@ Press **F10** or choose the gear beside the globe. Use Tab and Shift+Tab to move
 
 | Tab | Live preview | On Apply or restart |
 | --- | --- | --- |
-| Display | VSync, fullscreen and window size. Turn fullscreen off to preview a preset or custom TOML size. | Apply keeps the preview. Graphics changes on restart. The panel shows the active and saved profiles separately. |
+| Display | VSync, fullscreen and window size. Turn fullscreen off to preview a preset or custom TOML size. | Apply keeps the preview. Graphics changes on restart. The panel shows requested, active and saved profiles separately. |
 | Camera | Near-camera fade and its distance range | Apply changes orbit, zoom, wheel, drag and LAB BENCH walking rates (10–300%), vertical inversion and the Shift multiplier (1–8×). |
 | Interface | Panel opacity (40–100%), help and notification duration (1–10 s), frame and voxel statistics | Apply keeps the preview. **H** still hides the whole HUD. |
 | Playback | Changes wait for Apply. | Speed (10–300%) changes immediately on Apply. The next clip change uses the new cross-fade (0–2 s, zero cuts instantly). Start paused and looping one-shots take effect next launch. |
@@ -78,7 +78,7 @@ speed_percent = 75
 minimum_width = 1.25
 ```
 
-Choose `auto`, `low`, `medium`, `high` or `ultra`. A build without `compute-rasterisation` uses High for a saved Ultra choice and preserves Ultra in the file. Near-camera fading defaults to on. An existing `near_camera_fade = false` keeps it off until you change or reset it under **F10 → Camera**. Fade distances must satisfy `0 ≤ hidden < opaque ≤ 32.5` world units.
+Choose `auto`, `low`, `medium`, `high` or `ultra`. All builds now honour a saved `ultra` choice. If your previous build ran High instead, select `high` to keep that behaviour. Near-camera fading defaults to on. An existing `near_camera_fade = false` keeps it off until you change or reset it under **F10 → Camera**. Fade distances must satisfy `0 ≤ hidden < opaque ≤ 32.5` world units.
 
 Explicit `--graphics` and `--window-size` override saved choices for one launch. A forced window size keeps the preview windowed. Use `--vsync` or `--near-camera-fade` to force either on, and `--vsync=false` or `--near-camera-fade=false` to force it off, including during previews. `--paused` always holds the starting pose and playback speed leaves `--time` unchanged.
 
@@ -206,7 +206,7 @@ These three billboard paths are available at startup for `view`, `benchmark` and
 | `--graphics medium` | Compute | Direct |
 | `--graphics medium --submission indirect` | Compute | CPU-built multi-draw indirect |
 
-With no explicit profile the interactive viewer uses the saved graphics preference, defaulting to `auto`. Auto currently selects vertex skinning and direct draws. Submission defaults to `auto` and stays a command-line option. The viewer can fall back to direct draws or vertex skinning and reports persistent changes. F12 follows the live skinning method. Timed benchmarks and CLI exports ignore saved settings and require the selected path.
+In **F10 → Display**, **Requested** shows the launch choice from `--graphics` or, when omitted, the saved preference. **Active** shows the renderer used for the last frame. If Ultra falls back, the viewer explains why and **Saved** stays unchanged. Auto currently selects Low. Submission defaults to `auto` and stays a command-line option. F12 follows the live skinning method. Timed benchmarks and CLI exports ignore saved settings and require the selected path.
 
 **Camera colour.** Medium, High and Ultra use linear RGBA16F with 4× MSAA in the viewer and LAB BENCH to preserve colour at translucent edges. This adds about 50 MiB of GPU allocations at 1080p. Low and Auto retain 8-bit sRGB. If the adapter lacks the required blending or resolve support, the viewer warns and keeps sRGB. Timed Medium and High runs stop. An SDR display is sufficient. F12 and Photographrwr still save 8-bit RGBA PNGs.
 
@@ -216,13 +216,15 @@ With no explicit profile the interactive viewer uses the saved graphics preferen
 
 **High** adds [per-voxel visibility](tools/voxel-visibility/README.md#try-high-in-the-viewer) to Medium indirect in `view` and `benchmark`. Try `cargo dev -- view --graphics high` or `animatrwr benchmark --headless --graphics high`. High selects indirect submission automatically. Compaction requires Vulkan or DX12 with 4× MSAA. High draws one layer of squares and uses Standard screen-space outlines. A temporary compaction bypass can still draw Standard from all main points. If Standard is unavailable the viewer reports a fallback to Classic. Timed High runs require both Standard and compaction.
 
-**Ultra** is an experimental viewer profile. Try `cargo dev --features compute-rasterisation -- view soldier_cowboy_pink -a running --graphics ultra`. Ultra uses compute to select the front surface with the same Standard outlines. It requires subgroup operations and 64-bit shader atomics. Leave submission on auto. It works in interactive LAB BENCH, with one independent proximity fade at a time. F12 keeps the ordinary capture renderer. Timed benchmarks and CLI exports reject Ultra. Building with the feature leaves Auto and Medium unchanged.
+**Ultra** is an experimental viewer profile. Try `cargo dev -- view soldier_cowboy_pink -a running --graphics ultra`. Ultra uses compute to select the front surface with the same Standard outlines. It requires subgroup operations and 64-bit shader atomics. Leave submission on auto. It works in interactive LAB BENCH, with one independent proximity fade at a time. F12 keeps the ordinary capture renderer. Timed benchmarks and CLI exports reject Ultra. Auto still selects Low.
 
 On Windows, Vulkan is preferred when both backends rank equally. To try DX12 in PowerShell, set `$env:WGPU_BACKEND = 'dx12'` before launching. Run `Remove-Item Env:WGPU_BACKEND` to restore automatic selection.
 
 High can help with distant crowds. At close range, it keeps points whose surface or outline exceeds 16 px in either dimension and lets hardware draw them normally. The retained count can reach the full model size. Compare with `--graphics medium --submission indirect` on your hardware.
 
 Press **F7** for live diagnostics. The first press keeps normal colours and shows the points retained for drawing out of those submitted after character culling. The original voxel count still covers the whole scene. Press again for point colours, again for depth (nearer is brighter), then once more to turn diagnostics off. F12 excludes both previews.
+
+High draws fading characters separately. They keep their normal colours and are excluded from the F7 counts. If every visible character is fading, a notice replaces the counts until an opaque character comes into view.
 
 **Plugin migration to 0.5.0.** Remove `experimental-compute-skinning` and `experimental-multi-draw` from dependency features and Cargo commands. All four paths ship together. To opt into compute or indirect draws, [set `VoxelRenderPreferences`](crates/bevy_voxel_anim/docs/render-architecture.md#where-skinning-runs) before adding `VoxelAnimPlugin`. The default remains vertex/direct.
 

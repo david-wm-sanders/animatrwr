@@ -92,7 +92,6 @@ impl SurfaceRequest {
 /// Both camera keys and draw IDs refer to render entities after extraction.
 #[derive(Resource, Default)]
 pub(super) struct Requests(EntityHashMap<Vec<SurfaceRequest>>);
-#[cfg(feature = "compute-rasterisation")]
 impl Requests {
     pub(super) fn factors(&self, camera: Entity) -> impl Iterator<Item = (Entity, f32)> + '_ {
         self.0

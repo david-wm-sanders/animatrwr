@@ -56,7 +56,7 @@ pub(super) struct CameraFade {
 }
 
 impl CameraFade {
-    #[cfg(all(test, feature = "compute-rasterisation"))]
+    #[cfg(test)]
     pub(super) fn instance_bytes(&self) -> u64 {
         self.instances
             .as_ref()

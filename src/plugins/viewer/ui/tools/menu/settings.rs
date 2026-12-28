@@ -305,8 +305,8 @@ impl Draft {
                     Auto => Low,
                     Low => Medium,
                     Medium => High,
-                    High if cfg!(feature = "compute-rasterisation") => Ultra,
-                    High | Ultra => Auto,
+                    High => Ultra,
+                    Ultra => Auto,
                 });
             }
             Action::ToggleSync => edits.vsync = Edit::Set(!current.vsync),
