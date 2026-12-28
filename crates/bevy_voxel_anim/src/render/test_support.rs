@@ -5,6 +5,7 @@ pub(super) mod raster;
 pub(super) mod scene;
 pub(super) mod shader;
 pub(super) mod tile_lists;
+pub(super) mod tile_queue;
 
 use bevy::{
     camera::RenderTarget,

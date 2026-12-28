@@ -12,7 +12,7 @@ Use the accepted squash commit on `main` as the cleanup baseline. Preserve the c
 | --- | --- | --- |
 | [1](#stage-1--classify-the-research) | Inventory and coverage map | Complete |
 | [2](#stage-2--preserve-the-source) | A · Verified source archive | Complete · Checkpoint A approved |
-| [3](#stage-3--rescue-the-regression-suite) | C · Shallow tests and shared fixtures | [3A](#stage-3a--plugin-regressions), [3B](#stage-3b--shared-admission), [3C](#stage-3c--contour-and-effect-interfaces), [3D](#stage-3d--raster-coverage-and-depth-priority), [3E](#stage-3e--subgroup-compatibility), [3F](#stage-3f--view-admission-and-routing), [3G](#stage-3g--resident-inputs-and-resolution), [3H](#stage-3h--opaque-scene-depth), [3I](#stage-3i--scene-composition-and-fading) and [3J](#stage-3j--mixed-scene-binning-and-tile-lists) complete · Queue review next · Checkpoint B pending |
+| [3](#stage-3--rescue-the-regression-suite) | C · Shallow tests and shared fixtures | [3A](#stage-3a--plugin-regressions), [3B](#stage-3b--shared-admission), [3C](#stage-3c--contour-and-effect-interfaces), [3D](#stage-3d--raster-coverage-and-depth-priority), [3E](#stage-3e--subgroup-compatibility), [3F](#stage-3f--view-admission-and-routing), [3G](#stage-3g--resident-inputs-and-resolution), [3H](#stage-3h--opaque-scene-depth), [3I](#stage-3i--scene-composition-and-fading), [3J](#stage-3j--mixed-scene-binning-and-tile-lists) and [3K](#stage-3k--indirect-tile-queues) complete · Stored and regenerated winners next · Checkpoint B pending |
 | [4](#stage-4--retire-experiments-in-batches) | Remove approved research and repair references | Pending |
 | [5](#stage-5--verify-and-review) | Behaviour, coverage and maintenance comparison | Pending · Checkpoint C |
 
@@ -302,6 +302,33 @@ Both queue modes passed, including CPU fallback. Each API also checked three sca
 **Reproduction.** Use the [3A release build and supervisor](#stage-3a--plugin-regressions) with the [3G limits](#stage-3g--resident-inputs-and-resolution), 640 MiB resize headroom and Plan 25’s [9.1 environment](plan_00025_compute_rasterisation.md#91-results) with HDR. Run the four verification filters above plus `verify_bevy_ghosts` before and after extraction on both APIs. Also run the two profiling filters and `verify_bevy_queue` and `verify_bevy_queue_fallback` after extraction. Set `RWR_QUALIFY=queued` for the two queue filters and `batched` otherwise. Compare `coverage`, `checked_mixed_lists`, `append_retries`, `intersection`, `pair` and `half_pane` records under `target/renderer-cleanup/4e6c272/`.
 
 **3J review approved.** Keep both profiling cases for their large-grid and concentrated-overlap replay checks.
+
+### Stage 3K — Indirect tile queues
+
+- [x] Trace queue storage, scheduling, replay and deep-stack consumers. Establish supervised controls on Vulkan and DX12.
+- [x] Move the CPU layout and kernel checks together. Cover partial rows and limits for rectangular dispatch.
+- [x] Compare the test inventories and repeat the GPU controls. Classify all twelve checks for Checkpoint B.
+
+**Ownership · based on `c7a4554`.** The [matched producer comparison](plan_00025_compute_rasterisation.md#94f4-results) still needs occupancy packing, rectangular scissors and eight-key replay. The 32 append slots per tile limit how many references fit before retry. The separate batch width controls how many tiles one workgroup packs.
+
+| Original tests under `lists::queue` | Decision for Checkpoint B |
+| --- | --- |
+| `queue_layout_and_limits`, `queue_width_matches_shader_and_header_stride` | Move to [tile_queue.rs](../../crates/bevy_voxel_anim/src/render/test_support/tile_queue.rs) with the [unchanged shader](../../crates/bevy_voxel_anim/src/render/test_support/tile_queue.wesl). The scheduler uses the same sizing function as the CPU tests. |
+| `verify_bevy_queue`, `verify_bevy_queue_fallback` | Keep the live mixed capture, per-view resize, whole-overlay rejection and CPU fallback checks. |
+| `replay::verify_bevy_replay`, `waves::verify_bevy_waves` | Keep the replay order and tie cases for widths 1, 4 and 8 and the subgroup signature and fallback checks. |
+| `isolated::profile_queue_dispatches`, `profile::profile_bevy_queue` | Keep for now. The first checks every output slice after direct and indirect dispatch. The second compares images and checks that frozen queues stay frozen. |
+| `qualify::qualify_bevy_queue`, `qualify::stacks::qualify_bevy_stacks` | Keep the allocation, submission, draw-count and deep-stack reference assertions. |
+| `qualify::diagnose_bevy_queue`, `qualify::stacks::diagnose_bevy_stacks` | Keep on the existing archive shortlist. Both wrap the corresponding qualification exercise with render diagnostics. Preserve the shared exercises. |
+
+**Results.** The new CPU regression fits 33 × 65 tiles into 68 linear batches of 32 tiles. Rectangular capture needs 130 because the scissor cannot wrap across rows. The test checks the exact capacity and refuses one fewer group or one byte less. At widths 32, 64, 128 and 256, all three packing kernels use the selected width and retry stays at one invocation.
+
+All 24 supervised runs passed and recovered. Each backend reproduced its own 571 correctness records exactly, including 396 replay records and two subgroup checks. Both rectangular routes rejected the entire overlay on pool exhaustion. Peak observed board memory growth was 326 MiB. No timing comparison was made.
+
+**Verification.** Ordinary and release each passed 309 tests, `visibility-probe` passed 312 and `bevy_msaa_oit` passed 21. The inventories differed only by two moves and the new CPU regression. All 231 ignored names were unchanged. Formatting and strict library Clippy passed. Test Clippy still reported 41 warnings. The four profiling and qualification exercises and two diagnostic wrappers were inspected only.
+
+**Reproduction.** Use the [3J setup](#stage-3j--mixed-scene-binning-and-tile-lists) on each API before and after the move. For `verify_bevy_queue`, pair `RWR_QUALIFY` and `RWR_RESOLVE_TILES` as `queued/32`, `rectangles/256` and `occupancy/256`. Set `RWR_REPLAY_WIDTH=8` only for occupancy. Run the fallback, replay and wave verifiers at `queued/32`. Compare queue layout, stress, per-view, rectangle, coverage, rejection, pair, intersection, half-pane, replay and wave correctness records under `target/renderer-cleanup/c7a4554/`. Exclude wave timings.
+
+**3K review approved.** Retain the eight GPU controls above. Review the three [stored, regenerated and paired winner families](ref/plan_00042_renderer_inventory.md#skinning-and-dispatch) together next because they share the matched producer and queue.
 
 ## Stage 4 — Retire experiments in batches
 
