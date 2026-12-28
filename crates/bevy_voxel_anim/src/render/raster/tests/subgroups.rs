@@ -1,7 +1,20 @@
-//! Plan 38. Qualify the standalone WESL path before using subgroup
-//! operations in the rasteriser. These tests never change viewer features.
-use super::*;
-use bevy::render::{renderer::initialize_renderer, settings::WgpuSettings};
+//! Check native subgroup operations and their portable fallback on separate devices.
+use crate::{
+    point_pool::tests::read_buffer,
+    render::test_support::{
+        raster::bind,
+        shader::{compile, kernel, validate},
+        supervised_with,
+    },
+};
+use bevy::{
+    prelude::default,
+    render::{
+        render_resource::BufferUsages,
+        renderer::initialize_renderer,
+        settings::{RenderResources, WgpuSettings},
+    },
+};
 use gpu_benchmark::supervision;
 use std::collections::{BTreeMap, BTreeSet};
 use wgpu::Features;
@@ -200,7 +213,7 @@ fn qualify(portable: bool) {
     if portable {
         assert!(!enabled.intersects(optional));
     }
-    let mut app = profile::supervised(&gpu);
+    let mut app = supervised_with(&gpu, |_| {});
     supervision::admit(&mut app, "startup").unwrap();
     app.update();
     supervision::admit_timing(&mut app, "subgroup-probe").unwrap();

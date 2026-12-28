@@ -12,7 +12,7 @@ Use the accepted squash commit on `main` as the cleanup baseline. Preserve the c
 | --- | --- | --- |
 | [1](#stage-1--classify-the-research) | Inventory and coverage map | Complete |
 | [2](#stage-2--preserve-the-source) | A · Verified source archive | Complete · Checkpoint A approved |
-| [3](#stage-3--rescue-the-regression-suite) | C · Shallow tests and shared fixtures | [3A](#stage-3a--plugin-regressions), [3B](#stage-3b--shared-admission), [3C](#stage-3c--contour-and-effect-interfaces) and [3D](#stage-3d--raster-coverage-and-depth-priority) complete · Subgroup compatibility next · Checkpoint B pending |
+| [3](#stage-3--rescue-the-regression-suite) | C · Shallow tests and shared fixtures | [3A](#stage-3a--plugin-regressions), [3B](#stage-3b--shared-admission), [3C](#stage-3c--contour-and-effect-interfaces), [3D](#stage-3d--raster-coverage-and-depth-priority) and [3E](#stage-3e--subgroup-compatibility) complete · View admission next · Checkpoint B pending |
 | [4](#stage-4--retire-experiments-in-batches) | Remove approved research and repair references | Pending |
 | [5](#stage-5--verify-and-review) | Behaviour, coverage and maintenance comparison | Pending · Checkpoint C |
 
@@ -162,7 +162,21 @@ The dense contour adapter still serves `profile_surface_review`. The original ef
 
 Four regular and eight ignored tests moved. No other inventory changes. The ordinary and release plugin suites each passed 302 tests, and `visibility-probe` passed 305. Each listed 227 ignored. Formatting and strict library Clippy passed. Test Clippy retained 41 warnings. Both moved WESL files matched the original Git blobs. Evidence is under `target/renderer-cleanup/2d8d023/`.
 
-The shared fixture still supports the legacy profiling and tile comparisons. The three subgroup checks under `standalone/raster/subgroups.rs` are the remaining compatibility checks from the inventory’s raster row. Move them before reviewing the later view and surface families.
+The shared fixture still supports the legacy profiling and tile comparisons.
+
+### Stage 3E — Subgroup compatibility
+
+- [x] Move the [shader translation and two GPU checks](../../crates/bevy_voxel_anim/src/render/raster/tests/subgroups.rs) together with their [WESL probe](../../crates/bevy_voxel_anim/src/render/raster/tests/subgroups.wesl). Use the shared supervisor setup directly and preserve the portable device feature mask.
+- [x] Compare ordinary, diagnostic and release inventories against `9c17be7`. Verify the shader is byte-identical and the portable translation contains no wave or 64-bit instructions.
+- [x] Check native and portable execution separately on Vulkan and DX12. Record the observed wave widths, optional capabilities and supervisor results.
+
+**Reproduction.** Use the [3A release build](#stage-3a--plugin-regressions) with static DXC and the [3D supervisor settings](#stage-3d--raster-coverage-and-depth-priority). The first link failed with `LNK1104` for `atls.lib` on this machine. Use [Plan 25’s local ATL setup](plan_00025_compute_rasterisation.md#35a-results) for the build process if the Visual Studio component is missing. Run `render::raster::tests::subgroups::qualify_native_waves` and `render::raster::tests::subgroups::qualify_portable_waves` in separate processes per backend. These synthetic tests need no game data.
+
+**Results based on `9c17be7`.** The four supervised runs reproduced [Plan 38’s checks](archive/plan_00038_subgroup_and_wave_research.md#stage-1--qualify-the-shader-path) on the RTX 5070 Ti (617.42). Both APIs used 32-lane waves with workgroups of 31, 32, 33 and 128. The 33-thread group exercised a one-lane tail. Vulkan passed the subgroup barrier check. DX12 lacked that feature and passed the optional 64-bit maximum with static DXC. Each backend checked 36,546 native rows and 16,640 portable rows with subgroup and 64-bit features disabled for the portable run. No other hardware width was available.
+
+All four processes recovered. Peak board usage above idle was 220 MiB native and 226 MiB portable on Vulkan, 183 MiB and 182 MiB respectively on DX12. The shader matched its original Git blob. Only three test paths changed. Ordinary and release each passed 302 tests, and `visibility-probe` passed 305. All listed 227 ignored. Formatting and strict library Clippy passed. Test Clippy retained the same 41 warnings. Evidence is under `target/renderer-cleanup/9c17be7/`.
+
+The [inventory’s raster row](ref/plan_00042_renderer_inventory.md#skinning-and-dispatch) now has successors for all six regular and ten ignored correctness checks. Keep `profile_raster_contention` for Checkpoint B. Next review the three `strategy/view` admission checks and `verify_bevy_view` together.
 
 ## Stage 4 — Retire experiments in batches
 

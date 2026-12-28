@@ -1,6 +1,5 @@
-//! Historical timing, subgroup and tiling experiments share the coverage fixtures.
+//! Historical timing and tiling experiments share the coverage fixtures.
 mod profile;
-mod subgroups;
 mod tiles;
 
 use super::*;

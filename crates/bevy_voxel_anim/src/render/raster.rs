@@ -479,6 +479,7 @@ mod tests {
     mod coverage;
     mod effects;
     mod plugin;
+    mod subgroups;
     use super::*;
 
     #[test]
