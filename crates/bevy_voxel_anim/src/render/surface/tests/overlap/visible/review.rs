@@ -4,7 +4,6 @@ mod camera_colour;
 use gpu_benchmark::{self as driver, supervision};
 mod occupancy;
 mod output;
-mod profile;
 mod sparse_trial;
 
 use super::*;
@@ -12,19 +11,20 @@ use crate::{
     VoxelPath, VoxelRenderStatus,
     render::{
         diagnostics::visibility::VisibilitySweep,
-        surface::tests::{cost::summary, headless_path, screenshot},
+        surface::tests::{headless_path, profile, screenshot},
     },
 };
 use bevy::{
     core_pipeline::schedule::{Core3d, Core3dSystems},
-    diagnostic::{DiagnosticPath, DiagnosticsStore},
+    diagnostic::DiagnosticsStore,
     render::{
         diagnostic::RenderDiagnosticsPlugin,
         renderer::{RenderAdapterInfo, RenderContext},
     },
 };
 use bevy_rwr_assets::{parse_animation_asset, parse_voxel_model};
-use std::{collections::BTreeMap, time::Instant};
+use profile::report;
+use std::time::Instant;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Path {
@@ -344,6 +344,26 @@ enum Scene {
 }
 
 fn scene(path: Path, profile: bool, scene: Scene) -> (App, Entity, usize) {
+    scene_with_grid(path, profile, scene, spawn_grid)
+}
+
+// Untimed parity checks cover additions to the original roster. Keep the
+// fixed-grid requirement for timing and the historical sparse comparisons.
+fn review_scene(path: Path, scene: Scene) -> (App, Entity, usize) {
+    scene_with_grid(path, false, scene, |app| {
+        let actors = installed_grid(app);
+        assert!(actors.len() >= 266);
+        eprintln!("review grid: {} actors", actors.len());
+        actors
+    })
+}
+
+fn scene_with_grid(
+    path: Path,
+    profile: bool,
+    scene: Scene,
+    spawn_grid: fn(&mut App) -> Vec<Entity>,
+) -> (App, Entity, usize) {
     let mut app = setup(path, profile);
     let grid = scene != Scene::Single;
     let camera = camera(
@@ -492,11 +512,6 @@ fn run(path: Path, profile: bool, grid: Scene) {
     }
 }
 
-fn report(kind: &str, label: &str, values: &mut [f64]) {
-    let (median, p95) = summary(values);
-    eprintln!("sample,{label},{kind},{median:.6},{p95:.6}");
-}
-
 fn serial_latency(app: &mut App, label: &str, samples: usize) {
     let start = driver::completed(app);
     // Keep the supervisor's file I/O outside the measured interval.
@@ -596,7 +611,7 @@ fn gpu_spans(app: &mut App, label: &str, names: &[String], samples: usize) {
 // Exercise the exact in-schedule path used by the timing fixture, including
 // the shader variant without audit writes. Compare final resolved images.
 fn images(path: Path, grid: Scene) -> [Vec<u8>; 2] {
-    let (mut app, camera, _) = scene(path, false, grid);
+    let (mut app, camera, _) = review_scene(path, grid);
     [SIZE, 512].map(|side| {
         resize(&mut app, camera, side);
         if path == Path::Trial {
@@ -605,7 +620,13 @@ fn images(path: Path, grid: Scene) -> [Vec<u8>; 2] {
         }
         let opaque = screenshot(&mut app, camera);
         assert_eq!(opaque.len(), (side * side * 4) as usize);
-        assert!(opaque.chunks_exact(4).any(|p| p != [0, 255, 0, 255]));
+        assert!(
+            opaque
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .any(|p| *p != [0, 255, 0, 255])
+        );
         if path == Path::Trial {
             // Isolate the stride change before comparing against the opaque
             // renderer, which has a different blend and resolve path.

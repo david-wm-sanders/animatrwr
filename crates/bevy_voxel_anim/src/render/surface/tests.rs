@@ -10,6 +10,7 @@ mod cost;
 mod overlap;
 mod owners;
 mod parity;
+mod profile;
 mod proximity;
 mod readback;
 mod recovery;

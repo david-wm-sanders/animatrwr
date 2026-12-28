@@ -1,5 +1,6 @@
 //! D.5 correctness and work counters. These readbacks are deliberately
 //! outside the live renderer and unsuitable for frame-time measurements.
+pub(super) use super::visibility::tiles::occupancy as tiles;
 use super::{Lane, Layout, Route, SIZE};
 use bevy::{
     prelude::*,
@@ -166,57 +167,4 @@ fn report(reference: &[[u32; 8]], fast: &[[u32; 8]]) {
         cutoff += u32::from(b[3] > 0);
     }
     eprintln!("{single}/{covered} single, {skipped}/{blends} blends skipped at {cutoff} samples");
-}
-
-#[derive(Default)]
-pub(super) struct Occupancy {
-    pub candidates: u64,
-    pub occupied: u64,
-    pub clipped: u64,
-    // Number of screen tiles with exactly N occupied character layers.
-    pub layers: Vec<u64>,
-}
-
-// Count (instance, screen tile) pairs. Only depth is defined for empty
-// samples. Even a fully transparent winner still owns its surface.
-pub(super) fn tiles(layout: &Layout, samples: &[[u32; 4]], tile: u32) -> Occupancy {
-    let cols = layout.size.x.div_ceil(tile);
-    let rows = layout.size.y.div_ceil(tile);
-    let mut layers = vec![0_usize; (cols * rows) as usize];
-    let mut counts = Occupancy::default();
-    let mut area = 0_u64;
-    for (region, words) in layout.regions.iter().zip(&layout.words) {
-        let screen = region.screen;
-        let lo = screen.min / tile;
-        let hi = (screen.max - UVec2::ONE) / tile;
-        for y in lo.y..=hi.y {
-            for x in lo.x..=hi.x {
-                let start = UVec2::new(x, y) * tile;
-                let rect = screen.intersect(URect::from_corners(start, start + UVec2::splat(tile)));
-                let pixels = u64::from(rect.width()) * u64::from(rect.height());
-                counts.candidates += 1;
-                area += pixels;
-                let hit = (rect.min.y..rect.max.y).any(|row| {
-                    let first = words[6]
-                        + 4 * ((row - screen.min.y) * screen.width() + rect.min.x - screen.min.x);
-                    samples[first as usize..(first + 4 * rect.width()) as usize]
-                        .iter()
-                        .any(|s| s[0] != (-1f32).to_bits())
-                });
-                if hit {
-                    counts.occupied += 1;
-                    counts.clipped += pixels;
-                    layers[(y * cols + x) as usize] += 1;
-                }
-            }
-        }
-    }
-    assert_eq!(area * 4, samples.len() as u64);
-    for n in layers {
-        if counts.layers.len() <= n {
-            counts.layers.resize(n + 1, 0);
-        }
-        counts.layers[n] += 1;
-    }
-    counts
 }

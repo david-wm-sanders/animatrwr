@@ -3,25 +3,6 @@
 use super::*;
 use bevy::render::renderer::RenderQueue;
 
-#[test]
-fn tiles_preserve_independent_layers_and_clipped_edges() {
-    let rects = [
-        URect::new(2, 1, 6, 5),
-        URect::new(2, 1, 6, 5),
-        URect::new(8, 4, 9, 5),
-    ];
-    let layout = pack(rects.into_iter(), UVec2::new(9, 5), u64::MAX).unwrap();
-    let mut samples = vec![[(-1_f32).to_bits(), 0, 0, 0]; 33 * 4];
-    // Zero depth and zero opacity are valid. A hit in lane 3 is enough.
-    for pixel in [0, 16, 32] {
-        samples[pixel * 4 + 3][0] = 0;
-    }
-    let counts = audit::tiles(&layout, &samples, 4);
-    assert_eq!((counts.candidates, counts.occupied), (9, 3));
-    assert_eq!(counts.layers, [4, 1, 1]);
-    assert_eq!(counts.clipped, 2 * (2 * 3) + 1);
-}
-
 fn report(world: &World, label: &str, fixed: &Fixed) {
     let device = world.resource::<RenderDevice>();
     let layout = &fixed.layout;
@@ -82,6 +63,10 @@ fn measure(mut app: App, camera: Entity, label: &str, scan: Scan) {
         UVec2::new(1920, 1080),
         UVec2::new(3840, 2160),
     ] {
+        // A bounded smoke check can exercise all four scenes before a 4K run.
+        if size.y > 512 && std::env::var_os("RWR_OCCUPANCY_PILOT").is_some() {
+            break;
+        }
         resize_view(&mut app, camera, size);
         // Aspect ratio changes the visible set in the partial grid.
         let mut fixed = Fixed::with_output(&app, true, OutputLayout::Packed);
@@ -108,7 +93,7 @@ fn measure(mut app: App, camera: Entity, label: &str, scan: Scan) {
 fn surface_tile_occupancy() {
     assert!(std::env::var_os("RWR_CAMERA_HDR").is_some());
     for grid in [Scene::Single, Scene::Full, Scene::Partial] {
-        let (app, camera, _) = scene(Path::Trial, false, grid);
+        let (app, camera, _) = review_scene(Path::Trial, grid);
         let scan = if grid == Scene::Full {
             Scan::Tile16
         } else {

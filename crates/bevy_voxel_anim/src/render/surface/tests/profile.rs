@@ -1,7 +1,14 @@
 //! Local names and aggregation for surface passes and paged gathers.
-use super::*;
+use super::cost::summary;
+use bevy::diagnostic::{DiagnosticPath, DiagnosticsStore};
 pub(super) use gpu_benchmark::timestamps::DRAIN;
 use gpu_benchmark::timestamps::Samples;
+use std::collections::BTreeMap;
+
+pub(super) fn report(kind: &str, label: &str, values: &mut [f64]) {
+    let (median, p95) = summary(values);
+    eprintln!("sample,{label},{kind},{median:.6},{p95:.6}");
+}
 
 pub(super) struct Batch {
     samples: Samples,
@@ -26,7 +33,7 @@ impl Batch {
         Self {
             samples: Samples::new(first, u32::try_from(count).unwrap(), paths),
             gpu_names,
-            values: default(),
+            values: BTreeMap::new(),
         }
     }
 
@@ -66,7 +73,7 @@ impl Batch {
     pub(super) fn report(self, label: &str) {
         self.samples.verify(label);
         for (name, mut values) in self.values {
-            super::report(&name, label, &mut values);
+            report(&name, label, &mut values);
         }
     }
 }
@@ -74,6 +81,7 @@ impl Batch {
 #[test]
 fn surface_spans_exclude_gathers_and_count_each_source_frame_once() {
     use bevy::diagnostic::{Diagnostic, DiagnosticMeasurement};
+    use std::time::Instant;
     let mut batch = Batch::new(
         61,
         1,
@@ -83,7 +91,7 @@ fn surface_spans_exclude_gathers_and_count_each_source_frame_once() {
     let time = Instant::now();
     let mut store = DiagnosticsStore::default();
     for (name, value) in [
-        (driver::TAG, 61.),
+        (gpu_benchmark::TAG, 61.),
         ("render/scene/elapsed_gpu", 2.),
         ("render/page0_clear/elapsed_gpu", 7.),
         ("render/page1_clear/elapsed_gpu", 8.),

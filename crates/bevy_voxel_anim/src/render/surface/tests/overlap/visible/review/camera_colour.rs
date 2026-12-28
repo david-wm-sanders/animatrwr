@@ -455,6 +455,7 @@ fn float_camera_colour() {
 
 fn stock_scene(hdr: bool) {
     let mut app = crate::render::surface::tests::headless();
+    crate::render::surface::tests::overlap::admit(&mut app);
     let camera = camera(&mut app, Transform::from_xyz(0., 1., 12.));
     if hdr {
         app.world_mut().entity_mut(camera).insert(bevy::camera::Hdr);

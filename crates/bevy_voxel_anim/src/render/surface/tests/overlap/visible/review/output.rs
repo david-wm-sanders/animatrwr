@@ -3,27 +3,7 @@
 use super::*;
 use bevy::render::renderer::RenderQueue;
 
-#[test]
-fn output_layout_checks_four_samples_and_device_limits() {
-    let view = UVec2::splat(512);
-    let mut limits = WgpuLimits::default();
-    let compact = 16 * 1024 * 1024;
-    assert_eq!(size_of::<Lane>(), 32);
-    for layout in [OutputLayout::Audit, OutputLayout::Padded] {
-        assert_eq!(layout.bytes(view, &limits), Some(2 * compact));
-    }
-    limits.max_storage_buffer_binding_size = compact;
-    assert_eq!(OutputLayout::Compact.bytes(view, &limits), Some(compact));
-    assert_eq!(OutputLayout::Packed.bytes(view, &limits), Some(compact / 2));
-    assert_eq!(OutputLayout::Padded.bytes(view, &limits), None);
-    limits.max_buffer_size = compact - 1;
-    assert_eq!(OutputLayout::Compact.bytes(view, &limits), None);
-    assert_eq!(
-        OutputLayout::Compact.bytes(UVec2::splat(u32::MAX), &limits),
-        None
-    );
-    assert_eq!(OutputLayout::Compact.bytes(UVec2::ZERO, &limits), None);
-}
+pub(super) use visibility::output::inspect_packing;
 
 fn read_samples(world: &World, layout: OutputLayout, blocked: bool) -> Vec<[u32; 4]> {
     let device = world.resource::<RenderDevice>();
@@ -66,23 +46,26 @@ fn read_samples(world: &World, layout: OutputLayout, blocked: bool) -> Vec<[u32;
     }
     let words: &[[u32; 4]] = bytemuck::cast_slice(&data);
     if layout == OutputLayout::Audit {
+        let (lanes, tail) = words.as_chunks::<2>();
+        assert!(tail.is_empty(), "incomplete audit lane");
         // The foreground panel must hide some otherwise valid winners.
         if blocked {
-            assert!(words.chunks_exact(2).any(|lane| lane[0][0] > lane[0][1]));
+            assert!(lanes.iter().any(|lane| lane[0][0] > lane[0][1]));
         }
-        assert!(words.chunks_exact(2).any(|lane| lane[0][1] > 0));
+        assert!(lanes.iter().any(|lane| lane[0][1] > 0));
     }
     let samples: Vec<_> = words
         .chunks_exact(layout.full_precision_vectors() as usize)
         .map(|lane| *lane.last().unwrap())
         .collect();
     assert_eq!(samples.len(), (size.x * size.y * 4) as usize);
+    let pixels = samples.as_chunks::<4>().0;
     for i in 0..4 {
-        assert!(samples.chunks_exact(4).any(|pixel| pixel[i][3] != 0));
+        assert!(pixels.iter().any(|pixel| pixel[i][3] != 0));
     }
     assert!(
-        samples
-            .chunks_exact(4)
+        pixels
+            .iter()
             .any(|pixel| pixel.iter().any(|s| s[3] != pixel[0][3]))
     );
     samples
@@ -112,9 +95,10 @@ fn compare(app: &mut App, camera: Entity, scan: Scan, blocked: bool) -> usize {
     };
     let (reference, samples) = render(OutputLayout::Audit);
     if blocked {
-        assert!(reference.chunks_exact(4).any(|p| p[3] == 0));
-        assert!(reference.chunks_exact(4).any(|p| (1..255).contains(&p[3])));
-        assert!(reference.chunks_exact(4).any(|p| p[3] == 255));
+        let pixels = reference.as_chunks::<4>().0;
+        assert!(pixels.iter().any(|p| p[3] == 0));
+        assert!(pixels.iter().any(|p| (1..255).contains(&p[3])));
+        assert!(pixels.iter().any(|p| p[3] == 255));
     }
     let mut mismatches = 0;
     for layout in [OutputLayout::Padded, OutputLayout::Compact] {
@@ -148,7 +132,7 @@ fn compare(app: &mut App, camera: Entity, scan: Scan, blocked: bool) -> usize {
 fn compact_samples_match_audit_before_and_after_blend() {
     let mut mismatches = 0;
     for grid in [Scene::Single, Scene::Full, Scene::Partial] {
-        let (mut app, camera, _) = scene(Path::Trial, false, grid);
+        let (mut app, camera, _) = review_scene(Path::Trial, grid);
         let blocked = grid == Scene::Single;
         if blocked {
             app.world_mut()
@@ -174,46 +158,6 @@ fn compact_samples_match_audit_before_and_after_blend() {
     assert_eq!(mismatches, 0, "resolved images differing from audit");
 }
 
-// Measure the deliberate rounding independently of the strict audit above.
-// Half conversion on the GPU may choose the other adjacent representable
-// value. Require a bracketing half, and exact zeroes and ones.
-#[expect(
-    clippy::float_cmp,
-    reason = "Check exact representability and rounding to binary16 neighbours"
-)]
-pub(super) fn inspect_packing(reference: &[[u32; 4]], packed: &[[u32; 4]]) {
-    assert_eq!(reference.len(), packed.len());
-    let mut peak = [0.0_f32; 4];
-    let mut endpoints = [0_usize; 2];
-    let mut rounded = 0;
-    for (full, stored) in reference.iter().zip(packed) {
-        for i in 0..4 {
-            let x = f32::from_bits(full[i]);
-            let y = f32::from_bits(stored[i]);
-            assert!(x.is_finite() && x >= 0.);
-            if x == y {
-                continue;
-            }
-            let nearest = half::f16::from_f32(x);
-            let h = nearest.to_f32();
-            let adjacent = nearest
-                .to_bits()
-                .checked_add_signed(if x > h { 1 } else { -1 });
-            assert_ne!(x, h);
-            assert!(y == h || adjacent.is_some_and(|v| half::f16::from_bits(v).to_f32() == y));
-            rounded += 1;
-            peak[i] = peak[i].max((x - y).abs());
-            if i == 3 {
-                endpoints[0] += usize::from(y == 0.);
-                endpoints[1] += usize::from(y == 1.);
-            }
-        }
-    }
-    eprintln!(
-        "rounded components {rounded}, max linear delta {peak:?}, alpha rounded to zero/one {endpoints:?}"
-    );
-}
-
 fn compare_packed(app: &mut App, camera: Entity, label: &str, scan: Scan, fades: &[SurfaceFade]) {
     let mut render = |layout| {
         let mut fixed = Fixed::with_output(app, true, layout);
@@ -234,7 +178,12 @@ fn compare_packed(app: &mut App, camera: Entity, label: &str, scan: Scan, fades:
     assert_eq!(reference.len(), actual.len());
     let mut peak = [0_u8; 4];
     let mut changed = 0;
-    for (a, b) in reference.chunks_exact(4).zip(actual.chunks_exact(4)) {
+    for (a, b) in reference
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .zip(actual.as_chunks::<4>().0)
+    {
         changed += usize::from(a != b);
         for i in 0..4 {
             peak[i] = peak[i].max(a[i].abs_diff(b[i]));
@@ -260,7 +209,7 @@ fn compare_packed(app: &mut App, camera: Entity, label: &str, scan: Scan, fades:
 fn packed_overlay_precision() {
     assert!(std::env::var_os("RWR_CAMERA_HDR").is_some());
     for grid in [Scene::Single, Scene::Partial, Scene::Full] {
-        let (mut app, camera, _) = scene(Path::Trial, false, grid);
+        let (mut app, camera, _) = review_scene(Path::Trial, grid);
         let scan = if grid == Scene::Full {
             Scan::Tile16
         } else {

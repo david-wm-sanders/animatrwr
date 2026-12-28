@@ -12,7 +12,7 @@ Use the accepted squash commit on `main` as the cleanup baseline. Preserve the c
 | --- | --- | --- |
 | [1](#stage-1--classify-the-research) | Inventory and coverage map | Complete |
 | [2](#stage-2--preserve-the-source) | A · Verified source archive | Complete · Checkpoint A approved |
-| [3](#stage-3--rescue-the-regression-suite) | C · Shallow tests and shared fixtures | [3A](#stage-3a--plugin-regressions), [3B](#stage-3b--shared-admission), [3C](#stage-3c--contour-and-effect-interfaces), [3D](#stage-3d--raster-coverage-and-depth-priority), [3E](#stage-3e--subgroup-compatibility), [3F](#stage-3f--view-admission-and-routing), [3G](#stage-3g--resident-inputs-and-resolution), [3H](#stage-3h--opaque-scene-depth), [3I](#stage-3i--scene-composition-and-fading), [3J](#stage-3j--mixed-scene-binning-and-tile-lists), [3K](#stage-3k--indirect-tile-queues), [3L](#stage-3l--stored-and-regenerated-winners), [3M](#stage-3m--tile-masks-and-compact-lists), [3N](#stage-3n--surface-projection-and-motion), [3O](#stage-3o--culling-and-depth-rejection), [3P](#stage-3p--scale-and-atlas-admission), [3Q](#stage-3q--million-point-workloads), [3R](#stage-3r--strategy-profiles) and [3S](#stage-3s--surface-overlap-and-visibility) complete · Checkpoint B pending |
+| [3](#stage-3--rescue-the-regression-suite) | C · Shallow tests and shared fixtures | [3A](#stage-3a--plugin-regressions), [3B](#stage-3b--shared-admission), [3C](#stage-3c--contour-and-effect-interfaces), [3D](#stage-3d--raster-coverage-and-depth-priority), [3E](#stage-3e--subgroup-compatibility), [3F](#stage-3f--view-admission-and-routing), [3G](#stage-3g--resident-inputs-and-resolution), [3H](#stage-3h--opaque-scene-depth), [3I](#stage-3i--scene-composition-and-fading), [3J](#stage-3j--mixed-scene-binning-and-tile-lists), [3K](#stage-3k--indirect-tile-queues), [3L](#stage-3l--stored-and-regenerated-winners), [3M](#stage-3m--tile-masks-and-compact-lists), [3N](#stage-3n--surface-projection-and-motion), [3O](#stage-3o--culling-and-depth-rejection), [3P](#stage-3p--scale-and-atlas-admission), [3Q](#stage-3q--million-point-workloads), [3R](#stage-3r--strategy-profiles), [3S](#stage-3s--surface-overlap-and-visibility) and [3T](#stage-3t--surface-review-controls) complete · Checkpoint B pending |
 | [4](#stage-4--retire-experiments-in-batches) | Remove approved research and repair references | Pending |
 | [5](#stage-5--verify-and-review) | Behaviour, coverage and maintenance comparison | Pending · Checkpoint C |
 
@@ -541,6 +541,44 @@ All ten WGSL files moved byte-for-byte. Both cached resolve variants now check t
 **Verification.** All 32 supervised processes passed and recovered across the two builds and two backends. Peak board growth was 440 MiB. All six repeated captures matched the original bytes. Only the expected 15 filter moves and one new test changed the inventories. Default and release passed 317 tests each, visibility-probe passed 320 and MSAA OIT passed 21. All 231 ignored filters stayed identical. Formatting and strict library Clippy passed. Test Clippy dropped from 41 to 38 warnings.
 
 **3S review.** Keep the eight hardware controls until Checkpoint B. The binding tests still assemble the four original WGSL files from the overlap tree. The sparse and mixed trials also depend on them. Keep the readback sample and shared depth-owner record distinct because their field order differs. Next review the three ordinary checks and 11 ignored controls directly under `visible/review` before tackling `sparse_trial`.
+
+**3S review approved.** Keep the eight controls and their shader dependencies until Checkpoint B.
+
+### Stage 3T — Surface review controls
+
+- [x] Trace the three ordinary checks and 11 ignored controls directly under `visible/review`. Leave `sparse_trial` for its own review.
+- [x] Establish supervised camera, grid, recovery, packing, occupancy and profiling controls with a small memory budget.
+- [x] Separate CPU coverage for tile occupancy, sample storage and diagnostic aggregation. Check the GPU callers still exercise the same helpers.
+- [x] Compare test inventories, repeated captures and device results. Record the remaining dependencies before Checkpoint B.
+
+**Coverage · based on `98b1ae0`.** The three checks run without a device. All 11 ignored filters stay in place, including two historical sRGB diagnostics and the separate scheduled parity comparison.
+
+| Check | Shared implementation under `render/surface/tests` |
+| --- | --- |
+| `output_layout_checks_four_samples_and_device_limits` | [visibility/output.rs](../../crates/bevy_voxel_anim/src/render/surface/tests/visibility/output.rs) checks all four strides, buffer limits and a view where two vectors per sample overflow the shader’s 32-bit index. The new `packed_channels_allow_only_bracketing_halves` checks both neighbouring halves and exact endpoints. |
+| `tiles_preserve_independent_layers_and_clipped_edges` | [visibility/tiles.rs](../../crates/bevy_voxel_anim/src/render/surface/tests/visibility/tiles.rs) counts each instance separately, including a zero-depth winner in sample four. The dense and sparse controls still call the same function. |
+| `surface_spans_exclude_gathers_and_count_each_source_frame_once` | [profile.rs](../../crates/bevy_voxel_anim/src/render/surface/tests/profile.rs) accounts for delayed timestamps once and separates gather time from the per-frame sum. |
+
+**Reproduction.** Use [3S’s supervised release setup](#stage-3s--surface-overlap-and-visibility) on all 11 filters under `overlap::visible::review` outside `sparse_trial`. Set `RWR_CAMERA_HDR=1` for the linear grid and profile controls. The camera diagnostics choose their own formats. Use `RWR_SURFACE_PATH=trial`, `RWR_SURFACE_OUTPUT=packed` and `RWR_SURFACE_GPU=1` for the single-character and camera profiling checks. These are smoke tests, with no performance comparison. Use `RWR_OCCUPANCY_PILOT=1` to stop after 256² and 512² in all four scenes. The full occupancy sweep through 4K remains available without that variable.
+
+Untimed checks use the installed 274 actors. Timings and historical sparse controls keep the fixed roster. Set `RWR_PACKED_REVIEW` to a fresh directory per build and backend for `packed_overlay_precision`. The local manifest and settings under `experiments/renderer-cleanup/98b1ae0/` cover the pink cowboy and animation XML hashes, backend, resolution, scene and output format. Logs are under `target/renderer-cleanup/98b1ae0/`.
+
+**Verification.** Default and release passed 318 tests each and `visibility-probe` passed 321. MSAA OIT passed 21. Compared all three inventories against 3S. Only the three moves and one new ordinary check changed. All 231 ignored filters remain. Workspace formatting and strict renderer library Clippy passed. Test Clippy warnings fell from 38 to 28.
+
+**Hardware results.** Each build ran 22 supervised processes. 18 passed and four reproduced [Plan 35’s strict diagnostics](archive/plan_00035_surface_storage.md). Keep the assertions unchanged.
+
+| Control | Vulkan | DX12 |
+| --- | --- | --- |
+| Float camera with and without sampleable scene colour | Passed | Passed |
+| Stock and sampleable sRGB | Passed | Both failed after glass. Stock failed 16/16 frames. The sampleable camera failed 8/8 native and 8/8 explicit frames. |
+| Scheduled opaque parity with the linear camera | Medium and High agreed. Trial differed by one encoded level. | Same |
+| Recovery, full-precision audit, packed precision, bounded occupancy and both profiles | Passed | Passed |
+
+On both APIs the trial differed in 95 and 227 bytes for the single character, 29 and 110 for the full grid and 38 and 142 for the partial grid at 256² and 512² respectively. The DX12 sRGB controls reproduced pixel 44 at `[187, 47, 141, 255]` instead of `[188, 99, 165, 255]`.
+
+All 44 processes recovered. Peak sampled board growth was 541 MiB. All 40 before/after capture hashes matched, keeping Compact and Packed separate for each backend. The 80 occupancy rows, 40 precision rows and profile labels and counts matched. All four failing diagnostics repeated their original mismatch reports. The full 4K occupancy sweep was outside this check.
+
+**3T review.** Keep the 11 controls until Checkpoint B. The [review harness](../../crates/bevy_voxel_anim/src/render/surface/tests/overlap/visible/review.rs) still supplies fixed scenes, scheduling and readback to the sparse trials. Keep the strict sRGB diagnostics separate from the floating-point camera results. Next review the eight ordinary checks and eight ignored controls directly under `sparse_trial` before its motion, integration and outline branches.
 
 ## Stage 4 — Retire experiments in batches
 
