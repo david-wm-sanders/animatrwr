@@ -25,6 +25,14 @@ pub struct Camera {
     pub projection: PerspectiveProjection,
 }
 
+pub(in crate::render) fn posed_bounds(draws: &[Instance], bounds: &[BoneBounds]) -> Vec<Character> {
+    draws
+        .iter()
+        .zip(bounds)
+        .map(|(d, b)| Character::posed(d, b))
+        .collect()
+}
+
 impl Camera {
     pub fn new(size: UVec2, target: Vec3, offset: Vec3) -> Self {
         Self {

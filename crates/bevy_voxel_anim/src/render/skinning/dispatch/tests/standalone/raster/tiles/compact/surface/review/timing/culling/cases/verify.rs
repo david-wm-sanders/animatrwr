@@ -5,7 +5,7 @@ mod million;
 mod paged;
 mod preflight;
 use super::*;
-use crate::render::test_support::scene::running_cowboy;
+use crate::render::test_support::{culling::posed_bounds, scene::running_cowboy};
 
 const PAIR_EFFECTS: [Effect; 2] = [[0.6, 0., 0., 0.], [0.8, 0., 0., 0.]];
 
@@ -235,14 +235,6 @@ fn opaque_page(size: UVec2, name: &str, wall: u32) -> Vec<[u32; 4]> {
                 [1f32.to_bits(); 4]
             }
         })
-        .collect()
-}
-
-fn posed_bounds(draws: &[Instance], bounds: &[BoneBounds]) -> Vec<Character> {
-    draws
-        .iter()
-        .zip(bounds)
-        .map(|(d, b)| Character::posed(d, b))
         .collect()
 }
 

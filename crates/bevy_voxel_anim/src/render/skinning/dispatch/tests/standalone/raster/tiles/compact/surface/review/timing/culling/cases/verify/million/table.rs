@@ -1,12 +1,8 @@
 //! Pack visible actors without changing their original output ranges.
 use super::*;
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(super) enum Dispatch {
-    Individual,
-    Padded,
-    Ranges,
-}
+pub(super) use crate::render::test_support::scale::projection::Dispatch;
+use crate::render::test_support::scale::projection::dimensions;
 
 pub(super) mod fusion;
 mod ranges;
@@ -20,43 +16,6 @@ pub(super) struct Table {
     batched: bool,
     ranges: Option<Ranges>,
     range_count: Option<(ComputePipeline, BindGroup)>,
-}
-
-// The padded rectangle launches idle lanes up to the widest actor. A
-// flattened dispatch uses one eight-byte job per workgroup instead.
-fn dimensions(draws: &[Instance], limits: &wgpu::Limits, dispatch: Dispatch) -> Option<(u32, u64)> {
-    let z = u32::try_from(draws.len()).ok()?;
-    let bytes = u64::from(z) * size_of::<Draw>() as u64;
-    let max = limits.max_compute_workgroups_per_dimension;
-    let mut x = 0u32;
-    for d in draws {
-        let groups = u32::try_from(d.points.len()).ok()?.div_ceil(THREADS);
-        if groups == 0 {
-            return None;
-        }
-        x = if dispatch == Dispatch::Ranges {
-            x.checked_add(groups)?
-        } else {
-            x.max(groups)
-        };
-    }
-    let extra = if dispatch == Dispatch::Ranges {
-        Ranges::bytes(x)
-    } else {
-        0
-    };
-    // Keep the original page allowance for uniforms and bookkeeping.
-    if x == 0
-        || x.max(z).max(2) > max
-        || bytes + extra
-            > limits
-                .max_buffer_size
-                .min(limits.max_storage_buffer_binding_size)
-                .min(512 * 1024)
-    {
-        return None;
-    }
-    Some((x, bytes))
 }
 
 impl Table {
@@ -239,50 +198,6 @@ impl Table {
             self.groups.len()
         );
     }
-}
-
-#[test]
-fn draw_table_matches_shader_and_dispatch_limits() {
-    let module = validate(SOURCE, Some("DRAW_TABLE")).unwrap();
-    assert_eq!(kernel_bindings(&module, "project"), [0, 1, 2, 3, 16]);
-    let (_, binding) = module
-        .global_variables
-        .iter()
-        .find(|(_, v)| v.binding.as_ref().is_some_and(|b| b.binding == 0))
-        .unwrap();
-    let naga::TypeInner::Array { stride, .. } = module.types[binding.ty].inner else {
-        panic!("projection needs a draw array")
-    };
-    assert_eq!(stride as usize, size_of::<Draw>());
-    let flat = validate(SOURCE, Some("DRAW_TABLE,POINT_RANGES")).unwrap();
-    assert_eq!(kernel_bindings(&flat, "project"), [0, 1, 2, 3, 19]);
-    let mut limits = wgpu::Limits::default();
-    let mut draws = vec![Instance::new(0..129); 3];
-    let bytes = 3 * u64::from(stride);
-    assert_eq!(dimensions(&[], &limits, Dispatch::Padded), None);
-    draws[1].points.end = 128;
-    assert_eq!(
-        dimensions(&draws, &limits, Dispatch::Padded),
-        Some((2, bytes))
-    );
-    assert_eq!(
-        dimensions(&draws, &limits, Dispatch::Ranges),
-        Some((5, bytes))
-    );
-    limits.max_compute_workgroups_per_dimension = 2;
-    assert_eq!(dimensions(&draws, &limits, Dispatch::Padded), None);
-    limits.max_compute_workgroups_per_dimension = 3;
-    assert_eq!(dimensions(&draws, &limits, Dispatch::Ranges), None);
-    limits.max_compute_workgroups_per_dimension = 5;
-    limits.max_storage_buffer_binding_size = bytes + 39;
-    assert_eq!(dimensions(&draws, &limits, Dispatch::Ranges), None);
-    limits.max_storage_buffer_binding_size = bytes - 1;
-    assert_eq!(dimensions(&draws, &limits, Dispatch::Padded), None);
-    draws[1].points.end = 0;
-    assert_eq!(
-        dimensions(&draws, &wgpu::Limits::default(), Dispatch::Ranges),
-        None
-    );
 }
 
 #[test]

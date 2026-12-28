@@ -1,13 +1,13 @@
 //! Stage 8C. Independent clocks and shared geometry. All actor slots are
 //! global, but centres, job destinations and projected ranks restart per page.
 mod breakdown;
-mod chunks;
 mod fusion;
 mod review;
 mod selector;
 mod signals;
 mod waves;
 use super::*;
+use crate::render::test_support::scale::chunks;
 use breakdown::{Bins, Cpu};
 use review::Review;
 use scale::atlas::{

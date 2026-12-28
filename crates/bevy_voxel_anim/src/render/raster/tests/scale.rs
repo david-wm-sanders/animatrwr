@@ -1,5 +1,7 @@
 //! Scale forecasts, actual atlas admission and matched sources.
 mod bindings;
+mod poses;
+mod projection;
 
 use crate::{
     point_pool::tests::new_device,

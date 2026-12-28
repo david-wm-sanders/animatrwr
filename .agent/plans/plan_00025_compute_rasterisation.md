@@ -1830,7 +1830,7 @@ The times are [8D.3.5 baseline medians](#8d35-results) at 1080p. The proposed gr
 
 ##### 8D.3.5B results
 
-**Method · `b659f12` with the standalone changes.** The [CPU job builder](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/tests/standalone/raster/tiles/compact/surface/review/timing/culling/cases/verify/million/tier/chunks.rs) advances both offsets and preserves the remapped pose slot. Each page reuses a buffer sized for the largest job list in its comparison. One dispatch still skins a whole page. The actor rows, 128-thread production shader, posed culling, packed B traversal, two Classic layers and four samples stay fixed.
+**Method · `b659f12` with the standalone changes.** The [CPU job builder](../../crates/bevy_voxel_anim/src/render/test_support/scale/chunks.rs) advances both offsets and preserves the remapped pose slot. Each page reuses a buffer sized for the largest job list in its comparison. One dispatch still skins a whole page. The actor rows, 128-thread production shader, posed culling, packed B traversal, two Classic layers and four samples stay fixed.
 
 **Reproduce.** Follow the [8D.3.5 release and supervision instructions](#8d35-results) at 1920 × 1080. Restrict the benchmark processes to performance cores for all arms (Windows class 1 on this Core Ultra 7 265KF). Use the same Vulkan and DX12 pilots, flags, memory guards and timing phases. `K` is unsplit. Digits `1` through `5` mean 128, 512, 1,024, 2,048 and 4,096 points respectively.
 

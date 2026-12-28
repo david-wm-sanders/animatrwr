@@ -12,7 +12,7 @@ Use the accepted squash commit on `main` as the cleanup baseline. Preserve the c
 | --- | --- | --- |
 | [1](#stage-1--classify-the-research) | Inventory and coverage map | Complete |
 | [2](#stage-2--preserve-the-source) | A · Verified source archive | Complete · Checkpoint A approved |
-| [3](#stage-3--rescue-the-regression-suite) | C · Shallow tests and shared fixtures | [3A](#stage-3a--plugin-regressions), [3B](#stage-3b--shared-admission), [3C](#stage-3c--contour-and-effect-interfaces), [3D](#stage-3d--raster-coverage-and-depth-priority), [3E](#stage-3e--subgroup-compatibility), [3F](#stage-3f--view-admission-and-routing), [3G](#stage-3g--resident-inputs-and-resolution), [3H](#stage-3h--opaque-scene-depth), [3I](#stage-3i--scene-composition-and-fading), [3J](#stage-3j--mixed-scene-binning-and-tile-lists), [3K](#stage-3k--indirect-tile-queues), [3L](#stage-3l--stored-and-regenerated-winners), [3M](#stage-3m--tile-masks-and-compact-lists), [3N](#stage-3n--surface-projection-and-motion), [3O](#stage-3o--culling-and-depth-rejection) and [3P](#stage-3p--scale-and-atlas-admission) complete · Million-point workloads next · Checkpoint B pending |
+| [3](#stage-3--rescue-the-regression-suite) | C · Shallow tests and shared fixtures | [3A](#stage-3a--plugin-regressions), [3B](#stage-3b--shared-admission), [3C](#stage-3c--contour-and-effect-interfaces), [3D](#stage-3d--raster-coverage-and-depth-priority), [3E](#stage-3e--subgroup-compatibility), [3F](#stage-3f--view-admission-and-routing), [3G](#stage-3g--resident-inputs-and-resolution), [3H](#stage-3h--opaque-scene-depth), [3I](#stage-3i--scene-composition-and-fading), [3J](#stage-3j--mixed-scene-binning-and-tile-lists), [3K](#stage-3k--indirect-tile-queues), [3L](#stage-3l--stored-and-regenerated-winners), [3M](#stage-3m--tile-masks-and-compact-lists), [3N](#stage-3n--surface-projection-and-motion), [3O](#stage-3o--culling-and-depth-rejection), [3P](#stage-3p--scale-and-atlas-admission) and [3Q](#stage-3q--million-point-workloads) complete · Strategy profiles next · Checkpoint B pending |
 | [4](#stage-4--retire-experiments-in-batches) | Remove approved research and repair references | Pending |
 | [5](#stage-5--verify-and-review) | Behaviour, coverage and maintenance comparison | Pending · Checkpoint C |
 
@@ -458,7 +458,31 @@ All ten WGSL files moved byte-for-byte. Both cached resolve variants now check t
 - All 42 paged captures matched the 3O manifests byte for byte with identical settings. See local logs under `target/renderer-cleanup/f2611f2/` and manifests under `experiments/renderer-cleanup/f2611f2/`.
 - Moved 20 existing tests across the two inventory rows and added one budget regression. Inventories matched after accounting for those changes. Ordinary and release suites passed 314 tests each, visibility-probe passed 317 and MSAA OIT passed 21. The plugin retains 231 ignored tests. Formatting and strict library Clippy passed. Test Clippy reported the existing 41 warnings outside the moved scale code.
 
-**3P review pending.** Keep both GPU replays with the historical experiments until Checkpoint B. Review the million-point workloads next.
+**3P review approved.** Keep both GPU replays with the historical experiments until Checkpoint B.
+
+### Stage 3Q — Million-point workloads
+
+- [x] Trace all 33 controls, including the six in the two fusion modules outside `strategy`. Record CPU pose hashes, tier budgets and GPU projection results before the move.
+- [x] Separate CPU pose controls, skinning jobs and projection planning from the device and timing harnesses. Check the job counts against the live renderer.
+- [x] Repeat the controls, compare test inventories and account for the remaining profiles before review.
+
+**Baseline · `e8bd413`.** Use the [3P release setup](#stage-3p--scale-and-atlas-admission). Run the ignored CPU filters `verify_pose_batches`, `profile_serial_stress` and `profile_pose_slices` individually with `RWR_POSE_WORKERS=1` and `RWR_POSE_BATCH=serial`. Check `preflight_tier` with `RWR_SCALE=Dense` and `Many`, each at `RWR_PAGES=1`, `5` and `10`. Supervise `verify_projection_table` separately on Vulkan and DX12. It checks four unequal draw ranges over nine changing visibility masks with individual, padded and packed dispatches.
+
+| Original controls | Decision for Checkpoint B |
+| --- | --- |
+| Three chunk checks | Move the [CPU job builder and its tests](../../crates/bevy_voxel_anim/src/render/test_support/scale/chunks.rs) together. Check remapped poses, shared source offsets, complete writes and scratch reuse. |
+| Two projection checks | Share [dispatch sizing and range reuse](../../crates/bevy_voxel_anim/src/render/test_support/scale/projection.rs) with the replay. The [projection tests](../../crates/bevy_voxel_anim/src/render/raster/tests/scale/projection.rs) now check exact capacity as well as a one-byte shortfall. |
+| Three ignored pose controls | Move [the CPU comparisons](../../crates/bevy_voxel_anim/src/render/raster/tests/scale/poses.rs) out of the GPU timing hierarchy. Keep four identical clip phases, serial and split sampling, adaptation and posed bounds. |
+| Nine ordinary trial checks | Keep persistent slot uploads, two fusion checks, grid defaults, four selector checks and the width signal with their experiments. These checks cover alternative strategies and their configuration. |
+| Sixteen ignored controls | Keep the projection replay, tier preflight and 14 profiling entry points until review. The [strategy subtree](ref/plan_00042_renderer_inventory.md) has its own 15 controls. |
+
+**Results.** The new `million_point_jobs_match_the_renderer` test compares each CPU workload to the live raster layout at 1920 × 1080. Five actors with 200,000 points each need 490 skinning jobs and 7,815 projection groups. Five hundred actors with 2,000 points each need 500 jobs and 8,000 groups. Each actor starts its own groups, so summing the points before rounding would give the wrong answer.
+
+- All six CPU preflights reproduced the workload, scratch and budget rows. The cowboy and agent passed the split versus interleaved matrix comparison. Serial and slice hashes matched for 50 and 5,000 actors, including an additional `RWR_POSE_BATCH=16` run on one worker. This checks indexing and parity. The parallel crossover remains open in [Plan 18](plan_00018_voxel_rendering.md#find-the-ecs-crossover).
+- Each backend passed 27 projection comparisons before and after extraction. All four supervised processes recovered. Peak board growth was 220 MiB on Vulkan and 182 MiB on DX12. Logs are under `target/renderer-cleanup/e8bd413/`. No new GPU throughput measurements.
+- The inventories matched after eight moves and one added check. Ordinary and release passed 315 tests each, visibility-probe passed 318 and MSAA OIT passed 21. There are still 231 ignored plugin tests. Formatting and strict library Clippy passed. All 41 test Clippy diagnostics matched 3P.
+
+**3Q review pending.** Review the 15 ignored `fusion/strategy` controls next, particularly the 8D rendering and pose-scaling baselines.
 
 ## Stage 4 — Retire experiments in batches
 

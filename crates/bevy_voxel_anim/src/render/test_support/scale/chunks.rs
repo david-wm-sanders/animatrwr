@@ -1,14 +1,13 @@
 //! 8D.3.5B. Partition skinning only. Projection and the oracle still
 //! address the original actors, including their page-local centre offsets.
-use super::*;
 
 type Row = [u32; 4];
 
-pub(super) fn groups(rows: &[Row], limit: u32) -> u32 {
+pub(in crate::render) fn groups(rows: &[Row], limit: u32) -> u32 {
     rows.iter().map(|row| row[2].div_ceil(limit)).sum()
 }
 
-pub(super) fn buffer_bytes(groups: u32, limits: &wgpu::Limits) -> u64 {
+pub(in crate::render) fn buffer_bytes(groups: u32, limits: &wgpu::Limits) -> u64 {
     assert!(groups > 0 && groups <= limits.max_compute_workgroups_per_dimension);
     let bytes = u64::from(groups) * size_of::<Row>() as u64;
     assert!(
@@ -22,7 +21,7 @@ pub(super) fn buffer_bytes(groups: u32, limits: &wgpu::Limits) -> u64 {
 
 // Each page has one persistent upload buffer. Build from this frame's
 // remapped slots so rotating the pose table cannot leave stale indices.
-pub(super) struct Jobs {
+pub(in crate::render) struct Jobs {
     limit: u32,
     scratch: Vec<Row>,
 }
@@ -84,7 +83,7 @@ fn chunks_cover_each_destination_once() {
         ] {
             let actors = [[99, 7, n, 4], [99, 7 + n, n, 1]];
             let rows = jobs.prepare(&actors);
-            assert_eq!(count(rows.len()), groups(&actors, limit));
+            assert_eq!(u32::try_from(rows.len()).unwrap(), groups(&actors, limit));
             let mut written = 0;
             for &[source, centre, len, pose] in rows {
                 assert_eq!(centre, 7 + written);

@@ -12,6 +12,12 @@ use crate::{
 use bevy::prelude::*;
 use bevy_rwr_assets::{AnimationClip, MAX_BONES, VoxelModelAsset, VoxelPoint, VoxelPosition};
 
+pub const PHASE_COUNT: usize = 4;
+
+pub fn phase_seconds(clip: &AnimationClip, frame: usize) -> f32 {
+    f32::from(u16::try_from(frame % PHASE_COUNT).unwrap()) * 0.25 * clip.end_time / clip.speed
+}
+
 pub(crate) struct Fixture {
     pub(crate) points: Vec<VoxelPoint>,
     pub(crate) packed: Box<[VoxelPoint8]>,
@@ -165,6 +171,22 @@ impl Fixture {
 
     // Keep the control interleaved. Only the profiling replay collects
     // all raw rig matrices before adapting the synthetic patches.
+    pub(crate) fn split_poses(
+        &self,
+        sampler: &mut PoseSampler,
+        model: &VoxelModelAsset,
+        clip: &AnimationClip,
+        seconds: f32,
+        before_adapt: impl FnOnce(),
+    ) -> Vec<[Mat4; MAX_BONES]> {
+        let mut poses: Vec<_> = self.sample_poses(sampler, model, clip, seconds).collect();
+        before_adapt();
+        for row in &mut poses {
+            *row = self.adapt(row);
+        }
+        poses
+    }
+
     pub(crate) fn sample_poses<'a>(
         &'a self,
         sampler: &'a mut PoseSampler,

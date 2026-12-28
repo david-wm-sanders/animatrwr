@@ -1,7 +1,9 @@
 //! CPU workload descriptions and conservative memory estimates for the scale trials.
 //! Estimate a full run before materialising any synthetic points.
 pub mod atlas;
+pub mod chunks;
 pub mod fixture;
+pub mod projection;
 pub mod shaders;
 
 use super::{

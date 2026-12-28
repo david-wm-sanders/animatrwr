@@ -13,10 +13,9 @@ use scale::{
         live::{Live, Plan, stream::ProjectCount},
         single_page_bytes,
     },
-    fixture::Fixture,
+    fixture::{Fixture, PHASE_COUNT, phase_seconds},
 };
 
-const PHASE_COUNT: usize = 4;
 const LABELS: [usize; 5] = [SKIN, PROJECT_VIEW, BIN, SHADE_VIEW, RESOLVE];
 
 #[derive(Clone, Copy, PartialEq)]
@@ -92,8 +91,7 @@ impl Case {
     }
 
     fn seconds(&self, frame: usize) -> f32 {
-        f32::from(u16::try_from(frame % PHASE_COUNT).unwrap()) * 0.25 * self.clip.end_time
-            / self.clip.speed
+        phase_seconds(&self.clip, frame)
     }
 
     fn animate(&self, sampler: &mut crate::PoseSampler, frame: usize) -> Vec<[Mat4; MAX_BONES]> {
