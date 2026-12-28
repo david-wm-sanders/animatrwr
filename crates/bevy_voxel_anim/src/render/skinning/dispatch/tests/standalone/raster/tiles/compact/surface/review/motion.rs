@@ -1,31 +1,7 @@
 //! Height sweeps and near-camera checks on the winning surface.
 use super::*;
+pub(super) use crate::render::test_support::surface::sweep;
 use bevy_rwr_assets::VoxelPosition;
-pub(super) fn sweep(t: f32) -> Effect {
-    // Five seconds each way, with 250 ms acceleration and braking.
-    let ramp = t.min(5. - t);
-    let d = if ramp < 0.25 {
-        2. * ramp * ramp
-    } else {
-        ramp - 0.125
-    };
-    let u = if t <= 2.5 { d / 4.75 } else { 1. - d / 4.75 };
-    [1., 232. * u - 6., 165., 0.]
-}
-
-#[test]
-fn height_and_distance_are_independent() {
-    let hit = Hit {
-        depth: 0.01,
-        rgba: u32::MAX,
-        height: 27.5,
-        distance: 5.,
-    };
-    assert_eq!(shade(hit, sweep(0.)), Vec4::ZERO);
-    assert_eq!(shade(hit, sweep(2.5)), Vec4::splat(0.5));
-    assert_eq!(shade(hit, sweep(5.)), Vec4::ONE);
-    assert_eq!(shade(hit, NEAR), Vec4::splat(0.5));
-}
 
 // Record compact evidence for every frame. In particular, compare against
 // hardware on the same adapter before interpreting cross-API differences.

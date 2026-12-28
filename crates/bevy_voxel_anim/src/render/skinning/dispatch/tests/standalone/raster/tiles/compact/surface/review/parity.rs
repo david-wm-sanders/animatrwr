@@ -1,43 +1,8 @@
 //! Stage 6C. Verification only. Keep the original 16-byte gather as the
 //! oracle, then feed the compositor hits decoded from 8-byte winners.
 use super::*;
+use crate::render::test_support::surface::DepthOwner;
 use crate::{PoseSampler, RotationMethod, RotationSettings, proximity::CameraCapsule};
-
-#[repr(C)]
-#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
-struct DepthOwner {
-    depth: f32,
-    owner: u32,
-}
-
-impl DepthOwner {
-    fn rank(self, count: u32) -> u32 {
-        if self.owner == 0 {
-            assert_eq!(self.depth, -1.);
-            return 0;
-        }
-        assert!((0.0..=1.0).contains(&self.depth));
-        let id = self.owner - 1;
-        assert!(id / 2 < count);
-        1 + id / 2 + (id & 1) * count
-    }
-}
-
-#[test]
-fn compact_rank_keeps_zero_depth_and_layer_order() {
-    assert_eq!(size_of::<DepthOwner>(), 8);
-    assert_eq!(size_of::<Hit>(), 16);
-    let rank = |owner| DepthOwner { depth: 0., owner }.rank(3);
-    assert_eq!([1, 2, 3, 4, 5, 6].map(rank), [1, 4, 2, 5, 3, 6]);
-    assert_eq!(
-        DepthOwner {
-            depth: -1.,
-            owner: 0
-        }
-        .rank(3),
-        0
-    );
-}
 
 struct Bridge {
     pack: ComputePipeline,

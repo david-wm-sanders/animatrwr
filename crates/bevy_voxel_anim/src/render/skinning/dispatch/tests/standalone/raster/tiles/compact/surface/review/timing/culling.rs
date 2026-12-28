@@ -4,16 +4,15 @@ mod cases;
 mod coarse;
 use super::*;
 use crate::{
-    bounds::{BoneBounds, padded},
-    render::visibility::Bounds,
+    bounds::BoneBounds,
+    render::{
+        test_support::culling::{Character, Masks, VISIBILITY, View},
+        visibility::Bounds,
+    },
 };
-use bevy::camera::primitives::{Aabb, Frustum, Sphere};
+use bevy::camera::primitives::{Aabb, Sphere};
 use std::time::Instant;
 
-const VISIBILITY: &str = include_str!(concat!(
-    env!("CARGO_MANIFEST_DIR"),
-    "/src/voxel_visibility.wesl"
-));
 // Projection-only replay. Use the otherwise empty binning clock channel.
 const MASK: usize = BIN;
 
@@ -23,107 +22,6 @@ enum Selection {
     All,
     Cpu,
     Gpu,
-}
-
-struct View {
-    camera: Camera,
-    frustum: Frustum,
-    raster_planes: [Vec4; 5],
-    eligible: Vec<bool>,
-}
-
-impl View {
-    fn new(camera: Camera, eligible: Vec<bool>) -> Self {
-        let frustum = camera
-            .projection
-            .compute_frustum(&GlobalTransform::from(camera.view));
-        // Preserve Bevy's planes for the 7A control. Its fifth plane
-        // uses w + z. The standalone reverse-Z raster accepts z <= w,
-        // so fine tests must keep the w - z plane active at the near edge.
-        let clip = camera.projection.get_clip_from_view() * camera.view.to_matrix().inverse();
-        let near = clip.row(3) - clip.row(2);
-        let mut raster_planes = std::array::from_fn(|i| frustum.half_spaces[i].normal_d());
-        raster_planes[4] = near / near.truncate().length();
-        Self {
-            camera,
-            frustum,
-            raster_planes,
-            eligible,
-        }
-    }
-}
-
-struct Character {
-    world: GlobalTransform,
-    bounds: Option<Aabb>,
-}
-
-impl Character {
-    fn posed(draw: &Instance, bones: &BoneBounds) -> Self {
-        let world = GlobalTransform::from(draw.world);
-        let size = crate::SkinnedUniforms::default()
-            .dimensions()
-            .unwrap()
-            .max_width();
-        Self {
-            world,
-            bounds: padded(bones.posed(&draw.pose), &world, size),
-        }
-    }
-
-    fn intersects(&self, frustum: &Frustum) -> bool {
-        let Some(bounds) = &self.bounds else {
-            return true;
-        };
-        let affine = self.world.affine();
-        let sphere = Sphere {
-            center: affine.transform_point3a(bounds.center),
-            radius: self.world.radius_vec3a(bounds.half_extents),
-        };
-        frustum.intersects_sphere(&sphere, false)
-            && frustum.intersects_obb(bounds, &affine, true, false)
-    }
-}
-
-struct Masks {
-    stride: usize,
-    bits: Vec<u32>,
-    // Stage 7A.5 only. One five-bit plane mask per view and original slot.
-    planes: Vec<u8>,
-}
-
-impl Masks {
-    fn empty(views: usize, slots: usize) -> Self {
-        let stride = slots.div_ceil(32);
-        Self {
-            stride,
-            bits: vec![0; (views + 1) * stride],
-            planes: Vec::new(),
-        }
-    }
-
-    fn retain(&mut self, view: usize, slot: usize) {
-        let bit = 1 << (slot % 32);
-        self.bits[slot / 32] |= bit;
-        self.bits[(view + 1) * self.stride + slot / 32] |= bit;
-    }
-
-    fn build(views: &[View], actors: &[Character], test: bool) -> Self {
-        let mut masks = Self::empty(views.len(), actors.len());
-        for (v, view) in views.iter().enumerate() {
-            assert_eq!(view.eligible.len(), actors.len());
-            for (slot, actor) in actors.iter().enumerate() {
-                if view.eligible[slot] && (!test || actor.intersects(&view.frustum)) {
-                    masks.retain(v, slot);
-                }
-            }
-        }
-        masks
-    }
-
-    fn has(&self, row: usize, slot: usize) -> bool {
-        self.bits[row * self.stride + slot / 32] & (1 << (slot % 32)) != 0
-    }
 }
 
 struct Pipelines {
@@ -517,16 +415,6 @@ fn queue_projection(
         drop(pass);
         stamp(e);
     }));
-}
-
-#[test]
-fn projection_reads_only_its_own_view_mask() {
-    let module = validate(SOURCE, Some("CULL")).unwrap();
-    assert_eq!(kernel_bindings(&module, "project"), [0, 1, 2, 3, 15]);
-    assert_eq!(
-        kernel_bindings(&validate(VISIBILITY, None).unwrap(), "visibility"),
-        [0, 1, 2, 3]
-    );
 }
 
 #[test]

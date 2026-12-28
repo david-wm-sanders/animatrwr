@@ -1,23 +1,7 @@
 //! Hold the view, 4x samples, point effects and tile IDs fixed. Extra
 //! capacity is real allocated headroom, never extra pixels to shade.
 use super::*;
-
-const DECODE: &str = include_str!("slots.wesl");
-
-#[test]
-fn direct_storage_bindings() {
-    for flag in ["NARROW", "WIDE"] {
-        let raster = validate(SOURCE, Some(flag)).unwrap();
-        assert_eq!(kernel_bindings(&raster, "shade_lists"), [0, 3, 5, 8, 9, 11]);
-        let decode = validate(DECODE, Some(flag)).unwrap();
-        let bindings = kernel_bindings(&decode, "resolve_surface");
-        if flag == "NARROW" {
-            assert_eq!(bindings, [0, 1, 2]);
-        } else {
-            assert_eq!(bindings, [0, 2]);
-        }
-    }
-}
+use crate::render::test_support::surface::DECODE;
 
 struct Format {
     raster: ComputePipeline,

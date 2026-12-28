@@ -4,8 +4,10 @@ mod contours;
 mod review;
 
 use super::*;
+use crate::render::test_support::culling::Camera;
 use crate::render::test_support::raster::hardware::Hardware;
 use crate::render::test_support::shader::trial::EFFECTS;
+use crate::render::test_support::surface::{Effect, HALF, Hit, NEAR, OFF, SOLID, compose, shade};
 use bevy::camera::CameraProjection;
 
 const SAMPLES: u32 = 4;
@@ -24,15 +26,6 @@ fn read<T: bytemuck::Pod>(gpu: &RenderResources, b: &Buffer) -> Vec<T> {
         .chunks_exact(size_of::<T>())
         .map(bytemuck::pod_read_unaligned)
         .collect()
-}
-
-#[repr(C)]
-#[derive(Clone, Copy, Debug, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
-struct Hit {
-    depth: f32,
-    rgba: u32,
-    height: f32,
-    distance: f32,
 }
 
 #[derive(Clone, Copy)]
@@ -73,26 +66,7 @@ struct Surface {
     pixels: Vec<Pixel>,
 }
 
-struct Camera {
-    size: UVec2,
-    view: Transform,
-    projection: PerspectiveProjection,
-}
-
 impl Camera {
-    fn new(size: UVec2, target: Vec3, offset: Vec3) -> Self {
-        Self {
-            size,
-            view: Transform::from_translation(target + offset).looking_at(target, Vec3::Y),
-            projection: PerspectiveProjection {
-                near: 0.1,
-                fov: 45f32.to_radians(),
-                aspect_ratio: size.as_vec2().x / size.as_vec2().y,
-                ..default()
-            },
-        }
-    }
-
     fn frame(
         &self,
         renderer: &mut Rasteriser,
@@ -261,48 +235,4 @@ impl Trial {
         }
         image
     }
-}
-
-// Independent linear-light reference, before conversion to straight sRGB.
-type Effect = [f32; 4];
-const SOLID: Effect = [1., 0., 0., 0.];
-const OFF: Effect = [0.; 4];
-const HALF: Effect = [0.5, 0., 0., 0.];
-const NEAR: Effect = [1., 0., 0., 1.];
-
-fn smooth(t: f32) -> f32 {
-    let t = t.clamp(0., 1.);
-    t * t * (3. - 2. * t)
-}
-
-fn shade(hit: Hit, [alpha, edge, band, near]: Effect) -> Vec4 {
-    let colour = Vec4::from_array(hit.rgba.to_le_bytes().map(f32::from)) / 255.;
-    let mut opacity = alpha * colour.w;
-    if band > 0. {
-        opacity *= smooth((edge - hit.height) / band);
-    }
-    if near > 0. {
-        opacity *= smooth((hit.distance - 2.) / 6.);
-    }
-    colour.truncate().extend(1.) * opacity
-}
-
-fn compose(a: &[Hit], b: &[Hit], fx: [Effect; 2]) -> Vec<Vec4> {
-    a.as_chunks::<4>()
-        .0
-        .iter()
-        .zip(b.as_chunks::<4>().0)
-        .map(|(left, right)| {
-            let mut sum = Vec4::ZERO;
-            for (&x, &y) in left.iter().zip(right) {
-                let (a, b) = (shade(x, fx[0]), shade(y, fx[1]));
-                sum += if x.depth > y.depth {
-                    a + b * (1. - a.w)
-                } else {
-                    b + a * (1. - b.w)
-                };
-            }
-            sum * 0.25
-        })
-        .collect()
 }

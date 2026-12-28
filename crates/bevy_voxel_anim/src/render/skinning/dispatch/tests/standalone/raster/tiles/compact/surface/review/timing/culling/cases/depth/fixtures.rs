@@ -28,19 +28,6 @@ fn point(z: i32, color: LinearRgba) -> VoxelPoint {
     }
 }
 
-#[test]
-fn uncertain_queries_never_prove_occlusion() {
-    let p = [point(0, LinearRgba::RED)];
-    let view = camera(UVec2::new(129, 131), 1);
-    let mut actor = Character::posed(&Instance::new(0..1), &BoneBounds::new(&p));
-    let [left, top, right, bottom, z] = query(&actor, &view.camera);
-    assert!(left < 64 && right > 64 && top < 65 && bottom > 65 && z > 0);
-    actor.world = GlobalTransform::from_translation(Vec3::Z * 11.89);
-    assert_eq!(query(&actor, &view.camera), [0; 5]);
-    actor.bounds = None;
-    assert_eq!(query(&actor, &view.camera), [0; 5]);
-}
-
 struct Fixtures<'a> {
     pipes: &'a Pipelines,
     kernels: &'a DepthPipes,

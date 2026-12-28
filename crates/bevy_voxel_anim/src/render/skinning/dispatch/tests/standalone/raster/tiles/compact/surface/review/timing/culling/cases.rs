@@ -297,27 +297,6 @@ fn small(app: &mut App, pipes: &Pipelines) {
     }
 }
 
-#[test]
-fn shared_union_keeps_view_holes_and_uncullable_slots() {
-    let mut actors: Vec<_> = (0..34)
-        .map(|_| Character {
-            world: GlobalTransform::from_translation(Vec3::X * 100.),
-            bounds: Some(Aabb::from_min_max(-Vec3::ONE, Vec3::ONE)),
-        })
-        .collect();
-    actors[0].bounds = None;
-    actors[31].world = GlobalTransform::IDENTITY;
-    actors[32].world = GlobalTransform::IDENTITY;
-    let views = [[0, 31, 33], [31, 32, 33]].map(|slots| {
-        View::new(
-            Camera::new(UVec2::splat(128), Vec3::ZERO, Vec3::Z * 12.),
-            (0..34).map(|i| slots.contains(&i)).collect(),
-        )
-    });
-    let mask = Masks::build(&views, &actors, true);
-    assert_eq!(mask.bits, [0x8000_0001, 1, 0x8000_0001, 0, 0x8000_0000, 1]);
-}
-
 fn grid_view(view: Transform, n: usize) -> View {
     let mut camera = Camera::new(UVec2::new(1920, 1080), Vec3::ZERO, Vec3::Z);
     camera.view = view;

@@ -7,12 +7,6 @@ mod preflight;
 use super::*;
 use crate::render::test_support::scene::running_cowboy;
 
-#[test]
-fn depth_filter_uses_packed_surface_inputs() {
-    let module = validate(EFFECTS, Some("SCENE_DEPTH")).unwrap();
-    assert_eq!(kernel_bindings(&module, "pack_surface"), [0, 5, 16, 17]);
-}
-
 const PAIR_EFFECTS: [Effect; 2] = [[0.6, 0., 0., 0.], [0.8, 0., 0., 0.]];
 
 struct Verification {

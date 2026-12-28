@@ -3,46 +3,9 @@
 //! record, so removing a draw cannot change a tie or expose its interior.
 use super::*;
 
+use crate::render::test_support::culling::{Samples, hidden};
+
 type Record = [u32; 6];
-type Samples = [u32; 4];
-
-fn hidden(test: [u32; 6], size: UVec2, depth: &[Samples], hierarchy: bool) -> bool {
-    let [x, y, r, b, nearest, _] = test;
-    if r <= x || b <= y {
-        return false;
-    }
-    let edge = if hierarchy && (r - x).max(b - y) > 64 {
-        32
-    } else {
-        8
-    };
-    // Scan the original samples over the union of all touched cells.
-    let right = (r.div_ceil(edge) * edge).min(size.x);
-    let bottom = (b.div_ceil(edge) * edge).min(size.y);
-    (y / edge * edge..bottom).all(|row| {
-        (x / edge * edge..right).all(|col| {
-            depth[(row * size.x + col) as usize]
-                .iter()
-                .all(|&d| nearest < d)
-        })
-    })
-}
-
-#[test]
-fn retain_holes_and_equal_depth_at_partial_cell_boundaries() {
-    let size = UVec2::new(131, 67);
-    let mut depth = vec![[123; 4]; 131 * 67];
-    let mut q = [13, 7, 130, 65, 122, 0];
-    for coarse in [true, false] {
-        assert!(hidden(q, size, &depth, coarse));
-        depth[131 * 66 + 130][3] = 0;
-        assert!(!hidden(q, size, &depth, coarse));
-        depth[131 * 66 + 130][3] = 123;
-    }
-    q[4] = 123;
-    assert!(!hidden(q, size, &depth, true));
-    assert!(!hidden([0; 6], size, &depth, false));
-}
 
 struct Reference {
     records: Vec<Record>,

@@ -1,20 +1,11 @@
 //! Stage 8B.2. Verify whole-actor pages against the unculled Stage 7
 //! control. Dense output is solely for checking all four sample lanes.
 use super::*;
+use crate::render::test_support::culling::PAGED;
 use bevy::math::URect;
 use scale::atlas::{Kernels, Request, Saved};
 
 const SIZE: UVec2 = UVec2::splat(320);
-const SOURCE_PAIR: &str = include_str!("paged.wesl");
-
-#[test]
-fn tiled_pair_bindings() {
-    let module = validate(SOURCE_PAIR, None).unwrap();
-    assert_eq!(
-        kernel_bindings(&module, "gather_tiles"),
-        [2, 8, 9, 18, 19, 20, 21, 22, 23]
-    );
-}
 
 struct Probe<'a> {
     pipes: &'a Pipelines,
@@ -239,7 +230,7 @@ fn verify_paged_pair() {
             pipes,
             control: Verification::new(pipes),
             tiles: Kernels::new(gpu),
-            gather: kernel(gpu, SOURCE_PAIR, "gather_tiles", None),
+            gather: kernel(gpu, PAGED, "gather_tiles", None),
         };
         let (model, clip) = running_cowboy();
         for (name, draws, wall) in pairs(&model, &clip) {

@@ -4,7 +4,8 @@ mod audit;
 mod fixtures;
 use super::*;
 
-const SOURCE_D: &str = include_str!("depth.wesl");
+use crate::render::test_support::culling::DEPTH;
+pub(super) use crate::render::test_support::culling::query;
 
 #[derive(Clone, Copy, PartialEq)]
 enum Path {
@@ -30,7 +31,7 @@ pub(super) struct DepthPipes {
 
 impl DepthPipes {
     pub(super) fn new(gpu: &RenderResources) -> Self {
-        let make = |entry, flag| kernel(gpu, SOURCE_D, entry, flag);
+        let make = |entry, flag| kernel(gpu, DEPTH, entry, flag);
         Self {
             fine: make("reduce8", None),
             coarse: make("reduce32", None),
@@ -38,67 +39,6 @@ impl DepthPipes {
             coverage: [None, Some("DEPTH")].map(|f| make("covered", f)),
         }
     }
-}
-
-#[test]
-fn depth_variants_bind_only_the_levels_they_read() {
-    for (variant, select, covered) in [
-        (None, vec![0, 2, 4, 5], vec![6, 7]),
-        (
-            Some("HIERARCHY,DEPTH"),
-            vec![0, 2, 3, 4, 5],
-            vec![0, 1, 6, 7],
-        ),
-    ] {
-        let m = validate(SOURCE_D, variant).unwrap();
-        assert_eq!(kernel_bindings(&m, "reduce8"), [0, 1, 2]);
-        assert_eq!(kernel_bindings(&m, "reduce32"), [0, 2, 3]);
-        assert_eq!(kernel_bindings(&m, "select_draws"), select);
-        assert_eq!(kernel_bindings(&m, "covered"), covered);
-    }
-}
-
-// A zero-area query is the keep sentinel. The padded posed box already
-// encloses billboard corners. Classic bias can only move depth farther.
-pub(super) fn query(actor: &Character, camera: &Camera) -> [u32; 5] {
-    let Some(bounds) = actor.bounds else {
-        return [0; 5];
-    };
-    let clip = camera.projection.get_clip_from_view()
-        * camera.view.to_matrix().inverse()
-        * actor.world.to_matrix();
-    let mut lo = Vec2::ONE;
-    let mut hi = Vec2::ZERO;
-    let mut nearest = 0.0_f32;
-    for i in 0..8 {
-        let sign = |bit| if i & bit == 0 { -1. } else { 1. };
-        let corner = Vec3::from(bounds.center)
-            + Vec3::from(bounds.half_extents) * Vec3::new(sign(1), sign(2), sign(4));
-        let p = clip * corner.extend(1.);
-        if !p.is_finite() || p.w <= 0. || p.z < 0. || p.z >= p.w {
-            return [0; 5];
-        }
-        let ndc = p.truncate() / p.w;
-        if !ndc.is_finite() {
-            return [0; 5];
-        }
-        nearest = nearest.max(ndc.z);
-        let xy = ndc.truncate() * Vec2::new(0.5, -0.5) + Vec2::splat(0.5);
-        lo = lo.min(xy);
-        hi = hi.max(xy);
-    }
-    // Expand past 1/256 pixel raster rounding and allow numerical slack
-    // before strict rejection. Clamping includes incomplete edge tiles.
-    let size = camera.size.as_vec2();
-    let a = (lo * size - Vec2::ONE)
-        .floor()
-        .clamp(Vec2::ZERO, size)
-        .as_uvec2();
-    let b = (hi * size + Vec2::ONE)
-        .ceil()
-        .clamp(Vec2::ZERO, size)
-        .as_uvec2();
-    [a.x, a.y, b.x, b.y, nearest.to_bits() + 8]
 }
 
 fn queries(scene: &Scene, v: usize) -> Vec<[u32; 6]> {

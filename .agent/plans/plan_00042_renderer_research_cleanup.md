@@ -12,7 +12,7 @@ Use the accepted squash commit on `main` as the cleanup baseline. Preserve the c
 | --- | --- | --- |
 | [1](#stage-1--classify-the-research) | Inventory and coverage map | Complete |
 | [2](#stage-2--preserve-the-source) | A · Verified source archive | Complete · Checkpoint A approved |
-| [3](#stage-3--rescue-the-regression-suite) | C · Shallow tests and shared fixtures | [3A](#stage-3a--plugin-regressions), [3B](#stage-3b--shared-admission), [3C](#stage-3c--contour-and-effect-interfaces), [3D](#stage-3d--raster-coverage-and-depth-priority), [3E](#stage-3e--subgroup-compatibility), [3F](#stage-3f--view-admission-and-routing), [3G](#stage-3g--resident-inputs-and-resolution), [3H](#stage-3h--opaque-scene-depth), [3I](#stage-3i--scene-composition-and-fading), [3J](#stage-3j--mixed-scene-binning-and-tile-lists), [3K](#stage-3k--indirect-tile-queues), [3L](#stage-3l--stored-and-regenerated-winners) and [3M](#stage-3m--tile-masks-and-compact-lists) complete · Surface review next · Checkpoint B pending |
+| [3](#stage-3--rescue-the-regression-suite) | C · Shallow tests and shared fixtures | [3A](#stage-3a--plugin-regressions), [3B](#stage-3b--shared-admission), [3C](#stage-3c--contour-and-effect-interfaces), [3D](#stage-3d--raster-coverage-and-depth-priority), [3E](#stage-3e--subgroup-compatibility), [3F](#stage-3f--view-admission-and-routing), [3G](#stage-3g--resident-inputs-and-resolution), [3H](#stage-3h--opaque-scene-depth), [3I](#stage-3i--scene-composition-and-fading), [3J](#stage-3j--mixed-scene-binning-and-tile-lists), [3K](#stage-3k--indirect-tile-queues), [3L](#stage-3l--stored-and-regenerated-winners), [3M](#stage-3m--tile-masks-and-compact-lists), [3N](#stage-3n--surface-projection-and-motion) and [3O](#stage-3o--culling-and-depth-rejection) complete · Scale next · Checkpoint B pending |
 | [4](#stage-4--retire-experiments-in-batches) | Remove approved research and repair references | Pending |
 | [5](#stage-5--verify-and-review) | Behaviour, coverage and maintenance comparison | Pending · Checkpoint C |
 
@@ -381,6 +381,57 @@ All ten WGSL files moved byte-for-byte. Both cached resolve variants now check t
 **Reproduction.** Use the [3D release setup and limits](#stage-3d--raster-coverage-and-depth-priority), `RWR_DIR` pointing to the game root, `RWR_RASTER_PILOT=1` and no `RWR_GRID_FRAMES`. For the control, first wire the original GPU tests to [the shared device helper](../../crates/bevy_voxel_anim/src/render/test_support/raster.rs) so the supervisor sees both boundaries. Run the three edge and three profile filters above on each backend before and after moving them. Compare `lists`, `occupied` and `tile_check` under `target/renderer-cleanup/dafbbb7/`. Repeat `billboard_sample_owners_match_hardware` and `raster_near_agent` after the move. Peak whole-board growth was 315 MiB against the 2,048 MiB estimate, with 512 MiB resize allowance and 2,048 MiB reserve. The 128 × 128 pilots establish correctness only. No full-grid or timing comparison was made.
 
 **3M review approved.** Keep the three profiling controls and review the surface projection, effects and motion fixtures next.
+
+### Stage 3N — Surface projection and motion
+
+- [x] Trace the three CPU tests and seven supervised profiles. Reuse the Plan 25 Stage 5 capture manifests and establish controls for the other profiles.
+- [x] Move the independent surface checks and their shared inputs out of the nested timing and capture modules.
+- [x] Verify test discovery and capture parity on both backends. Classify the remaining controls before review.
+
+**Ownership · based on `388a83d`.** The [surface reference](../../crates/bevy_voxel_anim/src/render/test_support/surface.rs) shares the original linear-light composition, height sweep and compact winner decoding with the GPU controls. Its historical per-hit distance ramp stays separate from the viewer’s whole-character fade. The [slot decoder](../../crates/bevy_voxel_anim/src/render/test_support/surface/slots.wesl) moved unchanged.
+
+| Original tests under `standalone::raster::tiles::compact::surface::review` | Decision for Checkpoint B |
+| --- | --- |
+| `motion::height_and_distance_are_independent`, `parity::compact_rank_keeps_zero_depth_and_layer_order` | Move to [effects::trial](../../crates/bevy_voxel_anim/src/render/raster/tests/effects.rs). Retain the zero-depth winner, empty sentinel and interleaved owner mapping. Add a two-surface case where half opacity over two of four samples contributes one quarter of the final colour, regardless of submission order. |
+| `timing::slots::direct_storage_bindings` | Move alongside those checks. Validate matching 8-byte and 16-byte sample strides in the writer and decoder as well as the entry point bindings. |
+| `profile_surface_review`, `capsule::profile_capsule_flight` | Keep. The hardware comparison, four-sample stills, moving clips and capsule flight provide image references. |
+| `budget::profile_staged_budget`, `budget::profile_fused_budget`, `budget::profile_projected_effects`, `budget::profile_surface_parity` | Keep. The controls check allocation sizes, projection rounding, depth, owners and decoded surfaces. |
+| `timing::profile_surface_timing` | Keep its replay checks for staged and fused projection and direct storage. Separate these from timing before retiring the harness. |
+
+**Results.** All 28 supervised processes passed and recovered on the RTX 5070 Ti. Each API reproduced 123 non-timing records and eight control captures exactly. All 50 files per API from the full surface review matched the original Plan 25 Stage 5 hashes. The historical manifests provide byte comparisons only. The new control also records the four input XML hashes. Both direct storage sizes and the extra-capacity control matched the reference at 320 × 320 and 800 × 600. Peak whole-board growth was 477 MiB on Vulkan and 693 MiB on static-DXC DX12.
+
+**Verification.** Ordinary and release each passed 312 tests and `visibility-probe` passed 315. Each inventory retained 231 ignored tests and changed only by the three moves and the new overlap test. All 21 MSAA OIT tests, workspace formatting and strict renderer library Clippy passed. Test Clippy retained 41 warnings.
+
+**Reproduction.** Use the [3A release build](#stage-3a--plugin-regressions) and one exact filter per [supervised process](../skills/benchmark-lab-bench/SKILL.md) with `--peak-mib 4096 --resize-mib 640 --reserve-mib 2048 --deadline 300`. Set `RWR_DIR` to the installation and `RWR_SURFACE_OUTPUT` to a fresh directory per run. With `RWR_RASTER_PILOT=1`, repeat the four budget filters, capsule flight and timing pilot before and after the move. Compare the complete `profile_surface_review` after the move against `experiments/compute-rasterisation/e28de2d/{vulkan,dx12}.json`. For the additional storage checks, unset the pilot and run `profile_surface_timing` once per API with `RWR_GRID_FRAMES=target/compute-rasterisation/4323330/workload-run2-1080/frames`. See `experiments/renderer-cleanup/388a83d/` for the [capture manifests and comparisons](../skills/smart-cargo-target-dir-cleaning-strategy/SKILL.md#compare-experiment-captures) and `target/renderer-cleanup/388a83d/` for logs. No full budget sweeps or performance comparison.
+
+**3N review approved.** Retain all seven profiles for now. The culling controls are covered in [3O](#stage-3o--culling-and-depth-rejection).
+
+### Stage 3O — Culling and depth rejection
+
+- [x] Trace the 14 ordinary tests and eight ignored controls. Record the CPU workload preflight and six supervised culling pilots per API. Locate the Plan 25 paged capture manifests.
+- [x] Extract shared view masks, conservative depth queries and coverage checks. Keep the rejected alternatives beside their experiments.
+- [x] Verify the inventories, CPU workloads, guarded results and paged captures. Record the remaining dependencies for review.
+
+**Scope · based on `388a83d` with 3N applied.** Eight CPU checks moved to [raster::tests::culling](../../crates/bevy_voxel_anim/src/render/raster/tests/culling.rs). The [shared camera, masks and depth queries](../../crates/bevy_voxel_anim/src/render/test_support/culling.rs) preserve the original view slots and the separate reverse-Z near plane. The [coverage fixture](../../crates/bevy_voxel_anim/src/render/test_support/culling/coverage.rs) tracks self-overlap separately from intersections between actors. The depth and paged shaders moved unchanged.
+
+| Original coverage under `surface::review::timing::culling` | Decision for Checkpoint B |
+| --- | --- |
+| Projection and union masks | Move both checks. Preserve eligibility holes, unknown bounds and slots 31 and 32 across the word boundary. |
+| Depth bindings, uncertain queries and partial edge cells | Move all three. Add a clear sample outside the fine cells but inside their coarse parent. Verify that a hole in any of the four lanes inside the query prevents rejection at both levels. |
+| Scene depth packing, tiled pair bindings and actor masks | Move all three. The mask check needs only a 65 × 1 image to exercise both sides of a 64-bit word boundary. |
+| Two coarse sphere checks, bone bindings, cluster bindings and shared cluster ranges | Keep these five with their historical alternatives until review. Their implementation details are specific to the rejected strategies. |
+| Single-page budget rejection | Review alongside `compact/scale`. Its admission calculation and request type still belong to the atlas fixture. |
+| Eight ignored controls | Retain seven supervised GPU probes and the CPU-only scale preflight. The six culling pilots compare projected records or surviving samples. The paged probe compares joined and split pages against the unculled result. |
+
+**Results.** The CPU preflight reproduced 52 workload rows and seven motion counts. All 26 guarded GPU runs passed and recovered on the RTX 5070 Ti. Vulkan and static-DXC DX12 each reproduced 476 pilot records after excluding timing fields. Both kept 1,600 equal-depth samples and 100 outline-only samples through the doorway. Peak whole-board growth was 222 MiB on Vulkan and 188 MiB on DX12.
+
+**Paged comparison.** All 42 captures matched the original seven Plan 25 controls per API across unculled, joined and split layouts. Model and animation XML hashes also matched. The historical build included `visibility-probe`, so the [capture tool](../skills/smart-cargo-target-dir-cleaning-strategy/SKILL.md#compare-experiment-captures) records a feature mismatch despite identical bytes. See `experiments/renderer-cleanup/388a83d-3o/verified-*.json`.
+
+**Verification.** Ordinary and release each passed 313 tests and `visibility-probe` passed 316. All three inventories retained 231 ignored checks. Only the eight moves and the new hole check differ from 3N. All 21 MSAA OIT tests, workspace formatting and strict renderer library Clippy passed. Test Clippy retained 41 warnings.
+
+**Reproduction.** Use the [3A release build](#stage-3a--plugin-regressions) and `RWR_DIR` pointing to the game. Run `verify_scale_workloads` before and after with `--ignored --nocapture --test-threads=1`. Set `RWR_RASTER_PILOT=1` and `RWR_GRID_FRAMES=target/compute-rasterisation/4323330/workload-run2-1080/frames`. Supervise `profile_character_culling`, `profile_coarse_culling`, `profile_bone_culling`, `profile_cluster_culling`, `profile_depth_rejection` and `profile_verify_culling` individually before and after on each API. Use `--peak-mib 2048 --resize-mib 512 --reserve-mib 2048 --deadline 300`. Repeat `verify_paged_pair` after the move with a fresh `RWR_PAIR_DIR` per backend and compare against `experiments/compute-rasterisation/8148abe/pair-{vulkan,dx12}.json`. Logs are under `target/renderer-cleanup/388a83d-3o/`. No full-grid timing comparison.
+
+**3O review approved.** Take the single-page budget test into the scale review next. Keep the historical alternatives intact until Checkpoint B.
 
 ## Stage 4 — Retire experiments in batches
 
