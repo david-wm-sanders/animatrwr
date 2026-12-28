@@ -32,7 +32,7 @@ use bevy::{
 };
 use gpu_benchmark::supervision;
 
-fn pass(world: &World, id: Entity) -> &CameraPass {
+pub(super) fn pass(world: &World, id: Entity) -> &CameraPass {
     let layers = world.resource::<Views>().active(id).unwrap();
     let [pass] = layers.passes.as_slice() else {
         panic!("expected one opaque pass")

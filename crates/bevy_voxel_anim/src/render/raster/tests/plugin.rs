@@ -1,6 +1,7 @@
 //! Only the ordinary plugin is installed. There is no Host, research
 //! adapter, bench-only render system or readback in the production path.
 mod lifetime;
+mod occlusion;
 mod resident;
 mod view;
 use crate::{

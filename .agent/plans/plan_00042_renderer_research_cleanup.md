@@ -12,7 +12,7 @@ Use the accepted squash commit on `main` as the cleanup baseline. Preserve the c
 | --- | --- | --- |
 | [1](#stage-1--classify-the-research) | Inventory and coverage map | Complete |
 | [2](#stage-2--preserve-the-source) | A · Verified source archive | Complete · Checkpoint A approved |
-| [3](#stage-3--rescue-the-regression-suite) | C · Shallow tests and shared fixtures | [3A](#stage-3a--plugin-regressions), [3B](#stage-3b--shared-admission), [3C](#stage-3c--contour-and-effect-interfaces), [3D](#stage-3d--raster-coverage-and-depth-priority), [3E](#stage-3e--subgroup-compatibility), [3F](#stage-3f--view-admission-and-routing) and [3G](#stage-3g--resident-inputs-and-resolution) complete · Occlusion review next · Checkpoint B pending |
+| [3](#stage-3--rescue-the-regression-suite) | C · Shallow tests and shared fixtures | [3A](#stage-3a--plugin-regressions), [3B](#stage-3b--shared-admission), [3C](#stage-3c--contour-and-effect-interfaces), [3D](#stage-3d--raster-coverage-and-depth-priority), [3E](#stage-3e--subgroup-compatibility), [3F](#stage-3f--view-admission-and-routing), [3G](#stage-3g--resident-inputs-and-resolution) and [3H](#stage-3h--opaque-scene-depth) complete · Scene review next · Checkpoint B pending |
 | [4](#stage-4--retire-experiments-in-batches) | Remove approved research and repair references | Pending |
 | [5](#stage-5--verify-and-review) | Behaviour, coverage and maintenance comparison | Pending · Checkpoint C |
 
@@ -229,6 +229,29 @@ Both the [Plan 25 control](plan_00025_compute_rasterisation.md#91-results) and t
 
 - Under `render::raster::tests::plugin`, use the 3A settings for `resident::verify_resident_inputs`, `verify_bevy_plugin`, `view::verify_camera_routes` and both `verify_bevy_plugin_fallback` modes. Run `verify_bevy_plugin_camera` at widths 320, 1920, 2560 and 3840 with `RWR_VIEW_HDR=1` and `RWR_VIEW_OFFSET` unset or 1.
 - For the adapter use [Plan 25’s resident inputs](plan_00025_compute_rasterisation.md#96b1-results) with the same 3A executable. Run the resident case, the failure case with all features and with `packed` or `waves` disabled, and offset HDR at width 320. Repeat the resident and offset checks after extraction, including offset sRGB.
+
+### Stage 3H — Opaque scene depth
+
+- [x] Trace all four historical checks and repeat the [Plan 25 pilot](plan_00025_compute_rasterisation.md#95-results) with conditional coarse reduction on Vulkan and DX12.
+- [x] Exercise foreground occlusion and reveal through the installed plugin. Check individual samples before presentation so hardware depth testing cannot hide a broken compute pass.
+- [x] Compare the inventories and results, then classify the depth hierarchy controls for Checkpoint B.
+
+**Coverage decision · based on `c4cac3b`.** The [installed pipelines](../../crates/bevy_voxel_anim/src/render/raster/pipelines.rs) snapshot Bevy’s opaque depth at four samples per pixel. [The atlas](../../crates/bevy_voxel_anim/src/shaders/raster/atlas.wesl) tests candidate depths against those samples. Only the research adapter builds a hierarchy to skip work before skinning.
+
+| Historical check | What to retain |
+| --- | --- |
+| `occlusion_variants_gate_before_pose_access` | Archive candidate. It checks bindings for staged and fused early gates. Neither gate runs in the plugin. |
+| `depth_cell_bindings` | Keep the [production snapshot binding check](../../crates/bevy_voxel_anim/src/render/raster/tests/effects.rs). The 1× and 4× reduction kernels belong with the experiment. |
+| `coarse_level_uses_exclusive_padded_extents` | Preserve the 64 px cutoff with the research source. Restore this test if the conditional 32 px reduction returns. |
+| `verify_bevy_occlusion` | Retain [foreground depth and reveal](../../crates/bevy_voxel_anim/src/render/raster/tests/plugin/occlusion.rs) alongside 3G’s rear panel. Leave early rejection counts, shared skinning masks and grid timings with Plan 25. |
+
+**Historical control.** Before changing the tests, the conditional pyramid matched exact rendering on both APIs within the same run. Compared with the [original](ref/plan_00025_95_parity.csv) and [distant](ref/plan_00025_95_pyramid_distant.csv) records, all 112 cases per API matched actor and point counts. Only 20 matched all fields. The other 92 differed in visible samples, colour and depth. Eight sliver cases also differed in opaque depth and rejected samples. The sliver wall follows the measured contour. Keep the archived hashes separate and leave all four checks in place until Checkpoint B.
+
+**Plugin results.** The new four-sample test uses two HDR cameras at 320 × 180 with a viewport offset of (16, 8). On both APIs the paused cowboy had 2,024 visible samples in the open, 857 behind a half-wall, 183 through a 1.5 px slit and zero behind a solid wall. Every exposed sample kept its original depth and owner. The covered half of column 160 lost exactly lanes 0 and 2. The second view and the revealed view both matched the original image and winners byte for byte. The 3G camera control repeated all four image hashes and both sample hashes on each backend.
+
+**Verification.** All 112 control records per backend repeated exactly before and after 3H. All eight supervised processes recovered. The only inventory change was one ignored test. Ordinary and release suites passed 306 tests each, the visibility probe passed 309 and each listed 230 ignored. Workspace formatting and strict library Clippy passed. Test Clippy still reports 41 warnings.
+
+**Reproduction.** Use the [3A release build and filters](#stage-3a--plugin-regressions) and [3G supervision settings](#stage-3g--resident-inputs-and-resolution) with 640 MiB resize headroom. Run `occlusion::verify_opaque_occlusion` and `verify_bevy_plugin_camera` on both APIs. For the historical `verify_bevy_occlusion` use the [9.5 pilot environment](plan_00025_compute_rasterisation.md#95-results) with `RWR_PYRAMID_BASE=waves`, `RWR_PYRAMID=waves-auto` and `RWR_RASTER_PILOT=1`. Compare the `occlusion_check` rows by backend, scene, camera, skinning and early rejection. Logs are under `target/renderer-cleanup/c4cac3b/`.
 
 ## Stage 4 — Retire experiments in batches
 

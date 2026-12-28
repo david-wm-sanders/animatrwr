@@ -23,7 +23,7 @@ Start at `render/skinning`. Most entries below `dispatch/tests/standalone/raster
 | `strategy/view` | 25, 27 | 3 / 1 | 1 | replace | [3F](../plan_00042_renderer_research_cleanup.md#stage-3f--view-admission-and-routing) maps all four to production reservations and camera routes. Keep the historical adapter, shader and controls pending Checkpoint B and the dependent resident, scene and occlusion reviews. |
 | `tests/resident` | 25, 27 | 2 / 3 | 0 | replace | [3G](../plan_00042_renderer_research_cleanup.md#stage-3g--resident-inputs-and-resolution) maps all five to the plugin, including the shared CPU sample reference. Keep the original controls for Checkpoint B. |
 | `resolution/plugin` | 25, 27 | 0 / 5 | 0 | move | [3A](../plan_00042_renderer_research_cleanup.md#stage-3a--plugin-regressions) moved all five camera lifecycle, activation and fallback checks to `raster/tests/plugin`. |
-| `tests/occlusion` | 25 | 3 / 1 | 2 | unresolved | Pyramid and gating checks. Confirm which depth controls remain in use |
+| `tests/occlusion` | 25 | 3 / 1 | 2 | replace | [3H](../plan_00042_renderer_research_cleanup.md#stage-3h--opaque-scene-depth) covers current depth bindings and per-sample foreground occlusion. Preserve early gates, reduction kernels and the 64 px threshold in the research snapshot. Keep all four original checks until Checkpoint B. |
 | `tests/scene` | 25, 37 | 0 / 3 | 1 | unresolved | Moving pane, independent ghosts and fade comparisons share provider setup |
 | `ghosts/check/{bins, lists}` | 25, 37 | 2 / 6 | 1 | unresolved | CPU list, append and bounded recovery references still underpin Plan 25 |
 | `lists/queue` | 25, 37 | 2 / 10 | 4 | unresolved | Queue storage, replay, sparse occupancy and deep-stack comparisons |
