@@ -1,36 +1,20 @@
 //! Centre projection, page addressing and reverse-depth priority.
 mod billboards;
 mod standard;
+mod tiles;
 
 use crate::{
     point_buffer::VoxelPoint8,
-    point_pool::tests::{new_device, point},
+    point_pool::tests::point,
     render::test_support::{
-        raster::{Coverage, Draw, Instance, Pixel, RASTER, Rasteriser, end_rank, near_agent},
+        raster::{
+            Coverage, Draw, Instance, Pixel, RASTER, Rasteriser, end_rank, near_agent, with_gpu,
+        },
         shader::{kernel_bindings, validate},
-        supervised_with,
     },
 };
-use bevy::{prelude::*, render::settings::RenderResources};
+use bevy::prelude::*;
 use bevy_rwr_assets::VoxelPoint;
-use gpu_benchmark::supervision;
-
-// Direct cargo test runs remain available. Under the supervisor, admit the
-// device before creating targets and acknowledge both readback boundaries.
-fn with_gpu(check: impl FnOnce(RenderResources)) {
-    let gpu = new_device();
-    if std::env::var_os("RWR_GPU_GUARD").is_none() {
-        return check(gpu);
-    }
-    let mut app = supervised_with(&gpu, |_| {});
-    supervision::admit(&mut app, "startup").unwrap();
-    app.update();
-    supervision::admit_timing(&mut app, "raster-coverage").unwrap();
-    supervision::boundary(&mut app, "before").unwrap();
-    check(gpu);
-    app.update();
-    supervision::boundary(&mut app, "after").unwrap();
-}
 
 #[test]
 fn priority_fits_the_full_depth_key() {

@@ -2,22 +2,22 @@
 //! 64 px region index. A and E run sequentially against the same frame.
 use super::*;
 
-pub(super) const SIDE_PX: u32 = 64;
+pub const SIDE_PX: u32 = 64;
 const SLICES: u32 = 64;
 
-pub(super) struct TwoLevel {
+pub struct TwoLevel {
     coarse: Compact,
     children: [ComputePipeline; 2],
 }
 
-pub(super) struct Regions {
-    pub(super) bins: Lists,
+pub struct Regions {
+    pub bins: Lists,
     groups: [BindGroup; 2],
     grid: UVec3,
 }
 
 impl TwoLevel {
-    pub(super) fn new(renderer: &Rasteriser, flat: &Compact) -> Self {
+    pub fn new(renderer: &Rasteriser, flat: &Compact) -> Self {
         let compile = |name| kernel(&renderer.gpu, SOURCE, name, None);
         let mut pipelines = flat.0.clone();
         pipelines[COUNT] = compile("count_regions");
@@ -28,7 +28,7 @@ impl TwoLevel {
         }
     }
 
-    pub(super) fn prepare(
+    pub fn prepare(
         &self,
         renderer: &Rasteriser,
         frame: &Frame,
@@ -42,7 +42,7 @@ impl TwoLevel {
             Some(fine),
             PointProjection::Default,
         );
-        let grid = frame.size.map(|v| v.div_ceil(SIDE_PX)).extend(SLICES);
+        let grid = tile_grid(frame.size, SIDE_PX).extend(SLICES);
         assert!(grid.max_element() <= renderer.gpu.0.limits().max_compute_workgroups_per_dimension);
         let groups = self.children.each_ref().map(|pipeline| {
             renderer.gpu.0.create_bind_group(
@@ -63,7 +63,7 @@ impl TwoLevel {
         Regions { bins, groups, grid }
     }
 
-    pub(super) fn run(
+    pub fn run(
         &self,
         encoder: &mut wgpu::CommandEncoder,
         frame: &Frame,
@@ -117,7 +117,7 @@ fn membership(gpu: &RenderResources, lists: &Lists) -> (Vec<u32>, Vec<u32>) {
 impl Regions {
     // Call immediately after the verified flat pass, before either path
     // reuses the destination. Poison both ID lists and both sample buffers.
-    pub(super) fn check(
+    pub fn check(
         &self,
         renderer: &Rasteriser,
         kernels: &TwoLevel,
@@ -141,7 +141,7 @@ impl Regions {
         }
     }
 
-    fn execute(
+    pub fn execute(
         &self,
         gpu: &RenderResources,
         kernels: &TwoLevel,
@@ -159,84 +159,5 @@ impl Regions {
         kernels.run(&mut encoder, frame, fine, self, |_, _| {});
         gpu.1.submit([encoder.finish()]);
         fine.result(gpu)
-    }
-}
-
-#[test]
-#[ignore = "requires a compute-capable graphics adapter"]
-fn region_corners_stacks_and_capacity() {
-    // A stack at (64,64) crosses four regions. One more square covers the
-    // entire image, including the partial right and bottom regions.
-    let mut points = vec![point(0); 258];
-    points[256].color = LinearRgba::BLACK;
-    let size = UVec2::new(139, 131);
-    let mut stack = Instance::new(0..257);
-    stack.world.w_axis = Vec4::new(-5.5, 1.5, 0.6, 1.);
-    stack.outline = Some((-Vec3::Z * 0.1, 0xff00_00ff));
-    let mut cover = Instance::new(257..258);
-    cover.world.w_axis.z = 0.25;
-    cover.widths = crate::SkinnedUniforms {
-        point_size: 160.,
-        ..default()
-    }
-    .dimensions()
-    .unwrap()
-    .packed_widths();
-    let view = Mat4::from_scale(Vec3::new(2. / 139., 2. / 131., 1.));
-    for samples in [1, 4] {
-        let renderer = Rasteriser::with_coverage(Coverage::Billboards {
-            samples,
-            right: Vec3::X,
-            up: Vec3::Y,
-        });
-        let flat = Compact::new(&renderer);
-        let kernels = TwoLevel::new(&renderer, &flat);
-        let frame = renderer.prepare(size, view, &[&points], &[stack.clone(), cover.clone()]);
-        let expected = renderer.verified(&frame);
-        assert!(expected.iter().all(|p| p.owner != 0));
-        assert!(expected.iter().any(|p| p.owner == 257));
-        let coarse_capacity = 514 * 4 + 9;
-        let fine_capacity = 514 * 4 + 18 * 17;
-        let lists = flat.prepare(&renderer, &frame, fine_capacity);
-        let regions = kernels.prepare(&renderer, &frame, &lists, coarse_capacity);
-        for _ in 0..3 {
-            compare(&renderer, &flat, &frame, &lists, &expected);
-            regions.check(&renderer, &kernels, &frame, &lists, &expected, "corner");
-            assert_eq!(
-                words(&renderer.gpu, &regions.bins.cursors)
-                    .iter()
-                    .sum::<u32>(),
-                coarse_capacity
-            );
-            assert_eq!(
-                words(&renderer.gpu, &lists.cursors).iter().sum::<u32>(),
-                fine_capacity
-            );
-        }
-        for (n, m) in [
-            (coarse_capacity - 1, fine_capacity),
-            (coarse_capacity, fine_capacity - 1),
-        ] {
-            let fine = flat.prepare(&renderer, &frame, m);
-            let limited = kernels.prepare(&renderer, &frame, &fine, n);
-            assert_eq!(
-                limited.execute(&renderer.gpu, &kernels, &frame, &fine),
-                Err(Rejection::Capacity)
-            );
-            for buffer in [&fine.ids, &frame.winners, &frame.colors] {
-                assert!(
-                    read_buffer(&renderer.gpu, buffer)
-                        .iter()
-                        .all(|v| *v == 0xcd)
-                );
-            }
-            if n < coarse_capacity {
-                assert!(
-                    read_buffer(&renderer.gpu, &limited.bins.ids)
-                        .iter()
-                        .all(|v| *v == 0xcd)
-                );
-            }
-        }
     }
 }

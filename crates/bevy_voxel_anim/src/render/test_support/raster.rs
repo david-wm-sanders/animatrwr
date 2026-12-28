@@ -19,7 +19,25 @@ use bevy::{
     },
 };
 use bevy_rwr_assets::{MAX_BONES, VoxelPoint};
+use gpu_benchmark::supervision;
 use std::ops::Range;
+
+// Direct cargo test runs remain available. Under the supervisor, admit the
+// device before creating targets and acknowledge both readback boundaries.
+pub(in crate::render) fn with_gpu(check: impl FnOnce(RenderResources)) {
+    let gpu = new_device();
+    if std::env::var_os("RWR_GPU_GUARD").is_none() {
+        return check(gpu);
+    }
+    let mut app = super::supervised_with(&gpu, |_| {});
+    supervision::admit(&mut app, "startup").unwrap();
+    app.update();
+    supervision::admit_timing(&mut app, "raster-coverage").unwrap();
+    supervision::boundary(&mut app, "before").unwrap();
+    check(gpu);
+    app.update();
+    supervision::boundary(&mut app, "after").unwrap();
+}
 
 pub const RASTER: &str = include_str!("raster/raster.wesl");
 

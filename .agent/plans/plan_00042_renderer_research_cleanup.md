@@ -12,7 +12,7 @@ Use the accepted squash commit on `main` as the cleanup baseline. Preserve the c
 | --- | --- | --- |
 | [1](#stage-1--classify-the-research) | Inventory and coverage map | Complete |
 | [2](#stage-2--preserve-the-source) | A · Verified source archive | Complete · Checkpoint A approved |
-| [3](#stage-3--rescue-the-regression-suite) | C · Shallow tests and shared fixtures | [3A](#stage-3a--plugin-regressions), [3B](#stage-3b--shared-admission), [3C](#stage-3c--contour-and-effect-interfaces), [3D](#stage-3d--raster-coverage-and-depth-priority), [3E](#stage-3e--subgroup-compatibility), [3F](#stage-3f--view-admission-and-routing), [3G](#stage-3g--resident-inputs-and-resolution), [3H](#stage-3h--opaque-scene-depth), [3I](#stage-3i--scene-composition-and-fading), [3J](#stage-3j--mixed-scene-binning-and-tile-lists), [3K](#stage-3k--indirect-tile-queues) and [3L](#stage-3l--stored-and-regenerated-winners) complete · Tile masks and compact lists next · Checkpoint B pending |
+| [3](#stage-3--rescue-the-regression-suite) | C · Shallow tests and shared fixtures | [3A](#stage-3a--plugin-regressions), [3B](#stage-3b--shared-admission), [3C](#stage-3c--contour-and-effect-interfaces), [3D](#stage-3d--raster-coverage-and-depth-priority), [3E](#stage-3e--subgroup-compatibility), [3F](#stage-3f--view-admission-and-routing), [3G](#stage-3g--resident-inputs-and-resolution), [3H](#stage-3h--opaque-scene-depth), [3I](#stage-3i--scene-composition-and-fading), [3J](#stage-3j--mixed-scene-binning-and-tile-lists), [3K](#stage-3k--indirect-tile-queues), [3L](#stage-3l--stored-and-regenerated-winners) and [3M](#stage-3m--tile-masks-and-compact-lists) complete · Surface review next · Checkpoint B pending |
 | [4](#stage-4--retire-experiments-in-batches) | Remove approved research and repair references | Pending |
 | [5](#stage-5--verify-and-review) | Behaviour, coverage and maintenance comparison | Pending · Checkpoint C |
 
@@ -357,6 +357,30 @@ All ten WGSL files moved byte-for-byte. Both cached resolve variants now check t
 **Results.** All 52 supervised runs passed and recovered on the RTX 5070 Ti. Vulkan and static-DXC DX12 each repeated 1,059 correctness records exactly. All [48 historical hashes and coverage records](ref/plan_00025_stored_hashes.csv) matched both builds. Direct and cached replay agreed on order. The independent cowboy and stored reference matched, as did each paired pilot’s readers. Peak whole-board growth was 660 MiB above idle against the 4,864 MiB estimate, 640 MiB resize allowance and 2,048 MiB reserve.
 
 **3L review approved.** Keep 11 GPU controls and leave the diagnostic wrapper on the archive shortlist until Checkpoint B. Review tile masks, compact lists and partial edges together next.
+
+### Stage 3M — Tile masks and compact lists
+
+- [x] Trace the dense, flat and two-level tile controls. Connect the three GPU edge tests to the coverage supervisor and run them under the original filters on both APIs.
+- [x] Isolate reusable fixtures and CPU layout checks. Preserve partial edges, rank boundaries and rejection checks.
+- [x] Compare inventories and repeat the GPU checks. Review the three profiling cases separately before Checkpoint B.
+
+**Ownership · based on `dafbbb7`.** The [dense mask](../../crates/bevy_voxel_anim/src/render/test_support/tiling.rs) assigns one bit per rank. The [compact path](../../crates/bevy_voxel_anim/src/render/test_support/tiling/compact.rs) allocates IDs for actual references. The [two-level path](../../crates/bevy_voxel_anim/src/render/test_support/tiling/compact/regions.rs) first bins into 64 px regions, then refines to 8 px tiles. These are research fixtures. The scale, surface and mixed-scene trials still use their scans, allocation checks and readbacks. The dense [shader](../../crates/bevy_voxel_anim/src/render/test_support/tiles.wesl) moved unchanged. The production compact shader stayed in place.
+
+| Original tests under `standalone::raster::tiles` | Decision for Checkpoint B |
+| --- | --- |
+| `mask_budget_includes_the_last_partial_word`, `tile_layout_matches_the_budget`, `compact::compact_layout_and_limits` | Move to [coverage::tiles](../../crates/bevy_voxel_anim/src/render/raster/tests/coverage/tiles.rs). Check record stride, workgroup sizes, partial mask words, scan blocks and binding limits without a GPU. |
+| `tile_edges_and_rank_boundaries` | Move alongside the CPU checks. Compare direct, dense and flat results for 97 ranks on a 35 × 19 view at 1× and 4×. |
+| `compact::compact_empty_stack_and_rejections` | Move. Exercise 257 tiles, 257 coincident points, empty coverage and both within-block and between-block scan overflow. Verify rejected writes leave the poisoned buffers intact. |
+| `compact::regions::region_corners_stacks_and_capacity` | Move. Compare full sample output and sorted tile membership on a 139 × 131 view at 1× and 4×. Reject one fewer reference at either level. |
+| `profile_billboard_tiles`, `profile_flat_lists`, `profile_two_levels` | Keep the original filters. Their six-scene checks compare coverage and list membership across spread, stacked, giant and animated character inputs. Preserve these checks before retiring the timing loops. |
+
+**Results.** All 28 supervised processes passed and recovered on the RTX 5070 Ti. Vulkan and static-DXC DX12 each reproduced 64 correctness records exactly. Across the six pilot scenes, dense masks and flat lists agreed on reference counts. The two-level fine lists matched their flat counterparts. The region corner case needed exactly 2,065 coarse and 2,362 fine references. The new CPU test covers a 65 × 65 view where the final row and column require 81 fine tiles and four regions. The masks need 324 bytes for one rank and the compact headers need 648 bytes. Both reject a binding one byte short.
+
+**Verification.** Ordinary and release each passed 311 tests and `visibility-probe` passed 314. All three inventories differed only by the six moved names and the new CPU test. Each retained 231 ignored checks. All 21 MSAA OIT tests, workspace formatting and strict renderer library Clippy passed. Test Clippy retained 41 warnings. The shared GPU helper also reproduced both Plan 25 near-agent hashes at 2 ULP maximum depth difference and matched 36 hardware views at each of 1× and 4× per API.
+
+**Reproduction.** Use the [3D release setup and limits](#stage-3d--raster-coverage-and-depth-priority), `RWR_DIR` pointing to the game root, `RWR_RASTER_PILOT=1` and no `RWR_GRID_FRAMES`. For the control, first wire the original GPU tests to [the shared device helper](../../crates/bevy_voxel_anim/src/render/test_support/raster.rs) so the supervisor sees both boundaries. Run the three edge and three profile filters above on each backend before and after moving them. Compare `lists`, `occupied` and `tile_check` under `target/renderer-cleanup/dafbbb7/`. Repeat `billboard_sample_owners_match_hardware` and `raster_near_agent` after the move. Peak whole-board growth was 315 MiB against the 2,048 MiB estimate, with 512 MiB resize allowance and 2,048 MiB reserve. The 128 × 128 pilots establish correctness only. No full-grid or timing comparison was made.
+
+**3M review approved.** Keep the three profiling controls and review the surface projection, effects and motion fixtures next.
 
 ## Stage 4 — Retire experiments in batches
 
