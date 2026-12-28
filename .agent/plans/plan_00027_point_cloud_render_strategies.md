@@ -1,6 +1,6 @@
 # animatrwr — Point-cloud render strategies and a reusable Bevy pipeline
 
-**Status** — [Stage 2.5 reviewed](#stage-25--separate-high-and-ultra) · Checkpoint B approved · [Plan 18 · High promotion](plan_00018_voxel_rendering.md#c--verify-and-review) signed off
+**Status** — [Stage 2.6 approved](#stage-26--build-ultra-into-every-release) · [2.6A next](#26a--remove-the-build-switch) · [Plan 25 reuse audit](#stage-10-findings) complete
 
 Can the same animated character run on a device with vertex storage, take advantage of compute on another, and eventually use a full compute rasteriser without changing the host's playback code? Can a static point cloud use that renderer without importing RWR assets or allocating a skeleton?
 
@@ -15,7 +15,8 @@ Can the same animated character run on a device with vertex storage, take advant
 | Plan 18 · 7A.5 | [Make billboard paths permanent](plan_00018_voxel_rendering.md#7a5--make-billboard-paths-permanent) | Complete · Signed off |
 | Plan 18 · Pre-7C.7 | [Opt-in High](#opt-in-high) | [Signed off](plan_00018_voxel_rendering.md#c--verify-and-review) · Auto unchanged |
 | 2.5 | [High and Ultra](#stage-25--separate-high-and-ultra) · [Profile selection](#25a--give-ultra-its-own-request) · [Standard on High](#25b--give-high-standard-contours) · [Effects](#25c--qualify-effects-and-fallback) · [Promotion](#25d--review-promotion) | [Review D](#25-results--based-on-1504829) · approved, promotion deferred |
-| 3 | [Prove typed point and pose formats](#stage-3--prove-typed-point-and-pose-formats) · [Per-point effects](#per-point-effects) | Proposed · C |
+| 2.6 | [Build Ultra into every release](#stage-26--build-ultra-into-every-release) · [Build](#26a--remove-the-build-switch) · [Selection](#26b--keep-selection-explicit) · [Verification](#26c--verify-and-review) | Approved · 2.6A next |
+| 3 | [Prove typed point and pose formats](#stage-3--prove-typed-point-and-pose-formats) · [Plan 25 findings](#stage-10-findings) · [Per-point effects](#per-point-effects) | Design reviewed · Fixtures pending · C |
 | 4 | [Integrate compute rasterisation](#stage-4--integrate-compute-rasterisation) · [Deep transparent stacks](#resolving-deep-transparent-stacks) | Conditional · D |
 | 5 | [Decide whether to extract a crate](#stage-5--decide-whether-to-extract-a-crate) | Conditional · E |
 
@@ -210,6 +211,34 @@ cargo dev --features compute-rasterisation -- view soldier_cowboy_pink -a runnin
 
 **Review D decision.** Retain the gate for now. At promotion the preferred interactive default is Ultra on capable hardware with enough memory. High provides the requested Standard appearance at a cost. Against compacted Classic the full playing grid added 0.25 ms on Vulkan and 0.33 ms on DX12. Its full-view attachments and output added roughly 38–42 MiB. Ultra used 307–323 MiB on that grid and its frame time depended on the workload. Review single view and F7 LAB BENCH transitions interactively before promotion. Keep device coverage beyond this GPU, exact depth and ID readback, larger resolutions, F12 file parity and time-qualified CLI benchmarks as separate follow-ups.
 
+## Stage 2.6 — Build Ultra into every release
+
+**Recommendation · 28 December 2026 · `4400b68`.** Compile the existing rasteriser in ordinary application and plugin builds. Keep Ultra an explicit interactive choice through `--graphics ultra` or settings, with automatic submission only. Keep Auto on Low. Revisit preferring Ultra for eligible Auto views at [2.5D](#25d--review-promotion) after adaptive allocation and wider device qualification. [Plan 25 Stage 10](#stage-10-findings) can proceed independently.
+
+**Evidence.** The [2.5 comparison](#25-results--based-on-1504829) on one RTX 5070 Ti showed a real trade-off. In the playing Vulkan full grid, High and Ultra took 2.12 and 2.09 ms median respectively, with 150 and 307 MiB peak allocated. For one playing character Ultra took 1.46 ms against High’s 2.18 ms. These are offscreen results at 800 × 600. [Plan 39](archive/plan_00039_compute_camera_fade.md#review-log) closed the moving fade review. Neither study establishes an automatic choice for smaller GPUs.
+
+**Build audit.** `git grep` found 46 Rust lines mentioning the feature across 20 files, including 42 conditional compilation or selection checks. The [root feature](../../Cargo.toml) forwards to an empty [plugin feature](../../crates/bevy_voxel_anim/Cargo.toml). Comparing `cargo metadata --offline --locked --format-version 1 --filter-platform x86_64-pc-windows-msvc` with and without `--features compute-rasterisation` gave the same 377 package IDs. Only the two workspace packages changed enabled features. Binary size, build time and idle CPU cost remain unmeasured.
+
+### 2.6A — Remove the build switch
+
+- [ ] Record default and feature-enabled controls at the same revision. Follow the [billboard migration](#cargo-migration) and remove both Cargo feature names and their Rust branches together. Old build commands and downstream manifests naming the feature will need updating. If compatibility is required, keep empty aliases for one release. Leave `static-dxc` and `visibility-probe` independent.
+- [ ] Make the [raster API](../../crates/bevy_voxel_anim/src/lib.rs), status reports and tests available unconditionally. Preserve test-only guards. Audit [shader registration](../../crates/bevy_voxel_anim/src/render.rs), shared High contour imports and asset-only hosts. Check the extra [opacity scan](../../crates/bevy_voxel_anim/src/point_pool.rs) at point upload and idle extraction and queue work.
+- [ ] Keep the [per-view admission checks](../../crates/bevy_voxel_anim/src/render/raster.rs). A marked perspective camera needs 4× MSAA, RGBA16F, sampleable depth, subgroups, 64-bit atomics and adequate device limits. The viewer’s 2 GiB aggregate allowance is a cap. Pipelines queue after admission and scratch is allocated on demand. Verify no Ultra pipeline creation, scratch or dispatch for unmarked views. Preserve adding a camera or changing the budget after plugin startup.
+
+### 2.6B — Keep selection explicit
+
+- [ ] Remove the [missing-build error](../../src/cli/graphics.rs), [saved Ultra downgrade](../../src/plugins/viewer/settings.rs), startup warning and settings menu gates. A saved Ultra value currently runs High in an ordinary build. Honour it on next launch, preserve CLI precedence and never overwrite it when the device falls back. Explain this change in the README.
+- [ ] Keep High on hardware Standard, Ultra on compute Standard and explicit Ultra’s existing whole-view fallback with a reported reason. Check [viewer status](../../src/plugins/viewer/camera.rs) and notices for pending, unsupported and recovered frames. Keep F12 on its compatibility route. Retain the Ultra rejection in timed benchmarks and Photographrwr pending [9.6C–D](plan_00025_compute_rasterisation.md#96c--verify-capture-and-export).
+- [ ] Update active commands, renderer documentation, examples and CLI tests. Keep historical commands with their original revisions. The new interactive check is `cargo dev -- view soldier_cowboy_pink -a running --no-settings --graphics ultra`.
+
+### 2.6C — Verify and review
+
+- [ ] Compare ordinary builds with the previous feature build for Ultra and with the previous default build for other profiles. Check locked builds, tests, formatting and Clippy, including standalone plugin, diagnostics and Windows static DXC. Record binary size, startup and idle costs separately from per-view GPU measurements.
+- [ ] Follow the [supervised workflow](../skills/benchmark-lab-bench/SKILL.md). Compare existing hashes first on Vulkan and DX12. Cover an unmarked camera, solo and grid views, overlap, proximity, resize, two cameras, removal and re-entry. Exercise missing capabilities and a zero budget. Require complete fallback, no double draw and successful recovery via `VoxelRasterReport::matches_request()`. Report any hardware gaps.
+- [ ] Ask for interactive review of explicit and saved Ultra, switching to LAB BENCH with X, near-camera travel and F12. Confirm Low, Medium and High still work on their existing paths, including High’s F7 visibility controls.
+
+**Review 2.6** — Decide whether to retain unconditional build availability. Keep Auto promotion, strict Ultra timings, native exports and a separate renderer crate as independent decisions.
+
 ## Stage 1 — Define the strategy contract
 
 - [x] Keep existing `VoxelAnimPlugin` hosts working. Sketch a separate `VoxelRenderPreferences` resource with independent strategy and submission choices. Preserve [`VoxelRenderSettings`](../../crates/bevy_voxel_anim/src/appearance.rs) for skinning bypass and bone colours. Map CLI profiles in animatrwr. Keep Clap, profile labels and UI out of the plugin.
@@ -385,6 +414,22 @@ Reduced storage and workgroup limits, absent compute, incomplete reports, fallba
 
 **Design question** — What should `BevyVoxelPointCloudPipeline<(Point, Pose)>` promise? A host should be able to choose a wider position or a larger rig without paying for it in every vanilla character. A point with a five-bit bone index cannot address 64 bones even if its pose type stores 64 matrices.
 
+### Stage 10 findings
+
+**[Plan 25 · Stage 10](plan_00025_compute_rasterisation.md#stage-10--evaluate-a-reusable-renderer) · Source review at `4400b68`.** Keep the first boundary private inside `bevy_voxel_anim`. A host should supply already validated data and retain the resources until the last consuming frame completes. The renderer should own GPU preparation and view composition.
+
+| Boundary | Smallest proposed input or output | Current constraint |
+| --- | --- | --- |
+| Point data | Immutable page, range, layout and optional chunk origin | [VoxelPoint8](../../crates/bevy_voxel_anim/src/shaders/formats/voxel8.wesl) packs three −256…255 coordinates, five bone bits and linear RGBA8. A chunk origin extends world reach while retaining integer precision within a chunk. Fractional local positions need a scale or a different decoder. |
+| Animation | Optional pose page, layout and slot per instance | [Pose](../../crates/bevy_voxel_anim/src/poses.rs) uses 17 matrices. A separate 32-matrix stride fits the same five-bit indices. A 64-bone layout needs wider addressing. A static cloud should omit pose storage and skinning. |
+| Instance | Stable identity for depth ties, transform, conservative bounds, appearance and point range | [Partitioning](../../crates/bevy_voxel_anim/src/render/raster.rs) consumes billboard entities, character rows, fully opaque source points and one shared point/pose page pair. It validates slots against the concrete pose stride. |
+| View | Projection, viewport, sample count, depth input, effects and shared budget | Preserve all-or-nothing camera ownership, per-view fallback and replacement accounting. One partial actor currently adds a separate pass. |
+| Output | Composed colour, depth and completion report for that camera and frame | [Presentation](../../crates/bevy_voxel_anim/src/render/raster/pass.rs) runs inside Bevy. Keep winner textures and scratch private. Expose intermediate textures only when another consumer needs them. |
+
+**Proof still needed.** Run the [fixtures below](#fixtures-and-checks) through the same private entry point. First render an unskinned static cloud, then two instances sharing points with independently supplied non-RWR matrix sequences. Pause one while moving the other. Verify colour and depth, independent slots, shared uploads, camera fallback and teardown. Avoid model XML, installation discovery and viewer systems. Record image hashes, allocation differences, shader variants and adapter code required. A dummy 17-matrix identity row would conceal the dependency under test.
+
+Compare the simple internal enum with typed layout pairs before generalising. Separate decoders and bindings add pipeline variants, compile cost and compatibility tests. Preserve current vanilla pages and hosts during the trial. Require a second consumer with a clean dependency graph before [extracting a crate](#stage-5--decide-whether-to-extract-a-crate).
+
 ### Candidate Rust interface
 
 Use a tuple as a convenient name for an explicitly supported pair. A shorter `PointCloudPipeline` name also suits clouds without voxels or bones. Give the pair responsibility for the GPU contract. Keep runtime choices such as direct versus indirect out of the type parameters. The following is a design sketch with placeholder types.
@@ -545,6 +590,7 @@ Coordinate with [Plan 00025, Stage 10](plan_00025_compute_rasterisation.md#stage
 | A · Strategy contract | `aac2e80` · Reviewed plugin registration, queue, draw commands, benchmark phases and capture acknowledgement against [7B.3](plan_00018_voxel_rendering.md#7b3--measure-and-review). | Approved separate startup preferences, availability-only Cargo features, host-wide selection with per-view constraints, read-only status reports and viewer fallback with strict timed runs and CLI exports. |
 | B · Billboard selection | [Stage 2 results](#stage-2-evidence--working-tree-based-on-9a88d13) · Three paths, native multi-draw, same-path image parity | User signed off. Retain Auto on vertex/direct with compute and indirect opt-in. Resume Plan 18 at 7A.1. |
 | 2.5 · Profile rollout | `1504829` · Medium hosts the opt-in prototype. High uses compacted Classic billboards. | Move compute rasterisation to Ultra. Require Standard or better on High and Ultra. See the [profile comparison](#25-results--based-on-1504829). Review D approved. Keep Ultra opt-in for now and prefer it for eligible interactive Auto views at promotion. |
+| 2.6 · Build availability | [Build audit](#stage-26--build-ultra-into-every-release) at `4400b68` | Approved 28 December 2026. Remove both Cargo switches, keep Ultra explicit and leave Auto on Low. Review implementation after 2.6C. |
 | C · Typed layouts | | |
 | D · Compute rasterisation | | |
 | E · Crate boundary | | |

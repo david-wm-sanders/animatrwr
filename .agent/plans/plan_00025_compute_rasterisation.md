@@ -61,7 +61,7 @@ Use **10 million animated points at 60 FPS** as a stress test to expose bottlene
 | 8E | [Probe higher tiers where safe](#8e--probe-higher-tiers-where-safe) | Deferred above 10 million points |
 | 8F | [Verify and review](#8f--verify-and-review) | [Results](#8f-results) · D approved |
 | 9 | [Integrate with Bevy](#stage-9--integrate-with-bevy) | [9.1 verified](#91-results) · [9.2 approved](#92-results) · [9.3 verified](#93-results) · [9.4A–C approved](#94ac-results) · [9.4D.1–2 measured](#94d12-results) · [9.4D.3 approved](#94d3-results) · [9.4D.4 approved](#94d4-results) · [9.4D.5A–C approved](#94d5-results) · [D.5D approved](#94d5d-results) · [D.6 approved](#94d6-results) · [D.7 measured](#94d7-results) · [D.8A measured](#d8a-results) · [D.8D approved](#d8d-results) · [9.4E approved](#94e-results) · [9.4E.1 approved](#94e1-results) · [9.4E.2 approved](#94e2-results) · [9.4E.3 approved](#94e3-results) · [9.4F.1 verified](#94f1-results) · [9.4F.2 verified](#94f2-results) · [9.4F.3 approved](#94f3-results) · [9.4F.3A implemented](#94f3a-results) · [9.4F.3B verified](#94f3b-results) · [9.4F.3C approved](#94f3c-results) · [9.4F.4 measured · Review](#94f4-results) · [9.5 approved](#95-results) · [9.5C approved](#95c-results) · [9.6A approved](#96a--integration-readiness-audit) · [9.6B.1 verified](#96b1-results) · [9.6B.2 verified](#96b2-results) · [B.3A–B verified](#96b3a--calculate-resource-requirements) · [B.3C approved](#96b3c--qualify-resolution-and-camera-colour) · [B.3D verified](#96b3d--connect-the-standalone-plugin) · [B.3E verified](#96b3e--verify-camera-and-resource-lifetimes) · [B.3F outlines approved](#96b3f--verify-the-viewer-and-lab-bench) · [B.3 host checks](#96b3--host-checks) · [9.6C](#96c--verify-capture-and-export) · [9.6D](#96d--measure-the-integrated-route) |
-| 10 | [Evaluate a reusable renderer](#stage-10--evaluate-a-reusable-renderer) | Conditional · E |
+| 10 | [Evaluate a reusable renderer](#stage-10--evaluate-a-reusable-renderer) | [Design audit](plan_00027_point_cloud_render_strategies.md#stage-10-findings) complete · Fixtures and E pending |
 
 Pause at each lettered checkpoint. Record the evidence and adjust the remaining experiments together. Keep prototypes under `experiments/` and rebuildable results under `target/compute-rasterisation/<revision>/`. Keep the existing renderer available throughout.
 
@@ -4218,8 +4218,12 @@ All ten plugin controls passed on Vulkan and DX12, including 16 matching hashes 
 
 ## Stage 10 — Evaluate a reusable renderer
 
-- [ ] Identify the smallest reusable contract for point pages, optional poses, character transforms, per-view settings and output textures. Try a static cloud and an independently animated non-RWR fixture without installation discovery or viewer dependencies.
-- [ ] Review coordinate limits, bone IDs and [17- and 32-matrix pose tables](plan_00020_extended_voxel_rigs.md). Consider chunk-local origins before widening every point. Document compatibility, portability, maintenance and migration costs.
+**Handover · `4400b68`.** Keep the design findings and fixture results in [Plan 27](plan_00027_point_cloud_render_strategies.md#stage-10-findings). The recommended next change is [permanent build availability](plan_00027_point_cloud_render_strategies.md#stage-26--build-ultra-into-every-release) for the existing renderer. This can precede new formats, extraction and Auto selection. [9.6C](#96c--verify-capture-and-export) and [9.6D](#96d--measure-the-integrated-route) remain open.
+
+- [x] Trace the current inputs, view admission and output. Identify the smallest reusable contract and where RWR assumptions still enter.
+- [x] Review coordinate limits, bone IDs, chunk origins and [17- and 32-matrix pose tables](plan_00020_extended_voxel_rigs.md). Record portability, compatibility and migration risks.
+- [ ] Use [Plan 27’s fixtures](plan_00027_point_cloud_render_strategies.md#fixtures-and-checks) to render a static cloud without pose resources and two independently animated non-RWR instances without installation discovery or viewer dependencies. Record image, resource and maintenance evidence here by linking the results.
+- [ ] Compare a private module with a separate crate using the [extraction criteria](plan_00027_point_cloud_render_strategies.md#stage-5--decide-whether-to-extract-a-crate). Review the integrated cost and capture limits from Stage 9 before deciding on broader production use.
 
 **Checkpoint E** — Decide whether to keep a research prototype, offer an optional renderer or propose a production migration. Agree on any public API or crate changes separately.
 
