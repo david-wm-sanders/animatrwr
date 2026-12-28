@@ -1,12 +1,14 @@
 //! 9.4F.1. Independent Standard rasterisers feed one sparse provider.
 //! Preserve the two-ghost route as the reference for earlier experiments.
-mod budget;
 pub(super) mod demand;
-mod directory;
 mod verify;
 use super::*;
+use crate::render::test_support::winners::{
+    budget,
+    directory::{Directory, Pages},
+    shaders,
+};
 use bevy_msaa_oit::experimental::{QueueReplay, TileBatching};
-use directory::{Directory, Pages};
 
 #[derive(Component)]
 struct Stored {
@@ -28,27 +30,13 @@ impl FragmentProvider for Stored {
         last: 2,
         storage: 3,
     };
-    const CPU_REPLAY: QueueReplay = QueueReplay::Eight;
+    const CPU_REPLAY: QueueReplay = shaders::REPLAY;
     const GATHER: Gather = gather_stored;
     const STANDALONE: Standalone = draw_stored;
 
     fn shader() -> String {
-        concat!(
-            include_str!("stored/surfaces.wgsl"),
-            include_str!("stored/page.wgsl"),
-            include_str!("stored/mixed.wgsl")
-        )
-        .into()
+        shaders::stored()
     }
-}
-
-fn standalone_source() -> String {
-    let source = concat!(
-        include_str!("stored/surfaces.wgsl"),
-        include_str!("stored/page.wgsl"),
-        include_str!("stored/standalone.wgsl")
-    );
-    ResolveShader::mixed_source(source, 128, Stored::CPU_REPLAY)
 }
 
 fn gather_stored(
@@ -60,7 +48,7 @@ fn gather_stored(
     let stored = world.get::<Stored>(id).unwrap();
     stored.mixed.store(true, Ordering::Relaxed);
     let pages = stored.pages.as_ref().unwrap();
-    pages.gather(encoder, &stored.clouds);
+    pages.gather(encoder, |rank| &stored.clouds[rank].runner.stream.saved);
     pages.bind(world.resource::<RenderDevice>(), layout)
 }
 
@@ -68,7 +56,7 @@ fn draw_stored(world: &World, id: Entity, encoder: &mut CommandEncoder) {
     let stored = world.get::<Stored>(id).unwrap();
     stored.mixed.store(false, Ordering::Relaxed);
     let pages = stored.pages.as_ref().unwrap();
-    pages.gather(encoder, &stored.clouds);
+    pages.gather(encoder, |rank| &stored.clouds[rank].runner.stream.saved);
     draw_surfaces(world, id, encoder, &stored.standalone, |layout| {
         pages.bind(world.resource::<RenderDevice>(), layout)
     });

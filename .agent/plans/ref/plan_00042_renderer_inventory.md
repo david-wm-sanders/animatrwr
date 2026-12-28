@@ -27,9 +27,9 @@ Start at `render/skinning`. Most entries below `dispatch/tests/standalone/raster
 | `tests/scene` | 25, 37 | 0 / 3 | 1 | replace 2, keep 1 | [3I](../plan_00042_renderer_research_cleanup.md#stage-3i--scene-composition-and-fading) covers scene depth and fading through the plugin. Keep `verify_bevy_ghosts` and its moving pane, CPU reference and shared providers for Plan 25. Ultra fallback cannot test exact intersections. |
 | `ghosts/check/{bins, lists}` | 25, 37 | 2 / 6 | 1 | move 2, keep 6 | [3J](../plan_00042_renderer_research_cleanup.md#stage-3j--mixed-scene-binning-and-tile-lists) moved the shader and two binding and layout tests to `render::test_support::tile_lists`. Keep the four mixed verification filters and two profiling filters for their replay checks. The queue still uses the exact scan after overflow. |
 | `lists/queue` | 25, 37 | 2 / 10 | 4 | move 2, keep 8, archive 2 | [3K](../plan_00042_renderer_research_cleanup.md#stage-3k--indirect-tile-queues) moved queue sizing, the packing shader and two CPU tests to `render::test_support::tile_queue`. Keep replay, occupancy, fallback and deep-stack checks. The two diagnostics are already counted below. |
-| `check/stored` | 25, 35 | 6 / 2 | 4 | unresolved | Offscreen storage, simultaneous allocation and resize admission controls |
-| `stored/demand` | 25, 37 | 3 / 9 | 6 | unresolved | Regenerated winners, one-slot cache, direct reads and edge controls |
-| `stored/paired` | 25 | 1 / 1 | 0 | unresolved | Matched producer inputs and direct replay slices for stored versus regenerated comparisons |
+| `check/stored` | 25, 35 | 6 / 2 | 4 | move 6, keep 2 | [3L](../plan_00042_renderer_research_cleanup.md#stage-3l--stored-and-regenerated-winners) moved admission, directory and shader checks into `render::test_support::winners`. Keep the independent dense oracle and two-view recovery. |
+| `stored/demand` | 25, 37 | 3 / 9 | 6 | move 3, keep 8, archive 1 | [3L](../plan_00042_renderer_research_cleanup.md#stage-3l--stored-and-regenerated-winners) moved shader, cache fill and replay threshold checks. Keep the direct, cached and independent producer controls. The diagnostic wrapper is already counted below. |
+| `stored/paired` | 25 | 1 / 1 | 0 | move 1, keep 1 | [3L](../plan_00042_renderer_research_cleanup.md#stage-3l--stored-and-regenerated-winners) moved the slice layout to `winners::replay`. Keep the matched GPU producer, including direct writes and the occupancy queue. Its Rust filter uses `demand::matched`. |
 
 ## Surfaces
 

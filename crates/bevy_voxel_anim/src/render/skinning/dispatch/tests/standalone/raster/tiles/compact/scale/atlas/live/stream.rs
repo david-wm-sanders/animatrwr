@@ -46,7 +46,8 @@ impl Capacity {
     }
 
     // Transfer staging and validation are serial across the supervised device.
-    pub(crate) const SHARED_BYTES: u64 = 64 * MIB;
+    pub(crate) const SHARED_BYTES: u64 =
+        crate::render::test_support::admission::SHARED_TRANSFER_BYTES;
 
     pub(crate) fn validate(
         &self,

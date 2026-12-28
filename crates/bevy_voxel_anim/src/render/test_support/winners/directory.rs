@@ -1,21 +1,33 @@
 //! CPU index for the stored control. A composition tile references only
 //! overlapping instances. Each reference addresses a rectangle of 8 px
 //! tiles in the shared winner buffer, independent of the insertion order.
-use super::*;
+use super::budget;
+use bevy::{
+    prelude::{URect, UVec2},
+    render::{
+        render_resource::{
+            BindGroup, BindGroupEntries, BindGroupLayout, Buffer, BufferInitDescriptor,
+            BufferUsages, CommandEncoder,
+        },
+        renderer::RenderDevice,
+        settings::RenderResources,
+    },
+};
+use wgpu::BufferDescriptor;
 
 const SAMPLES: u64 = 8 * 8 * 4;
 const TILE_BYTES: u64 = SAMPLES * 8;
 
 #[derive(Clone, Copy, Debug, bytemuck::Pod, bytemuck::Zeroable)]
 #[repr(C)]
-pub(super) struct Region {
+pub(in crate::render) struct Region {
     rank: u32,
     base: u32,
     first: UVec2,
     end: UVec2,
 }
 
-pub(super) struct Directory {
+pub(in crate::render) struct Directory {
     size: UVec2,
     grid: UVec2,
     bins: Vec<Vec<Region>>,
@@ -24,7 +36,7 @@ pub(super) struct Directory {
 }
 
 impl Directory {
-    pub(super) fn new(size: UVec2) -> Self {
+    pub(in crate::render) fn new(size: UVec2) -> Self {
         let grid = size.map(|n| n.div_ceil(16));
         Self {
             size,
@@ -37,7 +49,7 @@ impl Directory {
 
     // Input bounds are viewport-local. Round out once to retain the four
     // possible child tiles, even when the contour crosses a parent edge.
-    pub(super) fn add(&mut self, rank: u32, bounds: URect) {
+    pub(in crate::render) fn add(&mut self, rank: u32, bounds: URect) {
         let first = bounds.min / 8;
         let end = bounds.max.map(|n| n.div_ceil(8));
         let region = Region {
@@ -60,18 +72,18 @@ impl Directory {
 
     // First two words are the first mesh rank and the tile row stride.
     // The final sentinel lets even an empty tile consume a half-open range.
-    pub(super) fn flatten(&self) -> (Vec<u32>, Vec<Region>) {
-        let mut offsets = vec![count(self.rows.len()), self.grid.x];
+    pub(in crate::render) fn flatten(&self) -> (Vec<u32>, Vec<Region>) {
+        let mut offsets = vec![u32::try_from(self.rows.len()).unwrap(), self.grid.x];
         let mut refs = Vec::new();
         for bin in &self.bins {
-            offsets.push(count(refs.len()));
+            offsets.push(u32::try_from(refs.len()).unwrap());
             refs.extend_from_slice(bin);
         }
-        offsets.push(count(refs.len()));
+        offsets.push(u32::try_from(refs.len()).unwrap());
         (offsets, refs)
     }
 
-    pub(super) fn upload(
+    pub(in crate::render) fn upload(
         self,
         gpu: &RenderResources,
         account: &budget::Account,
@@ -118,25 +130,25 @@ impl Directory {
     }
 }
 
-pub(super) struct Pages {
+pub(in crate::render) struct Pages {
     size: UVec2,
     _lease: crate::render::test_support::admission::Lease,
     offsets: Buffer,
     regions: Buffer,
     hits: Buffer,
     rows: Vec<Region>,
-    pub(super) active: usize,
+    pub(in crate::render) active: usize,
 }
 
 impl Pages {
-    pub(super) fn bounds(&self) -> Option<URect> {
+    pub(in crate::render) fn bounds(&self) -> Option<URect> {
         self.rows
             .iter()
             .map(|r| URect::from_corners(r.first * 8, r.end * 8))
             .reduce(|a, b| a.union(b))
     }
 
-    pub(super) fn directory(&self) -> Directory {
+    pub(in crate::render) fn directory(&self) -> Directory {
         let mut dir = Directory::new(self.size);
         for r in &self.rows {
             dir.add(r.rank, URect::from_corners(r.first * 8, r.end * 8));
@@ -146,16 +158,24 @@ impl Pages {
 
     // Stage 9.4F.1 keeps the full reference pages for the independent
     // oracle. Copy only covered tile rows, without a CPU readback.
-    pub(super) fn gather(&self, encoder: &mut CommandEncoder, clouds: &[State]) {
+    pub(in crate::render) fn gather<'a>(
+        &self,
+        encoder: &mut CommandEncoder,
+        source: impl Fn(usize) -> &'a Buffer,
+    ) {
         for row in &self.rows {
-            let source = &clouds[row.rank as usize].runner.stream.saved;
-            self.copy_row(encoder, row, source);
+            self.copy_row(encoder, row, source(row.rank as usize));
         }
     }
 
-    pub(super) fn gather_actor(&self, encoder: &mut CommandEncoder, rank: usize, source: &Buffer) {
+    pub(in crate::render) fn gather_actor(
+        &self,
+        encoder: &mut CommandEncoder,
+        rank: usize,
+        source: &Buffer,
+    ) {
         let row = &self.rows[self.rows.len() - 1 - rank];
-        assert_eq!(row.rank, count(rank));
+        assert_eq!(row.rank, u32::try_from(rank).unwrap());
         self.copy_row(encoder, row, source);
     }
 
@@ -174,7 +194,11 @@ impl Pages {
         }
     }
 
-    pub(super) fn bind(&self, device: &RenderDevice, layout: &Layout) -> Group {
+    pub(in crate::render) fn bind(
+        &self,
+        device: &RenderDevice,
+        layout: &BindGroupLayout,
+    ) -> BindGroup {
         device.create_bind_group(
             "Stored surfaces",
             layout,

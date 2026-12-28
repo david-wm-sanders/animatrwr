@@ -1,13 +1,13 @@
 //! 9.4F.2. Logical GPU payloads for the supervised stored control.
 //! The harness waits for each frame. We can reuse scratch between frames,
 //! but two views, or old and replacement pages, can coexist within one.
-use super::*;
-use crate::render::test_support::admission::{Lease, SharedBudget};
+use crate::render::test_support::admission::{Lease, SHARED_TRANSFER_BYTES, SharedBudget};
+use bevy::prelude::{Resource, UVec2, World};
 
-pub(super) const POOL: u32 = 16 << 20;
+pub(in crate::render) const POOL: u32 = 16 << 20;
 
 #[derive(Resource)]
-pub(super) struct Account {
+pub(in crate::render) struct Account {
     pub shared: SharedBudget,
     _transfer: Lease,
 }
@@ -19,13 +19,13 @@ impl bevy::prelude::FromWorld for Account {
             .get_resource_or_insert_with(SharedBudget::mixed)
             .clone();
         Self {
-            _transfer: shared.auxiliary(Capacity::SHARED_BYTES).unwrap(),
+            _transfer: shared.auxiliary(SHARED_TRANSFER_BYTES).unwrap(),
             shared,
         }
     }
 }
 
-pub(super) struct Grant {
+pub(in crate::render) struct Grant {
     dense: u64,
     _camera: Lease,
     _output: Lease,
@@ -58,7 +58,7 @@ fn binding(limits: &wgpu::Limits) -> u64 {
 }
 
 impl Grant {
-    pub(super) fn new(
+    pub(in crate::render) fn new(
         shared: &SharedBudget,
         limits: &wgpu::Limits,
         size: UVec2,
@@ -89,7 +89,7 @@ impl Grant {
         })
     }
 
-    pub(super) fn pages(
+    pub(in crate::render) fn pages(
         &self,
         shared: &SharedBudget,
         limits: &wgpu::Limits,
@@ -106,6 +106,9 @@ impl Grant {
         shared.stored(size, self.dense, total, 0)
     }
 }
+
+// The admission checks use the 256 px square two-ghost fixture.
+const EXTENT: UVec2 = UVec2::splat(256);
 
 #[test]
 fn simultaneous_hardware_and_compute_share_both_ceilings() {
@@ -125,8 +128,8 @@ fn simultaneous_hardware_and_compute_share_both_ceilings() {
     assert_eq!(t - one.1, (8 << 20) + 65536 * (16 + 88 + 32) + 8 + mesh);
     drop((second, held, world));
     assert_eq!(trial.current(), (0, 0));
-    let t = t - Capacity::SHARED_BYTES;
-    let one = (one.0, one.1 - Capacity::SHARED_BYTES);
+    let t = t - SHARED_TRANSFER_BYTES;
+    let one = (one.0, one.1 - SHARED_TRANSFER_BYTES);
     for pool in [SharedBudget::new(w - 1, t), SharedBudget::new(w, t - 1)] {
         let first = hardware(&pool);
         assert!(compute(&pool).is_none());

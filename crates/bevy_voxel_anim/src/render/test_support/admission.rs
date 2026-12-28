@@ -6,6 +6,8 @@ use bevy::prelude::{Resource, UVec2, default};
 use std::sync::{Arc, Mutex};
 
 const MIB: u64 = 1 << 20;
+// Serial transfers and validation share one reserve across the trial views.
+pub(in crate::render) const SHARED_TRANSFER_BYTES: u64 = 64 * MIB;
 pub(in crate::render) const MIXED_WINNER_MIB: u64 = 1536;
 pub(in crate::render) const MIXED_TOTAL_MIB: u64 = 3072;
 

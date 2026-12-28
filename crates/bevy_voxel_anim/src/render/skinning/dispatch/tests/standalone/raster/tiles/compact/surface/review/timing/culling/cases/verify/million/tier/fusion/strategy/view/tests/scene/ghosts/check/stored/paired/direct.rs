@@ -1,37 +1,7 @@
 //! 4D. Rebind the same dispatches to disjoint aligned slices. The
 //! ordinary consumer and this trial use the same shader and schedule.
 use super::*;
-
-struct Plan {
-    ranges: Vec<[(u64, u64); 5]>,
-    bytes: u64,
-}
-impl Plan {
-    fn layout(rows: &[[u64; 5]], limits: &wgpu::Limits) -> Option<Self> {
-        let alignment = u64::from(limits.min_storage_buffer_offset_alignment).max(4);
-        let mut bytes = 20 * rows.len() as u64;
-        let mut ranges = vec![];
-        for row in rows {
-            let mut slots = [(0, 0); 5];
-            for (slot, &len) in slots.iter_mut().zip(row) {
-                if len == 0 || len % 4 != 0 {
-                    return None;
-                }
-                let offset = bytes.checked_next_multiple_of(alignment)?;
-                bytes = offset.checked_add(len)?;
-                *slot = (offset, len);
-            }
-            ranges.push(slots);
-        }
-        bytes = bytes.max(20);
-        (bytes
-            <= limits
-                .max_buffer_size
-                .min(limits.max_storage_buffer_binding_size)
-            && u32::try_from(bytes / 4).is_ok())
-        .then_some(Self { ranges, bytes })
-    }
-}
+use crate::render::test_support::winners::replay::ReplayPlan;
 
 pub(super) struct Target {
     pub(super) replay: Buffer,
@@ -45,7 +15,7 @@ impl Target {
             .iter()
             .map(|a| a.bins.data.each_ref().map(|b| b.size()))
             .collect();
-        let plan = Plan::layout(&rows, &gpu.0.limits()).unwrap();
+        let plan = ReplayPlan::layout(&rows, &gpu.0.limits()).unwrap();
         let lease = world
             .resource::<budget::Account>()
             .shared
@@ -97,24 +67,4 @@ impl Target {
             };
         }
     }
-}
-
-#[test]
-fn replay_slices_are_aligned_bounded_and_disjoint() {
-    let mut limits = wgpu::Limits::default();
-    let rows = [[24, 8, 4, 12, 20]; 2];
-    let plan = Plan::layout(&rows, &limits).unwrap();
-    let mut tail = 40;
-    for &(start, len) in plan.ranges.iter().flatten() {
-        assert!(start >= tail);
-        assert_eq!(
-            start % u64::from(limits.min_storage_buffer_offset_alignment),
-            0
-        );
-        tail = start + len;
-    }
-    assert_eq!(tail, plan.bytes);
-    limits.max_buffer_size = tail - 1;
-    assert!(Plan::layout(&rows, &limits).is_none());
-    assert!(Plan::layout(&[[u64::MAX - 3; 5]], &limits).is_none());
 }

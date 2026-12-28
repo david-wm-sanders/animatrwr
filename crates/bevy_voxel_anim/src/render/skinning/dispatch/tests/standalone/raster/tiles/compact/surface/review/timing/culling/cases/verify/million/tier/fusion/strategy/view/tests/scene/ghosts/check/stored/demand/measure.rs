@@ -18,22 +18,13 @@ impl<const CACHE: bool> FragmentProvider for Timed<CACHE> {
         last: 2,
         storage: 3,
     };
-    const CPU_REPLAY: QueueReplay = QueueReplay::Eight;
+    const CPU_REPLAY: QueueReplay = shaders::REPLAY;
     const GATHER: Gather = bind_frozen;
     const STANDALONE: Standalone = |_, _, _| panic!("missing mixed draw");
 
     fn shader() -> String {
-        let reads = if CACHE { CACHED } else { DIRECT };
-        let mixed = include_str!("../mixed.wgsl");
-        format!("{reads}{SOURCE}const TRACE_WORK = false;\n{mixed}")
+        shaders::timed(CACHE)
     }
-}
-
-pub(super) fn shader_source<const CACHE: bool>() -> String {
-    let source = ResolveShader::mixed_source(&Timed::<CACHE>::shader(), 128, QueueReplay::Eight);
-    assert!(!source.contains("var<storage,read_write> trace"));
-    assert_eq!(source.contains("workgroupBarrier()"), CACHE);
-    source
 }
 
 fn bind_frozen(world: &World, id: Entity, _: &mut CommandEncoder, layout: &Layout) -> Group {

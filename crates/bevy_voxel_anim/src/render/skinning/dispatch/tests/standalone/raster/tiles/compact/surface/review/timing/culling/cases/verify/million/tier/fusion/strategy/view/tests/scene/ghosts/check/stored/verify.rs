@@ -2,19 +2,6 @@
 //! the sparse directory when deriving the expected pixel or draw order.
 use super::*;
 
-#[test]
-fn validate_stored_shaders() {
-    use naga::valid::{Capabilities, ValidationFlags, Validator};
-    let mixed = ResolveShader::mixed_source(&Stored::shader(), 128, Stored::CPU_REPLAY);
-    for source in [mixed, standalone_source()] {
-        let module = naga::front::wgsl::parse_str(&source)
-            .unwrap_or_else(|e| panic!("{}", e.emit_to_string(&source)));
-        Validator::new(ValidationFlags::all(), Capabilities::all())
-            .validate(&module)
-            .unwrap_or_else(|e| panic!("{}", e.emit_to_string(&source)));
-    }
-}
-
 pub(super) fn fixture(app: &mut App) -> Entity {
     arms(app, false)
 }
@@ -100,7 +87,7 @@ pub(super) fn sized_models(
         reverse_bins: false,
         pages: None,
         pending: default(),
-        standalone: surface_pipeline(device, standalone_source().into()),
+        standalone: surface_pipeline(device, shaders::stored_standalone().into()),
         mixed: default(),
     };
     world

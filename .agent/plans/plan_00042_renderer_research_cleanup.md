@@ -12,7 +12,7 @@ Use the accepted squash commit on `main` as the cleanup baseline. Preserve the c
 | --- | --- | --- |
 | [1](#stage-1--classify-the-research) | Inventory and coverage map | Complete |
 | [2](#stage-2--preserve-the-source) | A · Verified source archive | Complete · Checkpoint A approved |
-| [3](#stage-3--rescue-the-regression-suite) | C · Shallow tests and shared fixtures | [3A](#stage-3a--plugin-regressions), [3B](#stage-3b--shared-admission), [3C](#stage-3c--contour-and-effect-interfaces), [3D](#stage-3d--raster-coverage-and-depth-priority), [3E](#stage-3e--subgroup-compatibility), [3F](#stage-3f--view-admission-and-routing), [3G](#stage-3g--resident-inputs-and-resolution), [3H](#stage-3h--opaque-scene-depth), [3I](#stage-3i--scene-composition-and-fading), [3J](#stage-3j--mixed-scene-binning-and-tile-lists) and [3K](#stage-3k--indirect-tile-queues) complete · Stored and regenerated winners next · Checkpoint B pending |
+| [3](#stage-3--rescue-the-regression-suite) | C · Shallow tests and shared fixtures | [3A](#stage-3a--plugin-regressions), [3B](#stage-3b--shared-admission), [3C](#stage-3c--contour-and-effect-interfaces), [3D](#stage-3d--raster-coverage-and-depth-priority), [3E](#stage-3e--subgroup-compatibility), [3F](#stage-3f--view-admission-and-routing), [3G](#stage-3g--resident-inputs-and-resolution), [3H](#stage-3h--opaque-scene-depth), [3I](#stage-3i--scene-composition-and-fading), [3J](#stage-3j--mixed-scene-binning-and-tile-lists), [3K](#stage-3k--indirect-tile-queues) and [3L](#stage-3l--stored-and-regenerated-winners) complete · Tile masks and compact lists next · Checkpoint B pending |
 | [4](#stage-4--retire-experiments-in-batches) | Remove approved research and repair references | Pending |
 | [5](#stage-5--verify-and-review) | Behaviour, coverage and maintenance comparison | Pending · Checkpoint C |
 
@@ -329,6 +329,34 @@ All 24 supervised runs passed and recovered. Each backend reproduced its own 571
 **Reproduction.** Use the [3J setup](#stage-3j--mixed-scene-binning-and-tile-lists) on each API before and after the move. For `verify_bevy_queue`, pair `RWR_QUALIFY` and `RWR_RESOLVE_TILES` as `queued/32`, `rectangles/256` and `occupancy/256`. Set `RWR_REPLAY_WIDTH=8` only for occupancy. Run the fallback, replay and wave verifiers at `queued/32`. Compare queue layout, stress, per-view, rectangle, coverage, rejection, pair, intersection, half-pane, replay and wave correctness records under `target/renderer-cleanup/c7a4554/`. Exclude wave timings.
 
 **3K review approved.** Retain the eight GPU controls above. Review the three [stored, regenerated and paired winner families](ref/plan_00042_renderer_inventory.md#skinning-and-dispatch) together next because they share the matched producer and queue.
+
+### Stage 3L — Stored and regenerated winners
+
+- [x] Trace shared admission, storage, replay and paired controls. Establish supervised 256 × 256 references on both APIs.
+- [x] Isolate CPU checks and shader validation. Preserve the production boundaries, matched inputs and live GPU filters.
+- [x] Compare the inventories and repeat the supervised cases. Record coverage and any remaining dependencies for Checkpoint B.
+
+**Ownership · based on `e8bbfe4`.** [Plan 25’s stored path](plan_00025_compute_rasterisation.md#94f1-results) copies independent winners into pages. The [on-demand path](plan_00025_compute_rasterisation.md#94f3-results) reconstructs them from projected points. Both paths need the same per-instance ranks, tile coordinates, replay order and memory ceilings. The shared [winner fixtures](../../crates/bevy_voxel_anim/src/render/test_support/winners.rs) accept source buffers by rank, leaving the historical scene and its Bevy providers in charge of scheduling.
+
+| Original family | Decision for Checkpoint B |
+| --- | --- |
+| `check::stored` | Move three [budget](../../crates/bevy_voxel_anim/src/render/test_support/winners/budget.rs) and two [directory](../../crates/bevy_voxel_anim/src/render/test_support/winners/directory.rs) tests plus stored shader validation. Keep `verify_bevy_stored` and `verify_bevy_stored_budget` for the independent dense oracle, simultaneous views and recovery after final-tile overflow. |
+| `stored::demand` | Move [shader validation and cache fill](../../crates/bevy_voxel_anim/src/render/test_support/winners/shaders.rs) and the replay threshold test. Keep five demand checks, both isolated producers and `qualify_bevy_cache`. Only `diagnose_bevy_cache` is already shortlisted for archiving. It runs the same exercise with diagnostics enabled. |
+| `stored/paired` | Move [replay slice layout](../../crates/bevy_voxel_anim/src/render/test_support/winners/replay.rs). Keep `demand::matched::trial::verify_bevy_matched` to compare readers using the same producer, including direct writes and 3K’s occupancy queue. |
+
+All ten WGSL files moved byte-for-byte. Both cached resolve variants now check that workgroup initialisation precedes the early return at partial edges. A new CPU test covers the empty offset table, invalid slice lengths and exact binding capacity. The shared transfer reserve remains 64 MiB. No public API or production renderer changed.
+
+**Verification.** Ordinary and release passed 310 tests each, `visibility-probe` passed 313 and `cargo test --locked -p bevy_msaa_oit --lib` passed 21. The three inventories changed by ten moves and one additional CPU test. All 231 ignored filters stayed identical. Workspace formatting and strict renderer library Clippy passed. Test Clippy retained 41 warnings.
+
+**Reproduction.** Use the [3J build and supervisor](#stage-3j--mixed-scene-binning-and-tile-lists) at 256 × 256 with HDR, 4× MSAA, `RWR_QUALIFY=batched`, `RWR_STACK_SIDE=32`, `RWR_RESOLVE_TILES=32` and no `RWR_DEMAND_HEIGHT`. Run these 13 cases per backend before and after extraction. Compare each backend with its own records under `target/renderer-cleanup/e8bbfe4/`.
+
+- Run `verify_bevy_stored`, `verify_bevy_stored_budget`, `verify_bevy_independent` and `verify_bevy_stored_scale` in separate processes.
+- Run `verify_bevy_demand` and `verify_bevy_demand_stacks` with `RWR_DEMAND_CACHE=0` and `1`. Repeat the `_alpha`, `_crossing` and `_edges` checks with the cache enabled.
+- Run `verify_bevy_matched` twice with `RWR_F4_PILOT=1`. Pair `RWR_F4=edge` with `RWR_F4_OCCUPANCY=1` and `RWR_F4=cowboy` with `RWR_F4_DIRECT=1`. Leave the other switch unset. Compare the scene hashes and storage counts. Exclude timing records. The longer cache qualification, diagnostic timings and resolution sweeps were outside this cleanup.
+
+**Results.** All 52 supervised runs passed and recovered on the RTX 5070 Ti. Vulkan and static-DXC DX12 each repeated 1,059 correctness records exactly. All [48 historical hashes and coverage records](ref/plan_00025_stored_hashes.csv) matched both builds. Direct and cached replay agreed on order. The independent cowboy and stored reference matched, as did each paired pilot’s readers. Peak whole-board growth was 660 MiB above idle against the 4,864 MiB estimate, 640 MiB resize allowance and 2,048 MiB reserve.
+
+**3L review approved.** Keep 11 GPU controls and leave the diagnostic wrapper on the archive shortlist until Checkpoint B. Review tile masks, compact lists and partial edges together next.
 
 ## Stage 4 — Retire experiments in batches
 

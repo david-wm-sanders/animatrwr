@@ -1,6 +1,8 @@
 //! Untimed work for the four sample groups over pixels [128,136)².
 //! The first 64 vec4s retain the F.3 centre trace. Each invocation then
 //! has five counter/mask rows and room for all 35 sorted contributions.
+use crate::render::test_support::winners::replay::stack_depth;
+
 pub(super) const RECORD: usize = 5 + 35;
 
 #[derive(Default)]
@@ -86,25 +88,6 @@ impl Work {
             self.deep,
         );
     }
-}
-
-// The group starts at the image centre. Only its upper-left 4 x 4
-// pixels are inside an 8 px pane, while a 32 px pane covers all 64.
-fn stack_depth(pixel: usize, clouds: usize, panes: usize, side: usize) -> usize {
-    if pixel % 8 < side / 2 && pixel / 8 < side / 2 {
-        clouds + panes
-    } else {
-        clouds
-    }
-}
-
-#[test]
-fn pane_coverage_controls_the_replay_threshold() {
-    let replayed = |side| (0..64).filter(|&i| stack_depth(i, 2, 7, side) > 8).count();
-    assert_eq!(replayed(8), 16);
-    assert_eq!(replayed(32), 64);
-    assert_eq!(stack_depth(4, 2, 7, 8), 2);
-    assert_eq!(stack_depth(32, 2, 7, 8), 2);
 }
 
 // A split requires both shallow and replayed pixels within one sample group.
