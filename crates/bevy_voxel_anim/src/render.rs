@@ -4,6 +4,7 @@ mod bindings;
 mod characters;
 mod compute;
 pub mod diagnostics;
+mod dither;
 mod draw;
 mod extract;
 pub(crate) mod indirect;
@@ -173,6 +174,8 @@ fn register_paths(app: &mut App) {
     }
     if surfaces {
         surface::register(render);
+    } else {
+        dither::register(render);
     }
     match request.path() {
         VoxelPath::ComputeIndirect if request.compacts_voxels() => {
@@ -305,6 +308,10 @@ fn startup_only_installs_requested_render_resources() {
         );
         let world = app.sub_app_mut(RenderApp).world_mut();
         world.run_schedule(RenderStartup);
+        assert_eq!(
+            world.contains_resource::<dither::Views>(),
+            matches!(path, VertexDirect | GpuIndirect)
+        );
         assert_eq!(
             world.contains_resource::<surface::Surfaces>(),
             matches!(path, ComputeDirect | ComputeIndirect)

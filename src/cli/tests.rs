@@ -200,9 +200,19 @@ fn bare_and_explicit_view_have_the_same_defaults_and_options() {
 }
 
 #[test]
-fn near_camera_fade_is_an_interactive_compute_option() {
-    for mode in ["medium", "medium --submission indirect", "high"] {
+fn near_camera_fade_is_available_on_all_interactive_paths() {
+    for mode in [
+        "auto",
+        "low",
+        "medium",
+        "medium --submission indirect",
+        "medium --submission gpu-indirect",
+        "high",
+    ] {
         let request = viewer(&format!("view --near-camera-fade --graphics {mode}"));
+        assert!(animatrwr::plugins::viewer::settings::supports_camera_fade(
+            request.preferences
+        ));
         assert!(matches!(
             request.mode,
             ViewerMode::Interactive {
@@ -212,11 +222,8 @@ fn near_camera_fade_is_an_interactive_compute_option() {
         ));
     }
     for args in [
-        "view",
-        "view --graphics low",
-        "view --graphics medium --submission gpu-indirect",
         "benchmark",
-        "render shot",
+        "render shot soldier_cowboy_pink -a running -o shot.png",
     ] {
         assert!(
             parse_from(
@@ -230,7 +237,7 @@ fn near_camera_fade_is_an_interactive_compute_option() {
 }
 
 #[test]
-fn fresh_viewer_uses_the_original_startup_without_creating_a_profile() {
+fn fresh_viewer_fades_on_auto_without_creating_a_profile() {
     use bevy::window::{MonitorSelection, PresentMode, WindowMode};
     let root = tempfile::tempdir().unwrap();
     for args in ["", "view"] {
@@ -244,6 +251,7 @@ fn fresh_viewer_uses_the_original_startup_without_creating_a_profile() {
         ));
         let session = app.world().resource::<ViewerPreferences>();
         assert_eq!(*session, settings.defaults);
+        assert!(session.near_camera_fade);
         let window = crate::viewer_window(request.mode, session.vsync);
         assert_eq!(
             window.mode,
@@ -349,14 +357,14 @@ fn session_overrides_never_replace_saved_intent() {
         "[display]\nvsync=false\n[camera]\nnear_camera_fade=true\nfade_range=[10.0, 22.0]\n";
     std::fs::write(&file, original).unwrap();
     for (args, vsync, fade) in [
-        ("", false, false),
+        ("", false, true),
         ("--graphics medium", false, true),
         ("view --graphics high --vsync", true, true),
-        ("view --graphics low", false, false),
+        ("view --graphics low", false, true),
         (
             "view --graphics medium --submission gpu-indirect",
             false,
-            false,
+            true,
         ),
         (
             "view --graphics high --vsync=true --near-camera-fade=false",
@@ -379,6 +387,32 @@ fn session_overrides_never_replace_saved_intent() {
         assert_eq!(session.fade_range.distances(), [10., 22.]);
     }
     assert_eq!(std::fs::read_to_string(file).unwrap(), original);
+}
+
+#[test]
+fn old_profiles_keep_explicit_opt_out_and_inherit_commented_defaults() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path().join("animatrwr");
+    std::fs::create_dir(&dir).unwrap();
+    let file = dir.join("settings.toml");
+    for (prefix, args, enabled) in [
+        ("# ", "view", true),
+        ("", "view", false),
+        ("", "view --near-camera-fade", true),
+        ("# ", "view --near-camera-fade=false", false),
+    ] {
+        let text = format!(
+            "schema_version = 1\n[camera]\n{prefix}near_camera_fade = false\nfade_range = [10, 22]\n"
+        );
+        std::fs::write(&file, &text).unwrap();
+        let mut request = viewer_with_root(args, || Some(temp.path().into()));
+        let mut app = App::new();
+        crate::configure_settings(&mut app, &mut request);
+        let session = app.world().resource::<ViewerPreferences>();
+        assert_eq!(session.near_camera_fade, enabled);
+        assert_eq!(session.fade_range.distances(), [10., 22.]);
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), text);
+    }
 }
 
 #[test]
@@ -464,12 +498,13 @@ fn apply_saves_only_deliberate_edits_during_a_cli_override() {
         crate::configure_settings(&mut app, &mut request);
         app
     };
-    let mut app = start("--vsync=false --language en-GB --graphics medium --near-camera-fade");
+    let mut app =
+        start("--vsync=false --language en-GB --graphics medium --near-camera-fade=false");
     assert!(!app.world().resource::<ViewerPreferences>().vsync);
     let launch = app.world().resource::<ViewerOverrides>();
     assert_eq!(launch.vsync, Some(false));
     assert_eq!(launch.language, Some("en-GB".parse().unwrap()));
-    assert_eq!(launch.near_camera_fade, Some(true));
+    assert_eq!(launch.near_camera_fade, Some(false));
     app.world_mut()
         .resource_mut::<ViewerSettings>()
         .apply(SettingsEdits {
@@ -481,7 +516,7 @@ fn apply_saves_only_deliberate_edits_during_a_cli_override() {
     let saved = restarted.world().resource::<ViewerPreferences>();
     assert!(saved.vsync);
     assert_eq!(saved.language, None);
-    assert!(!saved.near_camera_fade);
+    assert!(saved.near_camera_fade);
     assert_eq!(saved.fade_range.distances(), [12., 28.]);
 }
 
@@ -494,6 +529,11 @@ fn viewer_receives_preferred_language_and_per_camera_range() {
     std::fs::create_dir(&dir).unwrap();
     std::fs::create_dir_all(temp.path().join("media/packages")).unwrap();
     for (args, saved) in [
+        ("view", "en-GB"),
+        ("view --graphics low", "en-GB"),
+        ("view --graphics medium --submission gpu-indirect", "en-GB"),
+        #[cfg(feature = "compute-rasterisation")]
+        ("view --graphics ultra", "en-GB"),
         ("--graphics medium --near-camera-fade", "en-GB"),
         (
             "view --graphics high --near-camera-fade --language en-GB",

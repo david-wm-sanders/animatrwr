@@ -51,7 +51,7 @@ fade_range = [16.0, 30.0]
 # language = "system"
 ```
 
-Only the schema version is metadata. `fade_range` is one pair of distances in world units, hidden then opaque. Storing the range does not enable the effect or select a renderer. The [current shared range](../plan_00039_compute_camera_fade.md#shared-1530-unit-range) is 15–30. Other preferences keep following the shipped defaults.
+Only the schema version is metadata. `fade_range` is one pair of distances in world units, hidden then opaque. Storing the range does not enable the effect or select a renderer. The [current shared range](plan_00039_compute_camera_fade.md#shared-1530-unit-range) is 15–30. Other preferences keep following the shipped defaults.
 
 **Next launch.** Load the embedded defaults, overlay validated saved values, then apply explicit command-line choices for this session. Under C, inactive settings follow future defaults. Under B, a complete file pins saved values until reset. New keys inherit embedded defaults in both cases.
 

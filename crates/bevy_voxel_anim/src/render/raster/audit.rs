@@ -7,6 +7,24 @@ use bevy::{
 };
 use std::collections::{HashMap, HashSet};
 
+/// Logical per-pass scratch, excluding shared input pages and camera targets.
+pub fn scratch_bytes(app: &App, camera: Entity) -> Vec<u64> {
+    let views = app.sub_app(RenderApp).world().resource::<Views>();
+    views
+        .active(camera)
+        .unwrap()
+        .passes
+        .iter()
+        .map(|pass| {
+            pass.buffers
+                .iter()
+                .filter(|(slot, _)| !matches!(slot, Slot::Points | Slot::Poses))
+                .map(|(_, buffer)| buffer.size())
+                .sum()
+        })
+        .collect()
+}
+
 #[derive(Debug, Clone, Copy)]
 pub struct Allocation {
     pub pages: [BufferId; 2],

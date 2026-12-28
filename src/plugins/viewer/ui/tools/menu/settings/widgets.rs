@@ -661,13 +661,7 @@ impl Draft {
         }
     }
 
-    fn info(
-        &self,
-        c: &Controls,
-        field: Field,
-        launch: ViewerOverrides,
-        fade_supported: bool,
-    ) -> String {
+    fn info(&self, c: &Controls, field: Field, launch: ViewerOverrides) -> String {
         let (explicit, default, forced) = self.field_default(c, field, launch);
         let source = if explicit {
             c.msg_settings_pinned()
@@ -677,9 +671,6 @@ impl Draft {
         let mut parts = vec![source, c.msg_settings_default(&default)];
         if forced {
             parts.push(c.msg_settings_launch());
-        }
-        if field == Field::Fade && !fade_supported {
-            parts.push(c.msg_settings_inactive());
         }
         let graphics = self.values().graphics;
         if field == Field::Graphics && graphics != graphics.supported() {
@@ -905,22 +896,16 @@ fn refresh(
     mut commands: Commands,
     (draft, c, launch): (Res<Draft>, Res<Controls>, Res<ViewerOverrides>),
     mut focus: ResMut<InputFocus>,
-    (renderer, status): (Res<VoxelRenderPreferences>, Option<Res<VoxelRenderStatus>>),
+    status: Option<Res<VoxelRenderStatus>>,
     camera: Single<Entity, With<ViewerCamera>>,
     mut widgets: Widgets,
-    mut last_support: Local<Option<(bool, Option<GraphicsProfile>)>>,
+    mut last_profile: Local<Option<GraphicsProfile>>,
 ) {
-    let supported = supports_camera_fade(*renderer)
-        && status
-            .as_ref()
-            .and_then(|s| s.view(*camera))
-            .and_then(|r| r.available)
-            .is_none_or(|path| path != bevy_voxel_anim::VoxelPath::VertexDirect);
     let active = active_profile(status.as_deref(), *camera);
-    if !draft.is_changed() && !c.is_changed() && *last_support == Some((supported, active)) {
+    if !draft.is_changed() && !c.is_changed() && *last_profile == active {
         return;
     }
-    *last_support = Some((supported, active));
+    *last_profile = active;
     let values = draft.values();
     show_appearance(&mut widgets, active, values.appearance);
     select_page(&mut widgets, draft.category, &mut focus);
@@ -945,7 +930,7 @@ fn refresh(
                 )
             }
             Caption::Button(action) => draft.button_text(&c, action),
-            Caption::Info(field) => draft.info(&c, field, *launch, supported),
+            Caption::Info(field) => draft.info(&c, field, *launch),
             Caption::Feedback => draft.feedback(&c),
             Caption::PlaybackHint => c.msg_settings_playback_hint(),
             Caption::Sample(InterfaceSlider::Help) => c.msg_settings_help_sample(),

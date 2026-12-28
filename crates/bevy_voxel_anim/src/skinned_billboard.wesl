@@ -40,11 +40,13 @@ struct Character {
 
 // With a zero base vertex, the shared index buffer supplies the packed point index and corner.
 struct VertexInput {
+    @if(CAMERA_DITHER) @location(0) coverage: f32,
     @builtin(vertex_index) packed_point_index_and_corner: u32,
     @builtin(instance_index) instance_index: u32,
 }
 
 struct VertexOutput {
+    @if(CAMERA_DITHER) @location(2) @interpolate(flat) coverage: f32,
     @builtin(position) clip_position: vec4<f32>,
     @if(!STANDARD_OWNER) @location(0) color: vec4<f32>,
     @if(STANDARD_OWNER) @location(0) @interpolate(flat) color: vec4<f32>,
@@ -55,6 +57,8 @@ struct VertexOutput {
 @vertex
 fn vertex(in: VertexInput) -> VertexOutput {
     var out: VertexOutput;
+    @if(CAMERA_DITHER)
+    out.coverage = in.coverage;
 
     // The low bit selects the layer within the character's two-instance draw.
     let slot = in.instance_index >> 1u;
@@ -149,9 +153,27 @@ fn standard_fragment(in: VertexOutput) -> StandardSample {
     return StandardSample(in.owner, rgba.x | (rgba.y << 8u) | (rgba.z << 16u) | (rgba.w << 24u));
 }
 
+// All depths of a character and its outline test the same physical pixel.
+// A discarded foreground sample must also discard the voxels behind it.
+@if(CAMERA_DITHER)
+fn bayer_threshold(position: vec2<f32>) -> f32 {
+    let ranks = array<u32, 16>(
+         0u,  8u,  2u, 10u,
+        12u,  4u, 14u,  6u,
+         3u, 11u,  1u,  9u,
+        15u,  7u, 13u,  5u
+    );
+    let pixel = vec2<u32>(position) & vec2<u32>(3u);
+    return (f32(ranks[pixel.y * 4u + pixel.x]) + 0.5) / 16.0;
+}
+
 @if(!SURFACE_OWNER && !STANDARD_OWNER)
 @fragment
 fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
+    @if(CAMERA_DITHER)
+    if in.coverage < bayer_threshold(in.clip_position.xy) {
+        discard;
+    }
     return in.color;
 }
 

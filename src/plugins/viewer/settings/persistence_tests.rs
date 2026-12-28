@@ -158,7 +158,7 @@ fn first_apply_is_sparse_and_only_requested_values_are_pinned() {
     assert!(first.contains("# Synchronise rendering"));
     assert!(first.contains("schema_version = 1"));
     assert!(first.contains("\nvsync = false"));
-    assert!(first.contains("\n# near_camera_fade = false"));
+    assert!(first.contains("\n# near_camera_fade = true"));
     assert!(first.contains("\n# fade_range = [15.0, 30.0]"));
     assert!(first.contains("\n# language = \"system\""));
     assert!(!settings.apply(unsynced()).unwrap());
@@ -167,23 +167,23 @@ fn first_apply_is_sparse_and_only_requested_values_are_pinned() {
     assert_eq!(restarted.saved, settings.saved);
 
     let upgraded = DEFAULTS
-        .replace("near_camera_fade = false", "near_camera_fade = true")
+        .replace("near_camera_fade = true", "near_camera_fade = false")
         .replace("language = \"system\"", "language = \"en-GB\"");
     let upgrade = |text: &str| overlay(toml::from_str(&upgraded).unwrap(), text).unwrap();
-    assert!(upgrade(&first).near_camera_fade);
+    assert!(!upgrade(&first).near_camera_fade);
     assert!(upgrade(&first).language.is_some());
     let pinned = SettingsEdits {
-        near_camera_fade: Set(false),
+        near_camera_fade: Set(true),
         language: Set(None),
         ..SettingsEdits::default()
     };
     assert!(restarted.apply(pinned).unwrap());
     let second = fs::read_to_string(&path).unwrap();
-    assert!(!upgrade(&second).near_camera_fade);
+    assert!(upgrade(&second).near_camera_fade);
     assert_eq!(upgrade(&second).language, None);
     assert!(restarted.apply(SettingsEdits::reset_all()).unwrap());
     assert_eq!(load(&path).saved, settings.defaults);
-    assert!(upgrade(&fs::read_to_string(&path).unwrap()).near_camera_fade);
+    assert!(!upgrade(&fs::read_to_string(&path).unwrap()).near_camera_fade);
 }
 
 #[test]
@@ -213,7 +213,7 @@ fn preserve_notes_and_unknown_fields_across_repeated_edit_reset_cycles() {
         settings.apply(camera).unwrap();
         assert!(!settings.saved.vsync);
         assert_eq!(settings.saved.fade_range, settings.defaults.fade_range);
-        assert!(!settings.saved.near_camera_fade);
+        assert!(settings.saved.near_camera_fade);
         settings
             .apply(SettingsEdits {
                 vsync: Reset,

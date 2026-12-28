@@ -12,7 +12,7 @@ use bevy::{
         schedule::{Core3d, Core3dSystems},
     },
     ecs::system::SystemParam,
-    pbr::{MeshViewBindGroup, ViewKeyCache, main_transmissive_pass_3d},
+    pbr::{MeshPipelineKey, MeshViewBindGroup, ViewKeyCache, main_transmissive_pass_3d},
     prelude::*,
     render::{
         GpuResourceAppExt,
@@ -74,11 +74,8 @@ struct Frame {
 
 #[derive(Resource, Default)]
 pub(in crate::render) struct Standard {
-    single: Option<CachedRenderPipelineId>,
-    variants: bevy::platform::collections::HashMap<
-        (CachedRenderPipelineId, usize),
-        CachedRenderPipelineId,
-    >,
+    variants:
+        bevy::platform::collections::HashMap<(MeshPipelineKey, usize), CachedRenderPipelineId>,
     filters: Option<filter::Pipelines>,
     scratch: Option<filter::Scratch>,
     frame: Option<Frame>,
@@ -98,13 +95,13 @@ impl Standard {
     }
     fn variant(
         &mut self,
-        cache: &PipelineCache,
-        base: CachedRenderPipelineId,
+        input: &Inputs,
+        key: MeshPipelineKey,
         hybrid: Option<&Hybrid>,
     ) -> CachedRenderPipelineId {
         let variant = hybrid.map_or(0, |h| h.preview().0 + 1);
-        *self.variants.entry((base, variant)).or_insert_with(|| {
-            let mut desc = cache.get_render_pipeline_descriptor(base).clone();
+        *self.variants.entry((key, variant)).or_insert_with(|| {
+            let mut desc = input.skin.posed_descriptor(&input.billboard, key);
             if let Some(h) = hybrid {
                 desc.layout[2] = h.layout.clone();
                 desc.vertex.shader_defs.push("COMPACTED_POINTS".into());
@@ -120,7 +117,7 @@ impl Standard {
             frag.shader_defs.clone_from(&desc.vertex.shader_defs);
             frag.targets = vec![Some(TextureFormat::R32Uint.into()); 2];
             desc.label = Some("Standard hardware point owners".into());
-            cache.queue_render_pipeline(desc)
+            input.cache.queue_render_pipeline(desc)
         })
     }
 }
@@ -176,21 +173,11 @@ impl Standard {
         input: &Inputs,
         view: &ExtractedView,
     ) -> Option<(RenderPipeline, RenderPipeline, filter::Ready)> {
-        let groups = &input.groups;
-        let base = if let Some(run) = groups.runs.first() {
-            input.state.posed_id(run.key.pipeline)?
-        } else {
-            let key = *input.keys.get(&view.retained_view_entity)?;
-            *self.single.get_or_insert_with(|| {
-                input
-                    .cache
-                    .queue_render_pipeline(input.skin.posed_descriptor(&input.billboard, key))
-            })
-        };
-        // A freshly queued pipeline has no descriptor in the processed cache yet.
-        input.cache.get_render_pipeline(base)?;
-        let plain = self.variant(&input.cache, base, None);
-        let remap = self.variant(&input.cache, base, Some(&input.hybrid));
+        // Warm both owners from the view key. A solo fade empties the opaque
+        // runs but still uses the same posed layout and Standard contours.
+        let key = *input.keys.get(&view.retained_view_entity)?;
+        let plain = self.variant(input, key, None);
+        let remap = self.variant(input, key, Some(&input.hybrid));
         let pipes = self
             .filters
             .get_or_insert_with(|| filter::Pipelines::new(&input.cache, &input.server));

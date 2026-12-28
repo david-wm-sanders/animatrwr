@@ -87,31 +87,31 @@ pub struct ViewerOverrides {
 
 impl ViewerOverrides {
     /// Resolve interactive settings without changing the saved document.
+    /// The renderer argument is retained for callers that select a path at startup.
     pub fn resolve(
         self,
         saved: ViewerPreferences,
-        renderer: bevy_voxel_anim::VoxelRenderPreferences,
+        _renderer: bevy_voxel_anim::VoxelRenderPreferences,
     ) -> ViewerPreferences {
+        self.resolve_session(saved)
+    }
+
+    pub(crate) fn resolve_session(self, saved: ViewerPreferences) -> ViewerPreferences {
         ViewerPreferences {
             fullscreen: self.window_size.is_none() && saved.fullscreen,
             window_size: self.window_size.unwrap_or(saved.window_size),
             graphics: self.graphics.unwrap_or_else(|| saved.graphics.supported()),
             vsync: self.vsync.unwrap_or(saved.vsync),
             language: self.language.or(saved.language),
-            near_camera_fade: supports_camera_fade(renderer)
-                && self.near_camera_fade.unwrap_or(saved.near_camera_fade),
+            near_camera_fade: self.near_camera_fade.unwrap_or(saved.near_camera_fade),
             ..saved
         }
     }
 }
 
-/// Only the regular compute paths can honour a proximity fade.
-pub fn supports_camera_fade(preferences: bevy_voxel_anim::VoxelRenderPreferences) -> bool {
-    use bevy_voxel_anim::VoxelPath;
-    matches!(
-        preferences.path(),
-        VoxelPath::ComputeDirect | VoxelPath::ComputeIndirect
-    )
+/// All viewer paths can fade nearby characters, using ordered coverage or smooth blending.
+pub fn supports_camera_fade(_preferences: bevy_voxel_anim::VoxelRenderPreferences) -> bool {
+    true
 }
 
 /// Complete preferences for a single layer. A missing language selects system detection.
@@ -127,7 +127,7 @@ pub struct ViewerPreferences {
     pub vsync: bool,
     /// Interactive movement rates, independent of the camera pose.
     pub movement: CameraTuning,
-    /// Enable camera proximity fading on compatible paths.
+    /// Fade nearby characters and their outlines in interactive views.
     pub near_camera_fade: bool,
     /// World distances from the character's bind capsule axis.
     pub fade_range: VoxelCameraFadeRange,
@@ -534,7 +534,7 @@ mod tests {
                 graphics: GraphicsProfile::Auto,
                 vsync: true,
                 movement: CameraTuning::default(),
-                near_camera_fade: false,
+                near_camera_fade: true,
                 fade_range: VoxelCameraFadeRange::default(),
                 language: None,
                 inspection: Inspection::default(),
@@ -581,7 +581,7 @@ mod tests {
         };
         assert_eq!(original.as_deref(), Some(text));
         assert_eq!(settings.saved.fade_range.distances(), [0., 32.5]);
-        assert!(!settings.saved.near_camera_fade);
+        assert!(settings.saved.near_camera_fade);
         assert!(settings.saved.vsync);
         assert_eq!(settings.saved.language, None);
         assert_eq!(fs::read_to_string(path).unwrap(), text);

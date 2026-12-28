@@ -394,6 +394,40 @@ mod tests {
     use super::*;
 
     #[test]
+    fn f12_and_headless_cameras_ignore_viewer_proximity() {
+        use bevy_voxel_anim::{VoxelCameraFade, VoxelCameraFadeRange};
+
+        for frozen_path in [Some(VoxelPath::VertexDirect), None] {
+            let mut app = App::new();
+            if frozen_path.is_some() {
+                app.world_mut().spawn((
+                    Camera3d::default(),
+                    VoxelCameraFade,
+                    VoxelCameraFadeRange::default(),
+                ));
+            }
+            app.init_resource::<Preparation>()
+                .init_resource::<Assets<Image>>()
+                .insert_resource(PhotoDraws {
+                    transform: Transform::default(),
+                    projection: Projection::default(),
+                    size: UVec2::splat(16),
+                    msaa: Msaa::Sample4,
+                    billboard: Entity::PLACEHOLDER,
+                    frozen_path,
+                    points: AssetId::default(),
+                })
+                .add_systems(Update, setup);
+            app.update();
+            let camera = app.world().resource::<CaptureView>().camera;
+            app.update();
+            assert_eq!(app.world().resource::<CaptureView>().camera, camera);
+            assert!(app.world().get::<VoxelCameraFade>(camera).is_none());
+            assert!(app.world().get::<VoxelCameraFadeRange>(camera).is_none());
+        }
+    }
+
+    #[test]
     fn strict_capture_requires_the_requested_path_and_f12_can_change_submission() {
         use VoxelPath::{ComputeDirect, ComputeIndirect, VertexDirect};
         assert!(!matches_path(None, Some(ComputeDirect), ComputeIndirect));

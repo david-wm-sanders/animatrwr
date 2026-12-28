@@ -79,13 +79,13 @@ animatrwr render shot costume_panda --graphics medium --submission direct -o pan
 
 ### Near-camera fade by profile
 
-[Plan 39](plan_00039_compute_camera_fade.md#39a--retain-the-existing-fade) owns the approved rollout. Enable proximity by default in interactive views after checking each path. Auto follows the resolved renderer. Changing the preference does not promote Auto to a higher profile.
+[Plan 39](archive/plan_00039_compute_camera_fade.md#39a--retain-the-existing-fade) records the approved rollout. Interactive views now enable proximity by default. Auto follows the resolved renderer. Changing the preference does not promote Auto to a higher profile.
 
 | Path | Planned fade |
 | --- | --- |
 | Low and current Auto | Ordered coverage in the Classic fragment shader. No compute skinning or private attachments. |
 | Medium direct and CPU-built indirect | Keep smooth private surfaces. |
-| Medium GPU-built indirect | Reuse ordered coverage initially. [Smooth blending later](plan_00039_compute_camera_fade.md#future-work) requires excluding private actors from opaque commands per camera while keeping their posed data. |
+| Medium GPU-built indirect | Use ordered coverage. [Smooth blending](plan_00041_smooth_gpu_indirect_and_model_fades.md#stage-2--smooth-gpu-built-indirect-fading) requires excluding private actors from opaque commands per camera while keeping their posed data. |
 | High and Ultra | Keep hardware and compute Standard respectively, including one private fade and the existing fallback for unsupported combinations. |
 
 Verify fallback using the actual rendering path. Keep disabled settings, F12, CLI exports and timed benchmarks independent of the new default. The [DX12 GPU-counted issue](plan_00018_voxel_rendering.md#d2--verify-coverage-and-image-parity) remains a separate qualification concern.
@@ -158,14 +158,14 @@ cargo dev --features compute-rasterisation -- view soldier_cowboy_pink -a runnin
 ### 2.5C — Qualify effects and fallback
 
 - [x] Report requested profile, effective route, active outline and reason separately. A temporary bypass can keep hardware Standard by submitting unfiltered main points. Report bypass separately from successful compaction. If Standard itself is unavailable, downgrade the entire interactive view explicitly to a supported profile and notify on change. Never label Classic output High or Ultra. Strict runs reject any downgrade.
-- [x] Check [High proximity](plan_00018_voxel_rendering.md#7c7f--standard-outlines-for-high) and [native Ultra proximity](plan_00039_compute_camera_fade.md) against the same camera sweep. Preserve the Medium F8 controls. Verify per-character fades include ink once, with no outline change at the thresholds. Track unsupported effects explicitly.
+- [x] Check [High proximity](plan_00018_voxel_rendering.md#7c7f--standard-outlines-for-high) and [native Ultra proximity](archive/plan_00039_compute_camera_fade.md) against the same camera sweep. Preserve the Medium F8 controls. Verify per-character fades include ink once, with no outline change at the thresholds. Track unsupported effects explicitly.
 - [x] Keep F12, Photographrwr and timed Ultra runs on their existing support boundaries until [9.6C and 9.6D](plan_00025_compute_rasterisation.md#96c--verify-capture-and-export) qualify each use. Reject unsupported CLI combinations. Check that a capture camera cannot change the live route. Update help, README, architecture and benchmark guidance as each profile becomes available.
 
 ### 2.5D — Review promotion
 
 - [x] Compare Medium, High and Ultra in the same build on Vulkan and DX12. Use the [benchmark workflow](../skills/benchmark-lab-bench/SKILL.md) with matched poses, cameras and 4× MSAA. Include a close character, distant and partial grids, overlapping actors, motion, pauses, resizing and fallback. Compare hashes before timing. Report median, p95, memory and actual route separately for each workload.
 - [x] Retain the Ultra build gate and the current Auto behaviour for this qualification build.
-- [ ] Investigate [adaptive tile reference allocation](plan_00025_compute_rasterisation.md#adaptive-tile-reference-allocation) and resolve the [moving proximity review](plan_00039_compute_camera_fade.md#interactive-review--a3e016f) before promotion.
+- [ ] Investigate [adaptive tile reference allocation](plan_00025_compute_rasterisation.md#adaptive-tile-reference-allocation) before promotion. The [moving proximity review](archive/plan_00039_compute_camera_fade.md#review-log) is complete.
 - [ ] At promotion, prefer Ultra for interactive Auto when the device supports the required features and the view fits the resource budget. Respect explicit profiles and provide a supported fallback with a reported reason. Check both capable and constrained devices, including resize and a second proximity surface. Keep capture and benchmark selection independent.
 - [ ] Consider Enhanced glow and live profile switching independently afterwards. A live switch must preserve pose, camera and selection, account for overlapping allocations and wait for a complete replacement route.
 
@@ -175,7 +175,7 @@ cargo dev --features compute-rasterisation -- view soldier_cowboy_pink -a runnin
 
 **A and B.** [Profile resolution](../../src/cli/graphics.rs) requests a separate camera for Ultra. Medium direct and forced indirect remain Classic even with the feature. High requests [hardware Standard](../../crates/bevy_voxel_anim/src/render/indirect/standard.rs) independently. Its indirect command keeps the even first instance and emits one instance per draw. When compaction is pending the same filter can consume unfiltered main points. A camera that cannot present Standard falls back to ordinary billboards. Strict High samples require both the presentation acknowledgement and complete remapping.
 
-**C.** [Camera selection](../../crates/bevy_voxel_anim/src/render/raster.rs) supports opaque actors, fully hidden actors and one independent proximity surface. The second full-view allocation is charged against Ultra’s 2 GiB limit. Each producer applies the distance factor once to the filtered surface including ink, using premultiplied blending without depth writes. A second partial actor or unsupported manual effect selects the ordinary view. Keep the limits in [Plan 39](plan_00039_compute_camera_fade.md). Medium retains the F8 preview.
+**C.** [Camera selection](../../crates/bevy_voxel_anim/src/render/raster.rs) supports opaque actors, fully hidden actors and one independent proximity surface. The second full-view allocation is charged against Ultra’s 2 GiB limit. Each producer applies the distance factor once to the filtered surface including ink, using premultiplied blending without depth writes. A second partial actor or unsupported manual effect selects the ordinary view. Keep the limits in [Plan 39](archive/plan_00039_compute_camera_fade.md). Medium retains the F8 preview.
 
 **Reproduction.** Release offscreen test executable `F0BB7A52` built with `cargo test --release --locked -p animatrwr --lib --features compute-rasterisation,static-dxc --no-run`. RTX 5070 Ti, driver 617.42, 800 × 600 linear RGBA16F at 4× MSAA. Run the [offscreen probes](../../src/plugins/viewer/tests/offscreen/colour/raster.rs) individually under [supervision](../skills/benchmark-lab-bench/SKILL.md) with `--peak-mib 4864 --resize-mib 1024 --reserve-mib 2048 --deadline 300`. Set `RWR_DIR`, a fresh `RWR_CAMERA_OUTPUT` and `RWR_VIEW_PROFILE=medium|classic|high|ultra`. The test-only `classic` control keeps High compaction but removes the Standard marker. Use `--ignored --nocapture --test-threads=1 --exact plugins::viewer::tests::offscreen::colour::raster::raster_<case>`. Local logs and hashes are under `target/profile-27/1504829/`.
 

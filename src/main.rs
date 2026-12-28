@@ -10,7 +10,6 @@ use animatrwr::{
         ViewerLanguage, ViewerStartup,
         settings::{
             GraphicsProfile, SettingsSource, ViewerOverrides, ViewerPreferences, ViewerSettings,
-            supports_camera_fade,
         },
     },
 };
@@ -167,12 +166,6 @@ fn configure_settings(app: &mut App, request: &mut ViewerRequest) {
     *window_size = (!session.fullscreen).then(|| session.window_size.into());
     if graphics.is_none() && saved.graphics != session.graphics {
         eprintln!("[settings] Ultra requires compute-rasterisation. Using High for this session.");
-    }
-    if near_camera_fade.unwrap_or(saved.near_camera_fade) && !session.near_camera_fade {
-        eprintln!(
-            "[settings] Saved near-camera fade is inactive for {} graphics with {} submission. Try --graphics medium --submission direct.",
-            request.requested.0, request.requested.1
-        );
     }
     app.insert_resource(launch)
         .insert_resource(*settings)

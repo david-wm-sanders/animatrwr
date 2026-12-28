@@ -1,6 +1,6 @@
 //! Bind the character and point data and submit the surface and outline together.
 use super::{
-    BillboardBuffers, VoxelBindGroups, characters, indirect, shared_index_buffer, skinning,
+    BillboardBuffers, VoxelBindGroups, characters, dither, indirect, shared_index_buffer, skinning,
 };
 use crate::{BillboardCapture, point_pool::Uploads};
 use bevy::{
@@ -40,6 +40,7 @@ pub(super) struct DrawBindings<'w> {
     surfaces: Option<Res<'w, super::surface::Surfaces>>,
     indirect: Option<Res<'w, indirect::DrawGroups>>,
     gpu: Option<Res<'w, indirect::gpu::Commands>>,
+    dithers: Option<Res<'w, dither::Views>>,
 }
 
 // The offscreen test owns one character per view. An absent override
@@ -78,12 +79,17 @@ pub(super) struct DrawView {
 }
 
 impl<'w> DrawBindings<'w> {
+    fn fade(&mut self, view: Entity) -> Option<&'w dither::CameraFade> {
+        self.dithers.take()?.into_inner().get(view)
+    }
+
     // Leave the cached phase entry and skinning job intact when a private
     // pass or a GPU-built batch handles this draw.
     fn handled_elsewhere(
         &mut self,
         view: Entity,
         draw: Entity,
+        fade: Option<&'w dither::CameraFade>,
         pass: &mut TrackedRenderPass<'w>,
     ) -> bool {
         if self.standard.as_ref().is_some_and(|s| s.owns(view)) {
@@ -106,7 +112,7 @@ impl<'w> DrawBindings<'w> {
         }
         if let Some(commands) = self.gpu.take()
             && let Some(counts) = self.audit.view(view).filter(|c| c.gpu())
-            && let Some(calls) = commands.into_inner().submit(view, pass)
+            && let Some(calls) = commands.into_inner().submit(view, pass, fade)
         {
             counts.record_gpu(calls);
             return true;
@@ -138,7 +144,8 @@ impl RenderCommand<Opaque3d> for DrawCharacter {
             trial.draw_control(pass);
             return RenderCommandResult::Success;
         }
-        if groups.handled_elsewhere(view.entity, draw.entity(), pass) {
+        let fade = groups.fade(view.entity);
+        if groups.handled_elsewhere(view.entity, draw.entity(), fade, pass) {
             return RenderCommandResult::Success;
         }
         let counts = groups.audit.view(view.entity);
@@ -207,7 +214,7 @@ impl RenderCommand<Opaque3d> for DrawCharacter {
             .as_ref()
             .and_then(|run| run.compact)
             .map_or((pipeline, rows), |c| (&c.pipeline, &c.rows));
-        pass.set_render_pipeline(pipeline);
+        dither::set_pipeline(pass, pipeline, fade, posed_pipeline.is_some());
         pass.set_bind_group(3, group, &[]);
         pass.set_bind_group(2, rows, &[]);
         pass.set_index_buffer(buffer.slice(..), format);

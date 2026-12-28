@@ -13,7 +13,7 @@ use crate::plugins::viewer::{
     settings::{
         Appearance, CameraSpeed, Edit, Feedback, GraphicsProfile, InterfaceSlider, MAX_OPAQUE,
         OutlineSlider, Playback, PlaybackSlider, SaveError, SettingsEdits, SettingsSource,
-        ViewerOverrides, ViewerPreferences, ViewerSettings, hex, supports_camera_fade,
+        ViewerOverrides, ViewerPreferences, ViewerSettings, hex,
     },
     ui::tools::popup::SettingsSaved,
 };
@@ -24,8 +24,8 @@ use bevy::{
     window::{MonitorSelection, PresentMode, PrimaryWindow, WindowMode, WindowPosition},
 };
 use bevy_voxel_anim::{
-    VoxelCameraFade, VoxelCameraFadeRange, VoxelOutlineSettings, VoxelRenderPreferences,
-    VoxelRenderStatus, components::AnimationPlayer,
+    VoxelCameraFade, VoxelCameraFadeRange, VoxelOutlineSettings, VoxelRenderStatus,
+    components::AnimationPlayer,
 };
 
 pub(super) fn register(app: &mut App) {
@@ -428,7 +428,6 @@ struct Live<'w, 's> {
     pending: ResMut<'w, Pending>,
     feedback: ResMut<'w, Feedback>,
     launch: Res<'w, ViewerOverrides>,
-    renderer: Res<'w, VoxelRenderPreferences>,
 }
 
 impl Live<'_, '_> {
@@ -514,20 +513,15 @@ impl Live<'_, '_> {
                 PresentMode::AutoNoVsync
             };
         }
-        if supports_camera_fade(*self.renderer)
-            && matches!(
-                action,
-                Action::ToggleFade
-                    | Action::Adjust(SliderField::Distance(_), _)
-                    | Action::Reset(Field::Fade | Field::Range)
-                    | Action::ResetCamera
-                    | Action::ResetAll
-            )
-        {
-            let enabled = self
-                .launch
-                .near_camera_fade
-                .unwrap_or(values.near_camera_fade);
+        if matches!(
+            action,
+            Action::ToggleFade
+                | Action::Adjust(SliderField::Distance(_), _)
+                | Action::Reset(Field::Fade | Field::Range)
+                | Action::ResetCamera
+                | Action::ResetAll
+        ) {
+            let enabled = self.launch.resolve_session(values).near_camera_fade;
             self.camera(commands, enabled, enabled.then_some(values.fade_range));
         }
     }
@@ -610,7 +604,7 @@ fn update(
                 }
                 // Graphics changes only take effect when the renderer is created.
                 let (graphics, language) = (session.graphics, session.language);
-                *session = live.launch.resolve(settings.saved, *live.renderer);
+                *session = live.launch.resolve_session(settings.saved);
                 session.graphics = graphics;
                 session.language = language;
                 if live.launch.window_size.is_none() && draft.edits.window_size != Edit::Keep {

@@ -3546,7 +3546,7 @@ Rotate path order over three rounds. Each process tests 256² then 512². At eac
 
 ##### 7C.7E — Near-camera surface fade
 
-[Plan 39](plan_00039_compute_camera_fade.md#39a--retain-the-existing-fade) now tracks the default rollout across profiles. High and Ultra can each fade one partial actor natively. Low and experimental GPU-built indirect draws will use [ordered dithering](plan_00039_compute_camera_fade.md#39b--add-ordered-dithering) initially.
+[Plan 39](archive/plan_00039_compute_camera_fade.md#39a--retain-the-existing-fade) records the approved rollout across profiles. High and Ultra can each fade one partial actor natively. Low and experimental GPU-built indirect draws use [ordered dithering](archive/plan_00039_compute_camera_fade.md#39b--add-ordered-dithering). See [Plan 41](plan_00041_smooth_gpu_indirect_and_model_fades.md) for further work.
 
 **Decision · Option D, uniform capsule fade.** Compute one proximity factor for each character and camera. Fade the entire character and its outlines together. Preserve close inspection in single view and unrestricted flight in LAB BENCH. Keep the existing near plane, movement limits and independent 16 px visibility cutoff.
 
@@ -3577,7 +3577,7 @@ Rotate path order over three rounds. Each process tests 256² then 512². At eac
 
 **Range trial · 12.5–25 units.** The 18.75-unit view matched a manual half fade. All 20 captures matched between Medium direct, Medium indirect and High on both APIs, including the fully hidden and opaque boundaries. See `target/compute-rasterisation/a308fa7/tuned-*-camera-*/` and the [range comparison](../../target/compute-rasterisation/a308fa7/fade-ranges.webp) with 8–20 on the left and 12.5–25 on the right.
 
-**Visual review · 23 December 2026.** The user preferred the 12.5–25 unit range. The [Plan 39 shared range](plan_00039_compute_camera_fade.md#shared-1530-unit-range) later superseded this trial. [Plan 40](archive/plan_00040_viewer_settings.md) added distance controls. The user approved [enabling fading by default](plan_00039_compute_camera_fade.md#39d--enable-the-viewer-default) on 28 December 2026.
+**Visual review · 23 December 2026.** The user preferred the 12.5–25 unit range. The [Plan 39 shared range](archive/plan_00039_compute_camera_fade.md#shared-1530-unit-range) later superseded this trial. [Plan 40](archive/plan_00040_viewer_settings.md) added distance controls. The user approved [enabling fading by default](archive/plan_00039_compute_camera_fade.md#39d--enable-the-viewer-default) on 28 December 2026.
 
 ##### 7C.7F — Standard outlines for High
 

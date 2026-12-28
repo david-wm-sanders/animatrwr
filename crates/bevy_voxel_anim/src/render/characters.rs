@@ -147,6 +147,10 @@ impl Default for CharacterTable {
 }
 
 impl CharacterTable {
+    pub(super) fn slot_count(&self) -> usize {
+        self.rows.len()
+    }
+
     #[cfg(feature = "compute-rasterisation")]
     pub(super) fn extracted(&self, entity: Entity) -> Option<Character> {
         self.requested.get(&entity).copied()

@@ -4,6 +4,7 @@ use super::{ARGUMENT_BYTES, DrawBillboard, DrawState, MultiDrawSupport};
 use crate::render::{
     characters::{self, CharacterTable},
     compute::{ComputeEncoder, upload_changed},
+    dither,
     shared_index_buffer::SharedIndexBuffer,
     visibility::{Candidates, VoxelVisibilityMasks},
 };
@@ -235,12 +236,13 @@ impl Commands {
         &'a self,
         camera: Entity,
         pass: &mut TrackedRenderPass<'a>,
+        fade: Option<&'a dither::CameraFade>,
     ) -> Option<u32> {
         let view = self.views.get(&camera)?;
         let arguments = self.arguments.buffer()?;
         let counts = self.counts.buffer()?;
         let calls = u32::try_from(view.runs.len()).ok()?;
-        pass.set_render_pipeline(&view.pipeline);
+        dither::set_pipeline(pass, &view.pipeline, fade, true);
         pass.set_bind_group(2, &view.characters, &[]);
         pass.set_index_buffer(view.indices.slice(..), view.format);
         for index in view.runs.clone() {

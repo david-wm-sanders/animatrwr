@@ -12,7 +12,7 @@ use bevy::{
     ui::InteractionDisabled,
     ui_widgets::{Activate, SliderPlugin, SliderValue, ValueChange},
 };
-use bevy_voxel_anim::{VoxelPath, VoxelRenderSettings};
+use bevy_voxel_anim::{VoxelPath, VoxelRenderPreferences, VoxelRenderSettings};
 use std::{
     fs,
     path::Path,
@@ -164,6 +164,10 @@ fn preview_slider_and_cancel_restore_live_session_without_writing() {
         .single(world)
         .unwrap();
     world.get_mut::<Window>(window).unwrap().present_mode = PresentMode::Immediate;
+    let initial_range = world.resource::<ViewerPreferences>().fade_range;
+    world
+        .entity_mut(camera)
+        .insert((VoxelCameraFade, initial_range));
     let transform = *world.get::<Transform>(camera).unwrap();
     hotkey(&mut app);
     app.update();
@@ -190,6 +194,8 @@ fn preview_slider_and_cancel_restore_live_session_without_writing() {
         app.world().get::<SliderValue>(source),
         Some(&SliderValue(14.5))
     );
+    assert!(app.world().get::<VoxelCameraFade>(camera).is_some());
+    press(&mut app, Action::ToggleFade);
     assert!(app.world().get::<VoxelCameraFade>(camera).is_none());
     press(&mut app, Action::ToggleFade);
     assert!(app.world().get::<VoxelCameraFade>(camera).is_some());
@@ -211,16 +217,61 @@ fn preview_slider_and_cancel_restore_live_session_without_writing() {
     assert_eq!(edits.vsync, Edit::Set(false));
     assert_eq!(edits.fade_range, Edit::Reset);
     assert_eq!(edits.near_camera_fade, Edit::Reset);
+    assert!(app.world().get::<VoxelCameraFade>(camera).is_some());
     press(&mut app, Action::ToggleFade);
-    press(&mut app, Action::Cancel);
     assert!(app.world().get::<VoxelCameraFade>(camera).is_none());
     assert!(app.world().get::<VoxelCameraFadeRange>(camera).is_none());
+    press(&mut app, Action::Cancel);
+    assert!(app.world().get::<VoxelCameraFade>(camera).is_some());
+    assert_eq!(
+        app.world().get::<VoxelCameraFadeRange>(camera),
+        Some(&initial_range)
+    );
     assert_eq!(app.world().get::<Transform>(camera), Some(&transform));
     assert_eq!(
         app.world().get::<Window>(window).unwrap().present_mode,
         PresentMode::Immediate
     );
     assert!(!path.exists());
+}
+
+#[test]
+fn camera_reset_previews_and_saves_the_default_on_dithered_paths() {
+    for renderer in [
+        VoxelRenderPreferences::new(VoxelPath::VertexDirect, default()),
+        VoxelRenderPreferences::gpu_indirect(default()),
+    ] {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("settings.toml");
+        fs::write(
+            &path,
+            "[camera]\nnear_camera_fade = false\nfade_range = [12, 28]\n",
+        )
+        .unwrap();
+        let mut app = viewer(load(&path), false);
+        app.insert_resource(renderer);
+        let world = app.world_mut();
+        let camera = world
+            .query_filtered::<Entity, With<ViewerCamera>>()
+            .single(world)
+            .unwrap();
+        hotkey(&mut app);
+        press(&mut app, Action::Tab(Category::Camera));
+        press(&mut app, Action::Reset(Field::Fade));
+        assert!(app.world().get::<VoxelCameraFade>(camera).is_some());
+        assert_eq!(
+            app.world()
+                .get::<VoxelCameraFadeRange>(camera)
+                .unwrap()
+                .distances(),
+            [12., 28.]
+        );
+        press(&mut app, Action::Apply);
+        let saved = load(&path);
+        assert!(saved.saved.near_camera_fade);
+        assert_eq!(saved.pinned().near_camera_fade, Edit::Keep);
+        assert_eq!(saved.saved.fade_range.distances(), [12., 28.]);
+    }
 }
 
 #[test]
@@ -268,7 +319,15 @@ fn apply_once_across_restart_respects_launch_overrides_and_explicit_resets() {
     );
     press(&mut app, Action::ToggleSync);
     press(&mut app, Action::Tab(Category::Camera));
+    // Explicitly pin the default for the next launch while this one forces it off.
     press(&mut app, Action::ToggleFade);
+    press(&mut app, Action::ToggleFade);
+    let world = app.world_mut();
+    let camera = world
+        .query_filtered::<Entity, With<ViewerCamera>>()
+        .single(world)
+        .unwrap();
+    assert!(world.get::<VoxelCameraFade>(camera).is_none());
     assert!(!path.exists());
     app.world_mut().write_message(Action::Apply);
     press(&mut app, Action::Apply);
@@ -281,6 +340,7 @@ fn apply_once_across_restart_respects_launch_overrides_and_explicit_resets() {
     let saved = load(&path);
     assert!(!saved.saved.vsync);
     assert!(saved.saved.near_camera_fade);
+    assert_eq!(saved.pinned().near_camera_fade, Edit::Set(true));
     assert_eq!(saved.pinned().language, Edit::Keep);
     let mut app = viewer(saved, false);
     hotkey(&mut app);

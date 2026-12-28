@@ -42,8 +42,8 @@ pub(super) struct ViewArgs {
     #[arg(long, num_args = 0..=1, require_equals = true, default_missing_value = "true", help_heading = "Graphics")]
     pub vsync: Option<bool>,
 
-    /// Fade nearby characters with Medium direct or indirect, High or Ultra.
-    /// Use --near-camera-fade=false to disable a saved preference.
+    /// Fade nearby characters and outlines on all graphics profiles (on by default).
+    /// Use --near-camera-fade=false to disable for this session.
     #[arg(long, num_args = 0..=1, require_equals = true, default_missing_value = "true", help_heading = "Graphics")]
     pub near_camera_fade: Option<bool>,
 }
@@ -56,7 +56,7 @@ impl ViewArgs {
         preferences_dir: impl FnOnce() -> Option<std::path::PathBuf>,
     ) -> clap::error::Result<ViewerRequest> {
         // Only interactive requests read settings. Resolve the profile before
-        // checking submission and fade constraints, using this same file snapshot at startup.
+        // checking submission constraints, using this same file snapshot at startup.
         let settings = ViewerSettings::load(!self.no_settings, || {
             preferences_dir().map(|dir| dir.join("animatrwr/settings.toml"))
         })
@@ -70,12 +70,6 @@ impl ViewArgs {
         let requested =
             model.is_some() || self.animation.is_some() || self.time.is_some() || self.paused;
         let preferences = graphics.resolve(bevy_voxel_anim::VoxelFallback::Allow)?;
-        if self.near_camera_fade == Some(true) && !crate::supports_camera_fade(preferences) {
-            return Err(clap::Error::raw(
-                clap::error::ErrorKind::ArgumentConflict,
-                "Use --near-camera-fade with --graphics medium, high or ultra and without --submission gpu-indirect.",
-            ));
-        }
         Ok(ViewerRequest {
             settings: Some(Box::new(settings)),
             preferences,

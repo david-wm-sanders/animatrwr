@@ -4187,9 +4187,9 @@ All ten plugin controls passed on Vulkan and DX12, including 16 matching hashes 
 
 1. Check the cowboy, switch model and clip, then toggle sticks and bone colours. Look for stale characters, missing frames or UI drawn behind the model.
 2. Press X, move into the grid and return to single view. Check distant contours, overlapping silhouettes and intact HUD controls.
-3. Use F8 to trigger a manual fade, then return to opaque viewing. Check the handoff to billboards and back. The command above leaves proximity fading off. At `4c76419`, adding `--near-camera-fade` excludes the entire camera from compute for the session. Track native support in [Plan 39](plan_00039_compute_camera_fade.md).
+3. Use F8 to trigger a manual fade, then return to opaque viewing. Check the handoff to billboards and back. The command above leaves proximity fading off. At `4c76419`, adding `--near-camera-fade` excludes the entire camera from compute for the session. See the completed rollout in [Plan 39](archive/plan_00039_compute_camera_fade.md).
 
-**Interactive findings · `4c76419`.** The user reported abrupt clipping near the camera and thinner exterior ink against other characters. The original three-actor control separated the characters. The user approved the corrected overlapping silhouettes. Native proximity is planned separately in [Plan 39](plan_00039_compute_camera_fade.md).
+**Interactive findings · `4c76419`.** The user reported abrupt clipping near the camera and thinner exterior ink against other characters. The original three-actor control separated the characters. The user approved the corrected overlapping silhouettes. Native proximity was verified in [Plan 39](archive/plan_00039_compute_camera_fade.md).
 
 - [x] Reproduce with [`raster_overlap`](../../src/plugins/viewer/tests/offscreen/colour/raster.rs). Draw the cowboy with green ink, the panda behind it and both together. Compare fully green cowboy pixels over non-background panda pixels. Mixed MSAA edges are excluded. On Vulkan, 2,258 of 4,462 changed with the old shader. Separating the two-pixel crease search from the four-pixel exterior search still left 842 mismatches where rear ink could win in empty space.
 - [x] Keep interior creases within one draw. In the [Standard batch shader](../../crates/bevy_voxel_anim/src/shaders/raster/contours.wesl), test another actor’s exterior against the body or ink already present and the scene wall. Check coverage at that actor’s width before accepting its depth. **Zero of 4,462 changed on either backend**, with both actors on compute and no billboard draws.
@@ -4200,7 +4200,7 @@ All ten plugin controls passed on Vulkan and DX12, including 16 matching hashes 
 
 #### 9.6C — Verify capture and export
 
-**Profile qualification.** [Plan 27 · 2.5](plan_00027_point_cloud_render_strategies.md#25-results--based-on-1504829) reproduced the 46 historical Ultra hashes, exercised resize and zero-budget recovery, and compared offscreen costs. It also added [a single independent proximity surface](plan_00039_compute_camera_fade.md#plan-27-integration). Keep F12 file verification and a timed Ultra CLI decision in 9.6C–D.
+**Profile qualification.** [Plan 27 · 2.5](plan_00027_point_cloud_render_strategies.md#25-results--based-on-1504829) reproduced the 46 historical Ultra hashes, exercised resize and zero-budget recovery, and compared offscreen costs. It also added [a single independent proximity surface](archive/plan_00039_compute_camera_fade.md#plan-27-integration). Keep F12 file verification and a timed Ultra CLI decision in 9.6C–D.
 
 **Profile handoff.** The 3F Medium command above reproduces the pre-migration build. After [Plan 27 · 2.5A](plan_00027_point_cloud_render_strategies.md#25a--give-ultra-its-own-request), use `--graphics ultra` with `compute-rasterisation` for the interactive compute camera. Keep Medium direct as the hardware reference. [High](plan_00018_voxel_rendering.md#7c7f--standard-outlines-for-high) supplies hardware winners to the same Standard filter. Ultra selects winners directly from projected tiles and skips High compaction.
 
@@ -4254,7 +4254,7 @@ All ten plugin controls passed on Vulkan and DX12, including 16 matching hashes 
 | 9.6B.3A–C · Admission and camera colour | [Results](#96b3c--qualify-resolution-and-camera-colour) based on `983cd0e` · 14 regression cases and 32 resolution cases | Approved RGBA16F through 4K subject to admission, a host budget with plugin accounting and opt-in integration per build and camera. |
 | 9.6B.3D · Standalone plugin | [Results](#96b3d--connect-the-standalone-plugin) based on `b191840` · 22 supervised runs and 64 matching hashes | Keep the per-camera opt-in isolated. Next verify simultaneous views and resource lifetimes in 3E. |
 | 9.6B.3E · Camera lifetimes | [Results](#96b3e--verify-camera-and-resource-lifetimes) based on `cf99f51` · 10 supervised runs and 16 matching reference hashes | Per-camera fallback, shared pages, recovery and teardown verified. Proceed to 3F for application checks. |
-| 9.6B.3F · Viewer and LAB BENCH | [Automated checks](#96b3f--verify-the-viewer-and-lab-bench) based on `7ac8fea` · 40 captures, 14 supervised runs | Overlap fix approved after the interactive review. Track native proximity separately in [Plan 39](plan_00039_compute_camera_fade.md). |
+| 9.6B.3F · Viewer and LAB BENCH | [Automated checks](#96b3f--verify-the-viewer-and-lab-bench) based on `7ac8fea` · 40 captures, 14 supervised runs | Overlap fix approved after the interactive review. Native proximity was verified in [Plan 39](archive/plan_00039_compute_camera_fade.md). |
 | E · Integration and reuse | | |
 
 ## Future possibilities
