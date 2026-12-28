@@ -1,116 +1,10 @@
 //! 3E.5C. Compare the final blend scissor with the same full-size storage,
 //! scan and MSAA resolve. One fixed camera and one mode per supervised process.
 use super::*;
-
-#[derive(Debug, Default, PartialEq)]
-struct Coverage {
-    occupied: usize,
-    crowded: usize,
-    disjoint: usize,
-    peak: usize,
-    spare: usize,
-}
-
-// A tile needs at least as many layers as its busiest sample. This is an
-// optimistic bound, since a single layer assignment may have other conflicts.
-fn coverage(layout: &Layout, samples: &[Winner], tile: u32) -> Coverage {
-    let mut tracker = Tracker::new(layout.size, tile);
-    for (draw, &[x0, y0, x1, y1, _, _, base, _]) in layout.words.iter().enumerate() {
-        for y in y0..y1 {
-            for x in x0..x1 {
-                let first = base + 4 * ((y - y0) * (x1 - x0) + x - x0);
-                for lane in 0..4 {
-                    if samples[(first + lane) as usize][0] != (-1f32).to_bits() {
-                        tracker.hit(u32::try_from(draw).unwrap(), x, y, lane);
-                    }
-                }
-            }
-        }
-    }
-    tracker.finish()
-}
-
-// Both sources visit every draw in order, so a tile only needs to
-// remember the last draw it counted, even across readback boundaries.
-struct Tracker {
-    width: u32,
-    side: u32,
-    hits: Vec<u16>,
-    tiles: Vec<(Option<u32>, usize, u16)>,
-}
-
-impl Tracker {
-    fn new(viewport: UVec2, side: u32) -> Self {
-        Self {
-            width: viewport.x,
-            side,
-            hits: vec![0; viewport.element_product() as usize * 4],
-            tiles: vec![
-                (None, 0, 0);
-                (viewport.x.div_ceil(side) * viewport.y.div_ceil(side)) as usize
-            ],
-        }
-    }
-
-    fn hit(&mut self, draw: u32, x: u32, y: u32, lane: u32) {
-        let index = y / self.side * self.width.div_ceil(self.side) + x / self.side;
-        let (last, layers, peak) = &mut self.tiles[index as usize];
-        if *last != Some(draw) {
-            *last = Some(draw);
-            *layers += 1;
-        }
-        let n = &mut self.hits[(4 * (y * self.width + x) + lane) as usize];
-        *n += 1;
-        *peak = (*peak).max(*n);
-    }
-
-    fn finish(self) -> Coverage {
-        let mut counts = Coverage::default();
-        for (_, layers, peak) in self.tiles {
-            counts.occupied += usize::from(layers > 0);
-            counts.crowded += usize::from(layers > 1);
-            counts.disjoint += usize::from(layers > 1 && peak == 1);
-            counts.peak = counts.peak.max(layers);
-            counts.spare += layers - usize::from(peak);
-        }
-        counts
-    }
-}
-
-#[test]
-fn distinct_msaa_lanes_can_share_a_tile_but_equal_lanes_cannot() {
-    let layout = pack(
-        [URect::new(1, 1, 2, 2); 2].into_iter(),
-        UVec2::new(3, 3),
-        128,
-    )
-    .unwrap();
-    assert_eq!(layout.bounds(), URect::new(1, 1, 2, 2));
-    let mut samples = [[(-1f32).to_bits(), 0, 0, 0]; 8];
-    samples[0][0] = 0;
-    samples[7][0] = 0;
-    assert_eq!(
-        coverage(&layout, &samples, 4),
-        Coverage {
-            occupied: 1,
-            crowded: 1,
-            disjoint: 1,
-            peak: 2,
-            spare: 1
-        }
-    );
-    samples[4][0] = 0;
-    assert_eq!(
-        coverage(&layout, &samples, 4),
-        Coverage {
-            occupied: 1,
-            crowded: 1,
-            disjoint: 0,
-            peak: 2,
-            spare: 0
-        }
-    );
-}
+use visibility::{
+    cases::winner_mode,
+    coverage::{coverage, mask_coverage},
+};
 
 // Reuse the dense readback already required for motion parity. Count the
 // accepted sparse pose once, excluding the earlier dense retry on overflow.
@@ -121,15 +15,7 @@ pub(super) fn report_motion(
     used: u32,
     step: Option<u8>,
 ) {
-    let mut tracker = Tracker::new(size, tile);
-    for ([draw, y, x], mut lanes) in masks {
-        while lanes != 0 {
-            let i = lanes.trailing_zeros();
-            tracker.hit(draw, x * 4 + i / 4 % 4, y * 4 + i / 16, i % 4);
-            lanes &= lanes - 1;
-        }
-    }
-    let counts = tracker.finish();
+    let counts = mask_coverage(size, masks, tile);
     eprintln!(
         "motion_tiles,{}x{},{step:?},{counts:?},slots={used}",
         size.x, size.y
@@ -252,27 +138,6 @@ fn check_path(app: &App, camera: Entity, path: Path, label: &str) {
             }
         );
         assert!(!app.sub_app(RenderApp).world().contains_resource::<Route>());
-    }
-}
-
-// Preserve the explicit hardware labels from the first comparison.
-// The normal sparse modes now use the same direct indexed draw.
-fn winner_mode(mode: &str) -> (&str, bool) {
-    match mode {
-        "hardware-region" => ("region", false),
-        "hardware-masked" => ("masked", false),
-        "compacted-region" => ("region", true),
-        "compacted-masked" => ("masked", true),
-        _ => (mode, false),
-    }
-}
-
-#[test]
-fn surface_visibility_is_opt_in_for_both_dispatches() {
-    for mode in ["region", "masked"] {
-        assert_eq!(winner_mode(mode), (mode, false));
-        assert_eq!(winner_mode(&format!("hardware-{mode}")), (mode, false));
-        assert_eq!(winner_mode(&format!("compacted-{mode}")), (mode, true));
     }
 }
 

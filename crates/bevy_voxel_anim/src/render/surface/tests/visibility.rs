@@ -1,5 +1,7 @@
 //! CPU references for the independent surface and visible-draw controls.
 //! The GPU harness depends on these checks' data layouts and ordering rules.
+pub mod cases;
+pub mod coverage;
 pub mod gather;
 pub mod output;
 pub mod shaders;

@@ -334,14 +334,7 @@ fn ready(app: &mut App, path: Path, camera: Entity, count: usize) {
     }
 }
 
-const SAMPLES: usize = 120;
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-enum Scene {
-    Single,
-    Full,
-    Partial,
-}
+use visibility::cases::{SAMPLES, Scene};
 
 fn scene(path: Path, profile: bool, scene: Scene) -> (App, Entity, usize) {
     scene_with_grid(path, profile, scene, spawn_grid)

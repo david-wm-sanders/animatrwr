@@ -2,6 +2,8 @@
 
 **Status** — [Checkpoint A approved](#restoration-results) · Stage 3 in progress · [Plan 27 Stage 2.6](plan_00027_point_cloud_render_strategies.md#stage-26--build-ultra-into-every-release) signed off · Baseline `9e86b55`
 
+> **Open issue — two-character reference.** All 12 two-character capture hashes already differed from the `b197176` reference before [Stage 3U](#stage-3u--sparse-surface-controls). All 12 single-character hashes matched. The cause remains unknown. Preserve the historical reference for investigation. All 40 captures were byte-identical before and after 3U.
+
 Make [the renderer](../../crates/bevy_voxel_anim/src/render/) easier to navigate and maintain. Preserve the experiments in a reproducible source snapshot **(A)** and keep a smaller, permanent regression suite beside the code it protects **(C)**. Defer a [separate research crate (B)](#future-research) until a new experiment needs it.
 
 Use the accepted squash commit on `main` as the cleanup baseline. Preserve the camera, fallback and lifetime checks used to qualify Ultra.
@@ -12,7 +14,7 @@ Use the accepted squash commit on `main` as the cleanup baseline. Preserve the c
 | --- | --- | --- |
 | [1](#stage-1--classify-the-research) | Inventory and coverage map | Complete |
 | [2](#stage-2--preserve-the-source) | A · Verified source archive | Complete · Checkpoint A approved |
-| [3](#stage-3--rescue-the-regression-suite) | C · Shallow tests and shared fixtures | [3A](#stage-3a--plugin-regressions), [3B](#stage-3b--shared-admission), [3C](#stage-3c--contour-and-effect-interfaces), [3D](#stage-3d--raster-coverage-and-depth-priority), [3E](#stage-3e--subgroup-compatibility), [3F](#stage-3f--view-admission-and-routing), [3G](#stage-3g--resident-inputs-and-resolution), [3H](#stage-3h--opaque-scene-depth), [3I](#stage-3i--scene-composition-and-fading), [3J](#stage-3j--mixed-scene-binning-and-tile-lists), [3K](#stage-3k--indirect-tile-queues), [3L](#stage-3l--stored-and-regenerated-winners), [3M](#stage-3m--tile-masks-and-compact-lists), [3N](#stage-3n--surface-projection-and-motion), [3O](#stage-3o--culling-and-depth-rejection), [3P](#stage-3p--scale-and-atlas-admission), [3Q](#stage-3q--million-point-workloads), [3R](#stage-3r--strategy-profiles), [3S](#stage-3s--surface-overlap-and-visibility) and [3T](#stage-3t--surface-review-controls) complete · Checkpoint B pending |
+| [3](#stage-3--rescue-the-regression-suite) | C · Shallow tests and shared fixtures | [3A](#stage-3a--plugin-regressions), [3B](#stage-3b--shared-admission), [3C](#stage-3c--contour-and-effect-interfaces), [3D](#stage-3d--raster-coverage-and-depth-priority), [3E](#stage-3e--subgroup-compatibility), [3F](#stage-3f--view-admission-and-routing), [3G](#stage-3g--resident-inputs-and-resolution), [3H](#stage-3h--opaque-scene-depth), [3I](#stage-3i--scene-composition-and-fading), [3J](#stage-3j--mixed-scene-binning-and-tile-lists), [3K](#stage-3k--indirect-tile-queues), [3L](#stage-3l--stored-and-regenerated-winners), [3M](#stage-3m--tile-masks-and-compact-lists), [3N](#stage-3n--surface-projection-and-motion), [3O](#stage-3o--culling-and-depth-rejection), [3P](#stage-3p--scale-and-atlas-admission), [3Q](#stage-3q--million-point-workloads), [3R](#stage-3r--strategy-profiles), [3S](#stage-3s--surface-overlap-and-visibility), [3T](#stage-3t--surface-review-controls) and [3U](#stage-3u--sparse-surface-controls) complete · Checkpoint B pending |
 | [4](#stage-4--retire-experiments-in-batches) | Remove approved research and repair references | Pending |
 | [5](#stage-5--verify-and-review) | Behaviour, coverage and maintenance comparison | Pending · Checkpoint C |
 
@@ -579,6 +581,43 @@ On both APIs the trial differed in 95 and 227 bytes for the single character, 29
 All 44 processes recovered. Peak sampled board growth was 541 MiB. All 40 before/after capture hashes matched, keeping Compact and Packed separate for each backend. The 80 occupancy rows, 40 precision rows and profile labels and counts matched. All four failing diagnostics repeated their original mismatch reports. The full 4K occupancy sweep was outside this check.
 
 **3T review.** Keep the 11 controls until Checkpoint B. The [review harness](../../crates/bevy_voxel_anim/src/render/surface/tests/overlap/visible/review.rs) still supplies fixed scenes, scheduling and readback to the sparse trials. Keep the strict sRGB diagnostics separate from the floating-point camera results. Next review the eight ordinary checks and eight ignored controls directly under `sparse_trial` before its motion, integration and outline branches.
+
+**3T review approved.** Keep the controls and strict diagnostics until Checkpoint B.
+
+### Stage 3U — Sparse surface controls
+
+- [x] Trace the eight ordinary checks and eight ignored controls in `sparse_trial`, excluding its motion, integration and outline branches.
+- [x] Establish bounded supervised controls for sparse storage, ties, recovery, tile demand, hardware and compacted draws. Check earlier manifests where available.
+- [x] Separate case selection, device limits, readback and sample coverage checks from the GPU harness. Retain the command filters and shared helpers.
+- [x] Reconcile test inventories, compare captures and control results on both backends and record the remaining dependencies.
+
+**Coverage · based on `9d93870`.** Eight ordinary tests moved out of the sparse GPU harness. All eight ignored filters retain their names.
+
+| New home under `render/surface/tests` | What the checks protect |
+| --- | --- |
+| [visibility/cases.rs](../../crates/bevy_voxel_anim/src/render/surface/tests/visibility/cases.rs) | Five checks for bounded parity, timing inputs, opt-in compaction and 4K adapter limits. The historical GPU pilot remains a separate explicit command. |
+| [readback/chunks.rs](../../crates/bevy_voxel_anim/src/render/surface/tests/readback/chunks.rs) | Two checks for aligned transfers, exact tails and failed maps. Sparse and moving captures share the same 64 MiB reader. |
+| [visibility/coverage.rs](../../crates/bevy_voxel_anim/src/render/surface/tests/visibility/coverage.rs) | The original independent sample check plus a new comparison of dense winners with streamed masks across 4 × 4 blocks. Both 4 and 8 px tiles cover a clipped edge, a shared sample and disjoint lanes. |
+
+**Reproduction.** Use [3S’s supervised release setup](#stage-3s--surface-overlap-and-visibility) with `RWR_CAMERA_HDR=1` throughout. Run each exact filter under `render::surface::tests::overlap::visible::review::sparse_trial` in its own process. Set `RWR_SURFACE_GPU=1` only for the cost check.
+
+| Filter | Supervisor cases on each backend |
+| --- | --- |
+| `sparse_surfaces_match_hardware` | `single,256,256,8` and `overlap,513,387,8` |
+| `sparse_ties_survive_reversed_pages`, `sparse_pool_overflow`, `correctness::grazing_outlines_and_ties` | `ties`, `overflow`, `grazing` respectively |
+| `surface_tile_demand` | `single,256,256,8` through 15 poses and camera positions |
+| `controls::surface_controls` | `single,odd,MODE,check` with `region`, `compacted-region`, `masked` and `compacted-masked` |
+| `sparse_surface_cost` | `single,256,256,8,3,8` with both timing boundaries. Smoke check only. |
+
+The dedicated Vulkan `dense_4k_gpu_pilot` and fixed-grid comparisons still require the historical 266 actors. The installed catalogue has 274. Leave these runs deferred and keep the roster assertion intact.
+
+**Verification.** Default and release passed 319 tests each, `visibility-probe` passed 322 and MSAA OIT passed 21. Only the eight moves and the new mask check changed the three inventories. All 231 ignored filters remain. Workspace formatting and strict renderer library Clippy passed. Test warnings fell from 28 to 26.
+
+- All 44 supervised processes passed and recovered. Peak board growth was 223 MiB. Both backends repeated the same coverage counts, tile demand and grazing results. The hardware and compacted region and masked paths each used 290 slots.
+- All 40 packed overlays and resolved captures matched their pre-extraction bytes and declared settings. See `target/renderer-cleanup/9d93870/` and the local manifests under `experiments/renderer-cleanup/9d93870/`.
+- Against the older `experiments/gpu-benchmark/parity-small-b197176/` evidence, the single character matched all 12 hashes. All 12 two-character hashes already differed before extraction. The cause remains open. Each current reference, dense and sparse comparison agreed on both APIs.
+
+**3U review.** Keep the GPU controls with their fixtures until Checkpoint B. Next review the [motion family](ref/plan_00042_renderer_inventory.md) in smaller groups, starting with memory admission and retry limits. Preserve the shared reader and masks for the streaming checks.
 
 ## Stage 4 — Retire experiments in batches
 

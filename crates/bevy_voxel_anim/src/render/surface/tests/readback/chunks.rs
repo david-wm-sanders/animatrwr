@@ -1,11 +1,17 @@
 //! Serial verification only. A map is complete and released before reusing
 //! offset zero. Never map the unused tail of the final copy.
-use super::*;
+use bevy::{
+    prelude::*,
+    render::{
+        render_resource::*,
+        renderer::{RenderDevice, RenderQueue},
+    },
+};
 use std::sync::{Arc, OnceLock};
 
-pub(super) const LIMIT: u64 = 64 * 1024 * 1024;
+pub const LIMIT: u64 = 64 * 1024 * 1024;
 
-pub(super) struct Reader(Buffer);
+pub struct Reader(Buffer);
 
 fn ranges(size: u64, capacity: u64) -> impl Iterator<Item = (u64, u64)> {
     assert!(size.is_multiple_of(4) && capacity.is_multiple_of(4) && capacity > 0);
@@ -23,7 +29,7 @@ fn require_mapping(result: Option<&bool>, offset: u64) {
 }
 
 impl Reader {
-    pub(super) fn new(world: &World, bytes: u64) -> Self {
+    pub fn new(world: &World, bytes: u64) -> Self {
         let device = world.resource::<RenderDevice>();
         Self(device.create_buffer(&BufferDescriptor {
             label: Some("bounded sparse verification"),
@@ -33,7 +39,7 @@ impl Reader {
         }))
     }
 
-    pub(super) fn chunks(
+    pub fn chunks(
         &self,
         world: &World,
         source: &Buffer,
@@ -51,7 +57,7 @@ impl Reader {
             let result = status.clone();
             slice.map_async(MapMode::Read, move |r| result.set(r.is_ok()).unwrap());
             device
-                .poll(driver::readback_wait())
+                .poll(gpu_benchmark::readback_wait())
                 .expect("sparse readback timed out");
             require_mapping(status.get(), offset);
             consume(offset, &slice.get_mapped_range().unwrap());
@@ -60,12 +66,7 @@ impl Reader {
     }
 
     // Small directories and legacy fixtures that explicitly inspect raw files.
-    pub(super) fn values<T: bytemuck::Pod>(
-        &self,
-        world: &World,
-        source: &Buffer,
-        size: u64,
-    ) -> Vec<T> {
+    pub fn values<T: bytemuck::Pod>(&self, world: &World, source: &Buffer, size: u64) -> Vec<T> {
         let mut values = Vec::with_capacity(usize::try_from(size).unwrap() / size_of::<T>());
         self.chunks(world, source, size, |_, bytes| {
             values.extend_from_slice(bytemuck::cast_slice(bytes));

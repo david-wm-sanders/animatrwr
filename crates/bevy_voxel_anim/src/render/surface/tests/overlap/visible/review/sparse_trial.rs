@@ -4,12 +4,16 @@ mod correctness;
 mod integration;
 mod motion;
 mod outlines;
-mod readback;
 mod uhd;
 use super::*;
+use crate::render::surface::tests::readback::chunks as readback;
 pub(super) use crate::render::test_support::admission::SharedBudget;
 use bevy::render::renderer::RenderQueue;
 pub(super) use motion::Demand;
+use visibility::{
+    cases::{Case, Subject, parity_case, scene_storage},
+    coverage::Winner,
+};
 
 #[derive(Resource)]
 pub(super) struct BeforeSort {
@@ -82,8 +86,6 @@ fn check_pool(world: &World, fixed: &Fixed) {
         fixed.layout.bytes
     );
 }
-
-type Winner = [u32; 4];
 
 struct Evidence {
     image: Vec<u8>,
@@ -239,44 +241,6 @@ impl Evidence {
     }
 }
 
-#[derive(Debug, PartialEq)]
-enum Subject {
-    Standard(Scene),
-    Overlap,
-}
-
-// One size and tile width per process. Never fall through to the historical
-// 1080p/4K matrix when a case is missing or misspelled.
-fn parity_case(label: &str) -> Option<(Subject, UVec2, u32)> {
-    let [name, width, height, tile] = label.split(',').collect::<Vec<_>>().try_into().ok()?;
-    let (subject, side) = if (name, tile) == ("overlap", "8") {
-        (Subject::Overlap, 8)
-    } else {
-        let (scene, side) = scene_storage(name, tile)?;
-        (Subject::Standard(scene), side?)
-    };
-    Some((subject, bounded_size(width, height)?, side))
-}
-
-#[test]
-fn parity_requires_one_bounded_view() {
-    assert_eq!(
-        parity_case("overlap,513,387,8"),
-        Some((Subject::Overlap, UVec2::new(513, 387), 8))
-    );
-    assert!(parity_case("full,512,512,4").is_some());
-    for case in [
-        "",
-        "all,512,512,8",
-        "single,256,256,4",
-        "full,3840,2160,8",
-        "single,256,256,8,3,8",
-        "full,0,512,8",
-    ] {
-        assert_eq!(parity_case(case), None);
-    }
-}
-
 #[test]
 #[ignore = "requires supervision, High, vanilla assets and a linear camera"]
 fn sparse_surfaces_match_hardware() {
@@ -310,8 +274,10 @@ fn sparse_surfaces_match_hardware() {
     assert!(
         reference
             .image
-            .chunks_exact(4)
-            .any(|pixel| pixel != [0, 255, 0, 255]),
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .any(|pixel| *pixel != [0, 255, 0, 255]),
         "only background"
     );
     assert!(
@@ -376,97 +342,6 @@ fn sparse_ties_survive_reversed_pages() {
         let reference = capture(&mut app, camera, dense, true);
         let candidate = capture(&mut app, camera, tiled, true);
         verify(&reference, &candidate, side);
-    }
-}
-
-fn bounded_size(width: &str, height: &str) -> Option<UVec2> {
-    let size = UVec2::new(width.parse().ok()?, height.parse().ok()?);
-    ((1..=1920).contains(&size.x) && (1..=1080).contains(&size.y)).then_some(size)
-}
-
-fn scene_storage(name: &str, storage: &str) -> Option<(Scene, Option<u32>)> {
-    let scene = match name {
-        "single" => Scene::Single,
-        "partial" => Scene::Partial,
-        "full" => Scene::Full,
-        _ => return None,
-    };
-    let tile = match storage {
-        "dense" => None,
-        "8" => Some(8),
-        "4" if scene == Scene::Full => Some(4),
-        _ => return None,
-    };
-    Some((scene, tile))
-}
-
-// Each process owns exactly one case. Never default to a series or 4K.
-#[derive(Debug, PartialEq)]
-struct Case {
-    scene: Scene,
-    size: UVec2,
-    tile: Option<u32>,
-    warmup: u32,
-    samples: usize,
-}
-
-impl Case {
-    fn parse(label: &str) -> Option<Self> {
-        let [scene, width, height, storage, warmup, samples] =
-            label.split(',').collect::<Vec<_>>().try_into().ok()?;
-        let (scene, tile) = scene_storage(scene, storage)?;
-        let size = bounded_size(width, height)?;
-        let warmup = warmup.parse().ok()?;
-        let samples = samples.parse().ok()?;
-        if !(1..=60).contains(&warmup) || !(1..=SAMPLES).contains(&samples) {
-            return None;
-        }
-        Some(Self {
-            scene,
-            size,
-            tile,
-            warmup,
-            samples,
-        })
-    }
-}
-
-#[test]
-fn one_explicit_surface_case() {
-    assert_eq!(
-        Case::parse("single,256,256,dense,3,8"),
-        Some(Case {
-            scene: Scene::Single,
-            size: UVec2::splat(256),
-            tile: None,
-            warmup: 3,
-            samples: 8,
-        })
-    );
-    assert_eq!(
-        Case::parse("full,1920,1080,4,60,120").unwrap().tile,
-        Some(4)
-    );
-    assert_eq!(Case::parse("partial,512,512,8,1,1").unwrap().tile, Some(8));
-}
-
-#[test]
-fn reject_unbounded_or_invalid_cases() {
-    for label in [
-        "",
-        "single,256,256,dense",
-        "all,256,256,dense,3,8",
-        "single,256,256,4,3,8",
-        "single,256,256,dense,3,8,full",
-        "single,0,256,dense,3,8",
-        "full,3840,2160,dense,3,8",
-        "full,3840,2160,8,3,8",
-        "single,256,256,dense,0,8",
-        "single,256,256,dense,3,0",
-        "single,256,256,dense,61,8",
-        "single,256,256,dense,3,121",
-    ] {
-        assert!(Case::parse(label).is_none(), "{label}");
     }
 }
 
@@ -621,7 +496,7 @@ fn run_cost(label: &str, case: &Case, profile: bool) {
         .view(camera)
         .unwrap();
     assert_eq!(status.submitted(), 0, "draws escaped the atlas");
-    assert!(!fixed.draws.is_empty());
+    assert!(!fixed.draws.is_empty(), "no sparse control draws");
     assert_eq!(fixed.draws.len(), status.expected);
     // Grid visibility can change with the aspect ratio.
     if case.scene == Scene::Single {

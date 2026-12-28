@@ -1,5 +1,6 @@
 //! Test-only extraction of individual samples. Multisampled attachments cannot
 //! be copied straight to a buffer, and resolving would lose the winning IDs.
+pub(super) mod chunks;
 use super::super::Attachments;
 use bevy::{
     prelude::*,
