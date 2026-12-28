@@ -77,6 +77,19 @@ animatrwr render shot costume_panda --graphics medium --submission direct -o pan
 - Omitted options mean Auto. Auto selects vertex/direct. Medium with automatic submission selects compute/direct. Explicit CPU-built indirect selects ordinary drawing on Medium and compacted drawing on High.
 - Keep `gpu-indirect` experimental and limited to `view` and `benchmark`. Low should incur no compute dispatch, scratch allocation or argument upload cost.
 
+### Near-camera fade by profile
+
+[Plan 39](plan_00039_compute_camera_fade.md#39a--retain-the-existing-fade) owns the approved rollout. Enable proximity by default in interactive views after checking each path. Auto follows the resolved renderer. Changing the preference does not promote Auto to a higher profile.
+
+| Path | Planned fade |
+| --- | --- |
+| Low and current Auto | Ordered coverage in the Classic fragment shader. No compute skinning or private attachments. |
+| Medium direct and CPU-built indirect | Keep smooth private surfaces. |
+| Medium GPU-built indirect | Reuse ordered coverage initially. [Smooth blending later](plan_00039_compute_camera_fade.md#future-work) requires excluding private actors from opaque commands per camera while keeping their posed data. |
+| High and Ultra | Keep hardware and compute Standard respectively, including one private fade and the existing fallback for unsupported combinations. |
+
+Verify fallback using the actual rendering path. Keep disabled settings, F12, CLI exports and timed benchmarks independent of the new default. The [DX12 GPU-counted issue](plan_00018_voxel_rendering.md#d2--verify-coverage-and-image-parity) remains a separate qualification concern.
+
 ### Opt-in High
 
 **Runtime selection in [Pre-7C.7B](plan_00018_voxel_rendering.md#b--select-high-at-runtime).** [Try High](../../tools/voxel-visibility/README.md#try-high-in-the-viewer) without a feature flag. Only offline research tools require `visibility-probe`. High still conservatively tests both footprints before drawing main squares. The [16 px cutoff](plan_00034_voxel_visibility_optimisation.md#controlled-camera-sweep) conservatively retains large billboards.

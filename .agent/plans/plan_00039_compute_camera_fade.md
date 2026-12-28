@@ -1,18 +1,70 @@
-# animatrwr — Near-camera fading in the compute rasteriser
+# animatrwr — Near-camera fading across graphics profiles
 
-**Status** — [15–30 unit trial](#shared-1530-unit-range) · [Interactive Ultra report](#interactive-review--a3e016f) · Static one-character fade verified on High and Ultra in [Plan 27 · 2.5C](plan_00027_point_cloud_render_strategies.md#25-results--based-on-1504829) · Further qualification pending after [Plan 25 · 9.6B.3F](plan_00025_compute_rasterisation.md#96b3f--verify-the-viewer-and-lab-bench) · Baseline `4c76419`
+**Status** — Fast track approved 28 December 2026 · 39B next · Baseline `51d549b`
 
-Walk through a character in LAB BENCH without losing the characters behind it or changing the outline style of the grid. Enable `--near-camera-fade` in the viewer. High uses hardware Standard in ordinary builds. Ultra uses compute Standard with `--features compute-rasterisation`. Both keep their own outlines during a supported fade.
+Make nearby characters and their ink fade together by default in single view and interactive LAB BENCH. Keep each profile's rendering strategy, preserve explicit opt-outs and leave captures and timed runs alone. The [embedded setting](../../assets/settings.default.toml) is still off until 39D.
 
 ## Progress
 
 | Stage | Deliverable | Status |
 | --- | --- | --- |
-| [1](#1--reproduce-and-set-the-reference) | Distinguish clipping, manual opacity and camera proximity | Moving comparison complete · Checkpoint A review |
-| [2](#2--classify-visible-draws-per-camera) | Keep fully opaque and hidden draws on the compute path | Implemented · hidden-only test pending |
-| [3](#3--compose-one-fading-surface) | Verify a single foreground fade over a live grid | Full-view prototype · Checkpoint B |
-| [4](#4--qualify-overlap-and-effects) | Multiple surfaces and manual effects | Pending |
-| [5](#5--verify-cost-and-review) | Verification, resource limits and interactive review | Pending · Checkpoint C |
+| [39A](#39a--retain-the-existing-fade) | Accept the shared curve and native fade scope | Approved |
+| [39B](#39b--add-ordered-dithering) | Low, current Auto and GPU-built indirect draws | Next |
+| [39C](#39c--verify-visibility-and-recovery) | Verify each path and fallback | Pending |
+| [39D](#39d--enable-the-viewer-default) | Settings, overrides and documentation | Pending |
+| [39E](#39e--review-in-the-viewer) | Focused visual and cost review | Pending · Sign-off |
+
+## 39A — Retain the existing fade
+
+- [x] Keep the [tested curve](#shared-1530-unit-range) and [Plan 40 controls](archive/plan_00040_viewer_settings.md). Measure distance from the camera to each transformed vertical bind axis. Use one factor per character per view. The defaults hide the whole character at 15 units, reach half strength at 22.5 and restore it at 30. The 65-unit grid normally keeps these bands separate.
+- [x] Keep a single private mid-fade actor per Standard view. Retain the full-view implementation and existing fallback for unsupported combinations. The [moving comparisons](#first-moving-comparison--a3e016f-plus-the-probe) found near-plane clipping, with no evidence that deeper voxels lost the fade.
+
+| Effective path | Target behaviour |
+| --- | --- |
+| Auto | Follow the resolved path. Today [Auto selects Low](../../src/cli/graphics.rs). Leave profile selection unchanged. |
+| Low · vertex direct | Dither Classic body and outline together without compute or a private surface. |
+| Medium · direct or CPU-built indirect | Keep the existing independent surface and smooth blend. |
+| Medium · experimental GPU-built indirect | Reuse Low's dither in the posed billboard shader. Keep GPU draw submission active. |
+| High | Keep hardware Standard with a private surface for one partial character. |
+| Ultra · compute build | Keep compute Standard with one private surface within the existing budget. |
+
+## 39B — Add ordered dithering
+
+- [ ] Extend [per-camera extraction](../../crates/bevy_voxel_anim/src/render/surface.rs) or share its capsule helper with a lightweight path. Supply per-view factors to both billboard variants without modifying shared pose or character data. Keep the disabled path cheap and capture cameras unaffected.
+- [ ] Start with a small Bayer threshold matrix in the [billboard fragment shader](../../crates/bevy_voxel_anim/src/skinned_billboard.wesl). Compare physical pixel coordinates and the character factor before writing colour or depth. All overlapping voxels and both Classic instances must agree on each hole. Keep the pattern stable across frames. Fully hidden writes nothing and fully opaque keeps the original coverage.
+- [ ] Test quarter, half and three-quarter coverage over complete matrix periods. Verify opaque neighbours show through holes, with no exposed interior voxels or floating outlines. Consider explicit MSAA sample masks only if the pattern is distracting.
+
+**Why include GPU-built indirect?** It already skins in compute. [Registration](../../crates/bevy_voxel_anim/src/render.rs) only installs private surfaces for ordinary compute direct and indirect. [CPU-built runs](../../crates/bevy_voxel_anim/src/render/indirect.rs) exclude diverted actors. The [GPU draw builder](../../crates/bevy_voxel_anim/src/render/indirect/gpu.rs) and [command shader](../../crates/bevy_voxel_anim/src/voxel_commands.wesl) currently use camera visibility without a separate exclusion for private surfaces. Blending a second copy over an opaque one would leave the character solid. Dithering keeps the existing command list and trades smoothness for a smaller change. This is an implementation choice, not a hardware restriction.
+
+## 39C — Verify visibility and recovery
+
+- [ ] Replay a short approach, sideways crossing and retreat on each route. Use a unit-scale rear actor. Check body and ink against rear-only and opaque controls at the endpoints. Use the existing linear blend check for smooth fades and spatial coverage for dithering. Verify the active path, including GPU-counted submission where supported.
+- [ ] Exercise an all-hidden view, restored visibility, and two cameras with different distances to the same actor. Check stale winners, depth, occluders and duplicate submissions. Retain shared work needed by the second camera.
+- [ ] Force two simultaneous partial actors, a budget refusal, renderer fallback and recovery. Check that every visible actor appears once. Exercise F8 with proximity on Medium direct and confirm a single application of the distance factor. Keep the [known DX12 GPU-counted issue](plan_00018_voxel_rendering.md#d2--verify-coverage-and-image-parity) separate from verified results.
+
+## 39D — Enable the viewer default
+
+- [ ] Set `camera.near_camera_fade = true` in [embedded defaults](../../assets/settings.default.toml). Preserve saved false values and custom distances. Missing or reset settings inherit the new default. Keep `--near-camera-fade=false` authoritative for one launch, including during preview.
+- [ ] Align [CLI validation](../../src/cli/view.rs), [settings resolution](../../src/plugins/viewer/settings.rs), startup warnings and [F10 availability](../../src/plugins/viewer/ui/tools/menu/settings/widgets.rs) with actual support. Test default Auto, Low, GPU-indirect, explicit flags, old files, Apply, Cancel and reset. Update help, both locales where needed and the README.
+- [ ] Verify F12, Photographrwr and timed benchmarks remain independent of viewer proximity. Run focused tests in ordinary and compute builds. Keep Auto promotion separate.
+
+## 39E — Review in the viewer
+
+- [ ] Use the [benchmark workflow](../skills/benchmark-lab-bench/SKILL.md) for a focused offscreen comparison of no nearby actor, one fading actor and hidden-only recovery. Compare hashes before timing. Check frame spikes and private allocations at the thresholds. Record backend and any unverified combinations.
+- [ ] Ask for interactive review in single view and LAB BENCH. Compare normal and Shift travel, dark outlines, visible grain and any popping. Repeat with `--near-camera-fade=false` as the control. Use a fresh settings profile or `--no-settings` for the default check.
+
+```powershell
+cargo dev -- view soldier_cowboy_pink -a running --no-settings
+cargo dev -- view soldier_cowboy_pink -a running --no-settings --graphics medium --submission gpu-indirect
+cargo dev -- view soldier_cowboy_pink -a running --no-settings --graphics high
+cargo dev --features compute-rasterisation -- view soldier_cowboy_pink -a running --no-settings --graphics ultra
+```
+
+**Sign-off** — Review the default across profiles before closing. Keep follow-up optimisations independent of adoption.
+
+## Original investigation and evidence
+
+The original compute investigation below records the opt-in behaviour at the tested revisions. The fast track above replaces its remaining delivery stages.
 
 ## Baseline at `4c76419`
 
@@ -120,54 +172,19 @@ The user found Ultra improved but Medium still felt slightly smoother. Use the s
 
 - [x] Update the shared distance curve, endpoint and midpoint assertions, the moving test and viewer documentation.
 - [x] Verify the fade on Medium, High and Ultra, including fully hidden and restored opaque frames. Release test build `24246648` on Vulkan at 800 × 600 with 4× MSAA passed `raster_fade` for all three profiles. At 15 units the image matched the rear-only control. The foreground contributed at 22.5 and returning to 30 reproduced the original opaque image. Medium direct and Ultra also passed `sweep::moving_fade` across 253 positions each with the updated linear RGB reference. All five supervised cases recovered. See `target/fade-39/a3e016f/range15-*`. The earlier HTML viewers retain their original comparison curves.
-- [ ] Compare perceived smoothness in the normal viewer and LAB BENCH, using the same model, pose, travel speed and backend.
 
-**Checkpoint A** — Agree on one partially fading actor per view for the pilot. Use explicit whole-view fallback for unsupported combinations. A temporary billboard handoff at both thresholds could change every visible silhouette. Avoid it as the normal transition.
-
-### 2 — Classify visible draws per camera
-
-- [x] Share the [capsule calculation](../../crates/bevy_voxel_anim/src/proximity.rs) with the existing effect request. The smoothstep factor is 0 at 15 world units, 0.5 at 22.5 and 1 at 30. Use the transformed bind axis and camera position. Keep this uniform per character and view. Do not rewrite voxel alpha or shared poses.
-- [x] Partition visible draws before opaque binning. Remove hidden actors from colour, outlines, depth and occluders.
-- [ ] Verify shared work survives when only one camera hides an actor. A camera with only hidden actors must clear old winners and report intentional skips.
-- [ ] Report opaque, partial, hidden and ordinary submissions separately. Require exact membership, current frame and device generation. Keep fallback exclusive and wait for complete pipelines before suppressing normal draws.
-
-### 3 — Compose one fading surface
-
-- [x] Adapt the 9.3 path to resident point and pose pages. Keep the opaque scene and character depth available.
-- [ ] Limit the private work to conservative projected bounds with a four-pixel contour margin. Admit the full viewport when the near plane cuts those bounds.
-- [x] Resolve the nearest voxel of the fading character at each of four samples. Compute its own internal and exterior contours. Multiply body and ink opacity once, then blend premultiplied linear colour into RGBA16F with reverse-Z testing and depth writes disabled. Keep opaque rear surfaces visible and nearer walls authoritative.
-- [x] Check the hidden and restored opaque endpoints against the panda and initial pair on both APIs. Confirm a private submission at the midpoint.
-- [ ] Compare full-view and bounded results over clear colour, another actor and a wall. Check exact endpoints, midpoint colour, dense self-overlap, nearly hidden outlines, mixed coverage and two cameras. Verify no stale image or double draw at either threshold. Test the all-hidden case and recovery.
-
-**Checkpoint B** — Review the camera sweep and route reports. Require a native compute fade with a stable opaque background and no billboard submissions in supported cases.
-
-### 4 — Qualify overlap and effects
-
-- [ ] Combine F8 uniform opacity or boots-to-hat coverage with proximity once. Retain the winning point’s posed height for the sweep. At full proximity strength preserve any independent effect.
-- [ ] Use [independent storage](archive/plan_00035_surface_storage.md) and [shared ordering](archive/plan_00037_unified_transparency.md) for overlapping fades and transparent meshes. Avoid character-centre sorting for intersections. Two half-opacity actors over a wall should contribute 50%, 25% and 25% in linear colour at full coverage.
-- [x] Limit High and Ultra to one mid-fade character per camera pending exact ordering.
-- [ ] Exercise the two-fade fallback and recovery. Never silently omit actors or truncate a deep stack. Leave F12 and Photographrwr independent of viewer proximity.
-
-### 5 — Verify cost and review
-
-- [ ] Recheck [3A admission](plan_00025_compute_rasterisation.md#96b3a--calculate-resource-requirements) for concurrent views, private surfaces, replacement peaks, resize and teardown. Fully opaque scenes should avoid private allocations. Verify budget refusal and recovery.
-- [ ] Follow the [benchmark skill](../skills/benchmark-lab-bench/SKILL.md) on Vulkan and DX12. Compare hashes before timing. Measure no nearby actors, one fade, fully hidden, full and partial grids separately. Track extra allocations and camera threshold spikes.
-- [ ] Ask for interactive review in single view and LAB BENCH using the command below after integration. Confirm active compute through the report. Repeat with `--graphics high` to compare the hardware path. Keep ordinary builds, exports and benchmark defaults unchanged.
-
-```powershell
-cargo dev --features compute-rasterisation -- view soldier_cowboy_pink -a running --graphics ultra --near-camera-fade
-```
-
-**Checkpoint C** — Record supported combinations, outstanding fallbacks, measurements and the decision on keeping the option experimental.
+The remaining smoothness review moves to [39E](#39e--review-in-the-viewer). [39C](#39c--verify-visibility-and-recovery) covers hidden membership, multiple cameras, two partial actors and fallback. Retain the supported single-fade paths documented in [Plan 27](plan_00027_point_cloud_render_strategies.md#25-results--based-on-1504829).
 
 ## Future work
 
-- [ ] Investigate model-specific fade distances. Compare a stable margin against 16–30 before changing defaults. Base it on representative posed reach, keep a single opacity for the entire character and avoid recomputing a radius from every arm swing. Include a stationary camera, Shift travel, and passing beside an outstretched hand. A radius large enough to cover the snowman may hide small details too early or overlap the next character’s fade in a 65-unit grid. Check for that explicitly before increasing the outer distance beyond 32.5 units.
+- [ ] Investigate smooth GPU-indirect fading. Reuse posed centres, register private surfaces and exclude hidden and private actors from each camera's opaque commands. Preserve skinning for private actors. Test direct fallback, empty runs, membership and threshold recovery against Medium direct. Compare quality and cost with the dithered version.
+- [ ] Bound private work to projected coverage plus a four-pixel contour margin. Use the full viewport when the near plane cuts those bounds. Compare results against full-view rendering over clear colour, walls and another character. Revisit concurrent views, replacement peaks, resize and teardown under [3A admission](plan_00025_compute_rasterisation.md#96b3a--calculate-resource-requirements).
+- [ ] Extend native composition to overlapping fades and transparent meshes with [independent storage](archive/plan_00035_surface_storage.md) and [shared ordering](archive/plan_00037_unified_transparency.md). Two half-opacity actors over a wall should contribute 50%, 25% and 25% in linear colour at full coverage. Preserve posed height for manual sweeps.
+- [ ] Investigate model-specific fade distances. Compare a stable margin against 15–30 before changing defaults. Base it on representative posed reach, keep a single opacity for the entire character and avoid recomputing a radius from every arm swing. Include a stationary camera, Shift travel, and passing beside an outstretched hand. A radius large enough to cover the snowman may hide small details too early or overlap the next character’s fade in a 65-unit grid. Check for that explicitly before increasing the outer distance beyond 32.5 units.
 
 ## Review log
 
 | Checkpoint | Revision and evidence | Decision |
 | --- | --- | --- |
-| A · Scope | [Interactive review](#interactive-review--a3e016f) at `a3e016f` | Awaiting review. A visible near-plane pop was reproduced. No failed blend was found. Trial [15–30](#shared-1530-unit-range) across profiles. Model-specific fade distances are deferred to [future work](#future-work). |
-| B · Single fade | | |
-| C · Integration | | |
+| 39A · Scope | [Interactive review](#interactive-review--a3e016f) and [moving controls](#shared-1530-unit-range) · Settings integrated at `51d549b` | Approved 28 December 2026. Retain 15–30 units, one private Standard fade and explicit fallback. Add ordered dithering before changing the embedded default. |
+| 39E · Default adoption | | Pending visual review and cost checks. |
