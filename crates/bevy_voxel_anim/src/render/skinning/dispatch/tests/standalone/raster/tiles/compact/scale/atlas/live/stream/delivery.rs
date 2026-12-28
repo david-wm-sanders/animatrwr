@@ -1,6 +1,7 @@
 //! Plan 38 7A. The first two controls transfer raw depth/owner records.
 //! The other two write body colour without searching neighbouring depths.
 use super::*;
+use crate::render::test_support::{scale::shaders::STORE_FEATURES, shader::CONTOURS};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Pass {
@@ -16,8 +17,6 @@ impl Pass {
         matches!(self, Self::Copy | Self::Store)
     }
 }
-
-const FEATURES: [&str; 3] = ["RAW_STORE", "BODY_ONLY", "STAGED_BODY"];
 
 pub(super) struct Controls([(ComputePipeline, BindGroup); 3]);
 
@@ -35,7 +34,7 @@ impl Controls {
             page.layout.style,
             Style::Standard | Style::StandardReject
         ));
-        Self(FEATURES.map(|name| {
+        Self(STORE_FEATURES.map(|name| {
             let mut inputs = vec![
                 (0, &live.view),
                 (3, &filter.paint),
@@ -51,7 +50,7 @@ impl Controls {
                 flags.push_str(",REJECT_EMPTY");
                 inputs.push((6, &page.headers));
             }
-            let pipe = kernel(gpu, contours::SOURCE, "contours", Some(&flags));
+            let pipe = kernel(gpu, CONTOURS, "contours", Some(&flags));
             let group = bind(gpu, &pipe, &inputs);
             (pipe, group)
         }))
@@ -120,28 +119,5 @@ impl Stream {
             .as_ref()
             .unwrap()
             .draw(e, &page.layout, &self.saved, offset);
-    }
-}
-
-#[test]
-fn diagnostic_bindings_match_each_store_path() {
-    for name in FEATURES {
-        for reject in [false, true] {
-            let flags = if reject {
-                format!("{name},REJECT_EMPTY")
-            } else {
-                name.to_owned()
-            };
-            let module = validate(contours::SOURCE, Some(&flags)).unwrap();
-            let mut expected = vec![0, 3, 4, 5, 16];
-            if name != "RAW_STORE" {
-                expected.extend([1, 2]);
-            }
-            if reject {
-                expected.push(6);
-            }
-            expected.sort_unstable();
-            assert_eq!(kernel_bindings(&module, "contours"), expected);
-        }
     }
 }

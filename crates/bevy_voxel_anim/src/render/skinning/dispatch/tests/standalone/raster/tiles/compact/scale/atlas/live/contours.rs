@@ -2,6 +2,7 @@
 //! Neither the Classic nor the unfiltered trial allocates this pipeline.
 mod active;
 use super::*;
+pub(in super::super) use crate::render::test_support::shader::CONTOURS as SOURCE;
 
 // One 8-byte entry per tile is an upper bound for every layout using
 // this page, even when many actors have an odd extent or just one tile.
@@ -12,11 +13,6 @@ pub(super) fn scratch(layout: &Layout) -> u64 {
         0
     }
 }
-
-pub(in super::super) const SOURCE: &str = include_str!(concat!(
-    env!("CARGO_MANIFEST_DIR"),
-    "/src/shaders/raster/contours.wesl"
-));
 
 pub(super) struct Filter {
     pub(super) paint: Buffer,
@@ -245,7 +241,9 @@ pub(in super::super) fn check_depth(renderer: &Rasteriser, style: Style) {
     let output = values.as_chunks::<2>().0;
     assert_eq!(output[key(16, 16)], [front, blue]);
     assert_eq!(output[key(16, 16) + 1], [0, 0]);
-    assert_eq!(output[key(16, 15)], [back, blue]);
+    // The rear sample is inside the character. Only exterior pixels use the
+    // selected ink. Interior lines use INTERIOR_CONTOUR_COLOUR in contours.wesl.
+    assert_eq!(output[key(16, 15)], [back, 0xff00_0000]);
     assert_eq!(output[key(15, 18)], [front, blue]);
     assert_eq!(output[key(0, 0)], [0, 0]);
     assert_eq!(output[key(12, 16)][1] != 0, style.glow());
@@ -288,35 +286,4 @@ pub(in super::super) fn check_depth(renderer: &Rasteriser, style: Style) {
             assert_eq!(words(gpu, &list.args), [0, 4, 1]);
         }
     }
-}
-
-#[test]
-fn contour_bindings() {
-    for feature in [None, Some("GLOW"), Some("RINGS")] {
-        let module = validate(SOURCE, feature).unwrap();
-        assert_eq!(
-            kernel_bindings(&module, "contours"),
-            [0, 1, 2, 3, 4, 5, 16, 17]
-        );
-    }
-    for feature in ["REJECT_EMPTY", "GLOW,REJECT_EMPTY", "REJECT_EMPTY,RINGS"] {
-        let module = validate(SOURCE, Some(feature)).unwrap();
-        assert_eq!(
-            kernel_bindings(&module, "contours"),
-            [0, 1, 2, 3, 4, 5, 6, 16, 17]
-        );
-    }
-    for flags in ["BUILD_LIST", "BUILD_LIST,WAVE_LIST"] {
-        let module = validate(SOURCE, Some(flags)).unwrap();
-        assert_eq!(kernel_bindings(&module, "list_blocks"), [6, 7, 8, 16]);
-    }
-    for feature in ["COMPACT", "GLOW,COMPACT", "COMPACT,RINGS"] {
-        let module = validate(SOURCE, Some(feature)).unwrap();
-        assert_eq!(
-            kernel_bindings(&module, "contours"),
-            [0, 1, 2, 3, 4, 5, 7, 16, 17]
-        );
-    }
-    let module = validate(RESOLVE, Some("FILTERED")).unwrap();
-    assert_eq!(kernel_bindings(&module, "resolve_screen"), [0, 3, 4, 5, 6]);
 }

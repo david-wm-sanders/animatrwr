@@ -1,14 +1,9 @@
 //! Plan 38, 4E. Prebuild the scatter and shading bindings together. Only
 //! the pilot reads the block bases back. All paths share the page buffers.
 use super::*;
+use crate::render::test_support::scale::shaders::{DIRECT, EMPTY_ABS, EMPTY_REL, GROUP, PACK};
 
 type Pass = (ComputePipeline, BindGroup);
-
-const DIRECT: &str = "MAIN_ONLY,LOCAL_OFFSETS";
-const GROUP: &str = "MAIN_ONLY,GROUPED_COUNT,ROUNDS_2,GROUPED_SCATTER,LOCAL_OFFSETS";
-const PACK: &str = "PACKED,LOCAL_OFFSETS";
-const EMPTY_ABS: &str = "PACKED,SKIP_EMPTY";
-const EMPTY_REL: &str = "PACKED,LOCAL_OFFSETS,SKIP_EMPTY";
 
 // The adaptive trial swaps just the packed kernel and its bindings.
 // All choices share the same scatter, headers, winners and contours.
@@ -262,81 +257,5 @@ impl BaseReads {
             _ => unreachable!(),
         }
         passes
-    }
-}
-
-#[test]
-fn local_offsets_bind_block_bases_in_each_consumer() {
-    for (entry, flags) in [
-        ("fill_actor_tiles", DIRECT),
-        ("bin_grouped_tiles", GROUP),
-        ("bin_grouped_tiles", &format!("{GROUP},LEADER_BASE")),
-    ] {
-        let module = validate(ATLAS, Some(flags)).unwrap();
-        assert_eq!(kernel_bindings(&module, entry), [3, 4, 5, 6, 7, 8, 16]);
-    }
-    let absolute = validate(DISTRIBUTE, Some(EMPTY_ABS)).unwrap();
-    assert_eq!(
-        kernel_bindings(&absolute, "shade_candidates"),
-        [0, 3, 5, 8, 9, 11, 16, 17]
-    );
-    for flags in [PACK, EMPTY_REL, "PACKED,LOCAL_OFFSETS,BROADCAST_BASE"] {
-        let module = validate(DISTRIBUTE, Some(flags)).unwrap();
-        assert_eq!(
-            kernel_bindings(&module, "shade_candidates"),
-            [0, 3, 5, 6, 8, 9, 11, 16, 17]
-        );
-    }
-}
-
-#[test]
-fn local_quadrants_keep_parent_bins_and_bindings() {
-    for shape in [
-        RasterTiles::Reject,
-        RasterTiles::AuditReject,
-        RasterTiles::Local,
-        RasterTiles::Reuse,
-        RasterTiles::ByWidth,
-        RasterTiles::ByLength,
-    ] {
-        assert_eq!(shape.bins(), RasterTiles::Eight);
-        let module = validate(DISTRIBUTE, Some(&shape.flags(PACK))).unwrap();
-        let mut bindings = vec![0, 3, 5, 6, 8, 9, 11, 16, 17];
-        if matches!(shape, RasterTiles::ByWidth | RasterTiles::AuditReject) {
-            bindings.push(18);
-        }
-        assert_eq!(kernel_bindings(&module, shape.entry()), bindings);
-        let entry = module
-            .entry_points
-            .iter()
-            .find(|p| p.name == shape.entry())
-            .unwrap();
-        assert_eq!(entry.workgroup_size, [8, 8, 1]);
-    }
-}
-
-#[test]
-fn quadrant_shader_keeps_bindings_and_shrinks_winners() {
-    for shape in [RasterTiles::Four, RasterTiles::FourShort] {
-        let module = validate(DISTRIBUTE, Some(&shape.flags(PACK))).unwrap();
-        assert_eq!(
-            kernel_bindings(&module, "shade_quadrant"),
-            [0, 3, 5, 6, 8, 9, 11, 16, 17]
-        );
-        let entry = module
-            .entry_points
-            .iter()
-            .find(|p| p.name == "shade_quadrant")
-            .unwrap();
-        let width = if shape == RasterTiles::FourShort {
-            32
-        } else {
-            64
-        };
-        assert_eq!(entry.workgroup_size, [width, 1, 1]);
-        for (name, flags) in [("fill_actor_tiles", DIRECT), ("bin_grouped_tiles", GROUP)] {
-            let scatter = validate(ATLAS, Some(&shape.flags(flags))).unwrap();
-            assert_eq!(kernel_bindings(&scatter, name), [3, 4, 5, 6, 7, 8, 16]);
-        }
     }
 }

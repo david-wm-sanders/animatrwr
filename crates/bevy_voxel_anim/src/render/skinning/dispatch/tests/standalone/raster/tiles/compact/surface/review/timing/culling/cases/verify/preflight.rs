@@ -192,16 +192,3 @@ fn verify_scale_workloads() {
         }
     }
 }
-
-#[test]
-fn measured_page_rejects_insufficient_budget() {
-    let requests = [Request {
-        actor: 0,
-        points: 2000,
-        pixels: bevy::math::URect::new(0, 0, 8, 8),
-    }];
-    let fit = |limit| single_page_bytes(HD, &requests, 16000, 1088, limit);
-    let (tiles, bytes) = fit(CEILING).unwrap();
-    assert_eq!(tiles, 1);
-    assert_eq!(fit(bytes - 1), Err(scale::Stop::Budget));
-}

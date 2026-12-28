@@ -1,9 +1,16 @@
 //! Materialise the one-million-point descriptors. Each job uses the staged
 //! skinning layout [source, centre, count, pose]. Independent clocks can share source
 //! data. Synchronised playback also shares the evaluated pose.
-use super::*;
-use crate::{PoseSampler, bounds::BoneBounds, components::SkeletonData, point_buffer::VoxelPoint8};
-use bevy_rwr_assets::{AnimationClip, VoxelModelAsset, VoxelPosition};
+use super::{Geometry, PAGE_POINTS, Shape, Workload};
+use crate::{
+    PoseSampler,
+    bounds::BoneBounds,
+    components::SkeletonData,
+    point_buffer::{VoxelPoint8, pack_points},
+    render::test_support::raster::Instance,
+};
+use bevy::prelude::*;
+use bevy_rwr_assets::{AnimationClip, MAX_BONES, VoxelModelAsset, VoxelPoint, VoxelPosition};
 
 pub(crate) struct Fixture {
     pub(crate) points: Vec<VoxelPoint>,
@@ -25,7 +32,7 @@ fn spacing(extent: UVec3) -> UVec2 {
     extent.truncate() + cells * GAP
 }
 
-fn patch(points: &mut Vec<VoxelPoint>, extent: UVec3, id: u32) {
+pub(in crate::render) fn patch(points: &mut Vec<VoxelPoint>, extent: UVec3, id: u32) {
     // A bit pattern across the columns shifts whole depth stacks by
     // one lattice unit. Different sources have different occupancy,
     // even with colour stripped. Leave the projected XY grid intact.
@@ -214,24 +221,4 @@ impl Fixture {
             })
             .collect()
     }
-}
-
-#[test]
-fn matched_sources_and_clocks_are_independent() {
-    let mut points = Vec::new();
-    let extent = Shape::Many.extent();
-    let mut signatures = std::collections::HashSet::new();
-    for slot in 0..500 {
-        points.clear();
-        patch(&mut points, extent, slot);
-        assert_eq!(points.len(), 2000);
-        // First point of the first sixteen columns identifies the stack shifts.
-        let offsets = std::array::from_fn::<_, 16, _>(|i| points[i * 10].position.as_ivec3().z);
-        assert!(signatures.insert(offsets));
-    }
-    let shared = Fixture::million(Shape::Many, Geometry::Shared);
-    let sync = Fixture::million(Shape::Many, Geometry::Synchronised);
-    assert_eq!(shared.packed.len(), 2000);
-    assert_eq!(shared.jobs[499], [0, 998_000, 2000, 499]);
-    assert_eq!(sync.jobs[499], [0, 998_000, 2000, 0]);
 }

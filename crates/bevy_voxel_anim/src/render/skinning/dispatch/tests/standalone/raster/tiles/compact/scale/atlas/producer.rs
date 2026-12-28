@@ -28,20 +28,7 @@ impl Bins {
     // Same capacity as Plan::reserve_close_up. A failed prefix sum invalidates
     // the whole view before the compositor can read incomplete indices.
     pub(crate) fn sizes(size: UVec2, points: u32, limits: &wgpu::Limits) -> Option<[u64; 6]> {
-        let span = size.map(|n| n.div_ceil(SIDE));
-        let tiles = span.x.checked_mul(span.y)?;
-        let groups = limits.max_compute_workgroups_per_dimension;
-        if tiles.div_ceil(BLOCK).max(points.div_ceil(THREADS)) > groups {
-            return None;
-        }
-        budget(
-            tiles,
-            points,
-            points.checked_mul(64)?,
-            limits
-                .max_buffer_size
-                .min(limits.max_storage_buffer_binding_size),
-        )
+        bin_sizes(size, points, limits)
     }
 
     pub(crate) fn encode(
@@ -113,15 +100,4 @@ impl Bins {
         pass(encoder, &self.scatter, &bindings, groups);
         [heads, sums, ids]
     }
-}
-
-#[test]
-fn admission_checks_bin_allocations_independently_of_surface_size() {
-    let limits = wgpu::Limits::default();
-    let size = UVec2::new(3840, 2160);
-    let [_, _, headers, bases, _, _] = Bins::sizes(size, 1923, &limits).unwrap();
-    assert_eq!(headers, 480 * 270 * 8);
-    assert_eq!(bases, (480_u64 * 270).div_ceil(256) * 4);
-    assert!(Bins::sizes(size, u32::MAX, &limits).is_none());
-    assert!(Bins::sizes(UVec2::ZERO, 1, &limits).is_none());
 }

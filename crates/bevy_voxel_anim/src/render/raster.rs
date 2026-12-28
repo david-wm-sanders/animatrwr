@@ -480,6 +480,7 @@ mod tests {
     mod culling;
     mod effects;
     mod plugin;
+    mod scale;
     mod subgroups;
     use super::*;
 

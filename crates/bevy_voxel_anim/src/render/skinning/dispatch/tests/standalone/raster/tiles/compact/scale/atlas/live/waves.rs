@@ -176,10 +176,3 @@ pub(crate) fn verify_scan(gpu: &RenderResources, live: &Live) {
     }
     eprintln!("checked_scan,{n},{capacity}");
 }
-
-#[test]
-fn wave_scan_bindings_match_the_portable_passes() {
-    let module = validate(SOURCE, Some("WAVE_SCAN")).unwrap();
-    assert_eq!(kernel_bindings(&module, "wave_scan"), [4, 5, 6, 7]);
-    assert_eq!(kernel_bindings(&module, "wave_totals"), [6, 7, 8]);
-}

@@ -8,16 +8,7 @@ pub(crate) mod waves;
 pub(crate) mod work;
 use super::*;
 
-const RESOLVE: &str = include_str!("live.wesl");
-
-#[test]
-fn screen_resolve_bindings() {
-    let module = validate(RESOLVE, None).unwrap();
-    assert_eq!(
-        kernel_bindings(&module, "resolve_screen"),
-        [0, 1, 2, 3, 4, 5, 6]
-    );
-}
+use crate::render::test_support::scale::shaders::RESOLVE;
 
 #[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
 pub(crate) struct PageLoad {

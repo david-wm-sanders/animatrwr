@@ -12,7 +12,7 @@ Use the accepted squash commit on `main` as the cleanup baseline. Preserve the c
 | --- | --- | --- |
 | [1](#stage-1--classify-the-research) | Inventory and coverage map | Complete |
 | [2](#stage-2--preserve-the-source) | A · Verified source archive | Complete · Checkpoint A approved |
-| [3](#stage-3--rescue-the-regression-suite) | C · Shallow tests and shared fixtures | [3A](#stage-3a--plugin-regressions), [3B](#stage-3b--shared-admission), [3C](#stage-3c--contour-and-effect-interfaces), [3D](#stage-3d--raster-coverage-and-depth-priority), [3E](#stage-3e--subgroup-compatibility), [3F](#stage-3f--view-admission-and-routing), [3G](#stage-3g--resident-inputs-and-resolution), [3H](#stage-3h--opaque-scene-depth), [3I](#stage-3i--scene-composition-and-fading), [3J](#stage-3j--mixed-scene-binning-and-tile-lists), [3K](#stage-3k--indirect-tile-queues), [3L](#stage-3l--stored-and-regenerated-winners), [3M](#stage-3m--tile-masks-and-compact-lists), [3N](#stage-3n--surface-projection-and-motion) and [3O](#stage-3o--culling-and-depth-rejection) complete · Scale next · Checkpoint B pending |
+| [3](#stage-3--rescue-the-regression-suite) | C · Shallow tests and shared fixtures | [3A](#stage-3a--plugin-regressions), [3B](#stage-3b--shared-admission), [3C](#stage-3c--contour-and-effect-interfaces), [3D](#stage-3d--raster-coverage-and-depth-priority), [3E](#stage-3e--subgroup-compatibility), [3F](#stage-3f--view-admission-and-routing), [3G](#stage-3g--resident-inputs-and-resolution), [3H](#stage-3h--opaque-scene-depth), [3I](#stage-3i--scene-composition-and-fading), [3J](#stage-3j--mixed-scene-binning-and-tile-lists), [3K](#stage-3k--indirect-tile-queues), [3L](#stage-3l--stored-and-regenerated-winners), [3M](#stage-3m--tile-masks-and-compact-lists), [3N](#stage-3n--surface-projection-and-motion), [3O](#stage-3o--culling-and-depth-rejection) and [3P](#stage-3p--scale-and-atlas-admission) complete · Million-point workloads next · Checkpoint B pending |
 | [4](#stage-4--retire-experiments-in-batches) | Remove approved research and repair references | Pending |
 | [5](#stage-5--verify-and-review) | Behaviour, coverage and maintenance comparison | Pending · Checkpoint C |
 
@@ -432,6 +432,33 @@ All ten WGSL files moved byte-for-byte. Both cached resolve variants now check t
 **Reproduction.** Use the [3A release build](#stage-3a--plugin-regressions) and `RWR_DIR` pointing to the game. Run `verify_scale_workloads` before and after with `--ignored --nocapture --test-threads=1`. Set `RWR_RASTER_PILOT=1` and `RWR_GRID_FRAMES=target/compute-rasterisation/4323330/workload-run2-1080/frames`. Supervise `profile_character_culling`, `profile_coarse_culling`, `profile_bone_culling`, `profile_cluster_culling`, `profile_depth_rejection` and `profile_verify_culling` individually before and after on each API. Use `--peak-mib 2048 --resize-mib 512 --reserve-mib 2048 --deadline 300`. Repeat `verify_paged_pair` after the move with a fresh `RWR_PAIR_DIR` per backend and compare against `experiments/compute-rasterisation/8148abe/pair-{vulkan,dx12}.json`. Logs are under `target/renderer-cleanup/388a83d-3o/`. No full-grid timing comparison.
 
 **3O review approved.** Take the single-page budget test into the scale review next. Keep the historical alternatives intact until Checkpoint B.
+
+### Stage 3P — Scale and atlas admission
+
+- [x] Reconcile the scale inventory with the page budget check from 3O. Establish the CPU and supervised GPU controls on both backends.
+- [x] Separate scale and atlas arithmetic from device allocation. Move reusable layout and shader checks beside the raster tests.
+- [x] Verify the test inventories, actor pages, sample work and limits. Record remaining trial dependencies before review.
+
+**Scope · based on `f2611f2`.** Move the [scale forecasts](../../crates/bevy_voxel_anim/src/render/test_support/scale.rs), [synthetic actors](../../crates/bevy_voxel_anim/src/render/test_support/scale/fixture.rs) and [atlas admission](../../crates/bevy_voxel_anim/src/render/test_support/scale/atlas.rs) into test support. The historical device replays use these same calculations. No production renderer changes.
+
+**Baseline correction.** The first Vulkan `verify_actor_tiles` stopped at the rear sample in `check_depth`. Since `51d549b`, [interior lines](../../crates/bevy_voxel_anim/src/shaders/raster/contours.wesl) use black. Only the exterior uses the selected blue ink. Correct that one expected colour, keep the depth and blue exterior assertions, and establish a fresh baseline before extracting the fixtures. The failed process recovered and its logs remain under `vulkan-control-verify_actor_tiles`.
+
+| Original coverage | Decision for Checkpoint B |
+| --- | --- |
+| Scale descriptors, device limits and source identity | Move three CPU checks and `profile_scale_limits` to [raster::tests::scale](../../crates/bevy_voxel_anim/src/render/raster/tests/scale.rs). The device query estimates up to 100 million points without allocating those workloads. |
+| Actor page layout, compact dispatch and full-view bins | Move three CPU checks there along with 3O’s `measured_page_rejects_insufficient_budget`. Check overflow and the 32 MiB transfer allowance independently of the whole-page ceiling. |
+| ATLAS, scatter, scan, winner addressing and contour stores | Move 12 interface tests to [scale::bindings](../../crates/bevy_voxel_anim/src/render/raster/tests/scale/bindings.rs). Share shader flags with the historical replays. The [resolve shader](../../crates/bevy_voxel_anim/src/render/test_support/scale/resolve.wesl) moved unchanged. |
+| Remaining 13 ordinary scale tests | Keep two block checks, two ordering checks, fused projection and eight sample-work checks beside their experimental implementations until review. |
+| `verify_actor_tiles` and `verify_sample_work` | Keep the original filters. These controls exercise the device replays, including depth ties, clipping, stale winners and counts for overlapping points. |
+
+**Verification.** Build the release test executable with `cargo test --locked -p bevy_voxel_anim --lib --release --no-run --features bevy/statically-linked-dxc`. Set `RWR_DIR` to the game installation. Run `verify_scale_workloads` on CPU with `--ignored --nocapture --test-threads=1`. Run the exact filters for `profile_scale_limits`, `verify_actor_tiles` and `verify_sample_work` individually through the [GPU supervisor](../../tools/gpu-benchmark/supervise.py) with `--peak-mib 2048 --resize-mib 0 --reserve-mib 2048 --deadline 300` on Vulkan and DX12. After extraction also run `verify_paged_pair` with a fresh `RWR_PAIR_DIR` per backend.
+
+- The 52 fixture rows and seven bounds rows matched before and after. Both backends reproduced all 108 scale estimates, five quadrants and five waves per backend. All 16 supervised runs after correcting the baseline recovered. Peak board growth was 220 MiB on Vulkan and 184 MiB on DX12.
+- All four sample-work winner hashes per backend matched the corrected baseline. Repeating the same binary confirmed that scatter order can change how often a candidate temporarily leads. Rejected comparisons and provisional updates varied, but their sum, coverage, final wins and point classifications matched exactly.
+- All 42 paged captures matched the 3O manifests byte for byte with identical settings. See local logs under `target/renderer-cleanup/f2611f2/` and manifests under `experiments/renderer-cleanup/f2611f2/`.
+- Moved 20 existing tests across the two inventory rows and added one budget regression. Inventories matched after accounting for those changes. Ordinary and release suites passed 314 tests each, visibility-probe passed 317 and MSAA OIT passed 21. The plugin retains 231 ignored tests. Formatting and strict library Clippy passed. Test Clippy reported the existing 41 warnings outside the moved scale code.
+
+**3P review pending.** Keep both GPU replays with the historical experiments until Checkpoint B. Review the million-point workloads next.
 
 ## Stage 4 — Retire experiments in batches
 

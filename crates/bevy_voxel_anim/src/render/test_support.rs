@@ -3,6 +3,7 @@ pub(super) mod admission;
 pub(super) mod camera;
 pub(super) mod culling;
 pub(super) mod raster;
+pub(super) mod scale;
 pub(super) mod scene;
 pub(super) mod shader;
 pub(super) mod surface;
