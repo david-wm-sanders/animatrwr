@@ -6,7 +6,7 @@ mod motion;
 mod parity;
 mod projection;
 mod timing;
-use super::super::super::super::profile::{supervised, supervised_with};
+use super::super::super::super::profile::supervised;
 use super::*;
 use bevy_rwr_assets::{AnimationClip, VoxelModelAsset, parse_animation_asset, parse_voxel_model};
 use gpu_benchmark::supervision;

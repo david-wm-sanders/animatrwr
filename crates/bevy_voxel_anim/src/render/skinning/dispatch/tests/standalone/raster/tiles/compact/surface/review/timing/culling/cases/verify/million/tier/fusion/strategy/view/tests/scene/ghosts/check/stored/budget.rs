@@ -2,7 +2,7 @@
 //! The harness waits for each frame. We can reuse scratch between frames,
 //! but two views, or old and replacement pages, can coexist within one.
 use super::*;
-use crate::render::surface::tests::admission::{Lease, SharedBudget};
+use crate::render::test_support::admission::{Lease, SharedBudget};
 
 pub(super) const POOL: u32 = 16 << 20;
 

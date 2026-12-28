@@ -3559,7 +3559,7 @@ flowchart TD
 
 ###### 9.4F.2 results
 
-**Stored control · `9ace0af` plus trial.** The [compute fixture](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/tests/standalone/raster/tiles/compact/surface/review/timing/culling/cases/verify/million/tier/fusion/strategy/view/tests/scene/ghosts/check/stored/budget.rs) uses the [hardware admission account](../../crates/bevy_voxel_anim/src/render/surface/tests/overlap/visible/review/sparse_trial/motion/shared.rs) in the render world. The mixed trial allows 1,536 MiB for winners and directories and 3,072 MiB in total. The per-view winner limits remain 256, 512 and 1,024 MiB by physical area. The fixture checks binding sizes separately. These are logical GPU reservations. The supervisor measures whole-board usage independently.
+**Stored control · `9ace0af` plus trial.** The [compute fixture](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/tests/standalone/raster/tiles/compact/surface/review/timing/culling/cases/verify/million/tier/fusion/strategy/view/tests/scene/ghosts/check/stored/budget.rs) uses the [hardware admission account](../../crates/bevy_voxel_anim/src/render/test_support/admission.rs) in the render world. The mixed trial allows 1,536 MiB for winners and directories and 3,072 MiB in total. The per-view winner limits remain 256, 512 and 1,024 MiB by physical area. The fixture checks binding sizes separately. These are logical GPU reservations. The supervisor measures whole-board usage independently.
 
 | Allocation for nine coincident arms at 256 × 256 | Reserved | Lifetime |
 | --- | ---: | --- |
@@ -4110,6 +4110,8 @@ The camera looks from (0, 0, 100) towards the pink cowboy paused at the start of
 **Review complete.** No binding or dispatch limit blocked the tested cases. Defer paging and split dispatches until a target device needs them.
 
 ###### 9.6B.3D — Connect the standalone plugin
+
+For current builds use [Plan 42’s plugin filters and feature selection](plan_00042_renderer_research_cleanup.md#stage-3a--plugin-regressions) for 3D and 3E. The original commands below describe the feature-gated builds.
 
 - [x] Extract the minimum approved kernels and view state from the test-only adapter. Use the host device, shader registration and pipeline readiness. Keep fixture assets, environment switches, readback and benchmark dependencies outside the runtime path. Verify standalone rendering and asset-only startup without game discovery.
 - [x] Decide ownership before queueing direct or cached indirect work. Report requested and completed routes, member counts, fallback reason, camera, frame and device generation. Require proof of composition before accepting a strict sample. Preserve the ordinary build and existing billboard paths.

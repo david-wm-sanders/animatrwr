@@ -224,26 +224,6 @@ fn large_device() -> WgpuLimits {
 }
 
 #[test]
-fn physical_area_selects_the_next_tier_in_either_orientation() {
-    let policy = BudgetPolicy::ResolutionAware;
-    for (size, mib) in [
-        (UVec2::new(513, 387), 256),
-        (UVec2::new(1920, 1080), 256),
-        (UVec2::new(1920 * 1080 + 1, 1), 512),
-        (UVec2::new(2560, 1440), 512),
-        (UVec2::new(2560 * 1440 + 1, 1), 1024),
-        (uhd::SIZE_4K, 1024),
-        (UVec2::splat(u32::MAX), 1024),
-    ] {
-        for viewport in [size, UVec2::new(size.y, size.x)] {
-            assert_eq!(policy.pool_bytes(viewport), mib * 1024 * 1024);
-            assert_eq!(policy.recovery_bytes(viewport), 2 * mib * 1024 * 1024);
-            assert_eq!(BudgetPolicy::Fixed.pool_bytes(viewport), FIXED_POOL_BYTES);
-        }
-    }
-}
-
-#[test]
 fn tiered_resize_caps_existing_demand_and_charges_padded_tiles() {
     let limits = large_device();
     for side in [4, 8] {

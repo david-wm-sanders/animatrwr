@@ -1,12 +1,29 @@
 //! 9.6B.3E. Exercise the installed plugin exclusively with the bundled arm.
 //! View images are compared in memory. No camera resources survive via the test.
-use super::*;
+use super::{LIMIT, selected};
+use crate::{
+    VoxelPath, VoxelRasterBudget, VoxelRasterCamera, VoxelRasterIssue, VoxelRenderPreferences,
+    VoxelRenderStatus,
+    components::SkeletonData,
+    render::test_support::{
+        camera::{camera_on, render_id, viewport},
+        device,
+        scene::child,
+        screenshot, supervised_with, target, update_until,
+    },
+};
 use crate::{
     VoxelRasterReport,
     plugin_tests::spawn_paused_arm,
     render::raster::audit::{self, inspect},
 };
 use bevy::{camera::Hdr, core_pipeline::tonemapping::DebandDither};
+use bevy::{
+    camera::{Viewport, visibility::RenderLayers},
+    prelude::Camera as BevyCamera,
+    prelude::*,
+};
+use gpu_benchmark::supervision;
 
 // Resizes need separate admission. Finish all of them before requesting
 // the supervisor's final fixed-workload boundary pair.

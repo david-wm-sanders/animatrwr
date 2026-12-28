@@ -21,7 +21,6 @@ use bevy::{
     },
 };
 use bevy_rwr_assets::{VoxelAnimationAsset, VoxelModelAsset};
-pub(crate) use visible::admission;
 
 const SIZE: u32 = 256;
 const CENTRE: usize = 128 * 256 + 128;

@@ -1,7 +1,7 @@
 //! 9.4F.4. Project directly into replay inputs. No Stored component,
 //! surface allocation, dense depth snapshot or oracle is needed to run B.
 use super::*;
-use crate::render::surface::tests::admission::SharedBudget;
+use crate::render::test_support::admission::SharedBudget;
 use measure::{Case, Timed};
 use scale::atlas::producer::Bins;
 

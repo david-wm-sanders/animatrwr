@@ -2,9 +2,9 @@
 //! render-world limits as continuous playback. No allocation on the GPU.
 use super::*;
 
-const MIB: u64 = 1 << 20;
-pub(super) const WINNER_MIB: u64 = 1536;
-pub(super) const TOTAL_MIB: u64 = 3072;
+pub(super) use crate::render::test_support::admission::{
+    MIXED_TOTAL_MIB as TOTAL_MIB, MIXED_WINNER_MIB as WINNER_MIB,
+};
 
 pub(crate) struct MixedView {
     targets: MixedTargets,
@@ -28,10 +28,6 @@ pub(in super::super) struct MixedTargets {
 }
 
 impl SharedBudget {
-    pub(crate) fn mixed() -> Self {
-        Self::new(WINNER_MIB * MIB, TOTAL_MIB * MIB)
-    }
-
     pub(crate) fn hardware_pair(
         &self,
         size: UVec2,

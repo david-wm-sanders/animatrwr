@@ -3,6 +3,7 @@
 mod failures;
 mod resolution;
 use super::*;
+use crate::render::test_support::scene::child;
 use crate::{
     BillboardBuffers, VoxelDraws, components::VoxelModelRef, render::characters::CharacterTable,
 };
@@ -212,15 +213,6 @@ fn resident(app: &mut App, cam: Entity) -> Vec<u8> {
         blake3::hash(&image)
     );
     image
-}
-
-fn child(app: &App, root: Entity) -> Entity {
-    app.world()
-        .get::<Children>(root)
-        .unwrap()
-        .iter()
-        .find(|id| app.world().get::<BillboardDraw>(*id).is_some())
-        .unwrap()
 }
 
 fn exercise_resident(app: &mut App) {

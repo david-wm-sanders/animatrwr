@@ -4,51 +4,27 @@ mod scene;
 use super::*;
 use crate::{
     VoxelRenderStatus,
-    render::surface::tests::{screenshot, target, update_until},
+    render::test_support::{
+        camera::{render_id, viewport},
+        scene::spawn_actor,
+        screenshot, supervised_device, target, update_until,
+    },
 };
 use bevy::{
     camera::{Viewport, visibility::RenderLayers},
     core_pipeline::tonemapping::Tonemapping,
     prelude::Camera as BevyCamera,
 };
-use bevy_rwr_assets::VoxelAnimationAsset;
-use gpu_benchmark::supervision;
-
-fn viewport(x: u32, y: u32, w: u32, h: u32) -> Viewport {
-    Viewport {
-        physical_position: UVec2::new(x, y),
-        physical_size: UVec2::new(w, h),
-        ..default()
-    }
-}
 
 fn camera(app: &mut App, order: isize, rect: Viewport, position: Vec3) -> Entity {
     camera_on(app, order, rect, position, UVec2::new(384, 224))
 }
 
+// Only the experimental host reads Route.
 fn camera_on(app: &mut App, order: isize, rect: Viewport, position: Vec3, size: UVec2) -> Entity {
-    let image = target(app, size.x, size.y);
-    app.world_mut()
-        .spawn((
-            Camera3d {
-                depth_texture_usages: (wgpu::TextureUsages::RENDER_ATTACHMENT
-                    | wgpu::TextureUsages::TEXTURE_BINDING)
-                    .into(),
-                ..default()
-            },
-            BevyCamera {
-                order,
-                viewport: Some(rect),
-                clear_color: Color::BLACK.into(),
-                ..default()
-            },
-            image,
-            Msaa::Sample4,
-            Tonemapping::None,
-            Route::After,
-            Transform::from_translation(position).looking_at(Vec3::ZERO, Vec3::Y),
-        ))
-        .id()
+    let entity = crate::render::test_support::camera::camera_on(app, order, rect, position, size);
+    app.world_mut().entity_mut(entity).insert(Route::After);
+    entity
 }
 
 fn actor(app: &mut App, time: f32) -> Entity {
@@ -65,35 +41,6 @@ fn actor_with(app: &mut App, model: VoxelModelAsset, time: f32) -> Entity {
         .clip
         .clone();
     spawn_actor(app, model, clip, time)
-}
-
-fn spawn_actor(app: &mut App, model: VoxelModelAsset, clip: AnimationClip, time: f32) -> Entity {
-    let transform = Transform::from_translation(-model.rest_pose_center);
-    let clips = VoxelAnimationAsset {
-        clips: vec![clip],
-        name_to_index: [("running".into(), 0)].into_iter().collect(),
-    };
-    let world = app.world_mut();
-    let asset = world.resource_mut::<Assets<VoxelModelAsset>>().add(model);
-    let anim = world
-        .resource_mut::<Assets<VoxelAnimationAsset>>()
-        .add(clips);
-    crate::spawn_voxel_character_with_playback(
-        &mut world.commands(),
-        asset,
-        anim,
-        transform,
-        crate::components::AnimationPlayer {
-            clip_name: "running".into(),
-            time,
-            playing: false,
-            speed: 1.,
-        },
-    )
-}
-
-fn render_id(app: &App, cam: Entity) -> Entity {
-    app.world().get::<RenderEntity>(cam).unwrap().id()
 }
 
 fn route(app: &App, cam: Entity) -> Route {
@@ -296,16 +243,4 @@ fn install_host(app: &mut App, gpu: RenderResources) {
             clip,
         },
     );
-}
-
-fn supervised_device(configure: impl FnOnce(&mut App, RenderResources), run: fn(&mut App)) {
-    assert!(std::env::var_os("RWR_GPU_GUARD").is_some());
-    let gpu = device();
-    let mut app = supervised_with(&gpu, |app| configure(app, gpu.clone()));
-    supervision::admit(&mut app, "startup").unwrap();
-    app.update();
-    supervision::admit_timing(&mut app, "offscreen-views").unwrap();
-    supervision::boundary(&mut app, "before").unwrap();
-    run(&mut app);
-    supervision::boundary(&mut app, "after").unwrap();
 }

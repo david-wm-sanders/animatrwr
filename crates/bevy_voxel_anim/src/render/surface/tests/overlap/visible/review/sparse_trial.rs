@@ -3,13 +3,13 @@ mod controls;
 mod correctness;
 mod integration;
 mod motion;
-pub(crate) use motion::shared as admission;
 mod outlines;
 mod readback;
 mod uhd;
 use super::*;
+pub(super) use crate::render::test_support::admission::SharedBudget;
 use bevy::render::renderer::RenderQueue;
-pub(super) use motion::{Demand, SharedBudget};
+pub(super) use motion::Demand;
 
 #[derive(Resource)]
 pub(super) struct BeforeSort {

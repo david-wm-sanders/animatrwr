@@ -1,10 +1,8 @@
 //! One isolated GPU submission per sample. Prepare and verify outside the
 //! interval. Replay the same posed centres for both depth strategies.
 use super::*;
-use bevy::{
-    render::{RenderPlugin, render_resource::BufferDescriptor},
-    window::ExitCondition,
-};
+use crate::render::test_support::supervised_with;
+use bevy::render::render_resource::BufferDescriptor;
 use gpu_benchmark::supervision;
 
 const MARKS: u32 = 6;
@@ -13,42 +11,6 @@ const SAMPLES: u32 = 48;
 
 pub(super) fn supervised(gpu: &RenderResources) -> App {
     supervised_with(gpu, |_| {})
-}
-
-pub(super) fn supervised_with(gpu: &RenderResources, configure: impl FnOnce(&mut App)) -> App {
-    let mut app = App::new();
-    app.add_plugins((
-        MinimalPlugins,
-        TransformPlugin,
-        bevy::diagnostic::DiagnosticsPlugin,
-        bevy::input::InputPlugin,
-        WindowPlugin {
-            primary_window: None,
-            exit_condition: ExitCondition::DontExit,
-            ..default()
-        },
-        AssetPlugin::default(),
-        RenderPlugin {
-            render_creation: gpu.clone().into(),
-            ..default()
-        },
-        ImagePlugin::default(),
-        bevy::mesh::MeshPlugin,
-        bevy::camera::CameraPlugin,
-        bevy::light::LightPlugin,
-        bevy::core_pipeline::CorePipelinePlugin,
-        bevy::pbr::PbrPlugin::default(),
-        bevy::gizmos::GizmoPlugin,
-    ));
-    configure(&mut app);
-    let profile = app.is_plugin_added::<bevy::render::diagnostic::RenderDiagnosticsPlugin>();
-    gpu_benchmark::install(&mut app, profile);
-    while app.plugins_state() == bevy::app::PluginsState::Adding {
-        bevy::tasks::tick_global_task_pools_on_main_thread();
-    }
-    app.finish();
-    app.cleanup();
-    app
 }
 
 // Change only the distribution of XY. All candidates tie so every point

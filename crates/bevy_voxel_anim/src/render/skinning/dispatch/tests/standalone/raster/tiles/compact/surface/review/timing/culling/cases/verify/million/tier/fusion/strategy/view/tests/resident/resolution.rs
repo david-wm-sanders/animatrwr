@@ -1,78 +1,10 @@
 //! Compare the same physical viewport on a full and a padded target.
 //! One supervised process per size, colour format and origin.
 use super::*;
-mod plugin;
 use crate::point_pool::tests::read_range;
-
-struct Shot {
-    cam: Entity,
-    size: UVec2,
-    origin: UVec2,
-    stride: usize,
-    hdr: bool,
-}
+use crate::render::test_support::camera::Shot;
 
 impl Shot {
-    fn new(app: &mut App) -> Self {
-        let width: u32 = std::env::var("RWR_VIEW_WIDTH").unwrap().parse().unwrap();
-        assert!(matches!(width, 320 | 1920 | 2560 | 3840));
-        let size = UVec2::new(width, width * 9 / 16);
-        let offset = std::env::var_os("RWR_VIEW_OFFSET").is_some();
-        let origin = if offset {
-            UVec2::new(16, 8)
-        } else {
-            UVec2::ZERO
-        };
-        // Keep the SDR readback row aligned to 256 bytes.
-        let backing = if offset {
-            size + UVec2::new(64, 16)
-        } else {
-            size
-        };
-        let cam = camera_on(
-            app,
-            0,
-            viewport(origin.x, origin.y, width, size.y),
-            Vec3::Z * 100.,
-            backing,
-        );
-        let hdr = std::env::var_os("RWR_VIEW_HDR").is_some();
-        if hdr {
-            app.world_mut().entity_mut(cam).insert((
-                bevy::camera::Hdr,
-                bevy::core_pipeline::tonemapping::DebandDither::Disabled,
-            ));
-        }
-        app.world_mut().entity_mut(cam).insert(Route::Before);
-        Self {
-            cam,
-            size,
-            origin,
-            stride: backing.x as usize,
-            hdr,
-        }
-    }
-
-    fn first(&self) -> usize {
-        (self.origin.y as usize * self.stride + self.origin.x as usize) * 4
-    }
-
-    fn crop(&self, pixels: &[u8], label: &str) -> Vec<u8> {
-        let mut crop = Vec::with_capacity(self.size.element_product() as usize * 4);
-        for y in 0..self.size.y as usize {
-            let start = self.first() + y * self.stride * 4;
-            crop.extend_from_slice(&pixels[start..start + self.size.x as usize * 4]);
-        }
-        eprintln!(
-            "viewport,{},{},{},{label},{}",
-            self.size.x,
-            self.hdr,
-            self.origin.x,
-            blake3::hash(&crop)
-        );
-        crop
-    }
-
     // Read in multiples of 8 rows so each strip contains complete tiles.
     // At 4K, a staging buffer for 128 rows is 15 MiB.
     // Green is behind the actor. The 50% red pane moves from behind to in
@@ -193,6 +125,7 @@ fn exercise(app: &mut App) {
     let root = actor(app, 0.);
     let shot = Shot::new(app);
     let cam = shot.cam;
+    app.world_mut().entity_mut(cam).insert(Route::Before);
     update_until(app, |app| {
         app.world().get::<SkeletonData>(root).is_some() && route(app, cam) == Route::Before
     });

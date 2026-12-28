@@ -120,7 +120,7 @@ impl Directory {
 
 pub(super) struct Pages {
     size: UVec2,
-    _lease: crate::render::surface::tests::admission::Lease,
+    _lease: crate::render::test_support::admission::Lease,
     offsets: Buffer,
     regions: Buffer,
     hits: Buffer,

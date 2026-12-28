@@ -2,7 +2,7 @@
 //! device runs prove the fallback without compiling unsupported shaders.
 mod view;
 use super::*;
-use bevy::render::{renderer::initialize_renderer, settings::WgpuSettings};
+use crate::render::test_support::device;
 use scale::atlas::live::stream::offsets::OffsetVariants;
 use wgpu::Features;
 
@@ -555,42 +555,6 @@ fn profile_pose_scale() {
             }
         }
     });
-}
-
-fn device() -> RenderResources {
-    let waves = Features::SUBGROUP | Features::SUBGROUP_BARRIER | Features::SUBGROUP_VERTEX;
-    let disabled = match std::env::var("RWR_STRATEGY_DISABLE").as_deref() {
-        Err(std::env::VarError::NotPresent) => Features::empty(),
-        Ok("waves") => waves,
-        Ok(mode @ ("packed" | "all")) => {
-            let packed = Features::SHADER_INT64
-                | Features::TEXTURE_INT64_ATOMIC
-                | Features::SHADER_INT64_ATOMIC_ALL_OPS
-                | Features::SHADER_INT64_ATOMIC_MIN_MAX;
-            if mode == "all" {
-                packed | waves
-            } else {
-                packed
-            }
-        }
-        _ => panic!("expected waves, packed or all"),
-    };
-    let settings = WgpuSettings {
-        disabled_features: (!disabled.is_empty()).then_some(disabled),
-        ..default()
-    };
-    let gpu = bevy::tasks::block_on(initialize_renderer(
-        settings.backends.unwrap(),
-        None,
-        &settings,
-    ));
-    assert!(!gpu.0.features().intersects(disabled));
-    eprintln!(
-        "strategy_device,{:?},{:?},{disabled:?}",
-        gpu.3.get_info(),
-        settings.dx12_shader_compiler
-    );
-    gpu
 }
 
 #[test]

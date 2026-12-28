@@ -1750,7 +1750,7 @@ The [CPU tests](../../../crates/bevy_voxel_anim/src/render/surface/tests/overlap
 - [x] Charge the atlas, packed outputs, camera, bins and any [mesh fragments](plan_00037_unified_transparency.md#stage-3--merge-by-sample) separately. Count reused storage once and keep pending releases charged until GPU completion.
 - [x] Test overlapping cameras, exact limits, failed replacement, resize and shrinking with the [basic hybrid](#3e4-decision).
 
-**6B implementation · `3559b0f` plus trial changes.** The [shared budget](../../../crates/bevy_voxel_anim/src/render/surface/tests/overlap/visible/review/sparse_trial/motion/shared.rs) lives in the test render world. Set both byte limits with `SharedBudget::new` before creating trial views. These provisional defaults are for evaluation at Checkpoint C.
+**6B implementation · `3559b0f` plus trial changes.** The [shared budget](../../../crates/bevy_voxel_anim/src/render/test_support/admission.rs) lives in the test render world. Set both byte limits with `SharedBudget::new` before creating trial views. These provisional defaults are for evaluation at Checkpoint C.
 
 | Limit | Trial default | What counts |
 | --- | ---: | --- |
@@ -1761,7 +1761,7 @@ Admission checks both limits before allocating winners. A refused replacement le
 
 The 4K four-layer CPU case models about 3,480 MiB during timing and 5,505 MiB with a full winner readback. The second path exceeds the provisional total even though the winners fit. These figures describe the trial allocations only. Keep the [6A supervisor estimate](#6a--admission) separate for remaps, verification copies, replacement overlap and other process costs. Neither limit guarantees physical VRAM availability.
 
-**Verification.** Six [CPU tests](../../../crates/bevy_voxel_anim/src/render/surface/tests/overlap/visible/review/sparse_trial/motion/shared/tests.rs) cover concurrent camera reservations, pending releases, reuse, 60-frame hybrid shrink and regrowth, exact limits, overflow and readback pressure. `cargo fmt --all --check`, `cargo clippy --locked -p bevy_voxel_anim --all-targets -- -D warnings` and `cargo test --locked --release -p bevy_voxel_anim --lib` passed with 120 tests and 71 ignored. No GPU runs or viewer changes. Simultaneous camera lifetimes were simulated on the CPU.
+**Verification.** Six CPU tests for [trial layouts](../../../crates/bevy_voxel_anim/src/render/surface/tests/overlap/visible/review/sparse_trial/motion/shared/tests.rs) and [shared accounting](../../../crates/bevy_voxel_anim/src/render/test_support/admission/tests.rs) cover concurrent camera reservations, pending releases, reuse, 60-frame hybrid shrink and regrowth, exact limits, overflow and readback pressure. `cargo fmt --all --check`, `cargo clippy --locked -p bevy_voxel_anim --all-targets -- -D warnings` and `cargo test --locked --release -p bevy_voxel_anim --lib` passed with 120 tests and 71 ignored. No GPU runs or viewer changes. Simultaneous camera lifetimes were simulated on the CPU.
 
 ### 6C — Recovery
 

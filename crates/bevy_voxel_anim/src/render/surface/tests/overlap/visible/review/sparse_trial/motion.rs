@@ -8,9 +8,9 @@ mod overlap;
 mod policy;
 mod recovery;
 use recovery::{Attempt, FrameError, Recovery};
-pub(crate) mod shared;
+mod shared;
 use super::*;
-pub(in super::super) use shared::SharedBudget;
+use crate::render::test_support::admission::{BudgetPolicy, FIXED_POOL_BYTES};
 use shared::Work;
 use std::sync::{Arc, OnceLock};
 
@@ -52,35 +52,7 @@ impl Demand {
     }
 }
 
-// The control keeps its original supervisor estimates. Larger ceilings
-// require an explicit trial and never determine the starting allocation.
-const FIXED_POOL_BYTES: u64 = 256 * 1024 * 1024;
 const FIXED_RECOVERY_BYTES: u64 = 2 * FIXED_POOL_BYTES;
-
-#[derive(Clone, Copy)]
-enum BudgetPolicy {
-    Fixed,
-    ResolutionAware,
-}
-
-impl BudgetPolicy {
-    // Use physical area so rotating a viewport cannot change its budget.
-    // Both dimensions are u32, so their product always fits in u64.
-    fn pool_bytes(self, size: UVec2) -> u64 {
-        let pixels = u64::from(size.x) * u64::from(size.y);
-        match self {
-            Self::Fixed => FIXED_POOL_BYTES,
-            Self::ResolutionAware if pixels <= 1920 * 1080 => FIXED_POOL_BYTES,
-            Self::ResolutionAware if pixels <= 2560 * 1440 => 2 * FIXED_POOL_BYTES,
-            Self::ResolutionAware => 4 * FIXED_POOL_BYTES,
-        }
-    }
-
-    // Only a failed reservation can use this temporary dense buffer.
-    fn recovery_bytes(self, size: UVec2) -> u64 {
-        2 * self.pool_bytes(size)
-    }
-}
 
 #[derive(Debug, PartialEq)]
 enum Storage {

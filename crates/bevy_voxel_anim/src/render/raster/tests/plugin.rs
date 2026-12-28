@@ -1,10 +1,18 @@
 //! Only the ordinary plugin is installed. There is no Host, research
 //! adapter, bench-only render system or readback in the production path.
 mod lifetime;
-use super::*;
 use crate::{
     VoxelPath, VoxelRasterBudget, VoxelRasterCamera, VoxelRasterIssue, VoxelRenderPreferences,
 };
+use crate::{
+    VoxelRenderStatus,
+    render::test_support::{
+        camera::Shot,
+        scene::{self, running_cowboy, spawn_actor},
+        screenshot, supervised_device, update_until,
+    },
+};
+use bevy::prelude::*;
 
 const LIMIT: u64 = 4 << 30;
 

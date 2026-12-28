@@ -6,7 +6,6 @@ mod occupancy;
 mod output;
 mod profile;
 mod sparse_trial;
-pub(crate) use sparse_trial::admission;
 
 use super::*;
 use crate::{

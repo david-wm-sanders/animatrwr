@@ -8,7 +8,6 @@ use dispatch::Dispatch;
 mod gather;
 mod reuse;
 mod review;
-pub(crate) use review::admission;
 mod sparse;
 mod tiles;
 use super::{

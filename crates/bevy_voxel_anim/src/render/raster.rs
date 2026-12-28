@@ -476,6 +476,7 @@ pub(super) fn register(app: &mut App) {
 
 #[cfg(test)]
 mod tests {
+    mod plugin;
     use super::*;
 
     #[test]

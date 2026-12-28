@@ -1,6 +1,6 @@
 # animatrwr — Archive renderer research and retain regression coverage
 
-**Status** — [Checkpoint A approved](#restoration-results) · Stage 3 next · [Plan 27 Stage 2.6](plan_00027_point_cloud_render_strategies.md#stage-26--build-ultra-into-every-release) signed off · Baseline `9e86b55`
+**Status** — [Checkpoint A approved](#restoration-results) · Stage 3 in progress · [Plan 27 Stage 2.6](plan_00027_point_cloud_render_strategies.md#stage-26--build-ultra-into-every-release) signed off · Baseline `9e86b55`
 
 Make [the renderer](../../crates/bevy_voxel_anim/src/render/) easier to navigate and maintain. Preserve the experiments in a reproducible source snapshot **(A)** and keep a smaller, permanent regression suite beside the code it protects **(C)**. Defer a [separate research crate (B)](#future-research) until a new experiment needs it.
 
@@ -12,7 +12,7 @@ Use the accepted squash commit on `main` as the cleanup baseline. Preserve the c
 | --- | --- | --- |
 | [1](#stage-1--classify-the-research) | Inventory and coverage map | Complete |
 | [2](#stage-2--preserve-the-source) | A · Verified source archive | Complete · Checkpoint A approved |
-| [3](#stage-3--rescue-the-regression-suite) | C · Shallow tests and shared fixtures | Next · Checkpoint B |
+| [3](#stage-3--rescue-the-regression-suite) | C · Shallow tests and shared fixtures | [Plugin checks](#stage-3a--plugin-regressions) and [shared admission](#stage-3b--shared-admission) complete · Shader and layout checks next · Checkpoint B pending |
 | [4](#stage-4--retire-experiments-in-batches) | Remove approved research and repair references | Pending |
 | [5](#stage-5--verify-and-review) | Behaviour, coverage and maintenance comparison | Pending · Checkpoint C |
 
@@ -85,13 +85,49 @@ Move one family at a time while the old controls still work. Prefer tests beside
 | `skinning/tests` | Packed decoding, pose addressing, CPU/GPU parity, dispatch limits and recovery |
 | `surface/tests` | Ownership, opacity, depth, outlines, camera proximity and fallback |
 | `raster/tests` | Coverage, admission, composition, missing capabilities, budgets and camera lifetime |
-| `test_support` | Shared scene setup, readback, image comparison and supervised device helpers |
+| `test_support` | Shared scene setup, readback, image comparison, admission accounting and supervised device helpers |
 
-- [ ] Rescue the five plugin checks buried under `…/resident/resolution/plugin` first. Preserve late camera activation, resize, removal, multiple views and resource replacement. Keep [Plan 39’s fade checks](archive/plan_00039_compute_camera_fade.md#39c-results--based-on-2f8c888) and the unmarked-camera allocation assertions.
+- [x] Rescue the five plugin checks buried under `…/resident/resolution/plugin` first. Preserve late camera activation, resize, removal, multiple views and resource replacement. Keep [Plan 39’s fade checks](archive/plan_00039_compute_camera_fade.md#39c-results--based-on-2f8c888) and the unmarked-camera allocation assertions.
 - [ ] Separate current shader and layout checks from superseded implementations. Keep reusable correctness references where they catch failures that image hashes alone miss. Preserve useful CPU-only tests in the ordinary suite.
 - [ ] Run each successor against the same inputs and expected results. Update exact test filters and supervisor callers. Keep private access narrow and avoid expanding the public renderer API for historical probes.
 
 **Checkpoint B** — Review the old-to-new coverage map and parity results. Agree on the removal batches before deleting any remaining experiments.
+
+### Stage 3A — Plugin regressions
+
+- [x] Move the [three activation and fallback tests](../../crates/bevy_voxel_anim/src/render/raster/tests/plugin.rs) and [two lifetime tests](../../crates/bevy_voxel_anim/src/render/raster/tests/plugin/lifetime.rs) out of the experimental resolution harness. Share [offscreen test support](../../crates/bevy_voxel_anim/src/render/test_support.rs) with the older fixtures. Keep experimental camera routing in the research modules.
+- [x] Compare ordinary and diagnostic inventories with `9e86b55`. Permit only the five module path changes.
+- [x] Run the moved tests and the four fade modes under supervision on Vulkan and DX12. Compare each backend against its own Plan 27 results.
+
+**Reproduction.** Build with `cargo test --release --locked -p bevy_voxel_anim --lib --no-run --features bevy/statically-linked-dxc`. Use the [supervisor](../skills/benchmark-lab-bench/SKILL.md#compare-deterministic-captures) for one case per process with `--ignored --exact --nocapture --test-threads=1`. Prefix the following filters with `render::raster::tests::plugin::`. Set `RWR_VIEW_HDR=1`, `RWR_VIEW_OFFSET=1` and `RWR_VIEW_WIDTH=320` for the plugin checks.
+
+| Filter | Cases and inputs |
+| --- | --- |
+| `verify_bevy_plugin` | Bundled arm, late activation, budget fallback and recovery |
+| `verify_bevy_plugin_camera` | Set `RWR_DIR` to the game root. Test widths 320 and 1920 with clean, opaque, rear and front panels. |
+| `verify_bevy_plugin_fallback` | Set `RWR_STRATEGY_DISABLE` to `packed` or `waves` for this test only. |
+| `lifetime::verify_bevy_plugin_lifetimes` | Independent cameras, resize, marker removal and teardown |
+| `lifetime::verify_bevy_plugin_recovery` | Warm-up, fresh reports and resource replacement |
+
+Clear the view overrides for `render::surface::tests::proximity::recovery::camera_fade_recovery`. Use case labels `fade-low`, `fade-medium`, `fade-high` and `fade-ultra`.
+
+**Results based on `139e9cb`.** All 22 supervised runs passed and recovered. The 16 camera crops and eight 15-position fade sweeps matched the [pre-move BLAKE3 hashes](ref/plan_00042_plugin_hashes.csv) from `target/ultra-27/63fbe4a/`. Use these for the current offset views. The older Plan 25 manifest predates the change at 320 × 180. Both lifetime runs settled at zero live raster views.
+
+The locked plugin tests passed in ordinary debug (299), debug with `visibility-probe` (302) and release with static DXC (299). Each build listed 227 ignored tests. Both debug inventories matched after substituting the new module prefix. Workspace formatting and strict plugin library Clippy passed. Test Clippy reported 41 warnings, none in the new modules. Local logs are in `target/renderer-cleanup/139e9cb/`.
+
+The move adds 91 Rust lines for standalone test support, imports and compatibility with the existing experiments. No production code or public API changed.
+
+### Stage 3B — Shared admission
+
+- [x] Extract the [shared test budget](../../crates/bevy_voxel_anim/src/render/test_support/admission.rs), allocation leases, resolution tiers and mixed-view limits. Import the account directly in the stored and on-demand raster fixtures. Remove the five surface re-exports.
+- [x] Move the attachment, overflow and physical-area checks into [independent CPU tests](../../crates/bevy_voxel_anim/src/render/test_support/admission/tests.rs). Cover reuse after completion, account identity, size mismatch and per-view refusal without allocating GPU memory.
+- [x] Compare both plugin test inventories and run all ordinary and diagnostic CPU checks.
+
+**Results based on `139e9cb` with 3A applied.** Ran `cargo test --locked -p bevy_voxel_anim --lib --no-run` with and without `--features visibility-probe`, then listed and ran both binaries. All 301 ordinary and 304 diagnostic tests passed, including 13 focused accounting and layout checks. Against 3A, three test paths moved and two tests were added. Both ignored lists remained at 227 with identical names. See `target/renderer-cleanup/139e9cb-3b/`.
+
+`cargo fmt --all --check` and strict plugin library Clippy passed. Test Clippy retained 41 warnings. This step changes CPU-side test accounting only. No additional GPU captures were needed.
+
+The [sparse trial adapter](../../crates/bevy_voxel_anim/src/render/surface/tests/overlap/visible/review/sparse_trial/motion/shared.rs) still prices its layouts, passes a previous lease only for tiled storage and reports driver allocations. Its five layout-dependent tests retain coverage of retries, reuse, shrink and regrowth, device limits and 4K readback. The stored-versus-hardware comparison still needs `mixed.rs` for `hardware_pair`. Keep that fixture until its comparison has a successor.
 
 ## Stage 4 — Retire experiments in batches
 

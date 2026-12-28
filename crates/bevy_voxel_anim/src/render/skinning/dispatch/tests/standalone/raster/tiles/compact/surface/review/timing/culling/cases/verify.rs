@@ -5,6 +5,7 @@ mod million;
 mod paged;
 mod preflight;
 use super::*;
+use crate::render::test_support::scene::running_cowboy;
 
 #[test]
 fn depth_filter_uses_packed_surface_inputs() {
@@ -279,16 +280,6 @@ fn compare(
             }
         }
     }
-}
-
-fn running_cowboy() -> (VoxelModelAsset, AnimationClip) {
-    let root =
-        PathBuf::from(std::env::var_os("RWR_DIR").unwrap()).join("media/packages/vanilla/models");
-    let xml = |name| std::fs::read_to_string(root.join(format!("{name}.xml"))).unwrap();
-    let model = parse_voxel_model(&xml("soldier_cowboy_pink")).unwrap();
-    let anim = parse_animation_asset(&xml("soldier_animations")).unwrap();
-    let clip = &anim.clips[anim.name_to_index["running"]];
-    (model, clip.clone())
 }
 
 fn pairs<'a>(

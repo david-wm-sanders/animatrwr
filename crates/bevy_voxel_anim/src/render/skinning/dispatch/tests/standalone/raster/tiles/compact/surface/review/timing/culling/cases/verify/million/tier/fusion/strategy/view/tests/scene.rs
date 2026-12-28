@@ -1,6 +1,7 @@
 //! Check every lane before MSAA resolve. The reference is the same pose
 //! without a wall. Each raw winner must survive or disappear as a unit.
 use super::*;
+pub(super) use crate::render::test_support::scene::{panel, ready};
 use bevy::camera::Hdr;
 use bevy::core_pipeline::Skybox;
 use bevy::pbr::StandardMaterial;
@@ -124,31 +125,6 @@ impl Audit {
     }
 }
 
-pub(super) fn panel(app: &mut App, translation: Vec3, colour: Color, blend: bool) -> Entity {
-    let w = app.world_mut();
-    let mesh = w
-        .resource_mut::<Assets<Mesh>>()
-        .add(Rectangle::new(256., 256.));
-    let material = w
-        .resource_mut::<Assets<StandardMaterial>>()
-        .add(StandardMaterial {
-            base_color: colour,
-            unlit: true,
-            alpha_mode: if blend {
-                AlphaMode::Blend
-            } else {
-                AlphaMode::Opaque
-            },
-            ..default()
-        });
-    w.spawn((
-        Mesh3d(mesh),
-        MeshMaterial3d(material),
-        Transform::from_translation(translation),
-    ))
-    .id()
-}
-
 fn skybox(app: &mut App, cam: Entity) {
     let mut image = Image::new_fill(
         wgpu::Extent3d {
@@ -171,25 +147,6 @@ fn skybox(app: &mut App, cam: Entity) {
         brightness: 500.,
         ..default()
     });
-}
-
-// An independently compiled Bevy material or skybox can lag camera setup.
-pub(super) fn ready(app: &mut App, cam: Entity, ok: impl Fn(&[u8]) -> bool) -> Vec<u8> {
-    for attempt in 0..50 {
-        let pixels = screenshot(app, cam);
-        if attempt == 49 {
-            eprintln!(
-                "missing panel: corner {:?}, centre {:?}",
-                &pixels[..4],
-                &pixels[PIXELS * 2..PIXELS * 2 + 4]
-            );
-        }
-        if ok(&pixels) {
-            return pixels;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(10));
-    }
-    panic!("missing mesh or skybox");
 }
 
 fn panels(app: &mut App, cam: Entity) -> Audit {

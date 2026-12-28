@@ -10,7 +10,7 @@ mod measure;
 mod producer;
 use super::*;
 
-use crate::render::surface::tests::admission::Lease;
+use crate::render::test_support::admission::Lease;
 
 fn audit_source(cached: bool) -> String {
     let reads = if cached { CACHED } else { DIRECT };
