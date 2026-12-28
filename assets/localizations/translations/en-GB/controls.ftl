@@ -126,8 +126,91 @@ view-toggle-controls = Hide or restore controls
 language-picker = Language
 # Write the language name in its own language, as shown in the language picker.
 language-name = English (UK)
-language-no-alternatives = No other languages installed
+language-system = System language
+language-choice-hint = Choose a language or follow the system.
 language-switch-failed = Could not load the language
+
+## Viewer settings
+## The saved value can differ from a temporary command-line choice.
+
+settings-title = Settings
+settings-interface = Interface
+settings-panel-opacity = HUD panel opacity (%)
+settings-help-seconds = Control help (s)
+settings-notice-seconds = Notifications (s)
+settings-statistics = Frame and voxel statistics
+settings-reset-interface = Reset interface
+settings-help-sample = This is how long control help stays visible.
+settings-notice-sample = This is a sample notification.
+
+## Playback settings
+
+settings-playback = Playback
+settings-playback-speed = Speed (%)
+settings-transition-seconds = Cross-fade (s)
+settings-looping = Loop one-shots on launch
+settings-start-paused = Start paused
+settings-playback-hint = Apply changes speed now and sets the next cross-fade. Zero seconds switches instantly. Looping and pause settings take effect next launch.
+settings-reset-playback = Reset playback
+
+## Appearance settings
+
+settings-appearance = Appearance
+settings-background = Background
+settings-outlines = Outlines
+settings-ink = Outline colour
+settings-red = Red
+settings-green = Green
+settings-blue = Blue
+settings-thickness = Thickness (%)
+settings-minimum-width = Minimum (px)
+settings-maximum-width = Maximum (px)
+settings-standard-widths = Standard outlines · Pixel limits apply after scaling. Edges use quarter-pixel steps.
+settings-reset-appearance = Reset appearance
+settings-window-size = Window size
+settings-graphics = Graphics
+settings-graphics-auto = Auto
+settings-graphics-low = Low
+settings-graphics-medium = Medium
+settings-graphics-high = High
+settings-graphics-ultra = Ultra
+settings-graphics-active = Active
+settings-graphics-saved = Saved
+settings-graphics-restart = Changes take effect on restart.
+settings-graphics-unavailable = Ultra is unavailable in this build. Its fallback is High.
+settings-graphics-wait = Waiting for a frame
+settings-reset-display = Reset display
+settings-orbit-speed = Orbit speed (%)
+settings-zoom-speed = Key and button zoom (%)
+settings-wheel-speed = Wheel zoom (%)
+settings-drag-speed = Drag sensitivity (%)
+settings-invert-drag = Invert vertical drag
+settings-walk-speed = LAB BENCH walking speed (%)
+settings-shift-speed = Shift multiplier (×)
+settings-fade = Fade nearby characters
+settings-hidden = Hidden (units)
+settings-opaque = Fully opaque (units)
+settings-inherited = Inherited
+settings-pinned = Override
+# $value (String)
+settings-default = Default { $value }
+settings-launch = Command line takes priority this session.
+settings-inactive = Fading needs Medium direct or indirect, High or Ultra.
+settings-reset = Reset
+settings-reset-range = Reset distances
+settings-reset-camera = Reset camera
+settings-reset-all = Reset tabs
+settings-apply = Apply
+settings-cancel = Cancel
+settings-retry = Retry
+settings-saved = Preferences saved
+settings-disabled = Preview only. Restart without --no-settings to save.
+settings-blocked = Preview only. Check settings.toml and restart.
+settings-changed = Settings changed on disk. Cancel and restart to reload.
+settings-write-failed = Could not save. Check file permissions and retry.
+settings-autosave-changed = Choices not saved. Settings changed on disk. Restart to reload.
+settings-autosave-failed = Choices not saved. Check file permissions.
+settings-invalid = Cannot edit safely. Check the sections in settings.toml.
 
 ## Keyboard help
 

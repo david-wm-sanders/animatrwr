@@ -15,13 +15,42 @@ The [viewer](../src/plugins/viewer/) owns input, Feathers UI and Fluent messages
 | CameraInput | Held directions, modifiers, right drag and wheel motion |
 | Toolbar | Focused button activation, including Space before playback |
 | Picker | Modal navigation, selection, cancellation and scrolling |
-| Menu | Help, language, surface opacity and quit dialogs |
+| Menu | Help, language, surface opacity, settings and quit dialogs |
 
 Search and dialogs have exclusive ownership. Native text input handles typing, clipboard and IME. The [picker](../src/plugins/viewer/input/picker.rs) preserves key order, repeats for navigation and Shift+Tab. Quit requires a fresh Y or a deliberate click on Yes. An unrelated key cancels, even when Y arrives in the same frame. On focus loss or a timed run, all interactive contexts switch off. Timed LAB BENCH independently aborts on a fresh key press.
 
 Panels block wheel input and new camera drags. Once a right-drag is moving the camera, it continues across panels and suppresses hover help until release. The [motion adapter](../src/plugins/viewer/input/motion.rs) prevents held directions leaking into a new context. [Camera systems](../src/plugins/viewer/camera.rs) use the resulting frame. Keep a single owner for each gesture.
 
+Apply [movement rates](../src/plugins/viewer/settings/movement.rs) in the camera controllers after input collection. Keys and buttons already supply elapsed seconds. Wheel steps and pointer deltas are independent of elapsed time and Shift. In LAB BENCH the wheel adjusts the session multiplier on top of the saved walking speed. Keep the camera pose and multiplier intact when applying settings.
+
 The [opacity panel](../src/plugins/viewer/ui/tools/menu/opacity.rs) uses Feathers activation and slider changes for both keyboard and pointer input. It sends `OpacityAction` messages to the [viewer clock](../src/plugins/viewer/opacity.rs). Refresh widget values from that clock after `UpdatePreview` so automatic progress never triggers a manual scrub.
+
+## Maintain viewer settings
+
+The [user guide](../README.md#viewer-settings) lists file locations, preview behaviour and recovery. The viewer embeds [settings.default.toml](../assets/settings.default.toml) at compile time. Rebuild after edits. Distribution requires no loose TOML file. Only interactive startup resolves Bevy’s `preferences_dir()/animatrwr/settings.toml` under Local AppData, the Linux config directory or macOS Preferences. Package commands, CLI rendering and timed benchmarks skip lookup entirely.
+
+Resolve each field in order from embedded defaults, then saved overrides, then explicit launch flags. A reset removes the override so the next release can change the default. Preserve explicit overrides even when they match the current default.
+
+The [settings menu](../src/plugins/viewer/ui/tools/menu/settings.rs) is available when the interactive host supplies `ViewerSettings`. Keep saved preferences, explicit launch overrides and the live preview separate. Start each edit at `Edit::Keep`. Use `Edit::Set` for an explicit choice and `Edit::Reset` to inherit future defaults. Only Apply commits the draft. Dismissal rolls back the preview and Reset tabs covers just the fields in the menu.
+
+Send [`Remember`](../src/plugins/viewer/settings/autosave.rs) from deliberate bone colour and skeleton actions or after a globe choice succeeds. Observing resource changes would also pick up startup and capture setup. The queue waits one second in real time after the last action and flushes on normal exit. Apply merges pending choices into the same sparse write. Timers and exit never include a draft. Keep the shared writer’s checks for external edits and blocked files.
+
+The [interactive request](../src/cli/view.rs) loads the settings document once before graphics validation. Pass that same snapshot to the viewer. The graphics button edits the next launch, while the active label uses completed camera reports. Each [settings tab](../src/plugins/viewer/ui/tools/menu/settings/widgets.rs) keeps its own scroll area and last focused field. Keep Apply, Cancel and errors outside the tab pages.
+
+Use the same bounds for sliders, TOML validation and saving. The [Interface controls](../src/plugins/viewer/settings/feedback.rs) preview a live `Feedback` resource. Keep the statistics preference independent of H and the globe independent of Reset interface. The timing samples use the popup fade curve and real time, including while paused. Leave error feedback readable even at the shortest notice setting.
+
+Keep [Playback](../src/plugins/viewer/settings/playback.rs) edits in the draft until Apply. Set the rate on existing and newly spawned players. Leave the requested startup timestamp and paused frame steps in their original units. Both clip shortcuts and search use [the same transition duration](../src/plugins/viewer/controls.rs). Restore looping and start paused once at launch because enabling looping can restart a finished clip.
+
+The [Appearance tab](../src/plugins/viewer/settings/appearance.rs) previews the clear colour and shared outline settings. Keep Standard pixel limits stored when Classic is active. F12 freezes Classic ink and thickness with a transparent background. Keep CLI exports independent of the interactive snapshot.
+
+### Add a preference safely
+
+1. Add a commented default and a typed field in the [settings document](../src/plugins/viewer/settings.rs). Tables merge recursively, including `[outlines.standard]`. Arrays such as `fade_range` replace a whole value. Validate the merged document even for inactive settings.
+2. Extend `pinned()`, [edits and assignments](../src/plugins/viewer/settings/edit.rs), reset scope and draft resolution together. The first save comments out inherited fields. Later saves splice only edited spans. Preserve unknown keys and notes. Refuse ambiguous structural edits to inline or dotted tables.
+3. Add the controls, both Fluent locales and a rollback snapshot for any preview. Display previews window and sync settings, with graphics deferred until restart. Camera previews fade controls and applies movement rates on save. Keep active device fallbacks and CLI choices out of the writer.
+4. Test first launch, upgrade, explicit defaults, reset, malformed files and external edits with a temporary root. Exercise [CLI routing](../src/cli/tests.rs) with a failing lookup closure for commands that must bypass preferences. Pass `--no-settings` to viewer subprocess fixtures. On Windows, Bevy reads a known folder directly, so changing the `LOCALAPPDATA` environment variable alone cannot isolate a test.
+
+An invalid document or unsupported schema blocks writes until repaired and reloaded. A file changed since launch needs a restart to pick up the other edit. A transient write failure keeps the draft available for retry. [Publication](../src/plugins/viewer/settings/save.rs) uses a temporary sibling and locks the final comparison and replacement.
 
 ## Add a control
 
@@ -72,7 +101,7 @@ Update [en-XA](../assets/localizations/translations/en-XA/) with longer accented
 
 For a real language, copy the three English modules into a sibling directory named with a canonical BCP 47 tag. Translate the prose, omit English type annotations and set `language-name` to the native name. Rebuild and add the generated locale variant to `native_name` in [i18n.rs](../src/plugins/viewer/i18n.rs). Update language-list and matching tests for the new public locale. Review the result with a fluent speaker.
 
-The CLI override wins at startup. Otherwise the first supported system preference wins, followed by British English. An exact tag wins over a unique same-language match. Invalid explicit tags report available choices. The expanded test locale is excluded from automatic selection and release choices. The globe uses the same choices as the CLI. A live selection lasts for this session. A failed load keeps the previous translations visible.
+The CLI override wins at startup, followed by a saved explicit language, the first supported system preference and British English. An exact tag wins over a unique same-language match. Invalid explicit tags report available choices. The globe also offers System language. Remember `system` even if it currently resolves to the displayed locale. A failed load keeps the previous translations and preference. Automatic selection excludes the expanded test locale. Release builds treat a saved `en-XA` as System and omit it from the picker.
 
 ## Compare a startup pose with a render
 

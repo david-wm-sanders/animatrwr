@@ -42,13 +42,13 @@ These observations come from source inspection. Screen reader behaviour, rendere
 ## Stage 2 — Make the interface easier to read
 
 - [ ] Add a persistent shape or marker to the keyboard-selected search result. Distinguish focus, hover, active choice, pressed, toggled and disabled states. Keep labels and markers stable as the pointer moves.
-- [ ] Consolidate hardcoded colours and Feathers theme tokens. Try high-contrast dark and light themes, adjustable panel opacity, larger buttons and a UI scale control. Check long Workshop names, shortcut badges, scrolling and modal layouts.
+- [ ] Consolidate hardcoded colours and Feathers theme tokens. Try high-contrast dark and light themes, larger buttons and a UI scale control. Build on [Plan 40’s Interface tab](archive/plan_00040_viewer_settings.md#45c--interface-and-feedback) for HUD opacity. Check long Workshop names, optional shortcut badges, scrolling and modal layouts. Preserve keyboard access when badges are hidden.
 - [ ] Measure text and control contrast against actual composited backgrounds. Use [WCAG text contrast](https://www.w3.org/WAI/WCAG22/Understanding/contrast-minimum.html) and [non-text contrast](https://www.w3.org/WAI/WCAG22/Understanding/non-text-contrast.html) as design targets, including 4.5:1 for ordinary text and 3:1 for essential visual indicators.
-- [ ] Offer longer or persistent focus help, adjustable notification duration and a keyboard-accessible history for recent notices. Keep errors recoverable without blocking playback.
+- [ ] Extend [Plan 40’s timed help and notifications](archive/plan_00040_viewer_settings.md#45c--interface-and-feedback) with persistent focus help and a keyboard-accessible history. Keep errors recoverable without blocking playback. Review reduced motion in Stage 5 before changing popup animation.
 
 ## Stage 3 — Distinguish bones and joints
 
-- [ ] Retain the classic palette. Compare palettes with greater brightness and hue separation between neighbouring bones. Offer adjustable background, outline, skeleton colour and line thickness. Check marks against both the model and the background.
+- [ ] Retain the classic palette. Compare palettes with greater brightness and hue separation between neighbouring bones. Use [Plan 40’s Appearance controls](archive/plan_00040_viewer_settings.md#45e--appearance-and-nested-toml) for background and outlines. Explore skeleton colour and line thickness here. Check marks against both the model and the background.
 - [ ] Prototype a keyboard-navigable bone list with numerical IDs, optional labels, joint shapes and a selected-bone highlight that dims other voxels. Use anatomical names only for verified rigs. Check a humanoid, a dog and a Workshop model.
 - [ ] Keep the inspection palette consistent across the legend, sticks and voxel highlights. Preserve the original palette for captures unless explicitly requested. Avoid changing voxel data, bindings or skeletons.
 
@@ -83,7 +83,7 @@ These observations come from source inspection. Screen reader behaviour, rendere
 ## Stage 7 — Save preferences and verify behaviour
 
 - [ ] Keep settings in the application. Expose only reusable rendering parameters in the animation plugin. Localise settings and accessible names through [Fluent](../../docs/viewer-development.md#add-messages-or-a-language).
-- [ ] Agree on persistence, defaults and override precedence. Test first launch, restart, invalid preferences, unwritable storage and a keyboard-only reset. Keep timed benchmarks reproducible and headless exports independent of viewer preferences.
+- [ ] Follow [Plan 40’s save policy](archive/plan_00040_viewer_settings.md#recommended-behaviour). Keep accessibility preferences on Apply. Only the globe, bone colours and skeleton visibility currently qualify for planned automatic saves. Test first launch, restart, invalid preferences, unwritable storage and a keyboard-only reset. Keep timed benchmarks reproducible and headless exports independent of viewer preferences.
 - [ ] Add focused UI, input and capture tests. Run workspace formatting, locked checks, tests and strict Clippy for affected configurations. Document settings and known limitations. Leave interactive `cargo dev` review to the user.
 
 **Checkpoint D** — Repeat the baseline tasks with the chosen settings. Record direct user feedback separately from automated checks and simulations. Agree on defaults and supported platforms before release.

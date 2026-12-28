@@ -126,6 +126,7 @@ type RenderChild<'a> = (
 pub(super) fn update_bounds(
     mut commands: Commands,
     settings: Res<VoxelRenderSettings>,
+    outlines: Option<Res<crate::VoxelOutlineSettings>>,
     characters: Query<(&BoneBounds, &SkeletonData, &Children)>,
     mut draws: Query<RenderChild, With<SkinnedBillboard>>,
 ) {
@@ -135,7 +136,13 @@ pub(super) fn update_bounds(
         } else {
             boxes.posed(&skeleton.skin_matrices)
         };
-        update_children(&mut commands, &mut draws, children, centers);
+        update_children(
+            &mut commands,
+            &mut draws,
+            children,
+            centers,
+            outlines.as_deref().copied().unwrap_or_default(),
+        );
     }
 }
 
@@ -144,12 +151,14 @@ fn update_children(
     draws: &mut Query<RenderChild, With<SkinnedBillboard>>,
     children: &Children,
     centers: Aabb,
+    outlines: crate::VoxelOutlineSettings,
 ) {
     for child in children.iter() {
         let Ok((transform, appearance, current)) = draws.get_mut(child) else {
             continue;
         };
-        let bounds = appearance
+        let bounds = outlines
+            .apply(*appearance)
             .dimensions()
             .ok()
             .and_then(|d| padded(centers, transform, d.max_width()));
@@ -182,7 +191,7 @@ pub(crate) fn apply_centers(
     mut draws: Query<RenderChild, With<SkinnedBillboard>>,
 ) {
     for (centers, children) in &characters {
-        update_children(&mut commands, &mut draws, children, centers.0);
+        update_children(&mut commands, &mut draws, children, centers.0, default());
     }
 }
 

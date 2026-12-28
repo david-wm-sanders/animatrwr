@@ -69,6 +69,9 @@ workspace = true
 
 [dependencies]
 gpu_benchmark = { path = "tools/gpu-benchmark" }
+serde.workspace = true
+toml = { version = "1", default-features = false, features = ["parse", "serde", "std"] }
+toml_edit = { version = "0.25", default-features = false, features = ["parse"] }
 thiserror.workspace = true
 bevy_enhanced_input = { version = "0.27.2", default-features = false }
 bevy_fluent_typed = { version = "0.5.0", features = ["codegen"] }

@@ -97,6 +97,8 @@ Keep profile names in animatrwr. Represent compaction as a view-specific option 
 
 **Profile policy.** [The CLI](../../src/cli/graphics.rs) now requests [the experimental compute camera](../../src/main.rs) through Ultra. At `1504829` it was selected through Medium direct. **Standard is the minimum outline style for High and Ultra.** Keep Classic on Auto, Low and Medium. The profile selects the default and minimum effect. The plugin keeps surface generation, outline style and submission separate.
 
+**Appearance preferences.** [Plan 40 · 4.5E](archive/plan_00040_viewer_settings.md#45e--appearance-and-nested-toml) owns the viewer controls and nested TOML. Treat visibility, colour and thickness as styling within the selected path. Turning outlines off must not switch High or Ultra to Classic. Preserve Standard width preferences through fallback and keep the renderer independent of configuration files.
+
 | Profile | How visible surfaces are found | Outline | Submission |
 | --- | --- | --- | --- |
 | Auto / Low | Vertex-skinned hardware billboards | Classic | Direct |
@@ -468,6 +470,21 @@ Treat per-point appearance as an optional shader extension alongside decoding an
 - [ ] Verify [Bevy composition](plan_00025_compute_rasterisation.md#stage-9--integrate-with-bevy) per view. Test readable opaque depth, the alternative final depth test, MSAA, outline ties and capture completion. Require [independent surface winners](../../crates/bevy_voxel_anim/docs/render-architecture.md#surface-opacity-contract) for overlapping translucent instances, including shared models and mixed layouts. Keep [tile allocation and grouping](archive/plan_00035_surface_storage.md) independent of typed point and pose formats.
 - [ ] Select one owner for each view's voxel output before submission. If the rasteriser cannot handle all visible formats or required effects together, prefer a complete compatible billboard view or an explicit error. Defer mixing different rasterisers within one view until depth and overlap are proven.
 - [ ] Compare single models, the full grid, dense clouds, heavy occlusion and multiple cameras. Include composition and scratch allocations in the results. Record which cases justify exposing Ultra.
+
+### Standard outline refinements
+
+Follow [Plan 40’s review order](archive/plan_00040_viewer_settings.md#standard-outline-refinements-before-the-appearance-tab) before exposing new controls. The [shared filter](../../crates/bevy_voxel_anim/src/shaders/raster/contours.wesl) serves both hardware and compute winners. [Opaque presentation](../../crates/bevy_voxel_anim/src/render/standard.rs) writes depth and colour without blending. Previously a faint exterior band with nonzero alpha could therefore become solid black against the sky.
+
+- [x] Compute a smooth crease strength per actor at 40% for projected voxel widths up to 1 px and 100% from 4 px onwards. Apply it to the interior colour mix only.
+- [x] Represent fractional exterior width with a stable 4× MSAA mask. At 1.25 px the outermost band should claim one sample out of four wherever all four source samples are present. Reject uncovered candidates before they take depth or hide another actor. Apply character opacity separately and once.
+- [x] Verify integer and fractional widths, rear colour and depth, an opaque wall, interior colour and both shader variants. Keep Classic and the independent surface research controls unchanged.
+- [x] The user preferred the revised outlines. Retain 25% of projected width and the 1–4 px clamp.
+
+**Deferred tuning.** Use [Plan 40’s Appearance tab](archive/plan_00040_viewer_settings.md#45e--appearance-and-nested-toml) to compare High and Ultra at matched middle and far distances. Try a 1.125 px floor and 20% scaling independently before combining them. With opaque ink and full source coverage, the current inclusive 4× MSAA threshold gives 1.125 px and 1.25 px the same exterior mask. A true halfway exterior would need finer coverage, for example by varying the weight of the last sample. Internal crease contrast can already differ between those widths.
+
+**Checks on top of `2fc48d1`.** The [synthetic test](../../crates/bevy_voxel_anim/src/render/skinning/dispatch/tests/standalone/raster/standard.rs) validates both shader variants and runs the Ultra filter on a 16×16 block. With opaque ink and full source coverage, widths of 1, 1.25, 1.5, 1.75 and 2 px covered 0, 1, 2, 3 and 4 samples in the second band. The other samples kept their original colour and depth. An opaque wall blocked the outline. A white crease with black ink retained 80% of its linear intensity at distance and 50% at full contrast with the same 1 px exterior. The [presentation shader](../../crates/bevy_voxel_anim/src/shaders/raster/camera.wesl) discards empty samples and applies fade opacity once. The fixture stops before presentation.
+
+`cargo test --locked -p bevy_voxel_anim --lib -j 1` passed 293 tests with 219 ignored. Run `cargo test --locked -p bevy_voxel_anim --lib -j 1 -- standard_coverage_preserves_unclaimed_colour_and_depth --ignored` separately. It passed with `WGPU_BACKEND=vulkan` and `WGPU_BACKEND=dx12`. Formatting and `cargo check --locked -p animatrwr --features compute-rasterisation` passed. Plugin test Clippy reported 41 warnings outside the changed code.
 
 ### Resolving deep transparent stacks
 

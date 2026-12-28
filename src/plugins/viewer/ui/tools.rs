@@ -87,6 +87,8 @@ pub(super) fn register(app: &mut App) {
 }
 
 fn install_tools(app: &mut App) {
+    app.add_systems(PostUpdate, update_panel_opacity);
+    app.add_message::<popup::SettingsSaved>();
     menu::register(app);
     if !app.is_plugin_added::<TabNavigationPlugin>() {
         app.add_observer(acquire_focus_tab_index).add_systems(
@@ -146,12 +148,30 @@ fn spawn_tools(
 ) {
     let rotation = optional.enabled(Control::Rotation);
     let opacity = optional.enabled(Control::Opacity);
+    let settings = optional.enabled(Control::Settings);
     if let Some(icons) = cached {
-        commands.spawn_scene(layout::display_tools(&icons, rotation, opacity));
+        commands.spawn_scene(layout::display_tools(&icons, rotation, opacity, settings));
     } else {
         let icons = Icons::new(&mut images);
-        commands.spawn_scene(layout::display_tools(&icons, rotation, opacity));
+        commands.spawn_scene(layout::display_tools(&icons, rotation, opacity, settings));
         commands.insert_resource(icons);
+    }
+}
+
+// Only the HUD and tool groups sit directly over the scene. Dialogs and
+// fading notifications keep their own backgrounds for readability.
+type HudPanel = Or<(With<super::Status>, With<placement::TooltipPlacement>)>;
+
+fn update_panel_opacity(
+    feedback: Res<super::super::settings::Feedback>,
+    mut panels: Query<&mut BackgroundColor, HudPanel>,
+) {
+    for mut fill in &mut panels {
+        if feedback.is_changed() || fill.is_added() {
+            fill.set_if_neq(BackgroundColor(
+                PANEL.with_alpha(feedback.panel_opacity_percent / 100.),
+            ));
+        }
     }
 }
 

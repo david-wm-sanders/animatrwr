@@ -565,20 +565,32 @@ mod tests {
     #[test]
     #[ignore = "requires a graphics adapter"]
     fn f12_preserves_pose_excludes_overlays_and_releases_draws() {
-        check_moving_capture(bevy_voxel_anim::VoxelRenderPreferences::default());
+        check_moving_capture(bevy_voxel_anim::VoxelRenderPreferences::default(), None);
+    }
+
+    #[test]
+    #[ignore = "requires a graphics adapter"]
+    fn f12_preserves_pose_and_custom_ink_on_transparency() {
+        check_moving_capture(
+            bevy_voxel_anim::VoxelRenderPreferences::default(),
+            Some(bevy_voxel_anim::VoxelOutlineSettings {
+                colour: Vec3::Y,
+                thickness: 2.,
+                ..default()
+            }),
+        );
     }
 
     #[test]
     #[ignore = "requires Vulkan or DX12"]
     fn f12_preserves_moving_pose_during_voxel_compaction() {
-        check_moving_capture(bevy_voxel_anim::VoxelRenderPreferences::compacted());
+        check_moving_capture(bevy_voxel_anim::VoxelRenderPreferences::compacted(), None);
     }
 
-    #[expect(
-        clippy::float_cmp,
-        reason = "Verify that the playback clock changed at all"
-    )]
-    fn check_moving_capture(request: bevy_voxel_anim::VoxelRenderPreferences) {
+    fn check_moving_capture(
+        request: bevy_voxel_anim::VoxelRenderPreferences,
+        ink: Option<bevy_voxel_anim::VoxelOutlineSettings>,
+    ) {
         let dir = tempfile::tempdir().unwrap();
         let mut app = App::new();
         app.insert_resource(request);
@@ -590,6 +602,12 @@ mod tests {
         app.add_systems(PostUpdate, move |world: &mut World| {
             assert!(start.elapsed() < Duration::from_secs(40));
             let world_has_snapshot = world.contains_resource::<Snapshot>();
+            if let Some(mut settings) = ink {
+                // Hide the live ink while shot two is in flight. The frozen
+                // draw must retain its original width and colour.
+                settings.enabled = !(shots == 2 && world_has_snapshot);
+                world.insert_resource(settings);
+            }
             if let Ok((entity, mut player)) = world
                 .query_filtered::<(Entity, &mut AnimationPlayer), With<DemoCharacter>>()
                 .single_mut(world)
@@ -626,7 +644,7 @@ mod tests {
                         .query::<&mut AnimationPlayer>()
                         .single_mut(world)
                         .unwrap();
-                    assert_ne!(player.time, initial_time);
+                    assert_ne!(player.time.to_bits(), initial_time.to_bits());
                     player.playing = false;
                     player.time = initial_time;
                     change_live_appearance(world, false);
@@ -659,7 +677,11 @@ mod tests {
             pending = true;
         });
         assert_eq!(app.run(), AppExit::Success);
-        let mut files = std::fs::read_dir(dir.path())
+        check_snapshots(dir.path(), ink.is_some());
+    }
+
+    fn check_snapshots(dir: &Path, custom_ink: bool) {
+        let mut files = std::fs::read_dir(dir)
             .unwrap()
             .map(|file| file.unwrap().path())
             .collect::<Vec<_>>();
@@ -681,7 +703,15 @@ mod tests {
         assert_eq!((reader.info().width, reader.info().height), (320, 240));
         let mut pixels = vec![0; reader.output_buffer_size().unwrap()];
         reader.next_frame(&mut pixels).unwrap();
-        assert!(pixels.chunks_exact(4).any(|p| p[3] == 0));
-        assert!(pixels.chunks_exact(4).any(|p| p[3] == 255));
+        let (pixels, _) = pixels.as_chunks::<4>();
+        assert!(pixels.iter().any(|p| p[3] == 0));
+        assert!(pixels.iter().any(|p| p[3] == 255));
+        if custom_ink {
+            assert!(
+                pixels
+                    .iter()
+                    .any(|p| p[0] < 10 && p[1] > 245 && p[2] < 10 && p[3] == 255)
+            );
+        }
     }
 }

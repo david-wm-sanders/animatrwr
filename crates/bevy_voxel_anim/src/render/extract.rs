@@ -16,6 +16,7 @@ type DrawQuery = (
     Option<Read<SkinnedUniforms>>,
     Read<GlobalTransform>,
     Read<ViewVisibility>,
+    Has<crate::components::SkinnedBillboard>,
 );
 
 // A missing or mismatched binding must clear the previous frame's extracted draw.
@@ -26,9 +27,15 @@ pub(super) fn extract_billboards(
     mut groups: ResMut<VoxelBindGroups>,
     mut table: ResMut<characters::CharacterTable>,
     mut previous_len: Local<usize>,
+    (settings, mut outlines): (
+        Extract<Option<Res<crate::VoxelOutlineSettings>>>,
+        ResMut<crate::VoxelOutlineSettings>,
+    ),
 ) {
+    outlines.set_if_neq(settings.as_deref().copied().unwrap_or_default());
     let mut values = Vec::with_capacity(*previous_len);
-    for (entity, source, appearance, world, visible) in &draws {
+    for (entity, source, appearance, world, visible, live) in &draws {
+        let appearance = appearance.map(|local| if live { outlines.apply(*local) } else { *local });
         if let Some((draw, buffers, tag)) = source
             && let Some(poses) = assets
                 .get(&buffers.poses)
@@ -37,7 +44,7 @@ pub(super) fn extract_billboards(
             && let Some(appearance) = appearance
             && draw.point_count == buffers.points.point_count()
             && let Some(character) =
-                Character::new(world, tag.value, buffers.points.point_offset(), appearance)
+                Character::new(world, tag.value, buffers.points.point_offset(), &appearance)
         {
             // Reserve a single row across all views, even when temporarily culled.
             table.request(entity, character);

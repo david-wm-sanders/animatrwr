@@ -150,7 +150,7 @@ impl Review {
                 let width = half::f16::from_bits(u16::try_from(draw.widths & 0xffff).unwrap())
                     .to_f32()
                     * 0.1;
-                widths.push((0.25 * width * focal / z).clamp(1.25, 4.));
+                widths.push(crate::render::standard::outline_width(width * focal / z));
             }
             if classic {
                 let (a, b) = (&clouds[0], clouds.last().unwrap());

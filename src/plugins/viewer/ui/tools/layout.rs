@@ -33,7 +33,13 @@ fn playback_button(id: Control) -> bool {
     )
 }
 
-pub(super) fn display_tools(icons: &Icons, show_rot_cycle: bool, show_opacity: bool) -> impl Scene {
+pub(super) fn display_tools(
+    icons: &Icons,
+    show_rot_cycle: bool,
+    show_opacity: bool,
+    show_settings: bool,
+) -> impl Scene {
+    let settings = show_settings.then(|| bsn_list! { @tool_button(icons, Control::Settings) });
     bsn! {
         ToolPanel TabGroup Hovered
         Node {position_type:PositionType::Absolute,width:percent(100),height:percent(100)}
@@ -51,6 +57,8 @@ pub(super) fn display_tools(icons: &Icons, show_rot_cycle: bool, show_opacity: b
                     @tool_button(icons,Control::Help)
                     --
                     @tool_button(icons,Control::Language)
+                    --
+                    {settings}
                 ]
             ]
             --

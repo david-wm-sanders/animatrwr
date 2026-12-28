@@ -55,7 +55,9 @@ mod snapshot;
 mod spawn;
 
 pub use animation::sample_paused_pose;
-pub use appearance::{BoneColorOverride, SkinnedUniforms, VoxelRenderSettings};
+pub use appearance::{
+    BoneColorOverride, SkinnedUniforms, VoxelOutlineSettings, VoxelRenderSettings,
+};
 use bevy::prelude::*;
 use bevy_rwr_assets::RwrAssetPlugin;
 pub use bevy_rwr_assets::{VoxelPoint, VoxelPosition, VoxelPositionError};
@@ -68,6 +70,7 @@ pub use error::{
     VoxelSpawnError,
 };
 pub use point_pool::PointAllocation;
+pub use proximity::VoxelCameraFadeRange;
 pub use render::{BillboardBuffers, BillboardDraw, VoxelBindGroups};
 pub use rotation::{PoseSampler, RotationMethod, RotationSettings, TransportRange};
 pub use schedule::{VoxelAnimSet, VoxelSpawnSet};
@@ -80,8 +83,8 @@ pub use spawn::{spawn_voxel_character, spawn_voxel_character_with_playback};
 pub mod prelude {
     pub use crate::{
         LoopMode, PoseSampler, RotationMethod, RotationSettings, SurfaceFade, TransportRange,
-        VoxelAnimPlugin, VoxelAnimSet, VoxelCameraFade, VoxelPlaybackPlugin, VoxelRenderSettings,
-        VoxelSpawnError, VoxelSpawnSet, VoxelSurfaceOpacity,
+        VoxelAnimPlugin, VoxelAnimSet, VoxelCameraFade, VoxelCameraFadeRange, VoxelPlaybackPlugin,
+        VoxelRenderSettings, VoxelSpawnError, VoxelSpawnSet, VoxelSurfaceOpacity,
         components::{
             AnimationFinished, AnimationPlayer, AnimationSet, ClipTransition,
             PendingVoxelCharacter, SkeletonData, VoxelModelRef, VoxelSpawnFailed,

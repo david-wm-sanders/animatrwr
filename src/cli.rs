@@ -31,14 +31,22 @@ pub(crate) enum Request {
     },
 }
 
+#[cfg(test)]
 pub(crate) fn parse_from(
     args: impl IntoIterator<Item = impl Into<std::ffi::OsString> + Clone>,
 ) -> clap::error::Result<Request> {
+    parse_with_root(args, || None)
+}
+
+pub(crate) fn parse_with_root(
+    args: impl IntoIterator<Item = impl Into<std::ffi::OsString> + Clone>,
+    preferences_dir: impl FnOnce() -> Option<std::path::PathBuf>,
+) -> clap::error::Result<Request> {
     let (discovery, command) = CommandLine::parse_args(args)?;
     match command {
-        Command::View { model, options } => {
-            options.into_request(discovery, model).map(Request::Viewer)
-        }
+        Command::View { model, options } => options
+            .into_request(discovery, model, preferences_dir)
+            .map(Request::Viewer),
         Command::Benchmark(benchmark) => benchmark.into_request(discovery).map(Request::Viewer),
         Command::Packages(task) => Ok(Request::Packages(discovery, task)),
         Command::Render(task) => task.into_request(discovery),

@@ -24,6 +24,15 @@ fn every_locale_matches_the_generated_modules_and_source_types() {
             .unwrap_or_else(|err| panic!("{locale}: {err}"));
         let controls = catalogue.controls();
         assert_eq!(controls.msg_language_name(), native_name(*locale));
+        assert!(controls.msg_settings_default("15–30").contains("15–30"));
+        assert_ne!(
+            controls.msg_settings_reset_camera(),
+            controls.msg_settings_reset_range()
+        );
+        assert_ne!(
+            controls.msg_settings_changed(),
+            controls.msg_settings_write_failed()
+        );
         assert!(controls.msg_shortcut_label("Test", "F12").contains("F12"));
         let rotation = controls
             .msg_rotation_local_transport("145", "171")

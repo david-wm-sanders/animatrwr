@@ -1,31 +1,25 @@
 //! Host policy shared by the CLI and the outline comparison executable.
+use animatrwr::plugins::viewer::settings::GraphicsProfile as Profile;
 use bevy_voxel_anim::{VoxelFallback, VoxelPath, VoxelRenderPreferences};
 use clap::{Args, ValueEnum, error::ErrorKind};
 
 #[derive(Clone, Copy, Debug, Default, Args)]
 pub(crate) struct GraphicsArgs {
-    /// Auto and low use vertex skinning. Medium uses compute skinning.
+    /// Auto (default) and low use vertex skinning. Medium uses compute skinning.
     /// High adds voxel compaction and Standard outlines (Vulkan or DX12, 4x MSAA).
-    #[arg(long,value_enum,default_value_t=Profile::Auto,help_heading="Graphics")]
-    graphics: Profile,
+    #[arg(
+        long = "graphics",
+        value_name = "GRAPHICS",
+        value_enum,
+        help_heading = "Graphics"
+    )]
+    pub(super) profile: Option<Profile>,
     /// Auto selects indirect for High and direct otherwise. Experimental gpu-indirect
     /// builds counted draws on the GPU for Medium in view and benchmark only.
     #[arg(long,value_enum,default_value_t=Submission::Auto,help_heading="Graphics")]
     submission: Submission,
 }
 
-#[derive(Clone, Copy, Debug, Default, ValueEnum)]
-enum Profile {
-    #[default]
-    Auto,
-    Low,
-    Medium,
-    /// Compact voxels before indirect drawing in view and benchmark only.
-    High,
-    /// Experimental tiled compute rasterisation in view only. Requires the compute-rasterisation feature.
-    #[cfg_attr(not(feature = "compute-rasterisation"), value(hide = true))]
-    Ultra,
-}
 #[derive(Clone, Copy, Debug, Default, ValueEnum)]
 enum Submission {
     #[default]
@@ -37,14 +31,14 @@ enum Submission {
 
 impl GraphicsArgs {
     pub(crate) fn ultra(self) -> bool {
-        matches!(self.graphics, Profile::Ultra)
+        matches!(self.profile, Some(Profile::Ultra))
     }
 
     pub(crate) fn resolve(
         self,
         fallback: VoxelFallback,
     ) -> clap::error::Result<VoxelRenderPreferences> {
-        let path = match (self.graphics, self.submission) {
+        let path = match (self.profile.unwrap_or_default(), self.submission) {
             (Profile::High, Submission::Auto | Submission::Indirect) => {
                 return Ok(VoxelRenderPreferences::compacted_with_fallback(fallback));
             }
@@ -91,7 +85,7 @@ impl GraphicsArgs {
                 "Ultra is available in the interactive viewer only. Use --graphics medium for rendering.",
             ));
         }
-        if matches!(self.graphics, Profile::High) {
+        if matches!(self.profile, Some(Profile::High)) {
             return Err(clap::Error::raw(
                 ErrorKind::ArgumentConflict,
                 "High is available in view and benchmark only. Use --graphics medium --submission indirect for rendering.",
@@ -107,13 +101,7 @@ impl GraphicsArgs {
     }
 
     pub(crate) fn labels(self) -> (&'static str, &'static str) {
-        let profile = match self.graphics {
-            Profile::Auto => "auto",
-            Profile::Low => "low",
-            Profile::Medium => "medium",
-            Profile::High => "high",
-            Profile::Ultra => "ultra",
-        };
+        let profile = self.profile.unwrap_or_default().key();
         let submission = match self.submission {
             Submission::Auto => "auto",
             Submission::Direct => "direct",

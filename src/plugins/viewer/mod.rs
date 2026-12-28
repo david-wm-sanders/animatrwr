@@ -9,6 +9,7 @@ mod i18n;
 mod input;
 mod opacity;
 mod photo;
+pub mod settings;
 mod stress_test;
 mod switch;
 mod ui;
@@ -101,6 +102,7 @@ impl Plugin for ViewerPlugin {
             .add_plugins((stress_test::StressTestPlugin, camera::ViewerCameraPlugin));
         catalog::register(app);
         controls::register(app);
+        settings::autosave::register(app);
         debug::register(app);
         i18n::register(app);
         input::register(app);

@@ -108,6 +108,7 @@ type FadeCamera = (
     &'static GlobalTransform,
     Option<&'static VoxelSurfaceOpacity>,
     Has<VoxelCameraFade>,
+    Option<&'static crate::VoxelCameraFadeRange>,
 );
 type FadeFilter = (
     With<Camera3d>,
@@ -128,7 +129,7 @@ fn extract(
     mut requests: ResMut<Requests>,
 ) {
     requests.0.clear();
-    for (camera, eye, effect, enabled) in &cameras {
+    for (camera, eye, effect, enabled, range) in &cameras {
         let mut manual = effect.and_then(|fx| {
             let children = characters.get(fx.character).ok()?;
             let draw = children.iter().find_map(|child| draws.get(child).ok())?;
@@ -136,12 +137,13 @@ fn extract(
         });
         let mut pending = Vec::new();
         if enabled {
+            let range = range.copied().unwrap_or_default();
             for (draw, capsule, world) in &capsules {
                 let distance = capsule.distance(world, eye.translation());
                 if !distance.is_finite() {
                     continue;
                 }
-                let factor = CameraCapsule::opacity(distance);
+                let factor = range.opacity(distance);
                 if let Some(request) = manual.as_mut().filter(|m| m.draw == draw) {
                     request.opacity *= factor;
                     request.distance = distance;
@@ -160,8 +162,7 @@ fn extract(
         }
         pending.extend(manual);
         if enabled || !pending.is_empty() {
-            // In the viewer grid the 65-unit spacing keeps the 30-unit
-            // transition regions disjoint. Order independent actors far first.
+            // Order independent actors far first.
             pending.sort_by(|a, b| b.distance.total_cmp(&a.distance).then(a.draw.cmp(&b.draw)));
             requests.0.insert(camera, pending);
         }

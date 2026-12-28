@@ -68,6 +68,7 @@ pub struct VoxelDraws<'w, 's> {
     buffers: Res<'w, Assets<ShaderBuffer>>,
     server: Res<'w, AssetServer>,
     draws: Query<'w, 's, LiveDraw, With<SkinnedBillboard>>,
+    outlines: Option<Res<'w, crate::VoxelOutlineSettings>>,
 }
 
 /// A frozen pose with independent uniforms and strong handles to shared geometry.
@@ -98,6 +99,12 @@ impl VoxelDraws<'_, '_> {
                 allocated: buffers.points.point_count(),
             });
         }
+        let appearance = self
+            .outlines
+            .as_deref()
+            .copied()
+            .unwrap_or_default()
+            .apply(*appearance);
         appearance.dimensions()?;
         let pose = *self
             .buffers
@@ -108,7 +115,7 @@ impl VoxelDraws<'_, '_> {
         Ok(VoxelSnapshot {
             draw: *draw,
             entity,
-            uniforms: *appearance,
+            uniforms: appearance,
             transform: world.compute_transform(),
             points: buffers.points.clone(),
             server: self.server.clone(),

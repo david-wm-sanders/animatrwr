@@ -4,6 +4,7 @@ use animatrwr::plugins::photographrwr::{Sampling, SkeletonMode};
 use animatrwr::plugins::viewer::{
     AnimationViewer, BenchmarkPreset, LabBenchPlugin, PartialGrid, ShowRotationCycle,
     ViewerLanguage, ViewerStartup,
+    settings::{SettingsSource, ViewerPreferences, ViewerSettings},
 };
 use bevy::prelude::App;
 use bevy_voxel_anim::{RotationMethod, RotationSettings};
@@ -16,9 +17,15 @@ fn command_tree_is_consistent() {
 }
 
 fn viewer(args: &str) -> ViewerRequest {
-    let Request::Viewer(request) =
-        parse_from(std::iter::once("animatrwr").chain(args.split_whitespace())).unwrap()
-    else {
+    viewer_with_root(args, || None)
+}
+
+fn viewer_with_root(args: &str, root: impl FnOnce() -> Option<PathBuf>) -> ViewerRequest {
+    let Request::Viewer(request) = super::parse_with_root(
+        std::iter::once("animatrwr").chain(args.split_whitespace()),
+        root,
+    )
+    .unwrap() else {
         panic!("expected viewer or benchmark")
     };
     request
@@ -157,7 +164,9 @@ fn bare_and_explicit_view_have_the_same_defaults_and_options() {
             ViewerMode::Interactive {
                 window_size: None,
                 show_rot_cycle: false,
-                near_camera_fade: false,
+                graphics: None,
+                vsync: None,
+                near_camera_fade: None,
             }
         );
 
@@ -182,7 +191,9 @@ fn bare_and_explicit_view_have_the_same_defaults_and_options() {
             ViewerMode::Interactive {
                 window_size: Some((800, 600)),
                 show_rot_cycle: true,
-                near_camera_fade: false,
+                graphics: None,
+                vsync: None,
+                near_camera_fade: None,
             }
         );
     }
@@ -195,7 +206,7 @@ fn near_camera_fade_is_an_interactive_compute_option() {
         assert!(matches!(
             request.mode,
             ViewerMode::Interactive {
-                near_camera_fade: true,
+                near_camera_fade: Some(true),
                 ..
             }
         ));
@@ -214,6 +225,309 @@ fn near_camera_fade_is_an_interactive_compute_option() {
                     .chain(["--near-camera-fade"])
             )
             .is_err()
+        );
+    }
+}
+
+#[test]
+fn fresh_viewer_uses_the_original_startup_without_creating_a_profile() {
+    use bevy::window::{MonitorSelection, PresentMode, WindowMode};
+    let root = tempfile::tempdir().unwrap();
+    for args in ["", "view"] {
+        let mut request = viewer_with_root(args, || Some(root.path().to_owned()));
+        let mut app = App::new();
+        crate::configure_settings(&mut app, &mut request);
+        let settings = app.world().resource::<ViewerSettings>();
+        assert!(matches!(
+            settings.source,
+            SettingsSource::File { original: None, .. }
+        ));
+        let session = app.world().resource::<ViewerPreferences>();
+        assert_eq!(*session, settings.defaults);
+        let window = crate::viewer_window(request.mode, session.vsync);
+        assert_eq!(
+            window.mode,
+            WindowMode::BorderlessFullscreen(MonitorSelection::Primary)
+        );
+        assert_eq!(window.present_mode, PresentMode::Fifo);
+        assert_eq!(
+            request.preferences.path(),
+            bevy_voxel_anim::VoxelPath::VertexDirect
+        );
+        assert!(request.startup.is_none());
+    }
+    assert!(!root.path().join("animatrwr").exists());
+}
+
+#[test]
+fn settings_lookup_is_interactive_and_optional() {
+    for args in [
+        "packages list",
+        "packages check game/vanilla",
+        "packages check-all",
+    ] {
+        let command = std::iter::once("animatrwr").chain(args.split_whitespace());
+        let request =
+            super::parse_with_root(command, || panic!("unexpected lookup for {args}")).unwrap();
+        assert!(matches!(request, Request::Packages(..)));
+    }
+    for args in [
+        "benchmark",
+        "lab",
+        "bench --headless",
+        "--no-settings",
+        "view --no-settings --vsync=false",
+    ] {
+        let mut request = viewer_with_root(args, || panic!("unexpected preferences lookup"));
+        let mut app = App::new();
+        crate::configure_settings(&mut app, &mut request);
+        if let ViewerMode::Interactive { .. } = request.mode {
+            let settings = app.world().resource::<ViewerSettings>();
+            assert!(matches!(settings.source, SettingsSource::Disabled));
+            assert_eq!(settings.saved, settings.defaults);
+            assert_eq!(
+                app.world().resource::<ViewerPreferences>().vsync,
+                !args.contains("vsync=false")
+            );
+        } else {
+            assert!(!app.world().contains_resource::<ViewerSettings>());
+            assert!(!app.world().contains_resource::<ViewerPreferences>());
+        }
+    }
+    for args in [
+        "--no-settings lab",
+        "benchmark --no-settings",
+        "lab --vsync",
+        "packages list --no-settings",
+        "render catalogue --no-settings -o output",
+        "view --vsync=nope",
+        "view --near-camera-fade --near-camera-fade=false",
+    ] {
+        assert!(
+            parse_from(std::iter::once("animatrwr").chain(args.split_whitespace())).is_err(),
+            "{args}"
+        );
+    }
+}
+
+#[test]
+fn explicit_auto_and_false_remain_distinct_from_omitted_flags() {
+    for prefix in ["", "view"] {
+        let explicit = viewer(&format!(
+            "{prefix} --graphics auto --near-camera-fade=false --vsync=false"
+        ));
+        let implicit = viewer(prefix);
+        assert_eq!(explicit.preferences, implicit.preferences);
+        assert!(matches!(
+            explicit.mode,
+            ViewerMode::Interactive {
+                graphics: Some(animatrwr::plugins::viewer::settings::GraphicsProfile::Auto),
+                near_camera_fade: Some(false),
+                vsync: Some(false),
+                ..
+            }
+        ));
+        assert!(matches!(
+            implicit.mode,
+            ViewerMode::Interactive {
+                graphics: None,
+                near_camera_fade: None,
+                vsync: None,
+                ..
+            }
+        ));
+    }
+}
+
+#[test]
+fn session_overrides_never_replace_saved_intent() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path().join("animatrwr");
+    std::fs::create_dir(&dir).unwrap();
+    let file = dir.join("settings.toml");
+    let original =
+        "[display]\nvsync=false\n[camera]\nnear_camera_fade=true\nfade_range=[10.0, 22.0]\n";
+    std::fs::write(&file, original).unwrap();
+    for (args, vsync, fade) in [
+        ("", false, false),
+        ("--graphics medium", false, true),
+        ("view --graphics high --vsync", true, true),
+        ("view --graphics low", false, false),
+        (
+            "view --graphics medium --submission gpu-indirect",
+            false,
+            false,
+        ),
+        (
+            "view --graphics high --vsync=true --near-camera-fade=false",
+            true,
+            false,
+        ),
+    ] {
+        let mut request = viewer_with_root(args, || Some(temp.path().to_owned()));
+        let mut app = App::new();
+        crate::configure_settings(&mut app, &mut request);
+        let settings = app.world().resource::<ViewerSettings>();
+        assert!(settings.saved.near_camera_fade);
+        assert!(!settings.saved.vsync);
+        let session = app.world().resource::<ViewerPreferences>();
+        assert_eq!(
+            (session.vsync, session.near_camera_fade),
+            (vsync, fade),
+            "{args}"
+        );
+        assert_eq!(session.fade_range.distances(), [10., 22.]);
+    }
+    assert_eq!(std::fs::read_to_string(file).unwrap(), original);
+}
+
+#[test]
+fn saved_display_is_resolved_before_submission_validation_and_window_creation() {
+    use animatrwr::plugins::viewer::settings::{Edit, GraphicsProfile, SettingsEdits};
+    use bevy::prelude::UVec2;
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path().join("animatrwr");
+    std::fs::create_dir(&dir).unwrap();
+    let file = dir.join("settings.toml");
+    std::fs::write(
+        &file,
+        "[display]\nfullscreen=false\nwindow_size=[910,630]\ngraphics='medium'\n",
+    )
+    .unwrap();
+    let open = |args| {
+        let mut request = viewer_with_root(args, || Some(root.path().into()));
+        let mut app = App::new();
+        crate::configure_settings(&mut app, &mut request);
+        (app, request)
+    };
+    let (mut app, request) = open("view --submission indirect --near-camera-fade");
+    assert_eq!(request.requested, ("medium", "indirect"));
+    assert_eq!(
+        crate::viewer_window(request.mode, true).physical_size(),
+        UVec2::new(910, 630)
+    );
+    app.world_mut()
+        .resource_mut::<ViewerSettings>()
+        .apply(SettingsEdits {
+            graphics: Edit::Set(GraphicsProfile::High),
+            ..Default::default()
+        })
+        .unwrap();
+    let (_, restarted) = open("");
+    assert!(restarted.preferences.compacts_voxels());
+    let (app, forced) = open("--graphics auto --window-size 800x600");
+    assert_eq!(forced.requested.0, "auto");
+    assert_eq!(
+        crate::viewer_window(forced.mode, true).physical_size(),
+        UVec2::new(800, 600)
+    );
+    assert_eq!(
+        app.world().resource::<ViewerSettings>().saved.graphics,
+        GraphicsProfile::High
+    );
+    assert!(
+        super::parse_with_root(["animatrwr", "view", "--submission", "direct"], || Some(
+            root.path().into()
+        ))
+        .is_err()
+    );
+    std::fs::write(&file, "[display]\ngraphics='ultra' # keep\n").unwrap();
+    let (mut app, request) = open("view");
+    assert_eq!(request.ultra, cfg!(feature = "compute-rasterisation"));
+    assert_eq!(
+        request.requested.0,
+        if request.ultra { "ultra" } else { "high" }
+    );
+    app.world_mut()
+        .resource_mut::<ViewerSettings>()
+        .apply(SettingsEdits {
+            vsync: Edit::Set(false),
+            ..Default::default()
+        })
+        .unwrap();
+    assert!(
+        std::fs::read_to_string(&file)
+            .unwrap()
+            .contains("graphics='ultra' # keep")
+    );
+    let (_, request) = open("--no-settings");
+    assert_eq!(request.requested.0, "auto");
+}
+
+#[test]
+fn apply_saves_only_deliberate_edits_during_a_cli_override() {
+    use animatrwr::plugins::viewer::settings::{Edit, SettingsEdits, ViewerOverrides};
+    let temp = tempfile::tempdir().unwrap();
+    let start = |args| {
+        let mut app = App::new();
+        let mut request = viewer_with_root(args, || Some(temp.path().into()));
+        crate::configure_settings(&mut app, &mut request);
+        app
+    };
+    let mut app = start("--vsync=false --language en-GB --graphics medium --near-camera-fade");
+    assert!(!app.world().resource::<ViewerPreferences>().vsync);
+    let launch = app.world().resource::<ViewerOverrides>();
+    assert_eq!(launch.vsync, Some(false));
+    assert_eq!(launch.language, Some("en-GB".parse().unwrap()));
+    assert_eq!(launch.near_camera_fade, Some(true));
+    app.world_mut()
+        .resource_mut::<ViewerSettings>()
+        .apply(SettingsEdits {
+            fade_range: Edit::Set(bevy_voxel_anim::VoxelCameraFadeRange::new(12., 28.).unwrap()),
+            ..SettingsEdits::default()
+        })
+        .unwrap();
+    let restarted = start("");
+    let saved = restarted.world().resource::<ViewerPreferences>();
+    assert!(saved.vsync);
+    assert_eq!(saved.language, None);
+    assert!(!saved.near_camera_fade);
+    assert_eq!(saved.fade_range.distances(), [12., 28.]);
+}
+
+#[test]
+fn viewer_receives_preferred_language_and_per_camera_range() {
+    use bevy::prelude::{IsDefaultUiCamera, PostStartup};
+    use bevy_voxel_anim::{VoxelCameraFade, VoxelCameraFadeRange};
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path().join("animatrwr");
+    std::fs::create_dir(&dir).unwrap();
+    std::fs::create_dir_all(temp.path().join("media/packages")).unwrap();
+    for (args, saved) in [
+        ("--graphics medium --near-camera-fade", "en-GB"),
+        (
+            "view --graphics high --near-camera-fade --language en-GB",
+            "system",
+        ),
+    ] {
+        std::fs::write(
+            dir.join("settings.toml"),
+            format!("[camera]\nfade_range=[12,28]\n[interface]\nlanguage='{saved}'\n"),
+        )
+        .unwrap();
+        let mut request = viewer_with_root(args, || Some(temp.path().into()));
+        request.package.discovery.rwr_dir = Some(temp.path().into());
+        let mut app = App::new();
+        crate::configure_settings(&mut app, &mut request);
+        crate::prepare_viewer(&mut app, &request).unwrap();
+        let camera = app.world_mut().spawn(IsDefaultUiCamera).id();
+        app.world_mut().run_schedule(PostStartup);
+        let world = app.world();
+        assert_eq!(
+            world.resource::<ViewerLanguage>(),
+            &"en-GB".parse::<ViewerLanguage>().unwrap()
+        );
+        assert_eq!(
+            world.resource::<ViewerSettings>().saved.language,
+            (saved != "system").then(|| saved.parse().unwrap())
+        );
+        assert!(world.get::<VoxelCameraFade>(camera).is_some());
+        assert_eq!(
+            world
+                .get::<VoxelCameraFadeRange>(camera)
+                .unwrap()
+                .distances(),
+            [12., 28.]
         );
     }
 }
@@ -412,7 +726,7 @@ fn grid_and_sticks_are_independent_of_the_preset() {
         ),
     ] {
         let request = viewer(args);
-        let window = crate::viewer_window(request.mode);
+        let window = crate::viewer_window(request.mode, true);
         assert_eq!(window.physical_size(), bevy::math::UVec2::new(800, 600));
         assert_eq!(window.present_mode, bevy::window::PresentMode::AutoNoVsync);
         assert!(!window.resizable);
@@ -787,7 +1101,10 @@ fn render(task: &str, output: &std::path::Path) -> clap::error::Result<Request> 
         .into_iter()
         .chain(task.split_whitespace())
         .map(OsString::from);
-    parse_from(args.chain(["-o".into(), output.as_os_str().to_owned()]))
+    super::parse_with_root(
+        args.chain(["-o".into(), output.as_os_str().to_owned()]),
+        || panic!("unexpected preferences lookup for render {task}"),
+    )
 }
 
 #[test]

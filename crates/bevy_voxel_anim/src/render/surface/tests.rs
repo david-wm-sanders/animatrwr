@@ -30,6 +30,52 @@ use bevy::{
 };
 
 #[test]
+fn camera_ranges_are_independent_and_require_the_fade_marker() {
+    use crate::VoxelCameraFadeRange;
+    use bevy::{ecs::system::RunSystemOnce, render::MainWorld};
+
+    let mut main = MainWorld::default();
+    let mut render = World::new();
+    let draw = render.spawn_empty().id();
+    main.spawn((
+        RenderEntity::from(draw),
+        BillboardDraw { point_count: 1 },
+        CameraCapsule::default(),
+        GlobalTransform::IDENTITY,
+    ));
+    let mut camera = |enabled, custom| {
+        let view = render.spawn_empty().id();
+        let mut entity = main.spawn((
+            Camera3d::default(),
+            RenderEntity::from(view),
+            GlobalTransform::from_translation(Vec3::Z * 12.),
+        ));
+        if enabled {
+            entity.insert(VoxelCameraFade);
+        }
+        if custom {
+            entity.insert(VoxelCameraFadeRange::new(4., 20.).unwrap());
+        }
+        view
+    };
+    let default_view = camera(true, false);
+    let custom_view = camera(true, true);
+    let disabled = camera(false, true);
+    render.init_resource::<Requests>();
+    render.insert_resource(main);
+    render.run_system_once(extract).unwrap();
+    let requests = render.resource::<Requests>();
+    assert!(requests.0[&default_view][0].hidden);
+    assert_eq!(requests.0[&custom_view][0].opacity, 0.5);
+    assert!(!requests.0.contains_key(&disabled));
+    #[cfg(feature = "compute-rasterisation")]
+    assert_eq!(
+        requests.factors(custom_view).collect::<Vec<_>>(),
+        [(draw, 0.5)]
+    );
+}
+
+#[test]
 fn sweep_uses_fixed_limits_and_rejects_invalid_parameters() {
     let request = |progress, bottom, top, width, padding| {
         SurfaceRequest::new(

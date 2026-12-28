@@ -280,6 +280,7 @@ fn visibility_and_draw_metadata_do_not_dirty_the_character() {
     let mut render = World::new();
     render.init_resource::<CharacterTable>();
     render.init_resource::<VoxelBindGroups>();
+    render.init_resource::<crate::VoxelOutlineSettings>();
     let entity = render.spawn_empty().id();
     let mut main = MainWorld::default();
     let source = main

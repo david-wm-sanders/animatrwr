@@ -4,6 +4,55 @@ use half::f16;
 
 use super::{BillboardError, components::SkinnedBillboard};
 
+/// Optional global styling applied to live draws without mutating their uniforms.
+/// Frozen snapshots retain the effective Classic styling from capture time.
+#[derive(Resource, Clone, Copy, Debug, PartialEq)]
+pub struct VoxelOutlineSettings {
+    /// Hide ink without changing the active renderer.
+    pub enabled: bool,
+    /// Linear RGB for default black ink. Preserve local tints and alpha effects.
+    pub colour: Vec3,
+    /// Scale Classic's extra width and Standard's projected width before clamping.
+    pub thickness: f32,
+    /// Minimum Standard exterior radius in pixels (1 to 2).
+    pub minimum_width: f32,
+    /// Maximum Standard exterior radius in pixels (2 to 4).
+    pub maximum_width: f32,
+}
+
+impl Default for VoxelOutlineSettings {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            colour: Vec3::ZERO,
+            thickness: 1.,
+            minimum_width: 1.,
+            maximum_width: 4.,
+        }
+    }
+}
+
+impl VoxelOutlineSettings {
+    pub(crate) fn apply(self, mut local: SkinnedUniforms) -> SkinnedUniforms {
+        if self.enabled {
+            if local.outline_color.truncate() == Vec3::ZERO {
+                local.outline_color = self.colour.extend(local.outline_color.w);
+            }
+            local.outline_offset *= self.thickness;
+        } else {
+            local.outline_color = Vec4::ZERO;
+            local.outline_offset = 0.;
+        }
+        local
+    }
+
+    pub(crate) fn width(self, projected: f32) -> f32 {
+        let min = self.minimum_width.clamp(1., 2.);
+        let max = self.maximum_width.clamp(2., 4.);
+        (0.25 * projected * self.thickness).max(min).min(max)
+    }
+}
+
 /// Global diagnostic overrides shared by the main and outline layers.
 #[derive(Resource, Default)]
 pub struct VoxelRenderSettings {
@@ -113,6 +162,52 @@ pub(super) fn update_bone_colors(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn global_ink_scales_only_outline_width_and_preserves_local_effects() {
+        let default_ink = SkinnedUniforms::default();
+        assert_eq!(
+            VoxelOutlineSettings::default().apply(default_ink),
+            default_ink
+        );
+        let mut settings = VoxelOutlineSettings {
+            colour: Vec3::Y,
+            thickness: 2.,
+            minimum_width: 1.5,
+            maximum_width: 3.,
+            ..default()
+        };
+        let styled = settings.apply(default_ink);
+        assert_eq!(styled.outline_color, Vec3::Y.extend(1.));
+        assert_eq!(styled.outline_offset.to_bits(), 0.4f32.to_bits());
+        assert_eq!(
+            styled.point_size.to_bits(),
+            default_ink.point_size.to_bits()
+        );
+        assert_eq!(
+            styled.outline_depth_offset.to_bits(),
+            default_ink.outline_depth_offset.to_bits()
+        );
+        for (projected, expected) in [(1., 1.5f32), (5., 2.5), (12., 3.)] {
+            assert_eq!(settings.width(projected).to_bits(), expected.to_bits());
+        }
+        let local = SkinnedUniforms {
+            outline_color: Vec4::new(1., 0., 0., 0.5),
+            ..default_ink
+        };
+        assert_eq!(settings.apply(local).outline_color, local.outline_color);
+        settings.enabled = false;
+        assert_eq!(settings.apply(local).outline_color, Vec4::ZERO);
+        assert_eq!(
+            settings
+                .apply(local)
+                .dimensions()
+                .unwrap()
+                .max_width()
+                .to_bits(),
+            local.point_size.to_bits()
+        );
+    }
 
     // Reference calculation for the shader's clip-space depth replacement.
     #[test]

@@ -19,6 +19,7 @@ fn extraction_rejects_invalid_tags_and_clears_stale_draws() {
     let mut main = MainWorld::default();
     let mut render = World::new();
     render.init_resource::<VoxelBindGroups>();
+    render.init_resource::<crate::VoxelOutlineSettings>();
     render.init_resource::<characters::CharacterTable>();
     let mut pool = crate::point_pool::PointPool::default();
     let mut buffers = Assets::default();

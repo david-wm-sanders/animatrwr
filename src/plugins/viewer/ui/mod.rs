@@ -34,6 +34,11 @@ pub(super) use search::SearchState;
 pub(super) use tools::ToolPanel;
 
 pub(super) fn register(app: &mut App) {
+    let feedback = app
+        .world()
+        .get_resource::<super::settings::ViewerPreferences>()
+        .map_or_else(Default::default, |prefs| prefs.feedback);
+    app.insert_resource(feedback);
     app.init_resource::<SearchState>();
     hud::register(app);
     search::register(app);

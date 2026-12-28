@@ -19,7 +19,7 @@ use super::super::{
     ViewerMode, ViewerSet,
     benchmark::BenchmarkProgress,
     catalog::{CatalogSelection, activate_external_model},
-    controls::select_clip,
+    controls::ClipChange,
     i18n::{Controls, Hud, Picker},
     photo::{Saving, Snapshot},
     stress_test::StressTestCharacter,
@@ -429,6 +429,7 @@ struct SelectionInput<'w, 's> {
 
 fn apply_selection(
     mut commands: Commands,
+    change: ClipChange,
     mut search: ResMut<SearchState>,
     input: SelectionInput,
     data: CatalogSelection,
@@ -461,7 +462,7 @@ fn apply_selection(
             if let SearchChoice::Animation(name) = choice {
                 for (_, in_grid, mut player, mut transition) in &mut characters {
                     if in_grid {
-                        select_clip(&mut player, &mut transition, name.clone());
+                        change.select(&mut player, &mut transition, name.clone());
                     }
                 }
                 search.open = false;
@@ -520,7 +521,7 @@ fn apply_selection(
                     if let Some(entity) = character
                         && let Ok((_, _, mut player, mut transition)) = characters.get_mut(entity)
                     {
-                        select_clip(&mut player, &mut transition, name);
+                        change.select(&mut player, &mut transition, name);
                     }
                     search.open = false;
                     return;
@@ -966,7 +967,11 @@ fn reveal_focused_row(
         .set_if_neq(y);
 }
 
-fn scroll_to_reveal_row(viewport: &ComputedNode, row: &ComputedNode, center: f32) -> f32 {
+pub(super) fn scroll_to_reveal_row(
+    viewport: &ComputedNode,
+    row: &ComputedNode,
+    center: f32,
+) -> f32 {
     let half_viewport = viewport.size().y / 2.;
     let half_row = row.size().y / 2.;
     let top = center - half_row;

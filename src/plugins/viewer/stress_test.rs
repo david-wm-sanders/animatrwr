@@ -39,7 +39,7 @@ pub(super) struct Grid {
 }
 
 impl Grid {
-    const SPACING: f32 = 65.0;
+    pub(super) const SPACING: f32 = 65.0;
 
     pub(super) fn new(count: usize) -> Self {
         let columns = count.saturating_sub(1).isqrt() + 1;

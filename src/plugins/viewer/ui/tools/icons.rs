@@ -21,6 +21,7 @@ pub(super) enum Icon {
     Bone,
     Rotation,
     Opacity,
+    Settings,
     Camera,
     Play,
     Pause,
@@ -65,6 +66,7 @@ impl Icons {
             Icon::Bone,
             Icon::Rotation,
             Icon::Opacity,
+            Icon::Settings,
             Icon::Camera,
             Icon::Play,
             Icon::Pause,
@@ -136,6 +138,15 @@ impl Icon {
         let radius = (x - 8).pow(2) + (y - 8).pow(2);
         match self {
             Self::Bone => bone(x, y),
+            Self::Settings => {
+                let (dx, dy) = ((x - 8).abs(), (y - 8).abs());
+                match radius {
+                    6..=12 => MINT,
+                    13..=26 => LIGHT,
+                    27..=50 if dx.min(dy) <= 1 || (dx - dy).abs() <= 1 => LIGHT,
+                    _ => CLEAR,
+                }
+            }
             Self::Rotation
                 if (5..=9).contains(&x) && (5..=9).contains(&y) && (x - y).abs() <= 1 =>
             {

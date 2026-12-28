@@ -2,6 +2,7 @@
 //! visibility mask. Read back the winners after every layer has competed.
 mod coverage;
 mod profile;
+mod standard;
 mod subgroups;
 mod tiles;
 

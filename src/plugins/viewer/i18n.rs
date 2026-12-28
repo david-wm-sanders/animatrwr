@@ -32,6 +32,20 @@ pub(super) fn request_expanded_text(world: &mut World) {
 #[derive(Resource, Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ViewerLanguage(Locale);
 
+impl ViewerLanguage {
+    pub(super) fn from_locale(locale: Locale) -> Self {
+        Self(locale)
+    }
+
+    pub(super) fn locale(self) -> Locale {
+        self.0
+    }
+
+    pub(super) fn tag(self) -> String {
+        self.0.to_string()
+    }
+}
+
 #[cfg(test)]
 pub(super) fn show_expanded_text(app: &mut App) {
     request_expanded_text(app.world_mut());
@@ -74,7 +88,7 @@ fn match_tag(tag: &str, include_test: bool) -> Option<Locale> {
     matches.next().is_none().then_some(first)
 }
 
-fn system_language(preferences: impl IntoIterator<Item = impl AsRef<str>>) -> Locale {
+pub(super) fn system_language(preferences: impl IntoIterator<Item = impl AsRef<str>>) -> Locale {
     preferences
         .into_iter()
         .find_map(|tag| match_tag(tag.as_ref(), false))
@@ -100,12 +114,13 @@ impl std::str::FromStr for ViewerLanguage {
 
 #[derive(Resource, Default)]
 pub(super) struct LanguageSwitch {
-    pending: Option<Locale>,
+    pending: Option<(Locale, Option<ViewerLanguage>)>,
     pub failed: bool,
 }
 
 impl LanguageSwitch {
-    pub fn request(&mut self, locale: Locale, languages: &mut Languages) {
+    pub fn request(&mut self, choice: Option<Locale>, languages: &mut Languages) {
+        let locale = choice.unwrap_or_else(|| system_language(sys_locale::get_locales()));
         if self.pending.is_some() || !choices().any(|v| v == locale) {
             return;
         }
@@ -113,23 +128,25 @@ impl LanguageSwitch {
         // Fluent publishes all desired scopes together and retains the previous
         // locale if preparation fails.
         languages.set_locale(locale);
-        self.pending = Some(locale);
+        self.pending = Some((locale, choice.map(ViewerLanguage::from_locale)));
     }
 }
 
-fn publish_language(
+pub(super) fn publish_language(
     mut change: ResMut<LanguageSwitch>,
     mut languages: ResMut<Languages>,
     mut dialog: ResMut<super::input::Dialog>,
+    mut remember: MessageWriter<super::settings::autosave::Remember>,
 ) {
     use super::input::Dialog;
-    let Some(locale) = change.pending else {
+    let Some((locale, choice)) = change.pending else {
         return;
     };
     if *dialog != Dialog::Languages {
         let current = languages.locale();
         languages.set_locale(current);
     } else if languages.locale() == locale {
+        remember.write(super::settings::autosave::Remember::Language(choice));
         *dialog = Dialog::Closed;
     } else if let bevy_fluent_typed::PreparationStatus::Failed(error) =
         languages.preparation_status()
@@ -182,8 +199,9 @@ mod tests {
     }
 
     #[test]
-    fn missing_translation_keeps_the_previous_hud_and_language_picker() {
+    fn missing_translation_keeps_the_previous_hud_and_active_dialog() {
         use super::super::input::Dialog;
+        let dialog = Dialog::Languages;
         let mut app = App::new();
         let english = include_bytes!("../../../assets/localizations/translations/en-GB/hud.ftl");
         // Omit en-XA from this provider to exercise an actual failed load.
@@ -195,7 +213,8 @@ mod tests {
         .unwrap();
         app.add_plugins((MinimalPlugins, plugin))
             .init_resource::<LanguageSwitch>()
-            .insert_resource(Dialog::Languages)
+            .add_message::<super::super::settings::autosave::Remember>()
+            .insert_resource(dialog)
             .add_systems(Update, publish_language);
         app.world_mut().resource_mut::<Languages>().load::<Hud>();
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
@@ -205,7 +224,7 @@ mod tests {
         }
         app.world_mut()
             .resource_scope(|world, mut change: Mut<LanguageSwitch>| {
-                change.request(Locale::EnXa, &mut world.resource_mut::<Languages>());
+                change.request(Some(Locale::EnXa), &mut world.resource_mut::<Languages>());
             });
         while !app.world().resource::<LanguageSwitch>().failed {
             app.update();
@@ -216,8 +235,13 @@ mod tests {
             assert!(std::time::Instant::now() < deadline);
         }
         assert_eq!(app.world().resource::<Languages>().locale(), Locale::EnGb);
-        assert!(*app.world().resource::<Dialog>() == Dialog::Languages);
+        assert!(*app.world().resource::<super::super::input::Dialog>() == dialog);
         assert!(app.world().resource::<LanguageSwitch>().pending.is_none());
+        assert!(
+            app.world()
+                .resource::<Messages<super::super::settings::autosave::Remember>>()
+                .is_empty()
+        );
     }
 
     #[test]

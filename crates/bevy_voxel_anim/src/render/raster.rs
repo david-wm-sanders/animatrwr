@@ -185,6 +185,7 @@ impl Views {
 
 #[derive(SystemParam)]
 struct Inputs<'w, 's> {
+    outlines: Res<'w, crate::VoxelOutlineSettings>,
     device: Res<'w, RenderDevice>,
     queue: Res<'w, RenderQueue>,
     server: Res<'w, AssetServer>,
@@ -438,7 +439,7 @@ impl Views {
                     bytemuck::bytes_of(&alpha),
                 );
             }
-            pass.update(&inputs.queue, view, &rows, &counts);
+            pass.update(&inputs.queue, view, &rows, &counts, *inputs.outlines);
             used += 1;
         }
         layers.passes.truncate(used);

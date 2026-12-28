@@ -4,6 +4,7 @@ use super::{
     benchmark::BenchmarkProgress,
     catalog::{CatalogSelection, activate_external_model},
     input::{Control, Frame},
+    settings::{Playback, ViewerPreferences},
     ui::SearchState,
 };
 use bevy::prelude::*;
@@ -14,6 +15,11 @@ use bevy_voxel_anim::prelude::{
 };
 
 pub(super) fn register(app: &mut App) {
+    app.add_systems(
+        Startup,
+        restore_playback.run_if(resource_exists::<ViewerPreferences>),
+    )
+    .add_observer(initial_speed);
     app.add_systems(
         Update,
         (
@@ -28,6 +34,40 @@ pub(super) fn register(app: &mut App) {
                 frame.interactive && !search.open
             }),
     );
+}
+
+// Changing LoopMode during playback can restart a finished one-shot. Restore
+// it only on launch, then let the toolbar own it for the whole session.
+fn restore_playback(
+    mut commands: Commands,
+    prefs: Res<ViewerPreferences>,
+    mut looping: ResMut<LoopMode>,
+    startup: Option<ResMut<super::ViewerStartup>>,
+) {
+    looping.0 = prefs.playback.looping;
+    if prefs.playback.start_paused {
+        if let Some(mut startup) = startup {
+            startup.paused = true;
+        } else {
+            commands.insert_resource(super::ViewerStartup {
+                paused: true,
+                ..default()
+            });
+        }
+    }
+}
+
+// Covers deferred asset loads and character replacements without scanning the grid each frame.
+fn initial_speed(
+    added: On<Add<AnimationPlayer>>,
+    prefs: Option<Res<ViewerPreferences>>,
+    mut players: Query<&mut AnimationPlayer>,
+) {
+    if let Some(prefs) = prefs
+        && let Ok(mut player) = players.get_mut(added.entity)
+    {
+        player.speed = prefs.playback.speed_percent / 100.;
+    }
 }
 
 fn visibility_shortcut(
@@ -59,12 +99,23 @@ fn rotation_shortcut(frame: Res<Frame>, mut rotation: ResMut<bevy_voxel_anim::Ro
     }
 }
 
-pub(super) fn select_clip(
-    player: &mut AnimationPlayer,
-    transition: &mut ClipTransition,
-    name: String,
-) {
-    player.play_clip(transition, name, 0.2);
+/// Both navigation shortcuts and picker confirmations use the last applied duration.
+#[derive(bevy::ecs::system::SystemParam)]
+pub(super) struct ClipChange<'w>(Option<Res<'w, ViewerPreferences>>);
+
+impl ClipChange<'_> {
+    pub(super) fn select(
+        &self,
+        player: &mut AnimationPlayer,
+        transition: &mut ClipTransition,
+        name: String,
+    ) {
+        let playback = self
+            .0
+            .as_ref()
+            .map_or_else(Playback::default, |prefs| prefs.playback);
+        player.play_clip(transition, name, playback.transition_seconds);
+    }
 }
 
 fn display_shortcuts(
@@ -74,6 +125,7 @@ fn display_shortcuts(
     mut viewer: ResMut<AnimationViewer>,
     mut settings: ResMut<VoxelRenderSettings>,
     mut loop_mode: ResMut<LoopMode>,
+    mut remember: MessageWriter<super::settings::autosave::Remember>,
 ) {
     if benchmark.is_none()
         && frame.has(Control::Sync)
@@ -92,6 +144,9 @@ fn display_shortcuts(
     }
     if frame.has(Control::Skeleton) {
         viewer.show_sticks = !viewer.show_sticks;
+        remember.write(super::settings::autosave::Remember::Skeleton(
+            viewer.show_sticks,
+        ));
         info!("Stick visualization: {}", viewer.show_sticks);
     }
     if frame.has(Control::BindPose) {
@@ -140,6 +195,7 @@ fn model_shortcuts(
 
 fn playback_shortcuts(
     frame: Res<Frame>,
+    change: ClipChange,
     animations: Res<Assets<VoxelAnimationAsset>>,
     mut characters: Query<(&AnimationSet, &mut AnimationPlayer, &mut ClipTransition)>,
 ) {
@@ -195,7 +251,7 @@ fn playback_shortcuts(
                         (idx == next && name.parse::<usize>().is_err()).then(|| name.clone())
                     })
                     .unwrap_or_else(|| next.to_string());
-                select_clip(&mut player, &mut transition, name);
+                change.select(&mut player, &mut transition, name);
             }
         }
     }

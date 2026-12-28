@@ -91,6 +91,7 @@ impl CameraPass {
         view: &ExtractedView,
         rows: &[Character],
         counts: &[u32],
+        outlines: crate::VoxelOutlineSettings,
     ) {
         self.rect = view.viewport;
         let layout = self.reservation.layout;
@@ -125,7 +126,7 @@ impl CameraPass {
                 up: camera.up().to_array(),
                 samples: 4,
             };
-            let style = super::super::standard::style(view, &row);
+            let style = super::super::standard::style(view, &row, outlines);
             table.push(draw);
             paints.push(style);
             ranges.extend((0..count.div_ceil(128)).map(|i| [actor, i * 128]));

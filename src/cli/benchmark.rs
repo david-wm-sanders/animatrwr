@@ -60,6 +60,7 @@ impl BenchmarkArgs {
                 VoxelRenderPreferences::compacted_with_fallback(VoxelFallback::RequireRequested);
         }
         Ok(ViewerRequest {
+            settings: None,
             preferences,
             requested: graphics.labels(),
             ultra: false,

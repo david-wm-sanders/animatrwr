@@ -1,9 +1,15 @@
 use super::*;
 use crate::plugins::viewer::ViewerStartup;
+use crate::plugins::viewer::settings::{Playback, ViewerSettings};
+use bevy_voxel_anim::components::ClipTransition;
 use rwr_catalog::integration::{CatalogLoading, PackageRequest};
 use std::{fs, time::Duration};
 
 fn fixture(startup: ViewerStartup) -> App {
+    configured(startup, None)
+}
+
+fn configured(startup: ViewerStartup, playback: Option<Playback>) -> App {
     let root = tempfile::tempdir().unwrap();
     let dir = root.path().join("media/packages/vanilla/models");
     fs::create_dir_all(dir.join("nested")).unwrap();
@@ -28,6 +34,11 @@ fn fixture(startup: ViewerStartup) -> App {
     )
     .unwrap();
     let mut app = App::new();
+    if let Some(playback) = playback {
+        let mut preferences = ViewerSettings::load(false, || None).unwrap().defaults;
+        preferences.playback = playback;
+        app.insert_resource(preferences);
+    }
     let mut package = PackageRequest::default();
     package.discovery.rwr_dir = Some(root.path().to_owned());
     package.configure(&mut app).unwrap();
@@ -51,6 +62,84 @@ fn selected(world: &World) -> (&str, &AnimationPlayer) {
     let selection = world.resource::<ViewerSelection>();
     let name = &world.resource::<LoadedCatalog>().models[selection.active].0;
     (name, world.get(selection.character.unwrap()).unwrap())
+}
+
+#[test]
+fn playback_defaults_preserve_requested_time_and_step_in_clip_seconds() {
+    for paused in [true, false] {
+        let mut app = configured(
+            ViewerStartup {
+                model: Some("other".into()),
+                animation: Some("still".into()),
+                time: 1.15,
+                paused,
+            },
+            Some(Playback {
+                speed_percent: 150.,
+                start_paused: !paused,
+                looping: true,
+                ..default()
+            }),
+        );
+        let (name, player) = selected(app.world());
+        assert_eq!((name, player.clip_name.as_str()), ("other", "still"));
+        assert!(!player.playing);
+        assert_eq!(player.speed, 1.5);
+        assert!(app.world().resource::<bevy_voxel_anim::LoopMode>().0);
+        // Authored speed is 2. The viewer multiplier starts only on resume.
+        assert!((player.time - 2.3).abs() < 1e-5);
+        type_key(&mut app, KeyCode::Period, ".");
+        let player = selected(app.world()).1;
+        assert!(!player.playing);
+        assert!((player.time - 2.3 - 1. / 30.).abs() < 1e-5);
+        type_key(&mut app, KeyCode::Space, "");
+        let player = selected(app.world()).1;
+        assert!(player.playing);
+        // 50 ms at 2 × 150% crosses the one-shot's 2.45 s boundary.
+        assert!(
+            (player.time - 1. / 30.).abs() < 1e-5,
+            "wrapped to {}",
+            player.time
+        );
+    }
+}
+
+#[test]
+fn playback_cross_fades_follow_shortcuts_and_grid_picker() {
+    for duration in [0., 0.75] {
+        let mut app = configured(
+            ViewerStartup {
+                animation: Some("Run".into()),
+                ..default()
+            },
+            Some(Playback {
+                transition_seconds: duration,
+                speed_percent: 50.,
+                ..default()
+            }),
+        );
+        let check = |world: &mut World, count| {
+            let mut players = world.query::<(&AnimationPlayer, &ClipTransition)>();
+            assert_eq!(players.iter(world).count(), count);
+            for (player, transition) in players.iter(world) {
+                assert_eq!(player.speed, 0.5);
+                assert_eq!(
+                    transition.outgoing.as_ref().map(|old| old.duration),
+                    (duration > 0.).then_some(duration)
+                );
+            }
+        };
+        press_shortcut(app.world_mut(), KeyCode::KeyN);
+        assert_eq!(selected(app.world()).1.clip_name, "RUN");
+        check(app.world_mut(), 1);
+        press_shortcut(app.world_mut(), KeyCode::KeyX);
+        type_key(&mut app, KeyCode::KeyF, "f");
+        type_key(&mut app, KeyCode::KeyS, "still");
+        type_key(&mut app, KeyCode::Enter, "");
+        check(app.world_mut(), 3);
+        press_shortcut(app.world_mut(), KeyCode::KeyX);
+        assert_eq!(selected(app.world()).1.clip_name, "still");
+    }
 }
 
 #[test]

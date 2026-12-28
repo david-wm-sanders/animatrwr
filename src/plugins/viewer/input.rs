@@ -45,6 +45,7 @@ pub(super) enum Dialog {
     Help,
     Languages,
     Opacity,
+    Settings,
     ConfirmQuit,
 }
 
@@ -62,6 +63,7 @@ shortcuts!(
     CycleRotation,
     CycleVisibility,
     ShowOpacity,
+    ShowSettings,
     TakePhoto,
     TogglePlayback,
     PreviousClip,
@@ -99,6 +101,7 @@ pub(super) enum Control {
     Rotation,
     Diagnostics,
     Opacity,
+    Settings,
     Play,
     Previous,
     Next,
@@ -160,6 +163,7 @@ impl Control {
             Self::Rotation => &[KeyCode::F6],
             Self::Diagnostics => &[KeyCode::F7],
             Self::Opacity => &[KeyCode::F8],
+            Self::Settings => &[KeyCode::F10],
             Self::Play => &[KeyCode::Space],
             Self::Previous => &[KeyCode::KeyP, KeyCode::ArrowLeft],
             Self::Next => &[KeyCode::KeyN, KeyCode::ArrowRight],
@@ -202,7 +206,6 @@ impl Control {
 pub(super) enum Unavailable {
     SingleOnly,
     NoAlternatives,
-    NoLanguages,
     Busy,
     Loading,
 }
@@ -231,9 +234,6 @@ impl Availability<'_, '_> {
             }
             Control::Photo if !self.loading.finished => Some(Unavailable::Loading),
             Control::Grid if self.catalog.models.is_empty() => Some(Unavailable::Loading),
-            Control::Language if super::i18n::choices().nth(1).is_none() => {
-                Some(Unavailable::NoLanguages)
-            }
             Control::PrevModel | Control::NextModel if self.catalog.models.len() < 2 => {
                 Some(Unavailable::NoAlternatives)
             }
@@ -242,6 +242,7 @@ impl Availability<'_, '_> {
             | Control::Hud
             | Control::Search
             | Control::Help
+            | Control::Settings
             | Control::Language
             | Control::Sync
             | Control::NextModel
@@ -287,6 +288,7 @@ impl Frame {
                 Control::Search,
                 Control::Help,
                 Control::Opacity,
+                Control::Settings,
                 Control::Language,
             ]
             .into_iter()
@@ -322,6 +324,7 @@ pub(super) fn register(app: &mut App) {
         .init_resource::<picker::PickerInput>()
         .add_input_context::<CameraInput>()
         .init_resource::<Dialog>()
+        .init_resource::<WindowedSize>()
         .init_resource::<Frame>()
         .add_message::<Control>()
         .add_systems(Startup, spawn_controller)
@@ -393,7 +396,7 @@ fn menu_bindings() -> impl Scene {
             --
             Action::<Dismiss>::new()
             ActionSettings {consume_input:true}
-            Bindings [ Binding(KeyCode::Escape) -- Binding(KeyCode::F1) -- Binding(KeyCode::F8) ]
+            Bindings [ Binding(KeyCode::Escape) -- Binding(KeyCode::F1) -- Binding(KeyCode::F8) -- Binding(KeyCode::F10) ]
         ]
         Toolbar
         ContextPriority::<Toolbar>::new(5)
@@ -408,6 +411,7 @@ fn menu_bindings() -> impl Scene {
 /// Keep optional actions and their F1 entries under the same conditions.
 #[derive(bevy::ecs::system::SystemParam)]
 pub(super) struct OptionalControls<'w> {
+    settings: Option<Res<'w, super::settings::ViewerSettings>>,
     cycle: Option<Res<'w, super::ShowRotationCycle>>,
     diagnostics: Option<Res<'w, bevy_voxel_anim::diagnostics::VisibilityDiagnostics>>,
     preferences: Res<'w, bevy_voxel_anim::VoxelRenderPreferences>,
@@ -417,6 +421,7 @@ impl OptionalControls<'_> {
     pub fn enabled(&self, control: Control) -> bool {
         match control {
             Control::Rotation => self.cycle.is_some(),
+            Control::Settings => self.settings.is_some(),
             Control::Diagnostics => self.diagnostics.is_some(),
             Control::Opacity => {
                 self.preferences.path() == bevy_voxel_anim::VoxelPath::ComputeDirect
@@ -472,6 +477,11 @@ fn spawn_controller(
             @shortcut::<CycleRotation>(Control::Rotation, bind(Control::Rotation))
         }
     });
+    let settings = optional.enabled(Control::Settings).then(|| {
+        bsn_list! {
+            @shortcut::<ShowSettings>(Control::Settings, bind(Control::Settings))
+        }
+    });
     let single = single_bindings(&mut bind, optional.enabled(Control::Opacity));
     let camera = motion::bindings(&mut bind);
     let picker = picker::bindings();
@@ -497,6 +507,8 @@ fn spawn_controller(
             {rotation}
             --
             {visibility}
+            --
+            {settings}
             --
             @shortcut::<Find>(Control::Search, bind(Control::Search))
             --
@@ -713,6 +725,7 @@ fn revalidate(
 ) {
     let close_key = match *dialog {
         Dialog::Opacity => KeyCode::F8,
+        Dialog::Settings => KeyCode::F10,
         Dialog::Help | Dialog::Languages => KeyCode::F1,
         Dialog::Closed | Dialog::ConfirmQuit => KeyCode::Escape,
     };
@@ -732,6 +745,7 @@ fn revalidate(
             (Control::Help, Dialog::Help),
             (Control::Language, Dialog::Languages),
             (Control::Opacity, Dialog::Opacity),
+            (Control::Settings, Dialog::Settings),
         ]
         .into_iter()
         .find_map(|(control, target)| frame.has(control).then_some(target))
@@ -742,25 +756,40 @@ fn revalidate(
     }
 }
 
-fn toggle_colours(frame: Res<Frame>, mut settings: ResMut<VoxelRenderSettings>) {
+fn toggle_colours(
+    frame: Res<Frame>,
+    mut settings: ResMut<VoxelRenderSettings>,
+    mut remember: MessageWriter<super::settings::autosave::Remember>,
+) {
     if frame.has(Control::Colours) {
         settings.bone_colors = !settings.bone_colors;
+        remember.write(super::settings::autosave::Remember::BoneColours(
+            settings.bone_colors,
+        ));
     }
 }
+
+/// F11 remembers manual resizes for this session without saving them.
+#[derive(Resource, Default)]
+pub(super) struct WindowedSize(pub Option<UVec2>);
 
 fn toggle_fullscreen(
     frame: Res<Frame>,
     mut window: Single<&mut Window, With<PrimaryWindow>>,
-    mut last_size: Local<Option<UVec2>>,
+    mut last_size: ResMut<WindowedSize>,
+    preferences: Option<Res<super::settings::ViewerPreferences>>,
 ) {
     if !frame.has(Control::Fullscreen) {
         return;
     }
     if window.mode == WindowMode::Windowed {
-        *last_size = Some(window.physical_size());
+        last_size.0 = Some(window.physical_size());
         window.mode = WindowMode::BorderlessFullscreen(MonitorSelection::Current);
     } else {
-        let size = last_size.unwrap_or(UVec2::new(1280, 720));
+        let size = last_size
+            .0
+            .or_else(|| preferences.map(|p| UVec2::from_array(p.window_size)))
+            .unwrap_or(UVec2::new(1280, 720));
         window.mode = WindowMode::Windowed;
         window.resolution.set_physical_resolution(size.x, size.y);
     }

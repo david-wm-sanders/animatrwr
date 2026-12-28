@@ -1,0 +1,89 @@
+# animatrwr viewer settings
+schema_version = 1
+
+[display]
+# Synchronise rendering with the monitor refresh rate.
+vsync = true
+
+# Start in borderless fullscreen. F11 only changes the current session.
+fullscreen = true
+
+# Windowed width and height in physical pixels.
+window_size = [1280, 720]
+
+# Applied on restart. Choose auto, low, medium, high or ultra (compute build).
+graphics = "auto"
+
+[camera]
+# Movement rates are percentages from 10 to 300. 100 keeps the original speed.
+# Keys and on-screen buttons orbit and zoom in single view.
+orbit_percent = 100
+zoom_percent = 100
+
+# Single-view wheel zoom is independent of key speed and Shift.
+wheel_percent = 100
+
+# Pointer sensitivity and vertical direction apply in both views.
+drag_percent = 100
+invert_drag_y = false
+
+# LAB BENCH wheel adjustments multiply this starting speed for the session.
+walk_percent = 100
+
+# Shift accelerates keys and buttons in both views. Choose from 1 to 8.
+shift_multiplier = 3.0
+
+# Fade nearby characters in Medium, High or Ultra.
+near_camera_fade = false
+
+# Hidden and fully opaque distances in world units. Use 0 <= hidden < opaque <= 32.5.
+fade_range = [15.0, 30.0]
+
+[interface]
+# The globe remembers "system" or a language such as "en-GB".
+language = "system"
+
+# HUD and toolbar backgrounds, 40 to 100 percent.
+panel_opacity_percent = 60
+
+# Hold times before fading, 1 to 10 seconds. Errors have their own timing.
+help_seconds = 3.0
+notice_seconds = 1.5
+
+# Show frame and voxel statistics when the HUD is visible.
+show_statistics = true
+
+[playback]
+# Percentage of the clip's authored speed, 10 to 300.
+speed_percent = 100
+
+# Cross-fade between clips in seconds, 0 to 2. Zero switches instantly.
+transition_seconds = 0.2
+
+# On launch, repeat one-shots too. L only changes the current session.
+looping = false
+
+# Hold the initial pose on launch. --paused always pauses at the requested time.
+start_paused = false
+
+[viewer]
+# Remember the bone colour (C) and skeleton (G) toggles in both views.
+bone_colours = false
+show_skeleton = false
+
+[appearance]
+# Use "default" for the original viewer background or an sRGB "#RRGGBB" colour.
+background_colour = "default"
+
+[outlines]
+enabled = true
+# sRGB "#RRGGBB". Characters with their own ink retain it.
+# Standard applies this tint to the silhouette. Interior lines stay black.
+colour = "#000000"
+# 25 to 200 percent. Standard applies its pixel limits after scaling.
+thickness_percent = 100
+
+[outlines.standard]
+# Screen pixels for High and Ultra. Minimum 1 to 2, maximum 2 to 4.
+minimum_width = 1.0
+maximum_width = 4.0

@@ -134,6 +134,7 @@ type CameraData = (
 );
 #[derive(SystemParam)]
 struct Inputs<'w, 's> {
+    outlines: Res<'w, crate::VoxelOutlineSettings>,
     cache: Res<'w, PipelineCache>,
     device: Res<'w, RenderDevice>,
     adapter: Res<'w, RenderAdapter>,
@@ -250,7 +251,7 @@ impl Standard {
                 count,
                 slot,
             };
-            let style = crate::render::standard::style(view, row);
+            let style = crate::render::standard::style(view, row, *input.outlines);
             if styles.len() <= slot as usize {
                 styles.resize(slot as usize + 1, style);
             }

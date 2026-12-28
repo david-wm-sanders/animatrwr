@@ -576,7 +576,7 @@ fn session_language_switch_preserves_paused_viewer_and_refreshes_hidden_hud() {
         app.world_mut()
             .resource_scope(|world, mut change: Mut<LanguageSwitch>| {
                 let mut languages = world.resource_mut::<Languages>();
-                change.request(locale, &mut languages);
+                change.request(Some(locale), &mut languages);
             });
         for _ in 0..200 {
             app.update();
@@ -1118,6 +1118,31 @@ fn help_fades_once_per_target_and_tab_can_replace_a_hover() {
 }
 
 #[test]
+fn help_and_success_use_independent_hold_times() {
+    use crate::plugins::viewer::{photo::Notice, settings::Feedback};
+    let mut app = viewer();
+    app.insert_resource(Feedback {
+        help_seconds: 1.,
+        notice_seconds: 4.,
+        ..default()
+    });
+    let colours = button(app.world_mut());
+    app.world_mut().entity_mut(colours).insert(Hovered(true));
+    app.update();
+    assert!(popup_alpha(&mut app).is_some());
+    advance(&mut app, 1251);
+    assert_eq!(popup_alpha(&mut app), None);
+    app.insert_resource(Notice {
+        result: Ok("example.png".into()),
+    });
+    app.update();
+    advance(&mut app, 3900);
+    assert!(popup_alpha(&mut app).is_some());
+    advance(&mut app, 351);
+    assert_eq!(popup_alpha(&mut app), None);
+}
+
+#[test]
 fn capture_feedback_replaces_help_and_restarts_for_each_result() {
     use crate::plugins::viewer::photo::{Failure, Notice};
     let mut app = viewer();
@@ -1153,6 +1178,8 @@ fn capture_feedback_replaces_help_and_restarts_for_each_result() {
     assert_eq!(text::<Detail>(app.world_mut()), "Disk full");
     assert_eq!(popup_alpha(&mut app), Some(opaque));
     advance(&mut app, 1750);
+    assert_eq!(popup_alpha(&mut app), Some(opaque));
+    advance(&mut app, 3500);
     assert!(!app.world().contains_resource::<Notice>());
     app.update();
     assert_eq!(popup_alpha(&mut app), None);
@@ -1217,16 +1244,18 @@ fn language_changes_retranslate_capture_feedback_without_resetting_the_fade() {
     };
     let mut app = viewer();
     let path = format!("screenshots/{}_étoile_0001.png", "workshop_".repeat(20));
-    for (locale, result, title, detail) in [
+    for (locale, result, hold_ms, title, detail) in [
         (
             Locale::EnXa,
             Ok(path.clone().into()),
+            1500,
             "[Scréénshöt·· såvéd·]",
             path.as_str(),
         ),
         (
             Locale::EnGb,
             Err(Failure::Viewport),
+            5000,
             "Photograph failed",
             "No visible viewport",
         ),
@@ -1240,7 +1269,7 @@ fn language_changes_retranslate_capture_feedback_without_resetting_the_fade() {
         assert_eq!(popup_alpha(&mut app), None);
         app.world_mut()
             .resource_scope(|world, mut change: Mut<LanguageSwitch>| {
-                change.request(locale, &mut world.resource_mut::<Languages>());
+                change.request(Some(locale), &mut world.resource_mut::<Languages>());
             });
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
         while *app.world().resource::<Dialog>() != Dialog::Closed {
@@ -1252,7 +1281,8 @@ fn language_changes_retranslate_capture_feedback_without_resetting_the_fade() {
         assert_eq!(text::<Description>(app.world_mut()), title);
         assert_eq!(text::<Detail>(app.world_mut()), detail);
         assert_eq!(popup_alpha(&mut app), Some(opaque));
-        advance(&mut app, 1125);
+        // The picker already consumed 500 ms. Sample halfway through the fade.
+        advance(&mut app, hold_ms - 500 + 125);
         assert!((popup_alpha(&mut app).unwrap() - opaque / 2.).abs() < 0.001);
         advance(&mut app, 125);
         assert_eq!(popup_alpha(&mut app), None);

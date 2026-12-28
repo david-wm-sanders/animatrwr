@@ -1,5 +1,6 @@
-//! Help, language selection, opacity and quit confirmation share one modal layer.
+//! Viewer dialogs share one modal input context.
 mod opacity;
+mod settings;
 use super::*;
 use crate::plugins::viewer::i18n::{LanguageSwitch, Languages, Locale, choices, native_name};
 use bevy::{
@@ -9,15 +10,16 @@ use bevy::{
 #[derive(Component, Default, Clone)]
 struct MenuRoot;
 
-#[derive(Component, Message, Clone, Copy)]
+#[derive(Component, Message, Clone, Copy, PartialEq)]
 enum Choice {
     Close,
     Quit,
-    Language(Locale),
+    Language(Option<Locale>),
 }
 
 pub(super) fn register(app: &mut App) {
     opacity::register(app);
+    settings::register(app);
     app.add_message::<Choice>()
         .add_systems(
             Update,
@@ -39,7 +41,10 @@ fn show_menu(
     ),
     existing: Query<Entity, With<MenuRoot>>,
     mut focus: ResMut<InputFocus>,
-    change: Res<LanguageSwitch>,
+    (change, preferences): (
+        Res<LanguageSwitch>,
+        Option<Res<crate::plugins::viewer::settings::ViewerPreferences>>,
+    ),
 ) {
     if !dialog.is_changed() && !change.is_changed() && !controls.is_changed() {
         return;
@@ -49,7 +54,7 @@ fn show_menu(
         focus.clear();
     }
     let title = match *dialog {
-        Dialog::Closed => return,
+        Dialog::Closed | Dialog::Settings => return,
         Dialog::Help => controls.msg_help_keyboard_shortcuts(),
         Dialog::Languages => controls.msg_language_picker(),
         Dialog::Opacity => {
@@ -100,11 +105,22 @@ fn show_menu(
             ]
         });
     } else {
-        for locale in choices() {
-            let name = native_name(locale);
-            commands
-                .spawn_scene(button(Choice::Language(locale), name.to_owned()))
-                .insert(ChildOf(body));
+        let selected = preferences.and_then(|p| {
+            p.language
+                .map(crate::plugins::viewer::ViewerLanguage::locale)
+        });
+        for choice in std::iter::once(None).chain(choices().map(Some)) {
+            let name = choice.map_or_else(
+                || controls.msg_language_system(),
+                |locale| native_name(locale).to_owned(),
+            );
+            let id = commands
+                .spawn_scene(button(Choice::Language(choice), name))
+                .insert(ChildOf(body))
+                .id();
+            if choice == selected {
+                focus.set(id, FocusCause::Auto);
+            }
         }
         if change.failed {
             let message = controls.msg_language_switch_failed();
@@ -268,6 +284,9 @@ pub(super) fn reference(
     }
     right.push(String::new());
     right.push(c.msg_help_tools_heading());
+    if enabled(Control::Settings) {
+        right.push(describe(Control::Settings));
+    }
     right.extend(
         [
             Control::Grid,

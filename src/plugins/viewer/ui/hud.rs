@@ -4,6 +4,7 @@ use super::super::{
     benchmark::{BenchmarkPreset, BenchmarkProgress, Phase},
     catalog::{DemoCharacter, ViewerSelection},
     i18n::Hud,
+    settings::{Feedback, ViewerSettings},
 };
 use super::tools::{ACCENT, panel};
 use bevy::feathers::display::label;
@@ -170,6 +171,7 @@ struct HudData<'w, 's> {
     loading: Res<'w, rwr_catalog::integration::CatalogLoading>,
     package: Option<Res<'w, rwr_catalog::integration::ActivePackage>>,
     progress: Option<Res<'w, BenchmarkProgress>>,
+    settings: Option<Res<'w, ViewerSettings>>,
     viewer: Res<'w, AnimationViewer>,
     catalog: Res<'w, LoadedCatalog>,
     selection: Res<'w, ViewerSelection>,
@@ -223,9 +225,16 @@ fn update_viewer_hud(
     if !viewer.show_ui {
         return;
     }
-    // Allow for the widest tool group (270 px), two margins and the gap.
+    // Reserve the top-right panel (270 px plus a 62 px gear and 8 px gap)
+    // and 12 px of space at each edge and between the panels.
     let limit = data.viewport.size().map_or(Val::Auto, |size| {
-        let reserve = if progress.is_some() { 24. } else { 306. };
+        let reserve = if progress.is_some() {
+            24.
+        } else if data.settings.is_some() {
+            376.
+        } else {
+            306.
+        };
         px((size.x / data.scale.0 - reserve).max(0.))
     });
     let resized = status.1.max_width != limit;
@@ -356,6 +365,7 @@ fn update_line(text: &mut Mut<Text>, node: &mut Mut<Node>, value: String) {
 }
 
 fn update_frame_stats(
+    feedback: Res<Feedback>,
     diagnostics: Option<Res<bevy_voxel_anim::diagnostics::VisibilityDiagnostics>>,
     time: Res<Time>,
     viewer: Res<AnimationViewer>,
@@ -368,7 +378,7 @@ fn update_frame_stats(
     if delta.is_finite() && delta > 0.0 {
         stats.average_delta += (delta - stats.average_delta) * 0.08;
     }
-    if !viewer.show_ui {
+    if !viewer.show_ui || !feedback.show_statistics {
         stats.count = None;
         visibility.set_if_neq(Visibility::Hidden);
         return;

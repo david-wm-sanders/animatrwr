@@ -12,14 +12,14 @@ cargo run
 
 The old flag-based CLI is deprecated. Its mode switches have been removed. Run `cargo run -- --help` to list commands or `cargo run -- render shot --help` for a specific task.
 
-The viewer starts in borderless fullscreen. Press **F11** to switch to a resizable window and back. To start windowed, specify the size in physical pixels.
+The viewer defaults to borderless fullscreen. Press **F11** to switch to a resizable window and back. To force a window size for one session, specify it in physical pixels.
 
 ```sh
 cargo run -- --window-size 1280x720
 cargo run -- --language en-GB
 ```
 
-The viewer checks your system language preferences and falls back to British English, currently the only release language. `--language` overrides detection for the viewer or the timed benchmark. When another language is available, click the globe to switch for this session. The expanded `en-XA` layout test is available in development builds. Terminal output stays in English.
+Use the **globe** to choose a language or follow the system. British English is the fallback and currently the only release language. Development builds also offer the expanded `en-XA` layout test. `--language` overrides the startup language for one run. Terminal output stays in English.
 
 The viewer starts with `game/vanilla` and its own animations, preferring `soldier_agent_female` and `still`. If ordinary startup cannot load vanilla, you can still explore the bundled soldier and animation. Windows detects Steam libraries automatically. To specify an installation on any platform, run
 
@@ -34,6 +34,57 @@ cargo run -- view costume_panda -a running --paused -t 0.35
 ```
 
 The model, `-a/--animation`, `-t/--time` and `--paused` are all optional. Select models by file stem or exact XML path relative to `models/`, and clips by name or numeric alias. Only the positional model requires the explicit `view` command.
+
+## Viewer settings
+
+Press **F10** or choose the gear beside the globe. Use Tab and Shift+Tab to move between controls and Enter or Space to select. **Apply** saves all tab edits together. **Cancel**, **Esc** and **F10** discard the draft and restore previews. Closing the app also discards unconfirmed edits.
+
+| Tab | Live preview | On Apply or restart |
+| --- | --- | --- |
+| Display | VSync, fullscreen and window size. Turn fullscreen off to preview a preset or custom TOML size. | Apply keeps the preview. Graphics changes on restart. The panel shows the active and saved profiles separately. |
+| Camera | Near-camera fade and its distance range | Apply changes orbit, zoom, wheel, drag and LAB BENCH walking rates (10–300%), vertical inversion and the Shift multiplier (1–8×). |
+| Interface | Panel opacity (40–100%), help and notification duration (1–10 s), frame and voxel statistics | Apply keeps the preview. **H** still hides the whole HUD. |
+| Playback | Changes wait for Apply. | Speed (10–300%) changes immediately on Apply. The next clip change uses the new cross-fade (0–2 s, zero cuts instantly). Start paused and looping one-shots take effect next launch. |
+| Appearance | Background, outline colour, visibility and thickness (25–200%). High and Ultra also offer Standard exterior limits (1–2 px minimum, 2–4 px maximum). | Apply keeps the preview. Standard interior lines stay black. |
+
+The **globe**, **C** (bone colours) and **G** (skeleton) save separately after one second without another change, on Apply or on normal exit. They survive Cancel and **Reset tabs**. Single view and interactive LAB BENCH share these choices. Other shortcuts, including **L** and **F11**, last one session.
+
+### Edit or reset settings.toml
+
+The viewer starts with [embedded defaults](assets/settings.default.toml), overlays saved settings, then applies explicit command-line choices for this session. The first saved change creates `settings.toml` in `%LOCALAPPDATA%\animatrwr` on Windows, `$XDG_CONFIG_HOME/animatrwr` (normally `~/.config/animatrwr`) on Linux or `~/Library/Preferences/animatrwr` on macOS.
+
+Edit the file with the viewer closed. Commented examples follow the current defaults until uncommented. An explicit value stays pinned across upgrades. For example, this profile uses High, slows playback and sets a 1.25 px floor for Standard outlines.
+
+```toml
+schema_version = 1
+
+[display]
+vsync = false
+fullscreen = false
+window_size = [1280, 720]
+graphics = "high"
+
+[camera]
+wheel_percent = 75
+walk_percent = 125
+shift_multiplier = 2.5
+near_camera_fade = true
+fade_range = [12.0, 28.0]
+
+[playback]
+speed_percent = 75
+
+[outlines.standard]
+minimum_width = 1.25
+```
+
+Choose `auto`, `low`, `medium`, `high` or `ultra`. A build without `compute-rasterisation` uses High for a saved Ultra choice and preserves Ultra in the file. Fade distances must satisfy `0 ≤ hidden < opaque ≤ 32.5` world units. Try `cargo dev -- view --graphics medium --near-camera-fade`. Low and GPU-built indirect submission leave the saved fade inactive.
+
+Explicit `--graphics` and `--window-size` override saved choices for one launch. A forced window size keeps the preview windowed. Use `--vsync` or `--near-camera-fade` to force either on, and `--vsync=false` or `--near-camera-fade=false` to force it off, including during previews. `--paused` always holds the starting pose and playback speed leaves `--time` unchanged.
+
+Timed benchmarks and CLI exports ignore viewer settings. F12 keeps live outline colour, visibility and thickness on a transparent background using Classic outlines.
+
+**Reset and recovery.** Reset a field, a tab or all tabs and choose Apply to inherit defaults again. To reset everything, close the app and rename the file as a backup. If the file is invalid or newer than supported, the viewer reports the problem, uses embedded defaults and blocks writes. Repair the file and restart. If another editor changed it during a session, restart to load those edits. Use `--no-settings` to skip the file and disable Apply and autosave for one run.
 
 ## Packages and Workshop
 
@@ -79,11 +130,12 @@ Hover over an icon or use **Tab** and **Shift+Tab** for three seconds of help. A
 | **Top right** | `F` | Find model, clip, package or library | Find a clip for the grid |
 | | `F1` | Shortcut help | Shortcut help |
 | | Globe | Choose language | Choose language |
+| | Gear / `F10` | Open or cancel viewer settings | Same |
 | **Camera** | Right mouse drag | Orbit | Look around |
 | | `A` / `D` | Orbit left / right | Strafe left / right |
 | | `W` / `S` | Zoom in / out | Move forward / back |
 | | `Q` / `E` | Orbit up / down | Move down / up |
-| | Left Shift | Orbit and zoom 3× faster with keys and buttons | Move 3× faster |
+| | Left Shift | Boost key and button orbit and zoom (default 3×) | Boost movement speed (default 3×) |
 | | Scroll wheel | Zoom around the model centre | Change movement speed, also available with the − / + buttons |
 | | Numpad `1` / `3` / `7` | — | Front / right / top. Hold left Ctrl for the opposite view |
 | **Playback** / **Camera** | `M` | Next model | Toggle pointer capture |
@@ -150,17 +202,17 @@ These three billboard paths are available at startup for `view`, `benchmark` and
 
 | Options | Skinning | Submission |
 | --- | --- | --- |
-| No flags, or `--graphics low` | Vertex | Direct |
+| `--graphics auto` or `--graphics low` | Vertex | Direct |
 | `--graphics medium` | Compute | Direct |
 | `--graphics medium --submission indirect` | Compute | CPU-built multi-draw indirect |
 
-Both flags default to `auto`. Auto currently selects vertex skinning and direct draws. The viewer can fall back to direct draws or vertex skinning and reports persistent changes. F12 follows the live skinning method. Timed benchmarks and CLI exports require the selected path.
+With no explicit profile the interactive viewer uses the saved graphics preference, defaulting to `auto`. Auto currently selects vertex skinning and direct draws. Submission defaults to `auto` and stays a command-line option. The viewer can fall back to direct draws or vertex skinning and reports persistent changes. F12 follows the live skinning method. Timed benchmarks and CLI exports ignore saved settings and require the selected path.
 
 **Camera colour.** Medium, High and Ultra use linear RGBA16F with 4× MSAA in the viewer and LAB BENCH to preserve colour at translucent edges. This adds about 50 MiB of GPU allocations at 1080p. Low and Auto retain 8-bit sRGB. If the adapter lacks the required blending or resolve support, the viewer warns and keeps sRGB. Timed Medium and High runs stop. An SDR display is sufficient. F12 and Photographrwr still save 8-bit RGBA PNGs.
 
 **Experimental GPU submission.** For `view` and `benchmark` only, try `--graphics medium --submission gpu-indirect`. The GPU skips characters outside all active cameras and builds the visible draws and their counts separately for each view. This requires native indirect count support. On DX12, use `--submission indirect` instead because GPU-counted draws can lose visible characters. F12 uses direct draws on its capture camera.
 
-Try `cargo dev -- view soldier_cowboy_pink -a running --graphics high --near-camera-fade` to fade nearby characters in single view and LAB BENCH. Each character and its outline disappear within 15 world units of its vertical body axis and return to full visibility at 30 units. This opt-in trial also works with Medium direct or indirect and experimental Ultra. F12, CLI exports and timed benchmarks keep their usual rendering.
+Try `cargo dev -- view soldier_cowboy_pink -a running --graphics high --near-camera-fade` to fade nearby characters in single view and LAB BENCH. By default, each character and its outline disappear within 15 world units of its vertical body axis and return to full visibility at 30 units. Adjust these distances with [`camera.fade_range`](#getting-started). This opt-in trial also works with Medium direct or indirect and experimental Ultra. F12, CLI exports and timed benchmarks keep their usual rendering.
 
 **High** adds [per-voxel visibility](tools/voxel-visibility/README.md#try-high-in-the-viewer) to Medium indirect in `view` and `benchmark`. Try `cargo dev -- view --graphics high` or `animatrwr benchmark --headless --graphics high`. High selects indirect submission automatically. Compaction requires Vulkan or DX12 with 4× MSAA. High draws one layer of squares and uses Standard screen-space outlines. A temporary compaction bypass can still draw Standard from all main points. If Standard is unavailable the viewer reports a fallback to Classic. Timed High runs require both Standard and compaction.
 
@@ -205,7 +257,7 @@ Lower timings are faster. Playback rows measure individual updates. Entry and ex
 
 ## Export an animation with Photographrwr
 
-In single view, press `F12` to save the current pose to `screenshots/`. The PNG matches the camera, viewport resolution and colours, with a transparent background and no UI or skeleton lines. Playback continues. Press Space first to hold a pose. Each shot gets a new number, including captures of the embedded character. A notification shows the path or error for 1.5 seconds before fading.
+In single view, press `F12` to save the current pose to `screenshots/`. The PNG matches the camera, viewport resolution and colours, with a transparent background and no UI or skeleton lines. Playback continues. Press Space first to hold a pose. Each shot gets a new number, including captures of the embedded character. A notification shows the path for 1.5 seconds by default. Capture errors stay visible for at least five seconds before fading.
 
 F12 saves files such as `screenshots/costume_panda_running_0001.png`. Packages other than vanilla add a filename-safe package prefix, e.g. `game_vanilla_winter_soldier_a1_still_0001.png`. Embedded captures keep their original naming. F12 is disabled during search, package changes, LAB BENCH and automated runs. Wait for the save notification before taking another shot.
 

@@ -1,6 +1,9 @@
 //! Grid camera integration in Bevy's pre-fixed-loop slot. Input has already
 //! been resolved by Enhanced Input, including wheel unit conversion.
-use super::{Frame, FreeCamera, FreeCameraState, ViewerCamera};
+use super::{
+    Frame, FreeCamera, FreeCameraState, GRID_WALK_SPEED, ViewerCamera, ViewerPreferences,
+    pointer_delta,
+};
 use crate::plugins::viewer::input::Control;
 use bevy::{
     curve::{Interval, SampleAutoCurve},
@@ -16,7 +19,7 @@ pub(in crate::plugins::viewer) struct PointerLock {
 
 type CameraData<'a> = (
     &'a mut Transform,
-    &'a FreeCamera,
+    &'a mut FreeCamera,
     &'a mut FreeCameraState,
     &'a mut PointerLock,
 );
@@ -24,10 +27,17 @@ type CameraData<'a> = (
 pub(super) fn drive(
     frame: Res<Frame>,
     time: Res<Time>,
+    preferences: Option<Res<ViewerPreferences>>,
     mut cameras: Query<CameraData, With<ViewerCamera>>,
     mut windows: Query<&mut CursorOptions, With<PrimaryWindow>>,
 ) {
-    for (mut transform, config, mut state, mut pointer) in &mut cameras {
+    let tuning = preferences.as_deref().map_or_else(default, |p| p.movement);
+    for (mut transform, mut config, mut state, mut pointer) in &mut cameras {
+        // Applying a new base speed preserves the current wheel multiplier.
+        if config.is_added() || preferences.as_ref().is_some_and(DetectChanges::is_changed) {
+            config.walk_speed = GRID_WALK_SPEED * (tuning.walk_percent / 100.);
+            config.run_speed = config.walk_speed * tuning.shift_multiplier;
+        }
         if pointer.is_added() {
             let (yaw, pitch, _) = transform.rotation.to_euler(EulerRot::YXZ);
             state.yaw = yaw;
@@ -57,19 +67,19 @@ pub(super) fn drive(
         .clamp(f32::EPSILON, f32::MAX);
         translate(
             &frame,
-            config,
+            &config,
             &mut state,
             &mut transform,
             time.delta_secs(),
         );
         if grab && frame.delta != Vec2::ZERO {
-            let delta = frame.delta * (config.sensitivity / 180.);
+            let delta = pointer_delta(frame.delta, tuning) * (config.sensitivity / 180.);
             let limit = std::f32::consts::FRAC_PI_2;
             state.pitch = (state.pitch - delta.y).clamp(-limit, limit);
             state.yaw -= delta.x;
             transform.rotation = Quat::from_euler(EulerRot::YXZ, state.yaw, state.pitch, 0.);
         }
-        snap(&frame, config, &mut state, &transform);
+        snap(&frame, &config, &mut state, &transform);
     }
 }
 

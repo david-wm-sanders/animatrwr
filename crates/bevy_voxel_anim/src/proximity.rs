@@ -2,7 +2,42 @@
 use bevy::prelude::*;
 use bevy_rwr_assets::VoxelModelAsset;
 
+/// Optional world distances for a camera with [`VoxelCameraFade`](crate::VoxelCameraFade).
+/// Without this component the default transition is 15 to 30 world units.
+#[derive(Component, Clone, Copy, Debug, PartialEq)]
+pub struct VoxelCameraFadeRange {
+    hidden: f32,
+    opaque: f32,
+}
+
+impl Default for VoxelCameraFadeRange {
+    fn default() -> Self {
+        Self {
+            hidden: CameraCapsule::HIDDEN,
+            opaque: CameraCapsule::OPAQUE,
+        }
+    }
+}
+
+impl VoxelCameraFadeRange {
+    /// Returns `None` unless both distances are finite and 0 ≤ hidden < opaque.
+    pub fn new(hidden: f32, opaque: f32) -> Option<Self> {
+        (hidden >= 0. && hidden < opaque && opaque.is_finite()).then_some(Self { hidden, opaque })
+    }
+
+    /// Distances from the bind capsule axis at zero and full opacity.
+    pub fn distances(self) -> [f32; 2] {
+        [self.hidden, self.opaque]
+    }
+
+    pub(crate) fn opacity(self, distance: f32) -> f32 {
+        let t = ((distance - self.hidden) / (self.opaque - self.hidden)).clamp(0., 1.);
+        t * t * (3. - 2. * t)
+    }
+}
+
 #[derive(Component, Clone, Copy, Debug)]
+#[cfg_attr(test, derive(Default))]
 pub(crate) struct CameraCapsule {
     start: Vec3,
     end: Vec3,
@@ -41,16 +76,33 @@ impl CameraCapsule {
         (delta - t * segment).length()
     }
 
-    // These are world distances to the axis, including the inner radius.
+    #[cfg(test)]
     pub(crate) fn opacity(distance: f32) -> f32 {
-        let t = ((distance - Self::HIDDEN) / (Self::OPAQUE - Self::HIDDEN)).clamp(0., 1.);
-        t * t * (3. - 2. * t)
+        VoxelCameraFadeRange::default().opacity(distance)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn camera_range_rejects_invalid_distances_and_preserves_smoothstep() {
+        for (lo, hi) in [
+            (-1., 2.),
+            (3., 3.),
+            (3., 2.),
+            (f32::NAN, 1.),
+            (0., f32::INFINITY),
+        ] {
+            assert!(VoxelCameraFadeRange::new(lo, hi).is_none());
+        }
+        let range = VoxelCameraFadeRange::new(0., 16.).unwrap();
+        assert_eq!(
+            [0., 4., 8., 16., 30.].map(|d| range.opacity(d)),
+            [0., 0.15625, 0.5, 1., 1.]
+        );
+    }
+
     #[test]
     fn proximity_is_clamped_to_the_transformed_segment() {
         let c = CameraCapsule {

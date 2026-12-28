@@ -234,6 +234,7 @@ pub(super) fn register(app: &mut App) {
         diagnostics::register(app);
     }
     app.sub_app_mut(RenderApp)
+        .init_resource::<crate::VoxelOutlineSettings>()
         .init_gpu_resource::<characters::CharacterTable>()
         .init_gpu_resource::<shared_index_buffer::SharedIndexBuffer>()
         .init_gpu_resource::<VoxelBindGroups>()

@@ -64,10 +64,9 @@ enum Rule {
 impl Rule {
     fn widths(self, p: Projection) -> [f32; 2] {
         let outer = match self {
-            Self::Height => 0.006 * p.height,
-            Self::Point => 0.25 * p.point,
-        }
-        .clamp(1.25, 4.);
+            Self::Height => (0.006 * p.height).clamp(1., 4.),
+            Self::Point => crate::render::standard::outline_width(p.point),
+        };
         [outer * 0.5, outer]
     }
 }
@@ -243,11 +242,13 @@ fn fractional_lines_preserve_integer_masks_and_the_far_floor() {
     };
     for rule in [Rule::Height, Rule::Point] {
         let [inner, outer] = rule.widths(pose);
-        assert_eq!([inner, outer], [0.625, 1.25]);
-        assert_eq!(coverage(inner, 1), 0.625);
+        assert_eq!([inner, outer], [0.5, 1.]);
+        assert_eq!(coverage(inner, 1), 0.5);
         assert_eq!(coverage(outer, 1), 1.);
-        assert_eq!(coverage(outer, 2), 0.25);
+        assert_eq!(coverage(outer, 2), 0.);
     }
+    pose.point = 5.;
+    assert_eq!(coverage(Rule::Point.widths(pose)[1], 2), 0.25);
     pose.height = 750.;
     pose.point = 12.;
     assert_eq!(Rule::Height.widths(pose), [2., 4.]);

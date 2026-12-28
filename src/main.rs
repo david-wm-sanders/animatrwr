@@ -8,6 +8,10 @@ use animatrwr::{
     plugins::viewer::{
         AnimationViewer, BenchmarkPreset, LabBenchPlugin, PartialGrid, ShowRotationCycle,
         ViewerLanguage, ViewerStartup,
+        settings::{
+            GraphicsProfile, SettingsSource, ViewerOverrides, ViewerPreferences, ViewerSettings,
+            supports_camera_fade,
+        },
     },
 };
 use bevy::prelude::*;
@@ -20,6 +24,7 @@ const BENCHMARK_SIZE: UVec2 = UVec2::new(800, 600);
 
 #[derive(Debug)]
 struct ViewerRequest {
+    settings: Option<Box<ViewerSettings>>,
     ultra: bool,
     preferences: bevy_voxel_anim::VoxelRenderPreferences,
     requested: (&'static str, &'static str),
@@ -35,7 +40,9 @@ enum ViewerMode {
     Interactive {
         window_size: Option<(u32, u32)>,
         show_rot_cycle: bool,
-        near_camera_fade: bool,
+        graphics: Option<GraphicsProfile>,
+        vsync: Option<bool>,
+        near_camera_fade: Option<bool>,
     },
     Benchmark {
         headless: bool,
@@ -45,7 +52,7 @@ enum ViewerMode {
     },
 }
 
-fn viewer_window(mode: ViewerMode) -> Window {
+fn viewer_window(mode: ViewerMode, vsync: bool) -> Window {
     let mut window = Window {
         title: if cfg!(debug_assertions) {
             "animatrwr (debug)"
@@ -53,7 +60,11 @@ fn viewer_window(mode: ViewerMode) -> Window {
             "animatrwr"
         }
         .into(),
-        present_mode: bevy::window::PresentMode::Fifo,
+        present_mode: if vsync {
+            bevy::window::PresentMode::Fifo
+        } else {
+            bevy::window::PresentMode::AutoNoVsync
+        },
         ..default()
     };
     match mode {
@@ -103,7 +114,9 @@ fn configure_viewer_sources(
 }
 
 fn main() -> AppExit {
-    match cli::parse_from(std::env::args_os()).unwrap_or_else(|error| error.exit()) {
+    match cli::parse_with_root(std::env::args_os(), bevy::platform::dirs::preferences_dir)
+        .unwrap_or_else(|error| error.exit())
+    {
         Request::Viewer(request) => run_viewer(request),
         Request::Packages(discovery, command) => match packages::run(&discovery, command) {
             Ok(()) => AppExit::Success,
@@ -121,12 +134,58 @@ fn main() -> AppExit {
     }
 }
 
-fn run_viewer(request: ViewerRequest) -> AppExit {
+// Consume the snapshot that resolved graphics. Never read a second, potentially
+// different file between validating the launch and constructing the window.
+fn configure_settings(app: &mut App, request: &mut ViewerRequest) {
+    let ViewerMode::Interactive {
+        ref mut window_size,
+        vsync,
+        near_camera_fade,
+        graphics,
+        ..
+    } = request.mode
+    else {
+        return;
+    };
+    let Some(settings) = request.settings.take() else {
+        return;
+    };
+    if let SettingsSource::Blocked(error) = &settings.source {
+        eprintln!(
+            "[settings] {error}. Using embedded defaults. Check the settings file or use --no-settings."
+        );
+    }
+    let saved = settings.saved;
+    let launch = ViewerOverrides {
+        window_size: window_size.map(Into::into),
+        graphics,
+        vsync,
+        near_camera_fade,
+        language: request.language,
+    };
+    let session = launch.resolve(saved, request.preferences);
+    *window_size = (!session.fullscreen).then(|| session.window_size.into());
+    if graphics.is_none() && saved.graphics != session.graphics {
+        eprintln!("[settings] Ultra requires compute-rasterisation. Using High for this session.");
+    }
+    if near_camera_fade.unwrap_or(saved.near_camera_fade) && !session.near_camera_fade {
+        eprintln!(
+            "[settings] Saved near-camera fade is inactive for {} graphics with {} submission. Try --graphics medium --submission direct.",
+            request.requested.0, request.requested.1
+        );
+    }
+    app.insert_resource(launch)
+        .insert_resource(*settings)
+        .insert_resource(session);
+}
+
+fn run_viewer(mut request: ViewerRequest) -> AppExit {
     let benchmark = matches!(request.mode, ViewerMode::Benchmark { .. });
     // Keep this guard alive through discovery, device creation and app teardown.
     // A Bevy system cannot time out a driver that blocks the schedule itself.
     let _guard = benchmark.then(benchmark_watchdog);
     let mut app = App::new();
+    configure_settings(&mut app, &mut request);
     app.insert_resource(request.preferences);
     debug_assert!(!request.ultra || !benchmark);
     if benchmark {
@@ -169,9 +228,13 @@ fn install_viewer(app: &mut App, mode: ViewerMode) {
     if matches!(mode, ViewerMode::Benchmark { headless: true, .. }) {
         ViewerPlugin::install_offscreen(app, BENCHMARK_SIZE, default());
     } else {
+        let vsync = app
+            .world()
+            .get_resource::<ViewerPreferences>()
+            .is_some_and(|p| p.vsync);
         app.add_plugins((
             DefaultPlugins.set(WindowPlugin {
-                primary_window: Some(viewer_window(mode)),
+                primary_window: Some(viewer_window(mode, vsync)),
                 ..default()
             }),
             VoxelAnimPlugin,
@@ -200,7 +263,7 @@ fn benchmark_watchdog() -> std::sync::mpsc::Sender<()> {
 
 fn prepare_viewer(app: &mut App, request: &ViewerRequest) -> Result<(), SelectionError> {
     app.insert_resource(request.rotation);
-    // Only an explicit Ultra request opts the viewer camera into rasterisation.
+    // The resolved Ultra profile opts the viewer camera into rasterisation.
     #[cfg(feature = "compute-rasterisation")]
     if request.ultra {
         app.insert_resource(bevy_voxel_anim::VoxelRasterBudget(2 << 30));
@@ -217,23 +280,18 @@ fn prepare_viewer(app: &mut App, request: &ViewerRequest) -> Result<(), Selectio
     ) {
         app.insert_resource(ShowRotationCycle);
     }
-    if matches!(
-        request.mode,
-        ViewerMode::Interactive {
-            near_camera_fade: true,
-            ..
-        }
-    ) {
+    let session = app.world().get_resource::<ViewerPreferences>().copied();
+    if let Some(prefs) = session.filter(|p| p.near_camera_fade) {
         app.add_systems(
             PostStartup,
-            |mut commands: Commands, camera: Single<Entity, With<IsDefaultUiCamera>>| {
+            move |mut commands: Commands, camera: Single<Entity, With<IsDefaultUiCamera>>| {
                 commands
                     .entity(*camera)
-                    .insert(bevy_voxel_anim::VoxelCameraFade);
+                    .insert((bevy_voxel_anim::VoxelCameraFade, prefs.fade_range));
             },
         );
     }
-    if let Some(language) = request.language {
+    if let Some(language) = session.map_or(request.language, |p| p.language) {
         app.insert_resource(language);
     }
     let benchmark = matches!(request.mode, ViewerMode::Benchmark { .. });
@@ -320,23 +378,29 @@ mod tests {
         let interactive = |window_size| ViewerMode::Interactive {
             window_size,
             show_rot_cycle: false,
-            near_camera_fade: false,
+            graphics: None,
+            vsync: None,
+            near_camera_fade: None,
         };
-        let fullscreen = viewer_window(interactive(None));
+        let fullscreen = viewer_window(interactive(None), true);
         assert_eq!(
             fullscreen.mode,
             WindowMode::BorderlessFullscreen(MonitorSelection::Primary)
         );
-        let sized = viewer_window(interactive(Some((910, 630))));
+        let sized = viewer_window(interactive(Some((910, 630))), false);
+        assert_eq!(sized.present_mode, bevy::window::PresentMode::AutoNoVsync);
         assert_eq!(sized.mode, WindowMode::Windowed);
         assert_eq!(sized.physical_size(), UVec2::new(910, 630));
         assert!(sized.resizable);
-        let bench = viewer_window(ViewerMode::Benchmark {
-            headless: false,
-            preset: BenchmarkPreset::Quick,
-            partial_grid: false,
-            sticks: false,
-        });
+        let bench = viewer_window(
+            ViewerMode::Benchmark {
+                headless: false,
+                preset: BenchmarkPreset::Quick,
+                partial_grid: false,
+                sticks: false,
+            },
+            true,
+        );
         assert_eq!(bench.mode, WindowMode::Windowed);
         assert_eq!(bench.physical_size(), UVec2::new(800, 600));
         assert_eq!(bench.present_mode, bevy::window::PresentMode::AutoNoVsync);

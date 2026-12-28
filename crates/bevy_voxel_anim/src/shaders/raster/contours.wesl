@@ -6,11 +6,17 @@ import bevy_voxel_anim::shaders::raster::candidate::{points, body_colour};
 import bevy_voxel_anim::shaders::raster::compact::Header;
 import bevy_voxel_anim::shaders::common::colour::linear_rgba8;
 
+// Linear RGB for Standard and Enhanced creases. Exterior ink supplies
+// the visibility and opacity, but its tint stays on the silhouette.
+const INTERIOR_CONTOUR_COLOUR: vec3<f32> = vec3<f32>(0.);
+
 struct Paint {
     width: f32,
     near: f32,
     ink: u32,
-    glow: u32,
+    // The live Standard views have no glow. Reuse that word per actor.
+    @if(VIEW_BATCH) crease_strength: f32,
+    @if(!VIEW_BATCH) glow: u32,
     saved_and_palette: u32,
 }
 @group(0) @binding(0) var<uniform> size: vec2<u32>;
@@ -156,10 +162,20 @@ fn ring4(i: i32, a: i32, b: i32, z: f32, wall: f32, near: f32) -> f32 {
     return front;
 }
 
+// Opaque presentation replaces colour AND depth. Give the fractional
+// shell a stable subset of the four samples, claiming opposite lanes first.
+// Keep character opacity separate for the later private fade pass.
+@if(VIEW_BATCH)
+fn covers(brush: Paint, d2: i32, lane: u32) -> bool {
+    let threshold = array<f32, 4>(0.125, 0.625, 0.875, 0.375)[lane];
+    let line = clamp(brush.width + 1. - ceil(sqrt(f32(d2))), 0., 1.);
+    return line * f32(brush.ink >> 24u) >= threshold * 255.;
+}
+
 // Plan 33 square internal shells and Euclidean outer shells. Discard
 // neighbours behind the destination wall BEFORE picking the nearest.
 struct Painted { colour: vec4<f32>, depth: f32, }
-fn surface(centre: i32, wall: f32, style: Paint, hit: vec2<u32>, actor: u32) -> Painted {
+fn surface(centre: i32, wall: f32, style: Paint, hit: vec2<u32>, actor: u32, lane: u32) -> Painted {
     let z = depths[centre];
     let inside = z > 0.;
     @if(!RINGS) let r = select(4, 2, inside);
@@ -229,10 +245,11 @@ fn surface(centre: i32, wall: f32, style: Paint, hit: vec2<u32>, actor: u32) -> 
         @if(VIEW_BATCH && !HARDWARE) let body = linear_rgba8(sources[(hit.y-1u)>>1u].y);
         let shell = select(2., 1., best <= 2);
         let line = select(0., clamp(brush.width*0.5+1.-shell, 0., 1.), best <= 8);
-        return Painted(vec4<f32>(mix(body.rgb, ink.rgb, ink.a*line), body.a), z);
+        @if(VIEW_BATCH) ink.a *= brush.crease_strength;
+        return Painted(vec4<f32>(mix(body.rgb, INTERIOR_CONTOUR_COLOUR, ink.a*line), body.a), z);
     }
-    let line = clamp(brush.width+1.-ceil(sqrt(f32(best))), 0., 1.);
-    ink.a *= line;
+    @if(VIEW_BATCH) ink.a = select(0., 1., covers(brush, best, lane));
+    @if(!VIEW_BATCH) ink.a *= clamp(brush.width+1.-ceil(sqrt(f32(best))), 0., 1.);
     return Painted(ink, select(0., source, ink.a > 0.));
 }
 
@@ -240,14 +257,13 @@ fn surface(centre: i32, wall: f32, style: Paint, hit: vec2<u32>, actor: u32) -> 
 // overlap, another character's exterior can cover either a body or ink.
 // Test its actual width before letting its reverse-Z depth win.
 @if(VIEW_BATCH)
-fn foreground_ink(centre: i32, wall: f32, base: Painted) -> Painted {
+fn foreground_ink(centre: i32, wall: f32, base: Painted, lane: u32) -> Painted {
     let body = owners[centre];
     let owner = select(ink_owner, body, body != 0u);
     if owner == 0u || arrayLength(&paint) == 1u { return base; }
 
     var front = 0u;
     var depth = base.depth;
-    var coverage = 0.;
     for (var y = -4; y <= 4; y++) {
         for (var x = -4; x <= 4; x++) {
             let d2 = x*x+y*y;
@@ -256,25 +272,16 @@ fn foreground_ink(centre: i32, wall: f32, base: Painted) -> Painted {
             let other = owners[i];
             let z = depths[i];
             if other == 0u || other == owner || z <= base.depth || z < wall { continue; }
-            let brush = paint[other-1u];
-            let line = clamp(brush.width+1.-ceil(sqrt(f32(d2))), 0., 1.);
-            if line == 0. || (brush.ink >> 24u) == 0u { continue; }
-            if other == front {
-                coverage = max(coverage, line);
-                depth = max(depth, z);
-            } else if z > depth || (z == depth && other > front) {
+            if !covers(paint[other-1u], d2, lane) { continue; }
+            if z > depth || (z == depth && other > front) {
                 front = other;
-                coverage = line;
                 depth = z;
             }
         }
     }
     if front == 0u { return base; }
     let ink = linear_rgba8(paint[front-1u].ink);
-    let alpha = coverage * ink.a;
-    let behind = base.colour.a * (1.-alpha);
-    let rgb = (ink.rgb*alpha + base.colour.rgb*behind) / (alpha+behind);
-    return Painted(vec4<f32>(rgb, alpha+behind), depth);
+    return Painted(vec4<f32>(ink.rgb, 1.), depth);
 }
 
 @compute @workgroup_size(16, 16)
@@ -360,8 +367,8 @@ fn contours(@builtin(workgroup_id) dispatched: vec3<u32>,
     @if(!RAW_STORE && !BODY_ONLY && !STAGED_BODY) {
         @if(HARDWARE) let wall = textureLoad(scene_depth, vec2<i32>(pixel), i32(lane));
         @if(!HARDWARE) let wall = bitcast<f32>(opaque[(screen.y*size.x+screen.x)*4u+lane]);
-        var line = surface(centre, wall, style, hit, row.actor);
-        @if(VIEW_BATCH) line = foreground_ink(centre, wall, line);
+        var line = surface(centre, wall, style, hit, row.actor, lane);
+        @if(VIEW_BATCH) line = foreground_ink(centre, wall, line, lane);
         var colour = line.colour;
         var z = line.depth;
         @if(GLOW) if depths[centre] == 0. {

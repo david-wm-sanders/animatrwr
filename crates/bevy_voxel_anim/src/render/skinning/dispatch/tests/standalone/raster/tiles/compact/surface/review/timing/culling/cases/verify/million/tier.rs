@@ -276,7 +276,7 @@ impl Tier {
         let depth = (centre - camera.view.translation).dot(*camera.view.forward());
         let focal = f32::from(u16::try_from(camera.size.y).unwrap()) * 0.5
             / (camera.projection.fov * 0.5).tan();
-        let width = (0.25 * point * focal / depth.max(near)).clamp(1.25, 4.);
+        let width = crate::render::standard::outline_width(point * focal / depth.max(near));
         let action = matches!(self.review, Review::Cowboy { action: true, .. });
         let glow = if action && i == 0 { 0 } else { 0xffff_d240 };
         if action && i == 0 && !step.is_multiple_of(PHASE_COUNT) {

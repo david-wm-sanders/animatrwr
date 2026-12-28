@@ -170,14 +170,13 @@ impl ToolState {
                             c.msg_toggle_disabled()
                         }
                     }
-                    Control::Language => c.msg_language_name(),
+                    Control::Language => c.msg_language_choice_hint(),
                     _ => id.shortcut(),
                 },
             ),
         };
         let state = match self.disabled {
             Some(Unavailable::NoAlternatives) => c.msg_model_no_alternatives(),
-            Some(Unavailable::NoLanguages) => c.msg_language_no_alternatives(),
             Some(Unavailable::Loading) => c.msg_button_character_loading(),
             Some(Unavailable::SingleOnly) => c.msg_button_single_view_only(),
             Some(Unavailable::Busy) => c.msg_photo_saving(),
@@ -203,6 +202,7 @@ pub(super) fn icon(id: Control, grid: bool) -> Icon {
     match id {
         Control::Photo => Icon::Camera,
         Control::Opacity => Icon::Opacity,
+        Control::Settings => Icon::Settings,
         Control::Play => Icon::Pause,
         Control::Colours => Icon::Bone,
         Control::Rotation => Icon::Rotation,
@@ -268,6 +268,7 @@ pub(super) fn title(id: Control, grid: bool, c: &Controls) -> String {
         Control::Next => c.msg_playback_next_clip(),
         Control::Photo => c.msg_photo_save(),
         Control::Opacity => c.msg_opacity_title(),
+        Control::Settings => c.msg_settings_title(),
         Control::Help => c.msg_help_keyboard_shortcuts(),
         Control::Hud => c.msg_view_toggle_controls(),
         Control::Skeleton => c.msg_display_show_skeleton(),

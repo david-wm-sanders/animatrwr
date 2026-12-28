@@ -42,7 +42,7 @@ pub(super) fn position_help(
     popup: Single<(Entity, &Popup, &Visibility, &ChildOf, &ComputedNode)>,
     viewport: Single<&ComputedNode, With<ToolPanel>>,
     children: Query<&Children>,
-    panels: Query<(Entity, Option<&TooltipPlacement>), Obstacle>,
+    panels: Query<(Entity, Option<&TooltipPlacement>, &Visibility), Obstacle>,
     mut nodes: Query<(&ComputedNode, &mut UiGlobalTransform)>,
     mut obstacles: Local<Vec<Rect>>,
 ) {
@@ -61,7 +61,7 @@ pub(super) fn position_help(
         (!node.is_empty())
             .then(|| Rect::from_center_size(transform.translation * scale, node.size() * scale))
     };
-    let Ok((_, Some(placement))) = panels.get(group) else {
+    let Ok((_, Some(placement), _)) = panels.get(group) else {
         return;
     };
     let (Some(panel), Some(button)) = (bounds(group), bounds(target)) else {
@@ -70,7 +70,12 @@ pub(super) fn position_help(
     let size = node.size() * scale;
     let preferred = placement.centre(panel, button.center(), size * 0.5);
     obstacles.clear();
-    obstacles.extend(panels.iter().filter_map(|(id, _)| bounds(id)));
+    obstacles.extend(
+        panels
+            .iter()
+            .filter(|(_, _, visibility)| **visibility != Visibility::Hidden)
+            .filter_map(|(id, _, _)| bounds(id)),
+    );
     let centre = fit(preferred, size, viewport.size() * scale, &obstacles);
 
     // Bevy has already propagated transforms. Shift the whole tooltip this frame

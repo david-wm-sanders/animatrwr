@@ -1,6 +1,9 @@
 // F.3. One immutable projection and one set of bins per cloud.
 // Offsets into input_words are in u32s. A zero sums pointer denotes
 // absolute headers. No sample pages are bound to the compositor.
+// Mirror the shared raster/contours.wesl colour for on-demand comparisons.
+const INTERIOR_CONTOUR_COLOUR: vec3f = vec3f(0.);
+
 struct Cloud {
     records: u32, heads: u32, sums: u32, ids: u32, paint: u32,
 }
@@ -83,7 +86,7 @@ fn standard(row: Cloud, id: vec3u, centre: Hit) -> vec2u {
     if inside {
         let shell = select(2., 1., best <= 2);
         let line = select(0., clamp(width*0.5+1.-shell,0.,1.), best <= 8);
-        rgba = vec4f(mix(rgba.rgb, ink.rgb, ink.a*line), rgba.a);
+        rgba = vec4f(mix(rgba.rgb, INTERIOR_CONTOUR_COLOUR, ink.a*line), rgba.a);
     } else {
         let line = clamp(width+1.-ceil(sqrt(f32(best))),0.,1.);
         rgba = vec4f(ink.rgb,ink.a*line);

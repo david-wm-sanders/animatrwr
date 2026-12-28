@@ -51,6 +51,10 @@ With compacted indirect submission the host can mark its primary camera with `Vo
 
 The [filter](../src/render/indirect/standard/filter.rs) reads each sample against Bevy scene depth and runs the [same contours](../src/shaders/raster/contours.wesl) as Ultra. Hardware has no tile occupancy list, so this variant covers the full viewport. [Presentation](../src/render/standard.rs) writes colour and depth before transmissive geometry. This path requires neither subgroups nor 64-bit atomics.
 
+High and Ultra default to a quarter of the projected voxel width for Standard exteriors, clamped to 1–4 px. The fractional outer band uses a fixed mask across the four MSAA samples. At 1.25 px with opaque ink and full source coverage, one sample in the second band takes the outline colour and depth. The other three retain the surface behind it. Character fading applies separately during presentation. Interior creases soften as voxels shrink from 4 px to 1 px, reaching 40% of normal contrast.
+
+Hosts can insert [`VoxelOutlineSettings`](../src/appearance.rs) to style live characters. Thickness scales Classic’s extra offset and Standard’s projected width before applying the Standard pixel limits. Bounds, extraction and snapshots use the same effective Classic dimensions. A character’s non-black tint and alpha take precedence over the default ink colour. Standard and experimental Enhanced use this tint only for the silhouette. Their interior creases blend towards `INTERIOR_CONTOUR_COLOUR` (linear black) in the [shared shader](../src/shaders/raster/contours.wesl). Hiding ink suppresses both without switching pipelines. F12 freezes the Classic appearance and retains a transparent background.
+
 Check `VoxelRenderStatus::standard(camera)` for completed presentation and the view report for compacted versus unfiltered draws. A pending remap can submit all main points with Standard. A pending filter, unsupported view or oversized binding leaves the whole camera on Classic. Strict High sampling requires complete compaction and Standard.
 
 ## Experimental Ultra camera

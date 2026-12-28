@@ -1,5 +1,6 @@
 use super::common::{CharacterArgs, dimensions, name, playback_time};
 use crate::{ViewerMode, ViewerRequest};
+use animatrwr::plugins::viewer::settings::ViewerSettings;
 use animatrwr::plugins::viewer::{ViewerLanguage, ViewerStartup};
 use clap::Args;
 use rwr_catalog::discovery::DiscoveryOptions;
@@ -21,7 +22,7 @@ pub(super) struct ViewArgs {
     #[arg(long, help_heading = "Playback")]
     pub paused: bool,
 
-    /// Open a resizable window in physical pixels. Defaults to fullscreen.
+    /// Force a resizable window in physical pixels for this session.
     #[arg(long, value_name = "WIDTHxHEIGHT", value_parser = dimensions)]
     pub window_size: Option<(u32, u32)>,
 
@@ -33,10 +34,18 @@ pub(super) struct ViewArgs {
     #[arg(long)]
     pub show_rot_cycle: bool,
 
-    /// Trial whole-character fading near the camera in single view and LAB BENCH.
-    /// Requires Medium or High with 4x MSAA and direct or indirect submission.
-    #[arg(long, help_heading = "Graphics")]
-    pub near_camera_fade: bool,
+    /// Ignore the user settings file for this session.
+    #[arg(long)]
+    pub no_settings: bool,
+
+    /// Override display synchronisation for this session.
+    #[arg(long, num_args = 0..=1, require_equals = true, default_missing_value = "true", help_heading = "Graphics")]
+    pub vsync: Option<bool>,
+
+    /// Fade nearby characters with Medium direct or indirect, High or Ultra.
+    /// Use --near-camera-fade=false to disable a saved preference.
+    #[arg(long, num_args = 0..=1, require_equals = true, default_missing_value = "true", help_heading = "Graphics")]
+    pub near_camera_fade: Option<bool>,
 }
 
 impl ViewArgs {
@@ -44,25 +53,31 @@ impl ViewArgs {
         self,
         discovery: DiscoveryOptions,
         model: Option<String>,
+        preferences_dir: impl FnOnce() -> Option<std::path::PathBuf>,
     ) -> clap::error::Result<ViewerRequest> {
-        let graphics = self.character.graphics;
+        // Only interactive requests read settings. Resolve the profile before
+        // checking submission and fade constraints, using this same file snapshot at startup.
+        let settings = ViewerSettings::load(!self.no_settings, || {
+            preferences_dir().map(|dir| dir.join("animatrwr/settings.toml"))
+        })
+        .map_err(|err| clap::Error::raw(clap::error::ErrorKind::Io, err))?;
+        let mut graphics = self.character.graphics;
+        let explicit = graphics.profile;
+        graphics
+            .profile
+            .get_or_insert_with(|| settings.saved.graphics.supported());
         let (package, rotation) = self.character.into_settings(discovery);
         let requested =
             model.is_some() || self.animation.is_some() || self.time.is_some() || self.paused;
         let preferences = graphics.resolve(bevy_voxel_anim::VoxelFallback::Allow)?;
-        if self.near_camera_fade
-            && !matches!(
-                preferences.path(),
-                bevy_voxel_anim::VoxelPath::ComputeDirect
-                    | bevy_voxel_anim::VoxelPath::ComputeIndirect
-            )
-        {
+        if self.near_camera_fade == Some(true) && !crate::supports_camera_fade(preferences) {
             return Err(clap::Error::raw(
                 clap::error::ErrorKind::ArgumentConflict,
                 "Use --near-camera-fade with --graphics medium, high or ultra and without --submission gpu-indirect.",
             ));
         }
         Ok(ViewerRequest {
+            settings: Some(Box::new(settings)),
             preferences,
             requested: graphics.labels(),
             ultra: graphics.ultra(),
@@ -78,6 +93,8 @@ impl ViewArgs {
             mode: ViewerMode::Interactive {
                 window_size: self.window_size,
                 show_rot_cycle: self.show_rot_cycle,
+                graphics: explicit,
+                vsync: self.vsync,
                 near_camera_fade: self.near_camera_fade,
             },
         })

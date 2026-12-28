@@ -21,6 +21,7 @@ pub(super) use grid::PointerLock;
 use super::{
     ViewerMode,
     catalog::{DemoCharacter, ViewerSelection},
+    settings::{CameraTuning, ViewerPreferences},
     stress_test,
 };
 use bevy_rwr_assets::VoxelModelAsset;
@@ -31,9 +32,10 @@ pub(super) struct ViewerCameraPlugin;
 
 const INITIAL_TARGET: Vec3 = Vec3::new(0.0, 28.0, 0.0);
 const INITIAL_ORBIT_DISTANCE: f32 = 101.735;
-const FAST_MULTIPLIER: f32 = 3.;
+// Reference rates at 100%. Keys and buttons supply elapsed seconds.
 const ORBIT_SPEED: f32 = 540.;
 const ZOOM_SPEED: f32 = 120.;
+const WHEEL_STEP: f32 = TAP_SECONDS * 5. * ZOOM_SPEED;
 const GRID_WALK_SPEED: f32 = 80.;
 
 fn initial_orbit_transform() -> Transform {
@@ -140,14 +142,7 @@ fn switch_controller(
                 .entity(entity)
                 .remove::<PanOrbitCamera>()
                 .remove::<FixedOrbitTarget>()
-                .insert((
-                    grid::PointerLock::default(),
-                    FreeCamera {
-                        walk_speed: GRID_WALK_SPEED,
-                        run_speed: GRID_WALK_SPEED * FAST_MULTIPLIER,
-                        ..default()
-                    },
-                ));
+                .insert((grid::PointerLock::default(), FreeCamera::default()));
         }
     } else {
         for (entity, mut transform, mut projection) in &mut cameras {
@@ -199,16 +194,30 @@ fn refresh_orbit_target(
     }
 }
 
-// Apply Shift to keys and their on-screen equivalents, leaving pointer deltas alone.
-fn orbit_motion(frame: &Frame) -> (Vec2, f32) {
+fn pointer_delta(delta: Vec2, tuning: CameraTuning) -> Vec2 {
+    let y = if tuning.invert_drag_y {
+        -delta.y
+    } else {
+        delta.y
+    };
+    Vec2::new(delta.x, y) * (tuning.drag_percent / 100.)
+}
+
+// Shift only accelerates keys and their on-screen equivalents.
+fn orbit_motion(frame: &Frame, tuning: CameraTuning) -> (Vec2, f32) {
     let speed = if frame.modifiers.fast {
-        FAST_MULTIPLIER
+        tuning.shift_multiplier
     } else {
         1.
     };
-    let orbit = Vec2::new(frame.horizontal, frame.vertical) * (ORBIT_SPEED * speed);
+    let mut orbit = Vec2::new(frame.horizontal, frame.vertical)
+        * (ORBIT_SPEED * speed * (tuning.orbit_percent / 100.));
+    if frame.drag {
+        orbit += pointer_delta(frame.delta, tuning);
+    }
     // Enhanced Input supplies fractional wheel lines, independent of elapsed time.
-    let zoom = (frame.forward * speed + frame.wheel * TAP_SECONDS * 5.) * ZOOM_SPEED;
+    let zoom = frame.forward * speed * ZOOM_SPEED * (tuning.zoom_percent / 100.)
+        + frame.wheel * WHEEL_STEP * (tuning.wheel_percent / 100.);
     (orbit, zoom)
 }
 
@@ -216,6 +225,7 @@ fn orbit_motion(frame: &Frame) -> (Vec2, f32) {
 /// orbit. W/S and the wheel zoom toward or away from the same center.
 fn pan_orbit_input(
     frame: Res<Frame>,
+    preferences: Option<Res<ViewerPreferences>>,
     mut cameras: Query<(&mut PanOrbitCamera, &GlobalTransform, &FixedOrbitTarget)>,
 ) {
     if !frame.camera_active() {
@@ -224,7 +234,8 @@ fn pan_orbit_input(
         }
         return;
     }
-    let (orbit, zoom_input) = orbit_motion(&frame);
+    let (orbit, zoom_input) =
+        orbit_motion(&frame, preferences.map_or_else(default, |p| p.movement));
     let orbit_active = frame.drag || orbit != Vec2::ZERO;
     for (mut controller, transform, target) in &mut cameras {
         let Some(target_world) = target.0 else {
@@ -240,8 +251,7 @@ fn pan_orbit_input(
             if !controller.current_motion.is_orbiting() {
                 controller.start_orbit(Some(anchor_view));
             }
-            controller
-                .send_screenspace_input(orbit + if frame.drag { frame.delta } else { Vec2::ZERO });
+            controller.send_screenspace_input(orbit);
         } else if zoom_input != 0. {
             if !controller.current_motion.is_zooming_only() {
                 controller.start_zoom(Some(anchor_view));
@@ -324,11 +334,19 @@ pub(super) fn configure_camera_colour(
 
 /// Creates the orbit camera with both voxel draws sharing colour and depth.
 /// Installed automatically by [`super::ViewerPlugin`].
-pub fn setup_scene(mut commands: Commands, mut gizmo_configs: ResMut<GizmoConfigStore>) {
+pub fn setup_scene(
+    mut commands: Commands,
+    mut gizmo_configs: ResMut<GizmoConfigStore>,
+    prefs: Option<Res<super::settings::ViewerPreferences>>,
+) {
     // Draw skeleton lines over the opaque voxel model so the full structure stays visible.
     let (gizmo_config, _) = gizmo_configs.config_mut::<DefaultGizmoConfigGroup>();
     gizmo_config.depth_bias = -1.0;
-    commands.insert_resource(ClearColor(Color::srgb(0.10, 0.10, 0.12)));
+    let appearance = prefs.as_deref().map_or_else(default, |p| p.appearance);
+    commands.insert_resource(ClearColor(appearance.clear()));
+    if prefs.is_some() {
+        commands.insert_resource(appearance.outlines());
+    }
     commands.spawn((
         Camera3d::default(),
         IsDefaultUiCamera,
@@ -431,6 +449,96 @@ mod tests {
     }
 
     #[test]
+    fn orbit_tuning_separates_drag_wheel_and_elapsed_input() {
+        let tuning = CameraTuning {
+            orbit_percent: 50.,
+            zoom_percent: 150.,
+            wheel_percent: 75.,
+            shift_multiplier: 2.,
+            drag_percent: 200.,
+            invert_drag_y: true,
+            ..default()
+        };
+        let mut frame = Frame::default();
+        frame.drag = true;
+        frame.delta = Vec2::new(2., 4.);
+        frame.wheel = 0.25;
+        for fast in [false, true] {
+            frame.modifiers.fast = fast;
+            let speed = if fast { 2. } else { 1. };
+            for seconds in [TAP_SECONDS, 1. / 20., 1. / 60., 1. / 120.] {
+                frame.horizontal = seconds;
+                frame.vertical = -seconds;
+                frame.forward = seconds;
+                let (orbit, zoom) = orbit_motion(&frame, tuning);
+                let keys = Vec2::new(1., -1.) * (270. * speed * seconds);
+                assert!(orbit.abs_diff_eq(keys + Vec2::new(4., -8.), 1e-4));
+                assert!((zoom - (180. * speed * seconds + 9.375)).abs() < 1e-4);
+            }
+        }
+    }
+
+    #[test]
+    fn grid_tuning_preserves_wheel_speed_and_independent_drag() {
+        use crate::plugins::viewer::settings::ViewerSettings;
+        for seconds in [1. / 20., 1. / 60., 1. / 120.] {
+            let mut prefs = ViewerSettings::load(false, || None).unwrap().saved;
+            prefs.movement.walk_percent = 50.;
+            prefs.movement.shift_multiplier = 2.5;
+            prefs.movement.drag_percent = 150.;
+            prefs.movement.invert_drag_y = true;
+            let mut app = App::new();
+            let mut time = Time::<()>::default();
+            time.advance_by(std::time::Duration::from_secs_f32(seconds));
+            app.insert_resource(prefs)
+                .insert_resource(time)
+                .init_resource::<Frame>()
+                .add_systems(Update, grid::drive);
+            let entity = app
+                .world_mut()
+                .spawn((
+                    ViewerCamera,
+                    Transform::default(),
+                    FreeCamera::default(),
+                    PointerLock::default(),
+                ))
+                .id();
+            app.world_mut()
+                .get_mut::<FreeCameraState>(entity)
+                .unwrap()
+                .enabled = true;
+            let mut frame = app.world_mut().resource_mut::<Frame>();
+            frame.interactive = true;
+            frame.forward = TAP_SECONDS;
+            frame.wheel = 0.5;
+            app.update();
+            let state = app.world().get::<FreeCameraState>(entity).unwrap();
+            let multiplier = state.speed_multiplier;
+            assert!(multiplier > 1.);
+            let first = app.world().get::<Transform>(entity).unwrap().translation;
+            assert!((first.z + 40. * multiplier * TAP_SECONDS).abs() < 1e-4);
+
+            app.world_mut()
+                .resource_mut::<ViewerPreferences>()
+                .movement
+                .walk_percent = 125.;
+            let mut frame = app.world_mut().resource_mut::<Frame>();
+            frame.forward = seconds;
+            frame.wheel = 0.;
+            frame.modifiers.fast = true;
+            frame.drag = true;
+            frame.delta = Vec2::new(2., 4.);
+            app.update();
+            let state = app.world().get::<FreeCameraState>(entity).unwrap();
+            let config = app.world().get::<FreeCamera>(entity).unwrap();
+            let moved = app.world().get::<Transform>(entity).unwrap().translation - first;
+            assert!((moved.z + 250. * multiplier * seconds).abs() < 1e-4);
+            assert!((state.pitch - 6. * config.sensitivity / 180.).abs() < 1e-5);
+            assert!((state.yaw + 3. * config.sensitivity / 180.).abs() < 1e-5);
+        }
+    }
+
+    #[test]
     fn orbit_and_zoom_scale_with_time_but_wheel_steps_ignore_time_and_shift() {
         use bevy::input::mouse::MouseScrollUnit::{Line, Pixel};
         for rate in [20., 60., 120.] {
@@ -467,7 +575,7 @@ mod tests {
                 window: Entity::PLACEHOLDER,
             });
         app.update();
-        orbit_motion(app.world().resource::<Frame>())
+        orbit_motion(app.world().resource::<Frame>(), default())
     }
 
     #[test]

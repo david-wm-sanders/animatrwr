@@ -146,7 +146,11 @@ fn apply_embedded_startup(
     };
     match startup.playback(library, || player.clip_name.clone()) {
         Ok(playback) => {
-            *player = playback;
+            // The demo can already have the viewer's speed when discovery finishes.
+            *player = AnimationPlayer {
+                speed: player.speed,
+                ..playback
+            };
             startup.finish(&mut commands, entity);
         }
         Err(error) => fail(&mut commands, error),

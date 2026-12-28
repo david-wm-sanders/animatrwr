@@ -27,6 +27,7 @@ fn write(root: &Path, path: &str, xml: &str) {
 )]
 fn run(root: &Path, args: &[&str], code: i32) -> (String, String) {
     let output = Command::new(env!("CARGO_BIN_EXE_animatrwr"))
+        .current_dir(root)
         .arg("--rwr-dir")
         .arg(root)
         .args(args)
@@ -115,7 +116,9 @@ fn unusable_selections_fail_before_window_or_gpu_setup() {
     let root = temp.path();
     write(root, "winter/models/agent.xml", MODEL);
     for args in [
-        "--package game/winter",
+        // Exercise embedded startup from a separate working directory without
+        // consulting the developer's OS preferences folder.
+        "--no-settings --package game/winter",
         "benchmark --package game/winter",
         "render shot agent --package game/winter -o never.png --overwrite",
     ] {

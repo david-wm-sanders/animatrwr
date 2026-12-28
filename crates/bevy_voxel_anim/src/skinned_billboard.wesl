@@ -84,7 +84,9 @@ fn vertex(in: VertexInput) -> VertexOutput {
     let cam_up = view.world_from_view[1].xyz;
     let widths = unpack2x16float(character.packed_widths);
     // Width in tenths preserves the default 1.5 and 1.9 after unpacking.
-    let width = select(widths.x, widths.y, is_outline) * 0.1;
+    // A transparent Classic layer must not win depth, even during a fade.
+    let outline_width = select(0., widths.y, (character.packed_outline_color >> 24u) != 0u);
+    let width = select(widths.x, outline_width, is_outline) * 0.1;
     let world_pos = center_world
         + (cam_right * quad_corner.x + cam_up * quad_corner.y) * width;
 
