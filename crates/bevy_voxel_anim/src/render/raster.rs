@@ -476,6 +476,7 @@ pub(super) fn register(app: &mut App) {
 
 #[cfg(test)]
 mod tests {
+    mod admission;
     mod coverage;
     mod effects;
     mod plugin;

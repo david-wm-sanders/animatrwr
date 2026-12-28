@@ -12,7 +12,7 @@ Use the accepted squash commit on `main` as the cleanup baseline. Preserve the c
 | --- | --- | --- |
 | [1](#stage-1--classify-the-research) | Inventory and coverage map | Complete |
 | [2](#stage-2--preserve-the-source) | A · Verified source archive | Complete · Checkpoint A approved |
-| [3](#stage-3--rescue-the-regression-suite) | C · Shallow tests and shared fixtures | [3A](#stage-3a--plugin-regressions), [3B](#stage-3b--shared-admission), [3C](#stage-3c--contour-and-effect-interfaces), [3D](#stage-3d--raster-coverage-and-depth-priority) and [3E](#stage-3e--subgroup-compatibility) complete · View admission next · Checkpoint B pending |
+| [3](#stage-3--rescue-the-regression-suite) | C · Shallow tests and shared fixtures | [3A](#stage-3a--plugin-regressions), [3B](#stage-3b--shared-admission), [3C](#stage-3c--contour-and-effect-interfaces), [3D](#stage-3d--raster-coverage-and-depth-priority), [3E](#stage-3e--subgroup-compatibility) and [3F](#stage-3f--view-admission-and-routing) complete · Resident checks next · Checkpoint B pending |
 | [4](#stage-4--retire-experiments-in-batches) | Remove approved research and repair references | Pending |
 | [5](#stage-5--verify-and-review) | Behaviour, coverage and maintenance comparison | Pending · Checkpoint C |
 
@@ -176,7 +176,33 @@ The shared fixture still supports the legacy profiling and tile comparisons.
 
 All four processes recovered. Peak board usage above idle was 220 MiB native and 226 MiB portable on Vulkan, 183 MiB and 182 MiB respectively on DX12. The shader matched its original Git blob. Only three test paths changed. Ordinary and release each passed 302 tests, and `visibility-probe` passed 305. All listed 227 ignored. Formatting and strict library Clippy passed. Test Clippy retained the same 41 warnings. Evidence is under `target/renderer-cleanup/9c17be7/`.
 
-The [inventory’s raster row](ref/plan_00042_renderer_inventory.md#skinning-and-dispatch) now has successors for all six regular and ten ignored correctness checks. Keep `profile_raster_contention` for Checkpoint B. Next review the three `strategy/view` admission checks and `verify_bevy_view` together.
+The [inventory’s raster row](ref/plan_00042_renderer_inventory.md#skinning-and-dispatch) now has successors for all six regular and ten ignored correctness checks. Keep `profile_raster_contention` for Checkpoint B.
+
+### Stage 3F — View admission and routing
+
+- [x] Trace the four `strategy/view` checks. The old adapter owns a separate allocation model, an early composition pass and sRGB compute support. Preserve those controls until Checkpoint B. Exercise the shipped renderer directly in the retained suite.
+- [x] Check device limits, aggregate budget and padded view replacements against production reservations, from 320 × 180 to 3840 × 2160.
+- [x] Check two offset cameras, independent animation, an empty layer, resize, missing depth sampling, MSAA fallback and recovery with the installed cowboy.
+- [x] Compare test inventories and run both the original and successor camera checks under supervision on Vulkan and DX12. Record which expectations are specific to the adapter.
+
+| Historical check under `strategy::view` | Successor under `render::raster::tests` | Difference to review at Checkpoint B |
+| --- | --- | --- |
+| `limits_before_allocation` | [`admission::limits_before_allocation`](../../crates/bevy_voxel_anim/src/render/raster/tests/admission.rs) | Same 640 × 480 limits, empty viewport and overflowing origin. The standalone page offset helper belongs to the old adapter. |
+| `fixture_limits_are_separate_from_device_limits` | `admission::page_binding_and_view_budget_are_independent` | Test the bound pool page and the separate aggregate byte allowance at 1080p. The million-point fixture ceiling has no production equivalent. |
+| `resolution_ladder` | `admission::resolution_ladder` | Charge real HDR attachments and shared inputs across simultaneous padded views and successive replacements. Check the exact peak and one byte below it. Keep the adapter’s sRGB estimates as historical evidence. |
+| `verify_bevy_view` | [`plugin::view::verify_camera_routes`](../../crates/bevy_voxel_anim/src/render/raster/tests/plugin/view.rs) | The plugin requires HDR and sampleable depth. Check explicit billboard fallback for sRGB, missing depth sampling and 1× MSAA. Only the adapter compares early and late composition. |
+
+**Results based on `5bf759b`.** All three original admission checks and their successors passed. The ordinary and static DXC release suites each passed 305 tests, and `visibility-probe` passed 308. Each listed 228 ignored. The only additions were these four successors. Workspace formatting and strict library Clippy passed. Test Clippy retained 41 existing warnings.
+
+Both the [Plan 25 control](plan_00025_compute_rasterisation.md#91-results) and the installed plugin returned the following non-black pixel counts on Vulkan and DX12. The first compute image used sRGB in the adapter and HDR in the plugin. Counts measure coverage. Byte comparisons apply within a run to camera isolation, disabled versus unsampleable depth, and recovery after restoring depth sampling and 4× MSAA.
+
+| Camera | Pixel counts on both backends |
+| --- | --- |
+| First, 320 × 180 | 3,109 billboards, 3,116 compute |
+| Second, 240 × 172 | 2,811 at 0.20 s, 3,223 at 0.05 s, zero on an empty layer |
+| First resized to 281 × 157 | 2,395 compute, 2,387 without sampleable depth, 2,165 at 1× MSAA |
+
+**Reproduction.** Use the [3A release build](#stage-3a--plugin-regressions) and set `RWR_DIR` for vanilla `soldier_cowboy_pink` and `running`. Run the exact `verify_bevy_view` filter from `--ignored --list` with Plan 25’s 9.1 environment. Run `render::raster::tests::plugin::view::verify_camera_routes` with only the game root. Use one supervised process per case and backend with `--peak-mib 3072 --resize-mib 256 --reserve-mib 2048`. On the RTX 5070 Ti the control and plugin peaked at 222 and 220 MiB above idle on Vulkan, 183 and 184 MiB on DX12. All recovered. Logs and inventories are under `target/renderer-cleanup/5bf759b/`.
 
 ## Stage 4 — Retire experiments in batches
 

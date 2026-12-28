@@ -2,7 +2,7 @@
 
 [Plan 42](../plan_00042_renderer_research_cleanup.md#stage-1--classify-the-research) covers 423 tests and 75 shaders. Match the most specific module path first. Counts include the exceptions below. A shader count describes where the source lives, including shaders loaded by other families. Zero often means the family borrows its parent’s fixtures.
 
-**Keep** preserves the case in place. **Move** preserves its name and inputs under the proposed home. **Archive** preserves the source and historical instructions in the snapshot. **Unresolved** keeps the code in place until its consumers and assertions have successors. No replacements are proposed yet. Never remove a whole subtree based on one row.
+**Keep** preserves the case in place. **Move** preserves its name and inputs under the proposed home. **Replace** proposes a named successor against the production renderer and keeps the original until review. **Archive** preserves the source and historical instructions in the snapshot. **Unresolved** keeps the code in place until its consumers and assertions have successors. Never remove a whole subtree based on one row.
 
 ## Skinning and dispatch
 
@@ -20,7 +20,7 @@ Start at `render/skinning`. Most entries below `dispatch/tests/standalone/raster
 | `compact/scale` | 25, 38 | 31 / 3 | 4 | unresolved | Bounded projection, scan, shader variants and winner offsets feed later raster fixtures |
 | `verify/million` | 18, 25, 38 | 14 / 19 | 0 | unresolved | Pose ranges, chunking, dispatch budgets and selector thresholds feed 8D and the CPU crossover |
 | `fusion/strategy` | 18, 25, 38 | 0 / 15 | 0 | unresolved | Scale, contour and tile profiling. Preserve the 8D and parallel pose baselines |
-| `strategy/view` | 25, 27 | 3 / 1 | 1 | move | Budget admission and view integration → raster/tests/admission |
+| `strategy/view` | 25, 27 | 3 / 1 | 1 | replace | [3F](../plan_00042_renderer_research_cleanup.md#stage-3f--view-admission-and-routing) maps all four to production reservations and camera routes. Keep the historical adapter, shader and controls pending Checkpoint B and the dependent resident, scene and occlusion reviews. |
 | `tests/resident` | 25, 27 | 2 / 3 | 0 | move | Resolution, resident and capability refusal → raster/tests/resident |
 | `resolution/plugin` | 25, 27 | 0 / 5 | 0 | move | Camera lifecycle, activation and fallback → raster/tests/plugin |
 | `tests/occlusion` | 25 | 3 / 1 | 2 | unresolved | Pyramid and gating checks. Confirm which depth controls remain in use |

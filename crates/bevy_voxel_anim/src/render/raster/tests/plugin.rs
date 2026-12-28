@@ -1,6 +1,7 @@
 //! Only the ordinary plugin is installed. There is no Host, research
 //! adapter, bench-only render system or readback in the production path.
 mod lifetime;
+mod view;
 use crate::{
     VoxelPath, VoxelRasterBudget, VoxelRasterCamera, VoxelRasterIssue, VoxelRenderPreferences,
 };

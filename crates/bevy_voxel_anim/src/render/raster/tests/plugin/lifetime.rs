@@ -1,4 +1,4 @@
-//! 9.6B.3E. Exercise the installed plugin exclusively with the bundled arm.
+//! 9.6B.3E. Exercise the installed plugin with the bundled arm.
 //! View images are compared in memory. No camera resources survive via the test.
 use super::{LIMIT, selected};
 use crate::{
@@ -27,7 +27,7 @@ use gpu_benchmark::supervision;
 
 // Resizes need separate admission. Finish all of them before requesting
 // the supervisor's final fixed-workload boundary pair.
-fn host(path: VoxelPath) -> App {
+pub(super) fn host(path: VoxelPath) -> App {
     assert!(std::env::var_os("RWR_GPU_GUARD").is_some());
     let gpu = device();
     let mut app = supervised_with(&gpu, |app| {
@@ -40,7 +40,7 @@ fn host(path: VoxelPath) -> App {
     app
 }
 
-fn settled(app: &mut App, expected: usize) {
+pub(super) fn settled(app: &mut App, expected: usize) {
     supervision::admit_timing(app, "settled").unwrap();
     app.update();
     supervision::boundary(app, "before").unwrap();
@@ -103,7 +103,7 @@ fn resize(app: &mut App, cam: Entity, size: UVec2) {
     app.world_mut().get_mut::<BevyCamera>(cam).unwrap().viewport = Some(rect(size));
 }
 
-fn report(app: &App, cam: Entity) -> Option<VoxelRasterReport> {
+pub(super) fn report(app: &App, cam: Entity) -> Option<VoxelRasterReport> {
     app.world()
         .resource::<VoxelRenderStatus>()
         .raster(cam)
@@ -112,7 +112,7 @@ fn report(app: &App, cam: Entity) -> Option<VoxelRasterReport> {
 
 // The first update publishes a previous schedule that could predate the
 // request. Wait for a newer submission before starting the readback.
-fn capture(app: &mut App, cam: Entity) -> Vec<u8> {
+pub(super) fn capture(app: &mut App, cam: Entity) -> Vec<u8> {
     app.update();
     let fence = report(app, cam);
     update_until(app, |a| {
